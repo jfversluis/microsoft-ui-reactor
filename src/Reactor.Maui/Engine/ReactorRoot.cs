@@ -435,6 +435,7 @@ public sealed class ReactorRoot
                     bool? backend = node.Handler!.HasBackendChoice ? node.DirectBackend = EnvelopeDirect(node, element) : null;
                     node.Native = node.Handler.Mount(node, _echo, Project(node, element), backend);
                     AfterApplied(node);
+                    if (node.Applied is TextViewElement { FontFamily: { } family } text) FontEvidence.Check(family, text.FontAttributes ?? FontAttributes.None, node.Native);
                     if (AndroidDefaults.Current is { } defaults && AndroidDefaults.KeysFor(node.Native).Count > 0)
                     {
                         defaults.Register(node);
@@ -518,6 +519,9 @@ public sealed class ReactorRoot
                 var (wasEnabled, wasTransparent) = (node.EffectiveEnabled, node.EffectiveTransparent);
                 node.Handler!.Update(node, _echo, previousApplied, Project(node, next), node.Native!);
                 AfterApplied(node);
+                if (node.Applied is TextViewElement { FontFamily: { } family } text
+                    && (previousApplied is not TextViewElement before || before.FontFamily != family || before.FontAttributes != text.FontAttributes))
+                    FontEvidence.Check(family, text.FontAttributes ?? FontAttributes.None, node.Native!);
                 ReconcileChildren(node, node.Handler.GetChildren(next));
                 SyncHost(node);
                 BindRef(node);

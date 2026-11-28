@@ -1,0 +1,290 @@
+using System.Collections.Concurrent;
+using Microsoft.UI.Reactor.Maui.Direct;
+
+namespace Microsoft.UI.Reactor.Maui;
+
+/// <summary>How a font family was found (spec 071 §2.10 rule 3).</summary>
+internal enum FontClass
+{
+    Registered,
+    Available,
+    Asset,
+    SystemAlias,
+    SystemFamily,
+    Missing,
+    SuspectedFallback,
+    Unknown,
+}
+
+/// <summary>The platform side of font evidence; the device's, or a stub in headless tests.</summary>
+internal interface IFontPlatform
+{
+    /// <summary>"Apple", "Android" or "Other".</summary>
+    string Kind { get; }
+
+    /// <summary>Android's API level; 0 elsewhere.</summary>
+    int ApiLevel { get; }
+
+    /// <summary>The font manager's identity, so reports are once per family per app and font manager.</summary>
+    object Manager { get; }
+
+    /// <summary>Whether the app's <c>IFontRegistrar</c> has a file for <paramref name="family"/> (no native lookup).</summary>
+    bool Registered(string family);
+
+    /// <summary>Apple: <c>UIFont.FromName</c> or a non-empty <c>FontNamesForFamilyName</c> (neither logs).</summary>
+    bool Available(string family);
+
+    /// <summary>Android: the name, or with MAUI's extensions, in the asset listing read once.</summary>
+    bool Asset(string family);
+
+    /// <summary>Android 14+: the platform view's resolved <c>Typeface.SystemFontFamilyName</c>, or null.</summary>
+    string? ResolvedSystemFamily(object platformView);
+
+    /// <summary>Apple: whether the platform view's resolved font, of a single-face family, lacks <paramref name="trait"/>.</summary>
+    bool LacksTrait(object platformView, FontAttributes trait);
+}
+
+/// <summary>
+/// Font evidence and diagnostics (spec 071 §2.10): when a family first reaches a handler, Reactor classifies it from
+/// evidence that doesn't log, and reports a family that isn't registered or installed — definitely on iOS and Mac
+/// Catalyst, as a suspected fallback on Android 14+ — once per normalized family per app and font manager. Sizes and
+/// attributes don't repeat it. iOS and Mac Catalyst ignore Bold and Italic on a single-face family: reported once per
+/// family and trait.
+/// </summary>
+internal static class FontEvidence
+{
+    private static readonly ConcurrentDictionary<string, FontClass> Classified = new(StringComparer.Ordinal);
+    private static readonly ConcurrentDictionary<string, byte> TraitsChecked = new(StringComparer.Ordinal);
+    private static IFontPlatform? s_platform;
+
+    /// <summary>The platform port: the device's by default; a stub in tests.</summary>
+    internal static IFontPlatform Platform
+    {
+        get => s_platform ??= CreatePlatform();
+        set => s_platform = value;
+    }
+
+    /// <summary>How many native lookups classification made; for tests.</summary>
+    internal static int NativeLookups;
+
+    internal static void ResetForTests(IFontPlatform? platform)
+    {
+        Classified.Clear();
+        TraitsChecked.Clear();
+        s_platform = platform;
+        NativeLookups = 0;
+    }
+
+    private static readonly string[] SystemAliases = ["sansserif", "sans-serif", "serif", "monospace"];
+    private static readonly string[] WeightSuffixes = ["-light", "-medium", "-black", "-thin"];
+
+    /// <summary>MAUI's Android normalization (FontManager.Android.cs): case-insensitive, its system aliases.</summary>
+    internal static string Normalize(string family) => family.Trim().ToLowerInvariant();
+
+    internal static bool IsSystemAlias(string normalized) =>
+        Array.IndexOf(SystemAliases, normalized) >= 0
+        || normalized.StartsWith("sansserif-", StringComparison.Ordinal)
+        || normalized.StartsWith("sans-serif-", StringComparison.Ordinal);
+
+    /// <summary>The name, and on Android 9+ the name without a weight suffix.</summary>
+    internal static IEnumerable<string> Candidates(string family, IFontPlatform platform)
+    {
+        yield return family;
+        if (platform.Kind != "Android" || platform.ApiLevel < 28) yield break;
+        foreach (var suffix in WeightSuffixes)
+            if (family.EndsWith(suffix, StringComparison.OrdinalIgnoreCase) && family.Length > suffix.Length)
+                yield return family[..^suffix.Length];
+    }
+
+    /// <summary>
+    /// Called when a host's applied element first carries <paramref name="family"/> (both registries). Classifies it
+    /// once; a classification that needs the platform view (Android 14+'s resolved family, Apple's traits) waits for
+    /// the view's handler.
+    /// </summary>
+    public static void Check(string? family, FontAttributes attributes, object view)
+    {
+        if (string.IsNullOrWhiteSpace(family)) return;
+        var platform = Platform;
+        var normalized = Normalize(family);
+        var key = $"{System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(platform.Manager)}:{normalized}";
+        if (!Classified.TryGetValue(key, out var found))
+        {
+            found = Classify(family, normalized, platform);
+            if (found != FontClass.Unknown) Classified[key] = found;
+            if (found == FontClass.Missing) Report(key, family, definite: true);
+        }
+        var undecided = found == FontClass.Unknown;
+        var traits = platform.Kind == "Apple" && attributes != FontAttributes.None && found is FontClass.Registered or FontClass.Available;
+        if (!undecided && !traits) return;
+        WhenConnected(view, platformView =>
+        {
+            if (undecided && !Classified.ContainsKey(key))
+            {
+                var resolved = platform.ResolvedSystemFamily(platformView);
+                var fallback = resolved is not null && !string.Equals(Normalize(resolved), normalized, StringComparison.Ordinal)
+                    && IsSystemAlias(Normalize(resolved));
+                Classified[key] = fallback ? FontClass.SuspectedFallback : FontClass.SystemFamily;
+                if (fallback) Report(key, family, definite: false);
+            }
+            if (traits) CheckTraits(key, family, attributes, platformView, platform);
+        });
+    }
+
+    private static FontClass Classify(string family, string normalized, IFontPlatform platform)
+    {
+        if (IsSystemAlias(normalized)) return FontClass.SystemAlias;
+        foreach (var candidate in Candidates(family, platform))
+            if (platform.Registered(candidate)) return FontClass.Registered;
+        switch (platform.Kind)
+        {
+            case "Apple":
+                NativeLookups++;
+                return platform.Available(family) ? FontClass.Available : FontClass.Missing;
+            case "Android":
+                foreach (var candidate in Candidates(family, platform))
+                {
+                    NativeLookups++;
+                    if (platform.Asset(candidate)) return FontClass.Asset;
+                }
+                // Android 14+ resolves through the view's typeface; below, MAUI's own warning remains.
+                return platform.ApiLevel >= 34 ? FontClass.Unknown : FontClass.SystemFamily;
+            default:
+                return FontClass.SystemFamily;
+        }
+    }
+
+    private static void CheckTraits(string key, string family, FontAttributes attributes, object platformView, IFontPlatform platform)
+    {
+        foreach (var trait in new[] { FontAttributes.Bold, FontAttributes.Italic })
+        {
+            if (!attributes.HasFlag(trait) || !TraitsChecked.TryAdd($"{key}:{trait}", 0)) continue;
+            if (!platform.LacksTrait(platformView, trait)) continue;
+            var message = $"The font family '{family}' has no {trait} face, and iOS and Mac Catalyst don't synthesize one: FontAttributes.{trait} has no effect.";
+            LookReports.Observer?.Invoke("FontTrait", message);
+            Core.Diagnostics.DiagnosticLog.Warning(Core.Diagnostics.LogCategory.Reactor, "FontTrait", message);
+        }
+    }
+
+    private static void Report(string key, string family, bool definite)
+    {
+        var message = definite
+            ? $"The font family '{family}' isn't registered (MauiAppBuilder.ConfigureFonts) or installed; the system font is used instead."
+            : $"The font family '{family}' isn't registered or an asset, and the view renders the system font: it probably fell back.";
+        LookReports.Once($"Font:{key}", "FontFamily", message);
+    }
+
+    // Runs once the view has a platform view: now, or at its next handler connection.
+    private static void WhenConnected(object view, Action<object> action)
+    {
+        if (view is IView { Handler.PlatformView: { } platformView })
+        {
+            action(platformView);
+            return;
+        }
+        switch (view)
+        {
+            case VisualElement controls:
+                void OnControls(object? sender, EventArgs e)
+                {
+                    if (controls.Handler?.PlatformView is not { } connected) return;
+                    controls.HandlerChanged -= OnControls;
+                    action(connected);
+                }
+                controls.HandlerChanged += OnControls;
+                break;
+            case DirectView direct:
+                void OnDirect()
+                {
+                    if (direct.Handler?.PlatformView is not { } connected) return;
+                    direct.HandlerChanged -= OnDirect;
+                    action(connected);
+                }
+                direct.HandlerChanged += OnDirect;
+                break;
+        }
+    }
+
+    private static IFontPlatform CreatePlatform() => new DeviceFontPlatform();
+
+    /// <summary>The device's evidence.</summary>
+    private sealed class DeviceFontPlatform : IFontPlatform
+    {
+#if ANDROID
+        private HashSet<string>? _assets;
+#endif
+
+        public string Kind =>
+#if IOS || MACCATALYST
+            "Apple";
+#elif ANDROID
+            "Android";
+#else
+            "Other";
+#endif
+
+        public int ApiLevel =>
+#if ANDROID
+            (int)global::Android.OS.Build.VERSION.SdkInt;
+#else
+            0;
+#endif
+
+        private static IFontRegistrar? Registrar =>
+            IPlatformApplication.Current?.Services.GetService(typeof(IFontRegistrar)) as IFontRegistrar;
+
+        public object Manager => Registrar ?? (object)this;
+
+        public bool Registered(string family) => Registrar?.GetFont(family) is not null;
+
+        public bool Available(string family)
+        {
+#if IOS || MACCATALYST
+            return UIKit.UIFont.FromName(family, 12) is not null || UIKit.UIFont.FontNamesForFamilyName(family).Length > 0;
+#else
+            return false;
+#endif
+        }
+
+        public bool Asset(string family)
+        {
+#if ANDROID
+            _assets ??= [.. (global::Android.App.Application.Context.Assets?.List("") ?? []).Select(static a => a.ToLowerInvariant())];
+            var name = family.ToLowerInvariant();
+            return _assets.Contains(name) || _assets.Contains(name + ".ttf") || _assets.Contains(name + ".otf");
+#else
+            return false;
+#endif
+        }
+
+        public string? ResolvedSystemFamily(object platformView)
+        {
+#if ANDROID
+            if (!OperatingSystem.IsAndroidVersionAtLeast(34) || platformView is not global::Android.Widget.TextView text) return null;
+            return text.Typeface?.SystemFontFamilyName;
+#else
+            return null;
+#endif
+        }
+
+        public bool LacksTrait(object platformView, FontAttributes trait)
+        {
+#if IOS || MACCATALYST
+            var font = platformView switch
+            {
+                UIKit.UILabel label => label.Font,
+                UIKit.UIButton button => button.TitleLabel?.Font,
+                UIKit.UITextField field => field.Font,
+                UIKit.UITextView view => view.Font,
+                _ => null,
+            };
+            if (font is null || UIKit.UIFont.FontNamesForFamilyName(font.FamilyName).Length != 1) return false;
+            var traits = font.FontDescriptor.SymbolicTraits;
+            return trait == FontAttributes.Bold
+                ? !traits.HasFlag(UIKit.UIFontDescriptorSymbolicTraits.Bold)
+                : !traits.HasFlag(UIKit.UIFontDescriptorSymbolicTraits.Italic);
+#else
+            return false;
+#endif
+        }
+    }
+}
