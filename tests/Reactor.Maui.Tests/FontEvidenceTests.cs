@@ -66,9 +66,11 @@ public sealed class FontEvidenceTests : IDisposable
     [Fact]
     public void AliasesAndWeightSuffixes_AreNotReported_MissingFamiliesOnceEach()
     {
-        FontEvidence.ResetForTests(new StubFonts("Android", 30));
+        // Android 14+ (where an unknown family would be decided from the view's typeface): a weight suffix on a
+        // registered alias is found as the alias.
+        FontEvidence.ResetForTests(new StubFonts("Android", 34));
         foreach (var family in new[] { "sansserif", "sans-serif", "sans-serif-medium", "serif", "monospace", "OpenSansRegular-medium", "SANS-SERIF" })
-            Mounted(family);
+            Mounted(family).Handler = new Connected();
         Assert.Empty(_reports);
         // The aliases are system families everywhere (iOS falls back to its system font for them, as intended).
         FontEvidence.ResetForTests(new StubFonts("Apple"));
