@@ -48,6 +48,8 @@ public sealed class ReactorRoot
     private ThemeSource? _themeSource;
     private readonly HashSet<Node> _themed = [];
     private readonly HashSet<Node> _pendingInputs = [];
+    // Hosts registered with Android's default resolver (§2.9), repaired by each theme pass.
+    private readonly HashSet<Node> _defaultHosts = [];
 
     /// <summary>For a child root, the node that created it: context lookups and errors continue there.</summary>
     internal Node? ContextParent { get; private init; }
@@ -433,6 +435,11 @@ public sealed class ReactorRoot
                     bool? backend = node.Handler!.HasBackendChoice ? node.DirectBackend = EnvelopeDirect(node, element) : null;
                     node.Native = node.Handler.Mount(node, _echo, Project(node, element), backend);
                     AfterApplied(node);
+                    if (AndroidDefaults.Current is { } defaults && AndroidDefaults.KeysFor(node.Native).Count > 0)
+                    {
+                        defaults.Register(node);
+                        TopRoot._defaultHosts.Add(node);
+                    }
                     ReconcileChildren(node, node.Handler.GetChildren(element));
                     SyncHost(node);
                     BindRef(node);
@@ -911,6 +918,7 @@ public sealed class ReactorRoot
         {
             node.NearestScope?.Scope!.Leave(node);
             ReleaseEnabling(node);
+            if (node.Root.TopRoot._defaultHosts.Remove(node)) AndroidDefaults.Current?.Unregister(node);
         }
         else if (node.Kind == NodeKind.Styles) node.Scope!.Outer?.Inner.Remove(node.Scope);
         if (node.Subscriptions is { } subscriptions)
@@ -1214,6 +1222,7 @@ public sealed class ReactorRoot
     private void SubscribeToTheme()
     {
         if (ContextParent is not null || _themeSource is not null) return;
+        AndroidDefaults.EnsureStarted();
         var source = ThemeSource.Current;
         source.EnsureApplication();
         source.Subscribe(this);
@@ -1658,6 +1667,18 @@ public sealed class ReactorRoot
     private void ThemePass(ThemeSource.Snapshot target)
     {
         ThemePassCount++;
+        if (AndroidDefaults.Current is { } defaults)
+            foreach (var node in _defaultHosts.ToArray())
+            {
+                try
+                {
+                    defaults.RepairNode(node);
+                }
+                catch (Exception ex)
+                {
+                    node.Root.HandleChildError(node, ex);
+                }
+            }
         foreach (var node in _themed.ToArray())
         {
             // Liveness before each write: a node unmounted by an error boundary earlier in this pass is skipped.
