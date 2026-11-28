@@ -78,7 +78,8 @@ public sealed class StyleTests : IDisposable
         host.Render(Tree(inner.Remove<LabelElement>()));
         Assert.Equal(Colors.Red, Read(InnerChild(0)).Color);
 
-        // An outer restyle reaches the inner scope's members of types it doesn't style.
+        // An outer restyle reaches the inner scope's members of types it doesn't style (the inner instance unchanged).
+        host.Render(Tree(inner));
         host.Render(Tree(inner, outer.Add(Button("").FontSize(40))));
         Assert.Equal(40.0, ButtonSize(InnerChild(1)));
         Assert.Equal(Colors.Green, Read(InnerChild(0)).Color);
