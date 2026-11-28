@@ -26,6 +26,15 @@ public static class ThemedModifiers
     public static T TextColor<T>(this T element, AppThemeValue<Color> color) where T : TextViewElement =>
         element.Themed(LookProperties.Text.TextColor, color);
 
+    public static T Fill<T>(this T shape, AppThemeValue<Color> color) where T : ShapeElement =>
+        shape.Themed(LookProperties.Shape.Fill, AppThemeValue.Of<Brush>(color.Light, color.Dark));
+
+    public static T Stroke<T>(this T shape, AppThemeValue<Color> color, double? thickness = null) where T : ShapeElement
+    {
+        var themed = shape.Themed(LookProperties.Shape.Stroke, AppThemeValue.Of<Brush>(color.Light, color.Dark));
+        return thickness is { } value ? (T)(((ShapeElement)themed) with { StrokeThickness = value }) : themed;
+    }
+
     public static BorderElement Stroke(this BorderElement element, AppThemeValue<Color> color, double thickness = 1) =>
         element.Themed(LookProperties.Border.Stroke, AppThemeValue.Of<Brush>(color.Light, color.Dark)) with { StrokeThickness = thickness };
 }

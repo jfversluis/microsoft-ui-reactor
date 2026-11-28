@@ -268,23 +268,23 @@ public static partial class MatrixCases
         static object FreshStack(object native) => native is DirectStackLayout stack ? new DirectStackLayout(stack.Orientation) : Activator.CreateInstance(native.GetType())!;
 
         // Stacks: direct views on the direct registry, whose spacing only invalidates the measure. The
-        // spacing isn't nullable: unset is 0, written as a value.
+        // spacing keeps its public double; a presence bit tells unset, which clears (spec 071 §2.4).
         yield return Case(() => VStack(), nameof(VStackElement.Spacing), static (e, s) => e with { Spacing = s }, static () => 4d, static () => 8d,
-            v => ((IStackLayout)v).Spacing, StackBase.SpacingProperty, direct: nameof(IView.InvalidateMeasure), clears: false)
+            v => ((IStackLayout)v).Spacing, StackBase.SpacingProperty, direct: nameof(IView.InvalidateMeasure))
             with { Fresh = FreshStack };
         yield return Case(() => HStack(), nameof(HStackElement.Spacing), static (e, s) => e with { Spacing = s }, static () => 4d, static () => 8d,
-            v => ((IStackLayout)v).Spacing, StackBase.SpacingProperty, direct: nameof(IView.InvalidateMeasure), clears: false)
+            v => ((IStackLayout)v).Spacing, StackBase.SpacingProperty, direct: nameof(IView.InvalidateMeasure))
             with { Fresh = FreshStack };
         yield return Case(() => VStack(), nameof(VStackElement.Padding), static (e, p) => e with { Padding = p }, static () => new Thickness(4), static () => new Thickness(1, 2, 3, 4),
             v => ((IPadding)v).Padding, Layout.PaddingProperty, direct: nameof(IPadding.Padding)) with { Fresh = FreshStack };
         yield return Case(() => HStack(), nameof(HStackElement.Padding), static (e, p) => e with { Padding = p }, static () => new Thickness(4), static () => new Thickness(1, 2, 3, 4),
             v => ((IPadding)v).Padding, Layout.PaddingProperty, direct: nameof(IPadding.Padding)) with { Fresh = FreshStack };
 
-        // Grid: the spacings aren't nullable either.
+        // Grid: the spacings carry presence bits too.
         yield return Case(() => Grid("*", "*"), nameof(GridElement.RowSpacing), static (e, s) => e with { RowSpacing = s }, static () => 4d, static () => 8d,
-            v => ((IGridLayout)v).RowSpacing, MauiGrid.RowSpacingProperty, direct: nameof(IView.InvalidateMeasure), clears: false);
+            v => ((IGridLayout)v).RowSpacing, MauiGrid.RowSpacingProperty, direct: nameof(IView.InvalidateMeasure));
         yield return Case(() => Grid("*", "*"), nameof(GridElement.ColumnSpacing), static (e, s) => e with { ColumnSpacing = s }, static () => 4d, static () => 8d,
-            v => ((IGridLayout)v).ColumnSpacing, MauiGrid.ColumnSpacingProperty, direct: nameof(IView.InvalidateMeasure), clears: false);
+            v => ((IGridLayout)v).ColumnSpacing, MauiGrid.ColumnSpacingProperty, direct: nameof(IView.InvalidateMeasure));
         yield return Case(() => Grid("*", "*"), nameof(GridElement.Padding), static (e, p) => e with { Padding = p }, static () => new Thickness(4), static () => new Thickness(1, 2, 3, 4),
             v => ((IPadding)v).Padding, Layout.PaddingProperty, direct: nameof(IPadding.Padding));
 

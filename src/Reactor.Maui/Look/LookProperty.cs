@@ -14,6 +14,9 @@ using MauiRefreshView = Microsoft.Maui.Controls.RefreshView;
 using MauiScrollView = Microsoft.Maui.Controls.ScrollView;
 using MauiSlider = Microsoft.Maui.Controls.Slider;
 using MauiSwitch = Microsoft.Maui.Controls.Switch;
+using MauiIndicatorView = Microsoft.Maui.Controls.IndicatorView;
+using MauiContentView = Microsoft.Maui.Controls.ContentView;
+using MauiFlexLayout = Microsoft.Maui.Controls.FlexLayout;
 
 namespace Microsoft.UI.Reactor.Maui;
 
@@ -78,15 +81,24 @@ public sealed class LookProperty<TOwner, TValue> : LookProperty where TOwner : E
     private readonly Func<TOwner, object?> _get;
     private readonly Func<TOwner, object?, TOwner> _set;
     private readonly Func<TOwner, bool>? _isSet;
+    private readonly Action<BindableObject, object?>? _write;
 
     internal LookProperty(string name, Func<TOwner, object?> get, Func<TOwner, object?, TOwner> set, BindableProperty? controlsProperty,
-        bool affectsSize = false, bool isBrush = false, Func<TOwner, bool>? isSet = null)
+        bool affectsSize = false, bool isBrush = false, Func<TOwner, bool>? isSet = null, Action<BindableObject, object?>? write = null)
         : base(name, typeof(TOwner), typeof(TValue), controlsProperty, affectsSize, isBrush)
     {
         _get = get;
         _set = set;
         _isSet = isSet;
+        _write = write;
         LookProperties.Register(this);
+    }
+
+    // A property the handler writes other than as one BindableProperty (a border's corner radius, a shape's aspect).
+    internal override void WriteControls(BindableObject target, object? value)
+    {
+        if (_write is { } write) write(target, value);
+        else base.WriteControls(target, value);
     }
 
     internal override object? Get(Element element) => _get((TOwner)element);
@@ -158,6 +170,17 @@ public static class LookProperties
         _ = Grid.RowSpacing;
         _ = ScrollView.VerticalScrollBarVisibility;
         _ = RefreshView.RefreshColor;
+        _ = FlexLayout.Direction;
+        _ = ContentView.Padding;
+        _ = IndicatorView.IndicatorColor;
+        _ = Shape.Fill;
+        _ = Rectangle.RadiusX;
+        _ = Polygon.FillRule;
+        _ = Polyline.FillRule;
+        _ = Page.BackgroundColor;
+        _ = NavigationStack.BarBackgroundColor;
+        _ = Tabs.BarBackgroundColor;
+        _ = Shell.BackgroundColor;
         s_initialized = true;
     }
 
@@ -272,6 +295,15 @@ public static class LookProperties
         public static readonly LookProperty<BorderElement, Brush> Stroke = new(nameof(Stroke), static e => e.Stroke, static (e, v) => e with { Stroke = (Brush?)v }, Microsoft.Maui.Controls.Border.StrokeProperty, isBrush: true);
         public static readonly LookProperty<BorderElement, double> StrokeThickness = new(nameof(StrokeThickness), static e => e.StrokeThickness, static (e, v) => e with { StrokeThickness = (double?)v }, Microsoft.Maui.Controls.Border.StrokeThicknessProperty, affectsSize: true);
         public static readonly LookProperty<BorderElement, Thickness> Padding = new(nameof(Padding), static e => e.Padding, static (e, v) => e with { Padding = (Thickness?)v }, Microsoft.Maui.Controls.Border.PaddingProperty, affectsSize: true);
+
+        // The handler writes a RoundRectangle stroke shape (ControlHandlers' BorderHandler).
+        public static readonly LookProperty<BorderElement, CornerRadius> CornerRadius = new(nameof(CornerRadius), static e => e.CornerRadius, static (e, v) => e with { CornerRadius = (CornerRadius?)v },
+            Microsoft.Maui.Controls.Border.StrokeShapeProperty, affectsSize: true,
+            write: static (target, v) =>
+            {
+                if (v is CornerRadius radius) target.SetValue(Microsoft.Maui.Controls.Border.StrokeShapeProperty, new RoundRectangle { CornerRadius = radius });
+                else target.ClearValue(Microsoft.Maui.Controls.Border.StrokeShapeProperty);
+            });
     }
 
     public static class CheckBox
@@ -325,6 +357,111 @@ public static class LookProperties
             static e => e.HasColumnSpacing ? e.ColumnSpacing : null,
             static (e, v) => v is null ? e.ClearColumnSpacing() : e with { ColumnSpacing = (double)v },
             Microsoft.Maui.Controls.Grid.ColumnSpacingProperty, affectsSize: true, isSet: static e => e.HasColumnSpacing);
+    }
+
+    public static class FlexLayout
+    {
+        public static readonly LookProperty<FlexLayoutElement, Microsoft.Maui.Layouts.FlexDirection> Direction = new(nameof(Direction), static e => e.Direction, static (e, v) => e with { Direction = (Microsoft.Maui.Layouts.FlexDirection?)v }, MauiFlexLayout.DirectionProperty, affectsSize: true);
+        public static readonly LookProperty<FlexLayoutElement, Microsoft.Maui.Layouts.FlexWrap> Wrap = new(nameof(Wrap), static e => e.Wrap, static (e, v) => e with { Wrap = (Microsoft.Maui.Layouts.FlexWrap?)v }, MauiFlexLayout.WrapProperty, affectsSize: true);
+        public static readonly LookProperty<FlexLayoutElement, Microsoft.Maui.Layouts.FlexJustify> JustifyContent = new(nameof(JustifyContent), static e => e.JustifyContent, static (e, v) => e with { JustifyContent = (Microsoft.Maui.Layouts.FlexJustify?)v }, MauiFlexLayout.JustifyContentProperty, affectsSize: true);
+        public static readonly LookProperty<FlexLayoutElement, Microsoft.Maui.Layouts.FlexAlignItems> AlignItems = new(nameof(AlignItems), static e => e.AlignItems, static (e, v) => e with { AlignItems = (Microsoft.Maui.Layouts.FlexAlignItems?)v }, MauiFlexLayout.AlignItemsProperty, affectsSize: true);
+        public static readonly LookProperty<FlexLayoutElement, Microsoft.Maui.Layouts.FlexAlignContent> AlignContent = new(nameof(AlignContent), static e => e.AlignContent, static (e, v) => e with { AlignContent = (Microsoft.Maui.Layouts.FlexAlignContent?)v }, MauiFlexLayout.AlignContentProperty, affectsSize: true);
+    }
+
+    public static class ContentView
+    {
+        public static readonly LookProperty<ContentViewElement, Thickness> Padding = new(nameof(Padding), static e => e.Padding, static (e, v) => e with { Padding = (Thickness?)v }, MauiContentView.PaddingProperty, affectsSize: true);
+    }
+
+    public static class IndicatorView
+    {
+        public static readonly LookProperty<IndicatorViewElement, Color> IndicatorColor = new(nameof(IndicatorColor), static e => e.IndicatorColor, static (e, v) => e with { IndicatorColor = (Color?)v }, MauiIndicatorView.IndicatorColorProperty);
+        public static readonly LookProperty<IndicatorViewElement, Color> SelectedIndicatorColor = new(nameof(SelectedIndicatorColor), static e => e.SelectedIndicatorColor, static (e, v) => e with { SelectedIndicatorColor = (Color?)v }, MauiIndicatorView.SelectedIndicatorColorProperty);
+        public static readonly LookProperty<IndicatorViewElement, double> IndicatorSize = new(nameof(IndicatorSize), static e => e.IndicatorSize, static (e, v) => e with { IndicatorSize = (double?)v }, MauiIndicatorView.IndicatorSizeProperty, affectsSize: true);
+        public static readonly LookProperty<IndicatorViewElement, IndicatorShape> IndicatorsShape = new(nameof(IndicatorsShape), static e => e.IndicatorsShape, static (e, v) => e with { IndicatorsShape = (IndicatorShape?)v }, MauiIndicatorView.IndicatorsShapeProperty);
+    }
+
+    /// <summary>The settings every shape takes.</summary>
+    public static class Shape
+    {
+        public static readonly LookProperty<ShapeElement, Brush> Fill = new(nameof(Fill), static e => e.Fill, static (e, v) => e with { Fill = (Brush?)v }, Microsoft.Maui.Controls.Shapes.Shape.FillProperty, isBrush: true);
+        public static readonly LookProperty<ShapeElement, Brush> Stroke = new(nameof(Stroke), static e => e.Stroke, static (e, v) => e with { Stroke = (Brush?)v }, Microsoft.Maui.Controls.Shapes.Shape.StrokeProperty, isBrush: true);
+        public static readonly LookProperty<ShapeElement, double> StrokeThickness = new(nameof(StrokeThickness), static e => e.StrokeThickness, static (e, v) => e with { StrokeThickness = (double?)v }, Microsoft.Maui.Controls.Shapes.Shape.StrokeThicknessProperty);
+        public static readonly LookProperty<ShapeElement, IReadOnlyList<double>> StrokeDashArray = new(nameof(StrokeDashArray), static e => e.StrokeDashArray, static (e, v) => e with { StrokeDashArray = (IReadOnlyList<double>?)v },
+            Microsoft.Maui.Controls.Shapes.Shape.StrokeDashArrayProperty,
+            write: static (target, v) =>
+            {
+                if (v is IReadOnlyList<double> list) target.SetValue(Microsoft.Maui.Controls.Shapes.Shape.StrokeDashArrayProperty, new DoubleCollection([.. list]));
+                else target.ClearValue(Microsoft.Maui.Controls.Shapes.Shape.StrokeDashArrayProperty);
+            });
+        public static readonly LookProperty<ShapeElement, double> StrokeDashOffset = new(nameof(StrokeDashOffset), static e => e.StrokeDashOffset, static (e, v) => e with { StrokeDashOffset = (double?)v }, Microsoft.Maui.Controls.Shapes.Shape.StrokeDashOffsetProperty);
+        public static readonly LookProperty<ShapeElement, PenLineCap> StrokeLineCap = new(nameof(StrokeLineCap), static e => e.StrokeLineCap, static (e, v) => e with { StrokeLineCap = (PenLineCap?)v }, Microsoft.Maui.Controls.Shapes.Shape.StrokeLineCapProperty);
+        public static readonly LookProperty<ShapeElement, PenLineJoin> StrokeLineJoin = new(nameof(StrokeLineJoin), static e => e.StrokeLineJoin, static (e, v) => e with { StrokeLineJoin = (PenLineJoin?)v }, Microsoft.Maui.Controls.Shapes.Shape.StrokeLineJoinProperty);
+        public static readonly LookProperty<ShapeElement, double> StrokeMiterLimit = new(nameof(StrokeMiterLimit), static e => e.StrokeMiterLimit, static (e, v) => e with { StrokeMiterLimit = (double?)v }, Microsoft.Maui.Controls.Shapes.Shape.StrokeMiterLimitProperty);
+
+        // Rectangles, ellipses and rounded rectangles are constructed with Stretch.Fill; the handler writes it back for unset.
+        public static readonly LookProperty<ShapeElement, Stretch> Aspect = new(nameof(Aspect), static e => e.Aspect, static (e, v) => e with { Aspect = (Stretch?)v },
+            Microsoft.Maui.Controls.Shapes.Shape.AspectProperty, affectsSize: true,
+            write: static (target, v) =>
+            {
+                if (v is Stretch stretch) target.SetValue(Microsoft.Maui.Controls.Shapes.Shape.AspectProperty, stretch);
+                else if (target is Microsoft.Maui.Controls.Shapes.Rectangle or Ellipse or RoundRectangle) target.SetValue(Microsoft.Maui.Controls.Shapes.Shape.AspectProperty, Stretch.Fill);
+                else target.ClearValue(Microsoft.Maui.Controls.Shapes.Shape.AspectProperty);
+            });
+    }
+
+    public static class Rectangle
+    {
+        public static readonly LookProperty<RectangleElement, double> RadiusX = new(nameof(RadiusX), static e => e.RadiusX, static (e, v) => e with { RadiusX = (double?)v }, Microsoft.Maui.Controls.Shapes.Rectangle.RadiusXProperty);
+        public static readonly LookProperty<RectangleElement, double> RadiusY = new(nameof(RadiusY), static e => e.RadiusY, static (e, v) => e with { RadiusY = (double?)v }, Microsoft.Maui.Controls.Shapes.Rectangle.RadiusYProperty);
+    }
+
+    public static class Polygon
+    {
+        public static readonly LookProperty<PolygonElement, FillRule> FillRule = new(nameof(FillRule), static e => e.FillRule, static (e, v) => e with { FillRule = (FillRule?)v }, Microsoft.Maui.Controls.Shapes.Polygon.FillRuleProperty);
+    }
+
+    public static class Polyline
+    {
+        public static readonly LookProperty<PolylineElement, FillRule> FillRule = new(nameof(FillRule), static e => e.FillRule, static (e, v) => e with { FillRule = (FillRule?)v }, Microsoft.Maui.Controls.Shapes.Polyline.FillRuleProperty);
+    }
+
+    // Pages and Shell aren't ViewElements, so they can't be styled; their look properties take theme values.
+    public static class Page
+    {
+        public static readonly LookProperty<PageElement, Color> BackgroundColor = new(nameof(BackgroundColor), static e => e.BackgroundColor, static (e, v) => e with { BackgroundColor = (Color?)v }, VisualElement.BackgroundColorProperty);
+        public static readonly LookProperty<PageElement, Thickness> Padding = new(nameof(Padding), static e => e.Padding, static (e, v) => e with { Padding = (Thickness?)v }, Microsoft.Maui.Controls.Page.PaddingProperty, affectsSize: true);
+    }
+
+    public static class NavigationStack
+    {
+        public static readonly LookProperty<NavigationStackElement, Color> BarBackgroundColor = new(nameof(BarBackgroundColor), static e => e.BarBackgroundColor, static (e, v) => e with { BarBackgroundColor = (Color?)v }, NavigationPage.BarBackgroundColorProperty);
+        public static readonly LookProperty<NavigationStackElement, Color> BarTextColor = new(nameof(BarTextColor), static e => e.BarTextColor, static (e, v) => e with { BarTextColor = (Color?)v }, NavigationPage.BarTextColorProperty);
+    }
+
+    public static class Tabs
+    {
+        public static readonly LookProperty<TabsElement, Color> BarBackgroundColor = new(nameof(BarBackgroundColor), static e => e.BarBackgroundColor, static (e, v) => e with { BarBackgroundColor = (Color?)v }, TabbedPage.BarBackgroundColorProperty);
+        public static readonly LookProperty<TabsElement, Color> SelectedTabColor = new(nameof(SelectedTabColor), static e => e.SelectedTabColor, static (e, v) => e with { SelectedTabColor = (Color?)v }, TabbedPage.SelectedTabColorProperty);
+        public static readonly LookProperty<TabsElement, Color> UnselectedTabColor = new(nameof(UnselectedTabColor), static e => e.UnselectedTabColor, static (e, v) => e with { UnselectedTabColor = (Color?)v }, TabbedPage.UnselectedTabColorProperty);
+    }
+
+    public static class Shell
+    {
+        private static LookProperty<ShellElement, Color> C(string name, Func<ShellElement, Color?> get, Func<ShellElement, Color?, ShellElement> set, BindableProperty property) =>
+            new(name, e => get(e), (e, v) => set(e, (Color?)v), property);
+
+        public static readonly LookProperty<ShellElement, Color> BackgroundColor = C(nameof(BackgroundColor), static e => e.BackgroundColor, static (e, v) => e with { BackgroundColor = v }, Microsoft.Maui.Controls.Shell.BackgroundColorProperty);
+        public static readonly LookProperty<ShellElement, Color> ForegroundColor = C(nameof(ForegroundColor), static e => e.ForegroundColor, static (e, v) => e with { ForegroundColor = v }, Microsoft.Maui.Controls.Shell.ForegroundColorProperty);
+        public static readonly LookProperty<ShellElement, Color> TitleColor = C(nameof(TitleColor), static e => e.TitleColor, static (e, v) => e with { TitleColor = v }, Microsoft.Maui.Controls.Shell.TitleColorProperty);
+        public static readonly LookProperty<ShellElement, Color> DisabledColor = C(nameof(DisabledColor), static e => e.DisabledColor, static (e, v) => e with { DisabledColor = v }, Microsoft.Maui.Controls.Shell.DisabledColorProperty);
+        public static readonly LookProperty<ShellElement, Color> UnselectedColor = C(nameof(UnselectedColor), static e => e.UnselectedColor, static (e, v) => e with { UnselectedColor = v }, Microsoft.Maui.Controls.Shell.UnselectedColorProperty);
+        public static readonly LookProperty<ShellElement, Color> FlyoutBackgroundColor = C(nameof(FlyoutBackgroundColor), static e => e.FlyoutBackgroundColor, static (e, v) => e with { FlyoutBackgroundColor = v }, Microsoft.Maui.Controls.Shell.FlyoutBackgroundColorProperty);
+        public static readonly LookProperty<ShellElement, Color> TabBarBackgroundColor = C(nameof(TabBarBackgroundColor), static e => e.TabBarBackgroundColor, static (e, v) => e with { TabBarBackgroundColor = v }, Microsoft.Maui.Controls.Shell.TabBarBackgroundColorProperty);
+        public static readonly LookProperty<ShellElement, Color> TabBarForegroundColor = C(nameof(TabBarForegroundColor), static e => e.TabBarForegroundColor, static (e, v) => e with { TabBarForegroundColor = v }, Microsoft.Maui.Controls.Shell.TabBarForegroundColorProperty);
+        public static readonly LookProperty<ShellElement, Color> TabBarTitleColor = C(nameof(TabBarTitleColor), static e => e.TabBarTitleColor, static (e, v) => e with { TabBarTitleColor = v }, Microsoft.Maui.Controls.Shell.TabBarTitleColorProperty);
+        public static readonly LookProperty<ShellElement, Color> TabBarUnselectedColor = C(nameof(TabBarUnselectedColor), static e => e.TabBarUnselectedColor, static (e, v) => e with { TabBarUnselectedColor = v }, Microsoft.Maui.Controls.Shell.TabBarUnselectedColorProperty);
+        public static readonly LookProperty<ShellElement, Color> TabBarDisabledColor = C(nameof(TabBarDisabledColor), static e => e.TabBarDisabledColor, static (e, v) => e with { TabBarDisabledColor = v }, Microsoft.Maui.Controls.Shell.TabBarDisabledColorProperty);
     }
 
     public static class ScrollView
