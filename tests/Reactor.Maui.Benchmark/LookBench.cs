@@ -320,41 +320,51 @@ internal static class MixedBench
             attachGcs = GC.CollectionCount(0) - gcs;
         }
 
-        var baseKeys = Enumerable.Range(0, Suffix).ToArray();
-        var random = new Random(7);
-        var inserted = baseKeys.ToList();
-        foreach (var position in Enumerable.Range(0, 50).Select(_ => random.Next(Suffix)).Order().Reverse())
-            inserted.Insert(position, 10_000 + position * 7 + inserted.Count);
-        var moved = baseKeys.ToList();
-        foreach (var _ in Enumerable.Range(0, 50))
+        // A scenario's keys for a suffix of `count` views and `edits` insertions and moves (the heavier arm scales both).
+        static (int[] Base, int[] Inserted, int[] Moved, int[] Reversed) Keys(int count, int edits)
         {
-            var from = random.Next(moved.Count);
-            var item = moved[from];
-            moved.RemoveAt(from);
-            moved.Insert(random.Next(moved.Count + 1), item);
+            var baseKeys = Enumerable.Range(0, count).ToArray();
+            var random = new Random(7);
+            var inserted = baseKeys.ToList();
+            foreach (var position in Enumerable.Range(0, edits).Select(_ => random.Next(count)).Order().Reverse())
+                inserted.Insert(position, 10_000 + position * 7 + inserted.Count);
+            var moved = baseKeys.ToList();
+            foreach (var _ in Enumerable.Range(0, edits))
+            {
+                var from = random.Next(moved.Count);
+                var item = moved[from];
+                moved.RemoveAt(from);
+                moved.Insert(random.Next(moved.Count + 1), item);
+            }
+            return (baseKeys, [.. inserted], [.. moved], [.. baseKeys.Reverse()]);
         }
-        var reversed = baseKeys.Reverse().ToArray();
-        var scenarios = new (string Name, int[]? Next)[] { ("Mount", null), ("Insert50", [.. inserted]), ("Move50", [.. moved]), ("Reverse", reversed) };
-
-        // Four arms, rotated per iteration (premise 7 is gated like premise 6, in process): `controls` and `controls2`
-        // (the same all-Controls tree twice: the baseline-vs-baseline calibration), `mixed` (the direct prefix with its
-        // bridges) and `heavier` (all-Controls with 10% more views: the positive control the gate must flag).
-        string[][] orders = [["controls", "controls2", "mixed", "heavier"], ["controls2", "mixed", "heavier", "controls"],
-            ["mixed", "heavier", "controls", "controls2"], ["heavier", "controls", "controls2", "mixed"]];
-        var extra = Enumerable.Range(20_000, (Prefix + Suffix) / 10).ToArray();
-        Element ArmTree(string arm, int[] keys) => arm switch
+        var normal = Keys(Suffix, 50);
+        var heavy = Keys(Suffix * 13 / 10, 65);
+        string[] scenarios = ["Mount", "Insert50", "Move50", "Reverse"];
+        static int[]? Next(string scenario, (int[] Base, int[] Inserted, int[] Moved, int[] Reversed) keys) => scenario switch
         {
-            "mixed" => Tree(true, keys),
-            "heavier" => Tree(false, [.. keys, .. extra]),
-            _ => Tree(false, keys),
+            "Insert50" => keys.Inserted,
+            "Move50" => keys.Moved,
+            "Reverse" => keys.Reversed,
+            _ => null,
         };
+
+        // Four arms in a Williams square (each in every position, each following every other; premise 7 is gated like
+        // premise 6, in process): `controls` and `controls2` (the same all-Controls tree twice: the baseline-vs-baseline
+        // calibration), `mixed` (the direct prefix with its bridges) and `heavier` (all-Controls, 30% more views and
+        // edits in every scenario: the positive control the gate must flag).
+        string[][] orders = [["controls", "controls2", "heavier", "mixed"], ["controls2", "mixed", "controls", "heavier"],
+            ["mixed", "heavier", "controls2", "controls"], ["heavier", "controls", "mixed", "controls2"]];
+        Element ArmTree(string arm, int[] keys) => Tree(arm == "mixed", keys);
 
         var results = new Dictionary<string, List<BenchTiming.Sample>>();
         var ops = new Dictionary<string, string>();
         for (var iteration = 0; iteration < warmup + measured; iteration++)
-            foreach (var (name, next) in scenarios)
+            foreach (var name in scenarios)
                 foreach (var arm in orders[iteration % orders.Length])
                 {
+                    var keys = arm == "heavier" ? heavy : normal;
+                    var (baseKeys, next) = (keys.Base, Next(name, keys));
                     status.Text = $"mixed {iteration + 1}/{warmup + measured}: {name}";
                     // Every arm on the direct registry, so the comparison isolates the bridges: the all-Controls arms'
                     // prefix is Controls views (a no-op Configure), the mixed arm's direct views.
