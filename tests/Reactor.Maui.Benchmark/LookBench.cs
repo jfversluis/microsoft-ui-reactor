@@ -15,7 +15,8 @@ namespace Reactor.Maui.Benchmark;
 /// <summary>Shared timing for the look and mixed-layout benchmarks (spec 071 §2.14 premises 6 and 7).</summary>
 internal static class BenchTiming
 {
-    public sealed record Sample(double RenderMs, double LayoutMs, long AllocatedBytes, long RenderAllocatedBytes = 0);
+    /// <summary>One measurement; <paramref name="First"/> says whether it ran first in its interleaved pair.</summary>
+    public sealed record Sample(double RenderMs, double LayoutMs, long AllocatedBytes, long RenderAllocatedBytes = 0, bool? First = null);
 
     public static Size Layout(Grid host, Size bounds)
     {
@@ -58,12 +59,24 @@ internal static class BenchTiming
 
     public static object Summary(IReadOnlyList<Sample> samples) => new
     {
-        renderMs = Median(samples.Select(s => s.RenderMs)),
-        layoutMs = Median(samples.Select(s => s.LayoutMs)),
-        allocatedKB = Median(samples.Select(s => (double)s.AllocatedBytes)) / 1024,
-        renderAllocatedKB = Median(samples.Select(s => (double)s.RenderAllocatedBytes)) / 1024,
-        samples = samples.Select(s => $"{s.RenderMs:F1}+{s.LayoutMs:F1}/{s.AllocatedBytes / 1024}KB").ToArray(),
+        renderMs = Balanced(samples, s => s.RenderMs),
+        layoutMs = Balanced(samples, s => s.LayoutMs),
+        allocatedKB = Balanced(samples, s => s.AllocatedBytes) / 1024,
+        renderAllocatedKB = Balanced(samples, s => s.RenderAllocatedBytes) / 1024,
+        samples = samples.Select(s => $"{(s.First switch { true => "1:", false => "2:", null => "" })}{s.RenderMs:F1}+{s.LayoutMs:F1}/{s.AllocatedBytes / 1024}KB").ToArray(),
     };
+
+    /// <summary>
+    /// The median, or for interleaved pairs the mean of the medians in each position: attaching on Mac Catalyst
+    /// allocates a position-dependent amount (UIKit and MAUI state, present at 1a8d88c6 with no direct view), and
+    /// the pairs alternate their order, so balancing the positions cancels it.
+    /// </summary>
+    private static double Balanced(IReadOnlyList<Sample> samples, Func<Sample, double> metric)
+    {
+        var first = samples.Where(s => s.First == true).Select(metric).ToList();
+        var second = samples.Where(s => s.First == false).Select(metric).ToList();
+        return first.Count > 0 && second.Count > 0 ? (Median(first) + Median(second)) / 2 : Median(samples.Select(metric));
+    }
 
     public static int Iterations(string name, int fallback) =>
         int.TryParse(Environment.GetEnvironmentVariable(name), out var value) ? value : fallback;
@@ -131,6 +144,15 @@ internal static class LookBench
                     foreach (var literal in iteration % 2 == 0 ? new[] { false, true } : [true, false])
                     {
                         status.Text = $"look {iteration + 1}/{warmup + measured}: {registryName} {scenario} {(literal ? "literal" : "styled")}";
+                        if (scenario == "Mount")
+                        {
+                            // As the mixed benchmark: an identical unmeasured mount first (MixedBench.RunAsync).
+                            var warm = new ReactorRoot(registry(), new BenchTiming.ImmediateScheduler(), SetRoot);
+                            warm.Render(Tree(literal, 0, false));
+                            BenchTiming.Layout(host, bounds);
+                            warm.Unmount();
+                            await Task.Delay(200);
+                        }
                         var root = new ReactorRoot(registry(), new BenchTiming.ImmediateScheduler(), SetRoot);
                         if (scenario != "Mount")
                         {
@@ -138,7 +160,7 @@ internal static class LookBench
                             BenchTiming.Layout(host, bounds);
                         }
                         var next = scenario switch { "Mount" => Tree(literal, 0, false), "UpdateAll" => Tree(literal, 1, false), _ => Tree(literal, 0, true) };
-                        var sample = await BenchTiming.Time(host, bounds, () => root.Render(next));
+                        var sample = await BenchTiming.Time(host, bounds, () => root.Render(next)) with { First = (iteration % 2 == 0) != literal };
                         root.Unmount();
                         await Task.Delay(200);
                         if (iteration < warmup) continue;
@@ -241,20 +263,61 @@ internal static class MixedBench
         return VStack([.. children]).Set<VStackElement, VerticalStackLayout>(static _ => { });
     }
 
+    /// <summary>Premise 7's diagnostic: one tree mounted repeatedly, to separate per-mount from amortized costs.</summary>
+    public static async Task RepeatAsync(Grid host, Label status, Action<string> emit)
+    {
+        // REACTOR_BENCH_INJECT_NS doubles as this diagnostic's switch: "nohook" skips the command hook, "controls"
+        // declares the prefix as Controls views.
+        var variant = Environment.GetEnvironmentVariable("REACTOR_BENCH_INJECT_NS");
+        if (variant != "nohook") Hook();
+        await Task.Delay(500);
+        var bounds = new Size(host.Width > 0 ? host.Width : 400, host.Height > 0 ? host.Height : 800);
+        var mixed = Prefix > 0 && variant != "controls";
+        var keys = Enumerable.Range(0, Suffix).ToArray();
+        for (var i = 0; i < BenchTiming.Iterations("REACTOR_BENCH_MEASURED", 16); i++)
+        {
+            status.Text = $"repeat {i}";
+            long attachStart = 0, attachEnd = 0;
+            var root = new ReactorRoot(DirectHandlers.CreateRegistry(), new BenchTiming.ImmediateScheduler(), native =>
+            {
+                attachStart = GC.GetAllocatedBytesForCurrentThread();
+                host.Clear();
+                if (native is not null) host.Add((IView)native);
+                attachEnd = GC.GetAllocatedBytesForCurrentThread();
+            });
+            var tree = Tree(mixed, keys);
+            await BenchTiming.Quiesce();
+            var start = GC.GetAllocatedBytesForCurrentThread();
+            root.Render(tree);
+            var end = GC.GetAllocatedBytesForCurrentThread();
+            BenchTiming.Layout(host, bounds);
+            emit($"REACTOR_BENCH_NOTE repeat {i} prefix {Prefix}: before {(attachStart - start) / 1024} KB, attach {(attachEnd - attachStart) / 1024} KB, after {(end - attachEnd) / 1024} KB");
+            root.Unmount();
+            await Task.Delay(200);
+        }
+        emit("REACTOR_BENCH_DONE");
+    }
+
     public static async Task RunAsync(Grid host, Label status, Action<string> emit)
     {
         Hook();
+        emit($"REACTOR_BENCH_NOTE mixed prefix {Prefix}");
         await Task.Delay(500);
         var bounds = new Size(host.Width > 0 ? host.Width : 400, host.Height > 0 ? host.Height : 800);
         var warmup = BenchTiming.Iterations("REACTOR_BENCH_WARMUP", 2);
         var measured = BenchTiming.Iterations("REACTOR_BENCH_MEASURED", 7);
-        long attachBytes = 0;
+        long attachBytes = 0, attachTotal = 0;
+        int attachGcs = 0;
         void SetRoot(object? native)
         {
+            var gcs = GC.CollectionCount(0);
+            var total = GC.GetTotalAllocatedBytes(true);
             var before = GC.GetAllocatedBytesForCurrentThread();
             host.Clear();
             if (native is not null) host.Add((IView)native);
             attachBytes = GC.GetAllocatedBytesForCurrentThread() - before;
+            attachTotal = GC.GetTotalAllocatedBytes(true) - total;
+            attachGcs = GC.CollectionCount(0) - gcs;
         }
 
         var baseKeys = Enumerable.Range(0, Suffix).ToArray();
@@ -280,9 +343,20 @@ internal static class MixedBench
                 foreach (var mixed in iteration % 2 == 0 ? new[] { false, true } : [true, false])
                 {
                     var arm = mixed ? "mixed" : "controls";
-                    status.Text = $"mixed {iteration + 1}/{warmup + measured}: {name} {arm}";
+                    status.Text = $"mixed {iteration + 1}/{warmup + measured}: {name}";
                     // Both arms on the direct registry, so the comparison isolates the bridges: the all-Controls arm's
                     // prefix is Controls views (a no-op Configure), the mixed arm's direct views.
+                    if (next is null)
+                    {
+                        // Attaching to the host allocates a sequence-dependent amount on Mac Catalyst (UIKit and MAUI
+                        // state that alternates between a few values, present at 1a8d88c6 and with no direct view at
+                        // all): an identical unmeasured mount first puts each arm in the same state.
+                        var warm = new ReactorRoot(DirectHandlers.CreateRegistry(), new BenchTiming.ImmediateScheduler(), SetRoot);
+                        warm.Render(Tree(mixed, baseKeys));
+                        BenchTiming.Layout(host, bounds);
+                        warm.Unmount();
+                        await Task.Delay(200);
+                    }
                     var root = new ReactorRoot(DirectHandlers.CreateRegistry(), new BenchTiming.ImmediateScheduler(), SetRoot);
                     if (next is not null)
                     {
@@ -290,9 +364,9 @@ internal static class MixedBench
                         BenchTiming.Layout(host, bounds);
                     }
                     Ops.Clear();
-                    var sample = await BenchTiming.Time(host, bounds, () => root.Render(Tree(mixed, next ?? baseKeys)));
+                    var sample = await BenchTiming.Time(host, bounds, () => root.Render(Tree(mixed, next ?? baseKeys))) with { First = (iteration % 2 == 0) != mixed };
                     var counted = Ops.ToList();
-                    if (name == "Mount" && iteration >= warmup) emit($"REACTOR_BENCH_NOTE mount {arm}: attach {attachBytes / 1024} KB of render {sample.RenderAllocatedBytes / 1024} KB");
+                    if (name == "Mount" && iteration >= warmup) emit($"REACTOR_BENCH_NOTE mount {arm} ({(sample.First == true ? "first" : "second")} in its pair): attach {attachBytes / 1024} KB (process {attachTotal / 1024} KB, gen0 GCs {attachGcs}) of render {sample.RenderAllocatedBytes / 1024} KB");
                     root.Unmount();
                     await Task.Delay(200);
                     if (iteration < warmup) continue;

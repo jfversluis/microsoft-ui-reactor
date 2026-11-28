@@ -58,6 +58,9 @@ public sealed class BenchmarkPage : ContentPage
                     case "mixed":
                         await MixedBench.RunAsync(_host, _status, Emit);
                         break;
+                    case "repeat":
+                        await MixedBench.RepeatAsync(_host, _status, Emit);
+                        break;
                     case "probe":
                         await ProbeBench.RunAsync(_host, _status, Emit);
                         break;

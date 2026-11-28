@@ -53,7 +53,7 @@ case "$platform" in
     app="$(ls -d "$here"/bin/Release/net11.0-ios/iossimulator-"$arch"/*.app | head -1)"
     xcrun simctl install "$device" "$app"
     SIMCTL_CHILD_REACTOR_BENCH_MODE="${REACTOR_BENCH_MODE:-}" SIMCTL_CHILD_REACTOR_BENCH_WARMUP="${REACTOR_BENCH_WARMUP:-}" \
-      SIMCTL_CHILD_REACTOR_BENCH_MEASURED="${REACTOR_BENCH_MEASURED:-}" SIMCTL_CHILD_REACTOR_BENCH_INJECT_NS="${REACTOR_BENCH_INJECT_NS:-}" xcrun simctl launch --console-pty --terminate-running-process "$device" "$app_id" > "$log" 2>&1 &
+      SIMCTL_CHILD_REACTOR_BENCH_MEASURED="${REACTOR_BENCH_MEASURED:-}" SIMCTL_CHILD_REACTOR_BENCH_INJECT_NS="${REACTOR_BENCH_INJECT_NS:-}" SIMCTL_CHILD_REACTOR_BENCH_PREFIX="${REACTOR_BENCH_PREFIX:-}" xcrun simctl launch --console-pty --terminate-running-process "$device" "$app_id" > "$log" 2>&1 &
     launcher=$!
     deadline=$((SECONDS + timeout_seconds))
     until grep -qE "REACTOR_BENCH_(DONE|ERROR)" "$log" 2>/dev/null || (( SECONDS > deadline )); do sleep 5; done
@@ -75,7 +75,8 @@ case "$platform" in
     "${adb_cmd[@]}" logcat -c
     "${adb_cmd[@]}" shell am start -n "$activity" ${REACTOR_BENCH_MODE:+-e REACTOR_BENCH_MODE "$REACTOR_BENCH_MODE"} \
       ${REACTOR_BENCH_WARMUP:+-e REACTOR_BENCH_WARMUP "$REACTOR_BENCH_WARMUP"} ${REACTOR_BENCH_MEASURED:+-e REACTOR_BENCH_MEASURED "$REACTOR_BENCH_MEASURED"} \
-      ${REACTOR_BENCH_INJECT_NS:+-e REACTOR_BENCH_INJECT_NS "$REACTOR_BENCH_INJECT_NS"} > /dev/null
+      ${REACTOR_BENCH_INJECT_NS:+-e REACTOR_BENCH_INJECT_NS "$REACTOR_BENCH_INJECT_NS"} \
+      ${REACTOR_BENCH_PREFIX:+-e REACTOR_BENCH_PREFIX "$REACTOR_BENCH_PREFIX"} > /dev/null
     deadline=$((SECONDS + timeout_seconds))
     until "${adb_cmd[@]}" logcat -d -s DOTNET:I | grep -qE "REACTOR_BENCH_(DONE|ERROR)" || (( SECONDS > deadline )); do sleep 10; done
     "${adb_cmd[@]}" logcat -d -s DOTNET:I > "$log"
