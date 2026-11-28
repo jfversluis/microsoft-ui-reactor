@@ -74,4 +74,32 @@ public sealed class ProjectionCopyTests : IDisposable
         Host(true).Render(Tree(0, styled: true));
         Assert.Equal(Rows, Look.ModifierCopies - before);
     }
+
+    // Beyond the copy, a projection allocates nothing: style literals and theme values of value types (a font size, an
+    // opacity) are boxed once, when the entry or the element is made, not per render.
+    [Fact]
+    public void CollectingAStyledThemedHostsValues_AllocatesNothing()
+    {
+        var opacity = AppThemeValue.Of(1.0, 0.5);
+        var entry = new StyleEntry(typeof(LabelElement),
+            Label("").FontSize(14).Themed(LookProperties.View.Opacity, opacity),
+            Label("").CharacterSpacing(2).Themed(LookProperties.Text.FontSize, AppThemeValue.Of(10.0, 12.0)));
+        var declared = Label("x").Themed(LookProperties.Text.CharacterSpacing, AppThemeValue.Of(1.0, 3.0));
+        var into = new List<(LookProperty Property, object? Value)>();
+        Look.Collect(declared, entry, true, AppTheme.Dark, into);
+
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        for (var i = 0; i < 100; i++)
+        {
+            Look.Collect(declared, entry, true, AppTheme.Dark, into);
+            Look.Collect(declared, entry, false, AppTheme.Light, into);
+        }
+        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+
+        // Positive control: the values arrive (five in the disabled pass: the binding, two style values, two variant values).
+        Look.Collect(declared, entry, true, AppTheme.Dark, into);
+        Assert.Equal(5, into.Count);
+        Assert.Contains(into, a => ReferenceEquals(a.Property, LookProperties.View.Opacity) && Equals(a.Value, 0.5));
+        Assert.Equal(0, allocated);
+    }
 }

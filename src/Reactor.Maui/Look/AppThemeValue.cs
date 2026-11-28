@@ -34,7 +34,32 @@ internal sealed class LookBindings : IReadOnlyDictionary<LookProperty, object>, 
 {
     private readonly KeyValuePair<LookProperty, object>[] _entries;
 
-    private LookBindings(KeyValuePair<LookProperty, object>[] entries) => _entries = entries;
+    // Each binding's two values, boxed once here (the element is built outside a render), so a projection that reads
+    // a value-type binding allocates nothing (spec 071 §2.14 premise 6 (ii)).
+    private readonly (object? Light, object? Dark)[] _values;
+
+    private LookBindings(KeyValuePair<LookProperty, object>[] entries)
+    {
+        _entries = entries;
+        _values = new (object?, object?)[entries.Length];
+        for (var i = 0; i < entries.Length; i++)
+        {
+            var value = (IAppThemeValue)entries[i].Value;
+            _values[i] = (value.For(AppTheme.Light), value.For(AppTheme.Dark));
+        }
+    }
+
+    internal LookProperty KeyAt(int index) => _entries[index].Key;
+
+    /// <summary>The binding at <paramref name="index"/> resolved for <paramref name="theme"/>, boxed once.</summary>
+    internal object? ValueAt(int index, AppTheme theme) => theme == AppTheme.Dark ? _values[index].Dark : _values[index].Light;
+
+    internal int IndexOf(LookProperty property)
+    {
+        for (var i = 0; i < _entries.Length; i++)
+            if (ReferenceEquals(_entries[i].Key, property)) return i;
+        return -1;
+    }
 
     /// <summary>Binds <paramref name="property"/>, replacing an earlier binding of it.</summary>
     public static LookBindings With(IReadOnlyDictionary<LookProperty, object>? bindings, LookProperty property, object value)

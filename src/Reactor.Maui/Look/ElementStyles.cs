@@ -47,6 +47,7 @@ internal sealed class StyleEntry
         Style = style;
         Disabled = disabled;
         Setters = SettersOf(type, style);
+        SetterValues = ValuesOf(style, Setters);
         if (disabled is null) return;
         var variant = SettersOf(type, disabled);
         if (variant.Contains(LookProperties.View.IsEnabled))
@@ -56,6 +57,7 @@ internal sealed class StyleEntry
                 $"The Disabled variant of the {type.Name} style sets IsEnabled; it is ignored (a Disabled variant applies while the element is disabled, so it can't change that).");
         }
         DisabledSetters = variant;
+        DisabledValues = ValuesOf(disabled, variant);
     }
 
     public ViewElement Style { get; }
@@ -63,8 +65,21 @@ internal sealed class StyleEntry
     public LookProperty[] Setters { get; }
     public LookProperty[] DisabledSetters { get; } = [];
 
+    /// <summary>
+    /// Each setter's value per theme, boxed once when the entry is made, and whether it is a binding (so the host is
+    /// themed): a projection reads them without allocating (spec 071 §2.14 premise 6 (ii)).
+    /// </summary>
+    public (object? Light, object? Dark, bool Themed)[] SetterValues { get; }
+    public (object? Light, object? Dark, bool Themed)[] DisabledValues { get; } = [];
+
     /// <summary>Whether a value of the entry (style or variant) is theme-bound, so a theme change can change it.</summary>
     public bool Themed => Style.ThemeBindings is { Count: > 0 } || Disabled?.ThemeBindings is { Count: > 0 };
+
+    // A style's value of a property it sets: its literal, else its binding resolved.
+    private static (object?, object?, bool)[] ValuesOf(Element source, LookProperty[] setters) =>
+        [.. setters.Select(p => p.IsSet(source)
+            ? (p.Get(source), p.Get(source), false)
+            : (((IAppThemeValue)source.ThemeBindings![p]).For(AppTheme.Light), ((IAppThemeValue)source.ThemeBindings![p]).For(AppTheme.Dark), true))];
 
     private static LookProperty[] SettersOf(Type type, Element source) =>
         [.. LookProperties.For(type).Where(p => p.IsSet(source) || source.ThemeBindings?.ContainsKey(p) == true)];

@@ -144,23 +144,33 @@ internal static class Look
         var themed = false;
         var bindings = declared.ThemeBindings;
         if (entry is null && bindings is not { Count: > 0 }) return false;
-        if (bindings is { Count: > 0 })
-            foreach (var (property, value) in bindings)
+        var bound = bindings as LookBindings;
+        if (bound is not null)
+            for (var i = 0; i < bound.Count; i++)
             {
+                var property = bound.KeyAt(i);
                 // A declared literal hides its binding (rule 1).
                 if (!property.Applies(declared) || property.IsSet(declared)) continue;
                 themed = true;
-                into.Add((property, ((IAppThemeValue)value).For(theme)));
+                into.Add((property, bound.ValueAt(i, theme)));
             }
         if (entry is null) return themed;
-        foreach (var property in entry.Setters)
+        var dark = theme == AppTheme.Dark;
+        for (var i = 0; i < entry.Setters.Length; i++)
         {
-            if (property.IsSet(declared) || bindings?.ContainsKey(property) == true) continue;
-            into.Add((property, ValueOf(entry.Style, property, theme, ref themed)));
+            var property = entry.Setters[i];
+            if (property.IsSet(declared) || (bound is not null && bound.IndexOf(property) >= 0)) continue;
+            var (light, darkValue, isBinding) = entry.SetterValues[i];
+            themed |= isBinding;
+            into.Add((property, dark ? darkValue : light));
         }
-        if (disabled && entry.Disabled is { } variant)
-            foreach (var property in entry.DisabledSetters)
-                into.Add((property, ValueOf(variant, property, theme, ref themed)));
+        if (disabled && entry.Disabled is not null)
+            for (var i = 0; i < entry.DisabledSetters.Length; i++)
+            {
+                var (light, darkValue, isBinding) = entry.DisabledValues[i];
+                themed |= isBinding;
+                into.Add((entry.DisabledSetters[i], dark ? darkValue : light));
+            }
         return themed;
     }
 
@@ -170,13 +180,6 @@ internal static class Look
     /// <summary>Copies of a host's <see cref="ViewModifiers"/> made by projections on this thread, counted apart.</summary>
     [ThreadStatic] internal static int ModifierCopies;
 
-    // A style's (or variant's) value of a property it sets: its literal, else its binding resolved.
-    private static object? ValueOf(Element source, LookProperty property, AppTheme theme, ref bool themed)
-    {
-        if (property.IsSet(source)) return property.Get(source);
-        themed = true;
-        return ((IAppThemeValue)source.ThemeBindings![property]).For(theme);
-    }
 
     /// <summary>Called for each primary patch write to a Controls view (spec 071 §2.13's write counts); for tests.</summary>
     internal static Action<object, LookProperty>? PatchWritten { get; set; }
