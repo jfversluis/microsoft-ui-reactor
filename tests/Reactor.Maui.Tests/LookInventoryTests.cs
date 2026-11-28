@@ -158,8 +158,9 @@ public sealed class LookInventoryTests
         if (type == typeof(int)) return (2, 3);
         if (type == typeof(bool)) return (false, true);
         if (type == typeof(string)) return ("A", "B");
-        if (type == typeof(Thickness)) return (new Thickness(1), new Thickness(2));
-        if (type == typeof(CornerRadius)) return (new CornerRadius(1), new CornerRadius(2));
+        // Non-uniform, so a writer that drops a side shows.
+        if (type == typeof(Thickness)) return (new Thickness(1, 2, 3, 4), new Thickness(5, 6, 7, 8));
+        if (type == typeof(CornerRadius)) return (new CornerRadius(1, 2, 3, 4), new CornerRadius(5, 6, 7, 8));
         if (type == typeof(LayoutOptions)) return (LayoutOptions.End, LayoutOptions.Center);
         if (type == typeof(Brush)) return (new SolidColorBrush(Colors.Red), new SolidColorBrush(Colors.Blue));
         if (type == typeof(Shadow)) return (new Shadow { Radius = 1 }, new Shadow { Radius = 2 });
