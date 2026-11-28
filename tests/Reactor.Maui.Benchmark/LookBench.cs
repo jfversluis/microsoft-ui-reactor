@@ -51,6 +51,20 @@ internal static class BenchTiming
             GC.GetAllocatedBytesForCurrentThread() - allocated, renderAllocated);
     }
 
+    /// <summary>
+    /// How many times each arm's measurement repeats within an iteration, keeping the fastest render and layout and the
+    /// smallest allocation (spec 071 §2.14: a single run lands on one of the platform's timing modes).
+    /// </summary>
+    public static int Repeats => Iterations("REACTOR_BENCH_REPEAT", 3);
+
+    public static Sample Fastest(Sample? best, Sample next) => best is null ? next : best with
+    {
+        RenderMs = Math.Min(best.RenderMs, next.RenderMs),
+        LayoutMs = Math.Min(best.LayoutMs, next.LayoutMs),
+        AllocatedBytes = Math.Min(best.AllocatedBytes, next.AllocatedBytes),
+        RenderAllocatedBytes = Math.Min(best.RenderAllocatedBytes, next.RenderAllocatedBytes),
+    };
+
     public static double Median(IEnumerable<double> values)
     {
         var sorted = values.Order().ToArray();
@@ -144,14 +158,17 @@ internal static class LookBench
                     foreach (var literal in iteration % 2 == 0 ? new[] { false, true } : [true, false])
                     {
                         status.Text = $"look {iteration + 1}/{warmup + measured}: {registryName} {scenario} {(literal ? "literal" : "styled")}";
-                        if (scenario == "Mount")
+                        BenchTiming.Sample? sample = null;
+                        for (var repeat = 0; repeat < BenchTiming.Repeats; repeat++)
                         {
-                            // As the mixed benchmark: an identical unmeasured mount first (MixedBench.RunAsync).
-                            var warm = new ReactorRoot(registry(), new BenchTiming.ImmediateScheduler(), SetRoot);
-                            warm.Render(Tree(literal, 0, false));
-                            BenchTiming.Layout(host, bounds);
-                            warm.Unmount();
-                            await Task.Delay(200);
+                            if (scenario == "Mount")
+                            {
+                                // As the mixed benchmark: an identical unmeasured mount first (MixedBench.RunAsync).
+                                var warm = new ReactorRoot(registry(), new BenchTiming.ImmediateScheduler(), SetRoot);
+                                warm.Render(Tree(literal, 0, false));
+                                BenchTiming.Layout(host, bounds);
+                                warm.Unmount();
+                                await Task.Delay(200);
                         }
                         var root = new ReactorRoot(registry(), new BenchTiming.ImmediateScheduler(), SetRoot);
                         if (scenario != "Mount")
@@ -160,13 +177,14 @@ internal static class LookBench
                             BenchTiming.Layout(host, bounds);
                         }
                         var next = scenario switch { "Mount" => Tree(literal, 0, false), "UpdateAll" => Tree(literal, 1, false), _ => Tree(literal, 0, true) };
-                        var sample = await BenchTiming.Time(host, bounds, () => root.Render(next)) with { First = (iteration % 2 == 0) != literal };
+                        sample = BenchTiming.Fastest(sample, await BenchTiming.Time(host, bounds, () => root.Render(next)) with { First = (iteration % 2 == 0) != literal });
                         root.Unmount();
                         await Task.Delay(200);
+                        }
                         if (iteration < warmup) continue;
                         var key = $"{registryName}/{scenario}/{(literal ? "literal" : "styled")}";
                         if (!results.TryGetValue(key, out var list)) results[key] = list = [];
-                        list.Add(sample);
+                        list.Add(sample!);
                     }
         foreach (var (key, samples) in results)
             emit($"REACTOR_BENCH_RESULT {JsonSerializer.Serialize(new Dictionary<string, object> { ["leg"] = "styled", ["key"] = key, ["summary"] = BenchTiming.Summary(samples) })}");
@@ -369,16 +387,20 @@ internal static class MixedBench
                     status.Text = $"mixed {iteration + 1}/{warmup + measured}: {name}";
                     // Every arm on the direct registry, so the comparison isolates the bridges: the all-Controls arms'
                     // prefix is Controls views (a no-op Configure), the mixed arm's direct views.
-                    if (next is null)
+                    BenchTiming.Sample? sample = null;
+                    var counted = new List<(string Op, int Index)>();
+                    for (var repeat = 0; repeat < BenchTiming.Repeats; repeat++)
                     {
-                        // Attaching to the host allocates a sequence-dependent amount on Mac Catalyst (UIKit and MAUI
-                        // state that alternates between a few values, present at 1a8d88c6 and with no direct view at
-                        // all): an identical unmeasured mount first puts each arm in the same state.
-                        var warm = new ReactorRoot(DirectHandlers.CreateRegistry(), new BenchTiming.ImmediateScheduler(), SetRoot);
-                        warm.Render(ArmTree(arm, baseKeys));
-                        BenchTiming.Layout(host, bounds);
-                        warm.Unmount();
-                        await Task.Delay(200);
+                        if (next is null)
+                        {
+                            // Attaching to the host allocates a sequence-dependent amount on Mac Catalyst (UIKit and MAUI
+                            // state that alternates between a few values, present at 1a8d88c6 and with no direct view at
+                            // all): an identical unmeasured mount first puts each arm in the same state.
+                            var warm = new ReactorRoot(DirectHandlers.CreateRegistry(), new BenchTiming.ImmediateScheduler(), SetRoot);
+                            warm.Render(ArmTree(arm, baseKeys));
+                            BenchTiming.Layout(host, bounds);
+                            warm.Unmount();
+                            await Task.Delay(200);
                     }
                     var root = new ReactorRoot(DirectHandlers.CreateRegistry(), new BenchTiming.ImmediateScheduler(), SetRoot);
                     if (next is not null)
@@ -387,15 +409,17 @@ internal static class MixedBench
                         BenchTiming.Layout(host, bounds);
                     }
                     Ops.Clear();
-                    var sample = await BenchTiming.Time(host, bounds, () => root.Render(ArmTree(arm, next ?? baseKeys)));
-                    var counted = Ops.ToList();
-                    if (name == "Mount" && iteration >= warmup) emit($"REACTOR_BENCH_NOTE mount {arm}: attach {attachBytes / 1024} KB (process {attachTotal / 1024} KB, gen0 GCs {attachGcs}) of render {sample.RenderAllocatedBytes / 1024} KB");
+                    var run = await BenchTiming.Time(host, bounds, () => root.Render(ArmTree(arm, next ?? baseKeys)));
+                    sample = BenchTiming.Fastest(sample, run);
+                    counted = Ops.ToList();
+                    if (name == "Mount" && iteration >= warmup) emit($"REACTOR_BENCH_NOTE mount {arm}: attach {attachBytes / 1024} KB (process {attachTotal / 1024} KB, gen0 GCs {attachGcs}) of render {run.RenderAllocatedBytes / 1024} KB");
                     root.Unmount();
                     await Task.Delay(200);
+                    }
                     if (iteration < warmup) continue;
                     var key = $"{name}/{arm}";
                     if (!results.TryGetValue(key, out var list)) results[key] = list = [];
-                    list.Add(sample);
+                    list.Add(sample!);
                     // Native operations on the layout: the multiset of commands, and the most any index was inserted at.
                     var maxTouches = counted.Where(o => o.Op == "Insert").GroupBy(o => o.Index).Select(g => g.Count()).DefaultIfEmpty(0).Max();
                     ops[key] = $"{string.Join(",", counted.GroupBy(o => o.Op).OrderBy(g => g.Key).Select(g => $"{g.Key}:{g.Count()}"))};maxInsertsAtOneIndex:{maxTouches}";

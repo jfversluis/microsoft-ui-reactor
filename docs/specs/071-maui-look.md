@@ -1735,9 +1735,40 @@ Hard premises, characterized first in the implementation; if one fails on a devi
      switch) sized at three times the tolerance plus the calibrated noise must fail the gate, so a failure is
      never marginal; and baseline against baseline must pass it (no false failure). Without both, the gate's
      power is unproven and it doesn't pass.
+   - **Rule 1, a repeated miss (review decision after the first runs).** A metric fails a premise only if it
+     misses in two independent runs, as /perf's "flagged twice" rule; the tolerance stays max(3%, 2× noise). A
+     single miss triggers exactly one rerun of that leg. The same rule applies to the baseline-vs-baseline
+     control, which must not show a repeated miss. Every single miss is reported with its rerun value. (Each
+     run tests 24 metrics for this premise and 12 for premise 7 at about a 5% level each, so a stray miss in the
+     candidate or the control is expected with no change at all; the first Mac and iPhone runs showed such
+     misses that didn't recur, e.g. UpdateOne/controls render +21.6% in one run and −15.5% in the next.)
+   - **Measurement fixes (review decision; each fixes a demonstrated defect, §2.18.6):**
+     - *A balanced order.* Quadruplets B, C, B2, X run as a Williams square. Evidence: a cyclic rotation put B
+       right after the injected arm in every quadruplet, a carryover that favors the candidate.
+     - *Allocations by each arm's minimum.* Evidence: allocations are deterministic except for additive steps
+       that land on any arm (Mac Catalyst's attach state, 3,179/3,339/3,499 KB for the same tree, also at
+       `1a8d88c6` and with identical arms; Mono's 2,560 KB chunks), which inflated the paired medians and
+       failed the baseline-vs-baseline control.
+     - *UpdateOne as the fastest of three runs per launch, in both builds.* Evidence: a single 10 ms UpdateOne
+       lands on one of two timing modes a third apart, in every arm including the baseline's repeat, so its
+       median swung ±35% between runs and the control failed.
+     - *A seeded random arm order for the in-process mixed benchmark.* Evidence: a fixed square put the mixed
+       arm on the expensive side of the Mac attach step in all nine iterations (+4.9% by floor, never the
+       cheap side), which the control caught.
+     - *Each in-process arm's sample the fastest of three runs* (mixed and look benchmarks; every arm, both
+       baseline copies included). Evidence: on iPhone the all-Controls tree's Reverse render was bimodal in every
+       arm (about 105–117 ms or 128 ms, the calibration copy too), and the baseline-vs-baseline control missed on
+       it in both runs (rule 1); the injected-overhead control still fails the gate afterwards.
+   - **Standing pre-approval (review decision).** A further measurement change needs no review if it applies
+     identically to every arm, a demonstrated defect justifies it (shown by the baseline-vs-baseline control or a
+     positive or negative control), and the injected-overhead control still fails the gate afterwards; each is
+     documented here with its evidence.
    - **Unstyled, unthemed tree:** each metric within tolerance of the baseline.
    - **Styled and themed tree** (an app-wide `ElementStyles` for Label and Button with themed colors) against
-     the same visuals declared as literals: render and allocations within 10%, layout within tolerance.
+     the same visuals declared as literals (restated, §2.18.6): render within 10%; allocations bounded at one
+     element copy (and one modifier copy) per styled or themed host per render, none for an unstyled host, none
+     when nothing that decides the projection changed, by the copy-counting tests; the residual reported;
+     layout within tolerance.
    - **A theme switch** of the styled tree: lands in MAUI's frame; its time within 1.2× MAUI's own
      `AppThemeBinding` switch over the same views (§2.1's cost probe).
    - **Android's resolver cold:** at most 5 ms added to the first switch's pass, 1 ms warm, per window.
@@ -1747,7 +1778,11 @@ Hard premises, characterized first in the implementation; if one fails on a devi
    500. Against the same edits on an all-Controls layout: native child operations equal (counted), each
    affected position touched at most once per sync, no unaffected sibling removed or detached, and render,
    layout and allocations within tolerance; mounting with bridges within tolerance of mounting without them
-   (§2.1.9 measured S2 ≈ bare).
+   (§2.1.9 measured S2 ≈ bare). As built, in process: four arms per iteration in a seeded random order (the
+   all-Controls tree twice for the calibration, the mixed tree, and an all-Controls tree 30% heavier in every
+   scenario as the positive control; injected overhead has no path into a bridge), under rule 1. A repeated
+   layout miss gets a `1a8d88c6` arm (old anchoring, no bridges) to separate direct views' measure cost from the
+   bridges'; only a difference that belongs to direct views is accepted.
 8. **The bridge topology (H1, H2, K1, K3).** Through Reactor's own bridges on stock layouts, on all four devices:
    - **Enumeration:** every slot once in slot order, each node's parent its enumerator, and normalized to real
      views once.
