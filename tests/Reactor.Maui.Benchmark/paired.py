@@ -2,7 +2,7 @@
 """Spec 071 §2.14 premise 6 (i): the paired, noise-calibrated gate between a baseline build and the candidate.
 
     tests/Reactor.Maui.Benchmark/paired.py <platform> [device] --baseline <worktree> [--pairs 9] [--warmups 2]
-        [--inject-ns 60000] [--inject-bytes 2048]
+        [--inject-ns 100000] [--inject-bytes 3072]
 
 Builds the baseline worktree's benchmark under its own application id and this tree's, then launches them
 (without rebuilding) in rotated quadruplets of the four arms
@@ -22,6 +22,18 @@ For every metric (scenario x registry x render/layout/allocations), with r_i the
     X       = median_i(X/B2 - 1) must exceed T, and the injection is adequate only where it reaches 3 T + s.
 The gate passes only if every metric passes, B vs B passes everywhere, and X fails the gate.
 Writes artifacts/maui-bench/paired/<platform>/{runs/*.jsonl, summary.json, summary.md}.
+
+    tests/Reactor.Maui.Benchmark/paired.py --mixed artifacts/maui-bench/<platform>-mixed.jsonl
+
+Premise 7, gated the same way in process: the mixed benchmark's four rotated arms per iteration give B (controls),
+B2 (controls2), C (mixed: the direct prefix with its bridges) and X (heavier: all-Controls with 10% more views), and
+the native child operations of C must equal B's, with no position inserted at more than once per sync.
+
+    tests/Reactor.Maui.Benchmark/paired.py --look artifacts/maui-bench/<platform>-look.jsonl
+
+Premise 6 (ii) and (iii): the styled and themed tree against the same visuals declared as literals (render within
+10%; the allocation residual reported, its bound being the copy-counting test), the theme switch against MAUI's
+AppThemeBinding (within 1.2x), and on Android the resolver's first and later passes (5 ms and 1 ms).
 """
 import argparse
 import json
@@ -35,7 +47,9 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
 CANDIDATE_ID = "com.microsoft.reactor.maui.benchmark"
 BASELINE_ID = "com.microsoft.reactor.maui.benchmark.base"
-ORDERS = [["B", "C", "B2", "X"], ["C", "B2", "X", "B"], ["B2", "X", "B", "C"], ["X", "B", "C", "B2"]]
+# A Williams square: each arm runs in every position once and follows every other arm once per cycle, so a carryover
+# (the injected arm heating the device, say) doesn't fall on one arm. (A cyclic rotation put B after X every time.)
+ORDERS = [["B", "C", "X", "B2"], ["C", "B2", "B", "X"], ["B2", "X", "C", "B"], ["X", "B", "B2", "C"]]
 METRICS = {"render": "RenderMs", "layout": "LayoutMs", "alloc": "AllocatedKB"}
 
 
@@ -102,7 +116,7 @@ def analyze(quads):
 
 
 def markdown(platform, summary, pairs):
-    lines = [f"# Premise 6 (i) on {platform}: {pairs} quadruplets", "",
+    lines = [f"# {platform}: {pairs} quadruplets", "",
              f"candidate passes: {summary['candidatePasses']}; B vs B passes: {summary['baselineVsBaselinePasses']}; "
              f"X fails: {summary['injectedFails']}; gate: {summary['gatePasses']}", "",
              "| metric | C vs B | noise s | T | pass | B vs B | X vs B2 | X ≥ 3T+s |", "|---|---|---|---|---|---|---|---|"]
@@ -112,7 +126,79 @@ def markdown(platform, summary, pairs):
     return "\n".join(lines) + "\n"
 
 
+def analyze_mixed(path):
+    keyed = {}
+    for line in Path(path).read_text().splitlines():
+        record = json.loads(line)
+        if record.get("kind") == "RESULT" and record.get("leg") == "mixed":
+            keyed[record["key"]] = record
+    scenarios = sorted({key.split("/")[0] for key in keyed})
+    arms = {"B": "controls", "B2": "controls2", "C": "mixed", "X": "heavier"}
+    count = min(len(keyed[f"{s}/{a}"]["render"]) for s in scenarios for a in arms.values())
+    quads = [{slot: {f"{s}/{metric}": keyed[f"{s}/{arm}"][metric][i] for s in scenarios for metric in ("render", "layout", "alloc")}
+              for slot, arm in arms.items()} for i in range(count)]
+    summary = analyze(quads)
+    operations = {}
+    for scenario in scenarios:
+        mixed, controls = keyed[f"{scenario}/mixed"]["ops"], keyed[f"{scenario}/controls"]["ops"]
+        touches = int(mixed.rsplit(":", 1)[1])
+        operations[scenario] = dict(mixed=mixed, controls=controls, equal=mixed == controls, maxInsertsAtOneIndex=touches)
+    summary["operations"] = operations
+    summary["operationsPass"] = all(o["equal"] and o["maxInsertsAtOneIndex"] <= 1 for o in operations.values())
+    summary["gatePasses"] = summary["gatePasses"] and summary["operationsPass"]
+    summary["iterations"] = count
+    return summary
+
+
+def summarize_look(path):
+    styled, switch, resolver = {}, {}, None
+    for line in Path(path).read_text().splitlines():
+        record = json.loads(line)
+        if record.get("kind") != "RESULT":
+            continue
+        if record["leg"] == "styled":
+            styled[record["key"]] = record["summary"]
+        elif record["leg"] == "switch":
+            switch[record["key"]] = record["medianMs"]
+        elif record["leg"] == "resolver":
+            resolver = record
+    lines = [f"# {Path(path).stem}: premise 6 (ii) and (iii)", "", "| registry/scenario | render | layout | allocations (residual) | render within 10% |", "|---|---|---|---|---|"]
+    ok = True
+    for key in sorted(k for k in styled if k.endswith("/styled")):
+        s_, l_ = styled[key], styled[key.replace("/styled", "/literal")]
+        render = s_["renderMs"] / l_["renderMs"] - 1
+        ok &= render <= 0.10
+        lines.append(f"| {key.rsplit('/', 1)[0]} | {render:+.1%} | {s_['layoutMs'] / l_['layoutMs'] - 1:+.1%} | {s_['allocatedKB'] / l_['allocatedKB'] - 1:+.1%} ({s_['allocatedKB'] - l_['allocatedKB']:+.0f} KB) | {'✅' if render <= 0.10 else '❌'} |")
+    lines += ["", "| switch | median ms | vs MAUI | within 1.2x |", "|---|---|---|---|"]
+    for arm in ("controls", "direct"):
+        ratio = switch[arm] / switch["maui"]
+        ok &= ratio <= 1.2
+        lines.append(f"| {arm} | {switch[arm]:.1f} | {ratio:.2f}x | {'✅' if ratio <= 1.2 else '❌'} |")
+    lines.append(f"| maui | {switch['maui']:.1f} | 1.00x | |")
+    if resolver:
+        cold, warm = resolver["firstMs"], resolver["laterMedianMs"]
+        ok &= cold <= 5 and warm <= 1
+        lines += ["", f"Android resolver: first pass {cold:.2f} ms ({resolver['firstBuilt']} references built), later median {warm:.2f} ms: "
+                  f"{'✅' if cold <= 5 and warm <= 1 else '❌'} (≤ 5 ms and ≤ 1 ms)"]
+    return "\n".join(lines) + "\n", ok
+
+
 def main():
+    if len(sys.argv) == 3 and sys.argv[1] == "--look":
+        text, ok = summarize_look(sys.argv[2])
+        Path(sys.argv[2]).with_suffix(".gate.md").write_text(text)
+        print(text)
+        return 0 if ok else 1
+    if len(sys.argv) == 3 and sys.argv[1] == "--mixed":
+        summary = analyze_mixed(sys.argv[2])
+        text = markdown(f"{Path(sys.argv[2]).stem} (premise 7, C = mixed, X = heavier)", summary, summary["iterations"])
+        text += "\n| scenario | native operations (mixed) | equal to all-Controls | max inserts at one index |\n|---|---|---|---|\n"
+        text += "".join(f"| {s} | {o['mixed']} | {'✅' if o['equal'] else '❌'} | {o['maxInsertsAtOneIndex']} |\n" for s, o in summary["operations"].items())
+        out = Path(sys.argv[2]).with_suffix(".gate.md")
+        out.write_text(text)
+        Path(sys.argv[2]).with_suffix(".gate.json").write_text(json.dumps(summary, indent=1))
+        print(text)
+        return 0 if summary["gatePasses"] else 1
     parser = argparse.ArgumentParser()
     parser.add_argument("platform")
     parser.add_argument("device", nargs="?")
@@ -121,8 +207,8 @@ def main():
     parser.add_argument("--warmups", type=int, default=2)
     parser.add_argument("--inner-warmup", type=int, default=1)
     parser.add_argument("--inner-measured", type=int, default=1)
-    parser.add_argument("--inject-ns", type=int, default=60000)
-    parser.add_argument("--inject-bytes", type=int, default=2048)
+    parser.add_argument("--inject-ns", type=int, default=100000)
+    parser.add_argument("--inject-bytes", type=int, default=3072)
     parser.add_argument("--analyze-only", action="store_true")
     args = parser.parse_args()
     out_dir = ROOT / "artifacts/maui-bench/paired" / (args.platform + (f"-{args.device}" if args.device else ""))

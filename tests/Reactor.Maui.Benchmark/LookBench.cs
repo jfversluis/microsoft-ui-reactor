@@ -336,15 +336,27 @@ internal static class MixedBench
         var reversed = baseKeys.Reverse().ToArray();
         var scenarios = new (string Name, int[]? Next)[] { ("Mount", null), ("Insert50", [.. inserted]), ("Move50", [.. moved]), ("Reverse", reversed) };
 
+        // Four arms, rotated per iteration (premise 7 is gated like premise 6, in process): `controls` and `controls2`
+        // (the same all-Controls tree twice: the baseline-vs-baseline calibration), `mixed` (the direct prefix with its
+        // bridges) and `heavier` (all-Controls with 10% more views: the positive control the gate must flag).
+        string[][] orders = [["controls", "controls2", "mixed", "heavier"], ["controls2", "mixed", "heavier", "controls"],
+            ["mixed", "heavier", "controls", "controls2"], ["heavier", "controls", "controls2", "mixed"]];
+        var extra = Enumerable.Range(20_000, (Prefix + Suffix) / 10).ToArray();
+        Element ArmTree(string arm, int[] keys) => arm switch
+        {
+            "mixed" => Tree(true, keys),
+            "heavier" => Tree(false, [.. keys, .. extra]),
+            _ => Tree(false, keys),
+        };
+
         var results = new Dictionary<string, List<BenchTiming.Sample>>();
         var ops = new Dictionary<string, string>();
         for (var iteration = 0; iteration < warmup + measured; iteration++)
             foreach (var (name, next) in scenarios)
-                foreach (var mixed in iteration % 2 == 0 ? new[] { false, true } : [true, false])
+                foreach (var arm in orders[iteration % orders.Length])
                 {
-                    var arm = mixed ? "mixed" : "controls";
                     status.Text = $"mixed {iteration + 1}/{warmup + measured}: {name}";
-                    // Both arms on the direct registry, so the comparison isolates the bridges: the all-Controls arm's
+                    // Every arm on the direct registry, so the comparison isolates the bridges: the all-Controls arms'
                     // prefix is Controls views (a no-op Configure), the mixed arm's direct views.
                     if (next is null)
                     {
@@ -352,7 +364,7 @@ internal static class MixedBench
                         // state that alternates between a few values, present at 1a8d88c6 and with no direct view at
                         // all): an identical unmeasured mount first puts each arm in the same state.
                         var warm = new ReactorRoot(DirectHandlers.CreateRegistry(), new BenchTiming.ImmediateScheduler(), SetRoot);
-                        warm.Render(Tree(mixed, baseKeys));
+                        warm.Render(ArmTree(arm, baseKeys));
                         BenchTiming.Layout(host, bounds);
                         warm.Unmount();
                         await Task.Delay(200);
@@ -360,13 +372,13 @@ internal static class MixedBench
                     var root = new ReactorRoot(DirectHandlers.CreateRegistry(), new BenchTiming.ImmediateScheduler(), SetRoot);
                     if (next is not null)
                     {
-                        root.Render(Tree(mixed, baseKeys));
+                        root.Render(ArmTree(arm, baseKeys));
                         BenchTiming.Layout(host, bounds);
                     }
                     Ops.Clear();
-                    var sample = await BenchTiming.Time(host, bounds, () => root.Render(Tree(mixed, next ?? baseKeys))) with { First = (iteration % 2 == 0) != mixed };
+                    var sample = await BenchTiming.Time(host, bounds, () => root.Render(ArmTree(arm, next ?? baseKeys)));
                     var counted = Ops.ToList();
-                    if (name == "Mount" && iteration >= warmup) emit($"REACTOR_BENCH_NOTE mount {arm} ({(sample.First == true ? "first" : "second")} in its pair): attach {attachBytes / 1024} KB (process {attachTotal / 1024} KB, gen0 GCs {attachGcs}) of render {sample.RenderAllocatedBytes / 1024} KB");
+                    if (name == "Mount" && iteration >= warmup) emit($"REACTOR_BENCH_NOTE mount {arm}: attach {attachBytes / 1024} KB (process {attachTotal / 1024} KB, gen0 GCs {attachGcs}) of render {sample.RenderAllocatedBytes / 1024} KB");
                     root.Unmount();
                     await Task.Delay(200);
                     if (iteration < warmup) continue;
@@ -377,8 +389,9 @@ internal static class MixedBench
                     var maxTouches = counted.Where(o => o.Op == "Insert").GroupBy(o => o.Index).Select(g => g.Count()).DefaultIfEmpty(0).Max();
                     ops[key] = $"{string.Join(",", counted.GroupBy(o => o.Op).OrderBy(g => g.Key).Select(g => $"{g.Key}:{g.Count()}"))};maxInsertsAtOneIndex:{maxTouches}";
                 }
+        // Each key's samples in iteration order, so the gate pairs the arms by iteration (paired.py --mixed).
         foreach (var (key, samples) in results)
-            emit($"REACTOR_BENCH_RESULT {JsonSerializer.Serialize(new Dictionary<string, object> { ["leg"] = "mixed", ["key"] = key, ["summary"] = BenchTiming.Summary(samples), ["ops"] = ops[key] })}");
+            emit($"REACTOR_BENCH_RESULT {JsonSerializer.Serialize(new Dictionary<string, object> { ["leg"] = "mixed", ["key"] = key, ["summary"] = BenchTiming.Summary(samples), ["ops"] = ops[key], ["render"] = samples.Select(x => x.RenderMs).ToArray(), ["layout"] = samples.Select(x => x.LayoutMs).ToArray(), ["alloc"] = samples.Select(x => x.AllocatedBytes / 1024.0).ToArray() })}");
         emit("REACTOR_BENCH_DONE");
         status.Text = "Done.";
     }
