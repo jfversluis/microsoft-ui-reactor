@@ -1265,60 +1265,100 @@ public sealed class ReactorRoot
         while (System.Diagnostics.Stopwatch.GetTimestamp() < until) { }
     }
 
+    // A projection's values before any copy (spec 071 §2.14 premise 6 (ii)); one list per thread, reused.
+    [ThreadStatic] private static List<(LookProperty Property, object? Value)>? t_assignments;
+
+    private static List<(LookProperty Property, object? Value)> Assignments => t_assignments ??= [];
+
+    private static readonly object BoxedTrue = true;
+    private static readonly object BoxedFalse = false;
+
     private Element Project(Node node, Element declared)
     {
         if (InjectedProjectionTicks != 0) SpinInjected();
         var entry = node.NearestScope?.Scope!.For(declared.GetType());
         var direct = declared is ViewElement && (node.Native is DirectView || (node.Native is null && node.Handler!.HasBackendChoice && node.DirectBackend));
-        Element applied;
-        bool themed;
-        if (declared.ThemeBindings is null && entry is null)
-        {
-            applied = declared;
-            themed = false;
-        }
-        else
-        {
-            var snapshot = Theme.Read();
-            applied = Look.Project(declared, entry, false, snapshot.Theme, out themed);
-            node.ThemeGeneration = snapshot.Generation;
-        }
+        var builder = LookBuilder.Shared;
+        var primed = ReferenceEquals(builder.PrimedFor, node) && ReferenceEquals(builder.Declared, declared);
+        builder.PrimedFor = null;
+        var themedInputs = declared.ThemeBindings is { Count: > 0 } || entry?.Themed == true;
+        var snapshot = themedInputs ? Theme.Read() : null;
+        var dark = snapshot?.Theme == AppTheme.Dark;
+        if (snapshot is not null) node.ThemeGeneration = snapshot.Generation;
+
+        // Nothing that decides the applied element changed: reuse it, with no copy (the declaration, its style entry and,
+        // when anything is themed, the theme; then the enabling inputs, checked below).
+        var reusable = !primed && node.Applied is not null && ReferenceEquals(node.ProjectedFrom, declared)
+            && ReferenceEquals(node.ProjectedEntry, entry) && (!themedInputs || node.ProjectedDark == dark);
+
+        var assignments = Assignments;
+        var themed = false;
+        if (!reusable) themed = Look.Collect(declared, entry, false, snapshot?.Theme ?? AppTheme.Light, assignments);
 
         // Own and effective enabling (§2.8 rules 1, 5, 6) and transparency (§2.11.2 rule 3).
-        var modifiers = (applied as ViewElement)?.Modifiers;
-        var ownEnabled = modifiers?.IsEnabled;
-        node.OwnEnabled = ownEnabled ?? true;
-        node.OwnTransparent = modifiers?.InputTransparent ?? false;
+        if (!reusable)
+        {
+            var modifiers = (declared as ViewElement)?.Modifiers;
+            bool? ownEnabled = modifiers?.IsEnabled;
+            bool? ownTransparent = modifiers?.InputTransparent;
+            foreach (var (property, value) in assignments)
+            {
+                if (ReferenceEquals(property, LookProperties.View.IsEnabled)) ownEnabled = (bool?)value;
+                else if (ReferenceEquals(property, LookProperties.View.InputTransparent)) ownTransparent = (bool?)value;
+            }
+            node.OwnEnabledDeclared = ownEnabled;
+            node.OwnEnabled = ownEnabled ?? true;
+            node.OwnTransparent = ownTransparent ?? false;
+        }
         bool disabled;
+        bool effectiveEnabled = node.EffectiveEnabled, effectiveTransparent = node.EffectiveTransparent;
         if (direct)
         {
             var (inputEnabled, inputTransparent) = SegmentInput(node);
-            node.EffectiveEnabled = node.OwnEnabled && inputEnabled;
-            node.EffectiveTransparent = node.OwnTransparent || inputTransparent;
-            disabled = !node.EffectiveEnabled;
+            effectiveEnabled = node.OwnEnabled && inputEnabled;
+            effectiveTransparent = node.OwnTransparent || inputTransparent;
+            disabled = !effectiveEnabled;
         }
-        else disabled = ownEnabled == false || ControlsDisabledEstimate(node, ownEnabled);
+        else disabled = node.OwnEnabledDeclared == false || ControlsDisabledEstimate(node, node.OwnEnabledDeclared);
+
+        if (reusable && disabled == node.ProjectedDisabled
+            && (!direct || (effectiveEnabled == node.EffectiveEnabled && effectiveTransparent == node.EffectiveTransparent)))
+        {
+            if (primed) builder.Release();
+            return node.Applied!;
+        }
+        if (reusable) themed = Look.Collect(declared, entry, false, snapshot?.Theme ?? AppTheme.Light, assignments);
+        node.EffectiveEnabled = effectiveEnabled;
+        node.EffectiveTransparent = effectiveTransparent;
         node.ProjectedDisabled = disabled;
 
         // The Disabled variant, above the declaration's literals (rule 7).
         if (disabled && entry?.Disabled is not null)
-        {
-            var snapshot = Theme.Read();
-            applied = Look.Project(declared, entry, true, snapshot.Theme, out themed);
-            node.ThemeGeneration = snapshot.Generation;
-        }
+            themed = Look.Collect(declared, entry, true, snapshot?.Theme ?? Theme.Read().Theme, assignments);
 
         // A direct view is written its effective values; a Controls view only its own (MAUI inherits the rest).
-        if (direct && (node.EffectiveEnabled != node.OwnEnabled || node.EffectiveTransparent != node.OwnTransparent))
+        if (direct && (effectiveEnabled != node.OwnEnabled || effectiveTransparent != node.OwnTransparent))
         {
-            var view = (ViewElement)applied;
-            applied = view with
-            {
-                Modifiers = (view.Modifiers ?? ViewModifiers.Empty) with { IsEnabled = node.EffectiveEnabled, InputTransparent = node.EffectiveTransparent },
-            };
+            assignments.Add((LookProperties.View.IsEnabled, effectiveEnabled ? BoxedTrue : BoxedFalse));
+            assignments.Add((LookProperties.View.InputTransparent, effectiveTransparent ? BoxedTrue : BoxedFalse));
         }
 
+        // One copy at most, filled in place; the declaration itself when nothing differs from it.
+        Element applied;
+        if (assignments.Count == 0) applied = declared;
+        else
+        {
+            if (!primed) builder.Begin(declared);
+            builder.ApplyState(assignments);
+            applied = builder.Current;
+        }
+        assignments.Clear();
+        builder.Release();
+
         node.Applied = applied;
+        node.ProjectedFrom = declared;
+        node.ProjectedEntry = entry;
+        node.ProjectedDark = dark;
         if (themed != node.ThemeEnrolled)
         {
             if (themed) TopRoot._themed.Add(node);
@@ -1330,18 +1370,29 @@ public sealed class ReactorRoot
 
     /// <summary>
     /// The eligibility envelope (§2.11, review E5): whether every state the host can reach renders as a direct view —
-    /// the declaration with its style entry's normal and Disabled variants, under both themes.
+    /// the declaration with its style entry's normal and Disabled variants, under both themes. The states are checked
+    /// on one copy, which the projection that follows continues (one copy per host per render).
     /// </summary>
     private bool EnvelopeDirect(Node node, Element declared)
     {
         var entry = node.NearestScope?.Scope!.For(declared.GetType());
         var themed = declared.ThemeBindings is { Count: > 0 } || entry?.Themed == true;
         var handler = node.Handler!;
-        if (!handler.UsesDirect(Look.Project(declared, entry, false, AppTheme.Light, out _))) return false;
-        if (themed && !handler.UsesDirect(Look.Project(declared, entry, false, AppTheme.Dark, out _))) return false;
-        if (entry?.Disabled is null) return true;
-        if (!handler.UsesDirect(Look.Project(declared, entry, true, AppTheme.Light, out _))) return false;
-        return !themed || handler.UsesDirect(Look.Project(declared, entry, true, AppTheme.Dark, out _));
+        var builder = LookBuilder.Shared;
+        builder.Begin(declared);
+        var assignments = Assignments;
+        bool Check(AppTheme theme, bool disabled)
+        {
+            Look.Collect(declared, entry, disabled, theme, assignments);
+            if (assignments.Count > 0 || builder.HasCopy) builder.ApplyState(assignments);
+            assignments.Clear();
+            return handler.UsesDirect(builder.Current);
+        }
+        var result = Check(AppTheme.Light, false)
+            && (!themed || Check(AppTheme.Dark, false))
+            && (entry?.Disabled is null || (Check(AppTheme.Light, true) && (!themed || Check(AppTheme.Dark, true))));
+        builder.PrimedFor = node;
+        return result;
     }
 
     /// <summary>How many hosts were replaced for a backend change; for tests.</summary>
@@ -1534,6 +1585,9 @@ public sealed class ReactorRoot
         var snapshot = Theme.Read();
         var applied = Look.Project(node.Element, entry, disabled, snapshot.Theme, out var themed);
         node.Applied = applied;
+        node.ProjectedFrom = node.Element;
+        node.ProjectedEntry = entry;
+        node.ProjectedDark = snapshot.Theme == AppTheme.Dark;
         node.ThemeGeneration = snapshot.Generation;
         if (themed != node.ThemeEnrolled)
         {

@@ -121,33 +121,54 @@ internal static class Look
     /// rule 1, §2.8 rule 7): per property, the declared literal, else the declared binding, else the style's literal,
     /// else the style's binding; while <paramref name="disabled"/>, the Disabled variant's values above all of them.
     /// <paramref name="themed"/> is whether a binding applies, i.e. whether a theme change can change the result.
-    /// Returns the declaration itself when nothing is projected.
+    /// Returns the declaration itself when nothing is projected, and otherwise one copy filled in place.
     /// </summary>
     public static Element Project(Element declared, StyleEntry? entry, bool disabled, AppTheme theme, out bool themed)
     {
-        themed = false;
+        var assignments = new List<(LookProperty, object?)>();
+        themed = Collect(declared, entry, disabled, theme, assignments);
+        if (assignments.Count == 0) return declared;
+        var builder = new LookBuilder();
+        builder.Begin(declared);
+        builder.ApplyState(assignments);
+        return builder.Current;
+    }
+
+    /// <summary>
+    /// The values <see cref="Project"/> would write, in order (a later one for the same property wins), without copying
+    /// anything. Returns whether a binding applies.
+    /// </summary>
+    internal static bool Collect(Element declared, StyleEntry? entry, bool disabled, AppTheme theme, List<(LookProperty Property, object? Value)> into)
+    {
+        into.Clear();
+        var themed = false;
         var bindings = declared.ThemeBindings;
-        if (entry is null && bindings is not { Count: > 0 }) return declared;
-        var applied = declared;
+        if (entry is null && bindings is not { Count: > 0 }) return false;
         if (bindings is { Count: > 0 })
             foreach (var (property, value) in bindings)
             {
                 // A declared literal hides its binding (rule 1).
                 if (!property.Applies(declared) || property.IsSet(declared)) continue;
                 themed = true;
-                applied = property.Set(applied, ((IAppThemeValue)value).For(theme));
+                into.Add((property, ((IAppThemeValue)value).For(theme)));
             }
-        if (entry is null) return applied;
+        if (entry is null) return themed;
         foreach (var property in entry.Setters)
         {
             if (property.IsSet(declared) || bindings?.ContainsKey(property) == true) continue;
-            applied = property.Set(applied, ValueOf(entry.Style, property, theme, ref themed));
+            into.Add((property, ValueOf(entry.Style, property, theme, ref themed)));
         }
         if (disabled && entry.Disabled is { } variant)
             foreach (var property in entry.DisabledSetters)
-                applied = property.Set(applied, ValueOf(variant, property, theme, ref themed));
-        return applied;
+                into.Add((property, ValueOf(variant, property, theme, ref themed)));
+        return themed;
     }
+
+    /// <summary>Copies made by projections on this thread, for the allocation bound's counting test (spec 071 §2.14 premise 6 (ii)).</summary>
+    [ThreadStatic] internal static int ElementCopies;
+
+    /// <summary>Copies of a host's <see cref="ViewModifiers"/> made by projections on this thread, counted apart.</summary>
+    [ThreadStatic] internal static int ModifierCopies;
 
     // A style's (or variant's) value of a property it sets: its literal, else its binding resolved.
     private static object? ValueOf(Element source, LookProperty property, AppTheme theme, ref bool themed)
@@ -211,4 +232,90 @@ internal static class Look
     internal static void ReportSlowSettle() =>
         DiagnosticLog.Warning(LogCategory.Reactor, "ThemePass",
             "Theme changes kept arriving while Reactor applied them; the last pass was posted, so it lands after MAUI's frame.");
+}
+
+/// <summary>
+/// A projection's one private copy of a declaration (spec 071 §2.14 premise 6 (ii)): created at the first value that
+/// differs from the declaration, then filled in place through the descriptors' init-setter accessors. Successive states
+/// (the eligibility envelope's themes and Disabled variant, then the applied state) reuse the same copy: a property an
+/// earlier state wrote goes back to the declaration's value.
+/// </summary>
+internal sealed class LookBuilder
+{
+    private readonly List<LookProperty> _touched = [];
+    private Element _declared = null!;
+    private Element? _copy;
+    private ViewModifiers? _modifiers;
+
+    [ThreadStatic] private static LookBuilder? t_shared;
+
+    /// <summary>The engine's builder, one per thread.</summary>
+    public static LookBuilder Shared => t_shared ??= new LookBuilder();
+
+    /// <summary>The host the builder was primed for by the eligibility check, so the projection that follows continues it.</summary>
+    public object? PrimedFor { get; set; }
+
+    public Element Declared => _declared;
+
+    public bool HasCopy => _copy is not null;
+
+    public void Begin(Element declared)
+    {
+        _declared = declared;
+        _copy = null;
+        _modifiers = null;
+        _touched.Clear();
+        PrimedFor = null;
+    }
+
+    /// <summary>Makes the copy show the declaration with exactly <paramref name="assignments"/> applied.</summary>
+    public void ApplyState(List<(LookProperty Property, object? Value)> assignments)
+    {
+        foreach (var touched in _touched)
+        {
+            var assigned = false;
+            foreach (var (property, _) in assignments)
+                if (ReferenceEquals(property, touched)) { assigned = true; break; }
+            if (!assigned) Write(touched, touched.Get(_declared));
+        }
+        foreach (var (property, value) in assignments)
+        {
+            Write(property, value);
+            if (!_touched.Contains(property)) _touched.Add(property);
+        }
+    }
+
+    public Element Current => _copy ?? _declared;
+
+    /// <summary>Lets go of the declaration and the copy, so the shared builder keeps no tree alive.</summary>
+    public void Release()
+    {
+        _declared = null!;
+        _copy = null;
+        _modifiers = null;
+        _touched.Clear();
+        PrimedFor = null;
+    }
+
+    private void Write(LookProperty property, object? value)
+    {
+        if (_copy is null)
+        {
+            _copy = _declared with { };
+            Look.ElementCopies++;
+        }
+        if (!property.IsModifier)
+        {
+            property.Assign(_copy, value);
+            return;
+        }
+        if (_modifiers is null)
+        {
+            var view = (ViewElement)_copy;
+            _modifiers = (view.Modifiers ?? ViewModifiers.Empty) with { };
+            Look.ModifierCopies++;
+            LookAccessors.ViewElement_Modifiers(view, _modifiers);
+        }
+        property.AssignModifier(_modifiers, value);
+    }
 }

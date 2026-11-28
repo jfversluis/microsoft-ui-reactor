@@ -90,6 +90,14 @@ internal sealed class Node : ComponentNode, ILiveElement
     public bool EffectiveTransparent { get; set; }
     public bool ProjectedDisabled { get; set; }
 
+    /// <summary>The own IsEnabled value (declaration, binding or style), unset as null.</summary>
+    public bool? OwnEnabledDeclared { get; set; }
+
+    // What Applied was projected from, so an unchanged projection reuses it without a copy.
+    public Element? ProjectedFrom { get; set; }
+    public object? ProjectedEntry { get; set; }
+    public bool ProjectedDark { get; set; }
+
     /// <summary>For a host with a backend choice: whether it was mounted as a direct view (spec 071 §2.11).</summary>
     public bool DirectBackend { get; set; }
 
