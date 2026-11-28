@@ -20,6 +20,14 @@ public abstract class DirectView : IView, IVisualTreeElement
     /// <summary>The bridge that carries this view's Controls memberships and represents it in a stock layout (spec 071 §2.11.1).</summary>
     internal ReactorBridge? Bridge { get; set; }
 
+    // The view's own enabling and transparency, which its bridge carries as local values (spec 071 §2.8 rule 3,
+    // §2.11.2 rule 2); the view itself is written its effective values.
+    internal bool OwnEnabled { get; set; } = true;
+    internal bool OwnTransparent { get; set; }
+
+    /// <summary>Raised when the bridge's MAUI-coerced enabling or transparency changes outside Reactor's own writes.</summary>
+    internal Action? InputChanged { get; set; }
+
     // Visual-tree tools (hot reload, inspectors, UI test drivers) walk this tree. The parent is the slot owner's
     // managed node: its bridge when it is represented by one (spec 071 §2.11.1 rule 3).
     IVisualTreeElement? IVisualTreeElement.GetVisualParent() =>

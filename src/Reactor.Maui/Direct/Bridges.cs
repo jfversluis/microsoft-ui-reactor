@@ -25,12 +25,46 @@ internal sealed class ReactorBridge : ControlsLayout, IVisualTreeElement
     private static int s_materializations;
     private static int s_layoutCalls;
 
+    private int _writing;
+
     private ReactorBridge(DirectView presented)
     {
         Presented = presented;
         // The node shield: private to this node, never published (rule 11).
         Resources = StyleShields.NodeDictionary(typeof(ReactorBridge));
         if (!string.IsNullOrEmpty(presented.AutomationId)) AutomationId = presented.AutomationId;
+        WriteOwn(presented.OwnEnabled, presented.OwnTransparent);
+    }
+
+    /// <summary>How many of Reactor's own writes to bridges ran; for tests.</summary>
+    internal static int OwnWrites;
+
+    /// <summary>
+    /// Writes the presented view's own enabling and transparency as the bridge's local values; MAUI's coercion combines
+    /// them with the parent chain (§2.8 rules 3–4, §2.11.2 rule 2). Its own writes are never reported as input changes.
+    /// </summary>
+    internal void WriteOwn(bool enabled, bool transparent)
+    {
+        _writing++;
+        try
+        {
+            OwnWrites++;
+            IsEnabled = enabled;
+            InputTransparent = transparent;
+            CascadeInputTransparent = true;
+        }
+        finally
+        {
+            _writing--;
+        }
+    }
+
+    protected override void OnPropertyChanged(string? propertyName = null)
+    {
+        base.OnPropertyChanged(propertyName);
+        if (_writing == 0 && Presented is { } view
+            && (propertyName == IsEnabledProperty.PropertyName || propertyName == InputTransparentProperty.PropertyName))
+            view.InputChanged?.Invoke();
     }
 
     /// <summary>Creates a bridge, ensuring the application-level constructor shield first (rule 11).</summary>

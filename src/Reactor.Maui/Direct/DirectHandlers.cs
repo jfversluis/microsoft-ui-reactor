@@ -252,7 +252,7 @@ public static class DirectHandlers
 /// Renders an element as a direct view, or as a Controls view when it uses a setting only Controls
 /// supports. Switching between the two remounts the element (<see cref="CanUpdate"/>).
 /// </summary>
-internal sealed class HybridHandler<TElement, TDirect, TControls> : Reactor.Hosting.IElementHandler<TElement, object>
+internal sealed class HybridHandler<TElement, TDirect, TControls> : Reactor.Hosting.IElementHandler<TElement, object>, Reactor.Hosting.IBackendChoice
     where TElement : ViewElement
     where TDirect : DirectView
     where TControls : View
@@ -280,6 +280,8 @@ internal sealed class HybridHandler<TElement, TDirect, TControls> : Reactor.Host
     private bool UseDirect(TElement element) =>
         !(element.Modifiers?.NeedsControls ?? false) && !_needsControls(element)
         && (element.Modifiers?.Ref is not { } cell || cell.ExpectedType.IsAssignableFrom(typeof(TDirect)));
+
+    bool Reactor.Hosting.IBackendChoice.UsesDirect(Element element) => UseDirect((TElement)element);
 
     public object Mount(HandlerContext<TElement> context, TElement element)
     {

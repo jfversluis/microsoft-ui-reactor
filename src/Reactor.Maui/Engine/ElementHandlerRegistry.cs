@@ -69,6 +69,9 @@ internal interface IHandlerAdapter
     void Update(ILiveElement live, EchoGuard echo, Element oldElement, Element newElement, object control);
     void Unmount(object control);
     bool CanUpdate(Element oldElement, Element newElement);
+
+    /// <summary>Whether <paramref name="element"/> mounts as a direct view (a hybrid handler's choice).</summary>
+    bool UsesDirect(Element element);
     IReadOnlyList<Element?> GetChildren(Element element);
     void SyncChildren(object control, IReadOnlyList<object> natives);
     bool IsSlotted { get; }
@@ -92,6 +95,8 @@ internal sealed class HandlerAdapter<TElement, TControl>(IElementHandler<TElemen
     public bool CanUpdate(Element oldElement, Element newElement) =>
         handler.CanUpdate((TElement)oldElement, (TElement)newElement);
 
+    public bool UsesDirect(Element element) => handler is IBackendChoice choice && choice.UsesDirect(element);
+
     public IReadOnlyList<Element?> GetChildren(Element element) =>
         _children?.GetChildren((TElement)element) ?? [];
 
@@ -102,4 +107,10 @@ internal sealed class HandlerAdapter<TElement, TControl>(IElementHandler<TElemen
 
     public void SyncSlots(Element element, object control, IReadOnlyList<IReadOnlyList<object>> slots) =>
         ((ISlottedChildrenStrategy<TElement, TControl>)_children!).SyncSlots((TElement)element, (TControl)control, slots);
+}
+
+/// <summary>A handler that renders an element as a direct view or a Controls view, by the element.</summary>
+internal interface IBackendChoice
+{
+    bool UsesDirect(Element element);
 }

@@ -81,6 +81,18 @@ internal sealed class Node : ComponentNode, ILiveElement
     /// <summary>Whether the node is in its top root's theme set (it has a binding a theme change can change).</summary>
     public bool ThemeEnrolled { get; set; }
 
+    // Enabling and input transparency (spec 071 §2.8, §2.11.2). Own: the applied element's value (declaration, binding,
+    // style). Effective (direct hosts only): what Reactor writes to the direct view, the own value combined with the
+    // parent's. ProjectedDisabled: the state the applied element's Disabled variant was resolved for.
+    public bool OwnEnabled { get; set; } = true;
+    public bool OwnTransparent { get; set; }
+    public bool EffectiveEnabled { get; set; } = true;
+    public bool EffectiveTransparent { get; set; }
+    public bool ProjectedDisabled { get; set; }
+
+    /// <summary>A Controls host's watch of its MAUI <c>IsEnabled</c>, while its style has a Disabled variant.</summary>
+    public System.ComponentModel.PropertyChangedEventHandler? EnabledWatch { get; set; }
+
     /// <summary>The ref cell this host node bound, released when it unmounts (spec 070 §2.4).</summary>
     public ElementRefCell? BoundRef { get; set; }
 
