@@ -853,7 +853,9 @@ public static partial class Fixtures
             await c.WaitFor(() => c.ById<IView>("font-missing").Handler is not null, "handlers");
             await c.Settle(300);
             Note($"alias {LookPlatform.Font(alias)} ({LookPlatform.TextWidth(alias, "Registered alias"):0.0}), default {LookPlatform.Font(plainDefault)} ({LookPlatform.TextWidth(plainDefault, "Registered alias"):0.0}); reports [{string.Join(" | ", reports)}]");
-            Check(Math.Abs(LookPlatform.TextWidth(alias, "Registered alias") - LookPlatform.TextWidth(plainDefault, "Registered alias")) > 0.5, "the registered alias renders its face");
+            // The face, by name (Open Sans and the system face measure almost alike on some strings: 102.3 vs 102.2 on iOS).
+            Check(LookPlatform.Font(alias) != LookPlatform.Font(plainDefault), "the registered alias renders its face");
+            Check(Math.Abs(LookPlatform.TextWidth(alias, "WWWW iiii") - LookPlatform.TextWidth(plainDefault, "WWWW iiii")) > 0.5, "and measures as its face");
             Check(!reports.Any(r => r.Contains("sans-serif")), "an alias isn't reported");
 #if IOS || MACCATALYST
             Equal(1, reports.Count(r => r.Contains("NoSuchFont4d")), "a missing family: a definite report");
