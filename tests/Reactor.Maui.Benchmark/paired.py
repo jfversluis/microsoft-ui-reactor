@@ -10,7 +10,8 @@ Builds the baseline worktree's benchmark under its own application id and this t
     C   the candidate,
     B2  the baseline again (the calibration and the baseline-vs-baseline control),
     X   the candidate with injected overhead in its projection path (the positive control),
-each launch running the default renderers benchmark (both registries, four scenarios, 1,000 rows).
+each launch running the default renderers benchmark (both registries, four scenarios, 1,000 rows), UpdateOne as
+the fastest of --short-repeat consecutive runs (a single 10 ms run lands on either of two timing modes).
 
 For every metric (scenario x registry x render/layout/allocations), with r_i the ratio within quadruplet i:
     effect  = median_i(C/B - 1)
@@ -57,7 +58,7 @@ METRICS = {"render": "RenderMs", "layout": "LayoutMs", "alloc": "AllocatedKB"}
 def launch(args, arm, out_dir, index, build):
     worktree = Path(args.baseline).resolve() if arm.startswith("B") else ROOT
     env = dict(os.environ, NuGetAudit="false", REACTOR_BENCH_WARMUP=str(args.inner_warmup),
-               REACTOR_BENCH_MEASURED=str(args.inner_measured), REACTOR_BENCH_MODE="",
+               REACTOR_BENCH_MEASURED=str(args.inner_measured), REACTOR_BENCH_SHORT_REPEAT=str(args.short_repeat), REACTOR_BENCH_MODE="",
                REACTOR_BENCH_APP_ID=BASELINE_ID if arm.startswith("B") else CANDIDATE_ID,
                REACTOR_BENCH_NAME=f"paired-{args.platform}", REACTOR_BENCH_INJECT_NS="", REACTOR_BENCH_INJECT_BYTES="")
     if arm == "X":
@@ -226,6 +227,7 @@ def main():
     parser.add_argument("--warmups", type=int, default=2)
     parser.add_argument("--inner-warmup", type=int, default=1)
     parser.add_argument("--inner-measured", type=int, default=1)
+    parser.add_argument("--short-repeat", type=int, default=3)
     parser.add_argument("--inject-ns", type=int, default=100000)
     parser.add_argument("--inject-bytes", type=int, default=3072)
     parser.add_argument("--analyze-only", action="store_true")

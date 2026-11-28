@@ -25,6 +25,11 @@ public sealed class BenchmarkPage : ContentPage
     // Paired runs (spec 071 §2.14) launch the app once per sample and set fewer iterations per launch.
     private static readonly int Warmup = int.TryParse(Environment.GetEnvironmentVariable("REACTOR_BENCH_WARMUP"), out var w) ? w : 2;
     private static readonly int Measured = int.TryParse(Environment.GetEnvironmentVariable("REACTOR_BENCH_MEASURED"), out var m) ? m : 7;
+
+    // UpdateOne lasts about 10 ms, so a single run lands on whichever of the platform's timing modes is current (on Mac
+    // Catalyst they differ by a third). Paired runs (spec 071 §2.14) set REACTOR_BENCH_SHORT_REPEAT to run it that many
+    // times in a row and keep the fastest render and layout (and the smallest allocation).
+    private static readonly int ShortRepeat = int.TryParse(Environment.GetEnvironmentVariable("REACTOR_BENCH_SHORT_REPEAT"), out var r) && r > 1 ? r : 1;
     private const int ChangedRow = Rows / 2;
     private const int SettleMs = 250;
     private const int GcSettleMs = 1000;
@@ -141,7 +146,9 @@ public sealed class BenchmarkPage : ContentPage
                 foreach (var renderer in order)
                 {
                     _status.Text = $"Iteration {iteration + 1}/{Warmup + Measured}: {scenario} ({renderer.Name})";
-                    var sample = await RunScenarioAsync(renderer, scenario, bounds);
+                    var sample = scenario == Scenario.UpdateOne && ShortRepeat > 1
+                        ? await FastestOfAsync(renderer, scenario, bounds)
+                        : await RunScenarioAsync(renderer, scenario, bounds);
                     if (iteration >= Warmup)
                     {
                         if (!results.TryGetValue((renderer.Name, scenario), out var list))
@@ -153,6 +160,18 @@ public sealed class BenchmarkPage : ContentPage
         }
 
         Report(results, bounds, renderers[0].Name, renderers[1].Name);
+    }
+
+    private async Task<Sample> FastestOfAsync(Renderer renderer, Scenario scenario, Size bounds)
+    {
+        var samples = new List<Sample>();
+        for (var i = 0; i < ShortRepeat; i++) samples.Add(await RunScenarioAsync(renderer, scenario, bounds));
+        return samples[0] with
+        {
+            RenderMs = samples.Min(s => s.RenderMs),
+            LayoutMs = samples.Min(s => s.LayoutMs),
+            AllocatedBytes = samples.Min(s => s.AllocatedBytes),
+        };
     }
 
     private async Task<Sample> RunScenarioAsync(Renderer renderer, Scenario scenario, Size bounds)

@@ -349,19 +349,20 @@ internal static class MixedBench
             _ => null,
         };
 
-        // Four arms in a Williams square (each in every position, each following every other; premise 7 is gated like
-        // premise 6, in process): `controls` and `controls2` (the same all-Controls tree twice: the baseline-vs-baseline
-        // calibration), `mixed` (the direct prefix with its bridges) and `heavier` (all-Controls, 30% more views and
-        // edits in every scenario: the positive control the gate must flag).
-        string[][] orders = [["controls", "controls2", "heavier", "mixed"], ["controls2", "mixed", "controls", "heavier"],
-            ["mixed", "heavier", "controls2", "controls"], ["heavier", "controls", "mixed", "controls2"]];
+        // Four arms, in a seeded random order per iteration and scenario (premise 7 is gated like premise 6, in process):
+        // `controls` and `controls2` (the same all-Controls tree twice: the baseline-vs-baseline calibration), `mixed`
+        // (the direct prefix with its bridges) and `heavier` (all-Controls, 30% more views and edits in every scenario:
+        // the positive control the gate must flag). Random, not a fixed square: attaching on Mac Catalyst allocates a
+        // sequence-dependent step, and a fixed cycle can put one arm on the same side of it every time.
+        string[] arms = ["controls", "controls2", "mixed", "heavier"];
+        var shuffle = new Random(4);
         Element ArmTree(string arm, int[] keys) => Tree(arm == "mixed", keys);
 
         var results = new Dictionary<string, List<BenchTiming.Sample>>();
         var ops = new Dictionary<string, string>();
         for (var iteration = 0; iteration < warmup + measured; iteration++)
             foreach (var name in scenarios)
-                foreach (var arm in orders[iteration % orders.Length])
+                foreach (var arm in arms.OrderBy(_ => shuffle.Next()).ToArray())
                 {
                     var keys = arm == "heavier" ? heavy : normal;
                     var (baseKeys, next) = (keys.Base, Next(name, keys));
