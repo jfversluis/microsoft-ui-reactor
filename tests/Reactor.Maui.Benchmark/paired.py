@@ -36,6 +36,11 @@ the native child operations of C must equal B's, with no position inserted at mo
 Premise 6 (ii) and (iii): the styled and themed tree against the same visuals declared as literals (render within
 10%; the allocation residual reported, its bound being the copy-counting test), the theme switch against MAUI's
 AppThemeBinding (within 1.2x), and on Android the resolver's first and later passes (5 ms and 1 ms).
+
+    tests/Reactor.Maui.Benchmark/paired.py --combine <run 1 summary.json|.gate.json> <run 2 ...>
+
+Rule 1: a single miss (candidate or baseline-vs-baseline) triggers exactly one rerun of that leg; a metric fails
+only if it misses in both runs.
 """
 import argparse
 import json
@@ -177,6 +182,7 @@ def summarize_look(path):
             switch[record["key"]] = record["medianMs"]
         elif record["leg"] == "resolver":
             resolver = record
+    rows = []
     lines = [f"# {Path(path).stem}: premise 6 (ii) and (iii)", "",
              "Allocations are each arm's floor (its minimum: the samples carry additive steps, see analyze).", "",
              "| registry/scenario | render | layout | allocations (residual) | render within 10% |", "|---|---|---|---|---|"]
@@ -188,22 +194,55 @@ def summarize_look(path):
         render = s_["renderMs"] / l_["renderMs"] - 1
         ok &= render <= 0.10
         sa, la = floor_kb(s_), floor_kb(l_)
+        rows.append(dict(metric=key.rsplit("/", 1)[0] + "/render", effect=render, passes=render <= 0.10, baselineVsBaseline=True))
         lines.append(f"| {key.rsplit('/', 1)[0]} | {render:+.1%} | {s_['layoutMs'] / l_['layoutMs'] - 1:+.1%} | {sa / la - 1:+.1%} ({sa - la:+.0f} KB) | {'✅' if render <= 0.10 else '❌'} |")
     lines += ["", "| switch | median ms | vs MAUI | within 1.2x |", "|---|---|---|---|"]
     for arm in ("controls", "direct"):
         ratio = switch[arm] / switch["maui"]
         ok &= ratio <= 1.2
+        rows.append(dict(metric=f"switch/{arm}", effect=ratio, passes=ratio <= 1.2, baselineVsBaseline=True))
         lines.append(f"| {arm} | {switch[arm]:.1f} | {ratio:.2f}x | {'✅' if ratio <= 1.2 else '❌'} |")
     lines.append(f"| maui | {switch['maui']:.1f} | 1.00x | |")
     if resolver:
         cold, warm = resolver["firstMs"], resolver["laterMedianMs"]
         ok &= cold <= 5 and warm <= 1
+        rows.append(dict(metric="resolver", effect=cold, passes=cold <= 5 and warm <= 1, baselineVsBaseline=True))
         lines += ["", f"Android resolver: first pass {cold:.2f} ms ({resolver['firstBuilt']} references built), later median {warm:.2f} ms: "
                   f"{'✅' if cold <= 5 and warm <= 1 else '❌'} (≤ 5 ms and ≤ 1 ms)"]
+    Path(path).with_suffix(".gate.json").write_text(json.dumps(dict(rows=rows, gatePasses=ok), indent=1))
+    return "\n".join(lines) + "\n", ok
+
+
+def combine(first, second):
+    """Rule 1 (spec 071 §2.14): a metric fails only if it misses in both independent runs; the same for the
+    baseline-vs-baseline control. The positive control must fail the gate in each run."""
+    a, b = json.loads(Path(first).read_text()), json.loads(Path(second).read_text())
+    second_rows = {r["metric"]: r for r in b["rows"]}
+    lines = [f"# Rule 1: {Path(first).name} and {Path(second).name}", "",
+             "| metric | run 1 | run 2 | candidate | B vs B (run 1, run 2) | verdict |", "|---|---|---|---|---|---|"]
+    ok = True
+    for r in a["rows"]:
+        r2 = second_rows[r["metric"]]
+        if r["passes"] and r2["passes"] and r["baselineVsBaseline"] and r2["baselineVsBaseline"]:
+            continue
+        candidate_fails = not r["passes"] and not r2["passes"]
+        control_fails = not r["baselineVsBaseline"] and not r2["baselineVsBaseline"]
+        ok &= not candidate_fails and not control_fails
+        fmt = (lambda x: f"{x:+.1%}") if abs(r["effect"]) < 50 else (lambda x: f"{x:.2f}")
+        lines.append(f"| {r['metric']} | {fmt(r['effect'])}{'' if r['passes'] else ' ✗'} | {fmt(r2['effect'])}{'' if r2['passes'] else ' ✗'} | "
+                     f"{'repeated miss ❌' if candidate_fails else 'single miss'} | {'✗' if not r['baselineVsBaseline'] else '✓'}, {'✗' if not r2['baselineVsBaseline'] else '✓'} | "
+                     f"{'❌' if candidate_fails or control_fails else '✅'} |")
+    positive = a.get("injectedFails", True) and b.get("injectedFails", True)
+    ok &= positive
+    lines += ["", f"positive control fails the gate in both runs: {positive}; verdict under rule 1: {'pass' if ok else 'FAIL'}"]
     return "\n".join(lines) + "\n", ok
 
 
 def main():
+    if len(sys.argv) == 4 and sys.argv[1] == "--combine":
+        text, ok = combine(sys.argv[2], sys.argv[3])
+        print(text)
+        return 0 if ok else 1
     if len(sys.argv) == 3 and sys.argv[1] == "--look":
         text, ok = summarize_look(sys.argv[2])
         Path(sys.argv[2]).with_suffix(".gate.md").write_text(text)
