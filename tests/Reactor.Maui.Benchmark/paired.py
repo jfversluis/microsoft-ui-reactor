@@ -15,6 +15,7 @@ each launch running the default renderers benchmark (both registries, four scena
 For every metric (scenario x registry x render/layout/allocations), with r_i the ratio within quadruplet i:
     effect  = median_i(C/B - 1)
     noise s = median_i |B2/B - 1|
+    (allocations: each arm's minimum instead of the paired median, below)
     T       = max(3%, 2 s)                                  the tolerance
     pass    = effect <= T                                   (an improvement always passes)
     B vs B  = cross-validated: T from the odd quadruplets must pass the even ones' median(B2/B - 1), and
@@ -91,20 +92,33 @@ def ratios(quads, a, b, key):
     return [q[a][key] / q[b][key] - 1 for q in quads]
 
 
+def floor_ratio(quads, a, b, key):
+    return min(q[a][key] for q in quads) / min(q[b][key] for q in quads) - 1
+
+
 def analyze(quads):
+    """Time metrics: paired medians. Allocations are deterministic but for additive positive steps (Mac Catalyst's
+    attach state, Mono's occasional extra chunk) that land on any arm, so each arm's floor (its minimum) is compared."""
     keys = sorted(quads[0]["B"].keys())
     rows, gate, negative, positive = [], True, True, False
     for key in keys:
-        effect = statistics.median(ratios(quads, "C", "B", key))
-        calibration = ratios(quads, "B2", "B", key)
-        noise = statistics.median(abs(r) for r in calibration)
+        floor = key.endswith("/alloc")
+        if floor:
+            effect = floor_ratio(quads, "C", "B", key)
+            noise = abs(floor_ratio(quads, "B2", "B", key))
+        else:
+            effect = statistics.median(ratios(quads, "C", "B", key))
+            noise = statistics.median(abs(r) for r in ratios(quads, "B2", "B", key))
         tolerance = max(0.03, 2 * noise)
         odd, even = quads[0::2], quads[1::2]
         def holds(train, test):
+            if floor:
+                t = max(0.03, 2 * abs(floor_ratio(train, "B2", "B", key)))
+                return floor_ratio(test, "B2", "B", key) <= t
             t = max(0.03, 2 * statistics.median(abs(r) for r in ratios(train, "B2", "B", key)))
             return statistics.median(ratios(test, "B2", "B", key)) <= t
         bvb = len(quads) >= 2 and holds(odd, even) and holds(even, odd)
-        injected = statistics.median(ratios(quads, "X", "B2", key))
+        injected = floor_ratio(quads, "X", "B2", key) if floor else statistics.median(ratios(quads, "X", "B2", key))
         rows.append(dict(metric=key, effect=effect, noise=noise, tolerance=tolerance, passes=effect <= tolerance,
                          baselineVsBaseline=bvb, injected=injected, injectedFails=injected > tolerance,
                          injectionAdequate=injected >= 3 * tolerance + noise))
@@ -162,13 +176,18 @@ def summarize_look(path):
             switch[record["key"]] = record["medianMs"]
         elif record["leg"] == "resolver":
             resolver = record
-    lines = [f"# {Path(path).stem}: premise 6 (ii) and (iii)", "", "| registry/scenario | render | layout | allocations (residual) | render within 10% |", "|---|---|---|---|---|"]
+    lines = [f"# {Path(path).stem}: premise 6 (ii) and (iii)", "",
+             "Allocations are each arm's floor (its minimum: the samples carry additive steps, see analyze).", "",
+             "| registry/scenario | render | layout | allocations (residual) | render within 10% |", "|---|---|---|---|---|"]
     ok = True
+    def floor_kb(summary):
+        return min(float(sample.rsplit("/", 1)[1].removesuffix("KB")) for sample in summary["samples"])
     for key in sorted(k for k in styled if k.endswith("/styled")):
         s_, l_ = styled[key], styled[key.replace("/styled", "/literal")]
         render = s_["renderMs"] / l_["renderMs"] - 1
         ok &= render <= 0.10
-        lines.append(f"| {key.rsplit('/', 1)[0]} | {render:+.1%} | {s_['layoutMs'] / l_['layoutMs'] - 1:+.1%} | {s_['allocatedKB'] / l_['allocatedKB'] - 1:+.1%} ({s_['allocatedKB'] - l_['allocatedKB']:+.0f} KB) | {'✅' if render <= 0.10 else '❌'} |")
+        sa, la = floor_kb(s_), floor_kb(l_)
+        lines.append(f"| {key.rsplit('/', 1)[0]} | {render:+.1%} | {s_['layoutMs'] / l_['layoutMs'] - 1:+.1%} | {sa / la - 1:+.1%} ({sa - la:+.0f} KB) | {'✅' if render <= 0.10 else '❌'} |")
     lines += ["", "| switch | median ms | vs MAUI | within 1.2x |", "|---|---|---|---|"]
     for arm in ("controls", "direct"):
         ratio = switch[arm] / switch["maui"]
