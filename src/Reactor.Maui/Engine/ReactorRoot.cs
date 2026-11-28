@@ -1250,8 +1250,24 @@ public sealed class ReactorRoot
     /// The applied element for a host's declaration, read with the theme snapshot taken once; enrols the node in the
     /// top root's theme set while a binding applies. The declaration itself when nothing is projected.
     /// </summary>
+    /// <summary>
+    /// A benchmark's test switch (spec 071 §2.14 premise 6): extra work in every projection, so the performance gate's
+    /// power can be shown. Read once from the <c>AppContext</c> data the benchmark app sets; zero in every app.
+    /// </summary>
+    private static readonly long InjectedProjectionTicks =
+        AppContext.GetData("Microsoft.UI.Reactor.Maui.Bench.InjectProjectionNanoseconds") is string value && long.TryParse(value, out var nanoseconds)
+            ? nanoseconds * System.Diagnostics.Stopwatch.Frequency / 1_000_000_000
+            : 0;
+
+    private static void SpinInjected()
+    {
+        var until = System.Diagnostics.Stopwatch.GetTimestamp() + InjectedProjectionTicks;
+        while (System.Diagnostics.Stopwatch.GetTimestamp() < until) { }
+    }
+
     private Element Project(Node node, Element declared)
     {
+        if (InjectedProjectionTicks != 0) SpinInjected();
         var entry = node.NearestScope?.Scope!.For(declared.GetType());
         var direct = declared is ViewElement && (node.Native is DirectView || (node.Native is null && node.Handler!.HasBackendChoice && node.DirectBackend));
         Element applied;

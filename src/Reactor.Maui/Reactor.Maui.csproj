@@ -47,6 +47,7 @@
     <InternalsVisibleTo Include="Reactor.Maui.Tests" />
     <InternalsVisibleTo Include="Reactor.Maui.Engine.Tests" />
     <InternalsVisibleTo Include="Reactor.Maui.DeviceTests" />
+    <InternalsVisibleTo Include="Reactor.Maui.Benchmark" />
   </ItemGroup>
 
   <ItemGroup>

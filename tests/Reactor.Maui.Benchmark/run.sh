@@ -32,7 +32,8 @@ case "$platform" in
     dotnet build "$project" -f net11.0-maccatalyst -c Release
     # The universal bundle; the per-architecture one in a RID folder is not validly signed.
     app="$(ls -d "$here"/bin/Release/net11.0-maccatalyst/*.app | head -1)"
-    with_timeout open -W -n "$app" --stderr "$log" --env "REACTOR_BENCH_MODE=${REACTOR_BENCH_MODE:-}" &
+    with_timeout open -W -n "$app" --stderr "$log" --env "REACTOR_BENCH_MODE=${REACTOR_BENCH_MODE:-}" \
+      --env "REACTOR_BENCH_WARMUP=${REACTOR_BENCH_WARMUP:-}" --env "REACTOR_BENCH_MEASURED=${REACTOR_BENCH_MEASURED:-}" --env "REACTOR_BENCH_INJECT_NS=${REACTOR_BENCH_INJECT_NS:-}" --env "REACTOR_BENCH_PREFIX=${REACTOR_BENCH_PREFIX:-}" &
     opener=$!
     until grep -qE "REACTOR_BENCH_(DONE|ERROR)" "$log" 2>/dev/null; do
       kill -0 "$opener" 2>/dev/null || break
@@ -51,7 +52,8 @@ case "$platform" in
     dotnet build "$project" -f net11.0-ios -r "iossimulator-$arch" -c Release
     app="$(ls -d "$here"/bin/Release/net11.0-ios/iossimulator-"$arch"/*.app | head -1)"
     xcrun simctl install "$device" "$app"
-    SIMCTL_CHILD_REACTOR_BENCH_MODE="${REACTOR_BENCH_MODE:-}" xcrun simctl launch --console-pty --terminate-running-process "$device" "$app_id" > "$log" 2>&1 &
+    SIMCTL_CHILD_REACTOR_BENCH_MODE="${REACTOR_BENCH_MODE:-}" SIMCTL_CHILD_REACTOR_BENCH_WARMUP="${REACTOR_BENCH_WARMUP:-}" \
+      SIMCTL_CHILD_REACTOR_BENCH_MEASURED="${REACTOR_BENCH_MEASURED:-}" SIMCTL_CHILD_REACTOR_BENCH_INJECT_NS="${REACTOR_BENCH_INJECT_NS:-}" xcrun simctl launch --console-pty --terminate-running-process "$device" "$app_id" > "$log" 2>&1 &
     launcher=$!
     deadline=$((SECONDS + timeout_seconds))
     until grep -qE "REACTOR_BENCH_(DONE|ERROR)" "$log" 2>/dev/null || (( SECONDS > deadline )); do sleep 5; done
@@ -71,7 +73,9 @@ case "$platform" in
     "${adb_cmd[@]}" install -r "$here/bin/Release/net11.0-android/$rid/$app_id-Signed.apk"
     activity="$("${adb_cmd[@]}" shell cmd package resolve-activity --brief "$app_id" | tail -1 | tr -d '\r')"
     "${adb_cmd[@]}" logcat -c
-    "${adb_cmd[@]}" shell am start -n "$activity" ${REACTOR_BENCH_MODE:+-e REACTOR_BENCH_MODE "$REACTOR_BENCH_MODE"} > /dev/null
+    "${adb_cmd[@]}" shell am start -n "$activity" ${REACTOR_BENCH_MODE:+-e REACTOR_BENCH_MODE "$REACTOR_BENCH_MODE"} \
+      ${REACTOR_BENCH_WARMUP:+-e REACTOR_BENCH_WARMUP "$REACTOR_BENCH_WARMUP"} ${REACTOR_BENCH_MEASURED:+-e REACTOR_BENCH_MEASURED "$REACTOR_BENCH_MEASURED"} \
+      ${REACTOR_BENCH_INJECT_NS:+-e REACTOR_BENCH_INJECT_NS "$REACTOR_BENCH_INJECT_NS"} > /dev/null
     deadline=$((SECONDS + timeout_seconds))
     until "${adb_cmd[@]}" logcat -d -s DOTNET:I | grep -qE "REACTOR_BENCH_(DONE|ERROR)" || (( SECONDS > deadline )); do sleep 10; done
     "${adb_cmd[@]}" logcat -d -s DOTNET:I > "$log"

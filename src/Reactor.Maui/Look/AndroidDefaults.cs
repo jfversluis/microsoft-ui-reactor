@@ -89,6 +89,9 @@ internal sealed class AndroidDefaults(IDefaultsPlatform platform, Func<long> gen
     public int Writes { get; private set; }
     public int ReferencesBuilt { get; private set; }
 
+    /// <summary>Time spent repairing (references included), in stopwatch ticks; for the performance gate.</summary>
+    public long ElapsedTicks { get; private set; }
+
     /// <summary>Called when a root first mounts: reads the opt-out once and, on Android, installs the hook.</summary>
     public static void EnsureStarted()
     {
@@ -182,11 +185,19 @@ internal sealed class AndroidDefaults(IDefaultsPlatform platform, Func<long> gen
 
     private void Repair(Registration registration, object handler, IView view, DefaultKey key)
     {
-        if (registration.Node.Unmounted || !platform.IsConnected(handler, view) || !Owned(registration.Node, view, key)) return;
-        if (platform.ContextOf(handler) is not { } context) return;
-        var list = Snapshot(key, context);
-        platform.Write(handler, key, list);
-        Writes++;
+        var start = System.Diagnostics.Stopwatch.GetTimestamp();
+        try
+        {
+            if (registration.Node.Unmounted || !platform.IsConnected(handler, view) || !Owned(registration.Node, view, key)) return;
+            if (platform.ContextOf(handler) is not { } context) return;
+            var list = Snapshot(key, context);
+            platform.Write(handler, key, list);
+            Writes++;
+        }
+        finally
+        {
+            ElapsedTicks += System.Diagnostics.Stopwatch.GetTimestamp() - start;
+        }
     }
 
     /// <summary>Whether no source supplies the property, so the platform default shows (rule 1).</summary>

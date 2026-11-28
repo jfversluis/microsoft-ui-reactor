@@ -49,9 +49,11 @@ internal sealed class ReactorBridge : ControlsLayout, IVisualTreeElement
         try
         {
             OwnWrites++;
-            IsEnabled = enabled;
-            InputTransparent = transparent;
-            CascadeInputTransparent = true;
+            // Only what differs from the current values: a bindable property's first write allocates its context, and a
+            // fresh bridge already has MAUI's defaults (enabled, not transparent, cascading).
+            if (IsEnabled != enabled || IsSet(IsEnabledProperty)) IsEnabled = enabled;
+            if (InputTransparent != transparent || IsSet(InputTransparentProperty)) InputTransparent = transparent;
+            if (!CascadeInputTransparent) CascadeInputTransparent = true;
         }
         finally
         {

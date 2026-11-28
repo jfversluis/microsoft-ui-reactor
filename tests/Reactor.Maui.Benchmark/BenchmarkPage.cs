@@ -22,8 +22,9 @@ namespace Reactor.Maui.Benchmark;
 public sealed class BenchmarkPage : ContentPage
 {
     private const int Rows = 1000;
-    private const int Warmup = 2;
-    private const int Measured = 7;
+    // Paired runs (spec 071 §2.14) launch the app once per sample and set fewer iterations per launch.
+    private static readonly int Warmup = int.TryParse(Environment.GetEnvironmentVariable("REACTOR_BENCH_WARMUP"), out var w) ? w : 2;
+    private static readonly int Measured = int.TryParse(Environment.GetEnvironmentVariable("REACTOR_BENCH_MEASURED"), out var m) ? m : 7;
     private const int ChangedRow = Rows / 2;
     private const int SettleMs = 250;
     private const int GcSettleMs = 1000;
@@ -34,6 +35,9 @@ public sealed class BenchmarkPage : ContentPage
 
     public BenchmarkPage()
     {
+        // The projection's injected overhead (a candidate-only test switch), set before Reactor's engine initializes.
+        if (Environment.GetEnvironmentVariable("REACTOR_BENCH_INJECT_NS") is { Length: > 0 } inject)
+            AppContext.SetData("Microsoft.UI.Reactor.Maui.Bench.InjectProjectionNanoseconds", inject);
         Content = new Grid
         {
             RowDefinitions = [new RowDefinition(GridLength.Auto), new RowDefinition(GridLength.Star)],
@@ -46,7 +50,21 @@ public sealed class BenchmarkPage : ContentPage
             _started = true;
             try
             {
-                await RunAsync();
+                switch (Environment.GetEnvironmentVariable("REACTOR_BENCH_MODE"))
+                {
+                    case "look":
+                        await LookBench.RunAsync(_host, _status, Emit);
+                        break;
+                    case "mixed":
+                        await MixedBench.RunAsync(_host, _status, Emit);
+                        break;
+                    case "probe":
+                        await ProbeBench.RunAsync(_host, _status, Emit);
+                        break;
+                    default:
+                        await RunAsync();
+                        break;
+                }
             }
             catch (Exception ex)
             {
@@ -324,7 +342,7 @@ public sealed class BenchmarkPage : ContentPage
     private static string Delta(double baseline, double value) =>
         baseline == 0 ? "n/a" : $"{(value - baseline) / baseline * 100:+0;-0}%";
 
-    private static void Emit(string line) => Console.WriteLine(line);
+    internal static void Emit(string line) => Console.WriteLine(line);
 
     // Sections show up in Perfetto/systrace captures on Android, to attribute time inside a phase.
     private static void BeginTrace(string name)

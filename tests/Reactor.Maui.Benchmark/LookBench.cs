@@ -1,0 +1,401 @@
+using System.Diagnostics;
+using System.Text.Json;
+using Microsoft.Maui.Graphics;
+using Microsoft.UI.Reactor.Core;
+using Microsoft.UI.Reactor.Hosting;
+using Microsoft.UI.Reactor.Maui;
+using Microsoft.UI.Reactor.Maui.Direct;
+using Microsoft.UI.Reactor.Maui.Handlers;
+using static Microsoft.UI.Reactor.Maui.Factories;
+using MauiButton = Microsoft.Maui.Controls.Button;
+using MauiLabel = Microsoft.Maui.Controls.Label;
+
+namespace Reactor.Maui.Benchmark;
+
+/// <summary>Shared timing for the look and mixed-layout benchmarks (spec 071 §2.14 premises 6 and 7).</summary>
+internal static class BenchTiming
+{
+    public sealed record Sample(double RenderMs, double LayoutMs, long AllocatedBytes, long RenderAllocatedBytes = 0);
+
+    public static Size Layout(Grid host, Size bounds)
+    {
+        var view = (IView)host;
+        var size = view.Measure(bounds.Width, bounds.Height);
+        view.Arrange(new Rect(Point.Zero, bounds));
+#if IOS || MACCATALYST
+        (host.Handler?.PlatformView as UIKit.UIView)?.LayoutIfNeeded();
+#endif
+        return size;
+    }
+
+    public static async Task Quiesce()
+    {
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        GC.Collect();
+        await Task.Delay(800);
+    }
+
+    public static async Task<Sample> Time(Grid host, Size bounds, Action render)
+    {
+        await Quiesce();
+        var allocated = GC.GetAllocatedBytesForCurrentThread();
+        var start = Stopwatch.GetTimestamp();
+        render();
+        var rendered = Stopwatch.GetTimestamp();
+        var renderAllocated = GC.GetAllocatedBytesForCurrentThread() - allocated;
+        Layout(host, bounds);
+        var laidOut = Stopwatch.GetTimestamp();
+        return new Sample(Stopwatch.GetElapsedTime(start, rendered).TotalMilliseconds, Stopwatch.GetElapsedTime(rendered, laidOut).TotalMilliseconds,
+            GC.GetAllocatedBytesForCurrentThread() - allocated, renderAllocated);
+    }
+
+    public static double Median(IEnumerable<double> values)
+    {
+        var sorted = values.Order().ToArray();
+        return sorted.Length == 0 ? double.NaN : sorted.Length % 2 == 1 ? sorted[sorted.Length / 2] : (sorted[sorted.Length / 2 - 1] + sorted[sorted.Length / 2]) / 2;
+    }
+
+    public static object Summary(IReadOnlyList<Sample> samples) => new
+    {
+        renderMs = Median(samples.Select(s => s.RenderMs)),
+        layoutMs = Median(samples.Select(s => s.LayoutMs)),
+        allocatedKB = Median(samples.Select(s => (double)s.AllocatedBytes)) / 1024,
+        renderAllocatedKB = Median(samples.Select(s => (double)s.RenderAllocatedBytes)) / 1024,
+        samples = samples.Select(s => $"{s.RenderMs:F1}+{s.LayoutMs:F1}/{s.AllocatedBytes / 1024}KB").ToArray(),
+    };
+
+    public static int Iterations(string name, int fallback) =>
+        int.TryParse(Environment.GetEnvironmentVariable(name), out var value) ? value : fallback;
+
+    /// <summary>Everything runs on the UI thread; nothing is posted.</summary>
+    public sealed class ImmediateScheduler : IRenderScheduler
+    {
+        public bool CheckAccess() => true;
+        public void Post(Action work) => work();
+    }
+}
+
+/// <summary>
+/// Premise 6's in-process legs: a styled and themed tree against the same visuals declared as literals (both
+/// registries); a theme switch of the styled tree against MAUI's own AppThemeBinding switch over the same views; and,
+/// on Android, the default resolver's time in the first and later switches.
+/// </summary>
+internal static class LookBench
+{
+    private const int Rows = 1000;
+    private static readonly Color Primary = Color.FromArgb("#512BD4");
+    private static readonly AppThemeValue<Color> TextThemed = AppThemeValue.Of(Colors.Black, Colors.White);
+    private static readonly AppThemeValue<Color> ButtonText = AppThemeValue.Of(Colors.White, Primary);
+    private static readonly AppThemeValue<Color> ButtonBack = AppThemeValue.Of(Primary, Colors.White);
+
+    private static readonly ElementStyles Styles = ElementStyles.Empty
+        .Add(Label("").FontSize(14).TextColor(TextThemed))
+        .Add(Button("").FontSize(14).TextColor(ButtonText).BackgroundColor(ButtonBack));
+
+    private static Element Row(int i, string value, bool literal) => literal
+        ? HStack(8, Label($"Row {i}").Width(80).FontSize(14).TextColor(Colors.Black), Label(value).FontSize(14).TextColor(Colors.Black),
+            Button("Edit").FontSize(14).TextColor(Colors.White).BackgroundColor(Primary)).WithKey(i.ToString())
+        : HStack(8, Label($"Row {i}").Width(80), Label(value), Button("Edit")).WithKey(i.ToString());
+
+    private static Element Tree(bool literal, int version, bool reversed)
+    {
+        var rows = new Element[Rows];
+        for (var i = 0; i < Rows; i++)
+            rows[reversed ? Rows - 1 - i : i] = Row(i, version == 0 ? $"v{i}" : $"value {i}, revision {version}", literal);
+        var stack = VStack(2, rows);
+        return literal ? stack : WithStyles(Styles, stack);
+    }
+
+    public static async Task RunAsync(Grid host, Label status, Action<string> emit)
+    {
+        await Task.Delay(500);
+        var bounds = new Size(host.Width > 0 ? host.Width : 400, host.Height > 0 ? host.Height : 800);
+        var app = Application.Current!;
+        app.UserAppTheme = AppTheme.Light;
+        await Task.Delay(300);
+        var warmup = BenchTiming.Iterations("REACTOR_BENCH_WARMUP", 2);
+        var measured = BenchTiming.Iterations("REACTOR_BENCH_MEASURED", 7);
+        void SetRoot(object? native)
+        {
+            host.Clear();
+            if (native is not null) host.Add((IView)native);
+        }
+
+        // 1. Styled and themed against literal, both registries, interleaved.
+        var results = new Dictionary<string, List<BenchTiming.Sample>>();
+        string[] scenarios = ["Mount", "UpdateAll", "Reverse"];
+        for (var iteration = 0; iteration < warmup + measured; iteration++)
+            foreach (var (registryName, registry) in new[] { ("controls", (Func<ElementHandlerRegistry>)MauiHandlers.CreateRegistry), ("direct", DirectHandlers.CreateRegistry) })
+                foreach (var scenario in scenarios)
+                    foreach (var literal in iteration % 2 == 0 ? new[] { false, true } : [true, false])
+                    {
+                        status.Text = $"look {iteration + 1}/{warmup + measured}: {registryName} {scenario} {(literal ? "literal" : "styled")}";
+                        var root = new ReactorRoot(registry(), new BenchTiming.ImmediateScheduler(), SetRoot);
+                        if (scenario != "Mount")
+                        {
+                            root.Render(Tree(literal, 0, false));
+                            BenchTiming.Layout(host, bounds);
+                        }
+                        var next = scenario switch { "Mount" => Tree(literal, 0, false), "UpdateAll" => Tree(literal, 1, false), _ => Tree(literal, 0, true) };
+                        var sample = await BenchTiming.Time(host, bounds, () => root.Render(next));
+                        root.Unmount();
+                        await Task.Delay(200);
+                        if (iteration < warmup) continue;
+                        var key = $"{registryName}/{scenario}/{(literal ? "literal" : "styled")}";
+                        if (!results.TryGetValue(key, out var list)) results[key] = list = [];
+                        list.Add(sample);
+                    }
+        foreach (var (key, samples) in results)
+            emit($"REACTOR_BENCH_RESULT {JsonSerializer.Serialize(new Dictionary<string, object> { ["leg"] = "styled", ["key"] = key, ["summary"] = BenchTiming.Summary(samples) })}");
+
+        // 2. A theme switch: Reactor's styled tree (each registry) against MAUI's AppThemeBinding over the same views.
+        var switches = new Dictionary<string, List<double>>();
+        var resolver = new List<(int Round, double Ms, int Built)>();
+        for (var iteration = 0; iteration < warmup + measured; iteration++)
+            foreach (var arm in iteration % 2 == 0 ? new[] { "maui", "controls", "direct" } : ["direct", "controls", "maui"])
+            {
+                status.Text = $"switch {iteration + 1}/{warmup + measured}: {arm}";
+                ReactorRoot? root = null;
+                if (arm == "maui") SetRoot(PlainTree());
+                else
+                {
+                    root = new ReactorRoot(arm == "controls" ? MauiHandlers.CreateRegistry() : DirectHandlers.CreateRegistry(), new BenchTiming.ImmediateScheduler(), SetRoot);
+                    root.Render(Tree(false, 0, false));
+                }
+                BenchTiming.Layout(host, bounds);
+                await Task.Delay(300);
+                await BenchTiming.Quiesce();
+                var defaults = AndroidDefaults.Current;
+                var (ticksBefore, builtBefore) = (defaults?.ElapsedTicks ?? 0, defaults?.ReferencesBuilt ?? 0);
+                var start = Stopwatch.GetTimestamp();
+                app.UserAppTheme = app.RequestedTheme == AppTheme.Dark ? AppTheme.Light : AppTheme.Dark;
+                var elapsed = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+                if (defaults is not null && arm != "maui")
+                    resolver.Add((iteration, Stopwatch.GetElapsedTime(0, defaults.ElapsedTicks - ticksBefore).TotalMilliseconds, defaults.ReferencesBuilt - builtBefore));
+                await Task.Delay(300);
+                root?.Unmount();
+                SetRoot(null);
+                await Task.Delay(200);
+                if (iteration < warmup) continue;
+                if (!switches.TryGetValue(arm, out var list)) switches[arm] = list = [];
+                list.Add(elapsed);
+            }
+        foreach (var (arm, values) in switches)
+            emit($"REACTOR_BENCH_RESULT {JsonSerializer.Serialize(new Dictionary<string, object> { ["leg"] = "switch", ["key"] = arm, ["medianMs"] = BenchTiming.Median(values), ["samples"] = values.Select(v => Math.Round(v, 2)).ToArray() })}");
+        if (resolver.Count > 0)
+            emit($"REACTOR_BENCH_RESULT {JsonSerializer.Serialize(new Dictionary<string, object> { ["leg"] = "resolver", ["firstMs"] = resolver[0].Ms, ["firstBuilt"] = resolver[0].Built, ["laterMedianMs"] = BenchTiming.Median(resolver.Skip(1).Select(r => r.Ms)), ["samples"] = resolver.Select(r => $"{r.Ms:F2}ms/{r.Built}").ToArray() })}");
+        emit("REACTOR_BENCH_DONE");
+        status.Text = "Done.";
+    }
+
+    // The same views in plain MAUI, themed by MAUI's own AppThemeBinding through implicit styles.
+    private static View PlainTree()
+    {
+        var label = new Style(typeof(MauiLabel));
+        label.Setters.Add(new Setter { Property = MauiLabel.FontSizeProperty, Value = 14.0 });
+        label.Setters.Add(new Setter { Property = MauiLabel.TextColorProperty, Value = new AppThemeBinding { Light = Colors.Black, Dark = Colors.White } });
+        var button = new Style(typeof(MauiButton));
+        button.Setters.Add(new Setter { Property = MauiButton.FontSizeProperty, Value = 14.0 });
+        button.Setters.Add(new Setter { Property = MauiButton.TextColorProperty, Value = new AppThemeBinding { Light = Colors.White, Dark = Primary } });
+        button.Setters.Add(new Setter { Property = VisualElement.BackgroundColorProperty, Value = new AppThemeBinding { Light = Primary, Dark = Colors.White } });
+        var stack = new VerticalStackLayout { Spacing = 2 };
+        stack.Resources.Add(label);
+        stack.Resources.Add(button);
+        for (var i = 0; i < Rows; i++)
+            stack.Add(new HorizontalStackLayout { Spacing = 8, Children = { new MauiLabel { Text = $"Row {i}", WidthRequest = 80 }, new MauiLabel { Text = $"v{i}" }, new MauiButton { Text = "Edit" } } });
+        return stack;
+    }
+}
+
+/// <summary>
+/// Premise 7: a Controls layout with a direct prefix and a 500-view Controls suffix, against the same edits on an
+/// all-Controls layout: batch insertions, keyed moves and a reverse; native child operations counted per sync.
+/// </summary>
+internal static class MixedBench
+{
+    private static readonly int Prefix = BenchTiming.Iterations("REACTOR_BENCH_PREFIX", 20);
+    private const int Suffix = 500;
+
+    // Native child operations on Controls layouts, from MAUI's layout command mapper.
+    private static readonly List<(string Op, int Index)> Ops = [];
+    private static bool s_hooked;
+
+    private static void Hook()
+    {
+        if (s_hooked) return;
+        s_hooked = true;
+        foreach (var command in new[] { "Add", "Remove", "Clear", "Insert", "Update" })
+            Microsoft.Maui.Handlers.LayoutHandler.CommandMapper.AppendToMapping(command, (_, _, args) =>
+                Ops.Add((command, args is Microsoft.Maui.Handlers.LayoutHandlerUpdate update ? update.Index : -1)));
+    }
+
+    private static Element Item(int key, bool direct) =>
+        (direct ? Label($"p{key}") : Label($"s{key}").Set<LabelElement, MauiLabel>(static _ => { })).WithKey(key.ToString());
+
+    private static Element Tree(bool mixed, IReadOnlyList<int> suffix)
+    {
+        var children = new List<Element>();
+        for (var i = 0; i < Prefix; i++) children.Add(Item(-1 - i, direct: mixed));
+        children.AddRange(suffix.Select(k => Item(k, direct: false)));
+        return VStack([.. children]).Set<VStackElement, VerticalStackLayout>(static _ => { });
+    }
+
+    public static async Task RunAsync(Grid host, Label status, Action<string> emit)
+    {
+        Hook();
+        await Task.Delay(500);
+        var bounds = new Size(host.Width > 0 ? host.Width : 400, host.Height > 0 ? host.Height : 800);
+        var warmup = BenchTiming.Iterations("REACTOR_BENCH_WARMUP", 2);
+        var measured = BenchTiming.Iterations("REACTOR_BENCH_MEASURED", 7);
+        long attachBytes = 0;
+        void SetRoot(object? native)
+        {
+            var before = GC.GetAllocatedBytesForCurrentThread();
+            host.Clear();
+            if (native is not null) host.Add((IView)native);
+            attachBytes = GC.GetAllocatedBytesForCurrentThread() - before;
+        }
+
+        var baseKeys = Enumerable.Range(0, Suffix).ToArray();
+        var random = new Random(7);
+        var inserted = baseKeys.ToList();
+        foreach (var position in Enumerable.Range(0, 50).Select(_ => random.Next(Suffix)).Order().Reverse())
+            inserted.Insert(position, 10_000 + position * 7 + inserted.Count);
+        var moved = baseKeys.ToList();
+        foreach (var _ in Enumerable.Range(0, 50))
+        {
+            var from = random.Next(moved.Count);
+            var item = moved[from];
+            moved.RemoveAt(from);
+            moved.Insert(random.Next(moved.Count + 1), item);
+        }
+        var reversed = baseKeys.Reverse().ToArray();
+        var scenarios = new (string Name, int[]? Next)[] { ("Mount", null), ("Insert50", [.. inserted]), ("Move50", [.. moved]), ("Reverse", reversed) };
+
+        var results = new Dictionary<string, List<BenchTiming.Sample>>();
+        var ops = new Dictionary<string, string>();
+        for (var iteration = 0; iteration < warmup + measured; iteration++)
+            foreach (var (name, next) in scenarios)
+                foreach (var mixed in iteration % 2 == 0 ? new[] { false, true } : [true, false])
+                {
+                    var arm = mixed ? "mixed" : "controls";
+                    status.Text = $"mixed {iteration + 1}/{warmup + measured}: {name} {arm}";
+                    // Both arms on the direct registry, so the comparison isolates the bridges: the all-Controls arm's
+                    // prefix is Controls views (a no-op Configure), the mixed arm's direct views.
+                    var root = new ReactorRoot(DirectHandlers.CreateRegistry(), new BenchTiming.ImmediateScheduler(), SetRoot);
+                    if (next is not null)
+                    {
+                        root.Render(Tree(mixed, baseKeys));
+                        BenchTiming.Layout(host, bounds);
+                    }
+                    Ops.Clear();
+                    var sample = await BenchTiming.Time(host, bounds, () => root.Render(Tree(mixed, next ?? baseKeys)));
+                    var counted = Ops.ToList();
+                    if (name == "Mount" && iteration >= warmup) emit($"REACTOR_BENCH_NOTE mount {arm}: attach {attachBytes / 1024} KB of render {sample.RenderAllocatedBytes / 1024} KB");
+                    root.Unmount();
+                    await Task.Delay(200);
+                    if (iteration < warmup) continue;
+                    var key = $"{name}/{arm}";
+                    if (!results.TryGetValue(key, out var list)) results[key] = list = [];
+                    list.Add(sample);
+                    // Native operations on the layout: the multiset of commands, and the most any index was inserted at.
+                    var maxTouches = counted.Where(o => o.Op == "Insert").GroupBy(o => o.Index).Select(g => g.Count()).DefaultIfEmpty(0).Max();
+                    ops[key] = $"{string.Join(",", counted.GroupBy(o => o.Op).OrderBy(g => g.Key).Select(g => $"{g.Key}:{g.Count()}"))};maxInsertsAtOneIndex:{maxTouches}";
+                }
+        foreach (var (key, samples) in results)
+            emit($"REACTOR_BENCH_RESULT {JsonSerializer.Serialize(new Dictionary<string, object> { ["leg"] = "mixed", ["key"] = key, ["summary"] = BenchTiming.Summary(samples), ["ops"] = ops[key] })}");
+        emit("REACTOR_BENCH_DONE");
+        status.Text = "Done.";
+    }
+}
+
+/// <summary>A diagnostic: what one direct view in an attached Controls layout allocates, step by step.</summary>
+internal static class ProbeBench
+{
+    private static long Bytes(Action action)
+    {
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        action();
+        return GC.GetAllocatedBytesForCurrentThread() - before;
+    }
+
+    public static async Task RunAsync(Grid host, Label status, Action<string> emit)
+    {
+        await Task.Delay(500);
+        for (var round = 0; round < 3; round++)
+        {
+            var layout = new VerticalStackLayout();
+            host.Clear();
+            host.Add(layout);
+            await Task.Delay(200);
+            for (var i = 0; i < 500; i++) layout.Add(new MauiLabel { Text = $"s{i}" });
+            await Task.Delay(300);
+            var controlsLabel = Bytes(() => layout.Insert(0, new MauiLabel { Text = "c" }));
+            var direct = new DirectLabel();
+            var directInsert = Bytes(() => layout.Insert(0, direct));
+            var bridge = Bytes(() => ReactorBridge.Create(new DirectLabel()));
+            var direct2 = new DirectLabel();
+            var sync = Bytes(() => BridgeTopology.SyncLayout(layout, [direct2, .. layout.Cast<object>()]));
+            var natives = layout.Cast<object>().ToList();
+            var resync = Bytes(() => BridgeTopology.SyncLayout(layout, natives));
+            // Attaching a built layout (handler creation for the whole tree): all Controls, and one direct view first.
+            long Attach(bool withDirect)
+            {
+                var built = new VerticalStackLayout();
+                var natives = new List<object>();
+                if (withDirect) natives.Add(new DirectLabel());
+                for (var i = 0; i < (withDirect ? 500 : 501); i++) natives.Add(new MauiLabel { Text = $"s{i}" });
+                BridgeTopology.SyncLayout(built, natives);
+                host.Clear();
+                GC.Collect();
+                return Bytes(() => host.Add(built));
+            }
+            var attachControls = Attach(false);
+            var attachMixed = Attach(true);
+            // Through Reactor: render detached, then attach.
+            (long Render, long Attach) Reactor(bool mixed)
+            {
+                object? rendered = null;
+                var root = new ReactorRoot(DirectHandlers.CreateRegistry(), new BenchTiming.ImmediateScheduler(), native => rendered = native);
+                var children = new List<Element> { mixed ? Factories.Label("p") : Factories.Label("p").Set<LabelElement, MauiLabel>(static _ => { }) };
+                children.AddRange(Enumerable.Range(0, 500).Select(i => (Element)Factories.Label($"s{i}").Set<LabelElement, MauiLabel>(static _ => { })));
+                var tree = Factories.VStack([.. children]).Set<VStackElement, VerticalStackLayout>(static _ => { });
+                host.Clear();
+                GC.Collect();
+                var render = Bytes(() => root.Render(tree));
+                GC.Collect();
+                var attach = Bytes(() => host.Add((IView)rendered!));
+                host.Clear();
+                root.Unmount();
+                return (render, attach);
+            }
+            var reactorControls = Reactor(false);
+            var reactorMixed = Reactor(true);
+            // As the benchmark mounts: the root attaches inside the render; the attach itself measured apart.
+            (long Total, long Attach) Inline(bool mixed)
+            {
+                long attach = 0;
+                var root = new ReactorRoot(DirectHandlers.CreateRegistry(), new BenchTiming.ImmediateScheduler(), native =>
+                {
+                    host.Clear();
+                    if (native is not null) attach = Bytes(() => host.Add((IView)native));
+                });
+                var children = new List<Element> { (mixed ? Factories.Label("p") : Factories.Label("p").Set<LabelElement, MauiLabel>(static _ => { })).WithKey("-1") };
+                children.AddRange(Enumerable.Range(0, 500).Select(i => (Element)Factories.Label($"s{i}").Set<LabelElement, MauiLabel>(static _ => { }).WithKey(i.ToString())));
+                var tree = Factories.VStack([.. children]).Set<VStackElement, VerticalStackLayout>(static _ => { });
+                GC.Collect();
+                var total = Bytes(() => root.Render(tree));
+                root.Unmount();
+                host.Clear();
+                return (total, attach);
+            }
+            var inlineControls = Inline(false);
+            var inlineMixed = Inline(true);
+            emit($"REACTOR_BENCH_RESULT {{\"leg\":\"probe-inline\",\"round\":{round},\"totalControls\":{inlineControls.Total},\"totalMixed\":{inlineMixed.Total},\"attachControls\":{inlineControls.Attach},\"attachMixed\":{inlineMixed.Attach}}}");
+            emit($"REACTOR_BENCH_RESULT {{\"leg\":\"probe-reactor\",\"round\":{round},\"renderControls\":{reactorControls.Render},\"renderMixed\":{reactorMixed.Render},\"attachControls\":{reactorControls.Attach},\"attachMixed\":{reactorMixed.Attach}}}");
+            emit($"REACTOR_BENCH_RESULT {{\"leg\":\"probe\",\"round\":{round},\"attachControls\":{attachControls},\"attachMixed\":{attachMixed},\"controlsLabelInsert\":{controlsLabel},\"directInsert\":{directInsert},\"bridgeCreate\":{bridge},\"syncOneDirect\":{sync},\"resyncUnchanged\":{resync}}}");
+        }
+        emit("REACTOR_BENCH_DONE");
+    }
+}
