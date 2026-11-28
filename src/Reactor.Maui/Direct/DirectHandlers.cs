@@ -283,6 +283,14 @@ internal sealed class HybridHandler<TElement, TDirect, TControls> : Reactor.Host
 
     bool Reactor.Hosting.IBackendChoice.UsesDirect(Element element) => UseDirect((TElement)element);
 
+    object Reactor.Hosting.IBackendChoice.MountAs(Reactor.Hosting.ILiveElement live, Reactor.Hosting.EchoGuard echo, Element element, bool direct)
+    {
+        var typed = new HandlerContext<TElement>(live, echo);
+        if (!direct) return _controls.Mount(typed, (TElement)element);
+        XamlStyleGap.Check(typeof(TControls));
+        return _direct.Mount(typed, (TElement)element);
+    }
+
     public object Mount(HandlerContext<TElement> context, TElement element)
     {
         if (!UseDirect(element)) return _controls.Mount(context, element);
@@ -302,7 +310,9 @@ internal sealed class HybridHandler<TElement, TDirect, TControls> : Reactor.Host
         else _controls.Unmount((TControls)control);
     }
 
-    public bool CanUpdate(TElement oldElement, TElement newElement) => UseDirect(oldElement) == UseDirect(newElement);
+    // The engine routes a backend change itself, from the eligibility envelope (declaration, style, variant, both
+    // themes) against the backend the host was mounted with, replacing the host with a fresh node (spec 071 §2.11).
+    public bool CanUpdate(TElement oldElement, TElement newElement) => true;
 
     public IChildrenStrategy<TElement, object>? Children { get; }
 

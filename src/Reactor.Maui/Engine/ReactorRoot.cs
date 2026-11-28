@@ -97,7 +97,7 @@ public sealed class ReactorRoot
         {
             if (_root is not null && CanUpdateInPlace(_root.Element, next))
             {
-                Update(_root, next);
+                if (Update(_root, next) is { } replacement) _root = replacement;
             }
             else
             {
@@ -430,7 +430,8 @@ public sealed class ReactorRoot
                     break;
 
                 case NodeKind.Host:
-                    node.Native = node.Handler!.Mount(node, _echo, Project(node, element));
+                    bool? backend = node.Handler!.HasBackendChoice ? node.DirectBackend = EnvelopeDirect(node, element) : null;
+                    node.Native = node.Handler.Mount(node, _echo, Project(node, element), backend);
                     AfterApplied(node);
                     ReconcileChildren(node, node.Handler.GetChildren(element));
                     SyncHost(node);
@@ -451,10 +452,14 @@ public sealed class ReactorRoot
         return node;
     }
 
-    private void Update(Node node, Element next)
+    /// <summary>Updates <paramref name="node"/> to <paramref name="next"/>; returns the node that replaced it, if any (§2.11).</summary>
+    private Node? Update(Node node, Element next)
     {
         var previous = node.Element;
-        if (ReferenceEquals(previous, next) && !node.Dirty) return;
+        if (ReferenceEquals(previous, next) && !node.Dirty) return null;
+        // Routing (F4): a declaration whose eligibility envelope no longer fits the mounted backend replaces the host.
+        if (node.Kind == NodeKind.Host && node.Handler!.HasBackendChoice && EnvelopeDirect(node, next) != node.DirectBackend)
+            return Replace(node, next);
         node.Element = next;
 
         switch (node.Kind)
@@ -514,6 +519,7 @@ public sealed class ReactorRoot
                     PropagateEnabling(node);
                 break;
         }
+        return null;
     }
 
     private void UpdateProvider(Node node, ContextProviderElement previous, ContextProviderElement next)
@@ -783,9 +789,9 @@ public sealed class ReactorRoot
 
         public Node? UpdateChildTracked(Element oldElement, Element newElement, Node control, Action requestRerender, out bool unmountedByUpdate)
         {
-            unmountedByUpdate = false;
-            root.Update(control, newElement);
-            return null;
+            var replacement = root.Update(control, newElement);
+            unmountedByUpdate = replacement is not null;
+            return replacement;
         }
 
         public void UnmountChild(Node control)
@@ -1234,7 +1240,7 @@ public sealed class ReactorRoot
     private Element Project(Node node, Element declared)
     {
         var entry = node.NearestScope?.Scope!.For(declared.GetType());
-        var direct = declared is ViewElement && (node.Native is DirectView || (node.Native is null && node.Handler!.UsesDirect(declared)));
+        var direct = declared is ViewElement && (node.Native is DirectView || (node.Native is null && node.Handler!.HasBackendChoice && node.DirectBackend));
         Element applied;
         bool themed;
         if (declared.ThemeBindings is null && entry is null)
@@ -1291,6 +1297,64 @@ public sealed class ReactorRoot
             node.ThemeEnrolled = themed;
         }
         return applied;
+    }
+
+    /// <summary>
+    /// The eligibility envelope (§2.11, review E5): whether every state the host can reach renders as a direct view —
+    /// the declaration with its style entry's normal and Disabled variants, under both themes.
+    /// </summary>
+    private bool EnvelopeDirect(Node node, Element declared)
+    {
+        var entry = node.NearestScope?.Scope!.For(declared.GetType());
+        var themed = declared.ThemeBindings is { Count: > 0 } || entry?.Themed == true;
+        var handler = node.Handler!;
+        if (!handler.UsesDirect(Look.Project(declared, entry, false, AppTheme.Light, out _))) return false;
+        if (themed && !handler.UsesDirect(Look.Project(declared, entry, false, AppTheme.Dark, out _))) return false;
+        if (entry?.Disabled is null) return true;
+        if (!handler.UsesDirect(Look.Project(declared, entry, true, AppTheme.Light, out _))) return false;
+        return !themed || handler.UsesDirect(Look.Project(declared, entry, true, AppTheme.Dark, out _));
+    }
+
+    /// <summary>How many hosts were replaced for a backend change; for tests.</summary>
+    internal int Replacements { get; private set; }
+
+    /// <summary>
+    /// Replaces <paramref name="node"/> with a fresh mount lifetime (review G2): the old node is unmounted for good, and
+    /// a new node is mounted from <paramref name="declared"/>, the same declaration instance, under the same parent.
+    /// The caller puts it in the old node's place.
+    /// </summary>
+    private Node Replace(Node node, Element declared)
+    {
+        TopRoot.Replacements++;
+        NoteRemoved(node);
+        var errors = new List<Exception>();
+        Unmount(node, errors);
+        var fresh = Mount(declared, node.Parent);
+        Report(errors);
+        return fresh;
+    }
+
+    /// <summary>
+    /// A pass found a host whose envelope no longer fits its backend (a style replacement, beneath skipped components
+    /// too): replaced in place, at the same position among its parent's children and the same native slot.
+    /// </summary>
+    private void ReplaceInPlace(Node node)
+    {
+        var root = node.Root;
+        var fresh = root.Replace(node, node.Element);
+        if (node.Parent is { } parent)
+        {
+            var index = parent.Children.IndexOf(node);
+            parent.Children[index] = fresh;
+            if (NearestHost(fresh) is { } host) root.SyncHost(host);
+            else root.SyncRoot();
+        }
+        else
+        {
+            root._root = fresh;
+            root.SyncRoot();
+        }
+        root.ReleaseRemoved();
     }
 
     /// <summary>The nearest host above <paramref name="node"/>, continuing into a child root's owner.</summary>
@@ -1578,6 +1642,11 @@ public sealed class ReactorRoot
             foreach (var node in members.ToArray())
             {
                 if (node.Unmounted || node.Native is not { } native) continue;
+                if (node.Handler!.HasBackendChoice && EnvelopeDirect(node, node.Element) != node.DirectBackend)
+                {
+                    ReplaceInPlace(node);
+                    continue;
+                }
                 var previous = node.Applied ?? node.Element;
                 var next = node.Root.Project(node, node.Element);
                 node.Root._echo.WriteSuppressed(native, () => Look.Patch(native, previous, next));

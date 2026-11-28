@@ -64,8 +64,14 @@ public sealed class ElementHandlerRegistry
 /// <summary>Erases the handler's generic types so the reconciler can dispatch on element type.</summary>
 internal interface IHandlerAdapter
 {
-    /// <summary>Mounts with <paramref name="applied"/>, the projected element (the node's declaration stays its live element).</summary>
-    object Mount(ILiveElement live, EchoGuard echo, Element applied);
+    /// <summary>
+    /// Mounts with <paramref name="applied"/>, the projected element (the node's declaration stays its live element).
+    /// <paramref name="direct"/>, for a handler with a backend choice, is the backend the engine chose (§2.11).
+    /// </summary>
+    object Mount(ILiveElement live, EchoGuard echo, Element applied, bool? direct = null);
+
+    /// <summary>Whether the handler chooses between a direct view and a Controls view per element.</summary>
+    bool HasBackendChoice { get; }
     void Update(ILiveElement live, EchoGuard echo, Element oldElement, Element newElement, object control);
     void Unmount(object control);
     bool CanUpdate(Element oldElement, Element newElement);
@@ -84,8 +90,12 @@ internal sealed class HandlerAdapter<TElement, TControl>(IElementHandler<TElemen
 {
     private readonly IChildrenStrategy<TElement, TControl>? _children = handler.Children;
 
-    public object Mount(ILiveElement live, EchoGuard echo, Element applied) =>
-        handler.Mount(new HandlerContext<TElement>(live, echo), (TElement)applied);
+    public object Mount(ILiveElement live, EchoGuard echo, Element applied, bool? direct = null) =>
+        direct is { } chosen && handler is IBackendChoice choice
+            ? choice.MountAs(live, echo, applied, chosen)
+            : handler.Mount(new HandlerContext<TElement>(live, echo), (TElement)applied);
+
+    public bool HasBackendChoice => handler is IBackendChoice;
 
     public void Update(ILiveElement live, EchoGuard echo, Element oldElement, Element newElement, object control) =>
         handler.Update(new HandlerContext<TElement>(live, echo), (TElement)oldElement, (TElement)newElement, (TControl)control);
@@ -113,4 +123,7 @@ internal sealed class HandlerAdapter<TElement, TControl>(IElementHandler<TElemen
 internal interface IBackendChoice
 {
     bool UsesDirect(Element element);
+
+    /// <summary>Mounts <paramref name="element"/> on the backend the engine chose from the eligibility envelope.</summary>
+    object MountAs(ILiveElement live, EchoGuard echo, Element element, bool direct);
 }

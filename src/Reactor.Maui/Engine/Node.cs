@@ -90,6 +90,9 @@ internal sealed class Node : ComponentNode, ILiveElement
     public bool EffectiveTransparent { get; set; }
     public bool ProjectedDisabled { get; set; }
 
+    /// <summary>For a host with a backend choice: whether it was mounted as a direct view (spec 071 §2.11).</summary>
+    public bool DirectBackend { get; set; }
+
     /// <summary>A Controls host's watch of its MAUI <c>IsEnabled</c>, while its style has a Disabled variant.</summary>
     public System.ComponentModel.PropertyChangedEventHandler? EnabledWatch { get; set; }
 
