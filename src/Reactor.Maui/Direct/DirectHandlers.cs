@@ -281,8 +281,12 @@ internal sealed class HybridHandler<TElement, TDirect, TControls> : Reactor.Host
         !(element.Modifiers?.NeedsControls ?? false) && !_needsControls(element)
         && (element.Modifiers?.Ref is not { } cell || cell.ExpectedType.IsAssignableFrom(typeof(TDirect)));
 
-    public object Mount(HandlerContext<TElement> context, TElement element) =>
-        UseDirect(element) ? _direct.Mount(context, element) : _controls.Mount(context, element);
+    public object Mount(HandlerContext<TElement> context, TElement element)
+    {
+        if (!UseDirect(element)) return _controls.Mount(context, element);
+        XamlStyleGap.Check(typeof(TControls));
+        return _direct.Mount(context, element);
+    }
 
     public void Update(HandlerContext<TElement> context, TElement oldElement, TElement newElement, object control)
     {
@@ -310,5 +314,26 @@ internal sealed class HybridHandler<TElement, TDirect, TControls> : Reactor.Host
             if (control is TDirect d) owner._directChildren!.Sync(d, natives);
             else owner._controlsChildren!.Sync((TControls)control, natives);
         }
+    }
+}
+
+/// <summary>
+/// Spec 071 §2.7 rule 8: a direct view ignores the app's implicit XAML styles. When one mounts while the app's resources
+/// define an implicit style for the Controls type it stands for, Reactor warns once per type and app.
+/// </summary>
+internal static class XamlStyleGap
+{
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Application, HashSet<Type>> Reported = [];
+
+    public static void Check(Type controlsType)
+    {
+        if (StyleShields.CurrentApplication() is not { } app) return;
+        var reported = Reported.GetOrCreateValue(app);
+        if (reported.Contains(controlsType)) return;
+        if (!app.Resources.TryGetValue(controlsType.FullName!, out var value) || value is not Style) return;
+        reported.Add(controlsType);
+        var message = $"The app's resources define an implicit {controlsType.Name} style, which Reactor's direct {controlsType.Name} views don't take (direct views skip MAUI's Controls layer). Use ElementStyles and WithStyles, or the Controls registry.";
+        LookReports.Observer?.Invoke("XamlStyleGap", message);
+        Core.Diagnostics.DiagnosticLog.Warning(Core.Diagnostics.LogCategory.Reactor, "XamlStyleGap", message);
     }
 }

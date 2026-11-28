@@ -52,6 +52,9 @@ public abstract class LookProperty
     /// <summary>A copy of <paramref name="element"/> with the value set, or cleared for <see langword="null"/>.</summary>
     internal abstract Element Set(Element element, object? value);
 
+    /// <summary>Whether <paramref name="element"/> declares a value of this property (its presence, §2.3).</summary>
+    internal virtual bool IsSet(Element element) => Get(element) is not null;
+
     internal bool Applies(Element element) => OwnerType.IsInstanceOfType(element);
 
     internal bool ValueEquals(object? a, object? b) =>

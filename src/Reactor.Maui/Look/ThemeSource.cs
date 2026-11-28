@@ -117,24 +117,44 @@ internal sealed class ThemeSource
 internal static class Look
 {
     /// <summary>
-    /// The applied element for <paramref name="declared"/> under <paramref name="theme"/>. <paramref name="themed"/> is
-    /// whether a binding applies, i.e. whether a theme change can change it. Returns the declaration itself when
-    /// nothing is projected.
+    /// The applied element for <paramref name="declared"/> under <paramref name="theme"/> (spec 071 §2.5 rule 1, §2.7
+    /// rule 1, §2.8 rule 7): per property, the declared literal, else the declared binding, else the style's literal,
+    /// else the style's binding; while <paramref name="disabled"/>, the Disabled variant's values above all of them.
+    /// <paramref name="themed"/> is whether a binding applies, i.e. whether a theme change can change the result.
+    /// Returns the declaration itself when nothing is projected.
     /// </summary>
-    public static Element Project(Element declared, AppTheme theme, out bool themed)
+    public static Element Project(Element declared, StyleEntry? entry, bool disabled, AppTheme theme, out bool themed)
     {
         themed = false;
-        if (declared.ThemeBindings is not { Count: > 0 } bindings) return declared;
+        var bindings = declared.ThemeBindings;
+        if (entry is null && bindings is not { Count: > 0 }) return declared;
         var applied = declared;
-        foreach (var (property, value) in bindings)
+        if (bindings is { Count: > 0 })
+            foreach (var (property, value) in bindings)
+            {
+                // A declared literal hides its binding (rule 1).
+                if (!property.Applies(declared) || property.IsSet(declared)) continue;
+                themed = true;
+                applied = property.Set(applied, ((IAppThemeValue)value).For(theme));
+            }
+        if (entry is null) return applied;
+        foreach (var property in entry.Setters)
         {
-            if (!property.Applies(declared)) continue;
-            themed = true;
-            // Literal always wins (rule 1): a declared value of the property hides its binding.
-            if (property.Get(declared) is not null) continue;
-            applied = property.Set(applied, ((IAppThemeValue)value).For(theme));
+            if (property.IsSet(declared) || bindings?.ContainsKey(property) == true) continue;
+            applied = property.Set(applied, ValueOf(entry.Style, property, theme, ref themed));
         }
+        if (disabled && entry.Disabled is { } variant)
+            foreach (var property in entry.DisabledSetters)
+                applied = property.Set(applied, ValueOf(variant, property, theme, ref themed));
         return applied;
+    }
+
+    // A style's (or variant's) value of a property it sets: its literal, else its binding resolved.
+    private static object? ValueOf(Element source, LookProperty property, AppTheme theme, ref bool themed)
+    {
+        if (property.IsSet(source)) return property.Get(source);
+        themed = true;
+        return ((IAppThemeValue)source.ThemeBindings![property]).For(theme);
     }
 
     /// <summary>Called for each primary patch write to a Controls view (spec 071 §2.13's write counts); for tests.</summary>

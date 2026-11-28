@@ -11,6 +11,7 @@ internal enum NodeKind
     Memo,
     Provider,
     Boundary,
+    Styles,
     Host,
 }
 
@@ -33,7 +34,17 @@ internal sealed class Node : ComponentNode, ILiveElement
         // is set before it mounts anything).
         var above = parent ?? root.ContextParent;
         NearestProvider = above is null ? null : above.Kind == NodeKind.Provider ? above : above.NearestProvider;
+        NearestScope = above is null ? null : above.Kind == NodeKind.Styles ? above : above.NearestScope;
     }
+
+    /// <summary>
+    /// The nearest <c>WithStyles</c> scope above this node, fixed at creation like <see cref="NearestProvider"/>; a
+    /// child root continues its owner's scope (spec 071 §2.7 rules 3 and 6).
+    /// </summary>
+    public Node? NearestScope { get; }
+
+    /// <summary>A styles node's scope.</summary>
+    public Maui.StyleScope? Scope { get; set; }
 
     /// <summary>The element this node currently renders.</summary>
     public new Element Element { get => (Element)base.Element!; set => base.Element = value; }

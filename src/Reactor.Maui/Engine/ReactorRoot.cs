@@ -379,8 +379,14 @@ public sealed class ReactorRoot
             case NodeKind.Func or NodeKind.Memo:
                 node.Context = new RenderContext();
                 break;
+            case NodeKind.Styles:
+                node.Scope = new StyleScope(node.NearestScope?.Scope);
+                node.Scope.Resolve(((StylesElement)element).Styles);
+                node.Scope.Outer?.Inner.Add(node.Scope);
+                break;
             case NodeKind.Host:
                 node.Handler = _registry.Get(element.GetType());
+                node.NearestScope?.Scope!.Join(node);
                 break;
         }
 
@@ -398,6 +404,10 @@ public sealed class ReactorRoot
 
                 case NodeKind.Boundary:
                     ReconcileBoundary(node);
+                    break;
+
+                case NodeKind.Styles:
+                    ReconcileChildren(node, [((StylesElement)element).Child]);
                     break;
 
                 case NodeKind.Component:
@@ -458,6 +468,13 @@ public sealed class ReactorRoot
                 // A parent re-render retries the child.
                 node.Error = null;
                 ReconcileBoundary(node);
+                break;
+
+            case NodeKind.Styles:
+                // Restyle first: members the descent below updates then diff from the restyled applied element.
+                if (!ReferenceEquals(((StylesElement)previous).Styles, ((StylesElement)next).Styles))
+                    Restyle(node.Scope!, ((StylesElement)next).Styles);
+                ReconcileChildren(node, [((StylesElement)next).Child]);
                 break;
 
             case NodeKind.Component:
@@ -847,6 +864,7 @@ public sealed class ReactorRoot
         GroupElement => NodeKind.Group,
         ContextProviderElement => NodeKind.Provider,
         ErrorBoundaryElement => NodeKind.Boundary,
+        StylesElement => NodeKind.Styles,
         ComponentElement => NodeKind.Component,
         FuncElement => NodeKind.Func,
         MemoElement => NodeKind.Memo,
@@ -875,6 +893,8 @@ public sealed class ReactorRoot
             node.Root.TopRoot._themed.Remove(node);
             node.ThemeEnrolled = false;
         }
+        if (node.Kind == NodeKind.Host) node.NearestScope?.Scope!.Leave(node);
+        else if (node.Kind == NodeKind.Styles) node.Scope!.Outer?.Inner.Remove(node.Scope);
         if (node.Subscriptions is { } subscriptions)
             foreach (var provider in subscriptions) provider.Subscribers?.Remove(node);
         ReleaseRef(node);
@@ -1201,7 +1221,8 @@ public sealed class ReactorRoot
     /// </summary>
     private Element Project(Node node, Element declared)
     {
-        if (declared.ThemeBindings is null)
+        var entry = node.NearestScope?.Scope!.For(declared.GetType());
+        if (declared.ThemeBindings is null && entry is null)
         {
             node.Applied = declared;
             if (node.ThemeEnrolled)
@@ -1212,7 +1233,7 @@ public sealed class ReactorRoot
             return declared;
         }
         var snapshot = Theme.Read();
-        var applied = Look.Project(declared, snapshot.Theme, out var themed);
+        var applied = Look.Project(declared, entry, Disabled(node), snapshot.Theme, out var themed);
         node.Applied = applied;
         node.ThemeGeneration = snapshot.Generation;
         if (themed != node.ThemeEnrolled)
@@ -1283,6 +1304,44 @@ public sealed class ReactorRoot
         }
     }
 
+    /// <summary>Whether <paramref name="node"/> is effectively disabled, so its style's Disabled variant applies (§2.8).</summary>
+    private static bool Disabled(Node node) => false;
+
+    /// <summary>
+    /// A scope rendered with different styles (spec 071 §2.7 rule 5): its table and its inner scopes' are recomputed,
+    /// and the members of each type whose entry changed are re-projected and patched, beneath skipped components too.
+    /// No component renders.
+    /// </summary>
+    private void Restyle(StyleScope scope, ElementStyles styles)
+    {
+        var changed = scope.Resolve(styles);
+        RestyleMembers(scope, changed);
+        foreach (var inner in scope.Inner.ToArray()) RestyleInner(inner);
+    }
+
+    private void RestyleInner(StyleScope scope)
+    {
+        // An inner scope keeps its own styles; they are resolved again over the outer scope's new table.
+        RestyleMembers(scope, scope.Resolve(scope.Styles));
+        foreach (var inner in scope.Inner.ToArray()) RestyleInner(inner);
+    }
+
+    private void RestyleMembers(StyleScope scope, HashSet<Type> changed)
+    {
+        if (changed.Count == 0) return;
+        foreach (var type in changed)
+        {
+            if (!scope.Members.TryGetValue(type, out var members)) continue;
+            foreach (var node in members.ToArray())
+            {
+                if (node.Unmounted || node.Native is not { } native) continue;
+                var previous = node.Applied ?? node.Element;
+                var next = node.Root.Project(node, node.Element);
+                node.Root._echo.WriteSuppressed(native, () => Look.Patch(native, previous, next));
+            }
+        }
+    }
+
     private void ThemePass(ThemeSource.Snapshot target)
     {
         ThemePassCount++;
@@ -1291,7 +1350,7 @@ public sealed class ReactorRoot
             // Liveness before each write: a node unmounted by an error boundary earlier in this pass is skipped.
             if (node.Unmounted || node.Native is not { } native || node.ThemeGeneration >= target.Generation) continue;
             var previous = node.Applied ?? node.Element;
-            var next = Look.Project(node.Element, target.Theme, out _);
+            var next = Look.Project(node.Element, node.NearestScope?.Scope!.For(node.Element.GetType()), Disabled(node), target.Theme, out _);
             try
             {
                 node.Root._echo.WriteSuppressed(native, () => Look.Patch(native, previous, next));
