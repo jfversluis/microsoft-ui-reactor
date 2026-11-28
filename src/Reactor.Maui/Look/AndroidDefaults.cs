@@ -251,6 +251,10 @@ internal sealed class AndroidDefaults(IDefaultsPlatform platform, Func<long> gen
 #if ANDROID
     private static void InstallHook()
     {
+        // A chained mapper caches the actions it resolved (MAUI's PropertyMapper), so the direct label's own mapper is
+        // hooked first, wrapping the base action before the base gets its own hook.
+        DirectLabelHandler.DirectMapper.AppendToMapping(nameof(ITextStyle.TextColor),
+            static (handler, view) => Current?.OnMapped(handler, view, DefaultKey.LabelText));
         Microsoft.Maui.Handlers.LabelHandler.Mapper.AppendToMapping(nameof(ITextStyle.TextColor),
             static (handler, view) => Current?.OnMapped(handler, view, DefaultKey.LabelText));
         Microsoft.Maui.Handlers.ButtonHandler.Mapper.AppendToMapping(nameof(ITextStyle.TextColor),

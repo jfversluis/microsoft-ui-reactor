@@ -239,7 +239,8 @@ internal static class FontEvidence
         public bool Available(string family)
         {
 #if IOS || MACCATALYST
-            return UIKit.UIFont.FromName(family, 12) is not null || UIKit.UIFont.FontNamesForFamilyName(family).Length > 0;
+            // FontNamesForFamilyName returns null, not an empty array, for an unknown family.
+            return UIKit.UIFont.FromName(family, 12) is not null || UIKit.UIFont.FontNamesForFamilyName(family) is { Length: > 0 };
 #else
             return false;
 #endif
@@ -277,7 +278,7 @@ internal static class FontEvidence
                 UIKit.UITextView view => view.Font,
                 _ => null,
             };
-            if (font is null || UIKit.UIFont.FontNamesForFamilyName(font.FamilyName).Length != 1) return false;
+            if (font is null || UIKit.UIFont.FontNamesForFamilyName(font.FamilyName) is not { Length: 1 }) return false;
             var traits = font.FontDescriptor.SymbolicTraits;
             return trait == FontAttributes.Bold
                 ? !traits.HasFlag(UIKit.UIFontDescriptorSymbolicTraits.Bold)

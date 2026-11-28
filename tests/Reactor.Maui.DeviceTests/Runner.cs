@@ -24,6 +24,9 @@ public sealed class SkipException(string reason) : Exception(reason);
 public sealed class FixtureContext(Window window)
 {
     private ReactorRoot? _root;
+
+    /// <summary>The root <see cref="Show"/> mounted; for fixtures that set its internal seams.</summary>
+    internal ReactorRoot? RootForTests => _root;
     private readonly ContentPage _viewHost = new();
     private WindowPageSetter? _pages;
 

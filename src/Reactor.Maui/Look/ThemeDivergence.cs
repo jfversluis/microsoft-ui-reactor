@@ -88,7 +88,10 @@ internal sealed class WindowThemeProbe(Func<Window?> window) : IThemeProbe
     {
 #if IOS || MACCATALYST
         if (window()?.Handler?.PlatformView is not UIKit.UIWindow platform) return null;
-        return platform.TraitCollection.UserInterfaceStyle switch
+        // MAUI applies UserAppTheme as the root view controller's override, so the window's own traits can lag; the
+        // root view's are what the window's content shows.
+        var traits = platform.RootViewController?.View?.TraitCollection ?? platform.TraitCollection;
+        return traits.UserInterfaceStyle switch
         {
             UIKit.UIUserInterfaceStyle.Dark => AppTheme.Dark,
             UIKit.UIUserInterfaceStyle.Light => AppTheme.Light,
