@@ -230,7 +230,7 @@ def combine(first, second):
         ok &= not candidate_fails and not control_fails
         fmt = (lambda x: f"{x:+.1%}") if abs(r["effect"]) < 50 else (lambda x: f"{x:.2f}")
         lines.append(f"| {r['metric']} | {fmt(r['effect'])}{'' if r['passes'] else ' ✗'} | {fmt(r2['effect'])}{'' if r2['passes'] else ' ✗'} | "
-                     f"{'repeated miss ❌' if candidate_fails else 'single miss'} | {'✗' if not r['baselineVsBaseline'] else '✓'}, {'✗' if not r2['baselineVsBaseline'] else '✓'} | "
+                     f"{'repeated miss ❌' if candidate_fails else 'single miss' if not (r['passes'] and r2['passes']) else 'pass'} | {'✗' if not r['baselineVsBaseline'] else '✓'}, {'✗' if not r2['baselineVsBaseline'] else '✓'} | "
                      f"{'❌' if candidate_fails or control_fails else '✅'} |")
     positive = a.get("injectedFails", True) and b.get("injectedFails", True)
     ok &= positive
