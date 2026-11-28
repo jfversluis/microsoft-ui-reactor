@@ -269,14 +269,45 @@ public sealed record RadioButtonElement(string Content, bool IsChecked, Action<b
 
 // ── Layout ──────────────────────────────────────────────────────────────────
 
+// The layout spacings carry a presence bit beside their public double (spec 071 §2.4): set by every init, copied by
+// `with`, compared by equality, so an explicit 0 is present and a style can fill only an unset spacing.
+
 public sealed record VStackElement(Element?[] Children) : LayoutElement(Children)
 {
-    public double Spacing { get; init; }
+    private double _spacing;
+    private bool _hasSpacing;
+
+    public double Spacing { get => _spacing; init { _spacing = value; _hasSpacing = true; } }
+
+    internal bool HasSpacing => _hasSpacing;
+
+    /// <summary>A copy with the spacing unset; the descriptor's clear, used by style merging.</summary>
+    internal VStackElement ClearSpacing()
+    {
+        var copy = this with { };
+        copy._spacing = 0;
+        copy._hasSpacing = false;
+        return copy;
+    }
 }
 
 public sealed record HStackElement(Element?[] Children) : LayoutElement(Children)
 {
-    public double Spacing { get; init; }
+    private double _spacing;
+    private bool _hasSpacing;
+
+    public double Spacing { get => _spacing; init { _spacing = value; _hasSpacing = true; } }
+
+    internal bool HasSpacing => _hasSpacing;
+
+    /// <summary>A copy with the spacing unset; the descriptor's clear, used by style merging.</summary>
+    internal HStackElement ClearSpacing()
+    {
+        var copy = this with { };
+        copy._spacing = 0;
+        copy._hasSpacing = false;
+        return copy;
+    }
 }
 
 /// <summary>
@@ -285,10 +316,34 @@ public sealed record HStackElement(Element?[] Children) : LayoutElement(Children
 /// </summary>
 public sealed record GridElement(Element?[] Children) : LayoutElement(Children)
 {
+    private double _rowSpacing, _columnSpacing;
+    private bool _hasRowSpacing, _hasColumnSpacing;
+
     public string Rows { get; init; } = "";
     public string Columns { get; init; } = "";
-    public double RowSpacing { get; init; }
-    public double ColumnSpacing { get; init; }
+    public double RowSpacing { get => _rowSpacing; init { _rowSpacing = value; _hasRowSpacing = true; } }
+    public double ColumnSpacing { get => _columnSpacing; init { _columnSpacing = value; _hasColumnSpacing = true; } }
+
+    internal bool HasRowSpacing => _hasRowSpacing;
+    internal bool HasColumnSpacing => _hasColumnSpacing;
+
+    /// <summary>A copy with the row spacing unset; the descriptor's clear, used by style merging.</summary>
+    internal GridElement ClearRowSpacing()
+    {
+        var copy = this with { };
+        copy._rowSpacing = 0;
+        copy._hasRowSpacing = false;
+        return copy;
+    }
+
+    /// <summary>A copy with the column spacing unset; the descriptor's clear, used by style merging.</summary>
+    internal GridElement ClearColumnSpacing()
+    {
+        var copy = this with { };
+        copy._columnSpacing = 0;
+        copy._hasColumnSpacing = false;
+        return copy;
+    }
 }
 
 public sealed record FlexLayoutElement(Element?[] Children) : LayoutElement(Children)

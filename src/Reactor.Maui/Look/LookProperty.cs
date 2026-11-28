@@ -77,17 +77,21 @@ public sealed class LookProperty<TOwner, TValue> : LookProperty where TOwner : E
 {
     private readonly Func<TOwner, object?> _get;
     private readonly Func<TOwner, object?, TOwner> _set;
+    private readonly Func<TOwner, bool>? _isSet;
 
     internal LookProperty(string name, Func<TOwner, object?> get, Func<TOwner, object?, TOwner> set, BindableProperty? controlsProperty,
-        bool affectsSize = false, bool isBrush = false)
+        bool affectsSize = false, bool isBrush = false, Func<TOwner, bool>? isSet = null)
         : base(name, typeof(TOwner), typeof(TValue), controlsProperty, affectsSize, isBrush)
     {
         _get = get;
         _set = set;
+        _isSet = isSet;
         LookProperties.Register(this);
     }
 
     internal override object? Get(Element element) => _get((TOwner)element);
+
+    internal override bool IsSet(Element element) => _isSet is { } isSet ? isSet((TOwner)element) : base.IsSet(element);
 
     internal override Element Set(Element element, object? value) => _set((TOwner)element, value);
 }
@@ -149,6 +153,9 @@ public static class LookProperties
         _ = Switch.OnColor;
         _ = Slider.ThumbColor;
         _ = Layout.Padding;
+        _ = VStack.Spacing;
+        _ = HStack.Spacing;
+        _ = Grid.RowSpacing;
         _ = ScrollView.VerticalScrollBarVisibility;
         _ = RefreshView.RefreshColor;
         s_initialized = true;
@@ -288,6 +295,36 @@ public static class LookProperties
     public static class Layout
     {
         public static readonly LookProperty<LayoutElement, Thickness> Padding = new(nameof(Padding), static e => e.Padding, static (e, v) => e with { Padding = (Thickness?)v }, Microsoft.Maui.Controls.Layout.PaddingProperty, affectsSize: true);
+    }
+
+    // The spacings' presence is a bit beside the public double (§2.4): unset reads null, and clearing resets the bit.
+    public static class VStack
+    {
+        public static readonly LookProperty<VStackElement, double> Spacing = new(nameof(Spacing),
+            static e => e.HasSpacing ? e.Spacing : null,
+            static (e, v) => v is null ? e.ClearSpacing() : e with { Spacing = (double)v },
+            StackBase.SpacingProperty, affectsSize: true, isSet: static e => e.HasSpacing);
+    }
+
+    public static class HStack
+    {
+        public static readonly LookProperty<HStackElement, double> Spacing = new(nameof(Spacing),
+            static e => e.HasSpacing ? e.Spacing : null,
+            static (e, v) => v is null ? e.ClearSpacing() : e with { Spacing = (double)v },
+            StackBase.SpacingProperty, affectsSize: true, isSet: static e => e.HasSpacing);
+    }
+
+    public static class Grid
+    {
+        public static readonly LookProperty<GridElement, double> RowSpacing = new(nameof(RowSpacing),
+            static e => e.HasRowSpacing ? e.RowSpacing : null,
+            static (e, v) => v is null ? e.ClearRowSpacing() : e with { RowSpacing = (double)v },
+            Microsoft.Maui.Controls.Grid.RowSpacingProperty, affectsSize: true, isSet: static e => e.HasRowSpacing);
+
+        public static readonly LookProperty<GridElement, double> ColumnSpacing = new(nameof(ColumnSpacing),
+            static e => e.HasColumnSpacing ? e.ColumnSpacing : null,
+            static (e, v) => v is null ? e.ClearColumnSpacing() : e with { ColumnSpacing = (double)v },
+            Microsoft.Maui.Controls.Grid.ColumnSpacingProperty, affectsSize: true, isSet: static e => e.HasColumnSpacing);
     }
 
     public static class ScrollView

@@ -195,6 +195,14 @@ internal static class Look
             case DirectProgressBar progress: progress.Apply((ProgressBarElement)next); break;
             case DirectActivityIndicator spinner: spinner.Apply((ActivityIndicatorElement)next); break;
             case DirectImage image: image.Apply((ImageElement)previous, (ImageElement)next); break;
+            case DirectStackLayout stack:
+                stack.SetSpacing(next switch { VStackElement v => v.Spacing, HStackElement h => h.Spacing, _ => stack.Spacing });
+                stack.SetPadding(((LayoutElement)next).Padding);
+                break;
+            case DirectGrid grid:
+                grid.Apply((GridElement)next);
+                grid.SetPadding(((LayoutElement)next).Padding);
+                break;
             case DirectLayout layout: layout.SetPadding(((LayoutElement)next).Padding); break;
         }
         view.ApplyModifiers((previous as ViewElement)?.Modifiers, (next as ViewElement)?.Modifiers, mounting: false);
