@@ -178,12 +178,16 @@ public class DirectRendererTests
         var wrapper = Assert.IsType<Grid>(scrollView.Content, exactMatch: false);
         var stack = Assert.IsType<DirectStackLayout>(Assert.Single(wrapper));
         var stepper = Assert.IsType<Stepper>(stack[0]);
-        // A Controls view inside a direct tree gets the wrapper as its logical parent, so styles reach it.
-        Assert.Same(wrapper, stepper.Parent);
-        // Visual-tree tools see through the wrapper and the direct stack down to the Controls view.
-        Assert.Same(stack, Assert.Single(((IVisualTreeElement)wrapper).GetVisualChildren()));
+        // A Controls view inside a direct tree has the stack's bridge as its logical parent, under the wrapper, so
+        // styles, resources and enabling reach it (spec 071 §2.11.1).
+        var bridge = Assert.IsType<Microsoft.UI.Reactor.Maui.Direct.ReactorBridge>(stepper.Parent);
+        Assert.Same(wrapper, bridge.Parent);
+        // Visual-tree tools see the wrapper, then the bridge that represents the stack, then the Controls view.
+        Assert.Same(bridge, Assert.Single(((IVisualTreeElement)wrapper).GetVisualChildren()));
+        Assert.Same(stack, ReactorVisualTree.Resolve(bridge));
+        Assert.Equal<IVisualTreeElement>([stepper, (IVisualTreeElement)stack[1]], ((IVisualTreeElement)bridge).GetVisualChildren());
+        Assert.Same(bridge, ((IVisualTreeElement)stepper).GetVisualParent());
         Assert.Same(wrapper, ((IVisualTreeElement)stack).GetVisualParent());
-        Assert.Equal<IVisualTreeElement>([stepper, (IVisualTreeElement)stack[1]], ((IVisualTreeElement)stack).GetVisualChildren());
 
         host.Render(ScrollView(VStack(Stepper(2), Label("y"))));
 

@@ -393,3 +393,13 @@ public static partial class Fixtures
         return style;
     }
 }
+
+/// <summary>
+/// The characterizations of rounds 4–6 predate the bridges (spec 071 §2.11.1): they anchored a direct view with the
+/// product's former <c>AttachToControlsParent</c>, which 4d-1 removed. This keeps them compiling; rerun now, they
+/// measure the bridges, not the former anchoring.
+/// </summary>
+internal static class FormerAnchoring
+{
+    public static void AttachToControlsParent(this DirectView view, Microsoft.Maui.Controls.Element parent) => view.Parent = parent;
+}

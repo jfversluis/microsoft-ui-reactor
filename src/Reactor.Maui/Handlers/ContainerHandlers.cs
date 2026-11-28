@@ -25,21 +25,12 @@ internal abstract class LayoutHandler<TElement, TLayout> : ViewHandler<TElement,
 
     public sealed override IChildrenStrategy<TElement, TLayout> Children { get; } = new LayoutChildren();
 
-    // Direct views added to a Controls layout take it as the logical parent of the Controls views
-    // inside them, so styles and resources still reach those.
+    // A direct child's slot in the layout's logical children holds its bridge (spec 071 §2.11.1).
     private sealed class LayoutChildren : IChildrenStrategy<TElement, TLayout>
     {
-        private readonly IChildrenStrategy<TElement, TLayout> _list =
-            ChildrenStrategy.List<TElement, TLayout, IView>(static e => e.Children, static layout => layout);
-
         public IReadOnlyList<Element?> GetChildren(TElement element) => element.Children;
 
-        public void Sync(TLayout control, IReadOnlyList<object> natives)
-        {
-            _list.Sync(control, natives);
-            foreach (var native in natives)
-                if (native is Direct.DirectView direct) direct.AttachToControlsParent(control);
-        }
+        public void Sync(TLayout control, IReadOnlyList<object> natives) => Direct.BridgeTopology.SyncLayout(control, natives);
     }
 }
 

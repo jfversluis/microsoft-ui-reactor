@@ -79,6 +79,9 @@ public static class DirectHandlers
 
         public virtual IChildrenStrategy<TElement, TView>? Children => null;
 
+        // An unmounted direct view's bridge leaves every logical list (spec 071 §2.11.1 rule 7).
+        public void Unmount(TView control) => BridgeTopology.Retire(control);
+
         protected abstract TView Create(TElement element);
 
         protected virtual void Wire(HandlerContext<TElement> context, TView view) { }

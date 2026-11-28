@@ -2,7 +2,6 @@ using Microsoft.Maui.Graphics;
 using Microsoft.Maui.Layouts;
 using Microsoft.Maui.Primitives;
 using LayoutAlignment = Microsoft.Maui.Primitives.LayoutAlignment;
-using ControlsElement = Microsoft.Maui.Controls.Element;
 
 namespace Microsoft.UI.Reactor.Maui.Direct;
 
@@ -15,12 +14,16 @@ namespace Microsoft.UI.Reactor.Maui.Direct;
 public abstract class DirectView : IView, IVisualTreeElement
 {
     private IViewHandler? _handler;
-    private ControlsElement? _controlsAnchor;
 
     public IElement? Parent { get; internal set; }
 
-    // Visual-tree tools (hot reload, inspectors, UI test drivers) walk this tree.
-    IVisualTreeElement? IVisualTreeElement.GetVisualParent() => Parent as IVisualTreeElement;
+    /// <summary>The bridge that carries this view's Controls memberships and represents it in a stock layout (spec 071 §2.11.1).</summary>
+    internal ReactorBridge? Bridge { get; set; }
+
+    // Visual-tree tools (hot reload, inspectors, UI test drivers) walk this tree. The parent is the slot owner's
+    // managed node: its bridge when it is represented by one (spec 071 §2.11.1 rule 3).
+    IVisualTreeElement? IVisualTreeElement.GetVisualParent() =>
+        Parent is DirectView { Bridge: { } bridge } ? bridge : Parent as IVisualTreeElement;
 
     IReadOnlyList<IVisualTreeElement> IVisualTreeElement.GetVisualChildren() => VisualChildren;
 
@@ -120,33 +123,6 @@ public abstract class DirectView : IView, IVisualTreeElement
     }
 
     public void Unfocus() => _handler?.Invoke(nameof(IView.Unfocus));
-
-    /// <summary>
-    /// The Controls element this direct tree is hosted under (the Grid wrapping it in a page or
-    /// scroll view). Controls views inside the tree take it as their logical parent, so styles and
-    /// resources from the page and the app still reach them.
-    /// </summary>
-    internal ControlsElement? ControlsAnchor
-    {
-        get
-        {
-            for (IElement? view = this; view is not null; view = (view as DirectView)?.Parent)
-                if (view is DirectView { _controlsAnchor: { } anchor }) return anchor;
-            return null;
-        }
-    }
-
-    internal virtual void SetControlsAnchor(ControlsElement anchor) => _controlsAnchor = anchor;
-
-    /// <summary>
-    /// Places this view directly in a Controls element: that element is both its visual parent
-    /// (so MAUI can walk up to the window) and the logical anchor for Controls views inside it.
-    /// </summary>
-    internal void AttachToControlsParent(ControlsElement parent)
-    {
-        Parent = parent;
-        SetControlsAnchor(parent);
-    }
 
     /// <summary>
     /// Applies the shared settings. Returns whether anything that affects size changed. An update can

@@ -140,10 +140,10 @@ public class RadioGroupTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public void MauisOwnGrouping_MissesPeersInDirectStacks_ButNotInControlsLayouts(bool direct)
+    public void MauisOwnGrouping_FindsPeersInDirectStacks_ThroughTheBridge_AsInControlsLayouts(bool direct)
     {
-        // The positive witness for Reactor's groups: without them, peers in direct stacks stay checked,
-        // while MAUI's own search does find them in a Controls layout.
+        // Before spec 071's bridges, MAUI's own search missed peers in direct stacks (they had no common logical
+        // parent there). Now they are logical children of the stack's bridge, so it finds them on both registries.
         var log = new List<string>();
         var r = Refs(2);
         new TestHost(direct ? DirectHandlers.CreateRegistry() : MauiHandlers.CreateRegistry())
@@ -157,7 +157,7 @@ public class RadioGroupTests
 
         Tap(r[1]);
 
-        Assert.Equal(direct, r[0].Current!.IsChecked);
+        Assert.False(r[0].Current!.IsChecked);
     }
 
     [Fact]
