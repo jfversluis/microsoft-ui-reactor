@@ -107,7 +107,14 @@ public abstract class DirectView : IView, IVisualTreeElement
 
     // The platform propagates the invalidation to ancestors (requestLayout on Android, the
     // superview walk on iOS), so there is no managed-side parent walk as in Controls.
-    public void InvalidateMeasure() => _handler?.Invoke(nameof(IView.InvalidateMeasure));
+    public void InvalidateMeasure()
+    {
+        MeasureInvalidations++;
+        _handler?.Invoke(nameof(IView.InvalidateMeasure));
+    }
+
+    /// <summary>How many times this view's measure was invalidated; for tests.</summary>
+    internal int MeasureInvalidations { get; private set; }
 
     public void InvalidateArrange() { }
 

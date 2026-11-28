@@ -64,7 +64,8 @@ public sealed class ElementHandlerRegistry
 /// <summary>Erases the handler's generic types so the reconciler can dispatch on element type.</summary>
 internal interface IHandlerAdapter
 {
-    object Mount(ILiveElement live, EchoGuard echo);
+    /// <summary>Mounts with <paramref name="applied"/>, the projected element (the node's declaration stays its live element).</summary>
+    object Mount(ILiveElement live, EchoGuard echo, Element applied);
     void Update(ILiveElement live, EchoGuard echo, Element oldElement, Element newElement, object control);
     void Unmount(object control);
     bool CanUpdate(Element oldElement, Element newElement);
@@ -80,8 +81,8 @@ internal sealed class HandlerAdapter<TElement, TControl>(IElementHandler<TElemen
 {
     private readonly IChildrenStrategy<TElement, TControl>? _children = handler.Children;
 
-    public object Mount(ILiveElement live, EchoGuard echo) =>
-        handler.Mount(new HandlerContext<TElement>(live, echo), (TElement)live.Element);
+    public object Mount(ILiveElement live, EchoGuard echo, Element applied) =>
+        handler.Mount(new HandlerContext<TElement>(live, echo), (TElement)applied);
 
     public void Update(ILiveElement live, EchoGuard echo, Element oldElement, Element newElement, object control) =>
         handler.Update(new HandlerContext<TElement>(live, echo), (TElement)oldElement, (TElement)newElement, (TControl)control);

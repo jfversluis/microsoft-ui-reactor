@@ -58,6 +58,18 @@ internal sealed class Node : ComponentNode, ILiveElement
     public IHandlerAdapter? Handler { get; set; }
     public object? Native { get; set; }
 
+    /// <summary>
+    /// What the handler was last given (spec 071 §2.3): the declaration with its theme bindings resolved, or the
+    /// declaration itself when nothing is projected. <see cref="Element"/> stays the declaration.
+    /// </summary>
+    public Element? Applied { get; set; }
+
+    /// <summary>The theme generation <see cref="Applied"/> was projected for.</summary>
+    public long ThemeGeneration { get; set; }
+
+    /// <summary>Whether the node is in its top root's theme set (it has a binding a theme change can change).</summary>
+    public bool ThemeEnrolled { get; set; }
+
     /// <summary>The ref cell this host node bound, released when it unmounts (spec 070 §2.4).</summary>
     public ElementRefCell? BoundRef { get; set; }
 

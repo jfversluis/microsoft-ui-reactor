@@ -1,4 +1,5 @@
 using Microsoft.UI.Reactor.Core;
+using Microsoft.UI.Reactor.Maui;
 
 namespace Microsoft.UI.Reactor.Hosting;
 
@@ -39,6 +40,13 @@ public sealed class ReactorRoot
     private object? _rootNative;
     private bool _flushScheduled;
 
+    // The theme transaction (spec 071 §2.6), held by the top root for its whole tree, child roots included.
+    private int _transactionDepth;
+    private long _appliedGeneration;
+    private long _pendingGeneration;
+    private ThemeSource? _themeSource;
+    private readonly HashSet<Node> _themed = [];
+
     /// <summary>For a child root, the node that created it: context lookups and errors continue there.</summary>
     internal Node? ContextParent { get; private init; }
 
@@ -68,6 +76,20 @@ public sealed class ReactorRoot
     public void Render(Element? element)
     {
         EnsureAccess();
+        SubscribeToTheme();
+        EnterTransaction();
+        try
+        {
+            RenderCore(element);
+        }
+        finally
+        {
+            ExitTransaction();
+        }
+    }
+
+    private void RenderCore(Element? element)
+    {
         var next = element ?? EmptyElement.Instance;
         try
         {
@@ -99,14 +121,28 @@ public sealed class ReactorRoot
     public void Unmount()
     {
         EnsureAccess();
+        if (ContextParent is null && _themeSource is { } source)
+        {
+            source.Unsubscribe(this);
+            _themeSource = null;
+            _themed.Clear();
+        }
         if (_root is null) return;
         var root = _root;
         _root = null;
         var errors = new List<Exception>();
-        NoteRemoved(root);
-        Unmount(root, errors);
-        SyncRoot();
-        ReleaseRemoved();
+        EnterTransaction();
+        try
+        {
+            NoteRemoved(root);
+            Unmount(root, errors);
+            SyncRoot();
+            ReleaseRemoved();
+        }
+        finally
+        {
+            ExitTransaction();
+        }
         Report(errors);
     }
 
@@ -226,6 +262,19 @@ public sealed class ReactorRoot
     /// an intermediate state (one component shown before its sibling is hidden) may not be valid for its host.
     /// </summary>
     private void Commit(HashSet<Node> hostsToSync, bool syncRoot)
+    {
+        EnterTransaction();
+        try
+        {
+            CommitCore(hostsToSync, syncRoot);
+        }
+        finally
+        {
+            ExitTransaction();
+        }
+    }
+
+    private void CommitCore(HashSet<Node> hostsToSync, bool syncRoot)
     {
         try
         {
@@ -369,7 +418,7 @@ public sealed class ReactorRoot
                     break;
 
                 case NodeKind.Host:
-                    node.Native = node.Handler!.Mount(node, _echo);
+                    node.Native = node.Handler!.Mount(node, _echo, Project(node, element));
                     ReconcileChildren(node, node.Handler.GetChildren(element));
                     SyncHost(node);
                     BindRef(node);
@@ -433,7 +482,8 @@ public sealed class ReactorRoot
                 break;
 
             case NodeKind.Host:
-                node.Handler!.Update(node, _echo, previous, next, node.Native!);
+                var previousApplied = node.Applied ?? previous;
+                node.Handler!.Update(node, _echo, previousApplied, Project(node, next), node.Native!);
                 ReconcileChildren(node, node.Handler.GetChildren(next));
                 SyncHost(node);
                 BindRef(node);
@@ -820,6 +870,11 @@ public sealed class ReactorRoot
         foreach (var child in node.Children) Unmount(child, errors);
 
         node.HookContext?.RunCleanupsIsolated(errors.Add);
+        if (node.ThemeEnrolled)
+        {
+            node.Root.TopRoot._themed.Remove(node);
+            node.ThemeEnrolled = false;
+        }
         if (node.Subscriptions is { } subscriptions)
             foreach (var provider in subscriptions) provider.Subscribers?.Remove(node);
         ReleaseRef(node);
@@ -1051,7 +1106,8 @@ public sealed class ReactorRoot
             try
             {
                 // Updating with the same element on both sides re-asserts only values the control drifted from.
-                node.Handler!.Update(node, _echo, node.Element, node.Element, node.Native!);
+                var applied = node.Applied ?? node.Element;
+                node.Handler!.Update(node, _echo, applied, applied, node.Native!);
             }
             catch (Exception ex)
             {
@@ -1114,6 +1170,142 @@ public sealed class ReactorRoot
         && a.Key == b.Key
         && (a is not ComponentElement ca || ca.ComponentType == ((ComponentElement)b).ComponentType)
         && (a is not ContextProviderElement pa || ReferenceEquals(pa.Context, ((ContextProviderElement)b).Context));
+
+    // ── Theme (spec 071 §2.5, §2.6) ─────────────────────────────────────────
+
+    private void SubscribeToTheme()
+    {
+        if (ContextParent is not null || _themeSource is not null) return;
+        var source = ThemeSource.Current;
+        source.EnsureApplication();
+        source.Subscribe(this);
+        _themeSource = source;
+        _appliedGeneration = _pendingGeneration = source.Read().Generation;
+    }
+
+    /// <summary>
+    /// The window this root's tree is shown in, for the divergence diagnostic (§2.5 rule 5); set by the hosts.
+    /// Without one no check is scheduled.
+    /// </summary>
+    internal IThemeProbe? ThemeProbe { get; set; }
+
+    /// <summary>The root node; for tests.</summary>
+    internal Node? RootNodeForTests => _root;
+
+    // The source this tree subscribed to; the app's current one before the first render.
+    private ThemeSource Theme => TopRoot._themeSource ?? ThemeSource.Current;
+
+    /// <summary>
+    /// The applied element for a host's declaration, read with the theme snapshot taken once; enrols the node in the
+    /// top root's theme set while a binding applies. The declaration itself when nothing is projected.
+    /// </summary>
+    private Element Project(Node node, Element declared)
+    {
+        if (declared.ThemeBindings is null)
+        {
+            node.Applied = declared;
+            if (node.ThemeEnrolled)
+            {
+                TopRoot._themed.Remove(node);
+                node.ThemeEnrolled = false;
+            }
+            return declared;
+        }
+        var snapshot = Theme.Read();
+        var applied = Look.Project(declared, snapshot.Theme, out var themed);
+        node.Applied = applied;
+        node.ThemeGeneration = snapshot.Generation;
+        if (themed != node.ThemeEnrolled)
+        {
+            if (themed) TopRoot._themed.Add(node);
+            else TopRoot._themed.Remove(node);
+            node.ThemeEnrolled = themed;
+        }
+        return applied;
+    }
+
+    /// <summary>The top root's transaction: every operation that writes to the tree's native views enters it (§2.6 rule 1).</summary>
+    private void EnterTransaction() => TopRoot._transactionDepth++;
+
+    /// <summary>Leaves the transaction; at the outermost exit, a theme change that arrived during it is applied (rule 2).</summary>
+    private void ExitTransaction()
+    {
+        var top = TopRoot;
+        if (--top._transactionDepth == 0 && top._pendingGeneration > top._appliedGeneration) top.RunThemePasses();
+    }
+
+    /// <summary>
+    /// Called by the <see cref="ThemeSource"/> after an announcement, on the announcing thread: synchronously on this
+    /// root's thread, posted otherwise (§2.6 rule 6). A wake-up carries no theme; the pass reads the snapshot (rule 7).
+    /// </summary>
+    internal void WakeForTheme()
+    {
+        if (!_scheduler.CheckAccess())
+        {
+            _scheduler.Post(WakeForTheme);
+            return;
+        }
+        var announced = Theme.Read();
+        if (announced.Generation > _pendingGeneration) _pendingGeneration = announced.Generation;
+        if (ThemeProbe is { } probe) ThemeDivergence.Schedule(probe, Theme, announced);
+        if (_transactionDepth > 0) return;
+        RunThemePasses();
+    }
+
+    /// <summary>How many theme passes ran, and nodes they patched; for tests.</summary>
+    internal int ThemePassCount { get; private set; }
+
+    // Settles (§2.6 rule 3): a pass against the snapshot it read, then again while the generation moved; the root is
+    // marked applied only when a pass ends on the newest generation. A fourth run in one turn is posted.
+    private void RunThemePasses()
+    {
+        for (var run = 0; ; run++)
+        {
+            var target = Theme.Read();
+            if (target.Generation > _pendingGeneration) _pendingGeneration = target.Generation;
+            if (_pendingGeneration <= _appliedGeneration) return;
+            if (run == 3)
+            {
+                Look.ReportSlowSettle();
+                _scheduler.Post(WakeForTheme);
+                return;
+            }
+            _transactionDepth++;
+            try
+            {
+                ThemePass(target);
+            }
+            finally
+            {
+                _transactionDepth--;
+            }
+            if (Theme.Read().Generation == target.Generation) _appliedGeneration = target.Generation;
+        }
+    }
+
+    private void ThemePass(ThemeSource.Snapshot target)
+    {
+        ThemePassCount++;
+        foreach (var node in _themed.ToArray())
+        {
+            // Liveness before each write: a node unmounted by an error boundary earlier in this pass is skipped.
+            if (node.Unmounted || node.Native is not { } native || node.ThemeGeneration >= target.Generation) continue;
+            var previous = node.Applied ?? node.Element;
+            var next = Look.Project(node.Element, target.Theme, out _);
+            try
+            {
+                node.Root._echo.WriteSuppressed(native, () => Look.Patch(native, previous, next));
+                node.Applied = next;
+                node.ThemeGeneration = target.Generation;
+            }
+            catch (Exception ex)
+            {
+                // To the nearest boundary, now: a boundary that unmounts later enrolled nodes takes them out of this
+                // pass before their writes (§2.6 rule 5). The failed node is re-projected on the next pass.
+                node.Root.HandleChildError(node, ex);
+            }
+        }
+    }
 
     private void EnsureAccess()
     {
