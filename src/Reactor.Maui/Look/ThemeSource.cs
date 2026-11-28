@@ -137,6 +137,9 @@ internal static class Look
         return applied;
     }
 
+    /// <summary>Called for each primary patch write to a Controls view (spec 071 §2.13's write counts); for tests.</summary>
+    internal static Action<object, LookProperty>? PatchWritten { get; set; }
+
     /// <summary>Writes the look properties that differ between <paramref name="previous"/> and <paramref name="next"/>.</summary>
     public static void Patch(object native, Element previous, Element next)
     {
@@ -149,7 +152,9 @@ internal static class Look
                 foreach (var property in LookProperties.For(next.GetType()))
                 {
                     var after = property.Get(next);
-                    if (!property.ValueEquals(property.Get(previous), after)) property.WriteControls(target, after);
+                    if (property.ValueEquals(property.Get(previous), after)) continue;
+                    PatchWritten?.Invoke(target, property);
+                    property.WriteControls(target, after);
                 }
                 break;
         }

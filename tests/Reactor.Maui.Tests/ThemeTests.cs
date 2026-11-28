@@ -100,12 +100,22 @@ public sealed class ThemeTests : IDisposable
         var b = (MauiLabel)stack[1];
         Assert.Equal(Colors.Green, a.TextColor);
         Assert.Equal(Colors.Green, b.TextColor);
-        var textWrites = Writes(a, MauiLabel.TextColorProperty);
+        // Primary patch writes, counted at the writer: an equal value written again raises no PropertyChanged.
+        var patched = new List<(object, LookProperty)>();
+        Look.PatchWritten = (target, property) => patched.Add((target, property));
         var backgroundWrites = Writes(a, VisualElement.BackgroundColorProperty);
 
-        _source.Announce(AppTheme.Dark);
+        try
+        {
+            _source.Announce(AppTheme.Dark);
+        }
+        finally
+        {
+            Look.PatchWritten = null;
+        }
 
-        Assert.Equal(0, textWrites());
+        Assert.DoesNotContain(patched, w => w.Item2 == LookProperties.Text.TextColor);
+        Assert.Contains(patched, w => ReferenceEquals(w.Item1, a) && w.Item2 == LookProperties.View.BackgroundColor);
         Assert.Equal(Colors.Green, a.TextColor);
         // Positive control: the unoverridden binding on the same element is written.
         Assert.Equal(1, backgroundWrites());
