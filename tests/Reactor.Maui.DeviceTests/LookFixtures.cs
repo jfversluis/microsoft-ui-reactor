@@ -3,6 +3,7 @@ using Microsoft.UI.Reactor.Core;
 using Microsoft.UI.Reactor.Hosting;
 using Microsoft.UI.Reactor.Maui;
 using Microsoft.UI.Reactor.Maui.Direct;
+using Microsoft.UI.Reactor.Maui.Handlers;
 using static Microsoft.UI.Reactor.Maui.Factories;
 using static Reactor.Maui.DeviceTests.FixtureContext;
 using MauiButton = Microsoft.Maui.Controls.Button;
@@ -144,11 +145,18 @@ public static partial class Fixtures
             // the switch's patch, synchronous in MAUI's event, mustn't restore it.
             if (entry is MauiEntry controls) controls.Text = "typed";
             else ((DirectEntry)entry).Text = "typed";
+            var defaultsInvocations = AndroidDefaults.Current?.Invocations ?? 0;
+            var generation = ThemeSource.Current.Read().Generation;
+            var passes = c.RootForTests!.ThemePassCount;
+            var announcements = new List<string>();
+            void Announced(object? s, AppThemeChangedEventArgs e) => announcements.Add($"{e.RequestedTheme}@{mapped.Count}");
+            Application.Current!.RequestedThemeChanged += Announced;
             Application.Current!.UserAppTheme = AppTheme.Dark;
             var textAfterSwitch = entry is MauiEntry e1 ? e1.Text : ((DirectEntry)entry).Text;
             await c.Settle(500);
+            Application.Current!.RequestedThemeChanged -= Announced;
             var themeMapped = mapped.ToList();
-            Note($"switch mapped: {string.Join(", ", themeMapped)}");
+            Note($"switch mapped: {string.Join(", ", themeMapped)}; announcements {string.Join(", ", announcements)} (generation +{ThemeSource.Current.Read().Generation - generation}, passes +{c.RootForTests!.ThemePassCount - passes}, the repair hook invoked +{(AndroidDefaults.Current?.Invocations ?? 0) - defaultsInvocations})");
             Equal(1, themeMapped.Count(m => m == "label.TextColor"), "label TextColor mapped once");
             Equal(1, themeMapped.Count(m => m == "button.TextColor"), "button TextColor mapped once");
             Equal(0, themeMapped.Count(m => m.StartsWith("button.", StringComparison.Ordinal) && m != "button.TextColor"), "nothing else on the button");
@@ -423,14 +431,15 @@ public static partial class Fixtures
             await c.Settle(300);
             Check(!NativeEnabled(button), "the button is disabled natively");
             Check(!NativeEnabled(explicitButton), "an explicit IsEnabled(true) child is disabled too");
-            Check(!NativeEnabled(anchored), "a Controls child below a direct layout is disabled");
+            // A Controls stepper's Android container isn't what MAUI disables (its buttons are): MAUI's state is the oracle.
+            Check(!((VisualElement)anchored).IsEnabled, "a Controls child below a direct layout is disabled");
             Check(button.Background is SolidPaint { Color: var bg } && Rgba.Of(bg).Distance(Rgba.Of(Colors.Gray)) < 0.05 || (button as VisualElement)?.BackgroundColor == Colors.Gray, "the Disabled variant shows");
             c.Render(Tree(false, "b"));
             await c.Settle(200);
             Check(!NativeEnabled(button), "a child's update under the disabled parent stays disabled");
             c.Render(Tree(true, "b"));
             await c.Settle(300);
-            Check(NativeEnabled(button) && NativeEnabled(anchored) && NativeEnabled(explicitButton), "re-enabled");
+            Check(NativeEnabled(button) && ((VisualElement)anchored).IsEnabled && NativeEnabled(explicitButton), "re-enabled");
         }
         finally
         {
@@ -639,8 +648,10 @@ public static partial class Fixtures
             var dOwn = false;
             Element Tree() => Grid("*", "*",
                 Button("back", () => clicks[0]++).AutomationId("it-back"),
-                VStack(VStack(Button("B", () => clicks[1]++).OnTap(() => { }).Ref(bRef).AutomationId("it-b"),
-                    Button("E", () => clicks[2]++).AutomationId("it-e")).InputTransparent(dOwn)).OnTap(() => { }).Ref(h).VerticalOptions(LayoutOptions.Start));
+                // A no-op Configure makes B and H Controls views on the direct registry without adding input handling
+                // (a tap gesture would consume B's touches on Android).
+                VStack(VStack(Button("B", () => clicks[1]++).Set<ButtonElement, MauiButton>(static _ => { }).Ref(bRef).AutomationId("it-b"),
+                    Button("E", () => clicks[2]++).AutomationId("it-e")).InputTransparent(dOwn)).Set<VStackElement, MauiStack>(static _ => { }).Ref(h).VerticalOptions(LayoutOptions.Start));
             var reactor = await TransparencyCases(c, async () =>
             {
                 c.Show(Tree(), registry);

@@ -279,11 +279,13 @@ public static partial class Fixtures
         s_lookMappersHooked = true;
         // The direct label's mapper chains LabelHandler's but caches what it resolved, so it is hooked itself, first
         // (its own entry then wraps the base action that has no hook yet).
-        foreach (var key in Microsoft.UI.Reactor.Maui.Direct.DirectLabelHandler.DirectMapper.GetKeys().ToArray())
+        // GetKeys repeats a key a chained mapper and its base both define (as after an AppendToMapping), so each key
+        // is hooked once.
+        foreach (var key in Microsoft.UI.Reactor.Maui.Direct.DirectLabelHandler.DirectMapper.GetKeys().Distinct().ToArray())
             Microsoft.UI.Reactor.Maui.Direct.DirectLabelHandler.DirectMapper.AppendToMapping(key, (_, view) => s_lookMapped?.Invoke(view, key));
-        foreach (var key in LabelHandler.Mapper.GetKeys().ToArray())
+        foreach (var key in LabelHandler.Mapper.GetKeys().Distinct().ToArray())
             LabelHandler.Mapper.AppendToMapping(key, (_, view) => s_lookMapped?.Invoke(view, key));
-        foreach (var key in ButtonHandler.Mapper.GetKeys().ToArray())
+        foreach (var key in ButtonHandler.Mapper.GetKeys().Distinct().ToArray())
             ButtonHandler.Mapper.AppendToMapping(key, (_, view) => s_lookMapped?.Invoke(view, key));
     }
 
