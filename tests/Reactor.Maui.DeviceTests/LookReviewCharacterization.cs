@@ -34,7 +34,7 @@ public static class LookReviewPlatform
 #if IOS || MACCATALYST
             case UIKit.UITextField field when field.AttributedPlaceholder is { Length: > 0 } placeholder:
                 var attributes = placeholder.GetAttributes(0, out _);
-                if (attributes[UIKit.UIStringAttributeKey.ForegroundColor] is UIKit.UIColor color)
+                if (attributes?[UIKit.UIStringAttributeKey.ForegroundColor] is UIKit.UIColor color)
                 {
                     color.GetResolvedColor(field.TraitCollection).GetRGBA(out var r, out var g, out var b, out var a);
                     return new Rgba(r, g, b, a);
