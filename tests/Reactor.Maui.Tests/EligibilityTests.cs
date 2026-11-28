@@ -60,13 +60,14 @@ public sealed class EligibilityTests : IDisposable
     [Fact]
     public void ADisabledVariantNeedingControls_MountsControls_AndDisablingKeepsIdentityStateEffectsAndRef()
     {
-        var styles = ElementStyles.Empty.Add(VStack(), disabled: VStack().Background(Gradient));
-        var target = TypedElementRef.Create<MauiStack>();
-        Element Tree(bool enabled) => WithStyles(styles, VStack(VStack(Component<Counter>()).Ref(target)).IsEnabled(enabled));
+        var styles = ElementStyles.Empty.Add(HStack(), disabled: HStack().Background(Gradient));
+        // A ref any view satisfies, so it doesn't force the Controls view itself.
+        var target = TypedElementRef.Create<IView>();
+        Element Tree(bool enabled) => WithStyles(styles, VStack(HStack(Component<Counter>()).Ref(target)).IsEnabled(enabled));
         Counter.Reset();
         var host = Direct().Render(Tree(true));
         var inner = ((IList<IView>)host.RootView!)[0];
-        Assert.IsType<MauiStack>(inner);
+        Assert.IsType<HorizontalStackLayout>(inner);
         Counter.Set!(3);
         host.Scheduler.Drain();
 
@@ -75,7 +76,7 @@ public sealed class EligibilityTests : IDisposable
 
         Assert.Same(inner, ((IList<IView>)host.RootView!)[0]);
         Assert.Same(inner, target.Current);
-        Assert.Equal("count 3", ((DirectLabel)ReactorVisualTree.Resolve((IVisualTreeElement)((MauiStack)inner).Children[0])!).Text);
+        Assert.Equal("count 3", ((DirectLabel)ReactorVisualTree.Resolve((IVisualTreeElement)((HorizontalStackLayout)inner).Children[0])!).Text);
         Assert.Equal((1, 0), (Counter.Mounts, Counter.Cleanups));
         Assert.Equal(0, host.Root.Replacements);
     }
