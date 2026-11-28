@@ -25,8 +25,11 @@ public abstract class DirectView : IView, IVisualTreeElement
     internal bool OwnEnabled { get; set; } = true;
     internal bool OwnTransparent { get; set; }
 
-    /// <summary>Raised when the bridge's MAUI-coerced enabling or transparency changes outside Reactor's own writes.</summary>
-    internal Action? InputChanged { get; set; }
+    /// <summary>
+    /// The host node told when the bridge's MAUI-coerced enabling or transparency changes outside Reactor's own writes;
+    /// a reference rather than a delegate, so a mount allocates nothing for it.
+    /// </summary>
+    internal global::Microsoft.UI.Reactor.Hosting.Node? InputOwner { get; set; }
 
     // Visual-tree tools (hot reload, inspectors, UI test drivers) walk this tree. The parent is the slot owner's
     // managed node: its bridge when it is represented by one (spec 071 §2.11.1 rule 3).

@@ -66,7 +66,7 @@ internal sealed class ReactorBridge : ControlsLayout, IVisualTreeElement
         base.OnPropertyChanged(propertyName);
         if (_writing == 0 && Presented is { } view
             && (propertyName == IsEnabledProperty.PropertyName || propertyName == InputTransparentProperty.PropertyName))
-            view.InputChanged?.Invoke();
+            view.InputOwner?.Root.OnInputChanged(view.InputOwner);
     }
 
     /// <summary>Creates a bridge, ensuring the application-level constructor shield first (rule 11).</summary>
@@ -301,10 +301,11 @@ internal static class BridgeTopology
 
     private static bool HasDirectViews(ControlsLayout layout, IReadOnlyList<object> natives)
     {
-        foreach (var native in natives)
-            if (native is DirectView) return true;
-        foreach (var view in layout)
-            if (view is DirectView) return true;
+        // Indexed: enumerating either through its interface would allocate on every sync of every layout.
+        for (var i = 0; i < natives.Count; i++)
+            if (natives[i] is DirectView) return true;
+        for (var i = 0; i < layout.Count; i++)
+            if (layout[i] is DirectView) return true;
         return false;
     }
 

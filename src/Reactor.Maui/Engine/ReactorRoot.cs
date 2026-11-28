@@ -1247,20 +1247,23 @@ public sealed class ReactorRoot
     private ThemeSource Theme => TopRoot._themeSource ?? ThemeSource.Current;
 
     /// <summary>
-    /// The applied element for a host's declaration, read with the theme snapshot taken once; enrols the node in the
-    /// top root's theme set while a binding applies. The declaration itself when nothing is projected.
-    /// </summary>
-    /// <summary>
-    /// A benchmark's test switch (spec 071 §2.14 premise 6): extra work in every projection, so the performance gate's
-    /// power can be shown. Read once from the <c>AppContext</c> data the benchmark app sets; zero in every app.
+    /// A benchmark's test switches (spec 071 §2.14 premise 6): extra work and allocation in every projection, so the
+    /// performance gate's power can be shown. Read once from the <c>AppContext</c> data the benchmark app sets; zero
+    /// in every app.
     /// </summary>
     private static readonly long InjectedProjectionTicks =
         AppContext.GetData("Microsoft.UI.Reactor.Maui.Bench.InjectProjectionNanoseconds") is string value && long.TryParse(value, out var nanoseconds)
             ? nanoseconds * System.Diagnostics.Stopwatch.Frequency / 1_000_000_000
             : 0;
 
+    private static readonly int InjectedProjectionBytes =
+        AppContext.GetData("Microsoft.UI.Reactor.Maui.Bench.InjectProjectionBytes") is string value && int.TryParse(value, out var bytes) ? bytes : 0;
+
+    private static readonly bool Injected = InjectedProjectionTicks != 0 || InjectedProjectionBytes != 0;
+
     private static void SpinInjected()
     {
+        if (InjectedProjectionBytes > 0) GC.KeepAlive(new byte[InjectedProjectionBytes]);
         var until = System.Diagnostics.Stopwatch.GetTimestamp() + InjectedProjectionTicks;
         while (System.Diagnostics.Stopwatch.GetTimestamp() < until) { }
     }
@@ -1273,9 +1276,13 @@ public sealed class ReactorRoot
     private static readonly object BoxedTrue = true;
     private static readonly object BoxedFalse = false;
 
+    /// <summary>
+    /// The applied element for a host's declaration, read with the theme snapshot taken once; enrols the node in the
+    /// top root's theme set while a binding applies. The declaration itself when nothing is projected.
+    /// </summary>
     private Element Project(Node node, Element declared)
     {
-        if (InjectedProjectionTicks != 0) SpinInjected();
+        if (Injected) SpinInjected();
         var entry = node.NearestScope?.Scope!.For(declared.GetType());
         var direct = declared is ViewElement && (node.Native is DirectView || (node.Native is null && node.Handler!.HasBackendChoice && node.DirectBackend));
         var builder = LookBuilder.Shared;
@@ -1484,12 +1491,16 @@ public sealed class ReactorRoot
     /// Controls host whose style has a Disabled variant watches MAUI's <c>IsEnabled</c> and is checked once the
     /// transaction settles.
     /// </summary>
+    // Created apart from AfterApplied: a lambda there capturing the node would allocate its closure on every call.
+    private static System.ComponentModel.PropertyChangedEventHandler EnabledWatchHandler(Node node) =>
+        (_, e) => { if (e.PropertyName == VisualElement.IsEnabledProperty.PropertyName) node.Root.OnInputChanged(node); };
+
     private void AfterApplied(Node node)
     {
         switch (node.Native)
         {
             case DirectView view:
-                view.InputChanged ??= () => node.Root.OnInputChanged(node);
+                view.InputOwner = node;
                 if (view.OwnEnabled == node.OwnEnabled && view.OwnTransparent == node.OwnTransparent) break;
                 view.OwnEnabled = node.OwnEnabled;
                 view.OwnTransparent = node.OwnTransparent;
@@ -1499,7 +1510,7 @@ public sealed class ReactorRoot
                 var watched = node.NearestScope?.Scope!.For(node.Element.GetType())?.Disabled is not null;
                 if (watched && node.EnabledWatch is null)
                 {
-                    node.EnabledWatch = (_, e) => { if (e.PropertyName == VisualElement.IsEnabledProperty.PropertyName) node.Root.OnInputChanged(node); };
+                    node.EnabledWatch = EnabledWatchHandler(node);
                     view.PropertyChanged += node.EnabledWatch;
                 }
                 else if (!watched && node.EnabledWatch is { } watch)
@@ -1517,7 +1528,7 @@ public sealed class ReactorRoot
         switch (node.Native)
         {
             case DirectView view:
-                view.InputChanged = null;
+                view.InputOwner = null;
                 break;
             case VisualElement view when node.EnabledWatch is { } watch:
                 view.PropertyChanged -= watch;

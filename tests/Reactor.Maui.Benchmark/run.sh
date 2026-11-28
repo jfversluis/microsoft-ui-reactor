@@ -8,6 +8,11 @@
 # REACTOR_BENCH_MODE=anchor compares rows as components with and without a pass-through anchor
 # per component (spec 067 §5) instead of the two renderers; output then goes to <platform>-anchor.*.
 #
+# REACTOR_BENCH_WARMUP, _MEASURED, _PREFIX, _INJECT_NS and _INJECT_BYTES reach the app (see BenchmarkPage).
+# REACTOR_BENCH_APP_ID builds and runs under another application id, so two builds (a baseline and a candidate)
+# can be installed side by side; REACTOR_BENCH_NO_BUILD=1 launches the installed app without building or
+# installing (paired.py alternates them); REACTOR_BENCH_NAME overrides the output name.
+#
 # Output: artifacts/maui-bench/<platform>.jsonl, one JSON object per REACTOR_BENCH line
 # ({"kind":"ENV"|"RESULT", ...}). Fails if the run reports an error or does not finish.
 set -euo pipefail
@@ -17,9 +22,11 @@ device="${2:-}"
 here="$(cd "$(dirname "$0")" && pwd)"
 root="$(cd "$here/../.." && pwd)"
 project="$here/Reactor.Maui.Benchmark.csproj"
-app_id="com.microsoft.reactor.maui.benchmark"
+app_id="${REACTOR_BENCH_APP_ID:-com.microsoft.reactor.maui.benchmark}"
+build=(-p:ApplicationId="$app_id")
+no_build="${REACTOR_BENCH_NO_BUILD:-}"
 out="$root/artifacts/maui-bench"
-name="$platform${REACTOR_BENCH_MODE:+-$REACTOR_BENCH_MODE}"
+name="${REACTOR_BENCH_NAME:-$platform${REACTOR_BENCH_MODE:+-$REACTOR_BENCH_MODE}}"
 log="$out/$name.log"
 timeout_seconds="${REACTOR_BENCH_TIMEOUT:-1200}"
 mkdir -p "$out"
@@ -29,11 +36,11 @@ with_timeout() { perl -e 'alarm shift; exec @ARGV' "$timeout_seconds" "$@"; }
 
 case "$platform" in
   maccatalyst)
-    dotnet build "$project" -f net11.0-maccatalyst -c Release
+    [[ -n "$no_build" ]] || dotnet build "$project" -f net11.0-maccatalyst -c Release "${build[@]}"
     # The universal bundle; the per-architecture one in a RID folder is not validly signed.
     app="$(ls -d "$here"/bin/Release/net11.0-maccatalyst/*.app | head -1)"
     with_timeout open -W -n "$app" --stderr "$log" --env "REACTOR_BENCH_MODE=${REACTOR_BENCH_MODE:-}" \
-      --env "REACTOR_BENCH_WARMUP=${REACTOR_BENCH_WARMUP:-}" --env "REACTOR_BENCH_MEASURED=${REACTOR_BENCH_MEASURED:-}" --env "REACTOR_BENCH_INJECT_NS=${REACTOR_BENCH_INJECT_NS:-}" --env "REACTOR_BENCH_PREFIX=${REACTOR_BENCH_PREFIX:-}" &
+      --env "REACTOR_BENCH_WARMUP=${REACTOR_BENCH_WARMUP:-}" --env "REACTOR_BENCH_MEASURED=${REACTOR_BENCH_MEASURED:-}" --env "REACTOR_BENCH_INJECT_NS=${REACTOR_BENCH_INJECT_NS:-}" --env "REACTOR_BENCH_INJECT_BYTES=${REACTOR_BENCH_INJECT_BYTES:-}" --env "REACTOR_BENCH_PREFIX=${REACTOR_BENCH_PREFIX:-}" &
     opener=$!
     until grep -qE "REACTOR_BENCH_(DONE|ERROR)" "$log" 2>/dev/null; do
       kill -0 "$opener" 2>/dev/null || break
@@ -49,11 +56,14 @@ case "$platform" in
     fi
     [[ -n "$device" ]] || { echo "No booted iOS simulator; boot one or pass its UDID." >&2; exit 2; }
     arch="$( [[ "$(uname -m)" == "arm64" ]] && echo arm64 || echo x64 )"
-    dotnet build "$project" -f net11.0-ios -r "iossimulator-$arch" -c Release
-    app="$(ls -d "$here"/bin/Release/net11.0-ios/iossimulator-"$arch"/*.app | head -1)"
-    xcrun simctl install "$device" "$app"
+    if [[ -z "$no_build" ]]; then
+      dotnet build "$project" -f net11.0-ios -r "iossimulator-$arch" -c Release "${build[@]}"
+      app="$(ls -d "$here"/bin/Release/net11.0-ios/iossimulator-"$arch"/*.app | head -1)"
+      xcrun simctl install "$device" "$app"
+    fi
     SIMCTL_CHILD_REACTOR_BENCH_MODE="${REACTOR_BENCH_MODE:-}" SIMCTL_CHILD_REACTOR_BENCH_WARMUP="${REACTOR_BENCH_WARMUP:-}" \
-      SIMCTL_CHILD_REACTOR_BENCH_MEASURED="${REACTOR_BENCH_MEASURED:-}" SIMCTL_CHILD_REACTOR_BENCH_INJECT_NS="${REACTOR_BENCH_INJECT_NS:-}" SIMCTL_CHILD_REACTOR_BENCH_PREFIX="${REACTOR_BENCH_PREFIX:-}" xcrun simctl launch --console-pty --terminate-running-process "$device" "$app_id" > "$log" 2>&1 &
+      SIMCTL_CHILD_REACTOR_BENCH_MEASURED="${REACTOR_BENCH_MEASURED:-}" SIMCTL_CHILD_REACTOR_BENCH_INJECT_NS="${REACTOR_BENCH_INJECT_NS:-}" \
+      SIMCTL_CHILD_REACTOR_BENCH_INJECT_BYTES="${REACTOR_BENCH_INJECT_BYTES:-}" SIMCTL_CHILD_REACTOR_BENCH_PREFIX="${REACTOR_BENCH_PREFIX:-}" xcrun simctl launch --console-pty --terminate-running-process "$device" "$app_id" > "$log" 2>&1 &
     launcher=$!
     deadline=$((SECONDS + timeout_seconds))
     until grep -qE "REACTOR_BENCH_(DONE|ERROR)" "$log" 2>/dev/null || (( SECONDS > deadline )); do sleep 5; done
@@ -69,13 +79,16 @@ case "$platform" in
       x86_64) rid=android-x64 ;;
       *) echo "Unsupported device ABI '$abi'." >&2; exit 2 ;;
     esac
-    dotnet build "$project" -f net11.0-android -r "$rid" -c Release
-    "${adb_cmd[@]}" install -r "$here/bin/Release/net11.0-android/$rid/$app_id-Signed.apk"
+    if [[ -z "$no_build" ]]; then
+      dotnet build "$project" -f net11.0-android -r "$rid" -c Release "${build[@]}"
+      "${adb_cmd[@]}" install -r "$here/bin/Release/net11.0-android/$rid/$app_id-Signed.apk"
+    fi
     activity="$("${adb_cmd[@]}" shell cmd package resolve-activity --brief "$app_id" | tail -1 | tr -d '\r')"
     "${adb_cmd[@]}" logcat -c
     "${adb_cmd[@]}" shell am start -n "$activity" ${REACTOR_BENCH_MODE:+-e REACTOR_BENCH_MODE "$REACTOR_BENCH_MODE"} \
       ${REACTOR_BENCH_WARMUP:+-e REACTOR_BENCH_WARMUP "$REACTOR_BENCH_WARMUP"} ${REACTOR_BENCH_MEASURED:+-e REACTOR_BENCH_MEASURED "$REACTOR_BENCH_MEASURED"} \
       ${REACTOR_BENCH_INJECT_NS:+-e REACTOR_BENCH_INJECT_NS "$REACTOR_BENCH_INJECT_NS"} \
+      ${REACTOR_BENCH_INJECT_BYTES:+-e REACTOR_BENCH_INJECT_BYTES "$REACTOR_BENCH_INJECT_BYTES"} \
       ${REACTOR_BENCH_PREFIX:+-e REACTOR_BENCH_PREFIX "$REACTOR_BENCH_PREFIX"} > /dev/null
     deadline=$((SECONDS + timeout_seconds))
     until "${adb_cmd[@]}" logcat -d -s DOTNET:I | grep -qE "REACTOR_BENCH_(DONE|ERROR)" || (( SECONDS > deadline )); do sleep 10; done
