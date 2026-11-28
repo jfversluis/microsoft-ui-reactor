@@ -113,7 +113,8 @@ belongs to the roots you pass it to.
 The direct renderer switches an element to its Controls version when it uses a setting that only
 Controls supports (`.Style()`, `.StyleClass()`, gestures, shadows, clipping, `MaxLines`…), so you
 never lose a feature by choosing it. Implicit styles in `App.xaml` (`Styles.xaml` in the template)
-apply to Controls views only. Style direct views with modifiers.
+apply to Controls views only (Reactor reports it once per type when a direct view meets one). Style
+direct views with modifiers or `ElementStyles` (see [Look](#look-theme-values-styles-and-fonts)).
 
 ## Elements
 
@@ -855,6 +856,73 @@ An `ImageSource.FromStream(…)` without a key is compared by reference: create 
 
 `ContentView(child)` is a plain container with optional padding. Shapes, `ContentView` and a view with a
 brush background render as Controls views on the direct renderer.
+
+## Look: theme values, styles and fonts
+
+**Theme values.** `AppThemeValue.Of(light, dark)` gives a property one value per theme. Pass it to
+`.TextColor`, `.BackgroundColor`, `.Background`, `.Fill` or `.Stroke`, or to `.Themed(LookProperties.…, value)`
+for any other look property. When the app's theme changes, Reactor writes the new values in the same frame
+as MAUI's own `AppThemeBinding`s, without re-rendering your components:
+
+```csharp
+static readonly AppThemeValue<Color> Ink = AppThemeValue.Of(Colors.Black, Colors.White);
+
+Label("Hello").TextColor(Ink)
+Border(content).Themed(LookProperties.View.Opacity, AppThemeValue.Of(1.0, 0.8))
+```
+
+A literal always wins: `.TextColor(Colors.Red)` on the same element hides the binding, whichever came first.
+
+**Styles.** `ElementStyles` holds one style per element type, written as an element whose set values are the
+style's, with an optional `Disabled` variant that applies while the view is disabled (its own `IsEnabled` or
+an ancestor's, MAUI's included). `WithStyles(styles, child)` scopes it; an inner scope overrides an outer one
+type by type, and anything the element declares wins over both:
+
+```csharp
+var styles = ElementStyles.Empty
+    .Add(Label("").FontSize(15).TextColor(Ink))
+    .Add(Button("").BackgroundColor(Colors.SteelBlue), disabled: Button("").BackgroundColor(Colors.Gray));
+
+WithStyles(styles, VStack(Label("Settings"), Button("Save", save).IsEnabled(canSave)))
+```
+
+Styles work on both renderers, direct views included. On the direct renderer, whether a view is direct is
+decided from every state it can reach (both themes, normal and disabled): a setting that needs a Controls view
+(a shadow, `.StyleClass`, …) in any of them makes it a Controls view, so a theme switch or disabling never
+changes its kind. A later change to the element or the styles that does is a new view, as if declared anew.
+`IsEnabled` in a `Disabled` variant is ignored and reported. A layout's spacing distinguishes an explicit 0
+(declared) from unset (a style or MAUI's default fills it).
+
+**Enabling.** On both renderers a view is disabled when it or any ancestor is: the direct renderer now
+inherits `IsEnabled` and input transparency from its parents, Controls or direct, as MAUI does.
+
+**Fonts.** Register fonts with `ConfigureFonts` and use the alias (or the file name) as the `FontFamily`.
+A family that resolves to nothing, or a bold or italic trait the family can't show, is reported once instead
+of silently falling back (on Android below 14, reported as suspected).
+
+**Android's default colors.** Android computes some defaults (text and hint colors, a switch's track) from the
+theme when a view is created and doesn't update them when the theme changes. Reactor re-resolves those for
+views nothing else colors. Turn it off with `ReactorTheme.ResolveAndroidDefaults = false` before the first
+Reactor root mounts.
+
+**Direct views in Controls layouts, and tools.** The Controls layouts Reactor creates are stock MAUI types,
+so your XAML implicit and class styles reach them as in plain MAUI. When a direct view sits in a Controls
+layout, Reactor gives it a logical-only bridge that carries MAUI's inheritance (binding context, resources,
+theme, enabling, input transparency) to it and its Controls children. Managed visual-tree tools
+(`IVisualTreeElement` walkers, Hot Reload's tree, `VisualTreeElementExtensions`) see the bridge where the view
+is; `ReactorVisualTree.Resolve(node)` maps a bridge back to its view and `ReactorVisualTree.IsBridge(node)`
+tells them apart. This includes a direct root hosted in a Controls page, which tools used to see directly.
+Native automation (Appium, UI Automation, XCUITest) is unaffected.
+
+**Reserved resource keys.** Reactor keeps an empty style in `Application.Resources` under
+`Microsoft.UI.Reactor.Maui.Direct.ReactorBridge` and `Microsoft.UI.Reactor.Maui.Handlers.DirectViewHost`, so app
+styles never reach its internal nodes. Don't use those keys: an entry there is replaced and reported.
+
+**Reported MAUI divergences.** Reactor's themed views follow the last theme MAUI announced. When MAUI
+disagrees with itself, Reactor reports it once: a `UserAppTheme` set while a theme change is being delivered
+(MAUI suppresses it, so `RequestedTheme` and the announcement differ; set it from a posted callback instead),
+or a window whose platform appearance differs from the announced theme (as on iOS when returning to
+`Unspecified` after the system theme changed while the app forced one).
 
 ## Hot reload
 

@@ -123,6 +123,22 @@ Conventions for contributors:
   now `Func<object?, ItemState, Element?>` (the factory with a one-argument template is unchanged).
   Windows has no carousel port yet: there the position falls back to MAUI's `Position` and
   `PositionChanged`, as before.
+  Theme values, styles and fonts (spec 071 §2): `AppThemeValue.Of(light, dark)` binds a property per
+  theme through the common modifiers (`.TextColor`, `.BackgroundColor`, `.Background`, `.Fill`,
+  `.Stroke`) or `.Themed(LookProperties.…, value)`, and is applied on MAUI's theme change in MAUI's
+  frame without re-rendering; a declared literal always wins. `ElementStyles` (per element type, with
+  an optional `Disabled` variant) scoped by `WithStyles(styles, child)` style both renderers' views,
+  direct views included. The direct renderer now inherits `IsEnabled` and input transparency from its
+  parents; its Controls layouts are stock MAUI types (no subclass), so XAML implicit and class styles
+  reach them as in plain MAUI; and it represents a direct view placed in a Controls layout by a
+  logical-only bridge; managed
+  visual-tree tools see the bridge, and `ReactorVisualTree.Resolve` maps it back to the view. A
+  layout's spacing distinguishes an explicit 0 from unset. On Android, Reactor re-resolves theme-derived
+  default colors after a theme change (`ReactorTheme.ResolveAndroidDefaults`, on by default). A font
+  family that resolves to nothing, an implicit XAML style a direct view can't take, and MAUI's known
+  theme divergences are reported once through the diagnostic log. The resource keys
+  `Microsoft.UI.Reactor.Maui.Direct.ReactorBridge` and `Microsoft.UI.Reactor.Maui.Handlers.DirectViewHost`
+  in `Application.Resources` are reserved.
   Built with `Reactor.Maui.slnx` and tested in `.github/workflows/maui.yml`, including a
   device tier that runs on the real platform controls. It doesn't change the WinUI packages.
 

@@ -1129,8 +1129,9 @@ the host tree is treated as segments, and each boundary is bridged by MAUI's own
    `IsEnabled`: D's effective state. This replaces today's `Parent`-only anchoring, which carries resources but
    not enabling (§2.1.9 (C')).
 4. **Controls → direct: the same bridge.** When D is a child of a Controls layout H, `bridge(D)` is H's logical
-   child at D's slot. It inherits H's enabling from MAUI (XAML styles, app writes, MAUI parents outside Reactor)
-   by pulling it (§2.11.1 rule 6), and Reactor observes it: the MAUI part of the bridge's `IsEnabled` (its
+   child at D's slot. It inherits H's enabling from MAUI (XAML styles, app writes, MAUI parents outside Reactor):
+   MAUI pushes it to the bridge through its own propagation, with no pull (§2.11.1 rule 6), and Reactor observes
+   it: the MAUI part of the bridge's `IsEnabled` (its
    `IsEnabledCore` from H) is the direct subtree's MAUI input. Reactor's own write to the bridge is the direct
    side's state; the bridge's effective value is MAUI's AND of both, so the input Reactor reads is H's own
    `IsEnabled`, never the bridge's (no feedback).
