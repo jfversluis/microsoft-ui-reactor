@@ -526,7 +526,7 @@ public sealed class ReactorRoot
                 SyncHost(node);
                 BindRef(node);
                 // Descendants beneath skipped components weren't reached by the descent (§2.8 rule 8).
-                if (node.Native is DirectView && (wasEnabled != node.EffectiveEnabled || wasTransparent != node.EffectiveTransparent))
+                if (node.NativeIsDirect && (wasEnabled != node.EffectiveEnabled || wasTransparent != node.EffectiveTransparent))
                     PropagateEnabling(node);
                 break;
         }
@@ -1277,6 +1277,43 @@ public sealed class ReactorRoot
     private static readonly object BoxedFalse = false;
 
     /// <summary>
+    /// The projection of a host nothing styles or themes (premise 6 (i)): the declaration itself, with only the own and,
+    /// for a direct view, effective enabling recorded. False when a direct view's effective values differ from its own,
+    /// which the full projection writes in.
+    /// </summary>
+    private static bool ProjectUnstyled(Node node, Element declared, bool direct)
+    {
+        var modifiers = (declared as ViewElement)?.Modifiers;
+        bool? ownEnabled = modifiers?.IsEnabled;
+        var own = ownEnabled ?? true;
+        var ownTransparent = modifiers?.InputTransparent ?? false;
+        bool effectiveEnabled = node.EffectiveEnabled, effectiveTransparent = node.EffectiveTransparent;
+        if (direct)
+        {
+            var (inputEnabled, inputTransparent) = SegmentInput(node);
+            effectiveEnabled = own && inputEnabled;
+            effectiveTransparent = ownTransparent || inputTransparent;
+            if (effectiveEnabled != own || effectiveTransparent != ownTransparent) return false;
+        }
+        node.OwnEnabledDeclared = ownEnabled;
+        node.OwnEnabled = own;
+        node.OwnTransparent = ownTransparent;
+        node.EffectiveEnabled = effectiveEnabled;
+        node.EffectiveTransparent = effectiveTransparent;
+        // No variant can apply without an entry; a restyle that adds one projects in full.
+        node.ProjectedDisabled = false;
+        node.Applied = declared;
+        node.ProjectedFrom = declared;
+        node.ProjectedEntry = null;
+        if (node.ThemeEnrolled)
+        {
+            node.Root.TopRoot._themed.Remove(node);
+            node.ThemeEnrolled = false;
+        }
+        return true;
+    }
+
+    /// <summary>
     /// The applied element for a host's declaration, read with the theme snapshot taken once; enrols the node in the
     /// top root's theme set while a binding applies. The declaration itself when nothing is projected.
     /// </summary>
@@ -1284,7 +1321,8 @@ public sealed class ReactorRoot
     {
         if (Injected) SpinInjected();
         var entry = node.NearestScope?.Scope!.For(declared.GetType());
-        var direct = declared is ViewElement && (node.Native is DirectView || (node.Native is null && node.Handler!.HasBackendChoice && node.DirectBackend));
+        var direct = declared is ViewElement && (node.NativeIsDirect || (node.Native is null && node.Handler!.HasBackendChoice && node.DirectBackend));
+        if (entry is null && declared.ThemeBindings is null && ProjectUnstyled(node, declared, direct)) return declared;
         var builder = LookBuilder.Shared;
         var primed = ReferenceEquals(builder.PrimedFor, node) && ReferenceEquals(builder.Declared, declared);
         builder.PrimedFor = null;
@@ -1383,8 +1421,10 @@ public sealed class ReactorRoot
     private bool EnvelopeDirect(Node node, Element declared)
     {
         var entry = node.NearestScope?.Scope!.For(declared.GetType());
-        var themed = declared.ThemeBindings is { Count: > 0 } || entry?.Themed == true;
         var handler = node.Handler!;
+        // Nothing styles or themes the host: its one state is the declaration (premise 6 (i): no cost when unstyled).
+        if (entry is null && declared.ThemeBindings is null) return handler.UsesDirect(declared);
+        var themed = declared.ThemeBindings is { Count: > 0 } || entry?.Themed == true;
         var builder = LookBuilder.Shared;
         builder.Begin(declared);
         var assignments = Assignments;
@@ -1497,10 +1537,12 @@ public sealed class ReactorRoot
 
     private void AfterApplied(Node node)
     {
+        // A Controls host with no style scope has nothing to watch (the common case, tested first).
+        if (!node.NativeIsDirect && node.NearestScope is null && node.EnabledWatch is null) return;
         switch (node.Native)
         {
             case DirectView view:
-                view.InputOwner = node;
+                if (!ReferenceEquals(view.InputOwner, node)) view.InputOwner = node;
                 if (view.OwnEnabled == node.OwnEnabled && view.OwnTransparent == node.OwnTransparent) break;
                 view.OwnEnabled = node.OwnEnabled;
                 view.OwnTransparent = node.OwnTransparent;
@@ -1679,6 +1721,9 @@ public sealed class ReactorRoot
 
     /// <summary>How many theme passes ran, and nodes they patched; for tests.</summary>
     internal int ThemePassCount { get; private set; }
+
+    /// <summary>How many hosts the theme pass visits (those a theme value applies to); for tests.</summary>
+    internal int ThemedHostCount => _themed.Count;
 
     // Settles (§2.6 rule 3): a pass against the snapshot it read, then again while the generation moved; the root is
     // marked applied only when a pass ends on the newest generation. A fourth run in one turn is posted.

@@ -57,6 +57,24 @@ public sealed class ThemeTests : IDisposable
         Assert.Equal(expected, Direct().Render(Label("x").TextColor(Themed)).View<DirectLabel>().TextColor);
     }
 
+    // A host leaves the theme set when its last binding goes, so later switches don't visit it.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AHostWhoseBindingGoes_LeavesTheThemeSet(bool direct)
+    {
+        var host = direct ? Direct() : Controls();
+        host.Render(VStack(Label("x").TextColor(Themed), Label("y")));
+        Assert.Equal(1, host.Root.ThemedHostCount);
+
+        host.Render(VStack(Label("x").TextColor(Colors.Green), Label("y")));
+        Assert.Equal(0, host.Root.ThemedHostCount);
+
+        // Positive control: binding it again enrols it again.
+        host.Render(VStack(Label("x").TextColor(Themed), Label("y")));
+        Assert.Equal(1, host.Root.ThemedHostCount);
+    }
+
     [Fact]
     public void ASwitch_RewritesThemedViews_WithoutRendering_OnBothRegistries()
     {

@@ -90,12 +90,15 @@ internal sealed class HandlerAdapter<TElement, TControl>(IElementHandler<TElemen
 {
     private readonly IChildrenStrategy<TElement, TControl>? _children = handler.Children;
 
+    // Read on every update of every host, so the type test is made once.
+    private readonly IBackendChoice? _choice = handler as IBackendChoice;
+
     public object Mount(ILiveElement live, EchoGuard echo, Element applied, bool? direct = null) =>
         direct is { } chosen && handler is IBackendChoice choice
             ? choice.MountAs(live, echo, applied, chosen)
             : handler.Mount(new HandlerContext<TElement>(live, echo), (TElement)applied);
 
-    public bool HasBackendChoice => handler is IBackendChoice;
+    public bool HasBackendChoice => _choice is not null;
 
     public void Update(ILiveElement live, EchoGuard echo, Element oldElement, Element newElement, object control) =>
         handler.Update(new HandlerContext<TElement>(live, echo), (TElement)oldElement, (TElement)newElement, (TControl)control);
@@ -105,7 +108,7 @@ internal sealed class HandlerAdapter<TElement, TControl>(IElementHandler<TElemen
     public bool CanUpdate(Element oldElement, Element newElement) =>
         handler.CanUpdate((TElement)oldElement, (TElement)newElement);
 
-    public bool UsesDirect(Element element) => handler is IBackendChoice choice && choice.UsesDirect(element);
+    public bool UsesDirect(Element element) => _choice is not null && _choice.UsesDirect(element);
 
     public IReadOnlyList<Element?> GetChildren(Element element) =>
         _children?.GetChildren((TElement)element) ?? [];

@@ -67,7 +67,20 @@ internal sealed class Node : ComponentNode, ILiveElement
 
     // Host nodes only.
     public IHandlerAdapter? Handler { get; set; }
-    public object? Native { get; set; }
+    public object? Native
+    {
+        get => _native;
+        set
+        {
+            _native = value;
+            NativeIsDirect = value is Microsoft.UI.Reactor.Maui.Direct.DirectView;
+        }
+    }
+
+    private object? _native;
+
+    /// <summary>Whether <see cref="Native"/> is a direct view; tested once, since every update of every host asks.</summary>
+    public bool NativeIsDirect { get; private set; }
 
     /// <summary>
     /// What the handler was last given (spec 071 §2.3): the declaration with its theme bindings resolved, or the
