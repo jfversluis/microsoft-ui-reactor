@@ -114,6 +114,9 @@ internal sealed class Node : ComponentNode, ILiveElement
     /// <summary>For a host with a backend choice: whether it was mounted as a direct view (spec 071 §2.11).</summary>
     public bool DirectBackend { get; set; }
 
+    /// <summary>Whether the host's view is registered with Android's default resolver (spec 071 §2.9).</summary>
+    public bool DefaultsRegistered { get; set; }
+
     /// <summary>A Controls host's watch of its MAUI <c>IsEnabled</c>, while its style has a Disabled variant.</summary>
     public System.ComponentModel.PropertyChangedEventHandler? EnabledWatch { get; set; }
 

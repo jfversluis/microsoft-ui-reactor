@@ -199,15 +199,17 @@ public sealed class AndroidDefaultsTests : IDisposable
         Assert.Equal(2L, light.Generation);
     }
 
-    [Fact]
-    public void AnUnmountedView_OrAnotherHandler_IsNotWritten()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AnUnmountedView_OrAnotherHandler_IsNotWritten(bool direct)
     {
         // (F1 c)
-        var host = new TestHost(MauiHandlers.CreateRegistry());
+        var host = new TestHost(direct ? DirectHandlers.CreateRegistry() : MauiHandlers.CreateRegistry());
         host.Render(VStack(Label("a").WithKey("a"), Label("b").WithKey("b")));
-        var stack = (MauiStack)host.RootView!;
-        var gone = (MauiLabel)stack[0];
-        var kept = (MauiLabel)stack[1];
+        var stack = (IList<IView>)host.RootView!;
+        var gone = stack[0];
+        var kept = stack[1];
         var goneHandler = Connect(gone);
         var keptHandler = Connect(kept);
         _source.Announce(AppTheme.Dark);
@@ -227,6 +229,26 @@ public sealed class AndroidDefaultsTests : IDisposable
         keptHandler.Connected = true;
         _defaults.OnMapped(keptHandler, kept, DefaultKey.LabelText);
         Assert.Single(_platform.Written);
+    }
+
+    [Fact]
+    public void ADirectView_AdoptsAReplacedHandler_AndAHandlerDetachEndsItsRegistration()
+    {
+        var host = new TestHost(DirectHandlers.CreateRegistry());
+        host.Render(VStack(Label("a")));
+        var label = (DirectLabel)((IList<IView>)host.RootView!)[0];
+        Connect(label);
+        // The view's handler is replaced: the next handler's first mapping adopts it, in its inflation generation.
+        label.Handler = new DirectLabelHandler();
+        var next = Connect(label);
+        _source.Announce(AppTheme.Dark);
+        Assert.Equal([next], _platform.Written.Select(w => w.Handler));
+
+        label.Handler = null;
+        Assert.False(_defaults.IsRegistered(label));
+        _platform.Written.Clear();
+        _defaults.OnMapped(next, label, DefaultKey.LabelText);
+        Assert.Empty(_platform.Written);
     }
 
     [Fact]

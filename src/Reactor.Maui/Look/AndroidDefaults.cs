@@ -87,9 +87,27 @@ internal sealed class AndroidDefaults(IDefaultsPlatform platform, Func<long> gen
         if (sender is VisualElement view && s_registered.TryGetValue(view, out var registration)) registration.HandlerChanged(view.Handler);
     };
 
+    // A direct view's registration lives on the view itself (DirectView.Defaults): no table entry or delegate per view,
+    // and an adoption record only once a handler maps it. Its handler detach ends it; another handler is adopted afresh
+    // at its first mapping, like the Controls path (the same handler announced again keeps its adoption).
     private static readonly Action<DirectView> OnDirectHandlerChanged = static view =>
     {
-        if (s_registered.TryGetValue(view, out var registration)) registration.HandlerChanged(view.Handler);
+        if (view.Handler is null) OwnerOf(view)?.UnregisterDirect(view);
+        else if (view.Defaults is DirectAdoption adoption && !ReferenceEquals(adoption.Handler, view.Handler)) view.Defaults = adoption.Owner;
+    };
+
+    private sealed class DirectAdoption(AndroidDefaults owner, object handler, long generation)
+    {
+        public AndroidDefaults Owner { get; } = owner;
+        public object Handler { get; } = handler;
+        public long Generation { get; } = generation;
+    }
+
+    private static AndroidDefaults? OwnerOf(DirectView view) => view.Defaults switch
+    {
+        AndroidDefaults owner => owner,
+        DirectAdoption adoption => adoption.Owner,
+        _ => null,
     };
 
     private static readonly DefaultKey[] LabelKeys = [DefaultKey.LabelText];
@@ -154,6 +172,13 @@ internal sealed class AndroidDefaults(IDefaultsPlatform platform, Func<long> gen
     public void Register(Node node)
     {
         if (node.Native is not IView view || KeysFor(view).Count == 0) return;
+        if (view is DirectView direct)
+        {
+            if (OwnerOf(direct) != this) RegisteredCount++;
+            direct.Defaults = this;
+            DirectView.HandlerChangedHook ??= OnDirectHandlerChanged;
+            return;
+        }
         var registration = new Registration(node, this);
         if (!s_registered.TryGetValue(view, out var existing) || existing.Owner != this) RegisteredCount++;
         s_registered.AddOrUpdate(view, registration);
@@ -164,18 +189,40 @@ internal sealed class AndroidDefaults(IDefaultsPlatform platform, Func<long> gen
     /// <summary>Removes the registration at unmount; a late mapping of the view writes nothing.</summary>
     public void Unregister(Node node)
     {
+        if (node.Native is DirectView direct)
+        {
+            UnregisterDirect(direct);
+            return;
+        }
         if (node.Native is not IView view || !s_registered.TryGetValue(view, out var registration) || registration.Owner != this) return;
         s_registered.Remove(view);
         RegisteredCount--;
         if (view is VisualElement controls) controls.HandlerChanged -= OnControlsHandlerChanged;
     }
 
-    public bool IsRegistered(IView view) => s_registered.TryGetValue(view, out var registration) && registration.Owner == this;
+    private void UnregisterDirect(DirectView view)
+    {
+        if (OwnerOf(view) != this) return;
+        view.Defaults = null;
+        RegisteredCount--;
+    }
+
+    public bool IsRegistered(IView view) => view is DirectView direct
+        ? OwnerOf(direct) == this
+        : s_registered.TryGetValue(view, out var registration) && registration.Owner == this;
 
     /// <summary>MAUI mapped <paramref name="key"/> on <paramref name="view"/> (the appended mapping, rule 4).</summary>
     public void OnMapped(object handler, IView view, DefaultKey key)
     {
         Invocations++;
+        if (view is DirectView direct)
+        {
+            if (OwnerOf(direct) != this || direct.InputOwner is not { } owner) return;
+            if (direct.Defaults is not DirectAdoption adoption) direct.Defaults = adoption = new DirectAdoption(this, handler, generation());
+            if (!ReferenceEquals(adoption.Handler, handler) || adoption.Generation == generation()) return;
+            Repair(owner, handler, view, key, timed: true);
+            return;
+        }
         if (!s_registered.TryGetValue(view, out var registration) || registration.Owner != this) return;
         // The handler the view was registered with: adopted at its first mapping (a view mounts before it connects),
         // with the generation its platform view was inflated in.
@@ -188,22 +235,25 @@ internal sealed class AndroidDefaults(IDefaultsPlatform platform, Func<long> gen
         // Until the theme changes after inflation, the default MAUI restores is the current one: nothing to repair. (MAUI
         // re-maps a Controls label's TextColor with every Text change, so this is the common path.)
         if (registration.Generation == generation()) return;
-        Repair(registration, handler, view, key, timed: true);
+        Repair(registration.Node, handler, view, key, timed: true);
     }
 
     /// <summary>The theme pass's repair of one host: every owned key, for the current generation.</summary>
     public void RepairNode(Node node)
     {
-        if (node.Unmounted || node.Native is not IView view || !s_registered.TryGetValue(view, out var registration) || registration.Owner != this) return;
-        if (registration.Handler is not { } handler) return;
-        foreach (var key in KeysFor(view)) Repair(registration, handler, view, key, timed: false);
+        if (node.Unmounted || node.Native is not IView view) return;
+        object? handler;
+        if (view is DirectView direct) handler = direct.Defaults is DirectAdoption adoption && adoption.Owner == this ? adoption.Handler : null;
+        else handler = s_registered.TryGetValue(view, out var registration) && registration.Owner == this ? registration.Handler : null;
+        if (handler is null) return;
+        foreach (var key in KeysFor(view)) Repair(node, handler, view, key, timed: false);
     }
 
     // The theme pass times its whole loop (AddPassTicks); the hook times only the repairs that write, so the timer
     // itself doesn't add two clock reads to every mapping MAUI makes (premise 6's resolver bound).
-    private void Repair(Registration registration, object handler, IView view, DefaultKey key, bool timed)
+    private void Repair(Node node, object handler, IView view, DefaultKey key, bool timed)
     {
-        if (registration.Node.Unmounted || !platform.IsConnected(handler, view) || !Owned(registration.Node, view, key)) return;
+        if (node.Unmounted || !platform.IsConnected(handler, view) || !Owned(node, view, key)) return;
         if (platform.ContextOf(handler) is not { } context) return;
         var start = timed ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
         var list = Snapshot(key, context);

@@ -49,7 +49,9 @@ public sealed class ReactorRoot
     private readonly HashSet<Node> _themed = [];
     private readonly HashSet<Node> _pendingInputs = [];
     // Hosts registered with Android's default resolver (§2.9), repaired by each theme pass.
-    private readonly HashSet<Node> _defaultHosts = [];
+    // Hosts registered with Android's default resolver, in mount order; an unmounted one is dropped at the next theme
+    // pass (a list and a node flag rather than a set: a registration costs a list slot, premise 6 (i)).
+    private List<Node> _defaultHosts = [];
 
     /// <summary>For a child root, the node that created it: context lookups and errors continue there.</summary>
     internal Node? ContextParent { get; private init; }
@@ -439,6 +441,7 @@ public sealed class ReactorRoot
                     if (AndroidDefaults.Current is { } defaults && AndroidDefaults.KeysFor(node.Native).Count > 0)
                     {
                         defaults.Register(node);
+                        node.DefaultsRegistered = true;
                         TopRoot._defaultHosts.Add(node);
                     }
                     ReconcileChildren(node, node.Handler.GetChildren(element));
@@ -922,7 +925,11 @@ public sealed class ReactorRoot
         {
             node.NearestScope?.Scope!.Leave(node);
             ReleaseEnabling(node);
-            if (node.Root.TopRoot._defaultHosts.Remove(node)) AndroidDefaults.Current?.Unregister(node);
+            if (node.DefaultsRegistered)
+            {
+                node.DefaultsRegistered = false;
+                AndroidDefaults.Current?.Unregister(node);
+            }
         }
         else if (node.Kind == NodeKind.Styles) node.Scope!.Outer?.Inner.Remove(node.Scope);
         if (node.Subscriptions is { } subscriptions)
@@ -1800,8 +1807,12 @@ public sealed class ReactorRoot
         if (AndroidDefaults.Current is { } defaults)
         {
             var start = System.Diagnostics.Stopwatch.GetTimestamp();
-            foreach (var node in _defaultHosts.ToArray())
+            var hosts = _defaultHosts;
+            _defaultHosts = new List<Node>(hosts.Count);
+            foreach (var node in hosts)
             {
+                if (!node.DefaultsRegistered || node.Unmounted) continue;
+                _defaultHosts.Add(node);
                 try
                 {
                     defaults.RepairNode(node);
