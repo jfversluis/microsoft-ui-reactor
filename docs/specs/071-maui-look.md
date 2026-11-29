@@ -1232,7 +1232,9 @@ values on Controls views (§2.7 rule 7).
 **Eligibility (E5).** On the direct registry, the direct view or the Controls fallback is chosen at mount
 from the union of: the declaration, its current style entry's normal **and** Disabled variants, and **both**
 branches of every theme binding in all of them. A view that needs Controls in any of them is a Controls view
-from the start, so a theme switch or a Disabled activation never remounts it.
+from the start, so a theme switch or a Disabled activation never remounts it. (As built, the states are worked
+through only when one of them assigns a property the direct registry's backend checks read; otherwise every
+state decides as the declaration does, §2.18.2 deviation 26.)
 
 A later change can still need a capability the mounted view lacks: a style replacement (a new entry with a
 gradient `Background`), or a Disabled variant from a style that arrived after mount. Reactor doesn't patch
@@ -1781,8 +1783,10 @@ Hard premises, characterized first in the implementation; if one fails on a devi
        (`REACTOR_BENCH_MODE=modeprobe`; 16 rotations, one process, no collection inside any timed region) measured
        the Controls UpdateAll render at 8.3 ms median with plain timing, 678 ms with the region started just before
        the timer and 11.5 ms with it started before the settle (minimums 5.6, 88 and 5.6 ms); the direct UpdateOne
-       layout at 4.3, 82 and 2.5 ms. A region that ends during the settle fails the run. The injected-overhead
-       control is untouched, as above.
+       layout at 4.3, 82 and 2.5 ms. Two Android runs then failed at their start with no result (their logs were
+       overwritten before they were read); a region ending during the settle was the one failure the leg raised
+       there, so such a region is now settled again, up to five times, and the repeats are reported (none in the runs
+       since). The injected-overhead control is untouched, as above.
      - *Not adopted: a no-GC region for the paired protocol.* Android's baseline-vs-baseline control missed
        UpdateOne/direct render in runs 2 and 3 (and UpdateAll/controls render in run 3), which looked like the look
        leg's collection placement. It isn't: none of the two runs' B, B2 or C samples had a collection inside its timed

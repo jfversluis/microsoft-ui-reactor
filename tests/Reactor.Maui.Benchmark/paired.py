@@ -174,7 +174,7 @@ def summarize_look(path):
     """Spec 071 §2.14 premise 6 (ii) and (iii), as restated: styled against literal, overhead ≤ max(10%, 0.5 µs per styled
     or themed host); the theme switch excluding Android's resolver ≤ 1.2× MAUI's AppThemeBinding (the total reported);
     the resolver ≤ 5 µs per registered view cold and ≤ 2 µs warm."""
-    styled, switch, resolver, hosts = {}, {}, None, 3000
+    styled, switch, resolver, hosts, retries = {}, {}, None, 3000, "not recorded"
     for line in Path(path).read_text().splitlines():
         record = json.loads(line)
         if record.get("kind") != "RESULT":
@@ -187,6 +187,7 @@ def summarize_look(path):
             resolver = record
         elif record["leg"] == "shape":
             hosts = record["styledHosts"]
+            retries = record.get("regionRetries", retries)
     rows = []
     lines = [f"# {Path(path).stem}: premise 6 (ii) and (iii)", "",
              f"Render bound: overhead ≤ max(10%, 0.5 µs × {hosts} styled hosts = {hosts * 0.0005:.2f} ms), render and layout timed "
@@ -214,7 +215,8 @@ def summarize_look(path):
         lines.append(f"| {key.rsplit('/', 1)[0]} | {render:+.1%} ({over:+.2f} ms) | {over * 1000 / hosts:+.2f} µs | {s_['layoutMs'] / l_['layoutMs'] - 1:+.1%} | "
                      f"{sa / la - 1:+.1%} ({sa - la:+.0f} KB) | {'✅' if passes else '❌'} | {calibration:+.1%} {'✅' if control_ok else '❌'} |")
     collections = sum(summary["collections"] for summary in styled.values()) if all("collections" in v for v in styled.values()) else "not recorded"
-    lines += ["", f"Collections inside the timed regions (run in a no-GC region since the Android GC placement finding): {collections}"]
+    lines += ["", f"Collections inside the timed regions (run in a no-GC region since the Android GC placement finding): {collections}; "
+              f"settles repeated because the region ended during one: {retries}"]
     lines += ["", "| switch | median ms | excluding the resolver | vs MAUI, excluding (gated ≤ 1.2x) | vs MAUI, total (reported) |",
               "|---|---|---|---|---|"]
     maui = switch["maui"]["medianMs"]

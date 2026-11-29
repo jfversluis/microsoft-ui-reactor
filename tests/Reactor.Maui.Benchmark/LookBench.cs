@@ -21,6 +21,9 @@ internal static class BenchTiming
     /// </summary>
     public sealed record Sample(double RenderMs, double LayoutMs, long AllocatedBytes, long RenderAllocatedBytes = 0, bool? First = null, int Collections = 0);
 
+    /// <summary>How many settles the look leg repeated because its no-GC region ended during one (reported).</summary>
+    public static int RegionRetries;
+
     // The look leg's no-collection budget: above any arm's render and layout allocation on every device (about 55 MB for
     // Android's 1,000-row mount).
     private const long NoGcBudget = 192L * 1024 * 1024;
@@ -64,8 +67,13 @@ internal static class BenchTiming
     public static async Task<Sample> Time(Grid host, Size bounds, Action render, bool noCollections = false)
     {
         var region = await Quiesce(noCollections ? NoGcBudget : 0);
-        if (noCollections && !(region && System.Runtime.GCSettings.LatencyMode == System.Runtime.GCLatencyMode.NoGCRegion))
-            throw new InvalidOperationException("The look leg's no-GC region could not start, or ended during the settle.");
+        // A collection during the settle (on Android, a first launch's) ends the region: settle again, a few times.
+        for (var retry = 0; noCollections && !(region && System.Runtime.GCSettings.LatencyMode == System.Runtime.GCLatencyMode.NoGCRegion); retry++)
+        {
+            if (retry == 4) throw new InvalidOperationException("The look leg's no-GC region could not start, or ended during the settle, five times.");
+            RegionRetries++;
+            region = await Quiesce(NoGcBudget);
+        }
         var collections = GC.CollectionCount(0);
         var allocated = GC.GetAllocatedBytesForCurrentThread();
         var start = Stopwatch.GetTimestamp();
@@ -264,7 +272,7 @@ internal static class LookBench
             emit($"REACTOR_BENCH_RESULT {JsonSerializer.Serialize(new Dictionary<string, object> { ["leg"] = "switch", ["key"] = arm, ["medianMs"] = BenchTiming.Median(values.Select(v => v.Total)), ["medianExcludingResolverMs"] = BenchTiming.Median(values.Select(v => v.Total - v.Resolver)), ["samples"] = values.Select(v => $"{v.Total:F2}-{v.Resolver:F2}").ToArray() })}");
         if (resolver.Count > 0)
             emit($"REACTOR_BENCH_RESULT {JsonSerializer.Serialize(new Dictionary<string, object> { ["leg"] = "resolver", ["firstMs"] = resolver[0].Ms, ["firstBuilt"] = resolver[0].Built, ["firstRegistered"] = resolver[0].Registered, ["laterMedianMs"] = BenchTiming.Median(resolver.Skip(1).Select(r => r.Ms)), ["laterRegistered"] = (int)BenchTiming.Median(resolver.Skip(1).Select(r => (double)r.Registered)), ["samples"] = resolver.Select(r => $"{r.Ms:F2}ms/{r.Built}/{r.Registered}").ToArray() })}");
-        emit($"REACTOR_BENCH_RESULT {JsonSerializer.Serialize(new Dictionary<string, object> { ["leg"] = "shape", ["styledHosts"] = Rows * 3 })}");
+        emit($"REACTOR_BENCH_RESULT {JsonSerializer.Serialize(new Dictionary<string, object> { ["leg"] = "shape", ["styledHosts"] = Rows * 3, ["regionRetries"] = BenchTiming.RegionRetries })}");
         emit("REACTOR_BENCH_DONE");
         status.Text = "Done.";
     }
