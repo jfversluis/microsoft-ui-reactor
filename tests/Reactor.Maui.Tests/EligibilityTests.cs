@@ -81,6 +81,34 @@ public sealed class EligibilityTests : IDisposable
         Assert.Equal(0, host.Root.Replacements);
     }
 
+    [Fact]
+    public void TheEnvelope_WorksThroughStatesOnlyWhenAStyleOrBindingSetsAPropertyTheBackendChecksRead()
+    {
+        // Colors and sizes, styled and bound, themed: every state decides as the declaration does, so none is checked.
+        var colors = ElementStyles.Empty.Add(Label("").FontSize(14).TextColor(AppThemeValue.Of(Colors.Black, Colors.White)));
+        Element Plain(string text) => WithStyles(colors, VStack(Label(text), Label(text).TextColor(AppThemeValue.Of(Colors.Red, Colors.Blue))));
+        var host = Direct().Render(Plain("a"));
+        host.Render(Plain("b"));
+        Assert.Equal(0, host.Root.EnvelopeStates);
+        Assert.All((IList<IView>)host.RootView!, view => Assert.IsType<DirectLabel>(view));
+
+        // A themed background a direct label can't draw in one theme: both themes are checked, at the mount and the update.
+        var brushes = ElementStyles.Empty.Add(Label("").Background(AppThemeValue.Of<Brush>(null!, Gradient)));
+        Element Styled(string text) => WithStyles(brushes, VStack(Label(text)));
+        var styled = Direct().Render(Styled("a"));
+        Assert.Equal(2, styled.Root.EnvelopeStates);
+        Assert.IsType<MauiLabel>(((IList<IView>)styled.RootView!)[0]);
+        styled.Render(Styled("b"));
+        Assert.Equal(4, styled.Root.EnvelopeStates);
+        Assert.Equal(0, styled.Root.Replacements);
+
+        // The same through a Disabled variant: the normal state and the variant's (unthemed: one theme each).
+        var variant = ElementStyles.Empty.Add(Label("").FontSize(14), disabled: Label("").Background(Gradient));
+        var disabled = Direct().Render(WithStyles(variant, VStack(Label("a"))));
+        Assert.Equal(2, disabled.Root.EnvelopeStates);
+        Assert.IsType<MauiLabel>(((IList<IView>)disabled.RootView!)[0]);
+    }
+
     public sealed class Skipping : Component
     {
         public static int Renders;

@@ -48,6 +48,7 @@ internal sealed class StyleEntry
         Disabled = disabled;
         Setters = SettersOf(type, style);
         SetterValues = ValuesOf(style, Setters);
+        DecidesBackend = Setters.Any(static p => p.DecidesBackend);
         if (disabled is null) return;
         var variant = SettersOf(type, disabled);
         if (variant.Contains(LookProperties.View.IsEnabled))
@@ -58,7 +59,11 @@ internal sealed class StyleEntry
         }
         DisabledSetters = variant;
         DisabledValues = ValuesOf(disabled, variant);
+        DecidesBackend |= variant.Any(static p => p.DecidesBackend);
     }
+
+    /// <summary>Whether the style or its variant sets a property the direct registry's backend checks read.</summary>
+    public bool DecidesBackend { get; }
 
     public ViewElement Style { get; }
     public ViewElement? Disabled { get; }

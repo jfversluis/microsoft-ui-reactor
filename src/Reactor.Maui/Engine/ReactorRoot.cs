@@ -1434,13 +1434,17 @@ public sealed class ReactorRoot
         var entry = node.NearestScope?.Scope!.For(declared.GetType());
         var handler = node.Handler!;
         // Nothing styles or themes the host: its one state is the declaration (premise 6 (i): no cost when unstyled).
-        if (entry is null && declared.ThemeBindings is null) return handler.UsesDirect(declared);
+        // Nor when no style, variant or binding assigns a property the backend checks read: every state then decides as
+        // the declaration does (premise 6 (ii): a styled update checks one state, not two or four).
+        if ((entry is null || !entry.DecidesBackend) && declared.ThemeBindings is null or LookBindings { DecidesBackend: false })
+            return handler.UsesDirect(declared);
         var themed = declared.ThemeBindings is { Count: > 0 } || entry?.Themed == true;
         var builder = LookBuilder.Shared;
         builder.Begin(declared);
         var assignments = Assignments;
         bool Check(AppTheme theme, bool disabled)
         {
+            TopRoot.EnvelopeStates++;
             Look.Collect(declared, entry, disabled, theme, assignments);
             if (assignments.Count > 0 || builder.HasCopy) builder.ApplyState(assignments);
             assignments.Clear();
@@ -1455,6 +1459,9 @@ public sealed class ReactorRoot
 
     /// <summary>How many hosts were replaced for a backend change; for tests.</summary>
     internal int Replacements { get; private set; }
+
+    /// <summary>How many styled or themed states the eligibility envelope worked through; for tests.</summary>
+    internal int EnvelopeStates { get; private set; }
 
     /// <summary>
     /// Replaces <paramref name="node"/> with a fresh mount lifetime (review G2): the old node is unmounted for good, and

@@ -46,8 +46,12 @@ internal sealed class LookBindings : IReadOnlyDictionary<LookProperty, object>, 
         {
             var value = (IAppThemeValue)entries[i].Value;
             _values[i] = (value.For(AppTheme.Light), value.For(AppTheme.Dark));
+            DecidesBackend |= entries[i].Key.DecidesBackend;
         }
     }
+
+    /// <summary>Whether a binding is of a property the direct registry's backend checks read.</summary>
+    internal bool DecidesBackend { get; }
 
     internal LookProperty KeyAt(int index) => _entries[index].Key;
 

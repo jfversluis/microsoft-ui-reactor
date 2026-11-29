@@ -58,6 +58,12 @@ public abstract class LookProperty
     /// <summary>Whether the value lives in the element's <see cref="ViewModifiers"/> (a common view setting).</summary>
     internal virtual bool IsModifier => false;
 
+    /// <summary>
+    /// Whether the direct registry's backend checks read the property, so a value of it can make an element need its
+    /// Controls view (<see cref="LookProperties.DecidesBackend"/>).
+    /// </summary>
+    internal bool DecidesBackend => LookProperties.DecidesBackend(this);
+
     /// <summary>Writes the value into a projection's private copy of an element, in place (spec 071, one copy per host).</summary>
     internal abstract void Assign(Element copy, object? value);
 
@@ -164,6 +170,17 @@ public static class LookProperties
             return found;
         }
     }
+
+    /// <summary>
+    /// The look properties the direct registry's backend checks read (<c>ViewModifiers.NeedsControls</c> and the hybrid
+    /// handlers' own checks in <c>DirectHandlers</c>): the eligibility envelope works through a host's styled and
+    /// themed states only when one of them is assigned (spec 071 §2.11). A census test keeps the list equal to what the
+    /// checks read.
+    /// </summary>
+    internal static bool DecidesBackend(LookProperty property) =>
+        ReferenceEquals(property, View.Background) || ReferenceEquals(property, View.Shadow) || ReferenceEquals(property, View.Clip)
+        || ReferenceEquals(property, Label.LineBreakMode) || ReferenceEquals(property, Label.MaxLines)
+        || ReferenceEquals(property, Label.TextTransform) || ReferenceEquals(property, Label.TextType);
 
     private static bool s_initialized;
 

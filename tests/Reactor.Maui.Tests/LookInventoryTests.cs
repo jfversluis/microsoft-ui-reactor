@@ -180,6 +180,37 @@ public sealed class LookInventoryTests
         where property.OwnerType.IsAssignableFrom(type)
         select (property, type);
 
+    // ── The properties that decide a backend ───────────────────────────────
+
+    [Fact]
+    public void ThePropertiesThatDecideABackend_AreExactlyThoseTheDirectRegistrysChecksRead()
+    {
+        // The envelope skips a host's styled and themed states when none of their properties is flagged (spec 071
+        // §2.11), so a check that reads an unflagged property would route the host to the wrong backend.
+        var registry = DirectHandlers.CreateRegistry();
+        var read = new HashSet<LookProperty>();
+        var checkedTypes = 0;
+        foreach (var type in ElementTypes)
+        {
+            IHandlerAdapter handler;
+            try { handler = registry.Get(type); }
+            catch (InvalidOperationException) { continue; }
+            if (!handler.HasBackendChoice) continue;
+            checkedTypes++;
+            var declared = Sample(type);
+            var direct = handler.UsesDirect(declared);
+            Assert.True(direct, $"{type.Name}: the sample needs Controls by itself");
+            foreach (var property in LookProperties.All.Where(p => p.OwnerType.IsAssignableFrom(type)))
+            {
+                var (a, b) = Values(property.ValueType);
+                if (handler.UsesDirect(property.Set(declared, a)) != direct || handler.UsesDirect(property.Set(declared, b)) != direct) read.Add(property);
+            }
+        }
+        var flagged = LookProperties.All.Where(p => p.DecidesBackend).ToHashSet();
+        Assert.True(checkedTypes >= 12, $"{checkedTypes} types with a backend choice");
+        Assert.Equal(flagged.Select(p => $"{p.OwnerType.Name}.{p.Name}").Order(), read.Select(p => $"{p.OwnerType.Name}.{p.Name}").Order());
+    }
+
     // ── The fill-unset census ──────────────────────────────────────────────
 
     [Fact]
