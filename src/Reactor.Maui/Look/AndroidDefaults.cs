@@ -77,7 +77,23 @@ internal sealed class AndroidDefaults(IDefaultsPlatform platform, Func<long> gen
     private static AndroidDefaults? s_current;
     private static bool s_installed;
 
-    private readonly ConditionalWeakTable<IView, Registration> _registered = [];
+    // Every resolver's registrations, each knowing its owner: one table, so a handler change is routed by a shared
+    // static delegate rather than one allocated per view (premise 6 (i): a mount on Android allocated 330 B per label
+    // and button for the resolver).
+    private static readonly ConditionalWeakTable<IView, Registration> s_registered = [];
+
+    private static readonly EventHandler OnControlsHandlerChanged = static (sender, _) =>
+    {
+        if (sender is VisualElement view && s_registered.TryGetValue(view, out var registration)) registration.HandlerChanged(view.Handler);
+    };
+
+    private static readonly Action<DirectView> OnDirectHandlerChanged = static view =>
+    {
+        if (s_registered.TryGetValue(view, out var registration)) registration.HandlerChanged(view.Handler);
+    };
+
+    private static readonly DefaultKey[] LabelKeys = [DefaultKey.LabelText];
+    private static readonly DefaultKey[] ButtonKeys = [DefaultKey.ButtonText, DefaultKey.ButtonTint];
     private ConditionalWeakTable<object, Dictionary<DefaultKey, object>> _snapshots = [];
     private long _snapshotGeneration = -1;
 
@@ -126,8 +142,8 @@ internal sealed class AndroidDefaults(IDefaultsPlatform platform, Func<long> gen
 
     internal static IReadOnlyList<DefaultKey> KeysFor(object native) => native switch
     {
-        MauiLabel or DirectLabel => [DefaultKey.LabelText],
-        MauiButton or DirectButton => [DefaultKey.ButtonText, DefaultKey.ButtonTint],
+        MauiLabel or DirectLabel => LabelKeys,
+        MauiButton or DirectButton => ButtonKeys,
         _ => [],
     };
 
@@ -135,54 +151,46 @@ internal sealed class AndroidDefaults(IDefaultsPlatform platform, Func<long> gen
     public void Register(Node node)
     {
         if (node.Native is not IView view || KeysFor(view).Count == 0) return;
-        var registration = new Registration(node);
-        _registered.AddOrUpdate(view, registration);
-        switch (view)
-        {
-            case VisualElement controls:
-                controls.HandlerChanged += registration.OnHandlerChanged;
-                break;
-            case DirectView direct:
-                direct.HandlerChanged += registration.OnDirectHandlerChanged;
-                break;
-        }
-        registration.Owner = this;
+        var registration = new Registration(node, this);
+        s_registered.AddOrUpdate(view, registration);
+        if (view is VisualElement controls) controls.HandlerChanged += OnControlsHandlerChanged;
+        else DirectView.HandlerChangedHook ??= OnDirectHandlerChanged;
     }
 
     /// <summary>Removes the registration at unmount; a late mapping of the view writes nothing.</summary>
     public void Unregister(Node node)
     {
-        if (node.Native is not IView view || !_registered.TryGetValue(view, out var registration)) return;
-        _registered.Remove(view);
-        switch (view)
-        {
-            case VisualElement controls:
-                controls.HandlerChanged -= registration.OnHandlerChanged;
-                break;
-            case DirectView direct:
-                direct.HandlerChanged -= registration.OnDirectHandlerChanged;
-                break;
-        }
+        if (node.Native is not IView view || !s_registered.TryGetValue(view, out var registration) || registration.Owner != this) return;
+        s_registered.Remove(view);
+        if (view is VisualElement controls) controls.HandlerChanged -= OnControlsHandlerChanged;
     }
 
-    public bool IsRegistered(IView view) => _registered.TryGetValue(view, out _);
+    public bool IsRegistered(IView view) => s_registered.TryGetValue(view, out var registration) && registration.Owner == this;
 
     /// <summary>MAUI mapped <paramref name="key"/> on <paramref name="view"/> (the appended mapping, rule 4).</summary>
     public void OnMapped(object handler, IView view, DefaultKey key)
     {
         Invocations++;
-        if (!_registered.TryGetValue(view, out var registration)) return;
-        // The handler the view was registered with: adopted at its first mapping (a view mounts before it connects).
-        registration.Handler ??= new WeakReference<object>(handler);
-        if (!registration.Handler.TryGetTarget(out var registered) || !ReferenceEquals(registered, handler)) return;
+        if (!s_registered.TryGetValue(view, out var registration) || registration.Owner != this) return;
+        // The handler the view was registered with: adopted at its first mapping (a view mounts before it connects),
+        // with the generation its platform view was inflated in.
+        if (registration.Handler is null)
+        {
+            registration.Handler = handler;
+            registration.Generation = generation();
+        }
+        if (!ReferenceEquals(registration.Handler, handler)) return;
+        // Until the theme changes after inflation, the default MAUI restores is the current one: nothing to repair. (MAUI
+        // re-maps a Controls label's TextColor with every Text change, so this is the common path.)
+        if (registration.Generation == generation()) return;
         Repair(registration, handler, view, key, timed: true);
     }
 
     /// <summary>The theme pass's repair of one host: every owned key, for the current generation.</summary>
     public void RepairNode(Node node)
     {
-        if (node.Unmounted || node.Native is not IView view || !_registered.TryGetValue(view, out var registration)) return;
-        if (registration.Handler is null || !registration.Handler.TryGetTarget(out var handler)) return;
+        if (node.Unmounted || node.Native is not IView view || !s_registered.TryGetValue(view, out var registration) || registration.Owner != this) return;
+        if (registration.Handler is not { } handler) return;
         foreach (var key in KeysFor(view)) Repair(registration, handler, view, key, timed: false);
     }
 
@@ -243,21 +251,23 @@ internal sealed class AndroidDefaults(IDefaultsPlatform platform, Func<long> gen
         return list;
     }
 
-    private sealed class Registration(Node node)
+    private sealed class Registration(Node node, AndroidDefaults owner)
     {
         public Node Node { get; } = node;
-        public WeakReference<object>? Handler { get; set; }
-        public AndroidDefaults? Owner { get; set; }
+        public AndroidDefaults Owner { get; } = owner;
 
-        // A handler detach ends the registration (rule 4).
-        public void OnHandlerChanged(object? sender, EventArgs e)
-        {
-            if (sender is VisualElement { Handler: null }) Owner?.Unregister(Node);
-        }
+        // Held directly, not weakly: the view holds its handler anyway, and a handler change clears it.
+        public object? Handler { get; set; }
 
-        public void OnDirectHandlerChanged()
+        /// <summary>The theme generation the platform view was inflated in (taken when its handler is adopted).</summary>
+        public long Generation { get; set; }
+
+        // A handler detach ends the registration (rule 4). Another handler is adopted at its next mapping; the one already
+        // adopted stays (MAUI runs a handler's first mappings, where it is adopted, before it raises the change).
+        public void HandlerChanged(object? handler)
         {
-            if (Node.Native is DirectView { Handler: null }) Owner?.Unregister(Node);
+            if (handler is null) Owner.Unregister(Node);
+            else if (!ReferenceEquals(Handler, handler)) Handler = null;
         }
     }
 

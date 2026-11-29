@@ -63,29 +63,43 @@ public sealed class AndroidDefaultsTests : IDisposable
         return (host, (IList<IView>)host.RootView!);
     }
 
+    // A handler's first mappings, in the generation the view is inflated in (it adopts the handler).
     private StubHandler Connect(IView view, object? context = null)
     {
         var handler = new StubHandler(view, context ?? ContextA);
-        foreach (var key in AndroidDefaults.KeysFor(view)) _defaults.OnMapped(handler, view, key);
+        Remap(handler, view);
         return handler;
+    }
+
+    private void Remap(StubHandler handler, IView view)
+    {
+        foreach (var key in AndroidDefaults.KeysFor(view)) _defaults.OnMapped(handler, view, key);
     }
 
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public void AViewWithNoSource_IsWritten_AtItsMapping_AndInTheThemePass(bool direct)
+    public void AViewWithNoSource_IsWrittenInTheThemePass_AndAtLaterMappings(bool direct)
     {
         var (_, views) = Mount(direct, VStack(Label("a"), Button("b")));
         var label = Connect(views[0]);
         var button = Connect(views[1]);
-        Assert.Equal(3, _platform.Written.Count);
-        _platform.Written.Clear();
+        // Until the theme changes after inflation, MAUI's own restore is the current default: nothing is written,
+        // however often MAUI maps (a Controls label re-maps its text color with every text change).
+        Remap(label, views[0]);
+        Assert.Empty(_platform.Written);
 
         _source.Announce(AppTheme.Dark);
 
         Assert.Equal([(label, DefaultKey.LabelText), (button, DefaultKey.ButtonText), (button, DefaultKey.ButtonTint)],
             _platform.Written.Select(w => (w.Handler, w.Key)).OrderBy(w => w.Key));
         Assert.All(_platform.Written, w => Assert.Equal(1L, w.List.Generation));
+
+        // After the change, MAUI's mappings restore its stale cached default: each is repaired.
+        _platform.Written.Clear();
+        Remap(label, views[0]);
+        Remap(button, views[1]);
+        Assert.Equal(3, _platform.Written.Count);
     }
 
     [Fact]
@@ -94,6 +108,7 @@ public sealed class AndroidDefaultsTests : IDisposable
         var (_, views) = Mount(true, VStack(Label("a").TextColor(Colors.Red), Button("b").BackgroundColor(Colors.Red)));
         Connect(views[0]);
         Connect(views[1]);
+        _source.Announce(AppTheme.Dark);
         // Only the button's text has no value.
         Assert.Equal([DefaultKey.ButtonText], _platform.Written.Select(w => w.Key));
     }
@@ -108,12 +123,16 @@ public sealed class AndroidDefaultsTests : IDisposable
             Label("explicit").Set<LabelElement, MauiLabel>(l => l.Style = new Style(typeof(MauiLabel)) { Setters = { new Setter { Property = MauiLabel.TextColorProperty, Value = Colors.Green } } }),
             Label("binding").Set<LabelElement, MauiLabel>(l => l.SetAppThemeColor(MauiLabel.TextColorProperty, Colors.Black, Colors.White)),
             Label("none")));
-        Connect(implicitLabel);
-        Connect(views[0]);
-        Connect(views[1]);
+        var handlers = new[] { Connect(implicitLabel), Connect(views[0]), Connect(views[1]) };
+        var none = Connect(views[2]);
+        _source.Announce(AppTheme.Dark);
+        _platform.Written.Clear();
+        Remap(handlers[0], implicitLabel);
+        Remap(handlers[1], views[0]);
+        Remap(handlers[2], views[1]);
         Assert.Empty(_platform.Written);
         // Positive control: the label with no source.
-        Connect(views[2]);
+        Remap(none, views[2]);
         Assert.Single(_platform.Written);
     }
 
@@ -128,6 +147,7 @@ public sealed class AndroidDefaultsTests : IDisposable
         styled.Style = new Style(typeof(MauiLabel)) { Setters = { new Setter { Property = MauiLabel.TextColorProperty, Value = Colors.Green } } };
         var styledHandler = Connect(styled);
         var plainHandler = Connect(plain);
+        _source.Announce(AppTheme.Dark);
         Assert.Empty(_platform.Written);
 
         host.Render(VStack(Label("a"), Label("b")));
@@ -190,6 +210,7 @@ public sealed class AndroidDefaultsTests : IDisposable
         var kept = (MauiLabel)stack[1];
         var goneHandler = Connect(gone);
         var keptHandler = Connect(kept);
+        _source.Announce(AppTheme.Dark);
         _platform.Written.Clear();
 
         host.Render(VStack(Label("b").WithKey("b")));
@@ -215,9 +236,12 @@ public sealed class AndroidDefaultsTests : IDisposable
         Connect(views[0], ContextA);
         Connect(views[1], ContextA);
         Connect(views[2], ContextB);
-        Assert.Equal(2, _platform.Built);
+        Assert.Equal(0, _platform.Built);
 
         _source.Announce(AppTheme.Dark);
+        Assert.Equal(2, _platform.Built);
+
+        _source.Announce(AppTheme.Light);
         Assert.Equal(4, _platform.Built);
     }
 

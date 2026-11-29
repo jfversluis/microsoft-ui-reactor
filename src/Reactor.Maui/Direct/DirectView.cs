@@ -47,6 +47,7 @@ public abstract class DirectView : IView, IVisualTreeElement
         {
             _handler = value;
             HandlerChanged?.Invoke();
+            HandlerChangedHook?.Invoke(this);
         }
     }
 
@@ -58,6 +59,9 @@ public abstract class DirectView : IView, IVisualTreeElement
 
     /// <summary>Raised after a handler connects or disconnects.</summary>
     internal event Action? HandlerChanged;
+
+    /// <summary>One process-wide observer of every direct view's handler changes (Android's default resolver).</summary>
+    internal static Action<DirectView>? HandlerChangedHook { get; set; }
 
     public string AutomationId { get; internal set; } = "";
     public LayoutAlignment HorizontalLayoutAlignment { get; private set; } = LayoutAlignment.Fill;
