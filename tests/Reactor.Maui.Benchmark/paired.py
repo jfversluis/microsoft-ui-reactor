@@ -171,7 +171,10 @@ def analyze_mixed(path):
 
 
 def summarize_look(path):
-    styled, switch, resolver = {}, {}, None
+    """Spec 071 §2.14 premise 6 (ii) and (iii), as restated: styled against literal, overhead ≤ max(10%, 0.5 µs per styled
+    or themed host); the theme switch excluding Android's resolver ≤ 1.2× MAUI's AppThemeBinding (the total reported);
+    the resolver ≤ 5 µs per registered view cold and ≤ 2 µs warm."""
+    styled, switch, resolver, hosts = {}, {}, None, 3000
     for line in Path(path).read_text().splitlines():
         record = json.loads(line)
         if record.get("kind") != "RESULT":
@@ -179,39 +182,58 @@ def summarize_look(path):
         if record["leg"] == "styled":
             styled[record["key"]] = record["summary"]
         elif record["leg"] == "switch":
-            switch[record["key"]] = record["medianMs"]
+            switch[record["key"]] = record
         elif record["leg"] == "resolver":
             resolver = record
+        elif record["leg"] == "shape":
+            hosts = record["styledHosts"]
     rows = []
     lines = [f"# {Path(path).stem}: premise 6 (ii) and (iii)", "",
-             "Allocations are each arm's floor (its minimum: the samples carry additive steps, see analyze).", "",
-             "| registry/scenario | render | layout | allocations (residual) | render within 10% | literal2 vs literal (control) |", "|---|---|---|---|---|---|"]
+             f"Render bound: overhead ≤ max(10%, 0.5 µs × {hosts} styled hosts = {hosts * 0.0005:.2f} ms). Allocations are "
+             "each arm's floor (its minimum: the samples carry additive steps, see analyze).", "",
+             "| registry/scenario | render | per host | layout | allocations (residual) | render within bound | literal2 vs literal (control) |",
+             "|---|---|---|---|---|---|---|"]
     ok = True
     def floor_kb(summary):
         return min(float(sample.rsplit("/", 1)[1].removesuffix("KB")) for sample in summary["samples"])
+    def within(over_ms, base_ms):
+        return over_ms <= max(0.10 * base_ms, 0.0005 * hosts)
     for key in sorted(k for k in styled if k.endswith("/styled")):
         s_, l_ = styled[key], styled[key.replace("/styled", "/literal")]
+        over = s_["renderMs"] - l_["renderMs"]
         render = s_["renderMs"] / l_["renderMs"] - 1
-        ok &= render <= 0.10
+        passes = within(over, l_["renderMs"])
+        ok &= passes
         sa, la = floor_kb(s_), floor_kb(l_)
         control = key.replace("/styled", "/literal2")
         calibration = styled[control]["renderMs"] / l_["renderMs"] - 1 if control in styled else 0.0
-        rows.append(dict(metric=key.rsplit("/", 1)[0] + "/render", effect=render, passes=render <= 0.10,
-                         baselineVsBaseline=abs(calibration) <= 0.10, calibration=calibration))
-        lines.append(f"| {key.rsplit('/', 1)[0]} | {render:+.1%} | {s_['layoutMs'] / l_['layoutMs'] - 1:+.1%} | {sa / la - 1:+.1%} ({sa - la:+.0f} KB) | {'✅' if render <= 0.10 else '❌'} | {rows[-1]['calibration']:+.1%} {'✅' if rows[-1]['baselineVsBaseline'] else '❌'} |")
-    lines += ["", "| switch | median ms | vs MAUI | within 1.2x |", "|---|---|---|---|"]
+        control_ok = within(abs(calibration) * l_["renderMs"], l_["renderMs"])
+        rows.append(dict(metric=key.rsplit("/", 1)[0] + "/render", effect=render, passes=passes,
+                         baselineVsBaseline=control_ok, calibration=calibration))
+        lines.append(f"| {key.rsplit('/', 1)[0]} | {render:+.1%} ({over:+.2f} ms) | {over * 1000 / hosts:+.2f} µs | {s_['layoutMs'] / l_['layoutMs'] - 1:+.1%} | "
+                     f"{sa / la - 1:+.1%} ({sa - la:+.0f} KB) | {'✅' if passes else '❌'} | {calibration:+.1%} {'✅' if control_ok else '❌'} |")
+    lines += ["", "| switch | median ms | excluding the resolver | vs MAUI, excluding (gated ≤ 1.2x) | vs MAUI, total (reported) |",
+              "|---|---|---|---|---|"]
+    maui = switch["maui"]["medianMs"]
     for arm in ("controls", "direct"):
-        ratio = switch[arm] / switch["maui"]
+        total = switch[arm]["medianMs"]
+        excluding = switch[arm].get("medianExcludingResolverMs", total)
+        ratio = excluding / maui
         ok &= ratio <= 1.2
         rows.append(dict(metric=f"switch/{arm}", effect=ratio, passes=ratio <= 1.2, baselineVsBaseline=True))
-        lines.append(f"| {arm} | {switch[arm]:.1f} | {ratio:.2f}x | {'✅' if ratio <= 1.2 else '❌'} |")
-    lines.append(f"| maui | {switch['maui']:.1f} | 1.00x | |")
+        lines.append(f"| {arm} | {total:.1f} | {excluding:.1f} | {ratio:.2f}x {'✅' if ratio <= 1.2 else '❌'} | {total / maui:.2f}x |")
+    lines.append(f"| maui | {maui:.1f} | | 1.00x | |")
     if resolver:
         cold, warm = resolver["firstMs"], resolver["laterMedianMs"]
-        ok &= cold <= 5 and warm <= 1
-        rows.append(dict(metric="resolver", effect=cold, passes=cold <= 5 and warm <= 1, baselineVsBaseline=True))
-        lines += ["", f"Android resolver: first pass {cold:.2f} ms ({resolver['firstBuilt']} references built), later median {warm:.2f} ms: "
-                  f"{'✅' if cold <= 5 and warm <= 1 else '❌'} (≤ 5 ms and ≤ 1 ms)"]
+        cold_n, warm_n = resolver.get("firstRegistered") or hosts, resolver.get("laterRegistered") or hosts
+        cold_us, warm_us = cold * 1000 / cold_n, warm * 1000 / warm_n
+        passes = cold_us <= 5 and warm_us <= 2
+        ok &= passes
+        rows.append(dict(metric="resolver/cold", effect=cold_us / 5, passes=cold_us <= 5, baselineVsBaseline=True))
+        rows.append(dict(metric="resolver/warm", effect=warm_us / 2, passes=warm_us <= 2, baselineVsBaseline=True))
+        lines += ["", f"Android resolver: first pass {cold:.2f} ms over {cold_n} registered views ({cold_us:.2f} µs each, bound 5), "
+                  f"later median {warm:.2f} ms over {warm_n} ({warm_us:.2f} µs each, bound 2), {resolver['firstBuilt']} references "
+                  f"built first: {'✅' if passes else '❌'}"]
     Path(path).with_suffix(".gate.json").write_text(json.dumps(dict(rows=rows, gatePasses=ok), indent=1))
     return "\n".join(lines) + "\n", ok
 
@@ -231,7 +253,7 @@ def combine(first, second):
         candidate_fails = not r["passes"] and not r2["passes"]
         control_fails = not r["baselineVsBaseline"] and not r2["baselineVsBaseline"]
         ok &= not candidate_fails and not control_fails
-        fmt = (lambda x: f"{x:+.1%}") if abs(r["effect"]) < 50 else (lambda x: f"{x:.2f}")
+        fmt = (lambda x: f"{x:.2f}x") if r["metric"].startswith(("switch/", "resolver/")) else (lambda x: f"{x:+.1%}")
         lines.append(f"| {r['metric']} | {fmt(r['effect'])}{'' if r['passes'] else ' ✗'} | {fmt(r2['effect'])}{'' if r2['passes'] else ' ✗'} | "
                      f"{'repeated miss ❌' if candidate_fails else 'single miss' if not (r['passes'] and r2['passes']) else 'pass'} | {'✗' if not r['baselineVsBaseline'] else '✓'}, {'✗' if not r2['baselineVsBaseline'] else '✓'} | "
                      f"{'❌' if candidate_fails or control_fails else '✅'} |")

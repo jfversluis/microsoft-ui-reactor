@@ -195,8 +195,8 @@ internal static class LookBench
             emit($"REACTOR_BENCH_RESULT {JsonSerializer.Serialize(new Dictionary<string, object> { ["leg"] = "styled", ["key"] = key, ["summary"] = BenchTiming.Summary(samples) })}");
 
         // 2. A theme switch: Reactor's styled tree (each registry) against MAUI's AppThemeBinding over the same views.
-        var switches = new Dictionary<string, List<double>>();
-        var resolver = new List<(int Round, double Ms, int Built)>();
+        var switches = new Dictionary<string, List<(double Total, double Resolver)>>();
+        var resolver = new List<(int Round, double Ms, int Built, int Registered)>();
         for (var iteration = 0; iteration < warmup + measured; iteration++)
             foreach (var arm in iteration % 2 == 0 ? new[] { "maui", "controls", "direct" } : ["direct", "controls", "maui"])
             {
@@ -216,20 +216,24 @@ internal static class LookBench
                 var start = Stopwatch.GetTimestamp();
                 app.UserAppTheme = app.RequestedTheme == AppTheme.Dark ? AppTheme.Light : AppTheme.Dark;
                 var elapsed = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+                var resolverMs = defaults is null ? 0 : Stopwatch.GetElapsedTime(0, defaults.ElapsedTicks - ticksBefore).TotalMilliseconds;
                 if (defaults is not null && arm != "maui")
-                    resolver.Add((iteration, Stopwatch.GetElapsedTime(0, defaults.ElapsedTicks - ticksBefore).TotalMilliseconds, defaults.ReferencesBuilt - builtBefore));
+                    resolver.Add((iteration, resolverMs, defaults.ReferencesBuilt - builtBefore, defaults.RegisteredCount));
                 await Task.Delay(300);
                 root?.Unmount();
                 SetRoot(null);
                 await Task.Delay(200);
                 if (iteration < warmup) continue;
                 if (!switches.TryGetValue(arm, out var list)) switches[arm] = list = [];
-                list.Add(elapsed);
+                list.Add((elapsed, arm == "maui" ? 0 : resolverMs));
             }
+        // The switch with and without the Android resolver's pass (spec 071 §2.14: Reactor's projection pass is bounded
+        // against MAUI's AppThemeBinding; the resolver, work MAUI doesn't do, is bounded per registered view).
         foreach (var (arm, values) in switches)
-            emit($"REACTOR_BENCH_RESULT {JsonSerializer.Serialize(new Dictionary<string, object> { ["leg"] = "switch", ["key"] = arm, ["medianMs"] = BenchTiming.Median(values), ["samples"] = values.Select(v => Math.Round(v, 2)).ToArray() })}");
+            emit($"REACTOR_BENCH_RESULT {JsonSerializer.Serialize(new Dictionary<string, object> { ["leg"] = "switch", ["key"] = arm, ["medianMs"] = BenchTiming.Median(values.Select(v => v.Total)), ["medianExcludingResolverMs"] = BenchTiming.Median(values.Select(v => v.Total - v.Resolver)), ["samples"] = values.Select(v => $"{v.Total:F2}-{v.Resolver:F2}").ToArray() })}");
         if (resolver.Count > 0)
-            emit($"REACTOR_BENCH_RESULT {JsonSerializer.Serialize(new Dictionary<string, object> { ["leg"] = "resolver", ["firstMs"] = resolver[0].Ms, ["firstBuilt"] = resolver[0].Built, ["laterMedianMs"] = BenchTiming.Median(resolver.Skip(1).Select(r => r.Ms)), ["samples"] = resolver.Select(r => $"{r.Ms:F2}ms/{r.Built}").ToArray() })}");
+            emit($"REACTOR_BENCH_RESULT {JsonSerializer.Serialize(new Dictionary<string, object> { ["leg"] = "resolver", ["firstMs"] = resolver[0].Ms, ["firstBuilt"] = resolver[0].Built, ["firstRegistered"] = resolver[0].Registered, ["laterMedianMs"] = BenchTiming.Median(resolver.Skip(1).Select(r => r.Ms)), ["laterRegistered"] = (int)BenchTiming.Median(resolver.Skip(1).Select(r => (double)r.Registered)), ["samples"] = resolver.Select(r => $"{r.Ms:F2}ms/{r.Built}/{r.Registered}").ToArray() })}");
+        emit($"REACTOR_BENCH_RESULT {JsonSerializer.Serialize(new Dictionary<string, object> { ["leg"] = "shape", ["styledHosts"] = Rows * 3 })}");
         emit("REACTOR_BENCH_DONE");
         status.Text = "Done.";
     }

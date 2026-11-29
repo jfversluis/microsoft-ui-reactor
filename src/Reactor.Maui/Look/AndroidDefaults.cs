@@ -105,6 +105,9 @@ internal sealed class AndroidDefaults(IDefaultsPlatform platform, Func<long> gen
     public int Writes { get; private set; }
     public int ReferencesBuilt { get; private set; }
 
+    /// <summary>How many views this resolver has registered now; the gate's per-view bound (spec 071 §2.14).</summary>
+    public int RegisteredCount { get; private set; }
+
     /// <summary>
     /// Time the resolver took, in stopwatch ticks, for the performance gate: each theme pass's whole loop over the
     /// registered hosts (references included), and the hook's repairs that write.
@@ -152,6 +155,7 @@ internal sealed class AndroidDefaults(IDefaultsPlatform platform, Func<long> gen
     {
         if (node.Native is not IView view || KeysFor(view).Count == 0) return;
         var registration = new Registration(node, this);
+        if (!s_registered.TryGetValue(view, out var existing) || existing.Owner != this) RegisteredCount++;
         s_registered.AddOrUpdate(view, registration);
         if (view is VisualElement controls) controls.HandlerChanged += OnControlsHandlerChanged;
         else DirectView.HandlerChangedHook ??= OnDirectHandlerChanged;
@@ -162,6 +166,7 @@ internal sealed class AndroidDefaults(IDefaultsPlatform platform, Func<long> gen
     {
         if (node.Native is not IView view || !s_registered.TryGetValue(view, out var registration) || registration.Owner != this) return;
         s_registered.Remove(view);
+        RegisteredCount--;
         if (view is VisualElement controls) controls.HandlerChanged -= OnControlsHandlerChanged;
     }
 
