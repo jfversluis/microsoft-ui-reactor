@@ -48,10 +48,12 @@ public sealed class ReactorRoot
     private ThemeSource? _themeSource;
     private readonly HashSet<Node> _themed = [];
     private readonly HashSet<Node> _pendingInputs = [];
-    // Hosts registered with Android's default resolver (§2.9), repaired by each theme pass.
-    // Hosts registered with Android's default resolver, in mount order; an unmounted one is dropped at the next theme
-    // pass (a list and a node flag rather than a set: a registration costs a list slot, premise 6 (i)).
+    // Hosts registered with Android's default resolver (§2.9), in mount order, repaired by each theme pass (a list and a
+    // node flag rather than a set: a registration costs a list slot, premise 6 (i)). An unmounted one is dropped by the
+    // next theme pass, or in place once released hosts outnumber live ones, so a root that mounts and unmounts with no
+    // theme change neither grows the list nor keeps unmounted views alive.
     private List<Node> _defaultHosts = [];
+    private int _releasedDefaultHosts;
 
     /// <summary>For a child root, the node that created it: context lookups and errors continue there.</summary>
     internal Node? ContextParent { get; private init; }
@@ -929,6 +931,7 @@ public sealed class ReactorRoot
             {
                 node.DefaultsRegistered = false;
                 AndroidDefaults.Current?.Unregister(node);
+                node.Root.TopRoot.ReleaseDefaultHost();
             }
         }
         else if (node.Kind == NodeKind.Styles) node.Scope!.Outer?.Inner.Remove(node.Scope);
@@ -1307,10 +1310,11 @@ public sealed class ReactorRoot
         node.OwnTransparent = ownTransparent;
         node.EffectiveEnabled = effectiveEnabled;
         node.EffectiveTransparent = effectiveTransparent;
-        // No variant can apply without an entry; a restyle that adds one projects in full.
+        // No variant can apply without an entry; a restyle that adds one projects in full. A host that never projected in
+        // full keeps no look state: its projection source stays unset, so a later full projection copies afresh.
         node.ProjectedDisabled = false;
         node.Applied = declared;
-        node.ProjectedFrom = declared;
+        if (node.HasLook) node.ProjectedFrom = declared;
         node.ProjectedEntry = null;
         if (node.ThemeEnrolled)
         {
@@ -1732,6 +1736,17 @@ public sealed class ReactorRoot
     /// <summary>How many hosts the theme pass visits (those a theme value applies to); for tests.</summary>
     internal int ThemedHostCount => _themed.Count;
 
+    /// <summary>The length of the resolver's host list, released hosts included; for tests.</summary>
+    internal int DefaultHostSlotsForTests => _defaultHosts.Count;
+
+    // In place and amortized: a compaction when released hosts are more than half the list (and past a small floor).
+    private void ReleaseDefaultHost()
+    {
+        if (++_releasedDefaultHosts <= 32 || _releasedDefaultHosts * 2 <= _defaultHosts.Count) return;
+        _defaultHosts.RemoveAll(static node => !node.DefaultsRegistered || node.Unmounted);
+        _releasedDefaultHosts = 0;
+    }
+
     // Settles (§2.6 rule 3): a pass against the snapshot it read, then again while the generation moved; the root is
     // marked applied only when a pass ends on the newest generation. A fourth run in one turn is posted.
     private void RunThemePasses()
@@ -1809,6 +1824,7 @@ public sealed class ReactorRoot
             var start = System.Diagnostics.Stopwatch.GetTimestamp();
             var hosts = _defaultHosts;
             _defaultHosts = new List<Node>(hosts.Count);
+            _releasedDefaultHosts = 0;
             foreach (var node in hosts)
             {
                 if (!node.DefaultsRegistered || node.Unmounted) continue;

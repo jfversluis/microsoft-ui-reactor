@@ -1,4 +1,5 @@
 using Microsoft.UI.Reactor.Core;
+using Microsoft.UI.Reactor.Hosting;
 using Microsoft.UI.Reactor.Maui.Direct;
 using Microsoft.UI.Reactor.Maui.Handlers;
 using static Microsoft.UI.Reactor.Maui.Factories;
@@ -101,5 +102,33 @@ public sealed class ProjectionCopyTests : IDisposable
         Assert.Equal(5, into.Count);
         Assert.Contains(into, a => ReferenceEquals(a.Property, LookProperties.View.Opacity) && Equals(a.Value, 0.5));
         Assert.Equal(0, allocated);
+    }
+
+    private static List<Node> Hosts(TestHost host)
+    {
+        var hosts = new List<Node>();
+        var stack = new Stack<Node>([host.Root.RootNodeForTests!]);
+        while (stack.TryPop(out var node))
+        {
+            if (node.Kind == NodeKind.Host) hosts.Add(node);
+            foreach (var child in node.Children) stack.Push(child);
+        }
+        return hosts;
+    }
+
+    // Premise 6 (i): an unstyled, unthemed host's node carries no look state (its projection source, theme generation,
+    // style scope and watch live in a side object a styled host creates), however often it renders.
+    [Theory]
+    [MemberData(nameof(Registries))]
+    public void AnUnstyledHostsNode_CarriesNoLookState(bool direct)
+    {
+        var host = Host(direct).Render(VStack([.. Enumerable.Range(0, Rows).Select(i => Label($"{i}").WithKey(i.ToString()))]));
+        host.Render(VStack([.. Enumerable.Range(0, Rows).Select(i => Label($"{i} v1").WithKey(i.ToString()))]));
+        Assert.Equal(Rows + 1, Hosts(host).Count);
+        Assert.All(Hosts(host), node => Assert.False(node.HasLook));
+
+        // Positive control: a styled tree's hosts do.
+        var styled = Host(direct).Render(Tree(0, styled: true));
+        Assert.Equal(Rows, Hosts(styled).Count(node => node.HasLook));
     }
 }

@@ -45,9 +45,10 @@ public abstract class DirectView : IView, IVisualTreeElement
         get => _handler;
         set
         {
+            var previous = _handler;
             _handler = value;
             HandlerChanged?.Invoke();
-            HandlerChangedHook?.Invoke(this);
+            HandlerChangedHook?.Invoke(this, previous);
         }
     }
 
@@ -61,11 +62,15 @@ public abstract class DirectView : IView, IVisualTreeElement
     internal event Action? HandlerChanged;
 
     // Android's default resolver's registration of this view (spec 071 §2.9): null, the resolver (registered, no handler
-    // adopted yet), or its adoption record. One field, so other platforms pay one reference per view.
+    // adopted yet), or the adoption record it shares with every view adopted in the same generation. One field, so
+    // other platforms pay one reference per view.
     internal object? Defaults { get; set; }
 
-    /// <summary>One process-wide observer of every direct view's handler changes (Android's default resolver).</summary>
-    internal static Action<DirectView>? HandlerChangedHook { get; set; }
+    /// <summary>
+    /// One process-wide observer of every direct view's handler changes, given the previous handler (Android's default
+    /// resolver).
+    /// </summary>
+    internal static Action<DirectView, object?>? HandlerChangedHook { get; set; }
 
     public string AutomationId { get; internal set; } = "";
     public LayoutAlignment HorizontalLayoutAlignment { get; private set; } = LayoutAlignment.Fill;

@@ -45,6 +45,11 @@ public sealed class AndroidDefaultsTests : IDisposable
 
         public bool IsConnected(object handler, IView view) => handler is StubHandler { Connected: true } h && ReferenceEquals(h.View, view);
 
+        // Each view's current handler: the one it was last connected to (MAUI assigns a view's handler before mapping).
+        public Dictionary<IView, StubHandler> Current { get; } = new(ReferenceEqualityComparer.Instance);
+
+        public object? HandlerOf(IView view) => Current.GetValueOrDefault(view);
+
         public object Reference(DefaultKey key, object context)
         {
             Built++;
@@ -67,6 +72,7 @@ public sealed class AndroidDefaultsTests : IDisposable
     private StubHandler Connect(IView view, object? context = null)
     {
         var handler = new StubHandler(view, context ?? ContextA);
+        _platform.Current[view] = handler;
         Remap(handler, view);
         return handler;
     }
@@ -244,11 +250,72 @@ public sealed class AndroidDefaultsTests : IDisposable
         _source.Announce(AppTheme.Dark);
         Assert.Equal([next], _platform.Written.Select(w => w.Handler));
 
+        // A handler replaced after the change inflates its view in the current generation: its first mappings write
+        // nothing (the old adoption's generation isn't kept).
+        _platform.Written.Clear();
+        label.Handler = new DirectLabelHandler();
+        next = Connect(label);
+        Assert.Empty(_platform.Written);
+        // Positive control: its later mappings after another change are repaired, the same handler announced again
+        // keeping its adoption.
+        _source.Announce(AppTheme.Light);
+        _platform.Written.Clear();
+        label.Handler = label.Handler;
+        Remap(next, label);
+        Assert.Equal([next], _platform.Written.Select(w => w.Handler));
+
         label.Handler = null;
         Assert.False(_defaults.IsRegistered(label));
         _platform.Written.Clear();
         _defaults.OnMapped(next, label, DefaultKey.LabelText);
         Assert.Empty(_platform.Written);
+    }
+
+    // Premise 6 (i): adopting a direct view's handler allocates nothing per view (the generation's record is shared).
+    [Fact]
+    public void ADirectViewsAdoption_AllocatesNothingPerView()
+    {
+        const int Count = 500;
+        var (warmHost, warm) = Mount(true, VStack(Label("warm")));
+        Connect(warm[0]);
+        var (host, views) = Mount(true, VStack([.. Enumerable.Range(0, Count).Select(i => Label($"{i}"))]));
+        var handlers = views.Select(view => _platform.Current[view] = new StubHandler(view, ContextA)).ToArray();
+
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        for (var i = 0; i < Count; i++) _defaults.OnMapped(handlers[i], views[i], DefaultKey.LabelText);
+        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+
+        // Positive control: every view was adopted (a theme change repairs each).
+        _source.Announce(AppTheme.Dark);
+        Assert.Equal(Count + 1, _platform.Written.Count);
+        Assert.True(allocated < 1024, $"{allocated} B for {Count} adoptions");
+        GC.KeepAlive(warmHost);
+        GC.KeepAlive(host);
+    }
+
+    // A root that mounts and unmounts with no theme change keeps its resolver list bounded by its live hosts (the
+    // unmounted ones aren't kept alive until the next theme pass).
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ARootRemountingWithNoThemeChange_KeepsItsHostListBounded(bool direct)
+    {
+        const int Count = 100;
+        var host = new TestHost(direct ? DirectHandlers.CreateRegistry() : MauiHandlers.CreateRegistry());
+        for (var round = 0; round < 10; round++)
+        {
+            host.Render(VStack([.. Enumerable.Range(0, Count).Select(i => Label($"{i}").WithKey($"{round}/{i}"))]));
+            Assert.Equal(Count, _defaults.RegisteredCount);
+            host.Render(Button("none"));
+        }
+        Assert.InRange(host.Root.DefaultHostSlotsForTests, 1, 2 * Count + 33);
+
+        // Positive control: a theme pass still repairs exactly the live hosts.
+        host.Render(VStack([.. Enumerable.Range(0, Count).Select(i => Label($"{i}"))]));
+        var views = (IList<IView>)host.RootView!;
+        foreach (var view in views) Connect(view);
+        _source.Announce(AppTheme.Dark);
+        Assert.Equal(Count, _platform.Written.Count);
     }
 
     [Fact]

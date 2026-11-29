@@ -59,6 +59,9 @@ internal interface IDefaultsPlatform
     /// <summary>Whether <paramref name="handler"/> is connected to <paramref name="view"/> with a platform view.</summary>
     bool IsConnected(object handler, IView view);
 
+    /// <summary>The handler <paramref name="view"/> currently has (MAUI assigns it before the handler's first mappings).</summary>
+    object? HandlerOf(IView view);
+
     /// <summary>Builds the reference view for <paramref name="key"/>'s recipe on <paramref name="context"/>, reads every state's list, disposes it.</summary>
     object Reference(DefaultKey key, object context);
 
@@ -87,21 +90,27 @@ internal sealed class AndroidDefaults(IDefaultsPlatform platform, Func<long> gen
         if (sender is VisualElement view && s_registered.TryGetValue(view, out var registration)) registration.HandlerChanged(view.Handler);
     };
 
-    // A direct view's registration lives on the view itself (DirectView.Defaults): no table entry or delegate per view,
-    // and an adoption record only once a handler maps it. Its handler detach ends it; another handler is adopted afresh
-    // at its first mapping, like the Controls path (the same handler announced again keeps its adoption).
-    private static readonly Action<DirectView> OnDirectHandlerChanged = static view =>
+    // A direct view's registration lives on the view itself (DirectView.Defaults): no table entry, delegate or record per
+    // view. Adopted, it holds the adoption record of the generation its handler first mapped in, one record per resolver
+    // and generation shared by every view adopted then; the handler is the view's own (DirectView.Handler, assigned
+    // before MAUI's first mappings). Its handler detach ends it; another handler is adopted afresh at its first mapping,
+    // like the Controls path (the same handler announced again keeps its adoption).
+    private static readonly Action<DirectView, object?> OnDirectHandlerChanged = static (view, previous) =>
     {
         if (view.Handler is null) OwnerOf(view)?.UnregisterDirect(view);
-        else if (view.Defaults is DirectAdoption adoption && !ReferenceEquals(adoption.Handler, view.Handler)) view.Defaults = adoption.Owner;
+        else if (view.Defaults is DirectAdoption adoption && !ReferenceEquals(previous, view.Handler)) view.Defaults = adoption.Owner;
     };
 
-    private sealed class DirectAdoption(AndroidDefaults owner, object handler, long generation)
+    private sealed class DirectAdoption(AndroidDefaults owner, long generation)
     {
         public AndroidDefaults Owner { get; } = owner;
-        public object Handler { get; } = handler;
         public long Generation { get; } = generation;
     }
+
+    private DirectAdoption? _adoption;
+
+    private DirectAdoption AdoptionAt(long current) =>
+        _adoption is { } adoption && adoption.Generation == current ? adoption : _adoption = new DirectAdoption(this, current);
 
     private static AndroidDefaults? OwnerOf(DirectView view) => view.Defaults switch
     {
@@ -217,9 +226,13 @@ internal sealed class AndroidDefaults(IDefaultsPlatform platform, Func<long> gen
         Invocations++;
         if (view is DirectView direct)
         {
-            if (OwnerOf(direct) != this || direct.InputOwner is not { } owner) return;
-            if (direct.Defaults is not DirectAdoption adoption) direct.Defaults = adoption = new DirectAdoption(this, handler, generation());
-            if (!ReferenceEquals(adoption.Handler, handler) || adoption.Generation == generation()) return;
+            if (OwnerOf(direct) != this || direct.InputOwner is not { } owner || !ReferenceEquals(platform.HandlerOf(view), handler)) return;
+            if (direct.Defaults is not DirectAdoption adoption)
+            {
+                direct.Defaults = AdoptionAt(generation());
+                return;
+            }
+            if (adoption.Generation == generation()) return;
             Repair(owner, handler, view, key, timed: true);
             return;
         }
@@ -243,7 +256,7 @@ internal sealed class AndroidDefaults(IDefaultsPlatform platform, Func<long> gen
     {
         if (node.Unmounted || node.Native is not IView view) return;
         object? handler;
-        if (view is DirectView direct) handler = direct.Defaults is DirectAdoption adoption && adoption.Owner == this ? adoption.Handler : null;
+        if (view is DirectView direct) handler = direct.Defaults is DirectAdoption adoption && adoption.Owner == this ? platform.HandlerOf(view) : null;
         else handler = s_registered.TryGetValue(view, out var registration) && registration.Owner == this ? registration.Handler : null;
         if (handler is null) return;
         foreach (var key in KeysFor(view)) Repair(node, handler, view, key, timed: false);
@@ -348,6 +361,8 @@ internal sealed class AndroidDefaults(IDefaultsPlatform platform, Func<long> gen
 
         public bool IsConnected(object handler, IView view) =>
             handler is IViewHandler { PlatformView: not null } connected && ReferenceEquals(connected.VirtualView, view);
+
+        public object? HandlerOf(IView view) => view.Handler;
 
         public object Reference(DefaultKey key, object context)
         {
