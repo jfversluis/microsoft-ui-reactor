@@ -89,7 +89,10 @@ internal sealed class AndroidDefaults(IDefaultsPlatform platform, Func<long> gen
     public int Writes { get; private set; }
     public int ReferencesBuilt { get; private set; }
 
-    /// <summary>Time spent repairing (references included), in stopwatch ticks; for the performance gate.</summary>
+    /// <summary>
+    /// Time the resolver took, in stopwatch ticks, for the performance gate: each theme pass's whole loop over the
+    /// registered hosts (references included), and the hook's repairs that write.
+    /// </summary>
     public long ElapsedTicks { get; private set; }
 
     /// <summary>Called when a root first mounts: reads the opt-out once and, on Android, installs the hook.</summary>
@@ -172,7 +175,7 @@ internal sealed class AndroidDefaults(IDefaultsPlatform platform, Func<long> gen
         // The handler the view was registered with: adopted at its first mapping (a view mounts before it connects).
         registration.Handler ??= new WeakReference<object>(handler);
         if (!registration.Handler.TryGetTarget(out var registered) || !ReferenceEquals(registered, handler)) return;
-        Repair(registration, handler, view, key);
+        Repair(registration, handler, view, key, timed: true);
     }
 
     /// <summary>The theme pass's repair of one host: every owned key, for the current generation.</summary>
@@ -180,25 +183,24 @@ internal sealed class AndroidDefaults(IDefaultsPlatform platform, Func<long> gen
     {
         if (node.Unmounted || node.Native is not IView view || !_registered.TryGetValue(view, out var registration)) return;
         if (registration.Handler is null || !registration.Handler.TryGetTarget(out var handler)) return;
-        foreach (var key in KeysFor(view)) Repair(registration, handler, view, key);
+        foreach (var key in KeysFor(view)) Repair(registration, handler, view, key, timed: false);
     }
 
-    private void Repair(Registration registration, object handler, IView view, DefaultKey key)
+    // The theme pass times its whole loop (AddPassTicks); the hook times only the repairs that write, so the timer
+    // itself doesn't add two clock reads to every mapping MAUI makes (premise 6's resolver bound).
+    private void Repair(Registration registration, object handler, IView view, DefaultKey key, bool timed)
     {
-        var start = System.Diagnostics.Stopwatch.GetTimestamp();
-        try
-        {
-            if (registration.Node.Unmounted || !platform.IsConnected(handler, view) || !Owned(registration.Node, view, key)) return;
-            if (platform.ContextOf(handler) is not { } context) return;
-            var list = Snapshot(key, context);
-            platform.Write(handler, key, list);
-            Writes++;
-        }
-        finally
-        {
-            ElapsedTicks += System.Diagnostics.Stopwatch.GetTimestamp() - start;
-        }
+        if (registration.Node.Unmounted || !platform.IsConnected(handler, view) || !Owned(registration.Node, view, key)) return;
+        if (platform.ContextOf(handler) is not { } context) return;
+        var start = timed ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
+        var list = Snapshot(key, context);
+        platform.Write(handler, key, list);
+        Writes++;
+        if (timed) ElapsedTicks += System.Diagnostics.Stopwatch.GetTimestamp() - start;
     }
+
+    /// <summary>Adds a theme pass's time in the resolver (its whole loop over the registered hosts).</summary>
+    public void AddPassTicks(long ticks) => ElapsedTicks += ticks;
 
     /// <summary>Whether no source supplies the property, so the platform default shows (rule 1).</summary>
     internal static bool Owned(Node node, IView view, DefaultKey key)

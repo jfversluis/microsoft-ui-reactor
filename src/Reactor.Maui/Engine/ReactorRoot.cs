@@ -1798,6 +1798,8 @@ public sealed class ReactorRoot
     {
         ThemePassCount++;
         if (AndroidDefaults.Current is { } defaults)
+        {
+            var start = System.Diagnostics.Stopwatch.GetTimestamp();
             foreach (var node in _defaultHosts.ToArray())
             {
                 try
@@ -1809,6 +1811,8 @@ public sealed class ReactorRoot
                     node.Root.HandleChildError(node, ex);
                 }
             }
+            defaults.AddPassTicks(System.Diagnostics.Stopwatch.GetTimestamp() - start);
+        }
         foreach (var node in _themed.ToArray())
         {
             // Liveness before each write: a node unmounted by an error boundary earlier in this pass is skipped.
