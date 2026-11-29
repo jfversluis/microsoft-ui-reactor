@@ -33,15 +33,26 @@ internal sealed class Node : ComponentNode, ILiveElement
         // Fixed for the node's lifetime: its ancestors never change (a child root's ContextParent
         // is set before it mounts anything).
         var above = parent ?? root.ContextParent;
-        NearestProvider = above is null ? null : above.Kind == NodeKind.Provider ? above : above.NearestProvider;
-        NearestScope = above is null ? null : above.Kind == NodeKind.Styles ? above : above.NearestScope;
+        _nearestContext = above is null ? null : above.Kind is NodeKind.Provider or NodeKind.Styles ? above : above._nearestContext;
     }
+
+    // The nearest provider or styles node above this node, fixed at creation. Both chains share the one link: most trees
+    // have neither, and a host is 8 B smaller (spec 071 §2.14 premise 6 (i)).
+    private readonly Node? _nearestContext;
 
     /// <summary>
     /// The nearest <c>WithStyles</c> scope above this node, fixed at creation like <see cref="NearestProvider"/>; a
     /// child root continues its owner's scope (spec 071 §2.7 rules 3 and 6).
     /// </summary>
-    public Node? NearestScope { get; }
+    public Node? NearestScope
+    {
+        get
+        {
+            var node = _nearestContext;
+            while (node is { Kind: NodeKind.Provider }) node = node._nearestContext;
+            return node;
+        }
+    }
 
     /// <summary>A styles node's scope.</summary>
     public Maui.StyleScope? Scope
@@ -229,7 +240,15 @@ internal sealed class Node : ComponentNode, ILiveElement
     /// The nearest provider above this node; a child root's tree continues at the element that
     /// created it. Each provider links to the next one up, so context lookups walk providers only.
     /// </summary>
-    public Node? NearestProvider { get; }
+    public Node? NearestProvider
+    {
+        get
+        {
+            var node = _nearestContext;
+            while (node is { Kind: NodeKind.Styles }) node = node._nearestContext;
+            return node;
+        }
+    }
 
     private sealed class NodeChildList(Node parent) : IChildList<Node>
     {

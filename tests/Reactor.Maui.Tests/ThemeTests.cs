@@ -584,13 +584,20 @@ public sealed class ThemeTests : IDisposable
         var layout = host.View<DirectLayout>();
         var a = (DirectLabel)layout[0];
         var b = (DirectLabel)layout[1];
-        var before = (a.MeasureInvalidations, b.MeasureInvalidations);
-
-        _source.Announce(AppTheme.Dark);
+        var invalidations = new List<DirectView>();
+        DirectView.MeasureInvalidated = invalidations.Add;
+        try
+        {
+            _source.Announce(AppTheme.Dark);
+        }
+        finally
+        {
+            DirectView.MeasureInvalidated = null;
+        }
 
         Assert.Equal(20.0, a.Font.Size);
-        Assert.Equal(before.Item1 + 1, a.MeasureInvalidations);
-        Assert.Equal(before.Item2, b.MeasureInvalidations);
+        Assert.Equal(1, invalidations.Count(view => ReferenceEquals(view, a)));
+        Assert.DoesNotContain(b, invalidations);
     }
 
     [Fact]

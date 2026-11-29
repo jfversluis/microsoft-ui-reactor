@@ -220,4 +220,36 @@ public sealed class StyleTests : IDisposable
         Host(true).Render(Label("again"));
         Assert.Contains("implicit Label style", Assert.Single(reports));
     }
+
+    public sealed class ReadsAccent : Component
+    {
+        public override Element Render() => Label(UseContext(Accent.Color));
+    }
+
+    [Theory]
+    [MemberData(nameof(Registries))]
+    public void ScopesAndContextProviders_Interleaved_EachHostSeesItsNearestOfBoth(bool direct)
+    {
+        // A node links to its nearest provider or scope and walks past the other kind (one link for both chains).
+        var outer = ElementStyles.Empty.Add(Label("").FontSize(11));
+        var inner = ElementStyles.Empty.Add(Label("").FontSize(22));
+        var host = Host(direct).Render(
+            Accent.Color.Provide("outer",
+                WithStyles(outer, VStack(
+                    Component<ReadsAccent>(),
+                    Accent.Color.Provide("inner", VStack(
+                        Component<ReadsAccent>(),
+                        WithStyles(inner, Component<ReadsAccent>())))))));
+        var root = (IList<IView>)host.RootView!;
+        var nested = (IList<IView>)root[1];
+        static (string? Text, double Size) Of(IView view) => view switch
+        {
+            MauiLabel l => (l.Text, l.FontSize),
+            DirectLabel d => (d.Text, d.Font.Size),
+            _ => throw new InvalidOperationException(view.GetType().Name),
+        };
+        Assert.Equal(("outer", 11.0), Of(root[0]));
+        Assert.Equal(("inner", 11.0), Of(nested[0]));
+        Assert.Equal(("inner", 22.0), Of(nested[1]));
+    }
 }

@@ -133,12 +133,12 @@ public abstract class DirectView : IView, IVisualTreeElement
     // superview walk on iOS), so there is no managed-side parent walk as in Controls.
     public void InvalidateMeasure()
     {
-        MeasureInvalidations++;
+        MeasureInvalidated?.Invoke(this);
         _handler?.Invoke(nameof(IView.InvalidateMeasure));
     }
 
-    /// <summary>How many times this view's measure was invalidated; for tests.</summary>
-    internal int MeasureInvalidations { get; private set; }
+    /// <summary>Called for every measure invalidation of a direct view; for tests (a field per view would cost every view).</summary>
+    internal static Action<DirectView>? MeasureInvalidated { get; set; }
 
     public void InvalidateArrange() { }
 
