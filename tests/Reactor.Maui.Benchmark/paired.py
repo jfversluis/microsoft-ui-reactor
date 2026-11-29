@@ -185,7 +185,7 @@ def summarize_look(path):
     rows = []
     lines = [f"# {Path(path).stem}: premise 6 (ii) and (iii)", "",
              "Allocations are each arm's floor (its minimum: the samples carry additive steps, see analyze).", "",
-             "| registry/scenario | render | layout | allocations (residual) | render within 10% |", "|---|---|---|---|---|"]
+             "| registry/scenario | render | layout | allocations (residual) | render within 10% | literal2 vs literal (control) |", "|---|---|---|---|---|---|"]
     ok = True
     def floor_kb(summary):
         return min(float(sample.rsplit("/", 1)[1].removesuffix("KB")) for sample in summary["samples"])
@@ -194,8 +194,11 @@ def summarize_look(path):
         render = s_["renderMs"] / l_["renderMs"] - 1
         ok &= render <= 0.10
         sa, la = floor_kb(s_), floor_kb(l_)
-        rows.append(dict(metric=key.rsplit("/", 1)[0] + "/render", effect=render, passes=render <= 0.10, baselineVsBaseline=True))
-        lines.append(f"| {key.rsplit('/', 1)[0]} | {render:+.1%} | {s_['layoutMs'] / l_['layoutMs'] - 1:+.1%} | {sa / la - 1:+.1%} ({sa - la:+.0f} KB) | {'✅' if render <= 0.10 else '❌'} |")
+        control = key.replace("/styled", "/literal2")
+        calibration = styled[control]["renderMs"] / l_["renderMs"] - 1 if control in styled else 0.0
+        rows.append(dict(metric=key.rsplit("/", 1)[0] + "/render", effect=render, passes=render <= 0.10,
+                         baselineVsBaseline=abs(calibration) <= 0.10, calibration=calibration))
+        lines.append(f"| {key.rsplit('/', 1)[0]} | {render:+.1%} | {s_['layoutMs'] / l_['layoutMs'] - 1:+.1%} | {sa / la - 1:+.1%} ({sa - la:+.0f} KB) | {'✅' if render <= 0.10 else '❌'} | {rows[-1]['calibration']:+.1%} {'✅' if rows[-1]['baselineVsBaseline'] else '❌'} |")
     lines += ["", "| switch | median ms | vs MAUI | within 1.2x |", "|---|---|---|---|"]
     for arm in ("controls", "direct"):
         ratio = switch[arm] / switch["maui"]

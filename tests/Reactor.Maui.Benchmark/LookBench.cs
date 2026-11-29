@@ -125,6 +125,8 @@ internal static class LookBench
             Button("Edit").FontSize(14).TextColor(Colors.White).BackgroundColor(Primary)).WithKey(i.ToString())
         : HStack(8, Label($"Row {i}").Width(80), Label(value), Button("Edit")).WithKey(i.ToString());
 
+    private static string[] Rotate(string[] arms, int by) => [.. arms.Skip(by % arms.Length), .. arms.Take(by % arms.Length)];
+
     private static Element Tree(bool literal, int version, bool reversed)
     {
         var rows = new Element[Rows];
@@ -155,9 +157,12 @@ internal static class LookBench
         for (var iteration = 0; iteration < warmup + measured; iteration++)
             foreach (var (registryName, registry) in new[] { ("controls", (Func<ElementHandlerRegistry>)MauiHandlers.CreateRegistry), ("direct", DirectHandlers.CreateRegistry) })
                 foreach (var scenario in scenarios)
-                    foreach (var literal in iteration % 2 == 0 ? new[] { false, true } : [true, false])
+                    // Three arms in a rotated order: the styled tree, the literal tree, and the literal tree again
+                    // (`literal2`, the calibration: the leg's baseline-vs-baseline control, spec 071 §2.14).
+                    foreach (var arm in Rotate(["styled", "literal", "literal2"], iteration))
                     {
-                        status.Text = $"look {iteration + 1}/{warmup + measured}: {registryName} {scenario} {(literal ? "literal" : "styled")}";
+                        var literal = arm != "styled";
+                        status.Text = $"look {iteration + 1}/{warmup + measured}: {registryName} {scenario} {arm}";
                         BenchTiming.Sample? sample = null;
                         for (var repeat = 0; repeat < BenchTiming.Repeats; repeat++)
                         {
@@ -177,12 +182,12 @@ internal static class LookBench
                             BenchTiming.Layout(host, bounds);
                         }
                         var next = scenario switch { "Mount" => Tree(literal, 0, false), "UpdateAll" => Tree(literal, 1, false), _ => Tree(literal, 0, true) };
-                        sample = BenchTiming.Fastest(sample, await BenchTiming.Time(host, bounds, () => root.Render(next)) with { First = (iteration % 2 == 0) != literal });
+                        sample = BenchTiming.Fastest(sample, await BenchTiming.Time(host, bounds, () => root.Render(next)));
                         root.Unmount();
                         await Task.Delay(200);
                         }
                         if (iteration < warmup) continue;
-                        var key = $"{registryName}/{scenario}/{(literal ? "literal" : "styled")}";
+                        var key = $"{registryName}/{scenario}/{arm}";
                         if (!results.TryGetValue(key, out var list)) results[key] = list = [];
                         list.Add(sample!);
                     }
