@@ -36,24 +36,36 @@ internal static class BenchTiming
         return size;
     }
 
-    public static async Task Quiesce()
+    public static async Task Quiesce() => await Quiesce(noGcBudget: 0);
+
+    /// <summary>
+    /// Collects, then settles. With a budget, a no-GC region starts before the settle, not after it: starting one
+    /// collects, and on Android that collection's Java bridge work runs on after it, so a region started just before the
+    /// timer put it inside (in every arm: about +90 ms on the Controls UpdateAll render, +120 ms on the direct UpdateAll
+    /// layout; REACTOR_BENCH_MODE=modeprobe's <c>nogc</c> and <c>nogc-early</c> arms). Returns whether the region started.
+    /// </summary>
+    private static async Task<bool> Quiesce(long noGcBudget)
     {
         GC.Collect();
         GC.WaitForPendingFinalizers();
         GC.Collect();
+        var region = noGcBudget > 0 && GC.TryStartNoGCRegion(noGcBudget);
         await Task.Delay(800);
+        return region;
     }
 
     /// <summary>
     /// Times a render and the forced layout after it. With <paramref name="noCollections"/> both run in a no-GC region
     /// (the look leg, spec 071 §2.14): a collection is triggered by whatever allocated last, so on Android, where one costs
     /// about 150 ms with its Java bridge, an arm's few extra kilobytes moved one from the layout into the render; an
-    /// untimed 1.5 MB of garbage before a literal tree's render did the same. Allocations are gated on their own.
+    /// untimed 1.5 MB of garbage before a literal tree's render did the same. Allocations are gated on their own. The
+    /// region spans the settle before the timer (see <see cref="Quiesce(long)"/>) and must still hold when it starts.
     /// </summary>
     public static async Task<Sample> Time(Grid host, Size bounds, Action render, bool noCollections = false)
     {
-        await Quiesce();
-        var region = noCollections && GC.TryStartNoGCRegion(NoGcBudget);
+        var region = await Quiesce(noCollections ? NoGcBudget : 0);
+        if (noCollections && !(region && System.Runtime.GCSettings.LatencyMode == System.Runtime.GCLatencyMode.NoGCRegion))
+            throw new InvalidOperationException("The look leg's no-GC region could not start, or ended during the settle.");
         var collections = GC.CollectionCount(0);
         var allocated = GC.GetAllocatedBytesForCurrentThread();
         var start = Stopwatch.GetTimestamp();
@@ -65,7 +77,6 @@ internal static class BenchTiming
         var sample = new Sample(Stopwatch.GetElapsedTime(start, rendered).TotalMilliseconds, Stopwatch.GetElapsedTime(rendered, laidOut).TotalMilliseconds,
             GC.GetAllocatedBytesForCurrentThread() - allocated, renderAllocated, Collections: GC.CollectionCount(0) - collections);
         if (region && System.Runtime.GCSettings.LatencyMode == System.Runtime.GCLatencyMode.NoGCRegion) GC.EndNoGCRegion();
-        if (noCollections && !region) throw new InvalidOperationException("The look leg's no-GC region could not start.");
         return sample;
     }
 

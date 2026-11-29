@@ -1773,6 +1773,25 @@ Hard premises, characterized first in the implementation; if one fails on a devi
        is a control the old timing fails. Run 3's `literal2` control also missed on both registries' UpdateAll and on
        direct Reverse (+37.6%, −32.2%, +23.2%). The injected-overhead control is untouched (the paired protocol doesn't
        use this timing), and a spin inside the region is still timed.
+     - *The look leg's no-GC region started before the settle, not just before the timer* (every arm). Evidence:
+       starting a region collects, and on Android that collection's Java bridge work runs on after it, so the region
+       as first built put it inside the timer, in every arm: Android look runs 4 and 5 timed the Controls UpdateAll
+       render at about 103 ms in all three arms (16 ms in run 3, without the region) and the direct UpdateAll layout at
+       about 140 ms (15–20 ms), which inflated the base of the 10% bound sixfold. The `modeprobe` diagnostic
+       (`REACTOR_BENCH_MODE=modeprobe`; 16 rotations, one process, no collection inside any timed region) measured
+       the Controls UpdateAll render at 8.3 ms median with plain timing, 678 ms with the region started just before
+       the timer and 11.5 ms with it started before the settle (minimums 5.6, 88 and 5.6 ms); the direct UpdateOne
+       layout at 4.3, 82 and 2.5 ms. A region that ends during the settle fails the run. The injected-overhead
+       control is untouched, as above.
+     - *Not adopted: a no-GC region for the paired protocol.* Android's baseline-vs-baseline control missed
+       UpdateOne/direct render in runs 2 and 3 (and UpdateAll/controls render in run 3), which looked like the look
+       leg's collection placement. It isn't: none of the two runs' B, B2 or C samples had a collection inside its timed
+       region (every one `gc0`), so a region has nothing to move; started just before the timer it distorts the
+       timing (above), and started before the settle `modeprobe` showed no reliable change (UpdateOne/direct render
+       fast, under 2.2 ms, in 12 of 16 samples against 7 of 16 plain, at a host load between 160 and 260; the
+       Controls UpdateAll render's median higher, 11.5 against 8.3 ms). The misses are that render's two levels,
+       about 1 and 3–4 ms on Android (2.6 and 9 ms on iPad), in every arm and even as the fastest of three; rule 1's
+       second run decides them.
    - **Standing pre-approval (review decision).** A further measurement change needs no review if it applies
      identically to every arm, a demonstrated defect justifies it (shown by the baseline-vs-baseline control or a
      positive or negative control), and the injected-overhead control still fails the gate afterwards; each is
