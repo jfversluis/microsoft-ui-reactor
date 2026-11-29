@@ -189,7 +189,8 @@ def summarize_look(path):
             hosts = record["styledHosts"]
     rows = []
     lines = [f"# {Path(path).stem}: premise 6 (ii) and (iii)", "",
-             f"Render bound: overhead ≤ max(10%, 0.5 µs × {hosts} styled hosts = {hosts * 0.0005:.2f} ms). Allocations are "
+             f"Render bound: overhead ≤ max(10%, 0.5 µs × {hosts} styled hosts = {hosts * 0.0005:.2f} ms), render and layout timed "
+             "without collections (a no-GC region). Allocations are "
              "each arm's floor (its minimum: the samples carry additive steps, see analyze).", "",
              "| registry/scenario | render | per host | layout | allocations (residual) | render within bound | literal2 vs literal (control) |",
              "|---|---|---|---|---|---|---|"]
@@ -212,6 +213,8 @@ def summarize_look(path):
                          baselineVsBaseline=control_ok, calibration=calibration))
         lines.append(f"| {key.rsplit('/', 1)[0]} | {render:+.1%} ({over:+.2f} ms) | {over * 1000 / hosts:+.2f} µs | {s_['layoutMs'] / l_['layoutMs'] - 1:+.1%} | "
                      f"{sa / la - 1:+.1%} ({sa - la:+.0f} KB) | {'✅' if passes else '❌'} | {calibration:+.1%} {'✅' if control_ok else '❌'} |")
+    collections = sum(summary["collections"] for summary in styled.values()) if all("collections" in v for v in styled.values()) else "not recorded"
+    lines += ["", f"Collections inside the timed regions (run in a no-GC region since the Android GC placement finding): {collections}"]
     lines += ["", "| switch | median ms | excluding the resolver | vs MAUI, excluding (gated ≤ 1.2x) | vs MAUI, total (reported) |",
               "|---|---|---|---|---|"]
     maui = switch["maui"]["medianMs"]

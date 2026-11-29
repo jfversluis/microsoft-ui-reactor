@@ -15,8 +15,15 @@ namespace Reactor.Maui.Benchmark;
 /// <summary>Shared timing for the look and mixed-layout benchmarks (spec 071 §2.14 premises 6 and 7).</summary>
 internal static class BenchTiming
 {
-    /// <summary>One measurement; <paramref name="First"/> says whether it ran first in its interleaved pair.</summary>
-    public sealed record Sample(double RenderMs, double LayoutMs, long AllocatedBytes, long RenderAllocatedBytes = 0, bool? First = null);
+    /// <summary>
+    /// One measurement; <paramref name="First"/> says whether it ran first in its interleaved pair;
+    /// <paramref name="Collections"/> counts the collections inside the timed region.
+    /// </summary>
+    public sealed record Sample(double RenderMs, double LayoutMs, long AllocatedBytes, long RenderAllocatedBytes = 0, bool? First = null, int Collections = 0);
+
+    // The look leg's no-collection budget: above any arm's render and layout allocation on every device (about 55 MB for
+    // Android's 1,000-row mount).
+    private const long NoGcBudget = 192L * 1024 * 1024;
 
     public static Size Layout(Grid host, Size bounds)
     {
@@ -37,9 +44,17 @@ internal static class BenchTiming
         await Task.Delay(800);
     }
 
-    public static async Task<Sample> Time(Grid host, Size bounds, Action render)
+    /// <summary>
+    /// Times a render and the forced layout after it. With <paramref name="noCollections"/> both run in a no-GC region
+    /// (the look leg, spec 071 §2.14): a collection is triggered by whatever allocated last, so on Android, where one costs
+    /// about 150 ms with its Java bridge, an arm's few extra kilobytes moved one from the layout into the render; an
+    /// untimed 1.5 MB of garbage before a literal tree's render did the same. Allocations are gated on their own.
+    /// </summary>
+    public static async Task<Sample> Time(Grid host, Size bounds, Action render, bool noCollections = false)
     {
         await Quiesce();
+        var region = noCollections && GC.TryStartNoGCRegion(NoGcBudget);
+        var collections = GC.CollectionCount(0);
         var allocated = GC.GetAllocatedBytesForCurrentThread();
         var start = Stopwatch.GetTimestamp();
         render();
@@ -47,8 +62,11 @@ internal static class BenchTiming
         var renderAllocated = GC.GetAllocatedBytesForCurrentThread() - allocated;
         Layout(host, bounds);
         var laidOut = Stopwatch.GetTimestamp();
-        return new Sample(Stopwatch.GetElapsedTime(start, rendered).TotalMilliseconds, Stopwatch.GetElapsedTime(rendered, laidOut).TotalMilliseconds,
-            GC.GetAllocatedBytesForCurrentThread() - allocated, renderAllocated);
+        var sample = new Sample(Stopwatch.GetElapsedTime(start, rendered).TotalMilliseconds, Stopwatch.GetElapsedTime(rendered, laidOut).TotalMilliseconds,
+            GC.GetAllocatedBytesForCurrentThread() - allocated, renderAllocated, Collections: GC.CollectionCount(0) - collections);
+        if (region && System.Runtime.GCSettings.LatencyMode == System.Runtime.GCLatencyMode.NoGCRegion) GC.EndNoGCRegion();
+        if (noCollections && !region) throw new InvalidOperationException("The look leg's no-GC region could not start.");
+        return sample;
     }
 
     /// <summary>
@@ -63,6 +81,7 @@ internal static class BenchTiming
         LayoutMs = Math.Min(best.LayoutMs, next.LayoutMs),
         AllocatedBytes = Math.Min(best.AllocatedBytes, next.AllocatedBytes),
         RenderAllocatedBytes = Math.Min(best.RenderAllocatedBytes, next.RenderAllocatedBytes),
+        Collections = Math.Max(best.Collections, next.Collections),
     };
 
     public static double Median(IEnumerable<double> values)
@@ -77,6 +96,7 @@ internal static class BenchTiming
         layoutMs = Balanced(samples, s => s.LayoutMs),
         allocatedKB = Balanced(samples, s => s.AllocatedBytes) / 1024,
         renderAllocatedKB = Balanced(samples, s => s.RenderAllocatedBytes) / 1024,
+        collections = samples.Sum(s => s.Collections),
         samples = samples.Select(s => $"{(s.First switch { true => "1:", false => "2:", null => "" })}{s.RenderMs:F1}+{s.LayoutMs:F1}/{s.AllocatedBytes / 1024}KB").ToArray(),
     };
 
@@ -182,7 +202,7 @@ internal static class LookBench
                             BenchTiming.Layout(host, bounds);
                         }
                         var next = scenario switch { "Mount" => Tree(literal, 0, false), "UpdateAll" => Tree(literal, 1, false), _ => Tree(literal, 0, true) };
-                        sample = BenchTiming.Fastest(sample, await BenchTiming.Time(host, bounds, () => root.Render(next)));
+                        sample = BenchTiming.Fastest(sample, await BenchTiming.Time(host, bounds, () => root.Render(next), noCollections: true));
                         root.Unmount();
                         await Task.Delay(200);
                         }

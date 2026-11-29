@@ -71,6 +71,9 @@ public sealed class BenchmarkPage : ContentPage
                     case "probe":
                         await ProbeBench.RunAsync(_host, _status, Emit);
                         break;
+                    case "lookprobe":
+                        await LookProbe.RunAsync(_host, _status, Emit);
+                        break;
                     default:
                         await RunAsync();
                         break;
