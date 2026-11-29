@@ -1759,6 +1759,10 @@ Hard premises, characterized first in the implementation; if one fails on a devi
        baseline copies included). Evidence: on iPhone the all-Controls tree's Reverse render was bimodal in every
        arm (about 105–117 ms or 128 ms, the calibration copy too), and the baseline-vs-baseline control missed on
        it in both runs (rule 1); the injected-overhead control still fails the gate afterwards.
+     - *A calibration arm for the look leg* (`literal2`, the literal tree again, in a rotated order with the styled
+       and literal trees; reported as the leg's baseline-vs-baseline control under rule 1). Evidence: Android's
+       UpdateAll renders are bimodal (about 5 or 25 ms) in both arms even as the fastest of three, and the leg had
+       no control to tell that from a cost. The 10% bound for styled against literal is unchanged.
    - **Standing pre-approval (review decision).** A further measurement change needs no review if it applies
      identically to every arm, a demonstrated defect justifies it (shown by the baseline-vs-baseline control or a
      positive or negative control), and the injected-overhead control still fails the gate afterwards; each is
