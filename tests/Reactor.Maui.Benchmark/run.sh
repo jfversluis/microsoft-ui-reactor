@@ -84,6 +84,8 @@ case "$platform" in
       "${adb_cmd[@]}" install -r "$here/bin/Release/net11.0-android/$rid/$app_id-Signed.apk"
     fi
     activity="$("${adb_cmd[@]}" shell cmd package resolve-activity --brief "$app_id" | tail -1 | tr -d '\r')"
+    # A run left behind (a killed harness) would take the intent and never report: start from a stopped app.
+    "${adb_cmd[@]}" shell am force-stop "$app_id"
     "${adb_cmd[@]}" logcat -c
     "${adb_cmd[@]}" shell am start -n "$activity" ${REACTOR_BENCH_MODE:+-e REACTOR_BENCH_MODE "$REACTOR_BENCH_MODE"} \
       ${REACTOR_BENCH_WARMUP:+-e REACTOR_BENCH_WARMUP "$REACTOR_BENCH_WARMUP"} ${REACTOR_BENCH_MEASURED:+-e REACTOR_BENCH_MEASURED "$REACTOR_BENCH_MEASURED"} \
