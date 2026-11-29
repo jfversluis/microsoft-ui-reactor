@@ -1764,6 +1764,15 @@ Hard premises, characterized first in the implementation; if one fails on a devi
        UpdateAll renders are bimodal (about 5 or 25 ms) in both arms even as the fastest of three, and the leg had
        no control to tell that from a cost. Condition (b) of the pre-approval rested here on that demonstrated
        bimodality, not on a control miss (the leg had no control to miss).
+     - *The look leg's render and layout in a no-GC region* (every arm; allocations are gated on their own and the
+       collections inside the timed regions are reported). Evidence: on Android a collection costs about 150 ms with
+       its Java bridge and lands in whichever phase crosses the threshold. The styled tree's few extra kilobytes moved
+       one from the layout into the render (direct/Mount styled 808 + 56 ms with three collections in the render and
+       none in the layout, literal 616 + 224 ms with two and one), and an untimed 1.5 MB of garbage before the literal
+       tree's render did the same with no product change (814 + 52 ms, three and none): the literal-with-garbage arm
+       is a control the old timing fails. Run 3's `literal2` control also missed on both registries' UpdateAll and on
+       direct Reverse (+37.6%, −32.2%, +23.2%). The injected-overhead control is untouched (the paired protocol doesn't
+       use this timing), and a spin inside the region is still timed.
    - **Standing pre-approval (review decision).** A further measurement change needs no review if it applies
      identically to every arm, a demonstrated defect justifies it (shown by the baseline-vs-baseline control or a
      positive or negative control), and the injected-overhead control still fails the gate afterwards; each is
