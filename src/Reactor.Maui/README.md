@@ -900,10 +900,10 @@ inherits `IsEnabled` and input transparency from its parents, Controls or direct
 A family that resolves to nothing, or a bold or italic trait the family can't show, is reported once instead
 of silently falling back (on Android below 14, reported as suspected).
 
-**Android's default colors.** Android computes some defaults (text and hint colors, a switch's track) from the
-theme when a view is created and doesn't update them when the theme changes. Reactor re-resolves those for
-views nothing else colors. Turn it off with `ReactorTheme.ResolveAndroidDefaults = false` before the first
-Reactor root mounts.
+**Android's default colors.** Android computes some defaults (a label's text color, a button's text color and
+tint) from the theme when a view is created and doesn't update them when the theme changes. After a theme
+change, Reactor re-resolves those for views nothing else colors. Turn it off with
+`ReactorTheme.ResolveAndroidDefaults = false` before the first Reactor root mounts.
 
 **Direct views in Controls layouts, and tools.** The Controls layouts Reactor creates are stock MAUI types,
 so your XAML implicit and class styles reach them as in plain MAUI. When a direct view sits in a Controls
