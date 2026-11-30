@@ -27,7 +27,8 @@ public sealed class BenchmarkPage : ContentPage
     private static readonly int Measured = int.TryParse(Environment.GetEnvironmentVariable("REACTOR_BENCH_MEASURED"), out var m) ? m : 7;
 
     // UpdateOne lasts about 10 ms, so a single run lands on whichever of the platform's timing modes is current (on Mac
-    // Catalyst they differ by a third). Paired runs (spec 071 §2.14) set REACTOR_BENCH_SHORT_REPEAT to run it that many
+    // Catalyst they differ by a third), and Android's longer scenarios have heavy tails (a 25 ms Mount layout at 40 to
+    // 75 ms in any arm). Paired runs (spec 071 §2.14) set REACTOR_BENCH_SHORT_REPEAT to run every scenario that many
     // times in a row and keep the fastest render and layout (and the smallest allocation).
     private static readonly int ShortRepeat = int.TryParse(Environment.GetEnvironmentVariable("REACTOR_BENCH_SHORT_REPEAT"), out var r) && r > 1 ? r : 1;
     private const int ChangedRow = Rows / 2;
@@ -152,7 +153,7 @@ public sealed class BenchmarkPage : ContentPage
                 foreach (var renderer in order)
                 {
                     _status.Text = $"Iteration {iteration + 1}/{Warmup + Measured}: {scenario} ({renderer.Name})";
-                    var sample = scenario == Scenario.UpdateOne && ShortRepeat > 1
+                    var sample = ShortRepeat > 1
                         ? await FastestOfAsync(renderer, scenario, bounds)
                         : await RunScenarioAsync(renderer, scenario, bounds);
                     if (iteration >= Warmup)

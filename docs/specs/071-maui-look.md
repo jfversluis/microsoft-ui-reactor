@@ -1754,6 +1754,13 @@ Hard premises, characterized first in the implementation; if one fails on a devi
      - *UpdateOne as the fastest of three runs per launch, in both builds.* Evidence: a single 10 ms UpdateOne
        lands on one of two timing modes a third apart, in every arm including the baseline's repeat, so its
        median swung ±35% between runs and the control failed.
+     - *Every scenario as the fastest of three runs per launch, in both builds* (the rule above, widened). Evidence:
+       on Android the baseline-vs-baseline control missed Mount/direct/layout in two runs on the final code (runs 7
+       and 8), a heavy tail in every arm: about 25 ms with samples at 40–75 ms in B, B2 and C alike (B2/B from −42%
+       to +107%), while the candidate passed every metric in both runs. The allocation is each launch's smallest
+       too, as UpdateOne's was. Android's paired runs 9 and 10, Mac Catalyst's run 2 and the iPad's run 2 use it;
+       every earlier run used UpdateOne's rule alone. The injected-overhead control still fails the gate (runs 9
+       and 10).
      - *A seeded random arm order for the in-process mixed benchmark.* Evidence: a fixed square put the mixed
        arm on the expensive side of the Mac attach step in all nine iterations (+4.9% by floor, never the
        cheap side), which the control caught.

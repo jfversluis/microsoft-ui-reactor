@@ -10,8 +10,9 @@ Builds the baseline worktree's benchmark under its own application id and this t
     C   the candidate,
     B2  the baseline again (the calibration and the baseline-vs-baseline control),
     X   the candidate with injected overhead in its projection path (the positive control),
-each launch running the default renderers benchmark (both registries, four scenarios, 1,000 rows), UpdateOne as
-the fastest of --short-repeat consecutive runs (a single 10 ms run lands on either of two timing modes).
+each launch running the default renderers benchmark (both registries, four scenarios, 1,000 rows), each scenario
+as the fastest of --short-repeat consecutive runs (a single 10 ms UpdateOne lands on either of two timing modes, and
+Android's longer scenarios have heavy tails).
 
 For every metric (scenario x registry x render/layout/allocations), with r_i the ratio within quadruplet i:
     effect  = median_i(C/B - 1)
