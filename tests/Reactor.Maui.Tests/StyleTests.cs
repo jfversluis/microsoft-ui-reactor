@@ -252,4 +252,104 @@ public sealed class StyleTests : IDisposable
         Assert.Equal(("inner", 11.0), Of(nested[0]));
         Assert.Equal(("inner", 22.0), Of(nested[1]));
     }
+
+    // ── PR review A1, A2, S3 ─────────────────────────────────────────────────────────────────────────────────────
+
+    private static ElementStyles BuiltInRender(Color color) => ElementStyles.Empty
+        .Add(Factories.Label("").TextColor(color).FontSize(20).Themed(LookProperties.View.Opacity, AppThemeValue.Of(0.5, 0.25)))
+        .Add(Button(""), disabled: Button("").BackgroundColor(Colors.Gray));
+
+    [Theory]
+    [MemberData(nameof(Registries))]
+    public void StylesBuiltInsideRender_AreEqualByValue_AndRestyleNothing(bool direct)
+    {
+        Assert.Equal(BuiltInRender(Colors.Red), BuiltInRender(Colors.Red));
+        Assert.Equal(BuiltInRender(Colors.Red).GetHashCode(), BuiltInRender(Colors.Red).GetHashCode());
+        Assert.NotEqual(BuiltInRender(Colors.Red), BuiltInRender(Colors.Blue));
+        Assert.NotEqual(BuiltInRender(Colors.Red), BuiltInRender(Colors.Red).Remove<ButtonElement>());
+        Assert.Equal(ElementStyles.Empty, ElementStyles.Empty.Add(Button("")).Remove<ButtonElement>());
+        // The Disabled variant takes part.
+        var gray = ElementStyles.Empty.Add(Button(""), disabled: Button("").BackgroundColor(Colors.Gray));
+        Assert.Equal(gray, ElementStyles.Empty.Add(Button(""), disabled: Button("").BackgroundColor(Colors.Gray)));
+        Assert.NotEqual(gray, ElementStyles.Empty.Add(Button(""), disabled: Button("").BackgroundColor(Colors.Black)));
+        Assert.NotEqual(gray, ElementStyles.Empty.Add(Button("")));
+
+        var host = Host(direct).Render(WithStyles(BuiltInRender(Colors.Red), Component<Skipped>()));
+        var patched = 0;
+        Look.PatchWritten = (_, _) => patched++;
+        try
+        {
+            var resolutions = StyleScope.Resolutions;
+            var copies = Look.ElementCopies;
+            host.Render(WithStyles(BuiltInRender(Colors.Red), Component<Skipped>()));
+            Assert.Equal(resolutions, StyleScope.Resolutions);
+            Assert.Equal(0, patched);
+            Assert.Equal(copies, Look.ElementCopies);
+
+            // Positive control: a different value restyles.
+            host.Render(WithStyles(BuiltInRender(Colors.Blue), Component<Skipped>()));
+            Assert.Equal(resolutions + 1, StyleScope.Resolutions);
+            Assert.Equal(Colors.Blue, Read(Child(host, 0)).Color);
+        }
+        finally
+        {
+            Look.PatchWritten = null;
+        }
+    }
+
+    [Fact]
+    public void ARestyle_KeepsEveryUnchangedEntry_SoOnlyTheChangedTypesMembersAreReProjected()
+    {
+        var host = Host(direct: false).Render(WithStyles(BuiltInRender(Colors.Red), Component<SkippedMixed>()));
+        var copies = Look.ElementCopies;
+        var changed = BuiltInRender(Colors.Red).Add(Button("").BackgroundColor(Colors.Teal));
+        host.Render(WithStyles(changed, Component<SkippedMixed>()));
+        // The label's entry is equal by value: kept, so its projection is reused (no copy); the button's changed.
+        Assert.Equal(copies + 1, Look.ElementCopies);
+        Assert.Equal(Colors.Teal, ((MauiButton)((MauiStack)host.RootView!)[1]).BackgroundColor);
+    }
+
+    [Fact]
+    public void Add_KeysByTheStylesExactType_AndRejectsAnAbstractOrMismatchedType()
+    {
+        ViewElement label = Factories.Label("").TextColor(Colors.Red);
+        var abstractType = Assert.Throws<ArgumentException>(() => ElementStyles.Empty.Add(label));
+        Assert.Contains("exact", abstractType.Message);
+        Assert.Contains(nameof(ViewElement), abstractType.Message);
+        Assert.Throws<ArgumentException>(() => ElementStyles.Empty.Add<TextViewElement>(Factories.Label("")));
+        var mismatched = Assert.Throws<ArgumentException>(() => ElementStyles.Empty.Add<BaseView>(new DerivedView()));
+        Assert.Contains(nameof(DerivedView), mismatched.Message);
+        Assert.Throws<ArgumentException>(() => ElementStyles.Empty.Add<BaseView>(new BaseView(), disabled: new DerivedView()));
+        Assert.True(ElementStyles.Empty.Add(new BaseView(), disabled: new BaseView()).Entries.ContainsKey(typeof(BaseView)));
+        Assert.Throws<ArgumentException>(() => ElementStyles.Empty.Remove<ViewElement>());
+
+        // The exact type: the entry is found for the runtime type a host has.
+        var styles = ElementStyles.Empty.Add(Factories.Label("").TextColor(Colors.Red));
+        Assert.True(styles.Entries.ContainsKey(typeof(LabelElement)));
+        var host = Host(direct: false).Render(WithStyles(styles, VStack(Factories.Label("a"))));
+        Assert.Equal(Colors.Red, Read(Child(host, 0)).Color);
+    }
+
+    public sealed class SkippedMixed : Component
+    {
+        public override Element Render() => VStack(Factories.Label("a"), Button("b"));
+    }
+
+    // A third party's element hierarchy: a concrete base with a derived type.
+    public record BaseView : ViewElement;
+
+    public sealed record DerivedView : BaseView;
+
+    [Fact]
+    public void ADisabledVariantSettingIsEnabled_IsReportedOncePerElementType_NotPerStyles()
+    {
+        var reports = new List<string>();
+        LookReports.Observer = (operation, _) => { if (operation == "ElementStyles") reports.Add(operation); };
+        for (var i = 0; i < 3; i++)
+            _ = ElementStyles.Empty.Add(Button(""), disabled: Button("").IsEnabled(true).BackgroundColor(Colors.Gray));
+        Assert.Single(reports);
+        // Positive control: another type reports once more.
+        _ = ElementStyles.Empty.Add(Factories.Label(""), disabled: Factories.Label("").IsEnabled(false));
+        Assert.Equal(2, reports.Count);
+    }
 }

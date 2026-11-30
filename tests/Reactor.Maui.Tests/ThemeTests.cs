@@ -631,4 +631,22 @@ public sealed class ThemeTests : IDisposable
         _source.Announce(AppTheme.Dark);
         Assert.Equal(DarkBlue, host.View<MauiLabel>().TextColor);
     }
+
+    // ── PR review A3 ─────────────────────────────────────────────────────────────────────────────────────────────
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Themed_TakesTheTwoValues_WithTheDescriptorsValueType(bool direct)
+    {
+        // Ints for a double descriptor: the descriptor fixes the value type.
+        var label = Label("a").Themed(LookProperties.Text.FontSize, 14, 16);
+        Assert.Equal(Label("a").Themed(LookProperties.Text.FontSize, AppThemeValue.Of(14.0, 16.0)), label);
+
+        var host = (direct ? Direct() : Controls()).Render(label);
+        double Size() => host.RootView is MauiLabel l ? l.FontSize : ((DirectLabel)host.RootView!).Font.Size;
+        Assert.Equal(14, Size());
+        _source.Announce(AppTheme.Dark);
+        Assert.Equal(16, Size());
+    }
 }

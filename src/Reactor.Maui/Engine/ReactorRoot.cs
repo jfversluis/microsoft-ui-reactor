@@ -493,7 +493,8 @@ public sealed class ReactorRoot
 
             case NodeKind.Styles:
                 // Restyle first: members the descent below updates then diff from the restyled applied element.
-                if (!ReferenceEquals(((StylesElement)previous).Styles, ((StylesElement)next).Styles))
+                // Styles equal by value (built again inside a render) restyle nothing (§2.7 rule 3).
+                if (!((StylesElement)previous).Styles.Equals(((StylesElement)next).Styles))
                     Restyle(node.Scope!, ((StylesElement)next).Styles);
                 ReconcileChildren(node, [((StylesElement)next).Child]);
                 break;

@@ -17,6 +17,15 @@ public static class ThemedModifiers
         return (TElement)(((Element)element) with { ThemeBindings = LookBindings.With(element.ThemeBindings, property, value) });
     }
 
+    /// <summary>
+    /// Binds <paramref name="property"/> to <paramref name="light"/> and <paramref name="dark"/>; the descriptor fixes the
+    /// value type, so <c>.Themed(LookProperties.Text.FontSize, 14, 16)</c> binds doubles.
+    /// </summary>
+    public static TElement Themed<TElement, TOwner, TValue>(this TElement element, LookProperty<TOwner, TValue> property, TValue light, TValue dark)
+        where TElement : TOwner
+        where TOwner : Element =>
+        element.Themed(property, new AppThemeValue<TValue>(light, dark));
+
     public static T BackgroundColor<T>(this T element, AppThemeValue<Color> color) where T : ViewElement =>
         element.Themed(LookProperties.View.BackgroundColor, color);
 
