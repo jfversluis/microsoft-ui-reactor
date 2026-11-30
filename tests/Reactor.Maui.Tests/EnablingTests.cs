@@ -417,4 +417,54 @@ public sealed class EnablingTests : IDisposable
         Assert.True(button.IsEnabled);
         Assert.Equal(Teal, button.BackgroundColor);
     }
+
+    // ── Verification V1: a descendant's failure while enabling propagates goes to its own nearest boundary ─────────
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void APropagatedWriteFailure_GoesToTheDescendantsBoundary_AndItsSiblingsSurvive(bool restyle)
+    {
+        var caught = 0;
+        var unhandled = new List<Exception>();
+        var content = VStack(ErrorBoundary(Button("child"), _ => { caught++; return Label("fallback"); }), Label("sibling"));
+        var declared = restyle ? content : content.Themed(LookProperties.View.IsEnabled, true, false);
+        var host = Direct().Render(WithStyles(ElementStyles.Empty, declared));
+        host.Root.UnhandledException += unhandled.Add;
+        var parent = (DirectLayout)host.RootView!;
+        var sibling = D(parent, 1);
+        ((DirectView)D(parent, 0)).Handler = new StubViewHandler
+        {
+            OnUpdateValue = property => { if (property == nameof(IView.IsEnabled)) throw new InvalidOperationException("descendant mapping failed"); },
+        };
+
+        if (restyle) host.Render(WithStyles(ElementStyles.Empty.Add(VStack().IsEnabled(false)), declared));
+        else _source.Announce(AppTheme.Dark);
+
+        Assert.Equal(1, caught);
+        Assert.Empty(unhandled);
+        Assert.Same(parent, host.RootView);
+        Assert.Same(sibling, D(parent, 1));
+        Assert.False(sibling.IsEnabled);
+        Assert.Equal("fallback", ((DirectLabel)D(parent, 0)).Text);
+    }
+
+    [Fact]
+    public void AThemedWriteFailure_GoesToItsBoundary_PositiveControl()
+    {
+        var caught = 0;
+        var host = Direct().Render(VStack(ErrorBoundary(Button("child").TextColor(AppThemeValue.Of(Colors.Red, Colors.Blue)),
+            _ => { caught++; return Label("fallback"); }), Label("sibling")));
+        var parent = (DirectLayout)host.RootView!;
+        var sibling = D(parent, 1);
+        ((DirectView)D(parent, 0)).Handler = new StubViewHandler
+        {
+            OnUpdateValue = property => { if (property == nameof(ITextStyle.TextColor)) throw new InvalidOperationException("own mapping failed"); },
+        };
+        _source.Announce(AppTheme.Dark);
+        Assert.Equal(1, caught);
+        Assert.Same(parent, host.RootView);
+        Assert.Same(sibling, D(parent, 1));
+        Assert.Equal("fallback", ((DirectLabel)D(parent, 0)).Text);
+    }
 }

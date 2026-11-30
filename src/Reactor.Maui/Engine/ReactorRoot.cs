@@ -1691,14 +1691,28 @@ public sealed class ReactorRoot
         return true;
     }
 
-    /// <summary>Carries a direct host's effective state to its direct descendants; Controls ones inherit through MAUI.</summary>
+    /// <summary>
+    /// Carries a direct host's effective state to its direct descendants; Controls ones inherit through MAUI. A
+    /// descendant whose write throws goes to its own nearest boundary, so a boundary between it and the host, and its
+    /// unaffected siblings, survive (the host's caller would route it from the host).
+    /// </summary>
     private void PropagateEnabling(Node node)
     {
         foreach (var child in node.Children.ToArray())
         {
             if (child.Unmounted) continue;
             if (child.Kind != NodeKind.Host) PropagateEnabling(child);
-            else if (child.Native is DirectView) RefreshEnabling(child);
+            else if (child.Native is DirectView)
+            {
+                try
+                {
+                    child.Root.RefreshEnabling(child);
+                }
+                catch (Exception ex)
+                {
+                    child.Root.HandleChildError(child, ex);
+                }
+            }
         }
     }
 
