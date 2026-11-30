@@ -613,4 +613,22 @@ public sealed class ThemeTests : IDisposable
         Assert.Equal(DarkBlue, ((LabelElement)node.Applied!).TextColor);
         Assert.Null(declared.TextColor);
     }
+
+    // ── PR review C5: the transaction survives a throwing settle ─────────────────────────────────────────────────
+
+    [Fact]
+    public void AThrowingSettle_LeavesNoTransactionOpen_SoALaterSwitchStillRuns()
+    {
+        var styles = ElementStyles.Empty.Add(Button("").BackgroundColor(Colors.Teal), disabled: Button("").BackgroundColor(Colors.Gray));
+        var host = Controls().Render(WithStyles(styles, VStack(Button("x"))));
+        var button = (Microsoft.Maui.Controls.Button)host.View<MauiStack>()[0];
+        button.PropertyChanged += (_, e) => { if (e.PropertyName == nameof(Microsoft.Maui.Controls.Button.BackgroundColor)) throw new InvalidOperationException("boom"); };
+
+        // Disabled outside Reactor: the settle patches the variant, the write throws, no boundary: the root fails.
+        Assert.Throws<InvalidOperationException>(() => button.IsEnabled = false);
+
+        host.Render(Label("after").TextColor(Themed));
+        _source.Announce(AppTheme.Dark);
+        Assert.Equal(DarkBlue, host.View<MauiLabel>().TextColor);
+    }
 }

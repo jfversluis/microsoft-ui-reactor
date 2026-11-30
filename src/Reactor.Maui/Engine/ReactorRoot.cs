@@ -1316,19 +1316,43 @@ public sealed class ReactorRoot
         node.Applied = declared;
         if (node.HasLook) node.ProjectedFrom = declared;
         node.ProjectedEntry = null;
-        if (node.ThemeEnrolled)
-        {
-            node.Root.TopRoot._themed.Remove(node);
-            node.ThemeEnrolled = false;
-        }
+        SetThemeEnrolled(node, false);
         return true;
+    }
+
+    /// <summary>Puts <paramref name="node"/> in its top root's theme set, or takes it out (§2.5 rule 7).</summary>
+    private static void SetThemeEnrolled(Node node, bool themed)
+    {
+        if (themed == node.ThemeEnrolled) return;
+        if (themed) node.Root.TopRoot._themed.Add(node);
+        else node.Root.TopRoot._themed.Remove(node);
+        node.ThemeEnrolled = themed;
+    }
+
+    // A host's own enabling and transparency (§2.8 rules 1, 5, 6; §2.11.2 rule 3): the declaration's, overridden by what
+    // the projection assigns, in order (a Disabled variant's transparency last).
+    private static void SetOwn(Node node, Element declared, List<(LookProperty Property, object? Value)> assignments)
+    {
+        var modifiers = (declared as ViewElement)?.Modifiers;
+        bool? ownEnabled = modifiers?.IsEnabled;
+        bool? ownTransparent = modifiers?.InputTransparent;
+        foreach (var (property, value) in assignments)
+        {
+            if (ReferenceEquals(property, LookProperties.View.IsEnabled)) ownEnabled = (bool?)value;
+            else if (ReferenceEquals(property, LookProperties.View.InputTransparent)) ownTransparent = (bool?)value;
+        }
+        node.OwnEnabledDeclared = ownEnabled;
+        node.OwnEnabled = ownEnabled ?? true;
+        node.OwnTransparent = ownTransparent ?? false;
     }
 
     /// <summary>
     /// The applied element for a host's declaration, read with the theme snapshot taken once; enrols the node in the
     /// top root's theme set while a binding applies. The declaration itself when nothing is projected.
+    /// <paramref name="knownDisabled"/>: a Controls host's disabled state read from MAUI after its writes (§2.8 rule 6),
+    /// instead of the estimate.
     /// </summary>
-    private Element Project(Node node, Element declared)
+    private Element Project(Node node, Element declared, bool? knownDisabled = null)
     {
         if (Injected) SpinInjected();
         var entry = node.NearestScope?.Scope!.For(declared.GetType());
@@ -1349,48 +1373,49 @@ public sealed class ReactorRoot
 
         var assignments = Assignments;
         var themed = false;
-        if (!reusable) themed = Look.Collect(declared, entry, false, snapshot?.Theme ?? AppTheme.Light, assignments);
-
-        // Own and effective enabling (§2.8 rules 1, 5, 6) and transparency (§2.11.2 rule 3).
+        // Own and effective enabling (§2.8 rules 1, 5, 6) and transparency (§2.11.2 rule 3). A Disabled variant can't set
+        // IsEnabled, so the own value that decides the state is the normal projection's.
         if (!reusable)
         {
-            var modifiers = (declared as ViewElement)?.Modifiers;
-            bool? ownEnabled = modifiers?.IsEnabled;
-            bool? ownTransparent = modifiers?.InputTransparent;
-            foreach (var (property, value) in assignments)
-            {
-                if (ReferenceEquals(property, LookProperties.View.IsEnabled)) ownEnabled = (bool?)value;
-                else if (ReferenceEquals(property, LookProperties.View.InputTransparent)) ownTransparent = (bool?)value;
-            }
-            node.OwnEnabledDeclared = ownEnabled;
-            node.OwnEnabled = ownEnabled ?? true;
-            node.OwnTransparent = ownTransparent ?? false;
+            themed = Look.Collect(declared, entry, false, snapshot?.Theme ?? AppTheme.Light, assignments);
+            SetOwn(node, declared, assignments);
         }
         bool disabled;
         bool effectiveEnabled = node.EffectiveEnabled, effectiveTransparent = node.EffectiveTransparent;
+        var inputTransparent = false;
         if (direct)
         {
-            var (inputEnabled, inputTransparent) = SegmentInput(node);
+            (var inputEnabled, inputTransparent) = SegmentInput(node);
             effectiveEnabled = node.OwnEnabled && inputEnabled;
             effectiveTransparent = node.OwnTransparent || inputTransparent;
             disabled = !effectiveEnabled;
         }
-        else disabled = node.OwnEnabledDeclared == false || ControlsDisabledEstimate(node, node.OwnEnabledDeclared);
+        else disabled = knownDisabled ?? (node.OwnEnabledDeclared == false || ControlsDisabledEstimate(node, node.OwnEnabledDeclared));
 
+        // The own values a reuse keeps are the ones it was projected with (the same declaration, entry, theme and state).
         if (reusable && disabled == node.ProjectedDisabled
             && (!direct || (effectiveEnabled == node.EffectiveEnabled && effectiveTransparent == node.EffectiveTransparent)))
         {
             if (primed) builder.Release();
             return node.Applied!;
         }
-        if (reusable) themed = Look.Collect(declared, entry, false, snapshot?.Theme ?? AppTheme.Light, assignments);
+        if (reusable)
+        {
+            themed = Look.Collect(declared, entry, false, snapshot?.Theme ?? AppTheme.Light, assignments);
+            SetOwn(node, declared, assignments);
+        }
+
+        // The Disabled variant, above the declaration's literals (rule 7). Its transparency is the host's own while it
+        // applies, so a direct host's descendants inherit it; an ancestor's cascade still wins (§2.11.2 rule 3).
+        if (disabled && entry?.Disabled is not null)
+        {
+            themed = Look.Collect(declared, entry, true, snapshot?.Theme ?? Theme.Read().Theme, assignments);
+            SetOwn(node, declared, assignments);
+        }
+        if (direct) effectiveTransparent = node.OwnTransparent || inputTransparent;
         node.EffectiveEnabled = effectiveEnabled;
         node.EffectiveTransparent = effectiveTransparent;
         node.ProjectedDisabled = disabled;
-
-        // The Disabled variant, above the declaration's literals (rule 7).
-        if (disabled && entry?.Disabled is not null)
-            themed = Look.Collect(declared, entry, true, snapshot?.Theme ?? Theme.Read().Theme, assignments);
 
         // A direct view is written its effective values; a Controls view only its own (MAUI inherits the rest).
         if (direct && (effectiveEnabled != node.OwnEnabled || effectiveTransparent != node.OwnTransparent))
@@ -1415,12 +1440,7 @@ public sealed class ReactorRoot
         node.ProjectedFrom = declared;
         node.ProjectedEntry = entry;
         node.ProjectedDark = dark;
-        if (themed != node.ThemeEnrolled)
-        {
-            if (themed) TopRoot._themed.Add(node);
-            else TopRoot._themed.Remove(node);
-            node.ThemeEnrolled = themed;
-        }
+        SetThemeEnrolled(node, themed);
         return applied;
     }
 
@@ -1626,47 +1646,41 @@ public sealed class ReactorRoot
     private void RefreshEnabling(Node node)
     {
         if (node.Unmounted || node.Native is not { } native) return;
-        var previous = node.Applied ?? node.Element;
         if (native is VisualElement controls)
         {
             // A Controls host's state after its writes is MAUI's (§2.8 rule 6); only its variant depends on it.
             var disabled = !controls.IsEnabled;
             if (disabled == node.ProjectedDisabled) return;
-            node.ProjectedDisabled = disabled;
-            if (node.NearestScope?.Scope!.For(node.Element.GetType())?.Disabled is null) return;
-            var variant = ProjectFor(node, disabled);
+            if (node.NearestScope?.Scope!.For(node.Element.GetType())?.Disabled is null)
+            {
+                node.ProjectedDisabled = disabled;
+                return;
+            }
             TopRoot.InputRefreshes++;
-            node.Root._echo.WriteSuppressed(native, () => Look.Patch(native, previous, variant));
+            PatchLook(node, native, knownDisabled: disabled);
             return;
         }
-        var wasEnabled = node.EffectiveEnabled;
-        var wasTransparent = node.EffectiveTransparent;
-        var next = node.Root.Project(node, node.Element);
-        if (wasEnabled == node.EffectiveEnabled && wasTransparent == node.EffectiveTransparent && ReferenceEquals(previous, next)) return;
-        TopRoot.InputRefreshes++;
-        node.Root._echo.WriteSuppressed(native, () => Look.Patch(native, previous, next));
-        node.Root.AfterApplied(node);
-        if (wasEnabled != node.EffectiveEnabled || wasTransparent != node.EffectiveTransparent) PropagateEnabling(node);
+        if (PatchLook(node, native, skipUnchanged: true)) TopRoot.InputRefreshes++;
     }
 
-    // The applied element for a Controls host in a known disabled state (read from MAUI after its writes).
-    private Element ProjectFor(Node node, bool disabled)
+    /// <summary>
+    /// The look passes' one patch (enabling, restyle, theme; §2.6 rule 1): re-projects <paramref name="node"/>, writes
+    /// what changed inside the echo guard, and, for a direct host whose effective enabling or transparency changed,
+    /// carries it to its direct descendants, beneath skipped components too (§2.8 rule 8). Returns whether it patched
+    /// (with <paramref name="skipUnchanged"/>, nothing when neither the applied element nor the state changed).
+    /// </summary>
+    private bool PatchLook(Node node, object native, bool skipUnchanged = false, bool? knownDisabled = null)
     {
-        var entry = node.NearestScope?.Scope!.For(node.Element.GetType());
-        var snapshot = Theme.Read();
-        var applied = Look.Project(node.Element, entry, disabled, snapshot.Theme, out var themed);
-        node.Applied = applied;
-        node.ProjectedFrom = node.Element;
-        node.ProjectedEntry = entry;
-        node.ProjectedDark = snapshot.Theme == AppTheme.Dark;
-        node.ThemeGeneration = snapshot.Generation;
-        if (themed != node.ThemeEnrolled)
-        {
-            if (themed) TopRoot._themed.Add(node);
-            else TopRoot._themed.Remove(node);
-            node.ThemeEnrolled = themed;
-        }
-        return applied;
+        var root = node.Root;
+        var previous = node.Applied ?? node.Element;
+        bool wasEnabled = node.EffectiveEnabled, wasTransparent = node.EffectiveTransparent;
+        var next = root.Project(node, node.Element, knownDisabled);
+        var moved = wasEnabled != node.EffectiveEnabled || wasTransparent != node.EffectiveTransparent;
+        if (skipUnchanged && !moved && ReferenceEquals(previous, next)) return false;
+        root._echo.WriteSuppressed(native, (previous, next), static (target, change) => Look.Patch(target, change.previous, change.next));
+        root.AfterApplied(node);
+        if (moved && node.NativeIsDirect) PropagateEnabling(node);
+        return true;
     }
 
     /// <summary>Carries a direct host's effective state to its direct descendants; Controls ones inherit through MAUI.</summary>
@@ -1715,8 +1729,17 @@ public sealed class ReactorRoot
     private void ExitTransaction()
     {
         var top = TopRoot;
-        if (top._transactionDepth == 1 && top._pendingInputs.Count > 0) top.SettleInputs();
-        if (--top._transactionDepth == 0 && top._pendingGeneration > top._appliedGeneration) top.RunThemePasses();
+        // Left even when the settle throws (a failure no boundary caught): an open transaction would defer every later
+        // theme pass and settle of the tree for good.
+        try
+        {
+            if (top._transactionDepth == 1 && top._pendingInputs.Count > 0) top.SettleInputs();
+        }
+        finally
+        {
+            top._transactionDepth--;
+        }
+        if (top._transactionDepth == 0 && top._pendingGeneration > top._appliedGeneration) top.RunThemePasses();
     }
 
     /// <summary>
@@ -1769,10 +1792,13 @@ public sealed class ReactorRoot
                 _scheduler.Post(WakeForTheme);
                 return;
             }
+            // The pass is a transaction (§2.6 rule 1): the inputs its writes changed (a Controls host it disabled, whose
+            // variant now applies) settle before it ends, and only then is the generation checked again.
             _transactionDepth++;
             try
             {
                 ThemePass(target);
+                SettleInputs();
             }
             finally
             {
@@ -1815,10 +1841,7 @@ public sealed class ReactorRoot
                     ReplaceInPlace(node);
                     continue;
                 }
-                var previous = node.Applied ?? node.Element;
-                var next = node.Root.Project(node, node.Element);
-                node.Root._echo.WriteSuppressed(native, () => Look.Patch(native, previous, next));
-                node.Root.AfterApplied(node);
+                PatchLook(node, native);
             }
         }
     }
@@ -1851,12 +1874,9 @@ public sealed class ReactorRoot
         {
             // Liveness before each write: a node unmounted by an error boundary earlier in this pass is skipped.
             if (node.Unmounted || node.Native is not { } native || node.ThemeGeneration >= target.Generation) continue;
-            var previous = node.Applied ?? node.Element;
-            var next = node.Root.Project(node, node.Element);
             try
             {
-                node.Root._echo.WriteSuppressed(native, () => Look.Patch(native, previous, next));
-                node.Root.AfterApplied(node);
+                PatchLook(node, native);
             }
             catch (Exception ex)
             {

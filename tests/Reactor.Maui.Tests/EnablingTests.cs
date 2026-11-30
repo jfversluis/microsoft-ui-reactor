@@ -296,4 +296,125 @@ public sealed class EnablingTests : IDisposable
         layout.InputTransparent = false;
         Assert.False(a.InputTransparent);
     }
+
+    // ── PR review (C1–C4): every look pass carries a direct host's effective state to its direct descendants ──────
+
+    private static DirectView Deep(TestHost host) => D(host.RootView!, 0);
+
+    [Fact]
+    public void AThemePass_FlippingADirectHostsEnabling_ReachesItsDirectDescendants()
+    {
+        var host = Direct().Render(VStack(Label("x"), Component<Inner>()).Themed(LookProperties.View.IsEnabled, AppThemeValue.Of(true, false)));
+        var stack = (DirectLayout)host.RootView!;
+        var label = D(stack, 0);
+        var deep = D(D(stack, 1), 0);
+        Assert.True(stack.IsEnabled && label.IsEnabled && deep.IsEnabled);
+        Inner.Renders = 0;
+
+        _source.Announce(AppTheme.Dark);
+        Assert.False(stack.IsEnabled);
+        Assert.False(label.IsEnabled);
+        Assert.False(deep.IsEnabled);
+        Assert.Equal(0, Inner.Renders);
+
+        _source.Announce(AppTheme.Light);
+        Assert.True(stack.IsEnabled && label.IsEnabled && deep.IsEnabled);
+    }
+
+    [Fact]
+    public void AThemePass_FlippingADirectHostsTransparency_ReachesItsDirectDescendants()
+    {
+        var host = Direct().Render(VStack(Label("x"), Component<Inner>()).Themed(LookProperties.View.InputTransparent, AppThemeValue.Of(false, true)));
+        var stack = (DirectLayout)host.RootView!;
+        var label = D(stack, 0);
+        var deep = D(D(stack, 1), 0);
+        Assert.False(label.InputTransparent || deep.InputTransparent);
+
+        _source.Announce(AppTheme.Dark);
+        Assert.True(stack.InputTransparent);
+        Assert.True(label.InputTransparent);
+        Assert.True(deep.InputTransparent);
+
+        _source.Announce(AppTheme.Light);
+        Assert.False(stack.InputTransparent || label.InputTransparent || deep.InputTransparent);
+    }
+
+    [Fact]
+    public void ARestyle_FlippingADirectHostsEnabling_ReachesItsDescendants_BeneathASkippedComponent()
+    {
+        var host = Direct().Render(WithStyles(ElementStyles.Empty, Component<Inner>()));
+        var deep = Deep(host);
+        Assert.True(deep.IsEnabled);
+        Inner.Renders = 0;
+
+        host.Render(WithStyles(ElementStyles.Empty.Add(VStack().IsEnabled(false)), Component<Inner>()));
+        Assert.False(((DirectView)host.RootView!).IsEnabled);
+        Assert.False(deep.IsEnabled);
+        Assert.Equal(0, Inner.Renders);
+
+        host.Render(WithStyles(ElementStyles.Empty, Component<Inner>()));
+        Assert.True(deep.IsEnabled);
+        Assert.Equal(0, Inner.Renders);
+    }
+
+    [Fact]
+    public void AThemePass_DisablingAControlsLayout_SettlesItsChildsVariantInThePass()
+    {
+        var host = Controls().Render(WithStyles(ButtonStyles(Colors.Red),
+            VStack(Button("x")).Themed(LookProperties.View.IsEnabled, AppThemeValue.Of(true, false))));
+        var button = (MauiButton)((MauiStack)host.RootView!)[0];
+        Assert.Equal(Colors.Red, button.BackgroundColor);
+
+        _source.Announce(AppTheme.Dark);
+        Assert.False(button.IsEnabled);
+        Assert.Equal(Gray, button.BackgroundColor);
+
+        _source.Announce(AppTheme.Light);
+        Assert.True(button.IsEnabled);
+        Assert.Equal(Colors.Red, button.BackgroundColor);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ADisabledVariantsInputTransparency_IsInheritedByDirectDescendants_AndGoesWithTheVariant(bool controlsChild)
+    {
+        var styles = ElementStyles.Empty.Add(VStack(), disabled: VStack().InputTransparent(true));
+        Element Tree(bool enabled) => WithStyles(styles, VStack(controlsChild ? Controlsy(Label("a")) : Label("a"), VStack(Label("deep"))).IsEnabled(enabled));
+        var host = Direct().Render(Tree(false));
+        var stack = (DirectLayout)host.RootView!;
+        var child = ((IList<IView>)stack)[0];
+        var deep = D(D(stack, 1), 0);
+        Assert.True(stack.InputTransparent);
+        Assert.True(child.InputTransparent);
+        Assert.True(deep.InputTransparent);
+
+        host.Render(Tree(true));
+        Assert.False(stack.InputTransparent);
+        Assert.False(child.InputTransparent);
+        Assert.False(deep.InputTransparent);
+
+        // The ancestor's cascade still wins over a variant that clears transparency.
+        var clearing = ElementStyles.Empty.Add(Label(""), disabled: Label("").InputTransparent(false));
+        var cascade = Direct().Render(WithStyles(clearing, VStack(Label("a")).InputTransparent(true).IsEnabled(false)));
+        Assert.True(D(cascade.RootView!, 0).InputTransparent);
+    }
+
+    [Fact]
+    public void AControlsVariant_FollowsMauisState_WhereReactorsEstimateDiffers()
+    {
+        // A declared IsEnabled(true) under an enabled parent: Reactor's estimate says enabled, MAUI's command says not.
+        var canExecute = false;
+        var command = new Command(static () => { }, () => canExecute);
+        var host = Controls().Render(WithStyles(ButtonStyles(),
+            VStack(Button("x").IsEnabled(true).Set<ButtonElement, MauiButton>(b => b.Command = command))));
+        var button = (MauiButton)((MauiStack)host.RootView!)[0];
+        Assert.False(button.IsEnabled);
+        Assert.Equal(Gray, button.BackgroundColor);
+
+        canExecute = true;
+        command.ChangeCanExecute();
+        Assert.True(button.IsEnabled);
+        Assert.Equal(Teal, button.BackgroundColor);
+    }
 }

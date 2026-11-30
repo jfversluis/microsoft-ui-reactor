@@ -22,5 +22,22 @@ public sealed class EchoGuard
         }
     }
 
+    /// <summary>
+    /// <see cref="WriteSuppressed(object, Action)"/> for a write that needs state: with a static
+    /// <paramref name="write"/>, nothing is allocated (a look pass writes every themed host).
+    /// </summary>
+    internal void WriteSuppressed<TState>(object control, TState state, Action<object, TState> write)
+    {
+        var added = _writing.Add(control);
+        try
+        {
+            write(control, state);
+        }
+        finally
+        {
+            if (added) _writing.Remove(control);
+        }
+    }
+
     public bool IsSuppressed(object control) => _writing.Contains(control);
 }
