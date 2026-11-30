@@ -23,7 +23,10 @@ For every metric (scenario x registry x render/layout/allocations), with r_i the
     B vs B  = cross-validated: T from the odd quadruplets must pass the even ones' median(B2/B - 1), and
               the reverse, so the negative control is not the calibration data testing itself
     X       = median_i(X/B2 - 1) must exceed T, and the injection is adequate only where it reaches 3 T + s.
-The gate passes only if every metric passes, B vs B passes everywhere, and X fails the gate.
+The gate passes only if every metric passes, B vs B passes everywhere, and X fails the gate with power: on every
+render and allocation metric the injection can reach, X both exceeds T and is adequate. The injection is a fixed cost
+per projection, so it can't reach layout (no projection) or UpdateOne (one projection per scenario): those metrics are
+listed as unproven power, not counted as shown.
 Writes artifacts/maui-bench/paired/<platform>/{runs/*.jsonl, summary.json, summary.md}.
 
     tests/Reactor.Maui.Benchmark/paired.py --mixed artifacts/maui-bench/<platform>-mixed.jsonl
@@ -39,6 +42,11 @@ Premise 6 (ii) and (iii): the styled and themed tree against the same visuals de
 AppThemeBinding (within 1.2x), and on Android the resolver's first and later passes (5 ms and 1 ms).
 
     tests/Reactor.Maui.Benchmark/paired.py --combine <run 1 summary.json|.gate.json> <run 2 ...>
+
+    tests/Reactor.Maui.Benchmark/paired.py --reanalyze artifacts/maui-bench/paired/<run>
+
+An earlier paired run's samples analyzed again by this script, written to summary.reanalyzed.{json,md} beside its
+summary. (tests/Reactor.Maui.Benchmark/test_paired.py checks the analysis: python3 -m unittest, from that folder.)
 
 Rule 1: a single miss (candidate or baseline-vs-baseline) triggers exactly one rerun of that leg; a metric fails
 only if it misses in both runs.
@@ -99,6 +107,12 @@ def ratios(quads, a, b, key):
     return [q[a][key] / q[b][key] - 1 for q in quads]
 
 
+def reachable(key):
+    """Whether the injected overhead (a fixed cost per projection) can move the metric: not a layout (no projection
+    runs in it), not UpdateOne (one projection per scenario, far below any tolerance)."""
+    return not key.endswith("/layout") and not key.startswith("UpdateOne/")
+
+
 def floor_ratio(quads, a, b, key):
     return min(q[a][key] for q in quads) / min(q[b][key] for q in quads) - 1
 
@@ -107,7 +121,7 @@ def analyze(quads):
     """Time metrics: paired medians. Allocations are deterministic but for additive positive steps (Mac Catalyst's
     attach state, Mono's occasional extra chunk) that land on any arm, so each arm's floor (its minimum) is compared."""
     keys = sorted(quads[0]["B"].keys())
-    rows, gate, negative, positive = [], True, True, False
+    rows, gate, negative = [], True, True
     for key in keys:
         floor = key.endswith("/alloc")
         if floor:
@@ -128,22 +142,30 @@ def analyze(quads):
         injected = floor_ratio(quads, "X", "B2", key) if floor else statistics.median(ratios(quads, "X", "B2", key))
         rows.append(dict(metric=key, effect=effect, noise=noise, tolerance=tolerance, passes=effect <= tolerance,
                          baselineVsBaseline=bvb, injected=injected, injectedFails=injected > tolerance,
-                         injectionAdequate=injected >= 3 * tolerance + noise))
+                         injectionAdequate=injected >= 3 * tolerance + noise, reachable=reachable(key)))
         gate &= effect <= tolerance
         negative &= bvb
-        positive |= injected > tolerance
+    # The positive control shows power only where the injection reaches: there it must fail the gate, adequately, on
+    # every metric (one metric exceeding T proved nothing about the others).
+    shown = [r for r in rows if r["reachable"]]
+    misses = [r["metric"] for r in shown if not (r["injectedFails"] and r["injectionAdequate"])]
+    positive = bool(shown) and not misses
     return dict(rows=rows, candidatePasses=gate, baselineVsBaselinePasses=negative, injectedFails=positive,
+                positiveMisses=misses, unprovenPower=[r["metric"] for r in rows if not r["reachable"]],
                 gatePasses=gate and negative and positive)
 
 
 def markdown(platform, summary, pairs):
     lines = [f"# {platform}: {pairs} quadruplets", "",
              f"candidate passes: {summary['candidatePasses']}; B vs B passes: {summary['baselineVsBaselinePasses']}; "
-             f"X fails: {summary['injectedFails']}; gate: {summary['gatePasses']}", "",
+             f"X fails adequately on every reachable metric: {summary['injectedFails']}; gate: {summary['gatePasses']}", "",
+             f"X short of power (reachable, not failing adequately): {', '.join(summary.get('positiveMisses', [])) or 'none'}", "",
+             f"Unproven power (the injection can't reach them): {', '.join(summary.get('unprovenPower', [])) or 'none'}", "",
              "| metric | C vs B | noise s | T | pass | B vs B | X vs B2 | X ≥ 3T+s |", "|---|---|---|---|---|---|---|---|"]
     for r in summary["rows"]:
+        adequate = "n/a" if not r.get("reachable", True) else "yes" if r["injectionAdequate"] else "no"
         lines.append(f"| {r['metric']} | {r['effect']:+.1%} | {r['noise']:.1%} | {r['tolerance']:.1%} | {'✅' if r['passes'] else '❌'} | "
-                     f"{'✅' if r['baselineVsBaseline'] else '❌'} | {r['injected']:+.1%} | {'yes' if r['injectionAdequate'] else 'no'} |")
+                     f"{'✅' if r['baselineVsBaseline'] else '❌'} | {r['injected']:+.1%} | {adequate} |")
     return "\n".join(lines) + "\n"
 
 
@@ -194,8 +216,8 @@ def summarize_look(path):
              f"Render bound: overhead ≤ max(10%, 0.5 µs × {hosts} styled hosts = {hosts * 0.0005:.2f} ms), render and layout timed "
              "without collections (a no-GC region). Allocations are "
              "each arm's floor (its minimum: the samples carry additive steps, see analyze).", "",
-             "| registry/scenario | render | per host | layout | allocations (residual) | render within bound | literal2 vs literal (control) |",
-             "|---|---|---|---|---|---|---|"]
+             "| registry/scenario | render | per host | layout | allocations (residual) | render within bound | layout within bound | literal2 vs literal (control: render, layout) |",
+             "|---|---|---|---|---|---|---|---|"]
     ok = True
     def floor_kb(summary):
         return min(float(sample.rsplit("/", 1)[1].removesuffix("KB")) for sample in summary["samples"])
@@ -207,14 +229,23 @@ def summarize_look(path):
         render = s_["renderMs"] / l_["renderMs"] - 1
         passes = within(over, l_["renderMs"])
         ok &= passes
+        layout_over = s_["layoutMs"] - l_["layoutMs"]
+        layout = s_["layoutMs"] / l_["layoutMs"] - 1
+        layout_passes = within(layout_over, l_["layoutMs"])
+        ok &= layout_passes
         sa, la = floor_kb(s_), floor_kb(l_)
         control = key.replace("/styled", "/literal2")
         calibration = styled[control]["renderMs"] / l_["renderMs"] - 1 if control in styled else 0.0
         control_ok = within(abs(calibration) * l_["renderMs"], l_["renderMs"])
+        layout_calibration = styled[control]["layoutMs"] / l_["layoutMs"] - 1 if control in styled else 0.0
+        layout_control_ok = within(abs(layout_calibration) * l_["layoutMs"], l_["layoutMs"])
         rows.append(dict(metric=key.rsplit("/", 1)[0] + "/render", effect=render, passes=passes,
                          baselineVsBaseline=control_ok, calibration=calibration))
-        lines.append(f"| {key.rsplit('/', 1)[0]} | {render:+.1%} ({over:+.2f} ms) | {over * 1000 / hosts:+.2f} µs | {s_['layoutMs'] / l_['layoutMs'] - 1:+.1%} | "
-                     f"{sa / la - 1:+.1%} ({sa - la:+.0f} KB) | {'✅' if passes else '❌'} | {calibration:+.1%} {'✅' if control_ok else '❌'} |")
+        rows.append(dict(metric=key.rsplit("/", 1)[0] + "/layout", effect=layout, passes=layout_passes,
+                         baselineVsBaseline=layout_control_ok, calibration=layout_calibration))
+        lines.append(f"| {key.rsplit('/', 1)[0]} | {render:+.1%} ({over:+.2f} ms) | {over * 1000 / hosts:+.2f} µs | {layout:+.1%} ({layout_over:+.2f} ms) | "
+                     f"{sa / la - 1:+.1%} ({sa - la:+.0f} KB) | {'✅' if passes else '❌'} | {'✅' if layout_passes else '❌'} | "
+                     f"{calibration:+.1%} {'✅' if control_ok else '❌'}, {layout_calibration:+.1%} {'✅' if layout_control_ok else '❌'} |")
     collections = sum(summary["collections"] for summary in styled.values()) if all("collections" in v for v in styled.values()) else "not recorded"
     lines += ["", f"Collections inside the timed regions (run in a no-GC region since the Android GC placement finding): {collections}; "
               f"settles repeated because the region ended during one: {retries}"]
@@ -263,9 +294,16 @@ def combine(first, second):
         lines.append(f"| {r['metric']} | {fmt(r['effect'])}{'' if r['passes'] else ' ✗'} | {fmt(r2['effect'])}{'' if r2['passes'] else ' ✗'} | "
                      f"{'repeated miss ❌' if candidate_fails else 'single miss' if not (r['passes'] and r2['passes']) else 'pass'} | {'✗' if not r['baselineVsBaseline'] else '✓'}, {'✗' if not r2['baselineVsBaseline'] else '✓'} | "
                      f"{'❌' if candidate_fails or control_fails else '✅'} |")
-    positive = a.get("injectedFails", True) and b.get("injectedFails", True)
-    ok &= positive
-    lines += ["", f"positive control fails the gate in both runs: {positive}; verdict under rule 1: {'pass' if ok else 'FAIL'}"]
+    # A run with no positive control (the look leg's) shows no power: n/a, never a pass by default.
+    pa, pb = a.get("injectedFails"), b.get("injectedFails")
+    positive = None if pa is None or pb is None else pa and pb
+    if positive is not None:
+        ok &= positive
+    unproven = sorted(set(a.get("unprovenPower", [])) | set(b.get("unprovenPower", [])))
+    lines += ["", f"positive control fails the gate adequately on every reachable metric in both runs: "
+              f"{'n/a (no positive control in these runs)' if positive is None else positive}"
+              + (f"; unproven power: {', '.join(unproven)}" if unproven else ""),
+              f"verdict under rule 1: {'pass' if ok else 'FAIL'}"]
     return "\n".join(lines) + "\n", ok
 
 
@@ -274,6 +312,20 @@ def main():
         text, ok = combine(sys.argv[2], sys.argv[3])
         print(text)
         return 0 if ok else 1
+    if len(sys.argv) == 3 and sys.argv[1] == "--reanalyze":
+        # An earlier run's samples, analyzed again by this script; written beside its summary, which is kept.
+        run = Path(sys.argv[2])
+        earlier = json.loads((run / "summary.json").read_text())
+        warmups, pairs = earlier.get("warmups", 2), earlier.get("pairs", 9)
+        quads = [{arm: read(run / "runs" / f"{index:02d}-{arm}.jsonl") for arm in ("B", "C", "B2", "X")}
+                 for index in range(warmups, warmups + pairs)]
+        summary = analyze(quads)
+        summary.update({k: earlier[k] for k in ("platform", "device", "pairs", "warmups", "injectNs", "injectBytes") if k in earlier})
+        (run / "summary.reanalyzed.json").write_text(json.dumps(summary, indent=1))
+        text = markdown(earlier.get("platform", run.name), summary, pairs)
+        (run / "summary.reanalyzed.md").write_text(text)
+        print(text)
+        return 0 if summary["gatePasses"] else 1
     if len(sys.argv) == 3 and sys.argv[1] == "--look":
         text, ok = summarize_look(sys.argv[2])
         Path(sys.argv[2]).with_suffix(".gate.md").write_text(text)
