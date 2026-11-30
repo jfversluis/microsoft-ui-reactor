@@ -14,6 +14,7 @@ on:
       - 'tests/Reactor.Maui.Benchmark/**'
       - 'tests/Reactor.Maui.DeviceTests/**'
       - 'tests/Reactor.Maui.DeviceTests.Shadow/**'
+      - 'tests/Reactor.Maui.ShippingGate/**'
       - 'tests/aot_trim_proof/Reactor.Navigation.AotSmoke/**'
       - 'samples/maui/**'
       - 'Reactor.Maui.slnx'
@@ -109,6 +110,13 @@ jobs:
             [ "$r" = "[$version]" ] || { echo "::error::Microsoft.UI.Reactor.Maui depends on Microsoft.UI.Reactor.Core '$r'; expected '[$version]'."; exit 1; }
           done
           echo "Microsoft.UI.Reactor.Maui depends on Microsoft.UI.Reactor.Core [$version]."
+
+      # Spec 071 §2.14 premise 10, its cheap half: the packed packages consumed by a fresh net11.0 app outside the
+      # repository (no repository props, central versions or feeds; Reactor only from the packed feed).
+      - name: Shipping gate (packed packages, headless consumer)
+        run: |
+          tests/Reactor.Maui.ShippingGate/run.sh pack
+          tests/Reactor.Maui.ShippingGate/run.sh headless
 
       - name: Upload packages
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

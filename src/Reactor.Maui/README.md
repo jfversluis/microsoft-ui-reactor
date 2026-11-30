@@ -130,7 +130,7 @@ and refine them with modifiers. Elements are immutable records, so `with` works 
 | Layout | `VStack`, `HStack`, `Grid`, `FlexLayout`, `AbsoluteLayout`, `ScrollView`, `Border`, `ContentView`, `RefreshView`, `SwipeView` |
 | Lists | `CollectionView`, `CarouselView` (virtualized; each item is its own tree), `IndicatorView` |
 | Pages and navigation | `Page`, `NavigationHost`, `NavigationStack`, `Tabs`, `Flyout`, `Shell` (`TabBar`, `FlyoutItem`, `ShellTab`, `ShellContent`, `ShellMenuItem`) |
-| Composition | `Component<T>()`, `Component<T, TProps>(props)`, `Group`, `Empty`, `Memo`, `ErrorBoundary`, `Context.Provide` |
+| Composition | `Component<T>()`, `Component<T, TProps>(props)`, `Group`, `Empty`, `Memo`, `ErrorBoundary`, `Context.Provide`, `WithStyles` |
 
 Common modifiers: `.Margin()`, `.Padding()`, `.Width()`, `.Height()`, `.Size()`,
 `.HorizontalOptions()`, `.VerticalOptions()`, `.Center()`, `.BackgroundColor()`, `.Opacity()`,
@@ -861,35 +861,42 @@ brush background render as Controls views on the direct renderer.
 
 **Theme values.** `AppThemeValue.Of(light, dark)` gives a property one value per theme. Pass it to
 `.TextColor`, `.BackgroundColor`, `.Background`, `.Fill` or `.Stroke`, or to `.Themed(LookProperties.…, value)`
-for any other look property. When the app's theme changes, Reactor writes the new values in the same frame
-as MAUI's own `AppThemeBinding`s, without re-rendering your components:
+for any other look property (or `.Themed(LookProperties.…, light, dark)`). When the app's theme changes, Reactor
+writes the new values in the same frame as MAUI's own `AppThemeBinding`s, without re-rendering your components:
 
 ```csharp
 static readonly AppThemeValue<Color> Ink = AppThemeValue.Of(Colors.Black, Colors.White);
 
 Label("Hello").TextColor(Ink)
 Border(content).Themed(LookProperties.View.Opacity, AppThemeValue.Of(1.0, 0.8))
+Label("Title").Themed(LookProperties.Text.FontSize, 14, 16)
 ```
 
 A literal always wins: `.TextColor(Colors.Red)` on the same element hides the binding, whichever came first.
 
-**Styles.** `ElementStyles` holds one style per element type, written as an element whose set values are the
-style's, with an optional `Disabled` variant that applies while the view is disabled (its own `IsEnabled` or
-an ancestor's, MAUI's included). `WithStyles(styles, child)` scopes it; an inner scope overrides an outer one
-type by type, and anything the element declares wins over both:
+**Styles.** `ElementStyles` holds one style per exact element type, written as an element of that type whose set
+look properties are the style's, with an optional `Disabled` variant that applies while the view is disabled
+(its own `IsEnabled` or an ancestor's, MAUI's included). Only look properties are read from a style: its text,
+values, callbacks and children are ignored. `WithStyles(styles, child)` scopes it; an inner scope overrides an
+outer one type by type. What the element declares wins over the style, except while the view is disabled: then
+the `Disabled` variant wins over the declaration too, as a XAML `Disabled` visual state does in MAUI.
 
 ```csharp
-var styles = ElementStyles.Empty
+static readonly ElementStyles Styles = ElementStyles.Empty
     .Add(Label("").FontSize(15).TextColor(Ink))
     .Add(Button("").BackgroundColor(Colors.SteelBlue), disabled: Button("").BackgroundColor(Colors.Gray));
 
-WithStyles(styles, VStack(Label("Settings"), Button("Save", save).IsEnabled(canSave)))
+WithStyles(Styles, VStack(Label("Settings"), Button("Save", save).IsEnabled(canSave)))
 ```
 
+Styles compare by value (their types and style elements), so styles built inside `Render` restyle nothing when
+they come out equal; building and comparing them still costs an allocation and a record comparison per entry on
+every render, so keep styles that don't change in a `static readonly` field, as above.
+
 Styles work on both renderers, direct views included. On the direct renderer, whether a view is direct is
-decided from every state it can reach (both themes, normal and disabled): a setting that needs a Controls view
-(a shadow, `.StyleClass`, …) in any of them makes it a Controls view, so a theme switch or disabling never
-changes its kind. A later change to the element or the styles that does is a new view, as if declared anew.
+decided from every state it can reach (both themes, normal and disabled): a look property that needs a Controls
+view (a brush `Background`, a `Shadow` or `Clip`, or a label's `LineBreakMode`, `MaxLines`, `TextTransform` or
+`TextType`) in any of them makes it a Controls view, so a theme switch or disabling never changes its kind. A later change to the element or the styles that does is a new view, as if declared anew.
 `IsEnabled` in a `Disabled` variant is ignored and reported. A layout's spacing distinguishes an explicit 0
 (declared) from unset (a style or MAUI's default fills it).
 
@@ -897,8 +904,10 @@ changes its kind. A later change to the element or the styles that does is a new
 inherits `IsEnabled` and input transparency from its parents, Controls or direct, as MAUI does.
 
 **Fonts.** Register fonts with `ConfigureFonts` and use the alias (or the file name) as the `FontFamily`.
-A family that resolves to nothing, or a bold or italic trait the family can't show, is reported once instead
-of silently falling back (on Android below 14, reported as suspected).
+A family that resolves to nothing is reported once instead of silently falling back: definitely on iOS and Mac
+Catalyst, as "suspected" on Android 14 and later (from the view's resolved typeface), and not at all below
+Android 14. A bold or italic trait a single-face family can't show is reported on iOS and Mac Catalyst only
+(Android synthesizes it).
 
 **Android's default colors.** Android computes some defaults (a label's text color, a button's text color and
 tint) from the theme when a view is created and doesn't update them when the theme changes. After a theme

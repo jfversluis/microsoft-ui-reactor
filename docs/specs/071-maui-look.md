@@ -896,32 +896,42 @@ public static BorderElement Stroke(this BorderElement element, AppThemeValue<Col
 public static T Fill<T>(this T shape, AppThemeValue<Color> color) where T : ShapeElement;
 public static T Stroke<T>(this T shape, AppThemeValue<Color> color, double? thickness = null) where T : ShapeElement;
 
-// Every other property, pages and Shell included:
+// Every other property, pages and Shell included (all on public static class ThemedModifiers):
 public static TElement Themed<TElement, TOwner, TValue>(this TElement element,
     LookProperty<TOwner, TValue> property, AppThemeValue<TValue> value) where TElement : TOwner where TOwner : Element;
 // e.g. Entry(text, setText).Themed(LookProperties.Entry.PlaceholderColor, AppThemeValue.Of(Gray200, Gray500))
+// The two values directly; the descriptor fixes the value type, so .Themed(LookProperties.Text.FontSize, 14, 16) binds doubles:
+public static TElement Themed<TElement, TOwner, TValue>(this TElement element,
+    LookProperty<TOwner, TValue> property, TValue light, TValue dark) where TElement : TOwner where TOwner : Element;
 
 // On the renderer's Element base (namespace Microsoft.UI.Reactor.Core), WinUI's name:
 public IReadOnlyDictionary<LookProperty, object>? ThemeBindings { get; }   // value: the boxed AppThemeValue<T>; set only through the methods above
 
-/// <summary>Implicit styles for Reactor elements, by exact element type.</summary>
-public sealed class ElementStyles
+/// <summary>
+/// Implicit styles for Reactor elements, by exact element type. Equal by value: the same types, with equal style and
+/// variant records (review A1).
+/// </summary>
+public sealed class ElementStyles : IEquatable<ElementStyles>
 {
     public static ElementStyles Empty { get; }
 
     /// <summary>
     /// <paramref name="style"/>'s set look properties and theme bindings become the type's defaults;
     /// <paramref name="disabled"/>'s apply while the element is effectively disabled (§2.8; a disabled
-    /// variant can't set IsEnabled). Replaces an earlier entry for the type.
+    /// variant can't set IsEnabled). Replaces an earlier entry for the type. Throws ArgumentException when
+    /// TElement is abstract, or style or disabled is of a derived type (the exact-type rule, review A2).
     /// </summary>
     public ElementStyles Add<TElement>(TElement style, TElement? disabled = null) where TElement : ViewElement;
 
     /// <summary>Returns styles without an entry for <typeparamref name="TElement"/> (the type then falls through to an outer scope).</summary>
     public ElementStyles Remove<TElement>() where TElement : ViewElement;
+
+    public bool Equals(ElementStyles? other);   // and Equals(object), GetHashCode()
 }
 
 // Provides styles to a subtree; nested scopes fall through per type (§2.7). A composition primitive, beside ErrorBoundary:
-public static Element WithStyles(ElementStyles styles, Element? child);
+public sealed record StylesElement(ElementStyles Styles, Element? Child) : Element;
+public static StylesElement WithStyles(ElementStyles styles, Element? child);
 
 // Android's theme-derived defaults (§2.9). Read once, when the first root mounts; setting it later throws.
 public static class ReactorTheme { public static bool ResolveAndroidDefaults { get; set; } = true; }
@@ -939,8 +949,9 @@ public static class ReactorVisualTree
 }
 ```
 
-**New public API in 4d-1.** `AppThemeValue<T>`, `AppThemeValue`, `LookProperty`/`LookProperties`, the `.Themed`
-and typed theme overloads, `ElementStyles`, `WithStyles`, `ReactorTheme` and `ReactorVisualTree`. The MAUI package
+**New public API in 4d-1.** `AppThemeValue<T>`, `AppThemeValue`, `LookProperty`/`LookProperties`, `ThemedModifiers`
+(both `.Themed` overloads and the typed theme overloads), `Element.ThemeBindings`, `ElementStyles` (with its value
+equality), `StylesElement`, `WithStyles`, `ReactorTheme` and `ReactorVisualTree`. The MAUI package
 has no generated API index yet; these are its listed public additions, and the README's API section gains them.
 WinUI's `skills/reactor.api.txt` is unchanged, byte for byte.
 
@@ -1083,14 +1094,14 @@ static LabelElement Headline(this LabelElement l) => l.FontSize(32).FontFamily("
 3. **Resolved once per scope.** A scope node keeps a resolved table, its entries over its outer scope's
    resolved table, computed when the scope mounts or its styles change, never per render. A host finds its
    scope through a pointer fixed at creation (like `NearestProvider`) and reads its type's entry in O(1). A
-   render with the same `ElementStyles` instance does nothing.
+   render with an equal `ElementStyles` (the same instance, or one equal by value, review A1) does nothing.
 4. **Membership (review E6).** Every host below a scope is a member of that scope, by exact element type,
    whether or not it currently has an entry, bindings, a variant or a default: membership is about who a
    restyle may reach, the theme set (§2.5 rule 7) about who a theme switch must reach. A host joins its
    nearest scope at mount and leaves at unmount.
-5. **Restyling without rendering.** A scope rendered with a different `ElementStyles` instance recomputes its
+5. **Restyling without rendering.** A scope rendered with an `ElementStyles` not equal to its last recomputes its
    resolved table and its inner scopes', then runs a style pass over the members of each type whose resolved
-   entry changed (by reference), beneath skipped components too: look patches for the properties the old or
+   entry changed (by value; an equal entry is kept, review A1), beneath skipped components too: look patches for the properties the old or
    new entry names (an entry removed writes the declaration's values or unset). Empty → a literal `Label`
    style → Empty reaches labels that never had a binding. No component renders. A member whose new applied
    element needs a capability its view lacks is routed through the ordinary path (§2.11).
@@ -2069,7 +2080,9 @@ type moved to the shared core.
     (one element copy per styled or themed host per render, none for an unstyled one, none when nothing that
     decides it changed) rather than within 10% of the literal tree.
 14. **The single-copy projection** fills one private copy per host through the descriptors' init-setter accessors
-    (generated `LookAccessors`, `UnsafeAccessor`), verified on CoreCLR and on Mono (Mac Catalyst, iOS, Android).
+    (`LookAccessors`, `UnsafeAccessor`; hand-maintained, not generated: `LookInventoryTests` checks every descriptor's
+    writer, review D6), verified on CoreCLR and on Mono (Mac Catalyst, iOS, Android). Since review L2 a descriptor's
+    `Set` (the tests' and the census's) is a clone written through the same in-place writer.
     A host's `ViewModifiers` copy is counted apart (`Look.ModifierCopies`), also at most one per host per render.
     A direct host under a disabled or transparent parent gets its effective values as assignments, so it takes
     the same single copy.

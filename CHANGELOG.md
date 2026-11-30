@@ -125,10 +125,11 @@ Conventions for contributors:
   `PositionChanged`, as before.
   Theme values, styles and fonts (spec 071 §2): `AppThemeValue.Of(light, dark)` binds a property per
   theme through the common modifiers (`.TextColor`, `.BackgroundColor`, `.Background`, `.Fill`,
-  `.Stroke`) or `.Themed(LookProperties.…, value)`, and is applied on MAUI's theme change in MAUI's
-  frame without re-rendering; a declared literal always wins. `ElementStyles` (per element type, with
-  an optional `Disabled` variant) scoped by `WithStyles(styles, child)` style both renderers' views,
-  direct views included. The direct renderer now inherits `IsEnabled` and input transparency from its
+  `.Stroke`) or `.Themed(LookProperties.…, value)` (or `.Themed(property, light, dark)`), and is applied
+  on MAUI's theme change in MAUI's frame without re-rendering; a declared literal always wins.
+  `ElementStyles` (per exact element type, with an optional `Disabled` variant that wins while the view
+  is disabled; equal by value, so styles built inside `Render` restyle nothing) scoped by
+  `WithStyles(styles, child)` style both renderers' views, direct views included. The direct renderer now inherits `IsEnabled` and input transparency from its
   parents; its Controls layouts are stock MAUI types (no subclass), so XAML implicit and class styles
   reach them as in plain MAUI; and it represents a direct view placed in a Controls layout by a
   logical-only bridge: managed visual-tree tools see the bridge, and `ReactorVisualTree.Resolve` maps

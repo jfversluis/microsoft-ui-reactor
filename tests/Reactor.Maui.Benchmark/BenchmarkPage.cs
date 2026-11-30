@@ -41,11 +41,10 @@ public sealed class BenchmarkPage : ContentPage
 
     public BenchmarkPage()
     {
-        // The projection's injected overhead (a candidate-only test switch), set before Reactor's engine initializes.
-        if (Environment.GetEnvironmentVariable("REACTOR_BENCH_INJECT_NS") is { Length: > 0 } inject)
-            AppContext.SetData("Microsoft.UI.Reactor.Maui.Bench.InjectProjectionNanoseconds", inject);
-        if (Environment.GetEnvironmentVariable("REACTOR_BENCH_INJECT_BYTES") is { Length: > 0 } injectBytes)
-            AppContext.SetData("Microsoft.UI.Reactor.Maui.Bench.InjectProjectionBytes", injectBytes);
+        // The projection's injected overhead (a candidate-only test switch, internal to Reactor), set before any render.
+        long.TryParse(Environment.GetEnvironmentVariable("REACTOR_BENCH_INJECT_NS"), out var injectNs);
+        int.TryParse(Environment.GetEnvironmentVariable("REACTOR_BENCH_INJECT_BYTES"), out var injectBytes);
+        Microsoft.UI.Reactor.Hosting.ReactorRoot.InjectProjectionCost(injectNs, injectBytes);
         Content = new Grid
         {
             RowDefinitions = [new RowDefinition(GridLength.Auto), new RowDefinition(GridLength.Star)],

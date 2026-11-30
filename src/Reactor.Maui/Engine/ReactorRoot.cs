@@ -1257,25 +1257,32 @@ public sealed class ReactorRoot
     // The source this tree subscribed to; the app's current one before the first render.
     private ThemeSource Theme => TopRoot._themeSource ?? ThemeSource.Current;
 
-    /// <summary>
-    /// A benchmark's test switches (spec 071 §2.14 premise 6): extra work and allocation in every projection, so the
-    /// performance gate's power can be shown. Read once from the <c>AppContext</c> data the benchmark app sets; zero
-    /// in every app.
-    /// </summary>
-    private static readonly long InjectedProjectionTicks =
-        AppContext.GetData("Microsoft.UI.Reactor.Maui.Bench.InjectProjectionNanoseconds") is string value && long.TryParse(value, out var nanoseconds)
-            ? nanoseconds * System.Diagnostics.Stopwatch.Frequency / 1_000_000_000
-            : 0;
+    // The benchmark's test switch (spec 071 §2.14 premise 6): extra work and allocation in every projection, so the
+    // performance gate's power can be shown. Set only by the benchmark, through InternalsVisibleTo, before it renders;
+    // zero in every app, and nothing an app's configuration or environment reaches.
+    private static long s_injectedTicks;
+    private static int s_injectedBytes;
+    private static bool s_injected;
 
-    private static readonly int InjectedProjectionBytes =
-        AppContext.GetData("Microsoft.UI.Reactor.Maui.Bench.InjectProjectionBytes") is string value && int.TryParse(value, out var bytes) ? bytes : 0;
+    private const long MaxInjectedNanoseconds = 1_000_000;
+    private const int MaxInjectedBytes = 64 * 1024;
 
-    private static readonly bool Injected = InjectedProjectionTicks != 0 || InjectedProjectionBytes != 0;
+    /// <summary>Sets the benchmark's injected projection cost, clamped to 1 ms and 64 KiB per projection.</summary>
+    internal static void InjectProjectionCost(long nanoseconds, int bytes)
+    {
+        nanoseconds = Math.Clamp(nanoseconds, 0, MaxInjectedNanoseconds);
+        s_injectedTicks = checked(nanoseconds * System.Diagnostics.Stopwatch.Frequency / 1_000_000_000);
+        s_injectedBytes = Math.Clamp(bytes, 0, MaxInjectedBytes);
+        s_injected = s_injectedTicks != 0 || s_injectedBytes != 0;
+    }
+
+    /// <summary>The injected cost in stopwatch ticks and bytes; for tests.</summary>
+    internal static (long Ticks, int Bytes) InjectedProjectionForTests => (s_injectedTicks, s_injectedBytes);
 
     private static void SpinInjected()
     {
-        if (InjectedProjectionBytes > 0) GC.KeepAlive(new byte[InjectedProjectionBytes]);
-        var until = System.Diagnostics.Stopwatch.GetTimestamp() + InjectedProjectionTicks;
+        if (s_injectedBytes > 0) GC.KeepAlive(new byte[s_injectedBytes]);
+        var until = System.Diagnostics.Stopwatch.GetTimestamp() + s_injectedTicks;
         while (System.Diagnostics.Stopwatch.GetTimestamp() < until) { }
     }
 
@@ -1355,7 +1362,7 @@ public sealed class ReactorRoot
     /// </summary>
     private Element Project(Node node, Element declared, bool? knownDisabled = null)
     {
-        if (Injected) SpinInjected();
+        if (s_injected) SpinInjected();
         var entry = node.NearestScope?.Scope!.For(declared.GetType());
         var direct = declared is ViewElement && (node.NativeIsDirect || (node.Native is null && node.Handler!.HasBackendChoice && node.DirectBackend));
         if (entry is null && declared.ThemeBindings is null && ProjectUnstyled(node, declared, direct)) return declared;

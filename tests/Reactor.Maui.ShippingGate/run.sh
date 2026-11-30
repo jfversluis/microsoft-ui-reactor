@@ -59,6 +59,16 @@ EOF
   <disabledPackageSources>
     <clear />
   </disabledPackageSources>
+  <!-- Reactor's packages come only from the packed feed, everything else only from upstream: an upstream package of
+       the same id can never stand in for the build under test. -->
+  <packageSourceMapping>
+    <packageSource key="reactor-ship">
+      <package pattern="Microsoft.UI.Reactor.*" />
+    </packageSource>
+    <packageSource key="upstream">
+      <package pattern="*" />
+    </packageSource>
+  </packageSourceMapping>
 </configuration>
 EOF
   echo "$dir"

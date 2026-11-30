@@ -131,4 +131,43 @@ public sealed class ProjectionCopyTests : IDisposable
         var styled = Host(direct).Render(Tree(0, styled: true));
         Assert.Equal(Rows, Hosts(styled).Count(node => node.HasLook));
     }
+
+    // ── PR review S1: the benchmark's injection is an internal switch, clamped ─────────────────────────────────────
+
+    [Fact]
+    public void TheBenchmarksInjection_IsSetOnlyInternally_AndClamped()
+    {
+        try
+        {
+            // An app's configuration can't reach it.
+            AppContext.SetData("Microsoft.UI.Reactor.Maui.Bench.InjectProjectionNanoseconds", "100000");
+            AppContext.SetData("Microsoft.UI.Reactor.Maui.Bench.InjectProjectionBytes", "4096");
+            Host(false).Render(Label("a").TextColor(Themed));
+            Assert.Equal((0L, 0), ReactorRoot.InjectedProjectionForTests);
+
+            ReactorRoot.InjectProjectionCost(-5, -5);
+            Assert.Equal((0L, 0), ReactorRoot.InjectedProjectionForTests);
+            ReactorRoot.InjectProjectionCost(long.MaxValue, int.MaxValue);
+            Assert.Equal((System.Diagnostics.Stopwatch.Frequency / 1_000, 64 * 1024), ReactorRoot.InjectedProjectionForTests);
+
+            // Positive control: the injected bytes are allocated by every projection.
+            ReactorRoot.InjectProjectionCost(0, 8192);
+            static long Mount()
+            {
+                var before = GC.GetAllocatedBytesForCurrentThread();
+                Host(false).Render(Label("a").TextColor(Themed));
+                return GC.GetAllocatedBytesForCurrentThread() - before;
+            }
+            var injected = Mount();
+            ReactorRoot.InjectProjectionCost(0, 0);
+            Mount();
+            Assert.True(injected - Mount() >= 8192, $"{injected} B");
+        }
+        finally
+        {
+            AppContext.SetData("Microsoft.UI.Reactor.Maui.Bench.InjectProjectionNanoseconds", null);
+            AppContext.SetData("Microsoft.UI.Reactor.Maui.Bench.InjectProjectionBytes", null);
+            ReactorRoot.InjectProjectionCost(0, 0);
+        }
+    }
 }
