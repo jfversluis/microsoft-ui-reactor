@@ -19,7 +19,17 @@ internal static class BenchTiming
     /// One measurement; <paramref name="First"/> says whether it ran first in its interleaved pair;
     /// <paramref name="Collections"/> counts the collections inside the timed region.
     /// </summary>
-    public sealed record Sample(double RenderMs, double LayoutMs, long AllocatedBytes, long RenderAllocatedBytes = 0, bool? First = null, int Collections = 0);
+    public sealed record Sample(double RenderMs, double LayoutMs, long AllocatedBytes, long RenderAllocatedBytes = 0, bool? First = null, int Collections = 0)
+    {
+        /// <summary>Of <see cref="Collections"/>, those inside the layout's timer (the rest were in the render's).</summary>
+        public int LayoutCollections { get; init; }
+
+        /// <summary>Every repeat's layout, before <see cref="Fastest"/> kept the smallest (a diagnostic).</summary>
+        public IReadOnlyList<double> LayoutRepeats { get; init; } = [];
+
+        /// <summary>The collections in each repeat's render, in <see cref="LayoutRepeats"/>' order (a diagnostic).</summary>
+        public IReadOnlyList<int> RenderCollectionRepeats { get; init; } = [];
+    }
 
     /// <summary>How many settles the look leg repeated because its no-GC region ended during one (reported).</summary>
     public static int RegionRetries;
@@ -80,10 +90,41 @@ internal static class BenchTiming
         render();
         var rendered = Stopwatch.GetTimestamp();
         var renderAllocated = GC.GetAllocatedBytesForCurrentThread() - allocated;
+        var renderCollections = GC.CollectionCount(0) - collections;
+        var layoutStart = rendered;
+        if (noCollections)
+        {
+            // The layout's settle (spec 071 §2.18.6, REACTOR_BENCH_MODE=gapprobe), untimed and in every arm. On Android a
+            // collection's aftermath (its Java bridge work) runs on for up to about a second, and the region doesn't hold
+            // there (minor collections still happen inside it), so whether the render collected, which differs between
+            // arms through the collector's heuristics, set the layout's speed: 50 or 200 ms on the same tree. A
+            // collection, then a wait of a second for its aftermath, then a new region (its own small collection) and
+            // half a second for that one's, with the UI thread blocked throughout (no native layout pass runs before the
+            // timed one), then a 100 ms spin (after an idle wait the next layout is slower) lays out the same tree within
+            // a few percent whatever the render collected, and with no collection inside the layout.
+            if (region && System.Runtime.GCSettings.LatencyMode == System.Runtime.GCLatencyMode.NoGCRegion) GC.EndNoGCRegion();
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+            Thread.Sleep(1000);
+            region = GC.TryStartNoGCRegion(NoGcBudget);
+            Thread.Sleep(500);
+            var spin = Stopwatch.GetTimestamp();
+            while (Stopwatch.GetElapsedTime(spin).TotalMilliseconds < 100) { }
+            layoutStart = Stopwatch.GetTimestamp();
+        }
+        var layoutCollectionsBefore = GC.CollectionCount(0);
+        var layoutAllocated = GC.GetAllocatedBytesForCurrentThread();
         Layout(host, bounds);
         var laidOut = Stopwatch.GetTimestamp();
-        var sample = new Sample(Stopwatch.GetElapsedTime(start, rendered).TotalMilliseconds, Stopwatch.GetElapsedTime(rendered, laidOut).TotalMilliseconds,
-            GC.GetAllocatedBytesForCurrentThread() - allocated, renderAllocated, Collections: GC.CollectionCount(0) - collections);
+        var layoutMs = Stopwatch.GetElapsedTime(layoutStart, laidOut).TotalMilliseconds;
+        var sample = new Sample(Stopwatch.GetElapsedTime(start, rendered).TotalMilliseconds, layoutMs,
+            renderAllocated + GC.GetAllocatedBytesForCurrentThread() - layoutAllocated, renderAllocated,
+            Collections: renderCollections + GC.CollectionCount(0) - layoutCollectionsBefore)
+        {
+            LayoutCollections = GC.CollectionCount(0) - layoutCollectionsBefore,
+            LayoutRepeats = [layoutMs],
+            RenderCollectionRepeats = [renderCollections],
+        };
         if (region && System.Runtime.GCSettings.LatencyMode == System.Runtime.GCLatencyMode.NoGCRegion) GC.EndNoGCRegion();
         return sample;
     }
@@ -101,6 +142,9 @@ internal static class BenchTiming
         AllocatedBytes = Math.Min(best.AllocatedBytes, next.AllocatedBytes),
         RenderAllocatedBytes = Math.Min(best.RenderAllocatedBytes, next.RenderAllocatedBytes),
         Collections = Math.Max(best.Collections, next.Collections),
+        LayoutCollections = Math.Max(best.LayoutCollections, next.LayoutCollections),
+        LayoutRepeats = [.. best.LayoutRepeats, .. next.LayoutRepeats],
+        RenderCollectionRepeats = [.. best.RenderCollectionRepeats, .. next.RenderCollectionRepeats],
     };
 
     public static double Median(IEnumerable<double> values)
@@ -116,6 +160,8 @@ internal static class BenchTiming
         allocatedKB = Balanced(samples, s => s.AllocatedBytes) / 1024,
         renderAllocatedKB = Balanced(samples, s => s.RenderAllocatedBytes) / 1024,
         collections = samples.Sum(s => s.Collections),
+        layoutCollections = samples.Sum(s => s.LayoutCollections),
+        diagnostics = samples.Select(s => $"gc{s.Collections - s.LayoutCollections}/{s.LayoutCollections} layouts {string.Join(",", s.LayoutRepeats.Select((l, i) => $"{l:F1}r{(i < s.RenderCollectionRepeats.Count ? s.RenderCollectionRepeats[i] : -1)}"))}").ToArray(),
         samples = samples.Select(s => $"{(s.First switch { true => "1:", false => "2:", null => "" })}{s.RenderMs:F1}+{s.LayoutMs:F1}/{s.AllocatedBytes / 1024}KB").ToArray(),
     };
 

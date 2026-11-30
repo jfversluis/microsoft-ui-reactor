@@ -2,7 +2,7 @@
 """Spec 071 §2.14 premise 6 (i): the paired, noise-calibrated gate between a baseline build and the candidate.
 
     tests/Reactor.Maui.Benchmark/paired.py <platform> [device] --baseline <worktree> [--pairs 9] [--warmups 2]
-        [--inject-ns 100000] [--inject-bytes 3072]
+        [--inject-ns 200000] [--inject-bytes 3072]
 
 Builds the baseline worktree's benchmark under its own application id and this tree's, then launches them
 (without rebuilding) in rotated quadruplets of the four arms
@@ -213,8 +213,8 @@ def summarize_look(path):
             retries = record.get("regionRetries", retries)
     rows = []
     lines = [f"# {Path(path).stem}: premise 6 (ii) and (iii)", "",
-             f"Render bound: overhead ≤ max(10%, 0.5 µs × {hosts} styled hosts = {hosts * 0.0005:.2f} ms), render and layout timed "
-             "without collections (a no-GC region). Allocations are "
+             f"Render bound: overhead ≤ max(10%, 0.5 µs × {hosts} styled hosts = {hosts * 0.0005:.2f} ms), the render timed "
+             "in a no-GC region, the layout after an untimed collection and wait (since review 11's layout finding). Allocations are "
              "each arm's floor (its minimum: the samples carry additive steps, see analyze).", "",
              "| registry/scenario | render | per host | layout | allocations (residual) | render within bound | layout within bound | literal2 vs literal (control: render, layout) |",
              "|---|---|---|---|---|---|---|---|"]
@@ -350,7 +350,7 @@ def main():
     parser.add_argument("--inner-warmup", type=int, default=1)
     parser.add_argument("--inner-measured", type=int, default=1)
     parser.add_argument("--short-repeat", type=int, default=3)
-    parser.add_argument("--inject-ns", type=int, default=100000)
+    parser.add_argument("--inject-ns", type=int, default=200000)
     parser.add_argument("--inject-bytes", type=int, default=3072)
     parser.add_argument("--analyze-only", action="store_true")
     args = parser.parse_args()
