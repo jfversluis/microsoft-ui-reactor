@@ -904,7 +904,6 @@ public static partial class Fixtures
         var app = Application.Current!;
         try
         {
-            var defaults = AndroidDefaults.Current!;
             Rgba ButtonReference(IView view)
             {
                 using var reference = new Microsoft.Maui.Platform.MauiMaterialButton(view.Handler!.MauiContext!.Context!);
@@ -921,6 +920,8 @@ public static partial class Fixtures
             c.Show(A(false), registry);
             var a = await Loaded<IView>(c, "hook-a");
             Check(direct ? a is DirectView : a is MauiButton, "the registry's button");
+            // Started by the first root (this fixture's, when it runs alone).
+            var defaults = AndroidDefaults.Current!;
             var writes = defaults.Writes;
             app.UserAppTheme = AppTheme.Dark;
             await c.Settle(500);
@@ -967,10 +968,13 @@ public static partial class Fixtures
             var goneHandler = gone.Handler!;
             c.Render(C(false));
             Check(!defaults.IsRegistered(gone), "(c) unregistered at unmount");
-            Note($"(c) the unmounted view's handler still maps it: {goneHandler.VirtualView is not null}");
-            if (!direct) Check(goneHandler.VirtualView is not null, "(c) a loaded Controls view stays connected until it unloads, so the mapping is real");
+            // Reactor disconnects a removed view's handlers when it unloads; on Android that is at once, so MAUI can't map
+            // the view again and the real path is unavailable: the hook's own guard is driven with the captured handler.
+            var connected = goneHandler.VirtualView is not null;
+            Note($"(c) the unmounted view's handler still maps it: {connected}");
             var before = defaults.Writes;
-            goneHandler.UpdateValue(nameof(ITextStyle.TextColor));
+            if (connected) goneHandler.UpdateValue(nameof(ITextStyle.TextColor));
+            else defaults.OnMapped(goneHandler, gone, DefaultKey.ButtonText);
             Equal(before, defaults.Writes, "(c) nothing written to an unmounted view");
             p.Handler!.UpdateValue(nameof(ITextStyle.TextColor));
             Check(defaults.Writes > before, "(c) the same mapping on a mounted view repairs (positive control)");
@@ -995,6 +999,9 @@ public static partial class Fixtures
         LookReports.ResetForTests();
         FontEvidence.ResetForTests(null);
         LookReports.Observer = (operation, message) => { if (operation == "FontFamily") reports.Add(message); };
+        var decisions = new List<string>();
+        FontEvidence.DecidedForTests = (family, resolved) => decisions.Add($"{family}→{resolved ?? "null"}");
+        var deferredBefore = FontEvidence.DeferredForTests;
         static int FontWarnings() => CapturedLogs.Lines.Count(l => l.Contains("font", StringComparison.OrdinalIgnoreCase) && !l.Contains("ReactorLook", StringComparison.Ordinal));
         try
         {
@@ -1025,6 +1032,9 @@ public static partial class Fixtures
             var fileName = c.ById<IView>("font-1");
             var plainDefault = c.ById<IView>("font-default");
             var reactorWarnings = FontWarnings();
+            var missing = c.ById<IView>($"font-{families.Length - 1}");
+            Note($"decisions [{string.Join(", ", decisions)}], deferred {FontEvidence.DeferredForTests - deferredBefore}");
+            Note($"the missing family's view: {missing.GetType().Name}, platform {missing.Handler?.PlatformView?.GetType().Name}, font {LookPlatform.Font(missing)}");
             Note($"alias {LookPlatform.Font(alias)} ({LookPlatform.TextWidth(alias, "Registered alias"):0.0}), file name {LookPlatform.Font(fileName)}, default {LookPlatform.Font(plainDefault)} ({LookPlatform.TextWidth(plainDefault, "Registered alias"):0.0}); reports [{string.Join(" | ", reports)}]; MAUI font warnings: plain {plainWarnings}, Reactor {reactorWarnings}");
             // The face, by name (Open Sans and the system face measure almost alike on some strings: 102.3 vs 102.2 on iOS).
             Check(LookPlatform.Font(alias) != LookPlatform.Font(plainDefault), "the registered alias renders its face");

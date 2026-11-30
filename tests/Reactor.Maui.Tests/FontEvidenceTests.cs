@@ -215,6 +215,24 @@ public sealed class FontEvidenceTests : IDisposable
         public bool LacksTrait(object platformView, FontAttributes trait) => false;
     }
 
+    // A handler assigned before its platform view exists (MAUI assigns a direct view's handler mid-setup).
+    private sealed class LateConnected : IViewHandler
+    {
+        public object? PlatformView { get; set; }
+        public bool HasContainer { get; set; }
+        public object? ContainerView => null;
+        public IView? VirtualView => null;
+        public IMauiContext? MauiContext => null;
+        IElement? IElementHandler.VirtualView => null;
+        public void DisconnectHandler() { }
+        public Size GetDesiredSize(double widthConstraint, double heightConstraint) => Size.Zero;
+        public void Invoke(string command, object? args = null) { }
+        public void PlatformArrange(Rect frame) { }
+        public void SetMauiContext(IMauiContext mauiContext) { }
+        public void SetVirtualView(IElement view) { }
+        public void UpdateValue(string property) { }
+    }
+
     [Theory]
     [MemberData(nameof(Registries))]
     public void AViewConnectedBeforeItsMappings_IsDecidedAfterThem(bool direct)
@@ -227,8 +245,10 @@ public sealed class FontEvidenceTests : IDisposable
         try
         {
             var view = Mounted("Missing");
-            // MAUI connects the handler, then maps the font, then the deferred decision runs.
-            Connect(view);
+            // MAUI assigns the handler, then creates the platform view and maps the font; the deferred decision runs after.
+            var handler = new LateConnected();
+            view.Handler = handler;
+            handler.PlatformView = new object();
             fonts.Mapped = true;
             while (deferred.TryDequeue(out var work)) work();
             Assert.Contains("probably fell back", Assert.Single(_reports));

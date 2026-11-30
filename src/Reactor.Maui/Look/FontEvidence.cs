@@ -143,6 +143,7 @@ internal static class FontEvidence
             {
                 var normalized = Normalize(family);
                 var resolved = platform.ResolvedSystemFamily(platformView);
+                DecidedForTests?.Invoke(family, resolved);
                 var fallback = resolved is not null && !string.Equals(Normalize(resolved), normalized, StringComparison.Ordinal)
                     && IsSystemAlias(Normalize(resolved));
                 Classified[key] = fallback ? FontClass.SuspectedFallback : FontClass.SystemFamily;
@@ -199,16 +200,21 @@ internal static class FontEvidence
     }
 
     /// <summary>
-    /// Runs a decision after the handler that just connected has mapped the view: a handler is assigned before MAUI maps
-    /// its properties (a direct view raises its change there, before its font is mapped), so the decision is posted to
+    /// Runs a decision after the handler that just connected has set up the view: MAUI assigns a handler before it creates
+    /// the platform view and maps the properties (a direct view raises its change there), so the decision is posted to
     /// the UI thread's dispatcher; at once where there is none (headless). A seam for tests.
     /// </summary>
     internal static Action<Action>? AfterMappings { get; set; }
 
+    /// <summary>Called with a family and the platform view's resolved family when a decision reads it; for device diagnostics.</summary>
+    internal static Action<string, string?>? DecidedForTests { get; set; }
+
+    internal static int DeferredForTests;
+
     private static void Deferred(Action work)
     {
         if (AfterMappings is { } defer) defer(work);
-        else if (Microsoft.Maui.Dispatching.Dispatcher.GetForCurrentThread() is { } dispatcher) dispatcher.Dispatch(work);
+        else if (Microsoft.Maui.Dispatching.Dispatcher.GetForCurrentThread() is { } dispatcher) { DeferredForTests++; dispatcher.Dispatch(work); }
         else work();
     }
 
@@ -225,18 +231,19 @@ internal static class FontEvidence
             case VisualElement controls:
                 void OnControls(object? sender, EventArgs e)
                 {
-                    if (controls.Handler?.PlatformView is not { } connected) return;
+                    if (controls.Handler is null) return;
                     controls.HandlerChanged -= OnControls;
-                    Deferred(() => action(connected));
+                    Deferred(() => { if (controls.Handler?.PlatformView is { } connected) action(connected); });
                 }
                 controls.HandlerChanged += OnControls;
                 break;
             case DirectView direct:
                 void OnDirect()
                 {
-                    if (direct.Handler?.PlatformView is not { } connected) return;
+                    // Assigned mid-setup: the platform view and the mappings come after, so both are read once it ends.
+                    if (direct.Handler is null) return;
                     direct.HandlerChanged -= OnDirect;
-                    Deferred(() => action(connected));
+                    Deferred(() => { if (direct.Handler?.PlatformView is { } connected) action(connected); });
                 }
                 direct.HandlerChanged += OnDirect;
                 break;
