@@ -56,23 +56,32 @@ public static class ChildrenStrategy
     /// Reorders <paramref name="actual"/> into <paramref name="desired"/> by reference,
     /// moving only what changed so retained native children are never recreated.
     /// </summary>
-    internal static void SyncList<TChild>(IList<TChild> actual, IReadOnlyList<object> desired) where TChild : class
+    internal static void SyncList<TChild>(IList<TChild> actual, IReadOnlyList<object> desired) where TChild : class =>
+        SyncList(new ListAdapter<TChild>(actual), desired);
+
+    /// <summary>
+    /// <see cref="SyncList{TChild}(IList{TChild}, IReadOnlyList{object})"/> over any child list: a removal and an insertion
+    /// go through <paramref name="actual"/>, so a list that keeps more than its children in step (a layout's logical
+    /// children and bridges, spec 071 §2.11.1) moves them with the same algorithm. A struct, so each list's adapter is
+    /// specialized rather than dispatched.
+    /// </summary>
+    internal static void SyncList<TList>(TList actual, IReadOnlyList<object> desired) where TList : struct, IChildListAdapter
     {
         if (actual.Count > 0)
         {
             var keep = new HashSet<object>(desired, ReferenceEqualityComparer.Instance);
             for (var i = actual.Count - 1; i >= 0; i--)
-                if (!keep.Contains(actual[i])) actual.RemoveAt(i);
+                if (!keep.Contains(actual.Get(i))) actual.RemoveAt(i);
         }
 
         for (var i = 0; i < desired.Count; i++)
         {
-            var wanted = (TChild)desired[i];
-            if (i < actual.Count && ReferenceEquals(actual[i], wanted)) continue;
+            var wanted = desired[i];
+            if (i < actual.Count && ReferenceEquals(actual.Get(i), wanted)) continue;
 
             for (var j = i + 1; j < actual.Count; j++)
             {
-                if (ReferenceEquals(actual[j], wanted))
+                if (ReferenceEquals(actual.Get(j), wanted))
                 {
                     actual.RemoveAt(j);
                     break;
@@ -80,6 +89,14 @@ public static class ChildrenStrategy
             }
             actual.Insert(i, wanted);
         }
+    }
+
+    private readonly struct ListAdapter<TChild>(IList<TChild> list) : IChildListAdapter where TChild : class
+    {
+        public int Count => list.Count;
+        public object Get(int index) => list[index];
+        public void RemoveAt(int index) => list.RemoveAt(index);
+        public void Insert(int index, object child) => list.Insert(index, (TChild)child);
     }
 
     private sealed class ListStrategy<TElement, TControl, TChild>(
@@ -112,4 +129,13 @@ public static class ChildrenStrategy
             setChild(control, natives.Count == 0 ? null : (TChild)natives[0]);
         }
     }
+}
+
+/// <summary>A native child list as <see cref="ChildrenStrategy.SyncList{TList}(TList, IReadOnlyList{object})"/> edits it.</summary>
+internal interface IChildListAdapter
+{
+    int Count { get; }
+    object Get(int index);
+    void RemoveAt(int index);
+    void Insert(int index, object child);
 }
