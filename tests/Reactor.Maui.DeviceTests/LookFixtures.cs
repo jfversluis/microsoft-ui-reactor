@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using Microsoft.Extensions.Logging;
 using Microsoft.UI.Reactor.Core;
 using Microsoft.UI.Reactor.Hosting;
 using Microsoft.UI.Reactor.Maui;
@@ -33,8 +34,9 @@ public static partial class Fixtures
         new("Bridges_Lifecycle [direct]", BridgesLifecycle, 60),
         .. Renderers.Select(r => new Fixture($"Input_Transparency [{r.Name}]", c => InputTransparency(c, r.Create()), 120)),
         .. Renderers.Select(r => new Fixture($"Android_Defaults [{r.Name}]", c => AndroidDefaultsFixture(c, r.Create()), 90)),
-        new("Android_RepairHook", AndroidRepairHook, 90),
-        new("Fonts_Evidence", FontsEvidence, 60),
+        .. Renderers.Select(r => new Fixture($"Android_RepairHook [{r.Name}]", c => AndroidRepairHook(c, r.Create(), r.Name == "direct"), 120)),
+        .. Renderers.Select(r => new Fixture($"Fonts_Evidence [{r.Name}]", c => FontsEvidence(c, r.Create()), 60)),
+        .. LookReviewFixtures(),
     ];
 
     private static readonly AppThemeValue<Color> ThemedRedBlue = AppThemeValue.Of(LightRed, DarkBlue);
@@ -575,38 +577,56 @@ public static partial class Fixtures
             .OnTap(() => { });
     }
 
-    /// <summary>The H2 cases on device: a Controls child removed from a direct layout, a backend replaced: no retired view in the traversal, the old parent's toggles reach nothing retired, the retired bridge collected.</summary>
+    /// <summary>
+    /// The H2 cases on device: a Controls child removed from a direct layout, a direct view's backend replaced. The raw
+    /// traversal (no bridge resolved away) holds neither the removed child nor a retired bridge; the old parent's toggles
+    /// reach nothing retired while a live sibling sees them (the positive control); after collections the removed child,
+    /// the retired bridge and its view are gone.
+    /// </summary>
     private static async Task BridgesLifecycle(FixtureContext c)
     {
         try
         {
             c.Show(Component<BridgeLifecycle, BridgeLifecycleProps>(new(true, false)), DirectHandlers.CreateRegistry());
             var child = (VisualElement)await Loaded<IView>(c, "lc-child");
-            var direct = (DirectView)c.ById<IView>("lc-direct");
-            var weakBridge = new WeakReference(((Microsoft.Maui.Controls.Element)child).Parent);
+            var g = (DirectView)c.ById<IView>("lc-g");
+            Check(g.Bridge is not null, "the direct label in a Controls slot has its bridge");
+            var (weakChild, weakBridge, weakView) = WeakRefs(child, g.Bridge!, g);
+            g = null!;
             c.Render(Component<BridgeLifecycle, BridgeLifecycleProps>(new(false, true)));
             await c.Settle(300);
-            Check(c.TryFind<IView>(v => ReferenceEquals(v, child)) is null, "the removed child is out of the traversal");
+
+            var raw = Walk((IVisualTreeElement)c.Window.Page!).Order;
+            Check(!raw.Any(n => ReferenceEquals(n, child)), "the removed child is out of the raw traversal");
+            Check(!raw.Any(n => ReferenceEquals(n, weakBridge.Target) || ReferenceEquals(n, weakView.Target)), "the retired bridge and its view are out of the raw traversal");
+            Check(!raw.Any(n => ReactorVisualTree.IsBridge(n) && ReactorVisualTree.Resolve(n) is null), "no retired bridge in the raw traversal");
+            Check(raw.Any(ReactorVisualTree.IsBridge), "the raw traversal sees bridges (positive control: it doesn't resolve them away)");
             Check(((Microsoft.Maui.Controls.Element)child).Parent is null, "the removed child has no parent");
-            var changes = 0;
-            child.PropertyChanged += (_, e) => changes++;
-            var host = (Microsoft.Maui.Controls.Element)((IVisualTreeElement)direct).GetVisualParent()!;
-            if (host.Parent is VisualElement h)
-            {
-                h.IsEnabled = false;
-                h.BindingContext = "new";
-                h.IsEnabled = true;
-            }
+
+            // The old parent's toggles: nothing retired sees them; the live Controls sibling does.
+            var live = (VisualElement)c.ById<IView>("lc-g");
+            var parent = (VisualElement)live.Parent!;
+            int changes = 0, liveChanges = 0;
+            child.PropertyChanged += (_, _) => changes++;
+            live.PropertyChanged += (_, _) => liveChanges++;
+            parent.IsEnabled = false;
+            parent.BindingContext = "new";
+            parent.IsEnabled = true;
             Equal(0, changes, "the old parent's toggles reach nothing retired");
+            Check(liveChanges > 0, $"a live sibling sees them (positive control: {liveChanges} changes)");
+
             child = null!;
-            for (var i = 0; i < 3; i++)
+            raw = null!;
+            for (var i = 0; i < 10 && (weakChild.IsAlive || weakBridge.IsAlive || weakView.IsAlive); i++)
             {
                 GC.Collect();
                 GC.WaitForPendingFinalizers();
-                await c.Settle(50);
+                await c.Settle(100);
             }
-            Note($"the direct layout's bridge alive: {weakBridge.IsAlive}");
-            Check(c.TryFind<IView>(v => v is IVisualTreeElement e && ReactorVisualTree.IsBridge(e) && ReactorVisualTree.Resolve(e) is null) is null, "no retired bridge in the traversal");
+            Note($"after collections: removed child alive {weakChild.IsAlive}, retired bridge alive {weakBridge.IsAlive}, its view alive {weakView.IsAlive}");
+            Check(!weakChild.IsAlive, "the removed child is collected");
+            Check(!weakBridge.IsAlive, "the retired bridge is collected");
+            Check(!weakView.IsAlive, "the replaced direct view is collected");
             Equal(0, ReactorBridge.Materializations + ReactorBridge.LayoutCalls, "bridges stayed inert");
         }
         finally
@@ -615,6 +635,10 @@ public static partial class Fixtures
             await c.Settle(200);
         }
     }
+
+    // Apart from the fixture, so no strong reference stays in its frame.
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private static (WeakReference, WeakReference, WeakReference) WeakRefs(object a, object b, object c) => (new(a), new(b), new(c));
 
     /// <summary>§2.1.11's c1–c7 through Reactor, hit-tested natively, each equal to plain MAUI's on the same device.</summary>
     private static async Task InputTransparency(FixtureContext c, ElementHandlerRegistry registry)
@@ -745,8 +769,10 @@ public static partial class Fixtures
     }
 
     /// <summary>
-    /// Android: after an app-started change, owned text and tint show the in-event references, and a XAML-styled
-    /// label keeps its style; a plain MAUI label (not Reactor's) keeps the stale default (the positive control).
+    /// Android: after an app-started change, owned text and tint show the in-event references (a fresh MAUI view's, both
+    /// the enabled and the disabled state), a cleared Reactor override shows the reference, a Disabled-only setter
+    /// released shows it, and a XAML-styled label keeps its style. The positive control: a plain MAUI label keeps the
+    /// stale default.
     /// </summary>
     private static async Task AndroidDefaultsFixture(FixtureContext c, ElementHandlerRegistry registry)
     {
@@ -755,25 +781,77 @@ public static partial class Fixtures
         throw new SkipException("Android's theme-derived defaults");
 #else
         var original = await StartLight(c);
+        var app = Application.Current!;
         try
         {
+            // The positive control: plain MAUI's label keeps its stale default after the change.
+            var plain = new MauiLabel { Text = "plain" };
+            c.ShowNative(new MauiStack { plain });
+            await NativeLoaded(c, plain);
+            var plainBefore = LookPlatform.TextColor(plain);
+            app.UserAppTheme = AppTheme.Dark;
+            await c.Settle(600);
+            Rgba darkLabel;
+            using (var reference = new Microsoft.Maui.Platform.MauiTextView(plain.Handler!.MauiContext!.Context!))
+                darkLabel = Rgba.Of(Color.FromInt(reference.CurrentTextColor));
+            Note($"plain MAUI label {LookPlatform.Describe(plainBefore)} → {LookPlatform.Describe(LookPlatform.TextColor(plain))}, Dark reference {LookPlatform.Describe(darkLabel)}");
+            Check(LookPlatform.TextColor(plain)!.Value.Distance(plainBefore!.Value) < 0.05 && darkLabel.Distance(plainBefore.Value) > 0.05,
+                "positive control: plain MAUI keeps the stale default");
+            app.UserAppTheme = AppTheme.Light;
+            await c.Settle(600);
+            c.Unmount();
+            await c.Settle(200);
+
             var styled = new Style(typeof(MauiLabel)) { Setters = { new Setter { Property = MauiLabel.TextColorProperty, Value = Colors.Green } } };
-            c.Show(VStack(4, Label("owned").AutomationId("ad-label"), Button("owned", () => { }).AutomationId("ad-button"),
-                Label("styled").Style(styled).AutomationId("ad-styled")), registry);
+            var variant = ElementStyles.Empty.Add(Button(""), disabled: Button("").TextColor(Colors.Yellow));
+            Element Tree(bool overridden, bool variantEnabled) => VStack(4,
+                Label("owned").AutomationId("ad-label"),
+                Button("owned", () => { }).AutomationId("ad-button"),
+                Label("styled").Style(styled).AutomationId("ad-styled"),
+                overridden ? Label("override").TextColor(Colors.Red).AutomationId("ad-override") : Label("override").AutomationId("ad-override"),
+                WithStyles(variant, Button("variant", () => { }).IsEnabled(variantEnabled).AutomationId("ad-variant")));
+            c.Show(Tree(overridden: true, variantEnabled: false), registry);
             var label = await Loaded<IView>(c, "ad-label");
             var button = c.ById<IView>("ad-button");
             var styledLabel = c.ById<IView>("ad-styled");
-            await c.WaitFor(() => button.Handler is not null && styledLabel.Handler is not null, "handlers");
+            var overrideLabel = c.ById<IView>("ad-override");
+            var variantButton = c.ById<IView>("ad-variant");
+            await c.WaitFor(() => button.Handler is not null && styledLabel.Handler is not null && variantButton.Handler is not null, "handlers");
             var before = LookPlatform.TextColor(label);
-            Application.Current!.UserAppTheme = AppTheme.Dark;
+            app.UserAppTheme = AppTheme.Dark;
             await c.Settle(600);
+            var context = label.Handler!.MauiContext!.Context!;
+            Rgba labelRef;
+            using (var reference = new Microsoft.Maui.Platform.MauiTextView(context))
+                labelRef = Rgba.Of(Color.FromInt(reference.CurrentTextColor));
             var after = LookPlatform.TextColor(label);
-            using var reference = new Microsoft.Maui.Platform.MauiTextView(label.Handler!.MauiContext!.Context!);
-            var expected = Rgba.Of(Color.FromInt(reference.CurrentTextColor));
-            Note($"label {LookPlatform.Describe(before)} → {LookPlatform.Describe(after)}, reference {LookPlatform.Describe(expected)}; styled {LookPlatform.Describe(LookPlatform.TextColor(styledLabel))}");
-            Check(after!.Value.Distance(expected) < 0.05, "the owned label shows the in-event reference");
+            Note($"label {LookPlatform.Describe(before)} → {LookPlatform.Describe(after)}, reference {LookPlatform.Describe(labelRef)}; styled {LookPlatform.Describe(LookPlatform.TextColor(styledLabel))}");
+            Check(after!.Value.Distance(labelRef) < 0.05, "the owned label shows the in-event reference");
             Check(after.Value.Distance(before!.Value) > 0.05, "and it changed (the default was theme-derived)");
             Check(LookPlatform.TextColor(styledLabel)!.Value.Distance(Rgba.Of(Colors.Green)) < 0.05, "a XAML-styled label keeps its style");
+
+            // The owned button: text color and tint, enabled and disabled, as a fresh MAUI button's.
+            using (var reference = new Microsoft.Maui.Platform.MauiMaterialButton(context))
+            {
+                var native = (Google.Android.Material.Button.MaterialButton)button.Handler!.PlatformView!;
+                foreach (var (what, actual, expected) in new[] { ("text", native.TextColors, reference.TextColors), ("tint", native.BackgroundTintList, reference.BackgroundTintList) })
+                {
+                    var (enabled, disabled) = States(actual);
+                    var (enabledRef, disabledRef) = States(expected);
+                    Note($"button {what}: enabled #{enabled:X8} (reference #{enabledRef:X8}), disabled #{disabled:X8} (reference #{disabledRef:X8})");
+                    Equal(enabledRef, enabled, $"the owned button's {what}, enabled");
+                    Equal(disabledRef, disabled, $"the owned button's {what}, disabled");
+                }
+            }
+
+            // A Reactor override cleared, and a Disabled-only setter released, after the change: the references.
+            c.Render(Tree(overridden: false, variantEnabled: true));
+            await c.Settle(500);
+            Note($"cleared override {LookPlatform.Describe(LookPlatform.TextColor(overrideLabel))}; released variant {LookPlatform.Describe(LookPlatform.TextColor(variantButton))}");
+            Check(LookPlatform.TextColor(overrideLabel)!.Value.Distance(labelRef) < 0.05, "a cleared override shows the reference");
+            using (var reference = new Microsoft.Maui.Platform.MauiMaterialButton(context))
+                Check(LookPlatform.TextColor(variantButton)!.Value.Distance(Rgba.Of(Color.FromInt(reference.CurrentTextColor))) < 0.05,
+                    "a released Disabled-only setter shows the reference");
         }
         finally
         {
@@ -782,8 +860,21 @@ public static partial class Fixtures
 #endif
     }
 
-    /// <summary>F1's (a), (b), (c) with the real hook (Android).</summary>
-    private static async Task AndroidRepairHook(FixtureContext c)
+#if ANDROID
+    private static (int Enabled, int Disabled) States(Android.Content.Res.ColorStateList? list) => list is null
+        ? (0, 0)
+        : (list.GetColorForState([Android.Resource.Attribute.StateEnabled], new Android.Graphics.Color(list.DefaultColor)),
+           list.GetColorForState([-Android.Resource.Attribute.StateEnabled], new Android.Graphics.Color(list.DefaultColor)));
+#endif
+
+    /// <summary>
+    /// F1's (a), (b), (c) with the real hook (Android), on each registry: (a) a Disabled setter owning the text color
+    /// (a XAML Disabled-only state on Controls, an ElementStyles variant on a direct button) takes no write across a theme
+    /// change, and released shows the current reference; (b) a repair in Dark, then a setter, a switch to Light and the
+    /// setter released shows the Light reference, never the retained Dark one; (c) a real UpdateValue after unmount
+    /// writes nothing, while the same mapping on a mounted view writes (the positive control).
+    /// </summary>
+    private static async Task AndroidRepairHook(FixtureContext c, ElementHandlerRegistry registry, bool direct)
     {
 #if !ANDROID
         await Task.CompletedTask;
@@ -793,38 +884,75 @@ public static partial class Fixtures
         var app = Application.Current!;
         try
         {
-            var disabledOnly = DisabledOnlyTextStyle();
-            var enabled = true;
-            Element Tree(bool on, bool withGone) => VStack(4,
-                Button("a", () => { }).IsEnabled(on).Style(disabledOnly).AutomationId("hook-a"),
-                withGone ? Button("gone", () => { }).AutomationId("hook-gone") : null);
-            c.Show(Tree(false, true), MauiHandlers.CreateRegistry());
-            var a = await Loaded<IView>(c, "hook-a");
-            var gone = c.ById<IView>("hook-gone");
-            await c.WaitFor(() => gone.Handler is not null, "handlers");
             var defaults = AndroidDefaults.Current!;
-            // (a) Light → Dark while disabled (the Disabled setter owns the text color), then enabled.
+            Rgba ButtonReference(IView view)
+            {
+                using var reference = new Microsoft.Maui.Platform.MauiMaterialButton(view.Handler!.MauiContext!.Context!);
+                return Rgba.Of(Color.FromInt(reference.CurrentTextColor));
+            }
+
+            // (a) Only the owned button is registered, disabled, its text color owned by the Disabled setter.
+            var xamlDisabled = DisabledOnlyTextStyle();
+            var variant = ElementStyles.Empty.Add(Button(""), disabled: Button("").TextColor(Colors.Yellow));
+            Element A(bool on) => direct
+                ? WithStyles(variant, VStack(Button("a", () => { }).IsEnabled(on).AutomationId("hook-a")))
+                : VStack(Button("a", () => { }).IsEnabled(on).Style(xamlDisabled).AutomationId("hook-a"));
+            c.Show(A(false), registry);
+            var a = await Loaded<IView>(c, "hook-a");
+            Check(direct ? a is DirectView : a is MauiButton, "the registry's button");
             var writes = defaults.Writes;
             app.UserAppTheme = AppTheme.Dark;
             await c.Settle(500);
-            Note($"(a) while disabled: {defaults.Writes - writes} writes to owned views (the setter-owned one excluded)");
-            enabled = true;
-            c.Render(Tree(enabled, true));
+            Note($"(a) while disabled: {defaults.Writes - writes} writes");
+            Equal(0, defaults.Writes - writes, "(a) nothing written while the Disabled setter owns the color");
+            c.Render(A(true));
             await c.Settle(400);
-            using (var reference = new Microsoft.Maui.Platform.MauiMaterialButton(a.Handler!.MauiContext!.Context!))
-            {
-                var expected = Rgba.Of(Color.FromInt(reference.CurrentTextColor));
-                Note($"(a) enabled: {LookPlatform.Describe(LookPlatform.TextColor(a))}, reference {LookPlatform.Describe(expected)}");
-                Check(LookPlatform.TextColor(a)!.Value.Distance(expected) < 0.05, "(a) the current generation's default after release");
-            }
-            // (c) An unmounted view's late mapping writes nothing.
-            var goneHandler = gone.Handler!;
-            c.Render(Tree(true, false));
+            Note($"(a) enabled: {LookPlatform.Describe(LookPlatform.TextColor(a))}, reference {LookPlatform.Describe(ButtonReference(a))}; {defaults.Writes - writes} writes");
+            Check(defaults.Writes > writes, "(a) written once released (positive control)");
+            Check(LookPlatform.TextColor(a)!.Value.Distance(ButtonReference(a)) < 0.05, "(a) the current generation's default after release");
+            c.Unmount();
             await c.Settle(200);
+
+            // (b) Repaired in Dark; a setter; Light; the setter released: the Light reference, not the retained Dark one.
+            app.UserAppTheme = AppTheme.Light;
+            await c.Settle(500);
+            Element B(bool setter) => VStack(setter ? Button("b", () => { }).TextColor(Colors.Yellow).AutomationId("hook-b") : Button("b", () => { }).AutomationId("hook-b"));
+            c.Show(B(false), registry);
+            var b = await Loaded<IView>(c, "hook-b");
+            app.UserAppTheme = AppTheme.Dark;
+            await c.Settle(500);
+            var dark = ButtonReference(b);
+            Check(LookPlatform.TextColor(b)!.Value.Distance(dark) < 0.05, "(b) repaired in Dark");
+            c.Render(B(true));
+            await c.Settle(300);
+            app.UserAppTheme = AppTheme.Light;
+            await c.Settle(500);
+            c.Render(B(false));
+            await c.Settle(400);
+            var light = ButtonReference(b);
+            Note($"(b) released in Light: {LookPlatform.Describe(LookPlatform.TextColor(b))}, Light reference {LookPlatform.Describe(light)}, Dark {LookPlatform.Describe(dark)}");
+            Check(light.Distance(dark) > 0.05, "(b) the two references differ (the case can fail)");
+            Check(LookPlatform.TextColor(b)!.Value.Distance(light) < 0.05, "(b) the Light reference, never the retained Dark one");
+            c.Unmount();
+            await c.Settle(200);
+
+            // (c) A real UpdateValue after unmount writes nothing; on a mounted view it repairs.
+            Element C(bool withGone) => VStack(4, Button("p", () => { }).AutomationId("hook-p"), withGone ? Button("gone", () => { }).AutomationId("hook-gone") : null);
+            c.Show(C(true), registry);
+            var p = await Loaded<IView>(c, "hook-p");
+            var gone = await Loaded<IView>(c, "hook-gone");
+            app.UserAppTheme = AppTheme.Dark;
+            await c.Settle(500);
+            var goneHandler = gone.Handler!;
+            c.Render(C(false));
             Check(!defaults.IsRegistered(gone), "(c) unregistered at unmount");
+            Note($"(c) the unmounted view's handler still maps it: {goneHandler.VirtualView is not null}");
+            if (!direct) Check(goneHandler.VirtualView is not null, "(c) a loaded Controls view stays connected until it unloads, so the mapping is real");
             var before = defaults.Writes;
-            defaults.OnMapped(goneHandler, gone, DefaultKey.ButtonText);
+            goneHandler.UpdateValue(nameof(ITextStyle.TextColor));
             Equal(before, defaults.Writes, "(c) nothing written to an unmounted view");
+            p.Handler!.UpdateValue(nameof(ITextStyle.TextColor));
+            Check(defaults.Writes > before, "(c) the same mapping on a mounted view repairs (positive control)");
         }
         finally
         {
@@ -833,30 +961,56 @@ public static partial class Fixtures
 #endif
     }
 
-    /// <summary>Spellings render the face; a missing family is reported (definite on iOS, suspected on Android 14+); aliases aren't; no extra MAUI warnings.</summary>
-    private static async Task FontsEvidence(FixtureContext c)
+    /// <summary>
+    /// The alias and the file name render the face; a missing family is reported (definite on iOS and Mac Catalyst,
+    /// suspected on Android 14+); the system aliases, a weight-suffixed one included, aren't; and Reactor adds no MAUI
+    /// font warning: the captured count equals plain MAUI's for the same families (whose capture is checked by a line
+    /// logged through the app's logger factory).
+    /// </summary>
+    private static async Task FontsEvidence(FixtureContext c, ElementHandlerRegistry registry)
     {
+        string[] families = ["OpenSansRegular", "OpenSans-Regular.ttf", "sans-serif", "sans-serif-medium", "NoSuchFont4d"];
         var reports = new List<string>();
+        LookReports.ResetForTests();
+        FontEvidence.ResetForTests(null);
         LookReports.Observer = (operation, message) => { if (operation == "FontFamily") reports.Add(message); };
-        CapturedLogs.Clear();
+        static int FontWarnings() => CapturedLogs.Lines.Count(l => l.Contains("font", StringComparison.OrdinalIgnoreCase) && !l.Contains("ReactorLook", StringComparison.Ordinal));
         try
         {
-            c.Show(VStack(4,
-                Label("Registered alias").FontFamily("OpenSansRegular").AutomationId("font-alias"),
+            CapturedLogs.Clear();
+            IPlatformApplication.Current?.Services.GetService<ILoggerFactory>()?.CreateLogger("ReactorLook").LogWarning("positive control: font capture");
+            Check(CapturedLogs.Lines.Any(l => l.Contains("positive control: font capture", StringComparison.Ordinal)), "the log capture sees the app's logger");
+
+            // Plain MAUI with the same families: MAUI's own warnings.
+            var plain = new MauiStack { Spacing = 4 };
+            foreach (var family in families) plain.Add(new MauiLabel { Text = family, FontFamily = family });
+            CapturedLogs.Clear();
+            c.ShowNative(plain);
+            await NativeLoaded(c, (View)plain[^1]);
+            await c.Settle(300);
+            var plainWarnings = FontWarnings();
+            c.Unmount();
+            await c.Settle(200);
+
+            CapturedLogs.Clear();
+            c.Show(VStack(4, [
                 Label("Registered alias").AutomationId("font-default"),
-                Label("Alias").FontFamily("sans-serif").AutomationId("font-system"),
-                Label("Missing").FontFamily("NoSuchFont4d").AutomationId("font-missing")));
+                .. families.Select((f, i) => (Element)Label(i < 2 ? "Registered alias" : f).FontFamily(f).AutomationId($"font-{i}"))]), registry);
+            await Loaded<IView>(c, $"font-{families.Length - 1}");
             await c.Settle(300);
             if (c.UnhandledErrors.Count > 0) Note($"errors: {string.Join(" | ", c.UnhandledErrors.Select(e => e.ToString()))}");
-            var alias = await Loaded<IView>(c, "font-alias");
+            var alias = c.ById<IView>("font-0");
+            var fileName = c.ById<IView>("font-1");
             var plainDefault = c.ById<IView>("font-default");
-            await c.WaitFor(() => c.ById<IView>("font-missing").Handler is not null, "handlers");
-            await c.Settle(300);
-            Note($"alias {LookPlatform.Font(alias)} ({LookPlatform.TextWidth(alias, "Registered alias"):0.0}), default {LookPlatform.Font(plainDefault)} ({LookPlatform.TextWidth(plainDefault, "Registered alias"):0.0}); reports [{string.Join(" | ", reports)}]");
+            var reactorWarnings = FontWarnings();
+            Note($"alias {LookPlatform.Font(alias)} ({LookPlatform.TextWidth(alias, "Registered alias"):0.0}), file name {LookPlatform.Font(fileName)}, default {LookPlatform.Font(plainDefault)} ({LookPlatform.TextWidth(plainDefault, "Registered alias"):0.0}); reports [{string.Join(" | ", reports)}]; MAUI font warnings: plain {plainWarnings}, Reactor {reactorWarnings}");
             // The face, by name (Open Sans and the system face measure almost alike on some strings: 102.3 vs 102.2 on iOS).
             Check(LookPlatform.Font(alias) != LookPlatform.Font(plainDefault), "the registered alias renders its face");
             Check(Math.Abs(LookPlatform.TextWidth(alias, "WWWW iiii") - LookPlatform.TextWidth(plainDefault, "WWWW iiii")) > 0.5, "and measures as its face");
-            Check(!reports.Any(r => r.Contains("sans-serif")), "an alias isn't reported");
+            Equal(LookPlatform.Font(alias), LookPlatform.Font(fileName), "the file name renders the alias's face");
+            Check(!reports.Any(r => r.Contains("sans-serif", StringComparison.Ordinal)), "the system aliases, weight-suffixed included, aren't reported");
+            Check(!reports.Any(r => r.Contains("OpenSans", StringComparison.Ordinal)), "registered spellings aren't reported");
+            Equal(plainWarnings, reactorWarnings, "Reactor adds no MAUI font warning");
 #if IOS || MACCATALYST
             Equal(1, reports.Count(r => r.Contains("NoSuchFont4d")), "a missing family: a definite report");
 #elif ANDROID

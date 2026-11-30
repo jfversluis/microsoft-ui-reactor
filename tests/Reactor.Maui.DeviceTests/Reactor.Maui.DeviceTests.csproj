@@ -43,6 +43,11 @@
 
 
   <ItemGroup>
+    <!-- The style matrix (spec 071 §2.1.12), shared with the headless LayoutStyleMatrixTests. -->
+    <Compile Include="..\Reactor.Maui.Tests\Shared\LayoutStyleMatrix.cs" Link="Shared\LayoutStyleMatrix.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\..\src\Reactor.Maui\Reactor.Maui.csproj" />
     <!-- Spec 071 J1 candidate (c'): shadow-named projected layouts, characterization only. -->
     <ProjectReference Include="..\Reactor.Maui.DeviceTests.Shadow\Reactor.Maui.DeviceTests.Shadow.csproj" />
