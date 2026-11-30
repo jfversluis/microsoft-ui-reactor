@@ -214,6 +214,79 @@ public sealed class BridgeTests : IDisposable
         }
     }
 
+    /// <summary>
+    /// A layout's native child operations, per view: what MAUI's <c>Layout</c> sends its handler for each add, insert
+    /// and removal (the platform's add and remove at a position).
+    /// </summary>
+    private sealed class NativeOps : IViewHandler
+    {
+        public readonly Dictionary<object, (int Adds, int Removes)> PerView = new(ReferenceEqualityComparer.Instance);
+
+        public (int Adds, int Removes) Of(object view) => PerView.TryGetValue(view, out var ops) ? ops : default;
+
+        public int Adds => PerView.Values.Sum(static o => o.Adds);
+        public int Removes => PerView.Values.Sum(static o => o.Removes);
+
+        public void Invoke(string command, object? args = null)
+        {
+            if (args is not Microsoft.Maui.Handlers.LayoutHandlerUpdate update) return;
+            var (adds, removes) = Of(update.View);
+            PerView[update.View] = command switch
+            {
+                nameof(ILayoutHandler.Add) or nameof(ILayoutHandler.Insert) => (adds + 1, removes),
+                nameof(ILayoutHandler.Remove) => (adds, removes + 1),
+                _ => throw new InvalidOperationException($"unexpected {command}"),
+            };
+        }
+
+        public void Clear() => PerView.Clear();
+
+        public bool HasContainer { get; set; }
+        public object? ContainerView => null;
+        public IView? VirtualView { get; private set; }
+        IElement? IElementHandler.VirtualView => VirtualView;
+        public object? PlatformView => null;
+        public IMauiContext? MauiContext => null;
+        public Size GetDesiredSize(double widthConstraint, double heightConstraint) => Size.Zero;
+        public void PlatformArrange(Rect frame) { }
+        public void SetMauiContext(IMauiContext mauiContext) { }
+        public void SetVirtualView(IElement view) => VirtualView = (IView)view;
+        public void UpdateValue(string property) { }
+        public void DisconnectHandler() => VirtualView = null;
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void NativeOperations_NInsertsAreNAdds_AKeyedMoveIsOneRemoveAndOneAdd_UnaffectedSiblingsSeeNone(bool elementCount)
+    {
+        UseSemantics(elementCount);
+        var host = Host().Render(Component<Mixed, MixedProps>(new(["d1", "c1", "d2", "c2"])));
+        var h = host.View<MauiStack>();
+        var ops = new NativeOps();
+        h.Handler = ops;
+        object[] Views() => [.. h];
+        var before = Views();
+
+        // Three inserts, direct and Controls, between and around existing siblings.
+        host.Render(Component<Mixed, MixedProps>(new(["d3", "d1", "c1", "c3", "d2", "d4", "c2"])));
+        Assert.Equal((3, 0), (ops.Adds, ops.Removes));
+        foreach (var sibling in before) Assert.Equal((0, 0), ops.Of(sibling));
+
+        // A keyed move of a direct view, then of a Controls view: one remove and one add each, on it alone.
+        foreach (var (order, moved) in new[] { (new[] { "d2", "d3", "d1", "c1", "c3", "d4", "c2" }, 4), (new[] { "d2", "c2", "d3", "d1", "c1", "c3", "d4" }, 6) })
+        {
+            var views = Views();
+            var target = views[moved];
+            ops.Clear();
+            host.Render(Component<Mixed, MixedProps>(new(order)));
+            Assert.Equal((1, 1), ops.Of(target));
+            Assert.Equal((1, 1), (ops.Adds, ops.Removes));
+            foreach (var sibling in views.Where(v => !ReferenceEquals(v, target))) Assert.Equal((0, 0), ops.Of(sibling));
+        }
+        Same(Slots(h), Logical(h));
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

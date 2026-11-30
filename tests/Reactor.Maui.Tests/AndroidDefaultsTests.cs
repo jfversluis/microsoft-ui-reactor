@@ -337,7 +337,9 @@ public sealed class AndroidDefaultsTests : IDisposable
     [Fact]
     public void TheOptOut_IsReadOnce_AtTheFirstMount()
     {
+        // Off: no resolver, though the platform could make one.
         AndroidDefaults.ResetForTests();
+        AndroidDefaults.StartPlatform = () => new StubPlatform();
         ReactorTheme.ResetForTests();
         ReactorTheme.ResolveAndroidDefaults = false;
         new TestHost(MauiHandlers.CreateRegistry()).Render(Label("a"));
@@ -345,5 +347,22 @@ public sealed class AndroidDefaultsTests : IDisposable
         Assert.Throws<InvalidOperationException>(() => ReactorTheme.ResolveAndroidDefaults = true);
         // Setting the value it already has doesn't throw.
         ReactorTheme.ResolveAndroidDefaults = false;
+
+        // On (the positive control): the first mount starts one, and later mounts keep it.
+        AndroidDefaults.ResetForTests();
+        AndroidDefaults.StartPlatform = () => new StubPlatform();
+        ReactorTheme.ResetForTests();
+        new TestHost(MauiHandlers.CreateRegistry()).Render(Label("a"));
+        var started = AndroidDefaults.Current;
+        Assert.NotNull(started);
+        new TestHost(MauiHandlers.CreateRegistry()).Render(Label("b"));
+        Assert.Same(started, AndroidDefaults.Current);
+        Assert.Throws<InvalidOperationException>(() => ReactorTheme.ResolveAndroidDefaults = false);
+
+        // Off Android the platform makes none, whatever the setting.
+        AndroidDefaults.ResetForTests();
+        ReactorTheme.ResetForTests();
+        new TestHost(MauiHandlers.CreateRegistry()).Render(Label("c"));
+        Assert.Null(AndroidDefaults.Current);
     }
 }

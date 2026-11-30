@@ -1,3 +1,4 @@
+using Microsoft.UI.Reactor.Maui.Direct;
 using Microsoft.UI.Reactor.Maui.Handlers;
 using static Microsoft.UI.Reactor.Maui.Factories;
 using MauiLabel = Microsoft.Maui.Controls.Label;
@@ -57,20 +58,33 @@ public sealed class FontEvidenceTests : IDisposable
         public void UpdateValue(string property) { }
     }
 
-    private static MauiLabel Mounted(string family, FontAttributes attributes = FontAttributes.None)
+    public static TheoryData<bool> Registries => new() { false, true };
+
+    // The registry the tests mount through: Controls labels, or direct ones (each branch of the evidence's handler wait).
+    private bool _direct;
+
+    /// <summary>A mounted label's view: a Controls label or a direct one; <see cref="Connect"/> gives it a handler.</summary>
+    private IView Mounted(string family, FontAttributes attributes = FontAttributes.None, double? size = null)
     {
-        var host = new TestHost(MauiHandlers.CreateRegistry()).Render(Label("x").FontFamily(family) with { FontAttributes = attributes == FontAttributes.None ? null : attributes });
-        return (MauiLabel)host.RootView!;
+        var label = Label("x").FontFamily(family) with { FontAttributes = attributes == FontAttributes.None ? null : attributes };
+        if (size is { } value) label = label.FontSize(value);
+        var host = new TestHost(_direct ? DirectHandlers.CreateRegistry() : MauiHandlers.CreateRegistry()).Render(label);
+        Assert.IsType(_direct ? typeof(DirectLabel) : typeof(MauiLabel), host.RootView);
+        return (IView)host.RootView!;
     }
 
-    [Fact]
-    public void AliasesAndWeightSuffixes_AreNotReported_MissingFamiliesOnceEach()
+    private static void Connect(IView view) => view.Handler = new Connected();
+
+    [Theory]
+    [MemberData(nameof(Registries))]
+    public void AliasesAndWeightSuffixes_AreNotReported_MissingFamiliesOnceEach(bool direct)
     {
+        _direct = direct;
         // Android 14+ (where an unknown family would be decided from the view's typeface): a weight suffix on a
         // registered alias is found as the alias.
         FontEvidence.ResetForTests(new StubFonts("Android", 34));
         foreach (var family in new[] { "sansserif", "sans-serif", "sans-serif-medium", "serif", "monospace", "OpenSansRegular-medium", "SANS-SERIF" })
-            Mounted(family).Handler = new Connected();
+            Connect(Mounted(family));
         Assert.Empty(_reports);
         // The aliases are system families everywhere (iOS falls back to its system font for them, as intended).
         FontEvidence.ResetForTests(new StubFonts("Apple"));
@@ -83,9 +97,11 @@ public sealed class FontEvidenceTests : IDisposable
         Assert.Equal(3, _reports.Count);
     }
 
-    [Fact]
-    public void ARegisteredAlias_NeedsNoNativeLookup()
+    [Theory]
+    [MemberData(nameof(Registries))]
+    public void ARegisteredAlias_NeedsNoNativeLookup(bool direct)
     {
+        _direct = direct;
         FontEvidence.ResetForTests(new StubFonts("Apple"));
         Mounted("OpenSansRegular");
         Assert.Equal(0, FontEvidence.NativeLookups);
@@ -95,23 +111,25 @@ public sealed class FontEvidenceTests : IDisposable
         Assert.Empty(_reports);
     }
 
-    [Fact]
-    public void Missing_IsDefiniteOnApple_SuspectedOnAndroid14_AndSilentBelow()
+    [Theory]
+    [MemberData(nameof(Registries))]
+    public void Missing_IsDefiniteOnApple_SuspectedOnAndroid14_AndSilentBelow(bool direct)
     {
+        _direct = direct;
         FontEvidence.ResetForTests(new StubFonts("Apple"));
         Mounted("Missing");
         Assert.Contains("isn't registered", Assert.Single(_reports));
 
         _reports.Clear();
         FontEvidence.ResetForTests(new StubFonts("Android", 33));
-        Mounted("Missing").Handler = new Connected();
+        Connect(Mounted("Missing"));
         Assert.Empty(_reports);
 
         // Android 14+: decided from the view's resolved typeface once it connects.
         FontEvidence.ResetForTests(new StubFonts("Android", 34));
         var label = Mounted("Missing");
         Assert.Empty(_reports);
-        label.Handler = new Connected();
+        Connect(label);
         Assert.Contains("probably fell back", Assert.Single(_reports));
 
         // An asset isn't reported, nor a system family the view resolved to.
@@ -119,28 +137,66 @@ public sealed class FontEvidenceTests : IDisposable
         var fonts = new StubFonts("Android", 34) { Resolved = "cursive" };
         FontEvidence.ResetForTests(fonts);
         Mounted("Lobster");
-        Mounted("cursive").Handler = new Connected();
+        Connect(Mounted("cursive"));
         Assert.Empty(_reports);
     }
 
-    [Fact]
-    public void Sizes_DontRepeat_AndTraitsAreReportedOncePerFamilyAndTrait()
+    [Theory]
+    [MemberData(nameof(Registries))]
+    public void Sizes_DontRepeat_AndTraitsAreReportedOncePerFamilyAndTrait(bool direct)
     {
+        _direct = direct;
         FontEvidence.ResetForTests(new StubFonts("Apple") { SingleFace = true });
         foreach (var size in new[] { 12.0, 14, 20 })
-            new TestHost(MauiHandlers.CreateRegistry()).Render(Label("x").FontFamily("Missing").FontSize(size));
+            Mounted("Missing", size: size);
         Assert.Single(_reports);
 
         _reports.Clear();
-        Mounted("OpenSansRegular", FontAttributes.Bold).Handler = new Connected();
-        Mounted("OpenSansRegular", FontAttributes.Bold).Handler = new Connected();
-        Mounted("OpenSansRegular", FontAttributes.Bold | FontAttributes.Italic).Handler = new Connected();
+        Connect(Mounted("OpenSansRegular", FontAttributes.Bold));
+        Connect(Mounted("OpenSansRegular", FontAttributes.Bold));
+        Connect(Mounted("OpenSansRegular", FontAttributes.Bold | FontAttributes.Italic));
         Assert.Equal(2, _reports.Count);
 
         // Android fakes traits: nothing.
         _reports.Clear();
         FontEvidence.ResetForTests(new StubFonts("Android", 34) { SingleFace = true });
-        Mounted("OpenSansRegular", FontAttributes.Bold).Handler = new Connected();
+        Connect(Mounted("OpenSansRegular", FontAttributes.Bold));
         Assert.Empty(_reports);
+    }
+
+    [Theory]
+    [MemberData(nameof(Registries))]
+    public void AFamilyReachingAConnectedView_IsDecidedAtOnce(bool direct)
+    {
+        FontEvidence.ResetForTests(new StubFonts("Android", 34));
+        var host = new TestHost(direct ? DirectHandlers.CreateRegistry() : MauiHandlers.CreateRegistry()).Render(Label("x").FontFamily("OpenSansRegular"));
+        var view = (IView)host.RootView!;
+        Connect(view);
+        Assert.Empty(_reports);
+
+        host.Render(Label("x").FontFamily("Missing"));
+        Assert.Same(view, host.RootView);
+        Assert.Contains("probably fell back", Assert.Single(_reports));
+    }
+
+    [Fact]
+    public void ACheckForAKnownFamily_AllocatesNothing()
+    {
+        FontEvidence.ResetForTests(new StubFonts("Apple") { SingleFace = true });
+        var view = new MauiLabel { Handler = new Connected() };
+        FontEvidence.Check("OpenSansRegular", FontAttributes.Bold | FontAttributes.Italic, view);
+        FontEvidence.Check("Helvetica-Bold", FontAttributes.None, view);
+        Assert.Equal(2, _reports.Count);
+
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        for (var i = 0; i < 1_000; i++)
+        {
+            FontEvidence.Check("OpenSansRegular", FontAttributes.Bold, view);
+            FontEvidence.Check(" opensansregular ", FontAttributes.Italic, view);
+            FontEvidence.Check("Helvetica-Bold", FontAttributes.None, view);
+        }
+        Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - before);
+        Assert.Equal(2, _reports.Count);
+        Assert.Equal(1, FontEvidence.NativeLookups);
     }
 }

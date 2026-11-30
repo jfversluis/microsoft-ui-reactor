@@ -53,9 +53,24 @@ internal interface IFontPlatform
 /// </summary>
 internal static class FontEvidence
 {
-    private static readonly ConcurrentDictionary<string, FontClass> Classified = new(StringComparer.Ordinal);
-    private static readonly ConcurrentDictionary<string, byte> TraitsChecked = new(StringComparer.Ordinal);
+    // Keyed by the font manager and the family as written, compared normalized (MAUI's rule: trimmed, case-insensitive),
+    // so a check for a known family allocates nothing: every text view with a family checks at mount.
+    private static readonly ConcurrentDictionary<(object Manager, string Family), FontClass> Classified = new(FamilyComparer.Instance);
+    // The traits already checked for a family, as flags.
+    private static readonly ConcurrentDictionary<(object Manager, string Family), FontAttributes> TraitsChecked = new(FamilyComparer.Instance);
     private static IFontPlatform? s_platform;
+
+    private sealed class FamilyComparer : IEqualityComparer<(object Manager, string Family)>
+    {
+        public static readonly FamilyComparer Instance = new();
+
+        public bool Equals((object Manager, string Family) a, (object Manager, string Family) b) =>
+            ReferenceEquals(a.Manager, b.Manager) && a.Family.AsSpan().Trim().Equals(b.Family.AsSpan().Trim(), StringComparison.OrdinalIgnoreCase);
+
+        public int GetHashCode((object Manager, string Family) key) =>
+            HashCode.Combine(System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(key.Manager),
+                string.GetHashCode(key.Family.AsSpan().Trim(), StringComparison.OrdinalIgnoreCase));
+    }
 
     /// <summary>The platform port: the device's by default; a stub in tests.</summary>
     internal static IFontPlatform Platform
@@ -105,21 +120,28 @@ internal static class FontEvidence
     {
         if (string.IsNullOrWhiteSpace(family)) return;
         var platform = Platform;
-        var normalized = Normalize(family);
-        var key = $"{System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(platform.Manager)}:{normalized}";
+        var key = (platform.Manager, family);
         if (!Classified.TryGetValue(key, out var found))
         {
-            found = Classify(family, normalized, platform);
+            found = Classify(family, Normalize(family), platform);
             if (found != FontClass.Unknown) Classified[key] = found;
             if (found == FontClass.Missing) Report(key, family, definite: true);
         }
         var undecided = found == FontClass.Unknown;
-        var traits = platform.Kind == "Apple" && attributes != FontAttributes.None && found is FontClass.Registered or FontClass.Available;
+        var traits = platform.Kind == "Apple" && attributes != FontAttributes.None && found is FontClass.Registered or FontClass.Available
+            && (TraitsChecked.GetValueOrDefault(key) & attributes) != attributes;
         if (!undecided && !traits) return;
+        Decide(key, family, attributes, view, platform, undecided, traits);
+    }
+
+    // Apart from Check, so its closure is allocated only when there is something to decide.
+    private static void Decide((object Manager, string Family) key, string family, FontAttributes attributes, object view, IFontPlatform platform, bool undecided, bool traits)
+    {
         WhenConnected(view, platformView =>
         {
             if (undecided && !Classified.ContainsKey(key))
             {
+                var normalized = Normalize(family);
                 var resolved = platform.ResolvedSystemFamily(platformView);
                 var fallback = resolved is not null && !string.Equals(Normalize(resolved), normalized, StringComparison.Ordinal)
                     && IsSystemAlias(Normalize(resolved));
@@ -153,11 +175,14 @@ internal static class FontEvidence
         }
     }
 
-    private static void CheckTraits(string key, string family, FontAttributes attributes, object platformView, IFontPlatform platform)
+    private static void CheckTraits((object, string) key, string family, FontAttributes attributes, object platformView, IFontPlatform platform)
     {
-        foreach (var trait in new[] { FontAttributes.Bold, FontAttributes.Italic })
+        foreach (var trait in (ReadOnlySpan<FontAttributes>)[FontAttributes.Bold, FontAttributes.Italic])
         {
-            if (!attributes.HasFlag(trait) || !TraitsChecked.TryAdd($"{key}:{trait}", 0)) continue;
+            if (!attributes.HasFlag(trait)) continue;
+            var checkedBefore = TraitsChecked.GetValueOrDefault(key);
+            if ((checkedBefore & trait) != 0) continue;
+            TraitsChecked[key] = checkedBefore | trait;
             if (!platform.LacksTrait(platformView, trait)) continue;
             var message = $"The font family '{family}' has no {trait} face, and iOS and Mac Catalyst don't synthesize one: FontAttributes.{trait} has no effect.";
             LookReports.Observer?.Invoke("FontTrait", message);
@@ -165,12 +190,12 @@ internal static class FontEvidence
         }
     }
 
-    private static void Report(string key, string family, bool definite)
+    private static void Report((object Manager, string Family) key, string family, bool definite)
     {
         var message = definite
             ? $"The font family '{family}' isn't registered (MauiAppBuilder.ConfigureFonts) or installed; the system font is used instead."
             : $"The font family '{family}' isn't registered or an asset, and the view renders the system font: it probably fell back.";
-        LookReports.Once($"Font:{key}", "FontFamily", message);
+        LookReports.Once($"Font:{System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(key.Manager)}:{Normalize(family)}", "FontFamily", message);
     }
 
     // Runs once the view has a platform view: now, or at its next handler connection.

@@ -141,14 +141,24 @@ internal sealed class AndroidDefaults(IDefaultsPlatform platform, Func<long> gen
     /// </summary>
     public long ElapsedTicks { get; private set; }
 
+    /// <summary>The platform a started resolver uses: Android's; none elsewhere. A seam for the opt-out's headless test.</summary>
+    internal static Func<IDefaultsPlatform?> StartPlatform { get; set; } = DevicePlatform;
+
+    private static IDefaultsPlatform? DevicePlatform() =>
+#if ANDROID
+        new AndroidDefaultsPlatform();
+#else
+        null;
+#endif
+
     /// <summary>Called when a root first mounts: reads the opt-out once and, on Android, installs the hook.</summary>
     public static void EnsureStarted()
     {
         if (s_installed) return;
         s_installed = true;
-        if (!ReactorTheme.Freeze()) return;
+        if (!ReactorTheme.Freeze() || StartPlatform() is not { } platform) return;
+        Volatile.Write(ref s_current, new AndroidDefaults(platform, static () => ThemeSource.Current.Read().Generation));
 #if ANDROID
-        Volatile.Write(ref s_current, new AndroidDefaults(new AndroidDefaultsPlatform(), static () => ThemeSource.Current.Read().Generation));
         InstallHook();
 #endif
     }
@@ -167,6 +177,7 @@ internal sealed class AndroidDefaults(IDefaultsPlatform platform, Func<long> gen
     internal static void ResetForTests()
     {
         s_installed = false;
+        StartPlatform = DevicePlatform;
         Volatile.Write(ref s_current, null);
     }
 

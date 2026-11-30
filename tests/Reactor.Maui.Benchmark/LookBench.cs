@@ -155,13 +155,16 @@ internal static class LookBench
     private static readonly AppThemeValue<Color> ButtonText = AppThemeValue.Of(Colors.White, Primary);
     private static readonly AppThemeValue<Color> ButtonBack = AppThemeValue.Of(Primary, Colors.White);
 
+    // A registered family (MauiProgram), so every styled text view also runs the font evidence check (spec 071 §2.10).
+    private const string Font = "OpenSansRegular";
+
     private static readonly ElementStyles Styles = ElementStyles.Empty
-        .Add(Label("").FontSize(14).TextColor(TextThemed))
-        .Add(Button("").FontSize(14).TextColor(ButtonText).BackgroundColor(ButtonBack));
+        .Add(Label("").FontFamily(Font).FontSize(14).TextColor(TextThemed))
+        .Add(Button("").FontFamily(Font).FontSize(14).TextColor(ButtonText).BackgroundColor(ButtonBack));
 
     private static Element Row(int i, string value, bool literal) => literal
-        ? HStack(8, Label($"Row {i}").Width(80).FontSize(14).TextColor(Colors.Black), Label(value).FontSize(14).TextColor(Colors.Black),
-            Button("Edit").FontSize(14).TextColor(Colors.White).BackgroundColor(Primary)).WithKey(i.ToString())
+        ? HStack(8, Label($"Row {i}").Width(80).FontFamily(Font).FontSize(14).TextColor(Colors.Black), Label(value).FontFamily(Font).FontSize(14).TextColor(Colors.Black),
+            Button("Edit").FontFamily(Font).FontSize(14).TextColor(Colors.White).BackgroundColor(Primary)).WithKey(i.ToString())
         : HStack(8, Label($"Row {i}").Width(80), Label(value), Button("Edit")).WithKey(i.ToString());
 
     private static string[] Rotate(string[] arms, int by) => [.. arms.Skip(by % arms.Length), .. arms.Take(by % arms.Length)];
@@ -281,9 +284,11 @@ internal static class LookBench
     private static View PlainTree()
     {
         var label = new Style(typeof(MauiLabel));
+        label.Setters.Add(new Setter { Property = MauiLabel.FontFamilyProperty, Value = Font });
         label.Setters.Add(new Setter { Property = MauiLabel.FontSizeProperty, Value = 14.0 });
         label.Setters.Add(new Setter { Property = MauiLabel.TextColorProperty, Value = new AppThemeBinding { Light = Colors.Black, Dark = Colors.White } });
         var button = new Style(typeof(MauiButton));
+        button.Setters.Add(new Setter { Property = MauiButton.FontFamilyProperty, Value = Font });
         button.Setters.Add(new Setter { Property = MauiButton.FontSizeProperty, Value = 14.0 });
         button.Setters.Add(new Setter { Property = MauiButton.TextColorProperty, Value = new AppThemeBinding { Light = Colors.White, Dark = Primary } });
         button.Setters.Add(new Setter { Property = VisualElement.BackgroundColorProperty, Value = new AppThemeBinding { Light = Primary, Dark = Colors.White } });
