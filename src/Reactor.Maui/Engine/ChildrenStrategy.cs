@@ -54,49 +54,42 @@ public static class ChildrenStrategy
 
     /// <summary>
     /// Reorders <paramref name="actual"/> into <paramref name="desired"/> by reference,
-    /// moving only what changed so retained native children are never recreated.
+    /// moving only what changed so retained native children are never recreated. A list that keeps more than its
+    /// children in step (a layout's logical children and bridges, spec 071 §2.11.1) passes a <paramref name="mover"/>
+    /// that removes and inserts for it, so it moves them with the same algorithm.
     /// </summary>
-    internal static void SyncList<TChild>(IList<TChild> actual, IReadOnlyList<object> desired) where TChild : class =>
-        SyncList(new ListAdapter<TChild>(actual), desired);
-
-    /// <summary>
-    /// <see cref="SyncList{TChild}(IList{TChild}, IReadOnlyList{object})"/> over any child list: a removal and an insertion
-    /// go through <paramref name="actual"/>, so a list that keeps more than its children in step (a layout's logical
-    /// children and bridges, spec 071 §2.11.1) moves them with the same algorithm. A struct, so each list's adapter is
-    /// specialized rather than dispatched.
-    /// </summary>
-    internal static void SyncList<TList>(TList actual, IReadOnlyList<object> desired) where TList : struct, IChildListAdapter
+    // The mover is a stateless singleton, not a struct adapter: a struct generic over a reference type runs in shared
+    // code whose constrained calls cost a runtime lookup each (a direct stack's reverse ran 4x slower headless).
+    internal static void SyncList<TChild>(IList<TChild> actual, IReadOnlyList<object> desired, IChildMover<TChild>? mover = null) where TChild : class
     {
         if (actual.Count > 0)
         {
             var keep = new HashSet<object>(desired, ReferenceEqualityComparer.Instance);
             for (var i = actual.Count - 1; i >= 0; i--)
-                if (!keep.Contains(actual.Get(i))) actual.RemoveAt(i);
+                if (!keep.Contains(actual[i]))
+                {
+                    if (mover is null) actual.RemoveAt(i);
+                    else mover.RemoveAt(actual, i);
+                }
         }
 
         for (var i = 0; i < desired.Count; i++)
         {
-            var wanted = desired[i];
-            if (i < actual.Count && ReferenceEquals(actual.Get(i), wanted)) continue;
+            var wanted = (TChild)desired[i];
+            if (i < actual.Count && ReferenceEquals(actual[i], wanted)) continue;
 
             for (var j = i + 1; j < actual.Count; j++)
             {
-                if (ReferenceEquals(actual.Get(j), wanted))
+                if (ReferenceEquals(actual[j], wanted))
                 {
-                    actual.RemoveAt(j);
+                    if (mover is null) actual.RemoveAt(j);
+                    else mover.RemoveAt(actual, j);
                     break;
                 }
             }
-            actual.Insert(i, wanted);
+            if (mover is null) actual.Insert(i, wanted);
+            else mover.Insert(actual, i, wanted);
         }
-    }
-
-    private readonly struct ListAdapter<TChild>(IList<TChild> list) : IChildListAdapter where TChild : class
-    {
-        public int Count => list.Count;
-        public object Get(int index) => list[index];
-        public void RemoveAt(int index) => list.RemoveAt(index);
-        public void Insert(int index, object child) => list.Insert(index, (TChild)child);
     }
 
     private sealed class ListStrategy<TElement, TControl, TChild>(
@@ -131,11 +124,12 @@ public static class ChildrenStrategy
     }
 }
 
-/// <summary>A native child list as <see cref="ChildrenStrategy.SyncList{TList}(TList, IReadOnlyList{object})"/> edits it.</summary>
-internal interface IChildListAdapter
+/// <summary>
+/// Removes and inserts children for <see cref="ChildrenStrategy.SyncList{TChild}(IList{TChild}, IReadOnlyList{object}, IChildMover{TChild})"/>
+/// where a list keeps more than its children in step.
+/// </summary>
+internal interface IChildMover<TChild> where TChild : class
 {
-    int Count { get; }
-    object Get(int index);
-    void RemoveAt(int index);
-    void Insert(int index, object child);
+    void RemoveAt(IList<TChild> list, int index);
+    void Insert(IList<TChild> list, int index, TChild child);
 }

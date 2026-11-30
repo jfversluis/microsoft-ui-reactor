@@ -268,19 +268,17 @@ internal static class BridgeTopology
     /// (the algorithm of <c>ChildrenStrategy.SyncList</c>), and keeps its logical children slot-aligned: each direct
     /// view's slot holds its bridge. Unaffected siblings are never removed, re-added or detached.
     /// </summary>
-    public static void SyncLayout(ControlsLayout layout, IReadOnlyList<object> natives)
-    {
-        if (!HasDirectViews(layout, natives)) Microsoft.UI.Reactor.Hosting.ChildrenStrategy.SyncList(layout, natives);
-        else Microsoft.UI.Reactor.Hosting.ChildrenStrategy.SyncList(new BridgedLayout(layout), natives);
-    }
+    public static void SyncLayout(ControlsLayout layout, IReadOnlyList<object> natives) =>
+        Microsoft.UI.Reactor.Hosting.ChildrenStrategy.SyncList(layout, natives, HasDirectViews(layout, natives) ? BridgedLayout.Instance : null);
 
     // A layout's views with their logical slots: each removal and insertion keeps a direct view's bridge in its slot.
-    private readonly struct BridgedLayout(ControlsLayout layout) : Microsoft.UI.Reactor.Hosting.IChildListAdapter
+    private sealed class BridgedLayout : Microsoft.UI.Reactor.Hosting.IChildMover<IView>
     {
-        public int Count => layout.Count;
-        public object Get(int index) => layout[index];
-        public void RemoveAt(int index) => BridgeTopology.RemoveAt(layout, index);
-        public void Insert(int index, object child) => BridgeTopology.Insert(layout, index, (IView)child);
+        public static readonly BridgedLayout Instance = new();
+
+        public void RemoveAt(IList<IView> list, int index) => BridgeTopology.RemoveAt((ControlsLayout)list, index);
+
+        public void Insert(IList<IView> list, int index, IView child) => BridgeTopology.Insert((ControlsLayout)list, index, child);
     }
 
     private static bool HasDirectViews(ControlsLayout layout, IReadOnlyList<object> natives)
