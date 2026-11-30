@@ -281,13 +281,11 @@ public sealed record VStackElement(Element?[] Children) : LayoutElement(Children
 
     internal bool HasSpacing => _hasSpacing;
 
-    /// <summary>A copy with the spacing unset; the descriptor's clear, used by style merging.</summary>
-    internal VStackElement ClearSpacing()
+    /// <summary>Unsets the spacing in place: the descriptor's clear, on a projection's private copy only.</summary>
+    internal void UnsetSpacing()
     {
-        var copy = this with { };
-        copy._spacing = 0;
-        copy._hasSpacing = false;
-        return copy;
+        _spacing = 0;
+        _hasSpacing = false;
     }
 }
 
@@ -300,13 +298,11 @@ public sealed record HStackElement(Element?[] Children) : LayoutElement(Children
 
     internal bool HasSpacing => _hasSpacing;
 
-    /// <summary>A copy with the spacing unset; the descriptor's clear, used by style merging.</summary>
-    internal HStackElement ClearSpacing()
+    /// <summary>Unsets the spacing in place: the descriptor's clear, on a projection's private copy only.</summary>
+    internal void UnsetSpacing()
     {
-        var copy = this with { };
-        copy._spacing = 0;
-        copy._hasSpacing = false;
-        return copy;
+        _spacing = 0;
+        _hasSpacing = false;
     }
 }
 
@@ -327,22 +323,18 @@ public sealed record GridElement(Element?[] Children) : LayoutElement(Children)
     internal bool HasRowSpacing => _hasRowSpacing;
     internal bool HasColumnSpacing => _hasColumnSpacing;
 
-    /// <summary>A copy with the row spacing unset; the descriptor's clear, used by style merging.</summary>
-    internal GridElement ClearRowSpacing()
+    /// <summary>Unsets the row spacing in place: the descriptor's clear, on a projection's private copy only.</summary>
+    internal void UnsetRowSpacing()
     {
-        var copy = this with { };
-        copy._rowSpacing = 0;
-        copy._hasRowSpacing = false;
-        return copy;
+        _rowSpacing = 0;
+        _hasRowSpacing = false;
     }
 
-    /// <summary>A copy with the column spacing unset; the descriptor's clear, used by style merging.</summary>
-    internal GridElement ClearColumnSpacing()
+    /// <summary>Unsets the column spacing in place: the descriptor's clear, on a projection's private copy only.</summary>
+    internal void UnsetColumnSpacing()
     {
-        var copy = this with { };
-        copy._columnSpacing = 0;
-        copy._hasColumnSpacing = false;
-        return copy;
+        _columnSpacing = 0;
+        _hasColumnSpacing = false;
     }
 }
 

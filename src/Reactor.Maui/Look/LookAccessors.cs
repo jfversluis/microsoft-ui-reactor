@@ -1,5 +1,6 @@
-// Generated from LookProperty.cs's descriptors (spec 071, the single-copy projection): each accessor calls a property's
-// init setter on a projection's private copy, so a projection fills every value into one copy instead of copying per value.
+// Hand-maintained beside LookProperty.cs's descriptors (spec 071, the single-copy projection); LookInventoryTests checks
+// every descriptor's writer. Each accessor calls a property's init setter on a projection's private copy, so a projection
+// fills every value into one copy instead of copying per value.
 using System.Runtime.CompilerServices;
 using Microsoft.Maui.Controls.Shapes;
 
@@ -334,36 +335,20 @@ internal static class LookAccessors
     [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "set_Spacing")]
     internal static extern void VStackElement_Spacing(VStackElement target, double value);
 
-    [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_spacing")]
-    internal static extern ref double VStackElement_SpacingField(VStackElement target);
 
-    [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_hasSpacing")]
-    internal static extern ref bool VStackElement_HasSpacing(VStackElement target);
 
     [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "set_Spacing")]
     internal static extern void HStackElement_Spacing(HStackElement target, double value);
 
-    [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_spacing")]
-    internal static extern ref double HStackElement_SpacingField(HStackElement target);
 
-    [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_hasSpacing")]
-    internal static extern ref bool HStackElement_HasSpacing(HStackElement target);
 
     [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "set_RowSpacing")]
     internal static extern void GridElement_RowSpacing(GridElement target, double value);
 
-    [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_rowSpacing")]
-    internal static extern ref double GridElement_RowSpacingField(GridElement target);
 
-    [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_hasRowSpacing")]
-    internal static extern ref bool GridElement_HasRowSpacing(GridElement target);
 
     [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "set_ColumnSpacing")]
     internal static extern void GridElement_ColumnSpacing(GridElement target, double value);
 
-    [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_columnSpacing")]
-    internal static extern ref double GridElement_ColumnSpacingField(GridElement target);
 
-    [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_hasColumnSpacing")]
-    internal static extern ref bool GridElement_HasColumnSpacing(GridElement target);
 }
