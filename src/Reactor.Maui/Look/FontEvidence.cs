@@ -198,7 +198,21 @@ internal static class FontEvidence
         LookReports.Once($"Font:{System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(key.Manager)}:{Normalize(family)}", "FontFamily", message);
     }
 
-    // Runs once the view has a platform view: now, or at its next handler connection.
+    /// <summary>
+    /// Runs a decision after the handler that just connected has mapped the view: a handler is assigned before MAUI maps
+    /// its properties (a direct view raises its change there, before its font is mapped), so the decision is posted to
+    /// the UI thread's dispatcher; at once where there is none (headless). A seam for tests.
+    /// </summary>
+    internal static Action<Action>? AfterMappings { get; set; }
+
+    private static void Deferred(Action work)
+    {
+        if (AfterMappings is { } defer) defer(work);
+        else if (Microsoft.Maui.Dispatching.Dispatcher.GetForCurrentThread() is { } dispatcher) dispatcher.Dispatch(work);
+        else work();
+    }
+
+    // Runs once the view has a platform view: now (it's mapped), or after its next handler connection's mappings.
     private static void WhenConnected(object view, Action<object> action)
     {
         if (view is IView { Handler.PlatformView: { } platformView })
@@ -213,7 +227,7 @@ internal static class FontEvidence
                 {
                     if (controls.Handler?.PlatformView is not { } connected) return;
                     controls.HandlerChanged -= OnControls;
-                    action(connected);
+                    Deferred(() => action(connected));
                 }
                 controls.HandlerChanged += OnControls;
                 break;
@@ -222,7 +236,7 @@ internal static class FontEvidence
                 {
                     if (direct.Handler?.PlatformView is not { } connected) return;
                     direct.HandlerChanged -= OnDirect;
-                    action(connected);
+                    Deferred(() => action(connected));
                 }
                 direct.HandlerChanged += OnDirect;
                 break;

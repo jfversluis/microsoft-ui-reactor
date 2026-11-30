@@ -626,6 +626,26 @@ public static partial class Fixtures
             Note($"after collections: removed child alive {weakChild.IsAlive}, retired bridge alive {weakBridge.IsAlive}, its view alive {weakView.IsAlive}");
             Check(!weakChild.IsAlive, "the removed child is collected");
             Check(!weakBridge.IsAlive, "the retired bridge is collected");
+#if ANDROID
+            // Android's resolver keeps a released host in its list until the next theme pass or an in-place compaction
+            // (deviation 23), and the node its view: a theme pass drops it.
+            if (weakView.IsAlive)
+            {
+                var app = Application.Current!;
+                var theme = app.UserAppTheme;
+                app.UserAppTheme = app.RequestedTheme == AppTheme.Dark ? AppTheme.Light : AppTheme.Dark;
+                await c.Settle(300);
+                app.UserAppTheme = theme;
+                await c.Settle(300);
+                for (var i = 0; i < 10 && weakView.IsAlive; i++)
+                {
+                    GC.Collect();
+                    GC.WaitForPendingFinalizers();
+                    await c.Settle(100);
+                }
+                Note($"after a theme pass: its view alive {weakView.IsAlive}");
+            }
+#endif
             Check(!weakView.IsAlive, "the replaced direct view is collected");
             Equal(0, ReactorBridge.Materializations + ReactorBridge.LayoutCalls, "bridges stayed inert");
         }
@@ -894,9 +914,10 @@ public static partial class Fixtures
             // (a) Only the owned button is registered, disabled, its text color owned by the Disabled setter.
             var xamlDisabled = DisabledOnlyTextStyle();
             var variant = ElementStyles.Empty.Add(Button(""), disabled: Button("").TextColor(Colors.Yellow));
+            // The tint is the app's (a background), so the only default the hook could write is the setter-owned text.
             Element A(bool on) => direct
-                ? WithStyles(variant, VStack(Button("a", () => { }).IsEnabled(on).AutomationId("hook-a")))
-                : VStack(Button("a", () => { }).IsEnabled(on).Style(xamlDisabled).AutomationId("hook-a"));
+                ? WithStyles(variant, VStack(Button("a", () => { }).IsEnabled(on).BackgroundColor(Colors.Teal).AutomationId("hook-a")))
+                : VStack(Button("a", () => { }).IsEnabled(on).BackgroundColor(Colors.Teal).Style(xamlDisabled).AutomationId("hook-a"));
             c.Show(A(false), registry);
             var a = await Loaded<IView>(c, "hook-a");
             Check(direct ? a is DirectView : a is MauiButton, "the registry's button");
@@ -981,9 +1002,10 @@ public static partial class Fixtures
             IPlatformApplication.Current?.Services.GetService<ILoggerFactory>()?.CreateLogger("ReactorLook").LogWarning("positive control: font capture");
             Check(CapturedLogs.Lines.Any(l => l.Contains("positive control: font capture", StringComparison.Ordinal)), "the log capture sees the app's logger");
 
-            // Plain MAUI with the same families: MAUI's own warnings.
+            // Plain MAUI with the same families: MAUI's own warnings. MAUI warns once per name and caches it, so plain MAUI's
+            // missing family is spelled apart from Reactor's.
             var plain = new MauiStack { Spacing = 4 };
-            foreach (var family in families) plain.Add(new MauiLabel { Text = family, FontFamily = family });
+            foreach (var family in families) plain.Add(new MauiLabel { Text = family, FontFamily = family == "NoSuchFont4d" ? "NoSuchFont4dPlain" : family });
             CapturedLogs.Clear();
             c.ShowNative(plain);
             await NativeLoaded(c, (View)plain[^1]);

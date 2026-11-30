@@ -199,4 +199,43 @@ public sealed class FontEvidenceTests : IDisposable
         Assert.Equal(2, _reports.Count);
         Assert.Equal(1, FontEvidence.NativeLookups);
     }
+
+    // A direct view's handler is set before MAUI maps it (unlike a Controls view's HandlerChanged, raised after the
+    // first mappings), so its typeface is read once the mappings ran: found on Android 14+ (review 10, device run).
+    private sealed class MappingFonts() : IFontPlatform
+    {
+        public bool Mapped { get; set; }
+        public string Kind => "Android";
+        public int ApiLevel => 34;
+        public object Manager { get; } = new();
+        public bool Registered(string family) => false;
+        public bool Available(string family) => false;
+        public bool Asset(string family) => false;
+        public string? ResolvedSystemFamily(object platformView) => Mapped ? "sans-serif" : null;
+        public bool LacksTrait(object platformView, FontAttributes trait) => false;
+    }
+
+    [Theory]
+    [MemberData(nameof(Registries))]
+    public void AViewConnectedBeforeItsMappings_IsDecidedAfterThem(bool direct)
+    {
+        _direct = direct;
+        var fonts = new MappingFonts();
+        FontEvidence.ResetForTests(fonts);
+        var deferred = new Queue<Action>();
+        FontEvidence.AfterMappings = deferred.Enqueue;
+        try
+        {
+            var view = Mounted("Missing");
+            // MAUI connects the handler, then maps the font, then the deferred decision runs.
+            Connect(view);
+            fonts.Mapped = true;
+            while (deferred.TryDequeue(out var work)) work();
+            Assert.Contains("probably fell back", Assert.Single(_reports));
+        }
+        finally
+        {
+            FontEvidence.AfterMappings = null;
+        }
+    }
 }
