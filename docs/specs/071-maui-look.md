@@ -2001,3 +2001,519 @@ Android defaults' limits).
 - Visual states other than `Disabled`; triggers.
 - Dynamic Type and font auto-scaling.
 - Windows (4g).
+
+### 2.18 As built
+
+4d-1 was implemented on `maui/phase-04d-look` after the round-9 approval (`86367694`), in the order of the
+orchestrator's twelve steps. WinUI is unchanged: nothing under `src/Reactor` or `src/Reactor.Core` changed, and no
+type moved to the shared core.
+
+#### 2.18.1 Commits
+
+| Step | Commit | What |
+|---|---|---|
+| 1 | `1af966ca` | The bridge topology, style shields (constructor and node), `ReactorVisualTree`, the `Layout.Insert` probe (§2.11.1) |
+| 2–3 | `a5960b80`, `0b3a10f7` | `LookProperty` descriptors, literal-wins storage, `AppThemeValue`, the look patch, the theme authority, transactions, the atomic snapshot and per-root dispatch |
+| 4 | `a56a1697`, `b010d3ec` | `ElementStyles`, `WithStyles` scopes, restyling without rendering |
+| 5 | `f8e73e58` | Own and effective enabling, `Disabled` variants, input transparency |
+| 6 | `8dc344e3`, `0b31520f` | The eligibility envelope, routing, replacement with a fresh node |
+| 7 | `6a4c2552` | Android's theme-derived defaults and the repair hook |
+| 8 | `3f620b04`, `7c8d4e95` | Font evidence and diagnostics |
+| 9 | `ffc1dd88` | The layout spacings' presence bits |
+| 10 | `d9448b57`, `2fe0544b` | The full styleable inventory and the common-look census |
+| — | `ae61d146`, `05a4ba33`, `6afac79c` | The look device fixtures and what they found (below) |
+| 11 | `2cfa811d`, `037a3320`, `1e4616b9`, `6811a39e`, `79d7783c`, `b9fbd998` | The benchmark legs; the single-copy projection; the Mac attach-state finding; the unstyled-update allocation fixes, boxing, and the unstyled fast path |
+| 11 | `50817855`, `7c409da4`, `f829e6d7`, `62601e71`, `63ca2918`, `aafbad2e`, `1714d869`, `f0e20b62`, `f0722d90` | The paired driver and its measurement fixes, rule 1, the look leg's calibration arm and the restated look bounds (§2.14) |
+| 11 | `4ac3e0f7`, `39b10886`, `a8e9115e` | Android's resolver: one clock read per pass, no write before a theme change since adoption, no per-view allocation (a direct view's registration is one field) |
+| — | `b5c68efe`, `63fc9cdf`, `ae7268f3` | README, CHANGELOG, the README snippets' compiled test; §2.14's text |
+| 12 | `9a8f4332` | The shipping gate (§2.18.7) |
+| 11 | `d2236a60` | Premise 6 (i) on Android: the resolver's host list compacted in place, one adoption record per generation, the node's look state in a side object (deviation 23) |
+| 11 | `72ad441d`, `40cdc90c` | The look leg in a no-GC region (deviation 24), the `lookprobe` diagnostic |
+| 11 | `6c774ff2` | The look leg's region started before the settle; the `modeprobe` diagnostic; the paired protocol's no-GC region not adopted (deviation 24) |
+| 11 | `4de80b9b` | Premise 6 (ii) on Android: the envelope checks a styled host's states only when one can change its backend (deviation 26) |
+| 11 | `723330c2` | The look leg settles again when its region ends during the settle (§2.14) |
+| 11 | `008695f2` | Premise 6 (i) on Android: a host's node and direct view 8 B smaller each (deviation 27) |
+| 11 | `d33b1ead`, `82f58a47` | An Android launch starts from a stopped app; every paired scenario the fastest of three runs per launch (§2.14) |
+| 11 | `e14197d3` | Each paired sample reports Android's resolver writes and the theme generation (a diagnostic) |
+| — | `186c8283`, `40cdc90c`, the commit that adds this section | Spec 068's rows, README, CHANGELOG; §2.14's measurement fixes; this section |
+
+#### 2.18.2 Deviations from §2 (accepted in review)
+
+1. **Theme-pass errors are handled synchronously.** A write that throws inside a theme pass goes to the nearest
+   boundary in the same pass (`HandleChildError`), not a posted one; a posted handler let the next announcement
+   reach the half-patched host first (mutant T22).
+2. **A failed node never survives.** The "later switch" case of §2.13 uses the boundary's replacement tree: the
+   node whose write threw is unmounted, so nothing of it receives the next switch.
+3. **The divergence probe reads the root view's traits on Apple's platforms.** `UIWindow.TraitCollection` lags the
+   announcement by a frame on iOS 26 and Mac Catalyst; the root view controller's view has the announced traits
+   in the same frame, so the settled check (§2.6 rule 9) reads it.
+4. **The envelope is recomputed at restyle, over both states.** §2.11 decides eligibility at mount and on a new
+   declaration; a restyle changes the inputs too, so it is recomputed there and a backend change replaces the host
+   at the restyle. Disabling never replaces (the envelope already covers the variant).
+5. **`HybridHandler.CanUpdate` is always true.** The engine routes a backend change itself from the envelope (F4);
+   the handler's old element-only check would have replaced hosts the envelope keeps.
+6. **Controls handlers clear an unset spacing.** An unset layout spacing is cleared on the Controls view (not written
+   as 0), so an app's XAML style shows (§2.1.11 case S, mutant P3).
+7. **Descriptor writers share the handlers' `Props` helpers,** so a descriptor and its handler can't disagree; the
+   census compares them (mutant I2).
+8. **A `Page.Padding` theme-value descriptor** was added: pages take theme values (not styles, §2.16).
+9. **`IsSet` is not an oracle for "Reactor didn't write".** MAUI's coercion marks `IsEnabled` and
+   `InputTransparent` set on parenting in plain MAUI too; the enabling tests use re-enable and app-write oracles.
+10. **The mixed-layout benchmark compares the same registry.** Both arms use the direct registry, the all-Controls
+    arm declaring its prefix as Controls views, so the comparison isolates the bridges.
+11. **The historical characterization fixtures** (§2.1.9–§2.1.12) measure the former anchoring through a
+    `FormerAnchoring` shim, since the shipping code no longer has it.
+12. **§2.8 rule 4's text** said the bridge pulls MAUI's state; MAUI pushes it through its own propagation, with no
+    pull (as rule 6 of §2.11.1 and the gate say). Fixed.
+13. **Premise 6 restated** (orchestrator decision, §2.18.6): the styled tree's allocations are bounded structurally
+    (one element copy per styled or themed host per render, none for an unstyled one, none when nothing that
+    decides it changed) rather than within 10% of the literal tree.
+14. **The single-copy projection** fills one private copy per host through the descriptors' init-setter accessors
+    (generated `LookAccessors`, `UnsafeAccessor`), verified on CoreCLR and on Mono (Mac Catalyst, iOS, Android).
+    A host's `ViewModifiers` copy is counted apart (`Look.ModifierCopies`), also at most one per host per render.
+    A direct host under a disabled or transparent parent gets its effective values as assignments, so it takes
+    the same single copy.
+15. **Three per-host allocations removed** that the paired gate's first run exposed (§2.18.6).
+16. **The performance protocol, made concrete** (§2.18.6): launch-only quadruplets, the statistics, the
+    cross-validated baseline-vs-baseline control, and a spin-plus-allocation injection; premise 7's power control
+    is an in-process heavier arm, since bridges have no projection path to inject into.
+17. **An unstyled fast path** (premise 6 (i)): a host with no style entry and no theme binding skips the
+    projection's builder, its MAUI `IsEnabled` read and the four-state eligibility check; a node records whether
+    its native view is direct; the handler adapter tests for a backend choice once; `AfterApplied` returns at once
+    for a Controls host outside any scope. A mutant showed no test checked that a host leaves the theme set when
+    its last binding goes; one does (`ThemedHostCount`, a test hook).
+18. **Accepted residuals** (review decision): headless, an unchanged host's update costs about 20 ns more than at
+    `1a8d88c6` (UpdateOne over 4,000 unchanged hosts: +5% on the Controls registry, +8% on the direct one, after
+    the fast path; +40% and +30% before it), and a mount allocated 80 B more per host (the node's new fields),
+    24 B in the node since deviation 23, 16 B since deviation 27; with the direct view's, the default benchmark's
+    direct mount allocates 4,628 KB headless against 4,503 at `1a8d88c6` (+125 KB over 4,001 hosts, 31 B each;
+    §2.18.6 gives the measured residuals).
+    The unchanged-host path's first test is a reference comparison (`Update` returns on
+    `ReferenceEquals(previous, next) && !node.Dirty`), and the theme pass's first is its generation.
+19. **Rule 1 and nine measurement fixes** (§2.14), each fixing a defect a control (or, for the look leg's
+    calibration arm, a demonstrated bimodality) showed; one further change considered under the standing
+    pre-approval was not adopted (a no-GC region for the paired protocol, deviation 24).
+20. **§2.9 rule 4: the hook repairs only after a theme change since adoption** (review decision). Rule 4 said
+    every invocation writes the current generation's reference. As built, a registration adopts its handler at
+    the first mapping together with the theme generation then current, and the hook writes only when the
+    generation has changed since: a fresh platform view inflates with the current theme's defaults, and MAUI
+    caches its default list at the first color write (§2.1.4), so until a theme change what MAUI restores is
+    already right. MAUI's Controls `Label` re-maps `TextColor` (and its font) with every `Text` change on Android,
+    so the unconditional write cost a reference lookup and a native write per text change (the first Android
+    paired run's UpdateAll render, +56–61%). The theme pass still repairs every registered host, and a first
+    repair after a change (§2.1.8 (a)) and the no-replay rule ((b)) are unchanged. Mutants G1–G3, A5′, D1–D6
+    (§2.18.4).
+21. **The resolver's registrations cost no per-view allocation.** Controls views keep one static weak table entry
+    (with a handler-change delegate shared by all views); a direct view holds its registration in one field
+    (`DirectView.Defaults`: the resolver, then, from its handler's first mapping, the adoption record every view
+    adopted in that generation shares, deviation 23), and the root keeps its registered hosts in a list with a node
+    flag. Headless, a 1,000-row direct mount on a fresh root allocates 64 KB more with the resolver on than off (the
+    list's growth; it was 371 KB), the Controls one 566 KB (a table entry, a registration and an event subscription
+    per label and button). Android only: elsewhere `AndroidDefaults.Current` is null and nothing registers.
+22. **Restated bounds for the look leg and the resolver** (review decision, §2.14): styled-versus-literal render
+    ≤ max(10%, 0.5 µs per styled or themed host); the theme switch's projection pass excluding the resolver ≤ 1.2×
+    MAUI, the total reported; the resolver ≤ 5 µs cold and ≤ 2 µs warm per registered view.
+23. **Premise 6 (i) on Android: three allocations removed** (found by the paired gate's repeated Mount/direct/alloc
+    miss, §2.18.6). (a) The root's resolver list was compacted only by a theme pass, so a root that mounted and
+    unmounted with no theme change grew it without bound and kept the unmounted nodes (and their views) alive; released
+    hosts are now dropped in place once they outnumber the live ones (amortized, no allocation). (b) A direct view's
+    adoption allocated a 40 B record per view at its handler's first mapping; the record is now one per resolver and
+    generation, the adopted handler is the view's own (`DirectView.Handler`, which MAUI assigns before mapping), and the
+    handler-change hook gets the previous handler to tell a swap from a re-announce. (c) The node's 4d-1 fields cost
+    64 B per host; the look-only ones (style scope, projection source and entry, theme generation, Disabled-variant
+    watch) move to a side object created at their first non-default write, and the flags share one field: 24 B. A
+    host only the unstyled path projected keeps no projection source, so a later full projection copies afresh (it
+    couldn't reuse the declaration anyway: the full path runs because something differs). Mutants L1, A1′–A4′, N1–N3.
+24. **The look leg runs render and layout in a no-GC region** (measurement fix, §2.14; evidence in §2.18.6), started
+    before the settle: started just before the timer, the region's own collection left Android's Java bridge work
+    running into the timed work of every arm (the Controls UpdateAll render 103 ms instead of 16 ms; a second
+    measurement fix). The paired protocol keeps its timing: its Android control misses had no collection inside any
+    timed region, so a region had nothing to fix there.
+25. **The shipping gate as run** (§2.18.7): builds are Debug (Hot Reload's configuration: Release trims
+    `MetadataUpdateHandler` away), publishes Release; the iOS simulator's NativeAOT build goes through the SDK's
+    publish switch (`PublishAot` with `_IsPublishing`), since `publish` takes only a device RID; the consumers'
+    other packages come from a configurable mirror of nuget.org (this machine reaches nuget.org only through
+    one); Windows isn't built here (4g). Hot Reload's edit pass is the one the runtime runs after a delta (the
+    assembly's `MetadataUpdateHandler`, invoked as the runtime does), not an IDE session. The pack's own restore, the
+    benchmarks' builds and the Release build restore through the same mirror (`RestoreSources`), nuget.org being
+    unreachable from this machine; the consumers keep their own configuration (the local feed and the mirror).
+26. **The envelope works through a host's states only when one can change its backend** (found by the look leg's
+    repeated direct/UpdateAll render miss on Android, §2.18.6). §2.11 computes the envelope from the declaration's
+    styled and themed states, and every update of a styled or themed direct-registry host collected, applied and
+    checked each of them (light and dark, and the Disabled variant's), about 40% of the direct registry's styled
+    overhead headless. A state can decide differently from the declaration only through a property the backend checks
+    read: `View.Background`, `Shadow` and `Clip` (`ViewModifiers.NeedsControls`) and `Label`'s `LineBreakMode`,
+    `MaxLines`, `TextTransform` and `TextType` (the hybrid handlers' own checks). `LookProperty.DecidesBackend` says
+    so, a style entry (normal and variant) and a binding set summarize it, and when nothing a reachable state assigns
+    is such a property the envelope is the declaration's check alone. Headless, the direct registry's styled UpdateAll
+    overhead fell from 0.79 to about 0.45 ms over 3,000 hosts (in-process A/B). A census keeps the flag equal to what
+    the checks read (every look property on each of the 12 types with a backend choice, two sample values each).
+    Mutants R1–R6.
+27. **A host's node and direct view are 8 B smaller each** (found by the paired gate's repeated Mount/direct/alloc
+    miss on Android, §2.18.6). A node links once to its nearest provider or style scope, and `NearestProvider` and
+    `NearestScope` walk past the other kind (most trees have neither); a direct view's per-view measure-invalidation
+    counter became a static test hook (`DirectView.MeasureInvalidated`). Headless, the default benchmark's direct
+    mount fell from 4,691 to 4,628 KB (4,503 at `1a8d88c6`). Mutants Q1–Q5.
+
+#### 2.18.3 What the device fixtures found
+
+The §2.13 device rows, on both registries, found six defects the headless tier couldn't, all fixed before the
+fixtures passed:
+- `UIFont.FontNamesForFamilyName` returns null (not empty) for an unknown family on Apple's platforms, so font
+  evidence threw for a missing font.
+- The divergence probe read `UIWindow` traits, which lag MAUI's override on the root view controller (deviation 3).
+- MAUI's `PropertyMapper` caches what a chained mapper resolved, so the Android repair hook has to be on
+  `DirectLabelHandler`'s own mapper first, not only the base one.
+- On Android a tap gesture consumed a `Button`'s touches in the input-transparency topology; the fixture forces
+  the Controls views with a no-op `.Set` instead. `Stepper`'s Android container isn't disabled natively, so the
+  fixture reads MAUI's `IsEnabled` there.
+- Android's resolver reset a Controls view's adoption on `HandlerChanged`, but MAUI raises it after the handler's
+  first mappings, where the view was adopted, so the theme pass found no adopted handler (`Android_RepairHook` (a)
+  and `Android_Defaults [controls]`); a change to the same handler keeps the adoption now.
+- A bridge wrote MAUI's default values (`IsEnabled` true, `InputTransparent` false) to itself on every placement,
+  allocating a local per bridge; it writes only non-default own values now (found by the benchmark's probe mode).
+
+#### 2.18.4 Mutants
+
+Every key oracle was mutation-checked: 123 mutants, all killed, plus 11 earlier ones re-run after the single-copy
+projection or deviation 23 moved their code (all killed again). Each was applied to the source, the named tests run, and the
+source restored; the list below gives the mutant and the tests that killed it.
+
+| Area | Mutants | Killed by (examples) |
+|---|---|---|
+| Bridges, shields, `ReactorVisualTree` (step 1) | 10 | `BridgeTests` (no bridge in the slot, MAUI's index trusted under Element-count semantics, a retired bridge keeping its membership or presented view, a bridge accepting a handler); `ShieldTests` (a key-exists check without validation, the node shield being the published object, no constructor shield, report without replace) |
+| Theme values, the look patch, authority, transactions (steps 2–3) | 22 | `ThemeTests`: last call wins, always light, patch every property, mark applied before settling, nested passes, no liveness check, a live list, every root synchronously, a strong or kept subscription, a pass per wake-up, divergence at the event or without its generation, invalidation on every or no write, `Live` returning the applied element, re-render on the event, reading `RequestedTheme`, the first binding kept, patching through `Update`, a posted failure |
+| Styles and scopes (step 4) | 10 | `StyleTests`: inner hides outer, restyle only themed hosts or on every render, style over the declared literal, cells not continuing the scope, an omitted property, `IsEnabled` applied from a variant, the XAML gap reported per view or never, inner scopes not restyled on an outer change |
+| Enabling, variants, input transparency (step 5) | 14 | `EnablingTests`: direct views written their own value, no propagation beneath skipped components, the inherited state written on a Controls child's manual layer, a bridge without enabling, direct descendants from Reactor state only, outside changes ignored, Reactor's own bridge writes fed back, a Controls variant from Reactor state only, literal over variant, a styled `IsEnabled` ignored, the normal style while disabled, transparency written own-only, the cascade flag ignored, a bridge without transparency |
+| Eligibility and replacement (step 6) | 7 | `EligibilityTests`: the current theme or state only, a silent patch, an ordinary update keeping the backend, reviving the old node, losing the slot, the projection as `Live` |
+| Android defaults (step 7) | 9 | `AndroidDefaultsTests` (stub platform): ignoring `IsSet`, gating on "previously repaired", replaying a retained list, keeping unmounted views, no handler check, one snapshot per generation, a dynamic opt-out, no theme-pass repair, direct ownership ignoring the applied value |
+| Font evidence (step 8) | 6 | `FontEvidenceTests`: raw names, native lookup first, a report per size, never reporting traits, reporting below Android 14, no weight-suffix candidates |
+| Spacing presence (step 9) | 4 | `SpacingTests`: the bit not set by init, not copied by `with`, an unset spacing writing MAUI's default, presence read from the value |
+| Inventory and census (step 10) | 4 | `LookInventoryTests`: an omitted descriptor, a writer differing from its handler's, a descriptor writing the wrong property, a setter dropping its value |
+| Premise 6 (ii) | 6 | `ProjectionCopyTests`: a copy per value, the eligibility check's copy not continued, no reuse, effective enabling copied into every direct host, a style value or a binding boxed per projection |
+| Premise 6 (i) | 2 | the unstyled fast path ignoring a direct host's inherited state (6 `EnablingTests`), or keeping a stale theme enrolment (`AHostWhoseBindingGoes_LeavesTheThemeSet`) |
+| Premise 6 (i) on Android: the resolver (deviations 20, 21) | 10 | `AndroidDefaultsTests`: no generation skip, the hook never repairing, the adoption refreshed at every mapping, no handler identity check; for direct views, a handler swap keeping the old adoption, a detach not unregistering, an unmount not unregistering, a refreshed adoption, another handler's mapping repairing, the theme pass's compaction dropping live hosts |
+| Premise 6 (i) on Android: the node's context link, the view's hook (deviation 27) | 5 | `StyleTests` (interleaved providers and scopes), the suite at large, `ThemeTests`: either walk stopping at the other kind, the link ignoring scopes or providers, the hook never called |
+| Premise 6 (ii) on Android: the envelope's states (deviation 26) | 6 | `EligibilityTests`, `LookInventoryTests`: the flag always false or always true, a variant or a binding set ignored, a property unflagged, `\|\|` for `&&` |
+| Premise 6 (i) on Android: the unstyled mount (deviation 23) | 8 | `AndroidDefaultsTests`: no in-place compaction, an adoption record per view, no current-handler check, a swap keeping the adoption, a re-announced handler resetting it; `ProjectionCopyTests`: the unstyled path writing its projection source, a default write creating the look state, an unset own `IsEnabled` read as its value bit |
+
+Seven mutants survived a first run, each exposing a test that couldn't fail; the test was fixed and the mutant then
+killed: T3 (primary writes were counted through `PropertyChanged`, which hides equal-value writes), S10 (the inner
+instance changed in the same render), V2 (the test's `Ref<VerticalStackLayout>` forced Controls by itself), A3 (the
+first mutant never populated its list), F6 (an unknown family is silent at API 30), I2 (uniform sample radii), U2 (no test checked that a host leaves the theme set). C4's
+first form was equivalent (an empty state never copies) and was replaced. The full list, with every killing test:
+**Step 1 (bridges, shields, ReactorVisualTree) — all killed.**
+
+- no bridge in the slot → 9 BridgeTests
+- trust MAUI's index under Element-count → MixedLayouts(elementCount), AFirstDirectChild(elementCount)
+- a direct view's parent is its direct layout → Representation
+- retire keeps the logical membership → Lifecycle, RetiredBridges_AreCollectable, ADirectLayoutLosing…, MixedLayouts×2
+- retire keeps the presented view → Lifecycle (Resolve of a retired bridge)
+- a bridge accepts a handler → ABridgeRefusesAHandler
+- key-exists check (no validation) → ShieldTests S1, S2, S4, S5, AReportIsMadeOnce
+- node shield is the published object → S1, S2, NodeShields_ArePrivate
+- no constructor shield → 8 ShieldTests
+- report without replacing → S1, S2, S4, S5
+
+**Steps 2–3 (theme values, look patch, authority, transactions) — all killed.**
+
+- T1 last call wins (no literal check) → LiteralWins, AWithAssignment
+- T2 always light → Projection_AtMount(Dark)
+- T3 patch every look property → LiteralWins (after counting primary writes at the writer; PropertyChanged hid equal-value writes — the first run let it survive)
+- T4 mark applied before settling → ASwitchInsideThePass, ASnapshot
+- T5 nested pass (ignore transaction) → AChangeDuringTheFirstMount
+- T6 no liveness check → ACellRecycledDuringAFlip, AThrowingWrite
+- T7 live list → ACellRecycledDuringAFlip ×2
+- T8 every root synchronously → ABackgroundAnnouncement, ARootOnAnotherDispatcher
+- T9 unmount keeps subscription → Unmount_Unsubscribes
+- T10 strong subscription → ARootNotUnmounted_IsStillCollectable
+- T11 every wake-up runs a pass → AWakeUpForANewerGeneration
+- T12 divergence reported at the event → TheDivergenceDiagnostic
+- T13 divergence ignores the generation → TheDivergenceDiagnostic
+- T14 invalidate on every look write / T15 never invalidate → AThemedFontSize
+- T16 Live returns applied → Live_IsTheDeclaration
+- T17 re-render on the event → ASwitch_RewritesThemedViews
+- T18 read RequestedTheme → TheAuthority
+- T19 first binding kept → OneBindingPerProperty
+- T20 patch through Update → TheLookPatch
+- T21 applied not updated by the patch → Live_IsTheDeclaration
+- T22 failure handled later (posted) → AThrowingWrite
+
+**Step 4 (ElementStyles, scopes, restyle) — all killed.**
+
+- S1 inner hides outer → Scopes_FallThroughPerType ×2
+- S2 restyle only theme-enrolled hosts → Restyling_ReachesEveryMember ×2
+- S3 restyle on every render → Restyling_ReachesEveryMember ×2
+- S4 style over declared literal → AStyle_FillsUnset ×2, ALiteralOverAThemedStyleSetter
+- S5 cells don't continue the scope → ACell_UsesTheListsScope
+- S6 omit Opacity → AStyle_FillsUnset ×2
+- S7 apply IsEnabled in a variant → ADisabledVariantSettingIsEnabled
+- S8 XAML gap per view / S9 never → TheXamlGap
+- S10 inner scopes not restyled on an outer change → Scopes_FallThroughPerType ×2 (survived the first run: the inner instance changed in the same render, re-resolving it; the test now keeps it)
+
+**Step 5 (enabling, Disabled variants, input transparency) — all killed.**
+
+- E1 direct views written their own value → DirectToDirect, InputTransparency
+- E2 no propagation beneath skipped components → DirectToDirect
+- E3 write the inherited state on Controls children and clear it → TheAppsCoincidentWrite(direct)
+- E4 bridge carries no enabling (anchor by Parent only) → DirectToControls
+- E5 direct descendants from Reactor state only → AnXamlDisabledControlsLayout, AControlsLayout_IsTheDirectChildrensInput
+- E7 ignore outside changes → AControlsLayout_IsTheDirectChildrensInput, AControlsLayoutsTransparency
+- E8 react to own bridge writes → AControlsLayout_IsTheDirectChildrensInput (notification counter; the refresh counter missed it because an unchanged projection returns early)
+- E9 Controls variant from Reactor state only → MauisOwnEnabling
+- E10 literal over variant → TheVariant ×2
+- E11 ignore styled IsEnabled → TheVariant(direct)
+- E12 resolve the normal style while disabled → TheVariant ×2, ThemesWhileDisabled
+- E13 transparency written own only → InputTransparency, AControlsLayoutsTransparency
+- E14 cascade flag ignored → AControlsLayoutsTransparency
+- E15 bridge carries no transparency → InputTransparency
+- (not run) "read the bridge's own value as input": an equivalent mutant here, since the bridge's local is the own value only (no input feeds back into it), so its coerced value equals own AND the container's.
+- Finding: IsSet(IsEnabled/InputTransparent) is no oracle for "Reactor didn't write": MAUI's coercion marks the value set on parenting in plain MAUI too. Re-enable and app-write oracles used instead.
+
+**Step 6 (eligibility envelope, routing, replacement) — all killed.**
+
+- V1 decide on the current theme → ABindingNeedingControlsInOneTheme(dark), ADeclarationGaining
+- V2 decide on the current state (no variant in the envelope) → ADisabledVariantNeedingControls (survived the first run: the test's `Ref<VerticalStackLayout>` forced Controls by itself; the ref is now `IView`)
+- V3 patch silently → ALateCapability, Routing
+- V4 ordinary Update keeps the backend → ADeclarationGaining
+- V5 revive the old node → AReplacedHost, AReportQueued
+- V6 lose the slot → ALateCapability, Routing
+- V7 the projection as Live → Routing
+
+**Step 7 (Android defaults, repair hook; stub platform) — all killed.**
+
+- A1 repair every unset-in-Reactor property (ignore IsSet) → AControlsViewWithAnyMauiSource, AReactorOverrideCleared, AFirstRepair, NoRetainedList
+- A2 gate on "previously repaired" → AFirstRepair
+- A3 replay the retained list → NoRetainedList (the first version of the mutant never populated its list: a no-op, rewritten)
+- A4 keep unmounted views → AnUnmountedView
+- A5 no handler check → AnUnmountedView
+- A6 one snapshot per generation (not per context) → Snapshots_
+- A7 read the opt-out dynamically → TheOptOut
+- A8 no theme-pass repair → AViewWithNoSource ×2
+- A9 direct ownership ignores the applied value → ADirectViewWithAValue
+
+**Step 8 (font evidence; stub platform) — all killed.**
+
+- F1 compare raw names → AliasesAndWeightSuffixes
+- F2 native lookup before the registrar → ARegisteredAlias
+- F3 report per size → Sizes_
+- F4 never report traits → Sizes_
+- F5 report below Android 14 → Missing_
+- F6 no weight-suffix candidates → AliasesAndWeightSuffixes (survived at API 30, where an unknown family is silent anyway; the test now runs the aliases at API 34 with connected views)
+
+**Step 9 (spacing presence) — all killed.**
+
+- P1 presence bit not set by init (value != 0) → Presence_, AStyleFillsOnlyAnUnsetSpacing ×2
+- P2 presence not copied by `with` (a copy constructor that drops the bit) → Presence_
+- P3 an unset spacing writes MAUI's default (overriding the app's XAML style) → AnUnsetSpacing_ShowsTheAppsXamlStyle
+- P4 the descriptor reads presence from the value → AStyleFillsOnlyAnUnsetSpacing ×2
+
+**Step 10 (inventory, census, writer parity) — all killed.**
+
+- I1 omit a per-control descriptor (Entry.PlaceholderColor) → EveryProperty_IsClassified
+- I2 a writer that differs from the handler's (border corner radius from one corner) → EveryDescriptorsControlsWriter (survived with uniform sample radii; samples are now non-uniform)
+- I3 a descriptor writing the wrong property (Slider thumb → max track) → EveryDescriptorsControlsWriter
+- I4 a descriptor setter that drops the value (Opacity, the fieldwise merge) → the fill-unset census, ACommonLookProperty ×2
+
+**Premise 6 (ii): the single-copy projection — all killed.**
+
+- C1 a copy per value written → AStyledThemedHost ×2
+- C2 the eligibility check not continued by the projection (a second copy on the direct registry's mount) → AStyledThemedHost(direct)
+- C3 no reuse of an unchanged projection → AnUnchangedProjection ×2
+- C4 effective enabling written into every direct host (a copy for unstyled hosts) → AStyledThemedHost(direct) (a first C4, "copy even when nothing applies", was equivalent: an empty state never creates the copy)
+
+**Re-verified against the single-copy projection (the mutants above whose code moved).**
+
+- T1′ binding over the declared literal → LiteralWins, AWithAssignment
+- S4′ style over the declared literal → AStyle_FillsUnset ×2, ALiteralOverAThemedStyleSetter
+- E10′ literal over the variant → TheVariant ×2
+- E12′ the normal style while disabled → TheVariant ×2, ThemesWhileDisabled
+- T16′ Live returns the applied element → Live_IsTheDeclaration
+- V1′ eligibility on the current theme → ABindingNeedingControls, ADeclarationGaining
+- V2′ eligibility without the variant → ADisabledVariantNeedingControls
+- E11′ ignore a styled IsEnabled → TheVariant(direct)
+- N1 the bridge doesn't notify its node (after the delegate became an owner reference) → AControlsLayout_IsTheDirectChildrensInput_ChangedOutsideReactorBothWays, AControlsLayoutsTransparency_ChangedOutsideReactor
+
+**Premise 6 (ii): no allocation beyond the copy — all killed.**
+
+- B1 a style value boxed per projection (Get on the style each time) → CollectingAStyledThemedHostsValues_AllocatesNothing
+- B2 a binding resolved per projection (IAppThemeValue.For each time) → CollectingAStyledThemedHostsValues_AllocatesNothing
+
+**Premise 6 (i): the unstyled fast path — all killed.**
+
+- U1 the fast path ignores a direct host's inherited state → 6 EnablingTests/InputTransparencyTests (AnXamlDisabledControlsLayout, DirectToDirect, ARestoreUnderADisabledParent, InputTransparency_Cascades, AControlsLayout_IsTheDirectChildrensInput, AControlsLayoutsTransparency)
+- U2 the fast path keeps a stale theme enrolment → AHostWhoseBindingGoes_LeavesTheThemeSet ×2 (survived the first run: no test checked that a host leaves the theme set; one does now)
+
+**Premise 6 (i) on Android: the resolver's hook at an unchanged generation (deviation 20) — all killed.**
+
+- G1 no generation skip (a write at every mapping) → ADirectViewWithAValue, Snapshots_, AViewWithNoSource ×2
+- G2 the hook never repairs → 7 AndroidDefaultsTests (AFirstRepair, AnUnmountedView, AControlsViewWithAnyMauiSource, NoRetainedList, AReactorOverrideCleared, AViewWithNoSource ×2)
+- G3 the adoption generation refreshed at every mapping → the same 7
+- A5′ no handler identity check (after the weak reference became a plain one) → AnUnmountedView_OrAnotherHandler
+
+**The direct view's one-field registration (deviation 21) — all killed.**
+
+- D1 a handler swap keeps the old adoption → ADirectView_AdoptsAReplacedHandler_AndAHandlerDetachEndsItsRegistration
+- D2 a handler detach doesn't unregister → the same
+- D3 an unmount doesn't unregister (the node flag's path) → AnUnmountedView_OrAnotherHandler(direct)
+- D4 the adoption refreshed at every mapping → AnUnmountedView(direct), AViewWithNoSource(direct)
+- D5 another handler's mapping repairs → AnUnmountedView(direct)
+- D6 the theme pass's compaction drops live hosts → Snapshots_AreKeyedByContext_AndDroppedByANewGeneration
+
+**Premise 6 (i) on Android: the unstyled mount (deviation 23) — all killed.**
+
+- L1 no in-place compaction of the resolver list → ARootRemountingWithNoThemeChange_KeepsItsHostListBounded ×2
+- A1′ an adoption record per view → ADirectViewsAdoption_AllocatesNothingPerView
+- A2′ no current-handler check (another handler's mapping repairs) → AnUnmountedView_OrAnotherHandler(direct)
+- A3′ a handler swap keeps the adoption's generation → ADirectView_AdoptsAReplacedHandler_AndAHandlerDetachEndsItsRegistration (extended: a handler replaced after a change writes nothing at its first mappings)
+- A4′ the same handler announced again resets the adoption → the same test (extended: a re-announce before a later repair)
+- N1 the unstyled path writes its projection source (a side object per host) → AnUnstyledHostsNode_CarriesNoLookState ×2
+- N2 a default write creates the look state → AnUnstyledHostsNode_CarriesNoLookState ×2
+- N3 an unset own `IsEnabled` read as its value bit → AnUnchangedProjection_IsReused_WithNoCopy(controls), AStyledThemedHost_IsCopiedAtMostOncePerRender(controls)
+- re-verified: D4′ the adoption refreshed at every mapping → AnUnmountedView_OrAnotherHandler(direct), ADirectView_AdoptsAReplacedHandler…, AViewWithNoSource(direct); D6′ the theme pass's compaction dropping live hosts → Snapshots_AreKeyedByContext_AndDroppedByANewGeneration
+
+**The node's one context link and the view's hook (deviation 27) — all killed.**
+
+- Q1 `NearestScope` stopping at a provider → 280 tests (every scope beneath a provider, navigation's and the window's included)
+- Q2 `NearestProvider` stopping at a scope → `ScopesAndContextProviders_Interleaved_EachHostSeesItsNearestOfBoth` ×2, `Restyling_ReachesEveryMember_BeneathASkippedComponent` ×2, …
+- Q3 the link ignoring scopes → 81 tests (`ProjectionCopyTests`, `StyleTests`, …)
+- Q4 the link ignoring providers → 113 tests (`WindowLifecycleTests`, `CollectionViewTests`, …)
+- Q5 the measure hook never called → `AThemedFontSize_InvalidatesMeasureOnce_AThemedColorNever`
+
+**The envelope's states (deviation 26) — all killed.**
+
+- R1 the flag always false (every state decides as the declaration) → 11 tests: the census, `ACommonLookProperty(Background, direct)`, `ALateCapability`, `ADeclarationGainingABindingThatNeedsControls`, `ABindingNeedingControlsInOneTheme` ×2, …
+- R2 the flag always true (every state checked) → the census, `TheEnvelope_WorksThroughStatesOnlyWhenAStyleOrBindingSetsAPropertyTheBackendChecksRead`
+- R3 a style entry ignoring its Disabled variant → `ADisabledVariantNeedingControls`, `TheEnvelope_…`
+- R4 a binding set never deciding → `ACommonLookProperty(Background, Shadow, Clip; direct)`, `ADeclarationGainingABindingThatNeedsControls`, …
+- R5 `Label.TextType` unflagged → the census
+- R6 `||` for `&&` (a deciding style with no binding skipped) → 12 tests: `ACommonLookProperty(Background, Shadow, Clip; direct)`, `ALateCapability`, …
+
+#### 2.18.5 Device suites
+
+The full device suites, look fixtures included, on the final code (`e14197d3`; its product code is `008695f2`'s),
+with nothing else running on each device:
+
+| Device | Fixtures | Passed | Skipped (platform-specific) | Failed |
+|---|---|---|---|---|
+| Mac Catalyst | 290 | 267 | 23 | 0 |
+| iPhone simulator (`FBB64EA5`) | 290 | 264 | 26 | 0 |
+| iPad simulator (`222A93E8`) | 290 | 274 | 16 | 0 |
+| Android (`emulator-5560`) | 290 | 272 | 18 | 0 |
+
+No known flake (Android's `CarouselView_RefScrollTo [direct]`, `CarouselView_Fling [controls]`) recurred, so none was
+rerun. The first iPhone attempt didn't start (the simulator had been shut down outside the run); it ran after a boot.
+
+Premises 1–5, 8 and 9 are the look fixtures' rows (`Theme_*`, `Styles_*`, `Disabled_*`, `Enabling_*`, `Replacement_*`,
+`Android_*`, `Fonts_Evidence`, `Bridges_*`, `Input_Transparency`, `Layout*`, `Spacing_Presence`); every one passed on
+all four devices.
+
+#### 2.18.6 Performance (premises 6 and 7)
+
+`tests/Reactor.Maui.Benchmark` (1,000 rows, both registries) against `1a8d88c6`, under §2.14's protocol and its
+measurement fixes. The devices: Mac Catalyst on the host, the iPhone and iPad simulators, and `emulator-5560`
+(Android 17, arm64). The host was shared and often heavily loaded (load averages from about 3 to over 900 during the
+runs), which is what rule 1 and the calibrated tolerance absorb; each run's load is in `~/.cache/devruns/chain*.log`. The
+paired protocol changed once more at the end (every scenario the fastest of three, §2.14); earlier runs used UpdateOne's
+rule alone. Each run measured the code of its time, named below.
+
+**Premise 6 (i), the unstyled tree (paired, 9 quadruplets after 2 warm-ups, 24 metrics).**
+
+| Device | Run 1 | Run 2 | Verdict |
+|---|---|---|---|
+| Mac Catalyst | `mac-run1` (`b9fbd998`): candidate passes; B vs B single miss UpdateAll/controls/render | `mac-run2` (`82f58a47`, every scenario the fastest of three): every metric and both controls pass | pass |
+| iPhone | `iphone-run1` (`b9fbd998`): candidate single miss UpdateOne/controls/layout +3.4% (T 3.0%; run 2 +7.1%, T larger, passes); B vs B single misses Reverse/direct/render, UpdateAll/controls/layout | `iphone-run2`: candidate passes; B vs B single miss UpdateAll/direct/render | pass |
+| iPad | `ipad-run1` (`b9fbd998`): candidate passes; B vs B misses UpdateOne/direct render and layout | `ipad-run2` (`82f58a47`, every scenario the fastest of three): candidate passes; B vs B misses UpdateOne/direct/render again | **not passed**: the control's repeated miss (UpdateOne/direct/render) |
+| Android | `android-run7` (`008695f2`): candidate passes every metric; B vs B misses Mount/direct render and layout | `android-run8`: candidate passes every metric; B vs B misses Mount/direct/layout again and UpdateOne/controls/layout | **not passed**: the control's repeated miss (Mount/direct/layout) |
+| Android, every scenario the fastest of three | `android-run9` (`82f58a47`): candidate passes every metric; B vs B misses Reverse/controls/render, UpdateAll/controls/render, UpdateAll/direct/layout | `android-run10`: candidate single miss UpdateAll/controls/render +90.3% (T 22.3%; run 9 −1.5%); B vs B misses Mount/controls/layout, Reverse/controls/render again, Reverse/direct/render | **not passed**: the control's repeated miss (Reverse/controls/render) |
+
+Android's earlier runs found and fixed three product costs, each a repeated miss with healthy controls:
+- runs 1–2 (`b9fbd998`, then `39b10886`): run 1's UpdateAll renders +55.8–61.2% (the resolver's write at every
+  mapping, deviation 20, fixed before run 2, whose UpdateAll/controls +36.9% was a single miss: +18.3% in run 3) and
+  Mount/direct/alloc +9.5% then +6.0% (per-view registrations, deviations 21 and 23);
+- run 3 (`d2236a60`) passed every candidate metric (Mount/direct/alloc +1.6%); its B vs B missed UpdateAll/controls/render
+  and UpdateOne/direct/render;
+- runs 5–6 (`4de80b9b`): Mount/direct/alloc +3.0% twice against T 3.0% (the candidate's floor 11,960 KB against the
+  baseline's 11,611 in every launch; Android adds a 160 KB step both builds show, which landed on every candidate
+  launch), fixed by deviation 27; Mount/direct/render +10.0% then +7.2% (a single miss); B vs B single misses
+  UpdateAll/direct and UpdateOne/direct render and layout (run 5) and Mount/controls/layout (run 6).
+The injected-overhead control failed the gate in every run, adequate (≥ 3T + s) on every render and allocation metric
+but Mount/direct/render in `iphone-run1` and `android-run6` (the injection is in the projection path, so layout
+metrics aren't expected to move). Android run 10's UpdateAll/controls
+render had the candidate at about 26 ms in 8 of 9 launches against 12–15 ms for both baseline copies; a diagnostic of six
+candidate launches shaped as paired C arms (`e14197d3`, each sample reporting the resolver's writes and the theme
+generation) found no resolver write and no theme announcement in any sample, and the same render at 14, 20, 14, 25, 29
+and 16 ms from launch to launch: a launch-level spread both builds show (the baseline's own samples range 12–30 ms in
+runs 3–8), not the resolver.
+
+The baseline-vs-baseline control's misses concentrate on the shortest renders (UpdateOne/direct: about 1 or 3–4 ms on
+Android, 2.6 or 9 ms on the iPad simulator, in every arm and even as the fastest of three); none of Android's B, B2 or
+C samples had a collection inside its timed region, so a no-GC region was considered and not adopted (§2.14).
+
+**Premise 7, mixed layouts (in process, four arms, 12 metrics; runs on `b9fbd998`–`39b10886`).** Every device
+passes under rule 1, with the native child operations equal to the all-Controls tree's and at most one insert per
+position per sync in every scenario:
+- Mac Catalyst (`mac1`, `mac2`): B vs B single misses Insert50 render and layout (run 1);
+- iPhone (`iphone2`, `iphone3`): B vs B single misses Mount/layout, Reverse/render (run 1);
+- iPad (`ipad1`): every metric and both controls pass in one run;
+- Android (`android1`, `android2`): candidate single miss Mount/layout +12.1% (run 2 −0.3%); B vs B single misses
+  Insert50/layout, Move50/layout, Reverse/layout, Mount/layout.
+
+**Premise 6 (ii) and (iii), the styled and themed tree (in process; the bound restated, §2.14).** Android, the slowest
+device, on the last two product commits:
+
+| Runs (code) | Result under rule 1 |
+|---|---|
+| 10, 11 (`4de80b9b`) | **pass**: every row within bound in both but controls/Reverse +12.2% (+6.16 ms) once, −1.1% on the rerun; every `literal2` control healthy |
+| 12, 13 (`008695f2`) | candidate: no repeated miss (direct/Reverse +18.0% then +3.5%, controls/Mount +1.3% then +11.9%, direct/UpdateAll −39.8% then +71.3%, the direct switch 0.78× then 1.33×); **not passed**: the control missed direct/Reverse in both (+15.4%, +17.0%) |
+| 14, 15 (`e14197d3`) | candidate: no repeated miss (controls/Reverse +17.9% then +3.5%, controls/UpdateAll +63.1% then −7.5%, direct/UpdateAll +99.5% then −6.5%); **not passed**: the control missed direct/UpdateAll in both (+52.0%, −40.0%) |
+
+On the final code the samples were multimodal in every arm, the control's too (run 14's literal Controls UpdateAll,
+fastest of three each: 4.8 to 27.9 ms; its `literal2` 5.4 to 29.0), so a 9-sample median moved by a level from run to run.
+The theme switch, excluding the resolver: 0.62–1.05× MAUI's on the Controls registry and 0.58–0.95× on the direct one,
+but run 13's 1.33× (direct; 0.85× on its rerun). Android's resolver: 0.80–3.56 µs per registered view on its first pass
+(bound 5) and 0.53–1.90 µs warm (bound 2), every run; no reference was built in a first pass.
+
+Android's earlier look runs: run 3 (no region) missed with its `literal2` control also missing; runs 4–5 (a region
+started just before the timer) passed, but the region's own collection put Android's Java bridge work inside the timed
+work of every arm (the Controls UpdateAll render 103 ms instead of 16), which absorbed real differences; runs 7–8 (the
+region before the settle) missed direct/UpdateAll render twice (+1.79 and +1.82 ms, 0.60 µs per host; the control
+−10.3% and +5.5%) and controls/UpdateAll once (+1.93 ms, then +0.77), fixed by deviation 26. Mac Catalyst, iPhone and iPad ran the leg before the
+region and the restated bound (render within 10%): every row passed (render −5.1% to +8.2%), and the switch was 0.94–1.03×
+MAUI's.
+
+**Allocation residuals (reported; the bound is structural, one element copy and one modifier copy per styled host per
+render, by `ProjectionCopyTests`).** Styled against literal, by each arm's floor, on Android: Mount +3.4% (Controls) and
++9.8% (direct), about 1,766 KB; Reverse +9.3% and +63.3%, and UpdateAll +39.1% and +68.4%, about 1,133 KB each: one
+copy per styled host per render (3,000 hosts, about 387 B each), the larger percentages on the direct registry's
+smaller base. Mac Catalyst +1.0% to +22.6%, iPhone and iPad +2.5% to +33.5% (the same ~1,133 KB per update).
+
+**Headless residuals.** An unchanged host's update costs about 20 ns more than at `1a8d88c6` (UpdateOne over 4,000
+unchanged hosts: +5% Controls, +8% direct); the default benchmark's direct mount allocates 4,628 KB against 4,503
+(+125 KB over 4,001 hosts), the Controls mount 18,410 against 18,386.
+
+#### 2.18.7 The shipping gate (premise 10)
+
+`tests/Reactor.Maui.ShippingGate/run.sh`, on packages packed from the final code (`e14197d3`; earlier passes ran on
+`a8e9115e` and `72ad441d`), with the consumers' other packages from a mirror of nuget.org:
+
+| Consumer | Headless `net11.0` | Mac Catalyst | iOS (iPhone simulator) | Android (`emulator-5560`) |
+|---|---|---|---|---|
+| Headless (the unit-test path) | 3 of 3 checks | | | |
+| C#, Debug | | 9 of 9 | 9 of 9 | |
+| C#, published | | NativeAOT, 7 of 7, 0 IL warnings | NativeAOT, 7 of 7, 0 IL warnings | trimmed (`TrimMode=full`), 7 of 7, 0 IL warnings |
+| Compiled XAML, Debug | | 12 of 12 | 12 of 12 | |
+| Compiled XAML, published | | NativeAOT, 12 of 12, 0 IL warnings | NativeAOT, 12 of 12, 0 IL warnings | trimmed, 12 of 12, 0 IL warnings |
+
+- **The checks:** the direct registry's factories (direct and declared Controls views), bridges (one per direct view in a
+  Controls slot, every node enumerated once, no handler, each one's parent the layout that enumerates it), an app's
+  `AddHandler<Grid, …>` and `LayoutHandler` mapper append reaching direct-registry layouts and never a bridge, styles and
+  a theme switch on both registries, and the XAML consumer's implicit `Grid`, `VerticalStackLayout`, `Layout` (without
+  `ApplyToDerivedTypes`) and `StyleClass` styles on both registries, a declared value beating the implicit style, and
+  the leaves' bridges taking no app style.
+- **Hot Reload** (Debug only; a trimmed or AOT publish has none): no Reactor type's full name collides with another
+  loaded type (the generated per-assembly names seen as the control), and the edit pass the runtime runs after a delta
+  (the `MetadataUpdateHandler`) keeps the bridges unique, the same instances, and their memberships.
+- **The IL detector's positive control:** a consumer compiled with a known IL2057 reports 2 IL warnings (Mac Catalyst
+  NativeAOT, first pass), so 0 elsewhere is a measurement.
+- Windows isn't built here (4g).
