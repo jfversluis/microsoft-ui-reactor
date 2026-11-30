@@ -115,7 +115,8 @@ public sealed class BenchmarkPage : ContentPage
     /// <summary>Layout facts that must be identical across renderers; they prove both did the same work.</summary>
     private sealed record Check(double LabelWidth, double LabelFrameWidth, double LastRowY, double TotalHeight);
 
-    private sealed record Sample(double RenderMs, double LayoutMs, long AllocatedBytes, int Collections, Check Check)
+    // Writes: Android's resolver's repairs inside the timed region; Generation: the theme generation after it (diagnostics).
+    private sealed record Sample(double RenderMs, double LayoutMs, long AllocatedBytes, int Collections, Check Check, int Writes = 0, long Generation = 0)
     {
         public double TotalMs => RenderMs + LayoutMs;
     }
@@ -178,6 +179,8 @@ public sealed class BenchmarkPage : ContentPage
             RenderMs = samples.Min(s => s.RenderMs),
             LayoutMs = samples.Min(s => s.LayoutMs),
             AllocatedBytes = samples.Min(s => s.AllocatedBytes),
+            Writes = samples.Max(s => s.Writes),
+            Generation = samples.Max(s => s.Generation),
         };
     }
 
@@ -214,6 +217,7 @@ public sealed class BenchmarkPage : ContentPage
         if (probe is not null) probe(ProbeEnvironment());
         region |= noGc == NoGc.AfterSettle && GC.TryStartNoGCRegion(192L * 1024 * 1024);
         var regionHeld = !region || System.Runtime.GCSettings.LatencyMode == System.Runtime.GCLatencyMode.NoGCRegion;
+        var writesBefore = AndroidDefaults.Current?.Writes ?? 0;
         var collectionsBefore = GC.CollectionCount(0);
         var allocatedBefore = GC.GetAllocatedBytesForCurrentThread();
         var start = Stopwatch.GetTimestamp();
@@ -235,7 +239,9 @@ public sealed class BenchmarkPage : ContentPage
             Stopwatch.GetElapsedTime(rendered, laidOut).TotalMilliseconds,
             allocated,
             collections,
-            Validate(scenario, shape, size, lastRowBefore));
+            Validate(scenario, shape, size, lastRowBefore),
+            (AndroidDefaults.Current?.Writes ?? 0) - writesBefore,
+            ThemeSource.Current.Read().Generation);
 
         // Untimed teardown, and a pause so the platform can process removals and draw.
         root.Unmount();
@@ -430,7 +436,7 @@ public sealed class BenchmarkPage : ContentPage
         samples.Min(s => s.TotalMs),
         samples.Max(s => s.TotalMs),
         samples.Select(s => s.Check).ToHashSet(),
-        samples.Select(s => $"{s.RenderMs:F0}+{s.LayoutMs:F0}/gc{s.Collections}").ToArray());
+        samples.Select(s => $"{s.RenderMs:F0}+{s.LayoutMs:F0}/gc{s.Collections}/w{s.Writes}/g{s.Generation}").ToArray());
 
     // Checks holds every distinct layout outcome; a healthy run has exactly one, shared by both renderers.
     private sealed record Summary(double RenderMs, double LayoutMs, double TotalMs, double AllocatedKB, double MinMs, double MaxMs, HashSet<Check> Checks, string[] SamplesMs);
