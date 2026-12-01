@@ -113,9 +113,10 @@ public static class AnimPlatform
         return $"UIScreen.MaximumFramesPerSecond {screen.MaximumFramesPerSecond}, scale {screen.Scale}, native bounds {screen.NativeBounds.Width}x{screen.NativeBounds.Height}";
 #elif ANDROID
         var activity = Microsoft.Maui.ApplicationModel.Platform.CurrentActivity;
-        var display = activity?.Display ?? activity?.WindowManager?.DefaultDisplay;
+        var display = (OperatingSystem.IsAndroidVersionAtLeast(30) ? activity?.Display : null) ?? activity?.WindowManager?.DefaultDisplay;
         var modes = display?.GetSupportedModes()?.Select(m => $"{m.PhysicalWidth}x{m.PhysicalHeight}@{m.RefreshRate:0.#}") ?? [];
-        return $"Display refresh {display?.RefreshRate:0.##} Hz, supported modes [{string.Join(", ", modes)}], animator_duration_scale {Android.Provider.Settings.Global.GetFloat(activity?.ContentResolver, Android.Provider.Settings.Global.AnimatorDurationScale, 1f)}, ValueAnimator.AreAnimatorsEnabled {Android.Animation.ValueAnimator.AreAnimatorsEnabled()}";
+        var enabled = OperatingSystem.IsAndroidVersionAtLeast(26) ? Android.Animation.ValueAnimator.AreAnimatorsEnabled().ToString() : "n/a (API < 26)";
+        return $"Display refresh {display?.RefreshRate:0.##} Hz, supported modes [{string.Join(", ", modes)}], animator_duration_scale {Android.Provider.Settings.Global.GetFloat(activity?.ContentResolver, Android.Provider.Settings.Global.AnimatorDurationScale, 1f)}, ValueAnimator.AreAnimatorsEnabled {enabled}";
 #else
         return "n/a";
 #endif

@@ -416,7 +416,7 @@ public sealed class AnimationOwnershipTests
     }
 
     [Fact]
-    public void Reasons_AnAppSameHandleStart_IsAppTookOver_AndReactorsStartCompletesTheAppsTask()
+    public async Task Reasons_AnAppSameHandleStart_IsAppTookOver_AndReactorsStartCompletesTheAppsTask()
     {
         using var h = new AnimationHarness();
         h.Render(Opacity(1, Curve.Linear(160)));
@@ -431,7 +431,7 @@ public sealed class AnimationOwnershipTests
         // S8: Reactor's next start aborts the app's animation, whose task completes with true, as a second FadeToAsync would.
         h.Render(Opacity(0.9, Curve.Linear(160)));
         Assert.True(app.IsCompleted);
-        Assert.True(app.Result);
+        Assert.True(await app);
         h.Run(200);
         Assert.Equal(0.9, x.Opacity, 9);
     }
@@ -789,7 +789,7 @@ public sealed class AnimationOwnershipTests
     }
 
     [Fact]
-    public void TheWatchdog_LeavesALaterAppAnimationAlone()
+    public async Task TheWatchdog_LeavesALaterAppAnimationAlone()
     {
         using var h = new AnimationHarness();
         h.Render(Opacity(1, Curve.Linear(160)));
@@ -809,7 +809,7 @@ public sealed class AnimationOwnershipTests
         Assert.False(app.IsCompleted);
         h.Run(1700);
         Assert.True(app.IsCompleted);
-        Assert.False(app.Result);
+        Assert.False(await app);
         Assert.Equal(0.2, x.Opacity, 9);
     }
 }

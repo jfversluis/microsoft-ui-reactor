@@ -220,14 +220,14 @@ public sealed class AnimationPresentationTests
         h.Run(144);
         Assert.False(task.IsCompleted);
         h.Run(32);
-        Assert.True(task.Wait(1000));
+        Assert.True(task.IsCompletedSuccessfully);
     }
 
     [Fact]
     public void ABatchThatDirtiesNothing_CompletesAtOnce_Asynchronously()
     {
         var task = AnimationScope.WithAnimationAsync(Curve.Linear(160), () => { });
-        Assert.True(task.Wait(1000));
+        Assert.True(task.IsCompletedSuccessfully);
         Assert.False(task.IsFaulted);
     }
 
@@ -243,7 +243,7 @@ public sealed class AnimationPresentationTests
         Assert.False(first.IsCompleted);
         Assert.False(second.IsCompleted);
         h.Run(32);
-        Assert.True(Task.WaitAll([first, second], 1000));
+        Assert.True(first.IsCompletedSuccessfully && second.IsCompletedSuccessfully);
     }
 
     [Fact]
@@ -263,7 +263,7 @@ public sealed class AnimationPresentationTests
         Assert.False(outer.IsCompleted);
         Assert.False(inner!.IsCompleted);
         h.Run(176);
-        Assert.True(Task.WaitAll([outer, inner], 1000));
+        Assert.True(outer.IsCompletedSuccessfully && inner.IsCompletedSuccessfully);
     }
 
     [Fact]
@@ -278,7 +278,7 @@ public sealed class AnimationPresentationTests
         Assert.False(outer.IsCompleted);
         Assert.False(inner!.IsCompleted);
         h.Run(176);
-        Assert.True(Task.WaitAll([outer, inner], 1000));
+        Assert.True(outer.IsCompletedSuccessfully && inner.IsCompletedSuccessfully);
     }
 
     [Fact]
@@ -304,7 +304,7 @@ public sealed class AnimationPresentationTests
         Assert.False(task.IsCompleted);
         a.Run(96);
         b.Scheduler.Drain();
-        Assert.True(task.Wait(1000));
+        Assert.True(task.IsCompletedSuccessfully);
     }
 
     [Fact]
@@ -320,7 +320,7 @@ public sealed class AnimationPresentationTests
         h.Run(144);
         Assert.False(task.IsCompleted);
         h.Run(32);
-        Assert.True(task.Wait(1000));
+        Assert.True(task.IsCompletedSuccessfully);
     }
 
     // A dedicated thread: Task.Run(...).Wait() may inline the task on the waiting thread.
@@ -340,7 +340,7 @@ public sealed class AnimationPresentationTests
             OnAnotherThread(() => Two.SetA!(1.0)));
         Assert.False(task.IsCompleted);
         h.Drain();
-        Assert.True(task.Wait(1000));
+        Assert.True(task.IsCompletedSuccessfully);
         // The released capture's curve doesn't leak into a later, unscoped commit: b keeps its own 320 ms.
         Two.SetB!(0);
         h.Drain();
@@ -397,7 +397,7 @@ public sealed class AnimationPresentationTests
         Assert.False(task.IsCompleted);
         a.Run(336);
         b.Scheduler.Drain();
-        Assert.True(task.Wait(1000));
+        Assert.True(task.IsCompletedSuccessfully);
     }
 
     [Fact]
@@ -412,11 +412,11 @@ public sealed class AnimationPresentationTests
         Two.SetA!(0.5);
         h.Drain();
         h.Drain();
-        Assert.True(task.Wait(1000));
+        Assert.True(task.IsCompletedSuccessfully);
         Assert.False(task.IsFaulted);
         var throwing = AnimationScope.WithAnimationAsync(Curve.Linear(160), () => { });
         Assert.Throws<InvalidOperationException>(() => { _ = AnimationScope.WithAnimationAsync(Curve.Linear(160), () => throw new InvalidOperationException()); });
-        Assert.True(throwing.Wait(1000));
+        Assert.True(throwing.IsCompletedSuccessfully);
     }
 
     [Fact]
@@ -424,6 +424,6 @@ public sealed class AnimationPresentationTests
     {
         var task = AnimationScope.WithAnimationAsync(null, () => { });
         Assert.IsNotType<Task<bool>>(task, exactMatch: false);
-        Assert.True(task.Wait(1000));
+        Assert.True(task.IsCompletedSuccessfully);
     }
 }
