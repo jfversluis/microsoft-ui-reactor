@@ -81,7 +81,7 @@ animation will hold up the UI thread.
 
 ## Transition composition
 
-```csharp snippet="source:src/Reactor/Animation/Transition.cs#transition-composition"
+```csharp snippet="source:src/Reactor.Core/Animation/Transition.cs#transition-composition"
 ```
 
 `Transition` is the enter/exit machinery — what runs when an element

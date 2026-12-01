@@ -175,14 +175,14 @@
       "id": "lifecycle-batch-5",
       "agent": "lifecycle",
       "files": [
-        "src/Reactor/Animation/AnimateProperty.cs",
+        "src/Reactor.Core/Animation/AnimateProperty.cs",
         "src/Reactor/Animation/AnimationHelper.cs",
         "src/Reactor/Animation/AnimationScope.cs",
-        "src/Reactor/Animation/Curve.cs",
+        "src/Reactor.Core/Animation/Curve.cs",
         "src/Reactor/Animation/InteractionStates.cs",
         "src/Reactor/Animation/KeyframeBuilder.cs",
         "src/Reactor/Animation/ScrollAnimation.cs",
-        "src/Reactor/Animation/Transition.cs"
+        "src/Reactor.Core/Animation/Transition.cs"
       ],
       "description": "Animation system \u2014 scope lifecycle, transition cleanup, scroll animation dispose"
     },
@@ -990,14 +990,14 @@
       "id": "general-batch-9",
       "agent": "general",
       "files": [
-        "src/Reactor/Animation/AnimateProperty.cs",
+        "src/Reactor.Core/Animation/AnimateProperty.cs",
         "src/Reactor/Animation/AnimationHelper.cs",
         "src/Reactor/Animation/AnimationScope.cs",
-        "src/Reactor/Animation/Curve.cs",
+        "src/Reactor.Core/Animation/Curve.cs",
         "src/Reactor/Animation/InteractionStates.cs",
         "src/Reactor/Animation/KeyframeBuilder.cs",
         "src/Reactor/Animation/ScrollAnimation.cs",
-        "src/Reactor/Animation/Transition.cs"
+        "src/Reactor.Core/Animation/Transition.cs"
       ],
       "description": "Animation system \u2014 properties, scopes, curves, transitions"
     },
