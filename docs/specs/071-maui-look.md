@@ -1805,6 +1805,23 @@ Hard premises, characterized first in the implementation; if one fails on a devi
        overwritten before they were read); a region ending during the settle was the one failure the leg raised
        there, so such a region is now settled again, up to five times, and the repeats are reported (none in the runs
        since). The injected-overhead control is untouched, as above.
+     - *The look leg's layout timed after a settle of its own* (review 11, every arm). Evidence: the leg's
+       `literal2` layout control missed in five of seven Android runs (10, 12, 14, 15 and 16; run 16: controls/Mount −18.6%,
+       controls/Reverse −14.8%, direct/UpdateAll +34.1%), and the styled tree's repeated layout misses (controls/UpdateAll,
+       controls/Reverse, direct/Mount, §2.18.6) came with identical native layout work: the `layoutprobe` diagnostic
+       counted the same measure invalidations, native views with a layout requested and Controls property changes (names,
+       counts and the first row's order) in both arms of every case. Run 16 recorded every repeat: with no collection,
+       one arm's layouts of one tree spread 35–69 ms; after a collection in the render, the direct mount's literal
+       layout took about 46–50 ms instead of 33. The `gapprobe` diagnostic (`REACTOR_BENCH_MODE=gapprobe`) varied
+       what ran, untimed, between the render and the layout: a collection there took the layout from 40–57 ms to
+       153–202 (its Java bridge aftermath, which lasts up to about a second and competes for the CPU); a collection and
+       150 ms made the control healthy (run 17: every row within 3.6%) but left the layout set by whether the render had
+       collected, which the collector decides differently per arm (about 200 ms after a render with none, 55 after one
+       with some; the styled mount +254% and +206%); longer idle waits slowed the next layout (90–150 ms), and with a
+       second only, a collection landed inside every Controls layout. A collection, a second's wait, a new no-GC region
+       (its own small collection) and half a second, then a 100 ms spin before the timer laid out each case within a
+       few percent whatever the render collected, with no collection inside the layout (controls Mount 51–56 ms, UpdateAll
+       42–46; direct 45–56 and 36–42). The render is timed as before; the injected-overhead control is untouched.
      - *Not adopted: a no-GC region for the paired protocol.* Android's baseline-vs-baseline control missed
        UpdateOne/direct render in runs 2 and 3 (and UpdateAll/controls render in run 3), which looked like the look
        leg's collection placement. It isn't: none of the two runs' B, B2 or C samples had a collection inside its timed
@@ -2055,6 +2072,9 @@ type moved to the shared core.
 | review 10 | `f14e4725` | `paired.py`: the positive control needs power on every reachable metric, the look leg's layout gated, a missing control n/a (T8) |
 | review 10 | `800a886e`, `e2077729`, `4fb8b720` | The device fixtures the review found missing or unable to fail (T1, T3–T7, T9); the direct font-evidence defect they found on Android (§2.18.3) |
 | review 10 | the commit that updates this section | §2.18's deviations, mutants, suites and re-evaluated gates |
+| review 11 | `b8d6c849` | A propagated enabling failure goes to the descendant's boundary (V1, deviation 40) |
+| review 11 | `c76a7809` | The look leg's layout after a settle of its own (deviation 41); the `layoutprobe` and `gapprobe` diagnostics; the injected control at 200 µs |
+| review 11 | the commit that updates this section | §2.18.6's final verdicts |
 
 #### 2.18.2 Deviations from §2 (accepted in review)
 
@@ -2232,6 +2252,18 @@ type moved to the shared core.
     the handler change and is posted to the UI thread's dispatcher, so it reads the platform view and its font after
     MAUI created and mapped them (a direct view raises the change when MAUI assigns the handler, before either).
     Mutants F7m, F7m′, F7m2, F7m3.
+40. **A propagated write failure goes to the descendant's boundary** (verification of `e1116518`, V1). Deviation 1
+    routes a pass's failure to the host it was patching; propagation from a look pass (C1, C2) writes descendants the
+    pass never visits, so a throwing descendant unwound to the ancestor's boundary, past its own, and with no boundary
+    above tore down the root. `PropagateEnabling` now catches each direct descendant's failure and routes it through
+    `child.Root.HandleChildError(child, …)`, so a nested boundary catches it and the descendant's siblings, and the
+    rest of the pass, go on. Mutants V1m–V1m3.
+41. **The look leg times its layout after a settle of its own** (review 11, measurement fix, §2.14): after the render,
+    untimed and in every arm, a collection, a second's wait, a new no-GC region and half a second, then a 100 ms spin.
+    On Android the layout's speed had followed whether the render collected (a collection's Java bridge aftermath runs
+    on for up to a second), which the collector decides differently per arm, while the native layout work of the two
+    arms is identical (`layoutprobe`). Each run takes about 16 minutes longer. The Mac Catalyst, iPhone and iPad look
+    runs predate it.
 
 #### 2.18.3 What the device fixtures found
 
@@ -2276,8 +2308,8 @@ Review 10's fixtures found one more defect and two behaviors worth stating:
 #### 2.18.4 Mutants
 
 Every key oracle was mutation-checked: 123 mutants, all killed, plus 11 earlier ones re-run after the single-copy
-projection or deviation 23 moved their code (all killed again); review 10 added 57 more (49 headless, 8 on devices), all
-killed, two only after a test was added. Each was applied to the source, the named tests run, and the
+projection or deviation 23 moved their code (all killed again); review 10 added 57 more (49 headless, 8 on devices) and
+its verification 3 more (V1), all killed, two only after a test was added. Each was applied to the source, the named tests run, and the
 source restored; the list below gives the mutant and the tests that killed it.
 
 | Area | Mutants | Killed by (examples) |
@@ -2302,6 +2334,7 @@ source restored; the list below gives the mutant and the tests that killed it.
 | Review 10: headless oracles (T1, T2, T6, T10, L2–L4, F7) | 24 | `LayoutStyleMatrixTests` (a Grid, FlexLayout or AbsoluteLayout subclass), `BridgeTests` (direct or Controls siblings re-added, before and after L3), `FontEvidenceTests` (the direct branch, a connected direct view, a normalized or case-sensitive key, the trait flags, a decision before the mappings, the seam), `AndroidDefaultsTests` (the opt-out ignored, a resolver per mount, never started), `LookInventoryTests` and `SpacingTests` (`Set` dropping a value, the presence bit kept), the adapter bypassing the bridge |
 | Review 10: the benchmark and its gate (S1, T8) | 8 | `ProjectionCopyTests` (an unclamped injection, two ways; no allocation); `test_paired.py` (one metric enough, layout reachable, a missing control a pass, the look layout ungated, adequacy ignored) |
 | Review 10: device fixtures | 8 | see the list below |
+| Review 10's verification: propagation failures (V1) | 3 | `EnablingTests`: a descendant's failure routed from the host, not caught, or swallowed |
 
 Seven mutants survived a first run, each exposing a test that couldn't fail; the test was fixed and the mutant then
 killed: T3 (primary writes were counted through `PropertyChanged`, which hides equal-value writes), S10 (the inner
@@ -2515,6 +2548,9 @@ fix (or, for a test-only finding, let the named mutant survive before it existed
   - DM6 the resolver ignoring a setter's ownership (Android) → Android_RepairHook [controls] and [direct] ((a): a write while disabled)
   - DM7 no theme-pass repair (Android) → Android_Defaults [controls] and [direct]
   - DM8 an unmounted Controls view still registered and repairable (Android) → Android_RepairHook [controls] ((c))
+- V1m a propagated failure routed to the host / V1m2 not caught (unwinding to the pass) / V1m3 caught and swallowed →
+  APropagatedWriteFailure_GoesToTheDescendantsBoundary_AndItsSiblingsSurvive (theme and restyle; red before the fix
+  with nothing caught); AThemedWriteFailure_GoesToItsBoundary_PositiveControl is the directly themed control
 
 **The node's one context link and the view's hook (deviation 27) — all killed.**
 
@@ -2586,6 +2622,7 @@ rule alone. Each run measured the code of its time, named below.
 |---|---|---|---|
 | Mac Catalyst | `mac-run1` (`b9fbd998`): candidate passes; B vs B single miss UpdateAll/controls/render | `mac-run2` (`82f58a47`, every scenario the fastest of three): every metric and both controls pass | pass |
 | iPhone | `iphone-run1` (`b9fbd998`): candidate single miss UpdateOne/controls/layout +3.4% (T 3.0%; run 2 +7.1%, T larger, passes); B vs B single misses Reverse/direct/render, UpdateAll/controls/layout | `iphone-run2`: candidate passes; B vs B single miss UpdateAll/direct/render | pass |
+| iPhone, review 11 (the injected control at 200 µs) | `iphone-run3` (`c76a7809`): candidate single misses UpdateOne/direct render +108.5% (T 49.9%) and layout +27.1% (T 20.6%); B vs B passes; the injected control adequate on every reachable metric | `iphone-run4`: candidate passes (UpdateOne/direct render −26.2%, layout −3.9%); B vs B single miss UpdateOne/controls/render; the injected control adequate on every reachable metric | **pass** |
 | iPad | `ipad-run1` (`b9fbd998`): candidate passes; B vs B misses UpdateOne/direct render and layout | `ipad-run2` (`82f58a47`, every scenario the fastest of three): candidate passes; B vs B misses UpdateOne/direct/render again | **not passed**: the control's repeated miss (UpdateOne/direct/render) |
 | Android | `android-run7` (`008695f2`): candidate passes every metric; B vs B misses Mount/direct render and layout | `android-run8`: candidate passes every metric; B vs B misses Mount/direct/layout again and UpdateOne/controls/layout | **not passed**: the control's repeated miss (Mount/direct/layout) |
 | Android, every scenario the fastest of three | `android-run9` (`82f58a47`): candidate passes every metric; B vs B misses Reverse/controls/render, UpdateAll/controls/render, UpdateAll/direct/layout | `android-run10`: candidate single miss UpdateAll/controls/render +90.3% (T 22.3%; run 9 −1.5%); B vs B misses Mount/controls/layout, Reverse/controls/render again, Reverse/direct/render | **not passed**: the control's repeated miss (Reverse/controls/render) |
@@ -2630,8 +2667,18 @@ device, on the last two product commits:
 | 10, 11 (`4de80b9b`) | **pass**: every row within bound in both but controls/Reverse +12.2% (+6.16 ms) once, −1.1% on the rerun; every `literal2` control healthy |
 | 12, 13 (`008695f2`) | candidate: no repeated miss (direct/Reverse +18.0% then +3.5%, controls/Mount +1.3% then +11.9%, direct/UpdateAll −39.8% then +71.3%, the direct switch 0.78× then 1.33×); **not passed**: the control missed direct/Reverse in both (+15.4%, +17.0%) |
 | 14, 15 (`e14197d3`) | candidate: no repeated miss (controls/Reverse +17.9% then +3.5%, controls/UpdateAll +63.1% then −7.5%, direct/UpdateAll +99.5% then −6.5%); **not passed**: the control missed direct/UpdateAll in both (+52.0%, −40.0%) |
+| 19, 20 (`c76a7809`, the layout's settle, deviation 41) | layout: every row within bound in both (at most ±5.9%), its control too (±3.1%); render: controls/UpdateAll +26.6% then +26.9% (+5.21, +5.72 ms; 1.74, 1.91 µs per host), its control healthy in both (−3.2%, +3.2%); single misses controls/Reverse +20.6%, direct/Reverse +14.8% (the control −12.5% in run 19); **not passed**: controls/UpdateAll's render, a repeated miss |
 
-On the final code the samples were multimodal in every arm, the control's too (run 14's literal Controls UpdateAll,
+Runs 19 and 20's one repeated miss is the render of an update of every styled Controls host. Each run's fastest
+sample (its floor) puts it at styled 5.8–6.5 ms against literal 4.8–5.4, about +1.0 ms or 0.33 µs per host, within the
+bound, in runs 10–14, 16 and 20 (in runs 17 and 19 the styled arm never reached the fast mode, in run 15 the literal
+one); the direct registry's floors differ by about +0.6 ms. Since run 14 every arm's render sits mostly in
+a mode about four times slower (the Controls UpdateAll 15–30 ms instead of 5–7; the host shared, its load about 5
+throughout), where the same relative cost (+20–25%) exceeds the bound's absolute allowance, which doesn't scale with
+the mode. The control is healthy on that row in both runs, so no measurement fix was applied to the render; the bound
+as written isn't met on Android in the slow mode.
+
+On the code of runs 14 and 15 the samples were multimodal in every arm, the control's too (run 14's literal Controls UpdateAll,
 fastest of three each: 4.8 to 27.9 ms; its `literal2` 5.4 to 29.0), so a 9-sample median moved by a level from run to run.
 The theme switch, excluding the resolver: 0.62–1.05× MAUI's on the Controls registry and 0.58–0.95× on the direct one,
 but run 13's 1.33× (direct; 0.85× on its rerun). Android's resolver: 0.80–3.56 µs per registered view on its first pass
@@ -2657,19 +2704,39 @@ with no positive control reports n/a. Each earlier run's samples were analyzed a
 JSON again with `--look`), and the pairs combined under rule 1:
 - premise 6 (i), Mac Catalyst (`mac-run1` + `mac-run2`): **pass**, unchanged;
 - premise 6 (i), iPhone (`iphone-run1` + `iphone-run2`): **pass → not passed**: run 1's injected arm was short of power
-  on Mount/direct/render (adequate everywhere else), so the positive control no longer holds in both runs;
+  on Mount/direct/render (adequate everywhere else), so the positive control no longer holds in both runs. Review
+  11 doubled the injection to 200 µs per projection (the same in every arm; F6 sizes it at 3T + s, which run 1's
+  Mount/direct/render, needing +35.2% against +25.8%, showed 100 µs could miss) and reran the pair: **pass** (runs 3
+  and 4, above);
 - premise 6 (i), iPad and Android (runs 5+6, 7+8, 9+10): not passed, unchanged (Android run 6's injected arm was also
   short on Mount/direct/render);
 - premise 6 (ii), Android look runs 10 + 11: **pass → not passed**: controls/UpdateAll/layout +17.8% then +24.5%, a
   repeated miss (its `literal2` control also missed in run 10); runs 12 + 13 and 14 + 15 stay not passed, with further
   repeated layout misses (controls/UpdateAll +13.9%, +16.5%; controls/Reverse +24.0%, +25.2%; direct/Mount +11.0%,
   +22.2%); the Mac Catalyst, iPhone and iPad look runs still pass. Android's layout timings are noisy in every arm (the
-  `literal2` layout control missed in four of the six runs), so these misses are reported, not diagnosed;
+  `literal2` layout control missed in four of the six runs); review 11 diagnosed them (below);
 - every run's unproven power: the layout metrics and UpdateOne (render, layout, allocations).
 No gate was rerun on devices for review 10. Of the product changes since `e14197d3`, only `SyncList` (L3) is on the
 unstyled path premise 6 (i) measures, and its final form measured at parity headless (deviation 32); the look passes'
 propagation and settle, style equality and font evidence are on the styled and themed paths of premise 6 (ii). The look
 leg's styles now carry a registered `FontFamily` (L4), so its next run measures the font check too.
+
+**Review 11: the Android layout misses diagnosed.** The layout control was unhealthy, which pointed to the
+instrument, and the native layout work of the two arms is identical: `layoutprobe` (`REACTOR_BENCH_MODE=layoutprobe`,
+the leg's trees, both registries, every scenario) counted the same measure invalidations, native views with a layout
+requested and Controls property changes, by name, count and the first row's order, in both arms of every case (the
+Controls UpdateAll 3,000 invalidations, 2,002 views requested, `Label.Text` ×1,000, `Label.Width` ×1,000,
+`Button.X` ×1,000 in each), so no extra measure, write order, resolver write, spacing write or bridge cost reaches the
+layout. The timing followed the collector instead (§2.14's measurement fix, deviation 41); with the layout timed after
+a settle of its own, runs 19 and 20 put every layout row within bound and the control within ±3.1%. Run 16 (before the
+fix, every repeat recorded) put every styled layout within bound too; run 17 (an intermediate settle, a collection and
+150 ms) found the layout's dependence on the render's collections (the styled mounts +254% and +206%, the control
+healthy) and is not counted.
+
+**Verdicts after review 11.** Premise 6 (i): Mac Catalyst pass; iPhone pass (runs 3 + 4); iPad and Android not
+passed, unchanged (their controls' repeated misses). Premise 6 (ii) and (iii) on Android (runs 19 + 20): every layout
+row and the theme switch pass; the render isn't passed, on one row (controls/UpdateAll, a repeated miss in the slow
+mode, above); Mac Catalyst, iPhone and iPad look runs pass, unchanged (on the leg before deviation 41).
 
 **Headless residuals.** An unchanged host's update costs about 20 ns more than at `1a8d88c6` (UpdateOne over 4,000
 unchanged hosts: +5% Controls, +8% direct); the default benchmark's direct mount allocates 4,628 KB against 4,503
