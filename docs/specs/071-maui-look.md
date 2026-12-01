@@ -3948,3 +3948,132 @@ As §3.3, with these placements:
     without end: the drain posted itself from inside the callback, inline. `PostDrain` no longer re-enters while it
     posts; the queue then waits for the next drain. `MauiRenderScheduler` always queues.
 
+#### 3.12.4 Tests and mutants
+
+**Headless** (`tests/Reactor.Maui.Tests/Animation`, on MAUI's real `Tweener` through a manual `IAnimationManager` and
+ticker, `[Collection(nameof(AnimationState))]`): 217 test cases in 91 methods —
+
+| Suite | Covers |
+|---|---|
+| `AnimationOwnershipTests` (32) | §3.4.1–3.4.3: change vs mount, the filter, equal renders, redundant writes and the step-curve dedupe, the one-frame flash (both registries), retargets, clears, the configuration removed, D4, ambient vs configuration, passes (also inside a scoped commit), every reason on the real Tweener, the start barrier, S9, R-4, exactly once, C17 (a) from a theme pass and from an app render on the same channel, R-1's queued abort, the watchdog (orphan, a later app animation, a torn-down view), a scheduler that runs posts inline |
+| `AnimationPresentationTests` (21) | §3.4.4 P1–P4, G1; §3.4.6 rebinds (equal targets, F2 mid-animation and after completion, nested mounts, late callbacks); §3.4.8 batches (dirty early return, nothing dirty, coalescing, nesting with and without the outer's own change, two roots, a root settling during the action, cross-thread registration, a marshaled setter that changes nothing, work left running after the scope closes, one root unmounting, failure and retarget, Reactor's own task) |
+| `AnimationExitTests` (23) | §3.4.5 E1–E12: deferred cleanup, no reconciliation, wrapper roots, completion order and one sync, exactly-once finalization, a parent dying first, an ancestor replaced, the F1 mixed-root ghost both ways, F4 held per work item, returning keys, keyed moves, enter → exit, other channels, an app taking over, isolation (roots, descendants, every bridge, focus), single-child hosts, the F3 compound reduced-motion completion, errors (a throwing step, a throwing finalization, a throwing reporter) |
+| `AnimationCurveTests` (11) | §3.4.9: Bézier presets against a 1e-12 bisection reference at 101 points, clamping and its reference, caps, springs against a convergence-checked Dormand–Prince 5(4) reference (the stiff case's RK4 positive control fails at 1e-5 as it must), monotonicity, the analytic peak, no normalization (r(T) = 0 included), the envelope, validation, lengths at the extremes |
+| `AnimationMatrixTests` (2, 16 cases) | §3.6's property matrix: each channel on both registries — set, equal render, update, clear; a themed change under the host's own configuration only |
+| `AnimationReadmeTests`, `AnimationSmokeTests` | The README's snippets compiled with the package's global usings and rendered |
+
+Whole suites at the end: `Reactor.Maui.Tests` 1896/1896 (one run of four saw a single `NavigationHostTests` failure
+under heavy machine load; it passed in the other three and in three runs of its class, and touches no animation code),
+`Reactor.Maui.Engine.Tests` 80/80.
+
+**Mutants.** 88 mutants, each applied to a clean worktree at the final engine, the tests named for it run, and
+reverted (`~/.cache/devruns/4d2-mutate.py`): **73 killed, 14 survive as equivalent or masked, 1 replaced** (its
+anchor moved with deviation 10). Every masked one names the companion mutant that removes both layers and is killed.
+Rounds 1–3 ran on earlier commits; their survivors led to the tests named in commits `971fb367`, `e32f6e34`,
+`41025b35`, `1c75424b` and `e07de027`, and to deviations 4 and 10 (the R-1 start deferral and the watchdog
+ticket were both found by a test written to kill a surviving mutant or by a device fixture).
+
+| Mutant | Mutation | Verdict | Killed by / why it survives |
+|---|---|---|---|
+| O1 | every change immediate (write the target directly) | killed | AChange_Animates_FromThePresentation_AndAMount_DoesNot |
+| O2 | ignore Properties (filter) | killed | TheFilter_LetsOtherChannelsWrite_AtOnce |
+| O3 | direct views compare the presentation (equal render re-writes) | killed | AnEqualRender_MidTween_WritesNothing |
+| O4a | write every tick, unchanged values included | killed | AStepCurve_WritesOnlyTheTicksWhoseValueChanged |
+| O4b | write the target again at completion | survived | equivalent: the general check skips a value equal to the last written (O4a kills that) |
+| O5a | Controls start posted to the next turn | killed | AControlsStart_WritesFrom_RightAfterTheHandlersTarget_InTheSameTurn |
+| O5b | direct override set after the remap (not before) | killed | ADirectStart_SetsTheOverride_BeforeTheHandlersRemap |
+| O6 | retarget restarts from the old from | killed | ARetarget_SupersedesWithoutAFinalWrite_AndStartsFromThePresentation |
+| O7 | clear: override removed after mapping | killed | AClear_IsImmediate_TheOverrideGoesFirst_AndStaleTicksWriteNothing |
+| O8 | configuration removed: the next change still animates | killed | RemovingTheConfiguration_LetsTheRunningTweenFinish_AndTheNextChangeIsImmediate |
+| O9 | D4: a cleared axis keeps tweening | killed | Translation_AnAxisCleared_IsWrittenAtOnce_AndTheOtherTweensAlone |
+| O10 | configuration over ambient | killed | TheAmbientCurve_BeatsTheConfiguration_NullKeepsIt_AndPassesNeverTakeIt |
+| O11 | passes consume the ambient | killed | APassInsideAScopedCommit_NeverTakesTheAmbient |
+| O12 | collapse AppTookOver into Completed | killed | Reasons_AnAppAbort_IsAppTookOver_AndWritesNothing, Reasons_AnAppSameHandleStart_IsAppTookOver_AndReactorsStart |
+| O13 | process the settlement inside MAUI's stack | survived | equivalent: every consequence of a settlement is itself queued (killed with the manifest mutant, O15) |
+| O14 | settle by handle instead of by generation | survived | equivalent: S9 aborts the previous generation before Animate, so no stale finished reaches a newer one (O20 kills exactly-once) |
+| O15 | F3: register entries as they start + process inside Animate | killed | CompoundReducedMotion_CompletesOnceAfterTheSeal_WithEveryChannelSettledInsideItsAnimate |
+| O15b | F3: register entries as they start (barrier intact) | survived | masked by the start barrier (killed together with it: O15) |
+| O15c | F3: complete before sealing + process inside Animate | survived | masked by the start barrier (killed together with it: O15) |
+| O16 | S9: no abort before a declared write | killed | S9_AChangedValueAbortsTheHandleOnce_AnUnchangedRenderAbortsNothing, S9_ADeclaredChange_StopsAnAppAnimation_And |
+| O17 | C17(a): drain inside the callback | killed | C17a_AThemePassRetargetingTheSameChannelFromItsFinalWrite_StartsAfterUnwinding_AndCompletes |
+| O18 | no watchdog | replaced | anchor changed with the watchdog ticket; see O18b |
+| O19 | a Controls watchdog that writes | killed | TheWatchdog_LeavesALaterAppAnimationAlone, TheWatchdog_SettlesAnOrphan_WritingOnlyWhereOwnershipIsProven |
+| O20 | no settled bit | killed | ExactlyOnce_ASecondFinishedForOneGeneration_IsIgnored |
+| P1 | reset to declared at a retarget | killed | ARetarget_SupersedesWithoutAFinalWrite_AndStartsFromThePresentation, P1_ARetarget_KeepsThePresentedValue |
+| P3 | clear the override unconditionally at completion | survived | masked by the current-generation guard (killed together: P3ab) |
+| P4 | snap to declared at teardown | killed | P4_ATeardownKeepsTheValueItHad |
+| G1 | invalidate measure on a channel write | killed | G1_ChannelWrites_NeverInvalidateMeasure |
+| E1 | immediate logical unmount (no exits) | killed | AnExit_DefersCleanup_UntilFinalization |
+| E2 | honour MarkDirty on a ghost | survived | masked by the batch loop's own Exiting check (killed together: E2b) |
+| E3 | keep the plain root | killed | AWrapperWithSeveralRoots_DetachesItsPlainRootAtOnce_AndFinalizesAfterTheLaterExit |
+| E4 | sync per completion | killed | TwoGhostsCompletingInOneTick_LeaveInStartOrder_ThenFinalize |
+| E5a | finalize twice | survived | masked by the ledger's Released bits and Unmount's early return (killed together: E5ab) |
+| E5b | release the ledger twice | survived | masked by the finalization phase (killed together: E5ab) |
+| E6 | skip ghosts in the parent's recursion | killed | AnAncestorReplaced_FinalizesTheGhostAtOnce |
+| E7 | F1: release the ledger only at the ghost's own finalization | killed | AMixedRootGhostWhoseParentDiesLate_ReleasesEveryNativeExactlyOnce |
+| E8 | F4: clear the exit override at completion | killed | AnExitsPresentation_IsHeld_UntilItsNativeIsDetached |
+| E9 | revive / key-match / move the ghost | killed | AReturningKey_MountsANewNode_AndTheGhostKeepsItsSlot, KeyedMoves_NeverMoveAGhost |
+| E10 | exit starts from rest | killed | AnExitDuringItsEnter_StartsFromWhereTheEnterIs |
+| E11 | finalization doesn't abort other channels | survived | masked by Unmount's own teardown (killed together: E11b) |
+| E12 | wait forever for an app-taken exit channel | killed | AnAppTakingOverAnExitChannel_StopsTheExitWaitingForIt |
+| E13a | isolate the root only | killed | Isolation_IsWrittenAtExitStart_OnEveryExitRoot |
+| E13b | skip nested bridges | survived | equivalent: MAUI's input-transparency cascade climbs the bridge chain from the exit root (deviation 9) |
+| E13c | keep focus | killed | Isolation_IsWrittenAtExitStart_OnEveryExitRoot |
+| E14 | ghost non-list hosts | killed | HostsWithASingleChild_RemoveAtOnce |
+| E15a | handle the error inside MAUI's stack | killed | AThrowingStep_FailsTheGeneration_WritesTheTargetOnce_AndNothingEscapesTheTick |
+| E15b | a throwing finalization isn't reported | killed | ThrowingFinalization_StillRemovesAndReleasesTheGhost_AndReportsTheError |
+| E15c | a throwing reporter propagates | killed | AThrowingReporter_IsTraced_AndNothingPropagates |
+| RB1 | establish only channels with Reactor history | killed | AnAppOnlyRebind_AfterTheAppsAnimationsCompleted_ShowsBsValues, AnAppOnlyRebind_MidAnimation_EstablishesAllFour |
+| RB2 | skip equal targets | survived | equivalent: SetValue of an equal value is a no-op in MAUI (RB2a and RB2b kill the force-write itself) |
+| RB3 | leave the app's animation running | killed | AnAppOnlyRebind_MidAnimation_EstablishesAllFourChannels |
+| RB4 | enter on a rebind | killed | ARebind_PlaysNoEntersOrExits_AndALateOldCompletionWritesNothing |
+| RB5 | generation-only staleness | killed | ALateCallbackFromTheOldEpoch_IsStale |
+| B1 | capture after the early return | killed | ABatch_CompletesAfterItsCommitsTweens_EvenWhenTheNodeWasAlreadyDirty |
+| B2 | hang when nothing is dirty | killed | ABatchThatDirtiesNothing_CompletesAtOnce_Asynchronously |
+| B3 | capture the innermost scope only | killed | AnOuterScopeWithNoChangeOfItsOwn_WaitsForItsInnerScopesTweens |
+| B4 | complete on the first root to settle | killed | ABatch_OneRootUnmountsBeforeCommitting_WaitsForTheOther |
+| B5 | complete at scope close | killed | ABatch_CompletesAfterItsCommitsTweens_EvenWhenTheNodeWasAlreadyDirty, ABatch_OneRootUnmountsBeforeCommitting_W |
+| B6 | register on the UI thread when the post runs | killed | ABatch_RegisteredFromAnotherThread_BeforeTheScopeCloses_IsWaitedFor |
+| B7 | keep a marshaled capture that dirtied nothing | killed | AMarshaledSetterThatChangesNothing_ReleasesItsCapture |
+| B8 | wait for the successor of a retarget | killed | ABatch_NeverFaults_AndARetargetCompletesIt |
+| K1 | Bézier evaluated as linear | killed | BezierPresets_MatchAHighPrecisionReference |
+| K2 | no X clamp | killed | BezierControlPointsOutsideTheUnitRange_AreClampedAndReported_NonFiniteIsImmediate |
+| K3 | no 10 s cap | killed | Durations_AreCappedAt10Seconds_AndNeverShortened |
+| K4 | general formula at ζ ≈ 1 (cancellation) | killed | OverdampedAndCriticalSprings_AreMonotonic, Springs_MatchAConvergenceCheckedAdaptiveReference |
+| K5 | normalize by r(T) | killed | Springs_EndAtTheExactTarget_AndAreNotNormalized |
+| K6 | closed form perturbed by 1e-4 | killed | Springs_MatchAConvergenceCheckedAdaptiveReference |
+| K7 | no spring cap | killed | SpringLengths_AtTheExtremes_AreBoundedWholeMilliseconds |
+| K8 | cast without clamping | killed | SpringLengths_AtTheExtremes_AreBoundedWholeMilliseconds |
+| K9 | round down | killed | SpringLengths_AtTheExtremes_AreBoundedWholeMilliseconds, TheSpringsLength_FollowsTheSettleEnvelope |
+| K10 | animate an invalid spring | killed | InvalidSprings_AreImmediate_WithOneReportPerCurve |
+| O17b | C17(a): the transaction exit drains inside the callback | survived | masked by R-1's queued start (killed: R1a, O17) |
+| O17c | C17(a): a theme wake inside the callback runs the pass there | killed | C17a_AThemePassFromInsideTheFinalWrite_StartsAfterUnwinding_AndCompletes |
+| E2b | honour MarkDirty on a ghost (both guards) | killed | AGhost_TakesNoReconciliation_NoState_NoProvider_NoThemePass |
+| E5ab | finalize twice and release the ledger twice | killed | Finalization_RunsExactlyOnce_AndEachNativeIsReleasedOnce |
+| RB2a | a rebind never force-writes a declared value (Controls) | killed | ARebindToAnEqualTarget_CancelsTheTween_AndForceWritesTheTarget |
+| RB2b | a rebind keeps a direct view's overrides | killed | ARebindToAnEqualTarget_CancelsTheTween_AndForceWritesTheTarget |
+| R1a | R-1: start inside a MAUI callback | killed | C17a_AThemePassRetargetingTheSameChannelFromItsFinalWrite_StartsAfterUnwinding_AndCompletes |
+| R1b | R-1: abort inside a MAUI callback | killed | AnAbortRequestedInsideACallback_IsQueued_AndTheDeclaredValueIsWrittenAgainAfterIt |
+| R1c | R-1: no reassert after a queued abort | killed | AnAbortRequestedInsideACallback_IsQueued_AndTheDeclaredValueIsWrittenAgainAfterIt |
+| P3b | P3: settle without the current-generation guard | survived | masked by the generation argument (killed together: P3ab) |
+| E11b | finalization and unmount don't abort the subtree's tweens | killed | AnExit_LeavesOtherChannelsRunning_AndFinalizationAbortsThem |
+| S1 | a closed scope stays visible to flowed contexts | killed | WorkTheActionLeftRunning_SeesNoScopeOnceItCloses |
+| W1 | the watchdog's timer holds its generation strongly | killed | APendingWatchdog_KeepsATornDownViewNoLongerAlive |
+| G2 | no re-entrancy guard for an inline scheduler | killed | the test host died of a stack overflow (exit 134) |
+| P3ab | P3: clear unconditionally and without the current-generation guard | killed | P3_AStaleCompletion_LeavesTheNewerGenerationsOverride |
+| RM1 | an async scope that never closes its frame | killed | WorkTheActionLeftRunning_SeesNoScopeOnceItCloses |
+| O18b | no watchdog (the timer never scheduled) | killed | TheWatchdog_SettlesAnOrphan_WritingOnlyWhereOwnershipIsProven |
+
+
+#### 3.12.5 Compatibility (§3.7)
+
+| Check | Result |
+|---|---|
+| API index against the pre-move baseline | SignaturesGen run on Mac before (`8bc7eb03`) and after the move: byte-identical outputs; the committed `skills/reactor.api.txt` and its plugin copy are untouched. (The Mac generator drops XAML-generated members both times — the positive control that the instrument reads the real assembly.) |
+| A precompiled old consumer | A console app compiled against the **pre-move** `Reactor.dll` (built on Mac) exercising records, `+`, `\|`, `with`, deconstruction, equality, a user record derived from `Transition`, `Curve.Ease(int, Easing)` and the presets, `AnimationConfig(…)`, `ElementTransition(…)`, `.Animate`/`.Transition` and `AnimationScope.WithAnimation`, then run unchanged against the post-move `Reactor.dll` + `Microsoft.UI.Reactor.Core.dll`: identical output (27 lines), exit 0. Positive control: the same run against a post-move build without `TypeForwards.cs` fails with `TypeLoadException` for `Curve` |
+| WinUI build and unit tests | `Reactor.csproj` and `Reactor.Tests` (which covers the moved types: `AnimationScopeTests`, `TransitionEngineTests`, `AnimationBugTests`, `AnimationExtrasEqualityTests`, `AnimateScopeDisciplineTests`, the analyzer tests) type-check on Mac with 0 diagnostics. They can't run here (the test host loads `Microsoft.WindowsAppRuntime.dll`): **Windows CI** runs them, with the WinUI selftests |
+| The docs topic | The template's only change is its snippet's source path; the region it extracts is byte-identical (the file moved unchanged; the region appears verbatim in the compiled `docs/guide/animation-pipeline.md`). `Reactor.DocPipeline` is a Windows tool: recompiling there is the **Windows CI** step |
+| Analyzers | `REACTOR_ANIM_003` fires on the MAUI `AnimationScope` (`WithAnimation` and `WithAnimationAsync` with a post-await mutation) and not on a synchronous lambda: a probe project referencing `Reactor.Analyzers` as an analyzer against `Reactor.Maui`. The MAUI package doesn't ship the analyzers (open item) |
+| MAUI aliases | `Easing.CubicOut` with `FadeToAsync` and `Curve.Ease(800, Easing.CubicOut)` compile with MAUI's implicit usings and the package's (the device test project's `Animation_Ports`, the probe, `AnimationReadmeTests`); `Transition.Fade` and `Edge.Left` resolve through the aliases; no CS0104 |
+| Release builds | `dotnet restore Reactor.Maui.slnx -p:Configuration=Release`, then `dotnet build Reactor.Maui.slnx --no-restore -c Release`: 0 warnings, 0 errors (`b545c97f`). `Reactor.slnx` in Release is the **Windows CI** step |
+| Trimmed and AOT | Not run here: the WinUI sample's trimmed and NativeAOT publish is Windows-only; the MAUI shipping gate gaining an animated view is an open item |
