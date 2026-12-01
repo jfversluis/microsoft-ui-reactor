@@ -724,17 +724,18 @@ public sealed class AnimationOwnershipTests
             for (var i = 0; i < 50; i++) h.Manager.Advance(16);
             return GC.GetAllocatedBytesForCurrentThread() - before;
         }
-        // Reactor's tween alone, then MAUI's own animation alone on the same manager, writing a view's opacity each tick.
+        // Reactor's tween alone, then MAUI's animation machinery alone on the same manager: Reactor's step adds nothing.
         h.Render(VStack(Label("x").AutomationId("x").Opacity(0).Animate(Curve.Linear(4000))));
         h.Manager.Advance(160);
         var reactor = Ticks();
         Assert.True(h.Current(x, AnimChannel.Opacity) is { Settled: false }, "positive control: Reactor's tween ran throughout");
         h.Render(VStack(Label("x").AutomationId("x").Opacity(0)));
         h.Drain();
-        h.AppAnimate(y, "FadeToAsync", v => y.Opacity = 1 - v, 4000);
+        // The machinery alone: the same Tweener, rate and length, with a callback that does nothing.
+        h.AppAnimate(y, "FadeToAsync", static _ => { }, 4000);
         h.Manager.Advance(160);
         var maui = Ticks();
-        Assert.True(reactor <= maui, $"Reactor's tween allocated {reactor} B over 50 ticks, MAUI's own animation {maui} B");
+        Assert.True(reactor <= maui, $"Reactor's tween allocated {reactor} B over 50 ticks, MAUI's machinery with a no-op callback {maui} B");
     }
 
     private sealed class InlineScheduler : Microsoft.UI.Reactor.Hosting.IRenderScheduler
