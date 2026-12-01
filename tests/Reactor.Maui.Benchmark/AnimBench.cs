@@ -290,12 +290,11 @@ internal static class AnimBench
             var root = new ReactorRoot(registry == "controls" ? MauiHandlers.CreateRegistry() : DirectHandlers.CreateRegistry(), new MauiRenderScheduler(host.Dispatcher), setRoot);
             root.Render(Cell("a", animated, 1));
             if (round == 0) await Task.Delay(200);
-            if (inflight)
-            {
-                root.Render(Cell("a", animated, 0.2));
-                await Task.Delay(100);
-            }
-            else await Task.Yield();
+            // Every arm waits the same 100 ms before its timed operation, so the cell has been laid out in each (a text change
+            // on a laid-out label costs about three times more on Apple platforms: a first version yielded instead in the
+            // arms without tweens, and its in-flight arm paid that difference on every label, animated or not).
+            if (inflight) root.Render(Cell("a", animated, 0.2));
+            await Task.Delay(100);
             // B's declared opacity equals A's, so the rebind's own work is the same in every arm but the tweens.
             var next = Cell("b", animated, inflight ? 0.2 : 1);
             var start = Stopwatch.GetTimestamp();

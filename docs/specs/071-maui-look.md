@@ -3951,23 +3951,23 @@ As §3.3, with these placements:
 #### 3.12.4 Tests and mutants
 
 **Headless** (`tests/Reactor.Maui.Tests/Animation`, on MAUI's real `Tweener` through a manual `IAnimationManager` and
-ticker, `[Collection(nameof(AnimationState))]`): 217 test cases in 91 methods —
+ticker, `[Collection(nameof(AnimationState))]`): 219 test cases in 92 methods —
 
 | Suite | Covers |
 |---|---|
-| `AnimationOwnershipTests` (32) | §3.4.1–3.4.3: change vs mount, the filter, equal renders, redundant writes and the step-curve dedupe, the one-frame flash (both registries), retargets, clears, the configuration removed, D4, ambient vs configuration, passes (also inside a scoped commit), every reason on the real Tweener, the start barrier, S9, R-4, exactly once, C17 (a) from a theme pass and from an app render on the same channel, R-1's queued abort, the watchdog (orphan, a later app animation, a torn-down view), a scheduler that runs posts inline |
+| `AnimationOwnershipTests` (33) | §3.4.1–3.4.3: change vs mount, the filter, equal renders, redundant writes and the step-curve dedupe, the one-frame flash (both registries), retargets, clears, the configuration removed, D4, ambient vs configuration, passes (also inside a scoped commit), every reason on the real Tweener, the start barrier, S9, R-4, exactly once, C17 (a) from a theme pass and from an app render on the same channel, R-1's queued abort, the watchdog (orphan, a later app animation, a torn-down view), a scheduler that runs posts inline, a tick allocating no more than MAUI's own animation |
 | `AnimationPresentationTests` (21) | §3.4.4 P1–P4, G1; §3.4.6 rebinds (equal targets, F2 mid-animation and after completion, nested mounts, late callbacks); §3.4.8 batches (dirty early return, nothing dirty, coalescing, nesting with and without the outer's own change, two roots, a root settling during the action, cross-thread registration, a marshaled setter that changes nothing, work left running after the scope closes, one root unmounting, failure and retarget, Reactor's own task) |
 | `AnimationExitTests` (23) | §3.4.5 E1–E12: deferred cleanup, no reconciliation, wrapper roots, completion order and one sync, exactly-once finalization, a parent dying first, an ancestor replaced, the F1 mixed-root ghost both ways, F4 held per work item, returning keys, keyed moves, enter → exit, other channels, an app taking over, isolation (roots, descendants, every bridge, focus), single-child hosts, the F3 compound reduced-motion completion, errors (a throwing step, a throwing finalization, a throwing reporter) |
 | `AnimationCurveTests` (11) | §3.4.9: Bézier presets against a 1e-12 bisection reference at 101 points, clamping and its reference, caps, springs against a convergence-checked Dormand–Prince 5(4) reference (the stiff case's RK4 positive control fails at 1e-5 as it must), monotonicity, the analytic peak, no normalization (r(T) = 0 included), the envelope, validation, lengths at the extremes |
 | `AnimationMatrixTests` (2, 16 cases) | §3.6's property matrix: each channel on both registries — set, equal render, update, clear; a themed change under the host's own configuration only |
 | `AnimationReadmeTests`, `AnimationSmokeTests` | The README's snippets compiled with the package's global usings and rendered |
 
-Whole suites at the end: `Reactor.Maui.Tests` 1896/1896 (one run of four saw a single `NavigationHostTests` failure
+Whole suites at the end: `Reactor.Maui.Tests` 1898/1898 (one run of four saw a single `NavigationHostTests` failure
 under heavy machine load; it passed in the other three and in three runs of its class, and touches no animation code),
 `Reactor.Maui.Engine.Tests` 80/80.
 
-**Mutants.** 88 mutants, each applied to a clean worktree at the final engine, the tests named for it run, and
-reverted (`~/.cache/devruns/4d2-mutate.py`): **73 killed, 14 survive as equivalent or masked, 1 replaced** (its
+**Mutants.** 89 mutants, each applied to a clean worktree at the final engine, the tests named for it run, and
+reverted (`~/.cache/devruns/4d2-mutate.py`): **74 killed, 14 survive as equivalent or masked, 1 replaced** (its
 anchor moved with deviation 10). Every masked one names the companion mutant that removes both layers and is killed.
 Rounds 1–3 ran on earlier commits; their survivors led to the tests named in commits `971fb367`, `e32f6e34`,
 `41025b35`, `1c75424b` and `e07de027`, and to deviations 4 and 10 (the R-1 start deferral and the watchdog
@@ -4063,7 +4063,7 @@ ticket were both found by a test written to kill a surviving mutant or by a devi
 | P3ab | P3: clear unconditionally and without the current-generation guard | killed | P3_AStaleCompletion_LeavesTheNewerGenerationsOverride |
 | RM1 | an async scope that never closes its frame | killed | WorkTheActionLeftRunning_SeesNoScopeOnceItCloses |
 | O18b | no watchdog (the timer never scheduled) | killed | TheWatchdog_SettlesAnOrphan_WritingOnlyWhereOwnershipIsProven |
-
+| T1 | a step allocates | killed | ATick_AllocatesNoMoreThanMauisOwnAnimation |
 
 #### 3.12.5 Compatibility (§3.7)
 
@@ -4077,3 +4077,48 @@ ticket were both found by a test written to kill a surviving mutant or by a devi
 | MAUI aliases | `Easing.CubicOut` with `FadeToAsync` and `Curve.Ease(800, Easing.CubicOut)` compile with MAUI's implicit usings and the package's (the device test project's `Animation_Ports`, the probe, `AnimationReadmeTests`); `Transition.Fade` and `Edge.Left` resolve through the aliases; no CS0104 |
 | Release builds | `dotnet restore Reactor.Maui.slnx -p:Configuration=Release`, then `dotnet build Reactor.Maui.slnx --no-restore -c Release`: 0 warnings, 0 errors (`b545c97f`). `Reactor.slnx` in Release is the **Windows CI** step |
 | Trimmed and AOT | Not run here: the WinUI sample's trimmed and NativeAOT publish is Windows-only; the MAUI shipping gate gaining an animated view is an open item |
+
+#### 3.12.6 Devices
+
+`AnimationFixtures.cs`: 21 fixtures (`Animate_Channels`, `Animate_RenderMidTween`, `Transition_EnterExit`,
+`Ghost_Isolation`, `Geometry_Presented`, `Transition_TornDown`, `Animation_Cells`, `Animation_ReducedMotion` and
+`Animation_ThemeMidTween` on both registries; `Animate_Interop` and `Animation_Ports` on Controls, where MAUI's own
+calls live). Full suites at `4be707d7` (every fixture that isn't on demand), the simulators with
+`REACTOR_HOST_MOTION=1`:
+
+| Device | Fixtures | Passed | Skipped | Failed |
+|---|---|---|---|---|
+| Mac Catalyst (this Mac, 120 Hz) | 319 | 291 | 28 | 0 |
+| iPhone simulator `FBB64EA5` | 319 | 290 | 29 | 0 |
+| iPad simulator `222A93E8` | 319 | 300 | 19 | 0 |
+| Android emulator-5560 | 319 | 299 | 20 | 0 |
+
+What the device runs showed, beyond the passes:
+
+- **C3 on every channel, both registries, four devices:** no first moving frame at the target, the model holds
+  `from` at the end of the commit's turn, every frame shows the latest written value at offset 0 or 1, linear tweens
+  monotonic, the end at the declared value; enters at a first and a later mount alike.
+- **Exits in VStack, HStack, Grid, FlexLayout and AbsoluteLayout:** siblings keep their frames, the child count drops
+  by one at finalization, the cleanup runs after the exit (≈ 510 ms for a 500 ms exit). The F1 ghost: P and X1 are
+  released once through the ledger, X2 with its ancestor (its handler gone), nothing twice.
+- **Isolation:** taps at the ghost and its descendants reach nothing (Apple: the hit test lands on the layout;
+  Android: no click), the proxies hide it, a focused `Entry` inside loses focus (and on Android the IME), and a
+  returning-key replacement beside it takes taps and focus. VoiceOver and TalkBack were not driven by hand (open item).
+- **Geometry:** taps at the presented centres of translated, scaled and rotated buttons reach them on all four; an
+  arrange in the middle of a translation tween regressed the presented value in 0 frames everywhere (C16's one iPhone
+  direct frame didn't recur).
+- **S7–S9 and `CancelAnimations`** with MAUI's real calls: Reactor stops writing when the app takes over; a declared
+  change cancels the app's animation (its task returns `true`) and its value stays; `CancelAnimations` holds the value
+  and the next change starts there.
+- **Cells:** no tween survives a retirement (default cells) or a rebind (`ReuseItemTrees`); F2 on device: app-only
+  `FadeToAsync`/`TranslateToAsync` on 24–78 cell views, mid-animation and after completion, every rebound view shows
+  B's values (1/0).
+- **Reduced motion** (iOS simulators and Android, runtime toggles): a tween switched off mid-way completes at its
+  target, a change while off lands at once, back on it animates. Mac Catalyst has no host-driven toggle (skipped).
+- **A theme switch mid-tween:** Reactor writes nothing to the tweening view inside the switch; the tween keeps its
+  progress (MAUI's ticker doesn't catch up a stall, C2); a themed opacity animates under its host's `.Animate`.
+- **The ports (§3.3):** Reactor's scrim, panel and needle against `FadeToAsync`, `TranslateToAsync` and
+  `RotateToAsync` started in the same turn differ by 0 in every sampled frame; `WithAnimationAsync(Curve.Ease(200))`
+  completes after ≈ 207–210 ms.
+- **Found on device and fixed:** the watchdog's timer kept a torn-down view alive (deviation 10, `Transition_TornDown`
+  on Mac Catalyst).
