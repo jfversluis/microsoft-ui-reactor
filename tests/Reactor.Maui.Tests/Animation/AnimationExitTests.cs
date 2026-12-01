@@ -162,9 +162,12 @@ public sealed class AnimationExitTests
         h.Manager.Advance(176);
         // Both settled inside MAUI's tick; nothing left the native list there (R-1).
         Assert.Empty(removed);
+        var syncs = h.Host.Root.HostSyncs;
         h.Drain();
         Assert.Equal([x1, x2], removed);
         Assert.Equal(0, h.Host.Root.GhostCount);
+        // One sync of the parent for both detachments, then one per finalization (E4), not one per completion.
+        Assert.Equal(3, h.Host.Root.HostSyncs - syncs);
     }
 
     [Fact]
@@ -290,7 +293,36 @@ public sealed class AnimationExitTests
         // The exit completed inside the tick; its detachment is queued; the rotation tween ticked too.
         Assert.Equal(0.5, x.Scale, 9);
         Assert.Contains(x, h.FindAll());
+        // Work item by work item: while the view is still attached, it shows the exit's final scale (F4).
+        var steps = 0;
+        while (h.Host.Scheduler.Pending > 0)
+        {
+            h.Host.Scheduler.RunOne();
+            steps++;
+            if (h.FindAll().Contains(x)) Assert.Equal(0.5, x.Scale, 9);
+        }
+        Assert.True(steps >= 2, "positive control: the settlement and the detachment ran as separate work");
         h.Drain();
+        Assert.DoesNotContain(x, h.FindAll());
+    }
+
+    [Fact]
+    public void AnAncestorReplaced_FinalizesTheGhostAtOnce()
+    {
+        Leaver.Reset();
+        using var h = new AnimationHarness();
+        h.Render(VStack(Parent(true)));
+        var x = h.Find<IView>("x");
+        h.Render(VStack(Parent(false)));
+        var ghost = GhostOf(h, x);
+        h.Run(48);
+        // The root lives on; the ghost's ancestors are replaced (E6): finalized now, not when its exit would have ended.
+        h.Render(Label("gone"));
+        Assert.Equal(ExitPhase.Done, ghost.Phase);
+        Assert.Equal(0, h.Host.Root.GhostCount);
+        Assert.Equal(1, Leaver.Cleanups);
+        h.Run(200);
+        Assert.Equal(1, Leaver.Cleanups);
         Assert.DoesNotContain(x, h.FindAll());
     }
 
@@ -545,15 +577,21 @@ public sealed class AnimationExitTests
     {
         using var h = new AnimationHarness();
         var easing = new Easing(t => t > 0.3 ? double.NaN : t);
-        h.Render(VStack(Label("x").AutomationId("x").Opacity(1).Animate(new MauiEaseCurve(TimeSpan.FromMilliseconds(160), easing))));
+        Exception? caught = null;
+        Element Tree(double o) => ErrorBoundary(VStack(Label("x").AutomationId("x").Opacity(o).Animate(new MauiEaseCurve(TimeSpan.FromMilliseconds(160), easing))),
+            e => { caught = e; return Label("fallback"); });
+        h.Render(Tree(1));
         var x = h.Find<IView>("x");
-        h.Render(VStack(Label("x").AutomationId("x").Opacity(0).Animate(new MauiEaseCurve(TimeSpan.FromMilliseconds(160), easing))));
+        h.Render(Tree(0));
         var tween = h.Current(x, AnimChannel.Opacity)!;
         h.Manager.Advance(64);
         Assert.Equal(SettleReason.Failed, tween.Reason);
-        // The failure was in the curve, not the write: the target is written once; nothing propagated out of the tick.
+        // The failure was in the curve, not the write: the target is written once; nothing propagated out of the tick, and
+        // the boundary hasn't run inside it: its handling is posted after the tick unwinds.
         Assert.Equal(0, x.Opacity, 9);
+        Assert.Null(caught);
         h.Drain();
+        Assert.IsType<InvalidOperationException>(caught);
         h.Run(200);
         Assert.Equal(0, x.Opacity, 9);
     }

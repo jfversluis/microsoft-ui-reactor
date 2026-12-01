@@ -23,6 +23,9 @@ public sealed class TestScheduler : IRenderScheduler
     {
         while (_queue.TryDequeue(out var work)) work();
     }
+
+    /// <summary>How much posted work is waiting.</summary>
+    public int Pending => _queue.Count;
 }
 
 /// <summary>Mounts elements headlessly through a renderer registry and exposes the root native view.</summary>

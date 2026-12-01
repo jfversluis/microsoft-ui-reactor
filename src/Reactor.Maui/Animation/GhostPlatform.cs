@@ -27,10 +27,10 @@ internal static class GhostPlatform
             UIKit.UIAccessibility.PostNotification(UIKit.UIAccessibilityPostNotification.LayoutChanged, null);
         }
 #elif ANDROID
-        if ((native as IView)?.Handler is IViewHandler handler && (handler.ContainerView ?? handler.PlatformView) is Android.Views.View view)
+        if ((native as IView)?.Handler is IViewHandler handler && (handler.ContainerView ?? handler.PlatformView) is global::Android.Views.View view)
         {
-            view.ImportantForAccessibility = Android.Views.ImportantForAccessibility.NoHideDescendants;
-            (view.Parent as Android.Views.View)?.SendAccessibilityEvent(Android.Views.Accessibility.EventTypes.WindowContentChanged);
+            view.ImportantForAccessibility = global::Android.Views.ImportantForAccessibility.NoHideDescendants;
+            (view.Parent as global::Android.Views.View)?.SendAccessibilityEvent(global::Android.Views.Accessibility.EventTypes.WindowContentChanged);
         }
 #endif
     }
@@ -52,7 +52,7 @@ internal static class GhostPlatform
             return false;
         }
 #elif ANDROID
-        if ((native as IView)?.Handler is IViewHandler handler && (handler.ContainerView ?? handler.PlatformView) is Android.Views.View view)
+        if ((native as IView)?.Handler is IViewHandler handler && (handler.ContainerView ?? handler.PlatformView) is global::Android.Views.View view)
             return view.HasFocus || view.FindFocus() is not null;
         return false;
 #else
@@ -68,14 +68,21 @@ internal static class GhostPlatform
             if (view.IsFocused) view.Unfocus();
 #if IOS || MACCATALYST
         if ((native as IView)?.Handler is IViewHandler handler && (handler.ContainerView ?? handler.PlatformView) is UIKit.UIView root)
-            root.EndEditing(true);
+            Resign(root);
+
+        // Resigning the first responder dismisses the keyboard (UIView.EndEditing's effect, done directly).
+        static void Resign(UIKit.UIView v)
+        {
+            if (v.IsFirstResponder) v.ResignFirstResponder();
+            foreach (var child in v.Subviews) Resign(child);
+        }
 #elif ANDROID
-        if ((native as IView)?.Handler is IViewHandler handler && (handler.ContainerView ?? handler.PlatformView) is Android.Views.View root
+        if ((native as IView)?.Handler is IViewHandler handler && (handler.ContainerView ?? handler.PlatformView) is global::Android.Views.View root
             && root.FindFocus() is { } focused)
         {
             focused.ClearFocus();
-            var imm = (Android.Views.InputMethods.InputMethodManager?)focused.Context?.GetSystemService(Android.Content.Context.InputMethodService);
-            imm?.HideSoftInputFromWindow(focused.WindowToken, Android.Views.InputMethods.HideSoftInputFlags.None);
+            var imm = (global::Android.Views.InputMethods.InputMethodManager?)focused.Context?.GetSystemService(global::Android.Content.Context.InputMethodService);
+            imm?.HideSoftInputFromWindow(focused.WindowToken, global::Android.Views.InputMethods.HideSoftInputFlags.None);
         }
 #endif
     }

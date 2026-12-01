@@ -1183,8 +1183,12 @@ public sealed partial class ReactorRoot
         node.HookContext!.RenderThreadEnqueue = EnqueueHookWork;
     }
 
+    /// <summary>How many times a host's natives were synchronized; for tests (spec 071 §3.4.5 E4's one sync per parent).</summary>
+    internal int HostSyncs { get; private set; }
+
     private void SyncHost(Node host)
     {
+        HostSyncs++;
         if (host.Handler!.IsSlotted)
         {
             // One group per declared child, nulls and empties included: the diff mounts no node for

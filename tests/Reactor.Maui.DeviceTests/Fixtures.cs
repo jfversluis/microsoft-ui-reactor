@@ -46,6 +46,7 @@ public static partial class Fixtures
         .. CarouselCharacterizationFixtures(),
         .. LookCharacterizationFixtures(),
         .. AnimationCharacterizationFixtures(),
+        .. AnimationFixtures(),
         .. LookReviewCharacterizationFixtures(),
         .. LookRound2CharacterizationFixtures(),
         .. LookRound3CharacterizationFixtures(),

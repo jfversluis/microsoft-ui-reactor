@@ -120,6 +120,27 @@ public sealed class AnimationOwnershipTests
         Assert.Equal(after, h.WritesTo(x, "Opacity"));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AStepCurve_WritesOnlyTheTicksWhoseValueChanged(bool direct)
+    {
+        using var h = new AnimationHarness(direct);
+        var step = new MauiEaseCurve(TimeSpan.FromMilliseconds(320), new Easing(t => t < 0.5 ? 0 : 1));
+        h.Render(Opacity(1, step));
+        var x = h.Find<IView>("x");
+        h.Render(Opacity(0, step));
+        h.Run(352);
+        // About twenty ticks but two values (1 until half-way, then 0): each written at most once.
+        var values = DriverValues(h, x);
+        Assert.InRange(values.Count, 1, 2);
+        Assert.Equal(0, values[^1]);
+        // Positive control: a linear curve over the same length writes on (nearly) every tick.
+        h.Render(Opacity(1, Curve.Linear(320)));
+        h.Run(352);
+        Assert.True(DriverValues(h, x).Count - values.Count >= 15);
+    }
+
     [Fact]
     public void AControlsStart_WritesFrom_RightAfterTheHandlersTarget_InTheSameTurn()
     {
@@ -310,6 +331,45 @@ public sealed class AnimationOwnershipTests
         {
             ThemeSource.ForTests(AppTheme.Light);
         }
+    }
+
+    private sealed class StyledHolder : Component
+    {
+        public static Action<double>? Set;
+
+        public override Element Render()
+        {
+            var (opacity, set) = UseState(1.0);
+            Set = set;
+            return WithStyles(ElementStyles.Empty.Add(Label("").Opacity(opacity)), Component<SkippedLabels>());
+        }
+    }
+
+    private sealed class SkippedLabels : Component
+    {
+        public static int Renders;
+
+        public override Element Render()
+        {
+            Renders++;
+            return VStack(Label("s").AutomationId("s"));
+        }
+    }
+
+    [Fact]
+    public void APassInsideAScopedCommit_NeverTakesTheAmbient()
+    {
+        using var h = new AnimationHarness();
+        h.Render(Component<StyledHolder>());
+        var s = h.Find<IView>("s");
+        Assert.Equal(1, s.Opacity, 9);
+        SkippedLabels.Renders = 0;
+        // The style change reaches the label beneath a skipped component through a pass, inside the scope's commit.
+        AnimationScope.WithAnimation(Curve.Linear(1000), () => StyledHolder.Set!(0.4));
+        h.Drain();
+        Assert.Equal(0, SkippedLabels.Renders);
+        Assert.Null(h.Current(s, AnimChannel.Opacity));
+        Assert.Equal(0.4, s.Opacity, 9);
     }
 
     // ── Reasons (§3.4.2's table) on the real Tweener ─────────────────────────
@@ -551,6 +611,47 @@ public sealed class AnimationOwnershipTests
             h.Run(200);
             Assert.Equal(SettleReason.Completed, scale.Reason);
             Assert.Equal(0.5, x.Scale, 9);
+        }
+        finally
+        {
+            ThemeSource.ForTests(AppTheme.Light);
+        }
+    }
+
+    [Fact]
+    public void C17a_AThemePassRetargetingTheSameChannelFromItsFinalWrite_StartsAfterUnwinding_AndCompletes()
+    {
+        var source = ThemeSource.ForTests(AppTheme.Light);
+        try
+        {
+            using var h = new AnimationHarness();
+            h.Render(VStack(Label("x").AutomationId("x").Themed(LookProperties.View.Opacity, 1.0, 0.5).Animate(Curve.Linear(160))));
+            var x = (VisualElement)h.Find<IView>("x");
+            source.Announce(AppTheme.Dark);
+            h.Drain();
+            var first = h.Current(x, AnimChannel.Opacity)!;
+            var announced = false;
+            Tween? insideCallback = null;
+            // App code on the pass's final write announces the theme back: the retarget of the same channel and handle
+            // must wait for MAUI's final callback to unwind, or MAUI deletes its entry (C17 (a)).
+            x.PropertyChanged += (_, e) =>
+            {
+                if (e.PropertyName == nameof(VisualElement.Opacity) && Math.Abs(x.Opacity - 0.5) < 1e-9 && !announced)
+                {
+                    announced = true;
+                    source.Announce(AppTheme.Light);
+                    insideCallback = h.Current(x, AnimChannel.Opacity);
+                }
+            };
+            h.Run(176);
+            Assert.True(announced);
+            Assert.Same(first, insideCallback);
+            var second = h.Current(x, AnimChannel.Opacity)!;
+            Assert.NotSame(first, second);
+            Assert.True(x.AnimationIsRunning("FadeToAsync"));
+            h.Run(200);
+            Assert.Equal(SettleReason.Completed, second.Reason);
+            Assert.Equal(1, x.Opacity, 9);
         }
         finally
         {

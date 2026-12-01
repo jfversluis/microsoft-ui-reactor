@@ -47,6 +47,9 @@ public sealed class AnimationCurveTests
         Assert.False(clamped.Immediate);
         Assert.Contains(h.Reports, r => r.Contains("clamped", StringComparison.Ordinal));
         for (var i = 1; i <= 100; i++) Assert.True(clamped.Evaluate(i / 100.0) >= clamped.Evaluate((i - 1) / 100.0) - 1e-9);
+        // The clamped curve is exactly the one with X1 = 0 and X2 = 1.
+        var reference = CurveFunctions.Compile(RAnim.Curve.Ease(300, new RAnim.Easing(0, 0, 1, 1)));
+        for (var i = 0; i <= 100; i++) Assert.Equal(reference.Evaluate(i / 100.0), clamped.Evaluate(i / 100.0), 9);
         Assert.True(CurveFunctions.Compile(RAnim.Curve.Ease(300, new RAnim.Easing(float.NaN, 0, 1, 1))).Immediate);
         Assert.True(CurveFunctions.Compile(RAnim.Curve.Ease(0)).Immediate);
         Assert.True(CurveFunctions.Compile(RAnim.Curve.Linear(-5)).Immediate);
@@ -223,15 +226,19 @@ public sealed class AnimationCurveTests
     [Fact]
     public void Springs_EndAtTheExactTarget_AndAreNotNormalized()
     {
-        // ζ = 0, capped: the raw response stays in [0, 2], never divided by a near-zero endpoint.
-        var undamped = CurveFunctions.Compile(new RAnim.SpringCurve(0, 0.7f));
-        Assert.Equal(CurveFunctions.SpringCapMs, undamped.LengthMs);
-        for (var i = 0; i < 1000; i++)
+        // ζ = 0, capped: the raw response stays in [0, 2], never divided by its endpoint; with a period of 0.75 s the cap
+        // (3 s) falls on a full cycle, where r(T) = 0.
+        foreach (var period in new[] { 0.7f, 0.75f })
         {
-            var v = undamped.Evaluate(i / 1000.0);
-            Assert.InRange(v, -1, 3);
+            var undamped = CurveFunctions.Compile(new RAnim.SpringCurve(0, period));
+            Assert.Equal(CurveFunctions.SpringCapMs, undamped.LengthMs);
+            for (var i = 0; i < 1000; i++)
+            {
+                var v = undamped.Evaluate(i / 1000.0);
+                Assert.InRange(v, -1, 3);
+            }
+            Assert.Equal(1, undamped.Evaluate(1));
         }
-        Assert.Equal(1, undamped.Evaluate(1));
         Assert.Equal(1, CurveFunctions.Compile(RAnim.Curve.Spring()).Evaluate(1));
     }
 

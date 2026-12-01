@@ -1,0 +1,829 @@
+using System.Diagnostics;
+using Microsoft.UI.Reactor.Hosting;
+using Microsoft.UI.Reactor.Maui;
+using Microsoft.UI.Reactor.Maui.Direct;
+using Microsoft.UI.Reactor.Maui.Handlers;
+using static Microsoft.UI.Reactor.Maui.Factories;
+using static Reactor.Maui.DeviceTests.FixtureContext;
+using MauiLabel = Microsoft.Maui.Controls.Label;
+using MColors = Microsoft.Maui.Graphics.Colors;
+using RDriver = Microsoft.UI.Reactor.Maui.Animation.AnimationDriver;
+using RChannel = Microsoft.UI.Reactor.Maui.Animation.AnimChannel;
+
+namespace Reactor.Maui.DeviceTests;
+
+// Spec 071 §3.7 (4d-2): the animation engine on device, both registries. Waits accept only frames sampled after the
+// action; each zero count has a positive control in the same fixture. The C-numbers are §3.1's characterizations.
+public static partial class Fixtures
+{
+    private static IEnumerable<Fixture> AnimationFixtures() =>
+    [
+        .. AnimVariants.Select(v => new Fixture($"Animate_Channels [{v}]", c => AnimateChannels(c, v), 120)),
+        .. AnimVariants.Select(v => new Fixture($"Animate_RenderMidTween [{v}]", c => AnimateRenderMidTween(c, v), 60)),
+        new("Animate_Interop [controls]", AnimateInterop, 90),
+        .. AnimVariants.Select(v => new Fixture($"Transition_EnterExit [{v}]", c => TransitionEnterExit(c, v), 180)),
+        .. AnimVariants.Select(v => new Fixture($"Ghost_Isolation [{v}]", c => GhostIsolation(c, v), 90)),
+        .. AnimVariants.Select(v => new Fixture($"Geometry_Presented [{v}]", c => GeometryPresented(c, v), 90)),
+        .. AnimVariants.Select(v => new Fixture($"Transition_TornDown [{v}]", c => TransitionTornDown(c, v), 90)),
+        .. AnimVariants.Select(v => new Fixture($"Animation_Cells [{v}]", c => AnimationCells(c, v), 120)),
+        .. AnimVariants.Select(v => new Fixture($"Animation_ReducedMotion [{v}]", c => AnimationReducedMotion(c, v), 90)),
+        .. AnimVariants.Select(v => new Fixture($"Animation_ThemeMidTween [{v}]", c => AnimationThemeMidTween(c, v), 90)),
+        new("Animation_Ports [controls]", AnimationPorts, 90),
+    ];
+
+    private static readonly string[] AnimVariants = ["controls", "direct"];
+
+    private static LabelElement AnimSubject(string id = "anim-subject") =>
+        Label("subject").BackgroundColor(MColors.CornflowerBlue).Size(120, 60).AutomationId(id);
+
+    /// <summary>Records each value Reactor's driver writes, with the ticker sequence it ran in (C3's oracle (c)).</summary>
+    private sealed class AnimWrites : IDisposable
+    {
+        public readonly List<(long Seq, double Value)> Values = [];
+        public int Count;
+
+        public AnimWrites(object target, RChannel channel, Func<long> seq)
+        {
+            RDriver.Written = (view, ch, value) =>
+            {
+                if (!ReferenceEquals(view, target) || ch != channel) return;
+                Count++;
+                Values.Add((seq(), value.X));
+            };
+        }
+
+        public void Dispose() => RDriver.Written = null;
+    }
+
+    private static RChannel ToR(AnimChannel channel) => channel switch
+    {
+        AnimChannel.Opacity => RChannel.Opacity,
+        AnimChannel.TranslationX => RChannel.Translation,
+        AnimChannel.Scale => RChannel.Scale,
+        _ => RChannel.Rotation,
+    };
+
+    /// <summary>
+    /// <c>.Animate</c> on each channel: (a) no frame shows the target before the tween moves; (b) at the end of the
+    /// commit's turn the model holds <c>from</c>; (c) each frame shows the latest written value (offset 0 or 1); a linear
+    /// tween is monotonic; it ends at the declared value.
+    /// </summary>
+    private static async Task AnimateChannels(FixtureContext c, string variant)
+    {
+        var log = new List<string>();
+        try
+        {
+            foreach (var (channel, rest, target, _) in AnimChannels)
+            {
+                var declared = rest;
+                Element Tree() => VStack(8, Label("anchor").AutomationId("anim-anchor"),
+                    AnimDeclare(AnimSubject(), channel, declared).Animate(Curve.Linear(500))).Padding(40);
+                c.Show(Tree(), AnimRegistry(variant));
+                var subject = await Loaded<IView>(c, "anim-subject");
+                await c.Settle(300);
+                var tol = AnimPlatform.Tolerance(subject, channel);
+                Close(rest, AnimPlatform.Read(subject, channel), $"{channel}: the instrument reads the rest value before the change", tol);
+                using var probe = AnimProbe(c, subject);
+                using var writes = new AnimWrites(subject, ToR(channel), () => probe.Seq);
+                using var s = new AnimSampler(() => [AnimPlatform.Read(subject, channel)], () => probe.Seq);
+                await Task.Delay(150);
+                var actionWall = AnimClock.Ms;
+                var actionSeq = probe.Seq;
+                declared = target;
+                c.Render(Tree());
+                var model = AnimPlatform.Read(subject, channel, presented: false);
+                await Task.Delay(800);
+                var frames = s.Frames.Where(f => f.WallMs >= actionWall).Select(f => (f.Seq, V: f.Values[0])).ToList();
+                var firstMove = frames.FindIndex(f => Math.Abs(f.V - rest) > tol);
+                Check(firstMove >= 0, $"{channel}: the presentation moved after the change");
+                var snapped = Math.Abs(frames[firstMove].V - target) <= tol;
+                var monotonic = true;
+                for (var i = 1; i < frames.Count; i++)
+                    if ((frames[i].V - frames[i - 1].V) * Math.Sign(target - rest) < -tol) monotonic = false;
+                var mismatch = new int[2];
+                var checkedFrames = 0;
+                foreach (var f in frames.Where(f => f.Seq > actionSeq + 1 && writes.Values.Count > 0 && f.Seq <= writes.Values[^1].Seq))
+                {
+                    checkedFrames++;
+                    for (var d = 0; d < 2; d++)
+                    {
+                        var w = writes.Values.LastOrDefault(w => w.Seq <= f.Seq - d);
+                        if (w == default || Math.Abs(w.Value - f.V) > tol) mismatch[d]++;
+                    }
+                }
+                var end = AnimPlatform.Read(subject, channel);
+                var changes = frames.Zip(frames.Skip(1)).Count(p => Math.Abs(p.First.V - p.Second.V) > 1e-6);
+                log.Add($"{channel}: model at the end of the turn {model:0.###} (from {rest}); first moving frame {firstMove} value {frames[firstMove].V:0.###}; " +
+                    $"monotonic {monotonic}; (c) {checkedFrames} frames, mismatches offset 0: {mismatch[0]}, offset 1: {mismatch[1]}; writes {writes.Count}; changes {changes}; end {end:0.###}");
+                Check(!snapped, $"{channel} (a): the first frame that moved shows the target: the change snapped");
+                Check(double.IsNaN(model) || Math.Abs(model - rest) <= tol, $"{channel} (b): the model holds {model:0.###} at the end of the commit's turn, not from = {rest}");
+                Check(checkedFrames == 0 || Math.Min(mismatch[0], mismatch[1]) <= Math.Max(1, checkedFrames / 10),
+                    $"{channel} (c): {Math.Min(mismatch[0], mismatch[1])} of {checkedFrames} frames don't show the latest written value");
+                Check(monotonic, $"{channel}: a linear tween went backwards");
+                Check(changes >= 5, $"{channel}: only {changes} presentation changes: it didn't animate");
+                Close(target, end, $"{channel}: the end value", tol);
+                c.Unmount();
+                await c.Settle(150);
+            }
+        }
+        finally
+        {
+            AnimDump($"Animate_Channels [{variant}]", log);
+        }
+    }
+
+    /// <summary>Ten equal renders mid-tween: no attempted write and no mapping on the channel; the tween keeps moving.</summary>
+    private static async Task AnimateRenderMidTween(FixtureContext c, string variant)
+    {
+        var log = new List<string>();
+        var opacity = 1.0;
+        var other = 0;
+        Element Tree() => VStack(Label($"other {other}").AutomationId("anim-other"), AnimSubject().Opacity(opacity).Animate(Curve.Linear(1200))).Padding(40);
+        try
+        {
+            AnimMappers.Hook();
+            c.Show(Tree(), AnimRegistry(variant));
+            var subject = await Loaded<IView>(c, "anim-subject");
+            await c.Settle(300);
+            using var probe = AnimProbe(c, subject);
+            using var s = new AnimSampler(() => [AnimPlatform.Read(subject, AnimChannel.Opacity)], () => probe.Seq);
+            opacity = 0;
+            c.Render(Tree());
+            await Task.Delay(300);
+            int handlerWrites = 0, mapped = 0;
+            Props.Written = (o, p) => { if (ReferenceEquals(o, subject) && p == VisualElement.OpacityProperty) handlerWrites++; };
+            DirectView.Written = (v, name) => { if (ReferenceEquals(v, subject) && name == nameof(IView.Opacity)) handlerWrites++; };
+            AnimMappers.Mapped = (v, k) => { if (ReferenceEquals(v, subject) && k == "Opacity") mapped++; };
+            try
+            {
+                for (var i = 0; i < 10; i++)
+                {
+                    other++;
+                    c.Render(Tree());
+                }
+                var (writesDuring, mappedDuring) = (handlerWrites, mapped);
+                var at = AnimClock.Ms;
+                await Task.Delay(300);
+                var changesAfter = s.Frames.Where(f => f.WallMs >= at).Zip(s.Frames.Where(f => f.WallMs >= at).Skip(1)).Count(p => Math.Abs(p.First.Values[0] - p.Second.Values[0]) > 1e-6);
+                // Positive control: a changed target is written (the handler's attempted write).
+                opacity = 0.5;
+                c.Render(Tree());
+                var controlWrites = handlerWrites - writesDuring;
+                log.Add($"ten equal renders mid-tween: attempted writes {writesDuring}, mapper invocations {mappedDuring} (the renders ran in one turn); presentation changes in the next 300 ms {changesAfter}; a changed target: {controlWrites} attempted writes");
+                Equal(0, writesDuring, "attempted writes to the channel during ten equal renders");
+                Equal(0, mappedDuring, "mapper invocations on the channel during ten equal renders");
+                Check(changesAfter >= 3, "the tween kept moving after the renders");
+                Check(controlWrites >= 1, "positive control: a changed target is an attempted write");
+            }
+            finally
+            {
+                Props.Written = null;
+                DirectView.Written = null;
+                AnimMappers.Mapped = null;
+            }
+        }
+        finally
+        {
+            AnimDump($"Animate_RenderMidTween [{variant}]", log);
+        }
+    }
+
+    /// <summary>S7–S9 with MAUI's own calls on a Reactor-animated Controls view, and CancelAnimations.</summary>
+    private static async Task AnimateInterop(FixtureContext c)
+    {
+        var log = new List<string>();
+        var opacity = 1.0;
+        Element Tree() => VStack(AnimSubject().Opacity(opacity).Animate(Curve.Linear(1000))).Padding(40);
+        try
+        {
+            c.Show(Tree());
+            var subject = (VisualElement)await Loaded<IView>(c, "anim-subject");
+            await c.Settle(300);
+            using var probe = AnimProbe(c, subject);
+
+            // S7: the app starts FadeToAsync while Reactor's tween runs: Reactor stops writing; the app's ends at its target.
+            using (var writes = new AnimWrites(subject, RChannel.Opacity, () => probe.Seq))
+            {
+                opacity = 0;
+                c.Render(Tree());
+                await Task.Delay(250);
+                Check(writes.Count > 0, "positive control: Reactor's tween wrote before the app took over");
+                var app = subject.FadeToAsync(0.8, 400);
+                var reactorBefore = writes.Count;
+                await Task.Delay(700);
+                log.Add($"S7: Reactor writes after the app's start {writes.Count - reactorBefore}; app task {(app.IsCompleted ? app.Result.ToString() : "pending")}; value {subject.Opacity:0.00}");
+                Equal(0, writes.Count - reactorBefore, "Reactor writes after the app's same-handle start");
+                Close(0.8, subject.Opacity, "the app's animation ends at its target", 0.01);
+            }
+
+            // S8 and S9: an app animation running; a declared change (immediate) aborts it and its value stays.
+            var task = subject.FadeToAsync(0.2, 1000);
+            await Task.Delay(250);
+            opacity = 0.6;
+            c.Render(VStack(AnimSubject().Opacity(opacity)).Padding(40));
+            await Task.Delay(900);
+            log.Add($"S9: the app's task {(task.IsCompleted ? task.Result.ToString() : "pending")} (true = cancelled); value {subject.Opacity:0.00}");
+            Check(task.IsCompleted && task.Result, "S9: the declared change aborted the app's animation");
+            Close(0.6, subject.Opacity, "S9: the declared value stays", 0.01);
+
+            // CancelAnimations mid-tween: the value holds; the next change animates from it.
+            c.Render(Tree());
+            await c.Settle(200);
+            opacity = 1;
+            c.Render(Tree());
+            await Task.Delay(300);
+            subject.CancelAnimations();
+            var held = subject.Opacity;
+            await Task.Delay(400);
+            var after = subject.Opacity;
+            using (var writes = new AnimWrites(subject, RChannel.Opacity, () => probe.Seq))
+            {
+                opacity = 0;
+                c.Render(Tree());
+                await Task.Delay(200);
+                var first = writes.Values.Count > 0 ? writes.Values[0].Value : double.NaN;
+                log.Add($"CancelAnimations at 300 ms: held {held:0.00}, 400 ms later {after:0.00}; the next change's first write {first:0.00}");
+                Close(held, after, "CancelAnimations holds the value", 0.01);
+                Close(held, first, "the next change starts from the held presentation", 0.15);
+            }
+            await c.Settle(1000);
+        }
+        finally
+        {
+            AnimDump("Animate_Interop [controls]", log);
+        }
+    }
+
+    /// <summary>A component whose cleanup time is recorded, wrapping the element it's given.</summary>
+    private sealed class AnimCleanupProbe : Component<(string Id, Func<Element> Body)>
+    {
+        public static readonly Dictionary<string, double> CleanedAt = [];
+
+        public override Element Render()
+        {
+            var id = Props.Id;
+            UseEffect(() => () => CleanedAt[id] = AnimClock.Ms, Array.Empty<object>());
+            return Props.Body();
+        }
+    }
+
+    private static Element AnimInLayout(string layout, Element?[] kids)
+    {
+        kids = [.. kids.Select((k, i) => k is ViewElement ve
+            ? layout == "Grid" ? (Element)(ve with { Modifiers = (ve.Modifiers ?? new()) with { GridColumn = i } })
+            : layout == "AbsoluteLayout" ? ve with { Modifiers = (ve.Modifiers ?? new()) with { AbsoluteBounds = new Rect(i * 130, 0, 120, 160) } }
+            : ve
+            : k)];
+        return layout switch
+        {
+            "VStack" => VStack(6, kids),
+            "HStack" => HStack(6, kids),
+            "Grid" => Grid("Auto", "Auto,Auto,Auto,Auto,Auto", kids),
+            "FlexLayout" => FlexLayout(kids),
+            _ => AbsoluteLayout(kids),
+        };
+    }
+
+    /// <summary>
+    /// Enters at the first and a later mount (C3's (a) and (b)), exits in each list layout (siblings keep their frames, one
+    /// native removal at finalization, the cleanup after the exit), and a mixed-root ghost whose natives are each released once.
+    /// </summary>
+    private static async Task TransitionEnterExit(FixtureContext c, string variant)
+    {
+        var log = new List<string>();
+        try
+        {
+            // Enters.
+            foreach (var mode in new[] { "first mount", "later mount" })
+            {
+                var present = mode == "first mount";
+                Element Tree() => VStack(8, Label("anchor").AutomationId("anim-anchor"),
+                    present ? AnimSubject().Transition(Transition.Fade + Transition.Scale(0.5f), Curve.Linear(500)) : null).Padding(40);
+                using var s0 = new AnimSampler(() => c.TryFind<IView>(v => v.AutomationId == "anim-subject") is { Handler: not null } v
+                    ? [AnimPlatform.Read(v, AnimChannel.Opacity), AnimPlatform.Read(v, AnimChannel.Opacity, presented: false)] : [double.NaN, double.NaN], () => 0);
+                if (!present)
+                {
+                    c.Show(Tree(), AnimRegistry(variant));
+                    await Loaded<IView>(c, "anim-anchor");
+                    await c.Settle(300);
+                }
+                await Task.Delay(100);
+                var at = AnimClock.Ms;
+                present = true;
+                if (mode == "first mount") c.Show(Tree(), AnimRegistry(variant));
+                else c.Render(Tree());
+                var subject = c.TryFind<IView>(v => v.AutomationId == "anim-subject");
+                var model = subject is null ? double.NaN : AnimPlatform.Read(subject, AnimChannel.Opacity, presented: false);
+                await Task.Delay(800);
+                var frames = s0.Frames.Where(f => f.WallMs >= at && !double.IsNaN(f.Values[0])).Select(f => f.Values[0]).ToList();
+                var flashes = frames.TakeWhile(v => v < 0.999).Count() == 0 && frames.Count > 0 ? 1 : 0;
+                var rising = frames.Count(v => v > 0.05 && v < 0.95);
+                subject ??= c.ById<IView>("anim-subject");
+                log.Add($"enter at the {mode}: model at the end of the turn {model:0.###}; frames {frames.Count}, first {string.Join(" ", frames.Take(4).Select(v => v.ToString("0.##")))}, mid-way frames {rising}; end {AnimPlatform.Read(subject, AnimChannel.Opacity):0.##} scale {AnimPlatform.Read(subject, AnimChannel.Scale):0.##}");
+                Check(flashes == 0, $"enter at the {mode} (a): the first presented frame shows the rest value (a flash)");
+                Check(double.IsNaN(model) || model < 0.05, $"enter at the {mode} (b): the model holds {model:0.##} at the end of the turn, not the start state 0");
+                Check(rising >= 5, $"enter at the {mode}: only {rising} frames between start and rest");
+                Close(1, AnimPlatform.Read(subject, AnimChannel.Opacity), $"enter at the {mode}: ends at rest", 0.01);
+                Close(1, AnimPlatform.Read(subject, AnimChannel.Scale), $"enter at the {mode}: ends at rest scale", 0.01);
+                c.Unmount();
+                await c.Settle(150);
+            }
+
+            // Exits in each list layout.
+            foreach (var layout in new[] { "VStack", "HStack", "Grid", "FlexLayout", "AbsoluteLayout" })
+            {
+                var present = true;
+                Element Tree() => VStack(AnimInLayout(layout,
+                [
+                    Label("a").AutomationId("a").Size(100, 50),
+                    present ? Component<AnimCleanupProbe, (string, Func<Element>)>(("x", () => AnimSubject().Transition(Transition.Fade, Curve.Linear(500)))).WithKey("x") : null,
+                    Label("b").AutomationId("b").Size(100, 50),
+                ])).Padding(30);
+                AnimCleanupProbe.CleanedAt.Clear();
+                c.Show(Tree(), AnimRegistry(variant));
+                var subject = await Loaded<IView>(c, "anim-subject");
+                var b = c.ById<IView>("b");
+                await c.Settle(300);
+                var parent = (IVisualTreeElement)subject.Parent!;
+                var countBefore = parent.GetVisualChildren().Count;
+                var (frameA, frameB) = (Platform.WindowFrame(c.ById<IView>("a")), Platform.WindowFrame(b));
+                var at = AnimClock.Ms;
+                present = false;
+                c.Render(Tree());
+                await Task.Delay(250);
+                var midOpacity = AnimPlatform.Read(subject, AnimChannel.Opacity);
+                var kept = Platform.WindowFrame(c.ById<IView>("a")) == frameA && Platform.WindowFrame(b) == frameB;
+                var countDuring = parent.GetVisualChildren().Count;
+                var cleanedDuring = AnimCleanupProbe.CleanedAt.ContainsKey("x");
+                await Task.Delay(700);
+                var countAfter = parent.GetVisualChildren().Count;
+                var cleanedAfter = AnimCleanupProbe.CleanedAt.TryGetValue("x", out var cleanedAt) ? cleanedAt - at : double.NaN;
+                var bMoved = Platform.WindowFrame(b) != frameB;
+                log.Add($"exit in {layout}: at 250 ms opacity {midOpacity:0.##}, siblings kept their frames {kept}, children {countBefore} → {countDuring} → {countAfter}, cleanup during {cleanedDuring}, cleanup at {cleanedAfter:0} ms; b moved after {bMoved}");
+                Check(midOpacity is > 0.05 and < 0.95, $"{layout}: the exit is playing at 250 ms (opacity {midOpacity:0.##})");
+                Check(kept, $"{layout}: the siblings moved during the exit");
+                Equal(countBefore, countDuring, $"{layout}: children during the exit");
+                Equal(countBefore - 1, countAfter, $"{layout}: children after finalization (one native removed)");
+                Check(!cleanedDuring && cleanedAfter >= 450, $"{layout}: the cleanup ran at {cleanedAfter:0} ms, not after the exit");
+                Check(layout is "AbsoluteLayout" || bMoved, $"{layout}: positive control: b moves once the ghost leaves");
+                c.Unmount();
+                await c.Settle(150);
+            }
+
+            // A mixed-root ghost whose parent dies late (F1): each native released once.
+            var registry = AnimRegistry(variant);
+            var release = registry.ReleaseNative;
+            var released = new Dictionary<object, int>(ReferenceEqualityComparer.Instance);
+            registry.ReleaseNative = native =>
+            {
+                released[native] = released.GetValueOrDefault(native) + 1;
+                release?.Invoke(native);
+            };
+            var show = true;
+            var stackShown = true;
+            Element Mixed() => stackShown ? VStack(Label("anchor").AutomationId("anim-anchor"),
+                show ? Component<AnimCleanupProbe, (string, Func<Element>)>(("mixed", () => Group(
+                    Label("P").AutomationId("P"),
+                    Label("X1").AutomationId("X1").Transition(Transition.Fade, Curve.Linear(200)),
+                    Label("X2").AutomationId("X2").Transition(Transition.Fade, Curve.Linear(1500))))).WithKey("mixed") : null).Padding(30)
+                : Label("gone").AutomationId("gone");
+            c.Show(Mixed(), registry);
+            await Loaded<IView>(c, "X2");
+            var natives = new[] { "P", "X1", "X2" }.ToDictionary(id => id, id => (object)c.ById<IView>(id));
+            await c.Settle(300);
+            show = false;
+            c.Render(Mixed());
+            await Task.Delay(500);
+            stackShown = false;
+            c.Render(Mixed());
+            await Task.Delay(400);
+            var counts = natives.ToDictionary(kv => kv.Key, kv => released.GetValueOrDefault(kv.Value));
+            log.Add($"mixed-root ghost, parent replaced at 500 ms: releases {string.Join(", ", counts.Select(kv => $"{kv.Key} {kv.Value}"))}; total releases {released.Count}");
+            foreach (var (id, count) in counts) Equal(1, count, $"F1: {id} released");
+            c.Unmount();
+        }
+        finally
+        {
+            AnimDump($"Transition_EnterExit [{variant}]", log);
+        }
+    }
+
+    /// <summary>
+    /// C8 through the engine: taps at the ghost and its descendants reach nothing, the proxies don't list it, a focused
+    /// Entry inside it loses focus, and a returning-key replacement beside it is listed, focusable and tappable.
+    /// </summary>
+    private static async Task GhostIsolation(FixtureContext c, string variant)
+    {
+        var log = new List<string>();
+        try
+        {
+            var clicks = new Dictionary<string, int> { ["g-button"] = 0, ["r-button"] = 0, ["a"] = 0 };
+            var mode = "ghost";
+            Element Ghost() => VStack(Label("ghost label").AutomationId("g-label"), Button("g-button", () => clicks["g-button"]++).AutomationId("g-button"),
+                Entry("ghost entry").AutomationId("g-entry")).BackgroundColor(MColors.LightPink).AutomationId("ghost").Transition(Transition.Fade, Curve.Linear(4000)).WithKey("g");
+            Element Back() => VStack(Button("r-button", () => clicks["r-button"]++).AutomationId("r-button"), Entry("r-entry").AutomationId("r-entry")).AutomationId("back").WithKey("g");
+            Element Tree() => VStack(6, Button("a", () => clicks["a"]++).AutomationId("a"),
+                mode == "ghost" ? Ghost() : mode == "back" ? Back() : null, Label("b").AutomationId("b")).Padding(30);
+            c.Show(Tree(), AnimRegistry(variant));
+            var gEntry = await Loaded<IView>(c, "g-entry");
+            var (a, b, ghost, gButton, gLabel) = (c.ById<IView>("a"), c.ById<IView>("b"), c.ById<IView>("ghost"), c.ById<IView>("g-button"), c.ById<IView>("g-label"));
+            await c.Settle(300);
+            var named = new Dictionary<string, IView> { ["a"] = a, ["b"] = b, ["ghost"] = ghost, ["g-button"] = gButton, ["g-label"] = gLabel, ["g-entry"] = gEntry };
+            var tapBefore = await AnimTap(c, gButton, named, clicks);
+            var exposedBefore = AnimExposed(gLabel);
+            gEntry.Focus();
+            await c.Settle(400);
+            var focusedBefore = gEntry.IsFocused;
+
+            mode = null!;
+            c.Render(Tree());
+            await c.Settle(300);
+            var focusAfter = AnimFocus(gEntry);
+            var tapGhost = await AnimTap(c, gButton, named, clicks);
+            var tapLabel = await AnimTap(c, gLabel, named, clicks);
+            var exposedDuring = $"label {AnimExposed(gLabel)}, button {AnimExposed(gButton)}";
+
+            mode = "back";
+            c.Render(Tree());
+            var r = await Loaded<IView>(c, "r-button");
+            var rEntry = await Loaded<IView>(c, "r-entry");
+            await c.Settle(300);
+            named["r-button"] = r;
+            var ghostStill = c.TryFind<IView>(v => v.AutomationId == "ghost") is not null;
+            var tapR = await AnimTap(c, r, named, clicks);
+            var rFocus = rEntry.Focus();
+            await c.Settle(300);
+            var rFocused = rEntry.IsFocused;
+            var exposedR = AnimExposed(r);
+            rEntry.Unfocus();
+            log.Add($"before: tap → {tapBefore}, label {exposedBefore}, entry focused {focusedBefore}; during the exit: entry {focusAfter}; tap at g-button → {tapGhost}, at g-label → {tapLabel}; {exposedDuring}; " +
+                $"returning key beside the ghost (still there {ghostStill}): tap → {tapR}, Focus() {rFocus} focused {rFocused}, {exposedR}");
+            Equal("g-button", tapBefore, "positive control: the ghost's button takes the tap before the exit");
+            Check(exposedBefore.StartsWith("exposed", StringComparison.Ordinal), "positive control: the label is exposed before the exit");
+            Check(focusedBefore, "positive control: the entry took focus before the exit");
+            Check(!gEntry.IsFocused, $"the focused entry kept focus into the exit: {focusAfter}");
+            Check(tapGhost != "g-button" && tapLabel != "g-button", $"a tap reached the ghost: {tapGhost}, {tapLabel}");
+            Check(!AnimExposed(gLabel).StartsWith("exposed", StringComparison.Ordinal), $"the ghost's label is still exposed: {exposedDuring}");
+            Check(ghostStill, "the ghost was still exiting when the returning key mounted");
+            Equal("r-button", tapR, "the returning key's button takes the tap");
+            Check(rFocused, "the returning key's entry takes focus");
+            Check(exposedR.StartsWith("exposed", StringComparison.Ordinal), $"the returning key is exposed: {exposedR}");
+        }
+        finally
+        {
+            AnimDump($"Ghost_Isolation [{variant}]", log);
+        }
+    }
+
+    /// <summary>C16's cases through <c>.Animate</c>: taps at transformed views' presented centres, and an arrange mid-tween (G4).</summary>
+    private static async Task GeometryPresented(FixtureContext c, string variant)
+    {
+        var log = new List<string>();
+        var clicks = new Dictionary<string, int>();
+        var moved = false;
+        var sibling = 20.0;
+        Element B(string id, Func<ButtonElement, ButtonElement> f)
+        {
+            clicks.TryAdd(id, 0);
+            return f(Button(id, () => clicks[id]++).AutomationId(id).Size(80, 40)).Animate(Curve.Linear(300));
+        }
+        Element Tree() => VStack(10,
+            HStack(10, B("T", b => b.Translation(moved ? 60 : 0, 0)), B("S", b => b.Scale(moved ? 0.6 : 1)), B("R", b => b.Rotation(moved ? 45 : 0))),
+            VStack(Label("sibling").Height(sibling).BackgroundColor(MColors.LightYellow), B("M", b => b.Translation(moved ? 100 : 0, 0)))).Padding(20);
+        try
+        {
+            c.Show(Tree(), AnimRegistry(variant));
+            var m = await Loaded<IView>(c, "M");
+            await c.Settle(400);
+            var named = clicks.Keys.ToDictionary(k => k, k => c.ById<IView>(k));
+            moved = true;
+            c.Render(Tree());
+            await c.Settle(700);
+            foreach (var id in new[] { "T", "S", "R" })
+            {
+                var tap = await AnimTap(c, named[id], named, clicks);
+                log.Add($"{id}: tap at the presented centre → {tap}; {AnimAccessibilityFrame(named[id])}");
+                Equal(id, tap, $"a tap at {id}'s presented centre");
+            }
+            // G4: an arrange mid-tween keeps the presented translation.
+            moved = false;
+            c.Render(Tree());
+            await c.Settle(500);
+            using var probe = AnimProbe(c, m);
+            using var s = new AnimSampler(() => [AnimPlatform.Read(m, AnimChannel.TranslationX)], () => probe.Seq);
+            moved = true;
+            c.Render(Tree());
+            await Task.Delay(150);
+            var at = AnimClock.Ms;
+            sibling = 60;
+            c.Render(Tree());
+            await Task.Delay(400);
+            var around = s.Frames.Where(f => f.WallMs > at - 30 && f.WallMs < at + 200).Select(f => f.Values[0]).ToList();
+            var regressions = around.Zip(around.Skip(1)).Count(p => p.Second < p.First - 2);
+            log.Add($"arrange mid-tween: presented translation per frame around it [{string.Join(" ", around.Select(v => v.ToString("0.#")))}]; regressions {regressions}; end {AnimPlatform.Read(m, AnimChannel.TranslationX):0.#}");
+            Check(around.Count >= 3, "positive control: frames were sampled around the arrange");
+            Check(regressions <= (DeviceInfo.Platform == DevicePlatform.iOS && variant == "direct" ? 1 : 0), $"the arrange reset the presented translation in {regressions} frames");
+            Close(100, AnimPlatform.Read(m, AnimChannel.TranslationX), "the tween ends at its target", 1);
+        }
+        finally
+        {
+            AnimDump($"Geometry_Presented [{variant}]", log);
+        }
+    }
+
+    /// <summary>C9's removals mid-tween and mid-exit: nothing throws, Reactor stops writing, the natives are collected.</summary>
+    private static async Task TransitionTornDown(FixtureContext c, string variant)
+    {
+        var log = new List<string>();
+        try
+        {
+            foreach (var what in new[] { "tween", "exit" })
+            {
+                var show = true;
+                var opacity = 1.0;
+                Element Tree() => VStack(show ? AnimSubject().Opacity(opacity).Animate(Curve.Linear(1500)).Transition(Transition.Fade, Curve.Linear(1500)) : null,
+                    Label("anchor").AutomationId("anim-anchor")).Padding(30);
+                c.Show(Tree(), AnimRegistry(variant));
+                var weak = await AnimTornDownStart(c, what, () => { if (what == "tween") opacity = 0; else show = false; c.Render(Tree()); });
+                var (writesAfter, errors) = (weak.WritesAfter, c.UnhandledErrors.Count);
+                var collected = false;
+                for (var i = 0; i < 6 && !collected; i++)
+                {
+                    await Task.Delay(200);
+                    GC.Collect();
+                    GC.WaitForPendingFinalizers();
+                    GC.Collect();
+                    collected = !weak.Native.IsAlive;
+                }
+                log.Add($"{what} torn down by the root's unmount at 250 ms: writes after {writesAfter}, errors {errors}, collected {collected}");
+                Equal(0, errors, $"{what}: errors after the unmount");
+                Equal(0, writesAfter, $"{what}: Reactor writes after the unmount");
+                Check(collected, $"{what}: the native wasn't collected after the unmount");
+            }
+        }
+        finally
+        {
+            AnimDump($"Transition_TornDown [{variant}]", log);
+        }
+    }
+
+    private sealed record TornDown(WeakReference Native, int WritesAfter);
+
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private static async Task<TornDown> AnimTornDownStart(FixtureContext c, string what, Action change)
+    {
+        var subject = await Loaded<IView>(c, "anim-subject");
+        await c.Settle(300);
+        var weak = new WeakReference(subject);
+        var count = 0;
+        var during = 0;
+        RDriver.Written = (view, _, _) => { if (ReferenceEquals(view, weak.Target)) count++; };
+        try
+        {
+            change();
+            await Task.Delay(250);
+            during = count;
+            Check(during > 0, $"{what}: positive control: Reactor wrote before the unmount");
+            c.Unmount();
+            await Task.Delay(800);
+        }
+        finally
+        {
+            RDriver.Written = null;
+        }
+        return new TornDown(weak, count - during);
+    }
+
+    /// <summary>
+    /// C10: no tween survives a cell's rebind; an equal-target rebind shows B's declared values, also after app-only
+    /// animations through the cell's view, mid-animation and after completion (F2).
+    /// </summary>
+    private static async Task AnimationCells(FixtureContext c, string variant)
+    {
+        var log = new List<string>();
+        var items = Enumerable.Range(0, 200).Select(i => $"item {i}").ToList();
+        var dim = false;
+        Element Tree() => CollectionView(items, s => s, s => Label(s).Height(44).Opacity(dim && s.EndsWith('0') ? 0.3 : 1).Animate(Curve.Linear(3000)).AutomationId(s));
+        try
+        {
+            c.Show(Tree(), AnimRegistry(variant));
+            await Loaded<IView>(c, "item 0");
+            await c.Settle(500);
+            var cv = c.Find<Microsoft.Maui.Controls.CollectionView>();
+            // A tween on every tenth cell, then the list scrolls away and back: every bound view shows its item's value.
+            dim = true;
+            c.Render(Tree());
+            await Task.Delay(400);
+            var midTween = c.ById<IView>("item 0").Opacity;
+            cv.ScrollTo(150, position: ScrollToPosition.Start, animate: false);
+            await Task.Delay(600);
+            cv.ScrollTo(0, position: ScrollToPosition.Start, animate: false);
+            await Task.Delay(600);
+            string Bad() => string.Join(", ", c.FindAll<IView>(v => v.AutomationId is { } id && id.StartsWith("item ", StringComparison.Ordinal) && v.Handler is not null)
+                .Where(v => v.AutomationId!.EndsWith('0') ? false : Math.Abs(AnimPlatform.Read(v, AnimChannel.Opacity) - 1) > 0.01)
+                .Select(v => $"{v.AutomationId} {AnimPlatform.Read(v, AnimChannel.Opacity):0.##}"));
+            var wrong = Bad();
+            log.Add($"a 3 s tween on every tenth item (0 at {midTween:0.##} at 400 ms), scrolled away and back: undimmed cells not at 1: [{wrong}]");
+            Check(midTween is > 0.31 and < 0.99, "positive control: the tween was mid-way when the list scrolled");
+            Check(wrong.Length == 0, $"a tween survived a rebind: {wrong}");
+
+            dim = false;
+            c.Render(Tree());
+            await c.Settle(3200);
+            foreach (var completed in new[] { false, true })
+            {
+                cv.ScrollTo(0, position: ScrollToPosition.Start, animate: false);
+                await c.Settle(400);
+                var view = (VisualElement)c.ById<IView>("item 1");
+                var fade = view.FadeToAsync(0.2, 1000);
+                var move = view.TranslateToAsync(40, 0, 1000);
+                await Task.Delay(completed ? 1200 : 400);
+                var before = $"{view.Opacity:0.##}/{view.TranslationX:0}";
+                cv.ScrollTo(150, position: ScrollToPosition.Start, animate: false);
+                await Task.Delay(500);
+                var nowShows = view.AutomationId;
+                var after = $"{AnimPlatform.Read(view, AnimChannel.Opacity):0.##}/{AnimPlatform.Read(view, AnimChannel.TranslationX):0}";
+                await Task.Delay(800);
+                var later = $"{AnimPlatform.Read(view, AnimChannel.Opacity):0.##}/{AnimPlatform.Read(view, AnimChannel.TranslationX):0}";
+                log.Add($"app-only FadeToAsync/TranslateToAsync on item 1's view, {(completed ? "completed" : "mid-animation")} ({before}), then rebound to '{nowShows}': {after}, 800 ms later {later}; tasks {fade.IsCompleted}/{move.IsCompleted}");
+                Check(nowShows != "item 1", "positive control: the view was rebound to another item");
+                Check(view.Handler is null || (Math.Abs(AnimPlatform.Read(view, AnimChannel.Opacity) - 1) < 0.01
+                    && Math.Abs(AnimPlatform.Read(view, AnimChannel.TranslationX)) < 1), $"the rebound view shows {later}, not B's declared values (1/0)");
+            }
+        }
+        finally
+        {
+            AnimDump($"Animation_Cells [{variant}]", log);
+        }
+    }
+
+    /// <summary>C11's toggles: with motion reduced a change lands at once; restored, it animates; switched mid-tween, it completes.</summary>
+    private static async Task AnimationReducedMotion(FixtureContext c, string variant)
+    {
+        var hostDriven = Environment.GetEnvironmentVariable("REACTOR_HOST_MOTION") == "1" || DeviceInfo.Platform == DevicePlatform.Android || DeviceInfo.Platform == DevicePlatform.iOS;
+        if (!hostDriven) throw new SkipException("no host-driven motion toggle here (Mac Catalyst: opt in with REACTOR_HOST_MOTION=1)");
+        var log = new List<string>();
+        var opacity = 1.0;
+        Element Tree() => VStack(AnimSubject().Opacity(opacity).Animate(Curve.Linear(1500))).Padding(40);
+        try
+        {
+            c.Show(Tree(), AnimRegistry(variant));
+            var subject = await Loaded<IView>(c, "anim-subject");
+            await c.Settle(300);
+            using var probe = AnimProbe(c, subject);
+            var ticker = probe.Ticker;
+            Check(ticker.SystemEnabled, "the fixture starts with motion enabled");
+            // Mid-tween: switched off, the tween completes at its target.
+            opacity = 0;
+            c.Render(Tree());
+            await Task.Delay(300);
+            var mid = AnimPlatform.Read(subject, AnimChannel.Opacity);
+            var off = await AnimHostMotion("off", () => !ticker.SystemEnabled);
+            if (!off) throw new SkipException("the host didn't switch motion off");
+            await c.Settle(300);
+            var afterOff = AnimPlatform.Read(subject, AnimChannel.Opacity);
+            // While off: a change lands at once.
+            opacity = 0.7;
+            c.Render(Tree());
+            await c.Drain();
+            var immediate = AnimPlatform.Read(subject, AnimChannel.Opacity);
+            var on = await AnimHostMotion("on", () => ticker.SystemEnabled);
+            await c.Settle(300);
+            opacity = 0.2;
+            c.Render(Tree());
+            await Task.Delay(300);
+            var animating = AnimPlatform.Read(subject, AnimChannel.Opacity);
+            log.Add($"mid-tween at {mid:0.##}, switched off: {afterOff:0.##}; while off a change → {immediate:0.##} at once; switched back on ({on}): 300 ms into a change {animating:0.##}");
+            Check(mid is > 0.05 and < 0.95, "positive control: the tween was mid-way when motion was switched off");
+            Close(0, afterOff, "the tween completes at its target when motion is switched off", 0.01);
+            Close(0.7, immediate, "with motion off a change lands at once", 0.01);
+            Check(animating is > 0.25 and < 0.69, $"with motion back on a change animates ({animating:0.##})");
+            await c.Settle(1400);
+        }
+        finally
+        {
+            await AnimHostMotion("on", () => true, 0);
+            AnimDump($"Animation_ReducedMotion [{variant}]", log);
+        }
+    }
+
+    /// <summary>C13: a theme switch over 300 themed labels during a tween, and a themed opacity that animates under its host's own configuration.</summary>
+    private static async Task AnimationThemeMidTween(FixtureContext c, string variant)
+    {
+        var app = Application.Current!;
+        var original = app.UserAppTheme;
+        var log = new List<string>();
+        var opacity = 1.0;
+        var red = Color.FromArgb("#FF0000");
+        var blue = Color.FromArgb("#0000FF");
+        Element Tree() => VStack(
+            AnimSubject().Opacity(opacity).Animate(Curve.Linear(600)),
+            Label("themed opacity").Size(120, 30).AutomationId("anim-themed").Themed(LookProperties.View.Opacity, AppThemeValue.Of(1.0, 0.4)).Animate(Curve.Linear(600)),
+            Grid(string.Join(",", Enumerable.Repeat("*", 20)), string.Join(",", Enumerable.Repeat("*", 15)),
+                [.. Enumerable.Range(0, 300).Select(i => Label($"{i}").FontSize(8).TextColor(AppThemeValue.Of(red, blue)).Grid(i / 15, i % 15).AutomationId(i == 0 ? "themed-0" : $"t{i}"))]));
+        try
+        {
+            app.UserAppTheme = AppTheme.Light;
+            c.Show(Tree(), AnimRegistry(variant));
+            var subject = await Loaded<IView>(c, "anim-subject");
+            var themedOpacity = await Loaded<IView>(c, "anim-themed");
+            var themed = await Loaded<IView>(c, "themed-0");
+            await c.Settle(500);
+            using var probe = AnimProbe(c, subject);
+            using var s = new AnimSampler(() => [AnimPlatform.Read(subject, AnimChannel.Opacity), AnimPlatform.Read(themedOpacity, AnimChannel.Opacity)], () => probe.Seq);
+            opacity = 0;
+            c.Render(Tree());
+            await Task.Delay(300);
+            var switchAt = AnimClock.Ms;
+            app.UserAppTheme = AppTheme.Dark;
+            await Task.Delay(700);
+            var before = s.Frames.LastOrDefault(f => f.WallMs < switchAt);
+            var after = s.Frames.FirstOrDefault(f => f.WallMs >= switchAt);
+            var jump = before == default || after == default ? double.NaN : (before.Values[0] - after.Values[0]) * 600 - (after.WallMs - before.WallMs);
+            var themedFrames = s.Frames.Where(f => f.WallMs >= switchAt).Select(f => f.Values[1]).ToList();
+            var themedMid = themedFrames.Count(v => v is > 0.45 and < 0.95);
+            var color = LookPlatform.TextColor(themed);
+            log.Add($"switch at 300 ms of a 600 ms tween: progress jump beyond the frame gap {jump:0.0} ms; subject end {AnimPlatform.Read(subject, AnimChannel.Opacity):0.##}; " +
+                $"themed opacity frames between 1 and 0.4: {themedMid}, end {AnimPlatform.Read(themedOpacity, AnimChannel.Opacity):0.##}; themed color {LookPlatform.Describe(color)}; errors {c.UnhandledErrors.Count}");
+            Check(after != default, "positive control: the sampler ran across the switch");
+            Check(double.IsNaN(jump) || Math.Abs(jump) < 60, $"the theme switch moved the tween's progress by {jump:0} ms beyond the frame gap");
+            Close(0, AnimPlatform.Read(subject, AnimChannel.Opacity), "the tween ends at its target", 0.01);
+            Check(themedMid >= 3, $"the themed opacity didn't animate under its host's configuration ({themedMid} mid-way frames)");
+            Close(0.4, AnimPlatform.Read(themedOpacity, AnimChannel.Opacity), "the themed opacity ends at the dark value", 0.01);
+            Check(color is { } col && col.Distance(Rgba.Of(blue)) < 0.05, $"the themed labels switched: {LookPlatform.Describe(color)}");
+            Equal(0, c.UnhandledErrors.Count, "errors");
+        }
+        finally
+        {
+            app.UserAppTheme = original;
+            AnimDump($"Animation_ThemeMidTween [{variant}]", log);
+        }
+    }
+
+    /// <summary>§3.3's port mappings against the plain-MAUI calls they replace, started in the same turn: within one frame.</summary>
+    private static async Task AnimationPorts(FixtureContext c)
+    {
+        var log = new List<string>();
+        var open = false;
+        Element Tree() => VStack(10,
+            Label("scrim").Size(120, 40).BackgroundColor(MColors.Gray).AutomationId("scrim").Opacity(open ? 0.8 : 0).InputTransparent(!open).Animate(Curve.Ease(800, Easing.CubicOut)),
+            Label("panel").Size(120, 40).BackgroundColor(MColors.Gray).AutomationId("panel").Translation(open ? 0 : 200, 0).Animate(Curve.Ease(800, Easing.CubicOut), AnimateProperty.Offset),
+            Label("needle").Size(120, 10).BackgroundColor(MColors.Black).AutomationId("needle").Rotation(open ? 90 : 0).Animate(Curve.Ease(400, Easing.SpringOut))).Padding(30);
+        try
+        {
+            c.Show(Tree());
+            var (scrim, panel, needle) = (await Loaded<IView>(c, "scrim"), c.ById<IView>("panel"), c.ById<IView>("needle"));
+            var native = new VerticalStackLayout { Spacing = 10 };
+            var nScrim = new MauiLabel { Text = "scrim", WidthRequest = 120, HeightRequest = 40, Opacity = 0 };
+            var nPanel = new MauiLabel { Text = "panel", WidthRequest = 120, HeightRequest = 40, TranslationX = 200 };
+            var nNeedle = new MauiLabel { Text = "needle", WidthRequest = 120, HeightRequest = 10 };
+            native.Add(nScrim);
+            native.Add(nPanel);
+            native.Add(nNeedle);
+            // The plain views live beside Reactor's, under the same window ticker.
+            ((Layout)((VisualElement)scrim).Parent!).Add(native);
+            await NativeLoaded(c, nNeedle);
+            await c.Settle(300);
+            using var probe = AnimProbe(c, scrim);
+            using var s = new AnimSampler(() =>
+            [
+                AnimPlatform.Read(scrim, AnimChannel.Opacity), AnimPlatform.Read(nScrim, AnimChannel.Opacity),
+                AnimPlatform.Read(panel, AnimChannel.TranslationX), AnimPlatform.Read(nPanel, AnimChannel.TranslationX),
+                AnimPlatform.Read(needle, AnimChannel.Rotation), AnimPlatform.Read(nNeedle, AnimChannel.Rotation),
+            ], () => probe.Seq);
+            await Task.Delay(150);
+            var at = AnimClock.Ms;
+            open = true;
+            c.Render(Tree());
+            _ = nScrim.FadeToAsync(0.8, 800, Easing.CubicOut);
+            _ = nPanel.TranslateToAsync(0, 0, 800, Easing.CubicOut);
+            _ = nNeedle.RotateToAsync(90, 400, Easing.SpringOut);
+            await Task.Delay(1000);
+            var frames = s.Frames.Where(f => f.WallMs >= at).ToList();
+            foreach (var (name, i, scale) in new[] { ("scrim", 0, 0.8), ("panel", 2, 200.0), ("needle", 4, 90.0) })
+            {
+                double worst = 0, step = 0;
+                for (var k = 1; k < frames.Count; k++)
+                {
+                    worst = Math.Max(worst, Math.Abs(frames[k].Values[i] - frames[k].Values[i + 1]));
+                    step = Math.Max(step, Math.Abs(frames[k].Values[i + 1] - frames[k - 1].Values[i + 1]));
+                }
+                log.Add($"{name}: frames {frames.Count}, the largest difference from the plain-MAUI call {worst:0.###} ({100 * worst / scale:0.#}% of the move), MAUI's largest step per frame {step:0.###}; end {frames[^1].Values[i]:0.##} vs {frames[^1].Values[i + 1]:0.##}");
+                Check(step > 0, $"{name}: positive control: the plain-MAUI call moved");
+                Check(worst <= step + AnimPlatform.Tolerance(scrim, i == 0 ? AnimChannel.Opacity : i == 2 ? AnimChannel.TranslationX : AnimChannel.Rotation),
+                    $"{name}: Reactor's mapping differs from the plain-MAUI call by more than one frame's step ({worst:0.###} > {step:0.###})");
+            }
+            // An awaited sequence.
+            var clock = Stopwatch.StartNew();
+            await AnimationScope.WithAnimationAsync(Curve.Ease(200), () => { open = false; c.Render(Tree()); });
+            var took = clock.ElapsedMilliseconds;
+            log.Add($"WithAnimationAsync(Curve.Ease(200)) completed after {took} ms with the scrim at {AnimPlatform.Read(scrim, AnimChannel.Opacity):0.##}");
+            Check(took >= 150, $"WithAnimationAsync completed after {took} ms, before its tweens");
+            Close(0, AnimPlatform.Read(scrim, AnimChannel.Opacity), "the awaited scope ends with its tweens at their targets", 0.01);
+        }
+        finally
+        {
+            AnimDump("Animation_Ports [controls]", log);
+        }
+    }
+}

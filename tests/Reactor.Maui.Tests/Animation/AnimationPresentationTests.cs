@@ -267,6 +267,21 @@ public sealed class AnimationPresentationTests
     }
 
     [Fact]
+    public void AnOuterScopeWithNoChangeOfItsOwn_WaitsForItsInnerScopesTweens()
+    {
+        using var h = new AnimationHarness();
+        h.Render(Component<Two>());
+        Task? inner = null;
+        var outer = AnimationScope.WithAnimationAsync(null, () => inner = AnimationScope.WithAnimationAsync(null, () => Two.SetB!(0)));
+        h.Drain();
+        h.Run(176);
+        Assert.False(outer.IsCompleted);
+        Assert.False(inner!.IsCompleted);
+        h.Run(176);
+        Assert.True(Task.WaitAll([outer, inner], 1000));
+    }
+
+    [Fact]
     public void ABatch_SpanningTwoRoots_WaitsForBoth_AndARootThatSettlesDuringTheActionDoesntCompleteIt()
     {
         using var a = new AnimationHarness();
