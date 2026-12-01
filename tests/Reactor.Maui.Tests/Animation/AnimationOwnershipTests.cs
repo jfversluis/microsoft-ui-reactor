@@ -724,18 +724,21 @@ public sealed class AnimationOwnershipTests
             for (var i = 0; i < 50; i++) h.Manager.Advance(16);
             return GC.GetAllocatedBytesForCurrentThread() - before;
         }
-        // Reactor's tween alone, then MAUI's animation machinery alone on the same manager: Reactor's step adds nothing.
+        // Reactor's tween alone, then MAUI's own animation alone on the same manager: Reactor's step adds nothing.
         h.Render(VStack(Label("x").AutomationId("x").Opacity(0).Animate(Curve.Linear(4000))));
         h.Manager.Advance(160);
         var reactor = Ticks();
         Assert.True(h.Current(x, AnimChannel.Opacity) is { Settled: false }, "positive control: Reactor's tween ran throughout");
-        h.Render(VStack(Label("x").AutomationId("x").Opacity(0)));
+        // An immediate change cancels Reactor's tween (with the configuration removed, an equal value would let it run on).
+        h.Render(VStack(Label("x").AutomationId("x").Opacity(0.5)));
         h.Drain();
-        // The machinery alone: the same Tweener, rate and length, with a callback that does nothing.
-        h.AppAnimate(y, "FadeToAsync", static _ => { }, 4000);
+        Assert.Null(h.Current(x, AnimChannel.Opacity) is { Settled: false } running ? running : null);
+        // MAUI's own: the same Tweener, rate and length, its callback writing a Controls view's opacity (FadeToAsync's work)
+        // or, against a direct view (whose presentation has no MAUI equivalent), doing nothing.
+        h.AppAnimate(y, "FadeToAsync", direct ? static _ => { } : v => y.Opacity = 1 - v, 4000);
         h.Manager.Advance(160);
         var maui = Ticks();
-        Assert.True(reactor <= maui, $"Reactor's tween allocated {reactor} B over 50 ticks, MAUI's machinery with a no-op callback {maui} B");
+        Assert.True(reactor <= maui, $"Reactor's tween allocated {reactor} B over 50 ticks, MAUI's own {maui} B");
     }
 
     private sealed class InlineScheduler : Microsoft.UI.Reactor.Hosting.IRenderScheduler
