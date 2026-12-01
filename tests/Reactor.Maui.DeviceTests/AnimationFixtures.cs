@@ -619,11 +619,15 @@ public static partial class Fixtures
         }
     }
 
+    private static string? AnimItem(IView view) => (view as Microsoft.Maui.IText)?.Text;
+
+    private static IView[] AnimCellViews(FixtureContext c) =>
+        [.. c.FindAll<IView>(v => v.Handler is not null && AnimItem(v) is { } text && text.StartsWith("item ", StringComparison.Ordinal))];
+
     /// <summary>Scrolls the list to its end and to its middle, and checks that the scrolls realized the far items.</summary>
     private static async Task AnimScrollAway(FixtureContext c, Microsoft.Maui.Controls.CollectionView cv)
     {
-        int Highest() => c.FindAll<IView>(v => v.AutomationId is { } id && id.StartsWith("item ", StringComparison.Ordinal) && v.Handler is not null)
-            .Select(v => int.Parse(v.AutomationId!["item ".Length..], System.Globalization.CultureInfo.InvariantCulture)).DefaultIfEmpty(-1).Max();
+        int Highest() => AnimCellViews(c).Select(v => int.Parse(AnimItem(v)!["item ".Length..], System.Globalization.CultureInfo.InvariantCulture)).DefaultIfEmpty(-1).Max();
         cv.ScrollTo(199, position: ScrollToPosition.End, animate: true);
         await c.WaitFor(() => Highest() >= 190, "the list to scroll to its end", 4000);
         await c.Settle(300);
@@ -642,20 +646,21 @@ public static partial class Fixtures
         await Loaded<IView>(c, "item 0");
         await c.Settle(500);
         var cv = c.Find<Microsoft.Maui.Controls.CollectionView>();
-        IView[] Cells() => [.. c.FindAll<IView>(v => v.AutomationId is { } id && id.StartsWith("item ", StringComparison.Ordinal) && v.Handler is not null)];
+        IView[] Cells() => AnimCellViews(c);
         // A 3 s tween on every tenth cell; then the list scrolls away and back. No tween survives its view's retirement or
         // rebind: every bound view shows its own item's declared value (1 for the undimmed items).
-        var before = Cells().ToDictionary(v => v, v => v.AutomationId!);
+        // A view's item is its text: MAUI sets an AutomationId once, so a view kept across a rebind keeps its first one.
+        var before = Cells().ToDictionary(v => v, v => AnimItem(v)!);
         dim = true;
         c.Render(Tree());
         await Task.Delay(400);
         var midTween = c.ById<IView>("item 0").Opacity;
         await AnimScrollAway(c, cv);
         var now = Cells().ToHashSet();
-        var moved = before.Count(kv => !now.Contains(kv.Key) || kv.Key.AutomationId != kv.Value);
-        var wrong = Cells().Where(v => !v.AutomationId!.EndsWith('0') && Math.Abs(AnimPlatform.Read(v, AnimChannel.Opacity) - 1) > 0.01)
-            .Select(v => $"{v.AutomationId} {AnimPlatform.Read(v, AnimChannel.Opacity):0.##}").ToList();
-        var reused = before.Count(kv => now.Contains(kv.Key) && kv.Key.AutomationId != kv.Value);
+        var moved = before.Count(kv => !now.Contains(kv.Key) || AnimItem(kv.Key) != kv.Value);
+        var wrong = Cells().Where(v => !AnimItem(v)!.EndsWith('0') && Math.Abs(AnimPlatform.Read(v, AnimChannel.Opacity) - 1) > 0.01)
+            .Select(v => $"{AnimItem(v)} {AnimPlatform.Read(v, AnimChannel.Opacity):0.##}").ToList();
+        var reused = before.Count(kv => now.Contains(kv.Key) && AnimItem(kv.Key) != kv.Value);
         log.Add($"[{mode}] a 3 s tween on every tenth item (item 0 at {midTween:0.##} at 400 ms), scrolled: {moved} of {before.Count} views left the list or changed item ({reused} kept and rebound); undimmed cells not at 1: [{string.Join(", ", wrong)}]");
         Check(midTween is > 0.31 and < 0.99, $"[{mode}] positive control: the tween was mid-way when the list scrolled");
         if (moved == 0 && reuse)
@@ -680,14 +685,13 @@ public static partial class Fixtures
             {
                 cv.ScrollTo(0, position: ScrollToPosition.Start, animate: false);
                 await c.Settle(400);
-                var views = c.FindAll<VisualElement>(v => v.AutomationId is { } id && id.StartsWith("item ", StringComparison.Ordinal) && v.Handler is not null)
-                    .ToDictionary(v => v, v => v.AutomationId!);
+                var views = AnimCellViews(c).OfType<VisualElement>().ToDictionary(v => v, v => AnimItem((IView)v)!);
                 var tasks = views.Keys.SelectMany(v => new[] { v.FadeToAsync(0.2, 1000), v.TranslateToAsync(40, 0, 1000) }).ToList();
                 await Task.Delay(completed ? 1200 : 400);
                 var first = views.Keys.First();
                 var shownBefore = $"{first.Opacity:0.##}/{first.TranslationX:0}";
                 await AnimScrollAway(c, cv);
-                var rebound = views.Where(kv => kv.Key.Handler is not null && kv.Key.AutomationId != kv.Value).Select(kv => kv.Key).ToList();
+                var rebound = views.Where(kv => kv.Key.Handler is not null && AnimItem((IView)kv.Key) != kv.Value).Select(kv => kv.Key).ToList();
                 if (rebound.Count == 0)
                 {
                     // The platform recycled these cells through a null binding (A→null→B): fresh trees, no view kept
@@ -697,7 +701,7 @@ public static partial class Fixtures
                 }
                 await Task.Delay(700);
                 var wrongViews = rebound.Where(v => Math.Abs(AnimPlatform.Read(v, AnimChannel.Opacity) - 1) > 0.01 || Math.Abs(AnimPlatform.Read(v, AnimChannel.TranslationX)) > 1)
-                    .Select(v => $"{v.AutomationId} {AnimPlatform.Read(v, AnimChannel.Opacity):0.##}/{AnimPlatform.Read(v, AnimChannel.TranslationX):0}").ToList();
+                    .Select(v => $"{AnimItem((IView)v)} {AnimPlatform.Read(v, AnimChannel.Opacity):0.##}/{AnimPlatform.Read(v, AnimChannel.TranslationX):0}").ToList();
                 log.Add($"[{mode}] app-only FadeToAsync/TranslateToAsync on {views.Count} cell views, {(completed ? "completed" : "mid-animation")} ({shownBefore}), then scrolled: {rebound.Count} rebound, not at B's values: [{string.Join(", ", wrongViews)}]; tasks done {tasks.Count(t => t.IsCompleted)}/{tasks.Count}");
                 Check(rebound.Count > 0, $"[{mode}] positive control: the list rebound at least one animated view to another item");
                 Check(wrongViews.Count == 0, $"[{mode}] rebound views don't show B's declared values (1/0): {string.Join(", ", wrongViews)}");
