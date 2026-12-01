@@ -12,6 +12,7 @@ public sealed class Leaver : Component<Func<Element>>
     public static int Renders;
     public static Action? Bump;
     public static Microsoft.UI.Reactor.Input.ElementRef<IView>? LastRef;
+    public static bool ThrowOnCleanup;
 
     public override Element Render()
     {
@@ -20,7 +21,11 @@ public sealed class Leaver : Component<Func<Element>>
         Bump = () => setN(n + 1);
         var reference = UseElementRef<IView>();
         LastRef = reference;
-        UseEffect(() => () => Cleanups++, Array.Empty<object>());
+        UseEffect(() => () =>
+        {
+            Cleanups++;
+            if (ThrowOnCleanup) throw new InvalidOperationException("cleanup failed");
+        }, Array.Empty<object>());
         var element = Props();
         return element is LabelElement label ? label.Ref(reference) : element;
     }
@@ -31,6 +36,7 @@ public sealed class Leaver : Component<Func<Element>>
         Renders = 0;
         Bump = null;
         LastRef = null;
+        ThrowOnCleanup = false;
     }
 }
 
@@ -408,6 +414,116 @@ public sealed class AnimationExitTests
         Assert.Contains(("unfocus", (object)x1), steps);
         Assert.DoesNotContain(("unfocus", (object)x2), steps);
         if (!direct) Assert.True(AutomationProperties.GetExcludedWithChildren((BindableObject)x2));
+    }
+
+    [Fact]
+    public void Isolation_WritesEveryBridgeInADirectGhost()
+    {
+        using var h = new AnimationHarness(direct: true);
+        Element Nested() => VStack(VStack(VStack(Label("c").AutomationId("c")).AutomationId("cl").OnTap(static () => { })))
+            .AutomationId("x").Transition(Transition.Fade, Curve.Linear(160));
+        h.Render(Parent(true, Nested));
+        var controlsLayout = (VisualElement)h.Find<IView>("cl");
+        Assert.False(controlsLayout.InputTransparent);
+        h.Render(Parent(false, Nested));
+        // The Controls layout sits under a nested direct view: only that view's bridge makes it transparent (C8).
+        Assert.True(controlsLayout.InputTransparent);
+    }
+
+    [Fact]
+    public void ThrowingFinalization_StillRemovesAndReleasesTheGhost_AndReportsTheError()
+    {
+        Leaver.Reset();
+        using var h = new AnimationHarness();
+        Exception? caught = null;
+        Element Tree(bool show) => ErrorBoundary(Parent(show), e => { caught = e; return Label("fallback").AutomationId("fallback"); });
+        h.Render(Tree(true));
+        var x = h.Find<IView>("x");
+        Leaver.ThrowOnCleanup = true;
+        h.Render(Tree(false));
+        h.Run(176);
+        Assert.Equal(1, Leaver.Cleanups);
+        Assert.Equal(0, h.Host.Root.GhostCount);
+        Assert.Single(h.Releases, r => ReferenceEquals(r, x));
+        Assert.Equal("cleanup failed", caught?.Message);
+    }
+
+    [Fact]
+    public void AThrowingReporter_IsTraced_AndNothingPropagates()
+    {
+        Leaver.Reset();
+        using var h = new AnimationHarness();
+        var traced = new List<string>();
+        using var listener = new CapturingListener(traced);
+        System.Diagnostics.Trace.Listeners.Add(listener);
+        try
+        {
+            h.Host.Root.UnhandledException += _ => throw new InvalidOperationException("reporter failed");
+            h.Render(Parent(true));
+            Leaver.ThrowOnCleanup = true;
+            h.Render(Parent(false));
+            h.Run(176);
+            Assert.Equal(1, Leaver.Cleanups);
+            Assert.Contains(traced, m => m.Contains("reporter failed"));
+        }
+        finally
+        {
+            System.Diagnostics.Trace.Listeners.Remove(listener);
+        }
+    }
+
+    private sealed class CapturingListener(List<string> lines) : System.Diagnostics.TraceListener
+    {
+        public override void Write(string? message) { lock (lines) lines.Add(message ?? ""); }
+        public override void WriteLine(string? message) { lock (lines) lines.Add(message ?? ""); }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void CompoundReducedMotion_CompletesOnceAfterTheSeal_WithEveryChannelSettledInsideItsAnimate(bool motion)
+    {
+        Leaver.Reset();
+        using var h = new AnimationHarness();
+        var completions = new List<(OperationKind Kind, int Entries, int Unsettled)>();
+        Microsoft.UI.Reactor.Hosting.ReactorRoot.OperationCompleted = op => completions.Add((op.Kind, op.Entries.Count, op.Unsettled));
+        try
+        {
+            var compound = Transition.Fade + Transition.Slide(Edge.Left) + Transition.Scale(0.5f);
+            Element Leaving() => Label("x").AutomationId("x").Transition(compound, Curve.Linear(160));
+            h.Manager.Ticker.SystemEnabled = motion;
+            h.Render(Parent(false, Leaving));
+            h.Render(Parent(true, Leaving));
+            var x = h.Find<IView>("x");
+            h.Drain();
+            if (motion)
+            {
+                Assert.Empty(completions);
+                h.Run(176);
+            }
+            Assert.Equal([(OperationKind.Enter, 3, 0)], completions);
+            Assert.Equal((1.0, 0.0, 1.0), (x.Opacity, x.TranslationX, x.Scale));
+
+            completions.Clear();
+            h.Render(Parent(false, Leaving));
+            h.Drain();
+            if (motion)
+            {
+                Assert.Empty(completions);
+                Assert.Equal(0, Leaver.Cleanups);
+                h.Run(176);
+            }
+            Assert.Equal([(OperationKind.Exit, 3, 0)], completions);
+            Assert.Equal(1, Leaver.Cleanups);
+            Assert.Equal(0, h.Host.Root.GhostCount);
+            // The exit's final values were written before the native left.
+            Assert.Equal(0, x.Opacity);
+            Assert.Equal(0.5, x.Scale, 3);
+        }
+        finally
+        {
+            Microsoft.UI.Reactor.Hosting.ReactorRoot.OperationCompleted = null;
+        }
     }
 
     [Fact]

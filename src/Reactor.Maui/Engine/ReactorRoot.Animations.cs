@@ -169,10 +169,14 @@ public sealed partial class ReactorRoot
         TryComplete(operation);
     }
 
+    /// <summary>Test seam: an operation completed, with its manifest (F3's compound oracle).</summary>
+    [ThreadStatic] internal static Action<AnimationOperation>? OperationCompleted;
+
     private void TryComplete(AnimationOperation operation)
     {
         if (operation.Completed || !operation.Sealed || operation.Unsettled > 0) return;
         operation.Completed = true;
+        OperationCompleted?.Invoke(operation);
         Enqueue(() =>
         {
             foreach (var contribution in operation.Contributions) contribution.OperationCompleted();
@@ -975,7 +979,8 @@ public sealed partial class ReactorRoot
             {
                 case DirectView direct:
                     direct.ForceInputTransparent();
-                    if (ReferenceEquals(view, native)) direct.Bridge?.WriteOwn(direct.OwnEnabled, true);
+                    // Every bridge in the ghost: a Controls layout under a nested direct view coerces through its own.
+                    direct.Bridge?.WriteOwn(direct.OwnEnabled, true);
                     break;
                 case VisualElement element when ReferenceEquals(view, native) || element is not Layout:
                     element.InputTransparent = true;
