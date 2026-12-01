@@ -111,9 +111,10 @@ internal static class AnimationDriver
     internal static Action<object, AnimChannel>? Aborted { get => t_aborted; set => t_aborted = value; }
 
     /// <summary>Aborts whatever runs under the channel's handle on the animatable; MAUI writes nothing (C5).</summary>
-    public static void Abort(Microsoft.Maui.Controls.IAnimatable animatable, AnimChannel channel)
+    /// <summary>Aborts whatever runs under the channel's handle; whether something was running.</summary>
+    public static bool Abort(Microsoft.Maui.Controls.IAnimatable animatable, AnimChannel channel)
     {
         t_aborted?.Invoke(animatable, channel);
-        animatable.AbortAnimation(Handle(channel));
+        return animatable.AbortAnimation(Handle(channel));
     }
 }

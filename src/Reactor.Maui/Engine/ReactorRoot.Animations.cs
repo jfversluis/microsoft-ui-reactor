@@ -77,7 +77,7 @@ public sealed partial class ReactorRoot
         public AnimationOperation? Implicit;
         public List<AnimationOperation>? Operations;
         public List<PendingEnter>? Enters;
-        public List<Node>? Retained;
+        public List<(Node Host, int Live)>? Retained;
     }
 
     private CommitAnimations? _anim;
@@ -122,8 +122,8 @@ public sealed partial class ReactorRoot
             {
                 StartPendingEnters(ctx);
                 if (ctx.Rebind && ctx.Retained is { } retained)
-                    foreach (var host in retained)
-                        if (!host.Unmounted && !host.Exiting) ForceEstablish(host);
+                    foreach (var (host, live) in retained)
+                        if (!host.Unmounted && !host.Exiting) ForceEstablish(host, live);
             }
             finally
             {
@@ -517,13 +517,10 @@ public sealed partial class ReactorRoot
     /// callback unwinds (R-1); <paramref name="reassert"/>, a Controls host whose declared value was just written at once,
     /// gets that value written again after the queued abort, in case the aborted animation ticked over it meanwhile.
     /// </summary>
-    private void AbortHandle(Microsoft.Maui.Controls.IAnimatable animatable, AnimChannel channel, Node? reassert = null)
+    private bool AbortHandle(Microsoft.Maui.Controls.IAnimatable animatable, AnimChannel channel, Node? reassert = null)
     {
-        if (!AnimationDriver.InCallback)
-        {
-            AnimationDriver.Abort(animatable, channel);
-            return;
-        }
+        if (!AnimationDriver.InCallback) return AnimationDriver.Abort(animatable, channel);
+        var running = animatable.AnimationIsRunning(AnimationDriver.Handle(channel));
         Enqueue(() =>
         {
             AnimationDriver.Abort(animatable, channel);
@@ -532,6 +529,7 @@ public sealed partial class ReactorRoot
                 _echo.WriteSuppressed(native, (channel, Effective(ModifiersOf(reassert.Applied ?? reassert.Element), channel)),
                     static (target, s) => AnimationDriver.Write(target, s.channel, s.Item2, 0));
         });
+        return running;
     }
 
     private void WriteGuarded(Tween tween, ChannelValue value)
@@ -1219,12 +1217,14 @@ public sealed partial class ReactorRoot
             if (node.Unmounted) return;
             if (node.Kind == NodeKind.Host)
             {
-                retained.Add(node);
+                // The channels something was animating (Reactor or the app): written at once whatever they show (F2).
+                var live = 0;
                 if (node.Anim is { } host)
                 {
                     host.WaitingEnter = null;
                     foreach (var tween in host.Running().ToArray())
                     {
+                        live |= 1 << (int)tween.Channel;
                         tween.Aborting = SettleReason.Cancelled;
                         Settle(tween, SettleReason.Cancelled);
                         if (tween.Animatable is { } animatable && node.Native is DirectView) AbortHandle(animatable, tween.Channel);
@@ -1232,36 +1232,61 @@ public sealed partial class ReactorRoot
                 }
                 // Animations the app started through a ref leave no Reactor trace: all four handles are aborted.
                 if (node.Native is VisualElement element)
-                    foreach (var channel in Channels) AbortHandle(element, channel);
+                    foreach (var channel in Channels)
+                        if (AbortHandle(element, channel)) live |= 1 << (int)channel;
+                retained.Add((node, live));
             }
             foreach (var child in node.Children) Walk(child);
         }
     }
 
-    /// <summary>F2: every retained host gets B's four channels written, even when equal to what was applied before.</summary>
-    private static void ForceEstablish(Node host)
+    /// <summary>
+    /// F2: every retained host shows B's four channels after a rebind. A channel something was animating (<paramref name="live"/>:
+    /// a Reactor generation or an app animation under its handle, aborted just before) is written whatever it shows; any
+    /// other is written only if its value drifted from B's — an app write through a ref, an animation that completed
+    /// before the rebind, a direct view's leftover presentation. A channel already at B's value isn't written again.
+    /// </summary>
+    private static void ForceEstablish(Node host, int live)
     {
         var applied = ModifiersOf(host.Applied ?? host.Element);
         switch (host.Native)
         {
             case VisualElement element:
-                Establish(element, VisualElement.OpacityProperty, applied?.Opacity);
-                Establish(element, VisualElement.TranslationXProperty, applied?.TranslationX);
-                Establish(element, VisualElement.TranslationYProperty, applied?.TranslationY);
-                Establish(element, VisualElement.ScaleProperty, applied?.Scale);
-                Establish(element, VisualElement.RotationProperty, applied?.Rotation);
+                Establish(element, VisualElement.OpacityProperty, applied?.Opacity, live, AnimChannel.Opacity);
+                Establish(element, VisualElement.TranslationXProperty, applied?.TranslationX, live, AnimChannel.Translation);
+                Establish(element, VisualElement.TranslationYProperty, applied?.TranslationY, live, AnimChannel.Translation);
+                Establish(element, VisualElement.ScaleProperty, applied?.Scale, live, AnimChannel.Scale);
+                Establish(element, VisualElement.RotationProperty, applied?.Rotation, live, AnimChannel.Rotation);
                 break;
             case DirectView direct:
-                foreach (var channel in Channels) direct.ClearPresented(channel);
+                // A direct view's channels drift only through Reactor's own presentation: a leftover override is removed.
+                foreach (var channel in Channels)
+                    if (direct.ClearPresented(channel)) Established?.Invoke(direct, channel.ToString());
                 break;
         }
 
-        static void Establish(VisualElement element, BindableProperty property, double? value)
+        static void Establish(VisualElement element, BindableProperty property, double? value, int live, AnimChannel channel)
         {
-            if (value is { } v) element.SetValue(property, v);
-            else element.ClearValue(property);
+            var animated = (live & (1 << (int)channel)) != 0;
+            if (value is { } v)
+            {
+                // Declared: written when animated or when the property holds another value.
+                if (!animated && element.GetValue(property) is double current && current == v) return;
+                Established?.Invoke(element, property.PropertyName);
+                element.SetValue(property, v);
+            }
+            else
+            {
+                // Undeclared: a local value (the app's, or an animation's) is cleared back to the default or style value.
+                if (!animated && !element.IsSet(property)) return;
+                Established?.Invoke(element, property.PropertyName);
+                element.ClearValue(property);
+            }
         }
     }
+
+    /// <summary>Test seam: each channel write a rebind's force-establishing issues (F2), with the view and property.</summary>
+    [ThreadStatic] internal static Action<object, string>? Established;
 
     // ── Hooks the rest of the engine calls ──────────────────────────────────
 

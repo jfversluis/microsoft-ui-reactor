@@ -112,8 +112,37 @@ public sealed class AnimationPresentationTests
         Assert.Equal(writes, h.WritesTo(x, "Opacity", "driver"));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AnUnanimatedEqualTargetRebind_WritesNoChannel_ButADriftedOneIsWritten(bool direct)
+    {
+        using var h = new AnimationHarness(direct);
+        var writes = new List<(object View, string Property)>();
+        ReactorRoot.Established = (view, property) => writes.Add((view, property));
+        try
+        {
+            Element Cell(string item) => VStack(Label(item).AutomationId("x").Opacity(0.5).Scale(0.8).Translation(4, 0), Label(item + " b"));
+            h.Render(Cell("a"));
+            var x = h.Find<IView>("x");
+            Rebind(h, Cell("b"));
+            // Every channel already shows B's value, and nothing animated it: nothing is written.
+            Assert.Empty(writes);
+            // Positive control: a channel drifted outside Reactor (an app write, or a leftover presentation) is written.
+            if (x is DirectView view) view.SetPresented(AnimChannel.Rotation, 30, 0, 99, remap: false);
+            else ((VisualElement)x).Rotation = 30;
+            Rebind(h, Cell("c"));
+            Assert.Equal([(x, "Rotation")], writes);
+            Assert.Equal(0, x.Rotation, 9);
+        }
+        finally
+        {
+            ReactorRoot.Established = null;
+        }
+    }
+
     [Fact]
-    public void AnAppOnlyRebind_MidAnimation_EstablishesAllFourChannels()
+    public void AnAppOnlyRebind_MidAnimation_WritesTheChannelsTheAppWasAnimating()
     {
         using var h = new AnimationHarness();
         h.Render(VStack(Label("x").AutomationId("x")));
@@ -123,8 +152,17 @@ public sealed class AnimationPresentationTests
         h.Run(496);
         Assert.True(x.Opacity < 0.7 && x.TranslationX > 10);
         var writes = new List<string>();
-        x.PropertyChanged += (_, e) => writes.Add(e.PropertyName!);
-        Rebind(h, VStack(Label("x").AutomationId("x")));
+        ReactorRoot.Established = (view, property) => { if (ReferenceEquals(view, x)) writes.Add(property); };
+        try
+        {
+            Rebind(h, VStack(Label("x").AutomationId("x")));
+        }
+        finally
+        {
+            ReactorRoot.Established = null;
+        }
+        // The two animated channels (both translation axes), aborted then established; scale and rotation showed B's already.
+        Assert.Equal(["Opacity", "TranslationX", "TranslationY"], writes);
         Assert.True(fade.IsCompleted);
         Assert.False(x.AnimationIsRunning("TranslateToAsync"));
         Assert.Equal(1, x.Opacity);
