@@ -2792,7 +2792,7 @@ unchanged hosts: +5% Controls, +8% direct); the default benchmark's direct mount
 
 ## 3. 4d-2: animations
 
-**Status: draft, revision 2. Not characterized.** Revision 2 applies the round-2 review of revision 1 (reviewed on paper, not
+**Status: revision 2, characterized on four devices (§3.1.1, `8bc7eb03`); being built.** Revision 2 applies the round-2 review of revision 1 (reviewed on paper, not
 kept in the repo) as decisions F1–F9:
 
 | Decision | Topic | Where |
@@ -2907,6 +2907,150 @@ shapes:
   (`OrdersPage.xaml` 74–79).
 
 BaristaNotes and eShop are counted from their own sources before the gate.
+
+#### 3.1.1 Results
+
+Run on demand (`REACTOR_DEVICE_TEST_FILTER=Characterize_Anim`, fixtures in `AnimationCharacterization.cs`,
+`AnimationCharacterization2.cs` and `AnimationInstruments.cs`, at `8bc7eb03`) on Mac Catalyst 26.7 (this Mac's
+built-in Liquid Retina XDR panel), the iPhone 18 Pro simulator (iOS 27.0), the iPad simulator (iOS 27.2) and the
+Android 17 emulator (`emulator-5560`). Every instrument passed its positive control on every device; the first Mac run
+found the mapper counter hooked on the wrong mapper (Controls replaces `ViewHandler.ViewMapper` after the stock mappers
+chained the original), and its rows were rerun with the counter on each concrete mapper.
+
+**C1 Rate.**
+
+| Device | Panel | Links (default / 120 preferred) | MAUI's ticker | Presentation changes per sampled frame, rate 16 / rate 1 |
+|---|---|---|---|---|
+| Mac Catalyst | 120 Hz ProMotion (`UIScreen.MaximumFramesPerSecond` 120; 3456×2234) | 8.33 / 8.33 ms | 120 fires/s | 52% / 99% |
+| iPhone simulator | 60 Hz | 16.67 / 16.67 ms | 60 fires/s | 98% / 98% |
+| iPad simulator | 60 Hz | 16.67 / 16.67 ms | 60 fires/s | 98% / 98% |
+| Android emulator | 60 Hz (one mode, 1080×2400@60) | 16.67 ms | 60 fires/s | 98% / 98% |
+
+On the 120 Hz panel MAUI's own `FadeToAsync` and `TranslateToAsync` change the presentation on every other frame, as
+predicted. The driver at `rate: 1` changes it on 99% of frames, but at 100 tweens it costs 1.5× `FadeToAsync` per
+tick (45.3 against 30.1 µs per tween, because it writes twice as often), outside C12's 1.2× bound, and at 300 tweens it
+drops 26 frames against 7. **D3 keeps `rate: 16`.** No 120 Hz smoothness is claimed: on this Mac Reactor's tweens, like
+MAUI's, present at 60 Hz.
+
+**C2 Alignment.** On every device the frame sampler's ordering validation matched the latest tick at offset 0 in all
+frames (73–148 frames). The start's `callback(0)` is synchronous; the first ticker write follows 1.6–15.5 ms later.
+Progress lags the frame's wall clock by one frame on Apple platforms (median 7.8 ms at 120 Hz, 16.8 ms at 60 Hz; the
+sampler reads the presentation layer) and by 1.9 ms on Android (read at pre-draw). After a 50 ms and a 200 ms stall the
+tween catches up by wall clock: on Android in the first frame after the stall, on Apple platforms one frame later.
+Scroll tracking on iOS wasn't measured (it needs a real touch).
+
+**C3 Start.** For every channel, on plain MAUI and both registries, at a root's first mount, a later mount (enters) and a
+later commit, on all four devices:
+
+- **(a) no target flash:** 0 frames showed the target (or, for an enter, the rest) before the first tick presented.
+- **(c) frames follow the ticks:** 0 mismatches at offset 0 in every case (13–47 frames each).
+- **(b) the synchronous start write:** at the end of the start's turn the model value is `from` for opacity everywhere,
+  and for every channel on Android. **On Apple platforms a transform written in a mount's turn isn't in the layer's
+  model yet**: MAUI applies transforms only to a view with a frame and a parent (`TransformationExtensions.cs` 40–46),
+  so the model is identity until the first arrange, which runs before the first frame (and (a) shows no frame at rest).
+  On Android a root's first mount has no native at the end of its turn (the window's page swap is posted), and the first
+  frame shows `from`. **Refinement of oracle (b)** (not of the design): it reads the view's `IView` value at the end of
+  the turn, and the platform's model at the first arrange; (a) covers what is shown.
+
+**C4 A write during an app animation.** A plain write of 0.5 at 300 ms into `FadeToAsync(1→0)` is overwritten by the
+tween's next tick on every device (Apple platforms show 0.5 for one frame), and the animation ends at 0. Aborting the
+handle first shows 0.5 from the next frame on, and it stays. S9 is needed as designed.
+
+**C5 Cancellation.** `AbortAnimation`, `CancelAnimations` and a token cancelled on or off the UI thread all complete the
+task synchronously with `true`, write nothing (0 mapper calls) and leave the value where it was; the ticker stops within
+50 ms. A second same-handle `FadeToAsync` completes the first with `true`. The prototype under `"FadeToAsync"` completes
+the app's task with `true` at its start (S8); the app's start makes MAUI invoke the prototype's `finished(1, true)` with
+no final callback before it (the `AppTookOver` signature, S7).
+
+**C6 Managers.** The manager is the window's (`MauiContext`'s scope) for an attached Controls view and for a direct view's
+handler context. A Controls view with no handler and no parent resolves to the **application's** manager, a different
+ticker: Reactor takes the manager from the view's handler context, and waits for the handler (S4). Losing the handler
+mid-tween (`DisconnectHandler`, removal from the layout, Reactor's unmount) throws nothing; the tween keeps writing to the
+view (about 30 writes), finishes normally, and the ticker stops (S11).
+
+**C7 Direct views.** A write of a new value maps once on a Controls view; a direct view maps each remap (so the driver
+compares before remapping). A write costs 18–57 µs on the Apple simulators and Mac, 2–3 µs on the Android emulator, with
+no difference between the registries beyond noise. Under `DirectViewHost` and as a direct child, a translation written in
+the mount's turn is identity in the model until the first arrange on Apple platforms (C3 (b)) and present at once on
+Android; after layout it is 30 everywhere.
+
+**C8 Ghosts.** In VStack, HStack, Grid, FlexLayout and AbsoluteLayout, plain MAUI and both registries, on all four
+devices:
+
+- siblings kept their frames for the whole fade, and moved (except in AbsoluteLayout) once the ghost was removed;
+- **Controls ghosts:** `InputTransparent` with the layout's cascade sends taps at the ghost's button and label to the
+  layout beneath (iOS hit-test; Android dispatched touches reach no click handler); `ExcludedWithChildren` plus the
+  platform flag hide the ghost's label and button from the in-process proxies; `Unfocus` of a focused `Entry` inside
+  it clears the first responder (Apple) and focus and the IME (Android);
+- **direct ghosts: a direct layout doesn't cascade transparency.** With only the root's field written, taps still reach
+  the ghost's direct button. Written to every direct descendant as well (4d-1's effective transparency, §2.11.2), taps
+  reach nothing, including in a FlexLayout where the ghost is represented by its bridge. **E9 is built that way.**
+  Accessibility hiding through the root's platform view covers direct descendants without it;
+- a replacement beside the ghost is tappable, focusable (its `Entry` takes focus and the keyboard) and listed.
+
+VoiceOver and TalkBack weren't run by hand here; the proxies above are the evidence.
+
+**C9 Removal.** A `NavigationPage` pop and Reactor's unmount (both registries) mid-tween throw nothing; the tween writes
+about 30 more values to the removed view, finishes, and the ticker stops. A window close wasn't characterized (the test
+app opens no second window: `OpenWindow` timed out on Mac Catalyst). A Shell tab switch wasn't run.
+
+**C10 Cells.** Scrolling 200 items programmatically for 3 s, plain MAUI with `FadeToAsync` enter fades on every bound
+cell, against the same scroll without: Mac 12 against 13 long frames; iPhone 3 against 3; **Android 24 against 0 (max
+117 ms)**. On the emulator, MAUI's own enter fades during a scroll already exceed premise 8's fling budget (≤ 2 long
+frames per second more); Reactor's enters run on the same Tweener, so that budget is at risk there. A cell recycled
+mid-tween couldn't be produced in 700 ms on any device (the cell scrolled away kept its item), and its tween kept writing
+to it.
+
+**C11 Reduced motion.** iPhone with Reduce Motion set before launch: `SystemEnabled` false; `FadeToAsync` completes
+synchronously with `true`; the driver's generation settles inside `Animate` (`callback(0)`, `callback(1)` twice,
+`finished(1, true)`), the start barrier's premise; a core `Animation` added then is ignored (no step, never finished).
+Toggled mid-tween through the simulator's defaults (570 ms to arrive): MAUI force-finishes to the final value, the
+driver's final callback runs and its `finished` reports `true`. Android: `animator_duration_scale` 0 mid-tween arrives in
+118 ms with the same force-finish; 0.5 and 5 leave `SystemEnabled` true and durations unchanged (500 and 514 ms);
+battery saver doesn't disable animators on the emulator. Mac Catalyst's host setting wasn't toggled (opt-in).
+
+**C12 Cost.** Per tween per tick, the driver at `rate: 16` against MAUI's own call over the same views: Mac 30.5 against
+30.1 µs (100 opacity tweens), iPhone 41.9 against 29.8, iPad 19.2 against 17.8 (300), Android 1.5 against 4.2. Bytes per
+tick match MAUI's (both box the written double inside MAUI's property setter); `TranslateToAsync` allocates 2.4–2.7× the
+driver's. **Transform tweens under a parent with 300 children run at about 40 fps on the Apple platforms, MAUI's own
+`TranslateToAsync` included** (opacity stays at the panel's rate): a transform write costs a native layout pass of the
+parent there. G1 holds on MAUI's managed side (no measure is invalidated); the native cost is recorded, not designed
+around.
+
+**C13 A theme switch mid-tween.** Over 300 themed labels on both registries: the switch takes 2–47 ms; the tweening
+subject's opacity is mapped 0 times during it; the new colours land in the first frame after it; the tween catches up on
+its next tick.
+
+**C14 Exceptions.** A mapper that throws on the third opacity mapping: under `FadeToAsync` the exception escapes MAUI's
+ticker callback (caught only by the probe; unguarded it would reach `CADisplayLink` or `ValueAnimator`), and the property
+stops taking writes; under a core `Animation` it is swallowed and the animation finishes; the guarded driver catches it
+in its callback and nothing escapes.
+
+**C15 Springs.** For ζ ∈ {0, 0.05, 0.5, 0.8, 1, 1 ± 10⁻⁷, 2, 20}, period 0.4 s, length 1.2 s at `rate: 1`, the driver's
+samples follow the closed form at the ticker's wall-clock times within 0.1–2 units of a 100-unit move (the frame's
+timing, not the formula; median below 0.8); Tweener time tracks wall time within 1–8 ms.
+
+**C16 Geometry.** On both registries and all four devices: a tap at a translated button's presented centre reaches it, and
+at its layout centre doesn't; scaled and rotated buttons are hit at their centre; a child translated out of a clipped
+parent isn't hittable; a direct child represented by a bridge is hit where it is presented. Accessibility frames follow
+the presentation on Apple platforms and for translation and scale on Android; **Android's accessibility bounds ignore
+rotation** (the unrotated box), recorded as a platform limit. A sibling's arrange mid-tween keeps the presented
+translation on every frame, except one frame on the iPhone's direct registry that read identity (1 of 12; not seen on
+Mac, iPad or Android, nor on the Controls registry); `Geometry_Presented` repeats it after the build. A transformed
+parent's child was occluded by the next row on Apple platforms (z-order, not geometry).
+
+**C17 MAUI's reentrancy.** Both hazards reproduce in plain MAUI on all four devices: (a) a same-handle start from inside
+the **final** callback invokes the old `finished` twice (`(1, true)`, then `(1, false)`) and orphans the new animation (no
+step after its synchronous start, no `finished`, `AnimationIsRunning` false); the same start from the last update
+callback doesn't. (b) An app `finished` that restarts its handle when cancelled keeps one `AbortAnimation` looping (five
+restarts, capped by the test).
+
+**What this decides.** No design premise is contradicted: the reentrancy hazards are as predicted, exits stay in their
+layouts with siblings unmoved, and a Controls ghost is isolated by MAUI's cascade. Refinements built in: D3's rate 16
+(C1, C12); oracle (b) read at the first arrange for transforms on Apple platforms (C3); a direct ghost's transparency
+written to its direct descendants (C8); the window's manager from the view's handler (C6). Risks carried to the gate:
+the Android fling budget (C10), transform cost under large parents (C12), Android's rotated accessibility bounds (C16),
+and the iPhone direct arrange frame (C16).
 
 ### 3.2 What WinUI has, and what moves to the core
 
