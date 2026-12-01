@@ -11,19 +11,20 @@ namespace Microsoft.UI.Reactor.Animation;
 /// </summary>
 public static class AnimationScope
 {
-    // The open scopes flow with the execution context, so a state change made on another thread inside the action (a
-    // Task.Run) is captured too (§3.4.8 B2's cross-thread registration); on the action's own thread this is WinUI's
-    // [ThreadStatic] behaviour.
+    // The scopes flow with the execution context, so a state change made on another thread while the action runs (a
+    // Task.Run it waits for) is captured too (§3.4.8 B2's cross-thread registration). A frame is closed when its action
+    // returns, and a closed frame is skipped: work the action left running (code after an await, a later timer) sees no
+    // scope, as on WinUI, where the scope is [ThreadStatic].
     private static readonly AsyncLocal<ScopeFrame?> s_top = new();
 
     /// <summary>The innermost scope's curve, or <see langword="null"/>.</summary>
-    public static Curve? Current => s_top.Value?.Curve;
+    public static Curve? Current => Top?.Curve;
 
     /// <summary>Whether a <see cref="WithAnimation"/> or <see cref="WithAnimationAsync"/> scope is open here.</summary>
-    public static bool HasScope => s_top.Value is not null;
+    public static bool HasScope => Top is not null;
 
     /// <summary>The innermost open scope; the renderer captures it when a state change marks a node dirty.</summary>
-    internal static ScopeFrame? Top => s_top.Value;
+    internal static ScopeFrame? Top => ScopeFrame.Open(s_top.Value);
 
     /// <summary>Runs <paramref name="action"/> with <paramref name="curve"/> as the ambient curve. Scopes nest; an inner one replaces the curve.</summary>
     public static void WithAnimation(Curve? curve, Action action)
@@ -37,6 +38,7 @@ public static class AnimationScope
         }
         finally
         {
+            frame.Closed = true;
             s_top.Value = frame.Outer;
         }
     }
@@ -58,6 +60,7 @@ public static class AnimationScope
         }
         finally
         {
+            frame.Closed = true;
             s_top.Value = frame.Outer;
             waiter.Close();
         }
@@ -71,6 +74,16 @@ internal sealed class ScopeFrame(Curve? curve, AnimationWaiter? waiter, ScopeFra
     public Curve? Curve { get; } = curve;
     public AnimationWaiter? Waiter { get; } = waiter;
     public ScopeFrame? Outer { get; } = outer;
+
+    /// <summary>The action returned: a context that flowed out of it no longer sees this scope.</summary>
+    public volatile bool Closed;
+
+    /// <summary>The innermost frame of <paramref name="frame"/>'s chain that is still open.</summary>
+    public static ScopeFrame? Open(ScopeFrame? frame)
+    {
+        while (frame is { Closed: true }) frame = frame.Outer;
+        return frame;
+    }
 }
 
 /// <summary>

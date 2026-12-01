@@ -30,7 +30,7 @@ public sealed partial class ReactorRoot
         {
             _pendingCurve = frame.Curve;
             _hasPendingCurve = true;
-            for (var f = frame; f is not null; f = f.Outer)
+            for (var f = frame; f is not null; f = ScopeFrame.Open(f.Outer))
             {
                 if (f.Waiter is not { } waiter) continue;
                 var known = false;
@@ -288,8 +288,8 @@ public sealed partial class ReactorRoot
 
             if (running is not null) running.Aborting = compiled is null ? SettleReason.Cancelled : SettleReason.Superseded;
             // S9: before the write, whatever runs under the channel's handle is aborted (an app animation too).
-            if (native is VisualElement element) AnimationDriver.Abort(element, channel);
-            else if (running?.Animatable is { } animatable) AnimationDriver.Abort(animatable, channel);
+            if (native is VisualElement element) AbortHandle(element, channel, compiled is null ? node : null);
+            else if (running?.Animatable is { } animatable) AbortHandle(animatable, channel);
 
             if (compiled is null)
             {
@@ -358,14 +358,50 @@ public sealed partial class ReactorRoot
     /// </summary>
     private void StartTween(Tween tween)
     {
-        var host = tween.Host;
-        var node = host.Node;
         var state = tween.State;
-        var native = node.Native!;
         state.Current = tween;
         state.Generation = tween.Id;
         state.Phase = TweenPhase.Starting;
         state.Owner = tween.Owner;
+        if (AnimationDriver.InCallback)
+        {
+            // R-1: no start from inside a MAUI callback (C17 (a)). The start value shows now, in this turn (a Controls
+            // view's is written after the handler's target; a direct view's override is set already); MAUI's Animate
+            // runs once the callback has unwound, unless the generation was superseded or torn down meanwhile.
+            if (tween.Host.Node.Native is VisualElement)
+            {
+                try
+                {
+                    Write(tween, tween.From);
+                    tween.LastWritten = tween.From;
+                }
+                catch (Exception ex)
+                {
+                    Fail(tween, ex, inWrite: true);
+                    return;
+                }
+            }
+            Enqueue(() =>
+            {
+                if (tween.Settled) return;
+                if (!tween.IsCurrent || tween.Aborting != SettleReason.None)
+                {
+                    Settle(tween, tween.Aborting != SettleReason.None ? tween.Aborting : SettleReason.Superseded);
+                    return;
+                }
+                StartTweenNow(tween);
+            });
+            return;
+        }
+        StartTweenNow(tween);
+    }
+
+    private void StartTweenNow(Tween tween)
+    {
+        var host = tween.Host;
+        var node = host.Node;
+        var state = tween.State;
+        var native = node.Native!;
         var manager = AnimationDriver.ManagerFor(native);
         var animatable = native as Microsoft.Maui.Controls.IAnimatable ?? host.Token;
         tween.Animatable = animatable;
@@ -468,6 +504,28 @@ public sealed partial class ReactorRoot
         var native = tween.Host.Node.Native;
         if (native is null) return;
         _echo.WriteSuppressed(native, (tween, value), static (target, s) => AnimationDriver.Write(target, s.tween.Channel, s.value, s.tween.Id));
+    }
+
+    /// <summary>
+    /// Aborts whatever runs under a channel's handle (S9 and the rest). Inside a MAUI callback it is queued until the
+    /// callback unwinds (R-1); <paramref name="reassert"/>, a Controls host whose declared value was just written at once,
+    /// gets that value written again after the queued abort, in case the aborted animation ticked over it meanwhile.
+    /// </summary>
+    private void AbortHandle(Microsoft.Maui.Controls.IAnimatable animatable, AnimChannel channel, Node? reassert = null)
+    {
+        if (!AnimationDriver.InCallback)
+        {
+            AnimationDriver.Abort(animatable, channel);
+            return;
+        }
+        Enqueue(() =>
+        {
+            AnimationDriver.Abort(animatable, channel);
+            if (reassert is { Unmounted: false, Exiting: false, Native: VisualElement native }
+                && reassert.Anim?.Get(channel)?.Current is not { Settled: false })
+                _echo.WriteSuppressed(native, (channel, Effective(ModifiersOf(reassert.Applied ?? reassert.Element), channel)),
+                    static (target, s) => AnimationDriver.Write(target, s.channel, s.Item2, 0));
+        });
     }
 
     private void WriteGuarded(Tween tween, ChannelValue value)
@@ -684,7 +742,7 @@ public sealed partial class ReactorRoot
             tween.Aborting = SettleReason.Teardown;
             try
             {
-                if (tween.Animatable is { } animatable) AnimationDriver.Abort(animatable, tween.Channel);
+                if (tween.Animatable is { } animatable) node.Root.AbortHandle(animatable, tween.Channel);
             }
             catch (Exception ex)
             {
@@ -938,8 +996,8 @@ public sealed partial class ReactorRoot
         foreach (var tween in tweens)
         {
             var native = tween.Host.Node.Native!;
-            if (native is VisualElement element) AnimationDriver.Abort(element, tween.Channel);
-            else if (tween.Host.Get(tween.Channel)?.Current?.Animatable is { } previous) AnimationDriver.Abort(previous, tween.Channel);
+            if (native is VisualElement element) AbortHandle(element, tween.Channel);
+            else if (tween.Host.Get(tween.Channel)?.Current?.Animatable is { } previous) AbortHandle(previous, tween.Channel);
             if (tween.Curve.Immediate)
             {
                 tween.State.Current = tween;
@@ -1146,12 +1204,12 @@ public sealed partial class ReactorRoot
                     {
                         tween.Aborting = SettleReason.Cancelled;
                         Settle(tween, SettleReason.Cancelled);
-                        if (tween.Animatable is { } animatable && node.Native is DirectView) AnimationDriver.Abort(animatable, tween.Channel);
+                        if (tween.Animatable is { } animatable && node.Native is DirectView) AbortHandle(animatable, tween.Channel);
                     }
                 }
                 // Animations the app started through a ref leave no Reactor trace: all four handles are aborted.
                 if (node.Native is VisualElement element)
-                    foreach (var channel in Channels) AnimationDriver.Abort(element, channel);
+                    foreach (var channel in Channels) AbortHandle(element, channel);
             }
             foreach (var child in node.Children) Walk(child);
         }

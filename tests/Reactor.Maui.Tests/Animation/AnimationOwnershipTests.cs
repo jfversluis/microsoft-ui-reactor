@@ -618,8 +618,10 @@ public sealed class AnimationOwnershipTests
         }
     }
 
-    [Fact]
-    public void C17a_AThemePassRetargetingTheSameChannelFromItsFinalWrite_StartsAfterUnwinding_AndCompletes()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void C17a_AThemePassRetargetingTheSameChannelFromItsFinalWrite_StartsAfterUnwinding_AndCompletes(bool appRenders)
     {
         var source = ThemeSource.ForTests(AppTheme.Light);
         try
@@ -632,6 +634,7 @@ public sealed class AnimationOwnershipTests
             var first = h.Current(x, AnimChannel.Opacity)!;
             var announced = false;
             Tween? insideCallback = null;
+            var startedInside = false;
             // App code on the pass's final write announces the theme back: the retarget of the same channel and handle
             // must wait for MAUI's final callback to unwind, or MAUI deletes its entry (C17 (a)).
             x.PropertyChanged += (_, e) =>
@@ -640,12 +643,17 @@ public sealed class AnimationOwnershipTests
                 {
                     announced = true;
                     source.Announce(AppTheme.Light);
+                    // The app also renders from there: the commit's transaction exit must not run the pass inside the callback.
+                    if (appRenders) h.Render(VStack(Label("x").AutomationId("x").Themed(LookProperties.View.Opacity, 1.0, 0.5).Animate(Curve.Linear(160))));
                     insideCallback = h.Current(x, AnimChannel.Opacity);
+                    startedInside = !ReferenceEquals(first, insideCallback) && insideCallback?.Animatable is not null;
                 }
             };
             h.Run(176);
             Assert.True(announced);
-            Assert.Same(first, insideCallback);
+            // Inside the callback no MAUI animation was started: either nothing was planned yet (the pass waits), or the
+            // app's commit planned the generation and its start is queued (R-1).
+            Assert.False(startedInside, "a start ran inside MAUI's callback");
             var second = h.Current(x, AnimChannel.Opacity)!;
             Assert.NotSame(first, second);
             Assert.True(x.AnimationIsRunning("FadeToAsync"));
@@ -657,6 +665,43 @@ public sealed class AnimationOwnershipTests
         {
             ThemeSource.ForTests(AppTheme.Light);
         }
+    }
+
+    [Fact]
+    public void AnAbortRequestedInsideACallback_IsQueued_AndTheDeclaredValueIsWrittenAgainAfterIt()
+    {
+        using var h = new AnimationHarness();
+        Element Tree(double opacity, double scale) => VStack(Label("x").AutomationId("x").Opacity(opacity).Scale(scale).Animate(Curve.Linear(160), AnimateProperty.Opacity));
+        h.Render(Tree(1, 1));
+        var x = (VisualElement)h.Find<IView>("x");
+        h.Render(Tree(0, 1));
+        // The app's scale animation ticks after Reactor's opacity tween in each frame (added later).
+        h.AppAnimate(x, "ScaleToAsync", v => x.Scale = 1 + v, 1000);
+        var abortsInside = 0;
+        var aborts = 0;
+        Microsoft.UI.Reactor.Maui.Animation.AnimationDriver.Aborted = (_, channel) =>
+        {
+            if (channel != AnimChannel.Scale) return;
+            aborts++;
+            if (Microsoft.UI.Reactor.Maui.Animation.AnimationDriver.InCallback) abortsInside++;
+        };
+        var rendered = false;
+        // On the opacity tween's final write, the app declares scale 0.5 (immediate): S9's abort of the app's animation
+        // is queued until MAUI's callback unwinds (R-1), and the app's tick in the same frame lands over the handler's write.
+        x.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(VisualElement.Opacity) && x.Opacity == 0 && !rendered)
+            {
+                rendered = true;
+                h.Render(Tree(0, 0.5));
+            }
+        };
+        h.Run(176);
+        Assert.True(rendered);
+        Assert.Equal(0, abortsInside);
+        Assert.Equal(1, aborts);
+        Assert.False(x.AnimationIsRunning("ScaleToAsync"));
+        Assert.Equal(0.5, x.Scale, 9);
     }
 
     [Theory]

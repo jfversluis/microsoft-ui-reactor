@@ -348,6 +348,35 @@ public sealed class AnimationPresentationTests
     }
 
     [Fact]
+    public void WorkTheActionLeftRunning_SeesNoScopeOnceItCloses()
+    {
+        using var h = new AnimationHarness();
+        h.Render(Component<Two>());
+        using var gate = new ManualResetEventSlim();
+        Thread? late = null;
+        var seen = new List<bool>();
+        // The thread starts inside the scope (the context flows to it) and changes state only after the scope closed.
+        AnimationScope.WithAnimation(Curve.Linear(1000), () =>
+        {
+            late = new Thread(() =>
+            {
+                lock (seen) seen.Add(AnimationScope.HasScope);
+                gate.Wait();
+                lock (seen) seen.Add(AnimationScope.HasScope);
+                Two.SetA!(0);
+            });
+            late.Start();
+            SpinWait.SpinUntil(() => { lock (seen) return seen.Count == 1; }, 1000);
+        });
+        gate.Set();
+        late!.Join();
+        h.Drain();
+        Assert.Equal([true, false], seen);
+        // Its change took a's own .Animate (160 ms), not the closed scope's 1000 ms.
+        Assert.Equal(160u, h.Current(h.Find<IView>("a"), AnimChannel.Opacity)!.Curve.LengthMs);
+    }
+
+    [Fact]
     public void ABatch_OneRootUnmountsBeforeCommitting_WaitsForTheOther()
     {
         using var a = new AnimationHarness();
