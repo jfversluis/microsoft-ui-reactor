@@ -8,6 +8,7 @@ public static class MauiProgram
         MauiApp.CreateBuilder()
             .UseMauiApp<App>()
             .UseReactorDirectViews()
+            .ConfigureFonts(fonts => fonts.AddFont("OpenSans-Regular.ttf", "OpenSansRegular"))
             .Build();
 }
 

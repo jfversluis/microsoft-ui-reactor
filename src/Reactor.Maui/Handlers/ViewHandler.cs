@@ -111,8 +111,8 @@ internal static class Props
     public static View AsView(object native) =>
         native as View ?? Wrappers.GetValue((IView)native, static view =>
         {
-            var wrapper = new DirectViewHost { view };
-            if (view is Direct.DirectView direct) direct.AttachToControlsParent(wrapper);
+            var wrapper = DirectViewHost.Create();
+            Direct.BridgeTopology.SyncLayout(wrapper, [view]);
             return wrapper;
         });
 }
@@ -246,12 +246,19 @@ internal static class ViewApplier
 }
 
 /// <summary>
-/// The Grid that hosts a direct view in a Controls slot. Controls layouts list only Controls
-/// elements as visual children; this one lists the direct view too, so visual-tree tools see it.
+/// The Grid that hosts a direct view in a Controls-only slot (page, scroll view or border content). A stock Grid in
+/// enumeration: its logical child is the direct view's bridge, which represents the view (spec 071 §2.11.1 rule 3).
+/// Plain MAUI has no node here, so app styles never reach it (rule 11).
 /// </summary>
-internal sealed class DirectViewHost : Grid, IVisualTreeElement
+internal sealed class DirectViewHost : Grid
 {
-    IReadOnlyList<IVisualTreeElement> IVisualTreeElement.GetVisualChildren() => [.. Children.OfType<IVisualTreeElement>()];
+    private DirectViewHost() => Resources = Direct.StyleShields.NodeDictionary(typeof(DirectViewHost));
+
+    public static DirectViewHost Create()
+    {
+        Direct.StyleShields.EnsureConstructorShield(typeof(DirectViewHost));
+        return new DirectViewHost();
+    }
 }
 
 /// <summary>What happens to a view once Reactor has removed it.</summary>

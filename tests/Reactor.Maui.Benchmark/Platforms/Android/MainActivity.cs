@@ -9,9 +9,10 @@ public class MainActivity : MauiAppCompatActivity
 {
     protected override void OnCreate(Bundle? savedInstanceState)
     {
-        // `adb shell am start -e REACTOR_BENCH_MODE anchor` (run.sh passes it on).
-        if (Intent?.GetStringExtra("REACTOR_BENCH_MODE") is { Length: > 0 } mode)
-            System.Environment.SetEnvironmentVariable("REACTOR_BENCH_MODE", mode);
+        // `adb shell am start -e REACTOR_BENCH_MODE anchor` (run.sh passes every REACTOR_BENCH_* setting on).
+        foreach (var name in new[] { "REACTOR_BENCH_MODE", "REACTOR_BENCH_WARMUP", "REACTOR_BENCH_MEASURED", "REACTOR_BENCH_SHORT_REPEAT", "REACTOR_BENCH_INJECT_NS", "REACTOR_BENCH_INJECT_BYTES", "REACTOR_BENCH_PREFIX" })
+            if (Intent?.GetStringExtra(name) is { Length: > 0 } value)
+                System.Environment.SetEnvironmentVariable(name, value);
         base.OnCreate(savedInstanceState);
     }
 }

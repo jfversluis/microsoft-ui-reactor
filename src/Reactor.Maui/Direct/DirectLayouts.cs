@@ -2,7 +2,6 @@ using System.Collections;
 using Microsoft.Maui.Graphics;
 using Microsoft.Maui.Handlers;
 using Microsoft.Maui.Layouts;
-using ControlsElement = Microsoft.Maui.Controls.Element;
 
 namespace Microsoft.UI.Reactor.Maui.Direct;
 
@@ -95,14 +94,8 @@ public abstract class DirectLayout : DirectView, Microsoft.Maui.ILayout, IList<I
     public IEnumerator<IView> GetEnumerator() => _children.GetEnumerator();
     IEnumerator IEnumerable.GetEnumerator() => _children.GetEnumerator();
 
-    internal override void SetControlsAnchor(ControlsElement anchor)
-    {
-        base.SetControlsAnchor(anchor);
-        foreach (var child in _children) AnchorChild(child, anchor);
-    }
-
-    // A Controls child's Parent stays the Controls anchor (styles and resources); its visual parent,
-    // which scrolling to it needs (spec 070 §2.6.1), is recorded here.
+    // A Controls child's Parent is this layout's bridge (styles, resources, enabling); its visual parent, which
+    // scrolling to it needs (spec 070 §2.6.1), is recorded here.
     private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<IView, DirectLayout> VisualParents = new();
 
     /// <summary>The direct layout a Controls view was attached to, or <see langword="null"/>.</summary>
@@ -111,22 +104,7 @@ public abstract class DirectLayout : DirectView, Microsoft.Maui.ILayout, IList<I
     private void Attach(IView child)
     {
         if (child is not DirectView) VisualParents.AddOrUpdate(child, this);
-        if (child is DirectView direct) direct.Parent = this;
-        if (ControlsAnchor is { } anchor) AnchorChild(child, anchor);
-    }
-
-    private static void AnchorChild(IView child, ControlsElement anchor)
-    {
-        switch (child)
-        {
-            // A Controls view needs a logical parent for implicit styles, resources and theme.
-            case ControlsElement element when element.Parent is null || element.Parent == anchor:
-                element.Parent = anchor;
-                break;
-            case DirectLayout layout:
-                foreach (var grandchild in layout) AnchorChild(grandchild, anchor);
-                break;
-        }
+        BridgeTopology.Attached(this, child);
     }
 
     private void Detach(IView child)
@@ -134,8 +112,7 @@ public abstract class DirectLayout : DirectView, Microsoft.Maui.ILayout, IList<I
         // Only while it still names this layout: a child moved to another layout in the same pass
         // may have been attached there first.
         if (VisualParents.TryGetValue(child, out var owner) && ReferenceEquals(owner, this)) VisualParents.Remove(child);
-        if (child is DirectView direct && direct.Parent == this) direct.Parent = null;
-        if (child is ControlsElement element && element.Parent is not null && element.Parent == ControlsAnchor) element.Parent = null;
+        BridgeTopology.Detached(this, child);
     }
 
     private void Notify(string action, int index, IView child)

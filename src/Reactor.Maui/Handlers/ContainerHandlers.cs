@@ -25,38 +25,25 @@ internal abstract class LayoutHandler<TElement, TLayout> : ViewHandler<TElement,
 
     public sealed override IChildrenStrategy<TElement, TLayout> Children { get; } = new LayoutChildren();
 
-    // Direct views added to a Controls layout take it as the logical parent of the Controls views
-    // inside them, so styles and resources still reach those.
+    // A direct child's slot in the layout's logical children holds its bridge (spec 071 §2.11.1).
     private sealed class LayoutChildren : IChildrenStrategy<TElement, TLayout>
     {
-        private readonly IChildrenStrategy<TElement, TLayout> _list =
-            ChildrenStrategy.List<TElement, TLayout, IView>(static e => e.Children, static layout => layout);
-
         public IReadOnlyList<Element?> GetChildren(TElement element) => element.Children;
 
-        public void Sync(TLayout control, IReadOnlyList<object> natives)
-        {
-            _list.Sync(control, natives);
-            foreach (var native in natives)
-                if (native is Direct.DirectView direct) direct.AttachToControlsParent(control);
-        }
+        public void Sync(TLayout control, IReadOnlyList<object> natives) => Direct.BridgeTopology.SyncLayout(control, natives);
     }
 }
 
 internal sealed class VStackHandler : LayoutHandler<VStackElement, VerticalStackLayout>
 {
-    protected override void ApplyLayout(VerticalStackLayout view, VStackElement? previous, VStackElement next)
-    {
-        if (view.Spacing != next.Spacing) view.Spacing = next.Spacing;
-    }
+    protected override void ApplyLayout(VerticalStackLayout view, VStackElement? previous, VStackElement next) =>
+        Spacings.Write(view, StackBase.SpacingProperty, previous is null ? null : previous.HasSpacing ? previous.Spacing : null, next.HasSpacing ? next.Spacing : null);
 }
 
 internal sealed class HStackHandler : LayoutHandler<HStackElement, HorizontalStackLayout>
 {
-    protected override void ApplyLayout(HorizontalStackLayout view, HStackElement? previous, HStackElement next)
-    {
-        if (view.Spacing != next.Spacing) view.Spacing = next.Spacing;
-    }
+    protected override void ApplyLayout(HorizontalStackLayout view, HStackElement? previous, HStackElement next) =>
+        Spacings.Write(view, StackBase.SpacingProperty, previous is null ? null : previous.HasSpacing ? previous.Spacing : null, next.HasSpacing ? next.Spacing : null);
 }
 
 internal sealed class GridHandler : LayoutHandler<GridElement, MauiGrid>
@@ -73,8 +60,24 @@ internal sealed class GridHandler : LayoutHandler<GridElement, MauiGrid>
             view.ColumnDefinitions.Clear();
             foreach (var length in GridLengths.Parse(next.Columns)) view.ColumnDefinitions.Add(new ColumnDefinition(length));
         }
-        if (view.RowSpacing != next.RowSpacing) view.RowSpacing = next.RowSpacing;
-        if (view.ColumnSpacing != next.ColumnSpacing) view.ColumnSpacing = next.ColumnSpacing;
+        Spacings.Write(view, MauiGrid.RowSpacingProperty, previous is null ? null : previous.HasRowSpacing ? previous.RowSpacing : null, next.HasRowSpacing ? next.RowSpacing : null);
+        Spacings.Write(view, MauiGrid.ColumnSpacingProperty, previous is null ? null : previous.HasColumnSpacing ? previous.ColumnSpacing : null, next.HasColumnSpacing ? next.ColumnSpacing : null);
+    }
+}
+
+/// <summary>
+/// A layout spacing (spec 071 §2.4): a present value is written, an unset one cleared, so MAUI's default or the app's
+/// XAML style shows (§2.7 rule 7) — the same rule as every other look property's <c>null</c>.
+/// </summary>
+internal static class Spacings
+{
+    public static void Write(BindableObject view, BindableProperty property, double? previous, double? next)
+    {
+        if (next is { } value)
+        {
+            if (previous != value || (double)view.GetValue(property) != value) view.SetValue(property, value);
+        }
+        else if (previous is not null) view.ClearValue(property);
     }
 }
 

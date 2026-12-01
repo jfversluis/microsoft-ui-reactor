@@ -7,6 +7,8 @@
 #
 # REACTOR_DEVICE_TEST_FILTER=<substring>[|<substring>...] runs only matching fixtures (and on-demand ones it names).
 # REACTOR_HOST_GESTURES=1 (iOS) tells fixtures that host-gestures.py is performing their REACTOR-GESTURE drags.
+# REACTOR_HOST_APPEARANCE=1 (iOS simulator, Android) answers a fixture's REACTOR-LOOK-TOGGLE-SYSTEM <dark|light> by
+# setting the device's system appearance (Theme_SystemAppearance, Theme_ForcedTheme); without it they skip.
 # On Android, a fixture that logs REACTOR-KEY-BACK gets a real back key (adb shell input keyevent 4):
 # an app can't inject key events into itself.
 # The TAP report is written to artifacts/device-tests/<platform>.tap.
@@ -55,6 +57,24 @@ case "$platform" in
     dotnet build "$project" -f net11.0-ios -r "iossimulator-$arch" -c Debug
     app="$(ls -d "$here"/bin/Debug/net11.0-ios/iossimulator-"$arch"/*.app | head -1)"
     xcrun simctl install "$device" "$app"
+    rm -f "$out/ios.log"
+    if [[ -n "${REACTOR_HOST_APPEARANCE:-}" ]]; then
+      # Follows the console log and answers each appearance request once, in order.
+      (
+        answered=0
+        for _ in $(seq 1 "$timeout_seconds"); do
+          sleep 0.3
+          [[ -f "$out/ios.log" ]] || continue
+          targets="$(grep -oE "REACTOR-LOOK-TOGGLE-SYSTEM (dark|light)" "$out/ios.log" | awk '{print $2}' || true)"
+          count="$(printf '%s\n' "$targets" | grep -c . || true)"
+          while (( answered < count )); do
+            answered=$((answered + 1))
+            xcrun simctl ui "$device" appearance "$(printf '%s\n' "$targets" | sed -n "${answered}p")"
+          done
+          grep -q "$done_marker" "$out/ios.log" && break
+        done
+      ) &
+    fi
     SIMCTL_CHILD_REACTOR_DEVICE_TEST_FILTER="${REACTOR_DEVICE_TEST_FILTER:-}" SIMCTL_CHILD_REACTOR_HOST_GESTURES="${REACTOR_HOST_GESTURES:-}" \
       with_timeout xcrun simctl launch --console-pty --terminate-running-process "$device" "$app_id" > "$out/ios.log" 2>&1 || true
     extract_tap < "$out/ios.log" > "$tap"
@@ -95,6 +115,7 @@ case "$platform" in
     request='^I/DOTNET[[:space:]]*\([[:space:]]*[0-9]+\):[[:space:]]'
     gesture_re="${request}REACTOR-GESTURE ([0-9]{1,6}) (-?[0-9]{1,5}) (-?[0-9]{1,5}) (-?[0-9]{1,5}) ([0-9]{1,5}) ([0-9]{1,5})\$"
     key_back_re="${request}REACTOR-KEY-BACK [0-9]{1,6}\$"
+    appearance_re="${request}REACTOR-LOOK-TOGGLE-SYSTEM (dark|light)\$"
     to_front_re="${request}REACTOR-BRING-TO-FRONT\$"
     # A decimal integer the regex already matched (an optional minus and digits), without octal surprises.
     int_of() { local v="$1" sign=1; [[ "$v" == -* ]] && { sign=-1; v="${v#-}"; }; echo $((sign * 10#$v)); }
@@ -122,6 +143,8 @@ case "$platform" in
         break
       elif [[ "$line" =~ $key_back_re ]]; then
         "${adb_cmd[@]}" shell input keyevent 4
+      elif [[ -n "${REACTOR_HOST_APPEARANCE:-}" && "$line" =~ $appearance_re ]]; then
+        if [[ "${BASH_REMATCH[1]}" == dark ]]; then "${adb_cmd[@]}" shell cmd uimode night yes > /dev/null; else "${adb_cmd[@]}" shell cmd uimode night no > /dev/null; fi
       elif [[ "$line" =~ $to_front_re ]]; then
         "${adb_cmd[@]}" shell am start -n "$activity" > /dev/null
       elif [[ "$line" =~ $gesture_re ]]; then

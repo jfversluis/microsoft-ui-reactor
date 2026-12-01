@@ -1,4 +1,6 @@
 using Microsoft.UI.Reactor.Core;
+using Microsoft.UI.Reactor.Maui;
+using Microsoft.UI.Reactor.Maui.Direct;
 
 namespace Microsoft.UI.Reactor.Hosting;
 
@@ -36,8 +38,27 @@ public sealed class ReactorRoot
     // been synchronized (see ReleaseRemoved).
     private List<object>? _removed;
     private Node? _root;
+
+    // The error that escaped FailRoot (rethrown with no UnhandledException handler, or thrown by the handler) until the
+    // next Render: a routing catch further out
+    // lets it pass instead of routing it again from a node the failure unmounted, whose liveness guard would drop it.
+    private Exception? _rethrown;
     private object? _rootNative;
     private bool _flushScheduled;
+
+    // The theme transaction (spec 071 §2.6), held by the top root for its whole tree, child roots included.
+    private int _transactionDepth;
+    private long _appliedGeneration;
+    private long _pendingGeneration;
+    private ThemeSource? _themeSource;
+    private readonly HashSet<Node> _themed = [];
+    private readonly HashSet<Node> _pendingInputs = [];
+    // Hosts registered with Android's default resolver (§2.9), in mount order, repaired by each theme pass (a list and a
+    // node flag rather than a set: a registration costs a list slot, premise 6 (i)). An unmounted one is dropped by the
+    // next theme pass, or in place once released hosts outnumber live ones, so a root that mounts and unmounts with no
+    // theme change neither grows the list nor keeps unmounted views alive.
+    private List<Node> _defaultHosts = [];
+    private int _releasedDefaultHosts;
 
     /// <summary>For a child root, the node that created it: context lookups and errors continue there.</summary>
     internal Node? ContextParent { get; private init; }
@@ -68,12 +89,27 @@ public sealed class ReactorRoot
     public void Render(Element? element)
     {
         EnsureAccess();
+        _rethrown = null;
+        SubscribeToTheme();
+        EnterTransaction();
+        try
+        {
+            RenderCore(element);
+        }
+        finally
+        {
+            ExitTransaction();
+        }
+    }
+
+    private void RenderCore(Element? element)
+    {
         var next = element ?? EmptyElement.Instance;
         try
         {
             if (_root is not null && CanUpdateInPlace(_root.Element, next))
             {
-                Update(_root, next);
+                if (Update(_root, next) is { } replacement) _root = replacement;
             }
             else
             {
@@ -99,14 +135,28 @@ public sealed class ReactorRoot
     public void Unmount()
     {
         EnsureAccess();
+        if (ContextParent is null && _themeSource is { } source)
+        {
+            source.Unsubscribe(this);
+            _themeSource = null;
+            _themed.Clear();
+        }
         if (_root is null) return;
         var root = _root;
         _root = null;
         var errors = new List<Exception>();
-        NoteRemoved(root);
-        Unmount(root, errors);
-        SyncRoot();
-        ReleaseRemoved();
+        EnterTransaction();
+        try
+        {
+            NoteRemoved(root);
+            Unmount(root, errors);
+            SyncRoot();
+            ReleaseRemoved();
+        }
+        finally
+        {
+            ExitTransaction();
+        }
         Report(errors);
     }
 
@@ -140,6 +190,8 @@ public sealed class ReactorRoot
 
     // Posted, like child-root errors, so it never runs inside the handler code that reported it.
     internal void ReportHandlerError(Node node, Exception error) => _scheduler.Post(() => HandleChildError(node, error));
+
+    private bool Rethrown(Exception error) => _rethrown is { } rethrown && ReferenceEquals(rethrown, error);
 
     /// <summary>
     /// Routes an error from <paramref name="origin"/> to the nearest boundary above it. Ignored once
@@ -226,6 +278,19 @@ public sealed class ReactorRoot
     /// an intermediate state (one component shown before its sibling is hidden) may not be valid for its host.
     /// </summary>
     private void Commit(HashSet<Node> hostsToSync, bool syncRoot)
+    {
+        EnterTransaction();
+        try
+        {
+            CommitCore(hostsToSync, syncRoot);
+        }
+        finally
+        {
+            ExitTransaction();
+        }
+    }
+
+    private void CommitCore(HashSet<Node> hostsToSync, bool syncRoot)
     {
         try
         {
@@ -330,8 +395,14 @@ public sealed class ReactorRoot
             case NodeKind.Func or NodeKind.Memo:
                 node.Context = new RenderContext();
                 break;
+            case NodeKind.Styles:
+                node.Scope = new StyleScope(node.NearestScope?.Scope);
+                node.Scope.Resolve(((StylesElement)element).Styles);
+                node.Scope.Outer?.Inner.Add(node.Scope);
+                break;
             case NodeKind.Host:
                 node.Handler = _registry.Get(element.GetType());
+                node.NearestScope?.Scope!.Join(node);
                 break;
         }
 
@@ -349,6 +420,10 @@ public sealed class ReactorRoot
 
                 case NodeKind.Boundary:
                     ReconcileBoundary(node);
+                    break;
+
+                case NodeKind.Styles:
+                    ReconcileChildren(node, [((StylesElement)element).Child]);
                     break;
 
                 case NodeKind.Component:
@@ -369,7 +444,16 @@ public sealed class ReactorRoot
                     break;
 
                 case NodeKind.Host:
-                    node.Native = node.Handler!.Mount(node, _echo);
+                    bool? backend = node.Handler!.HasBackendChoice ? node.DirectBackend = EnvelopeDirect(node, element) : null;
+                    node.Native = node.Handler.Mount(node, _echo, Project(node, element), backend);
+                    AfterApplied(node);
+                    if (node.Applied is TextViewElement { FontFamily: { } family } text) FontEvidence.Check(family, text.FontAttributes ?? FontAttributes.None, node.Native);
+                    if (AndroidDefaults.Current is { } defaults && AndroidDefaults.KeysFor(node.Native).Count > 0)
+                    {
+                        defaults.Register(node);
+                        node.DefaultsRegistered = true;
+                        TopRoot._defaultHosts.Add(node);
+                    }
                     ReconcileChildren(node, node.Handler.GetChildren(element));
                     SyncHost(node);
                     BindRef(node);
@@ -389,10 +473,14 @@ public sealed class ReactorRoot
         return node;
     }
 
-    private void Update(Node node, Element next)
+    /// <summary>Updates <paramref name="node"/> to <paramref name="next"/>; returns the node that replaced it, if any (§2.11).</summary>
+    private Node? Update(Node node, Element next)
     {
         var previous = node.Element;
-        if (ReferenceEquals(previous, next) && !node.Dirty) return;
+        if (ReferenceEquals(previous, next) && !node.Dirty) return null;
+        // Routing (F4): a declaration whose eligibility envelope no longer fits the mounted backend replaces the host.
+        if (node.Kind == NodeKind.Host && node.Handler!.HasBackendChoice && EnvelopeDirect(node, next) != node.DirectBackend)
+            return Replace(node, next);
         node.Element = next;
 
         switch (node.Kind)
@@ -409,6 +497,14 @@ public sealed class ReactorRoot
                 // A parent re-render retries the child.
                 node.Error = null;
                 ReconcileBoundary(node);
+                break;
+
+            case NodeKind.Styles:
+                // Restyle first: members the descent below updates then diff from the restyled applied element.
+                // Styles equal by value (built again inside a render) restyle nothing (§2.7 rule 3).
+                if (!((StylesElement)previous).Styles.Equals(((StylesElement)next).Styles))
+                    Restyle(node.Scope!, ((StylesElement)next).Styles);
+                ReconcileChildren(node, [((StylesElement)next).Child]);
                 break;
 
             case NodeKind.Component:
@@ -433,12 +529,22 @@ public sealed class ReactorRoot
                 break;
 
             case NodeKind.Host:
-                node.Handler!.Update(node, _echo, previous, next, node.Native!);
+                var previousApplied = node.Applied ?? previous;
+                var (wasEnabled, wasTransparent) = (node.EffectiveEnabled, node.EffectiveTransparent);
+                node.Handler!.Update(node, _echo, previousApplied, Project(node, next), node.Native!);
+                AfterApplied(node);
+                if (node.Applied is TextViewElement { FontFamily: { } family } text
+                    && (previousApplied is not TextViewElement before || before.FontFamily != family || before.FontAttributes != text.FontAttributes))
+                    FontEvidence.Check(family, text.FontAttributes ?? FontAttributes.None, node.Native!);
                 ReconcileChildren(node, node.Handler.GetChildren(next));
                 SyncHost(node);
                 BindRef(node);
+                // Descendants beneath skipped components weren't reached by the descent (§2.8 rule 8).
+                if (node.NativeIsDirect && (wasEnabled != node.EffectiveEnabled || wasTransparent != node.EffectiveTransparent))
+                    PropagateEnabling(node);
                 break;
         }
+        return null;
     }
 
     private void UpdateProvider(Node node, ContextProviderElement previous, ContextProviderElement next)
@@ -708,9 +814,9 @@ public sealed class ReactorRoot
 
         public Node? UpdateChildTracked(Element oldElement, Element newElement, Node control, Action requestRerender, out bool unmountedByUpdate)
         {
-            unmountedByUpdate = false;
-            root.Update(control, newElement);
-            return null;
+            var replacement = root.Update(control, newElement);
+            unmountedByUpdate = replacement is not null;
+            return replacement;
         }
 
         public void UnmountChild(Node control)
@@ -797,6 +903,7 @@ public sealed class ReactorRoot
         GroupElement => NodeKind.Group,
         ContextProviderElement => NodeKind.Provider,
         ErrorBoundaryElement => NodeKind.Boundary,
+        StylesElement => NodeKind.Styles,
         ComponentElement => NodeKind.Component,
         FuncElement => NodeKind.Func,
         MemoElement => NodeKind.Memo,
@@ -820,6 +927,23 @@ public sealed class ReactorRoot
         foreach (var child in node.Children) Unmount(child, errors);
 
         node.HookContext?.RunCleanupsIsolated(errors.Add);
+        if (node.ThemeEnrolled)
+        {
+            node.Root.TopRoot._themed.Remove(node);
+            node.ThemeEnrolled = false;
+        }
+        if (node.Kind == NodeKind.Host)
+        {
+            node.NearestScope?.Scope!.Leave(node);
+            ReleaseEnabling(node);
+            if (node.DefaultsRegistered)
+            {
+                node.DefaultsRegistered = false;
+                AndroidDefaults.Current?.Unregister(node);
+                node.Root.TopRoot.ReleaseDefaultHost();
+            }
+        }
+        else if (node.Kind == NodeKind.Styles) node.Scope!.Outer?.Inner.Remove(node.Scope);
         if (node.Subscriptions is { } subscriptions)
             foreach (var provider in subscriptions) provider.Subscribers?.Remove(node);
         ReleaseRef(node);
@@ -952,6 +1076,8 @@ public sealed class ReactorRoot
     /// <summary>An error escaped every boundary: unmount the whole tree, then report it.</summary>
     private void FailRoot(Exception error)
     {
+        // Already escaped this root (rethrown, or thrown by its handler): let it go on, not fail the root again.
+        if (Rethrown(error)) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(error).Throw();
         _dirty.Clear();
         _effectQueue.Clear();
         _restoreQueue.Clear();
@@ -973,8 +1099,23 @@ public sealed class ReactorRoot
         ReleaseRemoved();
 
         var reported = teardownErrors.Count == 0 ? error : new AggregateException(error.Message, [error, .. teardownErrors]);
-        if (UnhandledException is { } handler) handler(reported);
-        else System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(reported).Throw();
+        if (UnhandledException is { } handler)
+        {
+            try
+            {
+                handler(reported);
+            }
+            catch (Exception escaped)
+            {
+                _rethrown = escaped;
+                throw;
+            }
+        }
+        else
+        {
+            _rethrown = reported;
+            System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(reported).Throw();
+        }
     }
 
     private void Wire(Node node)
@@ -1051,7 +1192,8 @@ public sealed class ReactorRoot
             try
             {
                 // Updating with the same element on both sides re-asserts only values the control drifted from.
-                node.Handler!.Update(node, _echo, node.Element, node.Element, node.Native!);
+                var applied = node.Applied ?? node.Element;
+                node.Handler!.Update(node, _echo, applied, applied, node.Native!);
             }
             catch (Exception ex)
             {
@@ -1114,6 +1256,683 @@ public sealed class ReactorRoot
         && a.Key == b.Key
         && (a is not ComponentElement ca || ca.ComponentType == ((ComponentElement)b).ComponentType)
         && (a is not ContextProviderElement pa || ReferenceEquals(pa.Context, ((ContextProviderElement)b).Context));
+
+    // ── Theme (spec 071 §2.5, §2.6) ─────────────────────────────────────────
+
+    private void SubscribeToTheme()
+    {
+        if (ContextParent is not null || _themeSource is not null) return;
+        AndroidDefaults.EnsureStarted();
+        var source = ThemeSource.Current;
+        source.EnsureApplication();
+        source.Subscribe(this);
+        _themeSource = source;
+        _appliedGeneration = _pendingGeneration = source.Read().Generation;
+    }
+
+    /// <summary>
+    /// The window this root's tree is shown in, for the divergence diagnostic (§2.5 rule 5); set by the hosts.
+    /// Without one no check is scheduled.
+    /// </summary>
+    internal IThemeProbe? ThemeProbe { get; set; }
+
+    /// <summary>The root node; for tests.</summary>
+    internal Node? RootNodeForTests => _root;
+
+    // The source this tree subscribed to; the app's current one before the first render.
+    private ThemeSource Theme => TopRoot._themeSource ?? ThemeSource.Current;
+
+    // The benchmark's test switch (spec 071 §2.14 premise 6): extra work and allocation in every projection, so the
+    // performance gate's power can be shown. Set only by the benchmark, through InternalsVisibleTo, before it renders;
+    // zero in every app, and nothing an app's configuration or environment reaches.
+    private static long s_injectedTicks;
+    private static int s_injectedBytes;
+    private static bool s_injected;
+
+    private const long MaxInjectedNanoseconds = 1_000_000;
+    private const int MaxInjectedBytes = 64 * 1024;
+
+    /// <summary>Sets the benchmark's injected projection cost, clamped to 1 ms and 64 KiB per projection.</summary>
+    internal static void InjectProjectionCost(long nanoseconds, int bytes)
+    {
+        nanoseconds = Math.Clamp(nanoseconds, 0, MaxInjectedNanoseconds);
+        s_injectedTicks = checked(nanoseconds * System.Diagnostics.Stopwatch.Frequency / 1_000_000_000);
+        s_injectedBytes = Math.Clamp(bytes, 0, MaxInjectedBytes);
+        s_injected = s_injectedTicks != 0 || s_injectedBytes != 0;
+    }
+
+    /// <summary>The injected cost in stopwatch ticks and bytes; for tests.</summary>
+    internal static (long Ticks, int Bytes) InjectedProjectionForTests => (s_injectedTicks, s_injectedBytes);
+
+    private static void SpinInjected()
+    {
+        if (s_injectedBytes > 0) GC.KeepAlive(new byte[s_injectedBytes]);
+        var until = System.Diagnostics.Stopwatch.GetTimestamp() + s_injectedTicks;
+        while (System.Diagnostics.Stopwatch.GetTimestamp() < until) { }
+    }
+
+    // A projection's values before any copy (spec 071 §2.14 premise 6 (ii)); one list per thread, reused.
+    [ThreadStatic] private static List<(LookProperty Property, object? Value)>? t_assignments;
+
+    private static List<(LookProperty Property, object? Value)> Assignments => t_assignments ??= [];
+
+    private static readonly object BoxedTrue = true;
+    private static readonly object BoxedFalse = false;
+
+    /// <summary>
+    /// The projection of a host nothing styles or themes (premise 6 (i)): the declaration itself, with only the own and,
+    /// for a direct view, effective enabling recorded. False when a direct view's effective values differ from its own,
+    /// which the full projection writes in.
+    /// </summary>
+    private static bool ProjectUnstyled(Node node, Element declared, bool direct)
+    {
+        var modifiers = (declared as ViewElement)?.Modifiers;
+        bool? ownEnabled = modifiers?.IsEnabled;
+        var own = ownEnabled ?? true;
+        var ownTransparent = modifiers?.InputTransparent ?? false;
+        bool effectiveEnabled = node.EffectiveEnabled, effectiveTransparent = node.EffectiveTransparent;
+        if (direct)
+        {
+            var (inputEnabled, inputTransparent) = SegmentInput(node);
+            effectiveEnabled = own && inputEnabled;
+            effectiveTransparent = ownTransparent || inputTransparent;
+            if (effectiveEnabled != own || effectiveTransparent != ownTransparent) return false;
+        }
+        node.OwnEnabledDeclared = ownEnabled;
+        node.OwnEnabled = own;
+        node.OwnTransparent = ownTransparent;
+        node.EffectiveEnabled = effectiveEnabled;
+        node.EffectiveTransparent = effectiveTransparent;
+        // No variant can apply without an entry; a restyle that adds one projects in full. A host that never projected in
+        // full keeps no look state: its projection source stays unset, so a later full projection copies afresh.
+        node.ProjectedDisabled = false;
+        node.Applied = declared;
+        if (node.HasLook) node.ProjectedFrom = declared;
+        node.ProjectedEntry = null;
+        SetThemeEnrolled(node, false);
+        return true;
+    }
+
+    /// <summary>Puts <paramref name="node"/> in its top root's theme set, or takes it out (§2.5 rule 7).</summary>
+    private static void SetThemeEnrolled(Node node, bool themed)
+    {
+        if (themed == node.ThemeEnrolled) return;
+        if (themed) node.Root.TopRoot._themed.Add(node);
+        else node.Root.TopRoot._themed.Remove(node);
+        node.ThemeEnrolled = themed;
+    }
+
+    // A host's own enabling and transparency (§2.8 rules 1, 5, 6; §2.11.2 rule 3): the declaration's, overridden by what
+    // the projection assigns, in order (a Disabled variant's transparency last).
+    private static void SetOwn(Node node, Element declared, List<(LookProperty Property, object? Value)> assignments)
+    {
+        var modifiers = (declared as ViewElement)?.Modifiers;
+        bool? ownEnabled = modifiers?.IsEnabled;
+        bool? ownTransparent = modifiers?.InputTransparent;
+        foreach (var (property, value) in assignments)
+        {
+            if (ReferenceEquals(property, LookProperties.View.IsEnabled)) ownEnabled = (bool?)value;
+            else if (ReferenceEquals(property, LookProperties.View.InputTransparent)) ownTransparent = (bool?)value;
+        }
+        node.OwnEnabledDeclared = ownEnabled;
+        node.OwnEnabled = ownEnabled ?? true;
+        node.OwnTransparent = ownTransparent ?? false;
+    }
+
+    /// <summary>
+    /// The applied element for a host's declaration, read with the theme snapshot taken once; enrols the node in the
+    /// top root's theme set while a binding applies. The declaration itself when nothing is projected.
+    /// <paramref name="knownDisabled"/>: a Controls host's disabled state read from MAUI after its writes (§2.8 rule 6),
+    /// instead of the estimate.
+    /// </summary>
+    private Element Project(Node node, Element declared, bool? knownDisabled = null)
+    {
+        if (s_injected) SpinInjected();
+        var entry = node.NearestScope?.Scope!.For(declared.GetType());
+        var direct = declared is ViewElement && (node.NativeIsDirect || (node.Native is null && node.Handler!.HasBackendChoice && node.DirectBackend));
+        if (entry is null && declared.ThemeBindings is null && ProjectUnstyled(node, declared, direct)) return declared;
+        var builder = LookBuilder.Shared;
+        var primed = ReferenceEquals(builder.PrimedFor, node) && ReferenceEquals(builder.Declared, declared);
+        builder.PrimedFor = null;
+        var themedInputs = declared.ThemeBindings is { Count: > 0 } || entry?.Themed == true;
+        var snapshot = themedInputs ? Theme.Read() : null;
+        var dark = snapshot?.Theme == AppTheme.Dark;
+        if (snapshot is not null) node.ThemeGeneration = snapshot.Generation;
+
+        // Nothing that decides the applied element changed: reuse it, with no copy (the declaration, its style entry and,
+        // when anything is themed, the theme; then the enabling inputs, checked below).
+        var reusable = !primed && node.Applied is not null && ReferenceEquals(node.ProjectedFrom, declared)
+            && ReferenceEquals(node.ProjectedEntry, entry) && (!themedInputs || node.ProjectedDark == dark);
+
+        var assignments = Assignments;
+        var themed = false;
+        // Own and effective enabling (§2.8 rules 1, 5, 6) and transparency (§2.11.2 rule 3). A Disabled variant can't set
+        // IsEnabled, so the own value that decides the state is the normal projection's.
+        if (!reusable)
+        {
+            themed = Look.Collect(declared, entry, false, snapshot?.Theme ?? AppTheme.Light, assignments);
+            SetOwn(node, declared, assignments);
+        }
+        bool disabled;
+        bool effectiveEnabled = node.EffectiveEnabled, effectiveTransparent = node.EffectiveTransparent;
+        var inputTransparent = false;
+        if (direct)
+        {
+            (var inputEnabled, inputTransparent) = SegmentInput(node);
+            effectiveEnabled = node.OwnEnabled && inputEnabled;
+            effectiveTransparent = node.OwnTransparent || inputTransparent;
+            disabled = !effectiveEnabled;
+        }
+        else disabled = knownDisabled ?? (node.OwnEnabledDeclared == false || ControlsDisabledEstimate(node, node.OwnEnabledDeclared));
+
+        // The own values a reuse keeps are the ones it was projected with (the same declaration, entry, theme and state).
+        if (reusable && disabled == node.ProjectedDisabled
+            && (!direct || (effectiveEnabled == node.EffectiveEnabled && effectiveTransparent == node.EffectiveTransparent)))
+        {
+            if (primed) builder.Release();
+            return node.Applied!;
+        }
+        if (reusable)
+        {
+            themed = Look.Collect(declared, entry, false, snapshot?.Theme ?? AppTheme.Light, assignments);
+            SetOwn(node, declared, assignments);
+        }
+
+        // The Disabled variant, above the declaration's literals (rule 7). Its transparency is the host's own while it
+        // applies, so a direct host's descendants inherit it; an ancestor's cascade still wins (§2.11.2 rule 3).
+        if (disabled && entry?.Disabled is not null)
+        {
+            themed = Look.Collect(declared, entry, true, snapshot?.Theme ?? Theme.Read().Theme, assignments);
+            SetOwn(node, declared, assignments);
+        }
+        if (direct) effectiveTransparent = node.OwnTransparent || inputTransparent;
+        node.EffectiveEnabled = effectiveEnabled;
+        node.EffectiveTransparent = effectiveTransparent;
+        node.ProjectedDisabled = disabled;
+
+        // A direct view is written its effective values; a Controls view only its own (MAUI inherits the rest).
+        if (direct && (effectiveEnabled != node.OwnEnabled || effectiveTransparent != node.OwnTransparent))
+        {
+            assignments.Add((LookProperties.View.IsEnabled, effectiveEnabled ? BoxedTrue : BoxedFalse));
+            assignments.Add((LookProperties.View.InputTransparent, effectiveTransparent ? BoxedTrue : BoxedFalse));
+        }
+
+        // One copy at most, filled in place; the declaration itself when nothing differs from it.
+        Element applied;
+        if (assignments.Count == 0) applied = declared;
+        else
+        {
+            if (!primed) builder.Begin(declared);
+            builder.ApplyState(assignments);
+            applied = builder.Current;
+        }
+        assignments.Clear();
+        builder.Release();
+
+        node.Applied = applied;
+        node.ProjectedFrom = declared;
+        node.ProjectedEntry = entry;
+        node.ProjectedDark = dark;
+        SetThemeEnrolled(node, themed);
+        return applied;
+    }
+
+    /// <summary>
+    /// The eligibility envelope (§2.11, review E5): whether every state the host can reach renders as a direct view —
+    /// the declaration with its style entry's normal and Disabled variants, under both themes. The states are checked
+    /// on one copy, which the projection that follows continues (one copy per host per render).
+    /// </summary>
+    private bool EnvelopeDirect(Node node, Element declared)
+    {
+        var entry = node.NearestScope?.Scope!.For(declared.GetType());
+        var handler = node.Handler!;
+        // Nothing styles or themes the host: its one state is the declaration (premise 6 (i): no cost when unstyled).
+        // Nor when no style, variant or binding assigns a property the backend checks read: every state then decides as
+        // the declaration does (premise 6 (ii): a styled update checks one state, not two or four).
+        if ((entry is null || !entry.DecidesBackend) && declared.ThemeBindings is null or LookBindings { DecidesBackend: false })
+            return handler.UsesDirect(declared);
+        var themed = declared.ThemeBindings is { Count: > 0 } || entry?.Themed == true;
+        var builder = LookBuilder.Shared;
+        builder.Begin(declared);
+        var assignments = Assignments;
+        bool Check(AppTheme theme, bool disabled)
+        {
+            TopRoot.EnvelopeStates++;
+            Look.Collect(declared, entry, disabled, theme, assignments);
+            if (assignments.Count > 0 || builder.HasCopy) builder.ApplyState(assignments);
+            assignments.Clear();
+            return handler.UsesDirect(builder.Current);
+        }
+        var result = Check(AppTheme.Light, false)
+            && (!themed || Check(AppTheme.Dark, false))
+            && (entry?.Disabled is null || (Check(AppTheme.Light, true) && (!themed || Check(AppTheme.Dark, true))));
+        builder.PrimedFor = node;
+        return result;
+    }
+
+    /// <summary>How many hosts were replaced for a backend change; for tests.</summary>
+    internal int Replacements { get; private set; }
+
+    /// <summary>How many styled or themed states the eligibility envelope worked through; for tests.</summary>
+    internal int EnvelopeStates { get; private set; }
+
+    /// <summary>
+    /// Replaces <paramref name="node"/> with a fresh mount lifetime (review G2): the old node is unmounted for good, and
+    /// a new node is mounted from <paramref name="declared"/>, the same declaration instance, under the same parent.
+    /// The caller puts it in the old node's place.
+    /// </summary>
+    private Node Replace(Node node, Element declared)
+    {
+        TopRoot.Replacements++;
+        NoteRemoved(node);
+        var errors = new List<Exception>();
+        Unmount(node, errors);
+        var fresh = Mount(declared, node.Parent);
+        Report(errors);
+        return fresh;
+    }
+
+    /// <summary>
+    /// A pass found a host whose envelope no longer fits its backend (a style replacement, beneath skipped components
+    /// too): replaced in place, at the same position among its parent's children and the same native slot.
+    /// </summary>
+    private void ReplaceInPlace(Node node)
+    {
+        var root = node.Root;
+        var fresh = root.Replace(node, node.Element);
+        if (node.Parent is { } parent)
+        {
+            var index = parent.Children.IndexOf(node);
+            parent.Children[index] = fresh;
+            if (NearestHost(fresh) is { } host) root.SyncHost(host);
+            else root.SyncRoot();
+        }
+        else
+        {
+            root._root = fresh;
+            root.SyncRoot();
+        }
+        root.ReleaseRemoved();
+    }
+
+    /// <summary>The nearest host above <paramref name="node"/>, continuing into a child root's owner.</summary>
+    private static Node? NearestHostAbove(Node node)
+    {
+        for (var n = node.Parent ?? node.Root.ContextParent; n is not null; n = n.Parent ?? n.Root.ContextParent)
+            if (n.Kind == NodeKind.Host) return n;
+        return null;
+    }
+
+    /// <summary>
+    /// A direct host's input: its direct parent's effective values; at a segment's top, the MAUI container its bridge
+    /// is a logical child of (its <c>IsEnabled</c>, never the bridge's own, so Reactor's write never reads back), and
+    /// before the bridge exists, the container it is being mounted into.
+    /// </summary>
+    private static (bool Enabled, bool Transparent) SegmentInput(Node node)
+    {
+        var above = NearestHostAbove(node);
+        if (above?.Native is DirectView) return (above.EffectiveEnabled, above.EffectiveTransparent);
+        if (node.Native is DirectView { Bridge.Parent: VisualElement container }) return Container(container);
+        if (above?.Native is VisualElement host) return Container(host);
+        return (true, false);
+
+        static (bool, bool) Container(VisualElement container) =>
+            (container.IsEnabled, container is Layout layout && layout.InputTransparent && layout.CascadeInputTransparent);
+    }
+
+    /// <summary>
+    /// A Controls host's disabled state before its handler writes (§2.8 rule 6): MAUI's <c>IsEnabled</c> once it has a
+    /// view, corrected for an own value about to be written, else its container's. The value read after the writes
+    /// (<see cref="RefreshEnabling"/>) settles it.
+    /// </summary>
+    private static bool ControlsDisabledEstimate(Node node, bool? ownEnabled)
+    {
+        if (node.Native is VisualElement view)
+            return ownEnabled == true ? view.Parent is VisualElement parent && !parent.IsEnabled : !view.IsEnabled;
+        return NearestHostAbove(node) switch
+        {
+            { Native: DirectView } above => !above.EffectiveEnabled,
+            { Native: VisualElement container } => !container.IsEnabled,
+            _ => false,
+        };
+    }
+
+    /// <summary>
+    /// After a host's handler or patch wrote its applied element: a direct view's own values go to its bridge; a
+    /// Controls host whose style has a Disabled variant watches MAUI's <c>IsEnabled</c> and is checked once the
+    /// transaction settles.
+    /// </summary>
+    // Created apart from AfterApplied: a lambda there capturing the node would allocate its closure on every call.
+    private static System.ComponentModel.PropertyChangedEventHandler EnabledWatchHandler(Node node) =>
+        (_, e) => { if (e.PropertyName == VisualElement.IsEnabledProperty.PropertyName) node.Root.OnInputChanged(node); };
+
+    private void AfterApplied(Node node)
+    {
+        // A Controls host with no style scope has nothing to watch (the common case, tested first).
+        if (!node.NativeIsDirect && node.NearestScope is null && node.EnabledWatch is null) return;
+        switch (node.Native)
+        {
+            case DirectView view:
+                if (!ReferenceEquals(view.InputOwner, node)) view.InputOwner = node;
+                if (view.OwnEnabled == node.OwnEnabled && view.OwnTransparent == node.OwnTransparent) break;
+                view.OwnEnabled = node.OwnEnabled;
+                view.OwnTransparent = node.OwnTransparent;
+                view.Bridge?.WriteOwn(node.OwnEnabled, node.OwnTransparent);
+                break;
+            case VisualElement view:
+                var watched = node.NearestScope?.Scope!.For(node.Element.GetType())?.Disabled is not null;
+                if (watched && node.EnabledWatch is null)
+                {
+                    node.EnabledWatch = EnabledWatchHandler(node);
+                    view.PropertyChanged += node.EnabledWatch;
+                }
+                else if (!watched && node.EnabledWatch is { } watch)
+                {
+                    view.PropertyChanged -= watch;
+                    node.EnabledWatch = null;
+                }
+                if (watched) TopRoot._pendingInputs.Add(node);
+                break;
+        }
+    }
+
+    private static void ReleaseEnabling(Node node)
+    {
+        switch (node.Native)
+        {
+            case DirectView view:
+                view.InputOwner = null;
+                break;
+            case VisualElement view when node.EnabledWatch is { } watch:
+                view.PropertyChanged -= watch;
+                node.EnabledWatch = null;
+                break;
+        }
+    }
+
+    /// <summary>
+    /// A watched MAUI value changed: a bridge's coerced enabling or transparency, or a variant host's <c>IsEnabled</c>
+    /// (§2.8 rule 8, §2.11.2 rule 5). Inside the tree's transaction it waits for the outermost exit; otherwise it runs
+    /// now, in a transaction.
+    /// </summary>
+    internal void OnInputChanged(Node node)
+    {
+        if (node.Unmounted) return;
+        var top = TopRoot;
+        top.InputNotifications++;
+        top._pendingInputs.Add(node);
+        if (top._transactionDepth > 0) return;
+        EnterTransaction();
+        ExitTransaction();
+    }
+
+    /// <summary>How many watched-input notifications arrived; for tests.</summary>
+    internal int InputNotifications { get; private set; }
+
+    /// <summary>How many hosts an enabling or input pass re-projected; for tests.</summary>
+    internal int InputRefreshes { get; private set; }
+
+    /// <summary>
+    /// Re-projects <paramref name="node"/> for its current enabling and transparency and patches what changed; a direct
+    /// host whose effective state changed carries it to its direct descendants, beneath skipped components too.
+    /// </summary>
+    private void RefreshEnabling(Node node)
+    {
+        if (node.Unmounted || node.Native is not { } native) return;
+        if (native is VisualElement controls)
+        {
+            // A Controls host's state after its writes is MAUI's (§2.8 rule 6); only its variant depends on it.
+            var disabled = !controls.IsEnabled;
+            if (disabled == node.ProjectedDisabled) return;
+            if (node.NearestScope?.Scope!.For(node.Element.GetType())?.Disabled is null)
+            {
+                node.ProjectedDisabled = disabled;
+                return;
+            }
+            TopRoot.InputRefreshes++;
+            PatchLook(node, native, knownDisabled: disabled);
+            return;
+        }
+        if (PatchLook(node, native, skipUnchanged: true)) TopRoot.InputRefreshes++;
+    }
+
+    /// <summary>
+    /// The look passes' one patch (enabling, restyle, theme; §2.6 rule 1): re-projects <paramref name="node"/>, writes
+    /// what changed inside the echo guard, and, for a direct host whose effective enabling or transparency changed,
+    /// carries it to its direct descendants, beneath skipped components too (§2.8 rule 8). Returns whether it patched
+    /// (with <paramref name="skipUnchanged"/>, nothing when neither the applied element nor the state changed).
+    /// </summary>
+    private bool PatchLook(Node node, object native, bool skipUnchanged = false, bool? knownDisabled = null)
+    {
+        var root = node.Root;
+        var previous = node.Applied ?? node.Element;
+        bool wasEnabled = node.EffectiveEnabled, wasTransparent = node.EffectiveTransparent;
+        var next = root.Project(node, node.Element, knownDisabled);
+        var moved = wasEnabled != node.EffectiveEnabled || wasTransparent != node.EffectiveTransparent;
+        if (skipUnchanged && !moved && ReferenceEquals(previous, next)) return false;
+        root._echo.WriteSuppressed(native, (previous, next), static (target, change) => Look.Patch(target, change.previous, change.next));
+        root.AfterApplied(node);
+        if (moved && node.NativeIsDirect) PropagateEnabling(node);
+        return true;
+    }
+
+    /// <summary>
+    /// Carries a direct host's effective state to its direct descendants; Controls ones inherit through MAUI. A
+    /// descendant whose write throws goes to its own nearest boundary, so a boundary between it and the host, and its
+    /// unaffected siblings, survive (the host's caller would route it from the host).
+    /// </summary>
+    private void PropagateEnabling(Node node)
+    {
+        foreach (var child in node.Children.ToArray())
+        {
+            if (child.Unmounted) continue;
+            if (child.Kind != NodeKind.Host) PropagateEnabling(child);
+            else if (child.Native is DirectView)
+            {
+                try
+                {
+                    child.Root.RefreshEnabling(child);
+                }
+                catch (Exception ex) when (!child.Root.Rethrown(ex))
+                {
+                    child.Root.HandleChildError(child, ex);
+                }
+            }
+        }
+    }
+
+    // Runs at the outermost transaction's exit, inside it: watched inputs that changed during the transaction, and
+    // variant hosts to check after their writes. Their own patches can queue more; a bounded number of rounds.
+    private void SettleInputs()
+    {
+        for (var round = 0; _pendingInputs.Count > 0; round++)
+        {
+            if (round == 8)
+            {
+                LookReports.Once("InputSettle", "Enabling", "Enabling and input transparency kept changing while Reactor applied them; the rest was dropped.");
+                _pendingInputs.Clear();
+                return;
+            }
+            var pending = _pendingInputs.ToArray();
+            _pendingInputs.Clear();
+            foreach (var node in pending)
+            {
+                try
+                {
+                    node.Root.RefreshEnabling(node);
+                }
+                catch (Exception ex) when (!node.Root.Rethrown(ex))
+                {
+                    node.Root.HandleChildError(node, ex);
+                }
+            }
+        }
+    }
+
+    /// <summary>The top root's transaction: every operation that writes to the tree's native views enters it (§2.6 rule 1).</summary>
+    private void EnterTransaction() => TopRoot._transactionDepth++;
+
+    /// <summary>Leaves the transaction; at the outermost exit, a theme change that arrived during it is applied (rule 2).</summary>
+    private void ExitTransaction()
+    {
+        var top = TopRoot;
+        // Left even when the settle throws (a failure no boundary caught): an open transaction would defer every later
+        // theme pass and settle of the tree for good.
+        try
+        {
+            if (top._transactionDepth == 1 && top._pendingInputs.Count > 0) top.SettleInputs();
+        }
+        finally
+        {
+            top._transactionDepth--;
+        }
+        if (top._transactionDepth == 0 && top._pendingGeneration > top._appliedGeneration) top.RunThemePasses();
+    }
+
+    /// <summary>
+    /// Called by the <see cref="ThemeSource"/> after an announcement, on the announcing thread: synchronously on this
+    /// root's thread, posted otherwise (§2.6 rule 6). A wake-up carries no theme; the pass reads the snapshot (rule 7).
+    /// </summary>
+    internal void WakeForTheme()
+    {
+        if (!_scheduler.CheckAccess())
+        {
+            _scheduler.Post(WakeForTheme);
+            return;
+        }
+        var announced = Theme.Read();
+        if (announced.Generation > _pendingGeneration) _pendingGeneration = announced.Generation;
+        if (ThemeProbe is { } probe) ThemeDivergence.Schedule(probe, Theme, announced);
+        if (_transactionDepth > 0) return;
+        RunThemePasses();
+    }
+
+    /// <summary>How many theme passes ran, and nodes they patched; for tests.</summary>
+    internal int ThemePassCount { get; private set; }
+
+    /// <summary>How many hosts the theme pass visits (those a theme value applies to); for tests.</summary>
+    internal int ThemedHostCount => _themed.Count;
+
+    /// <summary>The length of the resolver's host list, released hosts included; for tests.</summary>
+    internal int DefaultHostSlotsForTests => _defaultHosts.Count;
+
+    // In place and amortized: a compaction when released hosts are more than half the list (and past a small floor).
+    private void ReleaseDefaultHost()
+    {
+        if (++_releasedDefaultHosts <= 32 || _releasedDefaultHosts * 2 <= _defaultHosts.Count) return;
+        _defaultHosts.RemoveAll(static node => !node.DefaultsRegistered || node.Unmounted);
+        _releasedDefaultHosts = 0;
+    }
+
+    // Settles (§2.6 rule 3): a pass against the snapshot it read, then again while the generation moved; the root is
+    // marked applied only when a pass ends on the newest generation. A fourth run in one turn is posted.
+    private void RunThemePasses()
+    {
+        for (var run = 0; ; run++)
+        {
+            var target = Theme.Read();
+            if (target.Generation > _pendingGeneration) _pendingGeneration = target.Generation;
+            if (_pendingGeneration <= _appliedGeneration) return;
+            if (run == 3)
+            {
+                Look.ReportSlowSettle();
+                _scheduler.Post(WakeForTheme);
+                return;
+            }
+            // The pass is a transaction (§2.6 rule 1): the inputs its writes changed (a Controls host it disabled, whose
+            // variant now applies) settle before it ends, and only then is the generation checked again.
+            _transactionDepth++;
+            try
+            {
+                ThemePass(target);
+                SettleInputs();
+            }
+            finally
+            {
+                _transactionDepth--;
+            }
+            if (Theme.Read().Generation == target.Generation) _appliedGeneration = target.Generation;
+        }
+    }
+
+    /// <summary>
+    /// A scope rendered with different styles (spec 071 §2.7 rule 5): its table and its inner scopes' are recomputed,
+    /// and the members of each type whose entry changed are re-projected and patched, beneath skipped components too.
+    /// No component renders.
+    /// </summary>
+    private void Restyle(StyleScope scope, ElementStyles styles)
+    {
+        var changed = scope.Resolve(styles);
+        RestyleMembers(scope, changed);
+        foreach (var inner in scope.Inner.ToArray()) RestyleInner(inner);
+    }
+
+    private void RestyleInner(StyleScope scope)
+    {
+        // An inner scope keeps its own styles; they are resolved again over the outer scope's new table.
+        RestyleMembers(scope, scope.Resolve(scope.Styles));
+        foreach (var inner in scope.Inner.ToArray()) RestyleInner(inner);
+    }
+
+    private void RestyleMembers(StyleScope scope, HashSet<Type> changed)
+    {
+        if (changed.Count == 0) return;
+        foreach (var type in changed)
+        {
+            if (!scope.Members.TryGetValue(type, out var members)) continue;
+            foreach (var node in members.ToArray())
+            {
+                if (node.Unmounted || node.Native is not { } native) continue;
+                if (node.Handler!.HasBackendChoice && EnvelopeDirect(node, node.Element) != node.DirectBackend)
+                {
+                    ReplaceInPlace(node);
+                    continue;
+                }
+                PatchLook(node, native);
+            }
+        }
+    }
+
+    private void ThemePass(ThemeSource.Snapshot target)
+    {
+        ThemePassCount++;
+        if (AndroidDefaults.Current is { } defaults)
+        {
+            var start = System.Diagnostics.Stopwatch.GetTimestamp();
+            var hosts = _defaultHosts;
+            _defaultHosts = new List<Node>(hosts.Count);
+            _releasedDefaultHosts = 0;
+            foreach (var node in hosts)
+            {
+                if (!node.DefaultsRegistered || node.Unmounted) continue;
+                _defaultHosts.Add(node);
+                try
+                {
+                    defaults.RepairNode(node);
+                }
+                catch (Exception ex) when (!node.Root.Rethrown(ex))
+                {
+                    node.Root.HandleChildError(node, ex);
+                }
+            }
+            defaults.AddPassTicks(System.Diagnostics.Stopwatch.GetTimestamp() - start);
+        }
+        foreach (var node in _themed.ToArray())
+        {
+            // Liveness before each write: a node unmounted by an error boundary earlier in this pass is skipped.
+            if (node.Unmounted || node.Native is not { } native || node.ThemeGeneration >= target.Generation) continue;
+            try
+            {
+                PatchLook(node, native);
+            }
+            catch (Exception ex) when (!node.Root.Rethrown(ex))
+            {
+                // To the nearest boundary, now: a boundary that unmounts later enrolled nodes takes them out of this
+                // pass before their writes (§2.6 rule 5). The failed node is re-projected on the next pass.
+                node.Root.HandleChildError(node, ex);
+            }
+        }
+    }
 
     private void EnsureAccess()
     {

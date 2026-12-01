@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<ContentPage xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
+             x:Class="ShipApp.MainPage">
+    <!-- The plain MAUI oracles, and the two hosts the Reactor trees mount into. -->
+    <VerticalStackLayout x:Name="Page">
+        <Grid x:Name="PlainGrid" />
+        <Grid x:Name="PlainPadded" Padding="2" />
+        <VerticalStackLayout x:Name="PlainStack" />
+        <Grid x:Name="PlainAccent" StyleClass="accent" />
+        <ContentView x:Name="ControlsHost" />
+        <ContentView x:Name="DirectHost" />
+    </VerticalStackLayout>
+</ContentPage>

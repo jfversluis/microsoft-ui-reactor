@@ -269,14 +269,41 @@ public sealed record RadioButtonElement(string Content, bool IsChecked, Action<b
 
 // ── Layout ──────────────────────────────────────────────────────────────────
 
+// The layout spacings carry a presence bit beside their public double (spec 071 §2.4): set by every init, copied by
+// `with`, compared by equality, so an explicit 0 is present and a style can fill only an unset spacing.
+
 public sealed record VStackElement(Element?[] Children) : LayoutElement(Children)
 {
-    public double Spacing { get; init; }
+    private double _spacing;
+    private bool _hasSpacing;
+
+    public double Spacing { get => _spacing; init { _spacing = value; _hasSpacing = true; } }
+
+    internal bool HasSpacing => _hasSpacing;
+
+    /// <summary>Unsets the spacing in place: the descriptor's clear, on a projection's private copy only.</summary>
+    internal void UnsetSpacing()
+    {
+        _spacing = 0;
+        _hasSpacing = false;
+    }
 }
 
 public sealed record HStackElement(Element?[] Children) : LayoutElement(Children)
 {
-    public double Spacing { get; init; }
+    private double _spacing;
+    private bool _hasSpacing;
+
+    public double Spacing { get => _spacing; init { _spacing = value; _hasSpacing = true; } }
+
+    internal bool HasSpacing => _hasSpacing;
+
+    /// <summary>Unsets the spacing in place: the descriptor's clear, on a projection's private copy only.</summary>
+    internal void UnsetSpacing()
+    {
+        _spacing = 0;
+        _hasSpacing = false;
+    }
 }
 
 /// <summary>
@@ -285,10 +312,30 @@ public sealed record HStackElement(Element?[] Children) : LayoutElement(Children
 /// </summary>
 public sealed record GridElement(Element?[] Children) : LayoutElement(Children)
 {
+    private double _rowSpacing, _columnSpacing;
+    private bool _hasRowSpacing, _hasColumnSpacing;
+
     public string Rows { get; init; } = "";
     public string Columns { get; init; } = "";
-    public double RowSpacing { get; init; }
-    public double ColumnSpacing { get; init; }
+    public double RowSpacing { get => _rowSpacing; init { _rowSpacing = value; _hasRowSpacing = true; } }
+    public double ColumnSpacing { get => _columnSpacing; init { _columnSpacing = value; _hasColumnSpacing = true; } }
+
+    internal bool HasRowSpacing => _hasRowSpacing;
+    internal bool HasColumnSpacing => _hasColumnSpacing;
+
+    /// <summary>Unsets the row spacing in place: the descriptor's clear, on a projection's private copy only.</summary>
+    internal void UnsetRowSpacing()
+    {
+        _rowSpacing = 0;
+        _hasRowSpacing = false;
+    }
+
+    /// <summary>Unsets the column spacing in place: the descriptor's clear, on a projection's private copy only.</summary>
+    internal void UnsetColumnSpacing()
+    {
+        _columnSpacing = 0;
+        _hasColumnSpacing = false;
+    }
 }
 
 public sealed record FlexLayoutElement(Element?[] Children) : LayoutElement(Children)

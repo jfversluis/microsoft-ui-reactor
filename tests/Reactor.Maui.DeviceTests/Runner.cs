@@ -24,6 +24,9 @@ public sealed class SkipException(string reason) : Exception(reason);
 public sealed class FixtureContext(Window window)
 {
     private ReactorRoot? _root;
+
+    /// <summary>The root <see cref="Show"/> mounted; for fixtures that set its internal seams.</summary>
+    internal ReactorRoot? RootForTests => _root;
     private readonly ContentPage _viewHost = new();
     private WindowPageSetter? _pages;
 
@@ -115,7 +118,8 @@ public sealed class FixtureContext(Window window)
         while (pending.Count > 0)
         {
             var node = pending.Pop();
-            if (node is T match && (predicate is null || predicate(match))) yield return match;
+            // A Reactor bridge stands for the direct view it represents (spec 071 §2.11.1 rule 12).
+            if (ReactorVisualTree.Resolve(node) is T match && (predicate is null || predicate(match))) yield return match;
             var children = node.GetVisualChildren();
             for (var i = children.Count - 1; i >= 0; i--) pending.Push(children[i]);
         }

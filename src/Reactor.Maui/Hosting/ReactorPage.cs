@@ -31,6 +31,7 @@ public class ReactorWindow : Window
         Page = new ContentPage();
         _root = new ReactorRoot(registry ?? MauiHandlers.CreateRegistry(), new MauiRenderScheduler(Dispatcher), SetRootNative);
         _pages = new WindowPageSetter(this, _root.ReportHostError);
+        _root.ThemeProbe = new WindowThemeProbe(() => this);
         // Its queue subscribes to Destroying before the tree does, so a dialog a later Destroying
         // handler requests is settled at once instead of being shown on the dying window.
         DialogQueue.For(this);
@@ -118,6 +119,7 @@ public class ReactorPage : ContentPage
                     throw new InvalidOperationException("A ReactorPage hosts a view. Use ReactorWindow to host pages and navigation.");
                 Content = native is null ? null : Props.AsView(native);
             });
+        _root.ThemeProbe = new WindowThemeProbe(() => Window);
         // A back handler above every view of this tree belongs to this page (spec 069 §5.2).
         _root.HostPage = this;
         Render(root);

@@ -1,0 +1,143 @@
+using Microsoft.Maui.Handlers;
+using Microsoft.UI.Reactor.Hosting;
+using static Microsoft.UI.Reactor.Maui.Factories;
+using MauiGrid = Microsoft.Maui.Controls.Grid;
+using MauiLabel = Microsoft.Maui.Controls.Label;
+
+namespace ShipApp;
+
+public static class MauiProgram
+{
+    /// <summary>The views the app's own mapper append saw (the custom stock-type handler case).</summary>
+    public static readonly List<IView> MapperAppends = [];
+
+    public static MauiApp CreateMauiApp()
+    {
+        LayoutHandler.Mapper.AppendToMapping("ShipProbe", static (_, view) => MapperAppends.Add(view));
+        return MauiApp.CreateBuilder()
+            .UseMauiApp<App>()
+            .UseReactorDirectViews()
+            .ConfigureMauiHandlers(static handlers => handlers.AddHandler<MauiGrid, CountingGridHandler>())
+            .Build();
+    }
+}
+
+/// <summary>An app's own handler for a stock type.</summary>
+public sealed class CountingGridHandler : LayoutHandler
+{
+    public static int Created;
+
+    public CountingGridHandler() => Created++;
+}
+
+public sealed class App : Application
+{
+    protected override Window CreateWindow(IActivationState? activationState) => new(new ShipPage()) { Title = "Reactor shipping gate (C#)" };
+}
+
+public sealed class ShipPage : ContentPage
+{
+    private readonly MauiGrid _host = [];
+    private bool _started;
+
+    public ShipPage()
+    {
+        Content = _host;
+        Loaded += async (_, _) =>
+        {
+            if (_started) return;
+            _started = true;
+            try
+            {
+                await Checks.RunAsync(this, _host);
+            }
+            catch (Exception error)
+            {
+                Ship.Error(error);
+            }
+            Ship.Done();
+        };
+    }
+}
+
+internal static class Checks
+{
+    private static readonly AppThemeValue<Color> Themed = AppThemeValue.Of(Colors.Black, Colors.White);
+    private static readonly ElementStyles Styles = ElementStyles.Empty.Add(Label("").FontSize(19).TextColor(Themed));
+
+    // A Controls stack holding a direct label (a bridge), a Controls label, a Controls grid with a direct label in it
+    // (another bridge) and a direct stack (a bridge too), all on the direct registry, under app-wide styles.
+    private static Element Tree(string text) => WithStyles(Styles, VStack(8,
+            Label(text).AutomationId("direct"),
+            Label("controls").Set<LabelElement, MauiLabel>(static _ => { }).AutomationId("controls"),
+            Grid("auto", "*", Label("in grid").AutomationId("ingrid")).Set<GridElement, MauiGrid>(static _ => { }).AutomationId("grid"),
+            VStack(Label("nested").AutomationId("nested")).AutomationId("nestedStack"))
+        .Set<VStackElement, VerticalStackLayout>(static _ => { }).AutomationId("outer"));
+
+    public static async Task RunAsync(ContentPage page, MauiGrid host)
+    {
+        Application.Current!.UserAppTheme = AppTheme.Light;
+        await Ship.Settle();
+        var root = new ReactorRoot(DirectHandlers.CreateRegistry(), new Ship.DispatcherScheduler(page.Dispatcher), native =>
+        {
+            host.Clear();
+            if (native is IView view) host.Add(view);
+        });
+        root.Render(Tree("v1"));
+        await Ship.Settle();
+
+        var outer = (IVisualTreeElement)host[0];
+        var walk = Ship.Walk(outer);
+        var nodes = walk.Select(w => w.Node).ToList();
+        var bridges = walk.Where(w => ReactorVisualTree.IsBridge(w.Node)).ToList();
+        var direct = Ship.Find(nodes, "direct");
+        var controls = Ship.Find(nodes, "controls");
+        var grid = Ship.Find(nodes, "grid");
+        var nestedStack = Ship.Find(nodes, "nestedStack");
+
+        Ship.Check(direct is DirectView && controls is MauiLabel && grid is MauiGrid && nestedStack is DirectView,
+            "factories: the direct registry mounts direct views and the declared Controls views",
+            $"{direct?.GetType().Name}, {controls?.GetType().Name}, {grid?.GetType().Name}, {nestedStack?.GetType().Name}");
+        Ship.Check(bridges.Count == 3 && nodes.Distinct().Count() == nodes.Count
+                && bridges.Select(b => ReactorVisualTree.Resolve(b.Node)).Distinct().Count() == 3,
+            "bridges: one per direct view in a Controls slot, every node enumerated once", $"{bridges.Count} bridges, {nodes.Count} nodes");
+        Ship.Check(bridges.All(b => ((VisualElement)b.Node).Handler is null && ((Microsoft.Maui.Controls.Element)b.Node).Parent == b.Enumerator),
+            "bridges: no handler, each one's parent is the layout that enumerates it");
+        Ship.Check(grid is MauiGrid { Handler: CountingGridHandler } && CountingGridHandler.Created >= 1,
+            "custom handlers: the app's AddHandler<Grid> handles the direct registry's Controls grid", $"{(grid as MauiGrid)?.Handler?.GetType().Name}");
+        var appends = MauiProgram.MapperAppends;
+        Ship.Check(appends.Contains(nestedStack!) && appends.Contains((IView)outer) && !appends.Any(v => ReactorVisualTree.IsBridge(v as IVisualTreeElement)),
+            "custom handlers: the app's LayoutHandler mapper append reaches direct and Controls layouts, never a bridge",
+            $"{appends.Count} views, bridges among them: {appends.Count(v => ReactorVisualTree.IsBridge(v as IVisualTreeElement))}");
+        Ship.Check(direct is ILabel { Font.Size: 19 } d && Colors.Black.Equals(d.TextColor) && controls is MauiLabel { FontSize: 19 } c && Colors.Black.Equals(c.TextColor),
+            "styles: ElementStyles and a theme value reach a direct and a Controls label",
+            $"direct {(direct as ILabel)?.Font.Size}/{(direct as ILabel)?.TextColor?.ToHex()}, controls {(controls as MauiLabel)?.FontSize}/{(controls as MauiLabel)?.TextColor?.ToHex()}");
+
+        Application.Current.UserAppTheme = AppTheme.Dark;
+        await Ship.Settle();
+        Ship.Check(direct is ILabel { TextColor: var dark } && Colors.White.Equals(dark) && controls is MauiLabel { TextColor: var darkControls } && Colors.White.Equals(darkControls),
+            "theme: a switch to Dark rewrites both labels' themed color",
+            $"direct {(direct as ILabel)?.TextColor?.ToHex()}, controls {(controls as MauiLabel)?.TextColor?.ToHex()}");
+        Application.Current.UserAppTheme = AppTheme.Light;
+        await Ship.Settle();
+
+#if SHIP_PUBLISH
+        Ship.Skip("hot reload", "a trimmed or AOT publish has no Hot Reload");
+#else
+        Identity.CheckNoCollidingTypes();
+        var handlers = Identity.ApplyMetadataUpdate();
+        await Ship.Settle();
+        root.Render(Tree("v2"));
+        await Ship.Settle();
+        var after = Ship.Walk(outer);
+        var afterBridges = after.Where(w => ReactorVisualTree.IsBridge(w.Node)).ToList();
+        Ship.Check(handlers == 1 && afterBridges.Count == 3 && afterBridges.Select(b => b.Node).SequenceEqual(bridges.Select(b => b.Node))
+                && after.Select(w => w.Node).Distinct().Count() == after.Count
+                && afterBridges.All(b => ((Microsoft.Maui.Controls.Element)b.Node).Parent == b.Enumerator)
+                && Ship.Find(after.Select(w => w.Node), "direct") is ILabel { Text: "v2" },
+            "hot reload: the edit pass keeps the bridges unique, the same instances, and their memberships",
+            $"{handlers} handler(s), {afterBridges.Count} bridges, text {(Ship.Find(after.Select(w => w.Node), "direct") as ILabel)?.Text}");
+#endif
+        root.Unmount();
+    }
+}

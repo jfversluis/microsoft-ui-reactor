@@ -1,0 +1,380 @@
+#!/usr/bin/env python3
+"""Spec 071 §2.14 premise 6 (i): the paired, noise-calibrated gate between a baseline build and the candidate.
+
+    tests/Reactor.Maui.Benchmark/paired.py <platform> [device] --baseline <worktree> [--pairs 9] [--warmups 2]
+        [--inject-ns 200000] [--inject-bytes 3072]
+
+Builds the baseline worktree's benchmark under its own application id and this tree's, then launches them
+(without rebuilding) in rotated quadruplets of the four arms
+    B   the baseline,
+    C   the candidate,
+    B2  the baseline again (the calibration and the baseline-vs-baseline control),
+    X   the candidate with injected overhead in its projection path (the positive control),
+each launch running the default renderers benchmark (both registries, four scenarios, 1,000 rows), each scenario
+as the fastest of --short-repeat consecutive runs (a single 10 ms UpdateOne lands on either of two timing modes, and
+Android's longer scenarios have heavy tails).
+
+For every metric (scenario x registry x render/layout/allocations), with r_i the ratio within quadruplet i:
+    effect  = median_i(C/B - 1)
+    noise s = median_i |B2/B - 1|
+    (allocations: each arm's minimum instead of the paired median, below)
+    T       = max(3%, 2 s)                                  the tolerance
+    pass    = effect <= T                                   (an improvement always passes)
+    B vs B  = cross-validated: T from the odd quadruplets must pass the even ones' median(B2/B - 1), and
+              the reverse, so the negative control is not the calibration data testing itself
+    X       = median_i(X/B2 - 1) must exceed T, and the injection is adequate only where it reaches 3 T + s.
+The gate passes only if every metric passes, B vs B passes everywhere, and X fails the gate with power: on every
+render and allocation metric the injection can reach, X both exceeds T and is adequate. The injection is a fixed cost
+per projection, so it can't reach layout (no projection) or UpdateOne (one projection per scenario): those metrics are
+listed as unproven power, not counted as shown.
+Writes artifacts/maui-bench/paired/<platform>/{runs/*.jsonl, summary.json, summary.md}.
+
+    tests/Reactor.Maui.Benchmark/paired.py --mixed artifacts/maui-bench/<platform>-mixed.jsonl
+
+Premise 7, gated the same way in process: the mixed benchmark's four rotated arms per iteration give B (controls),
+B2 (controls2), C (mixed: the direct prefix with its bridges) and X (heavier: all-Controls with 10% more views), and
+the native child operations of C must equal B's, with no position inserted at more than once per sync.
+
+    tests/Reactor.Maui.Benchmark/paired.py --look artifacts/maui-bench/<platform>-look.jsonl
+
+Premise 6 (ii) and (iii): the styled and themed tree against the same visuals declared as literals (render within
+10%; the allocation residual reported, its bound being the copy-counting test), the theme switch against MAUI's
+AppThemeBinding (within 1.2x), and on Android the resolver's first and later passes (5 ms and 1 ms).
+
+    tests/Reactor.Maui.Benchmark/paired.py --combine <run 1 summary.json|.gate.json> <run 2 ...>
+
+    tests/Reactor.Maui.Benchmark/paired.py --reanalyze artifacts/maui-bench/paired/<run>
+
+An earlier paired run's samples analyzed again by this script, written to summary.reanalyzed.{json,md} beside its
+summary. (tests/Reactor.Maui.Benchmark/test_paired.py checks the analysis: python3 -m unittest, from that folder.)
+
+Rule 1: a single miss (candidate or baseline-vs-baseline) triggers exactly one rerun of that leg; a metric fails
+only if it misses in both runs.
+"""
+import argparse
+import json
+import os
+import statistics
+import subprocess
+import sys
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parent.parent
+CANDIDATE_ID = "com.microsoft.reactor.maui.benchmark"
+BASELINE_ID = "com.microsoft.reactor.maui.benchmark.base"
+# A Williams square: each arm runs in every position once and follows every other arm once per cycle, so a carryover
+# (the injected arm heating the device, say) doesn't fall on one arm. (A cyclic rotation put B after X every time.)
+ORDERS = [["B", "C", "X", "B2"], ["C", "B2", "B", "X"], ["B2", "X", "C", "B"], ["X", "B", "B2", "C"]]
+METRICS = {"render": "RenderMs", "layout": "LayoutMs", "alloc": "AllocatedKB"}
+
+
+def launch(args, arm, out_dir, index, build):
+    worktree = Path(args.baseline).resolve() if arm.startswith("B") else ROOT
+    env = dict(os.environ, NuGetAudit="false", REACTOR_BENCH_WARMUP=str(args.inner_warmup),
+               REACTOR_BENCH_MEASURED=str(args.inner_measured), REACTOR_BENCH_SHORT_REPEAT=str(args.short_repeat), REACTOR_BENCH_MODE="",
+               REACTOR_BENCH_APP_ID=BASELINE_ID if arm.startswith("B") else CANDIDATE_ID,
+               REACTOR_BENCH_NAME=f"paired-{args.platform}", REACTOR_BENCH_INJECT_NS="", REACTOR_BENCH_INJECT_BYTES="")
+    if arm == "X":
+        env.update(REACTOR_BENCH_INJECT_NS=str(args.inject_ns), REACTOR_BENCH_INJECT_BYTES=str(args.inject_bytes))
+    if not build:
+        env["REACTOR_BENCH_NO_BUILD"] = "1"
+    command = [str(worktree / "tests/Reactor.Maui.Benchmark/run.sh"), args.platform] + ([args.device] if args.device else [])
+    for attempt in range(2):
+        result = subprocess.run(command, env=env, cwd=worktree, capture_output=True, text=True)
+        produced = worktree / "artifacts/maui-bench" / f"paired-{args.platform}.jsonl"
+        if result.returncode == 0 and produced.exists():
+            target = out_dir / "runs" / f"{index:02d}-{arm}.jsonl"
+            target.write_text(produced.read_text())
+            return target
+        print(f"  {arm} launch failed (attempt {attempt + 1}):\n{result.stdout[-2000:]}\n{result.stderr[-2000:]}", flush=True)
+    sys.exit(f"{arm} failed twice")
+
+
+def read(path):
+    values = {}
+    for line in Path(path).read_text().splitlines():
+        record = json.loads(line)
+        if record.get("kind") != "RESULT":
+            continue
+        for registry in ("controls", "direct"):
+            for metric, field in METRICS.items():
+                values[f"{record['scenario']}/{registry}/{metric}"] = record[registry][field]
+    return values
+
+
+def ratios(quads, a, b, key):
+    return [q[a][key] / q[b][key] - 1 for q in quads]
+
+
+def reachable(key):
+    """Whether the injected overhead (a fixed cost per projection) can move the metric: not a layout (no projection
+    runs in it), not UpdateOne (one projection per scenario, far below any tolerance)."""
+    return not key.endswith("/layout") and not key.startswith("UpdateOne/")
+
+
+def floor_ratio(quads, a, b, key):
+    return min(q[a][key] for q in quads) / min(q[b][key] for q in quads) - 1
+
+
+def analyze(quads):
+    """Time metrics: paired medians. Allocations are deterministic but for additive positive steps (Mac Catalyst's
+    attach state, Mono's occasional extra chunk) that land on any arm, so each arm's floor (its minimum) is compared."""
+    keys = sorted(quads[0]["B"].keys())
+    rows, gate, negative = [], True, True
+    for key in keys:
+        floor = key.endswith("/alloc")
+        if floor:
+            effect = floor_ratio(quads, "C", "B", key)
+            noise = abs(floor_ratio(quads, "B2", "B", key))
+        else:
+            effect = statistics.median(ratios(quads, "C", "B", key))
+            noise = statistics.median(abs(r) for r in ratios(quads, "B2", "B", key))
+        tolerance = max(0.03, 2 * noise)
+        odd, even = quads[0::2], quads[1::2]
+        def holds(train, test):
+            if floor:
+                t = max(0.03, 2 * abs(floor_ratio(train, "B2", "B", key)))
+                return floor_ratio(test, "B2", "B", key) <= t
+            t = max(0.03, 2 * statistics.median(abs(r) for r in ratios(train, "B2", "B", key)))
+            return statistics.median(ratios(test, "B2", "B", key)) <= t
+        bvb = len(quads) >= 2 and holds(odd, even) and holds(even, odd)
+        injected = floor_ratio(quads, "X", "B2", key) if floor else statistics.median(ratios(quads, "X", "B2", key))
+        rows.append(dict(metric=key, effect=effect, noise=noise, tolerance=tolerance, passes=effect <= tolerance,
+                         baselineVsBaseline=bvb, injected=injected, injectedFails=injected > tolerance,
+                         injectionAdequate=injected >= 3 * tolerance + noise, reachable=reachable(key)))
+        gate &= effect <= tolerance
+        negative &= bvb
+    # The positive control shows power only where the injection reaches: there it must fail the gate, adequately, on
+    # every metric (one metric exceeding T proved nothing about the others).
+    shown = [r for r in rows if r["reachable"]]
+    misses = [r["metric"] for r in shown if not (r["injectedFails"] and r["injectionAdequate"])]
+    positive = bool(shown) and not misses
+    return dict(rows=rows, candidatePasses=gate, baselineVsBaselinePasses=negative, injectedFails=positive,
+                positiveMisses=misses, unprovenPower=[r["metric"] for r in rows if not r["reachable"]],
+                gatePasses=gate and negative and positive)
+
+
+def markdown(platform, summary, pairs):
+    lines = [f"# {platform}: {pairs} quadruplets", "",
+             f"candidate passes: {summary['candidatePasses']}; B vs B passes: {summary['baselineVsBaselinePasses']}; "
+             f"X fails adequately on every reachable metric: {summary['injectedFails']}; gate: {summary['gatePasses']}", "",
+             f"X short of power (reachable, not failing adequately): {', '.join(summary.get('positiveMisses', [])) or 'none'}", "",
+             f"Unproven power (the injection can't reach them): {', '.join(summary.get('unprovenPower', [])) or 'none'}", "",
+             "| metric | C vs B | noise s | T | pass | B vs B | X vs B2 | X ≥ 3T+s |", "|---|---|---|---|---|---|---|---|"]
+    for r in summary["rows"]:
+        adequate = "n/a" if not r.get("reachable", True) else "yes" if r["injectionAdequate"] else "no"
+        lines.append(f"| {r['metric']} | {r['effect']:+.1%} | {r['noise']:.1%} | {r['tolerance']:.1%} | {'✅' if r['passes'] else '❌'} | "
+                     f"{'✅' if r['baselineVsBaseline'] else '❌'} | {r['injected']:+.1%} | {adequate} |")
+    return "\n".join(lines) + "\n"
+
+
+def analyze_mixed(path):
+    keyed = {}
+    for line in Path(path).read_text().splitlines():
+        record = json.loads(line)
+        if record.get("kind") == "RESULT" and record.get("leg") == "mixed":
+            keyed[record["key"]] = record
+    scenarios = sorted({key.split("/")[0] for key in keyed})
+    arms = {"B": "controls", "B2": "controls2", "C": "mixed", "X": "heavier"}
+    count = min(len(keyed[f"{s}/{a}"]["render"]) for s in scenarios for a in arms.values())
+    quads = [{slot: {f"{s}/{metric}": keyed[f"{s}/{arm}"][metric][i] for s in scenarios for metric in ("render", "layout", "alloc")}
+              for slot, arm in arms.items()} for i in range(count)]
+    summary = analyze(quads)
+    operations = {}
+    for scenario in scenarios:
+        mixed, controls = keyed[f"{scenario}/mixed"]["ops"], keyed[f"{scenario}/controls"]["ops"]
+        touches = int(mixed.rsplit(":", 1)[1])
+        operations[scenario] = dict(mixed=mixed, controls=controls, equal=mixed == controls, maxInsertsAtOneIndex=touches)
+    summary["operations"] = operations
+    summary["operationsPass"] = all(o["equal"] and o["maxInsertsAtOneIndex"] <= 1 for o in operations.values())
+    summary["gatePasses"] = summary["gatePasses"] and summary["operationsPass"]
+    summary["iterations"] = count
+    return summary
+
+
+def summarize_look(path):
+    """Spec 071 §2.14 premise 6 (ii) and (iii), as restated: styled against literal, overhead ≤ max(10%, 0.5 µs per styled
+    or themed host); the theme switch excluding Android's resolver ≤ 1.2× MAUI's AppThemeBinding (the total reported);
+    the resolver ≤ 5 µs per registered view cold and ≤ 2 µs warm."""
+    styled, switch, resolver, hosts, retries = {}, {}, None, 3000, "not recorded"
+    for line in Path(path).read_text().splitlines():
+        record = json.loads(line)
+        if record.get("kind") != "RESULT":
+            continue
+        if record["leg"] == "styled":
+            styled[record["key"]] = record["summary"]
+        elif record["leg"] == "switch":
+            switch[record["key"]] = record
+        elif record["leg"] == "resolver":
+            resolver = record
+        elif record["leg"] == "shape":
+            hosts = record["styledHosts"]
+            retries = record.get("regionRetries", retries)
+    rows = []
+    lines = [f"# {Path(path).stem}: premise 6 (ii) and (iii)", "",
+             f"Render bound: overhead ≤ max(10%, 0.5 µs × {hosts} styled hosts = {hosts * 0.0005:.2f} ms), the render timed "
+             "in a no-GC region, the layout after an untimed collection and wait (since review 11's layout finding). Allocations are "
+             "each arm's floor (its minimum: the samples carry additive steps, see analyze).", "",
+             "| registry/scenario | render | per host | layout | allocations (residual) | render within bound | layout within bound | literal2 vs literal (control: render, layout) |",
+             "|---|---|---|---|---|---|---|---|"]
+    ok = True
+    def floor_kb(summary):
+        return min(float(sample.rsplit("/", 1)[1].removesuffix("KB")) for sample in summary["samples"])
+    def within(over_ms, base_ms):
+        return over_ms <= max(0.10 * base_ms, 0.0005 * hosts)
+    for key in sorted(k for k in styled if k.endswith("/styled")):
+        s_, l_ = styled[key], styled[key.replace("/styled", "/literal")]
+        over = s_["renderMs"] - l_["renderMs"]
+        render = s_["renderMs"] / l_["renderMs"] - 1
+        passes = within(over, l_["renderMs"])
+        ok &= passes
+        layout_over = s_["layoutMs"] - l_["layoutMs"]
+        layout = s_["layoutMs"] / l_["layoutMs"] - 1
+        layout_passes = within(layout_over, l_["layoutMs"])
+        ok &= layout_passes
+        sa, la = floor_kb(s_), floor_kb(l_)
+        control = key.replace("/styled", "/literal2")
+        calibration = styled[control]["renderMs"] / l_["renderMs"] - 1 if control in styled else 0.0
+        control_ok = within(abs(calibration) * l_["renderMs"], l_["renderMs"])
+        layout_calibration = styled[control]["layoutMs"] / l_["layoutMs"] - 1 if control in styled else 0.0
+        layout_control_ok = within(abs(layout_calibration) * l_["layoutMs"], l_["layoutMs"])
+        rows.append(dict(metric=key.rsplit("/", 1)[0] + "/render", effect=render, passes=passes,
+                         baselineVsBaseline=control_ok, calibration=calibration))
+        rows.append(dict(metric=key.rsplit("/", 1)[0] + "/layout", effect=layout, passes=layout_passes,
+                         baselineVsBaseline=layout_control_ok, calibration=layout_calibration))
+        lines.append(f"| {key.rsplit('/', 1)[0]} | {render:+.1%} ({over:+.2f} ms) | {over * 1000 / hosts:+.2f} µs | {layout:+.1%} ({layout_over:+.2f} ms) | "
+                     f"{sa / la - 1:+.1%} ({sa - la:+.0f} KB) | {'✅' if passes else '❌'} | {'✅' if layout_passes else '❌'} | "
+                     f"{calibration:+.1%} {'✅' if control_ok else '❌'}, {layout_calibration:+.1%} {'✅' if layout_control_ok else '❌'} |")
+    collections = sum(summary["collections"] for summary in styled.values()) if all("collections" in v for v in styled.values()) else "not recorded"
+    lines += ["", f"Collections inside the timed regions (run in a no-GC region since the Android GC placement finding): {collections}; "
+              f"settles repeated because the region ended during one: {retries}"]
+    lines += ["", "| switch | median ms | excluding the resolver | vs MAUI, excluding (gated ≤ 1.2x) | vs MAUI, total (reported) |",
+              "|---|---|---|---|---|"]
+    maui = switch["maui"]["medianMs"]
+    for arm in ("controls", "direct"):
+        total = switch[arm]["medianMs"]
+        excluding = switch[arm].get("medianExcludingResolverMs", total)
+        ratio = excluding / maui
+        ok &= ratio <= 1.2
+        rows.append(dict(metric=f"switch/{arm}", effect=ratio, passes=ratio <= 1.2, baselineVsBaseline=True))
+        lines.append(f"| {arm} | {total:.1f} | {excluding:.1f} | {ratio:.2f}x {'✅' if ratio <= 1.2 else '❌'} | {total / maui:.2f}x |")
+    lines.append(f"| maui | {maui:.1f} | | 1.00x | |")
+    if resolver:
+        cold, warm = resolver["firstMs"], resolver["laterMedianMs"]
+        cold_n, warm_n = resolver.get("firstRegistered") or hosts, resolver.get("laterRegistered") or hosts
+        cold_us, warm_us = cold * 1000 / cold_n, warm * 1000 / warm_n
+        passes = cold_us <= 5 and warm_us <= 2
+        ok &= passes
+        rows.append(dict(metric="resolver/cold", effect=cold_us / 5, passes=cold_us <= 5, baselineVsBaseline=True))
+        rows.append(dict(metric="resolver/warm", effect=warm_us / 2, passes=warm_us <= 2, baselineVsBaseline=True))
+        lines += ["", f"Android resolver: first pass {cold:.2f} ms over {cold_n} registered views ({cold_us:.2f} µs each, bound 5), "
+                  f"later median {warm:.2f} ms over {warm_n} ({warm_us:.2f} µs each, bound 2), {resolver['firstBuilt']} references "
+                  f"built first: {'✅' if passes else '❌'}"]
+    Path(path).with_suffix(".gate.json").write_text(json.dumps(dict(rows=rows, gatePasses=ok), indent=1))
+    return "\n".join(lines) + "\n", ok
+
+
+def combine(first, second):
+    """Rule 1 (spec 071 §2.14): a metric fails only if it misses in both independent runs; the same for the
+    baseline-vs-baseline control. The positive control must fail the gate in each run."""
+    a, b = json.loads(Path(first).read_text()), json.loads(Path(second).read_text())
+    second_rows = {r["metric"]: r for r in b["rows"]}
+    lines = [f"# Rule 1: {Path(first).name} and {Path(second).name}", "",
+             "| metric | run 1 | run 2 | candidate | B vs B (run 1, run 2) | verdict |", "|---|---|---|---|---|---|"]
+    ok = True
+    for r in a["rows"]:
+        r2 = second_rows[r["metric"]]
+        if r["passes"] and r2["passes"] and r["baselineVsBaseline"] and r2["baselineVsBaseline"]:
+            continue
+        candidate_fails = not r["passes"] and not r2["passes"]
+        control_fails = not r["baselineVsBaseline"] and not r2["baselineVsBaseline"]
+        ok &= not candidate_fails and not control_fails
+        fmt = (lambda x: f"{x:.2f}x") if r["metric"].startswith(("switch/", "resolver/")) else (lambda x: f"{x:+.1%}")
+        lines.append(f"| {r['metric']} | {fmt(r['effect'])}{'' if r['passes'] else ' ✗'} | {fmt(r2['effect'])}{'' if r2['passes'] else ' ✗'} | "
+                     f"{'repeated miss ❌' if candidate_fails else 'single miss' if not (r['passes'] and r2['passes']) else 'pass'} | {'✗' if not r['baselineVsBaseline'] else '✓'}, {'✗' if not r2['baselineVsBaseline'] else '✓'} | "
+                     f"{'❌' if candidate_fails or control_fails else '✅'} |")
+    # A run with no positive control (the look leg's) shows no power: n/a, never a pass by default.
+    pa, pb = a.get("injectedFails"), b.get("injectedFails")
+    positive = None if pa is None or pb is None else pa and pb
+    if positive is not None:
+        ok &= positive
+    unproven = sorted(set(a.get("unprovenPower", [])) | set(b.get("unprovenPower", [])))
+    lines += ["", f"positive control fails the gate adequately on every reachable metric in both runs: "
+              f"{'n/a (no positive control in these runs)' if positive is None else positive}"
+              + (f"; unproven power: {', '.join(unproven)}" if unproven else ""),
+              f"verdict under rule 1: {'pass' if ok else 'FAIL'}"]
+    return "\n".join(lines) + "\n", ok
+
+
+def main():
+    if len(sys.argv) == 4 and sys.argv[1] == "--combine":
+        text, ok = combine(sys.argv[2], sys.argv[3])
+        print(text)
+        return 0 if ok else 1
+    if len(sys.argv) == 3 and sys.argv[1] == "--reanalyze":
+        # An earlier run's samples, analyzed again by this script; written beside its summary, which is kept.
+        run = Path(sys.argv[2])
+        earlier = json.loads((run / "summary.json").read_text())
+        warmups, pairs = earlier.get("warmups", 2), earlier.get("pairs", 9)
+        quads = [{arm: read(run / "runs" / f"{index:02d}-{arm}.jsonl") for arm in ("B", "C", "B2", "X")}
+                 for index in range(warmups, warmups + pairs)]
+        summary = analyze(quads)
+        summary.update({k: earlier[k] for k in ("platform", "device", "pairs", "warmups", "injectNs", "injectBytes") if k in earlier})
+        (run / "summary.reanalyzed.json").write_text(json.dumps(summary, indent=1))
+        text = markdown(earlier.get("platform", run.name), summary, pairs)
+        (run / "summary.reanalyzed.md").write_text(text)
+        print(text)
+        return 0 if summary["gatePasses"] else 1
+    if len(sys.argv) == 3 and sys.argv[1] == "--look":
+        text, ok = summarize_look(sys.argv[2])
+        Path(sys.argv[2]).with_suffix(".gate.md").write_text(text)
+        print(text)
+        return 0 if ok else 1
+    if len(sys.argv) == 3 and sys.argv[1] == "--mixed":
+        summary = analyze_mixed(sys.argv[2])
+        text = markdown(f"{Path(sys.argv[2]).stem} (premise 7, C = mixed, X = heavier)", summary, summary["iterations"])
+        text += "\n| scenario | native operations (mixed) | equal to all-Controls | max inserts at one index |\n|---|---|---|---|\n"
+        text += "".join(f"| {s} | {o['mixed']} | {'✅' if o['equal'] else '❌'} | {o['maxInsertsAtOneIndex']} |\n" for s, o in summary["operations"].items())
+        out = Path(sys.argv[2]).with_suffix(".gate.md")
+        out.write_text(text)
+        Path(sys.argv[2]).with_suffix(".gate.json").write_text(json.dumps(summary, indent=1))
+        print(text)
+        return 0 if summary["gatePasses"] else 1
+    parser = argparse.ArgumentParser()
+    parser.add_argument("platform")
+    parser.add_argument("device", nargs="?")
+    parser.add_argument("--baseline", required=True)
+    parser.add_argument("--pairs", type=int, default=9)
+    parser.add_argument("--warmups", type=int, default=2)
+    parser.add_argument("--inner-warmup", type=int, default=1)
+    parser.add_argument("--inner-measured", type=int, default=1)
+    parser.add_argument("--short-repeat", type=int, default=3)
+    parser.add_argument("--inject-ns", type=int, default=200000)
+    parser.add_argument("--inject-bytes", type=int, default=3072)
+    parser.add_argument("--analyze-only", action="store_true")
+    args = parser.parse_args()
+    out_dir = ROOT / "artifacts/maui-bench/paired" / (args.platform + (f"-{args.device}" if args.device else ""))
+    (out_dir / "runs").mkdir(parents=True, exist_ok=True)
+    total = args.warmups + args.pairs
+    if not args.analyze_only:
+        built = set()
+        for index in range(total):
+            for arm in ORDERS[index % len(ORDERS)]:
+                app = "B" if arm.startswith("B") else "C"
+                print(f"quadruplet {index + 1}/{total}: {arm}", flush=True)
+                launch(args, arm, out_dir, index, build=app not in built)
+                built.add(app)
+    quads = [{arm: read(out_dir / "runs" / f"{index:02d}-{arm}.jsonl") for arm in ("B", "C", "B2", "X")}
+             for index in range(args.warmups, total)]
+    summary = analyze(quads)
+    summary.update(platform=args.platform, device=args.device, pairs=args.pairs, warmups=args.warmups,
+                   injectNs=args.inject_ns, injectBytes=args.inject_bytes)
+    (out_dir / "summary.json").write_text(json.dumps(summary, indent=1))
+    (out_dir / "summary.md").write_text(markdown(args.platform, summary, args.pairs))
+    print(markdown(args.platform, summary, args.pairs))
+    return 0 if summary["gatePasses"] else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -9,7 +9,15 @@ namespace Microsoft.UI.Reactor.Core;
 /// of the shared component contracts. WinUI's <c>Element</c> has the same full name in its assembly,
 /// so code written against it compiles for either renderer.
 /// </summary>
-public abstract record Element : ReactorElement;
+public abstract record Element : ReactorElement
+{
+    /// <summary>
+    /// The element's theme bindings, keyed by look property (spec 071 §2.5; WinUI's name). A binding resolves for the
+    /// app's theme and is rewritten at a theme change without rendering; a literal value of the same property always
+    /// wins. Set through the <c>AppThemeValue</c> overloads and <c>.Themed(...)</c>.
+    /// </summary>
+    public IReadOnlyDictionary<Microsoft.UI.Reactor.Maui.LookProperty, object>? ThemeBindings { get; internal init; }
+}
 
 /// <summary>Renders nothing. A <c>null</c> child is treated the same way.</summary>
 public sealed record EmptyElement : Element

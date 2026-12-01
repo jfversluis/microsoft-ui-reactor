@@ -22,8 +22,15 @@ namespace Reactor.Maui.Benchmark;
 public sealed class BenchmarkPage : ContentPage
 {
     private const int Rows = 1000;
-    private const int Warmup = 2;
-    private const int Measured = 7;
+    // Paired runs (spec 071 §2.14) launch the app once per sample and set fewer iterations per launch.
+    private static readonly int Warmup = int.TryParse(Environment.GetEnvironmentVariable("REACTOR_BENCH_WARMUP"), out var w) ? w : 2;
+    private static readonly int Measured = int.TryParse(Environment.GetEnvironmentVariable("REACTOR_BENCH_MEASURED"), out var m) ? m : 7;
+
+    // UpdateOne lasts about 10 ms, so a single run lands on whichever of the platform's timing modes is current (on Mac
+    // Catalyst they differ by a third), and Android's longer scenarios have heavy tails (a 25 ms Mount layout at 40 to
+    // 75 ms in any arm). Paired runs (spec 071 §2.14) set REACTOR_BENCH_SHORT_REPEAT to run every scenario that many
+    // times in a row and keep the fastest render and layout (and the smallest allocation).
+    private static readonly int ShortRepeat = int.TryParse(Environment.GetEnvironmentVariable("REACTOR_BENCH_SHORT_REPEAT"), out var r) && r > 1 ? r : 1;
     private const int ChangedRow = Rows / 2;
     private const int SettleMs = 250;
     private const int GcSettleMs = 1000;
@@ -34,6 +41,10 @@ public sealed class BenchmarkPage : ContentPage
 
     public BenchmarkPage()
     {
+        // The projection's injected overhead (a candidate-only test switch, internal to Reactor), set before any render.
+        long.TryParse(Environment.GetEnvironmentVariable("REACTOR_BENCH_INJECT_NS"), out var injectNs);
+        int.TryParse(Environment.GetEnvironmentVariable("REACTOR_BENCH_INJECT_BYTES"), out var injectBytes);
+        Microsoft.UI.Reactor.Hosting.ReactorRoot.InjectProjectionCost(injectNs, injectBytes);
         Content = new Grid
         {
             RowDefinitions = [new RowDefinition(GridLength.Auto), new RowDefinition(GridLength.Star)],
@@ -46,7 +57,36 @@ public sealed class BenchmarkPage : ContentPage
             _started = true;
             try
             {
-                await RunAsync();
+                switch (Environment.GetEnvironmentVariable("REACTOR_BENCH_MODE"))
+                {
+                    case "look":
+                        await LookBench.RunAsync(_host, _status, Emit);
+                        break;
+                    case "mixed":
+                        await MixedBench.RunAsync(_host, _status, Emit);
+                        break;
+                    case "repeat":
+                        await MixedBench.RepeatAsync(_host, _status, Emit);
+                        break;
+                    case "probe":
+                        await ProbeBench.RunAsync(_host, _status, Emit);
+                        break;
+                    case "lookprobe":
+                        await LookProbe.RunAsync(_host, _status, Emit);
+                        break;
+                    case "layoutprobe":
+                        await LayoutProbe.RunAsync(_host, _status, Emit);
+                        break;
+                    case "gapprobe":
+                        await LayoutProbe.GapProbeAsync(_host, _status, Emit);
+                        break;
+                    case "modeprobe":
+                        await ModeProbeAsync();
+                        break;
+                    default:
+                        await RunAsync();
+                        break;
+                }
             }
             catch (Exception ex)
             {
@@ -80,7 +120,8 @@ public sealed class BenchmarkPage : ContentPage
     /// <summary>Layout facts that must be identical across renderers; they prove both did the same work.</summary>
     private sealed record Check(double LabelWidth, double LabelFrameWidth, double LastRowY, double TotalHeight);
 
-    private sealed record Sample(double RenderMs, double LayoutMs, long AllocatedBytes, int Collections, Check Check)
+    // Writes: Android's resolver's repairs inside the timed region; Generation: the theme generation after it (diagnostics).
+    private sealed record Sample(double RenderMs, double LayoutMs, long AllocatedBytes, int Collections, Check Check, int Writes = 0, long Generation = 0)
     {
         public double TotalMs => RenderMs + LayoutMs;
     }
@@ -118,7 +159,9 @@ public sealed class BenchmarkPage : ContentPage
                 foreach (var renderer in order)
                 {
                     _status.Text = $"Iteration {iteration + 1}/{Warmup + Measured}: {scenario} ({renderer.Name})";
-                    var sample = await RunScenarioAsync(renderer, scenario, bounds);
+                    var sample = ShortRepeat > 1
+                        ? await FastestOfAsync(renderer, scenario, bounds)
+                        : await RunScenarioAsync(renderer, scenario, bounds);
                     if (iteration >= Warmup)
                     {
                         if (!results.TryGetValue((renderer.Name, scenario), out var list))
@@ -132,7 +175,21 @@ public sealed class BenchmarkPage : ContentPage
         Report(results, bounds, renderers[0].Name, renderers[1].Name);
     }
 
-    private async Task<Sample> RunScenarioAsync(Renderer renderer, Scenario scenario, Size bounds)
+    private async Task<Sample> FastestOfAsync(Renderer renderer, Scenario scenario, Size bounds)
+    {
+        var samples = new List<Sample>();
+        for (var i = 0; i < ShortRepeat; i++) samples.Add(await RunScenarioAsync(renderer, scenario, bounds));
+        return samples[0] with
+        {
+            RenderMs = samples.Min(s => s.RenderMs),
+            LayoutMs = samples.Min(s => s.LayoutMs),
+            AllocatedBytes = samples.Min(s => s.AllocatedBytes),
+            Writes = samples.Max(s => s.Writes),
+            Generation = samples.Max(s => s.Generation),
+        };
+    }
+
+    private async Task<Sample> RunScenarioAsync(Renderer renderer, Scenario scenario, Size bounds, NoGc noGc = NoGc.None, Action<string>? probe = null)
     {
         var (name, root, shape) = (renderer.Name, renderer.Root, renderer.Shape);
         // Untimed setup: every scenario except Mount starts from a mounted, laid-out tree.
@@ -159,8 +216,13 @@ public sealed class BenchmarkPage : ContentPage
         // On Android each .NET GC also starts a concurrent Java GC on another thread. With
         // thousands of views alive it runs for hundreds of milliseconds, and the UI thread blocks
         // on it at its next JNI peer access, which would land inside the timer. Let it finish.
+        var region = noGc == NoGc.BeforeSettle && GC.TryStartNoGCRegion(192L * 1024 * 1024);
         await Task.Delay(GcSettleMs);
 
+        if (probe is not null) probe(ProbeEnvironment());
+        region |= noGc == NoGc.AfterSettle && GC.TryStartNoGCRegion(192L * 1024 * 1024);
+        var regionHeld = !region || System.Runtime.GCSettings.LatencyMode == System.Runtime.GCLatencyMode.NoGCRegion;
+        var writesBefore = AndroidDefaults.Current?.Writes ?? 0;
         var collectionsBefore = GC.CollectionCount(0);
         var allocatedBefore = GC.GetAllocatedBytesForCurrentThread();
         var start = Stopwatch.GetTimestamp();
@@ -173,18 +235,87 @@ public sealed class BenchmarkPage : ContentPage
         EndTrace();
         var laidOut = Stopwatch.GetTimestamp();
         var allocated = GC.GetAllocatedBytesForCurrentThread() - allocatedBefore;
+        var collections = GC.CollectionCount(0) - collectionsBefore;
+        if (region && System.Runtime.GCSettings.LatencyMode == System.Runtime.GCLatencyMode.NoGCRegion) GC.EndNoGCRegion();
+        if (noGc != NoGc.None && !(region && regionHeld)) throw new InvalidOperationException("The no-GC region could not start or ended before the timer.");
 
         var sample = new Sample(
             Stopwatch.GetElapsedTime(start, rendered).TotalMilliseconds,
             Stopwatch.GetElapsedTime(rendered, laidOut).TotalMilliseconds,
             allocated,
-            GC.CollectionCount(0) - collectionsBefore,
-            Validate(scenario, shape, size, lastRowBefore));
+            collections,
+            Validate(scenario, shape, size, lastRowBefore),
+            (AndroidDefaults.Current?.Writes ?? 0) - writesBefore,
+            ThemeSource.Current.Read().Generation);
 
         // Untimed teardown, and a pause so the platform can process removals and draw.
         root.Unmount();
         await Task.Delay(SettleMs);
         return sample;
+    }
+
+    /// <summary>Where a diagnostic no-GC region starts: none, after the settle (just before the timer), or before it.</summary>
+    private enum NoGc { None, AfterSettle, BeforeSettle }
+
+    private static double s_spinSink;
+
+    /// <summary>
+    /// Untimed facts about the moment before a timed region: a fixed managed loop's time (the CPU the UI thread
+    /// gets) and, on Android, one JNI call on the host's peer (it blocks while a Java collection is running).
+    /// </summary>
+    private string ProbeEnvironment()
+    {
+        var start = Stopwatch.GetTimestamp();
+        var x = 1.0;
+        for (var i = 0; i < 200_000; i++) x = x * 1.0000001 + 1e-9;
+        s_spinSink = x;
+        var spinUs = Stopwatch.GetElapsedTime(start).TotalMicroseconds;
+        var jniUs = 0.0;
+#if ANDROID
+        if (_host.Handler?.PlatformView is Android.Views.View view)
+        {
+            start = Stopwatch.GetTimestamp();
+            _ = view.IsAttachedToWindow;
+            jniUs = Stopwatch.GetElapsedTime(start).TotalMicroseconds;
+        }
+#endif
+        return $"spin {spinUs:F0}us jni {jniUs:F0}us";
+    }
+
+    /// <summary>
+    /// REACTOR_BENCH_MODE=modeprobe (spec 071 §2.14): the paired protocol's two bimodal metrics on Android,
+    /// UpdateOne/direct and UpdateAll/controls, timed REACTOR_BENCH_MEASURED times (default 24) as the default
+    /// benchmark times them, rotating plain timing (<c>plain</c>), a no-GC region started just before the timer
+    /// (<c>nogc</c>, as the look leg first did) and one started before the GC settle (<c>nogc-early</c>), each sample
+    /// with the probe above, so a slow sample can be told apart: a collection, a running Java collection, or less CPU
+    /// for the UI thread.
+    /// </summary>
+    private async Task ModeProbeAsync()
+    {
+        await Task.Delay(500);
+        var bounds = new Size(_host.Width > 0 ? _host.Width : 400, _host.Height > 0 ? _host.Height : 800);
+        var scheduler = new ImmediateScheduler();
+        var controls = new Renderer("controls", new ReactorRoot(MauiHandlers.CreateRegistry(), scheduler, SetRoot), Shape.PlainRows);
+        var direct = new Renderer("direct", new ReactorRoot(DirectHandlers.CreateRegistry(), scheduler, SetRoot), Shape.PlainRows);
+        var count = int.TryParse(Environment.GetEnvironmentVariable("REACTOR_BENCH_MEASURED"), out var n) && n > 0 ? n : 24;
+        var clock = Stopwatch.StartNew();
+        for (var i = 0; i < 2; i++)
+        {
+            await RunScenarioAsync(direct, Scenario.UpdateOne, bounds);
+            await RunScenarioAsync(controls, Scenario.UpdateAll, bounds);
+        }
+        for (var i = 0; i < count; i++)
+            foreach (var (renderer, scenario) in new[] { (direct, Scenario.UpdateOne), (controls, Scenario.UpdateAll) })
+                foreach (var noGc in Enumerable.Range(0, 3).Select(k => (NoGc)((k + i) % 3)))
+                {
+                    var arm = noGc switch { NoGc.None => "plain", NoGc.AfterSettle => "nogc", _ => "nogc-early" };
+                    _status.Text = $"modeprobe {i + 1}/{count} {renderer.Name} {scenario} {arm}";
+                    var environment = "";
+                    var sample = await RunScenarioAsync(renderer, scenario, bounds, noGc, e => environment = e);
+                    Emit($"REACTOR_BENCH_NOTE modeprobe t={clock.Elapsed.TotalSeconds:F0}s {scenario}/{renderer.Name} {arm} " +
+                        $"render {sample.RenderMs:F2} layout {sample.LayoutMs:F2} gc {sample.Collections} {environment}");
+                }
+        Emit("REACTOR_BENCH_DONE");
     }
 
     private IView RowView(int index) => ((IList<IView>)_host[0])[index];
@@ -310,7 +441,7 @@ public sealed class BenchmarkPage : ContentPage
         samples.Min(s => s.TotalMs),
         samples.Max(s => s.TotalMs),
         samples.Select(s => s.Check).ToHashSet(),
-        samples.Select(s => $"{s.RenderMs:F0}+{s.LayoutMs:F0}/gc{s.Collections}").ToArray());
+        samples.Select(s => $"{s.RenderMs:F0}+{s.LayoutMs:F0}/gc{s.Collections}/w{s.Writes}/g{s.Generation}").ToArray());
 
     // Checks holds every distinct layout outcome; a healthy run has exactly one, shared by both renderers.
     private sealed record Summary(double RenderMs, double LayoutMs, double TotalMs, double AllocatedKB, double MinMs, double MaxMs, HashSet<Check> Checks, string[] SamplesMs);
@@ -324,7 +455,7 @@ public sealed class BenchmarkPage : ContentPage
     private static string Delta(double baseline, double value) =>
         baseline == 0 ? "n/a" : $"{(value - baseline) / baseline * 100:+0;-0}%";
 
-    private static void Emit(string line) => Console.WriteLine(line);
+    internal static void Emit(string line) => Console.WriteLine(line);
 
     // Sections show up in Perfetto/systrace captures on Android, to attribute time inside a phase.
     private static void BeginTrace(string name)

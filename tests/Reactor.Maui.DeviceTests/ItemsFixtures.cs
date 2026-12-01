@@ -473,7 +473,8 @@ public static partial class Fixtures
     {
         foreach (var child in from.GetVisualChildren())
         {
-            if (child is IView view && view.AutomationId == automationId) return view;
+            // A bridge stands for the direct view it represents (spec 071 §2.11.1 rule 12).
+            if (ReactorVisualTree.Resolve(child) is IView view && view.AutomationId == automationId) return view;
             if (Descendant(child, automationId) is { } found) return found;
         }
         return null;

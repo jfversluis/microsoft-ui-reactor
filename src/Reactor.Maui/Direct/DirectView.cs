@@ -2,7 +2,6 @@ using Microsoft.Maui.Graphics;
 using Microsoft.Maui.Layouts;
 using Microsoft.Maui.Primitives;
 using LayoutAlignment = Microsoft.Maui.Primitives.LayoutAlignment;
-using ControlsElement = Microsoft.Maui.Controls.Element;
 
 namespace Microsoft.UI.Reactor.Maui.Direct;
 
@@ -15,12 +14,27 @@ namespace Microsoft.UI.Reactor.Maui.Direct;
 public abstract class DirectView : IView, IVisualTreeElement
 {
     private IViewHandler? _handler;
-    private ControlsElement? _controlsAnchor;
 
     public IElement? Parent { get; internal set; }
 
-    // Visual-tree tools (hot reload, inspectors, UI test drivers) walk this tree.
-    IVisualTreeElement? IVisualTreeElement.GetVisualParent() => Parent as IVisualTreeElement;
+    /// <summary>The bridge that carries this view's Controls memberships and represents it in a stock layout (spec 071 §2.11.1).</summary>
+    internal ReactorBridge? Bridge { get; set; }
+
+    // The view's own enabling and transparency, which its bridge carries as local values (spec 071 §2.8 rule 3,
+    // §2.11.2 rule 2); the view itself is written its effective values.
+    internal bool OwnEnabled { get; set; } = true;
+    internal bool OwnTransparent { get; set; }
+
+    /// <summary>
+    /// The host node told when the bridge's MAUI-coerced enabling or transparency changes outside Reactor's own writes;
+    /// a reference rather than a delegate, so a mount allocates nothing for it.
+    /// </summary>
+    internal global::Microsoft.UI.Reactor.Hosting.Node? InputOwner { get; set; }
+
+    // Visual-tree tools (hot reload, inspectors, UI test drivers) walk this tree. The parent is the slot owner's
+    // managed node: its bridge when it is represented by one (spec 071 §2.11.1 rule 3).
+    IVisualTreeElement? IVisualTreeElement.GetVisualParent() =>
+        Parent is DirectView { Bridge: { } bridge } ? bridge : Parent as IVisualTreeElement;
 
     IReadOnlyList<IVisualTreeElement> IVisualTreeElement.GetVisualChildren() => VisualChildren;
 
@@ -31,8 +45,10 @@ public abstract class DirectView : IView, IVisualTreeElement
         get => _handler;
         set
         {
+            var previous = _handler;
             _handler = value;
             HandlerChanged?.Invoke();
+            HandlerChangedHook?.Invoke(this, previous);
         }
     }
 
@@ -44,6 +60,17 @@ public abstract class DirectView : IView, IVisualTreeElement
 
     /// <summary>Raised after a handler connects or disconnects.</summary>
     internal event Action? HandlerChanged;
+
+    // Android's default resolver's registration of this view (spec 071 §2.9): null, the resolver (registered, no handler
+    // adopted yet), or the adoption record it shares with every view adopted in the same generation. One field, so
+    // other platforms pay one reference per view.
+    internal object? Defaults { get; set; }
+
+    /// <summary>
+    /// One process-wide observer of every direct view's handler changes, given the previous handler (Android's default
+    /// resolver).
+    /// </summary>
+    internal static Action<DirectView, object?>? HandlerChangedHook { get; set; }
 
     public string AutomationId { get; internal set; } = "";
     public LayoutAlignment HorizontalLayoutAlignment { get; private set; } = LayoutAlignment.Fill;
@@ -104,7 +131,14 @@ public abstract class DirectView : IView, IVisualTreeElement
 
     // The platform propagates the invalidation to ancestors (requestLayout on Android, the
     // superview walk on iOS), so there is no managed-side parent walk as in Controls.
-    public void InvalidateMeasure() => _handler?.Invoke(nameof(IView.InvalidateMeasure));
+    public void InvalidateMeasure()
+    {
+        MeasureInvalidated?.Invoke(this);
+        _handler?.Invoke(nameof(IView.InvalidateMeasure));
+    }
+
+    /// <summary>Called for every measure invalidation of a direct view; for tests (a field per view would cost every view).</summary>
+    internal static Action<DirectView>? MeasureInvalidated { get; set; }
 
     public void InvalidateArrange() { }
 
@@ -120,33 +154,6 @@ public abstract class DirectView : IView, IVisualTreeElement
     }
 
     public void Unfocus() => _handler?.Invoke(nameof(IView.Unfocus));
-
-    /// <summary>
-    /// The Controls element this direct tree is hosted under (the Grid wrapping it in a page or
-    /// scroll view). Controls views inside the tree take it as their logical parent, so styles and
-    /// resources from the page and the app still reach them.
-    /// </summary>
-    internal ControlsElement? ControlsAnchor
-    {
-        get
-        {
-            for (IElement? view = this; view is not null; view = (view as DirectView)?.Parent)
-                if (view is DirectView { _controlsAnchor: { } anchor }) return anchor;
-            return null;
-        }
-    }
-
-    internal virtual void SetControlsAnchor(ControlsElement anchor) => _controlsAnchor = anchor;
-
-    /// <summary>
-    /// Places this view directly in a Controls element: that element is both its visual parent
-    /// (so MAUI can walk up to the window) and the logical anchor for Controls views inside it.
-    /// </summary>
-    internal void AttachToControlsParent(ControlsElement parent)
-    {
-        Parent = parent;
-        SetControlsAnchor(parent);
-    }
 
     /// <summary>
     /// Applies the shared settings. Returns whether anything that affects size changed. An update can

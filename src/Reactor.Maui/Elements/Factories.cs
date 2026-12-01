@@ -32,6 +32,13 @@ public static class Factories
     public static ErrorBoundaryElement ErrorBoundary(Element? child, Func<Exception, Element?> fallback) =>
         CoreFactories.ErrorBoundary(child, fallback);
 
+    /// <summary>
+    /// Provides <paramref name="styles"/> to <paramref name="child"/>'s subtree (spec 071 §2.7). Nested scopes fall
+    /// through per element type; a render with a different instance restyles the subtree without rendering it.
+    /// </summary>
+    public static StylesElement WithStyles(ElementStyles styles, Element? child) =>
+        new(styles ?? throw new ArgumentNullException(nameof(styles)), child);
+
     public static GroupElement ForEach<T>(IEnumerable<T> items, Func<T, string> key, Func<T, Element?> render) =>
         CoreFactories.ForEach(items, key, render);
 
