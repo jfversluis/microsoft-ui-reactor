@@ -3888,7 +3888,7 @@ Then:
 | 8 | `cf9d37cb`, `f0c9b758` | The `anim` benchmark mode and `paired.py --anim` |
 | 9 | `3914a1cc` | README, spec 068, CHANGELOG |
 | — | `9ea11eb7` | A scheduler that runs posts inline can't recurse out of a callback (deviation 13) |
-| Round 2 | `5b681b99`, `9d9dced7` | F2 writes only the channels that drifted or were animating (deviation 14) |
+| Round 2 | `5b681b99`, `9d9dced7`, `a08906bd` | F2 writes only the channels that drifted or were animating, and probes the handles only while the manager runs something (deviation 14) |
 | Round 2 | `b5d03888` | `paired.py --anim`: the restated fling ceiling and per-host budget (deviation 15), rows for rule 1 |
 | Round 2 | `1d41c4eb` | The shipping gate's consumers gain an animated view |
 
@@ -3958,7 +3958,12 @@ As §3.3, with these placements:
     any other declared channel only if the native value differs from B's, and an undeclared one is cleared only if it
     holds a local value (an app or animation write). A direct view's override is removed only where one exists. The
     app-only equal-target case stays covered: mid-animation the aborted channels are written, after completion the
-    drifted values are. The handles are still aborted on every retained host (that is how an app animation is found).
+    drifted values are. The drift rule alone still cost Android Controls +9.1% and +9.9% (two runs): finding an app
+    animation means aborting four handles per retained host, and each `AbortAnimation` allocates MAUI's
+    `AnimatableKey` and its `WeakReference`. The handles are therefore probed only while the view's animation manager
+    has something running: every MAUI animation under a handle starts its manager's ticker (`Tweener.Start`,
+    `AnimateKinetic`), and the manager stops it only once nothing is left, so an idle ticker means no handle has
+    anything to abort. A view without a handler (no manager) is probed as before.
 15. **Two budgets restated** (orchestrator decisions, round 2, under the pre-approval rule of §2.14: the change
     applies to every arm, a control demonstrates the defect, and the positive control still fails): the fling's 50 ms
     ceiling becomes "no frame longer than the unanimated fling's longest + 5 ms", and the per-animated-host budget
@@ -3968,26 +3973,27 @@ As §3.3, with these placements:
 #### 3.12.4 Tests and mutants
 
 **Headless** (`tests/Reactor.Maui.Tests/Animation`, on MAUI's real `Tweener` through a manual `IAnimationManager` and
-ticker, `[Collection(nameof(AnimationState))]`): 221 test cases in 93 methods —
+ticker, `[Collection(nameof(AnimationState))]`): 222 test cases in 94 methods —
 
 | Suite | Covers |
 |---|---|
 | `AnimationOwnershipTests` (33) | §3.4.1–3.4.3: change vs mount, the filter, equal renders, redundant writes and the step-curve dedupe, the one-frame flash (both registries), retargets, clears, the configuration removed, D4, ambient vs configuration, passes (also inside a scoped commit), every reason on the real Tweener, the start barrier, S9, R-4, exactly once, C17 (a) from a theme pass and from an app render on the same channel, R-1's queued abort, the watchdog (orphan, a later app animation, a torn-down view), a scheduler that runs posts inline, a tick allocating no more than MAUI's own animation |
-| `AnimationPresentationTests` (22) | §3.4.4 P1–P4, G1; §3.4.6 rebinds (equal targets, F2 mid-animation and after completion, F2's drift rule counted write by write — no write for an unanimated equal target, a drifted declared channel and an app-written undeclared one written — nested mounts, late callbacks); §3.4.8 batches (dirty early return, nothing dirty, coalescing, nesting with and without the outer's own change, two roots, a root settling during the action, cross-thread registration, a marshaled setter that changes nothing, work left running after the scope closes, one root unmounting, failure and retarget, Reactor's own task) |
+| `AnimationPresentationTests` (23) | §3.4.4 P1–P4, G1; §3.4.6 rebinds (equal targets, F2 mid-animation and after completion, F2's drift rule counted write by write — no write for an unanimated equal target, a drifted declared channel and an app-written undeclared one written — no handle probed on an idle manager and every one while anything runs, nested mounts, late callbacks); §3.4.8 batches (dirty early return, nothing dirty, coalescing, nesting with and without the outer's own change, two roots, a root settling during the action, cross-thread registration, a marshaled setter that changes nothing, work left running after the scope closes, one root unmounting, failure and retarget, Reactor's own task) |
 | `AnimationExitTests` (23) | §3.4.5 E1–E12: deferred cleanup, no reconciliation, wrapper roots, completion order and one sync, exactly-once finalization, a parent dying first, an ancestor replaced, the F1 mixed-root ghost both ways, F4 held per work item, returning keys, keyed moves, enter → exit, other channels, an app taking over, isolation (roots, descendants, every bridge, focus), single-child hosts, the F3 compound reduced-motion completion, errors (a throwing step, a throwing finalization, a throwing reporter) |
 | `AnimationCurveTests` (11) | §3.4.9: Bézier presets against a 1e-12 bisection reference at 101 points, clamping and its reference, caps, springs against a convergence-checked Dormand–Prince 5(4) reference (the stiff case's RK4 positive control fails at 1e-5 as it must), monotonicity, the analytic peak, no normalization (r(T) = 0 included), the envelope, validation, lengths at the extremes |
 | `AnimationMatrixTests` (2, 16 cases) | §3.6's property matrix: each channel on both registries — set, equal render, update, clear; a themed change under the host's own configuration only |
 | `AnimationReadmeTests`, `AnimationSmokeTests` | The README's snippets compiled with the package's global usings and rendered |
 
-Whole suites at the end: `Reactor.Maui.Tests` 1900/1900 (in round 1, one run of four saw a single `NavigationHostTests`
+Whole suites at the end: `Reactor.Maui.Tests` 1901/1901 (in round 1, one run of four saw a single `NavigationHostTests`
 failure under heavy machine load; it passed in the other three and in three runs of its class, and touches no animation
 code), `Reactor.Maui.Engine.Tests` 80/80, `test_paired.py` 9/9.
 
-**Mutants.** 93 mutants, each applied to a clean worktree at the final engine, the tests named for it run, and
-reverted (`~/.cache/devruns/4d2-mutate.py`): **78 killed, 13 survive as equivalent or masked, 1 replaced** (its
+**Mutants.** 96 mutants, each applied to a clean worktree at the final engine, the tests named for it run, and
+reverted (`~/.cache/devruns/4d2-mutate.py`): **81 killed, 13 survive as equivalent or masked, 1 replaced** (its
 anchor moved with deviation 10) **and 1 superseded** (RB2's mutation became the design with deviation 14; F2a kills
-its inverse). Round 2's F2a–F2d and the re-anchored RB1, RB3, RB2a and RB2b ran on `9d9dced7`; F2b first survived
-and was killed once the counting test also drifted a declared channel. Every masked one names the companion mutant that removes both layers and is killed.
+its inverse). Round 2's F2a–F2d and the re-anchored RB1, RB2a and RB2b ran on `9d9dced7`; F2e–F2g and the
+re-anchored RB3 and R1b on `a08906bd`. F2b first survived and was killed once the counting test also drifted a
+declared channel. Every masked one names the companion mutant that removes both layers and is killed.
 Rounds 1–3 ran on earlier commits; their survivors led to the tests named in commits `971fb367`, `e32f6e34`,
 `41025b35`, `1c75424b` and `e07de027`, and to deviations 4 and 10 (the R-1 start deferral and the watchdog
 ticket were both found by a test written to kill a surviving mutant or by a device fixture).
@@ -4087,6 +4093,9 @@ ticket were both found by a test written to kill a surviving mutant or by a devi
 | F2b | skip a drifted declared channel | killed | AnUnanimatedEqualTargetRebind_WritesNoChannel_ButADriftedOneIsWritten (survived until the test drifted a declared channel) |
 | F2c | leave a drifted undeclared channel (a local value) alone | killed | AnAppOnlyRebind_AfterTheAppsAnimationsCompleted_ShowsBsValues |
 | F2d | ignore the channels something was animating | killed | AnAppOnlyRebind_MidAnimation_WritesTheChannelsTheAppWasAnimating |
+| F2e | probe the handles even on an idle manager | killed | ARebind_ProbesNoHandle_WhileTheManagerIsIdle_AndEveryHandleWhileAnythingRuns |
+| F2f | never probe the handles (every manager idle) | killed | ARebind_ProbesNoHandle_WhileTheManagerIsIdle_AndEveryHandleWhileAnythingRuns, AnAppOnlyRebind_MidAnimation_WritesTheChannelsTheAppWasAnimating |
+| F2g | probe only while the ticker is idle (inverted) | killed | ARebind_ProbesNoHandle_WhileTheManagerIsIdle_AndEveryHandleWhileAnythingRuns, AnAppOnlyRebind_MidAnimation_WritesTheChannelsTheAppWasAnimating |
 
 The gate's restated budgets (deviation 15) have their own positive controls in `test_paired.py` (`AnimBudgets`: a
 fling over the unanimated longest + 5 ms fails, one far over 50 ms but within it passes; the per-host budget follows the
