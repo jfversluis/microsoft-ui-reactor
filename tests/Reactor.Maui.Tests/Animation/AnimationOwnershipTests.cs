@@ -704,6 +704,34 @@ public sealed class AnimationOwnershipTests
         Assert.Equal(0.5, x.Scale, 9);
     }
 
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private static WeakReference TweenThenUnmount(AnimationHarness h)
+    {
+        h.Render(Opacity(1, Curve.Linear(1000)));
+        var x = h.Find<IView>("x");
+        h.Render(Opacity(0, Curve.Linear(1000)));
+        h.Run(64);
+        h.Host.Root.Unmount();
+        h.Drain();
+        return new WeakReference(x);
+    }
+
+    [Fact]
+    public void APendingWatchdog_KeepsATornDownViewNoLongerAlive()
+    {
+        using var h = new AnimationHarness();
+        var weak = TweenThenUnmount(h);
+        // The harness's own records hold views; only the watchdog's timer may remain.
+        h.Writes.Clear();
+        h.Releases.Clear();
+        h.Aborts.Clear();
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        GC.Collect();
+        Assert.NotEmpty(h.Timers);
+        Assert.False(weak.IsAlive, "the pending watchdog timer kept the torn-down view alive");
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

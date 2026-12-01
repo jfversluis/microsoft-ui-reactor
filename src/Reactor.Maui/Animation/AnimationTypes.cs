@@ -76,6 +76,9 @@ internal sealed class Tween
     /// <summary>The MAUI animatable it runs under (the Controls view, or the host's token).</summary>
     public IAnimatable? Animatable { get; set; }
 
+    /// <summary>The watchdog's hold on this generation, cleared when it settles (§3.4.3 R-3).</summary>
+    public WatchdogTicket? Watchdog { get; set; }
+
     /// <summary>The manager it runs on; its ticker says whether a finish was reduced motion.</summary>
     public IAnimationManager? Manager { get; set; }
 
@@ -204,4 +207,11 @@ internal sealed class PendingEnter(Node host, Microsoft.UI.Reactor.Animation.Tra
     public Curve Curve { get; } = curve;
     public AnimationOperation? Operation { get; set; }
     public List<AnimationContribution>? Contributions { get; set; }
+}
+
+/// <summary>What a pending watchdog timer reaches: nothing once its generation settled, so it keeps no view alive.</summary>
+internal sealed class WatchdogTicket(Microsoft.UI.Reactor.Hosting.ReactorRoot root, Tween tween)
+{
+    public Microsoft.UI.Reactor.Hosting.ReactorRoot? Root = root;
+    public Tween? Tween = tween;
 }

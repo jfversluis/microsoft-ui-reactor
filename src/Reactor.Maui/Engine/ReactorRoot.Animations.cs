@@ -430,7 +430,13 @@ public sealed partial class ReactorRoot
         if (!tween.Settled)
         {
             state.Phase = TweenPhase.Running;
-            AnimationDriver.Schedule(AnimationDriver.WatchdogMs(tween.Curve.LengthMs), () => _scheduler.Post(() => Watchdog(tween)));
+            // The timer holds the generation only through a ticket its settlement clears, so a torn-down view isn't kept
+            // alive until the deadline.
+            var ticket = tween.Watchdog = new WatchdogTicket(this, tween);
+            AnimationDriver.Schedule(AnimationDriver.WatchdogMs(tween.Curve.LengthMs), () =>
+            {
+                if (ticket.Root is { } root && ticket.Tween is { } pending) root._scheduler.Post(() => root.Watchdog(pending));
+            });
         }
     }
 
@@ -571,6 +577,11 @@ public sealed partial class ReactorRoot
         if (tween.Settled) return;
         tween.Settled = true;
         tween.Reason = reason;
+        if (tween.Watchdog is { } ticket)
+        {
+            ticket.Root = null;
+            ticket.Tween = null;
+        }
         if (tween.InStart) tween.SettledDuringStart = true;
         Enqueue(() => ProcessSettlement(tween));
     }

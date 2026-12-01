@@ -398,8 +398,14 @@ public static partial class Fixtures
             c.Render(Mixed());
             await Task.Delay(400);
             var counts = natives.ToDictionary(kv => kv.Key, kv => released.GetValueOrDefault(kv.Value));
-            log.Add($"mixed-root ghost, parent replaced at 500 ms: releases {string.Join(", ", counts.Select(kv => $"{kv.Key} {kv.Value}"))}; total releases {released.Count}");
-            foreach (var (id, count) in counts) Equal(1, count, $"F1: {id} released");
+            var x2Handler = ((IView)natives["X2"]).Handler is not null;
+            log.Add($"mixed-root ghost, parent replaced at 500 ms: releases {string.Join(", ", counts.Select(kv => $"{kv.Key} {kv.Value}"))} (X2 still attached: released with its ancestor, handler afterwards {x2Handler}); natives released twice {released.Count(kv => kv.Value > 1)}");
+            // P (plain) and X1 (exit done) were detached into the ledger: released once each through it. X2 was still in
+            // the native list: the ancestor's release takes it with its subtree, and the ledger doesn't release it again.
+            Equal(1, counts["P"], "F1: P released through the ledger");
+            Equal(1, counts["X1"], "F1: X1 released through the ledger");
+            Check(counts["X2"] <= 1 && !x2Handler, $"F1: X2 released {counts["X2"]}×, handler afterwards {x2Handler}");
+            Check(released.All(kv => kv.Value == 1), "F1: a native was released twice");
             c.Unmount();
         }
         finally
@@ -630,26 +636,31 @@ public static partial class Fixtures
             dim = false;
             c.Render(Tree());
             await c.Settle(3200);
-            foreach (var completed in new[] { false, true })
-            {
-                cv.ScrollTo(0, position: ScrollToPosition.Start, animate: false);
-                await c.Settle(400);
-                var view = (VisualElement)c.ById<IView>("item 1");
-                var fade = view.FadeToAsync(0.2, 1000);
-                var move = view.TranslateToAsync(40, 0, 1000);
-                await Task.Delay(completed ? 1200 : 400);
-                var before = $"{view.Opacity:0.##}/{view.TranslationX:0}";
-                cv.ScrollTo(150, position: ScrollToPosition.Start, animate: false);
-                await Task.Delay(500);
-                var nowShows = view.AutomationId;
-                var after = $"{AnimPlatform.Read(view, AnimChannel.Opacity):0.##}/{AnimPlatform.Read(view, AnimChannel.TranslationX):0}";
-                await Task.Delay(800);
-                var later = $"{AnimPlatform.Read(view, AnimChannel.Opacity):0.##}/{AnimPlatform.Read(view, AnimChannel.TranslationX):0}";
-                log.Add($"app-only FadeToAsync/TranslateToAsync on item 1's view, {(completed ? "completed" : "mid-animation")} ({before}), then rebound to '{nowShows}': {after}, 800 ms later {later}; tasks {fade.IsCompleted}/{move.IsCompleted}");
-                Check(nowShows != "item 1", "positive control: the view was rebound to another item");
-                Check(view.Handler is null || (Math.Abs(AnimPlatform.Read(view, AnimChannel.Opacity) - 1) < 0.01
-                    && Math.Abs(AnimPlatform.Read(view, AnimChannel.TranslationX)) < 1), $"the rebound view shows {later}, not B's declared values (1/0)");
-            }
+            // App-only animations (F2) need Controls views: FadeToAsync and TranslateToAsync aren't defined on direct views.
+            if (variant == "controls")
+                foreach (var completed in new[] { false, true })
+                {
+                    cv.ScrollTo(0, position: ScrollToPosition.Start, animate: false);
+                    await c.Settle(400);
+                    // Every realized cell's view runs app animations; whichever the list rebinds must show B's values.
+                    var views = c.FindAll<VisualElement>(v => v.AutomationId is { } id && id.StartsWith("item ", StringComparison.Ordinal) && v.Handler is not null)
+                        .ToDictionary(v => v, v => v.AutomationId!);
+                    var tasks = views.Keys.SelectMany(v => new[] { v.FadeToAsync(0.2, 1000), v.TranslateToAsync(40, 0, 1000) }).ToList();
+                    await Task.Delay(completed ? 1200 : 400);
+                    var before = views.Keys.First();
+                    var shownBefore = $"{before.Opacity:0.##}/{before.TranslationX:0}";
+                    cv.ScrollTo(199, position: ScrollToPosition.End, animate: false);
+                    await Task.Delay(400);
+                    cv.ScrollTo(100, position: ScrollToPosition.Start, animate: false);
+                    await Task.Delay(500);
+                    var rebound = views.Where(kv => kv.Key.Handler is not null && kv.Key.AutomationId != kv.Value).Select(kv => kv.Key).ToList();
+                    await Task.Delay(700);
+                    var wrongViews = rebound.Where(v => Math.Abs(AnimPlatform.Read(v, AnimChannel.Opacity) - 1) > 0.01 || Math.Abs(AnimPlatform.Read(v, AnimChannel.TranslationX)) > 1)
+                        .Select(v => $"{v.AutomationId} {AnimPlatform.Read(v, AnimChannel.Opacity):0.##}/{AnimPlatform.Read(v, AnimChannel.TranslationX):0}").ToList();
+                    log.Add($"app-only FadeToAsync/TranslateToAsync on {views.Count} cell views, {(completed ? "completed" : "mid-animation")} ({shownBefore}), then scrolled: {rebound.Count} rebound, not at B's values: [{string.Join(", ", wrongViews)}]; tasks done {tasks.Count(t => t.IsCompleted)}/{tasks.Count}");
+                    Check(rebound.Count > 0, "positive control: the list rebound at least one animated view to another item");
+                    Check(wrongViews.Count == 0, $"rebound views don't show B's declared values (1/0): {string.Join(", ", wrongViews)}");
+                }
         }
         finally
         {
