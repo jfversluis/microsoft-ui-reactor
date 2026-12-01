@@ -704,6 +704,29 @@ public sealed class AnimationOwnershipTests
         Assert.Equal(0.5, x.Scale, 9);
     }
 
+    private sealed class InlineScheduler : Microsoft.UI.Reactor.Hosting.IRenderScheduler
+    {
+        public bool CheckAccess() => true;
+        public void Post(Action work) => work();
+    }
+
+    [Fact]
+    public void ASchedulerThatRunsPostsInline_DoesntRecurseOutOfACallback()
+    {
+        using var h = new AnimationHarness();
+        object? native = null;
+        var root = new Microsoft.UI.Reactor.Hosting.ReactorRoot(h.Registry, new InlineScheduler(), n => native = n);
+        root.Render(Opacity(1, Curve.Linear(160)));
+        root.Render(Opacity(0, Curve.Linear(160)));
+        // The final callback settles the generation and asks for a drain from inside MAUI's stack: a post that runs inline.
+        h.Manager.Advance(176);
+        var x = (IView)((IVisualTreeElement)native!).GetVisualChildren().Single();
+        Assert.Equal(0, x.Opacity, 9);
+        // The next render drains what waited.
+        root.Render(Opacity(0, Curve.Linear(160)));
+        root.Unmount();
+    }
+
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
     private static WeakReference TweenThenUnmount(AnimationHarness h)
     {

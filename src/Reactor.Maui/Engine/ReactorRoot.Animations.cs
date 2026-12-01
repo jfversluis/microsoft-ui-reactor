@@ -649,15 +649,27 @@ public sealed partial class ReactorRoot
         PostDrain();
     }
 
+    private bool _postingDrain;
+
     private void PostDrain()
     {
-        if (_drainPosted) return;
+        // A scheduler that runs posted work inline (against IRenderScheduler's contract) would re-enter here from inside
+        // a MAUI callback without end; the queue then waits for the next drain instead.
+        if (_drainPosted || _postingDrain) return;
         _drainPosted = true;
-        _scheduler.Post(() =>
+        _postingDrain = true;
+        try
         {
-            _drainPosted = false;
-            DrainAnimations();
-        });
+            _scheduler.Post(() =>
+            {
+                _drainPosted = false;
+                DrainAnimations();
+            });
+        }
+        finally
+        {
+            _postingDrain = false;
+        }
     }
 
     private void DrainAnimations()
