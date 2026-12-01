@@ -347,8 +347,10 @@ public sealed class AnimationPresentationTests
         Assert.Equal(320u, h.Current(h.Find<IView>("b"), AnimChannel.Opacity)!.Curve.LengthMs);
     }
 
-    [Fact]
-    public void WorkTheActionLeftRunning_SeesNoScopeOnceItCloses()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void WorkTheActionLeftRunning_SeesNoScopeOnceItCloses(bool async)
     {
         using var h = new AnimationHarness();
         h.Render(Component<Two>());
@@ -356,7 +358,7 @@ public sealed class AnimationPresentationTests
         Thread? late = null;
         var seen = new List<bool>();
         // The thread starts inside the scope (the context flows to it) and changes state only after the scope closed.
-        AnimationScope.WithAnimation(Curve.Linear(1000), () =>
+        void Action()
         {
             late = new Thread(() =>
             {
@@ -367,7 +369,9 @@ public sealed class AnimationPresentationTests
             });
             late.Start();
             SpinWait.SpinUntil(() => { lock (seen) return seen.Count == 1; }, 1000);
-        });
+        }
+        if (async) _ = AnimationScope.WithAnimationAsync(Curve.Linear(1000), Action);
+        else AnimationScope.WithAnimation(Curve.Linear(1000), Action);
         gate.Set();
         late!.Join();
         h.Drain();
