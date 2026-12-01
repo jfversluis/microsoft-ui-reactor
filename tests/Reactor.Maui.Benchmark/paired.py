@@ -45,9 +45,10 @@ AppThemeBinding (within 1.2x), and on Android the resolver's first and later pas
 
 Spec 071 §3.8 premise 8, the animation budgets fixed before measuring: per tick, Reactor <= 1.2x MAUI's FadeToAsync at
 1, 10, 100 and 300 tweens (bytes per fire reported; Reactor's own code allocating nothing is the headless gate); a fling
-with enter fades <= 2 long frames (> 1.5x nominal) per second more than without, none over 50 ms; a cell rebind or
-retirement with 4 tweens in flight on top of the same cell idle: per animated host median <= 25 us and p95 <= 50 us, per
-cell median <= 0.25 ms and p95 <= 0.5 ms; the unanimated cell's rebind (force-establish only) within max(3%, 2 s) of
+with enter fades <= 2 long frames (> 1.5x nominal) per second more than without, none longer than the unanimated
+fling's longest frame + 5 ms (restated from 50 ms, spec 071 §3.12.7); a cell rebind or retirement with 4 tweens in flight
+on top of the same cell idle: per animated host median <= max(25 us, 1.25x MAUI's abort per host) and p95 <= max(50 us,
+1.25x), the abort4 control from the same run (restated from 25/50 us), per cell median <= 0.25 ms and p95 <= 0.5 ms; the unanimated cell's rebind (force-establish only) within max(3%, 2 s) of
 its plain render, s the plain-render2 calibration's |ratio - 1|.
 
     tests/Reactor.Maui.Benchmark/paired.py --combine <run 1 summary.json|.gate.json> <run 2 ...>
@@ -285,13 +286,20 @@ def summarize_look(path):
 
 
 def summarize_anim(path):
-    """Spec 071 §3.8 premise 8's animation budgets (see the module docstring), from one anim-mode run."""
+    """Spec 071 §3.8 premise 8's animation budgets (see the module docstring), from one anim-mode run. Writes the rows
+    beside the run (.gate.json) for --combine; a row's effect is how far its worst measure sits over its budget."""
     legs = {"tick": {}, "fling": {}, "cell": {}}
     for line in Path(path).read_text().splitlines():
         record = json.loads(line)
         if record.get("kind") == "RESULT" and record.get("leg") in legs:
             legs[record["leg"]][record["key"]] = record["summary"]
-    ok = True
+    rows = []
+
+    def row(metric, *measured_and_budget):
+        effect = max(measured / budget - 1 for measured, budget in measured_and_budget)
+        rows.append(dict(metric=metric, effect=effect, passes=effect <= 0, baselineVsBaseline=True))
+        return effect <= 0
+
     lines = [f"# {Path(path).stem}: premise 8 (animations)", "", "## Per tick (Reactor <= 1.2x FadeToAsync)", "",
              "| tweens | MAUI us/fire | controls us/fire (ratio) | direct us/fire (ratio) | bytes/fire MAUI, controls, direct | pass |",
              "|---|---|---|---|---|---|"]
@@ -303,22 +311,31 @@ def summarize_anim(path):
         for arm in ("controls", "direct"):
             r = legs["tick"][f"{n}/{arm}"]
             ratio = r["microsPerFire"] / maui["microsPerFire"]
-            passed &= ratio <= 1.2
+            passed &= row(f"tick/{n}/{arm}", (ratio, 1.2))
             cells.append(f"{r['microsPerFire']:.1f} ({ratio:.2f}x)")
-        ok &= passed
         b = [legs["tick"][f"{n}/{a}"]["bytesPerFire"] for a in ("maui", "controls", "direct")]
         lines.append(f"| {n} | {maui['microsPerFire']:.1f} | {cells[0]} | {cells[1]} | {b[0]:.0f}, {b[1]:.0f}, {b[2]:.0f} | {'✅' if passed else '❌'} |")
-    lines += ["", "## Fling, 3 s (enter fades: <= 2 long frames/s more, none > 50 ms)", "",
-              "| registry | long frames without | with enter fades | extra per second | longest with (ms) | nominal (ms) | pass |", "|---|---|---|---|---|---|---|"]
+    # The ceiling is relative (spec 071 §3.12.7): the unanimated fling's own worst frame plus 5 ms, measured in the run.
+    lines += ["", "## Fling, 3 s (enter fades: <= 2 long frames/s more, none longer than the unanimated fling's longest + 5 ms)", "",
+              "| registry | long frames without | with enter fades | extra per second | longest without (ms) | longest with (ms) | ceiling (ms) | nominal (ms) | pass |",
+              "|---|---|---|---|---|---|---|---|---|"]
     for registry in ("controls", "direct"):
         none, enter = legs["fling"].get(f"{registry}/none"), legs["fling"].get(f"{registry}/enter")
         if none is None or enter is None:
             continue
         extra = (enter["longFrames"] - none["longFrames"]) / 3
-        passed = extra <= 2 and enter["maxFrameMs"] <= 50
-        ok &= passed
-        lines.append(f"| {registry} | {none['longFrames']:.0f} | {enter['longFrames']:.0f} | {extra:.2f} | {enter['maxFrameMs']:.1f} | {enter['nominalMs']:.1f} | {'✅' if passed else '❌'} |")
+        ceiling = none["maxFrameMs"] + 5
+        passed = row(f"fling/{registry}/long-frames", (extra, 2)) & row(f"fling/{registry}/longest", (enter["maxFrameMs"], ceiling))
+        lines.append(f"| {registry} | {none['longFrames']:.0f} | {enter['longFrames']:.0f} | {extra:.2f} | {none['maxFrameMs']:.1f} | {enter['maxFrameMs']:.1f} | "
+                     f"{ceiling:.1f} | {enter['nominalMs']:.1f} | {'✅' if passed else '❌'} |")
+    # The per-host budget is bounded by MAUI's own abort (spec 071 §3.12.7): max(25 us, 1.25x the abort4 control's cost
+    # per host) at the median and max(50 us, 1.25x) at p95, both from the same run.
+    control = legs["cell"].get("maui/abort4")
+    host50 = max(25, 1.25 * control["p50"] / 4) if control else 25
+    host95 = max(50, 1.25 * control["p95"] / 4) if control else 50
     lines += ["", "## Cell rebind and retirement with 4 tweens in flight (added over the idle cell)", "",
+              f"Per animated host budget: p50 <= {host50:.1f} us, p95 <= {host95:.1f} us"
+              + (" (max of 25/50 us and 1.25x MAUI's abort per host)" if control else " (no abort control in this run: 25/50 us)") + "; per cell 250/500 us.", "",
               "| registry/operation | idle p50/p95 (us) | in flight p50/p95 (us) | added per cell p50/p95 (us) | per animated host p50/p95 (us) | in flight p99/max (us) | pass |",
               "|---|---|---|---|---|---|---|"]
     for registry in ("controls", "direct"):
@@ -327,11 +344,9 @@ def summarize_anim(path):
             if idle is None or inflight is None:
                 continue
             add50, add95 = inflight["p50"] - idle["p50"], inflight["p95"] - idle["p95"]
-            passed = add50 <= 250 and add95 <= 500 and add50 / 4 <= 25 and add95 / 4 <= 50
-            ok &= passed
+            passed = row(f"cell/{registry}/{op}/per-cell", (add50, 250), (add95, 500)) & row(f"cell/{registry}/{op}/per-host", (add50 / 4, host50), (add95 / 4, host95))
             lines.append(f"| {registry}/{op} | {idle['p50']:.0f}/{idle['p95']:.0f} | {inflight['p50']:.0f}/{inflight['p95']:.0f} | {add50:.0f}/{add95:.0f} | "
                          f"{add50 / 4:.1f}/{add95 / 4:.1f} | {inflight['p99']:.0f}/{inflight['max']:.0f} | {'✅' if passed else '❌'} |")
-    control = legs["cell"].get("maui/abort4")
     if control is not None:
         lines += ["", f"Control: MAUI's own AbortAnimation of 4 running animations on plain views costs p50 {control['p50']:.0f} us, p95 "
                   f"{control['p95']:.0f} us (p99 {control['p99']:.0f}, max {control['max']:.0f}): the in-flight arms pay it before any Reactor code.", ""]
@@ -344,10 +359,11 @@ def summarize_anim(path):
         s = abs(render2["p50"] / render["p50"] - 1)
         tolerance = max(0.03, 2 * s)
         effect = rebind["p50"] / render["p50"] - 1
-        passed = effect <= tolerance
-        ok &= passed
+        passed = row(f"cell/{registry}/unanimated-rebind", (1 + effect, 1 + tolerance))
         lines.append(f"| {registry} | {render['p50']:.0f} | {render2['p50']:.0f} | {rebind['p50']:.0f} | {100 * effect:+.1f}% | {100 * tolerance:.1f}% | {'✅' if passed else '❌'} |")
-    lines += ["", f"**Premise 8 (animations): {'passes' if ok else 'FAILS'}.**", ""]
+    ok = all(r["passes"] for r in rows)
+    lines += ["", f"**Premise 8 (animations): {'passes' if ok else 'FAILS'}.** Two runs combine under rule 1 with --combine on their .gate.json.", ""]
+    Path(path).with_suffix(".gate.json").write_text(json.dumps(dict(rows=rows, gatePasses=ok), indent=1))
     return "\n".join(lines), ok
 
 

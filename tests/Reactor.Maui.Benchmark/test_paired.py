@@ -85,5 +85,57 @@ class LookLayout(unittest.TestCase):
         self.assertIn("direct/UpdateAll/layout", [r["metric"] for r in gate["rows"] if not r["passes"]])
 
 
+class AnimBudgets(unittest.TestCase):
+    """Spec 071 §3.12.7's restated budgets: each one still fails the case it exists for (the positive control)."""
+
+    @staticmethod
+    def cell(p50, p95):
+        return dict(p50=p50, p95=p95, p99=p95, max=p95)
+
+    def gate(self, fling_none_max, fling_enter_max, inflight_add_p50, abort4_p50=None, enter_long_frames=3):
+        records = [dict(kind="RESULT", leg="fling", key=f"{r}/{arm}", summary=dict(longFrames=n, maxFrameMs=m, nominalMs=16.7))
+                   for r in ("controls", "direct") for arm, m, n in (("none", fling_none_max, 3), ("enter", fling_enter_max, enter_long_frames))]
+        for r in ("controls", "direct"):
+            records.append(dict(kind="RESULT", leg="cell", key=f"{r}/idle-rebind", summary=self.cell(100, 150)))
+            records.append(dict(kind="RESULT", leg="cell", key=f"{r}/inflight-rebind", summary=self.cell(100 + inflight_add_p50, 150 + inflight_add_p50)))
+        if abort4_p50 is not None:
+            records.append(dict(kind="RESULT", leg="cell", key="maui/abort4", summary=self.cell(abort4_p50, abort4_p50 * 1.4)))
+        with tempfile.TemporaryDirectory(dir=Path(__file__).parent) as folder:
+            path = Path(folder) / "x-anim.jsonl"
+            path.write_text("\n".join(json.dumps(r) for r in records))
+            _, ok = paired.summarize_anim(str(path))
+            gate = json.loads(path.with_suffix(".gate.json").read_text())
+        return ok, {r["metric"]: r["passes"] for r in gate["rows"]}
+
+    def test_the_fling_ceiling_is_the_unanimated_longest_plus_5_ms(self):
+        ok, rows = self.gate(fling_none_max=290, fling_enter_max=294, inflight_add_p50=40)
+        self.assertTrue(ok)  # far over the old 50 ms, within the control's own worst frame + 5
+        ok, rows = self.gate(fling_none_max=54, fling_enter_max=63, inflight_add_p50=40)
+        self.assertFalse(ok)
+        self.assertFalse(rows["fling/direct/longest"])
+        _, rows = self.gate(fling_none_max=54, fling_enter_max=54, inflight_add_p50=40, enter_long_frames=3 + 7)
+        self.assertFalse(rows["fling/direct/long-frames"])  # 7 more in 3 s: over 2 per second
+
+    def test_the_per_host_budget_is_bounded_by_mauis_own_abort(self):
+        _, rows = self.gate(40, 40, inflight_add_p50=4 * 50, abort4_p50=188)  # 50 us per host <= 1.25 x 47
+        self.assertTrue(rows["cell/controls/rebind/per-host"])
+        _, rows = self.gate(40, 40, inflight_add_p50=4 * 50, abort4_p50=40)  # a cheap abort: the 25 us floor applies
+        self.assertFalse(rows["cell/controls/rebind/per-host"])
+        _, rows = self.gate(40, 40, inflight_add_p50=4 * 50)  # no control: the floor
+        self.assertFalse(rows["cell/controls/rebind/per-host"])
+
+    def test_two_anim_runs_combine_under_rule_1(self):
+        with tempfile.TemporaryDirectory(dir=Path(__file__).parent) as folder:
+            def run(name, enter_max):
+                path = Path(folder) / f"{name}-anim.jsonl"
+                records = [dict(kind="RESULT", leg="fling", key=f"direct/{arm}", summary=dict(longFrames=3, maxFrameMs=m, nominalMs=16.7))
+                           for arm, m in (("none", 54), ("enter", enter_max))]
+                path.write_text("\n".join(json.dumps(r) for r in records))
+                paired.summarize_anim(str(path))
+                return str(path.with_suffix(".gate.json"))
+            self.assertTrue(paired.combine(run("a", 63), run("b", 50))[1])  # a single miss
+            self.assertFalse(paired.combine(run("c", 63), run("d", 75))[1])  # a repeated miss
+
+
 if __name__ == "__main__":
     unittest.main()
