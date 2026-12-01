@@ -3867,3 +3867,84 @@ Then:
 - **Motion:** velocity preservation; long slides; page and navigation transitions; gesture-driven animation; a
   storyboard type.
 - **Windows (4g):** the same driver over MAUI's Windows ticker.
+
+### 3.12 As built
+
+4d-2 was implemented on `maui/phase-04d2-animations` from the 4d-1 head (`8b3bfd65`), after the characterization
+(§3.1.1) confirmed every premise. WinUI changed only by the type move (§3.2): `src/Reactor` gained
+`TypeForwards.cs`, and the moved files are byte-identical in `src/Reactor.Core/Animation`.
+
+#### 3.12.1 Commits
+
+| Step | Commit | What |
+|---|---|---|
+| 1 | `1569d7cd` | §3 (the reviewed design, revision 2) |
+| 2–3 | `8bc7eb03`, `8cee7409` | The on-demand characterization C1–C17 (`AnimationCharacterization*.cs`, `AnimationInstruments.cs`, run.sh's `REACTOR-ANIM-MOTION`), and §3.1.1 |
+| 5 | `16c9b56d` | The core move: `Curve`, `Transition`, `AnimateProperty` and their records into `Microsoft.UI.Reactor.Core`, 16 `[TypeForwardedTo]` in `Reactor.dll` |
+| 5 | `1e717819` | The engine: channels and driver, the ownership machine, the start barrier and manifests, direct presentation, `.Animate`, `.Transition` and exits, rebinds, batches, curves |
+| 6 | `8a9f357e`, `c6d19ebe`, `971fb367`, `41025b35` | Headless tests on MAUI's real Tweener (a manual `IAnimationManager`), and the tests round 1's surviving mutants asked for |
+| 5–6 | `e32f6e34` | R-1 as designed: starts and aborts requested inside a MAUI callback are queued (deviation 4); scope frames close (deviation 2) |
+| 7 | `971fb367`, `1c75424b`, `cf9d37cb`, `f0c9b758`, `2a8877df`, `15a05782`, `6cfde8f7`, `4be707d7` | The device fixtures (`AnimationFixtures.cs`), and what they found: the watchdog's timer kept a torn-down view alive (deviation 10); the fixtures' own instrument fixes |
+| 8 | `cf9d37cb`, `f0c9b758` | The `anim` benchmark mode and `paired.py --anim` |
+| 9 | `3914a1cc` | README, spec 068, CHANGELOG |
+| — | `9ea11eb7` | A scheduler that runs posts inline can't recurse out of a callback (deviation 13) |
+
+#### 3.12.2 The API as built
+
+As §3.3, with these placements:
+
+- `AnimationScope` (`Current`, `HasScope`, `WithAnimation`, `WithAnimationAsync`) is in `Microsoft.UI.Reactor.Animation`
+  in `Microsoft.UI.Reactor.Maui.dll`, WinUI's full name.
+- `MauiEaseCurve(TimeSpan Duration, Microsoft.Maui.Easing Easing) : Curve` and `MauiCurves` (the C# 14 extension
+  `extension(Curve) { static Curve Ease(int, Microsoft.Maui.Easing) }`) are in `Microsoft.UI.Reactor.Maui`, not in
+  `Microsoft.UI.Reactor.Animation` as §3.3's sketch placed them: the package's global usings import
+  `Microsoft.UI.Reactor.Maui` and alias the animation types rather than import their namespace, so only there does
+  `Curve.Ease(800, Easing.CubicOut)` resolve in a MAUI app. It does (compiled in `AnimationReadmeTests`, the device
+  test project and the analyzer probe), so the docs use it; `MauiCurves.Ease` is the extension's static form.
+- `ViewModifiers.AnimationConfig` and `ViewModifiers.ElementTransition`, set by `.Animate(curve, properties)` and
+  `.Transition(transition, curve)` on every `ViewElement`.
+- `IRenderScheduler.Post`'s contract now says posted work runs after the caller returns (deviation 13).
+
+#### 3.12.3 Deviations
+
+1. **`MauiEaseCurve` and `MauiCurves` live in `Microsoft.UI.Reactor.Maui`** (§3.12.2).
+2. **`AnimationScope` flows with the execution context, and a frame closes when its action returns.** B2's
+   cross-thread registration (a setter run on another thread inside the action, F3) needs the scope on that thread;
+   `[ThreadStatic]` can't carry it. The stack is an `AsyncLocal`, and a closed frame is skipped, so work the action
+   left running (code after an `await`, a timer) sees no scope, as on WinUI. The analyzer's message
+   (`REACTOR_ANIM_003`) stays true.
+3. **The capture for an off-thread setter happens in the root's `RenderThreadEnqueue`.** The core marshals a
+   non-thread-safe setter before it reaches `MarkDirty`, so B2's capture runs where the core posts, on the calling
+   thread. A marshaled work item that then dirties nothing releases its capture (it can't hold a waiter or leave its
+   curve for an unrelated commit).
+4. **R-1's queued start keeps C3 (a).** A start requested inside a MAUI callback (app code rendering from a final
+   write, `C17a_…(appRenders: True)`) takes ownership at once and shows `from` in the same turn (a Controls view's
+   write after the handler's; a direct view's override is set already); `Animate` runs once the callback unwound,
+   unless the generation was superseded or torn down meanwhile. A queued abort of an immediate declared change writes
+   that value again after the abort, since the aborted animation may tick over it in between.
+5. **R-1's guard is also in `WakeForTheme`**, which runs a pass directly when no transaction is open; and the drain
+   is posted whenever it was requested outside a commit, not only from callbacks.
+6. **Enters start at the end of their commit**, after the natives are synchronized and before effects run
+   (`StartPendingEnters`), so an effect sees its view already entering.
+7. **A tick that computes the value last written writes nothing** (`Step`), and a final tick whose value was already
+   written only marks the final as run. Mutant O4b (the final shortcut removed) is equivalent: the general check
+   covers it.
+8. **One native sync per parent host per drain for detachments**, plus the sync each finalization does (E5 step 5):
+   two ghosts completing in one tick cost three syncs, not four (`HostSyncs`).
+9. **Isolation writes every bridge in a direct ghost**, not only the exit root's. MAUI's input-transparency cascade
+   climbs the bridge chain, so the root's alone reaches nested Controls views today (mutant E13b is equivalent); the
+   extra writes keep that true if a bridge in the chain is missing.
+10. **The watchdog's timer holds its generation through a ticket that settlement clears.** Found on device
+    (`Transition_TornDown`, Mac Catalyst): the timer's closure kept the view, node and root alive until the deadline
+    (length + max(length, 500 ms)).
+11. **Cells.** A default `CollectionView` cell is keyed by its item, so "rebinding" it to another item is a retirement
+    and a fresh mount (with no enters, being inside a rebind); F2's force-establishing acts on the in-place rebinds of
+    `ReuseItemTrees`. `Animation_Cells` checks both modes, and identifies a cell's item by its text: MAUI sets an
+    `AutomationId` once, so a view kept across a rebind keeps its first.
+12. **MAUI's orphaned tweener, when it ends, finishes whichever entry then holds its key** (`AnimationExtensions`
+    looks the key up again): a later same-handle app animation can be finished by the orphan. Recorded with C17 for the
+    MAUI issue (§3.10).
+13. **A scheduler that runs posted work inline** (against `IRenderScheduler`'s contract) recursed from a MAUI callback
+    without end: the drain posted itself from inside the callback, inline. `PostDrain` no longer re-enters while it
+    posts; the queue then waits for the next drain. `MauiRenderScheduler` always queues.
+
