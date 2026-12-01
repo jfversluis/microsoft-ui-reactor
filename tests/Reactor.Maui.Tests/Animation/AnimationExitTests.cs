@@ -395,17 +395,23 @@ public sealed class AnimationExitTests
         Element Tree(bool show) => VStack(show ? Label("x").AutomationId("x").WithKey("x")
             .Transition(Transition.Enter(Transition.Scale(0.5f)) | Transition.Exit(Transition.Fade), Curve.Linear(96)) : null);
         h.Render(Tree(false));
-        h.Render(Tree(true));
+        // The enter runs under a 1 s ambient curve; the exit under the transition's own 96 ms.
+        AnimationScope.WithAnimation(Curve.Linear(1000), () => h.Render(Tree(true)));
         var x = h.Find<IView>("x");
-        // Lengthen the enter's scale tween relative to the exit: start the exit early.
         h.Run(32);
         h.Render(Tree(false));
         var scale = h.Current(x, AnimChannel.Scale)!;
+        Assert.Equal(1000u, scale.Curve.LengthMs);
         Assert.False(scale.Settled);
         h.Run(16);
         Assert.False(scale.Settled);
-        h.Run(200);
-        Assert.True(scale.Settled);
+        // The exit ends near 128 ms; its finalization aborts the enter's scale tween, long before its 1000 ms.
+        h.Run(128);
+        Assert.Equal(0, h.Host.Root.GhostCount);
+        Assert.Equal(SettleReason.Teardown, scale.Reason);
+        var shown = x.Scale;
+        h.Run(64);
+        Assert.Equal(shown, x.Scale);
     }
 
     [Fact]
