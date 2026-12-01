@@ -4156,7 +4156,10 @@ two warm-ups, the default renderers benchmark): run 1 — the candidate passes e
 allocations, four scenarios, both registries; the largest effects +12.0% on UpdateOne/direct/render against a 31.1%
 tolerance and −3.1% on UpdateAll/controls/render); the injected arm X fails adequately on every metric it can reach;
 the baseline-vs-baseline control misses UpdateOne/direct (layout and render), so under rule 1 the leg ran once more
-(below). ⟨PAIRED-RUN-2⟩
+(below). Run 2: the gate passes outright — the candidate passes every metric, the control is healthy everywhere, and X
+fails adequately on every metric it can reach. **Under rule 1 the unanimated tree passes on Mac Catalyst**
+(`paired.py --combine`: UpdateOne/direct's control missed only in run 1). As in 4d-1, the layout metrics and UpdateOne
+are listed as unproven power (the injection can't reach them).
 
 On the simulators the cell legs are not resolvable at the budgets' scale: a cell's rebind costs 5–6 ms there with
 ±2 ms of variation between arms that do the same work. Headless, on MAUI's real Tweener, Reactor's own rebind with four
@@ -4177,8 +4180,8 @@ rebinds each).
      and five property writes per retained Controls host). A cheaper form is an open design question: F2 exists to
      reach app animations started through a ref, which leave no Reactor trace.
    - the simulators' cell legs, which don't resolve differences at the budgets' scale.
-   - the unanimated-tree premise against the 4d-1 head (§3.12.7): Mac Catalyst run with `paired.py` (below); the
-     simulators and the emulator were not run here (each paired run took 3–4 hours in 4d-1).
+   - the unanimated-tree premise against the 4d-1 head passes on Mac Catalyst (two paired runs, 3.4 hours each); the
+     simulators and the emulator were not run here.
 3. **Assistive technology by hand:** VoiceOver and TalkBack were not driven; the proxies (`AccessibilityElementsHidden`,
    `ImportantForAccessibility`) are checked on every device.
 4. **The analyzers in the MAUI package.** `REACTOR_ANIM_003` matches the MAUI `AnimationScope`, but
