@@ -619,6 +619,18 @@ public static partial class Fixtures
         }
     }
 
+    /// <summary>Scrolls the list to its end and to its middle, and checks that the scrolls realized the far items.</summary>
+    private static async Task AnimScrollAway(FixtureContext c, Microsoft.Maui.Controls.CollectionView cv)
+    {
+        int Highest() => c.FindAll<IView>(v => v.AutomationId is { } id && id.StartsWith("item ", StringComparison.Ordinal) && v.Handler is not null)
+            .Select(v => int.Parse(v.AutomationId!["item ".Length..], System.Globalization.CultureInfo.InvariantCulture)).DefaultIfEmpty(-1).Max();
+        cv.ScrollTo(199, position: ScrollToPosition.End, animate: true);
+        await c.WaitFor(() => Highest() >= 190, "the list to scroll to its end", 4000);
+        await c.Settle(300);
+        cv.ScrollTo(100, position: ScrollToPosition.Start, animate: true);
+        await c.Settle(1000);
+    }
+
     private static async Task AnimationCellsMode(FixtureContext c, string variant, bool reuse, List<string> log)
     {
         var mode = reuse ? "ReuseItemTrees" : "default";
@@ -638,10 +650,7 @@ public static partial class Fixtures
         c.Render(Tree());
         await Task.Delay(400);
         var midTween = c.ById<IView>("item 0").Opacity;
-        cv.ScrollTo(199, position: ScrollToPosition.End, animate: false);
-        await Task.Delay(500);
-        cv.ScrollTo(100, position: ScrollToPosition.Start, animate: false);
-        await Task.Delay(700);
+        await AnimScrollAway(c, cv);
         var now = Cells().ToHashSet();
         var moved = before.Count(kv => !now.Contains(kv.Key) || kv.Key.AutomationId != kv.Value);
         var wrong = Cells().Where(v => !v.AutomationId!.EndsWith('0') && Math.Abs(AnimPlatform.Read(v, AnimChannel.Opacity) - 1) > 0.01)
@@ -677,10 +686,7 @@ public static partial class Fixtures
                 await Task.Delay(completed ? 1200 : 400);
                 var first = views.Keys.First();
                 var shownBefore = $"{first.Opacity:0.##}/{first.TranslationX:0}";
-                cv.ScrollTo(199, position: ScrollToPosition.End, animate: false);
-                await Task.Delay(400);
-                cv.ScrollTo(100, position: ScrollToPosition.Start, animate: false);
-                await Task.Delay(500);
+                await AnimScrollAway(c, cv);
                 var rebound = views.Where(kv => kv.Key.Handler is not null && kv.Key.AutomationId != kv.Value).Select(kv => kv.Key).ToList();
                 if (rebound.Count == 0)
                 {
@@ -704,8 +710,10 @@ public static partial class Fixtures
     /// <summary>C11's toggles: with motion reduced a change lands at once; restored, it animates; switched mid-tween, it completes.</summary>
     private static async Task AnimationReducedMotion(FixtureContext c, string variant)
     {
-        var hostDriven = Environment.GetEnvironmentVariable("REACTOR_HOST_MOTION") == "1" || DeviceInfo.Platform == DevicePlatform.Android || DeviceInfo.Platform == DevicePlatform.iOS;
-        if (!hostDriven) throw new SkipException("no host-driven motion toggle here (Mac Catalyst: opt in with REACTOR_HOST_MOTION=1)");
+        // run.sh answers REACTOR-ANIM-MOTION on Android always, and on the iOS simulator with REACTOR_HOST_MOTION=1.
+        var hostDriven = DeviceInfo.Platform == DevicePlatform.Android
+            || (DeviceInfo.Platform == DevicePlatform.iOS && Environment.GetEnvironmentVariable("REACTOR_HOST_MOTION") == "1");
+        if (!hostDriven) throw new SkipException("no host-driven motion toggle here (the iOS simulator needs REACTOR_HOST_MOTION=1; Mac Catalyst has none)");
         var log = new List<string>();
         var opacity = 1.0;
         Element Tree() => VStack(AnimSubject().Opacity(opacity).Animate(Curve.Linear(1500))).Padding(40);
@@ -779,18 +787,31 @@ public static partial class Fixtures
             c.Render(Tree());
             await Task.Delay(300);
             var switchAt = AnimClock.Ms;
-            app.UserAppTheme = AppTheme.Dark;
+            var writesInSwitch = 0;
+            RDriver.Written = (view, _, _) => { if (ReferenceEquals(view, subject)) writesInSwitch++; };
+            try
+            {
+                app.UserAppTheme = AppTheme.Dark;
+            }
+            finally
+            {
+                RDriver.Written = null;
+            }
             await Task.Delay(700);
             var before = s.Frames.LastOrDefault(f => f.WallMs < switchAt);
             var after = s.Frames.FirstOrDefault(f => f.WallMs >= switchAt);
-            var jump = before == default || after == default ? double.NaN : (before.Values[0] - after.Values[0]) * 600 - (after.WallMs - before.WallMs);
+            // The progress the presentation advanced across the switch's frame gap, in ms of the 600 ms tween. MAUI's ticker
+            // doesn't catch up a stall (C2), so it lies between none and the gap; backwards or beyond is a jump.
+            var gap = before == default || after == default ? double.NaN : after.WallMs - before.WallMs;
+            var advanced = before == default || after == default ? double.NaN : (before.Values[0] - after.Values[0]) * 600;
             var themedFrames = s.Frames.Where(f => f.WallMs >= switchAt).Select(f => f.Values[1]).ToList();
             var themedMid = themedFrames.Count(v => v is > 0.45 and < 0.95);
             var color = LookPlatform.TextColor(themed);
-            log.Add($"switch at 300 ms of a 600 ms tween: progress jump beyond the frame gap {jump:0.0} ms; subject end {AnimPlatform.Read(subject, AnimChannel.Opacity):0.##}; " +
+            log.Add($"switch at 300 ms of a 600 ms tween: Reactor writes to the subject inside the switch {writesInSwitch}; frame gap {gap:0.0} ms, progress advanced across it {advanced:0.0} ms; subject end {AnimPlatform.Read(subject, AnimChannel.Opacity):0.##}; " +
                 $"themed opacity frames between 1 and 0.4: {themedMid}, end {AnimPlatform.Read(themedOpacity, AnimChannel.Opacity):0.##}; themed color {LookPlatform.Describe(color)}; errors {c.UnhandledErrors.Count}");
             Check(after != default, "positive control: the sampler ran across the switch");
-            Check(double.IsNaN(jump) || Math.Abs(jump) < 60, $"the theme switch moved the tween's progress by {jump:0} ms beyond the frame gap");
+            Equal(0, writesInSwitch, "Reactor writes to the tweening subject inside the theme switch");
+            Check(double.IsNaN(advanced) || (advanced >= -2 && advanced <= gap + 20), $"the tween's progress moved {advanced:0} ms across a {gap:0} ms frame gap");
             Close(0, AnimPlatform.Read(subject, AnimChannel.Opacity), "the tween ends at its target", 0.01);
             Check(themedMid >= 3, $"the themed opacity didn't animate under its host's configuration ({themedMid} mid-way frames)");
             Close(0.4, AnimPlatform.Read(themedOpacity, AnimChannel.Opacity), "the themed opacity ends at the dark value", 0.01);
