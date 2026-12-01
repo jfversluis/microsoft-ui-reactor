@@ -29,6 +29,18 @@ public static class Program
                 "headless: ElementStyles and a theme value reach both labels");
             Identity.CheckNoCollidingTypes();
             root.Unmount();
+
+            // Spec 071 §3 without a platform: no animation manager, so a change lands at once and an exit finishes at once.
+            object? animatedRoot = null;
+            var animations = new ReactorRoot(DirectHandlers.CreateRegistry(), new Immediate(), n => animatedRoot = n);
+            Element Animated(double opacity, bool leaving) => VStack(Label("animated").Opacity(opacity).Animate(Curve.Linear(300)),
+                leaving ? Label("leaving").Transition(Transition.Fade, Curve.Linear(300)) : null);
+            animations.Render(Animated(1, leaving: true));
+            animations.Render(Animated(0.2, leaving: false));
+            var animatedStack = (IList<IView>)animatedRoot!;
+            Ship.Check(animatedStack.Count == 1 && Math.Abs(animatedStack[0].Opacity - 0.2) < 1e-9,
+                "headless: .Animate and an exit .Transition without a platform write at once", $"{animatedStack.Count} views, opacity {animatedStack[0].Opacity}");
+            animations.Unmount();
         }
         catch (Exception error)
         {

@@ -121,6 +121,8 @@ internal static class Checks
         Application.Current.UserAppTheme = AppTheme.Light;
         await Ship.Settle();
 
+        await AnimationsAsync(page, host);
+
 #if SHIP_PUBLISH
         Ship.Skip("hot reload", "a trimmed or AOT publish has no Hot Reload");
 #else
@@ -139,5 +141,38 @@ internal static class Checks
             $"{handlers} handler(s), {afterBridges.Count} bridges, text {(Ship.Find(after.Select(w => w.Node), "direct") as ILabel)?.Text}");
 #endif
         root.Unmount();
+    }
+
+    // Spec 071 §3: an implicit animation (.Animate) and an exit transition, through the package's global aliases.
+    private static Element Animated(double opacity, bool leaving) => VStack(8,
+        Label("animated").AutomationId("animated").Opacity(opacity).Animate(Curve.Linear(300)),
+        leaving ? Label("leaving").AutomationId("leaving").Transition(Transition.Fade + Transition.Slide(Edge.Left), Curve.Linear(300)) : null,
+        Label("after").AutomationId("after"));
+
+    private static async Task AnimationsAsync(ContentPage page, MauiGrid host)
+    {
+        var holder = new MauiGrid();
+        host.Add(holder);
+        var root = new ReactorRoot(DirectHandlers.CreateRegistry(), new Ship.DispatcherScheduler(page.Dispatcher), native =>
+        {
+            holder.Clear();
+            if (native is IView view) holder.Add(view);
+        });
+        root.Render(Animated(1, leaving: true));
+        await Ship.Settle();
+        var stack = (IVisualTreeElement)holder[0];
+        var animated = (IView)Ship.Find(Ship.Walk(stack).Select(w => w.Node), "animated")!;
+        root.Render(Animated(0.2, leaving: false));
+        await Task.Delay(120);
+        var midway = animated.Opacity;
+        var exiting = Ship.Find(Ship.Walk(stack).Select(w => w.Node), "leaving") is not null;
+        await Task.Delay(700);
+        var leftAfter = Ship.Find(Ship.Walk(stack).Select(w => w.Node), "leaving") is null;
+        Ship.Check(midway is > 0.21 and < 0.99 && Math.Abs(animated.Opacity - 0.2) < 1e-6,
+            "animations: .Animate tweens a change and ends at the declared value", $"{midway:0.##} at 120 ms, {animated.Opacity:0.##} at the end");
+        Ship.Check(exiting && leftAfter,
+            "animations: an exit .Transition keeps the view during its exit and removes it after", $"during {exiting}, gone after {leftAfter}");
+        root.Unmount();
+        host.Remove(holder);
     }
 }
