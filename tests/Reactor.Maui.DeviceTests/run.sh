@@ -9,6 +9,9 @@
 # REACTOR_HOST_GESTURES=1 (iOS) tells fixtures that host-gestures.py is performing their REACTOR-GESTURE drags.
 # REACTOR_HOST_APPEARANCE=1 (iOS simulator, Android) answers a fixture's REACTOR-LOOK-TOGGLE-SYSTEM <dark|light> by
 # setting the device's system appearance (Theme_SystemAppearance, Theme_ForcedTheme); without it they skip.
+# REACTOR_HOST_MOTION=1 (iOS simulator) answers REACTOR-ANIM-MOTION <off|on> by setting the simulator's Reduce Motion
+# (Characterize_Anim_C11); on Android REACTOR-ANIM-MOTION <off|on|scale|lowpower-on|lowpower-off> sets
+# animator_duration_scale or battery saver, and the run restores both at the end.
 # On Android, a fixture that logs REACTOR-KEY-BACK gets a real back key (adb shell input keyevent 4):
 # an app can't inject key events into itself.
 # The TAP report is written to artifacts/device-tests/<platform>.tap.
@@ -75,7 +78,27 @@ case "$platform" in
         done
       ) &
     fi
-    SIMCTL_CHILD_REACTOR_DEVICE_TEST_FILTER="${REACTOR_DEVICE_TEST_FILTER:-}" SIMCTL_CHILD_REACTOR_HOST_GESTURES="${REACTOR_HOST_GESTURES:-}" \
+    if [[ -n "${REACTOR_HOST_MOTION:-}" ]]; then
+      # Follows the console log and answers each reduce-motion request once, in order.
+      (
+        answered=0
+        for _ in $(seq 1 "$timeout_seconds"); do
+          sleep 0.3
+          [[ -f "$out/ios.log" ]] || continue
+          targets="$(grep -oE "REACTOR-ANIM-MOTION (off|on)" "$out/ios.log" | awk '{print $2}' || true)"
+          count="$(printf '%s\n' "$targets" | grep -c . || true)"
+          while (( answered < count )); do
+            answered=$((answered + 1))
+            if [[ "$(printf '%s\n' "$targets" | sed -n "${answered}p")" == off ]]; then value=YES; else value=NO; fi
+            xcrun simctl spawn "$device" defaults write com.apple.Accessibility ReduceMotionEnabled -bool "$value" || true
+            xcrun simctl spawn "$device" notifyutil -p com.apple.accessibility.reduce.motion.status || true
+            xcrun simctl spawn "$device" notifyutil -p com.apple.UIKit.ReduceMotionStatusDidChange || true
+          done
+          grep -q "$done_marker" "$out/ios.log" && break
+        done
+      ) &
+    fi
+    SIMCTL_CHILD_REACTOR_DEVICE_TEST_FILTER="${REACTOR_DEVICE_TEST_FILTER:-}" SIMCTL_CHILD_REACTOR_HOST_GESTURES="${REACTOR_HOST_GESTURES:-}" SIMCTL_CHILD_REACTOR_HOST_MOTION="${REACTOR_HOST_MOTION:-}" \
       with_timeout xcrun simctl launch --console-pty --terminate-running-process "$device" "$app_id" > "$out/ios.log" 2>&1 || true
     extract_tap < "$out/ios.log" > "$tap"
     ;;
@@ -117,6 +140,7 @@ case "$platform" in
     key_back_re="${request}REACTOR-KEY-BACK [0-9]{1,6}\$"
     appearance_re="${request}REACTOR-LOOK-TOGGLE-SYSTEM (dark|light)\$"
     to_front_re="${request}REACTOR-BRING-TO-FRONT\$"
+    motion_re="${request}REACTOR-ANIM-MOTION (off|on|lowpower-on|lowpower-off|[0-9]{1,2}(\.[0-9]{1,2})?)\$"
     # A decimal integer the regex already matched (an optional minus and digits), without octal surprises.
     int_of() { local v="$1" sign=1; [[ "$v" == -* ]] && { sign=-1; v="${v#-}"; }; echo $((sign * 10#$v)); }
     # Fixtures that need a real back key (an app can't inject one into itself) log REACTOR-KEY-BACK;
@@ -130,7 +154,12 @@ case "$platform" in
     mkfifo "$fifo"
     "${adb_cmd[@]}" logcat --pid="$app_pid" -v brief -s DOTNET:I > "$fifo" &
     logcat_pid=$!
-    trap 'kill "$logcat_pid" 2>/dev/null || true; rm -f "$fifo"' EXIT
+    restore_motion() {
+      "${adb_cmd[@]}" shell settings put global animator_duration_scale 1 > /dev/null 2>&1 || true
+      "${adb_cmd[@]}" shell settings put global low_power 0 > /dev/null 2>&1 || true
+      "${adb_cmd[@]}" shell cmd battery reset > /dev/null 2>&1 || true
+    }
+    trap 'kill "$logcat_pid" 2>/dev/null || true; rm -f "$fifo"; restore_motion' EXIT
     exec 3< "$fifo"
     while :; do
       if (( SECONDS > deadline )); then echo "Timed out waiting for the device tests." >&2; break; fi
@@ -145,6 +174,14 @@ case "$platform" in
         "${adb_cmd[@]}" shell input keyevent 4
       elif [[ -n "${REACTOR_HOST_APPEARANCE:-}" && "$line" =~ $appearance_re ]]; then
         if [[ "${BASH_REMATCH[1]}" == dark ]]; then "${adb_cmd[@]}" shell cmd uimode night yes > /dev/null; else "${adb_cmd[@]}" shell cmd uimode night no > /dev/null; fi
+      elif [[ "$line" =~ $motion_re ]]; then
+        case "${BASH_REMATCH[1]}" in
+          off) "${adb_cmd[@]}" shell settings put global animator_duration_scale 0 > /dev/null ;;
+          on) "${adb_cmd[@]}" shell settings put global animator_duration_scale 1 > /dev/null ;;
+          lowpower-on) "${adb_cmd[@]}" shell cmd battery unplug > /dev/null; "${adb_cmd[@]}" shell settings put global low_power 1 > /dev/null ;;
+          lowpower-off) "${adb_cmd[@]}" shell settings put global low_power 0 > /dev/null; "${adb_cmd[@]}" shell cmd battery reset > /dev/null ;;
+          *) "${adb_cmd[@]}" shell settings put global animator_duration_scale "${BASH_REMATCH[1]}" > /dev/null ;;
+        esac
       elif [[ "$line" =~ $to_front_re ]]; then
         "${adb_cmd[@]}" shell am start -n "$activity" > /dev/null
       elif [[ "$line" =~ $gesture_re ]]; then
