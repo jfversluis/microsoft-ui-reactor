@@ -48,10 +48,16 @@ internal abstract class ViewHandler<TElement, TView> : Reactor.Hosting.IElementH
 /// <summary>Property-writing helpers shared by the handlers.</summary>
 internal static class Props
 {
+    [ThreadStatic] private static Action<BindableObject, BindableProperty>? t_written;
+
+    /// <summary>Called for each write a handler issues through these helpers (spec 071 §3.1's attempted writes); for tests.</summary>
+    internal static Action<BindableObject, BindableProperty>? Written { get => t_written; set => t_written = value; }
+
     /// <summary>Writes a changed value, or clears the property back to its default when it was unset.</summary>
     public static void Set<T>(BindableObject target, BindableProperty property, T? previous, T? next) where T : struct
     {
         if (Nullable.Equals(previous, next)) return;
+        t_written?.Invoke(target, property);
         if (next is { } value) target.SetValue(property, value);
         else target.ClearValue(property);
     }

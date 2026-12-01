@@ -93,17 +93,137 @@ public abstract class DirectView : IView, IVisualTreeElement
     public IShadow? Shadow => null;
     public bool IsEnabled { get; private set; } = true;
     public Visibility Visibility { get; private set; } = Visibility.Visible;
-    public double Opacity { get; private set; } = 1;
+    public double Opacity => _presented is { } p && p.HasOpacity ? p.Opacity : _opacity;
     public Paint? Background { get; private set; }
     public int ZIndex { get; private set; }
     public bool InputTransparent { get; private set; }
 
-    public double TranslationX { get; private set; }
-    public double TranslationY { get; private set; }
-    public double Scale { get; private set; } = 1;
+    // The channels (spec 071 §3.4.4): MAUI reads the presented value while a tween owns one, the declared value otherwise.
+    public double TranslationX => _presented is { } p && p.HasTranslation ? p.TranslationX : _translationX;
+    public double TranslationY => _presented is { } p && p.HasTranslation ? p.TranslationY : _translationY;
+    public double Scale => _presented is { } p && p.HasScale ? p.Scale : _scale;
     public double ScaleX => 1;
     public double ScaleY => 1;
-    public double Rotation { get; private set; }
+    public double Rotation => _presented is { } p && p.HasRotation ? p.Rotation : _rotation;
+
+    // The declared values, which ApplyModifiers compares and writes (never the presentation, §3.4.4).
+    private double _opacity = 1;
+    private double _translationX;
+    private double _translationY;
+    private double _scale = 1;
+    private double _rotation;
+
+    // The presentation overrides, one per channel, each owned by the generation that set it; allocated at the first tween.
+    private Presented? _presented;
+
+    private sealed class Presented
+    {
+        public bool HasOpacity, HasTranslation, HasScale, HasRotation;
+        public double Opacity, TranslationX, TranslationY, Scale, Rotation;
+        public long OpacityGen, TranslationGen, ScaleGen, RotationGen;
+    }
+
+    /// <summary>The declared value of a channel (X, Y); translation's Y is the second.</summary>
+    internal (double X, double Y) Declared(Animation.AnimChannel channel) => channel switch
+    {
+        Animation.AnimChannel.Opacity => (_opacity, 0),
+        Animation.AnimChannel.Translation => (_translationX, _translationY),
+        Animation.AnimChannel.Scale => (_scale, 0),
+        _ => (_rotation, 0),
+    };
+
+    /// <summary>The generation owning the channel's override, or null when there is none.</summary>
+    internal long? PresentedGeneration(Animation.AnimChannel channel) => _presented is not { } p ? null : channel switch
+    {
+        Animation.AnimChannel.Opacity => p.HasOpacity ? p.OpacityGen : null,
+        Animation.AnimChannel.Translation => p.HasTranslation ? p.TranslationGen : null,
+        Animation.AnimChannel.Scale => p.HasScale ? p.ScaleGen : null,
+        _ => p.HasRotation ? p.RotationGen : null,
+    };
+
+    /// <summary>Sets the channel's override for <paramref name="generation"/>, and re-maps when the shown value changes.</summary>
+    internal void SetPresented(Animation.AnimChannel channel, double x, double y, long generation, bool remap = true)
+    {
+        var p = _presented ??= new Presented();
+        bool changed;
+        switch (channel)
+        {
+            case Animation.AnimChannel.Opacity:
+                changed = !p.HasOpacity ? x != _opacity : x != p.Opacity;
+                (p.HasOpacity, p.Opacity, p.OpacityGen) = (true, x, generation);
+                if (changed && remap) Remap(nameof(IView.Opacity));
+                break;
+            case Animation.AnimChannel.Translation:
+                var changedX = !p.HasTranslation ? x != _translationX : x != p.TranslationX;
+                var changedY = !p.HasTranslation ? y != _translationY : y != p.TranslationY;
+                (p.HasTranslation, p.TranslationX, p.TranslationY, p.TranslationGen) = (true, x, y, generation);
+                if (remap && changedX) Remap(nameof(IView.TranslationX));
+                if (remap && changedY) Remap(nameof(IView.TranslationY));
+                break;
+            case Animation.AnimChannel.Scale:
+                changed = !p.HasScale ? x != _scale : x != p.Scale;
+                (p.HasScale, p.Scale, p.ScaleGen) = (true, x, generation);
+                if (changed && remap) Remap(nameof(IView.Scale));
+                break;
+            default:
+                changed = !p.HasRotation ? x != _rotation : x != p.Rotation;
+                (p.HasRotation, p.Rotation, p.RotationGen) = (true, x, generation);
+                if (changed && remap) Remap(nameof(IView.Rotation));
+                break;
+        }
+    }
+
+    /// <summary>
+    /// Removes the channel's override (P2, P3), when <paramref name="generation"/> is null or still owns it; re-maps only
+    /// when the shown value changes. Returns whether it removed one.
+    /// </summary>
+    internal bool ClearPresented(Animation.AnimChannel channel, long? generation = null, bool remap = true)
+    {
+        if (_presented is not { } p) return false;
+        if (PresentedGeneration(channel) is not { } owner || (generation is { } g && g != owner)) return false;
+        switch (channel)
+        {
+            case Animation.AnimChannel.Opacity:
+                p.HasOpacity = false;
+                if (remap && p.Opacity != _opacity) Remap(nameof(IView.Opacity));
+                break;
+            case Animation.AnimChannel.Translation:
+                p.HasTranslation = false;
+                if (remap && p.TranslationX != _translationX) Remap(nameof(IView.TranslationX));
+                if (remap && p.TranslationY != _translationY) Remap(nameof(IView.TranslationY));
+                break;
+            case Animation.AnimChannel.Scale:
+                p.HasScale = false;
+                if (remap && p.Scale != _scale) Remap(nameof(IView.Scale));
+                break;
+            default:
+                p.HasRotation = false;
+                if (remap && p.Rotation != _rotation) Remap(nameof(IView.Rotation));
+                break;
+        }
+        if (!p.HasOpacity && !p.HasTranslation && !p.HasScale && !p.HasRotation) _presented = null;
+        return true;
+    }
+
+    /// <summary>Re-maps a channel whose shown value may have drifted (a rebind's force-establish, F2).</summary>
+    internal void RemapChannel(Animation.AnimChannel channel)
+    {
+        switch (channel)
+        {
+            case Animation.AnimChannel.Opacity: Remap(nameof(IView.Opacity)); break;
+            case Animation.AnimChannel.Translation: Remap(nameof(IView.TranslationX)); Remap(nameof(IView.TranslationY)); break;
+            case Animation.AnimChannel.Scale: Remap(nameof(IView.Scale)); break;
+            default: Remap(nameof(IView.Rotation)); break;
+        }
+    }
+
+    /// <summary>Makes a ghost's view input-transparent for the rest of its exit (spec 071 §3.4.5 E9).</summary>
+    internal void ForceInputTransparent()
+    {
+        if (InputTransparent) return;
+        InputTransparent = true;
+        Remap(nameof(IView.InputTransparent));
+    }
     public double RotationX => 0;
     public double RotationY => 0;
     public double AnchorX => 0.5;
@@ -188,12 +308,13 @@ public abstract class DirectView : IView, IVisualTreeElement
             (Parent as IView)?.InvalidateMeasure();
         }
 
-        Set(Opacity, n.Opacity ?? 1, v => Opacity = v, nameof(IView.Opacity));
+        // The channels compare the declared fields, never the presentation, so a render during a tween doesn't snap it (§3.4.4).
+        Set(_opacity, n.Opacity ?? 1, v => _opacity = v, nameof(IView.Opacity));
         Set(IsEnabled, n.IsEnabled ?? true, v => IsEnabled = v, nameof(IView.IsEnabled));
-        Set(Rotation, n.Rotation ?? 0, v => Rotation = v, nameof(IView.Rotation));
-        Set(Scale, n.Scale ?? 1, v => Scale = v, nameof(IView.Scale));
-        Set(TranslationX, n.TranslationX ?? 0, v => TranslationX = v, nameof(IView.TranslationX));
-        Set(TranslationY, n.TranslationY ?? 0, v => TranslationY = v, nameof(IView.TranslationY));
+        Set(_rotation, n.Rotation ?? 0, v => _rotation = v, nameof(IView.Rotation));
+        Set(_scale, n.Scale ?? 1, v => _scale = v, nameof(IView.Scale));
+        Set(_translationX, n.TranslationX ?? 0, v => _translationX = v, nameof(IView.TranslationX));
+        Set(_translationY, n.TranslationY ?? 0, v => _translationY = v, nameof(IView.TranslationY));
         Set(ZIndex, n.ZIndex ?? 0, v => ZIndex = v, nameof(IView.ZIndex));
         Set(InputTransparent, n.InputTransparent ?? false, v => InputTransparent = v, nameof(IView.InputTransparent));
         if (!Equals(p.BackgroundColor, n.BackgroundColor))
@@ -217,10 +338,17 @@ public abstract class DirectView : IView, IVisualTreeElement
         if (measure) InvalidateMeasure();
     }
 
+    [ThreadStatic] private static Action<DirectView, string>? t_written;
+
+    /// <summary>Called for each property write ApplyModifiers issues on a direct view (attempted writes, spec 071 §3.1); for tests.</summary>
+    internal static Action<DirectView, string>? Written { get => t_written; set => t_written = value; }
+
     private bool Set<T>(T current, T value, Action<T> assign, string? property)
     {
         if (EqualityComparer<T>.Default.Equals(current, value)) return false;
         assign(value);
+        // After the assignment, before the remap: what the mapping reads (the presentation while a tween owns it).
+        if (property is not null) t_written?.Invoke(this, property);
         if (property is not null) Remap(property);
         return true;
     }

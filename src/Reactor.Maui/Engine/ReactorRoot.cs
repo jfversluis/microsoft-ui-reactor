@@ -15,7 +15,7 @@ namespace Microsoft.UI.Reactor.Hosting;
 /// An error with no boundary above it unmounts the whole tree and is then reported through
 /// <see cref="UnhandledException"/>, or rethrown when nothing handles that event.
 /// </remarks>
-public sealed class ReactorRoot
+public sealed partial class ReactorRoot
 {
     private const int MaxFlushPasses = 100;
 
@@ -91,14 +91,24 @@ public sealed class ReactorRoot
         EnsureAccess();
         _rethrown = null;
         SubscribeToTheme();
+        // A render inside AnimationScope.WithAnimation animates with the scope's curve (spec 071 §3.4.8).
+        CaptureAnimationScope();
         EnterTransaction();
+        BeginAnimationCommit();
         try
         {
             RenderCore(element);
         }
         finally
         {
-            ExitTransaction();
+            try
+            {
+                EndAnimationCommit();
+            }
+            finally
+            {
+                ExitTransaction();
+            }
         }
     }
 
@@ -107,6 +117,8 @@ public sealed class ReactorRoot
         var next = element ?? EmptyElement.Instance;
         try
         {
+            // §3.4.6: a rebind resets ownership before any equality check of its commit.
+            if (_anim is { Rebind: true } rebind) BeginRebind(rebind);
             if (_root is not null && CanUpdateInPlace(_root.Element, next))
             {
                 if (Update(_root, next) is { } replacement) _root = replacement;
@@ -141,6 +153,8 @@ public sealed class ReactorRoot
             _themeSource = null;
             _themed.Clear();
         }
+        // Waiters this root captured settle: it unmounts before committing (spec 071 §3.4.8 B4).
+        SettleCaptured();
         if (_root is null) return;
         var root = _root;
         _root = null;
@@ -150,6 +164,7 @@ public sealed class ReactorRoot
         {
             NoteRemoved(root);
             Unmount(root, errors);
+            FinalizeAllGhosts();
             SyncRoot();
             ReleaseRemoved();
         }
@@ -243,12 +258,15 @@ public sealed class ReactorRoot
 
     internal void MarkDirty(Node node)
     {
+        // The scope is captured on the calling thread, before posting and before the early returns (spec 071 §3.4.8 B2).
+        CaptureAnimationScope();
         if (!_scheduler.CheckAccess())
         {
             _scheduler.Post(() => MarkDirty(node));
             return;
         }
-        if (node.Unmounted || node.Dirty) return;
+        // An exiting node takes no reconciliation (§3.4.5 E2).
+        if (node.Unmounted || node.Dirty || node.Exiting) return;
 
         node.Dirty = true;
         _dirty.Add(node);
@@ -280,13 +298,21 @@ public sealed class ReactorRoot
     private void Commit(HashSet<Node> hostsToSync, bool syncRoot)
     {
         EnterTransaction();
+        BeginAnimationCommit();
         try
         {
             CommitCore(hostsToSync, syncRoot);
         }
         finally
         {
-            ExitTransaction();
+            try
+            {
+                EndAnimationCommit();
+            }
+            finally
+            {
+                ExitTransaction();
+            }
         }
     }
 
@@ -310,7 +336,7 @@ public sealed class ReactorRoot
                 Array.Sort(batch, static (a, b) => a.Depth.CompareTo(b.Depth));
                 foreach (var node in batch)
                 {
-                    if (node.Unmounted || !node.Dirty) continue;
+                    if (node.Unmounted || !node.Dirty || node.Exiting) continue;
                     var changed = node;
                     try
                     {
@@ -329,6 +355,8 @@ public sealed class ReactorRoot
             if (syncRoot) SyncRoot();
             RestoreControlledValues();
             ReleaseRemoved();
+            // Enters start once the natives are synchronized (spec 071 §3.4.2 S4), before effects run.
+            if (_anim is { } animations) StartPendingEnters(animations);
         }
         catch (Exception ex)
         {
@@ -457,6 +485,7 @@ public sealed class ReactorRoot
                     ReconcileChildren(node, node.Handler.GetChildren(element));
                     SyncHost(node);
                     BindRef(node);
+                    if (!_replacing) NoteMounted(node);
                     break;
             }
         }
@@ -531,7 +560,11 @@ public sealed class ReactorRoot
             case NodeKind.Host:
                 var previousApplied = node.Applied ?? previous;
                 var (wasEnabled, wasTransparent) = (node.EffectiveEnabled, node.EffectiveTransparent);
-                node.Handler!.Update(node, _echo, previousApplied, Project(node, next), node.Native!);
+                var nextApplied = Project(node, next);
+                // Channels are decided before the handler writes and started after it (spec 071 §3.4.2 S3, S9).
+                var plan = PlanChannels(node, previousApplied, nextApplied, ChangeKind.Update);
+                node.Handler!.Update(node, _echo, previousApplied, nextApplied, node.Native!);
+                StartPlanned(plan);
                 AfterApplied(node);
                 if (node.Applied is TextViewElement { FontFamily: { } family } text
                     && (previousApplied is not TextViewElement before || before.FontFamily != family || before.FontAttributes != text.FontAttributes))
@@ -557,7 +590,7 @@ public sealed class ReactorRoot
         var changed = !Equals(previous.Value, next.Value);
         var readers = changed && node.Subscribers is { Count: > 0 } ? node.Subscribers.ToArray() : [];
         foreach (var reader in readers)
-            if (reader.Root == this && !reader.Unmounted) reader.Dirty = true;
+            if (reader.Root == this && !reader.Unmounted && !reader.Exiting) reader.Dirty = true;
 
         ReconcileChildren(node, [next.Child]);
 
@@ -566,7 +599,7 @@ public sealed class ReactorRoot
         // synchronization and error boundaries apply to them as to any other state change.
         foreach (var reader in readers)
         {
-            if (reader.Unmounted) continue;
+            if (reader.Unmounted || reader.Exiting) continue;
             if (reader.Root != this)
             {
                 // A reader in a child root re-renders in that root's own flush.
@@ -856,13 +889,28 @@ public sealed class ReactorRoot
 
         public bool IsOnDirtyAncestorPath(Node control) => control.Dirty;
 
-        public bool HasExitingControls => false;
-        public bool HoldsExitingControlIn(IChildList<Node> children) => false;
-        public bool IsExiting(Node control) => false;
+        // Exits (spec 071 §3.4.5): a removed node with an exit side stays in its parent's children as a ghost, which the
+        // diff steps past; it is never revived, matched by key or moved.
+        public bool HasExitingControls => root._ghosts.Count > 0;
+
+        public bool HoldsExitingControlIn(IChildList<Node> children)
+        {
+            if (root._ghosts.Count == 0) return false;
+            foreach (var child in parent.Children)
+                if (child.Exiting) return true;
+            return false;
+        }
+
+        public bool IsExiting(Node control) => control.Exiting;
 
         public void RemoveChildWithExitTransition(IChildList<Node> children, int index)
         {
             var node = children.Get(index);
+            if (root.ExitCandidate(parent, node) is { } candidate)
+            {
+                root.BeginExit(node, candidate);
+                return;
+            }
             children.RemoveAt(index);
             UnmountChild(node);
         }
@@ -870,6 +918,14 @@ public sealed class ReactorRoot
         public bool ReplaceChildWithExitTransition(IChildList<Node> children, int index, Node newControl)
         {
             var old = children.Get(index);
+            if (root.ExitCandidate(parent, old) is { } candidate)
+            {
+                // E8: the replacement takes the slot, and the ghost sits right after it (WinUI's shape).
+                children.Replace(index, newControl);
+                children.Insert(index + 1, old);
+                root.BeginExit(old, candidate);
+                return true;
+            }
             children.Replace(index, newControl);
             UnmountChild(old);
             return false;
@@ -922,9 +978,12 @@ public sealed class ReactorRoot
     private static void Unmount(Node node, List<Exception> errors)
     {
         if (node.Unmounted) return;
+        // E6: an unmount that reaches an exiting node finalizes it; its attached natives go with the ancestor's.
+        FinalizeFromAncestor(node);
         node.Unmounted = true;
         node.Dirty = false;
         foreach (var child in node.Children) Unmount(child, errors);
+        TeardownTweens(node);
 
         node.HookContext?.RunCleanupsIsolated(errors.Add);
         if (node.ThemeEnrolled)
@@ -1121,7 +1180,7 @@ public sealed class ReactorRoot
     private void Wire(Node node)
     {
         node.Rerender = () => MarkDirty(node);
-        node.HookContext!.RenderThreadEnqueue = _owner.Enqueue;
+        node.HookContext!.RenderThreadEnqueue = EnqueueHookWork;
     }
 
     private void SyncHost(Node host)
@@ -1173,7 +1232,8 @@ public sealed class ReactorRoot
     {
         if (node.Kind == NodeKind.Host)
         {
-            natives.Add(node.Native!);
+            // A ghost's detached native left the native tree; its ledger releases it (spec 071 §3.4.5 E12).
+            if (!node.Detached) natives.Add(node.Native!);
             return;
         }
         foreach (var child in node.Children) CollectNatives(child, natives);
@@ -1510,6 +1570,8 @@ public sealed class ReactorRoot
         return result;
     }
 
+    private bool _replacing;
+
     /// <summary>How many hosts were replaced for a backend change; for tests.</summary>
     internal int Replacements { get; private set; }
 
@@ -1527,7 +1589,18 @@ public sealed class ReactorRoot
         NoteRemoved(node);
         var errors = new List<Exception>();
         Unmount(node, errors);
-        var fresh = Mount(declared, node.Parent);
+        // A backend replacement isn't an enter: the view stands in for the same element.
+        var replacing = _replacing;
+        _replacing = true;
+        Node fresh;
+        try
+        {
+            fresh = Mount(declared, node.Parent);
+        }
+        finally
+        {
+            _replacing = replacing;
+        }
         Report(errors);
         return fresh;
     }
@@ -1678,7 +1751,7 @@ public sealed class ReactorRoot
     /// </summary>
     private void RefreshEnabling(Node node)
     {
-        if (node.Unmounted || node.Native is not { } native) return;
+        if (node.Unmounted || node.Exiting || node.Native is not { } native) return;
         if (native is VisualElement controls)
         {
             // A Controls host's state after its writes is MAUI's (§2.8 rule 6); only its variant depends on it.
@@ -1710,7 +1783,10 @@ public sealed class ReactorRoot
         var next = root.Project(node, node.Element, knownDisabled);
         var moved = wasEnabled != node.EffectiveEnabled || wasTransparent != node.EffectiveTransparent;
         if (skipUnchanged && !moved && ReferenceEquals(previous, next)) return false;
+        // A pass animates a channel only under the host's own .Animate, never the ambient curve (spec 071 §3.4.2 S6).
+        var plan = root.PlanChannels(node, previous, next, ChangeKind.Pass);
         root._echo.WriteSuppressed(native, (previous, next), static (target, change) => Look.Patch(target, change.previous, change.next));
+        root.StartPlanned(plan);
         root.AfterApplied(node);
         if (moved && node.NativeIsDirect) PropagateEnabling(node);
         return true;
@@ -1725,7 +1801,7 @@ public sealed class ReactorRoot
     {
         foreach (var child in node.Children.ToArray())
         {
-            if (child.Unmounted) continue;
+            if (child.Unmounted || child.Exiting) continue;
             if (child.Kind != NodeKind.Host) PropagateEnabling(child);
             else if (child.Native is DirectView)
             {
@@ -1776,6 +1852,19 @@ public sealed class ReactorRoot
     private void ExitTransaction()
     {
         var top = TopRoot;
+        // Inside a MAUI animation callback nothing is drained (spec 071 §3.4.3 R-1): a pass started there could install an
+        // animation MAUI's own bookkeeping then deletes (C17 (a)). The drain is posted, after the callback unwinds.
+        if (Microsoft.UI.Reactor.Maui.Animation.AnimationDriver.InCallback)
+        {
+            top._transactionDepth--;
+            if (top._transactionDepth == 0 && (top._pendingInputs.Count > 0 || top._pendingGeneration > top._appliedGeneration))
+                _scheduler.Post(() =>
+                {
+                    top.EnterTransaction();
+                    top.ExitTransaction();
+                });
+            return;
+        }
         // Left even when the settle throws (a failure no boundary caught): an open transaction would defer every later
         // theme pass and settle of the tree for good.
         try
@@ -1804,6 +1893,12 @@ public sealed class ReactorRoot
         if (announced.Generation > _pendingGeneration) _pendingGeneration = announced.Generation;
         if (ThemeProbe is { } probe) ThemeDivergence.Schedule(probe, Theme, announced);
         if (_transactionDepth > 0) return;
+        // Not inside a MAUI animation callback (spec 071 §3.4.3 R-1): the pass waits until it unwinds.
+        if (Microsoft.UI.Reactor.Maui.Animation.AnimationDriver.InCallback)
+        {
+            _scheduler.Post(WakeForTheme);
+            return;
+        }
         RunThemePasses();
     }
 
@@ -1882,7 +1977,7 @@ public sealed class ReactorRoot
             if (!scope.Members.TryGetValue(type, out var members)) continue;
             foreach (var node in members.ToArray())
             {
-                if (node.Unmounted || node.Native is not { } native) continue;
+                if (node.Unmounted || node.Exiting || node.Native is not { } native) continue;
                 if (node.Handler!.HasBackendChoice && EnvelopeDirect(node, node.Element) != node.DirectBackend)
                 {
                     ReplaceInPlace(node);
@@ -1920,7 +2015,7 @@ public sealed class ReactorRoot
         foreach (var node in _themed.ToArray())
         {
             // Liveness before each write: a node unmounted by an error boundary earlier in this pass is skipped.
-            if (node.Unmounted || node.Native is not { } native || node.ThemeGeneration >= target.Generation) continue;
+            if (node.Unmounted || node.Exiting || node.Native is not { } native || node.ThemeGeneration >= target.Generation) continue;
             try
             {
                 PatchLook(node, native);
