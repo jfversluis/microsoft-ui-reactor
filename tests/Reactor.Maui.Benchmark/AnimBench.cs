@@ -270,10 +270,10 @@ internal static class AnimBench
     private const int Animated = 4;
     private const int CellRounds = 60;
 
-    /// <summary>A 12-host cell: 4 labels with .Animate on opacity (animated cells), the rest plain.</summary>
+    /// <summary>A 12-host cell: 4 labels declaring an opacity (with .Animate in animated cells), the rest plain.</summary>
     private static Element Cell(string item, bool animated, double opacity) => VStack(
-        [.. Enumerable.Range(0, CellHosts - 1).Select(i => animated && i < Animated
-            ? (Element)Label($"{item} {i}").Opacity(opacity).Animate(Curve.Linear(5000))
+        [.. Enumerable.Range(0, CellHosts - 1).Select(i => i < Animated
+            ? animated ? (Element)Label($"{item} {i}").Opacity(opacity).Animate(Curve.Linear(5000)) : Label($"{item} {i}").Opacity(opacity)
             : Label($"{item} {i}"))]);
 
     /// <summary>
@@ -288,15 +288,17 @@ internal static class AnimBench
         for (var round = 0; round < CellRounds; round++)
         {
             var root = new ReactorRoot(registry == "controls" ? MauiHandlers.CreateRegistry() : DirectHandlers.CreateRegistry(), new MauiRenderScheduler(host.Dispatcher), setRoot);
+            // Every arm makes the same renders and waits the same 100 ms before its timed operation: mount at 1, then change
+            // the four hosts to 0.2 (tweening in the in-flight arms, written at once in the others), so the cell has been laid
+            // out and written alike in each. (Measurement fixes: a first version yielded instead of waiting in the arms without
+            // tweens, and a second rendered the change only in the in-flight arm; on Mac Catalyst a text change on a laid-out
+            // label costs about three times more, and on Android the extra render made the in-flight arm the faster one.)
             root.Render(Cell("a", animated, 1));
             if (round == 0) await Task.Delay(200);
-            // Every arm waits the same 100 ms before its timed operation, so the cell has been laid out in each (a text change
-            // on a laid-out label costs about three times more on Apple platforms: a first version yielded instead in the
-            // arms without tweens, and its in-flight arm paid that difference on every label, animated or not).
-            if (inflight) root.Render(Cell("a", animated, 0.2));
+            root.Render(Cell("a", inflight, 0.2));
             await Task.Delay(100);
             // B's declared opacity equals A's, so the rebind's own work is the same in every arm but the tweens.
-            var next = Cell("b", animated, inflight ? 0.2 : 1);
+            var next = Cell("b", animated, 0.2);
             var start = Stopwatch.GetTimestamp();
             switch (arm)
             {
