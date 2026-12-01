@@ -151,6 +151,36 @@ public sealed class AnimationPresentationTests
         }
     }
 
+    // F2's cost: the handles are probed for app animations only while the view's manager has something running.
+    [Fact]
+    public void ARebind_ProbesNoHandle_WhileTheManagerIsIdle_AndEveryHandleWhileAnythingRuns()
+    {
+        using var h = new AnimationHarness();
+        Element Cell(string item) => VStack(Label(item).AutomationId("x"), Label(item + " b").AutomationId("y"));
+        h.Render(Cell("a"));
+        var y = (VisualElement)h.Find<IView>("y");
+        var probed = new List<object>();
+        AnimationDriver.Aborted = (view, _) => probed.Add(view);
+        try
+        {
+            Assert.False(h.Manager.Ticker.IsRunning);
+            Rebind(h, Cell("b"));
+            Assert.Empty(probed);
+            // Positive control: an app animation on one view keeps the manager's ticker running, and then every retained
+            // Controls host (the stack and both labels) has its four handles probed.
+            _ = h.AppFade(y, 0.2, 1000);
+            h.Run(100);
+            Rebind(h, Cell("c"));
+            Assert.Equal(3 * 4, probed.Count);
+            Assert.Equal(3, probed.Distinct().Count());
+            Assert.Equal(1, y.Opacity);
+        }
+        finally
+        {
+            AnimationDriver.Aborted = null;
+        }
+    }
+
     [Fact]
     public void AnAppOnlyRebind_MidAnimation_WritesTheChannelsTheAppWasAnimating()
     {

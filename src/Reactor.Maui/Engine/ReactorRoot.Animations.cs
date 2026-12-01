@@ -1230,8 +1230,10 @@ public sealed partial class ReactorRoot
                         if (tween.Animatable is { } animatable && node.Native is DirectView) AbortHandle(animatable, tween.Channel);
                     }
                 }
-                // Animations the app started through a ref leave no Reactor trace: all four handles are aborted.
-                if (node.Native is VisualElement element)
+                // Animations the app started through a ref leave no Reactor trace: all four handles are aborted, unless the
+                // view's manager is idle. Every MAUI animation under a handle starts its manager's ticker (Tweener.Start,
+                // AnimateKinetic), which the manager stops only once nothing is left: an idle ticker means none is running.
+                if (node.Native is VisualElement element && AnimationDriver.ManagerFor(element) is not { Ticker.IsRunning: false })
                     foreach (var channel in Channels)
                         if (AbortHandle(element, channel)) live |= 1 << (int)channel;
                 retained.Add((node, live));
