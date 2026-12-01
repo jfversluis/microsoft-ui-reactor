@@ -2075,7 +2075,8 @@ type moved to the shared core.
 | review 11 | `b8d6c849` | A propagated enabling failure goes to the descendant's boundary (V1, deviation 40) |
 | review 11 | `c76a7809` | The look leg's layout after a settle of its own (deviation 41); the `layoutprobe` and `gapprobe` diagnostics; the injected control at 200 µs |
 | review 11 | the commit that updates this section | §2.18.6's final verdicts |
-| review 11 | the V2 commit | A failure the root already rethrew isn't routed again (V2, deviation 42) |
+| review 11 | `4665214b` | A failure the root already rethrew isn't routed again (V2, deviation 42) |
+| review 11 | the V3 commit | Nor one thrown by an `UnhandledException` handler (V3, deviation 42) |
 
 #### 2.18.2 Deviations from §2 (accepted in review)
 
@@ -2270,7 +2271,10 @@ type moved to the shared core.
     the theme pass's own catch then routed the same error from the ancestor, which the failure had unmounted, and its
     liveness guard dropped it: the root cleared with nothing thrown. The root now records the error it rethrew until
     its next `Render`, and every routing catch in the look passes lets that error through (an exception filter).
-    Mutants V2m–V2m3.
+    Mutants V2m–V2m3. The same holds for an error that escapes an `UnhandledException` handler (V3: the handler
+    rethrowing the reported error, or throwing its own): it is recorded as it escapes, and `FailRoot`, called again
+    by an outer catch (a render's, on the restyle path), lets a recorded error go on instead of reporting it twice.
+    Mutants V3m, V3m2.
 
 #### 2.18.3 What the device fixtures found
 
@@ -2316,7 +2320,7 @@ Review 10's fixtures found one more defect and two behaviors worth stating:
 
 Every key oracle was mutation-checked: 123 mutants, all killed, plus 11 earlier ones re-run after the single-copy
 projection or deviation 23 moved their code (all killed again); review 10 added 57 more (49 headless, 8 on devices) and
-its verifications 6 more (V1, V2), all killed, two only after a test was added. Each was applied to the source, the named tests run, and the
+its verifications 8 more (V1–V3), all killed, two only after a test was added. Each was applied to the source, the named tests run, and the
 source restored; the list below gives the mutant and the tests that killed it.
 
 | Area | Mutants | Killed by (examples) |
@@ -2343,6 +2347,7 @@ source restored; the list below gives the mutant and the tests that killed it.
 | Review 10: device fixtures | 8 | see the list below |
 | Review 10's verification: propagation failures (V1) | 3 | `EnablingTests`: a descendant's failure routed from the host, not caught, or swallowed |
 | Review 11's verification: a rethrown failure (V2) | 3 | `EnablingTests`: the rethrown error not recorded, the theme pass's catch unfiltered, the record kept past a render |
+| Review 11's verification: a handler that throws (V3) | 2 | `EnablingTests`: the escaping error not recorded, `FailRoot` failing the root again with it |
 
 Seven mutants survived a first run, each exposing a test that couldn't fail; the test was fixed and the mutant then
 killed: T3 (primary writes were counted through `PropertyChanged`, which hides equal-value writes), S10 (the inner
@@ -2564,6 +2569,9 @@ fix (or, for a test-only finding, let the named mutant survive before it existed
   before the fix, nothing thrown; the restyle path, which a render's catch rethrows, and the boundary and handler cases
   were green); AnUnhandledThemedWriteFailure_IsThrown_PositiveControl; V2m3 the record kept past a render →
   ARootFailedOnce_RoutesTheSameErrorAgain_AfterARender
+- V3m an error escaping the handler not recorded → AHandlerThatThrows_IsNeverDropped_ThemeOrRestyle (all four: theme
+  and restyle, the handler rethrowing or throwing its own; red before the fix, the theme path throwing nothing and the
+  restyle path reporting twice); V3m2 `FailRoot` failing the root again with an escaped error → the same (restyle)
 
 **The node's one context link and the view's hook (deviation 27) — all killed.**
 

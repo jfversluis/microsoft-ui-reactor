@@ -39,7 +39,8 @@ public sealed class ReactorRoot
     private List<object>? _removed;
     private Node? _root;
 
-    // The error FailRoot rethrew (no UnhandledException handler) until the next Render: a routing catch further out
+    // The error that escaped FailRoot (rethrown with no UnhandledException handler, or thrown by the handler) until the
+    // next Render: a routing catch further out
     // lets it pass instead of routing it again from a node the failure unmounted, whose liveness guard would drop it.
     private Exception? _rethrown;
     private object? _rootNative;
@@ -1075,6 +1076,8 @@ public sealed class ReactorRoot
     /// <summary>An error escaped every boundary: unmount the whole tree, then report it.</summary>
     private void FailRoot(Exception error)
     {
+        // Already escaped this root (rethrown, or thrown by its handler): let it go on, not fail the root again.
+        if (Rethrown(error)) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(error).Throw();
         _dirty.Clear();
         _effectQueue.Clear();
         _restoreQueue.Clear();
@@ -1096,7 +1099,18 @@ public sealed class ReactorRoot
         ReleaseRemoved();
 
         var reported = teardownErrors.Count == 0 ? error : new AggregateException(error.Message, [error, .. teardownErrors]);
-        if (UnhandledException is { } handler) handler(reported);
+        if (UnhandledException is { } handler)
+        {
+            try
+            {
+                handler(reported);
+            }
+            catch (Exception escaped)
+            {
+                _rethrown = escaped;
+                throw;
+            }
+        }
         else
         {
             _rethrown = reported;

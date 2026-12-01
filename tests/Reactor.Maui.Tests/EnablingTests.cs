@@ -549,4 +549,40 @@ public sealed class EnablingTests : IDisposable
         Assert.Null(Record.Exception(() => _source.Announce(AppTheme.Light)));
         Assert.Equal(1, caught);
     }
+
+    // V3: an UnhandledException handler that throws (the reported error again, or its own) isn't swallowed either.
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public void AHandlerThatThrows_IsNeverDropped_ThemeOrRestyle(bool restyle, bool throwsNew)
+    {
+        var failure = new InvalidOperationException("descendant mapping failed");
+        var own = new ApplicationException("the handler's own");
+        var content = VStack(Button("child"), Label("sibling"));
+        var declared = restyle ? content : content.Themed(LookProperties.View.IsEnabled, true, false);
+        var host = Direct().Render(WithStyles(ElementStyles.Empty, declared));
+        var reported = new List<Exception>();
+        host.Root.UnhandledException += error =>
+        {
+            reported.Add(error);
+            if (throwsNew) throw own;
+            System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(error).Throw();
+        };
+        ((DirectView)D((DirectLayout)host.RootView!, 0)).Handler = new StubViewHandler
+        {
+            OnUpdateValue = property => { if (property == nameof(IView.IsEnabled)) throw failure; },
+        };
+
+        var thrown = Record.Exception(() =>
+        {
+            if (restyle) host.Render(WithStyles(ElementStyles.Empty.Add(VStack().IsEnabled(false)), declared));
+            else _source.Announce(AppTheme.Dark);
+        });
+
+        Assert.Same(failure, Assert.Single(reported));
+        Assert.Same(throwsNew ? own : failure, thrown);
+        Assert.Null(host.RootView);
+    }
 }
