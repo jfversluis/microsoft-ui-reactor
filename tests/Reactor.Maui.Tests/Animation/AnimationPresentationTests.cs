@@ -128,11 +128,21 @@ public sealed class AnimationPresentationTests
             Rebind(h, Cell("b"));
             // Every channel already shows B's value, and nothing animated it: nothing is written.
             Assert.Empty(writes);
-            // Positive control: a channel drifted outside Reactor (an app write, or a leftover presentation) is written.
-            if (x is DirectView view) view.SetPresented(AnimChannel.Rotation, 30, 0, 99, remap: false);
-            else ((VisualElement)x).Rotation = 30;
+            // Positive control: channels drifted outside Reactor (an app write, or a leftover presentation) are written, a
+            // declared one (opacity) and an undeclared one (rotation).
+            if (x is DirectView view)
+            {
+                view.SetPresented(AnimChannel.Opacity, 0.3, 0, 98, remap: false);
+                view.SetPresented(AnimChannel.Rotation, 30, 0, 99, remap: false);
+            }
+            else
+            {
+                ((VisualElement)x).Opacity = 0.3;
+                ((VisualElement)x).Rotation = 30;
+            }
             Rebind(h, Cell("c"));
-            Assert.Equal([(x, "Rotation")], writes);
+            Assert.Equal([(x, "Opacity"), (x, "Rotation")], writes);
+            Assert.Equal(0.5, x.Opacity, 9);
             Assert.Equal(0, x.Rotation, 9);
         }
         finally
