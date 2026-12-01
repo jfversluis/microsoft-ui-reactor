@@ -1,0 +1,618 @@
+using Microsoft.UI.Reactor.Maui.Animation;
+using Microsoft.UI.Reactor.Maui.Direct;
+using static Microsoft.UI.Reactor.Maui.Factories;
+using MauiLabel = Microsoft.Maui.Controls.Label;
+
+namespace Microsoft.UI.Reactor.Maui.Tests.Animation;
+
+/// <summary>A component whose opacity, translation and configuration the test sets from outside, through its state.</summary>
+public sealed class Animated : Component
+{
+    public static Action<double>? SetOpacity;
+    public static Action<bool>? SetConfigured;
+
+    public override Element Render()
+    {
+        var (opacity, setOpacity) = UseState(1.0);
+        var (configured, setConfigured) = UseState(true);
+        SetOpacity = setOpacity;
+        SetConfigured = setConfigured;
+        var label = Label("x").AutomationId("x").Opacity(opacity);
+        return VStack(configured ? label.Animate(Curve.Linear(320)) : label);
+    }
+}
+
+/// <summary>Spec 071 §3.7, headless: the ownership machine (§3.4.2–§3.4.3) on MAUI's real Tweener.</summary>
+[Collection(nameof(AnimationState))]
+public sealed class AnimationOwnershipTests
+{
+    private static Element Opacity(double? opacity, Curve? curve = null, AnimateProperty properties = AnimateProperty.All, double? scale = null)
+    {
+        var label = Label("x").AutomationId("x");
+        if (opacity is { } o) label = label.Opacity(o);
+        if (scale is { } s) label = label.Scale(s);
+        return VStack(curve is null ? label : label.Animate(curve, properties));
+    }
+
+    private static List<double> DriverValues(AnimationHarness h, object view, string channel = "Opacity") =>
+        [.. h.Writes.Where(w => ReferenceEquals(w.View, view) && w.Channel == channel && w.Source == "driver").Select(w => w.Value)];
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AChange_Animates_FromThePresentation_AndAMount_DoesNot(bool direct)
+    {
+        using var h = new AnimationHarness(direct);
+        h.Render(Opacity(0.4, Curve.Linear(160)));
+        var x = h.Find<IView>("x");
+        // The mount: one write, by the handler, and no generation.
+        Assert.Equal(1, h.WritesTo(x, "Opacity"));
+        Assert.Equal(0, h.WritesTo(x, "Opacity", "driver"));
+        Assert.Null(h.Current(x, AnimChannel.Opacity));
+
+        h.Render(Opacity(0.8, Curve.Linear(160)));
+        Assert.Equal(0.4, h.Current(x, AnimChannel.Opacity)!.From.X, 9);
+        Assert.Equal(0.4, DriverValues(h, x)[0], 9);
+        h.Run(160);
+        var values = DriverValues(h, x);
+        Assert.True(values.Count >= 10, $"{values.Count} writes");
+        for (var i = 1; i < values.Count; i++) Assert.True(values[i] > values[i - 1], $"monotonic at {i}: {string.Join(", ", values)}");
+        Assert.Equal(0.8, values[^1], 9);
+        Assert.Equal(0.8, x.Opacity, 9);
+        Assert.Equal(SettleReason.Completed, h.Current(x, AnimChannel.Opacity)!.Reason);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void TheFilter_LetsOtherChannelsWrite_AtOnce(bool direct)
+    {
+        using var h = new AnimationHarness(direct);
+        h.Render(Opacity(1, Curve.Linear(160), AnimateProperty.Opacity, scale: 1));
+        var x = h.Find<IView>("x");
+        h.Render(Opacity(1, Curve.Linear(160), AnimateProperty.Opacity, scale: 0.5));
+        Assert.Equal(0.5, x.Scale);
+        Assert.Equal(0, h.WritesTo(x, "Scale", "driver"));
+        Assert.Null(h.Current(x, AnimChannel.Scale));
+        // Positive control: the channel the filter names tweens.
+        h.Render(Opacity(0.2, Curve.Linear(160), AnimateProperty.Opacity, scale: 0.5));
+        Assert.NotNull(h.Current(x, AnimChannel.Opacity));
+        Assert.True(h.WritesTo(x, "Opacity", "driver") > 0);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AnEqualRender_MidTween_WritesNothing(bool direct)
+    {
+        using var h = new AnimationHarness(direct);
+        h.Render(Opacity(1, Curve.Linear(320)));
+        var x = h.Find<IView>("x");
+        h.Render(Opacity(0, Curve.Linear(320)));
+        h.Run(96);
+        var before = h.WritesTo(x, "Opacity");
+        var shown = x.Opacity;
+        for (var i = 0; i < 10; i++) h.Render(Opacity(0, Curve.Linear(320)));
+        Assert.Equal(before, h.WritesTo(x, "Opacity"));
+        Assert.Equal(shown, x.Opacity, 9);
+        // Positive control: a changed target retargets, which writes.
+        h.Render(Opacity(0.5, Curve.Linear(320)));
+        Assert.True(h.WritesTo(x, "Opacity") > before);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ATween_WritesEachChangedValueOnce_AndNothingAtCompletion(bool direct)
+    {
+        using var h = new AnimationHarness(direct);
+        h.Render(Opacity(1, Curve.Linear(300)));
+        var x = h.Find<IView>("x");
+        h.Render(Opacity(0, Curve.Linear(300)));
+        h.Run(320);
+        var values = DriverValues(h, x);
+        // Every write changes the value (no repeat of the previous one), and the target is written exactly once.
+        for (var i = 1; i < values.Count; i++) Assert.NotEqual(values[i - 1], values[i]);
+        Assert.Single(values, v => v == 0);
+        Assert.Equal(0, values[^1]);
+        var after = h.WritesTo(x, "Opacity");
+        h.Run(64);
+        Assert.Equal(after, h.WritesTo(x, "Opacity"));
+    }
+
+    [Fact]
+    public void AControlsStart_WritesFrom_RightAfterTheHandlersTarget_InTheSameTurn()
+    {
+        using var h = new AnimationHarness();
+        h.Render(Opacity(1, Curve.Linear(160)));
+        var x = h.Find<IView>("x");
+        h.Writes.Clear();
+        var turn = h.Turn;
+        h.Render(Opacity(0.2, Curve.Linear(160)));
+        var order = h.Writes.Where(w => ReferenceEquals(w.View, x) && w.Channel == "Opacity").Select(w => w.Source).ToList();
+        Assert.Equal(["handler", "driver"], order.Take(2));
+        Assert.Equal(1, DriverValues(h, x)[0]);
+        // No turn boundary between them: both ran inside the render.
+        Assert.Equal(turn, h.Turn);
+    }
+
+    [Fact]
+    public void ADirectStart_SetsTheOverride_BeforeTheHandlersRemap()
+    {
+        using var h = new AnimationHarness(direct: true);
+        h.Render(Opacity(1, Curve.Linear(160)));
+        var x = h.Find<DirectView>("x");
+        double? shownAtRemap = null;
+        DirectView.Written = (view, property) => { if (ReferenceEquals(view, x) && property == "Opacity") shownAtRemap = view.Opacity; };
+        h.Render(Opacity(0.2, Curve.Linear(160)));
+        // The handler's write of the declared 0.2 maps a view that still shows 1 (the override), so nothing flashes.
+        Assert.Equal(1, shownAtRemap);
+        Assert.Equal(1, x.Opacity, 9);
+        Assert.Equal(0.2, x.Declared(AnimChannel.Opacity).X);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ARetarget_SupersedesWithoutAFinalWrite_AndStartsFromThePresentation(bool direct)
+    {
+        using var h = new AnimationHarness(direct);
+        h.Render(Opacity(0, Curve.Linear(160)));
+        var x = h.Find<IView>("x");
+        h.Render(Opacity(1, Curve.Linear(160)));
+        var first = h.Current(x, AnimChannel.Opacity)!;
+        h.Run(80);
+        var shown = x.Opacity;
+        h.Render(Opacity(0.2, Curve.Linear(160)));
+        var second = h.Current(x, AnimChannel.Opacity)!;
+        h.Drain();
+        Assert.Equal(SettleReason.Superseded, first.Reason);
+        Assert.Equal(shown, second.From.X, 9);
+        Assert.Equal(shown, DriverValues(h, x).Last(), 9);
+        h.Run(200);
+        Assert.DoesNotContain(1.0, DriverValues(h, x));
+        Assert.Equal(0.2, x.Opacity, 9);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AClear_IsImmediate_TheOverrideGoesFirst_AndStaleTicksWriteNothing(bool direct)
+    {
+        using var h = new AnimationHarness(direct);
+        h.Render(Opacity(0.2, Curve.Linear(160)));
+        var x = h.Find<IView>("x");
+        h.Render(Opacity(0.8, Curve.Linear(160)));
+        var tween = h.Current(x, AnimChannel.Opacity)!;
+        h.Run(64);
+        double? shownAtWrite = null;
+        if (x is DirectView dv) DirectView.Written = (view, property) => { if (ReferenceEquals(view, x) && property == "Opacity") shownAtWrite = view.Opacity; };
+        h.Render(Opacity(null, Curve.Linear(160)));
+        h.Drain();
+        Assert.Equal(SettleReason.Cancelled, tween.Reason);
+        Assert.Equal(1, x.Opacity, 9);
+        if (direct) Assert.Equal(1, shownAtWrite);
+        var writes = h.WritesTo(x, "Opacity", "driver");
+        h.Run(160);
+        Assert.Equal(writes, h.WritesTo(x, "Opacity", "driver"));
+        Assert.Equal(1, x.Opacity, 9);
+    }
+
+    [Fact]
+    public void RemovingTheConfiguration_LetsTheRunningTweenFinish_AndTheNextChangeIsImmediate()
+    {
+        using var h = new AnimationHarness();
+        h.Render(Component<Animated>());
+        var x = h.Find<IView>("x");
+        Animated.SetOpacity!(0);
+        h.Drain();
+        var tween = h.Current(x, AnimChannel.Opacity)!;
+        h.Run(96);
+        Animated.SetConfigured!(false);
+        h.Drain();
+        h.Run(320);
+        Assert.Equal(SettleReason.Completed, tween.Reason);
+        Assert.Equal(0, x.Opacity, 9);
+        var writes = h.WritesTo(x, "Opacity", "driver");
+        Animated.SetOpacity!(0.6);
+        h.Drain();
+        Assert.Equal(0.6, x.Opacity, 9);
+        Assert.Equal(writes, h.WritesTo(x, "Opacity", "driver"));
+    }
+
+    private static Element Translated(double? x, double? y) =>
+        VStack(Label("x") with { Modifiers = new ViewModifiers { AutomationId = "x", TranslationX = x, TranslationY = y, AnimationConfig = new(Curve.Linear(160)) } });
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Translation_AnAxisChange_Retargets_AndTheOtherAxisKeepsItsTarget(bool direct)
+    {
+        using var h = new AnimationHarness(direct);
+        h.Render(Translated(0, 0));
+        var x = h.Find<IView>("x");
+        h.Render(Translated(100, 50));
+        h.Run(80);
+        var (shownX, shownY) = (x.TranslationX, x.TranslationY);
+        h.Render(Translated(20, 50));
+        var tween = h.Current(x, AnimChannel.Translation)!;
+        Assert.Equal(shownX, tween.From.X, 9);
+        Assert.Equal(shownY, tween.From.Y, 9);
+        Assert.Equal(50, tween.To.Y);
+        h.Run(200);
+        Assert.Equal(20, x.TranslationX, 9);
+        Assert.Equal(50, x.TranslationY, 9);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Translation_AnAxisCleared_IsWrittenAtOnce_AndTheOtherTweensAlone(bool direct)
+    {
+        using var h = new AnimationHarness(direct);
+        h.Render(Translated(0, 0));
+        var x = h.Find<IView>("x");
+        h.Render(Translated(100, 50));
+        h.Run(80);
+        var shownY = x.TranslationY;
+        h.Render(Translated(null, 80));
+        // X is at its cleared value now, and stays there; Y tweens on from where it was.
+        Assert.Equal(0, x.TranslationX, 9);
+        var tween = h.Current(x, AnimChannel.Translation)!;
+        Assert.False(tween.MoveX);
+        Assert.Equal(shownY, tween.From.Y, 9);
+        h.Run(80);
+        Assert.Equal(0, x.TranslationX, 9);
+        Assert.True(x.TranslationY > shownY && x.TranslationY < 80);
+        h.Run(200);
+        Assert.Equal(80, x.TranslationY, 9);
+        // Both axes cleared: immediate.
+        h.Render(Translated(30, 30));
+        h.Run(40);
+        h.Render(Translated(null, null));
+        Assert.Equal(0, x.TranslationX, 9);
+        Assert.Equal(0, x.TranslationY, 9);
+    }
+
+    [Fact]
+    public void TheAmbientCurve_BeatsTheConfiguration_NullKeepsIt_AndPassesNeverTakeIt()
+    {
+        using var h = new AnimationHarness();
+        h.Render(Component<Animated>());
+        var x = h.Find<IView>("x");
+        AnimationScope.WithAnimation(Curve.Linear(80), () => Animated.SetOpacity!(0));
+        h.Drain();
+        Assert.Equal(80u, h.Current(x, AnimChannel.Opacity)!.Curve.LengthMs);
+        AnimationScope.WithAnimation(null, () => Animated.SetOpacity!(0.5));
+        h.Drain();
+        Assert.Equal(320u, h.Current(x, AnimChannel.Opacity)!.Curve.LengthMs);
+    }
+
+    [Fact]
+    public void APass_AnimatesOnlyUnderTheHostsOwnConfiguration_NeverTheAmbient()
+    {
+        var source = ThemeSource.ForTests(AppTheme.Light);
+        try
+        {
+            using var h = new AnimationHarness();
+            h.Render(VStack(
+                Label("own").AutomationId("own").Themed(LookProperties.View.Opacity, 1.0, 0.5).Animate(Curve.Linear(160)),
+                Label("none").AutomationId("none").Themed(LookProperties.View.Opacity, 1.0, 0.5)));
+            var own = h.Find<IView>("own");
+            var none = h.Find<IView>("none");
+            AnimationScope.WithAnimation(Curve.Linear(1000), () => source.Announce(AppTheme.Dark));
+            h.Drain();
+            Assert.Equal(160u, h.Current(own, AnimChannel.Opacity)!.Curve.LengthMs);
+            Assert.Null(h.Current(none, AnimChannel.Opacity));
+            Assert.Equal(0.5, none.Opacity, 9);
+        }
+        finally
+        {
+            ThemeSource.ForTests(AppTheme.Light);
+        }
+    }
+
+    // ── Reasons (§3.4.2's table) on the real Tweener ─────────────────────────
+
+    [Fact]
+    public void Reasons_CompletedAndReducedMotion_LeaveTheTarget()
+    {
+        using var h = new AnimationHarness();
+        h.Render(Opacity(1, Curve.Linear(160)));
+        var x = h.Find<IView>("x");
+        h.Render(Opacity(0, Curve.Linear(160)));
+        var completed = h.Current(x, AnimChannel.Opacity)!;
+        h.Run(176);
+        Assert.Equal(SettleReason.Completed, completed.Reason);
+        Assert.Equal(0, x.Opacity);
+        h.Manager.Ticker.SystemEnabled = false;
+        h.Render(Opacity(0.7, Curve.Linear(160)));
+        var reduced = h.Current(x, AnimChannel.Opacity)!;
+        h.Drain();
+        Assert.Equal(SettleReason.ReducedMotion, reduced.Reason);
+        Assert.Equal(0.7, x.Opacity);
+    }
+
+    [Fact]
+    public void Reasons_AnAppAbort_IsAppTookOver_AndWritesNothing()
+    {
+        using var h = new AnimationHarness();
+        h.Render(Opacity(1, Curve.Linear(160)));
+        var x = (VisualElement)h.Find<IView>("x");
+        h.Render(Opacity(0, Curve.Linear(160)));
+        var tween = h.Current(x, AnimChannel.Opacity)!;
+        h.Run(64);
+        var shown = x.Opacity;
+        var writes = h.WritesTo(x, "Opacity");
+        x.AbortAnimation("FadeToAsync");
+        h.Drain();
+        Assert.Equal(SettleReason.AppTookOver, tween.Reason);
+        Assert.Equal(TweenPhase.Held, tween.State.Phase);
+        Assert.Equal(shown, x.Opacity, 9);
+        Assert.Equal(writes, h.WritesTo(x, "Opacity"));
+        // A declared change then runs from the held presentation (S7).
+        h.Render(Opacity(0.9, Curve.Linear(160)));
+        Assert.Equal(shown, h.Current(x, AnimChannel.Opacity)!.From.X, 9);
+    }
+
+    [Fact]
+    public void Reasons_AnAppSameHandleStart_IsAppTookOver_AndReactorsStartCompletesTheAppsTask()
+    {
+        using var h = new AnimationHarness();
+        h.Render(Opacity(1, Curve.Linear(160)));
+        var x = (VisualElement)h.Find<IView>("x");
+        h.Render(Opacity(0, Curve.Linear(160)));
+        var tween = h.Current(x, AnimChannel.Opacity)!;
+        h.Run(32);
+        var app = h.AppFade(x, 0.5, 200);
+        h.Drain();
+        Assert.Equal(SettleReason.AppTookOver, tween.Reason);
+        h.Run(64);
+        // S8: Reactor's next start aborts the app's animation, whose task completes with true, as a second FadeToAsync would.
+        h.Render(Opacity(0.9, Curve.Linear(160)));
+        Assert.True(app.IsCompleted);
+        Assert.True(app.Result);
+        h.Run(200);
+        Assert.Equal(0.9, x.Opacity, 9);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Reasons_TeardownWritesNothingMore(bool direct)
+    {
+        using var h = new AnimationHarness(direct);
+        h.Render(Opacity(1, Curve.Linear(160)));
+        var x = h.Find<IView>("x");
+        h.Render(Opacity(0, Curve.Linear(160)));
+        var tween = h.Current(x, AnimChannel.Opacity)!;
+        h.Run(48);
+        var writes = h.WritesTo(x, "Opacity", "driver");
+        h.Host.Root.Unmount();
+        h.Drain();
+        Assert.Equal(SettleReason.Teardown, tween.Reason);
+        h.Run(160);
+        Assert.Equal(writes, h.WritesTo(x, "Opacity", "driver"));
+    }
+
+    [Fact]
+    public void TheStartBarrier_ProcessesASettlementInsideAnimate_AfterItReturns()
+    {
+        using var h = new AnimationHarness();
+        h.Render(Opacity(1, Curve.Linear(160)));
+        var x = h.Find<IView>("x");
+        h.Manager.Ticker.SystemEnabled = false;
+        h.Render(Opacity(0, Curve.Linear(160)));
+        var tween = h.Current(x, AnimChannel.Opacity)!;
+        // Settled inside Animate, flagged there; processed once the render returned, not inside MAUI's stack.
+        Assert.True(tween.SettledDuringStart);
+        Assert.Equal(SettleReason.ReducedMotion, tween.Reason);
+        Assert.Equal(TweenPhase.Idle, tween.State.Phase);
+        Assert.Equal(0, x.Opacity);
+    }
+
+    [Fact]
+    public void TheStartBarrier_AStaleFinishedInsideAnimate_SettlesOnlyItsOwnGeneration()
+    {
+        using var h = new AnimationHarness();
+        h.Render(Opacity(1, Curve.Linear(160)));
+        var x = h.Find<IView>("x");
+        h.Render(Opacity(0, Curve.Linear(160)));
+        var first = h.Current(x, AnimChannel.Opacity)!;
+        h.Run(48);
+        h.Render(Opacity(0.5, Curve.Linear(160)));
+        var second = h.Current(x, AnimChannel.Opacity)!;
+        h.Drain();
+        Assert.Equal(SettleReason.Superseded, first.Reason);
+        Assert.False(second.Settled);
+        h.Run(176);
+        Assert.Equal(SettleReason.Completed, second.Reason);
+    }
+
+    [Fact]
+    public void S9_AChangedValueAbortsTheHandleOnce_AnUnchangedRenderAbortsNothing()
+    {
+        using var h = new AnimationHarness();
+        h.CountAborts();
+        h.Render(Opacity(1));
+        var x = h.Find<IView>("x");
+        for (var i = 0; i < 5; i++) h.Render(Opacity(1));
+        Assert.Empty(h.Aborts);
+        h.Render(Opacity(0.5));
+        Assert.Single(h.Aborts, a => ReferenceEquals(a.Target, x) && a.Channel == AnimChannel.Opacity);
+    }
+
+    [Fact]
+    public void S9_ADeclaredChange_StopsAnAppAnimation_AndItsValueStays()
+    {
+        using var h = new AnimationHarness();
+        h.Render(Opacity(1));
+        var x = (VisualElement)h.Find<IView>("x");
+        var app = h.AppFade(x, 0, 1000);
+        h.Run(300);
+        h.Render(Opacity(0.5));
+        Assert.True(app.IsCompleted);
+        h.Run(1000);
+        Assert.Equal(0.5, x.Opacity, 9);
+    }
+
+    [Fact]
+    public void R4_AnAppThatRestartsOnceWhenCancelled_EndsAfterMauisSecondPass()
+    {
+        using var h = new AnimationHarness();
+        h.Render(Opacity(1));
+        var x = (VisualElement)h.Find<IView>("x");
+        var restarted = 0;
+        void Start() => h.AppAnimate(x, "FadeToAsync", v => x.Opacity = 1 - v, 1000, (_, cancelled) =>
+        {
+            if (cancelled && restarted++ == 0) Start();
+        });
+        Start();
+        h.Run(100);
+        h.Render(Opacity(0.5));
+        // Two cancellations: the original's (which restarted once) and the restart's, in MAUI's second pass.
+        Assert.Equal(2, restarted);
+        h.Run(1100);
+        Assert.Equal(0.5, x.Opacity, 9);
+    }
+
+    [Fact]
+    public void ExactlyOnce_ASecondFinishedForOneGeneration_IsIgnored()
+    {
+        using var h = new AnimationHarness();
+        h.Render(Opacity(1, Curve.Linear(160)));
+        var x = (VisualElement)h.Find<IView>("x");
+        h.Render(Opacity(0, Curve.Linear(160)));
+        var tween = h.Current(x, AnimChannel.Opacity)!;
+        h.Run(176);
+        Assert.Equal(SettleReason.Completed, tween.Reason);
+        Assert.Equal(0, tween.Operation!.Unsettled);
+        // MAUI invokes finished again for the same generation (C17 (a)'s double invocation), simulated.
+        var finished = typeof(Microsoft.UI.Reactor.Hosting.ReactorRoot).GetMethod("Finished", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
+        tween.Aborting = SettleReason.Cancelled;
+        finished.Invoke(h.Host.Root, [tween]);
+        h.Drain();
+        Assert.Equal(SettleReason.Completed, tween.Reason);
+        Assert.Equal(0, tween.Operation!.Unsettled);
+    }
+
+    /// <summary>
+    /// Makes a real C17 (a) orphan of Reactor's next generation: an app animation on the same animatable and handle starts
+    /// Reactor's generation from inside its final callback; MAUI then deletes Reactor's entry, which never writes or
+    /// finishes.
+    /// </summary>
+    private static Tween OrphanNextGeneration(AnimationHarness h, IView x, IAnimatable animatable, double target)
+    {
+        var ones = 0;
+        Tween? tween = null;
+        h.AppAnimate(animatable, "FadeToAsync", v =>
+        {
+            if (v >= 1 && ++ones == 2)
+            {
+                h.Render(Opacity(target, Curve.Linear(160)));
+                tween = h.Current(x, AnimChannel.Opacity);
+            }
+        }, 48);
+        h.Run(64);
+        Assert.NotNull(tween);
+        Assert.False(tween!.Settled);
+        Assert.False(animatable.AnimationIsRunning("FadeToAsync"));
+        return tween;
+    }
+
+    [Fact]
+    public void C17a_AThemePassFromInsideTheFinalWrite_StartsAfterUnwinding_AndCompletes()
+    {
+        var source = ThemeSource.ForTests(AppTheme.Light);
+        try
+        {
+            using var h = new AnimationHarness();
+            Element Tree(double o) => VStack(Label("x").AutomationId("x").Opacity(o).Themed(LookProperties.View.Scale, 1.0, 0.5).Animate(Curve.Linear(160)));
+            h.Render(Tree(1));
+            var x = (VisualElement)h.Find<IView>("x");
+            h.Render(Tree(0));
+            var announced = false;
+            // App code on the final write announces a theme change (the pass retargets the scale channel, under the same
+            // view): inside MAUI's final callback, so the pass must wait until the stack unwinds.
+            x.PropertyChanged += (_, e) =>
+            {
+                if (e.PropertyName == nameof(VisualElement.Opacity) && x.Opacity == 0 && !announced)
+                {
+                    announced = true;
+                    source.Announce(AppTheme.Dark);
+                    Assert.Null(h.Current(x, AnimChannel.Scale));
+                }
+            };
+            h.Run(176);
+            Assert.True(announced);
+            var scale = h.Current(x, AnimChannel.Scale)!;
+            Assert.NotNull(scale);
+            Assert.True(x.AnimationIsRunning("ScaleToAsync"));
+            h.Run(200);
+            Assert.Equal(SettleReason.Completed, scale.Reason);
+            Assert.Equal(0.5, x.Scale, 9);
+        }
+        finally
+        {
+            ThemeSource.ForTests(AppTheme.Light);
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void TheWatchdog_SettlesAnOrphan_WritingOnlyWhereOwnershipIsProven(bool direct)
+    {
+        using var h = new AnimationHarness(direct);
+        h.Render(Opacity(1, Curve.Linear(160)));
+        var x = h.Find<IView>("x");
+        // One earlier animation, so the direct view's token exists.
+        h.Render(Opacity(0.9, Curve.Linear(160)));
+        h.Run(176);
+        var animatable = x as IAnimatable ?? h.NodeOf(x).Anim!.Token;
+        var tween = OrphanNextGeneration(h, x, animatable, 0);
+        var writes = h.WritesTo(x, "Opacity", "driver");
+        var shown = x.Opacity;
+        h.Run(320);
+        Assert.Equal(writes, h.WritesTo(x, "Opacity", "driver"));
+        h.FireTimers();
+        Assert.Equal(SettleReason.Watchdog, tween.Reason);
+        Assert.Single(h.Reports, r => r.StartsWith("Watchdog", StringComparison.Ordinal));
+        if (direct)
+        {
+            // Its override was still this generation's: the target is written, once.
+            Assert.Equal(writes + 1, h.WritesTo(x, "Opacity", "driver"));
+            Assert.Equal(0, x.Opacity, 9);
+        }
+        else
+        {
+            Assert.Equal(writes, h.WritesTo(x, "Opacity", "driver"));
+            Assert.Equal(shown, x.Opacity, 9);
+        }
+    }
+
+    [Fact]
+    public void TheWatchdog_LeavesALaterAppAnimationAlone()
+    {
+        using var h = new AnimationHarness();
+        h.Render(Opacity(1, Curve.Linear(160)));
+        var x = (VisualElement)h.Find<IView>("x");
+        var tween = OrphanNextGeneration(h, x, x, 0);
+        // The orphan's tweener runs out first: while it runs, MAUI hands its end to whatever entry holds the handle (an
+        // app animation started meanwhile would be finished by it, MAUI's own hazard).
+        h.Run(200);
+        h.Writes.Clear();
+        h.CountAborts();
+        var app = h.AppFade(x, 0.2, 2000);
+        h.Run(400);
+        h.FireTimers();
+        Assert.Equal(SettleReason.Watchdog, tween.Reason);
+        Assert.Equal(0, h.WritesTo(x, "Opacity", "driver"));
+        Assert.Empty(h.Aborts);
+        Assert.False(app.IsCompleted);
+        h.Run(1700);
+        Assert.True(app.IsCompleted);
+        Assert.False(app.Result);
+        Assert.Equal(0.2, x.Opacity, 9);
+    }
+}
