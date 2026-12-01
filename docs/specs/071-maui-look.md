@@ -3888,6 +3888,9 @@ Then:
 | 8 | `cf9d37cb`, `f0c9b758` | The `anim` benchmark mode and `paired.py --anim` |
 | 9 | `3914a1cc` | README, spec 068, CHANGELOG |
 | — | `9ea11eb7` | A scheduler that runs posts inline can't recurse out of a callback (deviation 13) |
+| Round 2 | `5b681b99`, `9d9dced7` | F2 writes only the channels that drifted or were animating (deviation 14) |
+| Round 2 | `b5d03888` | `paired.py --anim`: the restated fling ceiling and per-host budget (deviation 15), rows for rule 1 |
+| Round 2 | `1d41c4eb` | The shipping gate's consumers gain an animated view |
 
 #### 3.12.2 The API as built
 
@@ -3947,28 +3950,44 @@ As §3.3, with these placements:
 13. **A scheduler that runs posted work inline** (against `IRenderScheduler`'s contract) recursed from a MAUI callback
     without end: the drain posted itself from inside the callback, inline. `PostDrain` no longer re-enters while it
     posts; the queue then waits for the next drain. `MauiRenderScheduler` always queues.
+14. **F2 writes only what drifted or was animating** (orchestrator decision, round 2). §3.4.6 had every retained host
+    write its four channels at a rebind; on Android Controls that cost +14–23% on an unanimated cell's rebind (§3.12.7).
+    `BeginRebind` now records, per host, the channels something was animating — a running Reactor generation, or an app
+    animation under a channel's handle (MAUI's `AbortAnimation` returns whether one ran; inside a MAUI callback, where
+    the abort is queued, the channel counts as animating). `ForceEstablish` writes such a channel whatever it shows;
+    any other declared channel only if the native value differs from B's, and an undeclared one is cleared only if it
+    holds a local value (an app or animation write). A direct view's override is removed only where one exists. The
+    app-only equal-target case stays covered: mid-animation the aborted channels are written, after completion the
+    drifted values are. The handles are still aborted on every retained host (that is how an app animation is found).
+15. **Two budgets restated** (orchestrator decisions, round 2, under the pre-approval rule of §2.14: the change
+    applies to every arm, a control demonstrates the defect, and the positive control still fails): the fling's 50 ms
+    ceiling becomes "no frame longer than the unanimated fling's longest + 5 ms", and the per-animated-host budget
+    becomes max(25 µs, 1.25× MAUI's own abort per host) at the median and max(50 µs, 1.25×) at p95, from the same run's
+    abort control. Evidence and verdicts in §3.12.7.
 
 #### 3.12.4 Tests and mutants
 
 **Headless** (`tests/Reactor.Maui.Tests/Animation`, on MAUI's real `Tweener` through a manual `IAnimationManager` and
-ticker, `[Collection(nameof(AnimationState))]`): 219 test cases in 92 methods —
+ticker, `[Collection(nameof(AnimationState))]`): 221 test cases in 93 methods —
 
 | Suite | Covers |
 |---|---|
 | `AnimationOwnershipTests` (33) | §3.4.1–3.4.3: change vs mount, the filter, equal renders, redundant writes and the step-curve dedupe, the one-frame flash (both registries), retargets, clears, the configuration removed, D4, ambient vs configuration, passes (also inside a scoped commit), every reason on the real Tweener, the start barrier, S9, R-4, exactly once, C17 (a) from a theme pass and from an app render on the same channel, R-1's queued abort, the watchdog (orphan, a later app animation, a torn-down view), a scheduler that runs posts inline, a tick allocating no more than MAUI's own animation |
-| `AnimationPresentationTests` (21) | §3.4.4 P1–P4, G1; §3.4.6 rebinds (equal targets, F2 mid-animation and after completion, nested mounts, late callbacks); §3.4.8 batches (dirty early return, nothing dirty, coalescing, nesting with and without the outer's own change, two roots, a root settling during the action, cross-thread registration, a marshaled setter that changes nothing, work left running after the scope closes, one root unmounting, failure and retarget, Reactor's own task) |
+| `AnimationPresentationTests` (22) | §3.4.4 P1–P4, G1; §3.4.6 rebinds (equal targets, F2 mid-animation and after completion, F2's drift rule counted write by write — no write for an unanimated equal target, a drifted declared channel and an app-written undeclared one written — nested mounts, late callbacks); §3.4.8 batches (dirty early return, nothing dirty, coalescing, nesting with and without the outer's own change, two roots, a root settling during the action, cross-thread registration, a marshaled setter that changes nothing, work left running after the scope closes, one root unmounting, failure and retarget, Reactor's own task) |
 | `AnimationExitTests` (23) | §3.4.5 E1–E12: deferred cleanup, no reconciliation, wrapper roots, completion order and one sync, exactly-once finalization, a parent dying first, an ancestor replaced, the F1 mixed-root ghost both ways, F4 held per work item, returning keys, keyed moves, enter → exit, other channels, an app taking over, isolation (roots, descendants, every bridge, focus), single-child hosts, the F3 compound reduced-motion completion, errors (a throwing step, a throwing finalization, a throwing reporter) |
 | `AnimationCurveTests` (11) | §3.4.9: Bézier presets against a 1e-12 bisection reference at 101 points, clamping and its reference, caps, springs against a convergence-checked Dormand–Prince 5(4) reference (the stiff case's RK4 positive control fails at 1e-5 as it must), monotonicity, the analytic peak, no normalization (r(T) = 0 included), the envelope, validation, lengths at the extremes |
 | `AnimationMatrixTests` (2, 16 cases) | §3.6's property matrix: each channel on both registries — set, equal render, update, clear; a themed change under the host's own configuration only |
 | `AnimationReadmeTests`, `AnimationSmokeTests` | The README's snippets compiled with the package's global usings and rendered |
 
-Whole suites at the end: `Reactor.Maui.Tests` 1898/1898 (one run of four saw a single `NavigationHostTests` failure
-under heavy machine load; it passed in the other three and in three runs of its class, and touches no animation code),
-`Reactor.Maui.Engine.Tests` 80/80.
+Whole suites at the end: `Reactor.Maui.Tests` 1900/1900 (in round 1, one run of four saw a single `NavigationHostTests`
+failure under heavy machine load; it passed in the other three and in three runs of its class, and touches no animation
+code), `Reactor.Maui.Engine.Tests` 80/80, `test_paired.py` 9/9.
 
-**Mutants.** 89 mutants, each applied to a clean worktree at the final engine, the tests named for it run, and
-reverted (`~/.cache/devruns/4d2-mutate.py`): **74 killed, 14 survive as equivalent or masked, 1 replaced** (its
-anchor moved with deviation 10). Every masked one names the companion mutant that removes both layers and is killed.
+**Mutants.** 93 mutants, each applied to a clean worktree at the final engine, the tests named for it run, and
+reverted (`~/.cache/devruns/4d2-mutate.py`): **78 killed, 13 survive as equivalent or masked, 1 replaced** (its
+anchor moved with deviation 10) **and 1 superseded** (RB2's mutation became the design with deviation 14; F2a kills
+its inverse). Round 2's F2a–F2d and the re-anchored RB1, RB3, RB2a and RB2b ran on `9d9dced7`; F2b first survived
+and was killed once the counting test also drifted a declared channel. Every masked one names the companion mutant that removes both layers and is killed.
 Rounds 1–3 ran on earlier commits; their survivors led to the tests named in commits `971fb367`, `e32f6e34`,
 `41025b35`, `1c75424b` and `e07de027`, and to deviations 4 and 10 (the R-1 start deferral and the watchdog
 ticket were both found by a test written to kill a surviving mutant or by a device fixture).
@@ -4023,9 +4042,9 @@ ticket were both found by a test written to kill a surviving mutant or by a devi
 | E15a | handle the error inside MAUI's stack | killed | AThrowingStep_FailsTheGeneration_WritesTheTargetOnce_AndNothingEscapesTheTick |
 | E15b | a throwing finalization isn't reported | killed | ThrowingFinalization_StillRemovesAndReleasesTheGhost_AndReportsTheError |
 | E15c | a throwing reporter propagates | killed | AThrowingReporter_IsTraced_AndNothingPropagates |
-| RB1 | establish only channels with Reactor history | killed | AnAppOnlyRebind_AfterTheAppsAnimationsCompleted_ShowsBsValues, AnAppOnlyRebind_MidAnimation_EstablishesAllFour |
-| RB2 | skip equal targets | survived | equivalent: SetValue of an equal value is a no-op in MAUI (RB2a and RB2b kill the force-write itself) |
-| RB3 | leave the app's animation running | killed | AnAppOnlyRebind_MidAnimation_EstablishesAllFourChannels |
+| RB1 | establish only channels with Reactor history | killed | AnAppOnlyRebind_AfterTheAppsAnimationsCompleted_ShowsBsValues, AnAppOnlyRebind_MidAnimation_WritesTheChannelsTheAppWasAnimating |
+| RB2 | skip equal targets | superseded | the design since deviation 14 (F2a kills writing an equal target again) |
+| RB3 | leave the app's animation running | killed | AnAppOnlyRebind_MidAnimation_WritesTheChannelsTheAppWasAnimating |
 | RB4 | enter on a rebind | killed | ARebind_PlaysNoEntersOrExits_AndALateOldCompletionWritesNothing |
 | RB5 | generation-only staleness | killed | ALateCallbackFromTheOldEpoch_IsStale |
 | B1 | capture after the early return | killed | ABatch_CompletesAfterItsCommitsTweens_EvenWhenTheNodeWasAlreadyDirty |
@@ -4050,8 +4069,8 @@ ticket were both found by a test written to kill a surviving mutant or by a devi
 | O17c | C17(a): a theme wake inside the callback runs the pass there | killed | C17a_AThemePassFromInsideTheFinalWrite_StartsAfterUnwinding_AndCompletes |
 | E2b | honour MarkDirty on a ghost (both guards) | killed | AGhost_TakesNoReconciliation_NoState_NoProvider_NoThemePass |
 | E5ab | finalize twice and release the ledger twice | killed | Finalization_RunsExactlyOnce_AndEachNativeIsReleasedOnce |
-| RB2a | a rebind never force-writes a declared value (Controls) | killed | ARebindToAnEqualTarget_CancelsTheTween_AndForceWritesTheTarget |
-| RB2b | a rebind keeps a direct view's overrides | killed | ARebindToAnEqualTarget_CancelsTheTween_AndForceWritesTheTarget |
+| RB2a | a rebind never force-writes a declared value (Controls) | killed | ARebindToAnEqualTarget_CancelsTheTween_AndForceWritesTheTarget, AnUnanimatedEqualTargetRebind_WritesNoChannel_ButADriftedOneIsWritten |
+| RB2b | a rebind keeps a direct view's overrides | killed | ARebindToAnEqualTarget_CancelsTheTween_AndForceWritesTheTarget, AnUnanimatedEqualTargetRebind_WritesNoChannel_ButADriftedOneIsWritten |
 | R1a | R-1: start inside a MAUI callback | killed | C17a_AThemePassRetargetingTheSameChannelFromItsFinalWrite_StartsAfterUnwinding_AndCompletes |
 | R1b | R-1: abort inside a MAUI callback | killed | AnAbortRequestedInsideACallback_IsQueued_AndTheDeclaredValueIsWrittenAgainAfterIt |
 | R1c | R-1: no reassert after a queued abort | killed | AnAbortRequestedInsideACallback_IsQueued_AndTheDeclaredValueIsWrittenAgainAfterIt |
@@ -4064,6 +4083,16 @@ ticket were both found by a test written to kill a surviving mutant or by a devi
 | RM1 | an async scope that never closes its frame | killed | WorkTheActionLeftRunning_SeesNoScopeOnceItCloses |
 | O18b | no watchdog (the timer never scheduled) | killed | TheWatchdog_SettlesAnOrphan_WritingOnlyWhereOwnershipIsProven |
 | T1 | a step allocates | killed | ATick_AllocatesNoMoreThanMauisOwnAnimation |
+| F2a | write channels already at B's value | killed | AnUnanimatedEqualTargetRebind_WritesNoChannel_ButADriftedOneIsWritten |
+| F2b | skip a drifted declared channel | killed | AnUnanimatedEqualTargetRebind_WritesNoChannel_ButADriftedOneIsWritten (survived until the test drifted a declared channel) |
+| F2c | leave a drifted undeclared channel (a local value) alone | killed | AnAppOnlyRebind_AfterTheAppsAnimationsCompleted_ShowsBsValues |
+| F2d | ignore the channels something was animating | killed | AnAppOnlyRebind_MidAnimation_WritesTheChannelsTheAppWasAnimating |
+
+The gate's restated budgets (deviation 15) have their own positive controls in `test_paired.py` (`AnimBudgets`: a
+fling over the unanimated longest + 5 ms fails, one far over 50 ms but within it passes; the per-host budget follows the
+abort control and falls back to 25 µs; two runs combine under rule 1), and 7 mutants of `summarize_anim` (the ceiling
+absolute or loosened, the abort bound dropped, mis-scaled or unbounded, the long-frame rule dropped, the verdict forced)
+are all killed.
 
 #### 3.12.5 Compatibility (§3.7)
 
@@ -4075,8 +4104,8 @@ ticket were both found by a test written to kill a surviving mutant or by a devi
 | The docs topic | The template's only change is its snippet's source path; the region it extracts is byte-identical (the file moved unchanged; the region appears verbatim in the compiled `docs/guide/animation-pipeline.md`). `Reactor.DocPipeline` is a Windows tool: recompiling there is the **Windows CI** step |
 | Analyzers | `REACTOR_ANIM_003` fires on the MAUI `AnimationScope` (`WithAnimation` and `WithAnimationAsync` with a post-await mutation) and not on a synchronous lambda: a probe project referencing `Reactor.Analyzers` as an analyzer against `Reactor.Maui`. The MAUI package doesn't ship the analyzers (open item) |
 | MAUI aliases | `Easing.CubicOut` with `FadeToAsync` and `Curve.Ease(800, Easing.CubicOut)` compile with MAUI's implicit usings and the package's (the device test project's `Animation_Ports`, the probe, `AnimationReadmeTests`); `Transition.Fade` and `Edge.Left` resolve through the aliases; no CS0104 |
-| Release builds | `dotnet restore Reactor.Maui.slnx -p:Configuration=Release`, then `dotnet build Reactor.Maui.slnx --no-restore -c Release`: 0 warnings, 0 errors (`b545c97f`). `Reactor.slnx` in Release is the **Windows CI** step |
-| Trimmed and AOT | Not run here: the WinUI sample's trimmed and NativeAOT publish is Windows-only; the MAUI shipping gate gaining an animated view is an open item |
+| Release builds | `dotnet restore Reactor.Maui.slnx -p:Configuration=Release`, then `dotnet build Reactor.Maui.slnx --no-restore -c Release`: 0 warnings, 0 errors (`b545c97f`, and again at `b5d03888` after round 2). `Reactor.slnx` in Release is the **Windows CI** step |
+| Trimmed and AOT | The WinUI sample's trimmed and NativeAOT publish is Windows-only (**Windows CI**). The MAUI shipping gate (§2.14 premise 10) gained an animated view in round 2 — a label with `.Animate(Curve.Linear(300))` changing its opacity, and one with an exit `.Transition(Transition.Fade + Transition.Slide(Edge.Left), …)` removed — on the packed packages: Mac Catalyst Debug 11/11 (0.69 at 120 ms, 0.2 at the end; the exit kept, then gone), NativeAOT 9/9 plus the hot-reload skip, 0 IL warnings naming Reactor; headless 4/4 (no manager: both land at once) |
 
 #### 3.12.6 Devices
 
@@ -4122,6 +4151,10 @@ What the device runs showed, beyond the passes:
   completes after ≈ 207–210 ms.
 - **Found on device and fixed:** the watchdog's timer kept a torn-down view alive (deviation 10, `Transition_TornDown`
   on Mac Catalyst).
+
+Round 2 (deviation 14) re-ran the `Animate_`, `Animation_` and `Transition_` fixtures at `b5d03888` on Mac Catalyst
+(15 passed, the 2 reduced-motion fixtures skipped as before) and Android emulator-5560 (17 passed), `Animation_Cells`
+included on both registries.
 
 #### 3.12.7 Performance (premise 8)
 
@@ -4186,7 +4219,6 @@ rebinds each).
    `ImportantForAccessibility`) are checked on every device.
 4. **The analyzers in the MAUI package.** `REACTOR_ANIM_003` matches the MAUI `AnimationScope`, but
    `Microsoft.UI.Reactor.Maui` ships no analyzers.
-5. **The shipping gate** (§2.14 premise 10) doesn't have an animated view yet.
-6. **MAUI issues to file** (§3.10), plus deviation 12's hijack of a later same-key animation by an orphaned tweener.
-7. **§3.10's questions stand.** As built, a returning-key replacement doesn't take accessibility focus (the platform
+5. **MAUI issues to file** (§3.10), plus deviation 12's hijack of a later same-key animation by an orphaned tweener.
+6. **§3.10's questions stand.** As built, a returning-key replacement doesn't take accessibility focus (the platform
    decides). The watchdog's grace and R-1's eight drains are covered headless only; no device fixture provokes them.
