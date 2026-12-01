@@ -41,6 +41,15 @@ Premise 6 (ii) and (iii): the styled and themed tree against the same visuals de
 10%; the allocation residual reported, its bound being the copy-counting test), the theme switch against MAUI's
 AppThemeBinding (within 1.2x), and on Android the resolver's first and later passes (5 ms and 1 ms).
 
+    tests/Reactor.Maui.Benchmark/paired.py --anim artifacts/maui-bench/<platform>-anim.jsonl
+
+Spec 071 §3.8 premise 8, the animation budgets fixed before measuring: per tick, Reactor <= 1.2x MAUI's FadeToAsync at
+1, 10, 100 and 300 tweens (bytes per fire reported; Reactor's own code allocating nothing is the headless gate); a fling
+with enter fades <= 2 long frames (> 1.5x nominal) per second more than without, none over 50 ms; a cell rebind or
+retirement with 4 tweens in flight on top of the same cell idle: per animated host median <= 25 us and p95 <= 50 us, per
+cell median <= 0.25 ms and p95 <= 0.5 ms; the unanimated cell's rebind (force-establish only) within max(3%, 2 s) of
+its plain render, s the plain-render2 calibration's |ratio - 1|.
+
     tests/Reactor.Maui.Benchmark/paired.py --combine <run 1 summary.json|.gate.json> <run 2 ...>
 
     tests/Reactor.Maui.Benchmark/paired.py --reanalyze artifacts/maui-bench/paired/<run>
@@ -275,6 +284,69 @@ def summarize_look(path):
     return "\n".join(lines) + "\n", ok
 
 
+def summarize_anim(path):
+    """Spec 071 §3.8 premise 8's animation budgets (see the module docstring), from one anim-mode run."""
+    legs = {"tick": {}, "fling": {}, "cell": {}}
+    for line in Path(path).read_text().splitlines():
+        record = json.loads(line)
+        if record.get("kind") == "RESULT" and record.get("leg") in legs:
+            legs[record["leg"]][record["key"]] = record["summary"]
+    ok = True
+    lines = [f"# {Path(path).stem}: premise 8 (animations)", "", "## Per tick (Reactor <= 1.2x FadeToAsync)", "",
+             "| tweens | MAUI us/fire | controls us/fire (ratio) | direct us/fire (ratio) | bytes/fire MAUI, controls, direct | pass |",
+             "|---|---|---|---|---|---|"]
+    for n in (1, 10, 100, 300):
+        maui = legs["tick"].get(f"{n}/maui")
+        if maui is None:
+            continue
+        cells, passed = [], True
+        for arm in ("controls", "direct"):
+            r = legs["tick"][f"{n}/{arm}"]
+            ratio = r["microsPerFire"] / maui["microsPerFire"]
+            passed &= ratio <= 1.2
+            cells.append(f"{r['microsPerFire']:.1f} ({ratio:.2f}x)")
+        ok &= passed
+        b = [legs["tick"][f"{n}/{a}"]["bytesPerFire"] for a in ("maui", "controls", "direct")]
+        lines.append(f"| {n} | {maui['microsPerFire']:.1f} | {cells[0]} | {cells[1]} | {b[0]:.0f}, {b[1]:.0f}, {b[2]:.0f} | {'✅' if passed else '❌'} |")
+    lines += ["", "## Fling, 3 s (enter fades: <= 2 long frames/s more, none > 50 ms)", "",
+              "| registry | long frames without | with enter fades | extra per second | longest with (ms) | nominal (ms) | pass |", "|---|---|---|---|---|---|---|"]
+    for registry in ("controls", "direct"):
+        none, enter = legs["fling"].get(f"{registry}/none"), legs["fling"].get(f"{registry}/enter")
+        if none is None or enter is None:
+            continue
+        extra = (enter["longFrames"] - none["longFrames"]) / 3
+        passed = extra <= 2 and enter["maxFrameMs"] <= 50
+        ok &= passed
+        lines.append(f"| {registry} | {none['longFrames']:.0f} | {enter['longFrames']:.0f} | {extra:.2f} | {enter['maxFrameMs']:.1f} | {enter['nominalMs']:.1f} | {'✅' if passed else '❌'} |")
+    lines += ["", "## Cell rebind and retirement with 4 tweens in flight (added over the idle cell)", "",
+              "| registry/operation | idle p50/p95 (us) | in flight p50/p95 (us) | added per cell p50/p95 (us) | per animated host p50/p95 (us) | in flight p99/max (us) | pass |",
+              "|---|---|---|---|---|---|---|"]
+    for registry in ("controls", "direct"):
+        for op in ("rebind", "retire"):
+            idle, inflight = legs["cell"].get(f"{registry}/idle-{op}"), legs["cell"].get(f"{registry}/inflight-{op}")
+            if idle is None or inflight is None:
+                continue
+            add50, add95 = inflight["p50"] - idle["p50"], inflight["p95"] - idle["p95"]
+            passed = add50 <= 250 and add95 <= 500 and add50 / 4 <= 25 and add95 / 4 <= 50
+            ok &= passed
+            lines.append(f"| {registry}/{op} | {idle['p50']:.0f}/{idle['p95']:.0f} | {inflight['p50']:.0f}/{inflight['p95']:.0f} | {add50:.0f}/{add95:.0f} | "
+                         f"{add50 / 4:.1f}/{add95 / 4:.1f} | {inflight['p99']:.0f}/{inflight['max']:.0f} | {'✅' if passed else '❌'} |")
+    lines += ["", "## The unanimated cell's rebind (force-establish only) against its plain render", "",
+              "| registry | render p50 (us) | render2 p50 (control) | rebind p50 | rebind/render - 1 | tolerance max(3%, 2 s) | pass |", "|---|---|---|---|---|---|---|"]
+    for registry in ("controls", "direct"):
+        render, render2, rebind = (legs["cell"].get(f"{registry}/{k}") for k in ("plain-render", "plain-render2", "plain-rebind"))
+        if render is None or render2 is None or rebind is None:
+            continue
+        s = abs(render2["p50"] / render["p50"] - 1)
+        tolerance = max(0.03, 2 * s)
+        effect = rebind["p50"] / render["p50"] - 1
+        passed = effect <= tolerance
+        ok &= passed
+        lines.append(f"| {registry} | {render['p50']:.0f} | {render2['p50']:.0f} | {rebind['p50']:.0f} | {100 * effect:+.1f}% | {100 * tolerance:.1f}% | {'✅' if passed else '❌'} |")
+    lines += ["", f"**Premise 8 (animations): {'passes' if ok else 'FAILS'}.**", ""]
+    return "\n".join(lines), ok
+
+
 def combine(first, second):
     """Rule 1 (spec 071 §2.14): a metric fails only if it misses in both independent runs; the same for the
     baseline-vs-baseline control. The positive control must fail the gate in each run."""
@@ -326,6 +398,11 @@ def main():
         (run / "summary.reanalyzed.md").write_text(text)
         print(text)
         return 0 if summary["gatePasses"] else 1
+    if len(sys.argv) == 3 and sys.argv[1] == "--anim":
+        text, ok = summarize_anim(sys.argv[2])
+        Path(sys.argv[2]).with_suffix(".gate.md").write_text(text)
+        print(text)
+        return 0 if ok else 1
     if len(sys.argv) == 3 and sys.argv[1] == "--look":
         text, ok = summarize_look(sys.argv[2])
         Path(sys.argv[2]).with_suffix(".gate.md").write_text(text)

@@ -642,10 +642,12 @@ public static partial class Fixtures
         await Task.Delay(500);
         cv.ScrollTo(100, position: ScrollToPosition.Start, animate: false);
         await Task.Delay(700);
-        var moved = before.Count(kv => kv.Key.Handler is null || kv.Key.AutomationId != kv.Value);
+        var now = Cells().ToHashSet();
+        var moved = before.Count(kv => !now.Contains(kv.Key) || kv.Key.AutomationId != kv.Value);
         var wrong = Cells().Where(v => !v.AutomationId!.EndsWith('0') && Math.Abs(AnimPlatform.Read(v, AnimChannel.Opacity) - 1) > 0.01)
             .Select(v => $"{v.AutomationId} {AnimPlatform.Read(v, AnimChannel.Opacity):0.##}").ToList();
-        log.Add($"[{mode}] a 3 s tween on every tenth item (item 0 at {midTween:0.##} at 400 ms), scrolled: {moved} of {before.Count} views retired or rebound; undimmed cells not at 1: [{string.Join(", ", wrong)}]");
+        var reused = before.Count(kv => now.Contains(kv.Key) && kv.Key.AutomationId != kv.Value);
+        log.Add($"[{mode}] a 3 s tween on every tenth item (item 0 at {midTween:0.##} at 400 ms), scrolled: {moved} of {before.Count} views left the list or changed item ({reused} kept and rebound); undimmed cells not at 1: [{string.Join(", ", wrong)}]");
         Check(midTween is > 0.31 and < 0.99, $"[{mode}] positive control: the tween was mid-way when the list scrolled");
         Check(moved > 0, $"[{mode}] positive control: the scroll retired or rebound a view that had been realized");
         Check(wrong.Count == 0, $"[{mode}] a tween survived a retirement or rebind: {string.Join(", ", wrong)}");
@@ -672,6 +674,13 @@ public static partial class Fixtures
                 cv.ScrollTo(100, position: ScrollToPosition.Start, animate: false);
                 await Task.Delay(500);
                 var rebound = views.Where(kv => kv.Key.Handler is not null && kv.Key.AutomationId != kv.Value).Select(kv => kv.Key).ToList();
+                if (rebound.Count == 0)
+                {
+                    // The platform recycled these cells through a null binding (A→null→B): fresh trees, no view kept
+                    // across a rebind, so F2 has nothing to act on here (its headless tests cover RenderRebind).
+                    log.Add($"[{mode}] app-only animations, {(completed ? "completed" : "mid-animation")}: no view was rebound directly from one item to another on this platform; F2 not reachable here");
+                    continue;
+                }
                 await Task.Delay(700);
                 var wrongViews = rebound.Where(v => Math.Abs(AnimPlatform.Read(v, AnimChannel.Opacity) - 1) > 0.01 || Math.Abs(AnimPlatform.Read(v, AnimChannel.TranslationX)) > 1)
                     .Select(v => $"{v.AutomationId} {AnimPlatform.Read(v, AnimChannel.Opacity):0.##}/{AnimPlatform.Read(v, AnimChannel.TranslationX):0}").ToList();

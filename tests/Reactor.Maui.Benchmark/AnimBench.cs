@@ -21,7 +21,7 @@ namespace Reactor.Maui.Benchmark;
 /// longer than 1.5× the nominal interval, and the longest.</item>
 /// <item><c>rebind</c> and <c>retire</c>: a 12-host cell (4 hosts animated) rebound or unmounted with its 4 tweens in
 /// flight, against the same cell with the same configuration and nothing in flight; the unanimated cell's rebind against
-/// its plain render.</item>
+/// its plain render (4d-1's in-place cell update), with a second plain-render arm as the calibration.</item>
 /// </list>
 /// Gated by paired.py --anim.
 /// </summary>
@@ -94,7 +94,7 @@ internal static class AnimBench
         var cells = new Dictionary<string, List<double>>();
         for (var iteration = 0; iteration < warmup + measured; iteration++)
             foreach (var registry in new[] { "controls", "direct" })
-                foreach (var arm in Rotate(["plain-render", "plain-rebind", "idle-rebind", "inflight-rebind", "idle-retire", "inflight-retire"], iteration))
+                foreach (var arm in Rotate(["plain-render", "plain-rebind", "plain-render2", "idle-rebind", "inflight-rebind", "idle-retire", "inflight-retire"], iteration))
                 {
                     status.Text = $"cell {iteration + 1}/{warmup + measured}: {registry} {arm}";
                     var micros = await CellArm(host, window, registry, arm, SetRoot);
@@ -291,7 +291,7 @@ internal static class AnimBench
             var start = Stopwatch.GetTimestamp();
             switch (arm)
             {
-                case "plain-render":
+                case "plain-render" or "plain-render2":
                     root.Render(next);
                     break;
                 case "plain-rebind" or "idle-rebind" or "inflight-rebind":
