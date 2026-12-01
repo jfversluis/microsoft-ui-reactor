@@ -467,4 +467,86 @@ public sealed class EnablingTests : IDisposable
         Assert.Same(sibling, D(parent, 1));
         Assert.Equal("fallback", ((DirectLabel)D(parent, 0)).Text);
     }
+
+    // V2: an error a descendant's routing already failed the root with is rethrown once and reported once, not dropped
+    // by the pass's or the render's own routing from an ancestor that the failure unmounted.
+    [Theory]
+    [InlineData(false, false, false)]
+    [InlineData(false, false, true)]
+    [InlineData(false, true, false)]
+    [InlineData(true, false, false)]
+    [InlineData(true, false, true)]
+    [InlineData(true, true, false)]
+    public void APropagatedWriteFailure_IsNeverDropped_ThemeOrRestyle_WithOrWithoutABoundary(bool restyle, bool boundary, bool handled)
+    {
+        var caught = 0;
+        var failure = new InvalidOperationException("descendant mapping failed");
+        Element child = boundary ? ErrorBoundary(Button("child"), _ => { caught++; return Label("fallback"); }) : Button("child");
+        var content = VStack(child, Label("sibling"));
+        var declared = restyle ? content : content.Themed(LookProperties.View.IsEnabled, true, false);
+        var host = Direct().Render(WithStyles(ElementStyles.Empty, declared));
+        var reported = new List<Exception>();
+        if (handled) host.Root.UnhandledException += reported.Add;
+        var parent = (DirectLayout)host.RootView!;
+        ((DirectView)D(parent, 0)).Handler = new StubViewHandler
+        {
+            OnUpdateValue = property => { if (property == nameof(IView.IsEnabled)) throw failure; },
+        };
+
+        var thrown = Record.Exception(() =>
+        {
+            if (restyle) host.Render(WithStyles(ElementStyles.Empty.Add(VStack().IsEnabled(false)), declared));
+            else _source.Announce(AppTheme.Dark);
+        });
+
+        if (boundary)
+        {
+            Assert.Null(thrown);
+            Assert.Equal(1, caught);
+            Assert.Same(parent, host.RootView);
+            return;
+        }
+        Assert.Null(host.RootView);
+        if (handled)
+        {
+            Assert.Null(thrown);
+            Assert.Same(failure, Assert.Single(reported));
+        }
+        else Assert.Same(failure, thrown);
+    }
+
+    [Fact]
+    public void AnUnhandledThemedWriteFailure_IsThrown_PositiveControl()
+    {
+        var failure = new InvalidOperationException("own mapping failed");
+        var host = Direct().Render(VStack(Button("child").TextColor(AppThemeValue.Of(Colors.Red, Colors.Blue)), Label("sibling")));
+        ((DirectView)D((DirectLayout)host.RootView!, 0)).Handler = new StubViewHandler
+        {
+            OnUpdateValue = property => { if (property == nameof(ITextStyle.TextColor)) throw failure; },
+        };
+        Assert.Same(failure, Record.Exception(() => _source.Announce(AppTheme.Dark)));
+        Assert.Null(host.RootView);
+    }
+
+    [Fact]
+    public void ARootFailedOnce_RoutesTheSameErrorAgain_AfterARender()
+    {
+        var failure = new InvalidOperationException("descendant mapping failed");
+        var host = Direct().Render(VStack(Button("child")).Themed(LookProperties.View.IsEnabled, true, false));
+        ((DirectView)D((DirectLayout)host.RootView!, 0)).Handler = new StubViewHandler
+        {
+            OnUpdateValue = property => { if (property == nameof(IView.IsEnabled)) throw failure; },
+        };
+        Assert.Same(failure, Record.Exception(() => _source.Announce(AppTheme.Dark)));
+
+        // Rendered again, the same instance thrown again goes to the boundary now around the view.
+        var caught = 0;
+        host.Render(VStack(ErrorBoundary(Button("child"), _ => { caught++; return Label("fallback"); })).Themed(LookProperties.View.IsEnabled, true, false));
+        ((DirectView)D((DirectLayout)host.RootView!, 0)).Handler = new StubViewHandler
+        {
+            OnUpdateValue = property => { if (property == nameof(IView.IsEnabled)) throw failure; },
+        };
+        Assert.Null(Record.Exception(() => _source.Announce(AppTheme.Light)));
+        Assert.Equal(1, caught);
+    }
 }

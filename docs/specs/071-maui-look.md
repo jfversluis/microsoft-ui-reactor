@@ -2075,6 +2075,7 @@ type moved to the shared core.
 | review 11 | `b8d6c849` | A propagated enabling failure goes to the descendant's boundary (V1, deviation 40) |
 | review 11 | `c76a7809` | The look leg's layout after a settle of its own (deviation 41); the `layoutprobe` and `gapprobe` diagnostics; the injected control at 200 µs |
 | review 11 | the commit that updates this section | §2.18.6's final verdicts |
+| review 11 | the V2 commit | A failure the root already rethrew isn't routed again (V2, deviation 42) |
 
 #### 2.18.2 Deviations from §2 (accepted in review)
 
@@ -2264,6 +2265,12 @@ type moved to the shared core.
     on for up to a second), which the collector decides differently per arm, while the native layout work of the two
     arms is identical (`layoutprobe`). Each run takes about 16 minutes longer. The Mac Catalyst, iPhone and iPad look
     runs predate it.
+42. **A failure the root already rethrew isn't routed again** (verification of `f03aa294`, V2). With no boundary
+    and no `UnhandledException` handler, a propagated write's routing (deviation 40) failed the root and rethrew;
+    the theme pass's own catch then routed the same error from the ancestor, which the failure had unmounted, and its
+    liveness guard dropped it: the root cleared with nothing thrown. The root now records the error it rethrew until
+    its next `Render`, and every routing catch in the look passes lets that error through (an exception filter).
+    Mutants V2m–V2m3.
 
 #### 2.18.3 What the device fixtures found
 
@@ -2309,7 +2316,7 @@ Review 10's fixtures found one more defect and two behaviors worth stating:
 
 Every key oracle was mutation-checked: 123 mutants, all killed, plus 11 earlier ones re-run after the single-copy
 projection or deviation 23 moved their code (all killed again); review 10 added 57 more (49 headless, 8 on devices) and
-its verification 3 more (V1), all killed, two only after a test was added. Each was applied to the source, the named tests run, and the
+its verifications 6 more (V1, V2), all killed, two only after a test was added. Each was applied to the source, the named tests run, and the
 source restored; the list below gives the mutant and the tests that killed it.
 
 | Area | Mutants | Killed by (examples) |
@@ -2335,6 +2342,7 @@ source restored; the list below gives the mutant and the tests that killed it.
 | Review 10: the benchmark and its gate (S1, T8) | 8 | `ProjectionCopyTests` (an unclamped injection, two ways; no allocation); `test_paired.py` (one metric enough, layout reachable, a missing control a pass, the look layout ungated, adequacy ignored) |
 | Review 10: device fixtures | 8 | see the list below |
 | Review 10's verification: propagation failures (V1) | 3 | `EnablingTests`: a descendant's failure routed from the host, not caught, or swallowed |
+| Review 11's verification: a rethrown failure (V2) | 3 | `EnablingTests`: the rethrown error not recorded, the theme pass's catch unfiltered, the record kept past a render |
 
 Seven mutants survived a first run, each exposing a test that couldn't fail; the test was fixed and the mutant then
 killed: T3 (primary writes were counted through `PropertyChanged`, which hides equal-value writes), S10 (the inner
@@ -2551,6 +2559,11 @@ fix (or, for a test-only finding, let the named mutant survive before it existed
 - V1m a propagated failure routed to the host / V1m2 not caught (unwinding to the pass) / V1m3 caught and swallowed →
   APropagatedWriteFailure_GoesToTheDescendantsBoundary_AndItsSiblingsSurvive (theme and restyle; red before the fix
   with nothing caught); AThemedWriteFailure_GoesToItsBoundary_PositiveControl is the directly themed control
+- V2m the rethrown error not recorded / V2m2 the theme pass's catch without the filter →
+  APropagatedWriteFailure_IsNeverDropped_ThemeOrRestyle_WithOrWithoutABoundary (theme, no boundary, no handler: red
+  before the fix, nothing thrown; the restyle path, which a render's catch rethrows, and the boundary and handler cases
+  were green); AnUnhandledThemedWriteFailure_IsThrown_PositiveControl; V2m3 the record kept past a render →
+  ARootFailedOnce_RoutesTheSameErrorAgain_AfterARender
 
 **The node's one context link and the view's hook (deviation 27) — all killed.**
 

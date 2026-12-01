@@ -38,6 +38,10 @@ public sealed class ReactorRoot
     // been synchronized (see ReleaseRemoved).
     private List<object>? _removed;
     private Node? _root;
+
+    // The error FailRoot rethrew (no UnhandledException handler) until the next Render: a routing catch further out
+    // lets it pass instead of routing it again from a node the failure unmounted, whose liveness guard would drop it.
+    private Exception? _rethrown;
     private object? _rootNative;
     private bool _flushScheduled;
 
@@ -84,6 +88,7 @@ public sealed class ReactorRoot
     public void Render(Element? element)
     {
         EnsureAccess();
+        _rethrown = null;
         SubscribeToTheme();
         EnterTransaction();
         try
@@ -184,6 +189,8 @@ public sealed class ReactorRoot
 
     // Posted, like child-root errors, so it never runs inside the handler code that reported it.
     internal void ReportHandlerError(Node node, Exception error) => _scheduler.Post(() => HandleChildError(node, error));
+
+    private bool Rethrown(Exception error) => _rethrown is { } rethrown && ReferenceEquals(rethrown, error);
 
     /// <summary>
     /// Routes an error from <paramref name="origin"/> to the nearest boundary above it. Ignored once
@@ -1090,7 +1097,11 @@ public sealed class ReactorRoot
 
         var reported = teardownErrors.Count == 0 ? error : new AggregateException(error.Message, [error, .. teardownErrors]);
         if (UnhandledException is { } handler) handler(reported);
-        else System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(reported).Throw();
+        else
+        {
+            _rethrown = reported;
+            System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(reported).Throw();
+        }
     }
 
     private void Wire(Node node)
@@ -1708,7 +1719,7 @@ public sealed class ReactorRoot
                 {
                     child.Root.RefreshEnabling(child);
                 }
-                catch (Exception ex)
+                catch (Exception ex) when (!child.Root.Rethrown(ex))
                 {
                     child.Root.HandleChildError(child, ex);
                 }
@@ -1736,7 +1747,7 @@ public sealed class ReactorRoot
                 {
                     node.Root.RefreshEnabling(node);
                 }
-                catch (Exception ex)
+                catch (Exception ex) when (!node.Root.Rethrown(ex))
                 {
                     node.Root.HandleChildError(node, ex);
                 }
@@ -1885,7 +1896,7 @@ public sealed class ReactorRoot
                 {
                     defaults.RepairNode(node);
                 }
-                catch (Exception ex)
+                catch (Exception ex) when (!node.Root.Rethrown(ex))
                 {
                     node.Root.HandleChildError(node, ex);
                 }
@@ -1900,7 +1911,7 @@ public sealed class ReactorRoot
             {
                 PatchLook(node, native);
             }
-            catch (Exception ex)
+            catch (Exception ex) when (!node.Root.Rethrown(ex))
             {
                 // To the nearest boundary, now: a boundary that unmounts later enrolled nodes takes them out of this
                 // pass before their writes (§2.6 rule 5). The failed node is re-projected on the next pass.
