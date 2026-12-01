@@ -1,0 +1,364 @@
+using System.Diagnostics;
+using System.Text.Json;
+using Microsoft.Maui.Animations;
+using Microsoft.UI.Reactor.Core;
+using Microsoft.UI.Reactor.Hosting;
+using Microsoft.UI.Reactor.Maui;
+using Microsoft.UI.Reactor.Maui.Direct;
+using Microsoft.UI.Reactor.Maui.Handlers;
+using static Microsoft.UI.Reactor.Maui.Factories;
+using MauiLabel = Microsoft.Maui.Controls.Label;
+
+namespace Reactor.Maui.Benchmark;
+
+/// <summary>
+/// Spec 071 §3.8 premise 8, REACTOR_BENCH_MODE=anim: the animation engine's costs, each against its own control in
+/// process, in rotated arms. Three legs:
+/// <list type="bullet">
+/// <item><c>tick</c>: the ticker's fire with N opacity tweens (1, 10, 100, 300) through Reactor (both registries) against
+/// MAUI's own <c>FadeToAsync</c> over the same views and channel; time and bytes per fire.</item>
+/// <item><c>fling</c>: 200 items scrolled for 3 s, with and without enter fades on the cells, both registries; frames
+/// longer than 1.5× the nominal interval, and the longest.</item>
+/// <item><c>rebind</c> and <c>retire</c>: a 12-host cell (4 hosts animated) rebound or unmounted with its 4 tweens in
+/// flight, against the same cell with the same configuration and nothing in flight; the unanimated cell's rebind against
+/// its plain render.</item>
+/// </list>
+/// Gated by paired.py --anim.
+/// </summary>
+internal static class AnimBench
+{
+    private static readonly int[] Counts = [1, 10, 100, 300];
+
+    public static async Task RunAsync(Grid host, Label status, Action<string> emit)
+    {
+        await Task.Delay(500);
+        var window = host.Window ?? throw new InvalidOperationException("the benchmark page has no window");
+        var manager = window.Handler?.MauiContext?.Services.GetService(typeof(IAnimationManager)) as IAnimationManager
+            ?? throw new InvalidOperationException("no animation manager in the window's context");
+        var warmup = BenchTiming.Iterations("REACTOR_BENCH_WARMUP", 1);
+        var measured = BenchTiming.Iterations("REACTOR_BENCH_MEASURED", 5);
+        emit($"REACTOR_BENCH_ENV {JsonSerializer.Serialize(new Dictionary<string, object> { ["mode"] = "anim", ["platform"] = DeviceInfo.Platform.ToString(), ["model"] = DeviceInfo.Model, ["version"] = DeviceInfo.VersionString, ["systemEnabled"] = manager.Ticker.SystemEnabled, ["maxFps"] = manager.Ticker.MaxFps })}");
+
+        void SetRoot(object? native)
+        {
+            host.Clear();
+            if (native is not null) host.Add((IView)native);
+        }
+
+        // ── tick ──
+        var ticks = new Dictionary<string, List<(double Micros, double Bytes)>>();
+        for (var iteration = 0; iteration < warmup + measured; iteration++)
+            foreach (var n in Counts)
+                foreach (var arm in Rotate(["maui", "controls", "direct"], iteration + n))
+                {
+                    status.Text = $"tick {iteration + 1}/{warmup + measured}: {n} {arm}";
+                    var (micros, bytes) = await TickArm(host, manager, arm, n, SetRoot);
+                    if (iteration < warmup) continue;
+                    var key = $"{n}/{arm}";
+                    if (!ticks.TryGetValue(key, out var list)) ticks[key] = list = [];
+                    list.Add((micros, bytes));
+                }
+        foreach (var (key, samples) in ticks)
+            emit(Line("tick", key, new
+            {
+                microsPerFire = Median(samples.Select(s => s.Micros)),
+                bytesPerFire = Median(samples.Select(s => s.Bytes)),
+                samples = samples.Select(s => new { s.Micros, s.Bytes }),
+            }));
+
+        // ── fling ──
+        var flings = new Dictionary<string, List<(int Long, double Max, double Nominal, int Frames)>>();
+        var flingRuns = Math.Max(3, measured);
+        for (var iteration = 0; iteration < 1 + flingRuns; iteration++)
+            foreach (var registry in new[] { "controls", "direct" })
+                foreach (var arm in Rotate(["none", "enter"], iteration))
+                {
+                    status.Text = $"fling {iteration + 1}/{1 + flingRuns}: {registry} {arm}";
+                    var result = await FlingArm(host, registry, arm == "enter", SetRoot);
+                    if (iteration == 0) continue;
+                    var key = $"{registry}/{arm}";
+                    if (!flings.TryGetValue(key, out var list)) flings[key] = list = [];
+                    list.Add(result);
+                }
+        foreach (var (key, samples) in flings)
+            emit(Line("fling", key, new
+            {
+                longFrames = Median(samples.Select(s => (double)s.Long)),
+                maxFrameMs = samples.Max(s => s.Max),
+                nominalMs = Median(samples.Select(s => s.Nominal)),
+                frames = Median(samples.Select(s => (double)s.Frames)),
+                samples = samples.Select(s => new { s.Long, s.Max, s.Nominal, s.Frames }),
+            }));
+
+        // ── rebind and retire ──
+        var cells = new Dictionary<string, List<double>>();
+        for (var iteration = 0; iteration < warmup + measured; iteration++)
+            foreach (var registry in new[] { "controls", "direct" })
+                foreach (var arm in Rotate(["plain-render", "plain-rebind", "idle-rebind", "inflight-rebind", "idle-retire", "inflight-retire"], iteration))
+                {
+                    status.Text = $"cell {iteration + 1}/{warmup + measured}: {registry} {arm}";
+                    var micros = await CellArm(host, window, registry, arm, SetRoot);
+                    if (iteration < warmup) continue;
+                    var key = $"{registry}/{arm}";
+                    if (!cells.TryGetValue(key, out var list)) cells[key] = list = [];
+                    list.AddRange(micros);
+                }
+        foreach (var (key, samples) in cells)
+        {
+            var sorted = samples.Order().ToList();
+            emit(Line("cell", key, new
+            {
+                p50 = Percentile(sorted, 0.50),
+                p95 = Percentile(sorted, 0.95),
+                p99 = Percentile(sorted, 0.99),
+                max = sorted[^1],
+                count = sorted.Count,
+            }));
+        }
+        emit("REACTOR_BENCH_DONE");
+    }
+
+    private static string Line(string leg, string key, object summary) =>
+        $"REACTOR_BENCH_RESULT {JsonSerializer.Serialize(new Dictionary<string, object> { ["leg"] = leg, ["key"] = key, ["summary"] = summary })}";
+
+    private static string[] Rotate(string[] arms, int by) => [.. arms.Skip(by % arms.Length), .. arms.Take(by % arms.Length)];
+
+    private static double Median(IEnumerable<double> values)
+    {
+        var list = values.Order().ToList();
+        return list.Count == 0 ? double.NaN : list[list.Count / 2];
+    }
+
+    private static double Percentile(List<double> sorted, double p) => sorted[Math.Min(sorted.Count - 1, (int)Math.Ceiling(p * sorted.Count) - 1)];
+
+    private const int Views = 300;
+
+    /// <summary>N of 300 labels fade over 4 s; the fires between 0.5 and 2 s are measured (time and bytes per fire).</summary>
+    private static async Task<(double Micros, double Bytes)> TickArm(Grid host, IAnimationManager manager, string arm, int n, Action<object?> setRoot)
+    {
+        var columns = string.Join(",", Enumerable.Repeat("*", 15));
+        var rows = string.Join(",", Enumerable.Repeat("*", 20));
+        ReactorRoot? root = null;
+        List<VisualElement>? plain = null;
+        var faded = false;
+        Element Tree() => Grid(rows, columns, [.. Enumerable.Range(0, Views).Select(i =>
+            Label($"{i}").FontSize(8).Grid(i / 15, i % 15).Opacity(faded && i < n ? 0 : 1).Animate(Curve.Linear(4000)))]);
+        if (arm == "maui")
+        {
+            var grid = new Microsoft.Maui.Controls.Grid();
+            for (var r = 0; r < 20; r++) grid.RowDefinitions.Add(new RowDefinition(GridLength.Star));
+            for (var col = 0; col < 15; col++) grid.ColumnDefinitions.Add(new ColumnDefinition(GridLength.Star));
+            plain = [];
+            for (var i = 0; i < Views; i++)
+            {
+                var label = new MauiLabel { Text = $"{i}", FontSize = 8 };
+                Microsoft.Maui.Controls.Grid.SetRow(label, i / 15);
+                Microsoft.Maui.Controls.Grid.SetColumn(label, i % 15);
+                grid.Add(label);
+                plain.Add(label);
+            }
+            setRoot(grid);
+        }
+        else
+        {
+            root = new ReactorRoot(arm == "controls" ? MauiHandlers.CreateRegistry() : DirectHandlers.CreateRegistry(), new MauiRenderScheduler(host.Dispatcher), setRoot);
+            root.Render(Tree());
+        }
+        await Task.Delay(600);
+        using var probe = new FireProbe(manager);
+        if (plain is not null)
+            for (var i = 0; i < n; i++) _ = plain[i].FadeToAsync(0, 4000, Easing.Linear);
+        else
+        {
+            faded = true;
+            root!.Render(Tree());
+        }
+        await Task.Delay(500);
+        probe.Start();
+        await Task.Delay(1500);
+        var result = probe.Stop();
+        foreach (var view in plain ?? []) view.AbortAnimation("FadeToAsync");
+        root?.Unmount();
+        setRoot(null);
+        await Task.Delay(300);
+        return result;
+    }
+
+    /// <summary>Wraps the ticker's fire: elapsed time and allocated bytes per fire, while started.</summary>
+    private sealed class FireProbe : IDisposable
+    {
+        private readonly ITicker _ticker;
+        private readonly Action? _original;
+        private bool _on;
+        private readonly List<double> _micros = [];
+        private readonly List<double> _bytes = [];
+
+        public FireProbe(IAnimationManager manager)
+        {
+            _ticker = manager.Ticker;
+            _original = _ticker.Fire;
+            _ticker.Fire = Fire;
+        }
+
+        private void Fire()
+        {
+            if (!_on)
+            {
+                _original?.Invoke();
+                return;
+            }
+            var bytes = GC.GetAllocatedBytesForCurrentThread();
+            var start = Stopwatch.GetTimestamp();
+            _original?.Invoke();
+            _micros.Add(Stopwatch.GetElapsedTime(start).TotalMicroseconds);
+            _bytes.Add(GC.GetAllocatedBytesForCurrentThread() - bytes);
+        }
+
+        public void Start() => _on = true;
+
+        public (double Micros, double Bytes) Stop()
+        {
+            _on = false;
+            return (Median(_micros), _bytes.Count == 0 ? double.NaN : _bytes.Average());
+        }
+
+        public void Dispose() => _ticker.Fire = _original;
+    }
+
+    private static readonly List<string> Items = [.. Enumerable.Range(0, 200).Select(i => $"item {i}")];
+
+    /// <summary>200 cells scrolled down and back over 3 s; long frames counted from the display's frame callbacks.</summary>
+    private static async Task<(int Long, double Max, double Nominal, int Frames)> FlingArm(Grid host, string registry, bool enter, Action<object?> setRoot)
+    {
+        var root = new ReactorRoot(registry == "controls" ? MauiHandlers.CreateRegistry() : DirectHandlers.CreateRegistry(), new MauiRenderScheduler(host.Dispatcher), setRoot);
+        root.Render(CollectionView(Items, s => s, s => enter
+            ? Label(s).Height(44).Transition(Transition.Fade, Curve.Ease(300))
+            : Label(s).Height(44)));
+        await Task.Delay(1000);
+        var list = FindCollectionView(host) ?? throw new InvalidOperationException("no CollectionView");
+        using var frames = new FrameTimes();
+        list.ScrollTo(199, position: ScrollToPosition.End, animate: true);
+        await Task.Delay(1500);
+        list.ScrollTo(0, position: ScrollToPosition.Start, animate: true);
+        await Task.Delay(1500);
+        var result = frames.LongFrames();
+        root.Unmount();
+        setRoot(null);
+        await Task.Delay(400);
+        return result;
+    }
+
+    private static Microsoft.Maui.Controls.CollectionView? FindCollectionView(IVisualTreeElement element)
+    {
+        if (element is Microsoft.Maui.Controls.CollectionView list) return list;
+        foreach (var child in element.GetVisualChildren())
+            if (FindCollectionView(child) is { } found) return found;
+        return null;
+    }
+
+    private const int CellHosts = 12;
+    private const int Animated = 4;
+    private const int CellRounds = 60;
+
+    /// <summary>A 12-host cell: 4 labels with .Animate on opacity (animated cells), the rest plain.</summary>
+    private static Element Cell(string item, bool animated, double opacity) => VStack(
+        [.. Enumerable.Range(0, CellHosts - 1).Select(i => animated && i < Animated
+            ? (Element)Label($"{item} {i}").Opacity(opacity).Animate(Curve.Linear(5000))
+            : Label($"{item} {i}"))]);
+
+    /// <summary>
+    /// One arm of the cell leg: <see cref="CellRounds"/> timed operations, each on a freshly prepared cell (its tweens
+    /// started and ticking for 100 ms where the arm has them in flight). Returns microseconds per operation.
+    /// </summary>
+    private static async Task<List<double>> CellArm(Grid host, Window window, string registry, string arm, Action<object?> setRoot)
+    {
+        var times = new List<double>(CellRounds);
+        var animated = arm.StartsWith("idle", StringComparison.Ordinal) || arm.StartsWith("inflight", StringComparison.Ordinal);
+        var inflight = arm.StartsWith("inflight", StringComparison.Ordinal);
+        for (var round = 0; round < CellRounds; round++)
+        {
+            var root = new ReactorRoot(registry == "controls" ? MauiHandlers.CreateRegistry() : DirectHandlers.CreateRegistry(), new MauiRenderScheduler(host.Dispatcher), setRoot);
+            root.Render(Cell("a", animated, 1));
+            if (round == 0) await Task.Delay(200);
+            if (inflight)
+            {
+                root.Render(Cell("a", animated, 0.2));
+                await Task.Delay(100);
+            }
+            else await Task.Yield();
+            // B's declared opacity equals A's, so the rebind's own work is the same in every arm but the tweens.
+            var next = Cell("b", animated, inflight ? 0.2 : 1);
+            var start = Stopwatch.GetTimestamp();
+            switch (arm)
+            {
+                case "plain-render":
+                    root.Render(next);
+                    break;
+                case "plain-rebind" or "idle-rebind" or "inflight-rebind":
+                    root.RenderRebind(next);
+                    break;
+                default:
+                    root.Unmount();
+                    break;
+            }
+            times.Add(Stopwatch.GetElapsedTime(start).TotalMicroseconds);
+            if (!arm.EndsWith("retire", StringComparison.Ordinal)) root.Unmount();
+            setRoot(null);
+        }
+        await Task.Delay(100);
+        return times;
+    }
+
+    /// <summary>The display's frame times (CADisplayLink on Apple platforms, Choreographer on Android).</summary>
+    private sealed class FrameTimes : IDisposable
+    {
+        private readonly List<double> _times = [];
+        private bool _stopped;
+#if IOS || MACCATALYST
+        private readonly CoreAnimation.CADisplayLink _link;
+
+        public FrameTimes()
+        {
+            _link = CoreAnimation.CADisplayLink.Create(() => { if (!_stopped) _times.Add(_link!.Timestamp * 1000); });
+            _link.AddToRunLoop(Foundation.NSRunLoop.Main, Foundation.NSRunLoopMode.Common);
+        }
+
+        public void Dispose()
+        {
+            _stopped = true;
+            _link.Invalidate();
+        }
+#elif ANDROID
+        private readonly Callback _callback;
+
+        public FrameTimes()
+        {
+            _callback = new Callback(this);
+            Android.Views.Choreographer.Instance!.PostFrameCallback(_callback);
+        }
+
+        private sealed class Callback(FrameTimes owner) : Java.Lang.Object, Android.Views.Choreographer.IFrameCallback
+        {
+            public void DoFrame(long frameTimeNanos)
+            {
+                if (owner._stopped) return;
+                owner._times.Add(frameTimeNanos / 1e6);
+                Android.Views.Choreographer.Instance!.PostFrameCallback(this);
+            }
+        }
+
+        public void Dispose() => _stopped = true;
+#else
+        public void Dispose() => _stopped = true;
+#endif
+
+        public (int Long, double Max, double Nominal, int Frames) LongFrames()
+        {
+            var intervals = new List<double>();
+            for (var i = 1; i < _times.Count; i++) intervals.Add(_times[i] - _times[i - 1]);
+            if (intervals.Count == 0) return (0, 0, double.NaN, 0);
+            var nominal = intervals.Order().ElementAt(intervals.Count / 2);
+            return (intervals.Count(v => v > 1.5 * nominal), intervals.Max(), nominal, _times.Count);
+        }
+    }
+}

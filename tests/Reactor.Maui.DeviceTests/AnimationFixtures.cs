@@ -607,65 +607,81 @@ public static partial class Fixtures
     private static async Task AnimationCells(FixtureContext c, string variant)
     {
         var log = new List<string>();
-        var items = Enumerable.Range(0, 200).Select(i => $"item {i}").ToList();
-        var dim = false;
-        Element Tree() => CollectionView(items, s => s, s => Label(s).Height(44).Opacity(dim && s.EndsWith('0') ? 0.3 : 1).Animate(Curve.Linear(3000)).AutomationId(s));
         try
         {
-            c.Show(Tree(), AnimRegistry(variant));
-            await Loaded<IView>(c, "item 0");
-            await c.Settle(500);
-            var cv = c.Find<Microsoft.Maui.Controls.CollectionView>();
-            // A tween on every tenth cell, then the list scrolls away and back: every bound view shows its item's value.
-            dim = true;
-            c.Render(Tree());
-            await Task.Delay(400);
-            var midTween = c.ById<IView>("item 0").Opacity;
-            cv.ScrollTo(150, position: ScrollToPosition.Start, animate: false);
-            await Task.Delay(600);
-            cv.ScrollTo(0, position: ScrollToPosition.Start, animate: false);
-            await Task.Delay(600);
-            string Bad() => string.Join(", ", c.FindAll<IView>(v => v.AutomationId is { } id && id.StartsWith("item ", StringComparison.Ordinal) && v.Handler is not null)
-                .Where(v => v.AutomationId!.EndsWith('0') ? false : Math.Abs(AnimPlatform.Read(v, AnimChannel.Opacity) - 1) > 0.01)
-                .Select(v => $"{v.AutomationId} {AnimPlatform.Read(v, AnimChannel.Opacity):0.##}"));
-            var wrong = Bad();
-            log.Add($"a 3 s tween on every tenth item (0 at {midTween:0.##} at 400 ms), scrolled away and back: undimmed cells not at 1: [{wrong}]");
-            Check(midTween is > 0.31 and < 0.99, "positive control: the tween was mid-way when the list scrolled");
-            Check(wrong.Length == 0, $"a tween survived a rebind: {wrong}");
-
-            dim = false;
-            c.Render(Tree());
-            await c.Settle(3200);
-            // App-only animations (F2) need Controls views: FadeToAsync and TranslateToAsync aren't defined on direct views.
-            if (variant == "controls")
-                foreach (var completed in new[] { false, true })
-                {
-                    cv.ScrollTo(0, position: ScrollToPosition.Start, animate: false);
-                    await c.Settle(400);
-                    // Every realized cell's view runs app animations; whichever the list rebinds must show B's values.
-                    var views = c.FindAll<VisualElement>(v => v.AutomationId is { } id && id.StartsWith("item ", StringComparison.Ordinal) && v.Handler is not null)
-                        .ToDictionary(v => v, v => v.AutomationId!);
-                    var tasks = views.Keys.SelectMany(v => new[] { v.FadeToAsync(0.2, 1000), v.TranslateToAsync(40, 0, 1000) }).ToList();
-                    await Task.Delay(completed ? 1200 : 400);
-                    var before = views.Keys.First();
-                    var shownBefore = $"{before.Opacity:0.##}/{before.TranslationX:0}";
-                    cv.ScrollTo(199, position: ScrollToPosition.End, animate: false);
-                    await Task.Delay(400);
-                    cv.ScrollTo(100, position: ScrollToPosition.Start, animate: false);
-                    await Task.Delay(500);
-                    var rebound = views.Where(kv => kv.Key.Handler is not null && kv.Key.AutomationId != kv.Value).Select(kv => kv.Key).ToList();
-                    await Task.Delay(700);
-                    var wrongViews = rebound.Where(v => Math.Abs(AnimPlatform.Read(v, AnimChannel.Opacity) - 1) > 0.01 || Math.Abs(AnimPlatform.Read(v, AnimChannel.TranslationX)) > 1)
-                        .Select(v => $"{v.AutomationId} {AnimPlatform.Read(v, AnimChannel.Opacity):0.##}/{AnimPlatform.Read(v, AnimChannel.TranslationX):0}").ToList();
-                    log.Add($"app-only FadeToAsync/TranslateToAsync on {views.Count} cell views, {(completed ? "completed" : "mid-animation")} ({shownBefore}), then scrolled: {rebound.Count} rebound, not at B's values: [{string.Join(", ", wrongViews)}]; tasks done {tasks.Count(t => t.IsCompleted)}/{tasks.Count}");
-                    Check(rebound.Count > 0, "positive control: the list rebound at least one animated view to another item");
-                    Check(wrongViews.Count == 0, $"rebound views don't show B's declared values (1/0): {string.Join(", ", wrongViews)}");
-                }
+            // Default cells remount per item (a keyed tree: retirement); ReuseItemTrees rebinds the same views (§3.4.6).
+            foreach (var reuse in new[] { false, true })
+                await AnimationCellsMode(c, variant, reuse, log);
         }
         finally
         {
             AnimDump($"Animation_Cells [{variant}]", log);
         }
+    }
+
+    private static async Task AnimationCellsMode(FixtureContext c, string variant, bool reuse, List<string> log)
+    {
+        var mode = reuse ? "ReuseItemTrees" : "default";
+        var items = Enumerable.Range(0, 200).Select(i => $"item {i}").ToList();
+        var dim = false;
+        Element Tree() => CollectionView(items, s => s, s => Label(s).Height(44).Opacity(dim && s.EndsWith('0') ? 0.3 : 1).Animate(Curve.Linear(3000)).AutomationId(s))
+            with { ReuseItemTrees = reuse };
+        c.Show(Tree(), AnimRegistry(variant));
+        await Loaded<IView>(c, "item 0");
+        await c.Settle(500);
+        var cv = c.Find<Microsoft.Maui.Controls.CollectionView>();
+        IView[] Cells() => [.. c.FindAll<IView>(v => v.AutomationId is { } id && id.StartsWith("item ", StringComparison.Ordinal) && v.Handler is not null)];
+        // A 3 s tween on every tenth cell; then the list scrolls away and back. No tween survives its view's retirement or
+        // rebind: every bound view shows its own item's declared value (1 for the undimmed items).
+        var before = Cells().ToDictionary(v => v, v => v.AutomationId!);
+        dim = true;
+        c.Render(Tree());
+        await Task.Delay(400);
+        var midTween = c.ById<IView>("item 0").Opacity;
+        cv.ScrollTo(199, position: ScrollToPosition.End, animate: false);
+        await Task.Delay(500);
+        cv.ScrollTo(100, position: ScrollToPosition.Start, animate: false);
+        await Task.Delay(700);
+        var moved = before.Count(kv => kv.Key.Handler is null || kv.Key.AutomationId != kv.Value);
+        var wrong = Cells().Where(v => !v.AutomationId!.EndsWith('0') && Math.Abs(AnimPlatform.Read(v, AnimChannel.Opacity) - 1) > 0.01)
+            .Select(v => $"{v.AutomationId} {AnimPlatform.Read(v, AnimChannel.Opacity):0.##}").ToList();
+        log.Add($"[{mode}] a 3 s tween on every tenth item (item 0 at {midTween:0.##} at 400 ms), scrolled: {moved} of {before.Count} views retired or rebound; undimmed cells not at 1: [{string.Join(", ", wrong)}]");
+        Check(midTween is > 0.31 and < 0.99, $"[{mode}] positive control: the tween was mid-way when the list scrolled");
+        Check(moved > 0, $"[{mode}] positive control: the scroll retired or rebound a view that had been realized");
+        Check(wrong.Count == 0, $"[{mode}] a tween survived a retirement or rebind: {string.Join(", ", wrong)}");
+
+        // App-only animations (F2) on rebound views: ReuseItemTrees keeps the views, and FadeToAsync and TranslateToAsync
+        // need Controls views (they aren't defined on direct views).
+        if (reuse && variant == "controls")
+        {
+            dim = false;
+            c.Render(Tree());
+            await c.Settle(3200);
+            foreach (var completed in new[] { false, true })
+            {
+                cv.ScrollTo(0, position: ScrollToPosition.Start, animate: false);
+                await c.Settle(400);
+                var views = c.FindAll<VisualElement>(v => v.AutomationId is { } id && id.StartsWith("item ", StringComparison.Ordinal) && v.Handler is not null)
+                    .ToDictionary(v => v, v => v.AutomationId!);
+                var tasks = views.Keys.SelectMany(v => new[] { v.FadeToAsync(0.2, 1000), v.TranslateToAsync(40, 0, 1000) }).ToList();
+                await Task.Delay(completed ? 1200 : 400);
+                var first = views.Keys.First();
+                var shownBefore = $"{first.Opacity:0.##}/{first.TranslationX:0}";
+                cv.ScrollTo(199, position: ScrollToPosition.End, animate: false);
+                await Task.Delay(400);
+                cv.ScrollTo(100, position: ScrollToPosition.Start, animate: false);
+                await Task.Delay(500);
+                var rebound = views.Where(kv => kv.Key.Handler is not null && kv.Key.AutomationId != kv.Value).Select(kv => kv.Key).ToList();
+                await Task.Delay(700);
+                var wrongViews = rebound.Where(v => Math.Abs(AnimPlatform.Read(v, AnimChannel.Opacity) - 1) > 0.01 || Math.Abs(AnimPlatform.Read(v, AnimChannel.TranslationX)) > 1)
+                    .Select(v => $"{v.AutomationId} {AnimPlatform.Read(v, AnimChannel.Opacity):0.##}/{AnimPlatform.Read(v, AnimChannel.TranslationX):0}").ToList();
+                log.Add($"[{mode}] app-only FadeToAsync/TranslateToAsync on {views.Count} cell views, {(completed ? "completed" : "mid-animation")} ({shownBefore}), then scrolled: {rebound.Count} rebound, not at B's values: [{string.Join(", ", wrongViews)}]; tasks done {tasks.Count(t => t.IsCompleted)}/{tasks.Count}");
+                Check(rebound.Count > 0, $"[{mode}] positive control: the list rebound at least one animated view to another item");
+                Check(wrongViews.Count == 0, $"[{mode}] rebound views don't show B's declared values (1/0): {string.Join(", ", wrongViews)}");
+            }
+        }
+        c.Unmount();
+        await c.Settle(200);
     }
 
     /// <summary>C11's toggles: with motion reduced a change lands at once; restored, it animates; switched mid-tween, it completes.</summary>
