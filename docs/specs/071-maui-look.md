@@ -8,7 +8,8 @@ stacks on 4c (spec 070), whose head is `1a8d88c6`.
 §1 is the outline of the whole phase. §2 is 4d-1's design: characterized on devices, revised after five
 design reviews (`bc46b5ea`: D1–D12; `f72f44ae`: E1–E10; `f63bbb5f`: F1–F6; `938621cb`: G1–G4; `da45a0d0`: H1,
 H2, M1, cited where they apply), not yet built.
-4d-2 and 4d-3 get their own sections when their characterization is done.
+§3 is 4d-2's design (animations), reviewed on paper by both model families over three rounds. 4d-3 gets its own
+section when its characterization is done.
 
 ## 1. The phase
 
@@ -2788,3 +2789,937 @@ unchanged hosts: +5% Controls, +8% direct); the default benchmark's direct mount
 - **The IL detector's positive control:** a consumer compiled with a known IL2057 reports 2 IL warnings (Mac Catalyst
   NativeAOT, first pass), so 0 elsewhere is a measurement.
 - Windows isn't built here (4g).
+
+## 3. 4d-2: animations
+
+**Status: draft, revision 2. Not characterized.** Revision 2 applies the round-2 review of revision 1 (reviewed on paper, not
+kept in the repo) as decisions F1–F9:
+
+| Decision | Topic | Where |
+|---|---|---|
+| F1 | Detached ghost natives are tracked and released exactly once | §3.4.5 E2, E5, E6, E12 |
+| F2 | An identity rebind force-establishes all four channels | §3.4.6 |
+| F3 | Operations are sealed before completing; waiters complete per root | §3.4.2, §3.4.8 |
+| F4 | An exit's presentation is kept until its native view is detached | §3.4.4 P3 |
+| F5 | The watchdog writes only when ownership is proven | §3.4.3 R-3 |
+| F6 | Every spring's duration is capped and rounded | §3.4.9 |
+| F7 | The spring reference is convergence-checked | §3.7 |
+| F8 | C3's oracles | §3.1 C3, §3.8 |
+| F9 | Tail and per-cell budgets | §3.8 premise 8 |
+
+Revision 1 answered both families' review of revision 0 (also reviewed on paper) through the
+orchestrator's decisions R1–R11, cited where they apply:
+
+| Decision | Topic | Where |
+|---|---|---|
+| R1 | Exits get an Exiting state with deferred cleanup, as WinUI does | §3.4.5 |
+| R2 | One ownership state machine per channel | §3.4.2–§3.4.3 |
+| R3 | Generation-owned direct presentation, and a geometry contract | §3.4.4 |
+| R4 | A rebind resets ownership | §3.4.6 |
+| R5 | Guarded callbacks | §3.4.7 |
+| R6 | `WithAnimationAsync` batches | §3.4.8 |
+| R7 | Spring validation | §3.4.9 |
+| R8 | Ghost isolation | §3.4.5 rules E9–E11 |
+| R9 | Rate from measurement | §3.1 C1 |
+| R10 | Tests and gates | §3.7–§3.8 |
+| R11 | Partial inventory | §3.6 |
+
+**How claims are marked.** A claim about device behaviour that code can't settle is marked **⟨Cn⟩**, the §3.1 row that
+settles it. Code is cited at:
+
+- Reactor `40cdc90c`;
+- MAUI 11.0.0 `4e6582f7397a5736bc85984228c549d09a85a1de` (paths under `dotnet/maui`);
+- the ports at `maui-samples` `bd087df3`.
+
+**What 4d-2 adds.** The MAUI renderer gets WinUI's three animation features, under WinUI's names (spec 014):
+
+- implicit `.Animate(curve, properties)`;
+- enter and exit `.Transition(transition, curve)`;
+- explicit `AnimationScope.WithAnimation(curve, action)` and `WithAnimationAsync`.
+
+Ports keep calling MAUI's `FadeToAsync`, `TranslateToAsync`, `ScaleToAsync` and `RotateToAsync` through a ref. One
+ownership machine per view and channel decides who writes what, and when.
+
+**Scope.** It stays at a delighter's size:
+
+- four channels;
+- MAUI's own tween engine;
+- no controlled values and nothing reported;
+- exits only where a layout keeps a list of children.
+
+The neutral records move to the shared core. WinUI's behaviour doesn't change.
+
+### 3.1 Characterization plan (device, `AnimationCharacterization.cs`)
+
+**Setup** is as in §2.1:
+
+- **Baselines.** Plain MAUI 11.0.0, then the same trees through Reactor on both registries, with a prototype driver
+  in the fixture assembly.
+- **Devices.** Mac Catalyst 26.7 on this Mac's own display, the iPhone simulator (iOS 27.0), the iPad simulator
+  (iOS 27.2) and the Android 17 emulator.
+- **On demand.** `REACTOR_DEVICE_TEST_FILTER=Characterize_Anim`.
+
+The fixtures log their measurements and assert only that each instrument works.
+
+**Instruments.** Each is validated against its positive control before any row is read.
+
+| Instrument | Reads | Positive control |
+|---|---|---|
+| Frame sampler | §2.1's `FrameWatch`, which records each frame's platform timestamp (`CADisplayLink.Timestamp`/`TargetTimestamp`, `frameTimeNanos`) and its **position relative to MAUI's tick in the same frame**: a sequence number shared with a probe callback in MAUI's `IAnimationManager` | **Ordering validation (R10).** A value written by MAUI's tick at sequence *s* is observed by the sampler in the same frame or the next. The fixture reports which of the two holds on each device, and every later oracle uses that frame offset. It is never assumed |
+| Presented-value reader | Apple platforms: `layer.PresentationLayer` opacity and transform, else the model layer. Android: `View.Alpha`, `TranslationX/Y`, `ScaleX/Y`, `Rotation` | A direct `Alpha` write is read on the next frame |
+| Three separate counters (R10) | **Attempted writes**: every write call the driver or a handler issues for a channel, counted at the call site whether or not the value changed. **Mapper invocations**: a mapping appended to `ViewHandler`'s channel keys (MAUI `ViewHandler.cs` 57–68). **Presentation changes**: frames on which the presented value differs from the previous frame's. `PropertyChanged` is not a write counter: a `SetValue` of an equal value raises nothing | One write of a new value counts 1, 1, 1. A write of an equal value counts 1, then 0 for direct views (`DirectView.Set` 220–226), then 0 |
+| Tick timer | A `Stopwatch` and `GC.GetAllocatedBytesForCurrentThread` around a callback registered first and one registered last in the same MAUI tick | An injected 2 ms spin adds about 2 ms |
+| Ticker probe | `Ticker.IsRunning`, `SystemEnabled`, the manager's identity, and how many times `Fire` was called | A tween sets `IsRunning`. It clears within one frame after the last tween |
+| Accessibility proxies (R8) | **iOS and Mac Catalyst**: the accessibility element tree that XCUITest exposes through Appium (`page source`), plus the in-process `AccessibilityElementsHidden` and `IsAccessibilityElement` of each native ancestor. **Android**: a `uiautomator dump` and the in-process `AccessibilityNodeInfo` tree. **Real screen readers**: VoiceOver and TalkBack traversal, run once by hand per device and recorded | A plain visible `Label` is listed. One with `AutomationProperties.ExcludedWithChildren` is not |
+| Log capture | §2.1's `CapturedLogs` | A line logged through the app's logger |
+
+**Rows.** "Predicted" is what the source says; the row confirms or refutes it.
+
+| Row | Measure | Predicted (cited) | Feeds |
+|---|---|---|---|
+| **C1 Rate (R9)** | **The display.** On Mac Catalyst, this Mac's panel: `system_profiler SPDisplaysDataType` (its refresh rate, and whether it is a ProMotion panel), `UIScreen.MaximumFramesPerSecond`, and `CADisplayLink`'s measured interval, both default and with `PreferredFrameRateRange` raised. The same on the three simulators.<br>**MAUI's writes.** For `FadeToAsync` and `TranslateToAsync`, and the Reactor driver at `rate` 16 and 1: the attempted writes, mapper calls and presentation changes per display frame | Elapsed time comes from `Environment.TickCount` (`AnimationManager.cs` 67–68, 83–85). `ValueUpdated` fires at most once per 16 ms bucket (`Tweener.Step` 128–132; `Commit(…, 16, …)` in `ViewExtensions.cs` 81). So on a 120 Hz panel, about every other frame would change | §3.4.1 rule D3. **No claim about 120 Hz until C1 has measured it** |
+| **C2 Frame alignment** | **Which frame shows a tick.** The tick that wrote and the frame that presents it.<br>**Error.** Progress against the frame timestamp: jitter, and catch-up after 50 ms and 200 ms stalls of the main thread.<br>**Start latency.** The time from start to the first change.<br>**iOS.** Ticks during scroll tracking | Ticks are in `NSRunLoopCommonModes` (`PlatformTicker.iOS.cs` 39–40). Android ticks from a repeating `ValueAnimator` (`PlatformTicker.Android.cs` 22–25). The start value is written synchronously (`AnimationExtensions.cs` 296) | §3.4.2 (start), the gate's frame premises |
+| **C3 Start: three oracles (R10, F8)** | For each channel, on both registries, and for enters, at a root's first mount and in a later commit:<br>(a) **No target flash**: no sampled frame, from the action until the first tick has presented, shows the target (or, for an enter, the rest).<br>(b) **The synchronous start write, on its own**: at the end of the start's turn, before any frame callback, the platform's model value is exactly `from`. The model value is iOS's layer model (`Alpha`, the model transform) and Android's `View` property. This checks the write, not a frame.<br>(c) **Frames follow the ticks**: each sampled frame's presented value equals the value of the latest MAUI tick written before that frame commits, within 1/255 alpha or one device pixel. The tick-to-frame offset comes from the sampler's validated ordering, and the ticks are the driver's logged sequence of `(sequence, t, value)`.<br>**Not asserted:** that the first frame shows exactly `from`. The first tick can land before the first frame commits, and 4d-2 doesn't hold the start for a frame | iOS applies transforms only with a non-empty frame and a parent (`TransformationExtensions.cs` 40–46). `MappingFrame` applies them at the first arrange (`ViewHandler.iOS.cs` 55–57). A connect-time opacity of 1 is skipped on iOS, and batched on Android (`ViewHandler.cs` 556–577) | §3.4.2 rule S4, §3.4.4 |
+| **C4 A write during an app animation** | `FadeToAsync(1→0, 1000 ms)`, and at 300 ms a declared `Opacity(0.5)`:<br>• through 4d-1's write (`Props.Set`, `ViewHandler.cs` 52–57);<br>• through the proposed abort-then-write.<br>Per frame: the shown value and the final value | The tween overwrites the write on its next tick (`AnimationExtensions.cs` 380–388) | §3.4.2 rule S9 |
+| **C5 Cancellation and handles** | `AbortAnimation`, `CancelAnimations`, a token cancelled on and off the UI thread, and a second same-handle start: the task result, whether a final write happens, the value left, when the ticker stops. Then the prototype under `"FadeToAsync"` against the app, in both orders | An abort doesn't write and completes `true` (`AnimationExtensions.cs` 231–254). A same-handle start aborts the earlier animation first (274) | §3.4.2 rules S7–S9 |
+| **C6 Manager and handler loss** | **Which manager a view gets.** Attached; bound to a ref before its window exists; a direct view's handler context; two windows.<br>**Losing the handler mid-tween.** A back-gesture pop, a window close, `ReactorPage.Unmount()`: exceptions, writes, the ticker stopping, the view collected | The manager is window-scoped (`Hosting/Animations/AppHostBuilderExtensions.cs` 13–24, `MauiContextExtensions.cs` 47–59). It is found through the handler, then the parents, then the app, and otherwise throws (`ViewExtensions.cs` 501–530) | rules D2, S11 |
+| **C7 Direct views** | The driver writes the presentation and remaps it: the platform value, the mapper count and the cost against a Controls view. The iOS preconditions for a direct root under `DirectViewHost` and for a direct child | Fields plus `UpdateValue` (`DirectView.cs` 96–106, 191–196, 237) | §3.4.4 |
+| **C8 Ghosts: layout, input, accessibility, focus (R8)** | A ghost during a 300 ms exit in VStack, HStack, Grid, FlexLayout and AbsoluteLayout, on both registries:<br>• a direct ghost in a Controls layout (through its bridge, §2.11.1);<br>• a Controls ghost in a direct layout;<br>• a ghost whose root is a component with two native roots.<br>Measured: siblings' frames; native child operations; taps on the ghost and on its descendants (bridged Controls children included); the accessibility proxies' trees and VoiceOver and TalkBack traversal; a **focused `Entry` inside the ghost** (focus, keyboard, first responder after the exit starts); a **returning-key replacement beside the ghost** (its position, its focusability, and that the proxies list it and not the ghost) | MAUI cascades `InputTransparent` (layouts' `CascadeInputTransparent`). `AutomationProperties.ExcludedWithChildren` and the platform flags hide subtrees (to confirm per platform) | §3.4.5 rules E9–E11 |
+| **C9 MAUI removes the view** | During an exit or a tween: a `NavigationStack` back gesture, a Shell tab switch, a window close, `ReactorPage.Unmount()`, a retired cell. Checked for exceptions, for each native released exactly once (`WeakReference` after GC), and for the ticker stopping | The removed-view release disconnects the handler (spec 067 §16; `ReactorRoot.cs` 982–1006) | §3.4.5 rule E7 |
+| **C10 Scrolling and cells** | Tweens while scrolling and flinging; a cell recycled mid-tween (Android `RecyclerView`, iOS `TemplatedCell2`); `ReuseItemTrees` A→B; enter fades on every realized cell while flinging 200 items | Tweens are keyed by view and handle, so they survive a rebind unless they are cancelled | §3.4.6 |
+| **C11 Reduced motion** | **Toggles.** iOS: `simctl` defaults for `ReduceMotionEnabled`, else XCUITest in Settings. Mac Catalyst: the host's setting, opt-in only (`REACTOR_HOST_MOTION=1`). Android: `animator_duration_scale` at 0, 0.5 and 5, `transition_animation_scale`, "Remove animations", battery saver.<br>**Checked**, at launch and mid-tween: `SystemEnabled`, MAUI's final values and task results, and force-finish | Disabled: the Tweener finishes at once and reports `true` (`Tweener.cs` 162–168, 176–185; `AnimationExtensions.cs` 354, 369). A core `Animation` is ignored when added, and force-finished without `Finished` (`AnimationManager.cs` 37–41, 134–152; `Animation.cs` 377–383). Non-zero scales are ignored (TickCount) | §3.4.2 rule S10 |
+| **C12 Cost** | 1, 10, 100 and 300 tweens × each channel × both registries × `rate` 16 and 1, against plain `FadeToAsync` on the same views: µs per tick, bytes per tick, dropped frames | iOS rebuilds the whole transform on every translation write, twice per `TranslateToAsync` tick (`TransformationExtensions.cs` 20–46) | gate premise 8 |
+| **C13 A theme switch mid-tween** | §2.1's switch over 300 labels during a 600 ms tween: the progress jump, the channel's attempted writes during the pass, and whether the colors still land in frame 0 | Patches write only changed look properties (`ThemeSource.cs` 188–206) | §3.4.2 rule S6 |
+| **C14 Exceptions inside a tick** | A test mapper that throws on the third opacity mapping: under `FadeToAsync`, under a core `Animation`, and under the prototype's guarded callback | The Tweener path doesn't catch the exception (`AnimationExtensions.cs` 380–388); the core path swallows it (`Animation.cs` 234–248) | §3.4.7 |
+| **C15 Springs** | Sampled trajectories through the driver against the independent oracles of §3.4.9, for ζ ∈ {0, 0.05, 0.5, 0.8, 1, 1 ± 10⁻⁷, 2, 20} | — | §3.4.9 |
+| **C16 Geometry (R3)** | Interactive children that are translated, scaled and rotated, on both registries:<br>• taps at the presented position and at the layout position;<br>• accessibility frames from the proxies;<br>• a transformed parent;<br>• a clipped parent (`Clip`, a `ScrollView`);<br>• a direct child represented by a bridge;<br>• an arrange in the middle of an animation (a sibling's size changes at 50%) | UIKit and Android hit-test through view transforms. MAUI re-applies the transform after an arrange from `IView` values (`ViewHandlerOfT.iOS.cs` 51, 76, 92). Accessibility frames: per platform | §3.4.4 rules G1–G4 |
+| **C17 MAUI's reentrancy (R2)** | Two hazards reproduced in plain MAUI and recorded as MAUI issues:<br>**(a)** A same-handle `Animate` started from inside the **final** callback of a finishing animation: does the new animation get orphaned (no writes and no `finished`), and is the old `finished` invoked twice?<br>**(b)** An app's `finished` that restarts a same-handle animation synchronously when it is cancelled: is `AbortAnimation` stuck in a loop? | `HandleTweenerFinished` runs the final callback (`AnimationExtensions.cs` 349) **before** it removes the handle's entry (363), then invokes `finished` (369). A start inside 349 aborts the old entry (274 → 243–253, invoking its `finished`), installs the new one, and 363 then removes **the new** entry. `AbortAnimation` loops while the key exists (243–253) | §3.4.3 |
+
+**Ports, recounted.** Spec 068 counts five of the seven ports as animating. The three in `maui-samples` show the
+shapes:
+
+- **WordPuzzle**: `ScaleToAsync` and `RotateToAsync` (`GameSquare.cs` 63–65); a `TranslateToAsync` followed by a
+  layout reset (`MainPage.xaml.cs` 166–172).
+- **WeatherTwentyOne**: a sequence of awaited `FadeToAsync` calls (`WidgetsPanel.xaml.cs` 14–22); a timer-driven
+  `RotateToAsync(…, 50, Easing.SpringOut)` (`WindLiveWidget.xaml.cs` 41); a sequential fade-in (`FavoritesPage.xaml.cs`
+  26).
+- **PointOfSale**: an off-screen slide with a scrim (`HomePage.xaml.cs` 52–71); an AlohaKit storyboard
+  (`OrdersPage.xaml` 74–79).
+
+BaristaNotes and eShop are counted from their own sources before the gate.
+
+### 3.2 What WinUI has, and what moves to the core
+
+**WinUI's API, and what it does as built.** This is the source of truth for names:
+
+| Feature | WinUI API | Semantics as built |
+|---|---|---|
+| Curves | `Curve.Spring(0.8f, 0.05f)`, `Curve.Ease(ms, Easing = default)`, `Curve.Linear(ms)`; `SpringCurve`, `EaseCurve`, `LinearCurve`; `Easing`, a cubic Bézier with presets (`Animation/Curve.cs` 7–42) | Compositor springs and key frames (`AnimationHelper.cs` 216–270, 438–493). `default(Easing)` is linear. The factories don't validate their arguments |
+| Implicit | `.Animate<T>(Curve, AnimateProperty = All) where T : Element` (`ElementExtensions.cs` 3303–3305) → `Element.AnimationConfig` (`Element.cs` 227–231) | Mount writes don't animate (`Reconciler.Mount.cs` 187, then 243–244). A later change goes through `SetOrAnimate`/`ResolveCurve`: the ambient curve first, then the config (`AnimationHelper.cs` 495–507; `Reconciler.cs` 7088–7130). A clear is immediate. Implicit `Offset` also animates **layout** moves (`Reconciler.cs` 5728–5732). The `properties` filter is honoured only where `respectPropertyFlags` is set (`AnimationHelper.cs` 504–505); a direct change animates every channel. Not verified on Windows |
+| Enter and exit | `.Transition<T>(Transition, Curve? = null)` (`ElementExtensions.cs` 3315–3317); Fade, Slide, Scale, `+`, `\|`, `Enter`/`Exit` (`Transition.cs` 9–85) | The default curve is `Ease(300, Decelerate)`. The ambient curve overrides an explicit one (`Reconciler.cs` 5778–5781, 5802–5805), against spec 014's text. Fade animates 0 → 1 on the composition visual (5855–5871); Slide moves 40 px (5873–5898); Scale goes from `from` × rest (5900–5918). **Exit is deferred**: the control stays in the panel, and removal, `UnmountAndPool` and so cleanups run at the batch's completion (4827–4850). A replacement re-inserts the old control after the new one (4928–4970). Exiting controls are tracked (4777–4820) and skipped by the shared diff (core `ChildReconciler.cs` 108–127, 480–496) |
+| Explicit | `AnimationScope.WithAnimation(Curve?, Action)`, `WithAnimationAsync` (`AnimationScope.cs` 28–36, 63–82) | A `[ThreadStatic]` scope, captured at `RequestRender` (last writer wins, `ReactorHost.cs` 903–906) and pushed around the next reconcile (1271–1305), where every change animates. `null` doesn't suppress `.Animate`. `WithAnimationAsync` ends its batch before the deferred render runs (not verified on Windows) |
+
+**What moves.** Into `Microsoft.UI.Reactor.Core.dll`, namespace `Microsoft.UI.Reactor.Animation`, in
+`src/Reactor.Core/Animation/`:
+
+- the curves: `Curve`, `SpringCurve`, `EaseCurve`, `LinearCurve`, `Easing`;
+- the transitions: `Transition` and its six records, `Edge`, `ElementTransition`;
+- `AnimateProperty` and `AnimationConfig`.
+
+They reference only `System`, so `NeutralCoreBoundaryTests` holds. `ElementTransition`'s internals stay internal; the
+core's `InternalsVisibleTo` already lists both renderers (`Reactor.Core.csproj` 32, 47).
+
+**How WinUI stays compatible.**
+
+- **Type forwards.** Sixteen `TypeForwardedTo` entries go in `src/Reactor/TypeForwards.cs`.
+- **API index.** The index already emits the core's public types (`ApiIndexGenerator.cs` 81–85, 394). Compatibility is
+  checked against the **pre-move baseline**, not by regenerating the file (§3.7, R10).
+- **Docs.** One template path changes (`animation-pipeline.md.dt` 84); that topic is recompiled, and its output must be
+  identical.
+- **Behaviour.** No WinUI behaviour changes, and that includes the three as-built points above (§3.10).
+
+**What stays per renderer.**
+
+- **`AnimationScope`.** WinUI's uses Composition, and a static class can't be split across assemblies. The MAUI
+  renderer declares its own with the same full name and members (spec 067 §13.1's precedent).
+- **The time functions** (Bézier, spring) are MAUI-side by §2.2's rule.
+
+### 3.3 API
+
+```csharp
+// Shared core, moved unchanged: Curve, SpringCurve, EaseCurve, LinearCurve, Easing, Transition (+ records), Edge,
+// ElementTransition, AnimateProperty, AnimationConfig. Namespace Microsoft.UI.Reactor.Animation.
+
+namespace Microsoft.UI.Reactor.Maui;
+
+public sealed record ViewModifiers
+{
+    // … existing members …
+    public AnimationConfig? AnimationConfig { get; init; }       // WinUI's name; set by .Animate
+    public ElementTransition? ElementTransition { get; init; }   // WinUI's name; set by .Transition
+}
+
+public static class ViewElementExtensions
+{
+    /// <summary>Animates later changes of opacity, translation, scale and rotation. Offset is translation; CenterPoint has no MAUI channel.</summary>
+    public static T Animate<T>(this T element, Curve curve, AnimateProperty properties = AnimateProperty.All) where T : ViewElement;
+
+    /// <summary>Plays the enter side at mount, and the exit side when the view leaves a layout with a list of children.</summary>
+    public static T Transition<T>(this T element, Transition transition, Curve? curve = null) where T : ViewElement;
+}
+
+namespace Microsoft.UI.Reactor.Animation;   // in Microsoft.UI.Reactor.Maui.dll
+
+public static class AnimationScope
+{
+    public static Curve? Current { get; }
+    public static bool HasScope { get; }
+    public static void WithAnimation(Curve? curve, Action action);
+    /// <summary>Completes when every tween of the renders this scope caused has settled (§3.4.8). Never faults or cancels.</summary>
+    public static Task WithAnimationAsync(Curve? curve, Action action);
+}
+
+public sealed record MauiEaseCurve(TimeSpan Duration, Microsoft.Maui.Easing Easing) : Curve;
+
+public static class MauiCurves
+{
+    extension(Curve) { public static Curve Ease(int durationMs, Microsoft.Maui.Easing easing); }
+    public static Curve Ease(int durationMs, Microsoft.Maui.Easing easing);   // the fallback if the extension doesn't resolve (§3.7)
+}
+```
+
+**Global usings.** The package's global usings gain the aliases `Curve`, `Transition`, `Edge`, `AnimateProperty` and
+`AnimationScope`. They don't import the namespace and don't alias `Easing`: MAUI's implicit `using Microsoft.Maui`
+already declares one (CS0104).
+
+**Ports, mapped:**
+
+| Port pattern | Reactor |
+|---|---|
+| A scrim (PointOfSale) | `.Opacity(open ? 0.8 : 0).InputTransparent(!open).Animate(Curve.Ease(800, Easing.CubicOut))` |
+| An off-screen panel (PointOfSale) | `.TranslationX(open ? 0 : width).Animate(Curve.Ease(800, Easing.CubicOut), AnimateProperty.Offset)`. `Transition.Slide` moves only 40 units |
+| A needle (WeatherTwentyOne) | `.Rotation(angle).Animate(Curve.Ease(50, Easing.SpringOut))` |
+| An awaited sequence (WeatherTwentyOne) | `await AnimationScope.WithAnimationAsync(Curve.Ease(200), () => setOpacity(0)); …`, or unchanged through a ref |
+| A win effect, tile move, storyboard (WordPuzzle, PointOfSale) | Unchanged MAUI calls through a Controls ref (spec 070 §2.5) |
+
+### 3.4 Rules
+
+#### 3.4.1 Channels and the driver
+
+- **D1. Channels.** Four channels: opacity, translation, scale and rotation. They are already look descriptors
+  (`LookProperty.cs` 222–228). `AnimateProperty` maps `Offset` to translation; `CenterPoint` maps to no channel and
+  isn't reported. Nothing else animates.
+- **D2. The driver is MAUI's Tweener, with a linear easing (R5).** A tween is
+  `AnimationExtensions.Animate<double>(animatable, handle, transform: t => t, callback, rate, length,
+  easing: Easing.Linear, finished, repeat: null, animationManager)` (`AnimationExtensions.cs` 172–187). Reactor's
+  **one guarded callback** evaluates the curve at the linear time `t`, interpolates and writes, inside one `try`
+  (§3.4.7). MAUI's `finished` is wrapped the same way.
+  - **The handle.** On a Controls view, `animatable` is the `VisualElement` and `handle` is MAUI's name for the
+    channel: `"FadeToAsync"`, `"TranslateToAsync"`, `"ScaleToAsync"`, `"RotateToAsync"` (`ViewExtensions.cs` 30–38).
+    On a direct view, `animatable` is a Reactor token, and the manager comes from the view's handler context.
+  - **Why not a core `Animation`.** It is force-finished without `Finished` (⟨C11⟩).
+  - **Why not linear time for the final value.** `HandleTweenerFinished` passes the un-eased value to the final callback
+    (`AnimationExtensions.cs` 349, against 385). With linear easing both are `t`, so Reactor's own evaluation is the
+    only curve.
+- **D3. Rate (R9).** C1 decides, from the Mac's panel and the simulators. The rate stays MAUI's `rate: 16` unless C1
+  shows the panel above 60 Hz and the driver at `rate: 1` changes the presentation on every frame within C12's cost
+  bound. Reactor makes no smoothness claim for 120 Hz panels unless C1 has measured one.
+- **D4. The translation channel's value (R10).** It is a pair `(X?, Y?)`, mirroring `ViewModifiers.TranslationX/Y`.
+  - **Animation runs on effective values.** An absent axis is 0.
+  - **A one-axis change** (a set or an update) during a two-axis tween retargets the channel. The new generation runs
+    from the presented `(x, y)` to `(newX, Y's target)` on the newly resolved curve. The unchanged axis keeps heading to
+    its own target.
+  - **A one-axis clear** (present → null) is immediate for that axis. The tween is cancelled. The axis is cleared
+    (`ClearValue`, or the declared default on a direct view) before mapping. If the other axis wasn't at its target,
+    a new generation tweens only that axis from its presented value. The cleared axis is fixed at its cleared value for
+    the whole generation, and its value is never computed.
+  - **Clearing both axes** is immediate.
+
+#### 3.4.2 One ownership machine per channel (R2)
+
+Each view and channel owns at most one `ChannelState`, allocated lazily: a host without animations pays a null read.
+
+**State.**
+
+- **Phase**: `Idle`, `Starting`, `Running`, `Held`, `Settling`.
+- **Owner**: `Implicit`, `Enter`, `Exit`, `App` or `None`.
+- **Generation**: a 64-bit `gen`, which only ever increases, per channel.
+- **Other fields**: the binding epoch (§3.4.6); the target; the curve; the operation it belongs to (an enter, an exit,
+  a batch; §3.4.5, §3.4.8); and a `settled` bit for each generation.
+
+Every MAUI callback closure captures `(state, gen, epoch)`. A callback whose `gen` or `epoch` isn't current is
+**stale**: it writes nothing, and only settles its own generation.
+
+**Settlement reasons.** A generation settles exactly once, with one of these reasons:
+
+| Reason | Meaning | Presentation left |
+|---|---|---|
+| `Completed` | The final callback ran with t = 1 and the ticker enabled | the target, written by the final callback |
+| `ReducedMotion` | The final callback ran with t = 1 and `SystemEnabled` false: the Tweener's `FinishImmediately` or `ForceFinish` (`Tweener.cs` 51–63, 162–185) | the target |
+| `Superseded` | Reactor replaced it: a retarget, or an enter replaced by an exit | whatever the successor starts from |
+| `Cancelled` | Reactor stopped it for an immediate write, a clear or a rebind | whatever the immediate write puts there |
+| `AppTookOver` | MAUI aborted it, and Reactor hadn't: the app started a same-handle animation, or called `AbortAnimation`/`CancelAnimations` | the value at cancellation (`Held`) |
+| `Teardown` | Its view, root or window went away | nothing more is written |
+| `Failed` | A guarded callback threw (§3.4.7) | the target, written once on a best-effort basis |
+| `Watchdog` | Not settled by `length` + max(`length`, 500 ms): MAUI lost the animation (§3.4.3) | the target **only when ownership is proven** (a direct view's override is still this generation's); otherwise nothing is written (F5) |
+
+**Telling the reasons apart.** Before Reactor itself calls `AbortAnimation`, it records `(gen, reason)` in
+`state.aborting`. In the wrapped `finished`:
+
+- `aborting` is set → that reason;
+- otherwise, the final callback for this `gen` ran in this dispatch → `Completed` or `ReducedMotion`, read from the
+  manager's `Ticker.SystemEnabled`;
+- otherwise → `AppTookOver`, because an abort's `finished(1.0, true)` runs without the callback
+  (`AnimationExtensions.cs` 252).
+
+**Events and transitions.** Precedence is top to bottom; a teardown or rebind beats everything.
+
+| Event | Transition |
+|---|---|
+| Teardown (view, root or window gone) | Mark `Teardown`, abort the animation with no write, then `Idle`. A ghost's teardown follows §3.4.5 |
+| Rebind (§3.4.6) | `Cancelled`; the epoch moves on; every channel of every retained host is force-established (F2) |
+| Exit starts (§3.4.5) | **S1.** Every channel of the exit: any `Starting` or `Running` generation is `Superseded`. A new `Exit` generation runs **from the current presentation** (an enter interrupted part-way starts its exit where it is). Channels outside the exit keep their running tween, which is aborted at finalization |
+| An exiting node's declared change | none: an exiting node takes no reconciliation |
+| Applied value → unset (clear) | **S2.** `Cancelled`; then the immediate clear (direct views: the override is removed first, §3.4.4) |
+| Applied value changes, curve resolves to `c` | **S3.** Curve resolution: the commit's ambient curve, else the config's curve if `Properties` names the channel, else none. If the change is a mount, a rebind or an exit, or there's no handler: none. **With `c`:** a running generation is `Superseded`, and a new `Implicit` one starts from the presentation (velocity isn't kept). An `Enter` being retargeted keeps owner `Enter` with curve `c`, or the enter's own curve if `c` is none and the change is only to rest. **Without `c`:** `Cancelled`, then the immediate write |
+| `.Animate` removed, or `Properties` narrowed (configuration removed) | **S5.** No effect on a running tween, which keeps going to its target; only future changes stop animating. A change in the same render follows S3 with the new configuration |
+| Applied value unchanged | nothing. A tween in progress continues, and nothing is written (S6) |
+| Enter (§3.4.5) | **S4.** At mount, after the parent's native children have been synchronized: write the start state relative to rest, then start an `Enter` generation. With no handler, the start state is written and the generation starts on `HandlerChanged` |
+| MAUI aborts without Reactor | **S7.** `AppTookOver` → `Held(App)`: no write. A declared change then follows S3 from the held presentation |
+| Reactor starts, and the app's same-handle animation is aborted by MAUI | **S8.** The app's task completes `true`, as a second `FadeToAsync` would; Reactor owns the channel |
+| A declared change while an app animation may run | **S9.** Before the write (animated or immediate), Reactor calls `AbortAnimation(handle)` on Controls views. Only a changed applied value does this; an unchanged render aborts nothing. Declared and app values then follow "latest starter wins" (§3.4.3's guarantee) |
+| Reduced motion | **S10.** A start with `SystemEnabled` false settles `ReducedMotion` **during** `Animate` (the barrier below). A runtime switch force-finishes running generations: final values, then `ReducedMotion` |
+| Handler lost mid-tween | **S11.** Writes go to a view with no handler. The generation settles normally; the native view's release follows §3.4.5 ⟨C6⟩ |
+
+**S6, echo and the reconciler.**
+
+- Every write by a tween runs inside the root's echo scope (`WriteSuppressed`). No channel is a controlled value or
+  watched (`ReactorRoot.cs` 1546–1547 filters `IsEnabled`), so nothing is reported.
+- The reconciler never restores a channel from the native view. Controls handlers diff applied against applied
+  (`ViewHandler.cs` 168–174). Direct views compare the **declared** fields (§3.4.4).
+- Look patches go through the same plan-and-start hook as ordinary updates: `ReactorRoot.cs` 523–526,
+  `RefreshEnabling` 1619–1640, `RestyleMembers` 1797–1816, `ThemePass` 1819–1867, `Look.Patch` (`ThemeSource.cs`
+  188–206).
+- A theme, style or Disabled pass animates a channel only under the host's **own** `.Animate` (S3 never applies the
+  ambient curve in a pass). Colors never animate.
+
+**The start-registration barrier.** Starting generation *g* runs these steps:
+
+1. `state.gen = g; phase = Starting`. Any older generation is marked `Superseded` in `state.aborting`.
+2. On Controls views, the S9 abort.
+3. `Animate(...)`. Inside it, MAUI aborts the old entry, synchronously invoking stale `finished` callbacks, which
+   settle their own generations. It then calls the callback with `t = 0`, which writes `from`. It may then finish at
+   once (reduced motion), invoking *g*'s final callback and `finished` synchronously: these are recorded as
+   **settled-during-start**.
+4. After `Animate` returns: `phase = Running`, or, if *g* settled during start, *g*'s settlement is processed now
+   (the operation aggregates, and a ghost may finalize).
+
+Nothing settled during start is acted on inside MAUI's call stack (§3.4.3).
+
+**Compound operations: a manifest, then a seal (F3).** An enter, an exit or a batch's contribution from one commit
+is an **operation** holding a set of `(channel, gen)` entries.
+
+1. **Manifest first.** Before any channel starts, the operation allocates and registers **every** entry it will start.
+   That means every channel of every exit or enter root, generations assigned, each entry `Pending`. The operation is
+   `Open`.
+2. **Starts.** Each channel then starts through the barrier. Under reduced motion, a channel can settle **inside** its
+   own `Animate` call (`Tweener.cs` 162–168). It settles its entry, and that alone can't complete the operation,
+   because the operation is still `Open`.
+3. **Seal.** After the last start returns, the operation is `Sealed`. A start that throws settles its entry as
+   `Failed` before the seal.
+4. **Completion.** The operation completes once it is sealed **and** every entry has settled, whatever the reasons.
+   The completion is processed after MAUI's stack unwinds (R-1), and exactly once (a `Completed` bit).
+   - **Enters and batches** don't distinguish reasons.
+   - **An exit** finalizes on `Completed`, `ReducedMotion`, `Superseded`, `AppTookOver`, `Failed` or `Watchdog`. A
+     `Teardown` is finalized by the teardown itself.
+   - **The app's ref.** An `AppTookOver` on an exit channel happens only through the app's ref, which stays bound
+     during the exit (§3.4.5); the exit stops waiting for that channel.
+   - **An empty manifest** (every channel already at its target) is sealed and complete at once.
+
+#### 3.4.3 MAUI's reentrancy, and the guarantee's limits (R2)
+
+**R-1. Reactor never starts or aborts a MAUI animation from inside a MAUI callback.**
+
+- Every Reactor callback (step, final, `finished`, `HandlerChanged`) sets `inDriverCallback`. While it is set:
+  - a requested start or abort is queued;
+  - an exit finalization is queued;
+  - `ExitTransaction` does **not** drain theme passes, input settling or queued work.
+- Every root drains the queue **after MAUI's callback unwinds**, through a post to its scheduler. A queue that is
+  still non-empty after eight drains is reported once and its starts are written immediately.
+
+This blocks C17 (a): a theme pass drained from a final write installs a replacement that MAUI's line 363 then deletes.
+
+**R-2. Exactly once.** `settled[gen]` guards every settlement, so a second `finished` for one generation (C17 (a)'s
+double invocation) is ignored. `ExitState` (§3.4.5) guards finalization.
+
+**R-3. The watchdog writes only what it owns (F5).** An orphaned generation (C17 (a) caused by app code) would never
+settle, so each generation has a deadline. On expiry it settles as `Watchdog`, and one report goes out per view. The
+stale MAUI entry is left alone: no abort, since its key may belong to someone else.
+
+- **It writes the target only when ownership is proven:** on a direct view whose override is still this generation's
+  (`Presented.gen == gen`). Only Reactor's private token can animate a direct view.
+- **On a Controls view, ownership can't be proven,** because the app's writes and animations aren't observed. It
+  writes nothing and leaves the presentation as it is.
+
+An exit still proceeds: its operation counts the `Watchdog` entry as settled, so finalization runs and exits always
+end. A later declared change follows S3 from the presentation.
+
+**R-4. The guarantee's limits.**
+
+- **"A declared change wins" (S9)** holds against app animations that don't restart themselves while they are being
+  cancelled. If app code restarts a same-handle animation synchronously from its own completion, MAUI's
+  `AbortAnimation` loops for as long as the app keeps restarting (`AnimationExtensions.cs` 243–253). Reactor's single
+  abort per change can't prevent that, and it is documented.
+- **An app that restarts asynchronously** (after an `await`) is the latest starter and wins: the declared value shows
+  until then.
+- **App code started inside MAUI's own callbacks** (a `FadeToAsync` continuation running inline, since MAUI's
+  `TaskCompletionSource` doesn't run continuations asynchronously) can orphan its own animations. Reactor's watchdog
+  covers only Reactor's.
+
+#### 3.4.4 Direct presentation and geometry (R3)
+
+**Presentation overrides.** `DirectView` gains, per channel, `Presented: (value, gen)?`. `IView.Opacity`,
+`TranslationX/Y`, `Scale` and `Rotation` return the presented value if there is one, else the declared one, and
+`ApplyModifiers` compares **declared** fields only. Today it compares the single field (`DirectView.cs` 191–196), so a
+re-render would snap the view.
+
+- **P1. Retargeting keeps the presentation.** The new generation adopts the override (`gen` updated) without changing
+  its value; the next tick moves it.
+- **P2. An immediate write or clear** cancels the generation and **removes the override before mapping**, so the remap
+  shows the declared value.
+- **P3. Completion** removes the override only if `Presented.gen == gen`, and doesn't remap when it equals the declared
+  value. **Exits are the exception (F4).** An `Exit` generation's completion keeps its override, at the exit's final
+  value. The override is owned by the ghost and removed only when that exit root's native is detached (E4) or
+  released (E12). So between the completion and the queued detachment:
+  - a tick of another channel on the same view leaves the exit's presentation alone (a remap of rotation doesn't touch
+    scale, and the transform is rebuilt from `IView` values, which still report the exit's scale);
+  - an arrange leaves it alone too (`MappingFrame` and `UpdateTransformation` read the overrides).
+
+  On Controls views, the exit's final values are the bindable properties' values, which nothing rewrites, because the
+  ghost takes no reconciliation.
+- **P4. A cancellation not followed by a write** (`AppTookOver`, or a `Teardown` that keeps the view) keeps the value
+  the presentation had at cancellation, as `Held`. The next declared change replaces it.
+- **P5. Writes before the handler exists** (an enter's start state) set `Presented`. The handler's connect maps it.
+
+**Controls views** have only one value per property. The start writes `from` synchronously after the handler's write
+in the same turn (S4, ⟨C3⟩). Cancellation leaves the property where it was (MAUI writes nothing on an abort), which is
+P4's equivalent.
+
+**The geometry contract.**
+
+- **G1. Layout doesn't move.** Transforms don't change layout allocation: no channel write invalidates measure or
+  arrange, on either registry (today on direct views as well: `DirectView.cs` 191–196 sets no `measure`).
+- **G2. Input and accessibility follow the presentation.** Native hit-testing and accessibility frames follow what is
+  shown, transforms included, as UIKit and Android do ⟨C16⟩. A tap at the presented position reaches the view; a tap at
+  its layout position doesn't, unless it is presented there too.
+- **G3. Clipping isn't bypassed.** A child translated outside a clipping parent isn't hittable outside the clip
+  ⟨C16⟩.
+- **G4. An arrange mid-tween keeps the presentation.** The presented transform is re-applied from `IView` values
+  (presented values on direct views), so the next frame keeps it ⟨C16⟩.
+
+#### 3.4.5 Exits: the Exiting state (R1, R8)
+
+WinUI defers removal and cleanup to the exit's end (`Reconciler.cs` 4827–4850), and 4d-2 matches it.
+
+- **E1. Which nodes exit.** The shared diff removes a child **node** (core `ChildReconciler.cs` 122–131), which may be
+  a wrapper (component, function, memo, group, provider, boundary, styles) with any number of native roots. Reactor
+  walks the wrappers down to the node's **top-most host nodes** (the native roots, as `CollectNatives` does).
+  - **Exit roots**: native roots whose element has an exit side **and** whose parent host keeps a list of children
+    (`ChildrenStrategy.List`).
+  - **Plain roots**: the other native roots.
+  - **No exit roots**: the node is removed and unmounted immediately, as today.
+  - **Otherwise**, the removed node enters **Exiting**.
+- **E2. What Exiting means.**
+  - **Marking.** The node and its subtree are marked `Exiting` (a one-time walk). It stays in its parent's node
+    children (`ChildHost.IsExiting`, `HoldsExitingControlIn` and `HasExitingControls` are implemented; today they are
+    stubs at `ReactorRoot.cs` 850–866).
+  - **Natives.** The exit roots stay in the parent's native list at their slots. Plain roots are **detached** from the
+    native list now (they disappear at once, as without a transition), but stay mounted logically. Each detached native
+    goes into the ghost's **detached ledger** (E12).
+  - **No reconciliation.** The shared diff skips the node (core `ChildReconciler.cs` 108–127, 480–496). `MarkDirty` on
+    an exiting node is ignored (the check moves before `ReactorRoot.cs` 243's early return). Provider changes, theme,
+    style, Disabled and default passes skip it. The ghost keeps the look it had.
+  - **No input** (E9). Controlled values inside it aren't written, restored or reported (`Live` is null for an exiting
+    node).
+  - **Still mounted.** Component state, effects, refs and subscriptions are **not** cleaned up yet (WinUI's timing). A
+    ref to a ghost still names its view.
+- **E3. Exit channels.** Each exit root starts its exit generations (S1) on the curve: ambient, else the transition's
+  curve, else `Ease(300, Decelerate)`. The node's operation is the set of every exit root's generations.
+- **E4. Completion order.**
+  1. As each exit root's generations settle, that root's native is removed from the parent's native list and entered
+     in the ghost's detached ledger (E12); its exit presentation is kept until then (P3). This is queued (R-1), and
+     drained in the order exits started, with one native sync per parent host per drain.
+  2. When the **last** root has settled, the node is **finalized** (E5).
+- **E5. Finalization: a new path, exactly once.** `ExitState` goes `Exiting → Finalizing → Done`, and only the first
+  caller proceeds. Today's `Unmount` returns early for an unmounted node and `NoteRemoved` skips one
+  (`ReactorRoot.cs` 913–916, 982–985), so finalization uses a path of its own:
+  1. abort every generation of every view in the subtree (`Teardown`);
+  2. remove the node from the parent's node children, if it's still there;
+  3. `NoteRemoved(node)` while it isn't yet `Unmounted`. For an exiting node, `CollectNatives` collects only the
+     natives **still attached** (exit roots not yet detached) and skips every native in the ledger;
+  4. `Unmount(node, errors)`, which runs children first, then cleanups, enrolments, refs and `handler.Unmount`;
+  5. synchronize the parent host's natives;
+  6. `ReleaseRemoved()`, then **release the ledger** (E12).
+
+  These run inside a transaction and, after R-1, not in a MAUI callback. Errors are collected and reported like
+  teardown errors.
+- **E6. The parent dies first.** The parent's `Unmount` recurses into its children, ghosts included. For each `Exiting`
+  child it enters finalization: E5 step 1, step 4, and the ledger's release (E12). The parent's own `NoteRemoved`
+  covers only the natives still attached under the parent's native. A late completion finds `Done` and does nothing.
+  Root and window teardown, an error-boundary fallback, hot-reload remounts and cell retirement or rebind (§3.4.6) take
+  the same path.
+- **E7. MAUI removes the views** (a pop, a tab switch, a window close): the Reactor tree is unmounted through E6, or
+  later through `ReactorPage.Unmount()`. Until then, writes go to views without handlers. The watchdog bounds any
+  generation whose ticker stopped with its window ⟨C6, C9⟩.
+- **E8. Keys and moves.**
+  - **A returning key.** A key re-added during its exit mounts a **new** node. The diff's keyed map skips exiting nodes
+    (core `ChildReconciler.cs` 480–496), and `TryGetMountedKey` is never asked about one, so ghosts are never revived.
+    The new node is inserted at its slot, and the ghost keeps its own.
+  - **A replacement** (`CanUpdate` false) inserts the new node and puts the ghost right after it (WinUI's shape,
+    `Reconciler.cs` 4928–4970).
+  - **Keyed moves** move live nodes only. A ghost never moves: its index shifts as live nodes are inserted, removed or
+    moved around it, and the native sync moves only what changed (`ChildrenStrategy.SyncList`).
+- **E9. Ghost isolation: one ghost-wide operation (R8)** at exit start, on every exit root:
+  - **Input.** `InputTransparent = true` with the cascade (Controls: `SetValue`, as layouts cascade by default; direct:
+    the field and a remap). A direct root represented by a bridge also writes the bridge's own transparency
+    (`ReactorBridge.WriteOwn`, §2.11.2), so bridged Controls descendants are covered ⟨C8⟩.
+  - **Accessibility.** On Controls roots, `AutomationProperties.ExcludedWithChildren = true`. On every exit root's
+    platform view, iOS and Mac Catalyst set `AccessibilityElementsHidden = true` and Android sets
+    `ImportantForAccessibility = NoHideDescendants`. Then iOS posts `UIAccessibility` `LayoutChanged`, and Android sends
+    `TYPE_WINDOW_CONTENT_CHANGED` on the parent ⟨C8⟩.
+  - **Focus handoff.** If the platform's focus (first responder, or `FindFocus()`) is inside the ghost, Reactor
+    unfocuses that view, which dismisses the keyboard, and lets the platform choose the next focus. Reactor doesn't move
+    focus to a replacement.
+  - **Undone never.** Ghosts aren't reused, so finalization releases them as they are.
+- **E10. Exit roots in a ghost only.** A ghost's descendants that have their own exit sides don't exit separately: the
+  ghost's exit is the only one.
+- **E11. Hosts with a single child or with slots** (`Border`, `ScrollView`, `ContentView`, pages, Shell) remove at
+  once.
+- **E12. The detached ledger (F1).** Every native a ghost has taken out of the native tree but not yet released is
+  recorded in that ghost's ledger, with a `released` flag. That covers plain roots detached at exit start (E2) and exit
+  roots detached at their own completion (E4).
+  - **Why the ledger is needed.** `CollectNatives` stops at the top-most host of a subtree (`ReactorRoot.cs` 982–986,
+    1113). Releasing an ancestor disconnects only the natives still in that ancestor's native subtree
+    (`RemovedViews.Release`). So nothing reaches a native that was detached earlier.
+  - **Releasing it.** The ledger is released **exactly once per native** by whichever comes first:
+    - the ghost's own finalization (E5 step 6);
+    - ancestor teardown (E6), meaning any ancestor's `Unmount` that reaches an `Exiting` node, the root's or window's
+      teardown, an error-boundary fallback, or a cell's retirement or rebind.
+
+    Each entry is handed to the registry's `ReleaseNative`. Its override is removed and its handler disconnected. A
+    failure is reported like a teardown error and doesn't stop the others. The flag makes a second release a no-op.
+  - **Backstop.** Each root keeps the set of ghosts with a non-empty ledger, which its own teardown drains.
+
+#### 3.4.6 A rebind is an ownership reset (R4)
+
+A cell's root renders a different item on the same tree (A→B with `ReuseItemTrees`, or a recycled cell rebound).
+**Before any equality check** of the rebind commit:
+
+1. The root's **binding epoch** moves on.
+2. Every generation in the root's subtree is cancelled: Reactor's own (`Cancelled`) **and** the app's, through
+   `CancelAnimations()`-equivalent aborts of the four handles on each Controls view. Pending enters are dropped. Ghosts
+   are finalized (E6).
+3. **Force-establish all four channels on every retained host (F2)**, whatever its Reactor animation history.
+   Animations the app started through a ref leave no Reactor trace, so history can't decide.
+   - **Controls views.** For each channel, the commit writes B's applied value even if it equals the previous applied
+     value: `SetValue`, or `ClearValue` when unset; both translation axes. A `SetValue` equal to the current native
+     value is a no-op in MAUI, so this costs a comparison when nothing drifted.
+   - **Direct views.** Overrides are removed (P2), and each channel is remapped once if it had an override or differs
+     from its declared field.
+   - **Which hosts.** Hosts the rebind mounts fresh are already established by their mount; every retained host is
+     force-established.
+
+Then B is applied **immediately**:
+
+- no implicit animation in the commit;
+- no enters for nodes the rebind mounts, nested mounts included;
+- no exits for nodes it removes.
+
+Callbacks from the old epoch, arriving late (posted completions, watchdog expiries), are stale.
+
+#### 3.4.7 Errors (R5)
+
+- **Guarded points.** Every Reactor-supplied delegate MAUI calls is wrapped: the step (curve evaluation,
+  interpolation, write), the final write, `finished`, the `HandlerChanged` start, and the drain. So is every call
+  Reactor makes into MAUI: `Animate` (which inside runs the abort of the previous key, `callback(0)` and
+  `Tweener.Start`), `AbortAnimation`, and `CancelAnimations` for a rebind.
+- **On an exception:**
+  1. The generation settles `Failed`. If the view is live and the failure wasn't in the write itself, the target is
+     written once, guarded.
+  2. Aborting the MAUI animation is queued (R-1).
+  3. The exception is queued for the error boundaries.
+  4. **After MAUI's callback unwinds**, the drain posts `HandleChildError(host)`. A ghost reports to its parent host;
+     a finalized node reports to its former parent, or to the root's `UnhandledException`.
+- **Reporting that itself throws** (a boundary's handler, `UnhandledException`) is caught and traced
+  (`System.Diagnostics.Trace`), as `ReleaseRemoved` does (`ReactorRoot.cs` 994–1006). Nothing propagates into
+  `CADisplayLink` or `ValueAnimator` ⟨C14⟩.
+- **Non-finite curve output** (a `MauiEaseCurve` function returning NaN or ∞) is a `Failed` generation.
+
+#### 3.4.8 `WithAnimation` and `WithAnimationAsync` batches (R6)
+
+- **B1. Scopes.**
+  - `WithAnimation(curve, action)` pushes `(scopeId, curve, waiter?)` onto a `[ThreadStatic]` stack.
+  - `WithAnimationAsync` creates the waiter **before** `action` runs: a `TaskCompletionSource` with
+    `RunContinuationsAsynchronously`, never faulted or cancelled, and separate from every MAUI `Task<bool>` (Reactor
+    never awaits MAUI's tasks).
+- **B2. Capture.** `MarkDirty` (`ReactorRoot.cs` 236–248) captures the stack on the **calling** thread, **before** its
+  early returns for unmounted or already-dirty nodes and before posting across threads:
+  - the innermost scope's curve, as the root's pending curve (last writer wins, WinUI's rule);
+  - **every** waiter on the stack, outer ones included.
+
+  Each waiter **registers the root synchronously, under the waiter's own `Lock`**, as a contribution in state
+  `Captured`. This happens on the capturing thread, before `MarkDirty` returns or posts, so the association is visible
+  before the scope closes. An already-dirty node still associates its waiters.
+- **B3. Commit registration.** The root's next commit takes the pending curve and its `Captured` contributions. Every
+  operation the commit creates (implicit, enter, exit; §3.4.2) registers its manifest with each contribution. When the
+  commit ends, after every start has returned and every operation is sealed, each contribution becomes `Registered`.
+  Scopes captured before one commit share it, and settle together.
+- **B4. Completion: sealed, then per root (F3).** A waiter has a scope state, `Open` while `action` runs and `Closed`
+  once the scope is popped. Each root it captured has a contribution, `Captured → Registered → Settled`.
+  - **A contribution settles** when its root's commit has registered **and** every operation it registered has
+    completed, for any reason. A retarget settles the old generation as `Superseded`, so a contribution doesn't wait for
+    a successor.
+  - **"At once" settles one root's contribution, not the waiter:** the root unmounts before committing; its commit
+    fails before starting any tween (the error goes to the boundaries); the commit starts nothing; reduced motion makes
+    every operation complete inside its starts.
+  - **The waiter completes**, exactly once, when it is `Closed` **and** every contribution has `Settled`. That is
+    checked under the waiter's lock whenever the scope closes or a contribution settles, so a contribution registered
+    from another thread before `Closed` is always counted.
+  - **A waiter that captured no root** completes when the scope closes. Continuations run asynchronously.
+  - **A root A that commits and settles while `action` is still running** doesn't complete the waiter; a root B
+    captured later in the same action is waited for.
+- **B5. Nesting and multiple roots.** An inner `WithAnimation(null, …)` replaces the curve (no ambient) but keeps the
+  outer waiters. One waiter can span several roots.
+
+#### 3.4.9 Curves and springs (R7)
+
+All of these are MAUI-side, internal and pure; the factories in the core stay unchanged and unvalidated (WinUI's
+behaviour). Validation happens when a curve is turned into a time function, and a curve that fails it is
+**immediate**: no tween, the target written, one report per curve value.
+
+- **Linear and Ease.** The duration must be finite and greater than 0, or the curve is immediate. Durations are capped
+  at 10 s (with a report). Bézier control points must be finite. `X1` and `X2` are clamped to [0, 1] (with a report),
+  so *x* is monotonic. *x(s) = t* is solved by Newton's method with a bisection fallback, to 1e-7.
+- **Conversion to MAUI's length (every curve).** MAUI's `length` is a `uint` of milliseconds, and the Tweener divides
+  by it (`Tweener.cs` 124). A length of 0 would make the first progress 0/0, which is NaN. So:
+  `lengthMs = (uint)Math.Clamp(Math.Ceiling(seconds × 1000), 1, capMs)`, computed in `double` after checking that
+  `seconds` is finite.
+  - `Math.Ceiling` never shortens a curve.
+  - The time function is evaluated at `t × lengthMs / 1000` seconds, so the rounding stretches nothing.
+- **`MauiEaseCurve`.** The duration rules above; non-finite output is `Failed` (§3.4.7).
+- **Springs.** ζ must be finite and ≥ 0, and `Period` finite and > 0, or the curve is immediate. The natural frequency
+  is ω₀ = 2π / `Period`, and the response is r(t) for x'' + 2ζω₀x' + ω₀²x = ω₀²:
+  - **Underdamped** (ζ < 1 − 10⁻⁶): r = 1 − e^(−ζω₀t)(cos ω_d t + (ζω₀/ω_d) sin ω_d t).
+  - **Critical** (|ζ − 1| ≤ 10⁻⁶): r = 1 − (1 + ω₀t)e^(−ω₀t). This branch avoids the cancellation in the general
+    form near ζ = 1.
+  - **Overdamped**: two real poles, evaluated in the form that keeps the slow pole's term exact.
+- **The bounded tail: a 3 s cap on every spring (F6).**
+  - **The length.** It is the time at which the envelope, |1 − r| including its oscillation bound, stays under 0.1% of
+    the distance. It is computed in `double`; a non-finite or overflowing value counts as unbounded.
+  - **The cap.** **Every** spring's length is capped at **3 s** before conversion to `uint` milliseconds (`capMs` =
+    3000). A spring is capped when its period is so long that it barely moves, or its damping is so small or so large
+    that it settles slowly. ζ = 0 is always capped.
+  - **The end.** Reactor writes the exact target.
+  - **The residual.** |1 − r(lengthMs/1000)| is computed for every spring and kept in the curve's diagnostics. It is
+    reported once per curve value when above 0.5%. A capped spring that hardly moves (a huge `Period`) reports a
+    residual near 1: it is effectively a jump at 3 s, and the report says so.
+  - **Short springs.** A spring that settles in under 1 ms gets `lengthMs` = 1: one tick, then the target.
+- **No normalization.** The trajectory is r(t), not r(t)/r(T): dividing by a near-zero endpoint (a truncated undamped
+  spring) would explode.
+- **Overshoot** is kept, except that opacity is clamped to [0, 1] on both registries.
+- **WinUI equivalence is explicitly unproven.** That ω₀ = 2π/`Period` matches the compositor's spring is a hypothesis,
+  measured in 4g on Windows (§3.10).
+
+#### 3.4.10 Other rules
+
+- **Theme switches mid-tween.** Patches of other properties land in MAUI's frame. A tween catches up on its next tick,
+  since time is wall-clock ⟨C2, C13⟩.
+- **Reduced motion** follows MAUI's ticker (S10). WinUI is unchanged.
+- **Ref animations** work on Controls views only (`FadeToAsync` takes a `VisualElement`). A Controls ref type renders a
+  Controls view on the direct registry (spec 070 §2.5). They are never reported, and S7–S9 and R-4 govern them.
+- **Threading.** Everything runs on the root's thread, except B2's capture, which runs on the caller's thread.
+- **Cost.** A host without animations pays two null reads (`AnimationConfig`, `ElementTransition`), a null
+  `ChannelState`, and a process-wide "any ambient" flag. A tween allocates its state and closures at start, and
+  nothing per tick in Reactor's code ⟨C12⟩.
+
+### 3.5 Both registries
+
+- **Nothing forces Controls.** `AnimationConfig` and `ElementTransition` never force a Controls view (`NeedsControls`,
+  `ViewElement.cs` 97–102, is unchanged). Eligibility (§2.11) is unaffected.
+- **Controls.** Tweens run on the `VisualElement` under MAUI's handles (D2), and interoperate with ref animations
+  (S7–S9).
+- **Direct.** Tweens run on a Reactor token with the window's manager. Presentation is owned per generation (§3.4.4),
+  and MAUI's handlers map `IView` values as today ⟨C7⟩.
+- **Bridges.** A direct ghost in a Controls layout keeps its bridge until finalization, and its transparency is
+  written through the bridge (E9).
+- **Ref animations** need a Controls view on either registry.
+
+### 3.6 Census and inventory (R11)
+
+- **Inventory.** `ViewModifiers.AnimationConfig` and `ElementTransition` are classified "not look: animation
+  configuration" (`LookInventoryTests`' `NotLook`).
+- **The property matrix.** For each of the four channels, an animated step on both registries:
+  - set under `.Animate`;
+  - updated mid-tween;
+  - an equal render mid-tween (zero **attempted** writes);
+  - cleared mid-tween (immediate, override removed);
+  - a one-axis update and a one-axis clear for translation (D4);
+  - a themed or styled change (animated only with the host's own configuration).
+- **Covered-by claims, each with mutants from §3.7:** `AnimationConfig` (§3.4.2), `ElementTransition` (§3.4.5), and
+  `AnimationScope` (§3.4.8).
+- **Spec 068's Animations row becomes 🟡 partial:** implicit, enter and exit, and explicit with batches, on both
+  registries.
+  - **Unsupported** (listed in the row and the README): stagger; keyframes; layout animation (WinUI's implicit `Offset`
+    on layout moves, `.LayoutAnimation`); spring velocity preservation on retarget; `InteractionStates`;
+    `ScrollLinked`; `ConnectedAnimation`; `CenterPoint` and anchors; color, size and margin animation; slides longer
+    than WinUI's fixed 40 units; exits in single-child or slotted hosts.
+  - **Limits:** the R-4 guarantee boundary; ghosts frozen in look; 120 Hz smoothness unclaimed unless C1 measured it.
+
+### 3.7 Tests
+
+**Conventions.**
+
+- Each oracle names the mutation that must turn it red. Every zero-count oracle has a positive control in the same
+  test.
+- Oracles name which counter they constrain (R10): **attempted writes**, **mapper invocations** or **presentation
+  changes**. They never use `PropertyChanged` as a write count.
+
+**The headless harness (R10)**, in `tests/Reactor.Maui.Tests`:
+
+- **`ManualAnimationManager : IAnimationManager`**: `Add` and `Remove` keep a list. `Advance(ms)` calls the public
+  `Animation.Tick(ms)` on each animation, then removes the finished ones (as `AnimationManager.OnFire`, 87–113). Its
+  `ManualTicker : ITicker` exposes `SystemEnabled` and `IsRunning`. This drives the **production** path,
+  `AnimationExtensions.Animate` → `Tweener` → `TweenerAnimation`, deterministically.
+- **Force-finishing.** A runtime switch to disabled uses MAUI's real `AnimationManager` with a fake ticker, so MAUI's
+  own internal `ForceFinish` runs (time-insensitive).
+- **Dispatching.** `TestDispatcher` serves `DoAction` (`AnimationExtensions.cs` 390–398).
+- **Turn boundaries.** The harness records write order **per turn** (a turn ends when the test dispatcher drains), so a
+  same-turn write can be told from a next-turn one.
+
+**Headless: the ownership machine.**
+
+| Test | Oracle | Mutation |
+|---|---|---|
+| Change animates; mount doesn't | the mount: 1 attempted write and no generation; a change: a generation starting at `from`, then the curve's values per tick, final = target | animate mounts; write the target directly |
+| Filter | `.Animate(c, Opacity)`: a scale change is immediate (1 write); an opacity change tweens | ignore `Properties` |
+| Equal render mid-tween | 0 attempted writes to the channel during ten renders (positive: a changed target retargets) | direct views compare the presentation; the handler re-writes |
+| **Redundant writes** | a 300 ms tween at a fixed 16 ms tick: attempted writes = ticks whose value changed + 1 final; completion writes nothing more when the presentation is already the target | write every tick, unchanged values included; write the target again at completion |
+| **A one-frame flash** | Controls: within the start's turn, the write order is [target (handler), `from` (driver)], and no turn boundary falls between them; direct: the override is set before the handler's remap, so the first mapping reads `from` | the driver's start posted to the next turn; the override set after the remap |
+| Retarget | `Superseded` without a final write; the new generation's first value = the presentation | restart from the old `from`; write the old target |
+| Clear, immediate change | `Cancelled`; the override removed **before** the mapping (the mapping log reads the declared value); a stale tick writes nothing | remove the override after mapping; keep ticking |
+| Configuration removed | the running tween finishes at its target; the next change is immediate | abort on removal |
+| Translation axes (D4) | X changes mid two-axis tween: one new generation, Y still heading to its target; X cleared mid-tween: X written as cleared before mapping, Y tweens alone; both cleared: immediate | snap Y; animate the cleared axis |
+| Ambient and configuration | ambient over configuration; `null` keeps `.Animate`; passes ignore the ambient | configuration over ambient; null suppresses all; passes consume the ambient |
+| Reasons | for each reason, its settlement and the presentation it leaves (table in §3.4.2), on the real Tweener path, including an app `AbortAnimation` (`AppTookOver`) and an app same-handle start (S7, S8) | collapse `AppTookOver` into `Completed`; write on an abort |
+| Start barrier | `SystemEnabled` false: the generation settles during `Animate` and is processed after it returns; a stale `finished` invoked inside `Animate` doesn't settle the new generation | process the settlement inside MAUI's stack; settle by handle instead of by generation |
+| **Compound reduced-motion completion (F3)** | `SystemEnabled` false; an exit `Fade + Slide + Scale` (three channels) and an enter of the same shape: each channel settles **inside** its own `Animate`. The operation doesn't complete after the first or second channel (the manifest lists three, the operation still `Open`). It completes exactly once, after the seal; the exit finalizes once, with the final values written. Positive control: the same shape with motion enabled completes at the last tick | register entries as they start (completes after channel 1); complete before sealing |
+| S9 | a declared change aborts the handle once (positive: an unchanged render, 0 aborts) | no abort; abort every render |
+| **C17 (a) blocked** | a final write whose transaction exit has a pending theme generation that retargets the same channel: the replacement starts **after** unwinding; MAUI's entry for the handle is the replacement's (`AnimationIsRunning` true), and it completes | drain inside the callback |
+| C17 (a) in app code | an orphan made by the test (the app's start inside our final callback): the watchdog settles at its deadline and reports once. Controls: **0 attempted writes**; direct: one write of the target (its override was still this generation's) | no watchdog; a Controls watchdog that writes |
+| **Watchdog vs a later app animation (F5)** | Controls: an orphaned Reactor generation on opacity; the app then starts `FadeToAsync(→0.2, 2 s)`, still running at the watchdog's deadline. At expiry: settled `Watchdog`, 0 attempted writes by Reactor, the app's animation unaborted and ending at 0.2 (the presentation sampled after the deadline follows the app's ticks). If the orphan was an exit channel, the ghost still finalizes once | the watchdog writes the target; aborts the handle; blocks finalization |
+| Exactly once | `finished` invoked twice for one generation (simulated): one settlement | no `settled` bit |
+| R-4 limit | an app `finished` that restarts once on cancellation: S9's abort ends after MAUI's second pass, and the declared value shows; the documented infinite case isn't run | — (a boundary, documented) |
+
+**Headless: direct presentation.**
+
+| Test | Oracle | Mutation |
+|---|---|---|
+| P1 retarget keeps it | no visible jump: the override's value is unchanged at the retarget | reset to declared |
+| P2 immediate | override gone before the mapping | after |
+| P3 own generation only | a stale completion leaves the newer generation's override | clear unconditionally |
+| P4 held | after a cancellation without a write, the presentation stays at the cancellation value until the next declared change | snap to declared |
+| G1 no layout | channel writes: 0 measure invalidations (counted, `DirectView.MeasureInvalidations`) | invalidate on a channel write |
+
+**Headless: exits.**
+
+| Test | Oracle | Mutation |
+|---|---|---|
+| Deferred cleanup | at exit start, the component's cleanup hasn't run, `ref.Current` is still the view, and the node isn't `Unmounted`; at finalization, the cleanup ran once and the ref is released | immediate logical unmount (r0) |
+| No reconciliation | the parent re-renders with changed props for the ghost: 0 updates to it; a `setState` inside it: 0 renders; a provider change: 0; a theme pass: 0 writes | update ghosts; honour `MarkDirty` |
+| Wrapper roots | a component rendering a group of three hosts (two with exits, one plain): the plain one is detached at once, the two remain; the cleanup runs after the **later** of the two completes | per-host finalization; keep the plain root |
+| No exit roots | a component whose roots have no exit: immediate, as today | — |
+| Completion order | two ghosts in one parent completing in one tick: one native sync, removals in start order, then finalization | sync per completion inside the callback |
+| Exactly-once finalization | completion after the parent's unmount: nothing (`Done`); a double completion: one finalization; the natives released once (counted) | rely on `Unmount`'s early return (finalization silently skipped); release twice |
+| Parent dies first | parent unmounted mid-exit: the ghost's cleanups ran exactly once, its natives released with the parent's | skip ghosts in the recursion |
+| **A mixed-root ghost whose parent dies late (F1)** | a component with three native roots: P (plain), X1 and X2 (exits). P is detached at exit start and X1's exit completes and is detached; then the parent unmounts while X2 still exits. Each of P, X1 and X2 is handed to `ReleaseNative` **exactly once** (a per-native counter), with handlers disconnected and overrides removed; X2 through the parent's own release, P and X1 through the ledger. `WeakReference`s to all three are collected after GC. Positive: without the parent's death, the ghost's own finalization releases the three once | release the ledger only at the ghost's own finalization (P and X1 leak); release through both paths (twice) |
+| **An exit's presentation held until detachment (F4)** | direct and Controls: an exit `Scale(0.5)` on view V completes, its detachment still queued (R-1); in the same tick, a rotation tween on V ticks, then V is arranged (a sibling's size changes). Before the drain, V's presented scale is still the exit's final value: on direct views its `IView.Scale` and the transform `UpdateTransformation` builds; on Controls views the property. Then the drain detaches V once | clear the exit override at completion (scale pops back to rest before removal) |
+| Returning key | re-add during the exit: a new node, the ghost stays at its slot, the keyed map never returns the ghost | revive the ghost |
+| Keyed moves | live siblings reversed around a ghost: the ghost's native never moves (the operation counter) | move the ghost |
+| Enter → exit | removed at 40% of its enter: the exit starts at the current presentation (opacity 0.4) | start from rest |
+| Exit channels vs others | an exit Fade with an enter Scale still running: the scale continues; finalization aborts it | freeze or snap the scale |
+| App takes over an exit channel | the ref's `FadeToAsync` on the ghost: the exit stops waiting for opacity, and finalization follows the other channels | wait forever |
+| Isolation (E9) | the writes for input, accessibility and the bridge are issued at exit start, on every exit root and bridge; focus inside the ghost is cleared (the platform port's stub records it) | the root only; skip bridges; keep focus |
+| Non-list hosts | `Border`, `ScrollView`: immediate | ghost them |
+| Errors | a throwing step: `Failed`, the boundary handling posted after unwinding (the queue is non-empty during the callback, and the handler runs after it); a throwing finalization: the ghost is out of the lists and released, and the error reported; a throwing reporter: traced, nothing propagates | handle inside MAUI's stack; leave the ghost |
+
+**Headless: rebinds, batches, curves.**
+
+| Test | Oracle | Mutation |
+|---|---|---|
+| Rebind, equal target | A→B, same declared opacity, tween mid-flight: cancelled, and the target **force-written** (1 attempted write) | equality skips the write (stale presentation) |
+| **App-only rebind, mid-animation (F2)** | a cell view with **no** Reactor animation configuration and no Reactor generation ever; the app's ref runs `FadeToAsync(→0.2, 1 s)` and `TranslateToAsync(40, 0)`; at half time, a rebind to B with the same declared values as A (opacity unset, translation unset): both app animations aborted, then all four channels established. Opacity and translation return to their default or the style's value, and scale and rotation are written too (attempted writes: 4 channels, 5 properties, on the retained host). Positive: the same rebind with no app animation leaves the native values unchanged (the writes equal the current values) | establish only channels with Reactor history (app drift survives); skip equal targets |
+| **App-only rebind, after completion (F2)** | as above, but the app's animations have completed (opacity 0.2 held, translation 40) before the rebind: after the rebind, opacity and translation show B's declared values | the same |
+| Rebind, app animation | an app `FadeToAsync` on a cell view: aborted at the rebind, B's value written | leave the app's animation running |
+| Rebind, nested mounts | B mounts children with `.Transition`: no enters; B removes children with exits: immediate | enter on a rebind |
+| Late old completion | an old-epoch completion after the rebind: no write | generation-only check |
+| Batch: dirty early return | `WithAnimationAsync` whose setter hits an already-dirty node: still associated, completes after that commit's tweens | capture after the early return |
+| Batch: nothing dirty | completes at once (the next turn: continuations are asynchronous) | hang |
+| Batch: coalescing, nesting, roots | two scopes, one commit: both complete together; nested: the outer waits for the inner's tweens; two roots: completes after both | first scope only; inner only |
+| **Batch: a root settles while the action runs (F3)** | a test dispatcher for a second window commits root A synchronously inside `action` (A's tweens reduced to zero length, so A settles at once); `action` then dirties root B. The waiter is incomplete after A settles and after the scope closes, and completes only after B's tweens settle | complete on the first root to settle; complete at scope close |
+| **Batch: cross-thread registration (F3)** | the setter runs on a background thread inside `action`; the post to the UI thread is delayed past the scope's close. The waiter doesn't complete at close (the contribution was registered under the lock before `MarkDirty` returned), and completes after the delayed commit's tweens | register on the UI thread when the post runs |
+| **Batch: one root unmounts, another animates (F3)** | the scope dirties roots A and B; A unmounts before committing (its contribution settles at once); B is still animating. The waiter is incomplete until B's operations complete | treat "at once" as completing the waiter |
+| Batch: failure, retarget | a commit throws: completes, doesn't fault; a later retarget: completes on `Superseded` | fault the task; wait for the successor |
+| Batch vs MAUI tasks | the Reactor task never awaits a MAUI `Task<bool>` (the API surface) and completes on the scheduler | chain MAUI's tasks |
+| Bézier | presets at 101 points against a high-precision reference solver; `X1`/`X2` outside [0, 1] clamped and reported; non-finite → immediate | linear; no clamp |
+| **Springs, independent oracles (F7)** | For ζ ∈ {0, 1e-4, 0.05, 0.5, 0.8, 1 − 1e-7, 1, 1 + 1e-7, 2, 20} and periods {0.01, 0.05, 1}, the closed form is compared with a reference trajectory, with a max error below 1e-5 over [0, length].<br>**The reference** is an **adaptive Dormand–Prince 5(4) integration** (relative tolerance 1e-12, absolute 1e-13, dense output). It is **convergence-checked**: each case is integrated again with tolerances ten times tighter, and the two references must agree within 1e-9 everywhere, or the case fails as an instrument failure, not a product failure.<br>The stiff case that defeated a fixed 0.05 ms RK4 step (ζ = 20, period 0.01: fast pole ≈ −2.5×10⁴ s⁻¹, where RK4's own error is ≈ 1.34e-5) must pass under the adaptive reference. Its fixed-step RK4 result is logged as the instrument's positive control: it must exceed 1e-5, proving the check can fail.<br>**Also:** ζ ≥ 1 is monotonic; ζ < 1 overshoot equals the analytic peak; the length matches the 0.1% envelope or the cap; the final write is the exact target; **no normalization** (ζ = 0 at the cap: values within [−1, 3]) | the general formula at ζ ≈ 1 (cancellation); normalize by r(T); no cap; a closed form perturbed by 1e-4 (must fail) |
+| Spring validation | NaN, ±∞, negative ζ, period ≤ 0: immediate, one report per curve | throw; animate with NaN |
+| **Spring lengths at the extremes (F6)** | For periods {1e-9, 1e-6, 1e-3, 10, 1e3, 1e6, `float.MaxValue`} × ζ {0, 1e-9, 1e-3, 1, 1e3, 1e6, `float.MaxValue`}, all finite:<br>• `lengthMs` is a `uint` in [1, 3000], with no overflow and no exception;<br>• it equals `Clamp(Ceiling(envelope seconds × 1000), 1, 3000)`;<br>• the Tweener's first progress is finite;<br>• capped cases record their residual, and report it when above 0.5%;<br>• a 1e6 s period reports a residual near 1 | cast without clamping (overflow, or 0 and NaN progress); cap only ζ = 0; round down |
+
+**Compatibility (R10).**
+
+| Check | Oracle |
+|---|---|
+| API index against the pre-move baseline | `skills/reactor.api.txt` and its plugin copy, regenerated after the move, are byte-identical to the files at the commit **before** the move (not regenerated against themselves) |
+| A precompiled old consumer | a test assembly **compiled against the pre-move `Reactor.dll`** and run, without rebuilding, against the new `Reactor.dll` + `Microsoft.UI.Reactor.Core.dll`. It exercises the records, `+` and `\|`, `with`, deconstruction, equality, a user record derived from `Transition`, `Curve.Ease(int, Easing)` and `Easing` presets, `AnimationConfig(…)` and `ElementTransition(…)` constructors, `.Animate`/`.Transition` calls, and `AnimationScope.WithAnimation`. No `TypeLoadException` or `MissingMethodException`; equal results |
+| Trimmed and AOT | a WinUI sample publishes trimmed and NativeAOT with no new warnings; the MAUI shipping gate (§2.14 premise 10) gains an animated view |
+| Analyzers | `AnimationScopeAsyncAnalyzer` still fires on `WithAnimation(…, async () => …)` (WinUI), and on the MAUI `AnimationScope` |
+| MAUI aliases | compile cases with the package's global usings: a port file using `Easing.CubicOut` with `FadeToAsync`, and `Curve.Ease(800, Easing.CubicOut)` (the extension resolves, else the `MauiCurves.Ease` fallback is what the docs use); `Transition.Fade` and `Edge.Left`, also inside a type that has a nested `Transition`; no CS0104 |
+
+**Device** (`AnimationFixtures.cs`, all four devices, `[controls]` and `[direct]`; waits accept only frames after the
+action).
+
+| Fixture | Oracle |
+|---|---|
+| `Animate_Channels` | per channel: C3's oracles (a), (b) and (c); monotonic for an ease; end = declared |
+| `Animate_RenderMidTween` | 10 renders: 0 attempted writes and 0 mapper invocations on the channel; presentation changes continue |
+| `Animate_Interop` | S7–S9 with real `FadeToAsync`; `CancelAnimations` |
+| `Transition_EnterExit` | enter at the first and a later mount: C3's (a), (b) and (c); exit in each list layout: siblings keep their frames, 1 native remove at finalization, cleanup after the exit; a mixed-root ghost's natives each released once (F1) |
+| `Ghost_Isolation` | C8: taps at the ghost and its descendants (bridged ones included) reach nothing; the proxies don't list the ghost; VoiceOver and TalkBack (recorded once by hand per device) skip it; a **focused `Entry` inside the ghost** loses focus and the keyboard at exit start; a **returning-key replacement** beside the ghost is listed, focusable and tappable |
+| `Geometry_Presented` | C16's cases, both registries |
+| `Transition_TornDown` | C9's removals: no exception, natives collected once, ticker stopped |
+| `Animation_Cells` | C10: no tween survives a retirement or rebind; equal-target rebinds show B's value, including after **app-only** `FadeToAsync`/`TranslateToAsync` through a cell ref, both mid-animation and after completion (F2) |
+| `Animation_ReducedMotion` | C11's toggles |
+| `Animation_ThemeMidTween` | C13 |
+| `Animation_Ports` | §3.3's mappings against the plain-MAUI sequences within one frame |
+
+### 3.8 Gate
+
+Hard premises, characterized first in the implementation. If one fails on a device, stop and report.
+
+1. **The rate is decided by measurement.** C1 has recorded the Mac's panel (refresh rate, ProMotion or not) and the
+   link rates. The rate is the one D3 picks, and no 120 Hz smoothness is claimed without measuring it.
+2. **Starts (F8).** For each channel and for enters, on all four devices and both registries, with the sampler's
+   ordering validated first:
+   - C3 (a): no target flash;
+   - C3 (b): the synchronous start write is `from` at the end of its turn;
+   - C3 (c): every sampled frame matches the tick progression.
+
+   That the first frame shows exactly `from` isn't a premise.
+3. **Ownership.** On all four devices:
+   - S7–S9 hold;
+   - zero attempted writes to a tweening channel from renders, patches and theme switches;
+   - a declared change's value shows at the end, within R-4's boundary;
+   - C17's hazards are reproduced in plain MAUI and don't occur through Reactor.
+4. **Exits always end, exactly once.** For every E6 cause, every C9 removal, every C11 toggle (a runtime switch
+   mid-exit included), and every reason of §3.4.2:
+   - each ghost is finalized once;
+   - each native is released once, including natives already detached through the ledger (E12) when an ancestor dies
+     first;
+   - cleanups run once, after the exit (deferred, as in WinUI);
+   - nothing is left in node lists, native lists or memory.
+5. **Ghost isolation.** `Ghost_Isolation` passes on all four devices, with VoiceOver and TalkBack recorded.
+6. **Geometry.** C16's cases pass on both registries.
+7. **Reduced motion.** Reactor completes where MAUI completes, on each platform's toggles.
+8. **Performance.** Paired and calibrated as §2.14 premise 6 (rule 1, the injected-overhead and baseline-vs-baseline
+   controls). The budgets are **fixed now, before measuring**, and each is set independently:
+   - **Unanimated tree:** every metric within tolerance of the 4d-1 head.
+   - **Per tick:** Reactor ≤ 1.2× plain `FadeToAsync` over the same views and channels at 1, 10, 100 and 300 tweens,
+     with 0 bytes allocated per tick in Reactor's code.
+   - **A fling with enter fades** (200 items, a 3 s fling, both registries): frames longer than 1.5× nominal ≤ 2 per
+     second more than the same fling without animations, and none longer than 50 ms.
+   - **Cell rebind or retirement with animations in flight**, on the slowest device, on top of the rebind's own cost
+     (F9). Each line is gated separately:
+     - per animated host: a median ≤ 25 µs, and **p95 ≤ 50 µs** (2× the median budget);
+     - **per cell**, everything added in total, including F2's force-establishing of every retained host: median
+       ≤ 0.25 ms and p95 ≤ 0.5 ms, for the benchmark's cell (12 hosts, 4 of them animated);
+     - **an unanimated cell's rebind** (force-establish only) within tolerance of the 4d-1 head.
+   - **Reported, not gated:** rebind and retirement latency at p50, p95 and p99, and the maximum, per device and
+     registry.
+9. **WinUI unchanged.** Every §3.7 compatibility check, `Reactor.Tests` (with `NeutralCoreBoundaryTests`) and the
+   WinUI selftests on the CI runner, and the docs topic recompiled to identical output.
+
+Then:
+
+- full device suites on all four devices;
+- Release builds of `Reactor.Maui.slnx` and `Reactor.slnx` with no warnings;
+- the mutants above;
+- the census;
+- spec 068's row as 🟡, with the unsupported list;
+- the README.
+
+### 3.9 Decisions to review
+
+1. **Move the neutral records to the core**, checked against the pre-move index baseline and an old binary.
+2. **One `AnimationScope` per renderer**, both with WinUI's full name.
+3. **MAUI's Tweener as the one driver, with linear easing and Reactor's guarded evaluation** (D2, R5). It runs under
+   MAUI's handle names on Controls views. Rejected:
+   - a core `Animation` (no `finished` under force-finish);
+   - Reactor's own ticker (a second clock, and reduced motion reimplemented);
+   - private handles (Reactor and the app fighting every tick).
+4. **A per-channel ownership machine** with generations, a start barrier, explicit reasons, compound operations,
+   exactly-once settlement, a post-unwind drain and a watchdog (R2).
+5. **"A declared change wins" within R-4's boundary.** Reactor aborts once per change and never loops.
+6. **Exits match WinUI's deferral** (R1): an `Exiting` state with no reconciliation and no input. Cleanup runs at
+   finalization through a dedicated path. Wrapper nodes exit as a unit, and plain roots are detached at once.
+7. **Ghost isolation in 4d-2** (R8): input, accessibility and focus across bridges and descendants.
+8. **Presentation owned per generation**, and the geometry contract (R3).
+9. **A rebind resets ownership** and force-writes B (R4).
+10. **`WithAnimationAsync` batches** with waiters registered before the dirty-state early return, and never faulting
+    (R6).
+11. **Springs validated, with a capped tail and no normalization.** WinUI equivalence unproven until 4g (R7).
+12. **Rate from C1** (R9).
+13. **The filter is honoured, and the ambient curve beats an explicit one for transitions**, matching WinUI's code
+    where it is deliberate (§3.10 records the mismatches with spec 014).
+14. **`MauiEaseCurve`**, and aliases rather than a namespace import.
+15. **Animations ship as partial** (R11).
+16. **Revision 2 (F1–F9):**
+    - a detached ledger per ghost, released exactly once by its own finalization or by an ancestor's teardown;
+    - force-establishing all four channels on every retained host at a rebind;
+    - an operation manifest and seal, and waiters that complete per root once closed and registered;
+    - the exit presentation kept until detachment;
+    - a watchdog that writes only when ownership is proven;
+    - a 3 s cap on every spring, with ceiling rounding to `uint` milliseconds (at least 1);
+    - a convergence-checked adaptive spring reference;
+    - C3 split into the start write and the frame-against-tick oracles;
+    - tail and per-cell rebind budgets.
+
+### 3.10 Open questions
+
+- **WinUI against spec 014.** Three points get a WinUI selftest on CI; WinUI doesn't change in 4d-2:
+  - the filter on modifier writes;
+  - the transition curve priority;
+  - `WithAnimationAsync` completing before the render.
+- **The spring `Period`'s meaning on the compositor** (4g).
+- **The watchdog's grace**, `max(length, 500 ms)`: enough under main-thread stalls (C2's 200 ms stall)?
+- **A Controls generation the watchdog settles** leaves its presentation wherever MAUI left it (F5). Is a report
+  enough, or should the next unchanged render re-establish the channel the way a rebind does?
+- **R-1's eight drains.** Is a queue still busy after eight drains a sign of app code to report, or should it be
+  posted?
+- **A returning-key replacement during an exit**: should it take accessibility focus if the ghost had it? Proposed:
+  no; the platform decides.
+- **MAUI issues to file:**
+  - C17 (a), the orphan and the double `finished`;
+  - C17 (b), the abort loop;
+  - `TaskCompletionSource` continuations running inline in animation callbacks;
+  - the core `Animation`'s missing `Finished` on force-finish.
+- **BaristaNotes and eShop** censuses.
+
+### 3.11 Out of scope
+
+- **WinUI features:** `Stagger`, `Keyframes`, `InteractionStates` (4e), `ScrollLinked`, `LayoutAnimation` and layout
+  moves, `ConnectedAnimation`, the XAML implicit transitions, spec 042's `Animations.Animate(AnimationKind)`.
+- **Other channels and calls:** color, size and margin animation; anchors and `CenterPoint`; `RotationX/Y` and
+  `ScaleX/Y`; `LayoutTo`.
+- **Motion:** velocity preservation; long slides; page and navigation transitions; gesture-driven animation; a
+  storyboard type.
+- **Windows (4g):** the same driver over MAUI's Windows ticker.
