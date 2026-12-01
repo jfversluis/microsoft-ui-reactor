@@ -933,6 +933,64 @@ disagrees with itself, Reactor reports it once: a `UserAppTheme` set while a the
 or a window whose platform appearance differs from the announced theme (as on iOS when returning to
 `Unspecified` after the system theme changed while the app forced one).
 
+## Animations
+
+**Implicit animations.** `.Animate(curve)` animates later changes of a view's opacity, translation, scale and
+rotation. The first render writes the values at once; each later change animates from what the view shows, so a
+change in the middle of an animation turns smoothly toward the new value. Clearing a value is immediate, and
+`.Animate(curve, AnimateProperty.Opacity)` limits it to the channels you name (`Offset` is translation):
+
+```csharp
+Label("Saved").Opacity(saved ? 1 : 0).Animate(Curve.Ease(250))
+Border(panel).Translation(open ? 0 : 320, 0).Animate(Curve.Ease(800, Easing.CubicOut), AnimateProperty.Offset)
+Label("▲").Rotation(angle).Animate(Curve.Spring(dampingRatio: 0.5f, period: 0.3f))
+```
+
+`Curve.Ease(ms, Easing.CubicOut)` takes MAUI's `Easing` (the one your MAUI usings import); `Curve.Linear(ms)` and
+`Curve.Ease(ms)` and the Bézier presets in `Microsoft.UI.Reactor.Animation.Easing` work too. `Curve.Spring` is a
+damped spring that ends exactly at the target; its tail is capped at 3 s. A curve that can't run (a non-finite or
+negative duration or spring) writes the value at once and is reported once.
+
+**Enter and exit.** `.Transition(transition, curve)` plays the enter side when the view mounts, and the exit side
+when it is removed from a layout with a list of children (`VStack`, `HStack`, `Grid`, `FlexLayout`,
+`AbsoluteLayout`). `Transition.Fade`, `Transition.Slide(Edge.Bottom)` (40 units) and
+`Transition.Scale(0.85f)` combine with `+`; `Transition.Enter(…)`, `Transition.Exit(…)` and `enter | exit` pick
+sides. While a view exits it keeps its place, takes no input, loses focus, is hidden from assistive technology and
+isn't re-rendered; its component's cleanup runs once the exit has finished, as on WinUI. A view removed from a
+single-child host (`Border`, `ScrollView`, a page) leaves at once.
+
+```csharp
+VStack(items.Select(item => Label(item.Title).WithKey(item.Id)
+    .Transition(Transition.Fade + Transition.Slide(Edge.Left), Curve.Ease(300))))
+```
+
+A list cell rebound to another item plays no enters or exits and stops its running animations, then shows the new
+item's values.
+
+**Scoped animations.** `AnimationScope.WithAnimation(curve, () => …)` animates every channel change the state
+changes inside it cause, with the scope's curve (it wins over `.Animate`; `null` keeps each view's own).
+`await AnimationScope.WithAnimationAsync(curve, () => …)` completes when those animations have finished, on every
+Reactor root they touched. It never faults. A theme change never takes a scope's curve.
+
+```csharp
+await AnimationScope.WithAnimationAsync(Curve.Ease(200), () => setOpacity(0));
+setStep(next);
+```
+
+The action runs synchronously: a change after an `await` inside it isn't in the scope.
+
+**With MAUI's own animations.** Reactor drives its animations with MAUI's animation manager, under the handle names
+of `FadeToAsync`, `TranslateToAsync`, `ScaleToAsync` and `RotateToAsync`, so calls through a ref keep working: an
+app animation started on a channel takes it over from Reactor, and a declared change of that channel stops the app's
+animation and shows the declared value. On direct views the animation changes only what's drawn: no layout pass.
+
+**Reduced motion.** With the platform's animations off (iOS Reduce Motion, Android's animator duration scale at 0),
+changes land at once and exits finish at once, as MAUI's own animations do.
+
+**Not supported yet:** staggered and keyframe animations, interaction states, scroll-linked and layout animations,
+connected animations, animating colors, sizes or margins, anchors and `CenterPoint`, `RotationX`/`RotationY` and
+`ScaleX`/`ScaleY`, page transitions, and Windows (spec 071 §3.11).
+
 ## Hot reload
 
 Reactor registers a .NET Hot Reload handler: after an edit is applied, every live Reactor tree
