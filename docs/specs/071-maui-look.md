@@ -4128,7 +4128,7 @@ What the device runs showed, beyond the passes:
 Measured with `REACTOR_BENCH_MODE=anim` (`AnimBench.cs`, Release) and gated by `paired.py --anim` against the budgets
 §3.8 fixed before measuring, under 4d-1's protocol: rule 1 (a metric fails only if it misses in two runs of the same
 instrument), in-process controls, and the measurement-change rule. Runs: Mac Catalyst `mac2`–`mac4`, iPhone
-`iphone`/`iphone2`, Android `android`/`android2`, iPad `ipad`/`ipad2` (`~/.cache/devruns/4d2/bench`). Nothing else ran
+`iphone`/`iphone2`, Android `android`–`android3`, iPad `ipad`/`ipad2` (`~/.cache/devruns/4d2/bench`). Nothing else ran
 during a benchmark.
 
 **Measurement changes** (each applied to every arm, each fixing a defect a control showed):
@@ -4145,11 +4145,18 @@ during a benchmark.
 | Per tick ≤ 1.2× `FadeToAsync` (1, 10, 100, 300 tweens) | 0.58–1.18×; one single miss (1.32×, Controls at 100 tweens), not repeated | 0.71–1.05× | 0.88–1.09×; one single miss (1.26×), not repeated | 0.72–1.19× | **pass** |
 | 0 bytes per tick in Reactor's code | Controls bytes per fire equal MAUI's (direct: fewer); headless `ATick_AllocatesNoMoreThanMauisOwnAnimation` (mutant T1 killed) | equal | equal | equal ±0.3% | **pass** |
 | Fling with enter fades: ≤ 2 long frames/s more | −0.67 to +0.67 /s | −0.33 to +0.33 | 0 to +0.67 | 0 to +0.33 | **pass** |
-| … and no frame > 50 ms | with enter fades 40–75 ms; **the fling alone 39–61 ms** | 278–323; alone 289–332 | 302–405; alone 322–374 | 50–83; alone 33–67 | **not passed**: the control (the same fling without animations) exceeds 50 ms on every target; Android's Controls registry had one 83 ms frame in one of ten runs |
-| Cell rebind, 4 tweens in flight: per cell ≤ 0.25 ms p50, ≤ 0.5 ms p95 | +0.19–0.22 ms p50, ≤ 0.36 ms p95 (final instrument) | within noise (−0.4 to +0.08 ms) | within noise (in flight faster) | +0.10 ms p50 (first instrument) | **pass** where resolved |
-| … per animated host ≤ 25 µs p50, ≤ 50 µs p95 | 47–54 µs p50 (both runs) | not resolvable | not resolvable | 24 µs p50, 36 µs p95 | **not passed on Mac**: MAUI's own abort of 4 running animations costs 188–196 µs p50 there (47–49 µs per host), above the budget on its own |
-| Cell retirement, 4 tweens in flight | −0.12 to +0.05 ms per cell | within noise | within noise | +0.11 ms per cell, 27 µs per host p50 (first instrument only) | **pass on Mac**; elsewhere see below |
-| Unanimated cell rebind (force-establish only) within max(3%, 2 s) of its plain render | +1.9 to +4.2% (one single miss) | −0.7 to +7.0% | +0.4 to +2.8% | Controls **+20.0% and +22.5%** (≈ 85 µs on a 380 µs cell); direct −4 to −0.4% | **not passed on Android Controls**: F2's force-establishing (four handles aborted and five properties written per Controls host) |
+| … and no frame > 50 ms | with enter fades 40–75 ms; **the fling alone 39–61 ms** | 278–323; alone 289–332 | 302–405; alone 322–374 | 33–67 (one 83 ms frame in the first run, not repeated); alone 33–67 | **not passed on the Apple targets**, where the control (the same fling without animations) exceeds 50 ms too; Android passes by rule 1 |
+| Cell rebind, 4 tweens in flight: per cell ≤ 0.25 ms p50, ≤ 0.5 ms p95 | +0.19–0.22 ms p50, ≤ 0.36 ms p95 (final instrument) | within noise (−0.4 to +0.08 ms) | within noise (in flight faster) | in flight 0.2–0.3 ms *faster* than idle (final instrument) | **pass** (Mac resolved; elsewhere no added cost resolved) |
+| … per animated host ≤ 25 µs p50, ≤ 50 µs p95 | 47–54 µs p50 (both runs) | not resolvable | not resolvable | no added cost resolved (24 µs p50 in the first, asymmetric instrument) | **not passed on Mac**: MAUI's own abort of 4 running animations costs 188–196 µs p50 there (47–49 µs per host), above the budget on its own |
+| Cell retirement, 4 tweens in flight | −0.12 to +0.05 ms per cell | within noise | within noise | in flight 0.3 ms faster than idle (final instrument) | **pass** where resolved |
+| Unanimated cell rebind (force-establish only) within max(3%, 2 s) of its plain render | +1.9 to +4.2% (one single miss) | −0.7 to +7.0% | +0.4 to +2.8% | Controls **+20.0%, +22.5%, +13.7%** (50–85 µs on a 380–440 µs cell); direct −4.0 to +0.5% | **not passed on Android Controls**: F2's force-establishing (four handles aborted and five properties written per Controls host) |
+
+**The unanimated tree against the 4d-1 head** (`paired.py maccatalyst --baseline <8b3bfd65>`, nine quadruplets after
+two warm-ups, the default renderers benchmark): run 1 — the candidate passes every metric (render, layout and
+allocations, four scenarios, both registries; the largest effects +12.0% on UpdateOne/direct/render against a 31.1%
+tolerance and −3.1% on UpdateAll/controls/render); the injected arm X fails adequately on every metric it can reach;
+the baseline-vs-baseline control misses UpdateOne/direct (layout and render), so under rule 1 the leg ran once more
+(below). ⟨PAIRED-RUN-2⟩
 
 On the simulators the cell legs are not resolvable at the budgets' scale: a cell's rebind costs 5–6 ms there with
 ±2 ms of variation between arms that do the same work. Headless, on MAUI's real Tweener, Reactor's own rebind with four
@@ -4162,8 +4169,8 @@ rebinds each).
    selftests, `dotnet build Reactor.slnx -c Release`, the docs topic recompiled by `Reactor.DocPipeline`, and the
    trimmed and NativeAOT WinUI sample publish.
 2. **Premise 8's misses**, recorded rather than re-budgeted:
-   - the fling's 50 ms ceiling, which the same fling without animations exceeds on every target (an absolute ceiling
-     can't be met on this shared host); the relative budget passes everywhere;
+   - the fling's 50 ms ceiling on the Apple targets, which the same fling without animations exceeds there too (an
+     absolute ceiling can't be met on this shared host); the relative budget passes everywhere;
    - Mac Catalyst's per-animated-host rebind budget (25 µs), below MAUI's own cost of stopping a running animation
      there (≈ 47 µs per host);
    - Android Controls' unanimated rebind (+20%, ≈ 85 µs per 12-host cell): F2's force-establishing (four handle aborts
