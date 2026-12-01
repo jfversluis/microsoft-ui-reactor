@@ -704,6 +704,39 @@ public sealed class AnimationOwnershipTests
         Assert.Equal(0.5, x.Scale, 9);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ATick_AllocatesNoMoreThanMauisOwnAnimation(bool direct)
+    {
+        using var h = new AnimationHarness(direct);
+        h.Render(VStack(Label("x").AutomationId("x").Opacity(1).Animate(Curve.Linear(4000))));
+        var x = h.Find<IView>("x");
+        var y = new Microsoft.Maui.Controls.Label();
+        // The harness's recorders allocate; switch them off while measuring.
+        AnimationDriver.Written = null;
+        Microsoft.UI.Reactor.Maui.Handlers.Props.Written = null;
+        DirectView.Written = null;
+        long Ticks()
+        {
+            h.Manager.Advance(16);
+            var before = GC.GetAllocatedBytesForCurrentThread();
+            for (var i = 0; i < 50; i++) h.Manager.Advance(16);
+            return GC.GetAllocatedBytesForCurrentThread() - before;
+        }
+        // Reactor's tween alone, then MAUI's own animation alone on the same manager, writing a view's opacity each tick.
+        h.Render(VStack(Label("x").AutomationId("x").Opacity(0).Animate(Curve.Linear(4000))));
+        h.Manager.Advance(160);
+        var reactor = Ticks();
+        Assert.True(h.Current(x, AnimChannel.Opacity) is { Settled: false }, "positive control: Reactor's tween ran throughout");
+        h.Render(VStack(Label("x").AutomationId("x").Opacity(0)));
+        h.Drain();
+        h.AppAnimate(y, "FadeToAsync", v => y.Opacity = 1 - v, 4000);
+        h.Manager.Advance(160);
+        var maui = Ticks();
+        Assert.True(reactor <= maui, $"Reactor's tween allocated {reactor} B over 50 ticks, MAUI's own animation {maui} B");
+    }
+
     private sealed class InlineScheduler : Microsoft.UI.Reactor.Hosting.IRenderScheduler
     {
         public bool CheckAccess() => true;

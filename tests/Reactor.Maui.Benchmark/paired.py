@@ -331,6 +331,10 @@ def summarize_anim(path):
             ok &= passed
             lines.append(f"| {registry}/{op} | {idle['p50']:.0f}/{idle['p95']:.0f} | {inflight['p50']:.0f}/{inflight['p95']:.0f} | {add50:.0f}/{add95:.0f} | "
                          f"{add50 / 4:.1f}/{add95 / 4:.1f} | {inflight['p99']:.0f}/{inflight['max']:.0f} | {'✅' if passed else '❌'} |")
+    control = legs["cell"].get("maui/abort4")
+    if control is not None:
+        lines += ["", f"Control: MAUI's own AbortAnimation of 4 running animations on plain views costs p50 {control['p50']:.0f} us, p95 "
+                  f"{control['p95']:.0f} us (p99 {control['p99']:.0f}, max {control['max']:.0f}): the in-flight arms pay it before any Reactor code.", ""]
     lines += ["", "## The unanimated cell's rebind (force-establish only) against its plain render", "",
               "| registry | render p50 (us) | render2 p50 (control) | rebind p50 | rebind/render - 1 | tolerance max(3%, 2 s) | pass |", "|---|---|---|---|---|---|---|"]
     for registry in ("controls", "direct"):

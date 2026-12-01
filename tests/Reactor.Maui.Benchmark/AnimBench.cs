@@ -103,6 +103,16 @@ internal static class AnimBench
                     if (!cells.TryGetValue(key, out var list)) cells[key] = list = [];
                     list.AddRange(micros);
                 }
+        // The platform's own cost of stopping four running animations (MAUI's AbortAnimation on plain views): what any
+        // rebind with tweens in flight pays before Reactor's code, the control for the in-flight arms.
+        var aborts = new List<double>();
+        for (var iteration = 0; iteration < warmup + measured; iteration++)
+        {
+            status.Text = $"abort control {iteration + 1}/{warmup + measured}";
+            var micros = await MauiAbortArm(host, SetRoot);
+            if (iteration >= warmup) aborts.AddRange(micros);
+        }
+        cells["maui/abort4"] = aborts;
         foreach (var (key, samples) in cells)
         {
             var sorted = samples.Order().ToList();
@@ -303,6 +313,28 @@ internal static class AnimBench
             }
             times.Add(Stopwatch.GetElapsedTime(start).TotalMicroseconds);
             if (!arm.EndsWith("retire", StringComparison.Ordinal)) root.Unmount();
+            setRoot(null);
+        }
+        await Task.Delay(100);
+        return times;
+    }
+
+    /// <summary>12 plain labels, 4 of them running FadeToAsync for 100 ms; the time to abort those 4 animations.</summary>
+    private static async Task<List<double>> MauiAbortArm(Grid host, Action<object?> setRoot)
+    {
+        var times = new List<double>(CellRounds);
+        for (var round = 0; round < CellRounds; round++)
+        {
+            var stack = new VerticalStackLayout();
+            var labels = Enumerable.Range(0, CellHosts - 1).Select(i => new MauiLabel { Text = $"a {i}" }).ToList();
+            foreach (var label in labels) stack.Add(label);
+            setRoot(stack);
+            if (round == 0) await Task.Delay(200);
+            for (var i = 0; i < Animated; i++) _ = labels[i].FadeToAsync(0.2, 5000);
+            await Task.Delay(100);
+            var start = Stopwatch.GetTimestamp();
+            for (var i = 0; i < Animated; i++) labels[i].AbortAnimation("FadeToAsync");
+            times.Add(Stopwatch.GetElapsedTime(start).TotalMicroseconds);
             setRoot(null);
         }
         await Task.Delay(100);
