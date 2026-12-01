@@ -113,7 +113,7 @@ public static partial class Fixtures
                 }
                 var end = AnimPlatform.Read(subject, channel);
                 var changes = frames.Zip(frames.Skip(1)).Count(p => Math.Abs(p.First.V - p.Second.V) > 1e-6);
-                log.Add($"{channel}: model at the end of the turn {model:0.###} (from {rest}); first moving frame {firstMove} value {frames[firstMove].V:0.###}; " +
+                log.Add($"{channel}: motion {(probe.Ticker.SystemEnabled ? "on" : "OFF")}; model at the end of the turn {model:0.###} (from {rest}); first moving frame {firstMove} value {frames[firstMove].V:0.###}; " +
                     $"monotonic {monotonic}; (c) {checkedFrames} frames, mismatches offset 0: {mismatch[0]}, offset 1: {mismatch[1]}; writes {writes.Count}; changes {changes}; end {end:0.###}");
                 Check(!snapped, $"{channel} (a): the first frame that moved shows the target: the change snapped");
                 Check(double.IsNaN(model) || Math.Abs(model - rest) <= tol, $"{channel} (b): the model holds {model:0.###} at the end of the commit's turn, not from = {rest}");
