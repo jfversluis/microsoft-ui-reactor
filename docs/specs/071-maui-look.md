@@ -4200,6 +4200,15 @@ simulators with `REACTOR_HOST_MOTION=1`:
   holds the latest value written in the turn, and no write lands without a fire. With the emulator loaded the advance
   recurred (`writes [1, 0.9872]` in one of two runs) and the fixture passes; unloaded, the turn shows the one fire
   and the single `from` write.
+- **Round 3's Android full suite** (`380d6292`): 298 passed, 20 skipped, 1 failed — `Animate_Channels` passes on
+  both registries; `Animation_ReducedMotion [controls]` failed once: switched off mid-tween at 0.81, the view stopped at
+  0.77 instead of completing at 0. It passed in the 9 runs that followed (with C11 beside it) and in every earlier one:
+  1 of 12 on Android. The shape is a tween MAUI stopped ticking without force-finishing it. MAUI force-finishes only
+  if its ticker is still running when `SystemEnabled` turns false (`Ticker.OnSystemEnabledChanged`), and Android may
+  cancel the infinite `ValueAnimator` for a zero duration scale before the scale listener runs — suspected, not
+  reproduced in plain MAUI yet. C11 shows plain `FadeToAsync`'s task still pending after the switch in 5 of 9 runs.
+  Reactor's watchdog then settles the generation without a write on a Controls view (F5), so the view keeps 0.77
+  (open item).
 
 #### 3.12.7 Performance (premise 8)
 
@@ -4317,5 +4326,9 @@ rebinds each).
 4. **The analyzers in the MAUI package.** `REACTOR_ANIM_003` matches the MAUI `AnimationScope`, but
    `Microsoft.UI.Reactor.Maui` ships no analyzers.
 5. **MAUI issues to file** (§3.10), plus deviation 12's hijack of a later same-key animation by an orphaned tweener.
-6. **§3.10's questions stand.** As built, a returning-key replacement doesn't take accessibility focus (the platform
+6. **Android reduced motion switched on mid-tween, Controls** (§3.12.6, 1 run of 12): when MAUI doesn't force-finish
+   the tween, the view stays where it stopped, because the F5 watchdog writes nothing on a Controls view. A possible
+   refinement: on a Controls view whose property still holds this generation's last write, ownership is proven and
+   the watchdog could write the target. That is a design change, not taken here.
+7. **§3.10's questions stand.** As built, a returning-key replacement doesn't take accessibility focus (the platform
    decides). The watchdog's grace and R-1's eight drains are covered headless only; no device fixture provokes them.
