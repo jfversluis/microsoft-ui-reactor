@@ -412,7 +412,9 @@ public static class A11yPlatform
     /// <summary>Whether the iOS host driver performs real touches for this run (host-gestures.py).</summary>
     public static bool HostGestures => DeviceInfo.Platform == DevicePlatform.iOS && Environment.GetEnvironmentVariable("REACTOR_HOST_GESTURES") == "1";
 
+#if IOS || ANDROID
     private static int s_gestures = 9000;
+#endif
 
     /// <summary>
     /// Asks the host for a real horizontal drag from <paramref name="view"/>'s presented centre (iOS: XCUITest through
