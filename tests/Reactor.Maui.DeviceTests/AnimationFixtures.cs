@@ -18,19 +18,47 @@ public static partial class Fixtures
 {
     private static IEnumerable<Fixture> AnimationFixtures() =>
     [
-        .. AnimVariants.Select(v => new Fixture($"Animate_Channels [{v}]", c => AnimateChannels(c, v), 120)),
-        .. AnimVariants.Select(v => new Fixture($"Animate_RenderMidTween [{v}]", c => AnimateRenderMidTween(c, v), 60)),
-        new("Animate_Interop [controls]", AnimateInterop, 90),
-        .. AnimVariants.Select(v => new Fixture($"Transition_EnterExit [{v}]", c => TransitionEnterExit(c, v), 180)),
-        .. AnimVariants.Select(v => new Fixture($"Ghost_Isolation [{v}]", c => GhostIsolation(c, v), 90)),
-        .. AnimVariants.Select(v => new Fixture($"Geometry_Presented [{v}]", c => GeometryPresented(c, v), 90)),
-        .. AnimVariants.Select(v => new Fixture($"Transition_TornDown [{v}]", c => TransitionTornDown(c, v), 90)),
-        .. AnimVariants.Select(v => new Fixture($"Animation_Cells [{v}]", c => AnimationCells(c, v, reuse: false), 120)),
-        .. AnimVariants.Select(v => new Fixture($"Animation_CellsReuse [{v}]", c => AnimationCells(c, v, reuse: true), 120)),
-        .. AnimVariants.Select(v => new Fixture($"Animation_ReducedMotion [{v}]", c => AnimationReducedMotion(c, v), 90)),
-        .. AnimVariants.Select(v => new Fixture($"Animation_ThemeMidTween [{v}]", c => AnimationThemeMidTween(c, v), 90)),
-        new("Animation_Ports [controls]", AnimationPorts, 90),
+        .. AnimVariants.Select(v => new Fixture($"Animate_Channels [{v}]", Motion(c => AnimateChannels(c, v)), 120)),
+        .. AnimVariants.Select(v => new Fixture($"Animate_RenderMidTween [{v}]", Motion(c => AnimateRenderMidTween(c, v)), 60)),
+        new("Animate_Interop [controls]", Motion(AnimateInterop), 90),
+        .. AnimVariants.Select(v => new Fixture($"Transition_EnterExit [{v}]", Motion(c => TransitionEnterExit(c, v)), 180)),
+        .. AnimVariants.Select(v => new Fixture($"Ghost_Isolation [{v}]", Motion(c => GhostIsolation(c, v)), 90)),
+        .. AnimVariants.Select(v => new Fixture($"Geometry_Presented [{v}]", Motion(c => GeometryPresented(c, v)), 90)),
+        .. AnimVariants.Select(v => new Fixture($"Transition_TornDown [{v}]", Motion(c => TransitionTornDown(c, v)), 90)),
+        .. AnimVariants.Select(v => new Fixture($"Animation_Cells [{v}]", Motion(c => AnimationCells(c, v, reuse: false)), 120)),
+        .. AnimVariants.Select(v => new Fixture($"Animation_CellsReuse [{v}]", Motion(c => AnimationCells(c, v, reuse: true)), 120)),
+        .. AnimVariants.Select(v => new Fixture($"Animation_ReducedMotion [{v}]", Motion(c => AnimationReducedMotion(c, v)), 90)),
+        .. AnimVariants.Select(v => new Fixture($"Animation_ThemeMidTween [{v}]", Motion(c => AnimationThemeMidTween(c, v)), 90)),
+        new("Animation_Ports [controls]", Motion(AnimationPorts), 90),
     ];
+
+    /// <summary>
+    /// Every animation fixture needs the platform's animations on: with them off MAUI's ticker reports
+    /// <c>SystemEnabled</c> false, every tween lands at once, and there is nothing to observe. That is the platform's
+    /// state, not a product failure, so the fixture skips and says which setting did it.
+    /// </summary>
+    private static Func<FixtureContext, Task> Motion(Func<FixtureContext, Task> fixture) => c =>
+    {
+        if (AnimPlatform.Manager(c.Window) is { Ticker.SystemEnabled: false })
+            throw new SkipException($"the platform's animations are off: {MotionOffReason()}; MAUI's ticker reports SystemEnabled false, so tweens land at once");
+        return fixture(c);
+    };
+
+    private static string MotionOffReason()
+    {
+#if MACCATALYST
+        return $"Reduce Motion is on (UIAccessibility.IsReduceMotionEnabled {UIKit.UIAccessibility.IsReduceMotionEnabled}; GitHub's macOS runner image turns it on)";
+#elif IOS
+        return $"Reduce Motion is on (UIAccessibility.IsReduceMotionEnabled {UIKit.UIAccessibility.IsReduceMotionEnabled})";
+#elif ANDROID
+        var context = Android.App.Application.Context;
+        var scale = Android.Provider.Settings.Global.GetFloat(context.ContentResolver, Android.Provider.Settings.Global.AnimatorDurationScale, 1f);
+        var power = (Android.OS.PowerManager?)context.GetSystemService(Android.Content.Context.PowerService);
+        return $"animator_duration_scale {scale}, battery saver {(power?.IsPowerSaveMode == true ? "on" : "off")}";
+#else
+        return "the platform reports its animations disabled";
+#endif
+    }
 
     private static readonly string[] AnimVariants = ["controls", "direct"];
 

@@ -4429,6 +4429,19 @@ the iOS simulators rest on round 6's runs and Mac Catalyst:
 | Mac Catalyst | 321 | 293 | 28 | 0 |
 | Android emulator-5560 | 321 | 301 | 20 | 0 |
 
+**CI (round 9).** The MAUI workflow's Mac Catalyst job (run `46852659630`) failed 15 animation fixtures with motion off:
+GitHub's macOS runner image turns Reduce Motion on (`configure-system.sh`: `defaults write com.apple.universalaccess
+reduceMotion -bool true`), MAUI's Apple ticker reports `SystemEnabled = !UIAccessibility.IsReduceMotionEnabled`, and
+every tween landed at once. The workflow now turns Reduce Motion off before the Mac Catalyst run (the hosted runner is
+ephemeral, so nothing is restored); the iOS job's simulator has its own setting, off, and its animation fixtures
+passed. Every animation fixture now checks MAUI's ticker first and skips, naming the setting, when the platform's
+animations are off, so a host with motion off never reads as a product failure. Locally, with motion on, the full
+Mac Catalyst suite ran every animation fixture as before (320 of 321 passed; `CarouselView_RefScrollTo [direct]`, a 4c
+fixture this doesn't touch, failed once, as in 2 of 62 earlier runs, and passed on rerun); with Reduce Motion
+switched on in the iPhone simulator, the `Animate_` fixtures skipped with the reason, and the setting was restored.
+The same iOS CI run failed `CollectionView_RefsInItemComponents_FollowTheirCells [controls]` (4c, untouched here): no
+cell was recycled that run (0 of 87 item trees; 16 in the two runs before, which passed).
+
 #### 3.12.7 Performance (premise 8)
 
 Measured with `REACTOR_BENCH_MODE=anim` (`AnimBench.cs`, Release) and gated by `paired.py --anim` against the budgets

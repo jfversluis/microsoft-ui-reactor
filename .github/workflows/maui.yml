@@ -173,6 +173,17 @@ jobs:
           xcrun simctl boot "$udid"
           xcrun simctl bootstatus "$udid" -b
 
+      - name: Turn Reduce Motion off
+        if: matrix.platform == 'maccatalyst'
+        # The macOS runner image turns Reduce Motion on (actions/runner-images configure-system.sh, "Disable graphic
+        # effects"), so MAUI's ticker reports animations disabled and every tween lands at once; the animation fixtures
+        # then skip. The hosted runner is ephemeral, so the setting isn't restored. (The iOS simulator has its own
+        # setting, off by default.)
+        run: |
+          defaults write com.apple.universalaccess reduceMotion -bool false \
+            || echo "::warning::couldn't turn Reduce Motion off; the animation fixtures will skip"
+          echo "reduceMotion: $(defaults read com.apple.universalaccess reduceMotion 2>&1)"
+
       - name: Run device tests
         run: tests/Reactor.Maui.DeviceTests/run.sh ${{ matrix.platform }}
         env:
