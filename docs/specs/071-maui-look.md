@@ -3891,6 +3891,8 @@ Then:
 | Round 2 | `5b681b99`, `9d9dced7`, `a08906bd` | F2 writes only the channels that drifted or were animating, and probes the handles only while the manager runs something (deviation 14) |
 | Round 2 | `b5d03888` | `paired.py --anim`: the restated fling ceiling and per-host budget (deviation 15), rows for rule 1 |
 | Round 2 | `1d41c4eb` | The shipping gate's consumers gain an animated view |
+| Round 2 | `3bea6c9e` | `Animation_ReducedMotion` reads the model, then the screen after a commit (§3.12.6) |
+| Round 2 | `830ba606`, `9e313f97`, `ffdc78c6` | This section's round-2 results |
 
 #### 3.12.2 The API as built
 
