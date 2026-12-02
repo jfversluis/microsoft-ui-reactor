@@ -48,7 +48,8 @@ Spec 071 §3.8 premise 8, the animation budgets fixed before measuring: per tick
 with enter fades <= 2 long frames (> 1.5x nominal) per second more than without, none longer than the unanimated
 fling's longest frame + 5 ms (restated from 50 ms, spec 071 §3.12.7), both over the frames without a garbage
 collection in them (round 3; runs that recorded none use every frame), and the enter fades' allocation per fling <= 1.03x
-the arm without; a cell rebind or retirement with 4 tweens in flight
+the arm without; with the plain-MAUI control arm in the run (round 5, MAUI's FadeToAsync on the same cells), the
+ceiling is that arm's longest frame + 5 ms and the allocation bound its ratio over the arm without + 0.03; a cell rebind or retirement with 4 tweens in flight
 on top of the same cell idle: per animated host median <= max(25 us, 1.25x MAUI's abort per host) and p95 <= max(50 us,
 1.25x), the abort4 control from the same run (restated from 25/50 us), per cell median <= 0.25 ms and p95 <= 0.5 ms; the unanimated cell's rebind (force-establish only) within max(3%, 2 s) of
 its plain render, s the plain-render2 calibration's |ratio - 1|.
@@ -320,29 +321,48 @@ def summarize_anim(path):
     # The ceiling is relative (spec 071 §3.12.7): the unanimated fling's own worst frame plus 5 ms, measured in the run,
     # over the frames without a garbage collection in either arm (round 3: where a collection lands set the maxima);
     # the frames with one are reported, and the enter fades' allocation is gated instead (<= 3% over the arm without).
-    lines += ["", "## Fling, 3 s (enter fades: <= 2 long frames/s more; no frame without a collection longer than the unanimated "
-              "fling's longest such frame + 5 ms; allocation <= 1.03x)", "",
+    lines += ["", "## Fling, 3 s (enter fades: <= 2 long frames/s more; no frame without a collection longer than the plain-MAUI "
+              "fade's (or, without that control, the unanimated fling's) longest such frame + 5 ms; allocation ratio <= the plain "
+              "fade's + 0.03 (or 1.03))", "",
               "| registry | long frames without | with enter fades | extra per second | longest without, no GC (all) | longest with, no GC (all) | ceiling (ms) | "
               "frames with a GC (without; with) | KB per fling without, with (ratio) | pass |",
               "|---|---|---|---|---|---|---|---|---|---|"]
+    # Round 5: with the plain-MAUI control in the run (MAUI's FadeToAsync on the same cells, no Reactor animation), both
+    # gates are relative to it: the longest frame without a collection against the control's + 5 ms, and the allocation
+    # ratio over the arm without against the control's own ratio + 0.03 — the Controls registry's, where the control's
+    # cells are the arm's own (on the direct registry its cells are Controls labels, so its absolute bytes differ).
+    controls_none, controls_maui = legs["fling"].get("controls/none"), legs["fling"].get("controls/mauifade")
+    maui_ratio = controls_maui["allocatedKb"] / controls_none["allocatedKb"] if controls_maui and controls_none else None
     for registry in ("controls", "direct"):
         none, enter = legs["fling"].get(f"{registry}/none"), legs["fling"].get(f"{registry}/enter")
+        maui = legs["fling"].get(f"{registry}/mauifade")
         if none is None or enter is None:
             continue
         extra = (enter["longFrames"] - none["longFrames"]) / 3
         clean = "maxFrameNoGcMs" in none and "maxFrameNoGcMs" in enter
         longest_none = none["maxFrameNoGcMs"] if clean else none["maxFrameMs"]
         longest_enter = enter["maxFrameNoGcMs"] if clean else enter["maxFrameMs"]
-        ceiling = longest_none + 5
+        ceiling = (maui["maxFrameNoGcMs"] if maui is not None and clean else longest_none) + 5
         passed = row(f"fling/{registry}/long-frames", (extra, 2)) & row(f"fling/{registry}/longest", (longest_enter, ceiling))
         ratio = None
         if "allocatedKb" in none and "allocatedKb" in enter and none["allocatedKb"] > 0:
             ratio = enter["allocatedKb"] / none["allocatedKb"]
-            passed &= row(f"fling/{registry}/allocation", (ratio, 1.03))
+            passed &= row(f"fling/{registry}/allocation", (ratio, maui_ratio + 0.03 if maui_ratio is not None else 1.03))
         gc = f"{none.get('gcFrameMs', 'n/a')}; {enter.get('gcFrameMs', 'n/a')}" if clean else "not recorded"
         alloc = f"{none['allocatedKb']:.0f}, {enter['allocatedKb']:.0f} ({ratio:.3f})" if ratio is not None else "not recorded"
         lines.append(f"| {registry} | {none['longFrames']:.0f} | {enter['longFrames']:.0f} | {extra:.2f} | {longest_none:.1f} ({none['maxFrameMs']:.1f}) | "
                      f"{longest_enter:.1f} ({enter['maxFrameMs']:.1f}) | {ceiling:.1f} | {gc} | {alloc} | {'✅' if passed else '❌'} |")
+    # The plain-MAUI control (round 5): the same cells faded in by MAUI's FadeToAsync, no Reactor animation.
+    controls_arm = [(r, legs["fling"].get(f"{r}/none"), legs["fling"].get(f"{r}/enter"), legs["fling"].get(f"{r}/mauifade")) for r in ("controls", "direct")]
+    if any(m is not None for _, _, _, m in controls_arm):
+        lines += ["", "### Control: MAUI's own FadeToAsync on the same cells (reported)", "",
+                  "| registry | longest no GC: none, Reactor enter, MAUI fade | KB per fling: none, Reactor enter (ratio), MAUI fade (ratio) | frames with a GC: MAUI fade |", "|---|---|---|---|"]
+        for registry, none, enter, maui in controls_arm:
+            if none is None or enter is None or maui is None:
+                continue
+            lines.append(f"| {registry} | {none['maxFrameNoGcMs']:.1f}, {enter['maxFrameNoGcMs']:.1f}, {maui['maxFrameNoGcMs']:.1f} | "
+                         f"{none['allocatedKb']:.0f}, {enter['allocatedKb']:.0f} ({enter['allocatedKb'] / none['allocatedKb']:.3f}), "
+                         f"{maui['allocatedKb']:.0f} ({maui['allocatedKb'] / none['allocatedKb']:.3f}) | {maui.get('gcFrameMs')} |")
     # The per-host budget is bounded by MAUI's own abort (spec 071 §3.12.7): max(25 us, 1.25x the abort4 control's cost
     # per host) at the median and max(50 us, 1.25x) at p95, both from the same run.
     control = legs["cell"].get("maui/abort4")

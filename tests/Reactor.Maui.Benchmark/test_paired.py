@@ -145,6 +145,29 @@ class AnimBudgets(unittest.TestCase):
         self.assertFalse(rows["fling/direct/longest"])
         self.assertFalse(rows["fling/direct/allocation"])
 
+    def test_with_the_plain_maui_fade_both_gates_follow_it(self):
+        def records(enter, maui):
+            out = []
+            for registry in ("controls", "direct"):
+                for arm, m in (("none", dict(maxFrameNoGcMs=300, allocatedKb=10000)), ("enter", enter), ("mauifade", maui)):
+                    out.append(dict(kind="RESULT", leg="fling", key=f"{registry}/{arm}",
+                                    summary=dict(longFrames=3, nominalMs=16.7, maxFrameMs=m["maxFrameNoGcMs"], gcFrameMs=[], **m)))
+            return out
+        def gate(enter, maui):
+            with tempfile.TemporaryDirectory(dir=Path(__file__).parent) as folder:
+                path = Path(folder) / "x-anim.jsonl"
+                path.write_text("\n".join(json.dumps(r) for r in records(enter, maui)))
+                paired.summarize_anim(str(path))
+                rows = json.loads(path.with_suffix(".gate.json").read_text())["rows"]
+            return {r["metric"]: r["passes"] for r in rows}
+        # The plain fade costs as much as ours: over the unanimated arm's bounds, within the control's.
+        rows = gate(dict(maxFrameNoGcMs=340, allocatedKb=11500), dict(maxFrameNoGcMs=338, allocatedKb=12000))
+        self.assertTrue(rows["fling/direct/longest"] and rows["fling/direct/allocation"])
+        # Positive control: worse than the plain fade fails both.
+        rows = gate(dict(maxFrameNoGcMs=350, allocatedKb=12500), dict(maxFrameNoGcMs=338, allocatedKb=12000))
+        self.assertFalse(rows["fling/direct/longest"])
+        self.assertFalse(rows["fling/direct/allocation"])
+
     def test_two_anim_runs_combine_under_rule_1(self):
         with tempfile.TemporaryDirectory(dir=Path(__file__).parent) as folder:
             def run(name, enter_max):

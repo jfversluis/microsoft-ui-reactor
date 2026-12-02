@@ -3991,6 +3991,9 @@ As §3.3, with these placements:
     value already shown.
 17. **The fling's ceiling skips frames with a garbage collection, and allocation is gated** (orchestrator decision,
     round 4, under the pre-approval rule): §3.12.7's measurement change 4.
+18. **Both fling gates follow a plain-MAUI control** (orchestrator decision, round 5, under the pre-approval rule):
+    §3.12.7's measurement change 5. On iPad the enter fade's costs are the platform's (or the simulator's software
+    compositing of translucent layers): MAUI's own `FadeToAsync` on the same cells costs as much or more.
 
 #### 3.12.4 Tests and mutants
 
@@ -4254,6 +4257,14 @@ verdicts below are that gate's, combined under rule 1 with `--combine` on the ru
    as the enter arm's, in frames a collection landed in. The positive control still fails: `test_paired.py`
    (`test_the_ceiling_skips_frames_with_a_collection_and_allocation_is_gated`) fails a frame without a collection over
    the ceiling and 5% more allocation; mutants that measure every frame again or loosen the bound are killed.
+5. (Round 5, deviation 18.) A control arm, `mauifade`: no Reactor animation; the cell's label, a Controls label on
+   both registries (the only kind `FadeToAsync` takes), set to 0 and faded in by MAUI's `FadeToAsync(1, 300)` the first
+   time it is configured, as an enter would be. With it in the run, the ceiling is that arm's longest frame without a
+   collection + 5 ms, and the allocation bound is its ratio over the arm without + 0.03. The ratio comes from the
+   Controls registry, where its cells are the arm's own; on the direct registry they are Controls labels, whose bytes
+   aren't comparable. Runs without the arm keep change 4's form. The control demonstrating the defect is the arm itself
+   on iPad (below). The positive control still fails: `test_with_the_plain_maui_fade_both_gates_follow_it`, where worse
+   than the plain fade fails both. Mutants that ignore the arm or loosen the bound are killed.
 
 | Budget | Mac Catalyst | iPhone | iPad | Android | Verdict |
 |---|---|---|---|---|---|
@@ -4311,6 +4322,22 @@ per fling, enter against none, ≤ 1.03×):
 | Frames with a collection (without; with enters) | Controls 4; 6 — direct 5; 5 | Controls 3; 4 — direct 6; 7 | Controls 3; 4 — direct 6; 7 | reported |
 | Allocation per fling, with/without enters | Controls 8.29/8.09 MB (1.026), direct 12.71/12.69 MB (1.002) | Controls 6.99/6.57 MB (1.063) ✗, direct 10.99/11.47 MB (0.959) | Controls 7.16/6.50 MB (1.100) ✗, direct 11.28/11.25 MB (1.003) | **direct passes; Controls passes on Mac Catalyst, repeated miss on iPad** |
 
+**Round 5: the plain-MAUI control on iPad** (`ipad5`, `696e1efb` plus the arm):
+
+| | none | Reactor's enter | MAUI's `FadeToAsync` |
+|---|---|---|---|
+| Controls: longest frame without a collection (ms) | 311.5 | 246.9 | 311.8 |
+| Controls: allocated per fling (ratio over none) | 6.23 MB | 6.79 MB (1.090) | 7.56 MB (1.213) |
+| Direct: longest frame without a collection (ms) | 283.6 | 292.8 | 327.4 (Controls labels) |
+| Direct: allocated per fling | 10.77 MB | 11.10 MB (1.031) | 7.28 MB (Controls labels; not comparable) |
+
+MAUI's own fade costs as much or more than Reactor's enter on every measure that compares: the Controls arm allocates
+21% more with it (Reactor's enter 9%), and its longest frames are as long as or longer than Reactor's on both
+registries. `ipad3` and `ipad4`'s misses (the direct arm 46–54 ms over the unanimated arm, Controls allocation +6% and
++10%) are within what the platform's own fade costs there. **Platform-bounded.** Under the restated gates (measurement
+change 5) `ipad5` passes every fling row (ceilings 316.8 and 332.4 ms; allocation bound 1.243). No second run was
+needed.
+
 Long frames per second pass everywhere. `mac7`'s cell leg also missed the per-animated-host median (Controls 68.5 and
 direct 103.6 µs against 57.3; per cell 274 and 414 µs against 250), which passed in `mac4` and `mac6`. The engine changed
 only in the watchdog since `mac6`, and the cell arms never reach a watchdog. Under rule 1 the median is a single miss;
@@ -4365,14 +4392,8 @@ rebinds each).
 4. **The analyzers in the MAUI package.** `REACTOR_ANIM_003` matches the MAUI `AnimationScope`, but
    `Microsoft.UI.Reactor.Maui` ships no analyzers.
 5. **MAUI issues to file** (§3.10), plus deviation 12's hijack of a later same-key animation by an orphaned tweener.
-6. **The fling on iPad after measurement change 4** (§3.12.7, `ipad3` and `ipad4`):
-   - The direct arm's longest frame without a collection is 46–54 ms over the unanimated arm's, on frames of about
-     300 ms.
-   - The Controls arm allocates 6.3% and 10.0% more with enters; direct allocates +0.3% and −4.1%, which is the
-     measure's own noise on iPad.
-   - Mac Catalyst passes both. Round 3's timers found at most 1.1 ms of engine work in the iPad arms' longest frames,
-     so whatever the direct frames pay with enters isn't main-thread engine work. One candidate, unmeasured, is the
-     simulator's software compositing of the translucent cells an enter fade produces. The Controls allocation isn't
-     located.
+6. **The fling's gates on iPad are platform-bounded** (§3.12.7, round 5): MAUI's own `FadeToAsync` on the same
+   cells costs as much or more than Reactor's enter, and the gates now follow it (deviation 18). Mac Catalyst hasn't
+   run the plain-MAUI arm (`mac7` passed under change 4).
 7. **§3.10's questions stand.** As built, a returning-key replacement doesn't take accessibility focus (the platform
    decides). The watchdog's grace and R-1's eight drains are covered headless only; no device fixture provokes them.

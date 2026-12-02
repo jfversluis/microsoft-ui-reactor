@@ -72,10 +72,10 @@ internal static class AnimBench
         var flingRuns = Math.Max(3, measured);
         for (var iteration = 0; iteration < 1 + flingRuns; iteration++)
             foreach (var registry in new[] { "controls", "direct" })
-                foreach (var arm in Rotate(["none", "enter"], iteration))
+                foreach (var arm in Rotate(["none", "enter", "mauifade"], iteration))
                 {
                     status.Text = $"fling {iteration + 1}/{1 + flingRuns}: {registry} {arm}";
-                    var result = await FlingArm(host, registry, arm == "enter", SetRoot);
+                    var result = await FlingArm(host, registry, arm, SetRoot);
                     if (iteration == 0) continue;
                     var key = $"{registry}/{arm}";
                     if (!flings.TryGetValue(key, out var list)) flings[key] = list = [];
@@ -248,12 +248,27 @@ internal static class AnimBench
     /// </summary>
     private sealed record FlingResult(int Long, double Max, double MaxNoGc, List<double> GcFrames, double AllocatedKb, double Nominal, int Frames);
 
-    private static async Task<FlingResult> FlingArm(Grid host, string registry, bool enter, Action<object?> setRoot)
+    /// <param name="arm">
+    /// <c>none</c>; <c>enter</c>, Reactor's enter fade; <c>mauifade</c>, the control: no Reactor animation, the cell's
+    /// label (a Controls label on both registries, the only kind <c>FadeToAsync</c> takes) faded in by MAUI's own
+    /// <c>FadeToAsync</c> the first time it is configured, as an enter would be.
+    /// </param>
+    private static async Task<FlingResult> FlingArm(Grid host, string registry, string arm, Action<object?> setRoot)
     {
         var root = new ReactorRoot(registry == "controls" ? MauiHandlers.CreateRegistry() : DirectHandlers.CreateRegistry(), new MauiRenderScheduler(host.Dispatcher), setRoot);
-        root.Render(CollectionView(Items, s => s, s => enter
-            ? Label(s).Height(44).Transition(Transition.Fade, Curve.Ease(300))
-            : Label(s).Height(44)));
+        var faded = new System.Runtime.CompilerServices.ConditionalWeakTable<MauiLabel, object>();
+        root.Render(CollectionView(Items, s => s, s => arm switch
+        {
+            "enter" => Label(s).Height(44).Transition(Transition.Fade, Curve.Ease(300)),
+            "mauifade" => Label(s).Height(44).Set<LabelElement, MauiLabel>(label =>
+            {
+                if (faded.TryGetValue(label, out _)) return;
+                faded.Add(label, label);
+                label.Opacity = 0;
+                _ = label.FadeToAsync(1, 300, Easing.CubicInOut);
+            }),
+            _ => Label(s).Height(44),
+        }));
         await Task.Delay(1000);
         var list = FindCollectionView(host) ?? throw new InvalidOperationException("no CollectionView");
         using var frames = new FrameTimes();
