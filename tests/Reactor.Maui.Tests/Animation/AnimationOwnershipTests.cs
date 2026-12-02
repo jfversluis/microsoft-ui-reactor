@@ -820,9 +820,53 @@ public sealed class AnimationOwnershipTests
         }
         else
         {
-            Assert.Equal(writes, h.WritesTo(x, "Opacity", "driver"));
-            Assert.Equal(shown, x.Opacity, 9);
+            // Its property still holds the value this generation last wrote: nobody else wrote it, so the target is too.
+            Assert.Equal(shown, h.Current(x, AnimChannel.Opacity)!.LastWritten!.Value.X, 9);
+            Assert.Equal(writes + 1, h.WritesTo(x, "Opacity", "driver"));
+            Assert.Equal(0, x.Opacity, 9);
         }
+    }
+
+    // Android: the platform cancels the ticker for a zero duration scale before MAUI sees SystemEnabled turn false, so
+    // MAUI never force-finishes the tween; it just stops ticking. The watchdog proves ownership by value and lands it.
+    [Fact]
+    public void TheWatchdog_LandsAControlsTweenMauiStoppedTicking_WhenTheValueIsStillItsLastWrite()
+    {
+        using var h = new AnimationHarness();
+        h.Render(Opacity(1, Curve.Linear(1500)));
+        var x = (VisualElement)h.Find<IView>("x");
+        h.Render(Opacity(0, Curve.Linear(1500)));
+        h.Run(160);
+        var tween = h.Current(x, AnimChannel.Opacity)!;
+        var stopped = x.Opacity;
+        Assert.InRange(stopped, 0.05, 0.95);
+        h.Manager.Ticker.SystemEnabled = false;
+        h.Manager.Ticker.Stop();
+        h.Drain();
+        Assert.Equal(stopped, x.Opacity, 9);
+        Assert.False(tween.Settled);
+        h.FireTimers();
+        Assert.Equal(SettleReason.Watchdog, tween.Reason);
+        Assert.Equal(0, x.Opacity, 9);
+        Assert.Single(h.Reports, r => r.StartsWith("Watchdog", StringComparison.Ordinal));
+    }
+
+    // Positive control for ownership by value: any other write since the tween's last one keeps F5's no-write settle.
+    [Fact]
+    public void TheWatchdog_WritesNothing_WhenTheValueChangedSinceItsLastWrite()
+    {
+        using var h = new AnimationHarness();
+        h.Render(Opacity(1, Curve.Linear(1500)));
+        var x = (VisualElement)h.Find<IView>("x");
+        h.Render(Opacity(0, Curve.Linear(1500)));
+        h.Run(160);
+        var tween = h.Current(x, AnimChannel.Opacity)!;
+        h.Manager.Ticker.SystemEnabled = false;
+        h.Manager.Ticker.Stop();
+        x.Opacity = 0.42;
+        h.FireTimers();
+        Assert.Equal(SettleReason.Watchdog, tween.Reason);
+        Assert.Equal(0.42, x.Opacity, 9);
     }
 
     [Fact]

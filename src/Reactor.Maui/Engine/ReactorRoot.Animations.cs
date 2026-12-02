@@ -616,7 +616,8 @@ public sealed partial class ReactorRoot
 
     /// <summary>
     /// R-3: a generation MAUI never settled. Settles as Watchdog and reports once per view; writes the target only where
-    /// ownership is proven — a direct view whose override is still this generation's (F5).
+    /// ownership is proven (F5): a direct view whose override is still this generation's, or a Controls view whose property
+    /// still holds exactly the value this generation last wrote — nobody else has written it since (§3.12.3, deviation 16).
     /// </summary>
     private void Watchdog(Tween tween)
     {
@@ -628,8 +629,13 @@ public sealed partial class ReactorRoot
             AnimationReports.Once($"Watchdog:{System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(host)}", "Watchdog",
                 $"A {tween.Channel} animation of a {host.Node.Element.GetType().Name} wasn't settled by MAUI within its deadline; Reactor stopped waiting for it.");
         }
-        if (host.Node.Native is DirectView direct && direct.PresentedGeneration(tween.Channel) == tween.Id && tween.IsCurrent)
-            WriteGuarded(tween, tween.To);
+        var owned = tween.IsCurrent && host.Node.Native switch
+        {
+            DirectView direct => direct.PresentedGeneration(tween.Channel) == tween.Id,
+            VisualElement element => tween.LastWritten is { } last && AnimationDriver.Presented(element, tween.Channel) == last,
+            _ => false,
+        };
+        if (owned) WriteGuarded(tween, tween.To);
         Settle(tween, SettleReason.Watchdog);
     }
 
