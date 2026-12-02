@@ -283,6 +283,90 @@ public static class A11yPlatform
         ApplyDeclared(view, inTree, excluded);
     }
 
+    /// <summary>
+    /// B1 (the confirmation round): the three layers keeping the delegate chain. Android unwinds only MAUI's semantic
+    /// wrapper (<c>MauiAccessibilityDelegateCompat</c>) when it is the top delegate: its wrapped delegate goes back, and a
+    /// raw null only when it wrapped none. Any other delegate (a RecyclerView's, the Controls tap delegate) stays.
+    /// </summary>
+    public static void ThreeLayerChain(IView view, Flags intrinsic, bool? inTree, bool? excluded)
+    {
+        WriteFlags(view, intrinsic);
+        UnwindMauiDelegate(view);
+        view.Handler?.UpdateValue(nameof(IView.Semantics));
+        ApplyDeclared(view, inTree, excluded);
+    }
+
+    /// <summary>Removes MAUI's semantic wrapper when it is the top delegate, putting back what it wrapped (Android).</summary>
+    public static void UnwindMauiDelegate(IView view)
+    {
+#if ANDROID
+        if (Native(view) is not Android.Views.View av) return;
+        var element = SemanticElement(av);
+        foreach (var target in element == av ? new[] { av } : new[] { av, element })
+        {
+            if (AndroidX.Core.View.ViewCompat.GetAccessibilityDelegate(target) is not Microsoft.Maui.Platform.MauiAccessibilityDelegateCompat maui) continue;
+            maui.Handler = null;
+            if (maui.WrappedDelegate is { } wrapped) AndroidX.Core.View.ViewCompat.SetAccessibilityDelegate(target, wrapped);
+            else target.SetAccessibilityDelegate(null);
+        }
+#endif
+    }
+
+#if ANDROID
+    // MAUI's PlatformInterop.getSemanticPlatformElement (internal): a SearchView's text field, a TextInputLayout's EditText.
+    private static Android.Views.View SemanticElement(Android.Views.View view) => view switch
+    {
+        AndroidX.AppCompat.Widget.SearchView search => search.FindViewById(Resource.Id.search_src_text) ?? view,
+        Google.Android.Material.TextField.TextInputLayout layout when layout.EditText is { } edit => edit,
+        _ => view,
+    };
+#endif
+
+    /// <summary>The accessibility delegate chain, outermost first (Android); "-" elsewhere.</summary>
+    public static string DelegateChain(IView view)
+    {
+#if ANDROID
+        if (Native(view) is not Android.Views.View v) return "<no view>";
+        var element = SemanticElement(v);
+        var names = new List<string>();
+        var d = AndroidX.Core.View.ViewCompat.GetAccessibilityDelegate(element);
+        for (var i = 0; d is not null && i < 8; i++)
+        {
+            names.Add(d.GetType().Name);
+            d = (d as Microsoft.Maui.Platform.AccessibilityDelegateCompatWrapper)?.WrappedDelegate;
+        }
+        return names.Count == 0 ? "none" : string.Join(" > ", names);
+#else
+        return "-";
+#endif
+    }
+
+    /// <summary>The node's collection info and its actions (Android): what a delegate chain contributes.</summary>
+    public static string NodeExtras(IView view)
+    {
+#if ANDROID
+        if (Native(view) is not Android.Views.View v) return "<no view>";
+        using var info = v.CreateAccessibilityNodeInfo();
+        if (info is null) return "<no node info>";
+        var collection = info.GetCollectionInfo() is { } ci ? $"collection {ci.RowCount}x{ci.ColumnCount}" : "no collection";
+        var actions = info.ActionList.Select(a => a.Id switch
+        {
+            0x10 => "click",
+            0x1000 => "scrollForward",
+            0x2000 => "scrollBackward",
+            0x1 => "focus",
+            0x40 => "a11yFocus",
+            0x80 => "clearA11yFocus",
+            0x4 => "select",
+            0x20 => "longClick",
+            _ => a.Id < 0x1000000 ? $"0x{a.Id:x}" : Android.App.Application.Context.Resources?.GetResourceEntryName(a.Id) ?? $"0x{a.Id:x}",
+        });
+        return $"{collection}; actions [{string.Join(",", actions)}]; important={v.IsImportantForAccessibility}";
+#else
+        return "-";
+#endif
+    }
+
     // ── Geometry ──────────────────────────────────────────────────────────
 
     /// <summary>The presented bounds in window coordinates (transforms applied), device-independent units.</summary>
