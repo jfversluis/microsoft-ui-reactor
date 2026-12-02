@@ -277,6 +277,7 @@ public sealed partial class ReactorRoot
             ReleaseCapture(capture);
             return;
         }
+        _renderRequests++;
         if (node.Dirty) return;
 
         node.Dirty = true;

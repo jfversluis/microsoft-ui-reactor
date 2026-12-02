@@ -18,6 +18,10 @@ public sealed partial class ReactorRoot
     private List<AnimationContribution>? _captured;
     private List<ScopeCapture>? _outstanding;
 
+    // Accepted MarkDirty calls on the render thread, an already-dirty node's included: a marshaled setter's work asked
+    // for a render when this moved while it ran (V7).
+    private int _renderRequests;
+
     /// <summary>
     /// Captures the open scopes on the calling thread for this root's next commit (B2): the innermost curve (last writer
     /// wins) and every waiter on the stack, each registering the root under its own lock before this returns. Returns
@@ -119,7 +123,8 @@ public sealed partial class ReactorRoot
     /// The render-thread marshal the core uses for an off-thread hook call (a state setter run from a
     /// <see cref="Task.Run(Action)"/> inside a scope). The core marshals before the setter reaches
     /// <see cref="MarkDirty(Node)"/>, so the scope is captured here, on the calling thread, before posting (B2); if the
-    /// marshaled work then marks nothing dirty, its capture is released rather than left for an unrelated commit.
+    /// marshaled work then asks for no render itself, its capture is released rather than left for a commit other work
+    /// asked for (V7: the root's own pending work doesn't count).
     /// </summary>
     private bool EnqueueHookWork(Action work)
     {
@@ -128,13 +133,14 @@ public sealed partial class ReactorRoot
         var posted = _owner.Enqueue(() =>
         {
             MakeReady(capture);
+            var requests = _renderRequests;
             try
             {
                 work();
             }
             finally
             {
-                if (_dirty.Count == 0 && !_flushScheduled) ReleaseCapture(capture);
+                if (_renderRequests == requests) ReleaseCapture(capture);
             }
         });
         if (!posted) ReleaseCapture(capture);
