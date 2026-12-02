@@ -201,4 +201,7 @@ internal sealed class ScopeCapture(Curve? curve)
 
     /// <summary>Released, or taken by a commit or an unmount; guarded by the root's capture lock.</summary>
     public bool Done { get; set; }
+
+    /// <summary>Its work runs on the render thread now (V3): the next commit takes it. Guarded by the root's capture lock.</summary>
+    public bool Ready { get; set; }
 }

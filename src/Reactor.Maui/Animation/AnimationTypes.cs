@@ -217,8 +217,18 @@ internal sealed class PendingEnter(Node host, Microsoft.UI.Reactor.Animation.Tra
     public AnimationOperation? Operation { get; set; }
     public List<AnimationContribution>? Contributions { get; set; }
 
-    /// <summary>Waiting for the handler, it holds its operation open (G5).</summary>
+    /// <summary>Waiting for the handler, it holds its operation open (G5), until the watchdog's deadline at most (L1).</summary>
     public bool Placeholder { get; set; }
+
+    /// <summary>The placeholder's deadline timer's reach, cleared when the placeholder goes, so the timer holds no view.</summary>
+    public EnterTicket? Deadline { get; set; }
+}
+
+/// <summary>What a waiting enter's deadline timer reaches (L1): nothing once its placeholder is gone.</summary>
+internal sealed class EnterTicket(Microsoft.UI.Reactor.Hosting.ReactorRoot root, PendingEnter enter)
+{
+    public Microsoft.UI.Reactor.Hosting.ReactorRoot? Root = root;
+    public PendingEnter? Enter = enter;
 }
 
 /// <summary>What a pending watchdog timer reaches: nothing once its generation settled, so it keeps no view alive.</summary>

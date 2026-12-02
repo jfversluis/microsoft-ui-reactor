@@ -89,6 +89,9 @@ public sealed partial class ReactorRoot
     public void Render(Element? element)
     {
         EnsureAccess();
+        // A child root (a cell, a slot) inside an exiting view is part of the ghost (§3.4.5 E2, V5): a rebind or a render
+        // its handler asks for reconciles nothing and runs no effects; the ghost's finalization unmounts it as it is.
+        if (ContextParent is { Exiting: true }) return;
         _rethrown = null;
         SubscribeToTheme();
         // A render inside AnimationScope.WithAnimation animates with the scope's curve (spec 071 §3.4.8).
@@ -257,7 +260,7 @@ public sealed partial class ReactorRoot
     }
 
     // The scope is captured on the calling thread, before posting (spec 071 §3.4.8 B2).
-    internal void MarkDirty(Node node) => MarkDirty(node, CaptureAnimationScope());
+    internal void MarkDirty(Node node) => MarkDirty(node, CaptureAnimationScope(ready: _scheduler.CheckAccess()));
 
     private void MarkDirty(Node node, Microsoft.UI.Reactor.Animation.ScopeCapture? capture)
     {
@@ -266,6 +269,7 @@ public sealed partial class ReactorRoot
             _scheduler.Post(() => MarkDirty(node, capture));
             return;
         }
+        MakeReady(capture);
         // An unmounted or exiting node takes no reconciliation (§3.4.5 E2): this call's capture is released, so its waiter
         // doesn't hang and its curve doesn't reach an unrelated later commit (G6). A dirty node's commit is coming.
         if (node.Unmounted || node.Exiting)

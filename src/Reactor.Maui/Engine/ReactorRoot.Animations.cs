@@ -15,24 +15,22 @@ public sealed partial class ReactorRoot
     // ── Scope capture (§3.4.8 B2) ────────────────────────────────────────────
 
     private readonly Lock _captureGate = new();
-    private Curve? _pendingCurve;
-    private bool _hasPendingCurve;
     private List<AnimationContribution>? _captured;
     private List<ScopeCapture>? _outstanding;
 
     /// <summary>
     /// Captures the open scopes on the calling thread for this root's next commit (B2): the innermost curve (last writer
     /// wins) and every waiter on the stack, each registering the root under its own lock before this returns. Returns
-    /// this call's own share (G4): a caller whose work then commits nothing releases exactly that, never another's.
+    /// this call's own share (G4): a caller whose work then commits nothing releases exactly that, never another's. A
+    /// capture made off the render thread isn't <paramref name="ready"/> until its marshaled work runs there (V3): a
+    /// commit before that doesn't take it.
     /// </summary>
-    internal ScopeCapture? CaptureAnimationScope()
+    internal ScopeCapture? CaptureAnimationScope(bool ready = true)
     {
         if (AnimationScope.Top is not { } frame) return null;
         lock (_captureGate)
         {
-            var capture = new ScopeCapture(frame.Curve);
-            _pendingCurve = frame.Curve;
-            _hasPendingCurve = true;
+            var capture = new ScopeCapture(frame.Curve) { Ready = ready };
             for (var f = frame; f is not null; f = ScopeFrame.Open(f.Outer))
             {
                 if (f.Waiter is not { } waiter) continue;
@@ -50,31 +48,71 @@ public sealed partial class ReactorRoot
     }
 
     /// <summary>
-    /// Releases a capture whose work committed nothing (G4, G6): its contributions settle once no other outstanding
-    /// capture holds them, and the pending curve falls back to the latest outstanding capture's, or none.
+    /// Releases a capture whose work committed nothing (G4, G6): its contributions are registered once no other
+    /// outstanding capture holds them, so they settle at once unless an earlier commit already gave them operations.
     /// </summary>
     private void ReleaseCapture(ScopeCapture? capture)
     {
         if (capture is null) return;
-        List<AnimationContribution>? settle = null;
+        List<AnimationContribution>? register = null;
         lock (_captureGate)
         {
             if (capture.Done) return;
             capture.Done = true;
             _outstanding?.Remove(capture);
-            if (capture.Contributions is { } contributions)
-                foreach (var contribution in contributions)
-                    if (--contribution.CaptureRefs == 0)
-                    {
-                        _captured?.Remove(contribution);
-                        (settle ??= []).Add(contribution);
-                    }
-            if (_captured is { Count: 0 }) _captured = null;
-            if (_outstanding is { Count: > 0 } rest) _pendingCurve = rest[^1].Curve;
-            else (_pendingCurve, _hasPendingCurve) = (null, false);
+            if (_outstanding is { Count: 0 }) _outstanding = null;
+            Unhold(capture, ref register);
         }
-        if (settle is not null)
-            foreach (var contribution in settle) contribution.SettleNow();
+        if (register is not null)
+            foreach (var contribution in register) contribution.Register();
+    }
+
+    /// <summary>A capture's marshaled work reached the render thread: the next commit takes it (V3).</summary>
+    private void MakeReady(ScopeCapture? capture)
+    {
+        if (capture is null) return;
+        lock (_captureGate) capture.Ready = true;
+    }
+
+    // Under the capture lock: a capture let go of its contributions; those no other capture holds are free to register.
+    private void Unhold(ScopeCapture capture, ref List<AnimationContribution>? free)
+    {
+        if (capture.Contributions is not { } contributions) return;
+        foreach (var contribution in contributions)
+            if (--contribution.CaptureRefs == 0)
+            {
+                _captured?.Remove(contribution);
+                (free ??= []).Add(contribution);
+            }
+        if (_captured is { Count: 0 }) _captured = null;
+    }
+
+    /// <summary>
+    /// A commit takes the ready captures (V3): the curve of the latest (last writer wins) and their contributions, each
+    /// once. A contribution a not-yet-ready capture still holds gets this commit's operations but registers later, with
+    /// that capture's commit or release.
+    /// </summary>
+    private (Curve? Curve, bool HasCurve, List<AnimationContribution>? Contributions) TakeReadyCaptures()
+    {
+        Curve? curve = null;
+        var hasCurve = false;
+        List<AnimationContribution>? contributions = null;
+        if (_outstanding is not { } outstanding) return (curve, hasCurve, contributions);
+        List<AnimationContribution>? ignored = null;
+        for (var i = 0; i < outstanding.Count; i++)
+        {
+            var capture = outstanding[i];
+            if (!capture.Ready) continue;
+            capture.Done = true;
+            (curve, hasCurve) = (capture.Curve, true);
+            if (capture.Contributions is { } held)
+                foreach (var contribution in held)
+                    if (!(contributions ??= []).Contains(contribution)) contributions.Add(contribution);
+            Unhold(capture, ref ignored);
+        }
+        outstanding.RemoveAll(static c => c.Done);
+        if (outstanding.Count == 0) _outstanding = null;
+        return (curve, hasCurve, contributions);
     }
 
     /// <summary>
@@ -86,9 +124,10 @@ public sealed partial class ReactorRoot
     private bool EnqueueHookWork(Action work)
     {
         if (AnimationScope.Top is null) return _owner.Enqueue(work);
-        var capture = CaptureAnimationScope();
+        var capture = CaptureAnimationScope(ready: false);
         var posted = _owner.Enqueue(() =>
         {
+            MakeReady(capture);
             try
             {
                 work();
@@ -114,8 +153,11 @@ public sealed partial class ReactorRoot
         public List<PendingEnter>? Enters;
         public List<(Node Host, int Live)>? Retained;
 
-        /// <summary>The contributions are the owner root's commit's (G3): that commit registers them, not this one.</summary>
-        public bool InheritedContributions;
+        /// <summary>
+        /// The owner root's commit's contributions (G3, V4): this commit's operations count toward them too, and the owner's
+        /// commit registers them, not this one.
+        /// </summary>
+        public List<AnimationContribution>? Inherited;
     }
 
     private CommitAnimations? _anim;
@@ -136,23 +178,34 @@ public sealed partial class ReactorRoot
         Curve? ambient;
         bool hasAmbient;
         List<AnimationContribution>? contributions;
-        lock (_captureGate)
+        lock (_captureGate) (ambient, hasAmbient, contributions) = TakeReadyCaptures();
+        // G3: a child root (a realized cell) rendering inside its owner's commit is part of that commit, unless it rebinds:
+        // it takes the owner's curve unless it captured its own, and the owner's waiters whatever it captured (V4), each
+        // waiter once (its own contribution, if it has one for that waiter, already counts the operations).
+        List<AnimationContribution>? inherited = null;
+        if (!_rebindPending && ContextParent?.Root is { _animDepth: > 0, _anim: { Rebind: false } owner })
         {
-            (ambient, hasAmbient, contributions) = (_pendingCurve, _hasPendingCurve, _captured);
-            (_pendingCurve, _hasPendingCurve, _captured) = (null, false, null);
-            ConsumeOutstanding();
-        }
-        // G3: a child root (a realized cell) rendering inside its owner's commit is part of that commit: it takes the
-        // owner's curve and waiters, unless it has its own or rebinds.
-        var inherited = false;
-        if (!hasAmbient && contributions is null && !_rebindPending
-            && ContextParent?.Root is { _animDepth: > 0, _anim: { Rebind: false } owner } && (owner.Ambient is not null || owner.Contributions is not null))
-        {
-            (ambient, hasAmbient, contributions, inherited) = (owner.Ambient, owner.Ambient is not null, owner.Contributions, owner.Contributions is not null);
+            if (!hasAmbient && owner.Ambient is not null) (ambient, hasAmbient) = (owner.Ambient, true);
+            inherited = Inherit(owner.Contributions, contributions, Inherit(owner.Inherited, contributions, null));
         }
         // A commit with nothing ambient, nothing waiting and no rebind allocates its context only if it animates.
-        if (!hasAmbient && contributions is null && !_rebindPending) return;
-        _anim = new CommitAnimations { Ambient = ambient, Contributions = contributions, Rebind = _rebindPending, InheritedContributions = inherited };
+        if (!hasAmbient && contributions is null && inherited is null && !_rebindPending) return;
+        _anim = new CommitAnimations { Ambient = ambient, Contributions = contributions, Rebind = _rebindPending, Inherited = inherited };
+
+        static List<AnimationContribution>? Inherit(List<AnimationContribution>? from, List<AnimationContribution>? own, List<AnimationContribution>? into)
+        {
+            if (from is null) return into;
+            foreach (var contribution in from)
+            {
+                var waiting = false;
+                if (own is not null)
+                    foreach (var mine in own) waiting |= ReferenceEquals(mine.Waiter, contribution.Waiter);
+                if (into is not null)
+                    foreach (var taken in into) waiting |= ReferenceEquals(taken.Waiter, contribution.Waiter);
+                if (!waiting) (into ??= []).Add(contribution);
+            }
+            return into;
+        }
     }
 
     private CommitAnimations? CommitContext => _animDepth > 0 ? _anim ??= new CommitAnimations() : null;
@@ -175,8 +228,13 @@ public sealed partial class ReactorRoot
             {
                 if (ctx.Operations is { } operations)
                     foreach (var operation in operations) Seal(operation);
-                if (ctx.Contributions is { } contributions && !ctx.InheritedContributions)
-                    foreach (var contribution in contributions) contribution.Register();
+                if (ctx.Contributions is { } contributions)
+                    foreach (var contribution in contributions)
+                    {
+                        bool held;
+                        lock (_captureGate) held = contribution.CaptureRefs > 0;
+                        if (!held) contribution.Register();
+                    }
             }
         }
         DrainAnimations();
@@ -204,6 +262,8 @@ public sealed partial class ReactorRoot
             (ctx.Operations ??= []).Add(operation);
             if (ctx.Contributions is { } contributions)
                 foreach (var contribution in contributions) contribution.Add(operation);
+            if (ctx.Inherited is { } inherited)
+                foreach (var contribution in inherited) contribution.Add(operation);
         }
         return operation;
     }
@@ -496,17 +556,24 @@ public sealed partial class ReactorRoot
     private void Step(Tween tween, double t)
     {
         // Android runs MAUI's force-finish on the thread that delivered the duration-scale change (§3.12.6): Reactor's
-        // state is the UI thread's, so the callback runs there.
+        // state is the UI thread's, so the callback runs there, carrying whether the platform's animations were off when
+        // MAUI called it (they may be back on by the time the post runs).
+        var disabled = t >= 1 && tween.Manager?.Ticker.SystemEnabled == false;
         if (!_scheduler.CheckAccess())
         {
-            PostStep(tween, t);
+            PostStep(tween, t, disabled);
             return;
         }
+        RunStep(tween, t, disabled);
+    }
+
+    private void RunStep(Tween tween, double t, bool disabled)
+    {
         if (tween.Settled || !tween.IsCurrent) return;
         if (t >= 1 && tween.LastWritten is { } last && last.Near(tween.To))
         {
             tween.FinalRan = true;
-            SettleIfForceFinished(tween);
+            SettleIfForceFinished(tween, disabled);
             return;
         }
         AnimationDriver.EnterCallback();
@@ -538,7 +605,7 @@ public sealed partial class ReactorRoot
             if (t >= 1)
             {
                 tween.FinalRan = true;
-                SettleIfForceFinished(tween);
+                SettleIfForceFinished(tween, disabled);
             }
         }
         finally
@@ -548,31 +615,37 @@ public sealed partial class ReactorRoot
     }
 
     // Separate methods: a lambda in Step would allocate its closure on every tick, on the UI thread too.
-    private void PostStep(Tween tween, double t) => _scheduler.Post(() => Step(tween, t));
+    private void PostStep(Tween tween, double t, bool disabled) => _scheduler.Post(() => RunStep(tween, t, disabled));
 
-    private void PostFinished(Tween tween) => _scheduler.Post(() => Finished(tween));
+    private void PostFinished(Tween tween, bool disabled) => _scheduler.Post(() => RunFinished(tween, disabled));
 
     // With the platform's animations off, the last step is MAUI's force-finish; on Android its finished never comes, so
     // the generation settles here (ReducedMotion) rather than at its watchdog. A finished that does come is ignored (R-2).
-    private void SettleIfForceFinished(Tween tween)
+    private void SettleIfForceFinished(Tween tween, bool disabled)
     {
-        if (!tween.Settled && tween.Manager?.Ticker.SystemEnabled == false) Settle(tween, SettleReason.ReducedMotion);
+        if (!tween.Settled && disabled) Settle(tween, SettleReason.ReducedMotion);
     }
 
     // MAUI's finished, wrapped: the reason comes from Reactor's own abort, else from whether the final callback ran (§3.4.2).
     private void Finished(Tween tween)
     {
+        var disabled = tween.Manager?.Ticker.SystemEnabled == false;
         if (!_scheduler.CheckAccess())
         {
-            PostFinished(tween);
+            PostFinished(tween, disabled);
             return;
         }
+        RunFinished(tween, disabled);
+    }
+
+    private void RunFinished(Tween tween, bool disabled)
+    {
         AnimationDriver.EnterCallback();
         try
         {
             if (tween.Settled) return; // R-2: a second finished for one generation is ignored.
             var reason = tween.Aborting != SettleReason.None ? tween.Aborting
-                : tween.FinalRan ? (tween.Manager?.Ticker.SystemEnabled == false ? SettleReason.ReducedMotion : SettleReason.Completed)
+                : tween.FinalRan ? (disabled ? SettleReason.ReducedMotion : SettleReason.Completed)
                 : SettleReason.AppTookOver;
             Settle(tween, reason);
         }
@@ -917,9 +990,16 @@ public sealed partial class ReactorRoot
         {
             // G5: the enter is still to come, so its operation (and any waiter on it) stays open until it starts or is
             // abandoned (teardown, exit, rebind).
+            // L1: a handler that never comes (a page never attached) holds the waiter only until the watchdog's deadline;
+            // the enter still plays if the handler arrives later.
             enter.Operation!.Unsettled++;
             enter.Placeholder = true;
             host.WaitingEnter = enter;
+            var ticket = enter.Deadline = new EnterTicket(this, enter);
+            AnimationDriver.Schedule(AnimationDriver.WatchdogMs(compiled.LengthMs), () =>
+            {
+                if (ticket.Root is { } root && ticket.Enter is { } pending) root._scheduler.Post(() => root.EnterDeadline(pending));
+            });
             HookHandler(host);
             return;
         }
@@ -940,12 +1020,25 @@ public sealed partial class ReactorRoot
         }
         ReleaseEnterPlaceholder(enter);
         foreach (var tween in tweens) StartTween(tween);
-        Seal(enter.Operation!);
+        if (enter.Operation is { } operation) Seal(operation);
+    }
+
+    /// <summary>L1: the handler hasn't come by the deadline; the waiters stop waiting, and a late enter plays on its own.</summary>
+    private void EnterDeadline(PendingEnter enter)
+    {
+        if (!enter.Placeholder) return;
+        ReleaseEnterPlaceholder(enter);
+        enter.Operation = null;
     }
 
     /// <summary>A waiting enter started or was abandoned: its operation no longer waits for it (G5).</summary>
     private void ReleaseEnterPlaceholder(PendingEnter enter)
     {
+        if (enter.Deadline is { } ticket)
+        {
+            (ticket.Root, ticket.Enter) = (null, null);
+            enter.Deadline = null;
+        }
         if (!enter.Placeholder || enter.Operation is not { } operation) return;
         enter.Placeholder = false;
         operation.Unsettled--;
@@ -967,9 +1060,11 @@ public sealed partial class ReactorRoot
             // A MAUI callback (R-1): the start is queued, and runs once the stack has unwound.
             if (host.WaitingEnter is not { } enter || host.Node.Unmounted || !AnimationDriver.HasHandler(native)) return;
             host.WaitingEnter = null;
+            // A rebind before the queued start runs gives the host another item: the enter belonged to the previous one.
+            var epoch = _animationEpoch;
             Enqueue(() =>
             {
-                if (host.Node.Unmounted || host.Node.Exiting)
+                if (host.Node.Unmounted || host.Node.Exiting || _animationEpoch != epoch)
                 {
                     ReleaseEnterPlaceholder(enter);
                     return;
@@ -1348,7 +1443,7 @@ public sealed partial class ReactorRoot
                         live |= 1 << (int)tween.Channel;
                         tween.Aborting = SettleReason.Cancelled;
                         Settle(tween, SettleReason.Cancelled);
-                        if (tween.Animatable is { } animatable && node.Native is DirectView) AbortHandle(animatable, tween.Channel);
+                        if (tween.Animatable is { } animatable && node.Native is DirectView) AbortHandle(animatable, tween.Channel, owner: node);
                     }
                 }
                 // Animations the app started through a ref leave no Reactor trace, so a channel's handle is aborted wherever
@@ -1358,7 +1453,7 @@ public sealed partial class ReactorRoot
                 {
                     var declared = ModifiersOf(node.Applied ?? node.Element);
                     foreach (var channel in Channels)
-                        if (MayRunAppAnimation(element, declared, channel) && AbortHandle(element, channel)) live |= 1 << (int)channel;
+                        if (MayRunAppAnimation(element, declared, channel) && AbortHandle(element, channel, owner: node)) live |= 1 << (int)channel;
                 }
                 retained.Add((node, live));
             }
@@ -1448,8 +1543,6 @@ public sealed partial class ReactorRoot
         {
             captured = _captured;
             _captured = null;
-            _pendingCurve = null;
-            _hasPendingCurve = false;
             ConsumeOutstanding();
         }
         if (captured is null) return;
