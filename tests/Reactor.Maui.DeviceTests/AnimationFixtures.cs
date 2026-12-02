@@ -738,10 +738,14 @@ public static partial class Fixtures
             if (!off) throw new SkipException("the host didn't switch motion off");
             await c.Settle(300);
             var afterOff = AnimPlatform.Read(subject, AnimChannel.Opacity);
-            // While off: a change lands at once.
+            // While off: a change lands at once — in the model in the render's turn, and on screen a few frames later (the
+            // presentation layer follows the model only once Core Animation commits, which a busy run loop can delay
+            // past the dispatcher barrier; a 1500 ms tween would show ≈ 0.05 there).
             opacity = 0.7;
             c.Render(Tree());
+            var immediateModel = AnimPlatform.Read(subject, AnimChannel.Opacity, presented: false);
             await c.Drain();
+            await Task.Delay(100);
             var immediate = AnimPlatform.Read(subject, AnimChannel.Opacity);
             var on = await AnimHostMotion("on", () => ticker.SystemEnabled);
             await c.Settle(300);
@@ -749,10 +753,11 @@ public static partial class Fixtures
             c.Render(Tree());
             await Task.Delay(300);
             var animating = AnimPlatform.Read(subject, AnimChannel.Opacity);
-            log.Add($"mid-tween at {mid:0.##}, switched off: {afterOff:0.##}; while off a change → {immediate:0.##} at once; switched back on ({on}): 300 ms into a change {animating:0.##}");
+            log.Add($"mid-tween at {mid:0.##}, switched off: {afterOff:0.##}; while off a change → model {immediateModel:0.##} in its turn, shown {immediate:0.##} 100 ms later; switched back on ({on}): 300 ms into a change {animating:0.##}");
             Check(mid is > 0.05 and < 0.95, "positive control: the tween was mid-way when motion was switched off");
             Close(0, afterOff, "the tween completes at its target when motion is switched off", 0.01);
-            Close(0.7, immediate, "with motion off a change lands at once", 0.01);
+            Close(0.7, immediateModel, "with motion off a change lands at once (the model, in the render's turn)", 0.01);
+            Close(0.7, immediate, "with motion off a change lands at once (shown 100 ms later, where a tween would be at ≈ 0.05)", 0.01);
             Check(animating is > 0.25 and < 0.69, $"with motion back on a change animates ({animating:0.##})");
             await c.Settle(1400);
         }
