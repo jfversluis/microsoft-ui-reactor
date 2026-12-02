@@ -974,7 +974,9 @@ item's values.
 **Scoped animations.** `AnimationScope.WithAnimation(curve, () => …)` animates every channel change the state
 changes inside it cause, with the scope's curve (it wins over `.Animate`; `null` keeps each view's own).
 `await AnimationScope.WithAnimationAsync(curve, () => …)` completes when those animations have finished, on every
-Reactor root they touched. It never faults. A theme change never takes a scope's curve.
+Reactor root they touched. It never faults. A theme change never takes a scope's curve. An enter on a view that
+isn't on screen yet (its page not attached) is waited for only until its curve's watchdog deadline (its length plus
+the larger of its length and 500 ms); it still plays when the view appears.
 
 ```csharp
 await AnimationScope.WithAnimationAsync(Curve.Ease(200), () => setOpacity(0));

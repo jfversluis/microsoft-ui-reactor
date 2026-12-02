@@ -2793,7 +2793,7 @@ unchanged hosts: +5% Controls, +8% direct); the default benchmark's direct mount
 ## 3. 4d-2: animations
 
 **Status: revision 2, characterized on four devices (§3.1.1, `8bc7eb03`); built, with the deviations, results and
-open items in §3.12 (through the pr-review fixes of round 6).** Revision 2 applies the round-2 review of revision 1 (reviewed on paper, not
+open items in §3.12 (through round 7, the verification of the pr-review fixes).** Revision 2 applies the round-2 review of revision 1 (reviewed on paper, not
 kept in the repo) as decisions F1–F9:
 
 | Decision | Topic | Where |
@@ -3545,6 +3545,13 @@ Callbacks from the old epoch, arriving late (posted completions, watchdog expiri
     captured later in the same action is waited for.
 - **B5. Nesting and multiple roots.** An inner `WithAnimation(null, …)` replaces the curve (no ambient) but keeps the
   outer waiters. One waiter can span several roots.
+- **B6. As built (§3.12.3).** A capture is owned by the call that made it (deviation 22), and one made off the render
+  thread is taken only by a commit after its marshaled work has run there (deviation 34). A child root rendering inside
+  its owner's commit also counts toward the owner's waiters, whatever it captured itself (deviations 21 and 35). **A
+  waiting enter** (its handler not attached yet, deviation 23) holds its operation open only until the watchdog's
+  deadline for its curve (length + max(length, 500 ms)): then its waiters stop waiting, and the enter still plays,
+  outside any operation, if the handler arrives later. A scope that renders into a page never attached completes at
+  that deadline rather than never (deviation 38).
 
 #### 3.4.9 Curves and springs (R7)
 
@@ -3909,7 +3916,9 @@ Then:
 | Round 5 | `7aca00e5` | The plain-MAUI fade control; measurement change 5 |
 | Round 6 | `3325a665`, `b4b1ad71`, `4f61cff7`, `c2f837bf`, `08a7433e`, `0e97e264` | The pr-review fixes (deviations 19–30), tests, docs and alternatives |
 | Round 6 | `bc777b9b`, `ae3636a6` | Android's off-thread force-finish (deviation 31), its tests and the mutant rerun |
-| Round 6 | this commit | The Release-clean force-finish tests; §3.12's round-6 devices, `mac8` and open items |
+| Round 6 | `65d94a16` | The Release-clean force-finish tests; §3.12's round-6 devices, `mac8` and open items |
+| Round 7 | `5f342638`, `bb3ca399`, `30d5d8b4` | The verification fixes V1–V6 and L1 (deviations 32–38), their tests, and the tests for their surviving mutants |
+| Round 7 | this commit | §3.4.8 B6, deviations 32–38, the mutants, round 7's devices; the README's waiting-enter note |
 
 #### 3.12.2 The API as built
 
@@ -4058,10 +4067,48 @@ first (the reviewers' probes are `AnimationReviewTests`) and a mutant:
     ticker was cancelled first, the 1-in-12 case of round 3), the watchdog lands the tween (deviation 16); the fixture's
     mid-tween leg on Android then waits for that deadline.
 
+Round 7, the verification of round 6 (both model families confirmed every round-6 finding fixed; their adversarial
+extensions found these), each fixed with a failing test first (the probes are `AnimationVerificationTests`) and a
+mutant:
+
+32. **V1: a rebind's queued abort takes the owner guard.** Deviation 28 (a stale queued abort skips a channel whose
+    newer generation has started) covered declared changes only. A rebind inside a MAUI callback queues
+    its aborts too, and the next render could start a generation before the drain: the stale abort then settled it as
+    `AppTookOver`. Both registries' rebind aborts now carry the host, so the same `StartedGeneration` check applies.
+33. **V2: a waiting enter belongs to its binding.** When the handler connects, the enter's start is queued (R-1). A
+    rebind before the queue ran gave the host another item, and the queued start then faded the new item in. The queued
+    start now checks the binding epoch it saw; if a rebind moved it, the placeholder is released (its waiter settles)
+    and nothing starts.
+34. **V3: a capture is taken only once its work has run.** A setter called from another thread captures the scope
+    there and posts its work. A commit in between (an unrelated render) took every outstanding capture, so the batch's
+    waiter completed with nothing animated and the setter's change later animated with `.Animate`'s curve, not the
+    scope's. A capture made off the render thread is now ready only when its marshaled work (or posted `MarkDirty`)
+    runs; a commit takes only ready captures (the latest one's curve, each contribution once). A contribution that a
+    not-yet-ready capture still holds gets the commit's operations but registers later, with that capture's commit or
+    release, so a release no longer settles operations an earlier commit gave it.
+35. **V4: a child root's own scope doesn't hide its owner's.** G3 (deviation 21) inherited the owner commit's curve and
+    waiters only into a child root with nothing captured itself. A cell with its own scope then didn't count toward the
+    parent scope's waiter, which completed while the cell still animated the parent's change. The child now inherits
+    the owner's waiters whatever it captured (its own curve still wins for its writes), each waiter once.
+36. **V5: a child root under an exiting owner doesn't render.** G2 (deviation 20) made a child root's nodes exiting
+    with their owner, which stopped state-driven work; an explicit `Render` or `RenderRebind` from the items handler
+    (a recycled cell bound to another item) still reconciled the ghost's cell, ran its unmount and mount effects, and
+    left stale channels after a rebind. `ReactorRoot.Render` now returns at once when its owner is exiting; the ghost's
+    finalization unmounts the child root as it is.
+37. **V6: a posted step keeps its force-finish evidence.** Deviation 31 posts an off-thread step to the UI thread; the
+    post then read `SystemEnabled` when it ran, and motion back on by then lost the evidence, leaving the generation to
+    its watchdog. Step and finished now read it when MAUI calls them (a final step only, so a tick reads nothing more)
+    and carry it with the post; the generation and epoch checks still run on the UI thread.
+38. **L1: a waiting enter's placeholder has a deadline** (§3.4.8 B6). Deviation 23's placeholder waited for a handler
+    that may never come (a scope rendering into a page never attached). Its deadline is the watchdog's for the curve;
+    the timer reaches the enter only through a ticket cleared when the placeholder goes (as deviation 10), so a pending
+    deadline holds no torn-down view.
+
 #### 3.12.4 Tests and mutants
 
 **Headless** (`tests/Reactor.Maui.Tests/Animation`, on MAUI's real `Tweener` through a manual `IAnimationManager` and
-ticker, `[Collection(nameof(AnimationState))]`): 260 test cases in 119 methods (round 6 added the reviewers' probes
+ticker, `[Collection(nameof(AnimationState))]`): 288 test cases in 138 methods (round 7 added the verification's probes and their mutants' tests as
+`AnimationVerificationTests`, 28 cases; round 6 added the reviewers' probes
 as `AnimationReviewTests`, and `AnimationForceFinishTests` on MAUI's real `AnimationManager`) —
 
 | Suite | Covers |
@@ -4073,11 +4120,11 @@ as `AnimationReviewTests`, and `AnimationForceFinishTests` on MAUI's real `Anima
 | `AnimationMatrixTests` (2, 16 cases) | §3.6's property matrix: each channel on both registries — set, equal render, update, clear; a themed change under the host's own configuration only |
 | `AnimationReadmeTests`, `AnimationSmokeTests` | The README's snippets compiled with the package's global usings and rendered |
 
-Whole suites at the end: `Reactor.Maui.Tests` 1939/1939 (in round 1, one run of four saw a single `NavigationHostTests`
+Whole suites at the end (round 7, Release): `Reactor.Maui.Tests` 1967/1967 (in round 1, one run of four saw a single `NavigationHostTests`
 failure under heavy machine load; it passed in the other three and in three runs of its class, and touches no animation
-code), `Reactor.Maui.Engine.Tests` 80/80, `test_paired.py` 9/9.
+code), `Reactor.Maui.Engine.Tests` 80/80, `test_paired.py` 12/12.
 
-**Mutants.** 117 mutants, every one rerun at the final engine in round 6 (`08a7433e`, then `bc777b9b` for the last
+**Mutants.** 135 mutants: round 7's 18 (V1a–L1d, below), and 117 before them, every one rerun at the final engine in round 6 (`08a7433e`, then `bc777b9b` for the last
 three), each applied to a clean worktree, the tests named for it run, and reverted (`~/.cache/devruns/4d2-mutate.py`):
 **102 killed** (G2 by the test host's stack overflow), the same **13 equivalent or masked** as before, 1 replaced (O18)
 and 1 superseded (RB2). Earlier rounds' counts, for the record: **83 killed, 13 survive as equivalent or masked, 1 replaced** (its
@@ -4192,7 +4239,7 @@ ticket were both found by a test written to kill a surviving mutant or by a devi
 | G2a | a child root ignores its owner's exit (G2) | killed | ACellInsideAGhost_DoesNotReportControlledInput, ACellInsideAGhost_TakesNoStateDrivenReconciliation |
 | G3a | a child root doesn't take its owner's commit (G3) | killed | ScopeOnAParentStateChange_TracksTheCellAnimationsItCauses |
 | G4a | a release settles every captured contribution (G4) | killed | TwoMarshaledSetters_FirstNoOpDoesNotReleaseTheSecondChangesScope |
-| G4b | a release clears the pending curve despite other captures (G4) | killed | TwoMarshaledSetters_FirstNoOpDoesNotReleaseTheSecondChangesScope |
+| G4b | a release clears the pending curve despite other captures (G4; round 7: drops every outstanding capture) | killed | TwoMarshaledSetters_FirstNoOpDoesNotReleaseTheSecondChangesScope |
 | G5a | a waiting enter doesn't hold its operation (G5) | killed | PendingEnter_AsyncWaiterWaitsUntilTheHandlerArrives, AnAbandonedWaitingEnter_ReleasesItsWaiter |
 | G5b | an abandoned waiting enter isn't released at teardown (G5) | killed | AnAbandonedWaitingEnter_ReleasesItsWaiter |
 | G5c | an abandoned waiting enter isn't released at a rebind (G5) | killed | AnAbandonedWaitingEnter_ReleasesItsWaiter |
@@ -4211,11 +4258,31 @@ ticket were both found by a test written to kill a surviving mutant or by a devi
 | AF1 | Step runs on whatever thread MAUI calls it (deviation 31) | killed | AForceFinishOffTheUIThread_IsMarshaled_ThenLandsAndTheGhostLeaves |
 | AF2 | a disabled final step waits for finished (deviation 31) | killed | AForceFinishedStepWithoutFinished_SettlesTheExit |
 | AF3 | the marshaling lambda inside Step | killed | ATick_AllocatesNoMoreThanMauisOwnAnimation |
+| V1a | a Controls rebind's queued abort has no owner guard (deviation 32) | killed | AQueuedRebindAbort_DoesNotAbortTheGenerationStartedAfterTheRebind |
+| V1b | a direct rebind's queued abort has no owner guard (deviation 32) | killed | the same |
+| V2 | a queued waiting-enter start ignores a rebind (deviation 33) | killed | AWaitingEnterWhoseHandlerConnectedBeforeRebind_DoesNotStartOnTheNewItem |
+| V3a | a marshaled setter's capture is ready at once (deviation 34) | killed | ACommitBeforeTheMarshaledSetterRuns_DoesNotConsumeItsCapture, ATweenCompletingWhileALaterCaptureIsPending_DoesNotSettleTheWaiter |
+| V3b | a commit takes captures that aren't ready | killed | the same two |
+| V3c | a release settles a contribution an earlier commit gave operations | killed | AMarshaledNoOpAfterAnEarlierCommit_KeepsWaitingForThatCommitsTween |
+| V3d | a commit registers a contribution a pending capture holds | killed | ATweenCompletingWhileALaterCaptureIsPending_DoesNotSettleTheWaiter |
+| V3e | an off-thread `MarkDirty`'s capture is ready at once | killed | AnOffThreadMarkDirtysCapture_IsNotTakenByACommitBeforeItsPostRuns |
+| V4a | a child with its own capture doesn't take its owner's waiters (deviation 35) | killed | AChildWithItsOwnCapturedScope_StillContributesToItsParentScopesWaiter |
+| V4b | a child's own curve loses to its owner's | killed | AChildWithItsOwnCapturedScope_AnimatesWithItsOwnCurve |
+| V4c | a child's operations don't count toward inherited waiters | killed | AChildWithItsOwnCapturedScope_StillContributesToItsParentScopesWaiter, ScopeOnAParentStateChange_TracksTheCellAnimationsItCauses |
+| V5 | a child root renders under an exiting owner (deviation 36) | killed | ACellInsideAGhost_DoesNotRebindOrRunNewEffects |
+| V6 | the posted step reads `SystemEnabled` when it runs (deviation 37) | killed | ADisabledFinalStepPostedFromAnotherThread_StillSettlesAfterMotionIsReenabled |
+| V6b | the posted finished reads `SystemEnabled` when it runs | killed | AnOffThreadFinished_KeepsItsForceFinishEvidence |
+| L1a | no deadline for a waiting enter's placeholder (deviation 38) | killed | AWaitingEntersPlaceholder_ReleasesItsWaiterAtTheDeadline_AndTheEnterStillPlays |
+| L1b | the deadline acts on an enter that already started | killed | AWaitingEntersDeadline_AfterTheEnterStarted_ReleasesNothing |
+| L1c | a late enter registers with the completed operation | survived | equivalent: a completed operation ignores later registrations (it can't complete again, and G1 cleared its waiters); clearing it is for clarity |
+| L1d | the deadline's ticket isn't cleared when the placeholder goes | killed | APendingEnterDeadline_KeepsATornDownViewNoLongerAlive |
 
 G1's fix deleted what its mutant changed (an operation no longer lists its entries), so G1 has no mutant: its guard is
 the GC test, which fails on any path that keeps a removed sibling. O15, O15b, O16, O19, the geometry mutant G1, RB1, RB3,
 RB2a, RB2b, R1b, B1, B7, E2 and E2b were re-anchored to the round-6 code; F2e–F2g were redefined for deviation 26's
-filter (F2e′–F2g′). `test_paired.py`'s own mutants (the missing-row check, the union in `--combine`, the direct
+filter (F2e′–F2g′). Round 7 re-anchored AF1–AF3, O15–O15c, G4a, G4b, B1, RB3 and F2e′–F2g′ to its code and reran them
+at `bb3ca399` (all as before: O15b and O15c masked, the rest killed); its own 18 mutants are above (V3e, V4b, V6b and L1c rerun at `30d5d8b4`), 17 killed
+and L1c equivalent. `test_paired.py`'s own mutants (the missing-row check, the union in `--combine`, the direct
 registry's bounds, GC-free maxima) are killed too.
 
 The gate's restated budgets (deviation 15) have their own positive controls in `test_paired.py` (`AnimBudgets`: a
@@ -4338,6 +4405,15 @@ and added a mid-exit leg to `Animation_ReducedMotion`. That leg found deviation 
 The shipping gate after round 6 (the analyzers packed into the MAUI package): headless 4 checks, 0 failures, and
 `REACTOR_ANIM_003` is the only Reactor diagnostic in the consumer (its `AnalyzerProbe.cs`, 2 hits); Mac Catalyst Debug
 12 checks and NativeAOT 10 checks (Hot Reload skipped), 0 failures, 0 IL warnings.
+
+**Round 7** (the verification fixes, deviations 32–38) changed lifecycles shared by both registries and no
+Apple-specific code, so the full suites ran again on Mac Catalyst and Android at `30d5d8b4` (`REACTOR_HOST_MOTION=1`);
+the iOS simulators rest on round 6's runs and Mac Catalyst:
+
+| Device | Fixtures | Passed | Skipped | Failed |
+|---|---|---|---|---|
+| Mac Catalyst | 321 | 293 | 28 | 0 |
+| Android emulator-5560 | 321 | 301 | 20 | 0 |
 
 #### 3.12.7 Performance (premise 8)
 
