@@ -415,4 +415,62 @@ public sealed class AnimationVerificationTests
         Assert.NotEmpty(h.Timers);
         Assert.False(weak.IsAlive, "the pending deadline timer kept the torn-down view alive");
     }
+
+    // V3 on MarkDirty's own marshaling: a capture made by an off-thread MarkDirty is taken only once its post runs.
+    [Fact]
+    public void AnOffThreadMarkDirtysCapture_IsNotTakenByACommitBeforeItsPostRuns()
+    {
+        using var h = new AnimationHarness();
+        h.Render(Component<Animated>());
+        var node = h.NodeOf(h.Find<IView>("x"));
+        while (!node.IsRenderable) node = node.Parent!;
+        var done = AnimationScope.WithAnimationAsync(Curve.Linear(80), () => OnThread(() => h.Host.Root.MarkDirty(node)));
+        h.Render(Component<Animated>());
+        Assert.False(done.IsCompleted, "a commit before the posted MarkDirty ran took its capture");
+        h.Drain();
+        Assert.True(done.IsCompletedSuccessfully);
+    }
+
+    // V4: the child root's own curve wins for its writes; the owner's waiter still waits for them.
+    [Fact]
+    public void AChildWithItsOwnCapturedScope_AnimatesWithItsOwnCurve()
+    {
+        using var h = new AnimationHarness();
+        h.Render(Component<ListState>());
+        var cell = Cells.Realize((Microsoft.Maui.Controls.CollectionView)h.Host.RootView!, 0);
+        h.Drain();
+        var child = AnimationScope.WithAnimationAsync(Curve.Linear(320), () => CellState.SetScale!(0.5));
+        var parent = AnimationScope.WithAnimationAsync(Curve.Linear(80), () => ListState.SetOpacity!(0));
+        h.Host.Root.Render(Component<ListState>());
+        h.Drain();
+        var label = (VisualElement)cell.Content;
+        h.Run(160);
+        Assert.Equal(0.75, label.Scale, 9);
+        Assert.False(parent.IsCompleted);
+        h.Run(176);
+        Assert.True(child.IsCompletedSuccessfully && parent.IsCompletedSuccessfully);
+    }
+
+    // V6 for finished: an off-thread finished carries whether the platform's animations were off when MAUI called it.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AnOffThreadFinished_KeepsItsForceFinishEvidence(bool direct)
+    {
+        using var h = new AnimationHarness(direct);
+        Element Tree(double opacity) => VStack(Label("x").AutomationId("x").Opacity(opacity).Animate(Curve.Linear(5000)));
+        h.Render(Tree(1));
+        var x = h.Find<IView>("x");
+        h.Render(Tree(0));
+        h.Run(64);
+        var tween = h.Current(x, AnimChannel.Opacity)!;
+        var flags = BindingFlags.NonPublic | BindingFlags.Instance;
+        typeof(ReactorRoot).GetMethod("Step", flags)!.Invoke(h.Host.Root, [tween, 1.0]);
+        Assert.False(tween.Settled);
+        h.Manager.Ticker.SystemEnabled = false;
+        OnThread(() => typeof(ReactorRoot).GetMethod("Finished", flags)!.Invoke(h.Host.Root, [tween]));
+        h.Manager.Ticker.SystemEnabled = true;
+        h.Drain();
+        Assert.Equal(SettleReason.ReducedMotion, tween.Reason);
+    }
 }
