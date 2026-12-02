@@ -4163,15 +4163,40 @@ What the device runs showed, beyond the passes:
 
 Round 2 (deviation 14) re-ran the `Animate_`, `Animation_` and `Transition_` fixtures at `b5d03888` on Mac Catalyst
 (15 passed, the 2 reduced-motion fixtures skipped as before) and Android emulator-5560 (17 passed), `Animation_Cells`
-included on both registries.
+included on both registries, and at `a08906bd` (Mac Catalyst the same; Android below). Full suites at `9e313f97`, the
+simulators with `REACTOR_HOST_MOTION=1`:
+
+| Device | Fixtures | Passed | Skipped | Failed |
+|---|---|---|---|---|
+| Mac Catalyst | 319 | 291 | 28 | 0 |
+| iPhone simulator `FBB64EA5` | 319 | 289 | 29 | 1 (`Animation_ReducedMotion [direct]`, an instrument fix below) |
+| iPad simulator `222A93E8` | 319 | 298 | 19 | 2 (`Animation_ReducedMotion`, both registries, the same) |
+| Android emulator-5560 | 319 | 298 | 20 | 1 (`Animate_Channels [controls]`, open item) |
+
+- **`Animation_ReducedMotion`'s "a change lands at once" read the presentation layer right after the dispatcher
+  barrier.** On a busy simulator Core Animation hadn't committed yet: it read 0 while the model held 0.7 (the next
+  phase started from 0.7), in 3 of 6 runs that night and in none of round 1's. The check now reads the model in the render's
+  turn and the screen 100 ms later, where the 1500 ms tween it guards against would show ≈ 0.05: 2 + 2 runs on each
+  simulator and one on Android, all passing (`AnimationFixtures.cs`).
+- **`Animate_Channels [controls]` on Android, oracle (b)**: from 20:46 on 1 December the model was 0.4–1% past `from`
+  at the end of the start's turn (0.994 for opacity as the process's first animation, 0.762 for translation in the full
+  suite), in 6 runs of 6; it passed at 19:53 and in every earlier run, and failed the same with round 2's change
+  reverted (the fixture never rebinds). A ticker fire inside the start's turn: most likely MAUI's own — Android's
+  `ValueAnimator.start()` updates its listeners synchronously, so `AnimationManager`'s first fire comes inside
+  `Ticker.Start()` and ticks whatever `Environment.TickCount` (a coarse clock) advanced since `_lastUpdate`. Not
+  verified (open item).
 
 #### 3.12.7 Performance (premise 8)
 
 Measured with `REACTOR_BENCH_MODE=anim` (`AnimBench.cs`, Release) and gated by `paired.py --anim` against the budgets
 §3.8 fixed before measuring, under 4d-1's protocol: rule 1 (a metric fails only if it misses in two runs of the same
-instrument), in-process controls, and the measurement-change rule. Runs: Mac Catalyst `mac2`–`mac4`, iPhone
-`iphone`/`iphone2`, Android `android`–`android3`, iPad `ipad`/`ipad2` (`~/.cache/devruns/4d2/bench`). Nothing else ran
-during a benchmark.
+instrument), in-process controls, and the measurement-change rule. Runs: Mac Catalyst `mac2`–`mac4` and, in round 2,
+`mac5`–`mac6`; iPhone `iphone`/`iphone2`; Android `android`–`android3` and, in round 2, `android4`–`android7`; iPad
+`ipad`/`ipad2` (`~/.cache/devruns/4d2/bench`). Nothing of ours ran during a benchmark. `mac5` is void: the shared
+machine was loaded by system daemons (`mediaanalysisd`, `PerfPowerServices`), the idle cell's rebind took 12.9 ms
+against 6.2 ms in `mac4` and `mac6`, and the fling *without* animations had a 490 ms frame; it was run again as `mac6`.
+Round 2's `paired.py --anim` (`b5d03888`) re-gated every earlier run with the restated budgets (deviation 15); the
+verdicts below are that gate's, combined under rule 1 with `--combine` on the runs' `.gate.json`.
 
 **Measurement changes** (each applied to every arm, each fixing a defect a control showed):
 1. The cell arms first yielded before their timed operation in the arms without tweens and waited 100 ms in the
@@ -4187,11 +4212,24 @@ during a benchmark.
 | Per tick ≤ 1.2× `FadeToAsync` (1, 10, 100, 300 tweens) | 0.58–1.18×; one single miss (1.32×, Controls at 100 tweens), not repeated | 0.71–1.05× | 0.88–1.09×; one single miss (1.26×), not repeated | 0.72–1.19× | **pass** |
 | 0 bytes per tick in Reactor's code | Controls bytes per fire equal MAUI's (direct: fewer); headless `ATick_AllocatesNoMoreThanMauisOwnAnimation` (mutant T1 killed) | equal | equal | equal ±0.3% | **pass** |
 | Fling with enter fades: ≤ 2 long frames/s more | −0.67 to +0.67 /s | −0.33 to +0.33 | 0 to +0.67 | 0 to +0.33 | **pass** |
-| … and no frame > 50 ms | with enter fades 40–75 ms; **the fling alone 39–61 ms** | 278–323; alone 289–332 | 302–405; alone 322–374 | 33–67 (one 83 ms frame in the first run, not repeated); alone 33–67 | **not passed on the Apple targets**, where the control (the same fling without animations) exceeds 50 ms too; Android passes by rule 1 |
+| … and no frame longer than the fling without animations' longest + 5 ms (restated from 50 ms) | Controls: 46/49, 48/44 ✗, 40/48, 46/51 (with/ceiling, ms; one single miss). **Direct: 63/59, 75/66, 65/57, 88/67 — four misses in four runs** | Controls pass; direct 323/304 ✗, 314/337 (single miss) | Controls 302/330, 361/327 ✗ (single); **direct 405/376, 388/379: two misses** | frames quantized at 16.7 ms: seven runs, single misses only (83/38 twice for Controls, 50/38 and 83/38 for direct, never in consecutive runs) | **not passed on direct Mac Catalyst and iPad** (repeated misses, 4–29 ms over the ceiling); passes on Controls everywhere and on iPhone and Android |
 | Cell rebind, 4 tweens in flight: per cell ≤ 0.25 ms p50, ≤ 0.5 ms p95 | +0.19–0.22 ms p50, ≤ 0.36 ms p95 (final instrument) | within noise (−0.4 to +0.08 ms) | within noise (in flight faster) | in flight 0.2–0.3 ms *faster* than idle (final instrument) | **pass** (Mac resolved; elsewhere no added cost resolved) |
-| … per animated host ≤ 25 µs p50, ≤ 50 µs p95 | 47–54 µs p50 (both runs) | not resolvable | not resolvable | no added cost resolved (24 µs p50 in the first, asymmetric instrument) | **not passed on Mac**: MAUI's own abort of 4 running animations costs 188–196 µs p50 there (47–49 µs per host), above the budget on its own |
+| … per animated host ≤ max(25 µs, 1.25× MAUI's abort per host) p50 and ≤ max(50 µs, 1.25×) p95 (restated from 25/50 µs) | final instrument, `mac4` and `mac6`, abort control 188 µs p50 and 250–271 µs p95 (budgets 58.7 and 78–85 µs): p50 Controls 54.4 and 11.3, direct 46.6 and 50.7 — pass; **p95 Controls 89.3 and 85.7 (two misses, by 5% and 10%)**, direct 68.0 and 105.2 (single) | not resolvable | not resolvable | no added cost resolved (`android6`/`android7`: in flight 0.15 ms *faster* than idle; abort control 19 µs p50) | **p50 passes; the Controls rebind's p95 misses on Mac** — what Reactor adds over MAUI's abort there is F2's handle probes (four per retained host while anything runs, each allocating MAUI's key) |
 | Cell retirement, 4 tweens in flight | −0.12 to +0.05 ms per cell | within noise | within noise | in flight 0.3 ms faster than idle (final instrument) | **pass** where resolved |
-| Unanimated cell rebind (force-establish only) within max(3%, 2 s) of its plain render | +1.9 to +4.2% (one single miss) | −0.7 to +7.0% | +0.4 to +2.8% | Controls **+20.0%, +22.5%, +13.7%** (50–85 µs on a 380–440 µs cell); direct −4.0 to +0.5% | **not passed on Android Controls**: F2's force-establishing (four handles aborted and five properties written per Controls host) |
+| Unanimated cell rebind (force-establish only) within max(3%, 2 s) of its plain render | +1.9 to +4.2% (one single miss); round 2 (`mac6`): −0.1%, direct +0.1% | −0.7 to +7.0% | +0.4 to +2.8% | Controls: round 1 **+20.0%, +22.5%, +13.7%**; the drift rule alone **+9.1%, +9.9%** (`android4`, `android5`); with the idle-manager probe skip **+2.2% and +20.5%** (`android6`, `android7`; tolerances 9.1% and 14.9%, the plain-render calibration moving 4.6% and 7.3% between identical arms); direct −4.0 to +5.1% | **passes on Android Controls by rule 1** after deviation 14 (one single miss on a noisy calibration) |
+
+**Why the two budgets were restated** (deviation 15, orchestrator decisions under §2.14's pre-approval rule):
+
+- *The fling's ceiling.* The control — the same fling without animations, measured in the same run — broke 50 ms on
+  every Apple target (Mac Catalyst 39–62 ms, iPhone 289–332, iPad 322–374): an absolute ceiling measured the shared
+  host, not Reactor. The relative ceiling applies identically to both arms, and it still fails what it exists for:
+  `test_paired.py`'s positive control (an enter fling 9 ms over the unanimated one fails, one far over 50 ms but
+  within the control's own worst frame passes), and the real data, where direct Mac Catalyst and iPad fail it.
+- *The per-host budget.* On Mac Catalyst MAUI's own `AbortAnimation` of four running animations on plain views (the
+  `maui/abort4` arm, in every run) costs 188–196 µs p50 — 47–49 µs per host, twice the 25 µs budget before any Reactor
+  code. The restated budget is that control's cost per host plus 25%, never below the original. Its positive control:
+  the same in-flight cost fails against a cheap abort control (the 25 µs floor) and passes against Mac's
+  (`AnimBudgets.test_the_per_host_budget_is_bounded_by_mauis_own_abort`). Recorded as bounded by the platform.
 
 **The unanimated tree against the 4d-1 head** (`paired.py maccatalyst --baseline <8b3bfd65>`, nine quadruplets after
 two warm-ups, the default renderers benchmark): run 1 — the candidate passes every metric (render, layout and
@@ -4203,6 +4241,15 @@ fails adequately on every metric it can reach. **Under rule 1 the unanimated tre
 (`paired.py --combine`: UpdateOne/direct's control missed only in run 1). As in 4d-1, the layout metrics and UpdateOne
 are listed as unproven power (the injection can't reach them).
 
+**On Android** (round 2, `paired.py android emulator-5560 --baseline <8b3bfd65>` at `9e313f97`, the slowest device and
+the one where 4d-1 regressed): run 1 — the candidate passes every metric, the injected arm fails adequately on every
+metric it can reach, and the baseline-vs-baseline control misses UpdateAll/direct/render (the candidate's +41.7% there
+sits inside a 48.4% tolerance); run 2 — the gate passes outright (the largest candidate effects +14.4% on
+UpdateOne/direct/render against a 36.8% tolerance and −14.2% on Reverse/direct/render). **Under rule 1 the unanimated
+tree passes on Android** (`paired.py --combine`: the control missed only in run 1). The iPhone and iPad simulators
+were not run (orchestrator decision): their premise rests on Mac Catalyst and Android, which bracket them (the fastest
+and the slowest device), and on the headless engine tests, which run the same code.
+
 On the simulators the cell legs are not resolvable at the budgets' scale: a cell's rebind costs 5–6 ms there with
 ±2 ms of variation between arms that do the same work. Headless, on MAUI's real Tweener, Reactor's own rebind with four
 tweens in flight costs ≈ 5 µs more per cell than without (Controls 23 against 18 µs; direct 38 against 34 µs, 200
@@ -4213,21 +4260,26 @@ rebinds each).
 1. **Windows-only steps** (CI): `Reactor.Tests` (the moved types' tests compile on Mac with 0 diagnostics), the WinUI
    selftests, `dotnet build Reactor.slnx -c Release`, the docs topic recompiled by `Reactor.DocPipeline`, and the
    trimmed and NativeAOT WinUI sample publish.
-2. **Premise 8's misses**, recorded rather than re-budgeted:
-   - the fling's 50 ms ceiling on the Apple targets, which the same fling without animations exceeds there too (an
-     absolute ceiling can't be met on this shared host); the relative budget passes everywhere;
-   - Mac Catalyst's per-animated-host rebind budget (25 µs), below MAUI's own cost of stopping a running animation
-     there (≈ 47 µs per host);
-   - Android Controls' unanimated rebind (+20%, ≈ 85 µs per 12-host cell): F2's force-establishing (four handle aborts
-     and five property writes per retained Controls host). A cheaper form is an open design question: F2 exists to
-     reach app animations started through a ref, which leave no Reactor trace.
-   - the simulators' cell legs, which don't resolve differences at the budgets' scale.
-   - the unanimated-tree premise against the 4d-1 head passes on Mac Catalyst (two paired runs, 3.4 hours each); the
-     simulators and the emulator were not run here.
+2. **Premise 8's misses after round 2** (the restated budgets, rule 1):
+   - **The direct registry's fling with enter fades on Mac Catalyst and iPad**: its longest frame exceeds the same
+     fling's without animations by 9–26 ms on Mac Catalyst (four runs of four) and by 34 and 14 ms on iPad (two of two);
+     the Controls registry passes everywhere, so it is a cost of direct enters, not yet located (the long-frame count
+     passes everywhere).
+   - **The Controls rebind's per-host p95 on Mac Catalyst** (89.3 and 85.7 µs against 84.7 and 78.1; the median
+     passes): what Reactor adds over MAUI's own abort there is F2's handle probes, four per retained host while anything
+     runs, each allocating MAUI's `AnimatableKey` and `WeakReference`. MAUI has no allocation-free way to ask whether a
+     handle runs (`AnimationIsRunning` builds the same key).
+   - The simulators' cell legs, which don't resolve differences at the budgets' scale.
+   - The unanimated-tree premise against the 4d-1 head passes on Mac Catalyst and Android (two paired runs each); the
+     simulators rely on those and the headless tests.
 3. **Assistive technology by hand:** VoiceOver and TalkBack were not driven; the proxies (`AccessibilityElementsHidden`,
    `ImportantForAccessibility`) are checked on every device.
 4. **The analyzers in the MAUI package.** `REACTOR_ANIM_003` matches the MAUI `AnimationScope`, but
    `Microsoft.UI.Reactor.Maui` ships no analyzers.
 5. **MAUI issues to file** (§3.10), plus deviation 12's hijack of a later same-key animation by an orphaned tweener.
-6. **§3.10's questions stand.** As built, a returning-key replacement doesn't take accessibility focus (the platform
+6. **Android's start-turn tick** (§3.12.6): `Animate_Channels [controls]`'s oracle (b) fails on the loaded emulator
+   since 1 December evening, also without round 2's change; the suspected mechanism (MAUI's synchronous first ticker
+   fire on Android) is unverified, and C3's premise that the model holds `from` at the end of the start's turn holds
+   there only when that fire carries no elapsed time.
+7. **§3.10's questions stand.** As built, a returning-key replacement doesn't take accessibility focus (the platform
    decides). The watchdog's grace and R-1's eight drains are covered headless only; no device fixture provokes them.
