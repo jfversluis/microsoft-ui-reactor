@@ -4265,8 +4265,8 @@ registry's cells allocate about half as much again as Controls' with or without 
 collections: the unanimated direct arm reaches the same lengths (65.0 ms on Mac Catalyst, 371.9 ms on iPad). The
 restated ceiling compares two single maxima, so it measures where collections land; with the timers on, the Mac
 Catalyst runs gave 73.7 against 58.3 ms (run 1) and 68.3 against 65.0 ms (run 2). No product change follows: there is
-no animation cost to remove. The direct registry's allocation per cell is a 4d-1 property (premise 6's allocation
-residual), not 4d-2's.
+no animation cost to remove. The direct registry's higher allocation per cell rebind is
+present without animations and outside 4d-2's scope.
 
 **The unanimated tree against the 4d-1 head** (`paired.py maccatalyst --baseline <8b3bfd65>`, nine quadruplets after
 two warm-ups, the default renderers benchmark): run 1 — the candidate passes every metric (render, layout and
