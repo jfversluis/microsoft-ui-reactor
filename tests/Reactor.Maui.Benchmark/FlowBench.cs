@@ -1,0 +1,149 @@
+using System.Text.Json;
+using Microsoft.UI.Reactor.Core;
+using Microsoft.UI.Reactor.Hosting;
+using Microsoft.UI.Reactor.Maui;
+using Microsoft.UI.Reactor.Maui.Direct;
+using Microsoft.UI.Reactor.Maui.Handlers;
+using static Microsoft.UI.Reactor.Maui.Factories;
+
+namespace Reactor.Maui.Benchmark;
+
+/// <summary>
+/// Spec 071 §4.8 premise 10, REACTOR_BENCH_MODE=flow: flow direction's costs, each against its own control in process.
+/// <list type="bullet">
+/// <item><c>rtl</c>: the same tree mounted LTR (twice: the control and its calibration) and under an explicit RTL, in
+/// rotated arms, both registries; render and forced layout time and allocations. Gate: RTL within T = max(3%, 2 s) of LTR,
+/// s the LTR-vs-LTR noise.</item>
+/// <item><c>flips</c> (R6): a nested mixed tree (direct layouts three deep, each anchoring Controls children, some of them
+/// layouts) whose root goes explicit RTL → inherit → explicit LTR → inherit, repeatedly; per flip the render and layout
+/// time, the native direction writes, FD7's arrange repairs and FD4's walks; then an unchanged re-arrange, which must
+/// write nothing.</item>
+/// </list>
+/// </summary>
+internal static class FlowBench
+{
+    private const int Sections = 8;
+    private const int PerSection = 12;
+
+    private static Element Tree(FlowDirection? direction)
+    {
+        Element Leaf(int s, int i) => (i % 4) switch
+        {
+            0 => Label($"tap {s}.{i}").OnTap(static () => { }),
+            1 => FlexLayout(Label($"flex {s}.{i}"), Label("b")).Height(24),
+            _ => Label($"label {s}.{i}"),
+        };
+        var root = VStack(4, [.. Enumerable.Range(0, Sections).Select(s =>
+            VStack(2,
+                HStack(4, [.. Enumerable.Range(0, PerSection / 2).Select(i => Leaf(s, i))]),
+                VStack(2,
+                    HStack(4, [.. Enumerable.Range(PerSection / 2, PerSection / 2).Select(i => Leaf(s, i))]),
+                    Label($"section {s}"))))]);
+        return direction is { } d ? root.FlowDirection(d) : root;
+    }
+
+    public static async Task RunAsync(Grid host, Label status, Action<string> emit)
+    {
+        await Task.Delay(500);
+        var warmup = BenchTiming.Iterations("REACTOR_BENCH_WARMUP", 2);
+        var measured = BenchTiming.Iterations("REACTOR_BENCH_MEASURED", 9);
+        emit($"REACTOR_BENCH_ENV {JsonSerializer.Serialize(new Dictionary<string, object> { ["mode"] = "flow", ["platform"] = DeviceInfo.Platform.ToString(), ["model"] = DeviceInfo.Model, ["version"] = DeviceInfo.VersionString, ["repairs"] = FlowRepair.Port.Repairs })}");
+        var bounds = new Size(host.Width > 0 ? host.Width : 800, host.Height > 0 ? host.Height : 1200);
+
+        void SetRoot(object? native)
+        {
+            host.Clear();
+            if (native is not null) host.Add((IView)native);
+        }
+
+        // ── rtl ──
+        foreach (var registry in new[] { "controls", "direct" })
+        {
+            var samples = new Dictionary<string, List<BenchTiming.Sample>>();
+            for (var iteration = 0; iteration < warmup + measured; iteration++)
+                foreach (var arm in Rotate(["ltr", "ltr2", "rtl"], iteration))
+                {
+                    status.Text = $"rtl {registry} {iteration + 1}/{warmup + measured}: {arm}";
+                    SetRoot(null);
+                    var root = new ReactorRoot(registry == "controls" ? MauiHandlers.CreateRegistry() : DirectHandlers.CreateRegistry(), new MauiRenderScheduler(host.Dispatcher), SetRoot);
+                    var sample = await BenchTiming.Time(host, bounds, () => root.Render(Tree(arm == "rtl" ? FlowDirection.RightToLeft : null)));
+                    root.Unmount();
+                    if (iteration < warmup) continue;
+                    if (!samples.TryGetValue(arm, out var list)) samples[arm] = list = [];
+                    list.Add(sample);
+                }
+            foreach (var metric in new[] { "render", "layout", "bytes" })
+            {
+                double Value(BenchTiming.Sample s) => metric switch { "render" => s.RenderMs, "layout" => s.LayoutMs, _ => s.AllocatedBytes };
+                var ratios = Enumerable.Range(0, measured).Select(i => Value(samples["rtl"][i]) / Value(samples["ltr"][i]) - 1).ToList();
+                var noise = Enumerable.Range(0, measured).Select(i => Math.Abs(Value(samples["ltr2"][i]) / Value(samples["ltr"][i]) - 1)).ToList();
+                var effect = Median(ratios);
+                var s = Median(noise);
+                var tolerance = Math.Max(0.03, 2 * s);
+                emit(Line("rtl", $"{registry}/{metric}", new
+                {
+                    ltr = Median(samples["ltr"].Select(Value)),
+                    ltr2 = Median(samples["ltr2"].Select(Value)),
+                    rtl = Median(samples["rtl"].Select(Value)),
+                    effect,
+                    noise = s,
+                    tolerance,
+                    pass = effect <= tolerance,
+                }));
+            }
+        }
+
+        // ── flips (R6) ──
+        foreach (var registry in new[] { "controls", "direct" })
+        {
+            SetRoot(null);
+            var root = new ReactorRoot(registry == "controls" ? MauiHandlers.CreateRegistry() : DirectHandlers.CreateRegistry(), new MauiRenderScheduler(host.Dispatcher), SetRoot);
+            root.Render(Tree(null));
+            BenchTiming.Layout(host, bounds);
+            await Task.Delay(500);
+            var sequence = new FlowDirection?[] { FlowDirection.RightToLeft, null, FlowDirection.LeftToRight, null };
+            var flips = new List<(string To, double RenderMs, double LayoutMs, int Writes, int Repairs, int Walks, int RearrangeWrites)>();
+            for (var iteration = 0; iteration < warmup + measured; iteration++)
+                foreach (var to in sequence)
+                {
+                    status.Text = $"flips {registry} {iteration + 1}/{warmup + measured}: {to?.ToString() ?? "inherit"}";
+                    var (writes, repairs, walks) = (FlowRepair.Writes, FlowRepair.ArrangeRepairs, FlowRepair.Walks);
+                    var sample = await BenchTiming.Time(host, bounds, () => root.Render(Tree(to)));
+                    await Task.Delay(300);
+                    var settled = (FlowRepair.Writes - writes, FlowRepair.ArrangeRepairs - repairs, FlowRepair.Walks - walks);
+                    // An unchanged re-arrange: the tree is invalidated and laid out again with nothing changed.
+                    var before = FlowRepair.Writes;
+                    (host.Children.FirstOrDefault() as IView)?.InvalidateMeasure();
+                    BenchTiming.Layout(host, bounds);
+                    await Task.Delay(200);
+                    var rearrange = FlowRepair.Writes - before;
+                    if (iteration >= warmup)
+                        flips.Add((to?.ToString() ?? "inherit", sample.RenderMs, sample.LayoutMs, settled.Item1, settled.Item2, settled.Item3, rearrange));
+                }
+            foreach (var group in flips.GroupBy(f => f.To))
+                emit(Line("flips", $"{registry}/{group.Key}", new
+                {
+                    renderMs = Median(group.Select(f => f.RenderMs)),
+                    layoutMs = Median(group.Select(f => f.LayoutMs)),
+                    writes = Median(group.Select(f => (double)f.Writes)),
+                    maxWrites = group.Max(f => f.Writes),
+                    arrangeRepairs = Median(group.Select(f => (double)f.Repairs)),
+                    walks = Median(group.Select(f => (double)f.Walks)),
+                    rearrangeWrites = group.Max(f => f.RearrangeWrites),
+                }));
+            root.Unmount();
+        }
+        emit("REACTOR_BENCH_DONE");
+    }
+
+    private static string Line(string leg, string key, object summary) =>
+        $"REACTOR_BENCH_RESULT {JsonSerializer.Serialize(new Dictionary<string, object> { ["leg"] = leg, ["key"] = key, ["summary"] = summary })}";
+
+    private static string[] Rotate(string[] arms, int by) => [.. arms.Skip(by % arms.Length), .. arms.Take(by % arms.Length)];
+
+    private static double Median(IEnumerable<double> values)
+    {
+        var list = values.Order().ToList();
+        return list.Count == 0 ? double.NaN : list[list.Count / 2];
+    }
+}

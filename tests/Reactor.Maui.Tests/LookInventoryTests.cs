@@ -378,7 +378,10 @@ public sealed class LookInventoryTests
             if (native is BindableObject bindable)
                 bindable.PropertyChanged += (_, e) => { if (e.PropertyName == property.ControlsProperty!.PropertyName) writes++; };
             else
-                ((DirectView)native).Handler = new StubViewHandler { OnUpdateValue = _ => writes++, OnCommand = _ => writes++ };
+                // ZIndex is a command in MAUI's mapper: a property remap of it reaches nothing (spec 071 §4.6, LM1).
+                ((DirectView)native).Handler = property.Name == nameof(ViewModifiers.ZIndex)
+                    ? new StubViewHandler { OnCommand = c => { if (c == nameof(IView.ZIndex)) writes++; } }
+                    : new StubViewHandler { OnUpdateValue = _ => writes++, OnCommand = _ => writes++ };
 
             host.Render(With(b));
             Assert.Same(native, host.RootView);

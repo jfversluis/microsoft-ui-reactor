@@ -1339,6 +1339,7 @@ public sealed partial class ReactorRoot
     {
         if (ContextParent is not null || _themeSource is not null) return;
         AndroidDefaults.EnsureStarted();
+        Inclusion.EnsureInstalled();
         var source = ThemeSource.Current;
         source.EnsureApplication();
         source.Subscribe(this);

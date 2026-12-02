@@ -86,6 +86,9 @@ public sealed class BenchmarkPage : ContentPage
                     case "anim":
                         await AnimBench.RunAsync(_host, _status, Emit);
                         break;
+                    case "flow":
+                        await FlowBench.RunAsync(_host, _status, Emit);
+                        break;
                     default:
                         await RunAsync();
                         break;

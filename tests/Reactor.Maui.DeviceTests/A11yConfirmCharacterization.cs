@@ -2,6 +2,7 @@ using Microsoft.UI.Reactor.Maui;
 using Microsoft.UI.Reactor.Maui.Direct;
 using static Microsoft.UI.Reactor.Maui.Factories;
 using static Reactor.Maui.DeviceTests.FixtureContext;
+using MColors = Microsoft.Maui.Graphics.Colors;
 
 namespace Reactor.Maui.DeviceTests;
 
@@ -13,6 +14,7 @@ public static partial class Fixtures
     [
         .. new[] { "controls", "direct" }.Select(v => new Fixture($"Characterize_A11y_B1_DelegateChain [{v}]", c => A11yDelegateChain(c, v), 180, OnDemand: true)),
         .. new[] { "controls", "direct" }.Select(v => new Fixture($"Characterize_A11y_B4_ImageHiding [{v}]", c => A11yImageHiding(c, v), 120, OnDemand: true)),
+        .. new[] { "controls", "direct", "direct-rtl", "late" }.Select(v => new Fixture($"Characterize_A11y_B5_SeamTrace [{v}]", c => A11ySeamTrace(c, v), 60, OnDemand: true)),
     ];
 
     /// <summary>
@@ -169,5 +171,35 @@ public static partial class Fixtures
 #else
         return "";
 #endif
+    }
+
+    /// <summary>B5 (implementation): the product seam's steps for a hidden label, with the flags after each.</summary>
+    private static async Task A11ySeamTrace(FixtureContext c, string variant)
+    {
+        var log = new List<string>();
+        try
+        {
+            await A11yPlatform.EnableAccessibilityRuntime();
+            Microsoft.UI.Reactor.Maui.Inclusion.Observer = (step, view) => log.Add($"{step} on {view.GetType().Name} handler {view.Handler?.GetType().Name ?? "none"}: {A11yPlatform.ReadFlags(view)}");
+            c.Unmount(keepWindowPage: true);
+            var subject = Label("subject text").FontSize(20).TextColor(MColors.Black).BackgroundColor(MColors.White).Width(300).HorizontalOptions(LayoutOptions.Start).AccessibilityHidden().AutomationId("s");
+            if (variant == "late") subject = subject.Set<LabelElement, Microsoft.Maui.Controls.Label>(_ => { });
+            var tree = VStack(8, Label("anchor"), subject).Padding(20).AutomationId("root");
+            c.Show(variant == "direct-rtl" ? tree.FlowDirection(FlowDirection.RightToLeft) : tree, A11yRegistry(variant == "controls" ? "controls" : "direct"));
+            var s = await Loaded<IView>(c, "s");
+            log.Add($"after connect: {A11yPlatform.ReadFlags(s)} managed {Microsoft.UI.Reactor.Maui.Inclusion.IsManaged(s)}");
+            await c.Settle(400);
+            log.Add($"after layout: {A11yPlatform.ReadFlags(s)}; exposed [{string.Join(" | ", A11yPlatform.Exposed(c.ById<IView>("root")))}]");
+            if (variant == "late") SemanticProperties.SetDescription((BindableObject)s, "late description");
+            else s.Handler?.UpdateValue(nameof(IView.Semantics));
+            log.Add($"after a remap: {A11yPlatform.ReadFlags(s)}");
+            await c.Settle(200);
+            log.Add($"later: {A11yPlatform.ReadFlags(s)}; exposed [{string.Join(" | ", A11yPlatform.Exposed(c.ById<IView>("root")))}]");
+        }
+        finally
+        {
+            Microsoft.UI.Reactor.Maui.Inclusion.Observer = null;
+            A11yDump($"B5 seam trace [{variant}]", log);
+        }
     }
 }

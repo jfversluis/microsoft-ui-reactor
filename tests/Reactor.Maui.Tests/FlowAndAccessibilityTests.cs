@@ -524,6 +524,29 @@ public sealed class FlowAndAccessibilityTests : IDisposable
         Assert.Null(Inclusion.KnownIntrinsic(new InclusionKind(false, typeof(MauiLabel), typeof(StubViewHandler), typeof(object))));
     }
 
+    [Fact]
+    public void ACleanUnmanagedNative_RecordsItsKind_SoALaterClearRestoresItsIntrinsic()
+    {
+        // A label mounted plain: its first mapping records the kind's intrinsic (Android's TextView reads Yes).
+        var plain = Direct().Render(Label("x")).View<DirectLabel>();
+        var plainHandler = new StubViewHandler { PlatformView = new object() };
+        _inclusion.Flags[plainHandler.PlatformView!] = new(false, false, 1);
+        MapSemantics(plainHandler, plain);
+        // A described label of the same kind is cleared later: not clean, so its intrinsic comes from the table.
+        var host = Direct().Render(Label("y").Semantics("D"));
+        var described = host.View<DirectLabel>();
+        var handler = new StubViewHandler { PlatformView = new object() };
+        described.Handler = handler;
+        _inclusion.Flags[handler.PlatformView!] = new(true, false, 1);
+        handler.OnUpdateValue = p => { if (p == nameof(IView.Semantics)) MapSemantics(handler, described); };
+        _inclusion.Log.Clear();
+        host.Render(Label("y"));
+        Assert.DoesNotContain("default", _inclusion.Log);
+        Assert.Equal(1, _inclusion.Flags[handler.PlatformView!].Importance);
+        // A described native never records: its flags are promoted.
+        Assert.Equal(new InclusionFlags(false, false, 1), Inclusion.KnownIntrinsic(new InclusionKind(true, typeof(DirectLabel), typeof(StubViewHandler), typeof(object))));
+    }
+
     // ── AX7: ghosts ─────────────────────────────────────────────────────────
 
     [Fact]

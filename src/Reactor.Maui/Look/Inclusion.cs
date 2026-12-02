@@ -67,13 +67,56 @@ internal static class Inclusion
     /// <summary>Called for each enforcement step ("intrinsic", "declared", "isolate") with its view; for tests.</summary>
     [ThreadStatic] internal static Action<string, IView>? Observer;
 
-    /// <summary>Installs the seam on MAUI's view mapper, once (AX6).</summary>
+    // The handler whose Semantics mapping the seam is running: a concrete mapper's seam wraps the view mapper's (below), and
+    // the inner one only passes through.
+    [ThreadStatic] private static IElementHandler? t_mapping;
+
+    /// <summary>
+    /// Installs the seam, once (AX6): around the <c>Semantics</c> key of MAUI's view mapper, and of the concrete mappers of
+    /// the handlers Reactor renders with. A concrete mapper caches what it resolved through its chain, so one that has
+    /// already mapped a view would never see a change to the view mapper alone. Called when the first root mounts.
+    /// </summary>
     internal static void EnsureInstalled()
     {
         if (s_installed) return;
         s_installed = true;
-        ViewHandler.ViewMapper.PrependToMapping<IView, IViewHandler>(nameof(IView.Semantics), static (handler, view) => Before(handler, view));
-        ViewHandler.ViewMapper.AppendToMapping<IView, IViewHandler>(nameof(IView.Semantics), static (handler, view) => After(handler, view));
+        foreach (var mapper in Mappers())
+            ((IPropertyMapper<IElement, IElementHandler>)mapper).ModifyMapping<IView, IViewHandler>(nameof(IView.Semantics), Seam);
+    }
+
+    private static IEnumerable<IPropertyMapper> Mappers() =>
+    [
+        ViewHandler.ViewMapper,
+        LabelHandler.Mapper, ButtonHandler.Mapper, EntryHandler.Mapper, EditorHandler.Mapper, ImageHandler.Mapper,
+        ImageButtonHandler.Mapper, CheckBoxHandler.Mapper, SwitchHandler.Mapper, SliderHandler.Mapper, StepperHandler.Mapper,
+        ProgressBarHandler.Mapper, ActivityIndicatorHandler.Mapper, LayoutHandler.Mapper, BorderHandler.Mapper,
+        ContentViewHandler.Mapper, ScrollViewHandler.Mapper, PickerHandler.Mapper, DatePickerHandler.Mapper,
+        TimePickerHandler.Mapper, SearchBarHandler.Mapper, RadioButtonHandler.Mapper, ShapeViewHandler.Mapper,
+        GraphicsViewHandler.Mapper, RefreshViewHandler.Mapper, SwipeViewHandler.Mapper, IndicatorViewHandler.Mapper,
+        WebViewHandler.Mapper, DirectLabelHandler.DirectMapper,
+        Microsoft.Maui.Controls.Handlers.Items.CollectionViewHandler.Mapper,
+        Microsoft.Maui.Controls.Handlers.Items.CarouselViewHandler.Mapper,
+    ];
+
+    private static void Seam(IViewHandler handler, IView view, Action<IElementHandler, IElement>? previous)
+    {
+        if (ReferenceEquals(t_mapping, handler))
+        {
+            previous?.Invoke(handler, view);
+            return;
+        }
+        var outer = t_mapping;
+        t_mapping = handler;
+        try
+        {
+            Before(handler, view);
+            previous?.Invoke(handler, view);
+            After(handler, view);
+        }
+        finally
+        {
+            t_mapping = outer;
+        }
     }
 
     /// <summary>
@@ -119,7 +162,12 @@ internal static class Inclusion
     // Layers 1 and 2's preparation, before MAUI maps Semantics: the intrinsic written, Android's wrapper unwound.
     internal static void Before(IViewHandler handler, IView view)
     {
-        if (!States.TryGetValue(view, out var state) || handler.PlatformView is not { } native) return;
+        if (handler.PlatformView is not { } native) return;
+        if (!States.TryGetValue(view, out var state))
+        {
+            Record(handler, view, native);
+            return;
+        }
         if (!ReferenceEquals(native, state.Native))
         {
             // A new native (a connect, a reconnect, a replacement): its own flags are its intrinsic until written.
@@ -154,6 +202,17 @@ internal static class Inclusion
         Observer?.Invoke("intrinsic", view);
         port.Write(native, state.Intrinsic!.Value);
         port.UnwindSemanticDelegate(native);
+    }
+
+    // A clean native of a kind the table hasn't seen gives the kind's intrinsic, read before MAUI maps its semantics (on
+    // Android at its connect; on Apple once it is in a window). One lookup per mapping once the kind is known.
+    private static void Record(IViewHandler handler, IView view, object native)
+    {
+        var kind = new InclusionKind(view is DirectView, view.GetType(), handler.GetType(), native.GetType());
+        if (Kinds.ContainsKey(kind) || view.Semantics is { } s && (s.Description is not null || s.Hint is not null || s.HeadingLevel != SemanticHeadingLevel.None))
+            return;
+        var port = Port;
+        if (port.CanReadIntrinsic(native)) Kinds[kind] = port.Read(native);
     }
 
     // Layer 3, after MAUI's promotion; a ghost's isolation instead.

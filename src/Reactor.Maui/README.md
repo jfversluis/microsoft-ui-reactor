@@ -1000,6 +1000,63 @@ connected animations, animating colors, sizes or margins, anchors and `CenterPoi
 `ScaleX`/`ScaleY`, page transitions, keeping an animation's velocity when a change retargets it (it restarts from the
 shown value), and Windows (spec 071 §3.11).
 
+## Right to left and accessibility
+
+**Flow direction.** `.FlowDirection(FlowDirection.RightToLeft)` lays a view and its subtree out right to left: stacks,
+grids, flex and absolute layouts mirror, and text aligns to the right. It works on views, on a page and on a Shell,
+whose tab bar, navigation bar and flyout mirror too. `FlowDirection.MatchParent` clears it, and the view inherits
+again. An app running in an Arabic or Hebrew locale is laid out right to left with nothing declared.
+
+```csharp
+Page("Settings", content).FlowDirection(rtl ? FlowDirection.RightToLeft : FlowDirection.LeftToRight)
+VStack(Label(caption), Entry(name, setName)).FlowDirection(FlowDirection.RightToLeft)
+```
+
+- **iOS and Mac Catalyst need the language declared.** iOS lays an app out right to left only for a language its bundle
+  declares. MAUI's templates declare none, so add your right-to-left languages to `Platforms/iOS/Info.plist` (and Mac
+  Catalyst's):
+
+  ```xml
+  <key>CFBundleLocalizations</key>
+  <array>
+      <string>en</string>
+      <string>ar</string>
+      <string>he</string>
+  </array>
+  ```
+
+- **Geometry stays physical**, as in MAUI: under right to left, `.Translation(30, 0)` still moves right, rotation still
+  turns clockwise, a clip and a shadow offset keep their sides, a swipe to the right still reports `Right`, and so do
+  animated translations and `Transition.Slide(Edge.Left)`. WinUI Reactor's transforms are flow-relative instead (a
+  positive translation moves toward the trailing side), so code that mirrors by hand on one renderer won't on the other.
+  When something should follow the reading direction (which edge a panel slides in from), use the direction the view is
+  actually laid out in, which an RTL locale or a parent can set: a Controls view's `EffectiveFlowDirection`, through a ref.
+- A `NavigationStack`'s, `Tabs`' or `Flyout`'s bar doesn't mirror, and the window has no direction (MAUI's behavior).
+
+**Accessibility.** `.Semantics(description, hint, headingLevel)` sets what a screen reader announces; WinUI's names
+`.AutomationName(…)`, `.HelpText(…)` and `.HeadingLevel(…)` set one of them each. Three modifiers decide what is in the
+accessibility tree:
+
+- `.AccessibilityHidden()` hides the view itself; its children stay reachable (WinUI's name for MAUI's
+  `IsInAccessibleTree = false`).
+- `.IsInAccessibleTree(true)` makes a view one element (on iOS its children are then no longer reached separately).
+- `.ExcludedWithChildren()` hides the view and its whole subtree.
+
+```csharp
+Image(chart).AccessibilityHidden()                              // decorative
+HStack(CheckBox(done, setDone), Label(task.Title))
+    .IsInAccessibleTree(true).AutomationName(task.Title)        // one element
+```
+
+Clearing any of these restores exactly what a view that never had it shows, on both platforms, and a declared inclusion
+wins over a description added later (by Reactor, an app style or a binding). `.AutomationId(id)` is for UI tests; it is
+never announced. A native write through `.Set(…)` or a ref that changes these flags stands until Reactor's next
+semantic or inclusion change, or the view's next handler.
+
+**Not supported yet:** WinUI's other automation properties (`LabeledBy`, `LiveRegion`, `PositionInSet`, …),
+`.AccessibilityView(…)`'s Content and Control views, BiDi-aware margins, leading and trailing slide edges, and Windows
+(spec 071 §4.11).
+
 ## Hot reload
 
 Reactor registers a .NET Hot Reload handler: after an edit is applied, every live Reactor tree

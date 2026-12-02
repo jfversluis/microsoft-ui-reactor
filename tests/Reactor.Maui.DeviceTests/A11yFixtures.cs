@@ -1,0 +1,877 @@
+using Microsoft.Maui.Controls.Shapes;
+using Microsoft.UI.Reactor.Animation;
+using Microsoft.UI.Reactor.Hosting;
+using Microsoft.UI.Reactor.Maui;
+using Microsoft.UI.Reactor.Maui.Direct;
+using Microsoft.UI.Reactor.Maui.Handlers;
+using static Microsoft.UI.Reactor.Maui.Factories;
+using static Reactor.Maui.DeviceTests.FixtureContext;
+using CLabel = Microsoft.Maui.Controls.Label;
+using MColors = Microsoft.Maui.Graphics.Colors;
+
+namespace Reactor.Maui.DeviceTests;
+
+// Spec 071 §4.7 (4d-3): the gate's device fixtures, through Reactor's real registries and the product's own code.
+public static partial class Fixtures
+{
+    private static IEnumerable<Fixture> A11yFixtures() =>
+    [
+        .. Renderers.Select(r => new Fixture($"Flow_Layouts [{r.Name}]", c => FlowLayouts(c, r.Create()), 120)),
+        .. Renderers.Select(r => new Fixture($"Flow_Walk [{r.Name}]", c => FlowWalk(c, r.Create()), 120)),
+        new("Flow_Shell", FlowShell, 90),
+        .. Renderers.Select(r => new Fixture($"Flow_Ghosts [{r.Name}]", c => FlowGhosts(c, r.Create(), r.Name), 90)),
+        .. Renderers.Select(r => new Fixture($"Flow_Locale [{r.Name}]", c => FlowLocale(c, r.Create()), 90)),
+        .. Renderers.Select(r => new Fixture($"Semantics_Readback [{r.Name}]", c => SemanticsReadback(c, r.Create()), 120)),
+        .. Renderers.Select(r => new Fixture($"Inclusion_Readback [{r.Name}]", c => InclusionReadback(c, r.Name), 600)),
+        .. Renderers.Select(r => new Fixture($"Inclusion_DelegateChain [{r.Name}]", c => InclusionDelegateChain(c, r.Create()), 120)),
+        .. Renderers.Select(r => new Fixture($"Geometry_Modifiers [{r.Name}]", c => GeometryModifiers(c, r.Create()), 120)),
+        new("ZIndex_Bridged", ZIndexBridgedGate, 120),
+        new("Lifecycle_RTL", LifecycleRtl, 120),
+        .. Renderers.Select(r => new Fixture($"Gestures_Real [{r.Name}]", c => GesturesReal(c, r.Create()), 120)),
+    ];
+
+    // ── Flow direction ─────────────────────────────────────────────────────
+
+    private static Element GateFlowTree(FlowDirection? root, bool extra = false)
+    {
+        var tree = (ViewElement)A11yFlowElement(extra);
+        return root is { } d ? tree.FlowDirection(d) : tree;
+    }
+
+    /// <summary>What a view tree shows: each layout's children's places, the native attributes, the text's side.</summary>
+    private static string FlowState(FixtureContext c, bool attributes = true)
+    {
+        IView? Find(string id) => c.TryFind<IView>(v => v.AutomationId == id);
+        var rows = string.Join(" | ", new[]
+        {
+            A11yRow(Find, "hs", "h0", "h1", "h2"), A11yRow(Find, "g", "g0", "g1", "g2"), A11yRow(Find, "fl", "f0", "f1", "f2"),
+            A11yRow(Find, "al", "a0"), A11yRow(Find, "xs", "x0", "x1"),
+        }.Select(r => attributes ? r : System.Text.RegularExpressions.Regex.Replace(r, @"\[[^\]]*\] ", "")));
+        var sides = $"lbl {(Find("lbl") is { } l ? A11ySide(l) : "-")}, xl {(Find("xl") is { } x ? A11ySide(x) : "-")}";
+        var dirs = attributes ? "; " + string.Join(", ", new[] { "root", "hs", "h0", "x0", "xl", "lbl" }.Select(id => Find(id) is { } v ? $"{id} {A11yPlatform.Direction(v)}" : $"{id} -")) : "";
+        return rows + "; " + sides + dirs;
+    }
+
+    private static async Task<string> FreshFlow(FixtureContext c, ElementHandlerRegistry registry, FlowDirection? root)
+    {
+        c.Unmount(keepWindowPage: true);
+        c.Show(GateFlowTree(root), registry);
+        await Loaded<IView>(c, "ent");
+        await c.Settle(400);
+        return FlowState(c);
+    }
+
+    /// <summary>
+    /// FD2–FD4, FD7 (gate premises 1, 2): a declared direction set, updated and cleared after mount reads exactly what a
+    /// fresh mount of the same declaration reads — every layout's places, the text's side, every native attribute — anchored
+    /// Controls views included; and in the arrange that mirrors the layouts, the anchored label is already right to left.
+    /// </summary>
+    private static async Task FlowLayouts(FixtureContext c, ElementHandlerRegistry registry)
+    {
+        var log = new List<string>();
+        try
+        {
+            var ltr = await FreshFlow(c, registry, null);
+            var rtl = await FreshFlow(c, registry, FlowDirection.RightToLeft);
+            var explicitLtr = await FreshFlow(c, registry, FlowDirection.LeftToRight);
+            log.Add("fresh LTR: " + ltr);
+            log.Add("fresh RTL: " + rtl);
+            Check(rtl.Contains("h0@260", StringComparison.Ordinal) && rtl.Contains("lbl right, xl right", StringComparison.Ordinal),
+                $"a fresh RTL mount mirrors and right-aligns, the anchored label included (positive control): {rtl}");
+
+            await FreshFlow(c, registry, null);
+            IView? Find(string id) => c.TryFind<IView>(v => v.AutomationId == id);
+            var h0 = Find("h0")!;
+            var xl = Find("xl")!;
+            var hsX = Platform.WindowFrame(Find("hs")!).X;
+            var mirroredFrames = 0;
+            var wrongFrames = new List<string>();
+            using (new FrameWatch(() =>
+            {
+                // Once the stack has mirrored (an arrange ran), the anchored label must already be right to left.
+                if (Platform.WindowFrame(h0).X - hsX < 200) return;
+                mirroredFrames++;
+                if (A11yPlatform.IsRtl(xl) != true) wrongFrames.Add(A11yPlatform.Direction(xl));
+            }))
+            {
+                c.Render(GateFlowTree(FlowDirection.RightToLeft));
+                await c.Drain();
+                await c.Settle(500);
+            }
+            var flipped = FlowState(c);
+            log.Add($"flipped to RTL: {flipped} (frames after the mirror {mirroredFrames}, wrong {wrongFrames.Count})");
+            Check(flipped == rtl, $"a flip to RTL equals a fresh RTL mount:\n  flipped {flipped}\n  fresh   {rtl}");
+            Check(mirroredFrames > 0, "the frame sampler saw the mirrored layout (positive control)");
+            Check(wrongFrames.Count == 0, $"no frame after the mirror shows the anchored label left to right: [{string.Join(", ", wrongFrames)}]");
+
+            c.Render(GateFlowTree(null));
+            await c.Drain();
+            await c.Settle(500);
+            var cleared = FlowState(c);
+            log.Add("cleared: " + cleared);
+            Check(cleared == ltr, $"a clear equals a fresh mount (FD4):\n  cleared {cleared}\n  fresh   {ltr}");
+
+            c.Render(GateFlowTree(FlowDirection.RightToLeft, extra: true));
+            await Loaded<IView>(c, "h3");
+            await c.Settle(400);
+            log.Add("RTL with h3 added by a render: " + FlowState(c));
+            Check(A11yRow(Find, "hs", "h0", "h1", "h2", "h3").Contains("h3@140", StringComparison.Ordinal), "a child added under RTL lands mirrored");
+
+            c.Render(GateFlowTree(FlowDirection.LeftToRight));
+            await c.Drain();
+            await c.Settle(500);
+            var toLtr = FlowState(c);
+            log.Add("explicit LTR: " + toLtr);
+            Check(toLtr == explicitLtr, $"an explicit LTR equals a fresh explicit-LTR mount:\n  updated {toLtr}\n  fresh   {explicitLtr}");
+        }
+        finally
+        {
+            A11yDump("Flow_Layouts", log);
+            c.Unmount();
+        }
+    }
+
+    private static string CellSides(FixtureContext c)
+    {
+        // Only cells on screen: a recycler's detached spares keep their last layout until they are attached again.
+        var cells = c.FindAll<IView>(v => v is ILabel l && l.Text?.StartsWith("row ", StringComparison.Ordinal) == true && v.Handler is not null && OnScreen(v)).ToList();
+        return string.Join(", ", cells.GroupBy(A11ySide).OrderBy(g => g.Key).Select(g => $"{g.Key} ×{g.Count()}"));
+    }
+
+    private static bool OnScreen(IView view)
+    {
+#if IOS || MACCATALYST
+        return view.Handler?.PlatformView is UIKit.UIView { Window: not null, Hidden: false };
+#elif ANDROID
+        return view.Handler?.PlatformView is Android.Views.View { IsAttachedToWindow: true, IsShown: true } v && v.GetGlobalVisibleRect(new Android.Graphics.Rect());
+#else
+        return true;
+#endif
+    }
+
+    /// <summary>
+    /// FD4 (gate premise 1): a CollectionView's realized cells take a flip and a clear, and cells realized afterwards (a
+    /// scroll) are right too, on both registries.
+    /// </summary>
+    private static async Task FlowWalk(FixtureContext c, ElementHandlerRegistry registry)
+    {
+        var log = new List<string>();
+        var items = Enumerable.Range(0, 200).Select(i => $"row {i}").ToList();
+        Element Tree(FlowDirection? d)
+        {
+            var list = CollectionView(items, s => s, s => Label(s).FontSize(20).TextColor(MColors.Black).BackgroundColor(MColors.White).Width(300).Height(44)).Height(500).AutomationId("list");
+            var root = VStack(list).Padding(10).AutomationId("root");
+            return d is { } x ? root.FlowDirection(x) : root;
+        }
+        try
+        {
+            c.Show(Tree(FlowDirection.RightToLeft), registry);
+            await c.WaitFor(() => c.TryFind<IView>(v => v is ILabel { Text: "row 0" } && v.Handler is not null) is not null, "row 0");
+            await c.Settle(500);
+            var freshRtl = CellSides(c);
+            log.Add("fresh RTL: " + freshRtl);
+            Check(freshRtl.StartsWith("right", StringComparison.Ordinal) && !freshRtl.Contains("left", StringComparison.Ordinal), $"a fresh RTL list's cells are right-aligned (positive control): {freshRtl}");
+
+            c.Unmount(keepWindowPage: true);
+            c.Show(Tree(null), registry);
+            await c.WaitFor(() => c.TryFind<IView>(v => v is ILabel { Text: "row 0" } && v.Handler is not null) is not null, "row 0");
+            await c.Settle(500);
+            c.Render(Tree(FlowDirection.RightToLeft));
+            await c.Drain();
+            await c.Settle(500);
+            var flipped = CellSides(c);
+            log.Add("flipped to RTL: " + flipped);
+            Check(!flipped.Contains("left", StringComparison.Ordinal), $"every realized cell takes the flip: {flipped}");
+
+            var list = c.Find<Microsoft.Maui.Controls.CollectionView>();
+            list.ScrollTo(150, position: ScrollToPosition.Start, animate: false);
+            await c.Settle(800);
+            var late = CellSides(c);
+            log.Add("scrolled to 150 under RTL (late cells): " + late);
+            Check(!late.Contains("left", StringComparison.Ordinal), $"cells realized after the flip are right-aligned: {late}");
+
+            c.Render(Tree(null));
+            await c.Drain();
+            await c.Settle(500);
+            var cleared = CellSides(c);
+            log.Add("cleared: " + cleared);
+            Check(!cleared.Contains("right", StringComparison.Ordinal), $"every realized cell takes the clear: {cleared}");
+            list.ScrollTo(20, position: ScrollToPosition.Start, animate: false);
+            await c.Settle(800);
+            var lateCleared = CellSides(c);
+            log.Add("scrolled back to 20 (late cells after the clear): " + lateCleared);
+            Check(!lateCleared.Contains("right", StringComparison.Ordinal), $"cells realized after the clear are left-aligned: {lateCleared}");
+        }
+        finally
+        {
+            A11yDump("Flow_Walk", log);
+            c.Unmount();
+        }
+    }
+
+    /// <summary>FD4, FD5 (gate premise 1): a Shell flipped and cleared; its page's content reads as a fresh mount's.</summary>
+    private static async Task FlowShell(FixtureContext c)
+    {
+        var log = new List<string>();
+        Element Tree(FlowDirection? d)
+        {
+            var shell = Shell(null, null, TabBar(
+                ShellTab("a", "Alpha", Page("Alpha", VStack(Label("alpha text").FontSize(20).TextColor(MColors.Black).BackgroundColor(MColors.White).Width(300).HorizontalOptions(LayoutOptions.Start).AutomationId("alpha")).Padding(20))),
+                ShellTab("b", "Beta", Page("Beta", Label("beta").AutomationId("beta")))));
+            return d is { } x ? shell.FlowDirection(x) : shell;
+        }
+        try
+        {
+            c.Show(Tree(null));
+            var shell = await LoadedPage<ReactorShell>(c);
+            await Loaded<IView>(c, "alpha");
+            await c.Settle(500);
+            var fresh = $"{A11ySide(c.ById<IView>("alpha"))} {A11yPlatform.Direction(c.ById<IView>("alpha"))}";
+            c.Render(Tree(FlowDirection.RightToLeft));
+            await c.Drain();
+            await c.Settle(600);
+            var rtl = $"{A11ySide(c.ById<IView>("alpha"))} {A11yPlatform.Direction(c.ById<IView>("alpha"))}";
+            c.Render(Tree(null));
+            await c.Drain();
+            await c.Settle(800);
+            var cleared = $"{A11ySide(c.ById<IView>("alpha"))} {A11yPlatform.Direction(c.ById<IView>("alpha"))}";
+            var page = (Page)shell.CurrentPage;
+            log.Add($"fresh {fresh}; Shell RTL {rtl}; cleared {cleared}; the page's own direction {(page.IsSet(VisualElement.FlowDirectionProperty) ? page.FlowDirection : "unset")}");
+            Check(rtl.StartsWith("right", StringComparison.Ordinal), $"the Shell's RTL reaches its page (positive control): {rtl}");
+            Check(cleared == fresh, $"after the Shell's clear the page reads as a fresh mount: {cleared} vs {fresh}");
+            Check(!page.IsSet(VisualElement.FlowDirectionProperty), "the page's declared direction (none) was restored");
+        }
+        finally
+        {
+            A11yDump("Flow_Shell", log);
+            c.Unmount();
+        }
+    }
+
+    /// <summary>
+    /// FD11, B2 (gate premise 6): a direct-layout ghost with anchored Controls children, exiting under RTL while its parent
+    /// flips to LTR and then clears: the ghost's content, anchored children included, stays right to left.
+    /// </summary>
+    private static async Task FlowGhosts(FixtureContext c, ElementHandlerRegistry registry, string name)
+    {
+        var log = new List<string>();
+        var present = true;
+        FlowDirection? rootDirection = FlowDirection.RightToLeft;
+        LabelElement Text(string text, string id) => Label(text).FontSize(20).TextColor(MColors.Black).BackgroundColor(MColors.White).Width(300).HorizontalOptions(LayoutOptions.Start).AutomationId(id);
+        Element Tree()
+        {
+            var ghost = present
+                ? VStack(Text("ghost text", "g-direct"),
+                    FlexLayout(Text("flex text", "g-flex-child")).Width(320).Height(40).AutomationId("g-flex"),
+                    Text("tapped text", "g-tapped").OnTap(static () => { }))
+                    .AutomationId("ghost").Transition(Transition.Fade, Curve.Linear(4000))
+                : null;
+            var root = VStack(8, Text("keep text", "keep"), ghost).Padding(20).AutomationId("root");
+            return rootDirection is { } d ? root.FlowDirection(d) : root;
+        }
+        try
+        {
+            c.Show(Tree(), registry);
+            await Loaded<IView>(c, "g-tapped");
+            await c.Settle(4400);
+            string Sides(params string[] ids) => string.Join(", ", ids.Select(id => $"{id} {A11ySide(c.ById<IView>(id))} {A11yPlatform.Direction(c.ById<IView>(id))}"));
+            var ids = new[] { "g-direct", "g-flex-child", "g-tapped" };
+            log.Add("before the exit (RTL): " + Sides(ids.Prepend("keep").ToArray()));
+            Check(ids.All(id => A11yPlatform.IsRtl(c.ById<IView>(id)) == true), $"the ghost-to-be is right to left before the exit (positive control): {Sides(ids)}");
+            present = false;
+            c.Render(Tree());
+            await c.Drain();
+            await c.Settle(200);
+            rootDirection = FlowDirection.LeftToRight;
+            c.Render(Tree());
+            await c.Drain();
+            await c.Settle(400);
+            log.Add("parent flipped to LTR during the exit: " + Sides(ids.Prepend("keep").ToArray()));
+            Check(A11yPlatform.IsRtl(c.ById<IView>("keep")) == false, "the live sibling took the flip (positive control)");
+            Check(ids.All(id => A11yPlatform.IsRtl(c.ById<IView>(id)) == true), $"the ghost's content, anchored children included, stays right to left: {Sides(ids)}");
+            rootDirection = null;
+            c.Render(Tree());
+            await c.Drain();
+            await c.Settle(400);
+            log.Add("parent cleared during the exit: " + Sides(ids.Prepend("keep").ToArray()));
+            Check(ids.All(id => A11yPlatform.IsRtl(c.ById<IView>(id)) == true), $"after the clear too: {Sides(ids)}");
+            Check(!A11yPlatform.Exposed(c.ById<IView>("root")).Any(n => n.Contains("ghost", StringComparison.Ordinal) || n.Contains("flex text", StringComparison.Ordinal) || n.Contains("tapped", StringComparison.Ordinal)),
+                $"the ghost stays isolated: [{string.Join(" | ", A11yPlatform.Exposed(c.ById<IView>("root")))}]");
+        }
+        finally
+        {
+            A11yDump($"Flow_Ghosts [{name}]", log);
+            c.Unmount();
+        }
+    }
+
+    /// <summary>FD10 (gate premise 7): under an RTL system locale, nothing declared, an explicit LTR, then a clear.</summary>
+    private static async Task FlowLocale(FixtureContext c, ElementHandlerRegistry registry)
+    {
+        var page = c.Window.Page;
+        if (A11yLocaleIsRtl() is not true)
+            throw new SkipException($"the app's locale isn't right to left ({A11yLocale()}); run with REACTOR_APP_LOCALE=ar");
+        var log = new List<string>();
+        try
+        {
+            var none = await FreshFlow(c, registry, null);
+            log.Add("nothing declared: " + none);
+            Check(none.Contains("h0@260", StringComparison.Ordinal) && none.Contains("lbl right, xl right", StringComparison.Ordinal), $"the locale mirrors everything, anchored views included: {none}");
+            var freshLtr = await FreshFlow(c, registry, FlowDirection.LeftToRight);
+            await FreshFlow(c, registry, null);
+            c.Render(GateFlowTree(FlowDirection.LeftToRight));
+            await c.Drain();
+            await c.Settle(500);
+            var ltr = FlowState(c);
+            log.Add("explicit LTR: " + ltr);
+            Check(ltr == freshLtr, $"an explicit LTR reaches every view, anchored ones included (FD7):\n  updated {ltr}\n  fresh   {freshLtr}");
+            c.Render(GateFlowTree(null));
+            await c.Drain();
+            await c.Settle(500);
+            var cleared = FlowState(c);
+            log.Add("cleared: " + cleared);
+            Check(cleared == none, $"a clear returns to the locale's direction (FD4):\n  cleared {cleared}\n  fresh   {none}");
+        }
+        finally
+        {
+            A11yDump("Flow_Locale", log);
+            c.Unmount();
+        }
+    }
+
+    private static bool? A11yLocaleIsRtl()
+    {
+#if IOS || MACCATALYST
+        return UIKit.UIApplication.SharedApplication.UserInterfaceLayoutDirection == UIKit.UIUserInterfaceLayoutDirection.RightToLeft;
+#elif ANDROID
+        return Android.App.Application.Context.Resources?.Configuration?.LayoutDirection == Android.Views.LayoutDirection.Rtl;
+#else
+        return null;
+#endif
+    }
+
+    // ── Accessibility ──────────────────────────────────────────────────────
+
+    private static readonly string[] SemanticKinds = ["label", "button", "image"];
+
+    /// <summary>AX1, AX2 (gate premise 3): a view whose semantics are cleared reads back as a fresh one.</summary>
+    private static async Task SemanticsReadback(FixtureContext c, ElementHandlerRegistry registry)
+    {
+        var log = new List<string>();
+        try
+        {
+            await A11yPlatform.EnableAccessibilityRuntime();
+            foreach (var kind in SemanticKinds)
+            {
+                foreach (var (name, set) in new (string, Func<ViewElement, ViewElement>)[]
+                {
+                    ("all three", e => e.Semantics("D", "H", SemanticHeadingLevel.Level1)),
+                    ("a heading alone", e => e.HeadingLevel(SemanticHeadingLevel.Level2)),
+                    ("WinUI's names", e => e.AutomationName("N").HelpText("T")),
+                })
+                {
+                    var plain = A11yInclusionSubject(kind, null);
+                    c.Unmount(keepWindowPage: true);
+                    c.Show(VStack(8, Label("anchor"), plain).Padding(20).AutomationId("root"), registry);
+                    var root = await Loaded<IView>(c, "root");
+                    await c.WaitFor(() => ((IList<IView>)root)[1].Handler?.PlatformView is not null, "the subject");
+                    await c.Settle(300);
+                    var subject = ((IList<IView>)root)[1];
+                    var fresh = A11yPlatform.Describe(subject) + " | " + string.Join(" | ", A11yPlatform.Exposed(root));
+                    c.Render(VStack(8, Label("anchor"), set(plain)).Padding(20).AutomationId("root"));
+                    await c.Drain();
+                    await c.Settle(250);
+                    var described = A11yPlatform.Describe(subject);
+                    c.Render(VStack(8, Label("anchor"), plain).Padding(20).AutomationId("root"));
+                    await c.Drain();
+                    await c.Settle(250);
+                    var cleared = A11yPlatform.Describe(subject) + " | " + string.Join(" | ", A11yPlatform.Exposed(root));
+                    log.Add($"{kind}, {name}: set {described}; cleared {cleared}; fresh {fresh}");
+                    Check(described != fresh.Split(" | ")[0], $"{kind}, {name}: the set reached the platform (positive control): {described}");
+                    Check(cleared == fresh, $"{kind}, {name}: the clear reads as a fresh view:\n  cleared {cleared}\n  fresh   {fresh}");
+                }
+            }
+        }
+        finally
+        {
+            A11yDump("Semantics_Readback", log);
+            c.Unmount();
+        }
+    }
+
+    private static ViewElement Declared(ViewElement e, bool? inTree, bool? excluded)
+    {
+        if (inTree is { } t) e = e.IsInAccessibleTree(t);
+        if (excluded is { } x) e = e.ExcludedWithChildren(x);
+        return e;
+    }
+
+    /// <summary>
+    /// AX4–AX6 (gate premises 3, 4): every final state (description × IsInAccessibleTree × ExcludedWithChildren), reached
+    /// from a dirty native (described and hidden) and from a plain one, reads as a fresh mount of the same declarations, for
+    /// a label, an image, a button and a layout; and a late SemanticProperties write after AccessibilityHidden stays hidden.
+    /// </summary>
+    private static async Task InclusionReadback(FixtureContext c, string variant)
+    {
+        var log = new List<string>();
+        var mismatches = new List<string>();
+        try
+        {
+            await A11yPlatform.EnableAccessibilityRuntime();
+            async Task<(IView Root, IView Subject)> Mount(Element tree)
+            {
+                c.Unmount(keepWindowPage: true);
+                c.Show(tree, A11yRegistry(variant));
+                var root = await Loaded<IView>(c, "root");
+                await c.WaitFor(() => ((IList<IView>)root)[1].Handler?.PlatformView is not null, "the subject's platform view");
+                await c.Settle(250);
+                return (root, ((IList<IView>)root)[1]);
+            }
+            Element Tree(string kind, string? d, bool? t, bool? x) =>
+                VStack(8, Label("anchor"), Declared(A11yInclusionSubject(kind, d), t, x)).Padding(20).AutomationId("root");
+            var states = (from d in new string?[] { null, "D" } from t in new bool?[] { null, true, false } from x in new bool?[] { null, true, false } select (d, t, x)).ToList();
+            foreach (var kind in new[] { "label", "image", "button", "layout" })
+            {
+                var checkedStates = 0;
+                foreach (var (d, t, x) in states)
+                {
+                    var (fr, fs) = await Mount(Tree(kind, d, t, x));
+                    var fresh = A11yState(fr, fs);
+                    foreach (var start in new[] { ("D", (bool?)false, (bool?)true), ((string?)null, (bool?)null, (bool?)null) })
+                    {
+                        var (r, s) = await Mount(Tree(kind, start.Item1, start.Item2, start.Item3));
+                        c.Render(Tree(kind, d, t, x));
+                        await c.Drain();
+                        await c.Settle(200);
+                        var reached = A11yState(r, s);
+                        checkedStates++;
+                        if (reached != fresh) mismatches.Add($"{kind} from {start} to ({d ?? "-"}, {t?.ToString() ?? "-"}, {x?.ToString() ?? "-"}): reached {reached}; fresh {fresh}");
+                    }
+                }
+                log.Add($"{kind}: {checkedStates} transitions checked");
+            }
+
+            // A late semantic producer with Reactor's declaration unchanged (a Controls view: a description written natively).
+            var (lr, ls) = await Mount(VStack(8, Label("anchor"), Label("late text").Set<LabelElement, CLabel>(_ => { }).AccessibilityHidden()).Padding(20).AutomationId("root"));
+            SemanticProperties.SetDescription((BindableObject)ls, "late description");
+            await c.Settle(250);
+            var late = string.Join(" | ", A11yPlatform.Exposed(lr));
+            log.Add($"a late SemanticProperties write after AccessibilityHidden: exposed [{late}]");
+            Check(!late.Contains("late", StringComparison.Ordinal), $"the declared hiding wins over a late description: [{late}]");
+            // Positive control: the same write on a view that declares nothing is exposed.
+            var (pr, ps) = await Mount(VStack(8, Label("anchor"), Label("late text").Set<LabelElement, CLabel>(_ => { })).Padding(20).AutomationId("root"));
+            SemanticProperties.SetDescription((BindableObject)ps, "late description");
+            await c.Settle(250);
+            Check(A11yPlatform.Exposed(pr).Any(n => n.Contains("late description", StringComparison.Ordinal)), "a late description on a plain view is exposed (positive control)");
+        }
+        finally
+        {
+            foreach (var m in mismatches) log.Add("MISMATCH " + m);
+            A11yDump($"Inclusion_Readback [{variant}]", log);
+            c.Unmount();
+        }
+        Check(mismatches.Count == 0, $"{mismatches.Count} final states differ from a fresh mount:\n{string.Join("\n", mismatches.Take(8))}");
+    }
+
+    /// <summary>
+    /// B1 (Android): a CollectionView's collection info and scroll actions and a tapped view's click action survive a
+    /// semantic set and clear and an inclusion toggle; elsewhere, the same sequence reads as a fresh view.
+    /// </summary>
+    private static async Task InclusionDelegateChain(FixtureContext c, ElementHandlerRegistry registry)
+    {
+        var log = new List<string>();
+        try
+        {
+            await A11yPlatform.EnableAccessibilityRuntime();
+            var items = Enumerable.Range(0, 60).Select(i => $"row {i}").ToList();
+            foreach (var kind in new[] { "list", "tap" })
+            {
+                ViewElement Subject(string? d, bool hidden)
+                {
+                    var e = (kind == "list"
+                        ? (ViewElement)CollectionView(items, s => s, s => Label(s).Height(44)).Height(300)
+                        : Label("tap me").OnTap(static () => { }).Height(44)).Semantics(d);
+                    return hidden ? e.AccessibilityHidden() : e;
+                }
+                Element Tree(string? d, bool hidden) => VStack(8, Label("anchor"), Subject(d, hidden)).Padding(20).AutomationId("root");
+                c.Unmount(keepWindowPage: true);
+                c.Show(Tree(null, false), registry);
+                var root = await Loaded<IView>(c, "root");
+                await c.WaitFor(() => ((IList<IView>)root)[1].Handler?.PlatformView is not null, "the subject");
+                await c.Settle(400);
+                var s = ((IList<IView>)root)[1];
+                string Read() => A11yPlatform.NodeExtras(s) + "; " + A11yPlatform.ReadFlags(s);
+                var fresh = Read();
+                foreach (var (d, hidden) in new[] { ("D", false), ("D", true), ((string?)null, false), (null, true), (null, false) })
+                {
+                    c.Render(Tree(d, hidden));
+                    await c.Drain();
+                    await c.Settle(250);
+                    log.Add($"{kind} described {d ?? "-"} hidden {hidden}: {Read()} | {A11yPlatform.DelegateChain(s)}");
+                }
+                var end = Read();
+                log.Add($"{kind}: fresh {fresh}; after the sequence {end}");
+                Check(end == fresh, $"{kind}: after a semantic set and clear and an inclusion toggle the view reads as fresh:\n  end   {end}\n  fresh {fresh}");
+            }
+        }
+        finally
+        {
+            A11yDump("Inclusion_DelegateChain", log);
+            c.Unmount();
+        }
+    }
+
+    // ── The 🧪 look modifiers ──────────────────────────────────────────────
+
+    /// <summary>
+    /// LM3, FD9 (gate premise 9): rotation by the asymmetric marker oracle (with the −θ mutant), translation, scale,
+    /// opacity, clip and shadow, LTR and under an explicit RTL, all physical.
+    /// </summary>
+    private static async Task GeometryModifiers(FixtureContext c, ElementHandlerRegistry registry)
+    {
+        var log = new List<string>();
+        try
+        {
+            foreach (var rtl in new[] { false, true })
+            {
+                var step = 0;
+                Element Tree()
+                {
+                    var set = step == 1;
+                    LabelElement Box(string id, Color color) => Label(id).FontSize(9).BackgroundColor(color).Size(80, 40).AutomationId(id);
+                    var t = Box("t", MColors.Red);
+                    var s = Box("s", MColors.Green);
+                    var o = Label("o").BackgroundColor(MColors.Red).Size(60, 60).HorizontalOptions(LayoutOptions.Start).AutomationId("o");
+                    var cl = Label("c").BackgroundColor(MColors.Red).Size(100, 60).HorizontalOptions(LayoutOptions.Start).AutomationId("c");
+                    var sh = Label("sh").FontSize(9).BackgroundColor(MColors.Red).Size(60, 40).Margin(20).HorizontalOptions(LayoutOptions.Start).VerticalOptions(LayoutOptions.Start).AutomationId("sh");
+                    if (set)
+                    {
+                        t = t.Translation(30, 0);
+                        s = s.Scale(0.5);
+                        o = o.Opacity(0.5);
+                        cl = cl.Clip(new RectangleGeometry(new Rect(0, 0, 50, 60)));
+                        sh = sh.Shadow(new Microsoft.Maui.Controls.Shadow { Brush = new SolidColorBrush(MColors.Black), Offset = new Point(10, 10), Radius = 2, Opacity = 1 });
+                    }
+                    var root = VStack(16,
+                        HStack(30, t, s).Height(70).AutomationId("row"),
+                        Grid("60", "200", o).Size(200, 60).BackgroundColor(MColors.White).HorizontalOptions(LayoutOptions.Start).AutomationId("og"),
+                        Grid("80", "200", cl).Size(200, 80).BackgroundColor(MColors.White).HorizontalOptions(LayoutOptions.Start).AutomationId("cg"),
+                        Grid("80", "200", sh).Size(200, 80).BackgroundColor(MColors.White).HorizontalOptions(LayoutOptions.Start).AutomationId("sg"))
+                        .Padding(20).BackgroundColor(MColors.White).AutomationId("root");
+                    return rtl ? root.FlowDirection(FlowDirection.RightToLeft) : root;
+                }
+                c.Unmount(keepWindowPage: true);
+                c.Show(Tree(), registry);
+                await Loaded<IView>(c, "sh");
+                await c.Settle(400);
+                var dir = rtl ? "RTL" : "LTR";
+                if (rtl) Check(A11yPlatform.IsRtl(c.ById<IView>("t")) == true, $"the RTL targets are right to left ({A11yPlatform.Direction(c.ById<IView>("t"))})");
+                var t0 = A11yPlatform.Presented(c.ById<IView>("t"));
+                var s0 = A11yPlatform.Presented(c.ById<IView>("s"));
+                step = 1;
+                c.Render(Tree());
+                await c.Drain();
+                await c.Settle(400);
+                var t1 = A11yPlatform.Presented(c.ById<IView>("t"));
+                var s1 = A11yPlatform.Presented(c.ById<IView>("s"));
+                log.Add($"{dir}: translation centre {t0.Center.X:0} → {t1.Center.X:0}; scale {s0.Width:0}x{s0.Height:0} → {s1.Width:0}x{s1.Height:0} centre {s0.Center.X:0} → {s1.Center.X:0}");
+                Check(Math.Abs(t1.Center.X - t0.Center.X - 30) < 2, $"{dir}: a translation of +30 moves right by 30 (physical, FD9): {t1.Center.X - t0.Center.X:0.#}");
+                Check(Math.Abs(s1.Width - s0.Width / 2) < 2 && Math.Abs(s1.Center.X - s0.Center.X) < 2, $"{dir}: a scale of 0.5 halves about the centre");
+
+                var o = c.ById<IView>("o");
+                var op = A11yPlatform.Presented(o);
+                var of = A11yFraction(c.ById<IView>("og"), op.Center.X, op.Center.Y);
+                var opx = Snapshot.Capture(c.ById<IView>("og")).At(of.X, of.Y);
+                log.Add($"{dir}: opacity pixel {A11yPx(opx)}");
+                Check(opx.R > 0.9 && Math.Abs(opx.G - 0.5) < 0.12 && Math.Abs(opx.B - 0.5) < 0.12, $"{dir}: opacity 0.5 over white reads (1, .5, .5): {A11yPx(opx)}");
+
+                var cp = A11yPlatform.Presented(c.ById<IView>("c"));
+                var cshot = Snapshot.Capture(c.ById<IView>("cg"));
+                var lf = A11yFraction(c.ById<IView>("cg"), cp.X + 25, cp.Center.Y);
+                var rf = A11yFraction(c.ById<IView>("cg"), cp.X + 75, cp.Center.Y);
+                var (left, right) = (cshot.At(lf.X, lf.Y), cshot.At(rf.X, rf.Y));
+                log.Add($"{dir}: clip left {A11yPx(left)}, right {A11yPx(right)}");
+                Check(left.R > 0.8 && left.G < 0.3 && right.G > 0.8, $"{dir}: the clip keeps the left half (physical): left {A11yPx(left)}, right {A11yPx(right)}");
+
+                var sp = A11yPlatform.Presented(c.ById<IView>("sh"));
+                var sshot = Snapshot.Capture(c.ById<IView>("sg"));
+                Rgba S(double x, double y) { var f = A11yFraction(c.ById<IView>("sg"), x, y); return sshot.At(f.X, f.Y); }
+                var (br, bl) = (S(sp.Right + 6, sp.Bottom + 6), S(sp.X - 6, sp.Bottom + 6));
+                log.Add($"{dir}: shadow below-right {A11yPx(br)}, below-left {A11yPx(bl)}");
+                Check(br.R < 0.5 && bl.R > 0.8, $"{dir}: a (10, 10) shadow falls below-right (physical): below-right {A11yPx(br)}, below-left {A11yPx(bl)}");
+            }
+
+            // Rotation: the asymmetric marker (A13), with the −θ mutant as the oracle's own control.
+            foreach (var rtl in new[] { false, true })
+            {
+                foreach (var degrees in new[] { 30.0, 90.0 })
+                {
+                    var angle = 0.0;
+                    Element Tree()
+                    {
+                        var root = VStack(Grid("200", "200",
+                            Grid("40", "80", Label("").BackgroundColor(MColors.Red).Size(12, 12).HorizontalOptions(LayoutOptions.Start).VerticalOptions(LayoutOptions.Start))
+                                .Size(80, 40).BackgroundColor(MColors.White).Rotation(angle).HorizontalOptions(LayoutOptions.Center).VerticalOptions(LayoutOptions.Center).AutomationId("rot"))
+                            .Size(200, 200).BackgroundColor(MColors.White).HorizontalOptions(LayoutOptions.Start).AutomationId("rot-host")).Padding(20);
+                        return rtl ? root.FlowDirection(FlowDirection.RightToLeft) : root;
+                    }
+                    c.Unmount(keepWindowPage: true);
+                    c.Show(Tree(), registry);
+                    await Loaded<IView>(c, "rot-host");
+                    await c.Settle(400);
+                    var host = c.ById<IView>("rot-host");
+                    Check(A11yRedCentroid(host) is not null, "the marker is found unrotated");
+                    var p0 = A11yRedCentroid(host)!.Value;
+                    angle = degrees;
+                    c.Render(Tree());
+                    await c.Drain();
+                    await c.Settle(300);
+                    var rad = degrees * Math.PI / 180;
+                    var (dx, dy) = (p0.X - 100, p0.Y - 100);
+                    var expected = new Point(100 + dx * Math.Cos(rad) - dy * Math.Sin(rad), 100 + dx * Math.Sin(rad) + dy * Math.Cos(rad));
+                    var got = A11yRedCentroid(host)!.Value;
+                    angle = -degrees;
+                    c.Render(Tree());
+                    await c.Drain();
+                    await c.Settle(300);
+                    var mutant = A11yRedCentroid(host)!.Value;
+                    var err = got.Distance(expected);
+                    var mutErr = mutant.Distance(expected);
+                    log.Add($"{(rtl ? "RTL" : "LTR")} {degrees}°: marker {p0.X:0.#},{p0.Y:0.#}; expected {expected.X:0.#},{expected.Y:0.#}; got {got.X:0.#},{got.Y:0.#} (error {err:0.#}); −θ {mutErr:0.#}");
+                    Check(err < 3, $"rotation {degrees}° turns the marker clockwise about the centre (error {err:0.#})");
+                    Check(mutErr > 6, $"the −θ mutant is told apart (error {mutErr:0.#})");
+                }
+            }
+        }
+        finally
+        {
+            A11yDump("Geometry_Modifiers", log);
+            c.Unmount();
+        }
+    }
+
+    /// <summary>LM1 (gate premise 5): a z-index update raises the view (pixel, tap) for every shape of A12.</summary>
+    private static async Task ZIndexBridgedGate(FixtureContext c)
+    {
+        var log = new List<string>();
+        var app = Application.Current!;
+        var originalTheme = app.UserAppTheme;
+        var clicks = new Dictionary<string, int> { ["a"] = 0, ["b"] = 0 };
+        try
+        {
+            app.UserAppTheme = AppTheme.Light;
+            foreach (var registryName in new[] { "direct", "controls" })
+            {
+                foreach (var shape in new[] { "plain", "controls child", "clip-wrapped", "shadow-wrapped", "themed", "clip after mount" })
+                {
+                    var z = 0;
+                    var clipped = shape != "clip after mount";
+                    ButtonElement A()
+                    {
+                        var a = Button("a", () => clicks["a"]++).BackgroundColor(MColors.Red).Grid(0, 0).AutomationId("a");
+                        a = shape switch
+                        {
+                            "controls child" => a.Set<ButtonElement, Microsoft.Maui.Controls.Button>(_ => { }),
+                            "clip-wrapped" => a.Clip(new RectangleGeometry(new Rect(0, 0, 400, 400))),
+                            "shadow-wrapped" => a.Shadow(new Microsoft.Maui.Controls.Shadow { Brush = new SolidColorBrush(MColors.Gray), Offset = new Point(1, 1), Radius = 1, Opacity = 0.2f }),
+                            "clip after mount" when clipped => a.Clip(new RectangleGeometry(new Rect(0, 0, 400, 400))),
+                            _ => a,
+                        };
+                        return shape == "themed" ? a.Themed(LookProperties.View.ZIndex, AppThemeValue.Of(0, 2)) : z == 0 ? a : a.ZIndex(z);
+                    }
+                    Element Tree() => VStack(Grid("60", "160", A(), Button("b", () => clicks["b"]++).BackgroundColor(MColors.Blue).Grid(0, 0).AutomationId("b"))
+                        .Size(160, 60).HorizontalOptions(LayoutOptions.Start).AutomationId("zg")).Padding(30);
+                    c.Unmount(keepWindowPage: true);
+                    c.Show(Tree(), A11yRegistry(registryName));
+                    await Loaded<IView>(c, "b");
+                    await c.Settle(300);
+                    async Task<(bool Red, string Tap, string Text)> Read()
+                    {
+                        var zg = c.ById<IView>("zg");
+                        var px = Snapshot.Capture(zg).At(0.06, 0.12);
+                        var center = A11yPlatform.Presented(zg).Center;
+                        var tap = await AnimTap(c, zg, new Dictionary<string, IView> { ["a"] = c.ById<IView>("a"), ["b"] = c.ById<IView>("b") }, clicks, (center.X, center.Y));
+                        var red = px.R > 0.8 && px.B < 0.3;
+                        return (red, tap, $"{(red ? "red(a)" : A11yPx(px))} tap→{tap} ({A11yPlatform.Types(c.ById<IView>("a"))})");
+                    }
+                    var before = await Read();
+                    Check(!before.Red, $"{registryName} {shape}: a starts below b (positive control): {before.Text}");
+                    if (shape == "themed")
+                    {
+                        app.UserAppTheme = AppTheme.Dark;
+                    }
+                    else
+                    {
+                        if (shape == "clip after mount")
+                        {
+                            clipped = true;
+                            c.Render(Tree());
+                            await c.Drain();
+                        }
+                        z = 1;
+                        c.Render(Tree());
+                        await c.Drain();
+                    }
+                    await c.Settle(400);
+                    var after = await Read();
+                    log.Add($"{registryName} {shape}: before {before.Text}; raised {after.Text}");
+                    Check(after.Red && after.Tap.Contains('a'), $"{registryName} {shape}: the raised view is on top (pixel and tap): {after.Text}");
+                    app.UserAppTheme = AppTheme.Light;
+                    await c.Settle(200);
+                }
+            }
+        }
+        finally
+        {
+            app.UserAppTheme = originalTheme;
+            A11yDump("ZIndex_Bridged", log);
+            c.Unmount();
+        }
+    }
+
+    /// <summary>FD12 (gate premise 1): RTL and the declared inclusion across eligibility replacements, a leaf bridge, recycled cells.</summary>
+    private static async Task LifecycleRtl(FixtureContext c)
+    {
+        var log = new List<string>();
+        try
+        {
+            await A11yPlatform.EnableAccessibilityRuntime();
+            var mode = "plain";
+            var shadowStyle = ElementStyles.Empty.Add(Label("").Shadow(new Microsoft.Maui.Controls.Shadow { Brush = new SolidColorBrush(MColors.Gray), Offset = new Point(1, 1), Radius = 1, Opacity = 0.2f }));
+            Element Subject()
+            {
+                var l = Label("subject text").FontSize(20).TextColor(MColors.Black).BackgroundColor(MColors.White).Width(300).HorizontalOptions(LayoutOptions.Start).AccessibilityHidden().AutomationId("s");
+                return mode switch
+                {
+                    "clip" => l.Clip(new RectangleGeometry(new Rect(0, 0, 400, 400))),
+                    "swipe" => l.OnSwipe(_ => { }),
+                    "style" => WithStyles(shadowStyle, l),
+                    _ => l,
+                };
+            }
+            Element Tree() => VStack(8, Label("anchor").AutomationId("anchor"), Subject(),
+                FlexLayout(Label("leaf text").FontSize(20).TextColor(MColors.Black).BackgroundColor(MColors.White).Width(300).AutomationId("leaf")).Width(320).Height(40).AutomationId("flex"))
+                .Padding(20).FlowDirection(FlowDirection.RightToLeft).AutomationId("root");
+            c.Show(Tree(), A11yRegistry("direct"));
+            await Loaded<IView>(c, "s");
+            await c.Settle(400);
+            void Expect(string when)
+            {
+                var s = c.ById<IView>("s");
+                var leaf = c.ById<IView>("leaf");
+                var exposed = A11yPlatform.Exposed(c.ById<IView>("root"));
+                var text = $"s {A11yPlatform.Types(s)} {A11yPlatform.Direction(s)} {A11ySide(s)} {A11yPlatform.ReadFlags(s)}; leaf {A11yPlatform.Direction(leaf)} {A11ySide(leaf)}; exposed [{string.Join(" | ", exposed)}]";
+                log.Add($"{when}: {text}");
+                Check(A11yPlatform.IsRtl(s) == true && A11ySide(s) == "right", $"{when}: the subject is right to left: {text}");
+                Check(A11yPlatform.IsRtl(leaf) == true && A11ySide(leaf) == "right", $"{when}: the leaf bridge is right to left: {text}");
+                Check(!exposed.Any(n => n.Contains("subject", StringComparison.Ordinal)), $"{when}: the subject stays hidden: {text}");
+                Check(exposed.Any(n => n.Contains("anchor", StringComparison.Ordinal)), $"{when}: the anchor is exposed (positive control): {text}");
+            }
+            Expect("plain");
+            foreach (var m in new[] { "clip", "swipe", "style" })
+            {
+                mode = m;
+                c.Render(Tree());
+                await c.Drain();
+                await c.Settle(400);
+                Expect($"{m} added (a Controls replacement)");
+                mode = "plain";
+                c.Render(Tree());
+                await c.Drain();
+                await c.Settle(400);
+                Expect($"{m} removed (back to direct)");
+            }
+
+            var items = Enumerable.Range(0, 200).Select(i => $"row {i}").ToList();
+            c.Unmount(keepWindowPage: true);
+            c.Show(VStack((CollectionView(items, s => s, s => Label(s).FontSize(20).TextColor(MColors.Black).BackgroundColor(MColors.White).Width(300).Height(44)) with { ReuseItemTrees = true }).Height(600))
+                .FlowDirection(FlowDirection.RightToLeft), A11yRegistry("direct"));
+            await c.WaitFor(() => c.TryFind<IView>(v => v is ILabel { Text: "row 0" } && v.Handler is not null) is not null, "row 0");
+            await c.Settle(500);
+            var fresh = CellSides(c);
+            Check(!fresh.Contains("left", StringComparison.Ordinal), $"fresh RTL cells are right-aligned (positive control): {fresh}");
+            var cv = c.Find<Microsoft.Maui.Controls.CollectionView>();
+            cv.ScrollTo(199, position: ScrollToPosition.End, animate: true);
+            await c.Settle(1200);
+            cv.ScrollTo(80, position: ScrollToPosition.Start, animate: true);
+            await c.Settle(1200);
+            var recycled = CellSides(c);
+            log.Add($"recycled cells: {recycled}");
+            Check(!recycled.Contains("left", StringComparison.Ordinal), $"recycled cells stay right-aligned: {recycled}");
+        }
+        finally
+        {
+            A11yDump("Lifecycle_RTL", log);
+            c.Unmount();
+        }
+    }
+
+    // ── Gestures ───────────────────────────────────────────────────────────
+
+    /// <summary>
+    /// GS1–GS4 (gate premise 9): swipe and pan through Reactor's modifiers, LTR and under an explicit RTL (targets asserted RTL
+    /// first). Android: real touch events (directions, the threshold, a rotated view, pan totals after Running updates).
+    /// Apple: the recognizer driver, dispatch only; real touches where the host drives them.
+    /// </summary>
+    private static async Task GesturesReal(FixtureContext c, ElementHandlerRegistry registry)
+    {
+        var log = new List<string>();
+        var events = new List<string>();
+        var apple = !OperatingSystem.IsAndroid();
+        try
+        {
+            foreach (var rtl in new[] { false, true })
+            {
+                Element Tree()
+                {
+                    var root = VStack(12,
+                        Label("swipe").BackgroundColor(MColors.LightBlue).Size(260, 100).OnSwipe(d => events.Add($"sw:{d}")).AutomationId("sw"),
+                        Label("pan").BackgroundColor(MColors.LightGreen).Size(260, 100).OnPan(e => events.Add($"pn:{e.StatusType}:{e.TotalX:0}:{e.TotalY:0}")).AutomationId("pn"),
+                        Label("rot").BackgroundColor(MColors.Yellow).Size(100, 100).Rotation(90).OnSwipe(d => events.Add($"rt:{d}")).AutomationId("rt"))
+                        .Padding(20).AutomationId("root");
+                    return rtl ? root.FlowDirection(FlowDirection.RightToLeft) : root;
+                }
+                c.Unmount(keepWindowPage: true);
+                c.Show(Tree(), registry);
+                await Loaded<IView>(c, "rt");
+                await c.Settle(400);
+                var dir = rtl ? "RTL" : "LTR";
+                if (rtl)
+                    foreach (var id in new[] { "sw", "pn" })
+                        Check(A11yPlatform.IsRtl(c.ById<IView>(id)) == true, $"the RTL target {id} is right to left before measuring ({A11yPlatform.Direction(c.ById<IView>(id))})");
+                async Task<List<string>> Drag(string id, double dx, double dy)
+                {
+                    events.Clear();
+                    await A11yPlatform.SyntheticDrag(c.Window, c.ById<IView>(id), dx, dy);
+                    await c.Settle(250);
+                    return [.. events];
+                }
+                var right = await Drag("sw", 200, 0);
+                var left = await Drag("sw", -200, 0);
+                log.Add($"{dir}: right 200 → [{string.Join(", ", right)}]; left 200 → [{string.Join(", ", left)}]");
+                Check(right.Contains("sw:Right") && left.Contains("sw:Left"), $"{dir}: swipes report their physical directions{(apple ? " (dispatch only)" : "")}");
+                var rotated = await Drag("rt", 200, 0);
+                log.Add($"{dir}: rotated 90°, right 200 → [{string.Join(", ", rotated)}]");
+                Check(rotated.Contains(apple ? "rt:Down" : "rt:Right"), $"{dir}: a rotated view's swipe ({(apple ? "Apple rotates it" : "Android doesn't")}): [{string.Join(", ", rotated)}]");
+                if (!apple)
+                {
+                    var down = await Drag("sw", 0, 150);
+                    var shortDrag = await Drag("sw", 40, 0);
+                    var pan = await Drag("pn", 120, 0);
+                    log.Add($"{dir}: down 150 → [{string.Join(", ", down)}]; short 40 → [{string.Join(", ", shortDrag)}]; pan 120 → [{string.Join(", ", pan)}]");
+                    Check(down.Contains("sw:Down"), $"{dir}: a vertical swipe");
+                    Check(shortDrag.Count == 0, $"{dir}: under MAUI's threshold of 100 nothing is reported: [{string.Join(", ", shortDrag)}]");
+                    var running = pan.Where(e => e.StartsWith("pn:Running:", StringComparison.Ordinal)).ToList();
+                    Check(running.Count > 0 && running.Any(e => e != "pn:Running:0:0"), $"{dir}: the pan reports Running updates (positive control): [{string.Join(", ", pan)}]");
+                    Check(running.Select(e => double.Parse(e.Split(':')[2], System.Globalization.CultureInfo.InvariantCulture)).Max() > 50, $"{dir}: the pan's translation is physical (positive x)");
+                    Check(pan.LastOrDefault() == "pn:Completed:0:0", $"{dir}: Completed carries zero totals (MAUI's): [{string.Join(", ", pan)}]");
+                }
+            }
+        }
+        finally
+        {
+            A11yDump("Gestures_Real", log);
+            c.Unmount();
+        }
+    }
+}
