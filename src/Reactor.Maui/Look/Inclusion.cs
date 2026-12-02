@@ -80,11 +80,17 @@ internal static class Inclusion
     {
         if (s_installed) return;
         s_installed = true;
-        foreach (var mapper in Mappers())
+        Install(Mappers());
+    }
+
+    /// <summary>Wraps each mapper's <c>Semantics</c> key; the re-entrancy guard makes a pass through two wraps run once.</summary>
+    internal static void Install(IEnumerable<IPropertyMapper> mappers)
+    {
+        foreach (var mapper in mappers)
             ((IPropertyMapper<IElement, IElementHandler>)mapper).ModifyMapping<IView, IViewHandler>(nameof(IView.Semantics), Seam);
     }
 
-    private static IEnumerable<IPropertyMapper> Mappers() =>
+    internal static IEnumerable<IPropertyMapper> Mappers() =>
     [
         ViewHandler.ViewMapper,
         LabelHandler.Mapper, ButtonHandler.Mapper, EntryHandler.Mapper, EditorHandler.Mapper, ImageHandler.Mapper,

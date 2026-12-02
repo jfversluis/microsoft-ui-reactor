@@ -331,8 +331,14 @@ public static partial class Fixtures
             await c.Settle(4400);
             string Sides(params string[] ids) => string.Join(", ", ids.Select(id => $"{id} {A11ySide(c.ById<IView>(id))} {A11yPlatform.Direction(c.ById<IView>(id))}"));
             var ids = new[] { "g-direct", "g-flex-child", "g-tapped" };
-            log.Add("before the exit (RTL): " + Sides(ids.Prepend("keep").ToArray()));
+            // B2: what MAUI resolves for the Controls views (their EffectiveFlowDirection, through the ghost's bridge on
+            // the direct registry): what MAUI's own remaps and app code read.
+            var controlsIds = ids.Where(id => c.ById<IView>(id) is VisualElement).ToArray();
+            bool ManagedRtl(string id) => (((IVisualElementController)c.ById<VisualElement>(id)).EffectiveFlowDirection & EffectiveFlowDirection.RightToLeft) != 0;
+            string Managed() => string.Join(", ", controlsIds.Select(id => $"{id} {(ManagedRtl(id) ? "RTL" : "LTR")}"));
+            log.Add("before the exit (RTL): " + Sides(ids.Prepend("keep").ToArray()) + "; resolved " + Managed());
             Check(ids.All(id => A11yPlatform.IsRtl(c.ById<IView>(id)) == true), $"the ghost-to-be is right to left before the exit (positive control): {Sides(ids)}");
+            Check(controlsIds.Length > 0 && controlsIds.All(ManagedRtl), $"MAUI resolves the Controls views right to left before the exit (positive control): {Managed()}");
             present = false;
             c.Render(Tree());
             await c.Drain();
@@ -341,15 +347,17 @@ public static partial class Fixtures
             c.Render(Tree());
             await c.Drain();
             await c.Settle(400);
-            log.Add("parent flipped to LTR during the exit: " + Sides(ids.Prepend("keep").ToArray()));
+            log.Add("parent flipped to LTR during the exit: " + Sides(ids.Prepend("keep").ToArray()) + "; resolved " + Managed());
             Check(A11yPlatform.IsRtl(c.ById<IView>("keep")) == false, "the live sibling took the flip (positive control)");
             Check(ids.All(id => A11yPlatform.IsRtl(c.ById<IView>(id)) == true), $"the ghost's content, anchored children included, stays right to left: {Sides(ids)}");
+            Check(controlsIds.All(ManagedRtl), $"MAUI still resolves the ghost's Controls views right to left (B2: the bridge carries the freeze): {Managed()}");
             rootDirection = null;
             c.Render(Tree());
             await c.Drain();
             await c.Settle(400);
-            log.Add("parent cleared during the exit: " + Sides(ids.Prepend("keep").ToArray()));
+            log.Add("parent cleared during the exit: " + Sides(ids.Prepend("keep").ToArray()) + "; resolved " + Managed());
             Check(ids.All(id => A11yPlatform.IsRtl(c.ById<IView>(id)) == true), $"after the clear too: {Sides(ids)}");
+            Check(controlsIds.All(ManagedRtl), $"and MAUI's resolution too: {Managed()}");
             Check(!A11yPlatform.Exposed(c.ById<IView>("root")).Any(n => n.Contains("ghost", StringComparison.Ordinal) || n.Contains("flex text", StringComparison.Ordinal) || n.Contains("tapped", StringComparison.Ordinal)),
                 $"the ghost stays isolated: [{string.Join(" | ", A11yPlatform.Exposed(c.ById<IView>("root")))}]");
         }

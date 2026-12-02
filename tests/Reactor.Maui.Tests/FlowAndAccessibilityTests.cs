@@ -461,6 +461,46 @@ public sealed class FlowAndAccessibilityTests : IDisposable
     }
 
     [Fact]
+    public void TheSeam_ReachesAMapperThatResolvedSemanticsBeforeTheInstall_AndRunsOncePerPass()
+    {
+        // Deviation 1 (§4.12.3): a concrete mapper chained to a parent mapper, which a handler used before Reactor's
+        // first root. Wrapping the parent alone doesn't reach what the concrete one resolved (MAUI's chain caches it:
+        // the premise, checked first); wrapping both does, and a pass through both wraps runs the layers once.
+        var host = Direct().Render(Label("x").AccessibilityHidden());
+        var label = host.View<DirectLabel>();
+        var handler = new StubViewHandler { PlatformView = new object() };
+        label.Handler = handler;
+        var steps = new List<string>();
+        Inclusion.Observer = (step, view) => { if (ReferenceEquals(view, label)) steps.Add(step); };
+        PropertyMapper<IView, IViewHandler> Concrete(out PropertyMapper<IView, IViewHandler> parent)
+        {
+            parent = new PropertyMapper<IView, IViewHandler> { [nameof(IView.Semantics)] = static (_, _) => { } };
+            var concrete = new PropertyMapper<IView, IViewHandler>(parent);
+            concrete.UpdateProperty(handler, label, nameof(IView.Semantics));
+            return concrete;
+        }
+
+        var cachedA = Concrete(out var parentA);
+        Inclusion.Install([parentA]);
+        cachedA.UpdateProperty(handler, label, nameof(IView.Semantics));
+        Assert.Empty(steps);
+
+        var cachedB = Concrete(out var parentB);
+        Inclusion.Install([parentB, cachedB]);
+        cachedB.UpdateProperty(handler, label, nameof(IView.Semantics));
+        Assert.Equal(["intrinsic", "declared"], steps);
+    }
+
+    [Fact]
+    public void TheSeam_CoversTheConcreteMappersOfTheGatesKinds()
+    {
+        var mappers = Inclusion.Mappers().ToList();
+        Assert.Contains(ViewHandler.ViewMapper, mappers);
+        foreach (var mapper in new IPropertyMapper[] { Microsoft.Maui.Handlers.LabelHandler.Mapper, Microsoft.Maui.Handlers.ImageHandler.Mapper, Microsoft.Maui.Handlers.ButtonHandler.Mapper, Microsoft.Maui.Handlers.LayoutHandler.Mapper, DirectLabelHandler.DirectMapper })
+            Assert.Contains(mapper, mappers);
+    }
+
+    [Fact]
     public void ADeclarationOnlyChange_EnforcesOnce_AndAnEqualRenderNothing()
     {
         var host = Direct().Render(Label("x"));
