@@ -35,6 +35,11 @@ internal sealed class PageHandler : Reactor.Hosting.IElementHandler<PageElement,
         Props.SetRef(page, VisualElement.BackgroundColorProperty, previous?.BackgroundColor, next.BackgroundColor);
         Props.Set(page, Page.PaddingProperty, previous?.Padding, next.Padding);
         Props.SetImage(page, Page.IconImageSourceProperty, previous?.Icon, next.Icon, previous is null);
+        // FD5: the page's direction, remembered so a Shell's write onto it can be undone (FD4's Shell restore).
+        if (previous is null) FlowRepair.MountedPage(page);
+        FlowRepair.DeclarePage(page, next.FlowDirection);
+        Props.Set(page, VisualElement.FlowDirectionProperty, previous?.FlowDirection, next.FlowDirection);
+        if (previous is not null && previous.FlowDirection != next.FlowDirection) FlowRepair.AfterDeclaredChange(page);
         Props.Set(page, NavigationPage.HasNavigationBarProperty, previous?.HasNavigationBar, next.HasNavigationBar);
         Props.Set(page, NavigationPage.HasBackButtonProperty, previous?.HasBackButton, next.HasBackButton);
         Props.SetRef(page, NavigationPage.BackButtonTitleProperty, previous?.BackButtonTitle, next.BackButtonTitle);

@@ -34,6 +34,23 @@ internal sealed class ReactorBridge : ControlsLayout, IVisualTreeElement
         Resources = StyleShields.NodeDictionary(typeof(ReactorBridge));
         if (!string.IsNullOrEmpty(presented.AutomationId)) AutomationId = presented.AutomationId;
         WriteOwn(presented.OwnEnabled, presented.OwnTransparent);
+        WriteDirection(presented.FlowDirection);
+    }
+
+    /// <summary>
+    /// Carries the presented view's own direction as the bridge's local value (spec 071 §4.4.1 FD6), so Controls' managed
+    /// propagation gives anchored Controls views the right effective direction, and stops at an explicit one (FD11, B2).
+    /// </summary>
+    internal void WriteDirection(FlowDirection direction)
+    {
+        if (direction == FlowDirection.MatchParent)
+        {
+            if (IsSet(FlowDirectionProperty)) ClearValue(FlowDirectionProperty);
+        }
+        else if (FlowDirection != direction || !IsSet(FlowDirectionProperty))
+        {
+            FlowDirection = direction;
+        }
     }
 
     /// <summary>How many of Reactor's own writes to bridges ran; for tests.</summary>

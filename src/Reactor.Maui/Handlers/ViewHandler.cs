@@ -185,9 +185,23 @@ internal static class ViewApplier
             Props.SetRef(view, NavigableElement.StyleProperty, p.Style, n.Style);
             if (!SameClasses(p.StyleClass, n.StyleClass)) view.StyleClass = n.StyleClass ?? [];
 
+            var semanticsChanged = p.SemanticDescription != n.SemanticDescription || p.SemanticHint != n.SemanticHint
+                || p.SemanticHeadingLevel != n.SemanticHeadingLevel;
+            var inclusionChanged = p.IsInAccessibleTree != n.IsInAccessibleTree || p.ExcludedWithChildren != n.ExcludedWithChildren;
+            if (semanticsChanged || inclusionChanged) Inclusion.Prepare(view, p, n, mounting);
             if (p.SemanticDescription != n.SemanticDescription) SemanticProperties.SetDescription(view, n.SemanticDescription);
             if (p.SemanticHint != n.SemanticHint) SemanticProperties.SetHint(view, n.SemanticHint);
-            Props.Set(view, SemanticProperties.HeadingLevelProperty, p.SemanticHeadingLevel, n.SemanticHeadingLevel);
+            if (p.SemanticHeadingLevel != n.SemanticHeadingLevel)
+            {
+                // Never cleared: with nothing else set, MAUI's Semantics would be null and the platform would keep the
+                // heading (spec 071 §4.4.2 AX2). None is what a fresh view reads.
+                Props.Written?.Invoke(view, SemanticProperties.HeadingLevelProperty);
+                view.SetValue(SemanticProperties.HeadingLevelProperty, n.SemanticHeadingLevel ?? SemanticHeadingLevel.None);
+            }
+            if (!semanticsChanged && inclusionChanged) Inclusion.Enforce(view);
+
+            Props.Set(view, VisualElement.FlowDirectionProperty, p.FlowDirection, n.FlowDirection);
+            if (!mounting && p.FlowDirection != n.FlowDirection) FlowRepair.AfterDeclaredChange(view);
 
             ApplyGestures(context, view, p, n);
         }

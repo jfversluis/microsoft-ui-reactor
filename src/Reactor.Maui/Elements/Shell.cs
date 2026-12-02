@@ -13,6 +13,9 @@ public sealed record ShellElement(string? Selected, Action<string>? OnSelectedCh
     public string? Title { get; init; }
     public FlyoutBehavior? FlyoutBehavior { get; init; }
 
+    /// <summary>The Shell's layout direction, which mirrors its tab bar, navigation bar and flyout; null inherits (FD5).</summary>
+    public FlowDirection? FlowDirection { get; init; }
+
     /// <summary>
     /// Whether the flyout is open; <see langword="null"/> leaves it to the user. Applies only while the
     /// Shell's effective flyout behavior is <c>Flyout</c>: under <c>Locked</c> the pane is shown and
@@ -97,6 +100,14 @@ public sealed record ShellBackButton(string? Text = null, ImageSource? Icon = nu
 public static class ShellElementExtensions
 {
     public static ShellElement FlyoutBehavior(this ShellElement shell, FlyoutBehavior behavior) => shell with { FlyoutBehavior = behavior };
+
+    /// <summary>Lays the Shell out left to right or right to left, its chrome included; <c>MatchParent</c> clears it.</summary>
+    public static ShellElement FlowDirection(this ShellElement shell, FlowDirection direction) =>
+        shell with { FlowDirection = direction == Microsoft.Maui.FlowDirection.MatchParent ? null : direction };
+
+    /// <summary>Lays the page out left to right or right to left; <c>MatchParent</c> clears it.</summary>
+    public static PageElement FlowDirection(this PageElement page, FlowDirection direction) =>
+        page with { FlowDirection = direction == Microsoft.Maui.FlowDirection.MatchParent ? null : direction };
 
     /// <summary>The tab's icon in the tab bar.</summary>
     public static ShellTabElement Icon(this ShellTabElement tab, ImageSource? icon) => tab with { Icon = icon };

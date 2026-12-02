@@ -1,0 +1,624 @@
+using Microsoft.Maui.Handlers;
+using Microsoft.UI.Reactor.Animation;
+using Microsoft.UI.Reactor.Maui.Animation;
+using Microsoft.UI.Reactor.Maui.Direct;
+using Microsoft.UI.Reactor.Maui.Handlers;
+using Microsoft.UI.Reactor.Maui.Hosting;
+using Microsoft.UI.Reactor.Maui.Tests.Animation;
+using static Microsoft.UI.Reactor.Maui.Factories;
+using MauiLabel = Microsoft.Maui.Controls.Label;
+using MauiPage = Microsoft.Maui.Controls.Page;
+
+namespace Microsoft.UI.Reactor.Maui.Tests;
+
+/// <summary>A flow port over a dictionary: a view is "connected" when it has an entry (spec 071 §4.7's recording stub).</summary>
+internal sealed class RecordingFlowPort : IFlowPort
+{
+    public Dictionary<IView, NativeDirection> Attributes { get; } = new(ReferenceEqualityComparer.Instance);
+    public List<(IView View, NativeDirection Direction)> Writes { get; } = [];
+    public List<IView> Reads { get; } = [];
+    public FlowDirection? ResolvedDirection { get; set; } = FlowDirection.RightToLeft;
+    public bool Repairs => true;
+
+    public bool TryRead(IView view, out NativeDirection direction)
+    {
+        Reads.Add(view);
+        return Attributes.TryGetValue(view, out direction);
+    }
+
+    public void Write(IView view, NativeDirection direction)
+    {
+        Writes.Add((view, direction));
+        Attributes[view] = direction;
+    }
+
+    public FlowDirection? Resolved(IView view) => ResolvedDirection;
+}
+
+/// <summary>
+/// An inclusion port whose natives are plain objects with flags, and whose promotion follows MAUI's (A8): a description
+/// or hint makes a native an element (Apple) and important (Android); nothing ever demotes it.
+/// </summary>
+internal sealed class RecordingInclusionPort : IInclusionPort
+{
+    public Dictionary<object, InclusionFlags> Flags { get; } = new(ReferenceEqualityComparer.Instance);
+    public List<string> Log { get; } = [];
+    public InclusionFlags Default { get; set; } = new(false, false, 0);
+    public bool InWindow { get; set; } = true;
+
+    public InclusionFlags Read(object native) => Flags.TryGetValue(native, out var f) ? f : Default;
+
+    public void Write(object native, InclusionFlags flags)
+    {
+        Log.Add("intrinsic");
+        Flags[native] = flags;
+    }
+
+    public bool CanReadIntrinsic(object native) => InWindow;
+
+    public InclusionFlags DocumentedDefault(object native)
+    {
+        Log.Add("default");
+        return Default;
+    }
+
+    public void UnwindSemanticDelegate(object native) => Log.Add("unwind");
+
+    public void ApplyDeclared(object native, bool? inTree, bool? excluded)
+    {
+        Log.Add("declared");
+        var f = Read(native);
+        if (inTree is { } t) f = f with { Element = t, Importance = t ? 1 : 2 };
+        if (excluded is { } e) f = f with { Hidden = e, Importance = e ? 4 : f.Importance };
+        Flags[native] = f;
+    }
+
+    public void Isolate(object native)
+    {
+        Log.Add("isolate");
+        Flags[native] = Read(native) with { Hidden = true, Importance = 4 };
+    }
+
+    /// <summary>MAUI's own mapping, between the seam's two halves: promotion, never demotion.</summary>
+    public void Promote(object native, Semantics? semantics)
+    {
+        Log.Add("maui");
+        if (!string.IsNullOrEmpty(semantics?.Description) || !string.IsNullOrEmpty(semantics?.Hint))
+            Flags[native] = Read(native) with { Element = true, Importance = 1 };
+    }
+}
+
+public sealed class FlowAndAccessibilityTests : IDisposable
+{
+    private readonly RecordingFlowPort _flow = new();
+    private readonly RecordingInclusionPort _inclusion = new();
+
+    public FlowAndAccessibilityTests()
+    {
+        FlowRepair.Port = _flow;
+        Inclusion.Port = _inclusion;
+        Inclusion.ResetForTests();
+    }
+
+    public void Dispose()
+    {
+        FlowRepair.Port = new PlatformFlowPort();
+        Inclusion.Port = new PlatformInclusionPort();
+        Inclusion.Observer = null;
+        DirectView.Written = null;
+        DirectView.MeasureInvalidated = null;
+    }
+
+    private static TestHost Controls() => new(MauiHandlers.CreateRegistry());
+    private static TestHost Direct() => new(DirectHandlers.CreateRegistry());
+
+    // ── The API (§4.3) ──────────────────────────────────────────────────────
+
+    [Fact]
+    public void MatchParent_StoresNull_AndTheAliasesSetOneSemanticFieldEach()
+    {
+        Assert.Null(Label("x").FlowDirection(FlowDirection.MatchParent).Modifiers!.FlowDirection);
+        Assert.Equal(Label("x").Margin(1), Label("x").Margin(1).FlowDirection(FlowDirection.MatchParent));
+        Assert.Equal(FlowDirection.RightToLeft, Label("x").FlowDirection(FlowDirection.RightToLeft).Modifiers!.FlowDirection);
+        Assert.Equal(Page("p", null), Page("p", null).FlowDirection(FlowDirection.MatchParent));
+        Assert.False(Label("x").AccessibilityHidden().Modifiers!.IsInAccessibleTree);
+        Assert.True(Label("x").ExcludedWithChildren().Modifiers!.ExcludedWithChildren);
+
+        var named = Label("x").Semantics("d", "h", SemanticHeadingLevel.Level2).AutomationName("n").HelpText("t");
+        Assert.Equal(("n", "t", SemanticHeadingLevel.Level2), (named.Modifiers!.SemanticDescription, named.Modifiers.SemanticHint, named.Modifiers.SemanticHeadingLevel));
+        Assert.Null(named.HeadingLevel(SemanticHeadingLevel.None).Modifiers!.SemanticHeadingLevel);
+    }
+
+    // ── FD2, FD3: the value on both registries ─────────────────────────────
+
+    [Fact]
+    public void ControlsDirection_IsSetUpdatedAndClearedWithOneWriteEach()
+    {
+        var host = Controls().Render(Label("x").FlowDirection(FlowDirection.RightToLeft));
+        var label = host.View<MauiLabel>();
+        Assert.Equal(FlowDirection.RightToLeft, label.FlowDirection);
+        var writes = 0;
+        label.PropertyChanged += (_, e) => { if (e.PropertyName == nameof(VisualElement.FlowDirection)) writes++; };
+        host.Render(Label("x").FlowDirection(FlowDirection.LeftToRight));
+        Assert.Equal((FlowDirection.LeftToRight, 1), (label.FlowDirection, writes));
+        host.Render(Label("x").FlowDirection(FlowDirection.LeftToRight));
+        Assert.Equal(1, writes);
+        host.Render(Label("x"));
+        Assert.False(label.IsSet(VisualElement.FlowDirectionProperty));
+    }
+
+    [Fact]
+    public void DirectDirection_IsAFieldMappedOnce_AndInvalidatesMeasure()
+    {
+        var host = Direct().Render(Label("x").FlowDirection(FlowDirection.RightToLeft));
+        var label = host.View<DirectLabel>();
+        Assert.Equal(FlowDirection.RightToLeft, ((IView)label).FlowDirection);
+        var mapped = new List<string>();
+        label.Handler = new StubViewHandler { OnUpdateValue = mapped.Add };
+        var invalidated = 0;
+        DirectView.MeasureInvalidated = v => { if (ReferenceEquals(v, label)) invalidated++; };
+
+        host.Render(Label("x").FlowDirection(FlowDirection.LeftToRight));
+        Assert.Equal(1, mapped.Count(p => p == nameof(IView.FlowDirection)));
+        Assert.True(invalidated >= 1);
+        mapped.Clear();
+        host.Render(Label("x").FlowDirection(FlowDirection.LeftToRight));
+        Assert.DoesNotContain(nameof(IView.FlowDirection), mapped);
+        host.Render(Label("x"));
+        Assert.Equal(FlowDirection.MatchParent, ((IView)label).FlowDirection);
+        Assert.Contains(nameof(IView.FlowDirection), mapped);
+    }
+
+    [Fact]
+    public void TheBridge_CarriesADirectViewsDirection_ToItsControlsChildren()
+    {
+        Element Tree(FlowDirection? direction)
+        {
+            var stack = VStack(Label("tapped").OnTap(static () => { }));
+            return direction is { } d ? stack.FlowDirection(d) : stack;
+        }
+        var host = Direct().Render(Tree(FlowDirection.RightToLeft));
+        var stack = host.View<DirectStackLayout>();
+        var child = Assert.IsType<MauiLabel>(stack[0]);
+        var bridge = Assert.IsType<ReactorBridge>(child.Parent);
+        Assert.Equal(FlowDirection.RightToLeft, bridge.FlowDirection);
+        Assert.True(((IVisualElementController)child).EffectiveFlowDirection.HasFlag(EffectiveFlowDirection.RightToLeft));
+        host.Render(Tree(null));
+        Assert.False(bridge.IsSet(VisualElement.FlowDirectionProperty));
+        Assert.False(((IVisualElementController)child).EffectiveFlowDirection.HasFlag(EffectiveFlowDirection.RightToLeft));
+        Assert.Null(bridge.Handler);
+    }
+
+    // ── FD4: the walk ───────────────────────────────────────────────────────
+
+    [Fact]
+    public void TheWalk_ReachesEveryUnsetView_StopsAtExplicitOnes_AndNeverPrunesOnAMatch()
+    {
+        // A direct stack (the root, cleared to inherit) with: a direct label; a nested explicit LTR stack with a child; a
+        // Controls layout (anchored) with a Controls label; and a direct stack whose attribute already matches, above a
+        // label that doesn't.
+        var host = Direct().Render(VStack(
+            Label("a"),
+            VStack(Label("b")).FlowDirection(FlowDirection.LeftToRight),
+            VStack(Label("c")).OnTap(static () => { }),
+            VStack(Label("d"))));
+        var root = host.View<DirectStackLayout>();
+        var a = root[0];
+        var nested = (DirectStackLayout)root[1];
+        var b = nested[0];
+        var controls = (Microsoft.Maui.Controls.Layout)root[2];
+        var c = controls[0];
+        var matching = (DirectStackLayout)root[3];
+        var d = matching[0];
+        foreach (var view in new[] { a, nested, b, controls, c, matching, d }) _flow.Attributes[view] = NativeDirection.RightToLeft;
+        _flow.Attributes[root] = NativeDirection.Unspecified;
+        _flow.Attributes[matching] = NativeDirection.Unspecified;
+
+        var written = FlowRepair.Walk(root);
+
+        Assert.Equal(NativeDirection.Unspecified, _flow.Attributes[a]);
+        Assert.Equal(NativeDirection.Unspecified, _flow.Attributes[controls]);
+        Assert.Equal(NativeDirection.Unspecified, _flow.Attributes[c]);
+        Assert.Equal(NativeDirection.Unspecified, _flow.Attributes[d]);
+        // The explicit subtree is MAUI's own.
+        Assert.Equal(NativeDirection.RightToLeft, _flow.Attributes[nested]);
+        Assert.Equal(NativeDirection.RightToLeft, _flow.Attributes[b]);
+        // Writes only where the attribute differed: the matching stack itself isn't written.
+        Assert.Equal(4, written);
+        Assert.DoesNotContain(_flow.Writes, w => ReferenceEquals(w.View, matching));
+    }
+
+    [Fact]
+    public void TheWalk_ReachesRealizedCells_AndLateCellsTakeAnExplicitItemsViewsDirection()
+    {
+        var host = Controls().Render(CollectionView(new[] { "a", "b" }, s => s, s => Label(s)));
+        var list = host.View<ReactorCollectionView>();
+        var cell = (View)list.Host.CreateDataTemplate().CreateContent();
+        _flow.Attributes[list] = NativeDirection.RightToLeft;
+        _flow.Attributes[cell] = NativeDirection.Unspecified;
+
+        FlowRepair.Walk(list);
+        Assert.Equal(NativeDirection.RightToLeft, _flow.Attributes[cell]);
+
+        // A late cell under an explicit items view, then under an unspecified one (zero writes; the first is the control).
+        var late = (View)list.Host.CreateDataTemplate().CreateContent();
+        late.Parent = list;
+        _flow.Attributes[late] = NativeDirection.Unspecified;
+        FlowRepair.AfterCellBind(late);
+        Assert.Equal(NativeDirection.RightToLeft, _flow.Attributes[late]);
+        _flow.Attributes[list] = NativeDirection.Unspecified;
+        _flow.Attributes[late] = NativeDirection.LeftToRight;
+        var before = _flow.Writes.Count;
+        FlowRepair.AfterCellBind(late);
+        Assert.Equal(before, _flow.Writes.Count);
+    }
+
+    [Fact]
+    public void AShellChange_RestoresItsPagesDeclaredDirection_BeforeTheWalk()
+    {
+        Element Tree(FlowDirection? shellDirection, FlowDirection? pageDirection)
+        {
+            var page = pageDirection is { } p ? Page("A", Label("a")).FlowDirection(p) : Page("A", Label("a"));
+            var shell = Shell(null, null, FlyoutItem(null, ShellTab("a", null, page)));
+            return shellDirection is { } s ? shell.FlowDirection(s) : shell;
+        }
+        var host = Controls().Render(Tree(FlowDirection.RightToLeft, null));
+        var shell = host.View<Microsoft.Maui.Controls.Shell>();
+        var page = shell.Items[0].Items[0].Items.Select(c => ((IShellContentController)c).Page).Single();
+        // iOS's Shell writes its own direction onto the page (A11).
+        page.FlowDirection = FlowDirection.RightToLeft;
+        host.Render(Tree(null, null));
+        Assert.False(page.IsSet(VisualElement.FlowDirectionProperty));
+
+        host.Render(Tree(FlowDirection.RightToLeft, FlowDirection.LeftToRight));
+        page.FlowDirection = FlowDirection.RightToLeft;
+        host.Render(Tree(null, FlowDirection.LeftToRight));
+        Assert.Equal(FlowDirection.LeftToRight, page.FlowDirection);
+    }
+
+    // ── FD7: the anchored repair at arrange ───────────────────────────────
+
+    [Fact]
+    public void TheArrangeRepair_WritesUnsetControlsChildrenOnce_ReachesLeafBridges_AndSkipsExplicitOnes()
+    {
+        var host = Direct().Render(VStack(
+            VStack(Label("leaf")).OnTap(static () => { }),
+            Label("explicit").OnTap(static () => { }).FlowDirection(FlowDirection.LeftToRight),
+            Label("direct")));
+        var layout = host.View<DirectStackLayout>();
+        var anchored = (Microsoft.Maui.Controls.Layout)layout[0];
+        var leaf = anchored[0];
+        var @explicit = layout[1];
+        _flow.Attributes[layout] = NativeDirection.RightToLeft;
+        _flow.Attributes[anchored] = NativeDirection.Unspecified;
+        _flow.Attributes[leaf] = NativeDirection.Unspecified;
+        _flow.Attributes[@explicit] = NativeDirection.LeftToRight;
+
+        ((Microsoft.Maui.ILayout)layout).CrossPlatformArrange(new Rect(0, 0, 300, 300));
+        Assert.Equal(NativeDirection.RightToLeft, _flow.Attributes[anchored]);
+        Assert.Equal(NativeDirection.RightToLeft, _flow.Attributes[leaf]);
+        Assert.Equal(NativeDirection.LeftToRight, _flow.Attributes[@explicit]);
+        Assert.Equal(2, _flow.Writes.Count);
+        // The first arrange is the positive control; an unchanged re-arrange writes nothing.
+        ((Microsoft.Maui.ILayout)layout).CrossPlatformArrange(new Rect(0, 0, 300, 300));
+        Assert.Equal(2, _flow.Writes.Count);
+        // Managed state is never written during the arrange.
+        Assert.False(((BindableObject)anchored).IsSet(VisualElement.FlowDirectionProperty));
+    }
+
+    [Fact]
+    public void ALayoutWithoutControlsChildren_NeverReadsADirectionAtArrange()
+    {
+        var host = Direct().Render(VStack(Label("a"), Label("b")));
+        var layout = host.View<DirectStackLayout>();
+        _flow.Attributes[layout] = NativeDirection.RightToLeft;
+        ((Microsoft.Maui.ILayout)layout).CrossPlatformArrange(new Rect(0, 0, 300, 300));
+        Assert.Empty(_flow.Reads);
+
+        // Positive control: one Controls child, one repair.
+        host.Render(VStack(Label("a"), Label("b").OnTap(static () => { })));
+        _flow.Attributes[layout[1]] = NativeDirection.Unspecified;
+        ((Microsoft.Maui.ILayout)layout).CrossPlatformArrange(new Rect(0, 0, 300, 300));
+        Assert.Single(_flow.Writes);
+    }
+
+    // ── FD11: the ghost freeze ─────────────────────────────────────────────
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AnExitRoot_FreezesItsResolvedDirection_AndADirectRootsBridgeCarriesIt(bool direct)
+    {
+        using var h = new AnimationHarness(direct);
+        Element Tree(bool show, FlowDirection? page = null) => VStack(
+            Label("keep").AutomationId("keep"),
+            show ? VStack(Label("anchored").OnTap(static () => { }).AutomationId("anchored")).AutomationId("x").Transition(Transition.Fade, Curve.Linear(160)) : null);
+        h.Render(Tree(true));
+        var x = h.Find<IView>("x");
+        Assert.Equal(FlowDirection.MatchParent, x.FlowDirection);
+        // Inherited RTL (nothing declared): the freeze writes the resolved direction, not the declared one.
+        _flow.ResolvedDirection = FlowDirection.RightToLeft;
+        h.Render(Tree(false));
+        Assert.Equal(FlowDirection.RightToLeft, x.FlowDirection);
+        if (x is DirectView { Bridge: { } bridge }) Assert.Equal(FlowDirection.RightToLeft, bridge.FlowDirection);
+        // FD4's walk stops at it.
+        _flow.Attributes[x] = NativeDirection.RightToLeft;
+        FlowRepair.Walk(h.Host.RootView!);
+        Assert.DoesNotContain(_flow.Writes, w => ReferenceEquals(w.View, x));
+    }
+
+    // ── AX1, AX2: semantic clears ──────────────────────────────────────────
+
+    [Fact]
+    public void ADirectSemanticClear_WritesAnEmptySemantics_AndANeverSetViewKeepsNull()
+    {
+        var host = Direct().Render(Label("x").Semantics("d", "h", SemanticHeadingLevel.Level1));
+        var label = host.View<DirectLabel>();
+        var mapped = new List<string>();
+        label.Handler = new StubViewHandler { OnUpdateValue = mapped.Add };
+        host.Render(Label("x"));
+        var semantics = ((IView)label).Semantics;
+        Assert.NotNull(semantics);
+        Assert.Equal((null, null, SemanticHeadingLevel.None), (semantics!.Description, semantics.Hint, semantics.HeadingLevel));
+        Assert.Single(mapped, nameof(IView.Semantics));
+
+        var plain = Direct().Render(Label("y")).View<DirectLabel>();
+        Assert.Null(((IView)plain).Semantics);
+    }
+
+    [Fact]
+    public void AControlsHeadingClear_WritesNone_SoMauisSemanticsStaysNonNull()
+    {
+        var host = Controls().Render(Label("x").Semantics(headingLevel: SemanticHeadingLevel.Level2));
+        var label = host.View<MauiLabel>();
+        host.Render(Label("x"));
+        Assert.True(label.IsSet(SemanticProperties.HeadingLevelProperty));
+        Assert.Equal(SemanticHeadingLevel.None, SemanticProperties.GetHeadingLevel(label));
+        Assert.NotNull(((IView)label).Semantics);
+    }
+
+    // ── AX5, AX6: the three layers and the seam ───────────────────────────
+
+    // One pass of MAUI's Semantics mapping, as the seam sees it: the prepend, MAUI's promotion, the append.
+    private void MapSemantics(IViewHandler handler, IView view)
+    {
+        Inclusion.Before(handler, view);
+        _inclusion.Promote(handler.PlatformView!, view.Semantics);
+        Inclusion.After(handler, view);
+    }
+
+    private static readonly string?[] Descriptions = [null, "D"];
+    private static readonly bool?[] Flags = [null, true, false];
+
+    public static IEnumerable<object?[]> FinalStates() =>
+        from d in Descriptions from t in Flags from e in Flags select new object?[] { d, t, e };
+
+    // The fresh native the final state is compared with: the stub's intrinsic, MAUI's promotion, then the declaration.
+    private InclusionFlags Fresh(InclusionFlags intrinsic, string? description, bool? inTree, bool? excluded)
+    {
+        var port = new RecordingInclusionPort();
+        var native = new object();
+        port.Flags[native] = intrinsic;
+        port.Promote(native, new Semantics { Description = description });
+        port.ApplyDeclared(native, inTree, excluded);
+        return port.Flags[native];
+    }
+
+    [Theory]
+    [MemberData(nameof(FinalStates))]
+    public void EveryFinalState_ReachedFromADirtyNative_EqualsAFreshOne(string? description, bool? inTree, bool? excluded)
+    {
+        var intrinsic = new InclusionFlags(false, false, 0);
+        // From every dirty start: described and hidden, and every other state.
+        foreach (var start in FinalStates())
+        {
+            var host = Direct().Render(Label("x"));
+            var label = host.View<DirectLabel>();
+            var handler = new StubViewHandler { PlatformView = new object() };
+            label.Handler = handler;
+            _inclusion.Flags[handler.PlatformView!] = intrinsic;
+            handler.OnUpdateValue = p => { if (p == nameof(IView.Semantics)) MapSemantics(handler, label); };
+            host.Render(Subject((string?)start[0], (bool?)start[1], (bool?)start[2]));
+            host.Render(Subject(description, inTree, excluded));
+            var expected = Fresh(intrinsic, description, inTree, excluded);
+            if (Inclusion.IsManaged(label))
+                Assert.Equal(expected, _inclusion.Flags[handler.PlatformView!]);
+        }
+
+        static Element Subject(string? description, bool? inTree, bool? excluded)
+        {
+            var label = Label("x").Semantics(description);
+            if (inTree is { } t) label = label.IsInAccessibleTree(t);
+            if (excluded is { } e) label = label.ExcludedWithChildren(e);
+            return label;
+        }
+    }
+
+    [Fact]
+    public void TheLayers_RunInOrder_AroundMauisMapping()
+    {
+        var host = Direct().Render(Label("x"));
+        var label = host.View<DirectLabel>();
+        var handler = new StubViewHandler { PlatformView = new object() };
+        label.Handler = handler;
+        handler.OnUpdateValue = p => { if (p == nameof(IView.Semantics)) MapSemantics(handler, label); };
+        // One pass: the semantic change maps Semantics once, and the declaration rides on it.
+        host.Render(Label("x").Semantics("D").AccessibilityHidden());
+        Assert.Equal(["intrinsic", "unwind", "maui", "declared"], _inclusion.Log);
+    }
+
+    [Fact]
+    public void TheSeam_IsInstalledOnMausViewMapper_AndRunsAroundMapSemantics()
+    {
+        var host = Direct().Render(Label("x").AccessibilityHidden());
+        var label = host.View<DirectLabel>();
+        var handler = new StubViewHandler { PlatformView = new object() };
+        label.Handler = handler;
+        var steps = new List<string>();
+        Inclusion.Observer = (step, view) => { if (ReferenceEquals(view, label)) steps.Add(step); };
+        ViewHandler.ViewMapper.UpdateProperty(handler, label, nameof(IView.Semantics));
+        Assert.Equal(["intrinsic", "declared"], steps);
+    }
+
+    [Fact]
+    public void ADeclarationOnlyChange_EnforcesOnce_AndAnEqualRenderNothing()
+    {
+        var host = Direct().Render(Label("x"));
+        var label = host.View<DirectLabel>();
+        var mapped = new List<string>();
+        label.Handler = new StubViewHandler { OnUpdateValue = mapped.Add };
+        host.Render(Label("x").AccessibilityHidden());
+        Assert.Single(mapped, nameof(IView.Semantics));
+        mapped.Clear();
+        host.Render(Label("x").AccessibilityHidden());
+        Assert.Empty(mapped);
+        // A view that never declared and never cleared semantics doesn't take part.
+        Assert.False(Inclusion.IsManaged(Direct().Render(Label("y").Semantics("D")).View<DirectLabel>()));
+    }
+
+    [Fact]
+    public void ANewNative_TakesItsOwnIntrinsic_AndALaterSemanticWriteStillEndsHidden()
+    {
+        var host = Controls().Render(Label("x").AccessibilityHidden());
+        var label = host.View<MauiLabel>();
+        var first = new StubViewHandler { PlatformView = new object() };
+        _inclusion.Flags[first.PlatformView!] = new(true, false, 1);
+        MapSemantics(first, label);
+        Assert.False(_inclusion.Flags[first.PlatformView!].Element);
+
+        // A late SemanticProperties write with Reactor's declaration unchanged: MAUI promotes, the append hides again.
+        SemanticProperties.SetDescription(label, "late");
+        MapSemantics(first, label);
+        Assert.False(_inclusion.Flags[first.PlatformView!].Element);
+
+        // A reconnect: a new native's own flags are read as its intrinsic.
+        var second = new StubViewHandler { PlatformView = new object() };
+        _inclusion.Flags[second.PlatformView!] = new(true, false, 1);
+        _inclusion.Log.Clear();
+        MapSemantics(second, label);
+        Assert.False(_inclusion.Flags[second.PlatformView!].Element);
+        Assert.DoesNotContain("default", _inclusion.Log);
+    }
+
+    [Fact]
+    public void TheKindTable_SeparatesRegistriesAndManagedTypes_SharingAHandlerAndANative()
+    {
+        // B3: a direct and a Controls view with the same handler type and the same platform-view type.
+        var direct = Direct().Render(Label("x")).View<DirectLabel>();
+        var controls = Controls().Render(Label("y")).View<MauiLabel>();
+        var directNative = new object();
+        var directHandler = new StubViewHandler { PlatformView = directNative };
+        _inclusion.Flags[directNative] = new(true, false, 1);
+        Inclusion.Prepare(direct, ViewModifiers.Empty, new ViewModifiers { IsInAccessibleTree = false }, mounting: false);
+        Inclusion.Before(directHandler, direct);
+        var directKind = new InclusionKind(true, typeof(DirectLabel), typeof(StubViewHandler), typeof(object));
+        Assert.Equal(new InclusionFlags(true, false, 1), Inclusion.KnownIntrinsic(directKind));
+
+        // The Controls view mounts declared (not clean), out of a window: the direct entry must not answer for it.
+        _inclusion.InWindow = false;
+        var controlsHandler = new StubViewHandler { PlatformView = new object() };
+        Inclusion.Prepare(controls, ViewModifiers.Empty, new ViewModifiers { IsInAccessibleTree = false }, mounting: true);
+        _inclusion.Log.Clear();
+        Inclusion.Before(controlsHandler, controls);
+        Assert.Contains("default", _inclusion.Log);
+        Assert.Null(Inclusion.KnownIntrinsic(new InclusionKind(false, typeof(MauiLabel), typeof(StubViewHandler), typeof(object))));
+    }
+
+    // ── AX7: ghosts ─────────────────────────────────────────────────────────
+
+    [Fact]
+    public void AGhostsNative_TakesIsolationAtEveryMapping_AndNoLayers()
+    {
+        var host = Direct().Render(Label("x").AccessibilityHidden());
+        var label = host.View<DirectLabel>();
+        var handler = new StubViewHandler { PlatformView = new object() };
+        Inclusion.MarkExiting(label);
+        _inclusion.Log.Clear();
+        MapSemantics(handler, label);
+        Assert.Equal(["maui", "isolate"], _inclusion.Log);
+        Assert.True(_inclusion.Flags[handler.PlatformView!].Hidden);
+        // A reconnect of the ghost: the new native is isolated too, and no intrinsic is read from it.
+        var second = new StubViewHandler { PlatformView = new object() };
+        _inclusion.Log.Clear();
+        MapSemantics(second, label);
+        Assert.Equal(["maui", "isolate"], _inclusion.Log);
+    }
+
+    // ── GS3: swipe and pan, on both registries ─────────────────────────────
+
+    [Theory]
+    [InlineData("controls")]
+    [InlineData("direct")]
+    public void OnSwipe_AddsFourRecognizersOnce_CallsTheCurrentCallback_AndRemovesThem(string registry)
+    {
+        var seen = new List<string>();
+        var host = (registry == "direct" ? Direct() : Controls()).Render(VStack(Label("a").OnSwipe(d => seen.Add($"first {d}"))));
+        var label = (MauiLabel)((IList<IView>)host.RootView!)[0];
+        var swipes = label.GestureRecognizers.OfType<SwipeGestureRecognizer>().ToList();
+        Assert.Equal(4, swipes.Count);
+        host.Render(VStack(Label("a").OnSwipe(d => seen.Add($"second {d}"))));
+        Assert.Equal(swipes, label.GestureRecognizers.OfType<SwipeGestureRecognizer>());
+        var right = swipes.Single(s => s.Direction == SwipeDirection.Right);
+        ((ISwipeGestureController)right).SendSwipe(label, 200, 0);
+        Assert.True(((ISwipeGestureController)right).DetectSwipe(label, SwipeDirection.Right));
+        Assert.Equal(["second Right"], seen);
+        host.Render(VStack(Label("a")));
+        // The direct registry renders a direct view again once nothing needs Controls (§2.11).
+        if (registry == "direct") Assert.IsType<DirectLabel>(((IList<IView>)host.RootView!)[0]);
+        else Assert.Empty(label.GestureRecognizers.OfType<SwipeGestureRecognizer>());
+    }
+
+    [Theory]
+    [InlineData("controls")]
+    [InlineData("direct")]
+    public void OnPan_AddsOneRecognizerOnce_CallsTheCurrentCallback_AndRemovesIt(string registry)
+    {
+        var seen = new List<string>();
+        var host = (registry == "direct" ? Direct() : Controls()).Render(VStack(Label("a").OnPan(e => seen.Add($"first {e.StatusType}"))));
+        var label = (MauiLabel)((IList<IView>)host.RootView!)[0];
+        var pan = Assert.Single(label.GestureRecognizers.OfType<PanGestureRecognizer>());
+        host.Render(VStack(Label("a").OnPan(e => seen.Add($"second {e.StatusType} {e.TotalX}"))));
+        Assert.Same(pan, Assert.Single(label.GestureRecognizers.OfType<PanGestureRecognizer>()));
+        ((IPanGestureController)pan).SendPanStarted(label, 1);
+        ((IPanGestureController)pan).SendPan(label, 30, 0, 1);
+        Assert.Equal(["second Started 0", "second Running 30"], seen);
+        host.Render(VStack(Label("a")));
+        if (registry == "direct") Assert.IsType<DirectLabel>(((IList<IView>)host.RootView!)[0]);
+        else Assert.Empty(label.GestureRecognizers.OfType<PanGestureRecognizer>());
+    }
+
+    // ── LM1: z-index ───────────────────────────────────────────────────────
+
+    [Fact]
+    public void ADirectZIndex_InvokesTheCommandOnce_AndMapsNoProperty()
+    {
+        var host = Direct().Render(Label("x"));
+        var label = host.View<DirectLabel>();
+        var mapped = new List<string>();
+        var handler = new StubViewHandler { OnUpdateValue = mapped.Add };
+        label.Handler = handler;
+        host.Render(Label("x").ZIndex(2));
+        Assert.Single(handler.Commands, c => c.Command == nameof(IView.ZIndex));
+        Assert.DoesNotContain(nameof(IView.ZIndex), mapped);
+        host.Render(Label("x").ZIndex(2));
+        Assert.Single(handler.Commands, c => c.Command == nameof(IView.ZIndex));
+    }
+
+    [Fact]
+    public void AnAnchoredControlsChildsZIndex_IsRoutedToItsVisualOwner_Once()
+    {
+        var host = Direct().Render(Grid("*", "*", Button("a").OnTap(static () => { }), Label("b")));
+        var grid = host.View<DirectGrid>();
+        var button = Assert.IsAssignableFrom<VisualElement>(grid[0]);
+        var owner = new StubViewHandler();
+        grid.Handler = owner;
+        ZIndexRoute.Route((IView)button);
+        var routed = Assert.Single(owner.Commands);
+        Assert.Equal((nameof(ILayoutHandler.UpdateZIndex), (object)button), (routed.Command, routed.Args));
+
+        // A direct child's parent is the layout itself: MAUI's own MapZIndex reaches it, so the append doesn't route.
+        owner.Commands.Clear();
+        ZIndexRoute.Route(grid[1]);
+        Assert.Empty(owner.Commands);
+    }
+}

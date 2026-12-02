@@ -120,6 +120,13 @@ public static class ViewElementExtensions
     public static T InputTransparent<T>(this T element, bool transparent = true) where T : ViewElement =>
         Modify(element, m => m with { InputTransparent = transparent });
 
+    /// <summary>
+    /// Lays the view and its subtree out left to right or right to left; <c>MatchParent</c> clears it, so the view
+    /// inherits again. Transforms, clips, shadows and gestures stay physical (spec 071 §4.4.1 FD9).
+    /// </summary>
+    public static T FlowDirection<T>(this T element, FlowDirection direction) where T : ViewElement =>
+        Modify(element, m => m with { FlowDirection = direction == Microsoft.Maui.FlowDirection.MatchParent ? null : direction });
+
     /// <summary>Applies a MAUI <see cref="Microsoft.Maui.Controls.Style"/>.</summary>
     public static T Style<T>(this T element, Style? style) where T : ViewElement =>
         Modify(element, m => m with { Style = style });
@@ -136,6 +143,36 @@ public static class ViewElementExtensions
 
     public static T Semantics<T>(this T element, string? description = null, string? hint = null, SemanticHeadingLevel? headingLevel = null) where T : ViewElement =>
         Modify(element, m => m with { SemanticDescription = description, SemanticHint = hint, SemanticHeadingLevel = headingLevel });
+
+    /// <summary>WinUI's name for the accessible name: sets <c>.Semantics</c>' description alone.</summary>
+    public static T AutomationName<T>(this T element, string? name) where T : ViewElement =>
+        Modify(element, m => m with { SemanticDescription = name });
+
+    /// <summary>WinUI's name for the accessible help text: sets <c>.Semantics</c>' hint alone.</summary>
+    public static T HelpText<T>(this T element, string? text) where T : ViewElement =>
+        Modify(element, m => m with { SemanticHint = text });
+
+    /// <summary>WinUI's name for the heading level: sets <c>.Semantics</c>' heading alone; <c>None</c> clears it.</summary>
+    public static T HeadingLevel<T>(this T element, SemanticHeadingLevel level) where T : ViewElement =>
+        Modify(element, m => m with { SemanticHeadingLevel = level == Microsoft.Maui.SemanticHeadingLevel.None ? null : level });
+
+    /// <summary>
+    /// WinUI's name: the view itself isn't exposed to assistive technology; its children still are
+    /// (MAUI's <c>IsInAccessibleTree = false</c>).
+    /// </summary>
+    public static T AccessibilityHidden<T>(this T element) where T : ViewElement =>
+        Modify(element, m => m with { IsInAccessibleTree = false });
+
+    /// <summary>
+    /// MAUI's <c>AutomationProperties.IsInAccessibleTree</c>: true makes the view one accessibility element (on iOS its
+    /// children are then no longer reached); false hides the view itself, its children stay.
+    /// </summary>
+    public static T IsInAccessibleTree<T>(this T element, bool inTree) where T : ViewElement =>
+        Modify(element, m => m with { IsInAccessibleTree = inTree });
+
+    /// <summary>MAUI's <c>AutomationProperties.ExcludedWithChildren</c>: hides the view and its whole subtree from assistive technology.</summary>
+    public static T ExcludedWithChildren<T>(this T element, bool excluded = true) where T : ViewElement =>
+        Modify(element, m => m with { ExcludedWithChildren = excluded });
 
     // ── Gestures ────────────────────────────────────────────────────────────
 

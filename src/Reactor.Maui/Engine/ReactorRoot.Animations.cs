@@ -1289,6 +1289,9 @@ public sealed partial class ReactorRoot
             }
         }
         if (native is VisualElement controls) AutomationProperties.SetExcludedWithChildren(controls, true);
+        // Exiting owns the ghost's direction and inclusion (spec 071 §4.4.1 FD11, §4.4.2 AX7).
+        FlowRepair.Freeze(native);
+        if (native is IView exiting) Inclusion.MarkExiting(exiting);
         GhostPlatform.HideFromAccessibility(native);
         GhostPlatform.Observer?.Invoke("isolate", native);
     }

@@ -1,0 +1,86 @@
+using System.Reflection;
+
+namespace Microsoft.UI.Reactor.Maui.Tests;
+
+/// <summary>
+/// Spec 071 §4.6 (4d-3): every public <see cref="ViewModifiers"/> property has exactly one claim — a look descriptor
+/// (4d-1's matrix covers it), a 4d-3 case, an event case, a named covering test, or an exclusion with a reason.
+/// </summary>
+public sealed class ModifierCensusTests
+{
+    // The 4d-3 cases (set, update, equal render, clear, both registries), named by the test that holds them.
+    private static readonly Dictionary<string, string> FourD3 = new(StringComparer.Ordinal)
+    {
+        [nameof(ViewModifiers.FlowDirection)] = $"{nameof(FlowAndAccessibilityTests)}.{nameof(FlowAndAccessibilityTests.DirectDirection_IsAFieldMappedOnce_AndInvalidatesMeasure)}",
+        [nameof(ViewModifiers.IsInAccessibleTree)] = $"{nameof(FlowAndAccessibilityTests)}.{nameof(FlowAndAccessibilityTests.EveryFinalState_ReachedFromADirtyNative_EqualsAFreshOne)}",
+        [nameof(ViewModifiers.ExcludedWithChildren)] = $"{nameof(FlowAndAccessibilityTests)}.{nameof(FlowAndAccessibilityTests.EveryFinalState_ReachedFromADirtyNative_EqualsAFreshOne)}",
+        [nameof(ViewModifiers.SemanticDescription)] = $"{nameof(FlowAndAccessibilityTests)}.{nameof(FlowAndAccessibilityTests.ADirectSemanticClear_WritesAnEmptySemantics_AndANeverSetViewKeepsNull)}",
+        [nameof(ViewModifiers.SemanticHint)] = $"{nameof(FlowAndAccessibilityTests)}.{nameof(FlowAndAccessibilityTests.ADirectSemanticClear_WritesAnEmptySemantics_AndANeverSetViewKeepsNull)}",
+        [nameof(ViewModifiers.SemanticHeadingLevel)] = $"{nameof(FlowAndAccessibilityTests)}.{nameof(FlowAndAccessibilityTests.AControlsHeadingClear_WritesNone_SoMauisSemanticsStaysNonNull)}",
+    };
+
+    // Events: the recognizer added once, a callback swap without a native write, removal on clear.
+    private static readonly Dictionary<string, string> Events = new(StringComparer.Ordinal)
+    {
+        [nameof(ViewModifiers.OnTap)] = $"{nameof(ModifierTests)}.{nameof(ModifierTests.OnTap_AddsOneRecognizer_ThatCallsTheCurrentCallback_AndIsRemovedWithTheModifier)}",
+        [nameof(ViewModifiers.TapCount)] = $"{nameof(ModifierTests)}.{nameof(ModifierTests.OnTap_AddsOneRecognizer_ThatCallsTheCurrentCallback_AndIsRemovedWithTheModifier)}",
+        [nameof(ViewModifiers.OnSwipe)] = $"{nameof(FlowAndAccessibilityTests)}.{nameof(FlowAndAccessibilityTests.OnSwipe_AddsFourRecognizersOnce_CallsTheCurrentCallback_AndRemovesThem)}",
+        [nameof(ViewModifiers.OnPan)] = $"{nameof(FlowAndAccessibilityTests)}.{nameof(FlowAndAccessibilityTests.OnPan_AddsOneRecognizerOnce_CallsTheCurrentCallback_AndRemovesIt)}",
+    };
+
+    // Covered by named tests with mutation evidence elsewhere.
+    private static readonly Dictionary<string, string> Covered = new(StringComparer.Ordinal)
+    {
+        [nameof(ViewModifiers.AutomationId)] = $"{nameof(PageAuditTests)}.{nameof(PageAuditTests.AViewsAutomationId_IsSetAtMount_AndAChange_WritesNothing_AndWarnsOncePerView)}",
+        [nameof(ViewModifiers.AnimationConfig)] = "Animation.AnimationMatrixTests (spec 071 §3.6)",
+        [nameof(ViewModifiers.ElementTransition)] = "Animation.AnimationExitTests (spec 071 §3.6)",
+        [nameof(ViewModifiers.Style)] = $"{nameof(StyleTests)} (spec 071 §2.7)",
+        [nameof(ViewModifiers.StyleClass)] = $"{nameof(StyleTests)} (spec 071 §2.7)",
+        [nameof(ViewModifiers.Configure)] = $"{nameof(ModifierTests)}.{nameof(ModifierTests.Set_RunsAgainstTheNativeView_OnMountAndUpdate)}",
+        [nameof(ViewModifiers.GridRow)] = "the layout tests (placement)",
+        [nameof(ViewModifiers.GridColumn)] = "the layout tests (placement)",
+        [nameof(ViewModifiers.GridRowSpan)] = "the layout tests (placement)",
+        [nameof(ViewModifiers.GridColumnSpan)] = "the layout tests (placement)",
+        [nameof(ViewModifiers.FlexGrow)] = "the layout tests (placement)",
+        [nameof(ViewModifiers.FlexShrink)] = "the layout tests (placement)",
+        [nameof(ViewModifiers.FlexBasis)] = "the layout tests (placement)",
+        [nameof(ViewModifiers.FlexAlignSelf)] = "the layout tests (placement)",
+        [nameof(ViewModifiers.AbsoluteBounds)] = "the layout tests (placement)",
+        [nameof(ViewModifiers.AbsoluteFlags)] = "the layout tests (placement)",
+    };
+
+    // The 45 keys before 4d-3, and its three.
+    private const int KeyFloor = 48;
+
+    private static IReadOnlyList<string> Keys() =>
+        [.. typeof(ViewModifiers).GetProperties(BindingFlags.Public | BindingFlags.Instance)
+            .Where(p => p.SetMethod is { IsPublic: true })
+            .Select(p => p.Name)];
+
+    private static bool IsLook(string key) =>
+        LookProperties.All.Any(p => p.OwnerType == typeof(ViewElement) && p.Name == key);
+
+    [Fact]
+    public void EveryModifier_HasExactlyOneClaim()
+    {
+        var keys = Keys();
+        Assert.True(keys.Count >= KeyFloor, $"{keys.Count} modifier keys, fewer than the floor {KeyFloor}");
+        var problems = new List<string>();
+        foreach (var key in keys)
+        {
+            var claims = (IsLook(key) ? 1 : 0) + (FourD3.ContainsKey(key) ? 1 : 0) + (Events.ContainsKey(key) ? 1 : 0) + (Covered.ContainsKey(key) ? 1 : 0);
+            if (claims != 1) problems.Add($"{key}: {claims} claims");
+        }
+        foreach (var key in FourD3.Keys.Concat(Events.Keys).Concat(Covered.Keys))
+            if (!keys.Contains(key)) problems.Add($"{key}: claimed, but no such modifier");
+        Assert.True(problems.Count == 0, string.Join("\n", problems));
+    }
+
+    [Fact]
+    public void TheLookClaims_AreTheTwentyTwoLookModifiers()
+    {
+        Assert.Equal(22, Keys().Count(IsLook));
+        Assert.True(IsLook(nameof(ViewModifiers.ZIndex)));
+        Assert.False(IsLook(nameof(ViewModifiers.FlowDirection)));
+    }
+}

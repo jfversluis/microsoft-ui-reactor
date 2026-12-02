@@ -82,6 +82,15 @@ public sealed record ViewModifiers
     public string? SemanticHint { get; init; }
     public SemanticHeadingLevel? SemanticHeadingLevel { get; init; }
 
+    /// <summary>MAUI's <c>AutomationProperties.IsInAccessibleTree</c>; null leaves the platform's default (spec 071 §4.4.2).</summary>
+    public bool? IsInAccessibleTree { get; init; }
+
+    /// <summary>MAUI's <c>AutomationProperties.ExcludedWithChildren</c>; null leaves the platform's default.</summary>
+    public bool? ExcludedWithChildren { get; init; }
+
+    /// <summary>The view's own layout direction; null inherits (MAUI's <c>MatchParent</c>, spec 071 §4.4.1 FD1).</summary>
+    public FlowDirection? FlowDirection { get; init; }
+
     // Gestures
     public Action? OnTap { get; init; }
     public int? TapCount { get; init; }

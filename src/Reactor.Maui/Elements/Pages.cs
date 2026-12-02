@@ -17,6 +17,9 @@ public sealed record ToolbarAction(string Text, Action OnClick)
 public sealed record PageElement(string? Title, Element? Content) : Element
 {
     public Color? BackgroundColor { get; init; }
+
+    /// <summary>The page's layout direction; null inherits (spec 071 §4.4.1 FD5).</summary>
+    public FlowDirection? FlowDirection { get; init; }
     public Thickness? Padding { get; init; }
 
     /// <summary>The icon shown for this page in a tab bar or flyout.</summary>
