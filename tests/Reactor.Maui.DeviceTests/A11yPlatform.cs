@@ -151,10 +151,12 @@ public static class A11yPlatform
     }
 
 #if IOS || MACCATALYST
+    // The accessible name only; an element without one shows as <unnamed Type>, its identifier kept apart as a
+    // diagnostic (spec 071 §4 review R8: identity isn't a name).
     private static string Name(UIKit.UIView v) =>
         v.AccessibilityLabel is { Length: > 0 } label ? label
         : v is UIKit.UILabel { Text: { Length: > 0 } text } ? text
-        : v.AccessibilityIdentifier is { Length: > 0 } id ? "#" + id : v.GetType().Name;
+        : $"<unnamed {v.GetType().Name}{(v.AccessibilityIdentifier is { Length: > 0 } id ? " id=" + id : "")}>";
 
     private static void WalkApple(UIKit.UIView v, List<string> result)
     {
@@ -193,12 +195,14 @@ public static class A11yPlatform
         await Task.Delay(500);
     }
 #elif ANDROID
+    // The node's own name (what TalkBack reads: MAUI's delegate drops a content description equal to the
+    // AutomationId); an unnamed node shows its view id apart, as a diagnostic.
     private static string Name(Android.Views.View v)
     {
         using var info = v.CreateAccessibilityNodeInfo();
         return info?.ContentDescription?.ToString() is { Length: > 0 } d ? d
             : info?.Text?.ToString() is { Length: > 0 } t ? t
-            : v.ContentDescription is { Length: > 0 } c ? c : v.GetType().Name;
+            : $"<unnamed {v.GetType().Name}{(info?.ViewIdResourceName is { Length: > 0 } id ? " id=" + id[(id.LastIndexOf('/') + 1)..] : "")}>";
     }
 
     private static void WalkAndroid(Android.Views.View v, List<string> result, bool top)
@@ -216,6 +220,68 @@ public static class A11yPlatform
 #else
     public static Task EnableAccessibilityRuntime() => Task.CompletedTask;
 #endif
+
+    // ── Inclusion layers (spec 071 §4 review R1) ───────────────────────────
+
+    /// <summary>The native inclusion flags: iOS IsAccessibilityElement and AccessibilityElementsHidden; Android the raw importance.</summary>
+    public readonly record struct Flags(bool Element, bool Hidden, int Importance)
+    {
+        public override string ToString() => DeviceInfo.Platform == DevicePlatform.Android
+            ? $"importance {(Importance switch { 0 => "Auto", 1 => "Yes", 2 => "No", 4 => "NoHide", _ => Importance.ToString() })}"
+            : $"element {Element} hidden {Hidden}";
+    }
+
+    public static Flags ReadFlags(IView view)
+    {
+#if IOS || MACCATALYST
+        return Native(view) is UIKit.UIView v ? new(v.IsAccessibilityElement, v.AccessibilityElementsHidden, 0) : default;
+#elif ANDROID
+        return Native(view) is Android.Views.View v ? new(false, false, (int)v.ImportantForAccessibility) : default;
+#else
+        return default;
+#endif
+    }
+
+    public static void WriteFlags(IView view, Flags flags)
+    {
+#if IOS || MACCATALYST
+        if (Native(view) is not UIKit.UIView v) return;
+        v.IsAccessibilityElement = flags.Element;
+        v.AccessibilityElementsHidden = flags.Hidden;
+#elif ANDROID
+        if (Native(view) is Android.Views.View v) v.ImportantForAccessibility = (Android.Views.ImportantForAccessibility)flags.Importance;
+#endif
+    }
+
+    /// <summary>The declared inclusion, each nullable flag on its own (MAUI's per-platform meaning).</summary>
+    public static void ApplyDeclared(IView view, bool? inTree, bool? excluded)
+    {
+#if IOS || MACCATALYST
+        if (Native(view) is not UIKit.UIView v) return;
+        if (inTree is { } t) v.IsAccessibilityElement = t;
+        if (excluded is { } e) v.AccessibilityElementsHidden = e;
+#elif ANDROID
+        if (Native(view) is not Android.Views.View v) return;
+        if (excluded == true) v.ImportantForAccessibility = Android.Views.ImportantForAccessibility.NoHideDescendants;
+        else if (inTree is { } t) v.ImportantForAccessibility = t ? Android.Views.ImportantForAccessibility.Yes : Android.Views.ImportantForAccessibility.No;
+#endif
+    }
+
+    /// <summary>
+    /// R1's three layers on a native: the intrinsic default (captured on a fresh native of the same kind with no
+    /// semantics), then MAUI's semantic promotion recomputed (Semantics remapped), then the declared inclusion.
+    /// </summary>
+    public static void ThreeLayer(IView view, Flags intrinsic, bool? inTree, bool? excluded)
+    {
+        WriteFlags(view, intrinsic);
+#if ANDROID
+        // MAUI's promotion also installs an AndroidX delegate, and clearing it through ViewCompat installs a default one,
+        // which keeps an Auto view important. The fresh native has none: remove it, and let the remap re-install it.
+        if (Native(view) is Android.Views.View av) av.SetAccessibilityDelegate(null);
+#endif
+        view.Handler?.UpdateValue(nameof(IView.Semantics));
+        ApplyDeclared(view, inTree, excluded);
+    }
 
     // ── Geometry ──────────────────────────────────────────────────────────
 

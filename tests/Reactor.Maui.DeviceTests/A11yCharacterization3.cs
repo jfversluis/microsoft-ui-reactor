@@ -162,7 +162,11 @@ public static partial class Fixtures
             events.Clear();
             var how = await A11yPlatform.SyntheticDrag(c.Window, c.ById<IView>(id), dx, dy, steps);
             await c.Settle(250);
-            log.Add($"{name}: {how} → [{string.Join(", ", events)}]");
+            // On Apple platforms the driver picks the recognizer of the drag's direction and fires it: dispatch only,
+            // it measures no direction, threshold or translation (spec 071 §4 review R8).
+            var kind = how.StartsWith("states", StringComparison.Ordinal) ? "dispatch-only driver" : how;
+            var panNote = how.StartsWith("states", StringComparison.Ordinal) && id == "pn" ? " (pan values unproven: the driver can't produce a Running update)" : "";
+            log.Add($"{name}: {kind} → [{string.Join(", ", events)}]{panNote}");
         }
 
         async Task Host(string name, string id, double dx, int moveMs)
@@ -175,7 +179,8 @@ public static partial class Fixtures
             }
             var clock = System.Diagnostics.Stopwatch.StartNew();
             while (clock.ElapsedMilliseconds < 8000 && (events.Count == 0 || clock.ElapsedMilliseconds < moveMs + 1500)) await Task.Delay(50);
-            log.Add($"{name}: real drag from the host ({dx:0} units, {moveMs} ms) → [{string.Join(", ", events)}]");
+            var running = events.Any(e => e.StartsWith("pn:Running:", StringComparison.Ordinal) && e != "pn:Running:0:0");
+            log.Add($"{name}: real drag from the host ({dx:0} units, {moveMs} ms) → [{string.Join(", ", events)}]{(id == "pn" ? running ? " (positive control: a non-zero Running update)" : " (UNPROVEN: no non-zero Running update)" : "")}");
         }
 
         try
@@ -204,7 +209,20 @@ public static partial class Fixtures
             c.Show(Tree(), A11yRegistry(variant));
             await Loaded<IView>(c, "vs");
             await c.Settle(300);
-            log.Add($"RTL: sw {A11yPlatform.Direction(c.ById<IView>("sw"))}");
+            // R8: the targets must really be RTL before any RTL measurement. On the direct registry they are Controls
+            // views anchored in a direct layout, which Apple platforms leave LTR (§4.1.1 A2): the prototype repair first.
+            foreach (var id in new[] { "sw", "pn" })
+            {
+                var v = c.ById<IView>(id);
+                if (A11yPlatform.IsRtl(v) != true)
+                {
+                    log.Add($"RTL: {id} is {A11yPlatform.Direction(v)} (not RTL); the prototype anchored repair applied");
+                    A11yPlatform.PrototypeDirection(v, FlowDirection.RightToLeft);
+                    await c.Settle(200);
+                }
+                Check(A11yPlatform.IsRtl(v) == true, $"the RTL target {id} is right to left before measuring ({A11yPlatform.Direction(v)})");
+            }
+            log.Add($"RTL: sw {A11yPlatform.Direction(c.ById<IView>("sw"))}, pn {A11yPlatform.Direction(c.ById<IView>("pn"))}");
             await Drag("RTL sw right 200", "sw", 200, 0);
             await Drag("RTL sw left 200", "sw", -200, 0);
             await Drag("RTL pn right 120", "pn", 120, 0);

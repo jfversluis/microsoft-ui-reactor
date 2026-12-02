@@ -48,5 +48,12 @@
 	</dict>
 	<key>XSAppIconAssets</key>
 	<string>Assets.xcassets/appicon.appiconset</string>
+	<!-- iOS lays an app out right to left only for a language the bundle declares (4d-3 A15). -->
+	<key>CFBundleLocalizations</key>
+	<array>
+		<string>en</string>
+		<string>ar</string>
+		<string>he</string>
+	</array>
 </dict>
 </plist>

@@ -70,6 +70,16 @@ public static partial class Fixtures
         }
     }
 
+    /// <summary>Which side a view's ink sits on: right (it starts past the middle), left (it ends before the middle), or mixed.</summary>
+    private static string A11ySide(IView view)
+    {
+        var ink = A11yInk(view);
+        if (!ink.StartsWith("ink ", StringComparison.Ordinal) || ink.Split('–') is not [var a, var b]) return "?";
+        var first = double.Parse(a[4..], System.Globalization.CultureInfo.InvariantCulture);
+        var last = double.Parse(b, System.Globalization.CultureInfo.InvariantCulture);
+        return first > 0.5 ? "right" : last < 0.5 ? "left" : "mixed";
+    }
+
     /// <summary>Each child's left edge relative to its container's, in window units.</summary>
     private static string A11yRow(Func<string, IView?> find, string container, params string[] children)
     {

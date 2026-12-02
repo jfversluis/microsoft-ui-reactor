@@ -26,6 +26,8 @@ BASE = os.environ.get('APPIUM_URL', 'http://127.0.0.1:4723')
 HERE = os.path.dirname(os.path.abspath(__file__))
 LOG = os.path.join(HERE, '..', '..', 'artifacts', 'device-tests', 'ios.log')
 # The whole request, integers only, at the end of its log line.
+# REACTOR-A11Y-DUMP <id>: the accessibility tree as XCUITest reads it (the session's page source), saved beside the log.
+DUMP = re.compile(r'REACTOR-A11Y-DUMP (\d{1,6})$', re.MULTILINE)
 PATTERN = re.compile(r'REACTOR-GESTURE (\d{1,6}) (-?\d{1,5}) (-?\d{1,5}) (-?\d{1,5}) (\d{1,5}) (\d{1,5})$', re.MULTILINE)
 
 
@@ -70,6 +72,18 @@ def follow(sid):
             log.seek(position)
             data = log.read()
             position = log.tell()
+        for match in DUMP.finditer(data):
+            did = int(match.group(1))
+            if ('dump', did) in done:
+                continue
+            done.add(('dump', did))
+            try:
+                source = call('GET', f'/session/{sid}/source', timeout=120)['value']
+                with open(os.path.join(os.path.dirname(LOG), f'a11y-{did}.xml'), 'w') as out:
+                    out.write(source)
+                print(f'dump {did}: {len(source)} characters', flush=True)
+            except Exception as error:  # noqa: BLE001 - a failed dump is reported; the fixture doesn't wait on it
+                print(f'dump {did} failed: {error}', flush=True)
         for match in PATTERN.finditer(data):
             gid, x, y, dx, move, hold = (int(v) for v in match.groups())
             if gid in done:

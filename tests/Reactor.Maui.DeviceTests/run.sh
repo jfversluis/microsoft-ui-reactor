@@ -13,6 +13,11 @@
 # <off|on> sets Reduce Motion; on Android REACTOR-ANIM-MOTION <off|on|scale|lowpower-on|lowpower-off> sets
 # animator_duration_scale or battery saver. The run saves each setting it changes first and puts back the saved value
 # (not a default) at the end. Without it the motion fixtures skip and nothing on the device changes.
+# REACTOR_APP_LOCALE=<tag> (iOS simulator, Android) launches the app in that language (e.g. ar): iOS through the
+# -AppleLanguages/-AppleLocale launch arguments, Android through the per-app locale (cmd locale set-app-locales), which
+# is reset when the run ends. The device's own locale is never changed.
+# A fixture that logs REACTOR-A11Y-DUMP <id> gets the platform's accessibility tree saved to
+# artifacts/device-tests/a11y-<id>.xml: on Android here (uiautomator dump); on iOS by host-gestures.py (XCUITest's source).
 # On Android, a fixture that logs REACTOR-KEY-BACK gets a real back key (adb shell input keyevent 4):
 # an app can't inject key events into itself.
 # The TAP report is written to artifacts/device-tests/<platform>.tap.
@@ -110,8 +115,13 @@ case "$platform" in
         done
       ) &
     fi
+    launch_args=()
+    if [[ -n "${REACTOR_APP_LOCALE:-}" ]]; then
+      [[ "$REACTOR_APP_LOCALE" =~ ^[A-Za-z]{2,3}([_-][A-Za-z0-9]{2,8})?$ ]] || { echo "REACTOR_APP_LOCALE must be a language tag" >&2; exit 2; }
+      launch_args=(-AppleLanguages "($REACTOR_APP_LOCALE)" -AppleLocale "$REACTOR_APP_LOCALE")
+    fi
     SIMCTL_CHILD_REACTOR_DEVICE_TEST_FILTER="${REACTOR_DEVICE_TEST_FILTER:-}" SIMCTL_CHILD_REACTOR_HOST_GESTURES="${REACTOR_HOST_GESTURES:-}" SIMCTL_CHILD_REACTOR_HOST_MOTION="${REACTOR_HOST_MOTION:-}" \
-      with_timeout xcrun simctl launch --console-pty --terminate-running-process "$device" "$app_id" > "$out/ios.log" 2>&1 || true
+      with_timeout xcrun simctl launch --console-pty --terminate-running-process "$device" "$app_id" ${launch_args[@]+"${launch_args[@]}"} > "$out/ios.log" 2>&1 || true
     extract_tap < "$out/ios.log" > "$tap"
     ;;
   android)
@@ -130,6 +140,11 @@ case "$platform" in
     activity="$("${adb_cmd[@]}" shell cmd package resolve-activity --brief "$app_id" | tail -1 | tr -d '\r')"
     # A process left from an earlier run would answer pidof below.
     "${adb_cmd[@]}" shell am force-stop "$app_id"
+    if [[ -n "${REACTOR_APP_LOCALE:-}" ]]; then
+      [[ "$REACTOR_APP_LOCALE" =~ ^[A-Za-z]{2,3}([_-][A-Za-z0-9]{2,8})?$ ]] || { echo "REACTOR_APP_LOCALE must be a language tag" >&2; exit 2; }
+      "${adb_cmd[@]}" shell cmd locale set-app-locales "$app_id" --locales "$REACTOR_APP_LOCALE"
+      "${adb_cmd[@]}" shell am force-stop "$app_id"
+    fi
     "${adb_cmd[@]}" logcat -c
     # adb shell re-parses the command on the device, so the filter goes in single quotes (it may
     # contain | or [ ]); fixture names never contain one, so a filter with ' is rejected.
@@ -153,6 +168,7 @@ case "$platform" in
     key_back_re="${request}REACTOR-KEY-BACK [0-9]{1,6}\$"
     appearance_re="${request}REACTOR-LOOK-TOGGLE-SYSTEM (dark|light)\$"
     to_front_re="${request}REACTOR-BRING-TO-FRONT\$"
+    dump_re="${request}REACTOR-A11Y-DUMP ([0-9]{1,6})\$"
     motion_re="${request}REACTOR-ANIM-MOTION (off|on|lowpower-on|lowpower-off|[0-9]{1,2}(\.[0-9]{1,2})?)\$"
     # A decimal integer the regex already matched (an optional minus and digits), without octal surprises.
     int_of() { local v="$1" sign=1; [[ "$v" == -* ]] && { sign=-1; v="${v#-}"; }; echo $((sign * 10#$v)); }
@@ -184,7 +200,8 @@ case "$platform" in
       [[ -n "$changed_battery" ]] && { "${adb_cmd[@]}" shell cmd battery reset > /dev/null 2>&1 || true; }
       return 0
     }
-    trap 'kill "$logcat_pid" 2>/dev/null || true; rm -f "$fifo"; restore_motion' EXIT
+    restore_locale() { [[ -n "${REACTOR_APP_LOCALE:-}" ]] && { "${adb_cmd[@]}" shell cmd locale set-app-locales "$app_id" > /dev/null 2>&1 || true; }; return 0; }
+    trap 'kill "$logcat_pid" 2>/dev/null || true; rm -f "$fifo"; restore_motion; restore_locale' EXIT
     exec 3< "$fifo"
     while :; do
       if (( SECONDS > deadline )); then echo "Timed out waiting for the device tests." >&2; break; fi
@@ -207,6 +224,11 @@ case "$platform" in
           lowpower-off) changed_low_power=1; "${adb_cmd[@]}" shell settings put global low_power 0 > /dev/null; "${adb_cmd[@]}" shell cmd battery reset > /dev/null ;;
           *) changed_scale=1; "${adb_cmd[@]}" shell settings put global animator_duration_scale "${BASH_REMATCH[1]}" > /dev/null ;;
         esac
+      elif [[ "$line" =~ $dump_re ]]; then
+        # The accessibility tree as UiAutomator (an accessibility service) reads it.
+        dump_id=$(int_of "${BASH_REMATCH[1]}")
+        ( "${adb_cmd[@]}" shell uiautomator dump --compressed "/sdcard/a11y-$dump_id.xml" > /dev/null 2>&1 \
+          && "${adb_cmd[@]}" pull "/sdcard/a11y-$dump_id.xml" "$out/a11y-$dump_id.xml" > /dev/null 2>&1 ) &
       elif [[ "$line" =~ $to_front_re ]]; then
         "${adb_cmd[@]}" shell am start -n "$activity" > /dev/null
       elif [[ "$line" =~ $gesture_re ]]; then
