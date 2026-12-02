@@ -3981,15 +3981,25 @@ As §3.3, with these placements:
     ceiling becomes "no frame longer than the unanimated fling's longest + 5 ms", and the per-animated-host budget
     becomes max(25 µs, 1.25× MAUI's own abort per host) at the median and max(50 µs, 1.25×) at p95, from the same run's
     abort control. Evidence and verdicts in §3.12.7.
+16. **The watchdog proves a Controls channel's ownership by value** (orchestrator decision, round 4; amends F5).
+    F5 wrote the target only on a direct view whose override was still the generation's; on a Controls view it settled
+    and reported without a write, since an app write through a ref leaves no trace. On Android, MAUI can stop ticking a
+    tween without force-finishing it when motion is switched off mid-tween (§3.12.6), and the view then kept the value
+    it stopped at. Now, when the property still holds **exactly** the value the generation last wrote, nobody else has
+    written it since, so the watchdog writes the target; any other value (an app animation or write meanwhile) keeps
+    F5's settle-and-report without a write. The one case it can't tell apart, an app writing that exact value, is the
+    value already shown.
+17. **The fling's ceiling skips frames with a garbage collection, and allocation is gated** (orchestrator decision,
+    round 4, under the pre-approval rule): §3.12.7's measurement change 4.
 
 #### 3.12.4 Tests and mutants
 
 **Headless** (`tests/Reactor.Maui.Tests/Animation`, on MAUI's real `Tweener` through a manual `IAnimationManager` and
-ticker, `[Collection(nameof(AnimationState))]`): 222 test cases in 94 methods —
+ticker, `[Collection(nameof(AnimationState))]`): 224 test cases in 96 methods —
 
 | Suite | Covers |
 |---|---|
-| `AnimationOwnershipTests` (33) | §3.4.1–3.4.3: change vs mount, the filter, equal renders, redundant writes and the step-curve dedupe, the one-frame flash (both registries), retargets, clears, the configuration removed, D4, ambient vs configuration, passes (also inside a scoped commit), every reason on the real Tweener, the start barrier, S9, R-4, exactly once, C17 (a) from a theme pass and from an app render on the same channel, R-1's queued abort, the watchdog (orphan, a later app animation, a torn-down view), a scheduler that runs posts inline, a tick allocating no more than MAUI's own animation |
+| `AnimationOwnershipTests` (35) | §3.4.1–3.4.3: change vs mount, the filter, equal renders, redundant writes and the step-curve dedupe, the one-frame flash (both registries), retargets, clears, the configuration removed, D4, ambient vs configuration, passes (also inside a scoped commit), every reason on the real Tweener, the start barrier, S9, R-4, exactly once, C17 (a) from a theme pass and from an app render on the same channel, R-1's queued abort, the watchdog (orphan on both registries, a later app animation, a torn-down view, a Controls tween MAUI stopped ticking landed by value, any other value left alone), a scheduler that runs posts inline, a tick allocating no more than MAUI's own animation |
 | `AnimationPresentationTests` (23) | §3.4.4 P1–P4, G1; §3.4.6 rebinds (equal targets, F2 mid-animation and after completion, F2's drift rule counted write by write — no write for an unanimated equal target, a drifted declared channel and an app-written undeclared one written — no handle probed on an idle manager and every one while anything runs, nested mounts, late callbacks); §3.4.8 batches (dirty early return, nothing dirty, coalescing, nesting with and without the outer's own change, two roots, a root settling during the action, cross-thread registration, a marshaled setter that changes nothing, work left running after the scope closes, one root unmounting, failure and retarget, Reactor's own task) |
 | `AnimationExitTests` (23) | §3.4.5 E1–E12: deferred cleanup, no reconciliation, wrapper roots, completion order and one sync, exactly-once finalization, a parent dying first, an ancestor replaced, the F1 mixed-root ghost both ways, F4 held per work item, returning keys, keyed moves, enter → exit, other channels, an app taking over, isolation (roots, descendants, every bridge, focus), single-child hosts, the F3 compound reduced-motion completion, errors (a throwing step, a throwing finalization, a throwing reporter) |
 | `AnimationCurveTests` (11) | §3.4.9: Bézier presets against a 1e-12 bisection reference at 101 points, clamping and its reference, caps, springs against a convergence-checked Dormand–Prince 5(4) reference (the stiff case's RK4 positive control fails at 1e-5 as it must), monotonicity, the analytic peak, no normalization (r(T) = 0 included), the envelope, validation, lengths at the extremes |
@@ -4000,11 +4010,11 @@ Whole suites at the end: `Reactor.Maui.Tests` 1901/1901 (in round 1, one run of 
 failure under heavy machine load; it passed in the other three and in three runs of its class, and touches no animation
 code), `Reactor.Maui.Engine.Tests` 80/80, `test_paired.py` 9/9.
 
-**Mutants.** 96 mutants, each applied to a clean worktree at the final engine, the tests named for it run, and
-reverted (`~/.cache/devruns/4d2-mutate.py`): **81 killed, 13 survive as equivalent or masked, 1 replaced** (its
+**Mutants.** 98 mutants, each applied to a clean worktree at the final engine, the tests named for it run, and
+reverted (`~/.cache/devruns/4d2-mutate.py`): **83 killed, 13 survive as equivalent or masked, 1 replaced** (its
 anchor moved with deviation 10) **and 1 superseded** (RB2's mutation became the design with deviation 14; F2a kills
 its inverse). Round 2's F2a–F2d and the re-anchored RB1, RB2a and RB2b ran on `9d9dced7`; F2e–F2g and the
-re-anchored RB3 and R1b on `a08906bd`. F2b first survived and was killed once the counting test also drifted a
+re-anchored RB3 and R1b on `a08906bd`; W2a and W2b on `875a6791`. F2b first survived and was killed once the counting test also drifted a
 declared channel. Every masked one names the companion mutant that removes both layers and is killed.
 Rounds 1–3 ran on earlier commits; their survivors led to the tests named in commits `971fb367`, `e32f6e34`,
 `41025b35`, `1c75424b` and `e07de027`, and to deviations 4 and 10 (the R-1 start deferral and the watchdog
@@ -4108,6 +4118,8 @@ ticket were both found by a test written to kill a surviving mutant or by a devi
 | F2e | probe the handles even on an idle manager | killed | ARebind_ProbesNoHandle_WhileTheManagerIsIdle_AndEveryHandleWhileAnythingRuns |
 | F2f | never probe the handles (every manager idle) | killed | ARebind_ProbesNoHandle_WhileTheManagerIsIdle_AndEveryHandleWhileAnythingRuns, AnAppOnlyRebind_MidAnimation_WritesTheChannelsTheAppWasAnimating |
 | F2g | probe only while the ticker is idle (inverted) | killed | ARebind_ProbesNoHandle_WhileTheManagerIsIdle_AndEveryHandleWhileAnythingRuns, AnAppOnlyRebind_MidAnimation_WritesTheChannelsTheAppWasAnimating |
+| W2a | the watchdog never writes a Controls view (F5 as designed) | killed | TheWatchdog_LandsAControlsTweenMauiStoppedTicking_WhenTheValueIsStillItsLastWrite, TheWatchdog_SettlesAnOrphan_WritingOnlyWhereOwnershipIsProven |
+| W2b | the watchdog writes a Controls view whatever it shows | killed | TheWatchdog_LeavesALaterAppAnimationAlone, TheWatchdog_WritesNothing_WhenTheValueChangedSinceItsLastWrite |
 
 The gate's restated budgets (deviation 15) have their own positive controls in `test_paired.py` (`AnimBudgets`: a
 fling over the unanimated longest + 5 ms fails, one far over 50 ms but within it passes; the per-host budget follows the
@@ -4207,8 +4219,12 @@ simulators with `REACTOR_HOST_MOTION=1`:
   if its ticker is still running when `SystemEnabled` turns false (`Ticker.OnSystemEnabledChanged`), and Android may
   cancel the infinite `ValueAnimator` for a zero duration scale before the scale listener runs — suspected, not
   reproduced in plain MAUI yet. C11 shows plain `FadeToAsync`'s task still pending after the switch in 5 of 9 runs.
-  Reactor's watchdog then settles the generation without a write on a Controls view (F5), so the view keeps 0.77
-  (open item).
+  Reactor's watchdog then settled the generation without a write on a Controls view (F5), so the view kept 0.77.
+  Round 4 (deviation 16): the watchdog now lands the target when the property still holds the generation's last write
+  (`TheWatchdog_LandsAControlsTweenMauiStoppedTicking_WhenTheValueIsStillItsLastWrite`); `Animation_ReducedMotion`
+  then passed 10 runs of 10 on Android. The race didn't recur in them, so the device fixture didn't exercise the fix.
+  If it recurs, the view lands at the watchdog's deadline (3 s for the fixture's 1500 ms tween), after the fixture's
+  300 ms read, which would still flag it.
 
 #### 3.12.7 Performance (premise 8)
 
@@ -4216,7 +4232,8 @@ Measured with `REACTOR_BENCH_MODE=anim` (`AnimBench.cs`, Release) and gated by `
 §3.8 fixed before measuring, under 4d-1's protocol: rule 1 (a metric fails only if it misses in two runs of the same
 instrument), in-process controls, and the measurement-change rule. Runs: Mac Catalyst `mac2`–`mac4` and, in round 2,
 `mac5`–`mac6`; iPhone `iphone`/`iphone2`; Android `android`–`android3` and, in round 2, `android4`–`android7`; iPad
-`ipad`/`ipad2` (`~/.cache/devruns/4d2/bench`). Nothing of ours ran during a benchmark. `mac5` is void: the shared
+`ipad`/`ipad2`, and in round 4 (the fling's measurement change 4) `mac7`, `ipad3` and `ipad4`
+(`~/.cache/devruns/4d2/bench`). Nothing of ours ran during a benchmark. `mac5` is void: the shared
 machine was loaded by system daemons (`mediaanalysisd`, `PerfPowerServices`), the idle cell's rebind took 12.9 ms
 against 6.2 ms in `mac4` and `mac6`, and the fling *without* animations had a 490 ms frame; it was run again as `mac6`.
 Round 2's `paired.py --anim` (`b5d03888`) re-gated every earlier run with the restated budgets (deviation 15); the
@@ -4230,6 +4247,13 @@ verdicts below are that gate's, combined under rule 1 with `--combine` on the ru
    idle control. Every arm now makes the same two renders (the second written at once where nothing tweens).
 3. A control arm was added: MAUI's own `AbortAnimation` of four running `FadeToAsync`s on plain views — the platform's
    share of stopping animations in flight.
+4. (Round 4, deviation 17.) The fling records, at every display-link or Choreographer callback, the garbage-collection
+   count and the bytes allocated. The relative ceiling applies to the frames without a collection in either arm; the
+   frames with one are reported, and the enter fades' allocation per fling is gated at 1.03× the arm without. The
+   control that showed the defect is the unanimated arm itself: round 3's diagnosis found its longest frames as long
+   as the enter arm's, in frames a collection landed in. The positive control still fails: `test_paired.py`
+   (`test_the_ceiling_skips_frames_with_a_collection_and_allocation_is_gated`) fails a frame without a collection over
+   the ceiling and 5% more allocation; mutants that measure every frame again or loosen the bound are killed.
 
 | Budget | Mac Catalyst | iPhone | iPad | Android | Verdict |
 |---|---|---|---|---|---|
@@ -4276,6 +4300,21 @@ restated ceiling compares two single maxima, so it measures where collections la
 Catalyst runs gave 73.7 against 58.3 ms (run 1) and 68.3 against 65.0 ms (run 2). No product change follows: there is
 no animation cost to remove. The direct registry's higher allocation per cell rebind is
 present without animations and outside 4d-2's scope.
+
+**Round 4: the fling under measurement change 4** (`23dea912`; ceiling over frames without a collection; allocation
+per fling, enter against none, ≤ 1.03×):
+
+| | Mac Catalyst `mac7` | iPad `ipad3` | iPad `ipad4` | Verdict |
+|---|---|---|---|---|
+| Controls: longest frame without a GC, with/without enters (all frames) | 46.5/45.6 (46.5/50.3) | 335.2/302.6 (335.2/330.5) ✗ | 266.4/282.5 (374.4/331.7) | pass (single miss on iPad) |
+| Direct: the same | 54.0/50.4 (56.3/69.4) | 345.6/299.2 (349.3/366.5) ✗ | 344.9/290.7 (366.0/372.4) ✗ | **passes on Mac Catalyst; repeated miss on iPad** (46–54 ms over the unanimated arm, 41–49 over the ceiling) |
+| Frames with a collection (without; with enters) | Controls 4; 6 — direct 5; 5 | Controls 3; 4 — direct 6; 7 | Controls 3; 4 — direct 6; 7 | reported |
+| Allocation per fling, with/without enters | Controls 8.29/8.09 MB (1.026), direct 12.71/12.69 MB (1.002) | Controls 6.99/6.57 MB (1.063) ✗, direct 10.99/11.47 MB (0.959) | Controls 7.16/6.50 MB (1.100) ✗, direct 11.28/11.25 MB (1.003) | **direct passes; Controls passes on Mac Catalyst, repeated miss on iPad** |
+
+Long frames per second pass everywhere. `mac7`'s cell leg also missed the per-animated-host median (Controls 68.5 and
+direct 103.6 µs against 57.3; per cell 274 and 414 µs against 250), which passed in `mac4` and `mac6`. The engine changed
+only in the watchdog since `mac6`, and the cell arms never reach a watchdog. Under rule 1 the median is a single miss;
+the p95 is the accepted item B.
 
 **The unanimated tree against the 4d-1 head** (`paired.py maccatalyst --baseline <8b3bfd65>`, nine quadruplets after
 two warm-ups, the default renderers benchmark): run 1 — the candidate passes every metric (render, layout and
@@ -4326,9 +4365,14 @@ rebinds each).
 4. **The analyzers in the MAUI package.** `REACTOR_ANIM_003` matches the MAUI `AnimationScope`, but
    `Microsoft.UI.Reactor.Maui` ships no analyzers.
 5. **MAUI issues to file** (§3.10), plus deviation 12's hijack of a later same-key animation by an orphaned tweener.
-6. **Android reduced motion switched on mid-tween, Controls** (§3.12.6, 1 run of 12): when MAUI doesn't force-finish
-   the tween, the view stays where it stopped, because the F5 watchdog writes nothing on a Controls view. A possible
-   refinement: on a Controls view whose property still holds this generation's last write, ownership is proven and
-   the watchdog could write the target. That is a design change, not taken here.
+6. **The fling on iPad after measurement change 4** (§3.12.7, `ipad3` and `ipad4`):
+   - The direct arm's longest frame without a collection is 46–54 ms over the unanimated arm's, on frames of about
+     300 ms.
+   - The Controls arm allocates 6.3% and 10.0% more with enters; direct allocates +0.3% and −4.1%, which is the
+     measure's own noise on iPad.
+   - Mac Catalyst passes both. Round 3's timers found at most 1.1 ms of engine work in the iPad arms' longest frames,
+     so whatever the direct frames pay with enters isn't main-thread engine work. One candidate, unmeasured, is the
+     simulator's software compositing of the translucent cells an enter fade produces. The Controls allocation isn't
+     located.
 7. **§3.10's questions stand.** As built, a returning-key replacement doesn't take accessibility focus (the platform
    decides). The watchdog's grace and R-1's eight drains are covered headless only; no device fixture provokes them.
