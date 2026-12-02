@@ -767,6 +767,15 @@ public static partial class Fixtures
             if (!off) throw new SkipException("the host didn't switch motion off");
             await c.Settle(300);
             var afterOff = AnimPlatform.Read(subject, AnimChannel.Opacity);
+            // Android can cancel MAUI's ticker before MAUI sees the change, and then nothing force-finishes the tween
+            // (§3.12.6, plain FadeToAsync too). Reactor's watchdog lands it at its deadline (deviation 16): 1500 + 1500 ms.
+            var byWatchdog = false;
+            if (DeviceInfo.Platform == DevicePlatform.Android && Math.Abs(afterOff) > 0.01)
+            {
+                await Task.Delay(3300);
+                afterOff = AnimPlatform.Read(subject, AnimChannel.Opacity);
+                byWatchdog = true;
+            }
             // While off: a change lands at once — in the model in the render's turn, and on screen a few frames later (the
             // presentation layer follows the model only once Core Animation commits, which a busy run loop can delay
             // past the dispatcher barrier; a 1500 ms tween would show ≈ 0.05 there).
@@ -782,7 +791,7 @@ public static partial class Fixtures
             c.Render(Tree());
             await Task.Delay(300);
             var animating = AnimPlatform.Read(subject, AnimChannel.Opacity);
-            log.Add($"mid-tween at {mid:0.##}, switched off: {afterOff:0.##}; while off a change → model {immediateModel:0.##} in its turn, shown {immediate:0.##} 100 ms later; switched back on ({on}): 300 ms into a change {animating:0.##}");
+            log.Add($"mid-tween at {mid:0.##}, switched off: {afterOff:0.##}{(byWatchdog ? " (MAUI didn't force-finish; landed by the watchdog)" : "")}; while off a change → model {immediateModel:0.##} in its turn, shown {immediate:0.##} 100 ms later; switched back on ({on}): 300 ms into a change {animating:0.##}");
             Check(mid is > 0.05 and < 0.95, "positive control: the tween was mid-way when motion was switched off");
             Close(0, afterOff, "the tween completes at its target when motion is switched off", 0.01);
             Close(0.7, immediateModel, "with motion off a change lands at once (the model, in the render's turn)", 0.01);
@@ -798,10 +807,25 @@ public static partial class Fixtures
             c.Render(Tree());
             await Task.Delay(300);
             var stillThere = c.FindAll<IView>(v => ReferenceEquals(v, leavingView)).Any();
+            // Where MAUI runs its force-finish: the thread of a plain animation's last step and of its finished callback.
+            var uiThread = Environment.CurrentManagedThreadId;
+            int? stepThread = null, finishedThread = null;
+            var probeView = (VisualElement)Application.Current!.Windows[0].Page!;
+            new Microsoft.Maui.Controls.Animation(v => { if (v >= 1) stepThread = Environment.CurrentManagedThreadId; }, 0, 1)
+                .Commit(probeView, "ReactorThreadProbe", 16, 5000, finished: (_, _) => finishedThread = Environment.CurrentManagedThreadId);
+            await Task.Delay(50);
             var off2 = await AnimHostMotion("off", () => !ticker.SystemEnabled);
             await c.Settle(300);
             var gone = !c.FindAll<IView>(v => ReferenceEquals(v, leavingView)).Any();
-            log.Add($"mid-exit: in its layout 300 ms in {stillThere}; switched off ({off2}): left the layout {gone}");
+            var shownOff = $"{AnimPlatform.Read(leavingView, AnimChannel.Opacity):0.##}/{AnimPlatform.Read(leavingView, AnimChannel.TranslationX):0}";
+            var goneLater = gone;
+            if (!gone)
+            {
+                await Task.Delay(3500);
+                goneLater = !c.FindAll<IView>(v => ReferenceEquals(v, leavingView)).Any();
+            }
+            log.Add($"mid-exit: in its layout 300 ms in {stillThere}; switched off ({off2}): left the layout {gone} (shown {shownOff}; left 3.5 s later {goneLater}); " +
+                $"a plain MAUI animation's force-finish: last step on {(stepThread is null ? "none" : stepThread == uiThread ? "the UI thread" : $"thread {stepThread}")}, finished on {(finishedThread is null ? "none" : finishedThread == uiThread ? "the UI thread" : $"thread {finishedThread}")}");
             Check(stillThere, "positive control: the exit was playing when motion was switched off");
             Check(off2 && gone, "a compound exit finishes when motion is switched off mid-exit, and the ghost leaves");
             await AnimHostMotion("on", () => ticker.SystemEnabled);

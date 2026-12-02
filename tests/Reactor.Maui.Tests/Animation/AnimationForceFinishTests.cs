@@ -21,6 +21,11 @@ public sealed class AnimationForceFinishTests
         public override void Stop() => _running = false;
         public void Pulse() => Fire?.Invoke();
         public void Disable() => SystemEnabled = false;
+
+        // Off without the last fire that force-finishes: reported disabled, nothing more happens.
+        private bool _quietlyOff;
+        public void DisableQuietly() => _quietlyOff = true;
+        public override bool SystemEnabled { get => !_quietlyOff && base.SystemEnabled; protected set => base.SystemEnabled = value; }
     }
 
     private static (AnimationHarness H, FakeTicker Ticker) Harness()
@@ -90,5 +95,50 @@ public sealed class AnimationForceFinishTests
         {
             Microsoft.UI.Reactor.Hosting.ReactorRoot.OperationCompleted = null;
         }
+    }
+
+    // Android (round 6, device): MAUI force-finishes on the thread that delivered the duration-scale change, not the UI
+    // thread. Reactor's callbacks are marshaled to its own thread: nothing is written from the other one.
+    [Fact]
+    public void AForceFinishOffTheUIThread_IsMarshaled_ThenLandsAndTheGhostLeaves()
+    {
+        var (h, ticker) = Harness();
+        using var _ = h;
+        Element Tree(bool show) => VStack(Label("a").AutomationId("a"),
+            show ? Label("x").AutomationId("x").Transition(Transition.Exit(Transition.Fade + Transition.Slide(Edge.Left)), Curve.Linear(5000)) : null);
+        h.Render(Tree(true));
+        var x = h.Find<IView>("x");
+        h.Render(Tree(false));
+        Pulses(h, ticker, 3);
+        var shown = x.Opacity;
+        Task.Run(ticker.Disable).Wait();
+        Assert.Equal(shown, x.Opacity, 9);
+        Assert.True(h.Host.Scheduler.Pending > 0);
+        h.Drain();
+        Assert.Equal(0, h.Host.Root.GhostCount);
+        Assert.DoesNotContain(x, h.FindAll());
+    }
+
+    // Android (round 6, device): MAUI's force-finish there writes the end and never calls finished. With the ticker
+    // disabled, the final step itself settles the generation (ReducedMotion), so an exit doesn't wait for its watchdog.
+    [Fact]
+    public void AForceFinishedStepWithoutFinished_SettlesTheExit()
+    {
+        var (h, ticker) = Harness();
+        using var _ = h;
+        Element Tree(bool show) => VStack(Label("a").AutomationId("a"),
+            show ? Label("x").AutomationId("x").Transition(Transition.Exit(Transition.Fade), Curve.Linear(5000)) : null);
+        h.Render(Tree(true));
+        var x = h.Find<IView>("x");
+        h.Render(Tree(false));
+        Pulses(h, ticker, 2);
+        var tween = h.Current(x, AnimChannel.Opacity)!;
+        // MAUI's FinishImmediately as Android leaves it: the ticker is off, the last step runs, finished never comes.
+        ticker.DisableQuietly();
+        var step = typeof(Microsoft.UI.Reactor.Hosting.ReactorRoot).GetMethod("Step", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
+        step.Invoke(h.Host.Root, [tween, 1.0]);
+        h.Drain();
+        Assert.Equal(SettleReason.ReducedMotion, tween.Reason);
+        Assert.Equal(0, h.Host.Root.GhostCount);
     }
 }

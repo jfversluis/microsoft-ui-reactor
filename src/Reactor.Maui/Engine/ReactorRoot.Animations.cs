@@ -495,10 +495,18 @@ public sealed partial class ReactorRoot
     // MAUI's step callback, guarded (§3.4.7): a stale generation writes nothing; an unchanged value isn't written again.
     private void Step(Tween tween, double t)
     {
+        // Android runs MAUI's force-finish on the thread that delivered the duration-scale change (§3.12.6): Reactor's
+        // state is the UI thread's, so the callback runs there.
+        if (!_scheduler.CheckAccess())
+        {
+            PostStep(tween, t);
+            return;
+        }
         if (tween.Settled || !tween.IsCurrent) return;
         if (t >= 1 && tween.LastWritten is { } last && last.Near(tween.To))
         {
             tween.FinalRan = true;
+            SettleIfForceFinished(tween);
             return;
         }
         AnimationDriver.EnterCallback();
@@ -527,7 +535,11 @@ public sealed partial class ReactorRoot
                     return;
                 }
             }
-            if (t >= 1) tween.FinalRan = true;
+            if (t >= 1)
+            {
+                tween.FinalRan = true;
+                SettleIfForceFinished(tween);
+            }
         }
         finally
         {
@@ -535,9 +547,26 @@ public sealed partial class ReactorRoot
         }
     }
 
+    // Separate methods: a lambda in Step would allocate its closure on every tick, on the UI thread too.
+    private void PostStep(Tween tween, double t) => _scheduler.Post(() => Step(tween, t));
+
+    private void PostFinished(Tween tween) => _scheduler.Post(() => Finished(tween));
+
+    // With the platform's animations off, the last step is MAUI's force-finish; on Android its finished never comes, so
+    // the generation settles here (ReducedMotion) rather than at its watchdog. A finished that does come is ignored (R-2).
+    private void SettleIfForceFinished(Tween tween)
+    {
+        if (!tween.Settled && tween.Manager?.Ticker.SystemEnabled == false) Settle(tween, SettleReason.ReducedMotion);
+    }
+
     // MAUI's finished, wrapped: the reason comes from Reactor's own abort, else from whether the final callback ran (§3.4.2).
     private void Finished(Tween tween)
     {
+        if (!_scheduler.CheckAccess())
+        {
+            PostFinished(tween);
+            return;
+        }
         AnimationDriver.EnterCallback();
         try
         {
