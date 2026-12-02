@@ -23,7 +23,100 @@ public static partial class Fixtures
         new("Characterize_Anim_C10_Cells", AnimCells, 180, OnDemand: true),
         .. new[] { "controls", "direct" }.Select(v => new Fixture($"Characterize_Anim_C13_ThemeMidTween [{v}]", c => AnimThemeMidTween(c, v), 120, OnDemand: true)),
         .. new[] { "controls", "direct" }.Select(v => new Fixture($"Characterize_Anim_C16_Geometry [{v}]", c => AnimGeometry(c, v), 120, OnDemand: true)),
+        .. new[] { "native", "controls" }.Select(v => new Fixture($"Characterize_Anim_C18_StartTurn [{v}]", c => AnimStartTurn(c, v), 180, OnDemand: true)),
     ];
+
+    /// <summary>
+    /// C18: does a tick land inside the start's own turn? A linear 1 → 0.2 opacity tween over 500 ms at rate 16 — plain
+    /// MAUI's <c>FadeToAsync</c> (native) or Reactor's <c>.Animate(Curve.Linear(500))</c> (controls) — started with the
+    /// manager's ticker idle and with it already running (a keep-alive tween on a sibling). Per start: the ticker fires
+    /// inside the start's turn, <c>Environment.TickCount64</c>'s advance across the start, the start's own duration, and
+    /// the model at the end of the turn. Positive control: the keep-alive really keeps the ticker running.
+    /// </summary>
+    private static async Task AnimStartTurn(FixtureContext c, string variant)
+    {
+        const int Trials = 20;
+        var opacity = 1.0;
+        var animate = true;
+        Element Tree() => VStack(
+            (animate ? AnimSubject().Opacity(opacity).Animate(Curve.Linear(500)) : AnimSubject().Opacity(opacity)),
+            Label("keep").AutomationId("anim-keep")).Padding(40);
+        VisualElement subject, keep;
+        if (variant == "native")
+        {
+            var label = AnimNativeLabel("subject", "anim-subject");
+            var keepLabel = new MauiLabel { Text = "keep" };
+            c.ShowNative(new VerticalStackLayout { Spacing = 8, Padding = new Thickness(40), Children = { label, keepLabel } });
+            await NativeLoaded(c, label);
+            subject = label;
+            keep = keepLabel;
+        }
+        else
+        {
+            c.Show(Tree(), AnimRegistry(variant));
+            subject = (VisualElement)await Loaded<IView>(c, "anim-subject");
+            keep = (VisualElement)await Loaded<IView>(c, "anim-keep");
+        }
+        await c.Settle(300);
+        using var probe = AnimProbe(c, subject);
+        var ticker = probe.Ticker;
+        foreach (var running in new[] { false, true })
+        {
+            var rows = new List<(long Fires, long Ticks, double StartUs, double Model)>();
+            for (var trial = 0; trial < Trials; trial++)
+            {
+                if (running)
+                {
+                    keep.AbortAnimation("FadeToAsync");
+                    keep.Opacity = 1;
+                    _ = keep.FadeToAsync(0.5, 5000);
+                    await Task.Delay(50);
+                    Check(ticker.IsRunning, "positive control: the keep-alive tween keeps the ticker running");
+                }
+                else
+                {
+                    var clock = Stopwatch.StartNew();
+                    while (ticker.IsRunning && clock.ElapsedMilliseconds < 2000) await Task.Delay(16);
+                    if (ticker.IsRunning) throw new CheckFailedException("the ticker didn't go idle");
+                }
+                var fires = probe.Fires;
+                var ticks = Environment.TickCount64;
+                var start = Stopwatch.GetTimestamp();
+                if (variant == "native")
+                    _ = subject.FadeToAsync(0.2, 500, Easing.Linear);
+                else
+                {
+                    opacity = 0.2;
+                    c.Render(Tree());
+                }
+                var startUs = Stopwatch.GetElapsedTime(start).TotalMicroseconds;
+                rows.Add((probe.Fires - fires, Environment.TickCount64 - ticks, startUs, subject.Opacity));
+                await Task.Delay(650);
+                // Back to 1 at once, for the next start.
+                if (variant == "native")
+                {
+                    subject.AbortAnimation("FadeToAsync");
+                    subject.Opacity = 1;
+                }
+                else
+                {
+                    animate = false;
+                    opacity = 1;
+                    c.Render(Tree());
+                    animate = true;
+                    c.Render(Tree());
+                }
+                keep.AbortAnimation("FadeToAsync");
+                await Task.Delay(100);
+            }
+            var advanced = rows.Where(r => Math.Abs(r.Model - 1) > 1e-9).ToList();
+            Note($"{variant}, ticker {(running ? "running" : "idle")} at the start: {Trials} starts; fires inside the start's turn " +
+                $"[{string.Join(",", rows.Select(r => r.Fires))}]; TickCount64 advance across the start (ms) [{string.Join(",", rows.Select(r => r.Ticks))}]; " +
+                $"start µs {Stats(rows.Select(r => r.StartUs))}; model past from at the end of the turn: {advanced.Count} " +
+                $"[{string.Join(", ", advanced.Select(r => $"{r.Model:0.####} (fires {r.Fires}, +{r.Ticks} ms)"))}]");
+        }
+        if (variant != "native") c.Unmount();
+    }
 
     /// <summary>Whether assistive technology can reach a view, from the in-process proxies (spec 071 §3.1).</summary>
     private static string AnimExposed(IView view)

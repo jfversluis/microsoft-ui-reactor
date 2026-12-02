@@ -2952,6 +2952,16 @@ later commit, on all four devices:
   frame shows `from`. **Refinement of oracle (b)** (not of the design): it reads the view's `IView` value at the end of
   the turn, and the platform's model at the first arrange; (a) covers what is shown.
 
+**C18 A tick inside the start's turn (added after the build, `Characterize_Anim_C18_StartTurn`, Android).** On
+Android, a start that finds the manager's ticker idle gets the ticker's first fire **inside its own turn**:
+`ValueAnimator.start()` updates its listeners synchronously, so `AnimationManager.Start()` sets `_lastUpdate` and the
+fire that follows inside `Ticker.Start()` ticks whatever `Environment.TickCount64` (a coarse clock, 4 ms steps there)
+advanced in between. 20 of 20 idle-ticker starts fired once in the turn, for plain MAUI's `FadeToAsync` and Reactor's
+`.Animate` alike; with the ticker already running, 0 of 20. Usually the fire carries no elapsed time and the model still
+holds `from`; on a loaded emulator (four busy loops inside it) plain `FadeToAsync`'s model held 0.9808 at the end of
+its turn (12 ms of a 500 ms fade). So (b) holds on Android in its tick form: the start writes `from`, and the model at
+the end of the turn holds the latest value MAUI's tick wrote there. `Animate_Channels` checks that form (§3.12.6).
+
 **C4 A write during an app animation.** A plain write of 0.5 at 300 ms into `FadeToAsync(1→0)` is overwritten by the
 tween's next tick on every device (Apple platforms show 0.5 for one frame), and the animation ends at 0. Aborting the
 handle first shows 0.5 from the next frame on, and it stays. S9 is needed as designed.
@@ -4183,10 +4193,13 @@ simulators with `REACTOR_HOST_MOTION=1`:
 - **`Animate_Channels [controls]` on Android, oracle (b)**: from 20:46 on 1 December the model was 0.4–1% past `from`
   at the end of the start's turn (0.994 for opacity as the process's first animation, 0.762 for translation in the full
   suite), in 6 runs of 6; it passed at 19:53 and in every earlier run, and failed the same with round 2's change
-  reverted (the fixture never rebinds). A ticker fire inside the start's turn: most likely MAUI's own — Android's
-  `ValueAnimator.start()` updates its listeners synchronously, so `AnimationManager`'s first fire comes inside
-  `Ticker.Start()` and ticks whatever `Environment.TickCount` (a coarse clock) advanced since `_lastUpdate`. Not
-  verified (open item).
+  reverted (the fixture never rebinds). The emulator's settings were the defaults (`animator_duration_scale` 1, no
+  battery saver, thermal status 0). C18 (round 3) found the cause in plain MAUI: on Android the ticker's first fire runs
+  inside the start's turn and, under load, ticks elapsed time — plain `FadeToAsync` reproduced it (0.9808). The oracle
+  was wrong for Android, not the product: (b) now checks C3's tick form — the start's first write is `from`, the model
+  holds the latest value written in the turn, and no write lands without a fire. With the emulator loaded the advance
+  recurred (`writes [1, 0.9872]` in one of two runs) and the fixture passes; unloaded, the turn shows the one fire
+  and the single `from` write.
 
 #### 3.12.7 Performance (premise 8)
 
@@ -4279,9 +4292,5 @@ rebinds each).
 4. **The analyzers in the MAUI package.** `REACTOR_ANIM_003` matches the MAUI `AnimationScope`, but
    `Microsoft.UI.Reactor.Maui` ships no analyzers.
 5. **MAUI issues to file** (§3.10), plus deviation 12's hijack of a later same-key animation by an orphaned tweener.
-6. **Android's start-turn tick** (§3.12.6): `Animate_Channels [controls]`'s oracle (b) fails on the loaded emulator
-   since 1 December evening, also without round 2's change; the suspected mechanism (MAUI's synchronous first ticker
-   fire on Android) is unverified, and C3's premise that the model holds `from` at the end of the start's turn holds
-   there only when that fire carries no elapsed time.
-7. **§3.10's questions stand.** As built, a returning-key replacement doesn't take accessibility focus (the platform
+6. **§3.10's questions stand.** As built, a returning-key replacement doesn't take accessibility focus (the platform
    decides). The watchdog's grace and R-1's eight drains are covered headless only; no device fixture provokes them.

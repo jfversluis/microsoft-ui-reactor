@@ -64,8 +64,9 @@ public static partial class Fixtures
     };
 
     /// <summary>
-    /// <c>.Animate</c> on each channel: (a) no frame shows the target before the tween moves; (b) at the end of the
-    /// commit's turn the model holds <c>from</c>; (c) each frame shows the latest written value (offset 0 or 1); a linear
+    /// <c>.Animate</c> on each channel: (a) no frame shows the target before the tween moves; (b) the start writes
+    /// <c>from</c>, and at the end of the commit's turn the model holds the latest value written (C3's tick form: on
+    /// Android a tick can land inside the start, C18); (c) each frame shows the latest written value (offset 0 or 1); a linear
     /// tween is monotonic; it ends at the declared value.
     /// </summary>
     private static async Task AnimateChannels(FixtureContext c, string variant)
@@ -89,9 +90,14 @@ public static partial class Fixtures
                 await Task.Delay(150);
                 var actionWall = AnimClock.Ms;
                 var actionSeq = probe.Seq;
+                var actionTicks = Environment.TickCount64;
+                var tickerWasRunning = probe.Ticker.IsRunning;
                 declared = target;
                 c.Render(Tree());
                 var model = AnimPlatform.Read(subject, channel, presented: false);
+                var turnFires = probe.Seq - actionSeq;
+                var turnTicks = Environment.TickCount64 - actionTicks;
+                var turnWrites = writes.Values.Select(w => w.Value).ToList();
                 await Task.Delay(800);
                 var frames = s.Frames.Where(f => f.WallMs >= actionWall).Select(f => (f.Seq, V: f.Values[0])).ToList();
                 var firstMove = frames.FindIndex(f => Math.Abs(f.V - rest) > tol);
@@ -113,10 +119,18 @@ public static partial class Fixtures
                 }
                 var end = AnimPlatform.Read(subject, channel);
                 var changes = frames.Zip(frames.Skip(1)).Count(p => Math.Abs(p.First.V - p.Second.V) > 1e-6);
+                log.Add($"{channel}: start turn: ticker {(tickerWasRunning ? "running" : "idle")}, fires {turnFires}, TickCount64 +{turnTicks} ms, writes [{string.Join(", ", turnWrites.Select(v => v.ToString("0.####")))}]");
                 log.Add($"{channel}: motion {(probe.Ticker.SystemEnabled ? "on" : "OFF")}; model at the end of the turn {model:0.###} (from {rest}); first moving frame {firstMove} value {frames[firstMove].V:0.###}; " +
                     $"monotonic {monotonic}; (c) {checkedFrames} frames, mismatches offset 0: {mismatch[0]}, offset 1: {mismatch[1]}; writes {writes.Count}; changes {changes}; end {end:0.###}");
                 Check(!snapped, $"{channel} (a): the first frame that moved shows the target: the change snapped");
-                Check(double.IsNaN(model) || Math.Abs(model - rest) <= tol, $"{channel} (b): the model holds {model:0.###} at the end of the commit's turn, not from = {rest}");
+                // (b) in C3's tick form: the start writes from, and the model holds the latest value written in the turn. On
+                // Android the ticker's first fire runs inside the start (ValueAnimator.start updates synchronously), and
+                // under load it carries elapsed time, as it does for plain MAUI's FadeToAsync (C18); a write needs a fire.
+                Check(turnWrites.Count > 0 && Math.Abs(turnWrites[0] - rest) <= tol,
+                    $"{channel} (b): the start's first write is {(turnWrites.Count > 0 ? turnWrites[0].ToString("0.###") : "missing")}, not from = {rest}");
+                Check(double.IsNaN(model) || turnWrites.Count == 0 || Math.Abs(model - turnWrites[^1]) <= tol,
+                    $"{channel} (b): the model holds {model:0.###} at the end of the commit's turn, not the latest write {(turnWrites.Count > 0 ? turnWrites[^1] : double.NaN):0.###}");
+                Check(turnWrites.Count <= 1 + turnFires, $"{channel} (b): {turnWrites.Count} writes in the start's turn with {turnFires} ticker fires");
                 Check(checkedFrames == 0 || Math.Min(mismatch[0], mismatch[1]) <= Math.Max(1, checkedFrames / 10),
                     $"{channel} (c): {Math.Min(mismatch[0], mismatch[1])} of {checkedFrames} frames don't show the latest written value");
                 Check(monotonic, $"{channel}: a linear tween went backwards");
