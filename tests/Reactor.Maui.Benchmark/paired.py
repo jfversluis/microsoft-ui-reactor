@@ -46,7 +46,9 @@ AppThemeBinding (within 1.2x), and on Android the resolver's first and later pas
 Spec 071 §3.8 premise 8, the animation budgets fixed before measuring: per tick, Reactor <= 1.2x MAUI's FadeToAsync at
 1, 10, 100 and 300 tweens (bytes per fire reported; Reactor's own code allocating nothing is the headless gate); a fling
 with enter fades <= 2 long frames (> 1.5x nominal) per second more than without, none longer than the unanimated
-fling's longest frame + 5 ms (restated from 50 ms, spec 071 §3.12.7); a cell rebind or retirement with 4 tweens in flight
+fling's longest frame + 5 ms (restated from 50 ms, spec 071 §3.12.7), both over the frames without a garbage
+collection in them (round 3; runs that recorded none use every frame), and the enter fades' allocation per fling <= 1.03x
+the arm without; a cell rebind or retirement with 4 tweens in flight
 on top of the same cell idle: per animated host median <= max(25 us, 1.25x MAUI's abort per host) and p95 <= max(50 us,
 1.25x), the abort4 control from the same run (restated from 25/50 us), per cell median <= 0.25 ms and p95 <= 0.5 ms; the unanimated cell's rebind (force-establish only) within max(3%, 2 s) of
 its plain render, s the plain-render2 calibration's |ratio - 1|.
@@ -315,19 +317,32 @@ def summarize_anim(path):
             cells.append(f"{r['microsPerFire']:.1f} ({ratio:.2f}x)")
         b = [legs["tick"][f"{n}/{a}"]["bytesPerFire"] for a in ("maui", "controls", "direct")]
         lines.append(f"| {n} | {maui['microsPerFire']:.1f} | {cells[0]} | {cells[1]} | {b[0]:.0f}, {b[1]:.0f}, {b[2]:.0f} | {'✅' if passed else '❌'} |")
-    # The ceiling is relative (spec 071 §3.12.7): the unanimated fling's own worst frame plus 5 ms, measured in the run.
-    lines += ["", "## Fling, 3 s (enter fades: <= 2 long frames/s more, none longer than the unanimated fling's longest + 5 ms)", "",
-              "| registry | long frames without | with enter fades | extra per second | longest without (ms) | longest with (ms) | ceiling (ms) | nominal (ms) | pass |",
-              "|---|---|---|---|---|---|---|---|---|"]
+    # The ceiling is relative (spec 071 §3.12.7): the unanimated fling's own worst frame plus 5 ms, measured in the run,
+    # over the frames without a garbage collection in either arm (round 3: where a collection lands set the maxima);
+    # the frames with one are reported, and the enter fades' allocation is gated instead (<= 3% over the arm without).
+    lines += ["", "## Fling, 3 s (enter fades: <= 2 long frames/s more; no frame without a collection longer than the unanimated "
+              "fling's longest such frame + 5 ms; allocation <= 1.03x)", "",
+              "| registry | long frames without | with enter fades | extra per second | longest without, no GC (all) | longest with, no GC (all) | ceiling (ms) | "
+              "frames with a GC (without; with) | KB per fling without, with (ratio) | pass |",
+              "|---|---|---|---|---|---|---|---|---|---|"]
     for registry in ("controls", "direct"):
         none, enter = legs["fling"].get(f"{registry}/none"), legs["fling"].get(f"{registry}/enter")
         if none is None or enter is None:
             continue
         extra = (enter["longFrames"] - none["longFrames"]) / 3
-        ceiling = none["maxFrameMs"] + 5
-        passed = row(f"fling/{registry}/long-frames", (extra, 2)) & row(f"fling/{registry}/longest", (enter["maxFrameMs"], ceiling))
-        lines.append(f"| {registry} | {none['longFrames']:.0f} | {enter['longFrames']:.0f} | {extra:.2f} | {none['maxFrameMs']:.1f} | {enter['maxFrameMs']:.1f} | "
-                     f"{ceiling:.1f} | {enter['nominalMs']:.1f} | {'✅' if passed else '❌'} |")
+        clean = "maxFrameNoGcMs" in none and "maxFrameNoGcMs" in enter
+        longest_none = none["maxFrameNoGcMs"] if clean else none["maxFrameMs"]
+        longest_enter = enter["maxFrameNoGcMs"] if clean else enter["maxFrameMs"]
+        ceiling = longest_none + 5
+        passed = row(f"fling/{registry}/long-frames", (extra, 2)) & row(f"fling/{registry}/longest", (longest_enter, ceiling))
+        ratio = None
+        if "allocatedKb" in none and "allocatedKb" in enter and none["allocatedKb"] > 0:
+            ratio = enter["allocatedKb"] / none["allocatedKb"]
+            passed &= row(f"fling/{registry}/allocation", (ratio, 1.03))
+        gc = f"{none.get('gcFrameMs', 'n/a')}; {enter.get('gcFrameMs', 'n/a')}" if clean else "not recorded"
+        alloc = f"{none['allocatedKb']:.0f}, {enter['allocatedKb']:.0f} ({ratio:.3f})" if ratio is not None else "not recorded"
+        lines.append(f"| {registry} | {none['longFrames']:.0f} | {enter['longFrames']:.0f} | {extra:.2f} | {longest_none:.1f} ({none['maxFrameMs']:.1f}) | "
+                     f"{longest_enter:.1f} ({enter['maxFrameMs']:.1f}) | {ceiling:.1f} | {gc} | {alloc} | {'✅' if passed else '❌'} |")
     # The per-host budget is bounded by MAUI's own abort (spec 071 §3.12.7): max(25 us, 1.25x the abort4 control's cost
     # per host) at the median and max(50 us, 1.25x) at p95, both from the same run.
     control = legs["cell"].get("maui/abort4")

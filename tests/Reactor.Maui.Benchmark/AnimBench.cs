@@ -18,7 +18,8 @@ namespace Reactor.Maui.Benchmark;
 /// <item><c>tick</c>: the ticker's fire with N opacity tweens (1, 10, 100, 300) through Reactor (both registries) against
 /// MAUI's own <c>FadeToAsync</c> over the same views and channel; time and bytes per fire.</item>
 /// <item><c>fling</c>: 200 items scrolled for 3 s, with and without enter fades on the cells, both registries; frames
-/// longer than 1.5× the nominal interval, and the longest.</item>
+/// longer than 1.5× the nominal interval, the longest overall and without a garbage collection in it, the frames a
+/// collection landed in, and the bytes allocated per fling.</item>
 /// <item><c>rebind</c> and <c>retire</c>: a 12-host cell (4 hosts animated) rebound or unmounted with its 4 tweens in
 /// flight, against the same cell with the same configuration and nothing in flight; the unanimated cell's rebind against
 /// its plain render (4d-1's in-place cell update), with a second plain-render arm as the calibration.</item>
@@ -67,7 +68,7 @@ internal static class AnimBench
             }));
 
         // ── fling ──
-        var flings = new Dictionary<string, List<(int Long, double Max, double Nominal, int Frames)>>();
+        var flings = new Dictionary<string, List<FlingResult>>();
         var flingRuns = Math.Max(3, measured);
         for (var iteration = 0; iteration < 1 + flingRuns; iteration++)
             foreach (var registry in new[] { "controls", "direct" })
@@ -85,9 +86,12 @@ internal static class AnimBench
             {
                 longFrames = Median(samples.Select(s => (double)s.Long)),
                 maxFrameMs = samples.Max(s => s.Max),
+                maxFrameNoGcMs = samples.Max(s => s.MaxNoGc),
+                gcFrameMs = samples.SelectMany(s => s.GcFrames).Order().ToList(),
+                allocatedKb = Median(samples.Select(s => s.AllocatedKb)),
                 nominalMs = Median(samples.Select(s => s.Nominal)),
                 frames = Median(samples.Select(s => (double)s.Frames)),
-                samples = samples.Select(s => new { s.Long, s.Max, s.Nominal, s.Frames }),
+                samples = samples.Select(s => new { s.Long, s.Max, s.MaxNoGc, s.GcFrames, s.AllocatedKb, s.Nominal, s.Frames }),
             }));
 
         // ── rebind and retire ──
@@ -238,7 +242,13 @@ internal static class AnimBench
     private static readonly List<string> Items = [.. Enumerable.Range(0, 200).Select(i => $"item {i}")];
 
     /// <summary>200 cells scrolled down and back over 3 s; long frames counted from the display's frame callbacks.</summary>
-    private static async Task<(int Long, double Max, double Nominal, int Frames)> FlingArm(Grid host, string registry, bool enter, Action<object?> setRoot)
+    /// <summary>
+    /// One fling: long frames over all frames; the longest frame overall and the longest without a garbage collection in
+    /// it (the ceiling's measure, spec 071 §3.12.7); the frames a collection landed in; the bytes allocated meanwhile.
+    /// </summary>
+    private sealed record FlingResult(int Long, double Max, double MaxNoGc, List<double> GcFrames, double AllocatedKb, double Nominal, int Frames);
+
+    private static async Task<FlingResult> FlingArm(Grid host, string registry, bool enter, Action<object?> setRoot)
     {
         var root = new ReactorRoot(registry == "controls" ? MauiHandlers.CreateRegistry() : DirectHandlers.CreateRegistry(), new MauiRenderScheduler(host.Dispatcher), setRoot);
         root.Render(CollectionView(Items, s => s, s => enter
@@ -345,14 +355,16 @@ internal static class AnimBench
     /// <summary>The display's frame times (CADisplayLink on Apple platforms, Choreographer on Android).</summary>
     private sealed class FrameTimes : IDisposable
     {
-        private readonly List<double> _times = [];
+        private readonly List<(double Ms, int Collections, long Bytes)> _times = [];
+
+        private void Add(double ms) => _times.Add((ms, GC.CollectionCount(0), GC.GetTotalAllocatedBytes(false)));
         private bool _stopped;
 #if IOS || MACCATALYST
         private readonly CoreAnimation.CADisplayLink _link;
 
         public FrameTimes()
         {
-            _link = CoreAnimation.CADisplayLink.Create(() => { if (!_stopped) _times.Add(_link!.Timestamp * 1000); });
+            _link = CoreAnimation.CADisplayLink.Create(() => { if (!_stopped) Add(_link!.Timestamp * 1000); });
             _link.AddToRunLoop(Foundation.NSRunLoop.Main, Foundation.NSRunLoopMode.Common);
         }
 
@@ -375,7 +387,7 @@ internal static class AnimBench
             public void DoFrame(long frameTimeNanos)
             {
                 if (owner._stopped) return;
-                owner._times.Add(frameTimeNanos / 1e6);
+                owner.Add(frameTimeNanos / 1e6);
                 Android.Views.Choreographer.Instance!.PostFrameCallback(this);
             }
         }
@@ -385,13 +397,15 @@ internal static class AnimBench
         public void Dispose() => _stopped = true;
 #endif
 
-        public (int Long, double Max, double Nominal, int Frames) LongFrames()
+        public FlingResult LongFrames()
         {
-            var intervals = new List<double>();
-            for (var i = 1; i < _times.Count; i++) intervals.Add(_times[i] - _times[i - 1]);
-            if (intervals.Count == 0) return (0, 0, double.NaN, 0);
-            var nominal = intervals.Order().ElementAt(intervals.Count / 2);
-            return (intervals.Count(v => v > 1.5 * nominal), intervals.Max(), nominal, _times.Count);
+            var intervals = new List<(double Ms, bool Gc)>();
+            for (var i = 1; i < _times.Count; i++) intervals.Add((_times[i].Ms - _times[i - 1].Ms, _times[i].Collections != _times[i - 1].Collections));
+            if (intervals.Count == 0) return new(0, 0, 0, [], 0, double.NaN, 0);
+            var nominal = intervals.Select(v => v.Ms).Order().ElementAt(intervals.Count / 2);
+            var clean = intervals.Where(v => !v.Gc).Select(v => v.Ms).ToList();
+            return new(intervals.Count(v => v.Ms > 1.5 * nominal), intervals.Max(v => v.Ms), clean.Count > 0 ? clean.Max() : double.NaN,
+                [.. intervals.Where(v => v.Gc).Select(v => Math.Round(v.Ms, 1))], (_times[^1].Bytes - _times[0].Bytes) / 1024.0, nominal, _times.Count);
         }
     }
 }

@@ -124,6 +124,27 @@ class AnimBudgets(unittest.TestCase):
         _, rows = self.gate(40, 40, inflight_add_p50=4 * 50)  # no control: the floor
         self.assertFalse(rows["cell/controls/rebind/per-host"])
 
+    def fling(self, none, enter):
+        records = [dict(kind="RESULT", leg="fling", key=f"direct/{arm}", summary=dict(longFrames=3, nominalMs=16.7, **m))
+                   for arm, m in (("none", none), ("enter", enter))]
+        with tempfile.TemporaryDirectory(dir=Path(__file__).parent) as folder:
+            path = Path(folder) / "x-anim.jsonl"
+            path.write_text("\n".join(json.dumps(r) for r in records))
+            paired.summarize_anim(str(path))
+            gate = json.loads(path.with_suffix(".gate.json").read_text())
+        return {r["metric"]: r["passes"] for r in gate["rows"]}
+
+    def test_the_ceiling_skips_frames_with_a_collection_and_allocation_is_gated(self):
+        none = dict(maxFrameMs=65, maxFrameNoGcMs=54, gcFrameMs=[65], allocatedKb=12000)
+        # The enter arm's longest frame had a collection in it: its longest without one sets the measure.
+        rows = self.fling(none, dict(maxFrameMs=88, maxFrameNoGcMs=56, gcFrameMs=[88], allocatedKb=12100))
+        self.assertTrue(rows["fling/direct/longest"])
+        self.assertTrue(rows["fling/direct/allocation"])
+        # Positive controls: a frame without a collection over the ceiling fails; 5% more allocation fails.
+        rows = self.fling(none, dict(maxFrameMs=70, maxFrameNoGcMs=70, gcFrameMs=[], allocatedKb=12600))
+        self.assertFalse(rows["fling/direct/longest"])
+        self.assertFalse(rows["fling/direct/allocation"])
+
     def test_two_anim_runs_combine_under_rule_1(self):
         with tempfile.TemporaryDirectory(dir=Path(__file__).parent) as folder:
             def run(name, enter_max):
