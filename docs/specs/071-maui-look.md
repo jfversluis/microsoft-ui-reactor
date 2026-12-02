@@ -2792,7 +2792,8 @@ unchanged hosts: +5% Controls, +8% direct); the default benchmark's direct mount
 
 ## 3. 4d-2: animations
 
-**Status: revision 2, characterized on four devices (§3.1.1, `8bc7eb03`); being built.** Revision 2 applies the round-2 review of revision 1 (reviewed on paper, not
+**Status: revision 2, characterized on four devices (§3.1.1, `8bc7eb03`); built, with the deviations, results and
+open items in §3.12 (through the pr-review fixes of round 6).** Revision 2 applies the round-2 review of revision 1 (reviewed on paper, not
 kept in the repo) as decisions F1–F9:
 
 | Decision | Topic | Where |
@@ -3903,6 +3904,10 @@ Then:
 | Round 2 | `1d41c4eb` | The shipping gate's consumers gain an animated view |
 | Round 2 | `3bea6c9e` | `Animation_ReducedMotion` reads the model, then the screen after a commit (§3.12.6) |
 | Round 2 | `830ba606`, `9e313f97`, `ffdc78c6` | This section's round-2 results |
+| Round 3 | `61bc2142`, `916d600a` | C18 and `Animate_Channels`' tick-form oracle; the direct fling located; B accepted |
+| Round 4 | `875a6791`, `23dea912`, `696e1efb` | Deviation 16 (the watchdog's ownership by value); measurement change 4 |
+| Round 5 | `7aca00e5` | The plain-MAUI fade control; measurement change 5 |
+| Round 6 | `3325a665`, `b4b1ad71`, `4f61cff7`, `c2f837bf`, `08a7433e` | The pr-review fixes (deviations 19–30), tests, docs and alternatives |
 
 #### 3.12.2 The API as built
 
@@ -3975,7 +3980,8 @@ As §3.3, with these placements:
     `AnimatableKey` and its `WeakReference`. The handles are therefore probed only while the view's animation manager
     has something running: every MAUI animation under a handle starts its manager's ticker (`Tweener.Start`,
     `AnimateKinetic`), and the manager stops it only once nothing is left, so an idle ticker means no handle has
-    anything to abort. A view without a handler (no manager) is probed as before.
+    anything to abort. A view without a handler (no manager) is probed as before. (Round 6 replaced this ticker gate:
+    deviation 26.)
 15. **Two budgets restated** (orchestrator decisions, round 2, under the pre-approval rule of §2.14: the change
     applies to every arm, a control demonstrates the defect, and the positive control still fails): the fling's 50 ms
     ceiling becomes "no frame longer than the unanimated fling's longest + 5 ms", and the per-animated-host budget
@@ -3993,7 +3999,53 @@ As §3.3, with these placements:
     round 4, under the pre-approval rule): §3.12.7's measurement change 4.
 18. **Both fling gates follow a plain-MAUI control** (orchestrator decision, round 5, under the pre-approval rule):
     §3.12.7's measurement change 5. On iPad the enter fade's costs are the platform's (or the simulator's software
-    compositing of translucent layers): MAUI's own `FadeToAsync` on the same cells costs as much or more.
+    compositing of translucent layers): MAUI's own `FadeToAsync` on the same cells costs as much or more. Round 6
+    (pr-review) narrows it to the Controls registry: the control's cells are Controls labels, so the direct registry
+    keeps change 4's bounds (deviation 30).
+
+Round 6, the pr-review of PR #23 (seven Claude reviewers and a gpt-6.1-sol cross-check), each fixed with a failing test
+first (the reviewers' probes are `AnimationReviewTests`) and a mutant:
+
+19. **G1: a completed operation holds nothing.** A settled tween keeps a reference to its operation; the operation
+    listed its entries, so a surviving channel reached every sibling its commit animated, removed views included. An
+    operation now counts its entries (`Registered`, F3's oracle) instead of listing them, and drops its contributions and
+    ghost once completion is processed. GC test: a removed animated sibling is collected.
+20. **G2: a child root under an exiting node is exiting.** `MarkExiting` walks node children only; a realized cell (a
+    child root) inside a ghost kept reconciling state changes and reporting input. `Node.Exiting` now also reads the
+    owner's (through `ContextParent`), so dirty processing, passes and handler liveness stop with the ghost's, and no
+    cleanup runs early.
+21. **G3: a child root rendering inside its owner's commit takes that commit's curve and waiters** (not at a rebind,
+    and passes still never take the curve). A scoped parent change re-rendering realized cells animates them with the
+    scope's curve, and the waiter waits for them.
+22. **G4: each capture owns its share.** `CaptureAnimationScope` returns the capture; a marshaled no-op releases only its
+    own contributions (reference-counted across captures), and the pending curve falls back to the latest outstanding
+    capture's rather than being cleared under a later setter.
+23. **G5: an enter waiting for its handler holds its operation open** (a placeholder count) until it starts or is
+    abandoned (teardown, a rebind, or an exit when the handler arrives).
+24. **G6: a rejected `MarkDirty` releases its capture.** On an unmounted or exiting node the call's capture was kept:
+    its waiter never settled and its curve reached the next unrelated commit.
+25. **C3: a host already exiting isn't taken into a new ghost's exit.** Removing a wrapper while a child is already
+    exiting no longer supersedes that child's exit (whose settlement then counted toward its own root and made it
+    vanish): it finishes through its own ghost, or with its ancestor (E6).
+26. **C4: the rebind's app-animation probe is per channel, declared or set** — replacing deviation 14's ticker gate.
+    Android's ticker can stop with animations still in the manager's list (motion switched off and on), and MAUI's next
+    start restarts it, so an idle ticker didn't prove nothing was running. A channel can hold an app animation only if
+    it's declared or its property holds a local value (MAUI's tweens write their start synchronously), so only those
+    channels are probed.
+27. **S9 applies only to hosts Reactor animates** (animation state, a configuration, a transition, or a change that
+    animates now). On a plain view a declared change is written as in 4d-1 and leaves an app animation running: its
+    render is posted, so `setOpacity(0); await view.FadeToAsync(…)` in one turn kept losing the fade.
+28. **A render's queued abort belongs to that render** (found by the test for deviation 4's queued branch): an abort
+    queued inside a MAUI callback ran after a newer generation had started outside it and stopped that generation
+    (settled as AppTookOver). It now runs only if no generation has started on MAUI since it was requested.
+29. **Bounded by construction** (security review): the drain's fallback runs only what is queued when it starts and posts
+    the rest; reports are keyed by element type (watchdog) and by category and curve type (curves), at most 256 per
+    process; the device runner changes motion settings only with `REACTOR_HOST_MOTION=1`, saves them first, and puts
+    back the saved values (not defaults) of what it changed.
+30. **Packaging and the gates**: `Reactor.Analyzers` ships in `Microsoft.UI.Reactor.Maui` (`analyzers/dotnet/cs`), so
+    `REACTOR_ANIM_003` flags an async lambda passed to `WithAnimationAsync` (the shipping gate's headless consumer checks
+    it fires, and that nothing else does); `paired.py --anim` fails a missing row and judges both runs' rows when
+    combining; the direct registry's fling keeps measurement change 4's bounds.
 
 #### 3.12.4 Tests and mutants
 
@@ -4145,7 +4197,7 @@ are all killed.
 
 #### 3.12.6 Devices
 
-`AnimationFixtures.cs`: 21 fixtures (`Animate_Channels`, `Animate_RenderMidTween`, `Transition_EnterExit`,
+`AnimationFixtures.cs`: 20 fixtures in round 1 (`Animate_Channels`, `Animate_RenderMidTween`, `Transition_EnterExit`,
 `Ghost_Isolation`, `Geometry_Presented`, `Transition_TornDown`, `Animation_Cells`, `Animation_ReducedMotion` and
 `Animation_ThemeMidTween` on both registries; `Animate_Interop` and `Animation_Ports` on Controls, where MAUI's own
 calls live). Full suites at `4be707d7` (every fixture that isn't on demand), the simulators with
@@ -4372,13 +4424,14 @@ rebinds each).
 1. **Windows-only steps** (CI): `Reactor.Tests` (the moved types' tests compile on Mac with 0 diagnostics), the WinUI
    selftests, `dotnet build Reactor.slnx -c Release`, the docs topic recompiled by `Reactor.DocPipeline`, and the
    trimmed and NativeAOT WinUI sample publish.
-2. **Premise 8's misses after round 2** (the restated budgets, rule 1):
-   - **The direct registry's fling ceiling on Mac Catalyst and iPad** (the longest frame with enters 9–26 ms over
-     the unanimated one on Mac Catalyst in four runs of four, 34 and 14 ms on iPad in two of two): located in round 3
-     (§3.12.7) as collections landing in burst frames, in both arms; the enter fades add ≤ 1.1 ms to those frames
-     and nothing to allocation. The ceiling as restated compares single maxima and stays failed by this data; whether
-     it should exclude collection frames (or compare the arms' allocation instead) is a measurement decision left
-     open, not taken here.
+2. **Premise 8's misses** (the restated budgets, rule 1):
+   - **The direct registry's fling on iPad.** Under measurement change 4 (frames without a collection; allocation
+     ≤ 1.03×), which the direct registry keeps (deviation 30): its longest frame with enters is 345.6/304.2,
+     344.9/295.7 and 292.8/288.6 ms over three runs (with / ceiling), and its allocation +0.3%, −4.1% and +3.1%. A
+     repeated miss on the ceiling, by 4–49 ms on frames of about 300 ms. It is recorded as bounded by the platform:
+     round 3's timers found at most 1.1 ms of engine work in those frames, and on the Controls registry MAUI's own
+     fade costs as much (deviation 18). There is no like-for-like direct control (`FadeToAsync` takes only Controls
+     views). Mac Catalyst passes (`mac7`).
    - **The Controls rebind's per-host p95 on Mac Catalyst — accepted as bounded by the platform** (orchestrator
      decision, round 3): 89.3 µs against a budget of 84.7 (`mac4`) and 85.7 against 78.1 (`mac6`); the median passes in
      both (54.4 and 11.3 µs against 58.7). What Reactor adds over MAUI's own abort there is F2's handle probes, four
@@ -4389,11 +4442,17 @@ rebinds each).
      simulators rely on those and the headless tests.
 3. **Assistive technology by hand:** VoiceOver and TalkBack were not driven; the proxies (`AccessibilityElementsHidden`,
    `ImportantForAccessibility`) are checked on every device.
-4. **The analyzers in the MAUI package.** `REACTOR_ANIM_003` matches the MAUI `AnimationScope`, but
-   `Microsoft.UI.Reactor.Maui` ships no analyzers.
+4. **The analyzers' wording on MAUI.** They ship in the MAUI package now (deviation 30); `REACTOR_ANIM_003`'s message
+   still says WinUI's scope is `[ThreadStatic]`, where MAUI's flows with the execution context (deviation 2): the
+   advice holds, the reason given is WinUI's.
 5. **MAUI issues to file** (§3.10), plus deviation 12's hijack of a later same-key animation by an orphaned tweener.
 6. **The fling's gates on iPad are platform-bounded** (§3.12.7, round 5): MAUI's own `FadeToAsync` on the same
    cells costs as much or more than Reactor's enter, and the gates now follow it (deviation 18). Mac Catalyst hasn't
    run the plain-MAUI arm (`mac7` passed under change 4).
-7. **§3.10's questions stand.** As built, a returning-key replacement doesn't take accessibility focus (the platform
-   decides). The watchdog's grace and R-1's eight drains are covered headless only; no device fixture provokes them.
+7. **§3.10's questions.** Deviation 16 answers one: a Controls channel MAUI stopped ticking is landed by the watchdog
+   when its value proves ownership. The rest stand: as built, a returning-key replacement doesn't take accessibility
+   focus (the platform decides); the watchdog's grace and R-1's eight drains are covered headless only (their deadline
+   and cap are now asserted exactly), and no device fixture provokes them.
+8. **Deferred from the pr-review alternatives:** one re-armable watchdog timer per channel (today a `Task.Delay` per
+   start): it saves a few allocations per start, not per tick, and re-arming must keep deviation 10's guarantee that a
+   pending timer holds no view; left for a later change.

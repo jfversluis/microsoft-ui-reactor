@@ -149,7 +149,8 @@ Conventions for contributors:
   capped at 3 s). Reactor drives them with MAUI's animation manager under MAUI's handle names, so
   `FadeToAsync` and friends through a ref interoperate, and follows the platform's reduced motion. The
   package's global usings gain the aliases `Curve`, `Transition`, `Edge`, `AnimateProperty` and
-  `AnimationScope`.
+  `AnimationScope`. The package now ships Reactor's analyzers, so `REACTOR_ANIM_003` flags an async lambda
+  passed to `WithAnimationAsync`.
   Built with `Reactor.Maui.slnx` and tested in `.github/workflows/maui.yml`, including a
   device tier that runs on the real platform controls. Apart from the animation types' move to the
   shared core (below), it doesn't change the WinUI packages.
