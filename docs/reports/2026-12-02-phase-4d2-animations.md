@@ -70,7 +70,7 @@ The one WinUI change is that `Curve`, `Transition` and the related records move 
 - **Direct fling on iPad:** the longest frame without a garbage collection misses the ceiling. Round 3's instrumentation found ≤ 1.1 ms of engine work in those frames; they are where collections land, in both arms.
 - **Controls per-host p95 on Mac:** this one now passes after the F2 probe filter (74.8 vs 84.1 µs).
 
-**CI `/perf` (WinUI):** see the gate comment.
+**CI `/perf` (WinUI):** on `da2128e6` ([run 46852655541](https://github.com/jfversluis/microsoft-ui-reactor/actions/runs/46852655541)) every time metric is within noise. Allocation per render is +0.4% (under 1%). Avg Memory is +0.6% to +1.0%: that is the stack-level working-set item already tracked from 4c-4, not specific to this phase.
 
 ## Review
 
@@ -103,7 +103,9 @@ The one WinUI change is that `Curve`, `Transition` and the related records move 
   
   Claude added a deadline for the enter placeholder.
 - **Round 2 (`66528535`):** Claude approved. gpt found V7: a marshaled no-op retimed another scope.
-- **Final (`da2128e6`):** see the PR gate comment.
+- **Final (`da2128e6`):** gpt: "fixed, approve" (305 tests including the probes). Claude correctness: 0 findings.
+- **CI on `b87c7e5b`:** all green. The Windows jobs (WinUI unit tests, selftests, Release build) cover the moved types.
+  - **Mac Catalyst device job:** the GitHub macOS runner image turns Reduce Motion on, and `defaults write` doesn't change what UIKit reports at runtime, so the animation fixtures skip there, each with that reason. They run and pass on the CI iOS simulator, where motion is on, and on all four local devices.
 
 All findings were fixed failing-first, each with a mutant.
 
@@ -117,7 +119,8 @@ All findings were fixed failing-first, each with a mutant.
 
 ## Open issues and follow-ups
 
-- **Windows-only checks** for the moved types: WinUI unit tests, selftests, the `Reactor.slnx` Release build, the docs recompile, and AOT. These run in CI on Windows; see the gate comment.
+- **Windows checks:** the WinUI unit tests, selftests and Release build passed in CI. WinUI AOT and the docs recompile weren't separately run; the docs template's snippet path was updated, and the compiled output is unchanged.
+- **Mac Catalyst CI:** animation fixtures skip because the runner has Reduce Motion on; turning it off for the app process is a follow-up.
 - **Not automated:** real VoiceOver and TalkBack.
 - **To file in dotnet/maui** (§3.10, pending approval):
   - a start inside the final callback is orphaned;
