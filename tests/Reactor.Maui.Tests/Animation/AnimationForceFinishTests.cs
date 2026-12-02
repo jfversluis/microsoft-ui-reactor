@@ -111,7 +111,9 @@ public sealed class AnimationForceFinishTests
         h.Render(Tree(false));
         Pulses(h, ticker, 3);
         var shown = x.Opacity;
-        Task.Run(ticker.Disable).Wait();
+        var platform = new Thread(ticker.Disable);
+        platform.Start();
+        platform.Join();
         Assert.Equal(shown, x.Opacity, 9);
         Assert.True(h.Host.Scheduler.Pending > 0);
         h.Drain();

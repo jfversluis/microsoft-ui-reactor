@@ -3745,7 +3745,7 @@ action).
 
 | Fixture | Oracle |
 |---|---|
-| `Animate_Channels` | per channel: C3's oracles (a), (b) and (c); monotonic for an ease; end = declared |
+| `Animate_Channels` | per channel: C3's oracles (a), (b) and (c); monotonic for an ease; end = declared. As built, (c) tolerates max(1, 10%) of the checked frames not showing the latest write at offset 0 or 1 (a frame sampled across a Core Animation commit); its positive controls require ≥ 5 checked frames and a working model read |
 | `Animate_RenderMidTween` | 10 renders: 0 attempted writes and 0 mapper invocations on the channel; presentation changes continue |
 | `Animate_Interop` | S7–S9 with real `FadeToAsync`; `CancelAnimations` |
 | `Transition_EnterExit` | enter at the first and a later mount: C3's (a), (b) and (c); exit in each list layout: siblings keep their frames, 1 native remove at finalization, cleanup after the exit; a mixed-root ghost's natives each released once (F1) |
@@ -3907,7 +3907,9 @@ Then:
 | Round 3 | `61bc2142`, `916d600a` | C18 and `Animate_Channels`' tick-form oracle; the direct fling located; B accepted |
 | Round 4 | `875a6791`, `23dea912`, `696e1efb` | Deviation 16 (the watchdog's ownership by value); measurement change 4 |
 | Round 5 | `7aca00e5` | The plain-MAUI fade control; measurement change 5 |
-| Round 6 | `3325a665`, `b4b1ad71`, `4f61cff7`, `c2f837bf`, `08a7433e` | The pr-review fixes (deviations 19–30), tests, docs and alternatives |
+| Round 6 | `3325a665`, `b4b1ad71`, `4f61cff7`, `c2f837bf`, `08a7433e`, `0e97e264` | The pr-review fixes (deviations 19–30), tests, docs and alternatives |
+| Round 6 | `bc777b9b`, `ae3636a6` | Android's off-thread force-finish (deviation 31), its tests and the mutant rerun |
+| Round 6 | this commit | The Release-clean force-finish tests; §3.12's round-6 devices, `mac8` and open items |
 
 #### 3.12.2 The API as built
 
@@ -4321,6 +4323,22 @@ simulators with `REACTOR_HOST_MOTION=1`:
   If it recurs, the view lands at the watchdog's deadline (3 s for the fixture's 1500 ms tween), after the fixture's
   300 ms read, which would still flag it.
 
+**Round 6** (the pr-review fixes) split `Animation_Cells` into `Animation_Cells` and `Animation_CellsReuse` (22
+animation fixtures; each skips with a reason when a sub-case can't be reached), gave the fixtures positive controls,
+and added a mid-exit leg to `Animation_ReducedMotion`. That leg found deviation 31 on Android. Full suites at
+`ae3636a6`, every device with `REACTOR_HOST_MOTION=1` (now opt-in in `run.sh`, restoring the host's own values):
+
+| Device | Fixtures | Passed | Skipped | Failed |
+|---|---|---|---|---|
+| Mac Catalyst | 321 | 293 | 28 | 0 |
+| iPhone simulator `FBB64EA5` | 321 | 292 | 29 | 0 |
+| iPad simulator `222A93E8` | 321 | 302 | 19 | 0 |
+| Android emulator-5560 | 321 | 301 | 20 | 0 |
+
+The shipping gate after round 6 (the analyzers packed into the MAUI package): headless 4 checks, 0 failures, and
+`REACTOR_ANIM_003` is the only Reactor diagnostic in the consumer (its `AnalyzerProbe.cs`, 2 hits); Mac Catalyst Debug
+12 checks and NativeAOT 10 checks (Hot Reload skipped), 0 failures, 0 IL warnings.
+
 #### 3.12.7 Performance (premise 8)
 
 Measured with `REACTOR_BENCH_MODE=anim` (`AnimBench.cs`, Release) and gated by `paired.py --anim` against the budgets
@@ -4454,6 +4472,15 @@ tree passes on Android** (`paired.py --combine`: the control missed only in run 
 were not run (orchestrator decision): their premise rests on Mac Catalyst and Android, which bracket them (the fastest
 and the slowest device), and on the headless engine tests, which run the same code.
 
+**Round 6 on Mac Catalyst** (`mac8`, at `ae3636a6`, after deviation 26's probe filter): every per-tick, fling and
+unanimated-rebind row passes, and so do both registries' rebind rows: the Controls per-animated-host p95 is 74.8 µs
+against 84.1 (item B, accepted in round 3, is now met), the median −40.7 against 48.0. One row misses: the direct
+retirement's median, 534 µs per cell over the idle arm (133 µs per host against 48.0), with a noisy calibration that
+run (the identical render arms 5484 and 4218 µs). `mac7` passed it, so under rule 1 it is a single miss;
+`paired.py --combine` on `mac7` and `mac8` passes every row (mac7's rebind misses are single misses too). The fling
+passes on both registries with the plain-MAUI fade arm present (Controls ceiling 51.5 ms, longest 46.5; direct keeps
+change 4's bound, 60.4 ms, longest 50.0; allocation 1.036 against the fade's 1.049 + 0.03, direct 0.979).
+
 On the simulators the cell legs are not resolvable at the budgets' scale: a cell's rebind costs 5–6 ms there with
 ±2 ms of variation between arms that do the same work. Headless, on MAUI's real Tweener, Reactor's own rebind with four
 tweens in flight costs ≈ 5 µs more per cell than without (Controls 23 against 18 µs; direct 38 against 34 µs, 200
@@ -4473,10 +4500,14 @@ rebinds each).
      fade costs as much (deviation 18). There is no like-for-like direct control (`FadeToAsync` takes only Controls
      views). Mac Catalyst passes (`mac7`).
    - **The Controls rebind's per-host p95 on Mac Catalyst — accepted as bounded by the platform** (orchestrator
-     decision, round 3): 89.3 µs against a budget of 84.7 (`mac4`) and 85.7 against 78.1 (`mac6`); the median passes in
-     both (54.4 and 11.3 µs against 58.7). What Reactor adds over MAUI's own abort there is F2's handle probes, four
-     per retained host while anything runs, each allocating MAUI's `AnimatableKey` and `WeakReference`; MAUI has no
-     allocation-free way to ask whether a handle runs (`AnimationIsRunning` builds the same key).
+     decision, round 3), **and met since round 6** (`mac8`: 74.8 µs against 84.1, after deviation 26 probes only the
+     declared or set channels). Before it: 89.3 µs against a budget of 84.7 (`mac4`) and 85.7 against 78.1
+     (`mac6`); the median passed in both (54.4 and 11.3 µs against 58.7). What Reactor added over MAUI's own abort
+     there was F2's handle probes, four per retained host while anything ran, each allocating MAUI's `AnimatableKey`
+     and `WeakReference`; MAUI has no allocation-free way to ask whether a handle runs (`AnimationIsRunning` builds
+     the same key), so the filter skips the probe instead.
+   - **The direct retirement's median on Mac Catalyst** (`mac8`): a single miss under rule 1 (`mac7` passed it) on a
+     run whose identical calibration arms differed by 30%.
    - The simulators' cell legs, which don't resolve differences at the budgets' scale.
    - The unanimated-tree premise against the 4d-1 head passes on Mac Catalyst and Android (two paired runs each); the
      simulators rely on those and the headless tests.
@@ -4487,8 +4518,8 @@ rebinds each).
    advice holds, the reason given is WinUI's.
 5. **MAUI issues to file** (§3.10), plus deviation 12's hijack of a later same-key animation by an orphaned tweener.
 6. **The fling's gates on iPad are platform-bounded** (§3.12.7, round 5): MAUI's own `FadeToAsync` on the same
-   cells costs as much or more than Reactor's enter, and the gates now follow it (deviation 18). Mac Catalyst hasn't
-   run the plain-MAUI arm (`mac7` passed under change 4).
+   cells costs as much or more than Reactor's enter, and the gates now follow it (deviation 18). Mac Catalyst passes
+   with the plain-MAUI arm (`mac8`).
 7. **§3.10's questions.** Deviation 16 answers one: a Controls channel MAUI stopped ticking is landed by the watchdog
    when its value proves ownership. The rest stand: as built, a returning-key replacement doesn't take accessibility
    focus (the platform decides); the watchdog's grace and R-1's eight drains are covered headless only (their deadline
