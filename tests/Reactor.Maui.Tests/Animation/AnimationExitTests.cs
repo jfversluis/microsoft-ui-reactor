@@ -167,6 +167,33 @@ public sealed class AnimationExitTests
         Assert.Equal(1, Leaver.Cleanups);
     }
 
+    // S3: a declared change in the middle of an enter retargets it — the enter keeps its ownership and, with nothing else
+    // resolving a curve (no .Animate, no scope), its own curve; it moves on from where the enter is.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AChangeMidEnter_RetargetsTheEnter_WithItsOwnCurve_FromWhereItIs(bool direct)
+    {
+        using var h = new AnimationHarness(direct);
+        Element Tree(double opacity) => VStack(Label("x").AutomationId("x").Opacity(opacity).Transition(Transition.Fade, Curve.Linear(320)));
+        h.Render(Tree(1));
+        var x = h.Find<IView>("x");
+        h.Run(160);
+        var enter = h.Current(x, AnimChannel.Opacity)!;
+        Assert.Equal(TweenOwner.Enter, enter.Owner);
+        var shown = x.Opacity;
+        Assert.InRange(shown, 0.3, 0.7);
+        h.Render(Tree(0.2));
+        var retarget = h.Current(x, AnimChannel.Opacity)!;
+        Assert.NotSame(enter, retarget);
+        Assert.Equal(SettleReason.Superseded, enter.Reason);
+        Assert.Equal(TweenOwner.Enter, retarget.Owner);
+        Assert.Equal(320u, retarget.Curve.LengthMs);
+        Assert.Equal(shown, retarget.From.X, 9);
+        h.Run(336);
+        Assert.Equal(0.2, x.Opacity, 9);
+    }
+
     [Fact]
     public void ANodeWithoutExitSides_IsRemovedAtOnce()
     {
@@ -557,7 +584,7 @@ public sealed class AnimationExitTests
         Leaver.Reset();
         using var h = new AnimationHarness();
         var completions = new List<(OperationKind Kind, int Entries, int Unsettled)>();
-        Microsoft.UI.Reactor.Hosting.ReactorRoot.OperationCompleted = op => completions.Add((op.Kind, op.Entries.Count, op.Unsettled));
+        Microsoft.UI.Reactor.Hosting.ReactorRoot.OperationCompleted = op => completions.Add((op.Kind, op.Registered, op.Unsettled));
         try
         {
             var compound = Transition.Fade + Transition.Slide(Edge.Left) + Transition.Scale(0.5f);

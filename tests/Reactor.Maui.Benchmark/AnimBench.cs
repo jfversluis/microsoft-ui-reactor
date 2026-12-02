@@ -295,10 +295,16 @@ internal static class AnimBench
     private const int Animated = 4;
     private const int CellRounds = 60;
 
-    /// <summary>A 12-host cell: 4 labels declaring an opacity (with .Animate in animated cells), the rest plain.</summary>
-    private static Element Cell(string item, bool animated, double opacity) => VStack(
+    private static readonly Curve Tweening = Curve.Linear(5000);
+
+    // A zero duration writes at once: the idle arms keep the same .Animate configuration as the in-flight arm, so the
+    // arms differ only in whether tweens run (pr-review).
+    private static readonly Curve AtOnce = Curve.Linear(0);
+
+    /// <summary>A 12-host cell: 4 labels declaring an opacity (with .Animate(curve) in animated cells), the rest plain.</summary>
+    private static Element Cell(string item, Curve? curve, double opacity) => VStack(
         [.. Enumerable.Range(0, CellHosts - 1).Select(i => i < Animated
-            ? animated ? (Element)Label($"{item} {i}").Opacity(opacity).Animate(Curve.Linear(5000)) : Label($"{item} {i}").Opacity(opacity)
+            ? curve is not null ? (Element)Label($"{item} {i}").Opacity(opacity).Animate(curve) : Label($"{item} {i}").Opacity(opacity)
             : Label($"{item} {i}"))]);
 
     /// <summary>
@@ -318,12 +324,14 @@ internal static class AnimBench
             // out and written alike in each. (Measurement fixes: a first version yielded instead of waiting in the arms without
             // tweens, and a second rendered the change only in the in-flight arm; on Mac Catalyst a text change on a laid-out
             // label costs about three times more, and on Android the extra render made the in-flight arm the faster one.)
-            root.Render(Cell("a", animated, 1));
+            var config = animated ? Tweening : null;
+            root.Render(Cell("a", config, 1));
             if (round == 0) await Task.Delay(200);
-            root.Render(Cell("a", inflight, 0.2));
+            var second = inflight ? Tweening : animated ? AtOnce : null;
+            root.Render(Cell("a", second, 0.2));
             await Task.Delay(100);
-            // B's declared opacity equals A's, so the rebind's own work is the same in every arm but the tweens.
-            var next = Cell("b", animated, 0.2);
+            // B's declared opacity and configuration equal A's, so the rebind's own work is the same in every arm but the tweens.
+            var next = Cell("b", second, 0.2);
             var start = Stopwatch.GetTimestamp();
             switch (arm)
             {

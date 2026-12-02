@@ -25,7 +25,8 @@ public static partial class Fixtures
         .. AnimVariants.Select(v => new Fixture($"Ghost_Isolation [{v}]", c => GhostIsolation(c, v), 90)),
         .. AnimVariants.Select(v => new Fixture($"Geometry_Presented [{v}]", c => GeometryPresented(c, v), 90)),
         .. AnimVariants.Select(v => new Fixture($"Transition_TornDown [{v}]", c => TransitionTornDown(c, v), 90)),
-        .. AnimVariants.Select(v => new Fixture($"Animation_Cells [{v}]", c => AnimationCells(c, v), 120)),
+        .. AnimVariants.Select(v => new Fixture($"Animation_Cells [{v}]", c => AnimationCells(c, v, reuse: false), 120)),
+        .. AnimVariants.Select(v => new Fixture($"Animation_CellsReuse [{v}]", c => AnimationCells(c, v, reuse: true), 120)),
         .. AnimVariants.Select(v => new Fixture($"Animation_ReducedMotion [{v}]", c => AnimationReducedMotion(c, v), 90)),
         .. AnimVariants.Select(v => new Fixture($"Animation_ThemeMidTween [{v}]", c => AnimationThemeMidTween(c, v), 90)),
         new("Animation_Ports [controls]", AnimationPorts, 90),
@@ -122,6 +123,8 @@ public static partial class Fixtures
                 log.Add($"{channel}: start turn: ticker {(tickerWasRunning ? "running" : "idle")}, fires {turnFires}, TickCount64 +{turnTicks} ms, writes [{string.Join(", ", turnWrites.Select(v => v.ToString("0.####")))}]");
                 log.Add($"{channel}: motion {(probe.Ticker.SystemEnabled ? "on" : "OFF")}; model at the end of the turn {model:0.###} (from {rest}); first moving frame {firstMove} value {frames[firstMove].V:0.###}; " +
                     $"monotonic {monotonic}; (c) {checkedFrames} frames, mismatches offset 0: {mismatch[0]}, offset 1: {mismatch[1]}; writes {writes.Count}; changes {changes}; end {end:0.###}");
+                Check(!double.IsNaN(model), $"{channel}: positive control: the model read works for a later commit");
+                Check(checkedFrames >= 5, $"{channel} (c): positive control: {checkedFrames} frames were checked against the writes");
                 Check(!snapped, $"{channel} (a): the first frame that moved shows the target: the change snapped");
                 // (b) in C3's tick form: the start writes from, and the model holds the latest value written in the turn. On
                 // Android the ticker's first fire runs inside the start (ValueAnimator.start updates synchronously), and
@@ -179,6 +182,7 @@ public static partial class Fixtures
                 var at = AnimClock.Ms;
                 await Task.Delay(300);
                 var changesAfter = s.Frames.Where(f => f.WallMs >= at).Zip(s.Frames.Where(f => f.WallMs >= at).Skip(1)).Count(p => Math.Abs(p.First.Values[0] - p.Second.Values[0]) > 1e-6);
+                var mappedAfter = mapped;
                 // Positive control: a changed target is written (the handler's attempted write).
                 opacity = 0.5;
                 c.Render(Tree());
@@ -188,6 +192,7 @@ public static partial class Fixtures
                 Equal(0, mappedDuring, "mapper invocations on the channel during ten equal renders");
                 Check(changesAfter >= 3, "the tween kept moving after the renders");
                 Check(controlWrites >= 1, "positive control: a changed target is an attempted write");
+                Check(mappedAfter > mappedDuring, $"positive control: the mapper hook counts the tween's own writes ({mappedAfter - mappedDuring} in 300 ms)");
             }
             finally
             {
@@ -618,18 +623,18 @@ public static partial class Fixtures
     /// C10: no tween survives a cell's rebind; an equal-target rebind shows B's declared values, also after app-only
     /// animations through the cell's view, mid-animation and after completion (F2).
     /// </summary>
-    private static async Task AnimationCells(FixtureContext c, string variant)
+    // Default cells remount per item (a keyed tree: retirement); ReuseItemTrees rebinds the same views (§3.4.6). One
+    // fixture per mode, so a mode this platform can't reach skips on its own (pr-review).
+    private static async Task AnimationCells(FixtureContext c, string variant, bool reuse)
     {
         var log = new List<string>();
         try
         {
-            // Default cells remount per item (a keyed tree: retirement); ReuseItemTrees rebinds the same views (§3.4.6).
-            foreach (var reuse in new[] { false, true })
-                await AnimationCellsMode(c, variant, reuse, log);
+            await AnimationCellsMode(c, variant, reuse, log);
         }
         finally
         {
-            AnimDump($"Animation_Cells [{variant}]", log);
+            AnimDump($"Animation_Cells{(reuse ? "Reuse" : "")} [{variant}]", log);
         }
     }
 
@@ -680,10 +685,9 @@ public static partial class Fixtures
         if (moved == 0 && reuse)
         {
             // Programmatic scrolls didn't recycle a kept cell here; the default mode's run checked retirement on device.
-            log.Add($"[{mode}] no realized view was recycled by the scrolls on this platform; nothing to check in this mode");
             c.Unmount();
             await c.Settle(200);
-            return;
+            throw new SkipException("programmatic scrolls recycled no realized view on this platform: nothing to check in ReuseItemTrees mode");
         }
         Check(moved > 0, $"[{mode}] positive control: the scroll retired or rebound a view that had been realized");
         Check(wrong.Count == 0, $"[{mode}] a tween survived a retirement or rebind: {string.Join(", ", wrong)}");
@@ -695,6 +699,7 @@ public static partial class Fixtures
             dim = false;
             c.Render(Tree());
             await c.Settle(3200);
+            var reached = 0;
             foreach (var completed in new[] { false, true })
             {
                 cv.ScrollTo(0, position: ScrollToPosition.Start, animate: false);
@@ -719,6 +724,13 @@ public static partial class Fixtures
                 log.Add($"[{mode}] app-only FadeToAsync/TranslateToAsync on {views.Count} cell views, {(completed ? "completed" : "mid-animation")} ({shownBefore}), then scrolled: {rebound.Count} rebound, not at B's values: [{string.Join(", ", wrongViews)}]; tasks done {tasks.Count(t => t.IsCompleted)}/{tasks.Count}");
                 Check(rebound.Count > 0, $"[{mode}] positive control: the list rebound at least one animated view to another item");
                 Check(wrongViews.Count == 0, $"[{mode}] rebound views don't show B's declared values (1/0): {string.Join(", ", wrongViews)}");
+                reached++;
+            }
+            if (reached == 0)
+            {
+                c.Unmount();
+                await c.Settle(200);
+                throw new SkipException("no view was rebound directly from one item to another on this platform: F2's app-only case isn't reachable here (its headless tests cover RenderRebind)");
             }
         }
         c.Unmount();

@@ -394,10 +394,9 @@ public sealed class AnimationPresentationTests
             a.Render(Opacity(0, Curve.Linear(160)));
             a.Manager.Ticker.SystemEnabled = true;
             a.Drain();
-            Assert.False(TaskCompleted());
             b.Render(Opacity(0, Curve.Linear(160)));
         });
-        bool TaskCompleted() => false;
+        // Had A's settlement inside the action completed the batch, it would be complete here, with B's tween pending.
         Assert.False(task.IsCompleted);
         a.Run(96);
         Assert.False(task.IsCompleted);

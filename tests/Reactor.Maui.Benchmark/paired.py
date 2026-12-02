@@ -288,6 +288,13 @@ def summarize_look(path):
     return "\n".join(lines) + "\n", ok
 
 
+EXPECTED_ANIM_ROWS = (
+    [f"tick/{n}/{arm}" for n in (1, 10, 100, 300) for arm in ("controls", "direct")]
+    + [f"fling/{r}/{m}" for r in ("controls", "direct") for m in ("long-frames", "longest", "allocation")]
+    + [f"cell/{r}/{op}/{m}" for r in ("controls", "direct") for op in ("rebind", "retire") for m in ("per-cell", "per-host")]
+    + [f"cell/{r}/unanimated-rebind" for r in ("controls", "direct")])
+
+
 def summarize_anim(path):
     """Spec 071 §3.8 premise 8's animation budgets (see the module docstring), from one anim-mode run. Writes the rows
     beside the run (.gate.json) for --combine; a row's effect is how far its worst measure sits over its budget."""
@@ -335,7 +342,9 @@ def summarize_anim(path):
     maui_ratio = controls_maui["allocatedKb"] / controls_none["allocatedKb"] if controls_maui and controls_none else None
     for registry in ("controls", "direct"):
         none, enter = legs["fling"].get(f"{registry}/none"), legs["fling"].get(f"{registry}/enter")
-        maui = legs["fling"].get(f"{registry}/mauifade")
+        # The plain-MAUI control's cells are Controls labels, so it bounds the Controls registry only; the direct registry
+        # keeps change 4's bounds (its own arm without fades, 1.03x allocation) — pr-review.
+        maui = legs["fling"].get(f"{registry}/mauifade") if registry == "controls" else None
         if none is None or enter is None:
             continue
         extra = (enter["longFrames"] - none["longFrames"]) / 3
@@ -347,7 +356,7 @@ def summarize_anim(path):
         ratio = None
         if "allocatedKb" in none and "allocatedKb" in enter and none["allocatedKb"] > 0:
             ratio = enter["allocatedKb"] / none["allocatedKb"]
-            passed &= row(f"fling/{registry}/allocation", (ratio, maui_ratio + 0.03 if maui_ratio is not None else 1.03))
+            passed &= row(f"fling/{registry}/allocation", (ratio, maui_ratio + 0.03 if maui_ratio is not None and registry == "controls" else 1.03))
         gc = f"{none.get('gcFrameMs', 'n/a')}; {enter.get('gcFrameMs', 'n/a')}" if clean else "not recorded"
         alloc = f"{none['allocatedKb']:.0f}, {enter['allocatedKb']:.0f} ({ratio:.3f})" if ratio is not None else "not recorded"
         lines.append(f"| {registry} | {none['longFrames']:.0f} | {enter['longFrames']:.0f} | {extra:.2f} | {longest_none:.1f} ({none['maxFrameMs']:.1f}) | "
@@ -396,6 +405,12 @@ def summarize_anim(path):
         effect = rebind["p50"] / render["p50"] - 1
         passed = row(f"cell/{registry}/unanimated-rebind", (1 + effect, 1 + tolerance))
         lines.append(f"| {registry} | {render['p50']:.0f} | {render2['p50']:.0f} | {rebind['p50']:.0f} | {100 * effect:+.1f}% | {100 * tolerance:.1f}% | {'✅' if passed else '❌'} |")
+    # Every expected row must be there: a leg that didn't run (a truncated run) fails rather than passing by omission.
+    present = {r["metric"] for r in rows}
+    for metric in EXPECTED_ANIM_ROWS:
+        if metric not in present:
+            rows.append(dict(metric=metric, effect=float("inf"), passes=False, baselineVsBaseline=True))
+            lines.append(f"- **missing:** {metric}")
     ok = all(r["passes"] for r in rows)
     lines += ["", f"**Premise 8 (animations): {'passes' if ok else 'FAILS'}.** Two runs combine under rule 1 with --combine on their .gate.json.", ""]
     Path(path).with_suffix(".gate.json").write_text(json.dumps(dict(rows=rows, gatePasses=ok), indent=1))
@@ -407,11 +422,15 @@ def combine(first, second):
     baseline-vs-baseline control. The positive control must fail the gate in each run."""
     a, b = json.loads(Path(first).read_text()), json.loads(Path(second).read_text())
     second_rows = {r["metric"]: r for r in b["rows"]}
+    first_rows = {r["metric"]: r for r in a["rows"]}
+    missing = dict(effect=float("inf"), passes=False, baselineVsBaseline=True)
     lines = [f"# Rule 1: {Path(first).name} and {Path(second).name}", "",
              "| metric | run 1 | run 2 | candidate | B vs B (run 1, run 2) | verdict |", "|---|---|---|---|---|---|"]
     ok = True
-    for r in a["rows"]:
-        r2 = second_rows[r["metric"]]
+    # A metric either run lacks (a truncated run) counts as a miss in that run.
+    for metric in list(first_rows) + [m for m in second_rows if m not in first_rows]:
+        r = first_rows.get(metric) or dict(missing, metric=metric)
+        r2 = second_rows.get(metric) or dict(missing, metric=metric)
         if r["passes"] and r2["passes"] and r["baselineVsBaseline"] and r2["baselineVsBaseline"]:
             continue
         candidate_fails = not r["passes"] and not r2["passes"]

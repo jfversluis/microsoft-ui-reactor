@@ -122,7 +122,6 @@ public sealed partial class ReactorRoot
     private int _animDepth;
     private bool _rebindPending;
     private long _animationEpoch;
-    private long _exitOrder;
     private readonly List<ExitGhost> _ghosts = [];
 
     /// <summary>The binding epoch (§3.4.6): a rebind moves it on, and every callback from before is stale.</summary>
@@ -228,10 +227,8 @@ public sealed partial class ReactorRoot
         {
             foreach (var contribution in operation.Contributions) contribution.OperationCompleted();
             if (operation.Ghost is { } ghost) FinalizeGhost(ghost, fromAncestor: false);
-            // G1: a completed manifest is let go. A surviving channel's settled tween would otherwise reach, through its
-            // operation, every sibling the commit animated, removed nodes and their views included.
-            foreach (var entry in operation.Entries) entry.Operation = null;
-            operation.Entries.Clear();
+            // G1: a completed operation lets go of what it held. A surviving channel's settled tween still points at it, so
+            // it keeps no entries (a count only) and drops its waiters and ghost here; nothing reaches removed siblings.
             operation.Contributions.Clear();
             operation.Ghost = null;
         });
@@ -241,7 +238,7 @@ public sealed partial class ReactorRoot
     {
         if (operation is null) return;
         tween.Operation = operation;
-        operation.Entries.Add(tween);
+        operation.Registered++;
         operation.Unsettled++;
     }
 
@@ -356,7 +353,6 @@ public sealed partial class ReactorRoot
                     direct.ClearPresented(channel, remap: false);
                     // D4: one axis cleared while the other keeps its value: nothing more animates.
                 }
-                if (state is not null) { state.Phase = TweenPhase.Idle; state.Owner = TweenOwner.None; }
                 continue;
             }
 
@@ -419,8 +415,6 @@ public sealed partial class ReactorRoot
         var state = tween.State;
         state.Current = tween;
         state.Generation = tween.Id;
-        state.Phase = TweenPhase.Starting;
-        state.Owner = tween.Owner;
         if (AnimationDriver.InCallback)
         {
             // R-1: no start from inside a MAUI callback (C17 (a)). The start value shows now, in this turn (a Controls
@@ -488,7 +482,6 @@ public sealed partial class ReactorRoot
         }
         if (!tween.Settled)
         {
-            state.Phase = TweenPhase.Running;
             // The timer holds the generation only through a ticket its settlement clears, so a torn-down view isn't kept
             // alive until the deadline.
             var ticket = tween.Watchdog = new WatchdogTicket(this, tween);
@@ -612,7 +605,6 @@ public sealed partial class ReactorRoot
     private void Fail(Tween tween, Exception error, bool inWrite)
     {
         if (tween.Settled) return;
-        tween.FailedInWrite = inWrite;
         Settle(tween, SettleReason.Failed);
         if (!inWrite && !tween.Host.Node.Unmounted && tween.IsCurrent) WriteGuarded(tween, tween.To);
         Enqueue(() =>
@@ -657,15 +649,11 @@ public sealed partial class ReactorRoot
             switch (tween.Reason)
             {
                 case SettleReason.Completed or SettleReason.ReducedMotion or SettleReason.Failed or SettleReason.Teardown:
-                    state.Phase = TweenPhase.Idle;
-                    state.Owner = TweenOwner.None;
                     // P3: completion removes this generation's override; an exit keeps its presentation until detachment (F4).
                     if (native is DirectView direct && tween.Owner != TweenOwner.Exit && tween.Reason != SettleReason.Teardown)
                         direct.ClearPresented(tween.Channel, tween.Id);
                     break;
                 case SettleReason.AppTookOver:
-                    state.Phase = TweenPhase.Held;
-                    state.Owner = TweenOwner.App;
                     break;
             }
         }
@@ -1033,6 +1021,8 @@ public sealed partial class ReactorRoot
         if (_animDepth == 0 || _anim is { Rebind: true } || node.Exiting || node.Unmounted) return null;
         var parentHost = parent.Kind == NodeKind.Host ? parent : NearestHost(node);
         if (parentHost is null || parentHost.Unmounted || parentHost.Handler is not { KeepsList: true }) return null;
+        // Most removals have no exit side anywhere: they allocate nothing.
+        if (!AnyExitSide(node)) return null;
         var hosts = new List<Node>();
         CollectHosts(node, hosts);
         List<Node>? exitRoots = null;
@@ -1043,6 +1033,15 @@ public sealed partial class ReactorRoot
 
     private static RTransition? ExitSide(Node host) =>
         (host.Applied ?? host.Element) is ViewElement { Modifiers.ElementTransition: { } transition } ? transition.GetExitTransition() : null;
+
+    private static bool AnyExitSide(Node node)
+    {
+        if (node.Exiting) return false;
+        if (node.Kind == NodeKind.Host) return !node.Detached && node.Native is not null && ExitSide(node) is not null;
+        foreach (var child in node.Children)
+            if (AnyExitSide(child)) return true;
+        return false;
+    }
 
     private static void CollectHosts(Node node, List<Node> hosts)
     {
@@ -1064,7 +1063,7 @@ public sealed partial class ReactorRoot
     private void BeginExit(Node node, (Node ParentHost, List<Node> Hosts, List<Node> ExitRoots) candidate)
     {
         var ctx = CommitContext!;
-        var ghost = new ExitGhost(node, candidate.ParentHost) { Order = ++_exitOrder };
+        var ghost = new ExitGhost(node, candidate.ParentHost);
         (node.Anim ??= new HostAnimation(node)).Ghost = ghost;
         _ghosts.Add(ghost);
         MarkExiting(node);
@@ -1178,7 +1177,6 @@ public sealed partial class ReactorRoot
         Enqueue(() =>
         {
             if (ghost.Phase != ExitPhase.Exiting || root.Host.Unmounted) return;
-            root.Detached = true;
             root.Host.Detached = true;
             ghost.Ledger.Add(new DetachedNative(root.Host.Native!));
             // One native sync per parent host per drain (E4).

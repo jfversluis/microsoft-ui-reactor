@@ -9,7 +9,7 @@ namespace Microsoft.UI.Reactor.Maui.Animation;
 internal enum AnimChannel { Opacity, Translation, Scale, Rotation }
 
 /// <summary>Who owns a channel's running generation (§3.4.2).</summary>
-internal enum TweenOwner { None, Implicit, Enter, Exit, App }
+internal enum TweenOwner { Implicit, Enter, Exit }
 
 internal enum TweenPhase { Idle, Starting, Running, Held }
 
@@ -65,7 +65,6 @@ internal sealed class Tween
     public bool FinalRan { get; set; }
     public bool InStart { get; set; }
     public bool SettledDuringStart { get; set; }
-    public bool FailedInWrite { get; set; }
 
     /// <summary>The last value written, so an unchanged tick or the repeated final value isn't written again.</summary>
     public ChannelValue? LastWritten { get; set; }
@@ -105,8 +104,15 @@ internal sealed class ChannelState(AnimChannel channel)
 
     /// <summary>The last generation that called MAUI's Animate: a queued abort requested before it doesn't run (deviation 4).</summary>
     public long StartedGeneration { get; set; }
-    public TweenPhase Phase { get; set; }
-    public TweenOwner Owner { get; set; }
+    /// <summary>The channel's phase, derived from its current generation; for tests.</summary>
+    internal TweenPhase Phase => Current switch
+    {
+        null => TweenPhase.Idle,
+        { Settled: false, Animatable: null } => TweenPhase.Starting,
+        { Settled: false } => TweenPhase.Running,
+        { Reason: SettleReason.AppTookOver } => TweenPhase.Held,
+        _ => TweenPhase.Idle,
+    };
 }
 
 /// <summary>
@@ -161,8 +167,10 @@ internal sealed class AnimationOperation(OperationKind kind, ReactorRoot root)
 {
     public OperationKind Kind { get; } = kind;
     public ReactorRoot Root { get; } = root;
-    public List<Tween> Entries { get; } = [];
     public List<AnimationContribution> Contributions { get; } = [];
+
+    /// <summary>How many generations its manifest registered (F3's oracle): a count, so it holds no tween (G1).</summary>
+    public int Registered { get; set; }
     public int Unsettled { get; set; }
     public bool Sealed { get; set; }
     public bool Completed { get; set; }
@@ -183,7 +191,6 @@ internal sealed class ExitGhost(Node node, Node? parentHost)
     public List<ExitRoot> Roots { get; } = [];
     public List<DetachedNative> Ledger { get; } = [];
     public AnimationOperation? Operation { get; set; }
-    public long Order { get; set; }
 }
 
 /// <summary>A native root of a ghost that plays an exit side; detached once its generations have settled (E4).</summary>
@@ -191,7 +198,6 @@ internal sealed class ExitRoot(Node host)
 {
     public Node Host { get; } = host;
     public int Pending { get; set; }
-    public bool Detached { get; set; }
     public bool DetachQueued { get; set; }
 }
 

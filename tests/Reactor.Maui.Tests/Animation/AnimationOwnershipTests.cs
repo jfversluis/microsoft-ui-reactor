@@ -151,13 +151,12 @@ public sealed class AnimationOwnershipTests
         h.Render(Opacity(1, Curve.Linear(160)));
         var x = h.Find<IView>("x");
         h.Writes.Clear();
-        var turn = h.Turn;
         h.Render(Opacity(0.2, Curve.Linear(160)));
         var order = h.Writes.Where(w => ReferenceEquals(w.View, x) && w.Channel == "Opacity").Select(w => w.Source).ToList();
         Assert.Equal(["handler", "driver"], order.Take(2));
         Assert.Equal(1, DriverValues(h, x)[0]);
-        // No turn boundary between them: both ran inside the render.
-        Assert.Equal(turn, h.Turn);
+        // No turn boundary between them: both ran inside the render, and nothing was posted to start it later.
+        Assert.Equal(0, h.Host.Scheduler.Pending);
     }
 
     [Fact]

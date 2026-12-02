@@ -205,7 +205,11 @@ public sealed class AnimationReviewTests
         GC.WaitForPendingFinalizers();
         GC.Collect();
         Assert.False(animated.IsAlive, "the kept view's completed operation retained its removed animated sibling");
-        Assert.Null(h.Current(h.Find<IView>("keep"), AnimChannel.Opacity)!.Operation);
+        // What the kept view's settled tween still reaches: a completed operation holding no waiter, no ghost, no tween.
+        var operation = h.Current(h.Find<IView>("keep"), AnimChannel.Opacity)!.Operation!;
+        Assert.True(operation.Completed);
+        Assert.Empty(operation.Contributions);
+        Assert.Null(operation.Ghost);
     }
 
     // G6: a state change on an unmounted node, inside a scope, commits nothing: its waiter settles, and its curve doesn't
