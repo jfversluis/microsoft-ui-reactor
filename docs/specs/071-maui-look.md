@@ -2793,7 +2793,7 @@ unchanged hosts: +5% Controls, +8% direct); the default benchmark's direct mount
 ## 3. 4d-2: animations
 
 **Status: revision 2, characterized on four devices (§3.1.1, `8bc7eb03`); built, with the deviations, results and
-open items in §3.12 (through round 7, the verification of the pr-review fixes).** Revision 2 applies the round-2 review of revision 1 (reviewed on paper, not
+open items in §3.12 (through round 8, the second verification of the pr-review fixes).** Revision 2 applies the round-2 review of revision 1 (reviewed on paper, not
 kept in the repo) as decisions F1–F9:
 
 | Decision | Topic | Where |
@@ -3918,7 +3918,8 @@ Then:
 | Round 6 | `bc777b9b`, `ae3636a6` | Android's off-thread force-finish (deviation 31), its tests and the mutant rerun |
 | Round 6 | `65d94a16` | The Release-clean force-finish tests; §3.12's round-6 devices, `mac8` and open items |
 | Round 7 | `5f342638`, `bb3ca399`, `30d5d8b4` | The verification fixes V1–V6 and L1 (deviations 32–38), their tests, and the tests for their surviving mutants |
-| Round 7 | this commit | §3.4.8 B6, deviations 32–38, the mutants, round 7's devices; the README's waiting-enter note |
+| Round 7 | `66528535` | §3.4.8 B6, deviations 32–38, the mutants, round 7's devices; the README's waiting-enter note |
+| Round 8 | `06f7c176`, `64e4523d`, this commit | V7 (deviation 39), its tests and mutants |
 
 #### 3.12.2 The API as built
 
@@ -4104,10 +4105,20 @@ mutant:
     the timer reaches the enter only through a ticket cleared when the placeholder goes (as deviation 10), so a pending
     deadline holds no torn-down view.
 
+Round 8, the second verification (Claude approved with no findings; gpt found one), fixed with failing tests first
+(`AnimationVerificationRoundTwoTests`, with gpt's two other probes, which passed) and mutants:
+
+39. **V7: a marshaled setter's capture is released by what it asked for, not by the root's state.** The release
+    checked whether the root had anything dirty or a flush scheduled, so a no-op setter in its own scope, marshaled
+    behind another scope's real change, kept its capture: the real change animated with the no-op scope's curve (1000 ms
+    instead of 80), and the no-op's task waited on it. Each marshaled work item now counts the render requests made
+    while it runs (an accepted `MarkDirty`, an already-dirty node's included; a mark a ghost or an unmounted node
+    rejects is not one) and releases its capture when it made none.
+
 #### 3.12.4 Tests and mutants
 
 **Headless** (`tests/Reactor.Maui.Tests/Animation`, on MAUI's real `Tweener` through a manual `IAnimationManager` and
-ticker, `[Collection(nameof(AnimationState))]`): 288 test cases in 138 methods (round 7 added the verification's probes and their mutants' tests as
+ticker, `[Collection(nameof(AnimationState))]`): 296 test cases in 143 methods (round 8 added `AnimationVerificationRoundTwoTests`, 8 cases; round 7 added the verification's probes and their mutants' tests as
 `AnimationVerificationTests`, 28 cases; round 6 added the reviewers' probes
 as `AnimationReviewTests`, and `AnimationForceFinishTests` on MAUI's real `AnimationManager`) —
 
@@ -4120,11 +4131,11 @@ as `AnimationReviewTests`, and `AnimationForceFinishTests` on MAUI's real `Anima
 | `AnimationMatrixTests` (2, 16 cases) | §3.6's property matrix: each channel on both registries — set, equal render, update, clear; a themed change under the host's own configuration only |
 | `AnimationReadmeTests`, `AnimationSmokeTests` | The README's snippets compiled with the package's global usings and rendered |
 
-Whole suites at the end (round 7, Release): `Reactor.Maui.Tests` 1967/1967 (in round 1, one run of four saw a single `NavigationHostTests`
+Whole suites at the end (round 8, Release): `Reactor.Maui.Tests` 1975/1975 (in round 1, one run of four saw a single `NavigationHostTests`
 failure under heavy machine load; it passed in the other three and in three runs of its class, and touches no animation
 code), `Reactor.Maui.Engine.Tests` 80/80, `test_paired.py` 12/12.
 
-**Mutants.** 135 mutants: round 7's 18 (V1a–L1d, below), and 117 before them, every one rerun at the final engine in round 6 (`08a7433e`, then `bc777b9b` for the last
+**Mutants.** 138 mutants: round 8's 3 (V7a–V7c) and round 7's 18 (V1a–L1d, below), and 117 before them, every one rerun at the final engine in round 6 (`08a7433e`, then `bc777b9b` for the last
 three), each applied to a clean worktree, the tests named for it run, and reverted (`~/.cache/devruns/4d2-mutate.py`):
 **102 killed** (G2 by the test host's stack overflow), the same **13 equivalent or masked** as before, 1 replaced (O18)
 and 1 superseded (RB2). Earlier rounds' counts, for the record: **83 killed, 13 survive as equivalent or masked, 1 replaced** (its
@@ -4197,7 +4208,7 @@ ticket were both found by a test written to kill a surviving mutant or by a devi
 | B4 | complete on the first root to settle | killed | ABatch_OneRootUnmountsBeforeCommitting_WaitsForTheOther |
 | B5 | complete at scope close | killed | ABatch_CompletesAfterItsCommitsTweens_EvenWhenTheNodeWasAlreadyDirty, ABatch_OneRootUnmountsBeforeCommitting_W |
 | B6 | register on the UI thread when the post runs | killed | ABatch_RegisteredFromAnotherThread_BeforeTheScopeCloses_IsWaitedFor |
-| B7 | keep a marshaled capture that dirtied nothing | killed | AMarshaledSetterThatChangesNothing_ReleasesItsCapture |
+| B7 | keep a marshaled capture that dirtied nothing (re-anchored to deviation 39's check in round 8) | killed | AMarshaledSetterThatChangesNothing_ReleasesItsCapture, AMarshaledSetterOnAGhost_CompletesItsScopeWithoutAnUnrelatedCommit |
 | B8 | wait for the successor of a retarget | killed | ABatch_NeverFaults_AndARetargetCompletesIt |
 | K1 | Bézier evaluated as linear | killed | BezierPresets_MatchAHighPrecisionReference |
 | K2 | no X clamp | killed | BezierControlPointsOutsideTheUnitRange_AreClampedAndReported_NonFiniteIsImmediate |
@@ -4276,6 +4287,9 @@ ticket were both found by a test written to kill a surviving mutant or by a devi
 | L1b | the deadline acts on an enter that already started | killed | AWaitingEntersDeadline_AfterTheEnterStarted_ReleasesNothing |
 | L1c | a late enter registers with the completed operation | survived | equivalent: a completed operation ignores later registrations (it can't complete again, and G1 cleared its waiters); clearing it is for clarity |
 | L1d | the deadline's ticket isn't cleared when the placeholder goes | killed | APendingEnterDeadline_KeepsATornDownViewNoLongerAlive |
+| V7a | release only when the whole root has nothing pending (deviation 39) | killed | ANoOpSetter_DoesNotChangeAnAlreadyPendingScopedAnimation (marshaled; its render-thread case is the control, green either way) |
+| V7b | an already-dirty node's mark isn't a request | killed | AMarshaledSetterOnAnAlreadyDirtyNode_KeepsItsCapture |
+| V7c | a rejected mark counts as a request | killed | AMarshaledSetterOnAGhost_CompletesItsScopeWithoutAnUnrelatedCommit |
 
 G1's fix deleted what its mutant changed (an operation no longer lists its entries), so G1 has no mutant: its guard is
 the GC test, which fails on any path that keeps a removed sibling. O15, O15b, O16, O19, the geometry mutant G1, RB1, RB3,
