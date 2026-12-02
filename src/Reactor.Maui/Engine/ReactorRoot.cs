@@ -256,17 +256,24 @@ public sealed partial class ReactorRoot
         }
     }
 
-    internal void MarkDirty(Node node)
+    // The scope is captured on the calling thread, before posting (spec 071 §3.4.8 B2).
+    internal void MarkDirty(Node node) => MarkDirty(node, CaptureAnimationScope());
+
+    private void MarkDirty(Node node, Microsoft.UI.Reactor.Animation.ScopeCapture? capture)
     {
-        // The scope is captured on the calling thread, before posting and before the early returns (spec 071 §3.4.8 B2).
-        CaptureAnimationScope();
         if (!_scheduler.CheckAccess())
         {
-            _scheduler.Post(() => MarkDirty(node));
+            _scheduler.Post(() => MarkDirty(node, capture));
             return;
         }
-        // An exiting node takes no reconciliation (§3.4.5 E2).
-        if (node.Unmounted || node.Dirty || node.Exiting) return;
+        // An unmounted or exiting node takes no reconciliation (§3.4.5 E2): this call's capture is released, so its waiter
+        // doesn't hang and its curve doesn't reach an unrelated later commit (G6). A dirty node's commit is coming.
+        if (node.Unmounted || node.Exiting)
+        {
+            ReleaseCapture(capture);
+            return;
+        }
+        if (node.Dirty) return;
 
         node.Dirty = true;
         _dirty.Add(node);

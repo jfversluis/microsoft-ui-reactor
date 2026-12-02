@@ -167,7 +167,9 @@ internal sealed class Node : ComponentNode, ILiveElement
     // Animations (spec 071 §3). Exiting: the node, or an ancestor, was removed and is playing its exit (§3.4.5 E2): no
     // reconciliation, no input, no passes. Detached: an exiting host's native was taken out of the native tree (E2, E4),
     // so CollectNatives skips it. Anim: the node's channels and, for a ghost, its exit; null until the first animation.
-    public bool Exiting { get => Has(Flag.Exiting); set => Set(Flag.Exiting, value); }
+    // A child root (a realized cell, a slot) under an exiting node is exiting too (G2): its owner's state is read through
+    // ContextParent, so its dirty processing, passes and handler liveness stop with the ghost's, and nothing runs early.
+    public bool Exiting { get => Has(Flag.Exiting) || Root.ContextParent is { Exiting: true }; set => Set(Flag.Exiting, value); }
     public bool Detached { get => Has(Flag.Detached); set => Set(Flag.Detached, value); }
     public Maui.Animation.HostAnimation? Anim { get; set; }
 

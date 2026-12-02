@@ -18,28 +18,63 @@ public sealed partial class ReactorRoot
     private Curve? _pendingCurve;
     private bool _hasPendingCurve;
     private List<AnimationContribution>? _captured;
+    private List<ScopeCapture>? _outstanding;
 
     /// <summary>
     /// Captures the open scopes on the calling thread for this root's next commit (B2): the innermost curve (last writer
-    /// wins) and every waiter on the stack, each registering the root under its own lock before this returns.
+    /// wins) and every waiter on the stack, each registering the root under its own lock before this returns. Returns
+    /// this call's own share (G4): a caller whose work then commits nothing releases exactly that, never another's.
     /// </summary>
-    internal void CaptureAnimationScope()
+    internal ScopeCapture? CaptureAnimationScope()
     {
-        if (AnimationScope.Top is not { } frame) return;
+        if (AnimationScope.Top is not { } frame) return null;
         lock (_captureGate)
         {
+            var capture = new ScopeCapture(frame.Curve);
             _pendingCurve = frame.Curve;
             _hasPendingCurve = true;
             for (var f = frame; f is not null; f = ScopeFrame.Open(f.Outer))
             {
                 if (f.Waiter is not { } waiter) continue;
-                var known = false;
+                AnimationContribution? contribution = null;
                 if (_captured is { } list)
                     foreach (var c in list)
-                        if (ReferenceEquals(c.Waiter, waiter)) { known = true; break; }
-                if (!known) (_captured ??= []).Add(waiter.Capture(this));
+                        if (ReferenceEquals(c.Waiter, waiter)) { contribution = c; break; }
+                if (contribution is null) (_captured ??= []).Add(contribution = waiter.Capture(this));
+                contribution.CaptureRefs++;
+                (capture.Contributions ??= []).Add(contribution);
             }
+            (_outstanding ??= []).Add(capture);
+            return capture;
         }
+    }
+
+    /// <summary>
+    /// Releases a capture whose work committed nothing (G4, G6): its contributions settle once no other outstanding
+    /// capture holds them, and the pending curve falls back to the latest outstanding capture's, or none.
+    /// </summary>
+    private void ReleaseCapture(ScopeCapture? capture)
+    {
+        if (capture is null) return;
+        List<AnimationContribution>? settle = null;
+        lock (_captureGate)
+        {
+            if (capture.Done) return;
+            capture.Done = true;
+            _outstanding?.Remove(capture);
+            if (capture.Contributions is { } contributions)
+                foreach (var contribution in contributions)
+                    if (--contribution.CaptureRefs == 0)
+                    {
+                        _captured?.Remove(contribution);
+                        (settle ??= []).Add(contribution);
+                    }
+            if (_captured is { Count: 0 }) _captured = null;
+            if (_outstanding is { Count: > 0 } rest) _pendingCurve = rest[^1].Curve;
+            else (_pendingCurve, _hasPendingCurve) = (null, false);
+        }
+        if (settle is not null)
+            foreach (var contribution in settle) contribution.SettleNow();
     }
 
     /// <summary>
@@ -51,7 +86,7 @@ public sealed partial class ReactorRoot
     private bool EnqueueHookWork(Action work)
     {
         if (AnimationScope.Top is null) return _owner.Enqueue(work);
-        CaptureAnimationScope();
+        var capture = CaptureAnimationScope();
         var posted = _owner.Enqueue(() =>
         {
             try
@@ -60,10 +95,10 @@ public sealed partial class ReactorRoot
             }
             finally
             {
-                if (_dirty.Count == 0 && !_flushScheduled) SettleCaptured();
+                if (_dirty.Count == 0 && !_flushScheduled) ReleaseCapture(capture);
             }
         });
-        if (!posted) SettleCaptured();
+        if (!posted) ReleaseCapture(capture);
         return posted;
     }
 
@@ -78,6 +113,9 @@ public sealed partial class ReactorRoot
         public List<AnimationOperation>? Operations;
         public List<PendingEnter>? Enters;
         public List<(Node Host, int Live)>? Retained;
+
+        /// <summary>The contributions are the owner root's commit's (G3): that commit registers them, not this one.</summary>
+        public bool InheritedContributions;
     }
 
     private CommitAnimations? _anim;
@@ -103,10 +141,19 @@ public sealed partial class ReactorRoot
         {
             (ambient, hasAmbient, contributions) = (_pendingCurve, _hasPendingCurve, _captured);
             (_pendingCurve, _hasPendingCurve, _captured) = (null, false, null);
+            ConsumeOutstanding();
+        }
+        // G3: a child root (a realized cell) rendering inside its owner's commit is part of that commit: it takes the
+        // owner's curve and waiters, unless it has its own or rebinds.
+        var inherited = false;
+        if (!hasAmbient && contributions is null && !_rebindPending
+            && ContextParent?.Root is { _animDepth: > 0, _anim: { Rebind: false } owner } && (owner.Ambient is not null || owner.Contributions is not null))
+        {
+            (ambient, hasAmbient, contributions, inherited) = (owner.Ambient, owner.Ambient is not null, owner.Contributions, owner.Contributions is not null);
         }
         // A commit with nothing ambient, nothing waiting and no rebind allocates its context only if it animates.
         if (!hasAmbient && contributions is null && !_rebindPending) return;
-        _anim = new CommitAnimations { Ambient = ambient, Contributions = contributions, Rebind = _rebindPending };
+        _anim = new CommitAnimations { Ambient = ambient, Contributions = contributions, Rebind = _rebindPending, InheritedContributions = inherited };
     }
 
     private CommitAnimations? CommitContext => _animDepth > 0 ? _anim ??= new CommitAnimations() : null;
@@ -129,7 +176,7 @@ public sealed partial class ReactorRoot
             {
                 if (ctx.Operations is { } operations)
                     foreach (var operation in operations) Seal(operation);
-                if (ctx.Contributions is { } contributions)
+                if (ctx.Contributions is { } contributions && !ctx.InheritedContributions)
                     foreach (var contribution in contributions) contribution.Register();
             }
         }
@@ -181,6 +228,12 @@ public sealed partial class ReactorRoot
         {
             foreach (var contribution in operation.Contributions) contribution.OperationCompleted();
             if (operation.Ghost is { } ghost) FinalizeGhost(ghost, fromAncestor: false);
+            // G1: a completed manifest is let go. A surviving channel's settled tween would otherwise reach, through its
+            // operation, every sibling the commit animated, removed nodes and their views included.
+            foreach (var entry in operation.Entries) entry.Operation = null;
+            operation.Entries.Clear();
+            operation.Contributions.Clear();
+            operation.Ghost = null;
         });
     }
 
@@ -763,6 +816,7 @@ public sealed partial class ReactorRoot
     private static void TeardownTweens(Node node)
     {
         if (node.Anim is not { } host) return;
+        if (host.WaitingEnter is { } waiting) node.Root.ReleaseEnterPlaceholder(waiting);
         host.WaitingEnter = null;
         foreach (var tween in host.Running().ToArray())
         {
@@ -831,6 +885,10 @@ public sealed partial class ReactorRoot
         }
         if (!AnimationDriver.HasHandler(native))
         {
+            // G5: the enter is still to come, so its operation (and any waiter on it) stays open until it starts or is
+            // abandoned (teardown, exit, rebind).
+            enter.Operation!.Unsettled++;
+            enter.Placeholder = true;
             host.WaitingEnter = enter;
             HookHandler(host);
             return;
@@ -850,8 +908,18 @@ public sealed partial class ReactorRoot
             Register(enter.Operation, tween);
             tweens.Add(tween);
         }
+        ReleaseEnterPlaceholder(enter);
         foreach (var tween in tweens) StartTween(tween);
         Seal(enter.Operation!);
+    }
+
+    /// <summary>A waiting enter started or was abandoned: its operation no longer waits for it (G5).</summary>
+    private void ReleaseEnterPlaceholder(PendingEnter enter)
+    {
+        if (!enter.Placeholder || enter.Operation is not { } operation) return;
+        enter.Placeholder = false;
+        operation.Unsettled--;
+        TryComplete(operation);
     }
 
     private void WriteRest(Node node, AnimChannel channel, ChannelValue rest)
@@ -871,7 +939,11 @@ public sealed partial class ReactorRoot
             host.WaitingEnter = null;
             Enqueue(() =>
             {
-                if (host.Node.Unmounted || host.Node.Exiting) return;
+                if (host.Node.Unmounted || host.Node.Exiting)
+                {
+                    ReleaseEnterPlaceholder(enter);
+                    return;
+                }
                 var starts = new List<(AnimChannel, ChannelValue, ChannelValue)>();
                 CollectTransition(enter.Enter, isEnter: true, ModifiersOf(host.Node.Applied), starts);
                 StartEnterGenerations(enter, starts, CurveFunctions.Compile(enter.Curve));
@@ -1227,6 +1299,7 @@ public sealed partial class ReactorRoot
                 var live = 0;
                 if (node.Anim is { } host)
                 {
+                    if (host.WaitingEnter is { } waiting) ReleaseEnterPlaceholder(waiting);
                     host.WaitingEnter = null;
                     foreach (var tween in host.Running().ToArray())
                     {
@@ -1305,6 +1378,14 @@ public sealed partial class ReactorRoot
         _ghosts.Clear();
     }
 
+    /// <summary>A commit (or an unmount) took every outstanding capture: a later release of one of them does nothing.</summary>
+    private void ConsumeOutstanding()
+    {
+        if (_outstanding is null) return;
+        foreach (var capture in _outstanding) capture.Done = true;
+        _outstanding = null;
+    }
+
     /// <summary>Settles captured contributions at once: the root unmounted before committing (B4).</summary>
     private void SettleCaptured()
     {
@@ -1315,6 +1396,7 @@ public sealed partial class ReactorRoot
             _captured = null;
             _pendingCurve = null;
             _hasPendingCurve = false;
+            ConsumeOutstanding();
         }
         if (captured is null) return;
         foreach (var contribution in captured) contribution.SettleNow();

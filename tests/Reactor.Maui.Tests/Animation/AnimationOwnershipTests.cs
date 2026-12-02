@@ -544,16 +544,18 @@ public sealed class AnimationOwnershipTests
         var x = (VisualElement)h.Find<IView>("x");
         h.Render(Opacity(0, Curve.Linear(160)));
         var tween = h.Current(x, AnimChannel.Opacity)!;
+        var operation = tween.Operation!;
         h.Run(176);
         Assert.Equal(SettleReason.Completed, tween.Reason);
-        Assert.Equal(0, tween.Operation!.Unsettled);
+        Assert.Equal(0, operation.Unsettled);
+        Assert.True(operation.Completed);
         // MAUI invokes finished again for the same generation (C17 (a)'s double invocation), simulated.
         var finished = typeof(Microsoft.UI.Reactor.Hosting.ReactorRoot).GetMethod("Finished", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
         tween.Aborting = SettleReason.Cancelled;
         finished.Invoke(h.Host.Root, [tween]);
         h.Drain();
         Assert.Equal(SettleReason.Completed, tween.Reason);
-        Assert.Equal(0, tween.Operation!.Unsettled);
+        Assert.Equal(0, operation.Unsettled);
     }
 
     /// <summary>

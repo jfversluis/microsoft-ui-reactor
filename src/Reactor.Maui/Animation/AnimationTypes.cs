@@ -207,6 +207,9 @@ internal sealed class PendingEnter(Node host, Microsoft.UI.Reactor.Animation.Tra
     public Curve Curve { get; } = curve;
     public AnimationOperation? Operation { get; set; }
     public List<AnimationContribution>? Contributions { get; set; }
+
+    /// <summary>Waiting for the handler, it holds its operation open (G5).</summary>
+    public bool Placeholder { get; set; }
 }
 
 /// <summary>What a pending watchdog timer reaches: nothing once its generation settled, so it keeps no view alive.</summary>

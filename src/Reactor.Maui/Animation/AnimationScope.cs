@@ -152,6 +152,9 @@ internal sealed class AnimationContribution(AnimationWaiter waiter, ReactorRoot 
     public AnimationWaiter Waiter { get; } = waiter;
     public ReactorRoot Root { get; } = root;
     public ContributionState State { get; set; }
+
+    /// <summary>The outstanding captures holding it, under the root's capture lock (G4).</summary>
+    public int CaptureRefs { get; set; }
     private int _open;
 
     /// <summary>The commit registered an operation with this contribution.</summary>
@@ -188,4 +191,14 @@ internal sealed class AnimationContribution(AnimationWaiter waiter, ReactorRoot 
 
     /// <summary>Settles at once: the root unmounted, or its commit failed before starting anything.</summary>
     public void SettleNow() => Waiter.Settled(this);
+}
+
+/// <summary>One call's capture of the open scopes for a root's next commit (G4): its curve and the contributions it holds.</summary>
+internal sealed class ScopeCapture(Curve? curve)
+{
+    public Curve? Curve { get; } = curve;
+    public List<AnimationContribution>? Contributions { get; set; }
+
+    /// <summary>Released, or taken by a commit or an unmount; guarded by the root's capture lock.</summary>
+    public bool Done { get; set; }
 }
