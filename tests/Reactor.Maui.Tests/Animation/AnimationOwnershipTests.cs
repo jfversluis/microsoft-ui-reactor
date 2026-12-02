@@ -34,6 +34,9 @@ public sealed class AnimationOwnershipTests
         return VStack(curve is null ? label : label.Animate(curve, properties));
     }
 
+    // A view Reactor animates (configured, here for scale only), where S9 applies to every channel's change.
+    private static readonly Curve Configured = Curve.Linear(160);
+
     private static List<double> DriverValues(AnimationHarness h, object view, string channel = "Opacity") =>
         [.. h.Writes.Where(w => ReferenceEquals(w.View, view) && w.Channel == channel && w.Source == "driver").Select(w => w.Value)];
 
@@ -494,11 +497,11 @@ public sealed class AnimationOwnershipTests
     {
         using var h = new AnimationHarness();
         h.CountAborts();
-        h.Render(Opacity(1));
+        h.Render(Opacity(1, Configured, AnimateProperty.Scale));
         var x = h.Find<IView>("x");
-        for (var i = 0; i < 5; i++) h.Render(Opacity(1));
+        for (var i = 0; i < 5; i++) h.Render(Opacity(1, Configured, AnimateProperty.Scale));
         Assert.Empty(h.Aborts);
-        h.Render(Opacity(0.5));
+        h.Render(Opacity(0.5, Configured, AnimateProperty.Scale));
         Assert.Single(h.Aborts, a => ReferenceEquals(a.Target, x) && a.Channel == AnimChannel.Opacity);
     }
 
@@ -506,21 +509,42 @@ public sealed class AnimationOwnershipTests
     public void S9_ADeclaredChange_StopsAnAppAnimation_AndItsValueStays()
     {
         using var h = new AnimationHarness();
-        h.Render(Opacity(1));
+        h.Render(Opacity(1, Configured, AnimateProperty.Scale));
         var x = (VisualElement)h.Find<IView>("x");
         var app = h.AppFade(x, 0, 1000);
         h.Run(300);
-        h.Render(Opacity(0.5));
+        h.Render(Opacity(0.5, Configured, AnimateProperty.Scale));
         Assert.True(app.IsCompleted);
         h.Run(1000);
         Assert.Equal(0.5, x.Opacity, 9);
+    }
+
+    // S9's scope (pr-review): a view Reactor doesn't animate keeps 4d-1's behaviour. Its render is posted, so a state
+    // change followed in the same turn by the app's own fade must leave the fade running.
+    [Fact]
+    public async Task S9_APlainViewsDeclaredChange_LeavesAnAppFadeStartedInTheSameTurn()
+    {
+        using var h = new AnimationHarness();
+        h.Render(Component<Animated>());
+        Animated.SetConfigured!(false);
+        h.Drain();
+        var x = (VisualElement)h.Find<IView>("x");
+        Animated.SetOpacity!(0);
+        var fade = h.AppFade(x, 0, 500);
+        h.Drain();
+        Assert.False(fade.IsCompleted);
+        Assert.True(x.AnimationIsRunning("FadeToAsync"));
+        h.Run(520);
+        Assert.True(fade.IsCompletedSuccessfully);
+        Assert.False(await fade);
+        Assert.Equal(0, x.Opacity, 9);
     }
 
     [Fact]
     public void R4_AnAppThatRestartsOnceWhenCancelled_EndsAfterMauisSecondPass()
     {
         using var h = new AnimationHarness();
-        h.Render(Opacity(1));
+        h.Render(Opacity(1, Configured, AnimateProperty.Scale));
         var x = (VisualElement)h.Find<IView>("x");
         var restarted = 0;
         void Start() => h.AppAnimate(x, "FadeToAsync", v => x.Opacity = 1 - v, 1000, (_, cancelled) =>
@@ -529,7 +553,7 @@ public sealed class AnimationOwnershipTests
         });
         Start();
         h.Run(100);
-        h.Render(Opacity(0.5));
+        h.Render(Opacity(0.5, Configured, AnimateProperty.Scale));
         // Two cancellations: the original's (which restarted once) and the restart's, in MAUI's second pass.
         Assert.Equal(2, restarted);
         h.Run(1100);

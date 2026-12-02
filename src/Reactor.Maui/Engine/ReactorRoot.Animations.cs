@@ -340,8 +340,13 @@ public sealed partial class ReactorRoot
             if (compiled is { Immediate: true }) compiled = null;
 
             if (running is not null) running.Aborting = compiled is null ? SettleReason.Cancelled : SettleReason.Superseded;
-            // S9: before the write, whatever runs under the channel's handle is aborted (an app animation too).
-            if (native is VisualElement element) AbortHandle(element, channel, compiled is null ? node : null);
+            // S9: before the write, whatever runs under the channel's handle is aborted (an app animation too) — on a host
+            // Reactor animates: one with animation state, an animation configuration or a transition, or a change that
+            // animates now. A plain view's declared change leaves an app animation alone, as before animations (4d-1): its
+            // render is posted, so an app fade started in the same turn as the state change would otherwise be lost.
+            if (native is VisualElement element && (compiled is not null || host is not null || p?.AnimationConfig is not null
+                    || n?.AnimationConfig is not null || p?.ElementTransition is not null || n?.ElementTransition is not null))
+                AbortHandle(element, channel, compiled is null ? node : null);
             else if (running?.Animatable is { } animatable) AbortHandle(animatable, channel);
 
             if (compiled is null)
@@ -1033,6 +1038,8 @@ public sealed partial class ReactorRoot
 
     private static void CollectHosts(Node node, List<Node> hosts)
     {
+        // C3: a host already exiting belongs to its own ghost (E10): it finishes there, or with its ancestor (E6).
+        if (node.Exiting) return;
         if (node.Kind == NodeKind.Host)
         {
             if (!node.Detached) hosts.Add(node);
@@ -1309,17 +1316,29 @@ public sealed partial class ReactorRoot
                         if (tween.Animatable is { } animatable && node.Native is DirectView) AbortHandle(animatable, tween.Channel);
                     }
                 }
-                // Animations the app started through a ref leave no Reactor trace: all four handles are aborted, unless the
-                // view's manager is idle. Every MAUI animation under a handle starts its manager's ticker (Tweener.Start,
-                // AnimateKinetic), which the manager stops only once nothing is left: an idle ticker means none is running.
-                if (node.Native is VisualElement element && AnimationDriver.ManagerFor(element) is not { Ticker.IsRunning: false })
+                // Animations the app started through a ref leave no Reactor trace, so a channel's handle is aborted wherever
+                // one can run: the channel is declared, or its property holds a local value (MAUI's tweens write their start
+                // synchronously). The manager's ticker can't tell: on Android it can stop with animations still listed (C4).
+                if (node.Native is VisualElement element)
+                {
+                    var declared = ModifiersOf(node.Applied ?? node.Element);
                     foreach (var channel in Channels)
-                        if (AbortHandle(element, channel)) live |= 1 << (int)channel;
+                        if (MayRunAppAnimation(element, declared, channel) && AbortHandle(element, channel)) live |= 1 << (int)channel;
+                }
                 retained.Add((node, live));
             }
             foreach (var child in node.Children) Walk(child);
         }
     }
+
+    private static bool MayRunAppAnimation(VisualElement element, ViewModifiers? declared, AnimChannel channel) => channel switch
+    {
+        AnimChannel.Opacity => declared?.Opacity is not null || element.IsSet(VisualElement.OpacityProperty),
+        AnimChannel.Translation => declared?.TranslationX is not null || declared?.TranslationY is not null
+            || element.IsSet(VisualElement.TranslationXProperty) || element.IsSet(VisualElement.TranslationYProperty),
+        AnimChannel.Scale => declared?.Scale is not null || element.IsSet(VisualElement.ScaleProperty),
+        _ => declared?.Rotation is not null || element.IsSet(VisualElement.RotationProperty),
+    };
 
     /// <summary>
     /// F2: every retained host shows B's four channels after a rebind. A channel something was animating (<paramref name="live"/>:

@@ -151,34 +151,55 @@ public sealed class AnimationPresentationTests
         }
     }
 
-    // F2's cost: the handles are probed for app animations only while the view's manager has something running.
+    // F2's cost: a channel's handle is probed for an app animation only where one can run — the channel is declared, or
+    // its property holds a local value (MAUI's tweens write their start synchronously, so a running app animation has one).
     [Fact]
-    public void ARebind_ProbesNoHandle_WhileTheManagerIsIdle_AndEveryHandleWhileAnythingRuns()
+    public void ARebind_ProbesOnlyChannelsThatAreDeclaredOrSet()
     {
         using var h = new AnimationHarness();
-        Element Cell(string item) => VStack(Label(item).AutomationId("x"), Label(item + " b").AutomationId("y"));
+        Element Cell(string item) => VStack(Label(item).AutomationId("x").Opacity(0.5), Label(item + " b").AutomationId("y"));
         h.Render(Cell("a"));
-        var y = (VisualElement)h.Find<IView>("y");
-        var probed = new List<object>();
-        AnimationDriver.Aborted = (view, _) => probed.Add(view);
+        var (x, y) = ((VisualElement)h.Find<IView>("x"), (VisualElement)h.Find<IView>("y"));
+        var probed = new List<(object View, AnimChannel Channel)>();
+        AnimationDriver.Aborted = (view, channel) => probed.Add((view, channel));
         try
         {
-            Assert.False(h.Manager.Ticker.IsRunning);
             Rebind(h, Cell("b"));
-            Assert.Empty(probed);
-            // Positive control: an app animation on one view keeps the manager's ticker running, and then every retained
-            // Controls host (the stack and both labels) has its four handles probed.
+            Assert.Equal([(x, AnimChannel.Opacity)], probed);
+            // Positive control: an app animation on an undeclared channel sets it, and then it is probed (and stopped).
+            probed.Clear();
             _ = h.AppFade(y, 0.2, 1000);
             h.Run(100);
             Rebind(h, Cell("c"));
-            Assert.Equal(3 * 4, probed.Count);
-            Assert.Equal(3, probed.Distinct().Count());
+            Assert.Equal([(x, AnimChannel.Opacity), (y, AnimChannel.Opacity)], probed);
             Assert.Equal(1, y.Opacity);
         }
         finally
         {
             AnimationDriver.Aborted = null;
         }
+    }
+
+    // C4: on Android MAUI's ticker can stop with animations still in its manager's list (motion switched off and on);
+    // MAUI's next start restarts it, and an app animation left there would resume over the rebound item.
+    [Fact]
+    public void AnAppAnimationOnAStoppedTicker_IsStillStoppedByARebind()
+    {
+        using var h = new AnimationHarness();
+        Element Cell(string item) => VStack(Label(item).AutomationId("x"));
+        h.Render(Cell("a"));
+        var x = (VisualElement)h.Find<IView>("x");
+        _ = h.AppFade(x, 0, 1000);
+        h.Run(200);
+        var stopped = x.Opacity;
+        Assert.InRange(stopped, 0.1, 0.9);
+        h.Manager.Ticker.Stop();
+        Rebind(h, Cell("b"));
+        Assert.False(x.AnimationIsRunning("FadeToAsync"));
+        Assert.Equal(1, x.Opacity);
+        h.Manager.Ticker.Start();
+        h.Run(300);
+        Assert.Equal(1, x.Opacity);
     }
 
     [Fact]

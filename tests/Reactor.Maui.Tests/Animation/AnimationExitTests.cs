@@ -134,6 +134,39 @@ public sealed class AnimationExitTests
         Assert.Equal(0, h.Host.Root.GhostCount);
     }
 
+    // C3: removing a wrapper while one of its children is already exiting leaves that ghost to its own exit (E10: it is
+    // owned already); the wrapper's exit doesn't supersede it or count its settlement.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void RemovingAWrapper_LetsAnAlreadyExitingChildFinishItsOwnExit(bool direct)
+    {
+        Leaver.Reset();
+        using var h = new AnimationHarness(direct);
+        var showX2 = true;
+        Element Group2() => Group(Fading("x1", 320), showX2 ? Fading("x2", 320) : null);
+        h.Render(Parent(true, Group2));
+        h.Run(336);
+        var x2 = h.Find<IView>("x2");
+        showX2 = false;
+        Leaver.Bump!();
+        h.Drain();
+        Assert.Contains(x2, h.FindAll());
+        h.Run(160);
+        var half = x2.Opacity;
+        Assert.True(half is > 0.3 and < 0.7, $"x2 at {half} after 160 ms of its own exit; ghosts {h.Host.Root.GhostCount}");
+        h.Render(Parent(false, Group2));
+        h.Run(32);
+        Assert.Contains(x2, h.FindAll());
+        Assert.True(x2.Opacity < half && x2.Opacity > 0.2, $"the half-faded ghost jumped to {x2.Opacity}");
+        h.Run(160);
+        Assert.DoesNotContain(x2, h.FindAll());
+        Assert.Contains(h.Find<IView>("x1"), h.FindAll());
+        h.Run(160);
+        Assert.Equal(0, h.Host.Root.GhostCount);
+        Assert.Equal(1, Leaver.Cleanups);
+    }
+
     [Fact]
     public void ANodeWithoutExitSides_IsRemovedAtOnce()
     {

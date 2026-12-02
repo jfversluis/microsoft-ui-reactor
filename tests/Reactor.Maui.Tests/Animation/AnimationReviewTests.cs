@@ -247,4 +247,24 @@ public sealed class AnimationReviewTests
         h.Render(Tree(false, 0));
         Assert.Equal(160u, h.Current(h.Find<IView>("y"), AnimChannel.Opacity)!.Curve.LengthMs);
     }
+
+    // G5's other half: a waiting enter that is abandoned (its view unmounted, or its cell rebound) releases its waiter.
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public void AnAbandonedWaitingEnter_ReleasesItsWaiter(bool direct, bool rebind)
+    {
+        using var h = new AnimationHarness(direct);
+        AnimationDriver.ManagerOverride = null;
+        var done = AnimationScope.WithAnimationAsync(Curve.Linear(160), () =>
+            h.Render(VStack(Label("x").AutomationId("x").Transition(Transition.Fade, Curve.Linear(160)))));
+        h.Drain();
+        Assert.False(done.IsCompleted);
+        if (rebind) h.Host.Root.RenderRebind(VStack(Label("y").AutomationId("x").Transition(Transition.Fade, Curve.Linear(160))));
+        else h.Render(VStack());
+        h.Drain();
+        Assert.True(done.IsCompletedSuccessfully, "an abandoned waiting enter kept its waiter open");
+    }
 }
