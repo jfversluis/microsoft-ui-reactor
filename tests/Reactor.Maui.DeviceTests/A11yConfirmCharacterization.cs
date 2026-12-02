@@ -116,8 +116,8 @@ public static partial class Fixtures
                     if (s_b4On && v is IView iv && iv.AutomationId == "b4") mapped.Add($"{key}→{A11yPlatform.ReadFlags(iv)}");
                 });
             }
-#endif
             s_b4On = true;
+#endif
             c.Unmount(keepWindowPage: true);
             c.Show(VStack(8, Label("anchor"), Image(A11yImageSource()).Size(24, 24).AutomationId("b4")).Padding(20).AutomationId("root"), A11yRegistry(variant));
             var image = await Loaded<IView>(c, "b4");
@@ -154,12 +154,16 @@ public static partial class Fixtures
         }
         finally
         {
+#if IOS || MACCATALYST
             s_b4On = false;
+#endif
             A11yDump($"B4 image hiding [{variant}]", log);
         }
     }
 
+#if IOS || MACCATALYST
     private static bool s_b4On;
+#endif
 
     private static string A11yImageState(IView view)
     {

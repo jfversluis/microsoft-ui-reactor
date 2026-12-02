@@ -94,8 +94,14 @@ internal static class Inclusion
         TimePickerHandler.Mapper, SearchBarHandler.Mapper, RadioButtonHandler.Mapper, ShapeViewHandler.Mapper,
         GraphicsViewHandler.Mapper, RefreshViewHandler.Mapper, SwipeViewHandler.Mapper, IndicatorViewHandler.Mapper,
         WebViewHandler.Mapper, DirectLabelHandler.DirectMapper,
+        // The items handlers Reactor's lists get: MAUI's second generation on Apple platforms, the first elsewhere.
+#if IOS || MACCATALYST
+        Microsoft.Maui.Controls.Handlers.Items2.CollectionViewHandler2.Mapper,
+        Microsoft.Maui.Controls.Handlers.Items2.CarouselViewHandler2.Mapper,
+#else
         Microsoft.Maui.Controls.Handlers.Items.CollectionViewHandler.Mapper,
         Microsoft.Maui.Controls.Handlers.Items.CarouselViewHandler.Mapper,
+#endif
     ];
 
     private static void Seam(IViewHandler handler, IView view, Action<IElementHandler, IElement>? previous)

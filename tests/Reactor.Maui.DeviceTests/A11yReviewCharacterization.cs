@@ -483,12 +483,12 @@ public static partial class Fixtures
 
     // ── A11: FD4's traversal (R4) ────────────────────────────────────────
 
+    private static readonly List<string> s_walkTrace = [];
+
     /// <summary>
     /// The prototype walk: every node under <paramref name="start"/> in the visual tree (handlerless nodes included),
     /// never pruned; each native view with MatchParent gets its nearest native ancestor's attribute.
     /// </summary>
-    private static readonly List<string> s_walkTrace = [];
-
     private static int A11yWalk(IVisualTreeElement start)
     {
         var writes = 0;

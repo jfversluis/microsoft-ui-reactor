@@ -349,7 +349,7 @@ public static class A11yPlatform
         using var info = v.CreateAccessibilityNodeInfo();
         if (info is null) return "<no node info>";
         var collection = info.GetCollectionInfo() is { } ci ? $"collection {ci.RowCount}x{ci.ColumnCount}" : "no collection";
-        var actions = info.ActionList.Select(a => a.Id switch
+        var actions = (info.ActionList ?? []).Select(a => a.Id switch
         {
             0x10 => "click",
             0x1000 => "scrollForward",

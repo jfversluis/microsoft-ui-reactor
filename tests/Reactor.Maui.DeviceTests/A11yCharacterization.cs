@@ -340,7 +340,7 @@ public static partial class Fixtures
             // native view to match): their native direction from Controls' effective direction, then MAUI's propagation.
             if (variant == "direct")
             {
-                var anchored = c.FindAll<View>(v => v.Parent is Microsoft.UI.Reactor.Maui.Direct.DirectView || v.Parent?.GetType().Name == "ReactorBridge").ToList();
+                var anchored = c.FindAll<View>(v => (object?)v.Parent is Microsoft.UI.Reactor.Maui.Direct.DirectView || v.Parent?.GetType().Name == "ReactorBridge").ToList();
                 foreach (var v in anchored)
                     A11yPlatform.PrototypeDirection(v, (((IVisualElementController)v).EffectiveFlowDirection & EffectiveFlowDirection.RightToLeft) != 0 ? FlowDirection.RightToLeft : FlowDirection.LeftToRight);
                 await c.Settle(400);
