@@ -28,7 +28,45 @@ public static partial class Fixtures
         new("ZIndex_Bridged", ZIndexBridgedGate, 120),
         new("Lifecycle_RTL", LifecycleRtl, 120),
         .. Renderers.Select(r => new Fixture($"Gestures_Real [{r.Name}]", c => GesturesReal(c, r.Create()), 120)),
+        .. Renderers.Select(r => new Fixture($"Host_Tree [{r.Name}]", c => HostTree(c, r.Create(), r.Name), 120)),
     ];
+
+    /// <summary>
+    /// Gate premise 8 (A16 through Reactor): the host's own accessibility tree (uiautomator on Android, XCUITest on the
+    /// iOS simulators) for a plain label, an <c>.AccessibilityHidden()</c> label, an <c>.ExcludedWithChildren()</c>
+    /// layout and a label whose <c>.AutomationName</c> is set and then cleared. The dumps are saved by the host; each is
+    /// logged as <c>HOST-TREE &lt;registry&gt; &lt;state&gt; &lt;id&gt;</c> for the host-side check
+    /// (<c>host-tree-check.py</c>), which asserts the plain text present (the positive control), the hidden text and the
+    /// excluded child absent, and the name present before the clear and gone after it.
+    /// </summary>
+    private static async Task HostTree(FixtureContext c, ElementHandlerRegistry registry, string name)
+    {
+        if (!OperatingSystem.IsAndroid() && !A11yPlatform.HostGestures)
+            throw new SkipException("needs the host's tree: run.sh on Android, or host-gestures.py with REACTOR_HOST_GESTURES=1 on an iOS simulator");
+        Element Tree(string? automationName) => VStack(8,
+            Label("ht plain text").AutomationId("ht-plain"),
+            Label("ht hidden text").AccessibilityHidden().AutomationId("ht-hidden"),
+            VStack(Label("ht excluded child")).ExcludedWithChildren().AutomationId("ht-excluded"),
+            Label("ht cleared text").AutomationName(automationName).AutomationId("ht-cleared")).Padding(20).AutomationId("ht-root");
+        try
+        {
+            await A11yPlatform.EnableAccessibilityRuntime();
+            c.Show(Tree("ht described name"), registry);
+            await Loaded<IView>(c, "ht-cleared");
+            await c.Settle(300);
+            await A11yHostDump(c, $"{name} set");
+            Console.WriteLine($"HOST-TREE {name} set {s_dumps}");
+            c.Render(Tree(null));
+            await c.Drain();
+            await c.Settle(300);
+            await A11yHostDump(c, $"{name} cleared");
+            Console.WriteLine($"HOST-TREE {name} cleared {s_dumps}");
+        }
+        finally
+        {
+            c.Unmount();
+        }
+    }
 
     // ── Flow direction ─────────────────────────────────────────────────────
 
@@ -138,6 +176,22 @@ public static partial class Fixtures
         return string.Join(", ", cells.GroupBy(A11ySide).OrderBy(g => g.Key).Select(g => $"{g.Key} ×{g.Count()}"));
     }
 
+    /// <summary>
+    /// Mac Catalyst: a list's cells are released after its unmount, by the GC; until then a cell's content can still be
+    /// laid out, and when its cell's managed peer is already queued for finalization MAUI's safe-area walk can't marshal
+    /// the cell (spec 071 §4.12, a pre-existing race the gate's timing exposed). Collect them here, not in the next fixture.
+    /// </summary>
+    private static async Task LetCellsGo(FixtureContext c)
+    {
+        await c.Settle(300);
+        for (var i = 0; i < 2; i++)
+        {
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+        }
+        await c.Settle(300);
+    }
+
     private static bool OnScreen(IView view)
     {
 #if IOS || MACCATALYST
@@ -206,6 +260,7 @@ public static partial class Fixtures
         {
             A11yDump("Flow_Walk", log);
             c.Unmount();
+            await LetCellsGo(c);
         }
     }
 
@@ -813,6 +868,8 @@ public static partial class Fixtures
     /// first). Android: real touch events (directions, the threshold, a rotated view, pan totals after Running updates).
     /// Apple: the recognizer driver, dispatch only; real touches where the host drives them.
     /// </summary>
+    private static bool s_hostDragged;
+
     private static async Task GesturesReal(FixtureContext c, ElementHandlerRegistry registry)
     {
         var log = new List<string>();
@@ -853,6 +910,29 @@ public static partial class Fixtures
                 var rotated = await Drag("rt", 200, 0);
                 log.Add($"{dir}: rotated 90°, right 200 → [{string.Join(", ", rotated)}]");
                 Check(rotated.Contains(apple ? "rt:Down" : "rt:Right"), $"{dir}: a rotated view's swipe ({(apple ? "Apple rotates it" : "Android doesn't")}): [{string.Join(", ", rotated)}]");
+                if (A11yPlatform.HostGestures)
+                {
+                    // Real touches from the host (XCUITest): recognition, direction and translation, not just dispatch.
+                    async Task<List<string>> Real(string id, double dx)
+                    {
+                        events.Clear();
+                        A11yPlatform.HostDrag(c.ById<IView>(id), dx, 300);
+                        var clock = System.Diagnostics.Stopwatch.StartNew();
+                        // The host's first drag also starts its XCUITest session (WebDriverAgent), which takes up to a minute.
+                        var limit = s_hostDragged ? 8000 : 90000;
+                        while (clock.ElapsedMilliseconds < limit && (events.Count == 0 || clock.ElapsedMilliseconds < 1800)) await Task.Delay(50);
+                        s_hostDragged |= events.Count > 0;
+                        return [.. events];
+                    }
+                    var realRight = await Real("sw", 200);
+                    var realLeft = await Real("sw", -200);
+                    var realPan = await Real("pn", 150);
+                    log.Add($"{dir}: real drags: right 200 → [{string.Join(", ", realRight)}]; left 200 → [{string.Join(", ", realLeft)}]; pan 150 → [{string.Join(", ", realPan)}]");
+                    Check(realRight.Contains("sw:Right") && realLeft.Contains("sw:Left"), $"{dir}: real swipes report their physical directions");
+                    var running = realPan.Where(e => e.StartsWith("pn:Running:", StringComparison.Ordinal) && e != "pn:Running:0:0").ToList();
+                    Check(running.Count > 0, $"{dir}: the real pan reports a non-zero Running update (positive control): [{string.Join(", ", realPan)}]");
+                    Check(running.Select(e => double.Parse(e.Split(':')[2], System.Globalization.CultureInfo.InvariantCulture)).Max() > 50, $"{dir}: the real pan's translation is physical (positive x)");
+                }
                 if (!apple)
                 {
                     var down = await Drag("sw", 0, 150);
