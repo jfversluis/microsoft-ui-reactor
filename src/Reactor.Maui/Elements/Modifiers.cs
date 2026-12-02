@@ -99,7 +99,7 @@ public static class ViewElementExtensions
 
     /// <summary>
     /// Plays the transition's enter side when the view mounts, and its exit side when it leaves a layout that keeps a list
-    /// of children (spec 071 §3.4.5). The curve defaults to <c>Curve.Ease(300, Easing.Decelerate)</c>; an ambient
+    /// of children (spec 071 §3.4.5). The curve defaults to <c>Curve.Ease(300, Microsoft.UI.Reactor.Animation.Easing.Decelerate)</c>; an ambient
     /// <c>AnimationScope.WithAnimation</c> curve wins over it, as in WinUI.
     /// </summary>
     public static T Transition<T>(this T element, Microsoft.UI.Reactor.Animation.Transition transition, Microsoft.UI.Reactor.Animation.Curve? curve = null) where T : ViewElement

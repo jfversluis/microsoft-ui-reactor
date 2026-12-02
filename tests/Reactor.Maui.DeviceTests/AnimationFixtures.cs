@@ -734,7 +734,10 @@ public static partial class Fixtures
         if (!hostDriven) throw new SkipException("no host-driven motion toggle here (the iOS simulator and Android need REACTOR_HOST_MOTION=1; Mac Catalyst has none)");
         var log = new List<string>();
         var opacity = 1.0;
-        Element Tree() => VStack(AnimSubject().Opacity(opacity).Animate(Curve.Linear(1500))).Padding(40);
+        var leaving = false;
+        Element Tree() => VStack(AnimSubject().Opacity(opacity).Animate(Curve.Linear(1500)),
+            leaving ? Label("leaving").AutomationId("anim-leaving").Transition(Transition.Exit(Transition.Fade + Transition.Slide(Edge.Left)), Curve.Linear(1500)) : null)
+            .Padding(40);
         try
         {
             c.Show(Tree(), AnimRegistry(variant));
@@ -774,6 +777,22 @@ public static partial class Fixtures
             Close(0.7, immediate, "with motion off a change lands at once (shown 100 ms later, where a tween would be at ≈ 0.05)", 0.01);
             Check(animating is > 0.25 and < 0.69, $"with motion back on a change animates ({animating:0.##})");
             await c.Settle(1400);
+            // Mid-exit (a compound exit): switched off, it finishes at once and the ghost leaves the layout.
+            leaving = true;
+            c.Render(Tree());
+            await c.Settle(300);
+            var leavingView = await Loaded<IView>(c, "anim-leaving");
+            leaving = false;
+            c.Render(Tree());
+            await Task.Delay(300);
+            var stillThere = c.FindAll<IView>(v => ReferenceEquals(v, leavingView)).Any();
+            var off2 = await AnimHostMotion("off", () => !ticker.SystemEnabled);
+            await c.Settle(300);
+            var gone = !c.FindAll<IView>(v => ReferenceEquals(v, leavingView)).Any();
+            log.Add($"mid-exit: in its layout 300 ms in {stillThere}; switched off ({off2}): left the layout {gone}");
+            Check(stillThere, "positive control: the exit was playing when motion was switched off");
+            Check(off2 && gone, "a compound exit finishes when motion is switched off mid-exit, and the ghost leaves");
+            await AnimHostMotion("on", () => ticker.SystemEnabled);
         }
         finally
         {

@@ -172,6 +172,16 @@ public sealed class AnimationCurveTests
         var max = 0.0;
         for (var i = 0; i < times.Length; i++) max = Math.Max(max, Math.Abs(CurveFunctions.SpringResponse(zeta, period, times[i]) - reference[i]));
         Assert.True(max < 1e-5, $"ζ = {zeta}, period {period}: max error {max}");
+        // The compiled curve, what the driver evaluates: progress t is the response at t × its length, against the same
+        // reference (with the curve's float parameters), and exactly 1 at the end.
+        var (zf, pf) = ((double)(float)zeta, (double)(float)period);
+        var compiled = CurveFunctions.Compile(new RAnim.SpringCurve((float)zeta, (float)period));
+        var compiledS = compiled.LengthMs / 1000.0;
+        var at = Enumerable.Range(0, 400).Select(i => compiledS * i / 400).ToArray();
+        var expected = DormandPrince(zf, pf, at, 1e-12, 1e-13);
+        var compiledMax = at.Select((_, i) => Math.Abs(compiled.Evaluate(i / 400.0) - expected[i])).Max();
+        Assert.True(compiledMax < 1e-5, $"ζ = {zeta}, period {period}: the compiled curve is off by {compiledMax}");
+        Assert.Equal(1, compiled.Evaluate(1));
     }
 
     [Fact]
@@ -291,9 +301,15 @@ public sealed class AnimationCurveTests
         var settle = CurveFunctions.SpringSettleSeconds(zeta, period);
         var expected = double.IsFinite(settle) ? (uint)Math.Clamp(Math.Ceiling(settle * 1000), 1, CurveFunctions.SpringCapMs) : CurveFunctions.SpringCapMs;
         Assert.Equal(expected, compiled.LengthMs);
-        // The Tweener's first progress is finite (MAUI divides by the length), and so is every value.
-        Assert.True(double.IsFinite(16.0 / compiled.LengthMs));
+        // Every value is finite, and a real tick on MAUI's Tweener writes a finite value in range.
         for (var i = 0; i <= 50; i++) Assert.True(double.IsFinite(compiled.Evaluate(i / 50.0)), $"t = {i / 50.0}");
+        Element Tree(double opacity) => Microsoft.UI.Reactor.Maui.Factories.VStack(Microsoft.UI.Reactor.Maui.Factories.Label("x").AutomationId("x")
+            .Opacity(opacity).Animate(new RAnim.SpringCurve(zeta, period)));
+        h.Render(Tree(1));
+        h.Render(Tree(0));
+        h.Tick(16);
+        var shown = h.Find<IView>("x").Opacity;
+        Assert.True(double.IsFinite(shown) && shown is >= 0 and <= 1, $"{shown} after one tick");
         if (compiled.Residual > CurveFunctions.ReportedResidual) Assert.NotEmpty(h.Reports);
         if (period >= 1e6f) Assert.True(compiled.Residual > 0.9, $"{compiled.Residual}");
     }

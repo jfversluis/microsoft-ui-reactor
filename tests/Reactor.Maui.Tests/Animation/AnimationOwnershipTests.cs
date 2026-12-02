@@ -791,6 +791,43 @@ public sealed class AnimationOwnershipTests
         Assert.Equal(0, h.Host.Scheduler.Pending);
     }
 
+    // Deviation 4's queued start: requested inside a MAUI callback, then superseded (a newer change) or cancelled (an
+    // immediate one) before the drain, it settles without ever calling MAUI's Animate, and the successor keeps running.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void AQueuedStart_SupersededOrCancelledBeforeTheDrain_NeverAnimates(bool supersede)
+    {
+        using var h = new AnimationHarness();
+        h.Render(Opacity(1, Curve.Linear(320)));
+        var x = (VisualElement)h.Find<IView>("x");
+        AnimationDriver.EnterCallback();
+        try
+        {
+            h.Host.Root.Render(Opacity(0, Curve.Linear(320)));
+        }
+        finally
+        {
+            AnimationDriver.ExitCallback();
+        }
+        var queued = h.Current(x, AnimChannel.Opacity)!;
+        Assert.Null(queued.Animatable);
+        h.Host.Root.Render(supersede ? Opacity(0.5, Curve.Linear(320)) : Opacity(0.5));
+        var successor = h.Current(x, AnimChannel.Opacity);
+        h.Drain();
+        Assert.True(queued.Settled);
+        Assert.Equal(supersede ? SettleReason.Superseded : SettleReason.Cancelled, queued.Reason);
+        Assert.Null(queued.Animatable);
+        if (supersede)
+        {
+            Assert.NotSame(queued, successor);
+            Assert.False(successor!.Settled, $"the successor settled: {successor.Reason}, same as queued {ReferenceEquals(successor, queued)}");
+            Assert.True(x.AnimationIsRunning("FadeToAsync"));
+            h.Run(336);
+        }
+        Assert.Equal(0.5, x.Opacity, 9);
+    }
+
     private sealed class InlineScheduler : Microsoft.UI.Reactor.Hosting.IRenderScheduler
     {
         public bool CheckAccess() => true;
@@ -917,6 +954,21 @@ public sealed class AnimationOwnershipTests
         h.FireTimers();
         Assert.Equal(SettleReason.Watchdog, tween.Reason);
         Assert.Equal(0.42, x.Opacity, 9);
+    }
+
+    // R-3's deadline: the tween's length plus max(length, 500 ms) — the floor for short tweens, double for long ones.
+    [Theory]
+    [InlineData(160, 660)]
+    [InlineData(499, 999)]
+    [InlineData(501, 1002)]
+    [InlineData(1000, 2000)]
+    public void TheWatchdogsDeadline_IsTheLengthPlusTheLargerOfTheLengthAnd500ms(int length, int deadline)
+    {
+        using var h = new AnimationHarness();
+        h.Render(Opacity(1, Curve.Linear(length)));
+        h.Timers.Clear();
+        h.Render(Opacity(0, Curve.Linear(length)));
+        Assert.Equal([deadline], h.Timers.Select(t => t.DelayMs));
     }
 
     [Fact]

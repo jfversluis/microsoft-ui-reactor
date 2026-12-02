@@ -346,8 +346,8 @@ public sealed partial class ReactorRoot
             // render is posted, so an app fade started in the same turn as the state change would otherwise be lost.
             if (native is VisualElement element && (compiled is not null || host is not null || p?.AnimationConfig is not null
                     || n?.AnimationConfig is not null || p?.ElementTransition is not null || n?.ElementTransition is not null))
-                AbortHandle(element, channel, compiled is null ? node : null);
-            else if (running?.Animatable is { } animatable) AbortHandle(animatable, channel);
+                AbortHandle(element, channel, compiled is null ? node : null, node);
+            else if (running?.Animatable is { } animatable) AbortHandle(animatable, channel, owner: node);
 
             if (compiled is null)
             {
@@ -463,6 +463,7 @@ public sealed partial class ReactorRoot
         var manager = AnimationDriver.ManagerFor(native);
         var animatable = native as Microsoft.Maui.Controls.IAnimatable ?? host.Token;
         tween.Animatable = animatable;
+        tween.State.StartedGeneration = tween.Id;
         tween.Manager = manager;
         if (manager is null)
         {
@@ -575,12 +576,17 @@ public sealed partial class ReactorRoot
     /// callback unwinds (R-1); <paramref name="reassert"/>, a Controls host whose declared value was just written at once,
     /// gets that value written again after the queued abort, in case the aborted animation ticked over it meanwhile.
     /// </summary>
-    private bool AbortHandle(Microsoft.Maui.Controls.IAnimatable animatable, AnimChannel channel, Node? reassert = null)
+    private bool AbortHandle(Microsoft.Maui.Controls.IAnimatable animatable, AnimChannel channel, Node? reassert = null, Node? owner = null)
     {
         if (!AnimationDriver.InCallback) return AnimationDriver.Abort(animatable, channel);
         var running = animatable.AnimationIsRunning(AnimationDriver.Handle(channel));
+        // A render's queued abort belongs to that render: if a newer generation has started on MAUI since (outside a
+        // callback, before this drain), its start already replaced whatever ran under the handle, and aborting now would
+        // stop the newer generation (deviation 4's queued branch).
+        var started = owner?.Anim?.Get(channel)?.StartedGeneration ?? 0;
         Enqueue(() =>
         {
+            if (owner is not null && (owner.Anim?.Get(channel)?.StartedGeneration ?? 0) != started) return;
             AnimationDriver.Abort(animatable, channel);
             if (reassert is { Unmounted: false, Exiting: false, Native: VisualElement native }
                 && reassert.Anim?.Get(channel)?.Current is not { Settled: false })

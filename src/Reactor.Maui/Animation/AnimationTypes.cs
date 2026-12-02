@@ -102,6 +102,9 @@ internal sealed class ChannelState(AnimChannel channel)
     public AnimChannel Channel { get; } = channel;
     public Tween? Current { get; set; }
     public long Generation { get; set; }
+
+    /// <summary>The last generation that called MAUI's Animate: a queued abort requested before it doesn't run (deviation 4).</summary>
+    public long StartedGeneration { get; set; }
     public TweenPhase Phase { get; set; }
     public TweenOwner Owner { get; set; }
 }

@@ -61,7 +61,9 @@ The package adds global usings for `Microsoft.UI.Reactor.Core`, `Microsoft.UI.Re
 aliases `PenLineCap`, `PenLineJoin` and `FillRule` for shapes: they live in
 `Microsoft.Maui.Controls.Shapes`, and importing that namespace would bring in its `Path` and `Rectangle`
 too. The factories are a `using static` you add per file, since names such as `Grid` and
-`Label` would otherwise shadow MAUI's types everywhere. Set
+`Label` would otherwise shadow MAUI's types everywhere. For animations it aliases `Curve`, `Transition`, `Edge`,
+`AnimateProperty` and `AnimationScope` rather than importing `Microsoft.UI.Reactor.Animation`: that namespace's
+`Easing` would clash with MAUI's `Microsoft.Maui.Easing`, which `Curve.Ease(ms, Easing.CubicOut)` takes. Set
 `<ReactorImplicitUsings>false</ReactorImplicitUsings>` in the project to opt out of the global usings;
 then add the namespaces you use per file, and the aliases as file-level ones, for example
 `using PenLineJoin = Microsoft.Maui.Controls.Shapes.PenLineJoin;`.
@@ -941,15 +943,17 @@ change in the middle of an animation turns smoothly toward the new value. Cleari
 `.Animate(curve, AnimateProperty.Opacity)` limits it to the channels you name (`Offset` is translation):
 
 ```csharp
-Label("Saved").Opacity(saved ? 1 : 0).Animate(Curve.Ease(250))
+Label("Saved").Opacity(saved ? 1 : 0).Animate(Curve.Ease(250, Easing.CubicOut))
 Border(panel).Translation(open ? 0 : 320, 0).Animate(Curve.Ease(800, Easing.CubicOut), AnimateProperty.Offset)
 Label("▲").Rotation(angle).Animate(Curve.Spring(dampingRatio: 0.5f, period: 0.3f))
 ```
 
-`Curve.Ease(ms, Easing.CubicOut)` takes MAUI's `Easing` (the one your MAUI usings import); `Curve.Linear(ms)` and
-`Curve.Ease(ms)` and the Bézier presets in `Microsoft.UI.Reactor.Animation.Easing` work too. `Curve.Spring` is a
-damped spring that ends exactly at the target; its tail is capped at 3 s. A curve that can't run (a non-finite or
-negative duration or spring) writes the value at once and is reported once.
+`Curve.Ease(ms, Easing.CubicOut)` takes MAUI's `Easing` (the one your MAUI usings import). `Curve.Linear(ms)` works
+too, and so does `Curve.Ease(ms)` without an easing, which is linear. Reactor's own Bézier presets need their full
+name in a MAUI file, `Curve.Ease(300, Microsoft.UI.Reactor.Animation.Easing.Decelerate)`, since `Easing` there is
+MAUI's. `Curve.Spring` is a damped spring that ends exactly at the target; its tail is capped at 3 s. A zero duration
+writes the value at once; durations are capped at 10 s. A curve that can't run (a non-finite or negative duration or
+spring) writes the value at once and is reported once.
 
 **Enter and exit.** `.Transition(transition, curve)` plays the enter side when the view mounts, and the exit side
 when it is removed from a layout with a list of children (`VStack`, `HStack`, `Grid`, `FlexLayout`,
@@ -981,15 +985,18 @@ The action runs synchronously: a change after an `await` inside it isn't in the 
 
 **With MAUI's own animations.** Reactor drives its animations with MAUI's animation manager, under the handle names
 of `FadeToAsync`, `TranslateToAsync`, `ScaleToAsync` and `RotateToAsync`, so calls through a ref keep working: an
-app animation started on a channel takes it over from Reactor, and a declared change of that channel stops the app's
-animation and shows the declared value. On direct views the animation changes only what's drawn: no layout pass.
+app animation started on a channel takes it over from Reactor. On a view Reactor animates (one with `.Animate`, a
+`.Transition`, or a running Reactor animation), a declared change of that channel stops the app's animation and shows
+the declared value; on any other view a declared change is written as before and leaves the app's animation running,
+so `setOpacity(0); await view.FadeToAsync(1, 500);` fades even though the render comes after the call. On direct views the animation changes only what's drawn: no layout pass.
 
 **Reduced motion.** With the platform's animations off (iOS Reduce Motion, Android's animator duration scale at 0),
 changes land at once and exits finish at once, as MAUI's own animations do.
 
 **Not supported yet:** staggered and keyframe animations, interaction states, scroll-linked and layout animations,
 connected animations, animating colors, sizes or margins, anchors and `CenterPoint`, `RotationX`/`RotationY` and
-`ScaleX`/`ScaleY`, page transitions, and Windows (spec 071 §3.11).
+`ScaleX`/`ScaleY`, page transitions, keeping an animation's velocity when a change retargets it (it restarts from the
+shown value), and Windows (spec 071 §3.11).
 
 ## Hot reload
 

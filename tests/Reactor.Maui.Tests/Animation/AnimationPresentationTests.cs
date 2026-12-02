@@ -513,9 +513,45 @@ public sealed class AnimationPresentationTests
         h.Drain();
         Assert.True(task.IsCompletedSuccessfully);
         Assert.False(task.IsFaulted);
-        var throwing = AnimationScope.WithAnimationAsync(Curve.Linear(160), () => { });
+        // An action that throws propagates (the scope closes on the way out).
         Assert.Throws<InvalidOperationException>(() => { _ = AnimationScope.WithAnimationAsync(Curve.Linear(160), () => throw new InvalidOperationException()); });
-        Assert.True(throwing.IsCompletedSuccessfully);
+        Assert.Null(AnimationScope.Current);
+    }
+
+    public sealed class Thrower : Component
+    {
+        public static Action<bool>? SetBoom;
+
+        public override Element Render()
+        {
+            var (boom, setBoom) = UseState(false);
+            SetBoom = setBoom;
+            if (boom) throw new InvalidOperationException("render failed");
+            return Label("t").AutomationId("t").Opacity(1).Animate(Curve.Linear(160));
+        }
+    }
+
+    // B4 with a failing commit: a state change inside the scope whose render throws, caught by a boundary or not, still
+    // completes the batch's task, and never faults it.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ABatchWhoseCommitThrows_StillCompletes(bool boundary)
+    {
+        using var h = new AnimationHarness();
+        h.Render(boundary ? ErrorBoundary(Component<Thrower>(), e => Label("fallback " + e.Message)) : VStack(Component<Thrower>()));
+        var task = AnimationScope.WithAnimationAsync(Curve.Linear(160), () => Thrower.SetBoom!(true));
+        Assert.False(task.IsCompleted);
+        try
+        {
+            h.Drain();
+        }
+        catch (InvalidOperationException)
+        {
+            Assert.False(boundary);
+        }
+        h.Run(200);
+        Assert.True(task.IsCompletedSuccessfully, "the batch hung on a commit that threw");
     }
 
     [Fact]
