@@ -126,4 +126,22 @@ public sealed class AnimationVerificationRoundTwoTests
         Assert.True(marshaled.IsCompletedSuccessfully && local.IsCompletedSuccessfully);
         Assert.Equal(0.5, x.Opacity, 9);
     }
+
+    // V7: a marshaled setter whose mark a ghost rejects asked for nothing; its scope completes without another commit.
+    [Fact]
+    public void AMarshaledSetterOnAGhost_CompletesItsScopeWithoutAnUnrelatedCommit()
+    {
+        Leaver.Reset();
+        using var h = new AnimationHarness();
+        Element Tree(bool show) => VStack(show ? Component<Leaver, Func<Element>>(
+            () => Label("x").AutomationId("x").Transition(Transition.Fade, Curve.Linear(160))).WithKey("x") : null);
+        h.Render(Tree(true));
+        h.Run(176);
+        h.Render(Tree(false));
+        var done = AnimationScope.WithAnimationAsync(Curve.Linear(80), () => OnThread(() => Leaver.Bump!()));
+        h.Drain();
+        Assert.True(done.IsCompletedSuccessfully, "a marshaled setter rejected by a ghost kept its scope waiting");
+        h.Run(176);
+        Assert.Equal(0, h.Host.Root.GhostCount);
+    }
 }
