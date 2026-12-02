@@ -387,4 +387,32 @@ public sealed class AnimationVerificationTests
         Assert.True(done.IsCompletedSuccessfully);
         Assert.Equal(0.5, x.Opacity, 9);
     }
+
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private static WeakReference WaitingEnterThenUnmount(AnimationHarness h)
+    {
+        AnimationDriver.ManagerOverride = null;
+        h.Render(VStack(Label("x").AutomationId("x").Transition(Transition.Fade, Curve.Linear(160))));
+        var x = h.Find<IView>("x");
+        Assert.NotNull(h.NodeOf(x).Anim!.WaitingEnter);
+        h.Host.Root.Unmount();
+        h.Drain();
+        return new WeakReference(x);
+    }
+
+    // L1, as deviation 10 for the watchdog: the placeholder's pending deadline timer holds no torn-down view.
+    [Fact]
+    public void APendingEnterDeadline_KeepsATornDownViewNoLongerAlive()
+    {
+        using var h = new AnimationHarness();
+        var weak = WaitingEnterThenUnmount(h);
+        h.Writes.Clear();
+        h.Releases.Clear();
+        h.Aborts.Clear();
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        GC.Collect();
+        Assert.NotEmpty(h.Timers);
+        Assert.False(weak.IsAlive, "the pending deadline timer kept the torn-down view alive");
+    }
 }
