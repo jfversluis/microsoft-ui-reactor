@@ -12,6 +12,9 @@ public class MainActivity : MauiAppCompatActivity
         // `adb shell am start -e REACTOR_DEVICE_TEST_FILTER '<a>|<b>'` (run.sh passes it on, quoted for the device shell).
         if (Intent?.GetStringExtra("REACTOR_DEVICE_TEST_FILTER") is { Length: > 0 } filter)
             System.Environment.SetEnvironmentVariable("REACTOR_DEVICE_TEST_FILTER", filter);
+        // run.sh passes REACTOR_HOST_MOTION=1 on when it may change the device's motion settings (opt-in).
+        if (Intent?.GetStringExtra("REACTOR_HOST_MOTION") == "1")
+            System.Environment.SetEnvironmentVariable("REACTOR_HOST_MOTION", "1");
         base.OnCreate(savedInstanceState);
     }
 }

@@ -104,7 +104,17 @@ case "$command" in
     ;;
   headless)
     dir="$(stage Headless Ship.cs Identity.cs)"
-    dotnet run --project "$dir/ShipHeadless.csproj" -c Release | tee "$dir/run.log"
+    # The package's analyzers reach the consumer: AnalyzerProbe.cs's async lambda must draw REACTOR_ANIM_003, and no
+    # other Reactor diagnostic may fire on the consumer's code.
+    dotnet build "$dir/ShipHeadless.csproj" -c Release > "$dir/build.log" 2>&1 || { tail -30 "$dir/build.log" >&2; exit 1; }
+    diagnostics="$(grep -oE "(warning|error) REACTOR_[A-Z0-9_]+" "$dir/build.log" | sort | uniq -c || true)"
+    echo "Reactor diagnostics in the consumer build: ${diagnostics:-none}"
+    grep -q "REACTOR_ANIM_003" "$dir/build.log" || { echo "SHIP-CHECK FAIL analyzers: the packed REACTOR_ANIM_003 didn't fire on AnalyzerProbe.cs" >&2; exit 1; }
+    if grep -oE "(warning|error) REACTOR_[A-Z0-9_]+" "$dir/build.log" | grep -qv REACTOR_ANIM_003; then
+      echo "SHIP-CHECK FAIL analyzers: another Reactor diagnostic fired on the consumer" >&2; exit 1
+    fi
+    echo "SHIP-CHECK ok analyzers: the packed REACTOR_ANIM_003 fires on an async lambda, and nothing else fires"
+    dotnet run --project "$dir/ShipHeadless.csproj" -c Release --no-build | tee "$dir/run.log"
     verdict "$dir/run.log"
     ;;
   csharp|xaml)

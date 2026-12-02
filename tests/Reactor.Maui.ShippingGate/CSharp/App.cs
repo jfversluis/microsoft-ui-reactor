@@ -162,15 +162,23 @@ internal static class Checks
         await Ship.Settle();
         var stack = (IVisualTreeElement)holder[0];
         var animated = (IView)Ship.Find(Ship.Walk(stack).Select(w => w.Node), "animated")!;
+        // With the platform's animations off (reduced motion), MAUI lands every tween at once: the midway read is skipped.
+        var motion = (page.Handler?.MauiContext?.Services.GetService(typeof(Microsoft.Maui.Animations.IAnimationManager)) as Microsoft.Maui.Animations.IAnimationManager)?.Ticker.SystemEnabled ?? true;
+        var clock = System.Diagnostics.Stopwatch.StartNew();
         root.Render(Animated(0.2, leaving: false));
         await Task.Delay(120);
         var midway = animated.Opacity;
+        var readAt = clock.ElapsedMilliseconds;
         var exiting = Ship.Find(Ship.Walk(stack).Select(w => w.Node), "leaving") is not null;
         await Task.Delay(700);
         var leftAfter = Ship.Find(Ship.Walk(stack).Select(w => w.Node), "leaving") is null;
-        Ship.Check(midway is > 0.21 and < 0.99 && Math.Abs(animated.Opacity - 0.2) < 1e-6,
-            "animations: .Animate tweens a change and ends at the declared value", $"{midway:0.##} at 120 ms, {animated.Opacity:0.##} at the end");
-        Ship.Check(exiting && leftAfter,
+        // Judged by when the read actually happened: a busy machine can read it after the 300 ms tween has ended.
+        if (!motion || readAt >= 280)
+            Ship.Skip("animations: .Animate tweens a change", motion ? $"the midway read came at {readAt} ms, after the tween" : "the platform's animations are off");
+        else
+            Ship.Check(midway is > 0.21 and < 0.99, "animations: .Animate tweens a change", $"{midway:0.##} at {readAt} ms");
+        Ship.Check(Math.Abs(animated.Opacity - 0.2) < 1e-6, "animations: .Animate ends at the declared value", $"{animated.Opacity:0.##} at the end");
+        Ship.Check((exiting || !motion) && leftAfter,
             "animations: an exit .Transition keeps the view during its exit and removes it after", $"during {exiting}, gone after {leftAfter}");
         root.Unmount();
         host.Remove(holder);

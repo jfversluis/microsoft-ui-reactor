@@ -54,6 +54,15 @@
     <ProjectReference Include="..\Reactor.Core\Reactor.Core.csproj" />
   </ItemGroup>
 
+  <!-- Reactor's analyzers ship in this package as in Microsoft.UI.Reactor's (spec 071 §3.12, pr-review): REACTOR_ANIM_003
+       catches an async lambda passed to AnimationScope.WithAnimationAsync, which would otherwise compile as async void.
+       Built first (no output reference, no package dependency), never run on this project itself; its output is
+       architecture-neutral under bin\$(Configuration)\netstandard2.0 (AppendPlatformToOutputPath=false there). -->
+  <ItemGroup>
+    <ProjectReference Include="..\Reactor.Analyzers\Reactor.Analyzers.csproj" ReferenceOutputAssembly="false" PrivateAssets="all" />
+    <None Include="..\Reactor.Analyzers\bin\$(Configuration)\netstandard2.0\Reactor.Analyzers.dll" Pack="true" PackagePath="analyzers/dotnet/cs" Visible="false" />
+  </ItemGroup>
+
   <!-- Pin the Microsoft.UI.Reactor.Core dependency to this exact version ([V], not >= V), as
        Reactor.csproj does: the renderer binds the core's internals (InternalsVisibleTo), which no
        version promises to keep, so a newer core resolved beside an older renderer would fail at

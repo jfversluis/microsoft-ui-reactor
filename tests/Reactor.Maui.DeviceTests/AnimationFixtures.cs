@@ -728,10 +728,10 @@ public static partial class Fixtures
     /// <summary>C11's toggles: with motion reduced a change lands at once; restored, it animates; switched mid-tween, it completes.</summary>
     private static async Task AnimationReducedMotion(FixtureContext c, string variant)
     {
-        // run.sh answers REACTOR-ANIM-MOTION on Android always, and on the iOS simulator with REACTOR_HOST_MOTION=1.
-        var hostDriven = DeviceInfo.Platform == DevicePlatform.Android
-            || (DeviceInfo.Platform == DevicePlatform.iOS && Environment.GetEnvironmentVariable("REACTOR_HOST_MOTION") == "1");
-        if (!hostDriven) throw new SkipException("no host-driven motion toggle here (the iOS simulator needs REACTOR_HOST_MOTION=1; Mac Catalyst has none)");
+        // run.sh answers REACTOR-ANIM-MOTION on Android and the iOS simulator when the run opted in (REACTOR_HOST_MOTION=1).
+        var hostDriven = DeviceInfo.Platform is var platform && (platform == DevicePlatform.Android || platform == DevicePlatform.iOS)
+            && Environment.GetEnvironmentVariable("REACTOR_HOST_MOTION") == "1";
+        if (!hostDriven) throw new SkipException("no host-driven motion toggle here (the iOS simulator and Android need REACTOR_HOST_MOTION=1; Mac Catalyst has none)");
         var log = new List<string>();
         var opacity = 1.0;
         Element Tree() => VStack(AnimSubject().Opacity(opacity).Animate(Curve.Linear(1500))).Padding(40);

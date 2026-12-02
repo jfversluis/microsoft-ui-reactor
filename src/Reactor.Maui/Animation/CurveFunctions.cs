@@ -80,7 +80,7 @@ internal static class CurveFunctions
                     return Invalid(curve, "an Easing with a non-finite control point");
                 if (x1 is < 0 or > 1 || x2 is < 0 or > 1)
                 {
-                    Report(curve, $"{curve}: Easing control points X1 = {x1} and X2 = {x2} are clamped to [0, 1], so the curve's time is monotonic.");
+                    Report(curve, "Clamp", $"{curve}: Easing control points X1 = {x1} and X2 = {x2} are clamped to [0, 1], so the curve's time is monotonic.");
                     x1 = Math.Clamp(x1, 0, 1);
                     x2 = Math.Clamp(x2, 0, 1);
                 }
@@ -107,7 +107,7 @@ internal static class CurveFunctions
     private static CompiledCurve Timed(Curve curve, double seconds, Func<double, double> value)
     {
         if (!double.IsFinite(seconds) || seconds <= 0) return Invalid(curve, $"a duration of {seconds * 1000} ms (it must be finite and greater than 0)");
-        if (seconds * 1000 > EaseCapMs) Report(curve, $"{curve}: a duration of {seconds * 1000:0} ms is capped at {EaseCapMs} ms.");
+        if (seconds * 1000 > EaseCapMs) Report(curve, "Cap", $"{curve}: a duration of {seconds * 1000:0} ms is capped at {EaseCapMs} ms.");
         return CompiledCurve.Of(LengthMs(seconds, EaseCapMs), value);
     }
 
@@ -130,7 +130,7 @@ internal static class CurveFunctions
         var residual = Math.Abs(1 - SpringResponse(zeta, period, end));
         if (!double.IsFinite(residual)) residual = 1;
         if (residual > ReportedResidual)
-            Report(spring, residual > 0.9
+            Report(spring, "SpringTail", residual > 0.9
                 ? $"{spring} barely moves within its {lengthMs} ms cap: it is effectively a jump to the target at the end (residual {residual:0.###})."
                 : $"{spring} is cut off at {lengthMs} ms with {residual:P1} of its distance left; Reactor then writes the exact target.");
         return CompiledCurve.Of(lengthMs, t => SpringResponse(zeta, period, t * end), residual);
@@ -204,11 +204,13 @@ internal static class CurveFunctions
 
     private static CompiledCurve Invalid(Curve curve, string what)
     {
-        Report(curve, $"{curve} has {what}; Reactor writes the target at once instead of animating.");
+        Report(curve, "Invalid", $"{curve} has {what}; Reactor writes the target at once instead of animating.");
         return CompiledCurve.ImmediateCurve;
     }
 
-    private static void Report(Curve curve, string message) => AnimationReports.Once($"Curve:{message}", "Curve", message);
+    // Keyed by category and curve type, not by message: the set of keys stays small whatever values apps use.
+    private static void Report(Curve curve, string category, string message) =>
+        AnimationReports.Once($"Curve:{category}:{curve.GetType().Name}", "Curve", message);
 
     /// <summary>Clears the compiled-curve cache; for tests.</summary>
     internal static void ResetForTests() => Cache.Clear();
@@ -271,6 +273,9 @@ internal static class AnimationReports
 {
     private static readonly ConcurrentDictionary<string, byte> Seen = new();
 
+    /// <summary>At most this many distinct reports per process; later ones are dropped.</summary>
+    internal const int MaxSeen = 256;
+
     [ThreadStatic] private static Action<string, string>? t_observer;
 
     /// <summary>Called with the operation and message of each report on this thread; for tests.</summary>
@@ -278,7 +283,7 @@ internal static class AnimationReports
 
     public static void Once(string key, string operation, string message)
     {
-        if (!Seen.TryAdd(key, 0)) return;
+        if (Seen.Count >= MaxSeen || !Seen.TryAdd(key, 0)) return;
         Observer?.Invoke(operation, message);
         DiagnosticLog.Warning(LogCategory.Reactor, "Animation." + operation, message);
     }

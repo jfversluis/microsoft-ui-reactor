@@ -80,7 +80,7 @@ public sealed partial class ReactorRoot
     /// <summary>
     /// The render-thread marshal the core uses for an off-thread hook call (a state setter run from a
     /// <see cref="Task.Run(Action)"/> inside a scope). The core marshals before the setter reaches
-    /// <see cref="MarkDirty"/>, so the scope is captured here, on the calling thread, before posting (B2); if the
+    /// <see cref="MarkDirty(Node)"/>, so the scope is captured here, on the calling thread, before posting (B2); if the
     /// marshaled work then marks nothing dirty, its capture is released rather than left for an unrelated commit.
     /// </summary>
     private bool EnqueueHookWork(Action work)
@@ -684,7 +684,7 @@ public sealed partial class ReactorRoot
         if (!host.WatchdogReported)
         {
             host.WatchdogReported = true;
-            AnimationReports.Once($"Watchdog:{System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(host)}", "Watchdog",
+            AnimationReports.Once($"Watchdog:{host.Node.Element.GetType().Name}", "Watchdog",
                 $"A {tween.Channel} animation of a {host.Node.Element.GetType().Name} wasn't settled by MAUI within its deadline; Reactor stopped waiting for it.");
         }
         var owned = tween.IsCurrent && host.Node.Native switch
@@ -782,13 +782,15 @@ public sealed partial class ReactorRoot
         // R-1: still busy after eight drains is reported once, and what is left runs at once.
         if (++_drainRounds >= 8)
         {
-            AnimationReports.Once("DrainRounds", "Drain", "Animation work kept queueing more work for eight drains; the rest ran at once.");
+            AnimationReports.Once("DrainRounds", "Drain", "Animation work kept queueing more work for eight drains; what was queued then ran at once, and anything it queued is posted.");
             _drainRounds = 0;
-            while (_animQueue.TryDequeue(out var work))
+            // Bounded to what is queued now: work that keeps queueing more can't hold the UI thread here.
+            for (var left = _animQueue.Count; left > 0 && _animQueue.TryDequeue(out var work); left--)
             {
                 try { work(); }
                 catch (Exception ex) { System.Diagnostics.Trace.TraceError($"Reactor: an animation's settlement failed: {ex}"); }
             }
+            if (_animQueue.Count > 0) PostDrain();
             return;
         }
         PostDrain();

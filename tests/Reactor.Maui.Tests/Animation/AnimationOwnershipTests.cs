@@ -767,6 +767,30 @@ public sealed class AnimationOwnershipTests
         Assert.True(reactor <= maui, $"Reactor's tween allocated {reactor} B over 50 ticks, MAUI's own {maui} B");
     }
 
+    // R-1's cap: settlement work that keeps queueing more is reported once; after eight drains what is queued runs at
+    // once and anything it queues is posted, so the UI thread is never held in the fallback.
+    [Fact]
+    public void ADrainThatKeepsQueueing_ReportsOnce_RunsBoundedPerPost_AndEmpties()
+    {
+        using var h = new AnimationHarness();
+        h.Render(Opacity(1));
+        h.Drain();
+        var root = h.Host.Root;
+        var enqueue = typeof(Microsoft.UI.Reactor.Hosting.ReactorRoot).GetMethod("Enqueue", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
+        var runs = 0;
+        void Work()
+        {
+            if (++runs < 1000) enqueue.Invoke(root, [(Action)Work]);
+        }
+        enqueue.Invoke(root, [(Action)Work]);
+        for (var i = 0; i < 9; i++) h.Host.Scheduler.RunOne();
+        Assert.InRange(runs, 9, 20);
+        h.Drain();
+        Assert.Equal(1000, runs);
+        Assert.Single(h.Reports, r => r.StartsWith("Drain", StringComparison.Ordinal));
+        Assert.Equal(0, h.Host.Scheduler.Pending);
+    }
+
     private sealed class InlineScheduler : Microsoft.UI.Reactor.Hosting.IRenderScheduler
     {
         public bool CheckAccess() => true;

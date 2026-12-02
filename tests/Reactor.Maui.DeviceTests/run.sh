@@ -9,9 +9,10 @@
 # REACTOR_HOST_GESTURES=1 (iOS) tells fixtures that host-gestures.py is performing their REACTOR-GESTURE drags.
 # REACTOR_HOST_APPEARANCE=1 (iOS simulator, Android) answers a fixture's REACTOR-LOOK-TOGGLE-SYSTEM <dark|light> by
 # setting the device's system appearance (Theme_SystemAppearance, Theme_ForcedTheme); without it they skip.
-# REACTOR_HOST_MOTION=1 (iOS simulator) answers REACTOR-ANIM-MOTION <off|on> by setting the simulator's Reduce Motion
-# (Characterize_Anim_C11); on Android REACTOR-ANIM-MOTION <off|on|scale|lowpower-on|lowpower-off> sets
-# animator_duration_scale or battery saver, and the run restores both at the end.
+# REACTOR_HOST_MOTION=1 opts in to changing the device's motion settings: on the iOS simulator REACTOR-ANIM-MOTION
+# <off|on> sets Reduce Motion; on Android REACTOR-ANIM-MOTION <off|on|scale|lowpower-on|lowpower-off> sets
+# animator_duration_scale or battery saver. The run saves each setting it changes first and puts back the saved value
+# (not a default) at the end. Without it the motion fixtures skip and nothing on the device changes.
 # On Android, a fixture that logs REACTOR-KEY-BACK gets a real back key (adb shell input keyevent 4):
 # an app can't inject key events into itself.
 # The TAP report is written to artifacts/device-tests/<platform>.tap.
@@ -79,7 +80,18 @@ case "$platform" in
       ) &
     fi
     if [[ -n "${REACTOR_HOST_MOTION:-}" ]]; then
-      # Follows the console log and answers each reduce-motion request once, in order.
+      # Follows the console log and answers each reduce-motion request once, in order; the simulator's own setting is
+      # saved first and put back when the run ends.
+      ios_motion_saved="$(xcrun simctl spawn "$device" defaults read com.apple.Accessibility ReduceMotionEnabled 2>/dev/null || echo unset)"
+      restore_ios_motion() {
+        if [[ "$ios_motion_saved" == unset ]]; then
+          xcrun simctl spawn "$device" defaults delete com.apple.Accessibility ReduceMotionEnabled > /dev/null 2>&1 || true
+        else
+          xcrun simctl spawn "$device" defaults write com.apple.Accessibility ReduceMotionEnabled -bool "$([[ "$ios_motion_saved" == 1 ]] && echo YES || echo NO)" > /dev/null 2>&1 || true
+        fi
+        xcrun simctl spawn "$device" notifyutil -p com.apple.accessibility.reduce.motion.status > /dev/null 2>&1 || true
+      }
+      trap restore_ios_motion EXIT
       (
         answered=0
         for _ in $(seq 1 "$timeout_seconds"); do
@@ -122,7 +134,8 @@ case "$platform" in
     # adb shell re-parses the command on the device, so the filter goes in single quotes (it may
     # contain | or [ ]); fixture names never contain one, so a filter with ' is rejected.
     if [[ "${REACTOR_DEVICE_TEST_FILTER:-}" == *"'"* ]]; then echo "REACTOR_DEVICE_TEST_FILTER must not contain '" >&2; exit 2; fi
-    "${adb_cmd[@]}" shell am start -n "$activity" ${REACTOR_DEVICE_TEST_FILTER:+-e REACTOR_DEVICE_TEST_FILTER "'$REACTOR_DEVICE_TEST_FILTER'"} > /dev/null
+    "${adb_cmd[@]}" shell am start -n "$activity" ${REACTOR_DEVICE_TEST_FILTER:+-e REACTOR_DEVICE_TEST_FILTER "'$REACTOR_DEVICE_TEST_FILTER'"} \
+      ${REACTOR_HOST_MOTION:+-e REACTOR_HOST_MOTION 1} > /dev/null
     launched=$SECONDS
     deadline=$((SECONDS + timeout_seconds))
     # Requests are taken only from the app's own process: logcat is scoped to its PID, and each request
@@ -154,10 +167,22 @@ case "$platform" in
     mkfifo "$fifo"
     "${adb_cmd[@]}" logcat --pid="$app_pid" -v brief -s DOTNET:I > "$fifo" &
     logcat_pid=$!
+    # The device's own values, saved before anything changes them (REACTOR_HOST_MOTION=1 only); only what this run
+    # changed is put back, to what it was.
+    saved_scale="" saved_low_power="" changed_scale="" changed_low_power="" changed_battery=""
+    if [[ -n "${REACTOR_HOST_MOTION:-}" ]]; then
+      saved_scale="$("${adb_cmd[@]}" shell settings get global animator_duration_scale | tr -d '\r')"
+      saved_low_power="$("${adb_cmd[@]}" shell settings get global low_power | tr -d '\r')"
+    fi
+    put_back() { # <setting> <saved value>
+      if [[ "$2" == null || -z "$2" ]]; then "${adb_cmd[@]}" shell settings delete global "$1" > /dev/null 2>&1 || true
+      else "${adb_cmd[@]}" shell settings put global "$1" "$2" > /dev/null 2>&1 || true; fi
+    }
     restore_motion() {
-      "${adb_cmd[@]}" shell settings put global animator_duration_scale 1 > /dev/null 2>&1 || true
-      "${adb_cmd[@]}" shell settings put global low_power 0 > /dev/null 2>&1 || true
-      "${adb_cmd[@]}" shell cmd battery reset > /dev/null 2>&1 || true
+      [[ -n "$changed_scale" ]] && put_back animator_duration_scale "$saved_scale"
+      [[ -n "$changed_low_power" ]] && put_back low_power "$saved_low_power"
+      [[ -n "$changed_battery" ]] && { "${adb_cmd[@]}" shell cmd battery reset > /dev/null 2>&1 || true; }
+      return 0
     }
     trap 'kill "$logcat_pid" 2>/dev/null || true; rm -f "$fifo"; restore_motion' EXIT
     exec 3< "$fifo"
@@ -174,13 +199,13 @@ case "$platform" in
         "${adb_cmd[@]}" shell input keyevent 4
       elif [[ -n "${REACTOR_HOST_APPEARANCE:-}" && "$line" =~ $appearance_re ]]; then
         if [[ "${BASH_REMATCH[1]}" == dark ]]; then "${adb_cmd[@]}" shell cmd uimode night yes > /dev/null; else "${adb_cmd[@]}" shell cmd uimode night no > /dev/null; fi
-      elif [[ "$line" =~ $motion_re ]]; then
+      elif [[ -n "${REACTOR_HOST_MOTION:-}" && "$line" =~ $motion_re ]]; then
         case "${BASH_REMATCH[1]}" in
-          off) "${adb_cmd[@]}" shell settings put global animator_duration_scale 0 > /dev/null ;;
-          on) "${adb_cmd[@]}" shell settings put global animator_duration_scale 1 > /dev/null ;;
-          lowpower-on) "${adb_cmd[@]}" shell cmd battery unplug > /dev/null; "${adb_cmd[@]}" shell settings put global low_power 1 > /dev/null ;;
-          lowpower-off) "${adb_cmd[@]}" shell settings put global low_power 0 > /dev/null; "${adb_cmd[@]}" shell cmd battery reset > /dev/null ;;
-          *) "${adb_cmd[@]}" shell settings put global animator_duration_scale "${BASH_REMATCH[1]}" > /dev/null ;;
+          off) changed_scale=1; "${adb_cmd[@]}" shell settings put global animator_duration_scale 0 > /dev/null ;;
+          on) changed_scale=1; "${adb_cmd[@]}" shell settings put global animator_duration_scale 1 > /dev/null ;;
+          lowpower-on) changed_battery=1; changed_low_power=1; "${adb_cmd[@]}" shell cmd battery unplug > /dev/null; "${adb_cmd[@]}" shell settings put global low_power 1 > /dev/null ;;
+          lowpower-off) changed_low_power=1; "${adb_cmd[@]}" shell settings put global low_power 0 > /dev/null; "${adb_cmd[@]}" shell cmd battery reset > /dev/null ;;
+          *) changed_scale=1; "${adb_cmd[@]}" shell settings put global animator_duration_scale "${BASH_REMATCH[1]}" > /dev/null ;;
         esac
       elif [[ "$line" =~ $to_front_re ]]; then
         "${adb_cmd[@]}" shell am start -n "$activity" > /dev/null

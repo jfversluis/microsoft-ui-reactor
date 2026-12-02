@@ -601,7 +601,7 @@ public static partial class Fixtures
     private static async Task AnimReducedMotion(FixtureContext c)
     {
         var log = new List<string>();
-        var hostDriven = Environment.GetEnvironmentVariable("REACTOR_HOST_MOTION") == "1" || DeviceInfo.Platform == DevicePlatform.Android;
+        var hostDriven = Environment.GetEnvironmentVariable("REACTOR_HOST_MOTION") == "1";
         try
         {
             var label = await AnimNativeSubject(c);
