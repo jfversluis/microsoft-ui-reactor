@@ -83,6 +83,9 @@ public sealed class BenchmarkPage : ContentPage
                     case "modeprobe":
                         await ModeProbeAsync();
                         break;
+                    case "anim":
+                        await AnimBench.RunAsync(_host, _status, Emit);
+                        break;
                     default:
                         await RunAsync();
                         break;

@@ -279,10 +279,11 @@ internal sealed class ReactorCell : ContentView
     protected override void OnBindingContextChanged()
     {
         base.OnBindingContextChanged();
-        Render();
+        Render(rebind: true);
     }
 
-    public void Render()
+    /// <param name="rebind">The cell shows another item on the same tree: an ownership reset (spec 071 §3.4.6).</param>
+    public void Render(bool rebind = false)
     {
         if (_host.Stopped) return;
         Element? element;
@@ -325,7 +326,8 @@ internal sealed class ReactorCell : ContentView
         // Keyed by item, so a cell recycled for another item remounts instead of keeping that
         // item's component state.
         if (!_host.ReuseItemTrees) element = element with { Key = key };
-        _root.Render(element);
+        if (rebind) _root.RenderRebind(element);
+        else _root.Render(element);
     }
 
     public void Unmount()

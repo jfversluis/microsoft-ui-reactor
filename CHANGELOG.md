@@ -139,8 +139,21 @@ Conventions for contributors:
   theme divergences are reported once through the diagnostic log. The resource keys
   `Microsoft.UI.Reactor.Maui.Direct.ReactorBridge` and `Microsoft.UI.Reactor.Maui.Handlers.DirectViewHost`
   in `Application.Resources` are reserved.
+  Animations (spec 071 §3): `.Animate(curve, properties)` animates later changes of opacity, translation,
+  scale and rotation from what the view shows; `.Transition(transition, curve)` plays enter and exit
+  transitions, with exits deferred as on WinUI (the view stays in its list layout, isolated from input,
+  focus and assistive technology, and its cleanup runs after the exit); `AnimationScope.WithAnimation`
+  and `WithAnimationAsync` (which completes when the animations it caused have finished, never faulting)
+  animate the changes their state updates cause. Curves: Bézier, linear, MAUI's `Easing`
+  (`Curve.Ease(800, Easing.CubicOut)`, through the new `MauiCurves` extension) and springs (validated,
+  capped at 3 s). Reactor drives them with MAUI's animation manager under MAUI's handle names, so
+  `FadeToAsync` and friends through a ref interoperate, and follows the platform's reduced motion. The
+  package's global usings gain the aliases `Curve`, `Transition`, `Edge`, `AnimateProperty` and
+  `AnimationScope`. The package now ships Reactor's analyzers, so `REACTOR_ANIM_003` flags an async lambda
+  passed to `WithAnimationAsync`.
   Built with `Reactor.Maui.slnx` and tested in `.github/workflows/maui.yml`, including a
-  device tier that runs on the real platform controls. It doesn't change the WinUI packages.
+  device tier that runs on the real platform controls. Apart from the animation types' move to the
+  shared core (below), it doesn't change the WinUI packages.
 
 - **The `Microsoft-UI-Reactor-Perf` trace now says whether a render was worth it (spec 023
   §10.3–10.4, issue #1538).** Schema revision 3 appends `memoMiss` to `ComponentRender` Start,
@@ -172,6 +185,13 @@ Conventions for contributors:
   own message and no fix.
 
 ### Changed
+
+- **`Curve`, `Transition`, `AnimateProperty` and their records live in `Microsoft.UI.Reactor.Core` (spec 071
+  §3.2).** `Curve`, `SpringCurve`, `EaseCurve`, `LinearCurve`, `Easing`, `Transition` and its records, `Edge`,
+  `ElementTransition`, `AnimateProperty` and `AnimationConfig` moved from `Reactor.dll` to the shared core, same
+  namespace (`Microsoft.UI.Reactor.Animation`), with `[TypeForwardedTo]` in `Reactor.dll`: source- and
+  binary-compatible (an app compiled against the earlier `Reactor.dll` runs unchanged), and the API index is
+  unchanged. The MAUI renderer uses the same types.
 
 - **`Microsoft.UI.Reactor` now depends on a new `Microsoft.UI.Reactor.Core` package (spec 067).** It
   is the framework-neutral core that the WinUI and MAUI renderers will share. This first stage moves

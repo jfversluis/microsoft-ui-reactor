@@ -67,7 +67,8 @@ public readonly struct HandlerContext<TElement> where TElement : Element
     internal Node Node => (Node)_live;
 
     /// <summary>Whether the element is still mounted. False once Reactor has unmounted it.</summary>
-    public bool IsMounted => !((Node)_live).Unmounted;
+    // An exiting node (spec 071 §3.4.5 E2) is still mounted for its cleanups, but takes no input: Live is null.
+    public bool IsMounted => !((Node)_live).Unmounted && !((Node)_live).Exiting;
 
     /// <summary>
     /// Writes a value to <paramref name="control"/> without the change event that write raises

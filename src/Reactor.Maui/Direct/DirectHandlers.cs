@@ -316,8 +316,10 @@ internal sealed class HybridHandler<TElement, TDirect, TControls> : Reactor.Host
 
     public IChildrenStrategy<TElement, object>? Children { get; }
 
-    private sealed class HybridChildren(HybridHandler<TElement, TDirect, TControls> owner) : IChildrenStrategy<TElement, object>
+    private sealed class HybridChildren(HybridHandler<TElement, TDirect, TControls> owner) : IChildrenStrategy<TElement, object>, IKeepsChildList
     {
+        public bool KeepsList => owner._directChildren is IKeepsChildList { KeepsList: true } || owner._controlsChildren is IKeepsChildList { KeepsList: true };
+
         public IReadOnlyList<Element?> GetChildren(TElement element) =>
             (owner._directChildren?.GetChildren(element) ?? owner._controlsChildren?.GetChildren(element))!;
 

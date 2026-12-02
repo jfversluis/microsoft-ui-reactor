@@ -164,6 +164,15 @@ internal sealed class Node : ComponentNode, ILiveElement
     /// <summary>Whether the host's view is registered with Android's default resolver (spec 071 §2.9).</summary>
     public bool DefaultsRegistered { get => Has(Flag.DefaultsRegistered); set => Set(Flag.DefaultsRegistered, value); }
 
+    // Animations (spec 071 §3). Exiting: the node, or an ancestor, was removed and is playing its exit (§3.4.5 E2): no
+    // reconciliation, no input, no passes. Detached: an exiting host's native was taken out of the native tree (E2, E4),
+    // so CollectNatives skips it. Anim: the node's channels and, for a ghost, its exit; null until the first animation.
+    // A child root (a realized cell, a slot) under an exiting node is exiting too (G2): its owner's state is read through
+    // ContextParent, so its dirty processing, passes and handler liveness stop with the ghost's, and nothing runs early.
+    public bool Exiting { get => Has(Flag.Exiting) || Root.ContextParent is { Exiting: true }; set => Set(Flag.Exiting, value); }
+    public bool Detached { get => Has(Flag.Detached); set => Set(Flag.Detached, value); }
+    public Maui.Animation.HostAnimation? Anim { get; set; }
+
     /// <summary>A Controls host's watch of its MAUI <c>IsEnabled</c>, while its style has a Disabled variant.</summary>
     public System.ComponentModel.PropertyChangedEventHandler? EnabledWatch
     {
@@ -199,6 +208,8 @@ internal sealed class Node : ComponentNode, ILiveElement
         OwnEnabledValue = 128,
         DirectBackend = 256,
         DefaultsRegistered = 512,
+        Exiting = 1024,
+        Detached = 2048,
     }
 
     private sealed class LookState

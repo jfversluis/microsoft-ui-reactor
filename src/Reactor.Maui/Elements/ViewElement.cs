@@ -91,6 +91,14 @@ public sealed record ViewModifiers
     /// <summary>Runs against the native MAUI view after every mount and update; the escape hatch for anything not modelled.</summary>
     public Action<object>? Configure { get; init; }
 
+    // Animation configuration (spec 071 §3.3), under WinUI's names. Neither forces a Controls view.
+
+    /// <summary>Animates later changes of opacity, translation, scale and rotation; set by <c>.Animate</c>.</summary>
+    public Microsoft.UI.Reactor.Animation.AnimationConfig? AnimationConfig { get; init; }
+
+    /// <summary>The enter and exit transition; set by <c>.Transition</c>.</summary>
+    public Microsoft.UI.Reactor.Animation.ElementTransition? ElementTransition { get; init; }
+
     /// <summary>The ref <c>.Ref(...)</c> attached; the engine binds it to the mounted view.</summary>
     internal Microsoft.UI.Reactor.Hosting.ElementRefCell? Ref { get; init; }
 

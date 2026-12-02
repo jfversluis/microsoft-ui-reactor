@@ -26,8 +26,10 @@ internal abstract class LayoutHandler<TElement, TLayout> : ViewHandler<TElement,
     public sealed override IChildrenStrategy<TElement, TLayout> Children { get; } = new LayoutChildren();
 
     // A direct child's slot in the layout's logical children holds its bridge (spec 071 §2.11.1).
-    private sealed class LayoutChildren : IChildrenStrategy<TElement, TLayout>
+    private sealed class LayoutChildren : IChildrenStrategy<TElement, TLayout>, Microsoft.UI.Reactor.Hosting.IKeepsChildList
     {
+        public bool KeepsList => true;
+
         public IReadOnlyList<Element?> GetChildren(TElement element) => element.Children;
 
         public void Sync(TLayout control, IReadOnlyList<object> natives) => Direct.BridgeTopology.SyncLayout(control, natives);

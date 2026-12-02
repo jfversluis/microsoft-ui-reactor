@@ -82,6 +82,9 @@ internal interface IHandlerAdapter
     void SyncChildren(object control, IReadOnlyList<object> natives);
     bool IsSlotted { get; }
     void SyncSlots(Element element, object control, IReadOnlyList<IReadOnlyList<object>> slots);
+
+    /// <summary>Whether the host keeps a list of children, where a removed child can play its exit (spec 071 §3.4.5 E1).</summary>
+    bool KeepsList { get; }
 }
 
 internal sealed class HandlerAdapter<TElement, TControl>(IElementHandler<TElement, TControl> handler) : IHandlerAdapter
@@ -117,6 +120,8 @@ internal sealed class HandlerAdapter<TElement, TControl>(IElementHandler<TElemen
         _children?.Sync((TControl)control, natives);
 
     public bool IsSlotted => _children is ISlottedChildrenStrategy<TElement, TControl>;
+
+    public bool KeepsList => _children is IKeepsChildList { KeepsList: true };
 
     public void SyncSlots(Element element, object control, IReadOnlyList<IReadOnlyList<object>> slots) =>
         ((ISlottedChildrenStrategy<TElement, TControl>)_children!).SyncSlots((TElement)element, (TControl)control, slots);

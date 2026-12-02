@@ -85,6 +85,29 @@ public static class ViewElementExtensions
     public static T Translation<T>(this T element, double x, double y) where T : ViewElement =>
         Modify(element, m => m with { TranslationX = x, TranslationY = y });
 
+    /// <summary>
+    /// Animates later changes of opacity, translation, scale and rotation (spec 071 §3.4.2): a mount writes at once, a
+    /// change tweens from what is shown. <see cref="Microsoft.UI.Reactor.Animation.AnimateProperty.Offset"/> is
+    /// translation; <see cref="Microsoft.UI.Reactor.Animation.AnimateProperty.CenterPoint"/> has no MAUI channel.
+    /// </summary>
+    public static T Animate<T>(this T element, Microsoft.UI.Reactor.Animation.Curve curve,
+        Microsoft.UI.Reactor.Animation.AnimateProperty properties = Microsoft.UI.Reactor.Animation.AnimateProperty.All) where T : ViewElement
+    {
+        ArgumentNullException.ThrowIfNull(curve);
+        return Modify(element, m => m with { AnimationConfig = new Microsoft.UI.Reactor.Animation.AnimationConfig(curve, properties) });
+    }
+
+    /// <summary>
+    /// Plays the transition's enter side when the view mounts, and its exit side when it leaves a layout that keeps a list
+    /// of children (spec 071 §3.4.5). The curve defaults to <c>Curve.Ease(300, Microsoft.UI.Reactor.Animation.Easing.Decelerate)</c>; an ambient
+    /// <c>AnimationScope.WithAnimation</c> curve wins over it, as in WinUI.
+    /// </summary>
+    public static T Transition<T>(this T element, Microsoft.UI.Reactor.Animation.Transition transition, Microsoft.UI.Reactor.Animation.Curve? curve = null) where T : ViewElement
+    {
+        ArgumentNullException.ThrowIfNull(transition);
+        return Modify(element, m => m with { ElementTransition = new Microsoft.UI.Reactor.Animation.ElementTransition(transition, curve) });
+    }
+
     public static T ZIndex<T>(this T element, int zIndex) where T : ViewElement =>
         Modify(element, m => m with { ZIndex = zIndex });
 

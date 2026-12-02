@@ -94,6 +94,10 @@ public sealed class LookInventoryTests
             "PageElement.AutomationId", "Modifiers.AutomationId", "Modifiers.AbsoluteBounds", "Modifiers.AbsoluteFlags", "Modifiers.FlexAlignSelf", "Modifiers.FlexBasis",
             "Modifiers.FlexGrow", "Modifiers.FlexShrink", "Modifiers.GridColumn", "Modifiers.GridColumnSpan", "Modifiers.GridRow", "Modifiers.GridRowSpan",
             "Modifiers.SemanticDescription", "Modifiers.SemanticHeadingLevel", "Modifiers.SemanticHint", "Modifiers.Style", "Modifiers.StyleClass", "Modifiers.Configure",
+        ]),
+        // Spec 071 §3.6: how later changes animate, not a value a style or theme sets.
+        ("animation configuration", [
+            "Modifiers.AnimationConfig", "Modifiers.ElementTransition",
         ]));
 
     // Excluded: presence can't be told (non-nullable, or positional and non-nullable); the presence pattern can extend later.

@@ -94,11 +94,13 @@ public static class ChildrenStrategy
 
     private sealed class ListStrategy<TElement, TControl, TChild>(
         Func<TElement, IReadOnlyList<Element?>> getChildren,
-        Func<TControl, IList<TChild>> getList) : IChildrenStrategy<TElement, TControl>
+        Func<TControl, IList<TChild>> getList) : IChildrenStrategy<TElement, TControl>, IKeepsChildList
         where TElement : Element
         where TControl : class
         where TChild : class
     {
+        public bool KeepsList => true;
+
         public IReadOnlyList<Element?> GetChildren(TElement element) => getChildren(element);
 
         public void Sync(TControl control, IReadOnlyList<object> natives) => SyncList(getList(control), natives);
@@ -122,6 +124,12 @@ public static class ChildrenStrategy
             setChild(control, natives.Count == 0 ? null : (TChild)natives[0]);
         }
     }
+}
+
+/// <summary>A children strategy that keeps a list of children (a layout), where exits play (spec 071 §3.4.5 E1).</summary>
+internal interface IKeepsChildList
+{
+    bool KeepsList { get; }
 }
 
 /// <summary>
