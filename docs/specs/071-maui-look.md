@@ -4046,11 +4046,21 @@ first (the reviewers' probes are `AnimationReviewTests`) and a mutant:
     `REACTOR_ANIM_003` flags an async lambda passed to `WithAnimationAsync` (the shipping gate's headless consumer checks
     it fires, and that nothing else does); `paired.py --anim` fails a missing row and judges both runs' rows when
     combining; the direct registry's fling keeps measurement change 4's bounds.
+31. **Android's force-finish runs off the UI thread and never calls finished** (found by `Animation_ReducedMotion`'s
+    new mid-exit leg, which failed on Android on both registries: the ghost left only at its watchdog deadline). The
+    fixture logs a plain MAUI animation's force-finish: its last step ran on another thread (Android delivers the
+    duration-scale change on a binder thread, and MAUI fires the ticker there), and its finished never came. Reactor's
+    step and finished callbacks now run on its own thread (posted when MAUI calls from another; separate methods, so a
+    tick allocates no closure), and with the platform's animations off the final step settles the generation
+    (ReducedMotion) instead of waiting for a finished that may not come. When MAUI doesn't force-finish at all (its
+    ticker was cancelled first, the 1-in-12 case of round 3), the watchdog lands the tween (deviation 16); the fixture's
+    mid-tween leg on Android then waits for that deadline.
 
 #### 3.12.4 Tests and mutants
 
 **Headless** (`tests/Reactor.Maui.Tests/Animation`, on MAUI's real `Tweener` through a manual `IAnimationManager` and
-ticker, `[Collection(nameof(AnimationState))]`): 224 test cases in 96 methods —
+ticker, `[Collection(nameof(AnimationState))]`): 260 test cases in 119 methods (round 6 added the reviewers' probes
+as `AnimationReviewTests`, and `AnimationForceFinishTests` on MAUI's real `AnimationManager`) —
 
 | Suite | Covers |
 |---|---|
@@ -4061,12 +4071,14 @@ ticker, `[Collection(nameof(AnimationState))]`): 224 test cases in 96 methods �
 | `AnimationMatrixTests` (2, 16 cases) | §3.6's property matrix: each channel on both registries — set, equal render, update, clear; a themed change under the host's own configuration only |
 | `AnimationReadmeTests`, `AnimationSmokeTests` | The README's snippets compiled with the package's global usings and rendered |
 
-Whole suites at the end: `Reactor.Maui.Tests` 1901/1901 (in round 1, one run of four saw a single `NavigationHostTests`
+Whole suites at the end: `Reactor.Maui.Tests` 1939/1939 (in round 1, one run of four saw a single `NavigationHostTests`
 failure under heavy machine load; it passed in the other three and in three runs of its class, and touches no animation
 code), `Reactor.Maui.Engine.Tests` 80/80, `test_paired.py` 9/9.
 
-**Mutants.** 98 mutants, each applied to a clean worktree at the final engine, the tests named for it run, and
-reverted (`~/.cache/devruns/4d2-mutate.py`): **83 killed, 13 survive as equivalent or masked, 1 replaced** (its
+**Mutants.** 117 mutants, every one rerun at the final engine in round 6 (`08a7433e`, then `bc777b9b` for the last
+three), each applied to a clean worktree, the tests named for it run, and reverted (`~/.cache/devruns/4d2-mutate.py`):
+**102 killed** (G2 by the test host's stack overflow), the same **13 equivalent or masked** as before, 1 replaced (O18)
+and 1 superseded (RB2). Earlier rounds' counts, for the record: **83 killed, 13 survive as equivalent or masked, 1 replaced** (its
 anchor moved with deviation 10) **and 1 superseded** (RB2's mutation became the design with deviation 14; F2a kills
 its inverse). Round 2's F2a–F2d and the re-anchored RB1, RB2a and RB2b ran on `9d9dced7`; F2e–F2g and the
 re-anchored RB3 and R1b on `a08906bd`; W2a and W2b on `875a6791`. F2b first survived and was killed once the counting test also drifted a
@@ -4175,6 +4187,34 @@ ticket were both found by a test written to kill a surviving mutant or by a devi
 | F2g | probe only while the ticker is idle (inverted) | killed | ARebind_ProbesNoHandle_WhileTheManagerIsIdle_AndEveryHandleWhileAnythingRuns, AnAppOnlyRebind_MidAnimation_WritesTheChannelsTheAppWasAnimating |
 | W2a | the watchdog never writes a Controls view (F5 as designed) | killed | TheWatchdog_LandsAControlsTweenMauiStoppedTicking_WhenTheValueIsStillItsLastWrite, TheWatchdog_SettlesAnOrphan_WritingOnlyWhereOwnershipIsProven |
 | W2b | the watchdog writes a Controls view whatever it shows | killed | TheWatchdog_LeavesALaterAppAnimationAlone, TheWatchdog_WritesNothing_WhenTheValueChangedSinceItsLastWrite |
+| G2a | a child root ignores its owner's exit (G2) | killed | ACellInsideAGhost_DoesNotReportControlledInput, ACellInsideAGhost_TakesNoStateDrivenReconciliation |
+| G3a | a child root doesn't take its owner's commit (G3) | killed | ScopeOnAParentStateChange_TracksTheCellAnimationsItCauses |
+| G4a | a release settles every captured contribution (G4) | killed | TwoMarshaledSetters_FirstNoOpDoesNotReleaseTheSecondChangesScope |
+| G4b | a release clears the pending curve despite other captures (G4) | killed | TwoMarshaledSetters_FirstNoOpDoesNotReleaseTheSecondChangesScope |
+| G5a | a waiting enter doesn't hold its operation (G5) | killed | PendingEnter_AsyncWaiterWaitsUntilTheHandlerArrives, AnAbandonedWaitingEnter_ReleasesItsWaiter |
+| G5b | an abandoned waiting enter isn't released at teardown (G5) | killed | AnAbandonedWaitingEnter_ReleasesItsWaiter |
+| G5c | an abandoned waiting enter isn't released at a rebind (G5) | killed | AnAbandonedWaitingEnter_ReleasesItsWaiter |
+| G6a | a rejected mark keeps its capture (G6) | killed | AScopedChangeOnAGhost_LeaksNoCurveIntoTheNextCommit, AScopedChangeOnAnUnmountedNode_SettlesItsWaiter_AndLeaksNoCurve, GhostStateChangeAsync_CompletesWithoutAnUnrelatedCommit |
+| C3a | a new ghost takes an already exiting host (C3) | killed | RemovingAWrapper_LetsAnAlreadyExitingChildFinishItsOwnExit |
+| S9a | S9 aborts on every Controls view | killed | S9_APlainViewsDeclaredChange_LeavesAnAppFadeStartedInTheSameTurn |
+| S9b | S9 aborts only for an animating change | killed | S9_AChangedValueAbortsTheHandleOnce_AnUnchangedRenderAbortsNothing, S9_ADeclaredChange_StopsAnAppAnimation_AndItsValueStays, R4_AnAppThatRestartsOnceWhenCancelled_EndsAfterMauisSecondPass |
+| F2e′ | probe every channel (C4) | killed | ARebind_ProbesOnlyChannelsThatAreDeclaredOrSet |
+| F2f′ | never probe (C4) | killed | ARebind_ProbesOnlyChannelsThatAreDeclaredOrSet, AnAppAnimationOnAStoppedTicker_IsStillStoppedByARebind, AnAppOnlyRebind_MidAnimation_WritesTheChannelsTheAppWasAnimating |
+| F2g′ | probe only declared channels (C4) | killed | the same three |
+| C4a | probe only while the ticker runs (deviation 14's gate) | killed | AnAppAnimationOnAStoppedTicker_IsStillStoppedByARebind |
+| D4q | a stale queued abort still runs after a newer start (deviation 28) | killed | AQueuedStart_SupersededOrCancelledBeforeTheDrain_NeverAnimates |
+| DR1 | the drain fallback runs until the queue is empty | killed | ADrainThatKeepsQueueing_ReportsOnce_RunsBoundedPerPost_AndEmpties |
+| K11 | a spring evaluated at half its time | killed | Springs_MatchAConvergenceCheckedAdaptiveReference |
+| WD1 | the watchdog's grace is always 500 ms | killed | TheWatchdogsDeadline_IsTheLengthPlusTheLargerOfTheLengthAnd500ms |
+| AF1 | Step runs on whatever thread MAUI calls it (deviation 31) | killed | AForceFinishOffTheUIThread_IsMarshaled_ThenLandsAndTheGhostLeaves |
+| AF2 | a disabled final step waits for finished (deviation 31) | killed | AForceFinishedStepWithoutFinished_SettlesTheExit |
+| AF3 | the marshaling lambda inside Step | killed | ATick_AllocatesNoMoreThanMauisOwnAnimation |
+
+G1's fix deleted what its mutant changed (an operation no longer lists its entries), so G1 has no mutant: its guard is
+the GC test, which fails on any path that keeps a removed sibling. O15, O15b, O16, O19, the geometry mutant G1, RB1, RB3,
+RB2a, RB2b, R1b, B1, B7, E2 and E2b were re-anchored to the round-6 code; F2e–F2g were redefined for deviation 26's
+filter (F2e′–F2g′). `test_paired.py`'s own mutants (the missing-row check, the union in `--combine`, the direct
+registry's bounds, GC-free maxima) are killed too.
 
 The gate's restated budgets (deviation 15) have their own positive controls in `test_paired.py` (`AnimBudgets`: a
 fling over the unanimated longest + 5 ms fails, one far over 50 ms but within it passes; the per-host budget follows the
