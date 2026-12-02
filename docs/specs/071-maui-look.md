@@ -4227,7 +4227,7 @@ verdicts below are that gate's, combined under rule 1 with `--combine` on the ru
 | Per tick ≤ 1.2× `FadeToAsync` (1, 10, 100, 300 tweens) | 0.58–1.18×; one single miss (1.32×, Controls at 100 tweens), not repeated | 0.71–1.05× | 0.88–1.09×; one single miss (1.26×), not repeated | 0.72–1.19× | **pass** |
 | 0 bytes per tick in Reactor's code | Controls bytes per fire equal MAUI's (direct: fewer); headless `ATick_AllocatesNoMoreThanMauisOwnAnimation` (mutant T1 killed) | equal | equal | equal ±0.3% | **pass** |
 | Fling with enter fades: ≤ 2 long frames/s more | −0.67 to +0.67 /s | −0.33 to +0.33 | 0 to +0.67 | 0 to +0.33 | **pass** |
-| … and no frame longer than the fling without animations' longest + 5 ms (restated from 50 ms) | Controls: 46/49, 48/44 ✗, 40/48, 46/51 (with/ceiling, ms; one single miss). **Direct: 63/59, 75/66, 65/57, 88/67 — four misses in four runs** | Controls pass; direct 323/304 ✗, 314/337 (single miss) | Controls 302/330, 361/327 ✗ (single); **direct 405/376, 388/379: two misses** | frames quantized at 16.7 ms: seven runs, single misses only (83/38 twice for Controls, 50/38 and 83/38 for direct, never in consecutive runs) | **not passed on direct Mac Catalyst and iPad** (repeated misses, 4–29 ms over the ceiling); passes on Controls everywhere and on iPhone and Android |
+| … and no frame longer than the fling without animations' longest + 5 ms (restated from 50 ms) | Controls: 46/49, 48/44 ✗, 40/48, 46/51 (with/ceiling, ms; one single miss). **Direct: 63/59, 75/66, 65/57, 88/67 — four misses in four runs** | Controls pass; direct 323/304 ✗, 314/337 (single miss) | Controls 302/330, 361/327 ✗ (single); **direct 405/376, 388/379: two misses** | frames quantized at 16.7 ms: seven runs, single misses only (83/38 twice for Controls, 50/38 and 83/38 for direct, never in consecutive runs) | **misses on direct Mac Catalyst and iPad** (repeated, 4–29 ms over the ceiling), located in round 3: not an animation cost — the longest frame is where a garbage collection lands, in both arms (below); passes on Controls everywhere and on iPhone and Android |
 | Cell rebind, 4 tweens in flight: per cell ≤ 0.25 ms p50, ≤ 0.5 ms p95 | +0.19–0.22 ms p50, ≤ 0.36 ms p95 (final instrument) | within noise (−0.4 to +0.08 ms) | within noise (in flight faster) | in flight 0.2–0.3 ms *faster* than idle (final instrument) | **pass** (Mac resolved; elsewhere no added cost resolved) |
 | … per animated host ≤ max(25 µs, 1.25× MAUI's abort per host) p50 and ≤ max(50 µs, 1.25×) p95 (restated from 25/50 µs) | final instrument, `mac4` and `mac6`, abort control 188 µs p50 and 250–271 µs p95 (budgets 58.7 and 78–85 µs): p50 Controls 54.4 and 11.3, direct 46.6 and 50.7 — pass; **p95 Controls 89.3 and 85.7 (two misses, by 5% and 10%)**, direct 68.0 and 105.2 (single) | not resolvable | not resolvable | no added cost resolved (`android6`/`android7`: in flight 0.15 ms *faster* than idle; abort control 19 µs p50) | **p50 passes; the Controls rebind's p95 misses on Mac** — what Reactor adds over MAUI's abort there is F2's handle probes (four per retained host while anything runs, each allocating MAUI's key) |
 | Cell retirement, 4 tweens in flight | −0.12 to +0.05 ms per cell | within noise | within noise | in flight 0.3 ms faster than idle (final instrument) | **pass** where resolved |
@@ -4245,6 +4245,28 @@ verdicts below are that gate's, combined under rule 1 with `--combine` on the ru
   code. The restated budget is that control's cost per host plus 25%, never below the original. Its positive control:
   the same in-flight cost fails against a cheap abort control (the 25 µs floor) and passes against Mac's
   (`AnimBudgets.test_the_per_host_budget_is_bounded_by_mauis_own_abort`). Recorded as bounded by the platform.
+
+**Where the direct fling's longest frame goes** (round 3, orchestrator decision A). A temporary diagnostic build
+(`REACTOR_BENCH_MODE=flingprobe`; patch kept at `~/.cache/devruns/4d2/r3-flingprobe.patch`, reverted) ran the fling
+arms with timers around every engine section — the cell's render and rebind, the commit, `StartPendingEnters`, each
+start (MAUI's `Animate`, the watchdog), each step and write, settlement, aborts and the drain — snapshotted with the GC
+counts and allocated bytes at every display-link callback, and attributed each of the five longest frames' work:
+
+| | Mac Catalyst (2 runs, 4 measured iterations each) | iPad (1 run, 4 iterations) |
+|---|---|---|
+| Animation sections in any of the five longest frames | ≤ 1.1 ms (enters, starts, steps, settles, aborts, drains); 0 without enters | ≤ 1.1 ms; 0 without enters |
+| The cell rebinds' commits in those frames | 10–30 ms for 15–22 cells, in both arms (direct ≈ 0.74 ms per cell with enters and without) | 71–112 ms, both arms |
+| Allocated per 3 s fling | direct 11.4–12.5 MB with enters, 11.3–13.0 MB without; Controls 7.5–9.0 MB | direct 10.3–11.3 and 10.5–11.4 MB; Controls 6.1–7.6 MB |
+| Longest frames with a garbage collection in them | direct 2 of 4 with enters, 2 of 4 without (68.3 and 65.0 ms, the arms' longest); Controls 1 of 4 and 0 of 4 | direct 4 of 4 in each arm; Controls 1 of 4 in each |
+
+The enter fades add under 1.1 ms to the frames that set the maximum, and no allocation. What sets each arm's longest
+frame is whether a collection lands in a frame that is already long (a burst of 15–22 cell rebinds), and the direct
+registry's cells allocate about half as much again as Controls' with or without animations, so its arms meet more
+collections: the unanimated direct arm reaches the same lengths (65.0 ms on Mac Catalyst, 371.9 ms on iPad). The
+restated ceiling compares two single maxima, so it measures where collections land; with the timers on, the Mac
+Catalyst runs gave 73.7 against 58.3 ms (run 1) and 68.3 against 65.0 ms (run 2). No product change follows: there is
+no animation cost to remove. The direct registry's allocation per cell is a 4d-1 property (premise 6's allocation
+residual), not 4d-2's.
 
 **The unanimated tree against the 4d-1 head** (`paired.py maccatalyst --baseline <8b3bfd65>`, nine quadruplets after
 two warm-ups, the default renderers benchmark): run 1 — the candidate passes every metric (render, layout and
@@ -4276,14 +4298,17 @@ rebinds each).
    selftests, `dotnet build Reactor.slnx -c Release`, the docs topic recompiled by `Reactor.DocPipeline`, and the
    trimmed and NativeAOT WinUI sample publish.
 2. **Premise 8's misses after round 2** (the restated budgets, rule 1):
-   - **The direct registry's fling with enter fades on Mac Catalyst and iPad**: its longest frame exceeds the same
-     fling's without animations by 9–26 ms on Mac Catalyst (four runs of four) and by 34 and 14 ms on iPad (two of two);
-     the Controls registry passes everywhere, so it is a cost of direct enters, not yet located (the long-frame count
-     passes everywhere).
-   - **The Controls rebind's per-host p95 on Mac Catalyst** (89.3 and 85.7 µs against 84.7 and 78.1; the median
-     passes): what Reactor adds over MAUI's own abort there is F2's handle probes, four per retained host while anything
-     runs, each allocating MAUI's `AnimatableKey` and `WeakReference`. MAUI has no allocation-free way to ask whether a
-     handle runs (`AnimationIsRunning` builds the same key).
+   - **The direct registry's fling ceiling on Mac Catalyst and iPad** (the longest frame with enters 9–26 ms over
+     the unanimated one on Mac Catalyst in four runs of four, 34 and 14 ms on iPad in two of two): located in round 3
+     (§3.12.7) as collections landing in burst frames, in both arms; the enter fades add ≤ 1.1 ms to those frames
+     and nothing to allocation. The ceiling as restated compares single maxima and stays failed by this data; whether
+     it should exclude collection frames (or compare the arms' allocation instead) is a measurement decision left
+     open, not taken here.
+   - **The Controls rebind's per-host p95 on Mac Catalyst — accepted as bounded by the platform** (orchestrator
+     decision, round 3): 89.3 µs against a budget of 84.7 (`mac4`) and 85.7 against 78.1 (`mac6`); the median passes in
+     both (54.4 and 11.3 µs against 58.7). What Reactor adds over MAUI's own abort there is F2's handle probes, four
+     per retained host while anything runs, each allocating MAUI's `AnimatableKey` and `WeakReference`; MAUI has no
+     allocation-free way to ask whether a handle runs (`AnimationIsRunning` builds the same key).
    - The simulators' cell legs, which don't resolve differences at the budgets' scale.
    - The unanimated-tree premise against the 4d-1 head passes on Mac Catalyst and Android (two paired runs each); the
      simulators rely on those and the headless tests.
