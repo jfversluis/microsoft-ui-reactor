@@ -5656,7 +5656,9 @@ revision 1 and revision 2's characterization (§4.1.3). Nothing under `src/React
 | `7f95ce78` | Review: the headless gate consumer imports `MauiHandlers`' namespace |
 | `e8f97bc7` | §4.12's review round: deviations 12–17, mutants M24–M47 and D9–D11, the final counts, the shipping gate |
 | `591e4508` | Verification round: an unknown history is never clean; `AutomationProperties` mappings count as touched (deviation 18) |
-| this commit | §4.12.7's verification round |
+| `8b073ac9` | §4.12.7's verification round |
+| `f0f0ad32` | The connect probe binds once and treats any bind failure as unavailable |
+| this commit | §4.12.7's last finding and the mount leg |
 
 #### 4.12.2 The API as built
 
@@ -5771,7 +5773,10 @@ As §4.3:
     through MAUI's internal `InternalElementHandlerExtensions.IsConnectingHandler` with an `UnsafeAccessor`), otherwise
     *unknown*, and *touched* once anything writes semantics or inclusion into it. Only a born, untouched native is read.
     A handler whose state can't be read (not an `ElementHandler`, or the accessor gone in a later MAUI) reads unknown:
-    its kind falls back to another native's read or the documented default (deviation 3), never to a guess.
+    its kind falls back to another native's read or the documented default (deviation 3), never to a guess. The
+    accessor is bound once, lazily (`ConnectProbe`: its first call passes a null handler, which MAUI's method reads as
+    not connecting), and any bind failure (`MissingMemberException`, `TypeLoadException`, `FileNotFoundException`,
+    `FileLoadException`, `NotSupportedException`, `BadImageFormatException`) makes it unavailable for good.
     MAUI maps `AutomationProperties.IsInAccessibleTree` and `ExcludedWithChildren` under their own keys
     (`Element.Mapper.cs`), never through `Semantics`: the same `MapperWraps` now wraps both keys on the seam's mappers,
     and a mapping of a set value marks the native touched (every connect pass maps every key, so an unset one doesn't).
@@ -5842,6 +5847,10 @@ with the review round's (M24–M47, less M37 and M39) all 45 killed at `cbd615dc
 | M51 an `AutomationProperties` mapping marks nothing | the styled exclusion set then removed; the wrap test |
 | M52 the `AutomationProperties` keys unwrapped | the wrap test |
 | M53 an unset `AutomationProperties` mapping marks the native | the wrap test (a plain label stays untouched) |
+| M54 only `MissingMethodException` is a bind failure | the probe against a missing type and a missing assembly |
+| M55 a bind failure leaves the probe available | the probe against a missing type, assembly and method |
+| M56 a missing type is not a bind failure | the probe against a missing type |
+| M57 a missing assembly is not a bind failure | the probe against a missing assembly |
 
 Device mutants (`~/.cache/devruns/4d3/devmut.py`, the mutant worktree at `64fe8e6e`, `D3` again at `2a8bac10`), each
 run on the fixtures it must turn red; the unmutated control is the gate run on the same device (all passing):
@@ -6074,6 +6083,34 @@ Android's `CarouselView_Fling` (a known flake, §2.18.5) saw no deceleration fra
 16/16 at the head and 15/16 at `e8f97bc7`. No mechanism connects either to the change (a history entry per native and
 two `IsSet` reads per `AutomationProperties` mapping).
 
+**The probe's bind failures** (the second verification, on `8b073ac9`; medium, both reviewers, reproduced). The
+accessor's fallback caught only `MissingMethodException`, but CoreCLR resolves an `UnsafeAccessorType` at the first
+call and throws `TypeLoadException` for a moved or renamed type and `FileNotFoundException` for a missing assembly,
+which escaped on every `Semantics` mapping. `f0f0ad32` binds the accessor once, lazily, through `ConnectProbe`, and
+any bind failure (deviation 18's list) makes it unavailable for good. Red first: the probe's shape against a missing
+type and a missing assembly threw those two exceptions (a missing method was already caught); green, all three read
+unknown, set `Unavailable` and don't throw, beside a positive control that binds the real member. M54–M57 killed.
+Headless 2,147 and 80, all passing; Release 0 warnings, 0 errors at `f0f0ad32`; Android's D12 fixtures
+(`Semantics_Readback`, `Inclusion_*`) 6/6 at `f0f0ad32`, so the eager bind still binds on the device.
+
+**The mount leg after the per-native history** (the review asked whether a `ConditionalWeakTable` entry per native at
+its connect stays inside tolerance): `paired.py maccatalyst --baseline` against the 4d-2 head `0d3f78cc`, candidate
+`f0f0ad32`, the protocol of §4.12.6 (9 rotated quadruplets B/C/B2/X, both registries, four scenarios). The gate passes
+in this one run (candidate, B vs B, and X failing adequately on every reachable metric), so rule 1 needs no second:
+
+| Metric | C vs B | T | Run 2 at `6939cd94` |
+|---|---|---|---|
+| `Mount/controls/render` | +1.4% | 3.0% | +0.8% |
+| `Mount/controls/layout` | +1.4% | 3.0% | +0.2% |
+| `Mount/controls/alloc` | +0.0% | 3.0% | +0.0% |
+| `Mount/direct/render` | +2.4% | 3.0% | +1.2% |
+| `Mount/direct/layout` | +0.9% | 3.0% | +0.2% |
+| `Mount/direct/alloc` | +0.1% | 3.0% | +0.1% |
+
+The direct registry's mount render moved up about a point, still inside T; every other metric of the run passes too
+(largest `UpdateAll/controls/layout` +1.6% against 3.6%). The machine was shared with other sessions' builds when the
+run started (load average 335, falling to 6 by its second half).
+
 #### 4.12.8 Open items
 
 1. **The Mac Catalyst teardown race** (deviation 9): a list unmounted on Mac Catalyst can have a cell's content laid
@@ -6083,6 +6120,7 @@ two `IsSet` reads per `AutomationProperties` mapping).
 2. **An app handler that owns the `Semantics` key** and was created before the first root isn't covered by the seam
    (deviation 1); the README's escape-hatch note covers writes that bypass the mapping.
 3. §4.10's items 2–8 stand.
-4. **The connect probe reads a MAUI internal** (`IsConnectingHandler`, deviation 18). If a later MAUI renames it, every
-   native reads unknown and Android's cleared labels fall back to the documented defaults (D12's failures); the headless
-   probe test (M49) fails first on a MAUI update. A public connect signal in MAUI would remove it.
+4. **The connect probe reads a MAUI internal** (`IsConnectingHandler`, deviation 18). If a later MAUI renames or moves
+   it (the method, its type or its assembly), the probe binds as unavailable without throwing, every native reads
+   unknown, and Android's cleared labels fall back to the documented defaults (D12's failures); the headless probe test
+   (M49) fails first on a MAUI update. A public connect signal in MAUI would remove it.
