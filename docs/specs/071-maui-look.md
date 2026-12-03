@@ -5646,7 +5646,15 @@ revision 1 and revision 2's characterization (§4.1.3). Nothing under `src/React
 | `6939cd94` | The device tests' gesture counter only where a host driver exists (Release on Mac Catalyst) |
 | `ed2de21a` | FD7 at connect (deviation 11), from the RTL leg's miss; `FlowBench`'s diagnostic arm |
 | `d5a4e89a` | `Flow_Layouts` samples a fresh mount once it is laid out |
-| this commit | This section and the benchmark results |
+| `59440fe8` | This section and the benchmark results |
+| `b7bc1544` | Review I1 and I2: a clear by MAUI's promotion rule; the kind table learns only from provably clean natives (deviations 13, 14) |
+| `c5600800` | Review: `.Semantics` writes only what it is given; tests through the production call sites; walk and reconnect oracles |
+| `413c192e` | Review alternatives: one wrap per mapping pass for both keys, one page table, the arrange repair through the walk's visit (deviation 17) |
+| `cbd615dc` | Review: device oracles for every 🧪 claim, the Apple intrinsic read only once laid out (deviation 15), MAUI's own layout demotion (deviation 16), blank names; the gate's RTL page, inclusion and `CFBundleLocalizations`; run.sh's locale trap and opt-in dumps |
+| `0bc101d7` | Review: the carousel's accessibility enable saves the automation switch too; `Flow_Layouts`' arrange-only case under an RTL locale |
+| `1709235e` | Review: the shipping gate's hidden check gets a positive control |
+| `7f95ce78` | Review: the headless gate consumer imports `MauiHandlers`' namespace |
+| this commit | §4.12's review round: deviations 12–17, mutants M24–M47 and D9–D11, the final counts, the shipping gate |
 
 #### 4.12.2 The API as built
 
@@ -5657,6 +5665,8 @@ As §4.3:
   `PageElement.FlowDirection`, `ShellElement.FlowDirection` are `FlowDirection?`).
 - `.AutomationName(string?)`, `.HelpText(string?)` and `.HeadingLevel(SemanticHeadingLevel)` (WinUI's names) write the
   same `ViewModifiers` keys as `.Semantics(…)`; `HeadingLevel(None)` stores nothing.
+  Since the review round `.Semantics(…)` writes only the arguments it's given (the aliases clear a single field), and
+  a blank description or hint is stored as none (deviation 14).
 - `.AccessibilityHidden()` (`IsInAccessibleTree = false`), `.IsInAccessibleTree(bool)` and
   `.ExcludedWithChildren(bool = true)`: `ViewModifiers.IsInAccessibleTree` and `ViewModifiers.ExcludedWithChildren`,
   `bool?`, each restored on its own when it goes away.
@@ -5680,15 +5690,22 @@ As §4.3:
    to `Yes` when it is `Auto`, so the documented default (`Auto`) was wrong for them: the first Android gate run failed
    `Semantics_Readback` and `Inclusion_DelegateChain` (a cleared label and list read `Auto`, a fresh one `Yes`). A
    native that nothing has written semantics into, at its first `Semantics` mapping, now records its kind's flags
-   (Android always; Apple once it is in a window), so a later clear restores them. Headless: the record test and
-   mutant M18.
+   (Android always; Apple once it is in a window and laid out, deviation 15), so a later clear restores them. Since the
+   review round (deviation 13) "nothing has written semantics into" is tracked per native identity, whoever wrote them,
+   and a record fills a missing entry but never replaces one. Headless: the record test and mutant M18.
 3. **Documented defaults instead of a probe** (revision 2, §4.10 item 4): the intrinsic's last resort.
-4. **`Configure` still runs after Reactor's writes** on the Controls registry (`ViewApplier`), as before 4d-3: the
-   `.Set` escape hatch therefore wins until the next seam rather than losing to the same render's declarations, which
-   AX6 said. The README documents `.Set` as the escape hatch with exactly that lifetime.
-5. **No deferred work.** The layers run synchronously inside the mapping, so AX6's identity, epoch and exit guards on
-   deferred results have nothing to guard; the headless seam tests cover the synchronous cases (connect, reconnect, a
-   late `SemanticProperties` write, a declaration-only change, an equal render).
+4. **`Configure` still runs after Reactor's writes** on the Controls registry (`ViewApplier`), as before 4d-3, where AX6
+   said Reactor's declarations apply after it. So `.Set(…)` is re-applied on every render after Reactor's own writes and
+   a native flag it writes wins; a write through a ref (outside any render) lasts until the view's next `Semantics`
+   mapping. The README describes the two separately, and that MAUI's `AutomationProperties` stay unset (setting them
+   through `.Set` beside these modifiers isn't supported; a headless test pins them unset).
+5. **Inclusion has no deferred work; the Shell restore has one.** The layers run synchronously inside the mapping, so
+   AX6's identity, epoch and exit guards on deferred results have nothing to guard; the headless seam tests cover the
+   synchronous cases (connect, reconnect, a late `SemanticProperties` write, a declaration-only change, an equal
+   render). FD5's Shell restore, though, also dispatches one recheck after a Shell's declared change (iOS's Shell can
+   write its pages again at its next layout): it restores the pages again and walks the Shell if that changed
+   anything. It is unguarded by design: it only compares and writes the Shell's own realized pages, and a Shell
+   unmounted by then has none Reactor declared that differ.
 6. **FD7 at attach** is covered by the arrange: a child attached to a direct layout is arranged before it is shown,
    and the repair runs before that arrange, so no separate attach hook was needed. Headless, the positive control of
    `ALayoutWithoutControlsChildren_NeverReadsADirectionAtArrange` attaches a Controls child by a render and the next
@@ -5705,9 +5722,13 @@ As §4.3:
    a near-identical sequence (the same tree, flips, scrolls and teardown, with and without the ink measurement)
    doesn't reproduce at `0d3f78cc` or at the 4d-3 head, so it is timing (a collection while the unmounted list's cells still had a layout pending). The fixture now collects
    the unmounted list's cells before the next fixture runs. Open item 1.
-10. **Fixture names.** `Flow_Anchored`'s cases (the anchored views, the frame sampler and the counts) are in
-    `Flow_Layouts`; `Flow_Chrome` is `Flow_Shell`; B1's Android delegate chain is its own fixture
-    (`Inclusion_DelegateChain`); `Host_Tree` asserts through `host-tree-check.py`, since the host writes the tree.
+10. **Fixture names.** `Flow_Anchored`'s cases are in `Flow_Layouts`: the anchored views, the frame sampler, and since
+    the review round the counts (premise 2: a fresh RTL mount repairs the anchored label at its connect and nothing at
+    arrange; a clear writes and invalidates, the positive control; a forced re-arrange runs the arrange check and
+    writes and invalidates nothing; and the arrange-only case, a layout's attribute written outside Reactor and MAUI
+    while its anchored label is in the window). `Flow_Chrome` is `Flow_Shell`; B1's Android delegate chain is its own
+    fixture (`Inclusion_DelegateChain`); `Host_Tree` asserts through `host-tree-check.py`, which run.sh runs when the
+    fixture logged its dumps.
 11. **FD7 also runs at connect** (`ed2de21a`, from the RTL leg's miss, §4.12.6). MAUI maps a Controls view's unset
     direction from its parent's handler, and a view anchored in a direct layout has a bridge there, so it maps
     unspecified; FD7 then wrote it at the first arrange, with the view already in the window. Now, right after MAUI's
@@ -5716,15 +5737,44 @@ As §4.3:
     finds nothing left at a mount. A remap in a window (a flip reaching it through the bridge) is left to the walk and
     the arrange, so the flips' write counts are unchanged. Headless: the connect-repair test; mutants M21–M23.
 
+12. **The walk remaps alignment only where it wrote.** FD4 said it also remaps a text view "whose alignment disagrees
+    with its effective direction" where its attribute is already right. No such case appeared on the four devices (the
+    alignment is remapped whenever the attribute changes, by the walk, the arrange repair and MAUI's connect order),
+    so the disagreement check wasn't built.
+13. **Inclusion's history per native (review I2).** A native is read as clean only if nothing ever mapped semantics
+    into it or declared on it — a style, a binding or an app's `SemanticProperties` count as much as Reactor — and its
+    view asks for none; the kind table takes a read only to fill a missing entry. Before, a declaration-only change on a
+    styled view, or an app's own set-and-clear, taught the kind its promoted flags.
+14. **A clear by MAUI's promotion rule (review I1).** A Reactor change is a clear when the previous semantics promoted
+    (a non-blank description or hint) and the next don't, so dropping the description while keeping a heading counts;
+    a heading going away alone isn't one (MAUI doesn't promote on it). A blank description or hint is stored as none
+    (UIKit hides a label whose name is empty, and no explicit flag could restore its computed default).
+15. **Apple reads a clean intrinsic only once laid out (review I3).** A MAUI Button and a bare UIButton in the window
+    read `IsAccessibilityElement` False before their first layout and True after (characterized on Mac Catalyst,
+    `Characterize_A11y_I3_InWindowButton`); a native with empty bounds isn't read, the kind table answers.
+16. **MAUI demotes a promoted layout itself (R12, found by the review's layout kind).** MAUI's iOS layout path turns a
+    promoted layout's children-synthesized label off only while demoting it, which needs the native still promoted.
+    Writing layer 1 first left a cleared hint's synthesized label on (`Characterize_A11y_R12_LayoutLabel`). Where the
+    port says MAUI demotes a native itself (an iOS `MauiView` layout that is an element) and the pass promotes nothing,
+    layer 1 follows MAUI's mapping; nothing was promoted in that pass for it to undo.
+17. **One wrap per mapping pass, for both keys.** `MapperWraps.Install` wraps `Semantics` (the seam) and `FlowDirection`
+    (deviation 11) on the view mapper and the concrete mappers and runs each once per pass; the connect repair ran
+    twice per pass before. A Shell's pages are its contents' logical children, so the walk's separate
+    `IShellContentController` branch (its mutant survived) was removed.
+
 #### 4.12.4 Tests and mutants
 
 Release: `dotnet restore Reactor.Maui.slnx -p:Configuration=Release`, then `dotnet build Reactor.Maui.slnx --no-restore
--c Release`: 0 warnings, 0 errors at `d5a4e89a`. `Reactor.slnx` in Release is the Windows CI step (nothing under
+-c Release`: 0 warnings, 0 errors at `d5a4e89a`, and again after the review round at `1709235e` (the head differs only
+in the shipping gate's consumer, which isn't in the solution). `Reactor.slnx` in Release is the Windows CI step (nothing under
 `src/Reactor` or `src/Reactor.Core` changed).
 
 Headless: `Reactor.Maui.Tests` 2,031 (4d-2's head plus `FlowAndAccessibilityTests`, `ModifierCensusTests`,
-`ReadmeFlowSnippetTests` and the new matrix and inventory cases), `Reactor.Maui.Engine.Tests` 80, all passing.
-Mutants (`~/.cache/devruns/4d3/mut`), each against the test that names it; all 23 killed again at `d5a4e89a`:
+`ReadmeFlowSnippetTests` and the new matrix and inventory cases), `Reactor.Maui.Engine.Tests` 80, all passing; after
+the review round (`1709235e`) 2,138 and 80, all passing, none skipped.
+Mutants (`~/.cache/devruns/4d3/mut`), each against the test that names it; all 23 killed again at `d5a4e89a`, and
+with the review round's (M24–M47, less M37 and M39) all 45 killed at `cbd615dc`. Since the review, M4 mutates `Visit`
+(which the walk and the arrange share, deviation 17), and M19 the shared `MapperWraps`:
 
 | Mutant | Killed by |
 |---|---|
@@ -5751,6 +5801,25 @@ Mutants (`~/.cache/devruns/4d3/mut`), each against the test that names it; all 2
 | M21 no repair at connect | the connect-repair test |
 | M22 the connect repair ignores the direct layout | the connect-repair test |
 | M23 the connect repair also in a window | the connect-repair test |
+| M24 clean ignores the native's history (I2) | the styled-semantics and external set-and-clear tests |
+| M25 clean ignores the view's semantics (I2) | the styled-semantics test |
+| M26 a read replaces the kind entry (I2) | the external set-and-clear test |
+| M27 a clear needs every field gone (I1) | the heading-only and blank cases of the 72-state sweep |
+| M28 a blank description promotes (I1) | MAUI's own layout demotion, an app's blank `SemanticProperties` |
+| M29 `.Semantics` overwrites every field | the both-orders test |
+| M30–M32 no walk from the Controls, direct or page call site | the call-site tests through `host.Render` |
+| M33 a walk at mount | the mount call-site test |
+| M34, M35 no repair at a cell bind, at a cell connect | the `ReactorCell` tests |
+| M36 the walk prunes at a node without an attribute | the pass-through test |
+| M38 the walk doesn't remap alignment | the pass-through test's recording handler |
+| M40 a new native keeps the old intrinsic | the reconnect test (a second native with another intrinsic) |
+| M41 an exit doesn't mark the ghost | the real-ghost reconnect test |
+| M42 no enforcement on a Controls declaration-only change | the Controls declaration-only test |
+| M43 no walk from the Shell call site | the Shell change test |
+| M44 no clear is ever a clear | the sweep, asserted unconditionally |
+| M45 the wrap runs at every chained mapper | the once-per-pass test |
+| M46 layer one always before MAUI | MAUI's own layout demotion (R12) |
+| M47 a blank name is a name | the both-orders test |
 
 Device mutants (`~/.cache/devruns/4d3/devmut.py`, the mutant worktree at `64fe8e6e`, `D3` again at `2a8bac10`), each
 run on the fixtures it must turn red; the unmutated control is the gate run on the same device (all passing):
@@ -5765,6 +5834,9 @@ run on the fixtures it must turn red; the unmutated control is the gate run on t
 | D6 the seam on the view mapper only | Mac Catalyst | **survived** |
 | D7 the z-index route disabled | Mac Catalyst | killed: `ZIndex_Bridged` |
 | D8 a direct semantic clear writes null | Mac Catalyst | killed: `Semantics_Readback [direct]` |
+| D9 no repair at connect (at `cbd615dc`) | Mac Catalyst | killed: `Flow_Layouts [direct]` ("repaired at connect": 0 at connect, 4 at arrange) |
+| D10 the arrange repair off (at `cbd615dc`) | Mac Catalyst | killed: `Flow_Layouts [direct]` ("the re-arrange ran the arrange check": 0) |
+| D11 the arrange check repairs nothing (at `cbd615dc`) | Mac Catalyst | killed: `Flow_Layouts [direct]`, the arrange-only case (`xl` stays LTR; checks 2, repairs counted 3, nothing written) |
 
 - **D3.** B2's hazard (an ancestor's change reaching a frozen ghost's Controls descendants through a `MatchParent`
   bridge) didn't reproduce. MAUI propagates `FlowDirection` over an element's *visual* children
@@ -5774,10 +5846,38 @@ run on the fixtures it must turn red; the unmutated control is the gate run on t
   still writes the bridge, so what MAUI resolves for the ghost's Controls views stays the frozen direction if anything
   later re-resolves them from their parent; the headless M14 kills the missing write, and `Flow_Ghosts` keeps B2's
   scenario and MAUI's resolution as a regression guard.
+- **D2 at head (review test 3).** D2 ran before the connect repair existed, so D9 and D10 split it at `cbd615dc`.
+  The arrange repair isn't dead after the connect repair: `Flow_Layouts`' arrange-only case writes a layout's native
+  attribute outside Reactor and MAUI while its anchored label is already in the window, and only the arrange check
+  repairs it (3 views in a normal run). D10 removes the check (its positive control fails first); D11 keeps the check and
+  drops its write, and the anchored label stays LTR. It stays: a ref or a native style can write a layout's attribute, and
+  a connect repair only runs once.
 - **D6.** The device app's first root mounts before any handler maps, so the view mapper's wrap reaches every handler.
   Deviation 1's concrete mappers matter for a handler type that mapped before the first root (an app that shows MAUI
   pages before Reactor's), which a device fixture can't stage after the process's first root. Its oracles are
   headless: the cached-chain test (M19) and the list test (M20).
+
+**The shipping gate** (`tests/Reactor.Maui.ShippingGate/run.sh`, §2.14 premise 10), packed at `1709235e` (the same `src` as
+`cbd615dc` and the head: nothing after `cbd615dc` touches it). The C# app's §4 page: a right-to-left
+`ContentPage` with an explicit right-to-left direct stack anchoring a tappable (Controls) label, a named label, a
+named `.AccessibilityHidden()` label and an `.ExcludedWithChildren()` stack; its Info.plists declare `en`, `ar` and `he`
+(`CFBundleLocalizations`). Both labels are named so MAUI promotes them: the hidden one is out of the tree only by
+Reactor's write, and the named sibling is the positive control (without an assistive client UIKit's own default
+already leaves a label out, so the check alone passed with nothing written). The headless consumer declares a direct
+stack's and a page's direction beside the inclusion modifiers.
+
+| Consumer | Build | Result | Reactor IL warnings |
+|---|---|---|---|
+| headless (`net11.0`) | Debug | 6/6 (first run: CS0103, `cbd615dc`'s page check lacked `MauiHandlers`' namespace; fixed in `7f95ce78`) | — |
+| C# | Mac Catalyst Debug | 16/16 | 0 |
+| XAML | Mac Catalyst Debug | 12/12 | 0 |
+| C# | iPhone `FBB64EA5` Debug | 16/16 | 0 |
+| C# | Mac Catalyst NativeAOT (`REACTOR_SHIP_PUBLISH=1`) | 14/14 (hot reload skips in a published app) | 0 |
+| C# | Android emulator-5560 trimmed (`TrimMode=full`) | 14/14 | 0 |
+
+Gate mutant **G1** (`Inclusion.After` never applies the declared layer), packed and run on Mac Catalyst: killed, 2 of
+16 fail (the hidden label reads `element True`, MAUI's promotion; the excluded stack `hidden False`), while the named
+label's positive control and the direction check pass.
 
 #### 4.12.5 Devices
 
@@ -5812,6 +5912,25 @@ What the device runs showed, beyond the passes:
   dump drops them.
 - **The host's first drag** also starts its XCUITest session (WebDriverAgent), up to tens of seconds; the fixture waits
   for it, else every later drag's events shift by one.
+
+**After the review round** (`cbd615dc`, §4.12.7), the same suites with the hosts attached (iOS: Appium and
+`host-gestures.py`, `REACTOR_HOST_MOTION=1`, `REACTOR_HOST_GESTURES=1`; Android: `REACTOR_HOST_A11Y_DUMP=1`), every
+`run.sh` exiting 0, `host-tree-check.py` included:
+
+| Device | Fixtures | Passed | Skipped | Failed | Host tree |
+|---|---|---|---|---|---|
+| Mac Catalyst | 344 | 312 | 32 | 0 | — |
+| iPhone simulator `FBB64EA5` | 344 | 315 | 29 | 0 | XCUITest: 26/26 checks |
+| iPad simulator `222A93E8` | 344 | 325 | 19 | 0 | XCUITest: 26/26 |
+| Android emulator-5560 | 344 | 320 | 24 | 0 | uiautomator: 22/22 |
+
+The locale runs (`Flow_Locale`, `Flow_Layouts`) then failed one case on both simulators: the review's arrange-only
+case (§4.12.3 deviation 10) wrote the root right to left and required the anchored label to still read left to right,
+which an `ar` or `he` locale already resolves to right to left (`unspec/RTL`). It now writes the opposite of what the
+inherited tree resolved to (`0bc101d7`): `ar` iPhone 4/4, `he` iPad 4/4, Mac Catalyst 2/2 (its two `Flow_Locale`
+cases skip, no locale launch), Android `ar` 4/4 (Android has no repairs, so the case doesn't run there). The other
+change after `cbd615dc` (the carousel's accessibility enable, §4.12.7) was run on the iPhone with the fixtures it
+touches (`CarouselView_Accessibility`, `Semantics_Readback`): 4/4.
 
 #### 4.12.6 Performance (premise 10)
 
@@ -5852,7 +5971,58 @@ RTL tree without Reactor's Apple repairs (`rtlbare`), to attribute the RTL leg's
   arrange repairs left after the walk. A flip settles in 12–26 ms of render and 1–20 ms of layout (the same order as
   the LTR mount's own layout). On Android nothing is written (no repairs).
 
-#### 4.12.7 Open items
+#### 4.12.7 The review round (PR #24 at `59440fe8`)
+
+Each finding was fixed test-first: the test red at `59440fe8` (or against the mutant named), then green. Resuming the
+round (`0bc101d7`, `1709235e`, `7f95ce78`) found three more, each red first: the carousel fixtures' accessibility
+enable bypassed the automation switch's save, the review's own arrange-only case assumed a left-to-right locale, and the
+shipping gate's hidden check had no positive control (its headless consumer also didn't compile).
+
+| Finding | Red | Fix | Mutants |
+|---|---|---|---|
+| I1 a partial clear | heading-only and `""` cases of the sweep, both registries (10 failures with I2's) | deviation 14 | M27, M28, M44, M47 |
+| I2 cache poisoning | the styled-semantics test; an app's set-and-clear, then Reactor's image of that kind | deviation 13 | M24, M25, M26 |
+| I3 Apple read timing | `Characterize_A11y_I3_InWindowButton`: False in the window before layout | deviation 15 | — (device characterization; the stub port's `Windowed`) |
+| R12, found by test 12 | the layout kind's cleared hint kept its synthesized label (Mac) | deviation 16 | M46 |
+| 1 FlowBench flips | the re-arrange counts `rearrangeChecks`, required > 0 (`InvalidateLayouts` forces it) | — | M4 (the flips leg) |
+| 2 flow counts | `Flow_Layouts`' counts (deviation 10) | — | D9, D10, D11 |
+| 3 FD7 at head | D9, D10 at `cbd615dc`; the arrange-only case | — | D9, D10, D11 |
+| 4 call sites | `host.Render` on each registry and a page; `ReactorCell` bind and connect | the cell hook guarded by `Handler` | M30–M35, M43 |
+| 5 walk gaps | a node with no attribute over a stale child; a recording alignment handler | the redundant Shell branch removed (deviation 17) | M36, M38 |
+| 6 unconditional sweep | `clears = false` survived the `IsManaged` guard | the guard removed | M44 |
+| 7 reconnect oracle | a second native with another intrinsic | — | M40 |
+| 8 AX7 ghost reconnect | a real ghost's new native; `Flow_Ghosts`' reconnect on device | — | M41 |
+| 9 positive controls | `Flow_Walk`, `Lifecycle_RTL`: reads non-empty and on the expected side; the late read includes a newly realized row | — | — |
+| 10 `Host_Tree` | run.sh runs `host-tree-check.py` on a `HOST-TREE` line and fails on its exit; AX3 (an image's AutomationId never a name) | — | — |
+| 11 geometry | clear back to fresh (the set read the positive control), z-index lowered, a tap on the clipped-away half still hits | — | — |
+| 12 semantics kinds | layout and entry kinds; set → update → clear | R12 | M46 |
+| 13 inclusion | a reconnect still hidden, `ReuseItemTrees` rebinds across kinds, a child under `ExcludedWithChildren`, a style after `AccessibilityHidden` | — | — |
+| 14 census | the Controls declaration-only test; both registries named | — | M42 |
+| 15 delegate chain | Android's fresh read contains `collection` and `click` | — | — |
+| `.Semantics` overwrites | the both-orders test | merge (§4.12.2) | M29 |
+| attached properties unset | a headless test pins `AutomationProperties` unset | README | — |
+| README, spec text | the grouping snippet (`ReadmeFlowSnippetTests`), `.Set` and ref lifetimes, `.Set(FlowDirection)` unrepaired, the Tabs/Flyout claim limited to `NavigationStack`, deviations 4, 5, 12; "half"; spec 068's 4e line | — | — |
+| shipping gate | an RTL page, `.AccessibilityHidden()`, `.ExcludedWithChildren()`, `CFBundleLocalizations` en/ar/he; then a named positive control for the hidden check, which passed with nothing written (`1709235e`), and the headless consumer's missing namespace (`7f95ce78`) | — | G1 (§4.12.4) |
+| security | run.sh's trap set before `set-app-locales`, the prior locales restored; Android dumps only with `REACTOR_HOST_A11Y_DUMP=1`, in `/data/local/tmp`, removed after the pull; `_AXSSetAutomationEnabled` persists, so the first enable saves it and the runner restores it at the end. The carousel fixtures' own enable bypassed the save (found resuming the round): with a carousel fixture before an A11y one, the iPhone's `com.apple.Accessibility AutomationEnabled` went 0 → 1 across a run (red, which is also the persistence proof), and 0 → 0 once both enables share the save (`0bc101d7`) | the carousel's enable through `A11yPlatform` | — |
+| alternatives | `MapperWraps` (deviation 17); one `States` lookup; the arrange through `Visit`; one page table; the cell hook only with a handler; the FlowBench scroll leg | — | M45, M4, M19 |
+
+Decided otherwise, or deferred:
+
+- **A heading going away alone isn't a clear.** The finding suggested it as an example; MAUI promotes only on a non-blank
+  description or hint, so by the finding's own rule it doesn't demote, and the sweep pins both.
+- **A blank name is stored as none** rather than matching UIKit's hidden-empty-label quirk: an empty
+  `accessibilityLabel` hides a `UILabel` and no explicit flag restores its computed default (deviation 14).
+- **Tabs and Flyout under RTL** weren't characterized; the README claims only `NavigationStack`.
+- **The disagreement remap** wasn't built (deviation 12).
+- **The iPad simulator's `AutomationEnabled`** was 1 before the runner saved it (an earlier run's); it was left as found.
+- **D3 and D6** still survive on device, for the reasons above; their oracles are headless (M14, M19, M20).
+- **The locale fix's mutant.** The arrange-only case writes the opposite of what the inherited tree resolved to; under a
+  left-to-right locale that is the same write as before, so D10 and D11 (killed by it at `cbd615dc`) weren't run again.
+- **The shipping gate's XAML consumer on iOS, its published runs, and the C# consumer's published iOS run** weren't
+  run in this round: the §4 page is only in the C# consumer, which ran Debug on Mac Catalyst and the iPhone, NativeAOT
+  on Mac Catalyst and trimmed on Android; the XAML consumer ran Debug on Mac Catalyst.
+
+#### 4.12.8 Open items
 
 1. **The Mac Catalyst teardown race** (deviation 9): a list unmounted on Mac Catalyst can have a cell's content laid
    out after the cell's managed peer is queued for finalization. It reproduced only under the gate fixture's timing,
