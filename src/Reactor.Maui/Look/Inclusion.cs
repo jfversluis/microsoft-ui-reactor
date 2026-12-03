@@ -53,26 +53,54 @@ internal interface IConnectingHandler
 /// </summary>
 internal static class HandlerStates
 {
-    private static bool s_unavailable;
+    private static readonly ConnectProbe Probe = new(static handler => IsConnectingHandler(null, handler));
 
-    internal static bool IsConnecting(IElementHandler handler)
+    internal static bool IsConnecting(IElementHandler handler) =>
+        handler is IConnectingHandler reported ? reported.IsConnecting : Probe.IsConnecting(handler);
+
+    [UnsafeAccessor(UnsafeAccessorKind.StaticMethod, Name = "IsConnectingHandler")]
+    private static extern bool IsConnectingHandler(
+        [UnsafeAccessorType("Microsoft.Maui.InternalElementHandlerExtensions, Microsoft.Maui")] object? owner, IElementHandler? handler);
+}
+
+/// <summary>
+/// An accessor into MAUI's internals, bound once, lazily: a binding that fails (MAUI moved or renamed the member, its
+/// type or its assembly) makes the probe unavailable for good, and every read is unknown (false), never an exception
+/// on a mapping.
+/// </summary>
+internal sealed class ConnectProbe(Func<IElementHandler?, bool> accessor)
+{
+    private Func<IElementHandler?, bool>? _bound;
+
+    /// <summary>Whether binding failed; every read is then false.</summary>
+    public bool Unavailable { get; private set; }
+
+    public bool IsConnecting(IElementHandler handler)
     {
-        if (handler is IConnectingHandler reported) return reported.IsConnecting;
-        if (s_unavailable) return false;
+        if (Unavailable) return false;
         try
         {
-            return IsConnectingHandler(null, handler);
+            // The first call binds the accessor; MAUI's method reads a null handler as not connecting.
+            if (_bound is null)
+            {
+                accessor(null);
+                _bound = accessor;
+            }
+            return _bound(handler);
         }
-        catch (MissingMethodException)
+        catch (Exception error) when (IsBindFailure(error))
         {
-            s_unavailable = true;
+            Unavailable = true;
+            _bound = null;
             return false;
         }
     }
 
-    [UnsafeAccessor(UnsafeAccessorKind.StaticMethod, Name = "IsConnectingHandler")]
-    private static extern bool IsConnectingHandler(
-        [UnsafeAccessorType("Microsoft.Maui.InternalElementHandlerExtensions, Microsoft.Maui")] object? owner, IElementHandler handler);
+    // What a binding throws when its target isn't there (CoreCLR resolves the type and its assembly at the first call:
+    // TypeLoadException, FileNotFoundException), or can't be loaded or bound on this runtime.
+    internal static bool IsBindFailure(Exception error) =>
+        error is MissingMemberException or TypeLoadException or System.IO.FileNotFoundException or System.IO.FileLoadException
+            or NotSupportedException or BadImageFormatException;
 }
 
 /// <summary>

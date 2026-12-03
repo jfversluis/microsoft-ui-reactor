@@ -932,6 +932,48 @@ public sealed class FlowAndAccessibilityTests : IDisposable
         Assert.Equal([true, false], seen);
     }
 
+    // The probe's shape against MAUI members that aren't there: a type renamed or moved, and an assembly gone.
+    [System.Runtime.CompilerServices.UnsafeAccessor(System.Runtime.CompilerServices.UnsafeAccessorKind.StaticMethod, Name = "IsConnectingHandler")]
+    private static extern bool MissingType(
+        [System.Runtime.CompilerServices.UnsafeAccessorType("Microsoft.Maui.NoSuchHandlerExtensions, Microsoft.Maui")] object? owner, IElementHandler? handler);
+
+    [System.Runtime.CompilerServices.UnsafeAccessor(System.Runtime.CompilerServices.UnsafeAccessorKind.StaticMethod, Name = "IsConnectingHandler")]
+    private static extern bool MissingAssembly(
+        [System.Runtime.CompilerServices.UnsafeAccessorType("Microsoft.Maui.InternalElementHandlerExtensions, No.Such.Maui.Assembly")] object? owner, IElementHandler? handler);
+
+    [System.Runtime.CompilerServices.UnsafeAccessor(System.Runtime.CompilerServices.UnsafeAccessorKind.StaticMethod, Name = "NoSuchMethod")]
+    private static extern bool MissingMethod(
+        [System.Runtime.CompilerServices.UnsafeAccessorType("Microsoft.Maui.InternalElementHandlerExtensions, Microsoft.Maui")] object? owner, IElementHandler? handler);
+
+    public static IEnumerable<object[]> MissingBindings() =>
+    [
+        ["type", (Func<IElementHandler?, bool>)(h => MissingType(null, h))],
+        ["assembly", (Func<IElementHandler?, bool>)(h => MissingAssembly(null, h))],
+        ["method", (Func<IElementHandler?, bool>)(h => MissingMethod(null, h))],
+    ];
+
+    [Theory]
+    [MemberData(nameof(MissingBindings))]
+    public void AProbeThatCantBind_ReadsUnknown_AndNeverThrows(string missing, Func<IElementHandler?, bool> accessor)
+    {
+        var probe = new ConnectProbe(accessor);
+        var handler = new ObjectHandler(new PropertyMapper<IView, IViewHandler>());
+        ((IElement)new MauiLabel()).Handler = handler;
+        Assert.False(probe.IsConnecting(handler), missing);
+        Assert.True(probe.Unavailable, missing);
+        Assert.False(probe.IsConnecting(handler), missing);
+        // Positive control: the real binding's shape on the same handler binds and reads.
+        var real = new ConnectProbe(static h => HandlerStatesShape(h));
+        Assert.False(real.IsConnecting(handler));
+        Assert.False(real.Unavailable);
+    }
+
+    [System.Runtime.CompilerServices.UnsafeAccessor(System.Runtime.CompilerServices.UnsafeAccessorKind.StaticMethod, Name = "IsConnectingHandler")]
+    private static extern bool HandlerStatesShape(
+        [System.Runtime.CompilerServices.UnsafeAccessorType("Microsoft.Maui.InternalElementHandlerExtensions, Microsoft.Maui")] object? owner, IElementHandler? handler);
+
+    private static bool HandlerStatesShape(IElementHandler? handler) => HandlerStatesShape(null, handler);
+
     public enum AutomationCase { Mapped, MappedOutsideTheWrap, SetThenRemoved }
 
     [Theory]
