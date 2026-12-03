@@ -5658,7 +5658,9 @@ revision 1 and revision 2's characterization (§4.1.3). Nothing under `src/React
 | `591e4508` | Verification round: an unknown history is never clean; `AutomationProperties` mappings count as touched (deviation 18) |
 | `8b073ac9` | §4.12.7's verification round |
 | `f0f0ad32` | The connect probe binds once and treats any bind failure as unavailable |
-| this commit | §4.12.7's last finding and the mount leg |
+| `911b424f` | §4.12.7's last finding and the mount leg |
+| `eb2246f3` | `Flow_Ghosts` and A10's ghosts skip when the platform's animations are off (CI's Reduce Motion) |
+| this commit | §4.12.7's CI round |
 
 #### 4.12.2 The API as built
 
@@ -6110,6 +6112,24 @@ in this one run (candidate, B vs B, and X failing adequately on every reachable 
 The direct registry's mount render moved up about a point, still inside T; every other metric of the run passes too
 (largest `UpdateAll/controls/layout` +1.6% against 3.6%). The machine was shared with other sessions' builds when the
 run started (load average 335, falling to 6 by its second half).
+
+**CI on `911b424f`** (MAUI workflow run 47175880918; WinUI green after two known flakes were rerun):
+
+- **Mac Catalyst, `Flow_Ghosts [controls|direct]`: "no IView found on screen".** GitHub's macOS runner has Reduce
+  Motion on (§3, 4d-2), so an exit finishes at once and the ghost is gone before the fixture reads it. Reproduced on the
+  iPhone simulator with Reduce Motion turned on for the run (4 of 4 red, with A10's on-demand ghosts). Both now go
+  through 4d-2's `Motion` gate (MAUI's ticker; `SkipException` naming the setting), `eb2246f3`: with Reduce Motion on,
+  4 skipped; with it off (restored to the simulator's 0) 4/4, Mac Catalyst 4/4. No other 4d-3 fixture needs a ghost or
+  motion (the scan covered every device-test file 4d-3 changed: only these two declare a transition or an animation).
+- **iOS, `CollectionView_SelectionInItems_Recycling [direct]` (no cell showed two items) and `Border_Geometry
+  [controls]` (timed out after 30 s)**, both from before 4d-3 (4c-2, 4c-3a). On the iPhone simulator, interleaved
+  with the 4d-2 head `0d3f78cc`: 10 runs of the pair alone, 0 failures at `911b424f` and 0 at `0d3f78cc`; 5 runs in
+  suite context (`CollectionView_`, `SwipeView_`, `Border_`, `ContentView_`, 36 fixtures), 0 and 0. The rates are equal,
+  and none of 4d-3's paths acts on them: neither fixture declares a direction, so FD4's cell hook returns after one
+  read of the list's attribute and the walk never runs; `Border_Geometry [controls]` has no direct layout, so FD7 (the
+  arrange check and the connect repair) never runs; neither changes a z-index. They are recorded as pre-existing CI
+  flakes of the slower runner (the same job's history has the collection fixtures' others, e.g.
+  `CollectionView_RefsInItemComponents_FollowTheirCells`, before 4d-3).
 
 #### 4.12.8 Open items
 
