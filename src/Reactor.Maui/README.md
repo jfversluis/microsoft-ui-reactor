@@ -137,7 +137,7 @@ and refine them with modifiers. Elements are immutable records, so `with` works 
 Common modifiers: `.Margin()`, `.Padding()`, `.Width()`, `.Height()`, `.Size()`,
 `.HorizontalOptions()`, `.VerticalOptions()`, `.Center()`, `.BackgroundColor()`, `.Opacity()`,
 `.IsVisible()`, `.IsEnabled()`, `.FontSize()`, `.Bold()`, `.TextColor()`, `.Grid(row, column)`,
-`.OnTap()`, `.AutomationId()`, `.Semantics()`, `.WithKey()`.
+`.OnTap()`, `.OnPointerPressed()`, `.OnPan()`, `.OnDragStart()`, `.OnDrop()`, `.AutomationId()`, `.Semantics()`, `.WithKey()`.
 
 ```csharp
 Grid("auto,*", "*,auto",
@@ -1068,6 +1068,51 @@ or inclusion change, a style or binding that maps semantics, or a new handler).
 **Not supported yet:** WinUI's other automation properties (`LabeledBy`, `LiveRegion`, `PositionInSet`, …),
 `.AccessibilityView(…)`'s Content and Control views, BiDi-aware margins, leading and trailing slide edges, and Windows
 (spec 071 §4.11).
+
+## Pointer, pinch, pan, drag and drop
+
+WinUI's modifiers, over MAUI's gesture recognizers (spec 072 §3). Each renders a Controls view on the direct registry,
+as `.OnTap` does.
+
+```csharp
+Card(item)
+    .OnPointerEntered((_, _) => setHover(true))
+    .OnPointerExited((_, _) => setHover(false))
+    .OnPinch(g => setZoom(g.Scale))
+    .OnDragStart(() => item, onEnd: e => { if (e.CompletedOperation == DragOperations.Move) remove(item); });
+
+Cart(order)
+    .OnDragEnter(_ => setAccepting(true))
+    .OnDragLeave(_ => setAccepting(false))
+    .OnDrop<CartElement, Item>(addToOrder);
+```
+
+- **Pointer:** `.OnPointerPressed`, `Moved`, `Released`, `Entered` and `Exited`, for the primary and secondary buttons
+  (`e.Button`); `e.GetPosition((Element)sender)` is view-local. The platform's semantics are MAUI's: hover needs a
+  pointer (a Mac, an iPad with a pointer, Android with a mouse), and a press dragged out of the view ends with
+  `Exited` on iOS but `Released` on Android.
+- **Pinch:** `.OnPinch(onChanged, onEnded, onBegan, onCancelled)` reports WinUI's cumulative `Scale` (1 when the pinch
+  began), whatever the view's own `Scale`, even when `onChanged` writes it. `onEnded` reports `Scale` 1, as WinUI's
+  does.
+- **Pan:** WinUI's `.OnPan(Action<PanGesture> onChanged, …, minimumDistance, axis)` beside MAUI's
+  `.OnPan(Action<PanUpdatedEventArgs>)`; a lambda that compiles against both (`.OnPan(e => …)`) binds to MAUI's, as it
+  did before. `Translation` counts from where the platform's pan began (after UIKit's 10-point hysteresis on Apple),
+  `Position` is the event's own, and **`Velocity` is in device-independent units per millisecond**, as WinUI's is.
+  `withInertia` is accepted; `IsInertial` is always false.
+- **Drag and drop:** `.OnDragStart(() => payload, allowedOperations, onEnd)`, `.DraggableWhen`, `.OnDrop<T, TPayload>`,
+  `.OnDrop(args => …)`, `.OnDragEnter`, `.OnDragOver` and `.OnDragLeave`, in process: typed payloads, text and custom
+  formats, no files, bitmaps or drags between apps. The payload is taken once when the drag starts. A target's
+  `AcceptedOperation` starts at WinUI's negotiation; set `None` to reject. `onEnd` reports the operation a drop
+  committed, or `None` and cancelled. A source's view stays connected until the platform ends its drag, even when it is
+  removed mid-drag; if the platform never reports the end, it stays connected until the app ends.
+- **Lists:** in a `CollectionView` with `ReuseItemTrees`, a gesture or drop that began on one item never reaches the
+  item its cell shows next.
+
+`PanGesture`, `PinchGesture`, `DragData`, `DragTargetArgs` and the configs have WinUI's full names, so code using
+their shared members compiles against either renderer; they are different types in different assemblies, so a library
+that serves both renderers is built once for each (**one renderer per compilation**). WinUI's `Modifiers` and
+`UIOverride` on `DragTargetArgs`, and its other pointer events (`OnPointerCanceled`, `OnPointerCaptureLost`,
+`OnPointerWheelChanged`), have no MAUI counterpart.
 
 ## Hot reload
 

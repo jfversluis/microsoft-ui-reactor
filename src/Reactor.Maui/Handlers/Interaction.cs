@@ -98,6 +98,31 @@ internal static class Interaction
 
     private static readonly ConditionalWeakTable<View, State> States = new();
 
+    [ThreadStatic] private static int t_dispatching;
+
+    /// <summary>
+    /// Whether a gesture or drag callback is running. MAUI raises them while it enumerates the view's
+    /// <c>GestureRecognizers</c> (Android's drag, pan and tap handlers, Apple's drop completion), so a render the callback
+    /// runs synchronously must not change that collection: its recognizer changes wait until the dispatch has unwound.
+    /// </summary>
+    internal static bool Dispatching => t_dispatching > 0;
+
+    /// <summary>Runs a recognizer change now, or after the running gesture dispatch (see <see cref="Dispatching"/>).</summary>
+    internal static void Mutate(Node node, Action change)
+    {
+        if (t_dispatching > 0) node.Root.Post(change);
+        else change();
+    }
+
+    /// <summary>Marks a gesture or drag callback's dispatch; dispose when it returns.</summary>
+    internal static DispatchScope Dispatch() => new();
+
+    internal readonly struct DispatchScope : IDisposable
+    {
+        public DispatchScope() => t_dispatching++;
+        public void Dispose() => t_dispatching--;
+    }
+
     internal static State? StateOf(View view) => States.TryGetValue(view, out var state) ? state : null;
 
     /// <summary>Test seam: pan updates delivered from the end-of-dispatch flush rather than a paired pointer event (§3.3.3 PN3).</summary>
@@ -126,15 +151,19 @@ internal static class Interaction
             pointer.PointerEntered += (_, e) => OnPointer(view, PointerKind.Entered, e);
             pointer.PointerExited += (_, e) => OnPointer(view, PointerKind.Exited, e);
             state.Pointer = pointer;
-            view.GestureRecognizers.Add(pointer);
+            Mutate(node, () => view.GestureRecognizers.Add(pointer));
         }
         else if (!wantsPointer && state.Pointer is not null)
         {
-            view.GestureRecognizers.Remove(state.Pointer);
+            var pointer = state.Pointer;
+            Mutate(node, () =>
+            {
+                view.GestureRecognizers.Remove(pointer);
+                port.PointerRecognizerRemoved(view);
+            });
             state.Pointer = null;
             removed = true;
             state.Press = state.Hover = null;
-            port.PointerRecognizerRemoved(view);
         }
 
         // Pan (PN1): one MAUI recognizer for MAUI's shape and WinUI's.
@@ -145,11 +174,12 @@ internal static class Interaction
             var pan = new PanGestureRecognizer();
             pan.PanUpdated += (_, e) => OnPanUpdated(view, e);
             state.Pan = pan;
-            view.GestureRecognizers.Add(pan);
+            Mutate(node, () => view.GestureRecognizers.Add(pan));
         }
         else if (!wantsPan && state.Pan is not null)
         {
-            view.GestureRecognizers.Remove(state.Pan);
+            var pan = state.Pan;
+            Mutate(node, () => view.GestureRecognizers.Remove(pan));
             state.Pan = null;
             removed = true;
             state.PanSession = null;
@@ -165,11 +195,12 @@ internal static class Interaction
             helper.PointerMoved += (_, e) => OnPanPointer(view, e, down: false);
             helper.PointerReleased += (_, e) => OnPanPointer(view, e, down: false);
             state.PanPointer = helper;
-            view.GestureRecognizers.Add(helper);
+            Mutate(node, () => view.GestureRecognizers.Add(helper));
         }
         else if (!wantsPanPointer && state.PanPointer is not null)
         {
-            view.GestureRecognizers.Remove(state.PanPointer);
+            var helper = state.PanPointer;
+            Mutate(node, () => view.GestureRecognizers.Remove(helper));
             state.PanPointer = null;
             removed = true;
         }
@@ -181,11 +212,12 @@ internal static class Interaction
             var pinch = new PinchGestureRecognizer();
             pinch.PinchUpdated += (_, e) => OnPinchUpdated(view, e);
             state.Pinch = pinch;
-            view.GestureRecognizers.Add(pinch);
+            Mutate(node, () => view.GestureRecognizers.Add(pinch));
         }
         else if (n.Pinch is null && state.Pinch is not null)
         {
-            view.GestureRecognizers.Remove(state.Pinch);
+            var pinch = state.Pinch;
+            Mutate(node, () => view.GestureRecognizers.Remove(pinch));
             state.Pinch = null;
             removed = true;
             state.PinchSession = null;
@@ -202,7 +234,7 @@ internal static class Interaction
                 drag.DragStarting += (_, e) => DragSessions.OnDragStarting(view, e);
                 drag.DropCompleted += (_, e) => DragSessions.OnDropCompleted(view, e);
                 state.Drag = drag;
-                view.GestureRecognizers.Add(drag);
+                Mutate(node, () => view.GestureRecognizers.Add(drag));
             }
         }
         else if (state.Drag is not null)
@@ -210,7 +242,8 @@ internal static class Interaction
             if (state.DragSession is { TerminalRan: false }) state.DragRemovalDeferred = true;
             else
             {
-                view.GestureRecognizers.Remove(state.Drag);
+                var drag = state.Drag;
+                Mutate(node, () => view.GestureRecognizers.Remove(drag));
                 state.Drag = null;
                 removed = true;
             }
@@ -225,17 +258,18 @@ internal static class Interaction
             drop.DragLeave += (_, e) => DragSessions.OnDragLeave(view, e);
             drop.Drop += (_, e) => DragSessions.OnDrop(view, e);
             state.Drop = drop;
-            view.GestureRecognizers.Add(drop);
+            Mutate(node, () => view.GestureRecognizers.Add(drop));
         }
         else if (n.DropTarget is null && state.Drop is not null)
         {
-            view.GestureRecognizers.Remove(state.Drop);
+            var drop = state.Drop;
+            Mutate(node, () => view.GestureRecognizers.Remove(drop));
             state.Drop = null;
             state.Visit = null;
             removed = true;
         }
 
-        if (removed) AfterRemove(view, state, port);
+        if (removed) Mutate(node, () => AfterRemove(view, state, port));
     }
 
     /// <summary>Records the native's focusability before Reactor's first recognizer (§3.3.6).</summary>
@@ -279,6 +313,7 @@ internal static class Interaction
     private static void OnPointer(View view, PointerKind kind, PointerEventArgs e)
     {
         if (StateOf(view) is not { } state) return;
+        using var dispatch = Dispatch();
         var modifiers = LiveModifiers(state, view, out var owner);
         // PT5: a sequence belongs to the owner it started under; after a change its events are dropped until the next start.
         switch (kind)
@@ -320,6 +355,7 @@ internal static class Interaction
     private static void OnPinchUpdated(View view, PinchGestureUpdatedEventArgs e)
     {
         if (StateOf(view) is not { } state) return;
+        using var dispatch = Dispatch();
         var port = InteractionPort.Current;
         var modifiers = LiveModifiers(state, view, out var owner);
         switch (e.Status)
@@ -384,6 +420,7 @@ internal static class Interaction
     private static void OnPanUpdated(View view, PanUpdatedEventArgs e)
     {
         if (StateOf(view) is not { } state) return;
+        using var dispatch = Dispatch();
         var modifiers = LiveModifiers(state, view, out var owner);
         modifiers?.OnPan?.Invoke(e);
         PanWinUI(view, state, e, owner);
@@ -524,6 +561,7 @@ internal static class Interaction
     private static void OnPanPointer(View view, PointerEventArgs e, bool down)
     {
         if (StateOf(view) is not { } state) return;
+        using var dispatch = Dispatch();
         var port = InteractionPort.Current;
         var position = e.GetPosition(view) ?? state.LastPointerPosition;
         state.LastPointerPosition = position;

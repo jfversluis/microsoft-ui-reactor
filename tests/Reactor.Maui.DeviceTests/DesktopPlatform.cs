@@ -312,7 +312,7 @@ public static class DesktopPlatform
         var outer = A11yPlatform.Outer(view) as UIKit.UIView;
         if (inner is null) return "no native";
         string Of(UIKit.UIView v) =>
-            $"{v.GetType().Name}[ui {(v.UserInteractionEnabled ? 1 : 0)}; rec {string.Join(",", (v.GestureRecognizers ?? []).Select(r => r.GetType().Name))}; int {string.Join(",", v.Interactions.Select(i => i.GetType().Name))}]";
+            $"{v.GetType().Name}[ui {(v.UserInteractionEnabled ? 1 : 0)}; rec {string.Join(",", (v.GestureRecognizers ?? []).Select(r => r.GetType().Name))}; int {string.Join(",", v.Interactions.Select(i => i.GetType().Name == "UIInteractionWrapper" ? (ObjCRuntime.Runtime.GetNSObject(((ObjCRuntime.INativeObject)i).Handle)?.Class.Name ?? "?") : i.GetType().Name))}]";
         return outer is not null && !ReferenceEquals(outer, inner) ? $"{Of(outer)} > {Of(inner)}" : Of(inner);
 #elif ANDROID
         if (A11yPlatform.Outer(view) is not Android.Views.View v) return "no native";

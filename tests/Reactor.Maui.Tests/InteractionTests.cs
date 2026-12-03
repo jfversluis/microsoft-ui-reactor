@@ -715,6 +715,44 @@ public sealed class InteractionTests : IDisposable
         _ = start;
     }
 
+    [Fact]
+    public void ARenderInsideADragOrPanCallback_ChangesNoRecognizerWhileMauiEnumeratesThem_ThenAppliesAfterTheDispatch()
+    {
+        // MAUI raises DragOver, pans and taps from inside a foreach over the view's recognizers (Android's handlers).
+        TestHost? host = null;
+        var dropping = true;
+        var panning = false;
+        Element Tree() => VStack(
+            Label("source").OnDragStart(() => new Card("x")),
+            dropping
+                ? Label("target").OnDragOver(_ => { dropping = false; host!.Render(Tree()); })
+                : panning
+                    ? Label("target").OnPan((PanGesture g) => { panning = false; host!.Render(Tree()); }).OnPointerEntered((_, _) => { })
+                    : Label("target").OnPan((PanGesture g) => { panning = true; host!.Render(Tree()); }));
+        host = Controls().Render(Tree());
+        var (source, target) = Views(host);
+        var start = Start(source);
+        foreach (var recognizer in target.GestureRecognizers)
+            if (recognizer is DropGestureRecognizer drop) drop.SendDragOver(new DragEventArgs(start.Data));
+        Assert.Single(target.GestureRecognizers.OfType<DropGestureRecognizer>()); // still there inside the dispatch
+        host.Scheduler.Drain();
+        Assert.Empty(target.GestureRecognizers.OfType<DropGestureRecognizer>());
+        var pan = One<PanGestureRecognizer>(target);
+
+        // A pan callback whose render adds a recognizer.
+        foreach (var recognizer in target.GestureRecognizers)
+            if (recognizer is IPanGestureController controller)
+            {
+                controller.SendPanStarted(target, 1);
+                controller.SendPan(target, 5, 0, 1);
+            }
+        Assert.Empty(target.GestureRecognizers.OfType<PointerGestureRecognizer>());
+        Assert.True(panning);
+        host.Scheduler.Drain();
+        Assert.Same(pan, One<PanGestureRecognizer>(target));
+        Assert.Single(target.GestureRecognizers.OfType<PointerGestureRecognizer>());
+    }
+
     // ── Owners (OW1–OW3) ───────────────────────────────────────────────────
 
     private static readonly List<string> Calls = [];

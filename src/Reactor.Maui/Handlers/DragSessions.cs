@@ -60,6 +60,7 @@ internal static class DragSessions
 
     public static void OnDragStarting(View view, DragStartingEventArgs e)
     {
+        using var dispatch = Interaction.Dispatch();
         if (Interaction.StateOf(view) is not { } state || state.DragSession is { TerminalRan: false })
         {
             e.Cancel = true;
@@ -256,6 +257,7 @@ internal static class DragSessions
 
     public static void OnDragOver(View view, DragEventArgs e)
     {
+        using var dispatch = Interaction.Dispatch();
         if (Interaction.StateOf(view) is not { } state) return;
         var session = SessionOf(e.Data.Properties);
         if (session is { Terminated: true })
@@ -297,6 +299,7 @@ internal static class DragSessions
 
     public static void OnDragLeave(View view, DragEventArgs e)
     {
+        using var dispatch = Interaction.Dispatch();
         if (Interaction.StateOf(view) is not { Visit: { } visit } state) return;
         var session = SessionOf(e.Data.Properties);
         if (!ReferenceEquals(visit.Key, (object?)session ?? e.Data)) return;
@@ -310,6 +313,7 @@ internal static class DragSessions
 
     public static void OnDrop(View view, DropEventArgs e)
     {
+        using var dispatch = Interaction.Dispatch();
         // MAUI's own drop (setting text or an image on the target) never runs on a Reactor target.
         e.Handled = true;
         if (Interaction.StateOf(view) is not { } state) return;

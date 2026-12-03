@@ -1020,7 +1020,10 @@ public static partial class Fixtures
                 await c.Settle(400);
                 var after = DesktopPlatform.Attached(view);
                 log.Add($"{name}: initial [{initial}]\n      with [{before}]\n      cleared [{after}]");
-                if (after != initial) failures.Add($"{name}: cleared [{after}] differs from the initial [{initial}]");
+                // UIKit's own feedback generator stays after a context-menu interaction (MAUI's right-click one) is removed:
+                // an interaction with no recognizer, which UIKit leaves on any view; not MAUI's or Reactor's.
+                static string WithoutUIKitResidue(string s) => s.Replace(",_UIClickPresentationFeedbackGenerator", "").Replace("_UIClickPresentationFeedbackGenerator", "");
+                if (WithoutUIKitResidue(after) != WithoutUIKitResidue(initial)) failures.Add($"{name}: cleared [{after}] differs from the initial [{initial}]");
 #if IOS || MACCATALYST
                 if (!reactorNative.Any(before.Contains)) failures.Add($"{name}: no native recognizer or interaction attached");
                 var left = reactorNative.Where(after.Contains).ToList();

@@ -222,19 +222,26 @@ internal static class ViewApplier
 
         var state = Gestures.GetOrCreateValue(view);
         var port = InteractionPort.Current;
-        var tracked = Interaction.Track(context.Node, view);
+        var node = context.Node;
+        var tracked = Interaction.Track(node, view);
         var removed = false;
 
         if (n.OnTap is not null && state.Tap is null)
         {
             Interaction.BeforeAdd(view, tracked, port);
             state.Tap = new TapGestureRecognizer();
-            state.Tap.Tapped += (_, _) => context.Live?.Modifiers?.OnTap?.Invoke();
-            view.GestureRecognizers.Add(state.Tap);
+            state.Tap.Tapped += (_, _) =>
+            {
+                using var dispatch = Interaction.Dispatch();
+                context.Live?.Modifiers?.OnTap?.Invoke();
+            };
+            var tap = state.Tap;
+            Interaction.Mutate(context.Node, () => view.GestureRecognizers.Add(tap));
         }
         else if (n.OnTap is null && state.Tap is not null)
         {
-            view.GestureRecognizers.Remove(state.Tap);
+            var tap = state.Tap;
+            Interaction.Mutate(context.Node, () => view.GestureRecognizers.Remove(tap));
             state.Tap = null;
             removed = true;
         }
@@ -246,21 +253,26 @@ internal static class ViewApplier
             state.Swipes = [.. new[] { SwipeDirection.Left, SwipeDirection.Right, SwipeDirection.Up, SwipeDirection.Down }.Select(direction =>
             {
                 var swipe = new SwipeGestureRecognizer { Direction = direction };
-                swipe.Swiped += (_, e) => context.Live?.Modifiers?.OnSwipe?.Invoke(e.Direction);
-                view.GestureRecognizers.Add(swipe);
+                swipe.Swiped += (_, e) =>
+                {
+                    using var dispatch = Interaction.Dispatch();
+                    context.Live?.Modifiers?.OnSwipe?.Invoke(e.Direction);
+                };
+                Interaction.Mutate(node, () => view.GestureRecognizers.Add(swipe));
                 return swipe;
             })];
         }
         else if (n.OnSwipe is null && state.Swipes is not null)
         {
-            foreach (var swipe in state.Swipes) view.GestureRecognizers.Remove(swipe);
+            var swipes = state.Swipes;
+            Interaction.Mutate(context.Node, () => { foreach (var swipe in swipes) view.GestureRecognizers.Remove(swipe); });
             state.Swipes = null;
             removed = true;
         }
 
         // MAUI's pan, WinUI's pan, pointer, pinch, drag and drop (spec 072 §3.3).
         Interaction.Apply(context.Node, view, p, n);
-        if (removed) Interaction.AfterRemove(view, tracked, port);
+        if (removed) Interaction.Mutate(context.Node, () => Interaction.AfterRemove(view, tracked, port));
     }
 }
 
