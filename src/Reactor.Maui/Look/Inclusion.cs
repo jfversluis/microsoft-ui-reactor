@@ -48,12 +48,14 @@ internal static class Inclusion
         public object? Native;
         public InclusionFlags? Intrinsic;
         public bool FromDefault;
-        // The native's flags are still its intrinsic: nothing mapped semantics into it nor declared anything.
-        public bool Clean;
         public bool Exiting;
     }
 
     private static readonly ConditionalWeakTable<IView, State> States = new();
+    // I2: natives anything has mapped semantics into or declared on, by identity, whoever wrote them (Reactor, a style,
+    // a binding, an app's SemanticProperties): their flags may be promoted, so they are never read as an intrinsic.
+    private static readonly ConditionalWeakTable<object, object> Touched = new();
+    private static readonly object s_touched = new();
     // Per UI thread (the seam only runs there); tests on parallel threads get their own.
     [ThreadStatic] private static Dictionary<InclusionKind, InclusionFlags>? t_kinds;
     private static Dictionary<InclusionKind, InclusionFlags> Kinds => t_kinds ??= [];
@@ -121,9 +123,10 @@ internal static class Inclusion
         t_mapping = handler;
         try
         {
-            Before(handler, view);
+            var state = States.TryGetValue(view, out var found) ? found : null;
+            Before(handler, view, state);
             previous?.Invoke(handler, view);
-            After(handler, view);
+            After(handler, view, state);
         }
         finally
         {
@@ -139,16 +142,9 @@ internal static class Inclusion
     {
         if (!States.TryGetValue(view, out var state))
         {
-            var hadSemantics = HasSemantics(previous);
-            var clears = hadSemantics && !HasSemantics(next);
-            if (next.IsInAccessibleTree is null && next.ExcludedWithChildren is null && !clears) return;
+            if (next.IsInAccessibleTree is null && next.ExcludedWithChildren is null && !Clears(previous, next)) return;
             EnsureInstalled();
-            state = new State
-            {
-                // An existing native that never had semantics or a declaration still shows its intrinsic.
-                Native = mounting ? null : view.Handler?.PlatformView,
-                Clean = mounting || !hadSemantics,
-            };
+            state = new State { Native = mounting ? null : view.Handler?.PlatformView };
             States.Add(view, state);
         }
         state.InTree = next.IsInAccessibleTree;
@@ -168,36 +164,58 @@ internal static class Inclusion
     /// <summary>Whether the view takes part; for tests.</summary>
     internal static bool IsManaged(IView view) => States.TryGetValue(view, out _);
 
-    private static bool HasSemantics(ViewModifiers m) =>
-        m.SemanticDescription is not null || m.SemanticHint is not null || m.SemanticHeadingLevel is not null;
+    /// <summary>MAUI's promotion rule (Android <c>ViewHandler.Android.cs</c> 197–201, iOS <c>SemanticExtensions</c> 196–216).</summary>
+    internal static bool Promotes(string? description, string? hint) =>
+        !string.IsNullOrWhiteSpace(description) || !string.IsNullOrWhiteSpace(hint);
+
+    /// <summary>
+    /// I1: a Reactor change that leaves MAUI's earlier promotion in place (MAUI never demotes): the previous semantics
+    /// promoted and the next don't, by MAUI's rule, so a heading kept alone or a blank description counts.
+    /// </summary>
+    internal static bool Clears(ViewModifiers previous, ViewModifiers next) =>
+        Promotes(previous.SemanticDescription, previous.SemanticHint) && !Promotes(next.SemanticDescription, next.SemanticHint);
+
+    // Any semantic field present, whether or not MAUI promotes on it: the view's native isn't provably clean.
+    private static bool HasAny(Semantics? s) =>
+        s is not null && (s.Description is not null || s.Hint is not null || s.HeadingLevel != SemanticHeadingLevel.None);
+
+    // I2: the native's flags are its intrinsic: it has never had semantics mapped or a declaration applied, and the view
+    // asks for none.
+    private static bool IsClean(IView view, object native) => !Touched.TryGetValue(native, out _) && !HasAny(view.Semantics);
+
+    private static InclusionKind KindOf(IViewHandler handler, IView view, object native) =>
+        new(view is DirectView, view.GetType(), handler.GetType(), native.GetType());
 
     // Layers 1 and 2's preparation, before MAUI maps Semantics: the intrinsic written, Android's wrapper unwound.
-    internal static void Before(IViewHandler handler, IView view)
+    internal static void Before(IViewHandler handler, IView view) =>
+        Before(handler, view, States.TryGetValue(view, out var state) ? state : null);
+
+    private static void Before(IViewHandler handler, IView view, State? state)
     {
         if (handler.PlatformView is not { } native) return;
-        if (!States.TryGetValue(view, out var state))
+        if (state is null)
         {
             Record(handler, view, native);
             return;
         }
         if (!ReferenceEquals(native, state.Native))
         {
-            // A new native (a connect, a reconnect, a replacement): its own flags are its intrinsic until written.
+            // A new native (a connect, a reconnect, a replacement): its own intrinsic, read from it if it is clean.
             state.Native = native;
             state.Intrinsic = null;
-            state.Clean = true;
         }
         if (state.Exiting) return;
         var port = Port;
-        var kind = new InclusionKind(view is DirectView, view.GetType(), handler.GetType(), native.GetType());
         if (state.Intrinsic is null || state.FromDefault)
         {
-            if (state.Clean && port.CanReadIntrinsic(native))
+            var kind = KindOf(handler, view, native);
+            if (IsClean(view, native) && port.CanReadIntrinsic(native))
             {
                 var read = port.Read(native);
                 state.Intrinsic = read;
                 state.FromDefault = false;
-                Kinds[kind] = read;
+                // A read fills a missing entry; it never replaces one.
+                Kinds.TryAdd(kind, read);
             }
             else if (Kinds.TryGetValue(kind, out var known))
             {
@@ -210,7 +228,6 @@ internal static class Inclusion
                 state.FromDefault = true;
             }
         }
-        state.Clean = false;
         Observer?.Invoke("intrinsic", view);
         port.Write(native, state.Intrinsic!.Value);
         port.UnwindSemanticDelegate(native);
@@ -220,17 +237,22 @@ internal static class Inclusion
     // Android at its connect; on Apple once it is in a window). One lookup per mapping once the kind is known.
     private static void Record(IViewHandler handler, IView view, object native)
     {
-        var kind = new InclusionKind(view is DirectView, view.GetType(), handler.GetType(), native.GetType());
-        if (Kinds.ContainsKey(kind) || view.Semantics is { } s && (s.Description is not null || s.Hint is not null || s.HeadingLevel != SemanticHeadingLevel.None))
-            return;
+        if (!IsClean(view, native)) return;
+        var kind = KindOf(handler, view, native);
+        if (Kinds.ContainsKey(kind)) return;
         var port = Port;
-        if (port.CanReadIntrinsic(native)) Kinds[kind] = port.Read(native);
+        if (port.CanReadIntrinsic(native)) Kinds.TryAdd(kind, port.Read(native));
     }
 
-    // Layer 3, after MAUI's promotion; a ghost's isolation instead.
-    internal static void After(IViewHandler handler, IView view)
+    // Layer 3, after MAUI's promotion; a ghost's isolation instead. Any view: the native's semantic history.
+    internal static void After(IViewHandler handler, IView view) =>
+        After(handler, view, States.TryGetValue(view, out var state) ? state : null);
+
+    private static void After(IViewHandler handler, IView view, State? state)
     {
-        if (!States.TryGetValue(view, out var state)) return;
+        if (handler.PlatformView is { } mapped && (HasAny(view.Semantics) || state is { InTree: not null } or { Excluded: not null } or { Exiting: true }))
+            Touched.AddOrUpdate(mapped, s_touched);
+        if (state is null) return;
         var port = Port;
         if (state.Exiting)
         {

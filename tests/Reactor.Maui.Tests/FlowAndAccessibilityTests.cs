@@ -87,7 +87,7 @@ internal sealed class RecordingInclusionPort : IInclusionPort
     public void Promote(object native, Semantics? semantics)
     {
         Log.Add("maui");
-        if (!string.IsNullOrEmpty(semantics?.Description) || !string.IsNullOrEmpty(semantics?.Hint))
+        if (!string.IsNullOrWhiteSpace(semantics?.Description) || !string.IsNullOrWhiteSpace(semantics?.Hint))
             Flags[native] = Read(native) with { Element = true, Importance = 1 };
     }
 }
@@ -421,6 +421,10 @@ public sealed class FlowAndAccessibilityTests : IDisposable
 
     // ── AX5, AX6: the three layers and the seam ───────────────────────────
 
+    // Controls' mapper sends a SemanticProperties change to MapSemantics under the attached property's name.
+    private static bool IsSemanticKey(string key) =>
+        key is nameof(IView.Semantics) or "Description" or "Hint" or "HeadingLevel";
+
     // One pass of MAUI's Semantics mapping, as the seam sees it: the prepend, MAUI's promotion, the append.
     private void MapSemantics(IViewHandler handler, IView view)
     {
@@ -429,14 +433,19 @@ public sealed class FlowAndAccessibilityTests : IDisposable
         Inclusion.After(handler, view);
     }
 
-    private static readonly string?[] Descriptions = [null, "D"];
+    // I1: an empty description (MAUI promotes only on a non-blank description or hint) and a heading kept alone.
+    private static readonly string?[] Descriptions = [null, "D", ""];
+    private static readonly SemanticHeadingLevel?[] Headings = [null, SemanticHeadingLevel.Level1];
     private static readonly bool?[] Flags = [null, true, false];
 
+    private static IEnumerable<object?[]> States() =>
+        from d in Descriptions from h in Headings from t in Flags from e in Flags select new object?[] { d, h, t, e };
+
     public static IEnumerable<object?[]> FinalStates() =>
-        from d in Descriptions from t in Flags from e in Flags select new object?[] { d, t, e };
+        from r in new[] { "controls", "direct" } from state in States() select new object?[] { r, state[0], state[1], state[2], state[3] };
 
     // The fresh native the final state is compared with: the stub's intrinsic, MAUI's promotion, then the declaration.
-    private InclusionFlags Fresh(InclusionFlags intrinsic, string? description, bool? inTree, bool? excluded)
+    private static InclusionFlags Fresh(InclusionFlags intrinsic, string? description, bool? inTree, bool? excluded)
     {
         var port = new RecordingInclusionPort();
         var native = new object();
@@ -448,28 +457,29 @@ public sealed class FlowAndAccessibilityTests : IDisposable
 
     [Theory]
     [MemberData(nameof(FinalStates))]
-    public void EveryFinalState_ReachedFromADirtyNative_EqualsAFreshOne(string? description, bool? inTree, bool? excluded)
+    public void EveryFinalState_ReachedFromADirtyNative_EqualsAFreshOne(string registry, string? description, SemanticHeadingLevel? heading, bool? inTree, bool? excluded)
     {
         var intrinsic = new InclusionFlags(false, false, 0);
-        // From every dirty start: described and hidden, and every other state.
-        foreach (var start in FinalStates())
+        // From every start, the same native throughout (the registries' views map Semantics through the stub handler).
+        foreach (var start in States())
         {
-            var host = Direct().Render(Label("x"));
-            var label = host.View<DirectLabel>();
+            var host = (registry == "direct" ? Direct() : Controls()).Render(Label("x"));
+            var label = host.View<IView>();
             var handler = new StubViewHandler { PlatformView = new object() };
-            label.Handler = handler;
+            ((IElement)label).Handler = handler;
             _inclusion.Flags[handler.PlatformView!] = intrinsic;
-            handler.OnUpdateValue = p => { if (p == nameof(IView.Semantics)) MapSemantics(handler, label); };
-            host.Render(Subject((string?)start[0], (bool?)start[1], (bool?)start[2]));
-            host.Render(Subject(description, inTree, excluded));
+            handler.OnUpdateValue = p => { if (IsSemanticKey(p)) MapSemantics(handler, label); };
+            host.Render(Subject((string?)start[0], (SemanticHeadingLevel?)start[1], (bool?)start[2], (bool?)start[3]));
+            host.Render(Subject(description, heading, inTree, excluded));
             var expected = Fresh(intrinsic, description, inTree, excluded);
-            if (Inclusion.IsManaged(label))
-                Assert.Equal(expected, _inclusion.Flags[handler.PlatformView!]);
+            Assert.True(expected == _inclusion.Flags[handler.PlatformView!],
+                $"from {string.Join("/", start)}: {_inclusion.Flags[handler.PlatformView!]}, fresh {expected}");
         }
 
-        static Element Subject(string? description, bool? inTree, bool? excluded)
+        static Element Subject(string? description, SemanticHeadingLevel? heading, bool? inTree, bool? excluded)
         {
             var label = Label("x").Semantics(description);
+            if (heading is { } h) label = label.HeadingLevel(h);
             if (inTree is { } t) label = label.IsInAccessibleTree(t);
             if (excluded is { } e) label = label.ExcludedWithChildren(e);
             return label;
@@ -484,9 +494,10 @@ public sealed class FlowAndAccessibilityTests : IDisposable
         var handler = new StubViewHandler { PlatformView = new object() };
         label.Handler = handler;
         handler.OnUpdateValue = p => { if (p == nameof(IView.Semantics)) MapSemantics(handler, label); };
-        // One pass: the semantic change maps Semantics once, and the declaration rides on it.
+        // One pass: the semantic change maps Semantics once, and the declaration rides on it. The view asks for semantics,
+        // so its native isn't read as clean: the intrinsic comes from the documented default here (I2).
         host.Render(Label("x").Semantics("D").AccessibilityHidden());
-        Assert.Equal(["intrinsic", "unwind", "maui", "declared"], _inclusion.Log);
+        Assert.Equal(["default", "intrinsic", "unwind", "maui", "declared"], _inclusion.Log);
     }
 
     [Fact]
@@ -627,6 +638,82 @@ public sealed class FlowAndAccessibilityTests : IDisposable
         Assert.Equal(1, _inclusion.Flags[handler.PlatformView!].Importance);
         // A described native never records: its flags are promoted.
         Assert.Equal(new InclusionFlags(false, false, 1), Inclusion.KnownIntrinsic(new InclusionKind(true, typeof(DirectLabel), typeof(StubViewHandler), typeof(object))));
+    }
+
+    // ── I2: the kind table only takes provably clean natives ──────────────
+
+    // A Controls label whose stub handler maps Semantics as MAUI would, the native starting at the stub's intrinsic.
+    private (TestHost Host, MauiLabel Label, object Native) WiredLabel(string text, InclusionFlags intrinsic)
+    {
+        var host = Controls().Render(Label(text));
+        var label = host.View<MauiLabel>();
+        var handler = new StubViewHandler { PlatformView = new object() };
+        ((IElement)label).Handler = handler;
+        _inclusion.Flags[handler.PlatformView!] = intrinsic;
+        handler.OnUpdateValue = p => { if (IsSemanticKey(p)) MapSemantics(handler, label); };
+        return (host, label, handler.PlatformView!);
+    }
+
+    [Fact]
+    public void AStyledDescription_ThenADeclarationOnlyChange_DoesNotTeachTheKindItsPromotedFlags()
+    {
+        var intrinsic = new InclusionFlags(false, false, 0);
+        _inclusion.Default = intrinsic;
+        // A style (any producer outside Reactor) describes the label; MAUI promotes its native.
+        var (styledHost, styled, _) = WiredLabel("styled", intrinsic);
+        SemanticProperties.SetDescription(styled, "from a style");
+        // A declaration-only change makes it take part: its promoted native must not be read as the kind's intrinsic.
+        styledHost.Render(Label("styled").AccessibilityHidden());
+
+        // A sibling of the same kind, described and cleared by Reactor, ends as a fresh one.
+        var (host, _, native) = WiredLabel("sibling", intrinsic);
+        host.Render(Label("sibling").Semantics("D"));
+        host.Render(Label("sibling"));
+        Assert.Equal(intrinsic, _inclusion.Flags[native]);
+    }
+
+    [Fact]
+    public void AnExternalSetAndClear_InAWindow_DoesNotTeachTheKindItsPromotedFlags()
+    {
+        var intrinsic = new InclusionFlags(false, false, 0);
+        _inclusion.Default = intrinsic;
+        // An app's own SemanticProperties set and cleared on a view Reactor never manages.
+        var (_, external, _) = WiredLabel("external", intrinsic);
+        SemanticProperties.SetDescription(external, "set by the app");
+        SemanticProperties.SetDescription(external, null);
+        Assert.Null(Inclusion.KnownIntrinsic(new InclusionKind(false, typeof(MauiLabel), typeof(StubViewHandler), typeof(object))));
+
+        // A Reactor view of the same kind, described and hidden, then cleared of both: as fresh.
+        var (host, _, native) = WiredLabel("reactor", intrinsic);
+        host.Render(Label("reactor").Semantics("D").AccessibilityHidden());
+        host.Render(Label("reactor"));
+        Assert.Equal(intrinsic, _inclusion.Flags[native]);
+    }
+
+    [Fact]
+    public void ANativePromotedOutsideTheSeam_IsNotRecorded_WhileItsViewAsksForSemantics()
+    {
+        // A mapping Reactor never saw (a handler that mapped before the install) left the native promoted; the view
+        // still asks for a description, so nothing proves the native clean.
+        var (host, label, native) = WiredLabel("x", new InclusionFlags(true, false, 1));
+        SemanticProperties.SetDescription(label, "D");
+        Assert.Null(Inclusion.KnownIntrinsic(new InclusionKind(false, typeof(MauiLabel), typeof(StubViewHandler), typeof(object))));
+        // Positive control: a plain label of the kind records its flags.
+        WiredLabel("y", new InclusionFlags(false, false, 2)).Host.View<MauiLabel>().Handler!.UpdateValue(nameof(IView.Semantics));
+        Assert.Equal(new InclusionFlags(false, false, 2), Inclusion.KnownIntrinsic(new InclusionKind(false, typeof(MauiLabel), typeof(StubViewHandler), typeof(object))));
+        _ = host;
+    }
+
+    [Fact]
+    public void AManagedRead_FillsAMissingKindEntry_ButNeverReplacesOne()
+    {
+        var kind = new InclusionKind(false, typeof(MauiLabel), typeof(StubViewHandler), typeof(object));
+        var (firstHost, _, _) = WiredLabel("a", new InclusionFlags(false, false, 1));
+        firstHost.Render(Label("a").AccessibilityHidden());
+        Assert.Equal(new InclusionFlags(false, false, 1), Inclusion.KnownIntrinsic(kind));
+        var (secondHost, _, _) = WiredLabel("b", new InclusionFlags(false, false, 2));
+        secondHost.Render(Label("b").AccessibilityHidden());
+        Assert.Equal(new InclusionFlags(false, false, 1), Inclusion.KnownIntrinsic(kind));
     }
 
     // ── AX7: ghosts ─────────────────────────────────────────────────────────
