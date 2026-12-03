@@ -157,15 +157,21 @@ internal static class Checks
         page.FlowDirection = FlowDirection.RightToLeft;
         root.Render(VStack(8,
                 Label("anchored").OnTap(static () => { }).AutomationId("anchored"),
-                Label("hidden").AccessibilityHidden().AutomationId("hidden"),
+                // Named, so MAUI promotes both labels into the tree: the hidden one is out only by Reactor's write, and
+                // the named one is the hidden check's positive control (without an assistive client, UIKit's own default
+                // for a label is already out).
+                Label("named").AutomationName("named label").AutomationId("named"),
+                Label("hidden").AutomationName("hidden label").AccessibilityHidden().AutomationId("hidden"),
                 VStack(Label("excluded child")).ExcludedWithChildren().AutomationId("excluded"))
             .FlowDirection(FlowDirection.RightToLeft).AutomationId("rtl"));
         await Ship.Settle();
         var nodes = Ship.Walk((IVisualTreeElement)holder[0]).Select(w => w.Node).ToList();
         var anchored = Ship.Find(nodes, "anchored")!;
+        var named = Ship.Find(nodes, "named")!;
         var hidden = Ship.Find(nodes, "hidden")!;
         var excluded = Ship.Find(nodes, "excluded")!;
         Ship.Check(Platform.IsRightToLeft(anchored), "flow: a right-to-left page's anchored Controls label is laid out right to left", Platform.Describe(anchored));
+        Ship.Check(!Platform.IsHidden(named), "a named label is in the platform's accessibility tree (the hidden check's positive control)", Platform.Describe(named));
         Ship.Check(Platform.IsHidden(hidden), ".AccessibilityHidden() hides the view from the platform's accessibility tree", Platform.Describe(hidden));
         Ship.Check(Platform.IsExcluded(excluded), ".ExcludedWithChildren() hides the layout and its subtree", Platform.Describe(excluded));
         page.FlowDirection = FlowDirection.MatchParent;
