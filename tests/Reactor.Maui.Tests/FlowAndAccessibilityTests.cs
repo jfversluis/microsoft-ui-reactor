@@ -460,6 +460,22 @@ public sealed class FlowAndAccessibilityTests : IDisposable
     }
 
     [Fact]
+    public void TheConnectRepair_RunsOncePerMappingPass_ThroughAViewMapperAndAConcreteOne()
+    {
+        var host = Direct().Render(VStack(Label("tap").OnTap(static () => { })));
+        var layout = host.View<DirectStackLayout>();
+        var anchored = layout[0];
+        _flow.Attributes[layout] = NativeDirection.RightToLeft;
+        _flow.Attributes[anchored] = NativeDirection.Unspecified;
+        var parent = new PropertyMapper<IView, IViewHandler> { [nameof(IView.FlowDirection)] = static (_, _) => { } };
+        var concrete = new PropertyMapper<IView, IViewHandler>(parent);
+        FlowRepair.Install([parent, concrete]);
+        concrete.UpdateProperty(new StubViewHandler(), anchored, nameof(IView.FlowDirection));
+        Assert.Equal(1, _flow.Reads.Count(v => ReferenceEquals(v, anchored)));
+        Assert.Equal(NativeDirection.RightToLeft, _flow.Attributes[anchored]);
+    }
+
+    [Fact]
     public void ALayoutWithoutControlsChildren_NeverReadsADirectionAtArrange()
     {
         var host = Direct().Render(VStack(Label("a"), Label("b")));

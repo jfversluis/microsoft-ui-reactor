@@ -63,15 +63,12 @@ internal static class FlowRepair
         Install(Inclusion.Mappers());
     }
 
-    internal static void Install(IEnumerable<IPropertyMapper> mappers)
-    {
-        foreach (var mapper in mappers)
-            ((IPropertyMapper<IElement, IElementHandler>)mapper).ModifyMapping<IView, IViewHandler>(nameof(IView.FlowDirection), static (handler, view, previous) =>
-            {
-                previous?.Invoke(handler, view);
-                AfterFlowMapping(view);
-            });
-    }
+    internal static void Install(IEnumerable<IPropertyMapper> mappers) =>
+        MapperWraps.Install(mappers, nameof(IView.FlowDirection), static (handler, view, previous) =>
+        {
+            previous?.Invoke(handler, view);
+            AfterFlowMapping(view);
+        });
 
     /// <summary>FD7 at connect: an anchored Controls view, not yet in a window, takes its direct layout's attribute.</summary>
     internal static void AfterFlowMapping(IView view)
@@ -87,20 +84,15 @@ internal static class FlowRepair
         ConnectRepairs++;
     }
 
-    // Reactor's declared direction for the pages it mounts: what FD5's restore puts back after iOS's Shell writes its own.
-    private static readonly ConditionalWeakTable<Page, Box> DeclaredPages = new();
+    // The pages Reactor mounted, with the direction each declares (null: none): what FD5's restore puts back after iOS's
+    // Shell writes its own; an app's own page isn't in it and is never touched.
+    private static readonly ConditionalWeakTable<Page, StrongBox<FlowDirection?>> ReactorPages = new();
 
-    private sealed class Box(FlowDirection? value)
-    {
-        public FlowDirection? Value = value;
-    }
+    internal static void MountedPage(Page page) => ReactorPages.GetValue(page, static _ => new StrongBox<FlowDirection?>());
 
-    /// <summary>Records the direction Reactor declares for a page.</summary>
-    internal static void DeclarePage(Page page, FlowDirection? declared)
-    {
-        if (DeclaredPages.TryGetValue(page, out var box)) box.Value = declared;
-        else if (declared is not null) DeclaredPages.Add(page, new Box(declared));
-    }
+    /// <summary>Records the direction Reactor declares for a page it mounted.</summary>
+    internal static void DeclarePage(Page page, FlowDirection? declared) =>
+        ReactorPages.GetValue(page, static _ => new StrongBox<FlowDirection?>()).Value = declared;
 
     /// <summary>FD4: after a declared direction changed on <paramref name="node"/> (and MAUI mapped it), on Apple platforms.</summary>
     internal static void AfterDeclaredChange(object node)
@@ -125,13 +117,9 @@ internal static class FlowRepair
         var restored = 0;
         foreach (var page in ShellPages(shell))
         {
-            if (!DeclaredPages.TryGetValue(page, out var box))
-            {
-                // A page Reactor mounted declares nothing: whatever is set came from the Shell.
-                if (!ReactorPages.TryGetValue(page, out _)) continue;
-                box = null;
-            }
-            var declared = box?.Value;
+            if (!ReactorPages.TryGetValue(page, out var box)) continue;
+            // A page that declares nothing: whatever is set came from the Shell.
+            var declared = box.Value;
             if (declared is { } value)
             {
                 if (page.FlowDirection != value) { page.FlowDirection = value; restored++; }
@@ -145,10 +133,6 @@ internal static class FlowRepair
         return restored;
     }
 
-    // Pages Reactor mounted (declared or not), so the restore never touches an app's own page.
-    private static readonly ConditionalWeakTable<Page, object> ReactorPages = new();
-
-    internal static void MountedPage(Page page) => ReactorPages.AddOrUpdate(page, page);
 
     private static IEnumerable<Page> ShellPages(Shell shell)
     {
@@ -240,18 +224,16 @@ internal static class FlowRepair
     {
         var port = Port;
         if (!port.Repairs || !port.TryRead(layout, out var direction)) return;
+        HashSet<object>? visited = null;
+        var written = 0;
         for (var i = 0; i < layout.Count; i++)
         {
             var child = layout[i];
             if (child is DirectView || child.FlowDirection != FlowDirection.MatchParent || !port.TryRead(child, out var current)) continue;
             if (current == direction) continue;
             ArrangeRepairs++;
-            port.Write(child, direction);
-            Writes++;
-            if (child is ITextAlignment) child.Handler?.UpdateValue(nameof(ITextAlignment.HorizontalTextAlignment));
-            var visited = new HashSet<object>(ReferenceEqualityComparer.Instance) { child };
-            var written = 0;
-            foreach (var grandchild in Children(child)) Visit(port, grandchild, direction, visited, ref written);
+            // The walk's own visit: the write, the alignment remap and the subtree below it, one visited set per arrange.
+            Visit(port, child, direction, visited ??= new HashSet<object>(ReferenceEqualityComparer.Instance), ref written);
         }
     }
 

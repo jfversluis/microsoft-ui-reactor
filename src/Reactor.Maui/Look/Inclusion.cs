@@ -69,10 +69,6 @@ internal static class Inclusion
     /// <summary>Called for each enforcement step ("intrinsic", "declared", "isolate") with its view; for tests.</summary>
     [ThreadStatic] internal static Action<string, IView>? Observer;
 
-    // The handler whose Semantics mapping the seam is running: a concrete mapper's seam wraps the view mapper's (below), and
-    // the inner one only passes through.
-    [ThreadStatic] private static IElementHandler? t_mapping;
-
     /// <summary>
     /// Installs the seam, once (AX6): around the <c>Semantics</c> key of MAUI's view mapper, and of the concrete mappers of
     /// the handlers Reactor renders with. A concrete mapper caches what it resolved through its chain, so one that has
@@ -85,12 +81,8 @@ internal static class Inclusion
         Install(Mappers());
     }
 
-    /// <summary>Wraps each mapper's <c>Semantics</c> key; the re-entrancy guard makes a pass through two wraps run once.</summary>
-    internal static void Install(IEnumerable<IPropertyMapper> mappers)
-    {
-        foreach (var mapper in mappers)
-            ((IPropertyMapper<IElement, IElementHandler>)mapper).ModifyMapping<IView, IViewHandler>(nameof(IView.Semantics), Seam);
-    }
+    /// <summary>Wraps each mapper's <c>Semantics</c> key, once per mapping pass (<see cref="MapperWraps"/>).</summary>
+    internal static void Install(IEnumerable<IPropertyMapper> mappers) => MapperWraps.Install(mappers, nameof(IView.Semantics), Seam);
 
     internal static IEnumerable<IPropertyMapper> Mappers() =>
     [
@@ -114,24 +106,10 @@ internal static class Inclusion
 
     private static void Seam(IViewHandler handler, IView view, Action<IElementHandler, IElement>? previous)
     {
-        if (ReferenceEquals(t_mapping, handler))
-        {
-            previous?.Invoke(handler, view);
-            return;
-        }
-        var outer = t_mapping;
-        t_mapping = handler;
-        try
-        {
-            var state = States.TryGetValue(view, out var found) ? found : null;
-            Before(handler, view, state);
-            previous?.Invoke(handler, view);
-            After(handler, view, state);
-        }
-        finally
-        {
-            t_mapping = outer;
-        }
+        var state = States.TryGetValue(view, out var found) ? found : null;
+        Before(handler, view, state);
+        previous?.Invoke(handler, view);
+        After(handler, view, state);
     }
 
     /// <summary>
