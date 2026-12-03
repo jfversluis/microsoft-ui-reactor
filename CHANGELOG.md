@@ -151,6 +151,17 @@ Conventions for contributors:
   package's global usings gain the aliases `Curve`, `Transition`, `Edge`, `AnimateProperty` and
   `AnimationScope`. The package now ships Reactor's analyzers, so `REACTOR_ANIM_003` flags an async lambda
   passed to `WithAnimationAsync`.
+  Right to left and accessibility (spec 071 §4): `.FlowDirection(FlowDirection)` on views, pages and
+  Shell, both registries; on Apple platforms Reactor completes MAUI's propagation (a return to inherit,
+  Shell's pages, list cells, Controls views inside direct layouts), a ghost keeps its direction while it
+  exits, and transforms stay physical (a documented difference from WinUI's flow-relative ones). iOS
+  apps must declare their right-to-left languages (`CFBundleLocalizations`) to follow an RTL locale.
+  WinUI's `.AccessibilityHidden()` and MAUI's `.IsInAccessibleTree(bool)` and
+  `.ExcludedWithChildren(bool)`, written in three layers around MAUI's semantic mapping so a clear
+  restores a fresh view's flags and a declaration wins over a later description; WinUI's
+  `.AutomationName`, `.HelpText` and `.HeadingLevel` beside `.Semantics`. A cleared semantic value now
+  restores the platform on both registries, and a z-index update now reaches the platform for direct
+  views and for Controls views inside direct layouts.
   Built with `Reactor.Maui.slnx` and tested in `.github/workflows/maui.yml`, including a
   device tier that runs on the real platform controls. Apart from the animation types' move to the
   shared core (below), it doesn't change the WinUI packages.

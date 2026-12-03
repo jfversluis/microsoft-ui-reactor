@@ -87,7 +87,22 @@ public abstract class DirectView : IView, IVisualTreeElement
     public Size DesiredSize { get; private set; }
     public bool IsFocused { get; set; }
 
-    public FlowDirection FlowDirection => FlowDirection.MatchParent;
+    public FlowDirection FlowDirection => _flowDirection;
+    private FlowDirection _flowDirection = FlowDirection.MatchParent;
+
+    /// <summary>
+    /// Sets the view's own direction (spec 071 §4.4.1 FD3): the field MAUI's mapping reads, its bridge's local value (FD6),
+    /// and a measure invalidation, since MAUI mirrors in the arrange. A ghost's freeze goes through here too (FD11, B2).
+    /// </summary>
+    internal void SetOwnFlowDirection(FlowDirection direction)
+    {
+        if (_flowDirection == direction) return;
+        _flowDirection = direction;
+        t_written?.Invoke(this, nameof(IView.FlowDirection));
+        Remap(nameof(IView.FlowDirection));
+        Bridge?.WriteDirection(direction);
+        InvalidateMeasure();
+    }
     public Semantics? Semantics { get; private set; }
     public IShape? Clip => null;
     public IShadow? Shadow => null;
@@ -279,27 +294,43 @@ public abstract class DirectView : IView, IVisualTreeElement
         Set(_scale, n.Scale ?? 1, v => _scale = v, nameof(IView.Scale));
         Set(_translationX, n.TranslationX ?? 0, v => _translationX = v, nameof(IView.TranslationX));
         Set(_translationY, n.TranslationY ?? 0, v => _translationY = v, nameof(IView.TranslationY));
-        Set(ZIndex, n.ZIndex ?? 0, v => ZIndex = v, nameof(IView.ZIndex));
+        // ZIndex is a command in MAUI's mapper, never a property (spec 071 §4.4.3 LM1).
+        if (Set(ZIndex, n.ZIndex ?? 0, v => ZIndex = v, null)) Invoke(nameof(IView.ZIndex));
         Set(InputTransparent, n.InputTransparent ?? false, v => InputTransparent = v, nameof(IView.InputTransparent));
         if (!Equals(p.BackgroundColor, n.BackgroundColor))
         {
             Background = n.BackgroundColor is { } color ? new SolidPaint(color) : null;
             Remap(nameof(IView.Background));
         }
-        if (p.SemanticDescription != n.SemanticDescription || p.SemanticHint != n.SemanticHint || p.SemanticHeadingLevel != n.SemanticHeadingLevel)
+        var semanticsChanged = p.SemanticDescription != n.SemanticDescription || p.SemanticHint != n.SemanticHint || p.SemanticHeadingLevel != n.SemanticHeadingLevel;
+        var inclusionChanged = p.IsInAccessibleTree != n.IsInAccessibleTree || p.ExcludedWithChildren != n.ExcludedWithChildren;
+        if (semanticsChanged || inclusionChanged) Inclusion.Prepare(this, p, n, mounting);
+        if (semanticsChanged)
         {
+            // Once a view has had semantics, a clear writes an empty Semantics, never null: MAUI keeps a nulled description,
+            // hint and heading on the platform (spec 071 §4.4.2 AX1).
             Semantics = n.SemanticDescription is null && n.SemanticHint is null && n.SemanticHeadingLevel is null
-                ? null
+                ? Semantics is null ? null : new Semantics()
                 : new Semantics
                 {
                     Description = n.SemanticDescription,
                     Hint = n.SemanticHint,
                     HeadingLevel = n.SemanticHeadingLevel ?? SemanticHeadingLevel.None,
                 };
+            t_written?.Invoke(this, nameof(IView.Semantics));
             Remap(nameof(IView.Semantics));
         }
+        else if (inclusionChanged)
+        {
+            Inclusion.Enforce(this);
+        }
+
+        var direction = n.FlowDirection ?? FlowDirection.MatchParent;
+        var flowChanged = direction != _flowDirection;
+        if (flowChanged) SetOwnFlowDirection(direction);
 
         if (measure) InvalidateMeasure();
+        if (flowChanged && !mounting) FlowRepair.AfterDeclaredChange(this);
     }
 
     [ThreadStatic] private static Action<DirectView, string>? t_written;
@@ -327,4 +358,10 @@ public abstract class DirectView : IView, IVisualTreeElement
 
     /// <summary>Asks the handler to push one property to the platform view.</summary>
     protected void Remap(string property) => _handler?.UpdateValue(property);
+
+    private void Invoke(string command)
+    {
+        t_written?.Invoke(this, command);
+        _handler?.Invoke(command);
+    }
 }

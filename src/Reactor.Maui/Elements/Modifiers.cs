@@ -120,6 +120,13 @@ public static class ViewElementExtensions
     public static T InputTransparent<T>(this T element, bool transparent = true) where T : ViewElement =>
         Modify(element, m => m with { InputTransparent = transparent });
 
+    /// <summary>
+    /// Lays the view and its subtree out left to right or right to left; <c>MatchParent</c> clears it, so the view
+    /// inherits again. Transforms, clips, shadows and gestures stay physical (spec 071 §4.4.1 FD9).
+    /// </summary>
+    public static T FlowDirection<T>(this T element, FlowDirection direction) where T : ViewElement =>
+        Modify(element, m => m with { FlowDirection = direction == Microsoft.Maui.FlowDirection.MatchParent ? null : direction });
+
     /// <summary>Applies a MAUI <see cref="Microsoft.Maui.Controls.Style"/>.</summary>
     public static T Style<T>(this T element, Style? style) where T : ViewElement =>
         Modify(element, m => m with { Style = style });
@@ -134,8 +141,51 @@ public static class ViewElementExtensions
     public static T AutomationId<T>(this T element, string automationId) where T : ViewElement =>
         Modify(element, m => m with { AutomationId = automationId });
 
+    /// <summary>
+    /// What a screen reader announces: the description (the accessible name), the hint and the heading level. Writes only
+    /// the fields it is given, so it composes with <c>.AutomationName</c>, <c>.HelpText</c> and <c>.HeadingLevel</c> in
+    /// either order; a heading level of <c>None</c> clears the heading, and a blank description or hint is none (UIKit would
+    /// otherwise take an empty name as a reason to hide a label).
+    /// </summary>
     public static T Semantics<T>(this T element, string? description = null, string? hint = null, SemanticHeadingLevel? headingLevel = null) where T : ViewElement =>
-        Modify(element, m => m with { SemanticDescription = description, SemanticHint = hint, SemanticHeadingLevel = headingLevel });
+        Modify(element, m => m with
+        {
+            SemanticDescription = description is null ? m.SemanticDescription : NonBlank(description),
+            SemanticHint = hint is null ? m.SemanticHint : NonBlank(hint),
+            SemanticHeadingLevel = headingLevel is { } level ? level == Microsoft.Maui.SemanticHeadingLevel.None ? null : level : m.SemanticHeadingLevel,
+        });
+
+    /// <summary>WinUI's name for the accessible name: sets <c>.Semantics</c>' description alone.</summary>
+    public static T AutomationName<T>(this T element, string? name) where T : ViewElement =>
+        Modify(element, m => m with { SemanticDescription = NonBlank(name) });
+
+    /// <summary>WinUI's name for the accessible help text: sets <c>.Semantics</c>' hint alone.</summary>
+    public static T HelpText<T>(this T element, string? text) where T : ViewElement =>
+        Modify(element, m => m with { SemanticHint = NonBlank(text) });
+
+    private static string? NonBlank(string? text) => string.IsNullOrWhiteSpace(text) ? null : text;
+
+    /// <summary>WinUI's name for the heading level: sets <c>.Semantics</c>' heading alone; <c>None</c> clears it.</summary>
+    public static T HeadingLevel<T>(this T element, SemanticHeadingLevel level) where T : ViewElement =>
+        Modify(element, m => m with { SemanticHeadingLevel = level == Microsoft.Maui.SemanticHeadingLevel.None ? null : level });
+
+    /// <summary>
+    /// WinUI's name: the view itself isn't exposed to assistive technology; its children still are
+    /// (MAUI's <c>IsInAccessibleTree = false</c>).
+    /// </summary>
+    public static T AccessibilityHidden<T>(this T element) where T : ViewElement =>
+        Modify(element, m => m with { IsInAccessibleTree = false });
+
+    /// <summary>
+    /// MAUI's <c>AutomationProperties.IsInAccessibleTree</c>: true makes the view one accessibility element (on iOS its
+    /// children are then no longer reached); false hides the view itself, its children stay.
+    /// </summary>
+    public static T IsInAccessibleTree<T>(this T element, bool inTree) where T : ViewElement =>
+        Modify(element, m => m with { IsInAccessibleTree = inTree });
+
+    /// <summary>MAUI's <c>AutomationProperties.ExcludedWithChildren</c>: hides the view and its whole subtree from assistive technology.</summary>
+    public static T ExcludedWithChildren<T>(this T element, bool excluded = true) where T : ViewElement =>
+        Modify(element, m => m with { ExcludedWithChildren = excluded });
 
     // ── Gestures ────────────────────────────────────────────────────────────
 

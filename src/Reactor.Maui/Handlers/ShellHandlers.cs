@@ -521,6 +521,8 @@ internal sealed class ShellHandler : Reactor.Hosting.IElementHandler<ShellElemen
         shell.DeclaredPresented = next.FlyoutIsPresented;
         Props.SetRef(shell, Page.TitleProperty, previous?.Title, next.Title);
         Props.Set(shell, Shell.FlyoutBehaviorProperty, previous?.FlyoutBehavior, next.FlyoutBehavior);
+        Props.Set(shell, VisualElement.FlowDirectionProperty, previous?.FlowDirection, next.FlowDirection);
+        if (previous is not null && previous.FlowDirection != next.FlowDirection) FlowRepair.AfterDeclaredChange(shell);
         Props.SetRef(shell, Shell.BackgroundColorProperty, previous?.BackgroundColor, next.BackgroundColor);
         Props.SetRef(shell, Shell.ForegroundColorProperty, previous?.ForegroundColor, next.ForegroundColor);
         Props.SetRef(shell, Shell.TitleColorProperty, previous?.TitleColor, next.TitleColor);

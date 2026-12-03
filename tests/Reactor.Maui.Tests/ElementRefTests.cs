@@ -12,8 +12,11 @@ using MauiWebView = Microsoft.Maui.Controls.WebView;
 namespace Microsoft.UI.Reactor.Maui.Tests;
 
 /// <summary>A handler that records commands; enough for headless code that needs a connected view.</summary>
-internal sealed class StubViewHandler : IViewHandler
+internal sealed class StubViewHandler : IViewHandler, IConnectingHandler
 {
+    /// <summary>Whether a mapping is MAUI's connect pass (the one that creates the native); a stub's natives are new.</summary>
+    public bool IsConnecting { get; set; } = true;
+
     public object? PlatformView { get; set; } = new object();
     public List<(string Command, object? Args)> Commands { get; } = [];
     public bool FocusResult { get; set; } = true;

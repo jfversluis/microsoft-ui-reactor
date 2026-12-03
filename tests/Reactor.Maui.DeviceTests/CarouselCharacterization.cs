@@ -528,19 +528,14 @@ public static partial class CarouselPlatform
     [DllImport("/usr/lib/libobjc.dylib", EntryPoint = "objc_msgSend")]
     private static extern bool SendBool(IntPtr receiver, IntPtr selector);
 
-    [DllImport("/usr/lib/libAccessibility.dylib", EntryPoint = "_AXSSetAutomationEnabled")]
-    private static extern void SetAutomationEnabled(int enabled);
-
     /// <summary>
     /// UIKit loads its accessibility runtime only while an assistive client (VoiceOver, an XCUITest
     /// session) is attached; without it labels aren't accessibility elements and VoiceOver-style
-    /// actions are declined. Enables it the way UI test frameworks do (EarlGrey, KIF).
+    /// actions are declined. Enables it the way UI test frameworks do (EarlGrey, KIF), through
+    /// <see cref="A11yPlatform.EnableAccessibilityRuntime"/>, which saves the persisted switch's prior value
+    /// for the runner to put back.
     /// </summary>
-    public static async Task EnableAccessibilityRuntime()
-    {
-        SetAutomationEnabled(1);
-        await Task.Delay(500);
-    }
+    public static Task EnableAccessibilityRuntime() => A11yPlatform.EnableAccessibilityRuntime();
 
     private static IEnumerable<UIKit.UIView> Walk(UIKit.UIView root)
     {

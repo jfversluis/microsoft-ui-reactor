@@ -13,6 +13,13 @@
 # <off|on> sets Reduce Motion; on Android REACTOR-ANIM-MOTION <off|on|scale|lowpower-on|lowpower-off> sets
 # animator_duration_scale or battery saver. The run saves each setting it changes first and puts back the saved value
 # (not a default) at the end. Without it the motion fixtures skip and nothing on the device changes.
+# REACTOR_APP_LOCALE=<tag> (iOS simulator, Android) launches the app in that language (e.g. ar): iOS through the
+# -AppleLanguages/-AppleLocale launch arguments, Android through the per-app locale (cmd locale set-app-locales), which
+# is reset when the run ends. The device's own locale is never changed.
+# A fixture that logs REACTOR-A11Y-DUMP <id> gets the platform's accessibility tree saved to
+# artifacts/device-tests/a11y-<id>.xml: on Android here (uiautomator dump), only with REACTOR_HOST_A11Y_DUMP=1; on iOS
+# by host-gestures.py (XCUITest's source). When a fixture logged HOST-TREE lines, host-tree-check.py checks the dumps
+# after the run, and a failing check fails the run.
 # On Android, a fixture that logs REACTOR-KEY-BACK gets a real back key (adb shell input keyevent 4):
 # an app can't inject key events into itself.
 # The TAP report is written to artifacts/device-tests/<platform>.tap.
@@ -110,8 +117,13 @@ case "$platform" in
         done
       ) &
     fi
+    launch_args=()
+    if [[ -n "${REACTOR_APP_LOCALE:-}" ]]; then
+      [[ "$REACTOR_APP_LOCALE" =~ ^[A-Za-z]{2,3}([_-][A-Za-z0-9]{2,8})?$ ]] || { echo "REACTOR_APP_LOCALE must be a language tag" >&2; exit 2; }
+      launch_args=(-AppleLanguages "($REACTOR_APP_LOCALE)" -AppleLocale "$REACTOR_APP_LOCALE")
+    fi
     SIMCTL_CHILD_REACTOR_DEVICE_TEST_FILTER="${REACTOR_DEVICE_TEST_FILTER:-}" SIMCTL_CHILD_REACTOR_HOST_GESTURES="${REACTOR_HOST_GESTURES:-}" SIMCTL_CHILD_REACTOR_HOST_MOTION="${REACTOR_HOST_MOTION:-}" \
-      with_timeout xcrun simctl launch --console-pty --terminate-running-process "$device" "$app_id" > "$out/ios.log" 2>&1 || true
+      with_timeout xcrun simctl launch --console-pty --terminate-running-process "$device" "$app_id" ${launch_args[@]+"${launch_args[@]}"} > "$out/ios.log" 2>&1 || true
     extract_tap < "$out/ios.log" > "$tap"
     ;;
   android)
@@ -130,12 +142,29 @@ case "$platform" in
     activity="$("${adb_cmd[@]}" shell cmd package resolve-activity --brief "$app_id" | tail -1 | tr -d '\r')"
     # A process left from an earlier run would answer pidof below.
     "${adb_cmd[@]}" shell am force-stop "$app_id"
+    # The app's own locales, saved before the run changes them and put back on any exit (the trap is in place before
+    # the change, so a failure right after it still restores).
+    saved_app_locales=""
+    restore_locale() {
+      [[ -n "${REACTOR_APP_LOCALE:-}" ]] || return 0
+      if [[ -n "$saved_app_locales" ]]; then "${adb_cmd[@]}" shell cmd locale set-app-locales "$app_id" --locales "$saved_app_locales" > /dev/null 2>&1 || true
+      else "${adb_cmd[@]}" shell cmd locale set-app-locales "$app_id" > /dev/null 2>&1 || true; fi
+      return 0
+    }
+    if [[ -n "${REACTOR_APP_LOCALE:-}" ]]; then
+      [[ "$REACTOR_APP_LOCALE" =~ ^[A-Za-z]{2,3}([_-][A-Za-z0-9]{2,8})?$ ]] || { echo "REACTOR_APP_LOCALE must be a language tag" >&2; exit 2; }
+      # "Locales for <package> for user 0 are [ar,he]": the bracketed list, kept only if it is a list of tags.
+      saved_app_locales="$("${adb_cmd[@]}" shell cmd locale get-app-locales "$app_id" 2>/dev/null | tr -d '\r' | sed -nE 's/.*\[([A-Za-z0-9_,-]*)\].*/\1/p')"
+      trap restore_locale EXIT
+      "${adb_cmd[@]}" shell cmd locale set-app-locales "$app_id" --locales "$REACTOR_APP_LOCALE"
+      "${adb_cmd[@]}" shell am force-stop "$app_id"
+    fi
     "${adb_cmd[@]}" logcat -c
     # adb shell re-parses the command on the device, so the filter goes in single quotes (it may
     # contain | or [ ]); fixture names never contain one, so a filter with ' is rejected.
     if [[ "${REACTOR_DEVICE_TEST_FILTER:-}" == *"'"* ]]; then echo "REACTOR_DEVICE_TEST_FILTER must not contain '" >&2; exit 2; fi
     "${adb_cmd[@]}" shell am start -n "$activity" ${REACTOR_DEVICE_TEST_FILTER:+-e REACTOR_DEVICE_TEST_FILTER "'$REACTOR_DEVICE_TEST_FILTER'"} \
-      ${REACTOR_HOST_MOTION:+-e REACTOR_HOST_MOTION 1} > /dev/null
+      ${REACTOR_HOST_MOTION:+-e REACTOR_HOST_MOTION 1} ${REACTOR_HOST_A11Y_DUMP:+-e REACTOR_HOST_A11Y_DUMP 1} > /dev/null
     launched=$SECONDS
     deadline=$((SECONDS + timeout_seconds))
     # Requests are taken only from the app's own process: logcat is scoped to its PID, and each request
@@ -153,6 +182,7 @@ case "$platform" in
     key_back_re="${request}REACTOR-KEY-BACK [0-9]{1,6}\$"
     appearance_re="${request}REACTOR-LOOK-TOGGLE-SYSTEM (dark|light)\$"
     to_front_re="${request}REACTOR-BRING-TO-FRONT\$"
+    dump_re="${request}REACTOR-A11Y-DUMP ([0-9]{1,6})\$"
     motion_re="${request}REACTOR-ANIM-MOTION (off|on|lowpower-on|lowpower-off|[0-9]{1,2}(\.[0-9]{1,2})?)\$"
     # A decimal integer the regex already matched (an optional minus and digits), without octal surprises.
     int_of() { local v="$1" sign=1; [[ "$v" == -* ]] && { sign=-1; v="${v#-}"; }; echo $((sign * 10#$v)); }
@@ -184,7 +214,7 @@ case "$platform" in
       [[ -n "$changed_battery" ]] && { "${adb_cmd[@]}" shell cmd battery reset > /dev/null 2>&1 || true; }
       return 0
     }
-    trap 'kill "$logcat_pid" 2>/dev/null || true; rm -f "$fifo"; restore_motion' EXIT
+    trap 'kill "$logcat_pid" 2>/dev/null || true; rm -f "$fifo"; restore_motion; restore_locale' EXIT
     exec 3< "$fifo"
     while :; do
       if (( SECONDS > deadline )); then echo "Timed out waiting for the device tests." >&2; break; fi
@@ -207,6 +237,14 @@ case "$platform" in
           lowpower-off) changed_low_power=1; "${adb_cmd[@]}" shell settings put global low_power 0 > /dev/null; "${adb_cmd[@]}" shell cmd battery reset > /dev/null ;;
           *) changed_scale=1; "${adb_cmd[@]}" shell settings put global animator_duration_scale "${BASH_REMATCH[1]}" > /dev/null ;;
         esac
+      elif [[ -n "${REACTOR_HOST_A11Y_DUMP:-}" && "$line" =~ $dump_re ]]; then
+        # The accessibility tree as UiAutomator (an accessibility service) reads it, opted in: the dump holds the
+        # screen's text. Written to the shell's private /data/local/tmp, pulled, then removed from the device.
+        dump_id=$(int_of "${BASH_REMATCH[1]}")
+        dump_path="/data/local/tmp/reactor-a11y-$dump_id.xml"
+        ( "${adb_cmd[@]}" shell uiautomator dump --compressed "$dump_path" > /dev/null 2>&1 \
+          && "${adb_cmd[@]}" pull "$dump_path" "$out/a11y-$dump_id.xml" > /dev/null 2>&1; \
+          "${adb_cmd[@]}" shell rm -f "$dump_path" > /dev/null 2>&1 ) &
       elif [[ "$line" =~ $to_front_re ]]; then
         "${adb_cmd[@]}" shell am start -n "$activity" > /dev/null
       elif [[ "$line" =~ $gesture_re ]]; then
@@ -234,6 +272,16 @@ case "$platform" in
 esac
 
 cat "$tap"
+# Host_Tree's dumps are checked here, on the host that wrote them (spec 071 §4.7).
+host_tree_failed=""
+case "$platform" in
+  ios|android)
+    if grep -q "HOST-TREE " "$out/$platform.log" 2>/dev/null; then
+      python3 "$here/host-tree-check.py" "$platform" || host_tree_failed=1
+    fi
+    ;;
+esac
+[[ -z "$host_tree_failed" ]] || { echo "The host's accessibility tree check failed on $platform." >&2; exit 1; }
 # Exactly one run's report, and it passed.
 if ! grep -q "^$done_marker" "$tap" && (( SECONDS - launched >= timeout_seconds )); then
   echo "Device tests on $platform were stopped after the ${timeout_seconds} s limit (REACTOR_DEVICE_TEST_TIMEOUT), before they finished." >&2

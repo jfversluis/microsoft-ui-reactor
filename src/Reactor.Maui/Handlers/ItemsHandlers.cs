@@ -328,6 +328,14 @@ internal sealed class ReactorCell : ContentView
         if (!_host.ReuseItemTrees) element = element with { Key = key };
         if (rebind) _root.RenderRebind(element);
         else _root.Render(element);
+        if (Handler is not null) FlowRepair.AfterCellBind(this);
+    }
+
+    protected override void OnHandlerChanged()
+    {
+        base.OnHandlerChanged();
+        // A cell connected after its bind takes its items view's explicit direction (spec 071 §4.4.1 FD4, late content).
+        if (Handler is not null) FlowRepair.AfterCellBind(this);
     }
 
     public void Unmount()

@@ -122,6 +122,7 @@ internal static class Checks
         await Ship.Settle();
 
         await AnimationsAsync(page, host);
+        await FlowAndAccessibilityAsync(page, host);
 
 #if SHIP_PUBLISH
         Ship.Skip("hot reload", "a trimmed or AOT publish has no Hot Reload");
@@ -141,6 +142,81 @@ internal static class Checks
             $"{handlers} handler(s), {afterBridges.Count} bridges, text {(Ship.Find(after.Select(w => w.Node), "direct") as ILabel)?.Text}");
 #endif
         root.Unmount();
+    }
+
+    // Spec 071 §4: a right-to-left page with an anchored Controls label, a hidden label and an excluded layout.
+    private static async Task FlowAndAccessibilityAsync(ContentPage page, MauiGrid host)
+    {
+        var holder = new MauiGrid();
+        host.Add(holder);
+        var root = new ReactorRoot(DirectHandlers.CreateRegistry(), new Ship.DispatcherScheduler(page.Dispatcher), native =>
+        {
+            holder.Clear();
+            if (native is IView view) holder.Add(view);
+        });
+        page.FlowDirection = FlowDirection.RightToLeft;
+        root.Render(VStack(8,
+                Label("anchored").OnTap(static () => { }).AutomationId("anchored"),
+                // Named, so MAUI promotes both labels into the tree: the hidden one is out only by Reactor's write, and
+                // the named one is the hidden check's positive control (without an assistive client, UIKit's own default
+                // for a label is already out).
+                Label("named").AutomationName("named label").AutomationId("named"),
+                Label("hidden").AutomationName("hidden label").AccessibilityHidden().AutomationId("hidden"),
+                VStack(Label("excluded child")).ExcludedWithChildren().AutomationId("excluded"))
+            .FlowDirection(FlowDirection.RightToLeft).AutomationId("rtl"));
+        await Ship.Settle();
+        var nodes = Ship.Walk((IVisualTreeElement)holder[0]).Select(w => w.Node).ToList();
+        var anchored = Ship.Find(nodes, "anchored")!;
+        var named = Ship.Find(nodes, "named")!;
+        var hidden = Ship.Find(nodes, "hidden")!;
+        var excluded = Ship.Find(nodes, "excluded")!;
+        Ship.Check(Platform.IsRightToLeft(anchored), "flow: a right-to-left page's anchored Controls label is laid out right to left", Platform.Describe(anchored));
+        Ship.Check(!Platform.IsHidden(named), "a named label is in the platform's accessibility tree (the hidden check's positive control)", Platform.Describe(named));
+        Ship.Check(Platform.IsHidden(hidden), ".AccessibilityHidden() hides the view from the platform's accessibility tree", Platform.Describe(hidden));
+        Ship.Check(Platform.IsExcluded(excluded), ".ExcludedWithChildren() hides the layout and its subtree", Platform.Describe(excluded));
+        page.FlowDirection = FlowDirection.MatchParent;
+        root.Unmount();
+        host.Remove(holder);
+    }
+
+    // The platform's own reads of direction and inclusion.
+    private static class Platform
+    {
+        public static bool IsRightToLeft(IView view) =>
+#if IOS || MACCATALYST
+            view.Handler?.PlatformView is UIKit.UIView v && v.EffectiveUserInterfaceLayoutDirection == UIKit.UIUserInterfaceLayoutDirection.RightToLeft;
+#elif ANDROID
+            view.Handler?.PlatformView is Android.Views.View v && v.LayoutDirection == Android.Views.LayoutDirection.Rtl;
+#else
+            false;
+#endif
+
+        public static bool IsHidden(IView view) =>
+#if IOS || MACCATALYST
+            view.Handler?.PlatformView is UIKit.UIView v && (!v.IsAccessibilityElement || v.AccessibilityElementsHidden);
+#elif ANDROID
+            view.Handler?.PlatformView is Android.Views.View v && !v.IsImportantForAccessibility;
+#else
+            false;
+#endif
+
+        public static bool IsExcluded(IView view) =>
+#if IOS || MACCATALYST
+            view.Handler?.PlatformView is UIKit.UIView v && v.AccessibilityElementsHidden;
+#elif ANDROID
+            view.Handler?.PlatformView is Android.Views.View v && v.ImportantForAccessibility == Android.Views.ImportantForAccessibility.NoHideDescendants;
+#else
+            false;
+#endif
+
+        public static string Describe(IView view) =>
+#if IOS || MACCATALYST
+            view.Handler?.PlatformView is UIKit.UIView v ? $"{v.SemanticContentAttribute}/{v.EffectiveUserInterfaceLayoutDirection}, element {v.IsAccessibilityElement}, hidden {v.AccessibilityElementsHidden}" : "no native";
+#elif ANDROID
+            view.Handler?.PlatformView is Android.Views.View v ? $"{v.LayoutDirection}, importance {v.ImportantForAccessibility}" : "no native";
+#else
+            "-";
+#endif
     }
 
     // Spec 071 §3: an implicit animation (.Animate) and an exit transition, through the package's global aliases.

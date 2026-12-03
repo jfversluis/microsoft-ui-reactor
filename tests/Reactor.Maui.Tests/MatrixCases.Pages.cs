@@ -30,6 +30,9 @@ public static partial class MatrixCases
             v => ((MauiPage)v).BackgroundColor, VisualElement.BackgroundColorProperty);
         yield return Case(APage, nameof(PageElement.Padding), static (p, v) => p with { Padding = v }, static () => new Thickness(4), static () => new Thickness(1, 2, 3, 4),
             v => ((MauiPage)v).Padding, MauiPage.PaddingProperty, expect: static v => v);
+        // Spec 071 §4.4.1 FD5: the page's direction.
+        yield return Case(APage, nameof(PageElement.FlowDirection), static (p, v) => p with { FlowDirection = v }, static () => FlowDirection.RightToLeft, static () => FlowDirection.LeftToRight,
+            v => ((MauiPage)v).FlowDirection, VisualElement.FlowDirectionProperty, expect: static v => v);
         yield return Case(APage, nameof(PageElement.Icon), static (p, v) => p with { Icon = v }, static () => Glyph("A"), static () => Glyph("B"),
             v => ((MauiPage)v).IconImageSource, MauiPage.IconImageSourceProperty, SameImage);
         yield return Case(APage, nameof(PageElement.HasNavigationBar), static (p, v) => p with { HasNavigationBar = v }, static () => false, static () => true,
@@ -109,6 +112,9 @@ public static partial class MatrixCases
         // Through the presentation policy: no flyout presentation is declared, so nothing else is written.
         yield return Case(Root, nameof(ShellElement.FlyoutBehavior), static (s, v) => s with { FlyoutBehavior = v }, static () => FlyoutBehavior.Locked, static () => FlyoutBehavior.Disabled,
             v => ((MauiShell)v).FlyoutBehavior, MauiShell.FlyoutBehaviorProperty, expect: static v => v);
+        // Spec 071 §4.4.1 FD5: the Shell's direction (its chrome mirrors with it).
+        yield return Case(Root, nameof(ShellElement.FlowDirection), static (s, v) => s with { FlowDirection = v }, static () => FlowDirection.RightToLeft, static () => FlowDirection.LeftToRight,
+            v => ((MauiShell)v).FlowDirection, VisualElement.FlowDirectionProperty, expect: static v => v);
 
         (string Name, Func<ShellElement, Color, ShellElement> Set, BindableProperty Native)[] colors =
         [

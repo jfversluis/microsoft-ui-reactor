@@ -11,6 +11,8 @@ namespace Microsoft.UI.Reactor.Maui.Direct;
 /// </summary>
 public abstract class DirectLayout : DirectView, Microsoft.Maui.ILayout, IList<IView>
 {
+    static DirectLayout() => ZIndexRoute.EnsureInstalled();
+
     private readonly List<IView> _children = [];
     private ILayoutManager? _layoutManager;
     private Thickness _padding;
@@ -27,7 +29,22 @@ public abstract class DirectLayout : DirectView, Microsoft.Maui.ILayout, IList<I
     public Size CrossPlatformMeasure(double widthConstraint, double heightConstraint) =>
         (_layoutManager ??= CreateLayoutManager()).Measure(widthConstraint, heightConstraint);
 
-    public Size CrossPlatformArrange(Rect bounds) => (_layoutManager ??= CreateLayoutManager()).ArrangeChildren(bounds);
+    public Size CrossPlatformArrange(Rect bounds)
+    {
+        // FD7 (spec 071 §4.4.1): anchored Controls children take this layout's direction before they are arranged, so
+        // their own arrange mirrors in the same pass. Never re-entered: a write marks for layout, it doesn't arrange.
+        if (_controlsChildren > 0 && !_repairing)
+        {
+            _repairing = true;
+            try { FlowRepair.BeforeArrange(this); }
+            finally { _repairing = false; }
+        }
+        return (_layoutManager ??= CreateLayoutManager()).ArrangeChildren(bounds);
+    }
+
+    // Controls children (anchored through the bridge), counted so a layout without any pays one check per arrange.
+    private int _controlsChildren;
+    private bool _repairing;
 
     internal void SetPadding(Thickness? padding)
     {
@@ -103,7 +120,11 @@ public abstract class DirectLayout : DirectView, Microsoft.Maui.ILayout, IList<I
 
     private void Attach(IView child)
     {
-        if (child is not DirectView) VisualParents.AddOrUpdate(child, this);
+        if (child is not DirectView)
+        {
+            VisualParents.AddOrUpdate(child, this);
+            _controlsChildren++;
+        }
         BridgeTopology.Attached(this, child);
     }
 
@@ -112,6 +133,7 @@ public abstract class DirectLayout : DirectView, Microsoft.Maui.ILayout, IList<I
         // Only while it still names this layout: a child moved to another layout in the same pass
         // may have been attached there first.
         if (VisualParents.TryGetValue(child, out var owner) && ReferenceEquals(owner, this)) VisualParents.Remove(child);
+        if (child is not DirectView) _controlsChildren--;
         BridgeTopology.Detached(this, child);
     }
 
@@ -191,5 +213,33 @@ public sealed class DirectGrid : DirectLayout, IGridLayout
             changed = true;
         }
         if (changed) InvalidateMeasure();
+    }
+}
+
+/// <summary>
+/// Spec 071 §4.4.3 LM1: MAUI's <c>ZIndex</c> command asks <c>view.Parent</c> for its layout's handler, which a Controls
+/// view anchored in a direct layout doesn't have (its parent is the bridge). The append routes it to the view's visual
+/// layout owner, whose layout command moves the outermost native (a clip or shadow wrapper included).
+/// </summary>
+internal static class ZIndexRoute
+{
+    private static bool s_installed;
+
+    /// <summary>Routed calls; for tests.</summary>
+    internal static int Routed;
+
+    internal static void EnsureInstalled()
+    {
+        if (s_installed) return;
+        s_installed = true;
+        ViewHandler.ViewCommandMapper.AppendToMapping<IView, IViewHandler>(nameof(IView.ZIndex), static (_, view, _) => Route(view));
+    }
+
+    internal static void Route(IView view)
+    {
+        if (view.Parent is Microsoft.Maui.ILayout { Handler: not null }) return;
+        if (DirectLayout.VisualParentOf(view) is not { Handler: { } owner }) return;
+        Routed++;
+        owner.Invoke(nameof(ILayoutHandler.UpdateZIndex), view);
     }
 }

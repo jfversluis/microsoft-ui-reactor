@@ -98,6 +98,14 @@ public sealed class LookInventoryTests
         // Spec 071 §3.6: how later changes animate, not a value a style or theme sets.
         ("animation configuration", [
             "Modifiers.AnimationConfig", "Modifiers.ElementTransition",
+        ]),
+        // Spec 071 §4.6 (4d-3): the layout direction, never themed or styled (FD1).
+        ("layout direction", [
+            "Modifiers.FlowDirection", "PageElement.FlowDirection", "ShellElement.FlowDirection",
+        ]),
+        // Spec 071 §4.6: inclusion in the accessibility tree, beside the semantic modifiers (AX9).
+        ("accessibility inclusion", [
+            "Modifiers.IsInAccessibleTree", "Modifiers.ExcludedWithChildren",
         ]));
 
     // Excluded: presence can't be told (non-nullable, or positional and non-nullable); the presence pattern can extend later.
@@ -370,7 +378,10 @@ public sealed class LookInventoryTests
             if (native is BindableObject bindable)
                 bindable.PropertyChanged += (_, e) => { if (e.PropertyName == property.ControlsProperty!.PropertyName) writes++; };
             else
-                ((DirectView)native).Handler = new StubViewHandler { OnUpdateValue = _ => writes++, OnCommand = _ => writes++ };
+                // ZIndex is a command in MAUI's mapper: a property remap of it reaches nothing (spec 071 §4.6, LM1).
+                ((DirectView)native).Handler = property.Name == nameof(ViewModifiers.ZIndex)
+                    ? new StubViewHandler { OnCommand = c => { if (c == nameof(IView.ZIndex)) writes++; } }
+                    : new StubViewHandler { OnUpdateValue = _ => writes++, OnCommand = _ => writes++ };
 
             host.Render(With(b));
             Assert.Same(native, host.RootView);

@@ -8,8 +8,9 @@ stacks on 4c (spec 070), whose head is `1a8d88c6`.
 §1 is the outline of the whole phase. §2 is 4d-1's design: characterized on devices, revised after five
 design reviews (`bc46b5ea`: D1–D12; `f72f44ae`: E1–E10; `f63bbb5f`: F1–F6; `938621cb`: G1–G4; `da45a0d0`: H1,
 H2, M1, cited where they apply), not yet built.
-§3 is 4d-2's design (animations), reviewed on paper by both model families over three rounds. 4d-3 gets its own
-section when its characterization is done.
+§3 is 4d-2's design (animations), reviewed on paper by both model families over three rounds. §4 is 4d-3's
+design (flow direction, `AutomationProperties` and the remaining 🧪 modifiers), characterized on four devices,
+revised after one design review (`33cbffce`: R1–R10) and a confirmation round, and built: §4.12 records it as built.
 
 ## 1. The phase
 
@@ -82,7 +83,8 @@ Ordered by how many ports need each item (spec 068 §4).
 | Enter and exit | `.Transition(transition, curve)` | same (4d-2) | |
 | Explicit animation | `WithAnimation(curve, action)` | same (4d-2) | |
 | Flow direction | the property only (`.Set`), `RichTextRun.FlowDirection` | `.FlowDirection(direction)` (4d-3) | |
-| Hidden from accessibility | `.AccessibilityView(…)`, `.AccessibilityHidden()` | decided in 4d-3 | |
+| Hidden from accessibility | `.AccessibilityView(…)`, `.AccessibilityHidden()` | `.AccessibilityHidden()`; MAUI's `.IsInAccessibleTree(bool)` and `.ExcludedWithChildren(bool)` (proposed, §4.2) | WinUI has no counterpart for a view made one element or hidden with its subtree, and MAUI can't express WinUI's Control-only view |
+| Transforms under RTL | `.Translation`, `.Rotation`, `.Scale` in a flow-relative space (spec 066 506–507) | the same modifiers, **physical** under RTL (4d-3, FD9) | a behaviour difference, not a name: MAUI's transforms are physical, and reversing them would change every MAUI app's RTL rendering |
 
 ### 1.4 Principles
 
@@ -4630,3 +4632,1515 @@ rebinds each).
 8. **Deferred from the pr-review alternatives:** one re-armable watchdog timer per channel (today a `Task.Delay` per
    start): it saves a few allocations per start, not per tick, and re-arming must keep deviation 10's guarantee that a
    pending timer holds no view; left for a later change.
+
+## 4. 4d-3: flow direction, `AutomationProperties` and the 🧪 modifiers
+
+**Status: revision 2, characterized on four devices (§4.1.1 for rows A1–A7, `8d40528e`; §4.1.2 for rows A8–A16,
+`cf3e8124`; §4.1.3 for the confirmation round's B1, B2 and B4); built, as recorded in §4.12.** Revision 1 answered both
+families' review of revision 0 (`33cbffce`) through the orchestrator's decisions R1–R10, cited where they apply.
+Decisions 1, 2, 5, 6, 7, 9 and 10 (§4.9) stand; 3 and 4 are revised and 8 is restated. Revision 2 applies the
+confirmation round on revision 1 (`71ed0969`), which approved R1–R10 except three blockers:
+
+| Blocker | Topic | Where |
+|---|---|---|
+| B1 | Android keeps the delegate chain: only MAUI's semantic wrapper is unwound, never a blanket null | §4.1.3 B1; AX5 |
+| B2 | A ghost's freeze reaches its bridge, so Controls' logical propagation stops there | §4.1.3 B2; FD11 |
+| B3 | The intrinsic's kind key includes the registry and the managed view's type | AX5; §4.7 |
+
+It also records B4, the gate's Mac Catalyst image premise (§4.10 item 1).
+
+Revision 1's decisions:
+
+| Decision | Topic | Where |
+|---|---|---|
+| R1 | Inclusion in three layers (intrinsic, semantic promotion, declared), scoped to native identity | §4.1.2 A8, A8b; AX5 |
+| R2 | A real post-mapping seam, with precedence over later semantic producers and guarded deferred work | §4.1.2 A9; AX6 |
+| R3 | Exiting is the highest owner: the direction frozen at exit start, ghosts excluded from repair and capture | §4.1.2 A10; FD11, AX7 |
+| R4 | The FD4 walk covers Shell's handlerless nodes and pages, realized cells and late content, and never prunes | §4.1.2 A11; FD4 |
+| R5 | Z-index for bridged Controls children routed through the visual layout owner | §4.1.2 A12; LM1 |
+| R6 | FD7 bounded at arrange: before the children's arrange, write on change, counted, benchmarked | FD7; §4.7, §4.8 |
+| R7 | Physical geometry is a documented renderer difference from WinUI, not parity | §4.2; FD9 |
+| R8 | Instruments: identity apart from the accessible name, pan positive controls, dispatch-only driver, RTL targets asserted, a rotation oracle with a negation mutant | §4.1; §4.1.2 A7, A13, A16 |
+| R9 | RTL and inclusion across eligibility replacement, leaf bridges and recycled cells | §4.1.2 A14; FD12 |
+| R10 | The system locale's direction characterized (a hard prerequisite); the host's accessibility tree read through XCUITest and uiautomator | §4.1.2 A15, A16; FD10 |
+
+**How claims are marked.** A claim about device behaviour is marked **⟨An⟩**, the §4.1 row that settles it. Code is
+cited at Reactor `0d3f78cc` (unchanged by the fixtures) and MAUI 11.0.0 `4e6582f7397a5736bc85984228c549d09a85a1de`
+(paths under `dotnet/maui`).
+
+**What 4d-3 adds.**
+
+- **Flow direction.** `.FlowDirection(FlowDirection)` on views, pages and Shell, on both registries. The direct view's
+  hard-coded `MatchParent` (`DirectView.cs` 90) becomes a field. On Apple platforms Reactor completes MAUI's
+  propagation where it leaves the wrong native direction: a return to inherit, Shell's pages, CollectionView cells,
+  and Controls views anchored in direct layouts. The bridge carries a direct view's direction to its Controls
+  children. Geometry stays physical, a documented difference from WinUI (§4.4.1).
+- **`AutomationProperties`.** WinUI's `.AccessibilityHidden()`, and MAUI's `IsInAccessibleTree` and
+  `ExcludedWithChildren`, on both registries. Reactor owns the native write, because MAUI's mapping exists only for
+  Controls views, never restores a cleared value, and loses to a later semantic description. Reactor writes it in
+  three layers on each native, right after MAUI maps `Semantics` (§4.4.2).
+- **The 🧪 modifiers, tested.** Opacity, Shadow, Clip, Rotation, Scale, Translation and ZIndex get device geometry,
+  pixel and hit-test oracles; swipe and pan get real input; the semantic description, hint, heading level and
+  AutomationId get readback from the platform's accessibility tree and from the host's (XCUITest, uiautomator). The
+  characterization found defects in modifiers that the census counted as covered (§4.1.1 A4, A6; §4.1.2 A12): a
+  cleared semantic value stays on the platform (on each registry, in a different case), and a z-index update never
+  reaches the platform for a direct view or for a Controls view in a direct layout. 4d-3 fixes them.
+
+**Scope.** No new channels, no new gestures, no WinUI change, and nothing in `src/Reactor` or `src/Reactor.Core`.
+
+### 4.1 Characterization (device, `A11yCharacterization.cs`, `A11yCharacterization2.cs`, `A11yCharacterization3.cs`, `A11yReviewCharacterization.cs`, `A11yPlatform.cs`)
+
+**Setup** is as in §2.1 and §3.1:
+
+- **Baselines.** Plain MAUI 11.0.0 first, then the same trees through Reactor on both registries. Where Reactor has
+  no API yet (a direct view's direction, `AutomationProperties` on a direct view, the proposed repairs), a prototype
+  in the fixture assembly performs **MAUI's own mapping** on the native view (`A11yPlatform.PrototypeDirection`
+  reproduces `ViewExtensions.cs` 130–181 line for line), so the rows measure what the design would do.
+- **Devices.** Mac Catalyst 26.7 (this Mac's display), the iPhone 18 Pro simulator (iOS 27.0,
+  `FBB64EA5-6625-489D-84CB-90A492AE66B1`), the iPad simulator (iOS 27.2, `222A93E8-ACFB-4F63-BB9F-9553F0E6A3EB`) and
+  the Android 17 emulator (`emulator-5560`).
+- **On demand.** `REACTOR_DEVICE_TEST_FILTER=Characterize_A11y`. Real iOS touches need `host-gestures.py` and
+  `REACTOR_HOST_GESTURES=1` (§3.1, spec 070 §5.1).
+- **The system locale** (A15). `REACTOR_APP_LOCALE=<tag>` launches the app in that language: iOS through the
+  `-AppleLanguages (<tag>)` and `-AppleLocale` launch arguments, Android through the per-app locale
+  (`cmd locale set-app-locales`, reset when the run ends). The fixture skips, with the reason, unless the app's layout
+  direction is right to left.
+- **The host's accessibility tree** (A16). A fixture logs `REACTOR-A11Y-DUMP <id>` and holds the screen for 8 s; on iOS
+  `host-gestures.py` saves the XCUITest page source, on Android `run.sh` saves `uiautomator dump --compressed` (which
+  keeps only the nodes accessibility services get), both to `artifacts/device-tests/a11y-<id>.xml`.
+
+The fixtures log what they measure and assert only that each instrument works.
+
+**Instruments.** Each is validated against its positive control before any row is read.
+
+| Instrument | Reads | Positive control |
+|---|---|---|
+| Direction reader | iOS and Mac Catalyst: the native `SemanticContentAttribute` and `EffectiveUserInterfaceLayoutDirection`. Android: the resolved `View.LayoutDirection`. Both: Controls' managed `EffectiveFlowDirection` (`!` marks an explicit one) | A page set to RTL reads `forceRTL/RTL` (Apple) or `RTL` (Android) on its content, and `LTR` with no direction |
+| Placement reader | Each child's window-frame left edge relative to its container's, for a `HorizontalStackLayout`, a `Grid`, a `FlexLayout` and an `AbsoluteLayout` of fixed-size boxes | The first stack child moves by 260 units between LTR and a page RTL on every device (the check in `A11yFlowNative`) |
+| Ink reader | The horizontal extent of dark pixels in a label's or entry's own snapshot (§2.1's `Snapshot`), as fractions of its width | Black text in a 300-unit label reads `0.00–0.10` under LTR (asserted) |
+| Accessibility proxy | iOS and Mac Catalyst, with UIKit's accessibility runtime loaded (`_AXSSetAutomationEnabled`, as spec 070's carousel fixtures): `AccessibilityLabel`, `AccessibilityHint`, the `Header` trait, `AccessibilityIdentifier`, `IsAccessibilityElement`, `AccessibilityElementsHidden`, `ShouldGroupAccessibilityChildren`. Android: `CreateAccessibilityNodeInfo()` (the AndroidX delegate MAUI installs runs in it): content description, text, `HintText`, `Heading`, `ViewIdResourceName`; and the view's raw and resolved `ImportantForAccessibility`. **The accessible name and the diagnostic identity are read apart** (R8): the name is the node's label, or content description, or text, never the identifier; an unnamed element is listed as `<unnamed Type id=…>` | A set description reads back on a label (asserted) |
+| Exposure walk | The accessibility elements under a root, in order, by accessible name. iOS: UIKit's container rules (a hidden or zero-alpha subtree is skipped, an element ends the walk, else `accessibilityElements`, else subviews). Android: the framework's own `addChildrenForAccessibility` flattening from the root, keeping `isImportantForAccessibility()` views. In-process, so it models a screen reader's traversal; A16 compares it with the host's tree | A plain screen lists every label; `ExcludedWithChildren` removes a layout's labels (asserted non-empty) |
+| Inclusion layers (A8) | The native inclusion flags (iOS `IsAccessibilityElement` and `AccessibilityElementsHidden`; Android the raw `ImportantForAccessibility`), and a three-layer prototype: write the **intrinsic** flags (a fresh native of the same kind with no semantics, read after its first layout), remove Android's accessibility delegate (the platform `SetAccessibilityDelegate(null)`), remap `Semantics` (MAUI's **promotion** recomputed), then apply each **declared** nullable flag on its own. The oracle is a fresh mount of the same final declaration: its flags and its exposure walk | A fresh plain image and a described one differ (promotion observed) on every device |
+| Seam probe (A9) | Appends on the `Semantics` key of `ViewHandler.ViewMapper` and of the concrete mappers (`LabelHandler`, `ImageHandler`, `LayoutHandler`, `DirectLabelHandler`), a `Configure` (`.Set`) hook, Controls' `HandlerChanged` and `DirectView`'s handler hook, each logging its order and frame; and a callback posted at each, comparing the handler's platform view then and when it runs | Each probe fires at mount |
+| Host tree (A16) | XCUITest's page source (iOS simulators) and uiautomator's compressed dump (Android): each node's class, name or label, content description, resource id and `accessible` | A plain label is listed with its text on both |
+| Owner route (A12) | MAUI's layout command `UpdateZIndex` invoked on the child's visual layout owner (`DirectLayout.VisualParentOf`, or the direct parent) | The route raises a direct child |
+| Rotation marker (A13) | The centroid of a 12×12 red marker at the start-top corner of an 80×40 white box, centred in a 200×200 white container, read from the container's snapshot; the oracle is the marker's unrotated centroid turned clockwise by θ about the container's centre. The mutant is the negated angle: written on the native, MAUI's next arrange re-applies the declared transform before the snapshot, so the mutant declares −θ | Within 3 units, and the mutant more than 6 units away (asserted to discriminate) |
+| Presented-frame reader | The bounds after transforms in window coordinates: iOS `ConvertRectToView` on the outermost native (a clip or shadow wrapper included); Android the view's `Matrix` applied to its bounds, offset by its parent's window location | A 30-unit translation moves the centre by 30 ± 2 (asserted) |
+| Pixel sampler | §2.1's `Snapshot` of a white container, sampled at points computed from presented frames | spec 070 §4's `Gate_Pixels_Sampler` (4c-3a) |
+| Hit test | §3.1's `AnimTap`: iOS `UIWindow.HitTest` at a window point, mapped back to the named views; Android a real down/up pair dispatched to the decor view, counted by the buttons' click handlers | A tap at an untransformed button's centre reaches it |
+| Z-order reader | iOS: the outer native's index among its superview's subviews and its layer `zPosition`. Android: the child index and `Z` | The Controls registry's `ZIndex(1)` moves the button to the top |
+| Gesture driver | Android: touch events dispatched to the decor view in eight 16 ms steps (in process), and a real `input motionevent` drag from `run.sh` (`REACTOR-GESTURE`). iOS simulator: a real XCUITest drag from `host-gestures.py`. Apple platforms in process: MAUI's own recognizers driven through `setState:` (and `setTranslation:inView:` for pan), the only option on Mac Catalyst. **The Apple driver is dispatch-only** (R8): it proves that a recognizer's callback reaches the element, not recognition, distance or thresholds, and it can't produce a pan's `Running` updates (MAUI checks `NumberOfTouches`, which is 0 for a driven recognizer), so its pan values are recorded as unproven. A real pan's totals are read only after a non-zero `Running` update (its positive control) | A synthetic right drag on a swipe view reports `Right` (asserted); a target measured "under RTL" reads RTL first (asserted) |
+
+**Rows.**
+
+| Row | Measure | Predicted (cited) | Feeds |
+|---|---|---|---|
+| **A1 Flow, plain MAUI** | Stack, grid, flex and absolute children; a label's and an entry's alignment and ink; at mount under the page, the window, a layout; an explicit LTR inside RTL; a runtime flip, a later layout pass, a child added under RTL, a flip back to `MatchParent` and to explicit LTR; a layout's own explicit direction cleared | iOS maps `MatchParent` from the parent's native attribute and propagates only explicit ones (`ViewExtensions.cs` 130–181); Android leaves `MatchParent` to native inheritance (`ViewHandler.cs` 538–549, Android `ViewExtensions.cs` 367–389). Arrange mirrors a child within an RTL parent (`ViewHandlerExtensions.iOS.cs` 131–160, `.Android.cs` 104–129) | §4.4.1 FD1–FD5 |
+| **A2 Flow through Reactor** | A1's tree as Reactor elements on both registries, plus Controls views anchored in direct layouts (a `BoxView`, a tapped label, the `FlexLayout` and `AbsoluteLayout` the direct registry renders as Controls): a page flip, a re-render, a mount under RTL, a child added by a render, an explicit direction on a stack (Controls: the property; direct: the prototype mapping), its clear, and the proposed repairs | Direct views follow the same mapping through their stock handlers; an anchored Controls view's `Parent` is its layout's bridge (`Bridges.cs` 339–343), which has no handler, so iOS's parent lookup finds nothing | FD3, FD6–FD8 |
+| **A2b The anchored repair as a mapping** | A2's direct tree with a repair appended to `ViewHandler.ViewMapper`'s `FlowDirection` key | — | FD7 (rejected design) |
+| **A3 Navigation chrome** | A `NavigationPage` with a pushed page, a `Shell` with two tabs and its flyout, LTR and RTL set on the window, the `NavigationPage` or the `Shell`: the bars' native direction, the back button's, tabs' and flyout header's positions | — | FD5 |
+| **A4 Semantics** | Description, hint and heading level, and `AutomationId`, on a label, a button, an entry, an image and a layout: set, updated, each cleared, all cleared; a heading alone set and cleared; on plain MAUI (`ClearValue` to unset) and Reactor's two registries; the direct registry's clear and its proposed fix | iOS writes label and hint only from a non-null `Semantics`, and resets a non-layout on nothing (`SemanticExtensions.cs` 89–219); Android reads description and hint live in the node-info delegate, but the heading only from a non-null `Semantics` (Android `SemanticExtensions.cs` 13–118); Controls returns null when nothing `IsSet` (`SemanticProperties.cs` 94–108); a direct view writes null when all three are unset (`DirectView.cs` 291) | AX1–AX3 |
+| **A5 AutomationProperties** | `IsInAccessibleTree` and `ExcludedWithChildren` on Controls views (set, updated, cleared; with a description before and after; together); on direct views by the prototype mapping, then renders that remap text and semantics, and MAUI's keys invoked on a direct view | Both mappings skip an unset value (`Element.iOS.cs` 11–42; `AutomationPropertiesProvider.cs` 151–163), and act only on a Controls `Element` (`Element.Mapper.cs` 20–21) | AX4–AX8 |
+| **A6 Geometry** | On both registries, LTR then RTL: translation, scale and rotation (layout and presented frames, model values); `ZIndex` on two buttons in one cell (pixel, z order, hit test); opacity (pixel); `Clip` (pixels and taps on each half); `Shadow` (pixels on each side); each set, updated, cleared, and set at mount; the direct registry's z-index fix | Direct views remap `ZIndex` as a property (`DirectView.cs` 282), but MAUI maps it only as a command (`ViewHandler.cs` 95, 715–721), which Controls invokes (`VisualElement.cs` 2102–2106). `Clip` and `Shadow` force a Controls view (`ViewElement.cs` 106) | LM1–LM3, FD9 |
+| **A7 Gestures** | `OnSwipe` and `OnPan` on both registries (the direct registry renders Controls views): the views and recognizers that result; synthetic drags in four directions, a drag under the threshold, a rotated view, a layout; real drags; the same under RTL | iOS rotates a swipe's direction by the view's rotation (`GesturePlatformManager.iOS.cs` 275–290) and reports pan in the view's coordinates (355–393); the threshold is 100 (`SwipeGestureRecognizer.cs` 11) | GS1–GS4 |
+| **A8 Inclusion layers** (R1) | Per kind (a label, an image, a button, a layout) on both registries: the intrinsic flags at connect and after layout; the promotion by a description, a hint and a heading alone; the sequence description → exclusion → both cleared, by a naive algorithm (the flags captured at the first write, written back on clear) and by the three-layer prototype; every final state (description × `IsInAccessibleTree` × `ExcludedWithChildren`, 18) reached from a dirty native by both, against a fresh mount; and a replacement native (a clip added) | MAUI promotes on a description or hint (iOS `SemanticExtensions.cs` 196–216, Android `ViewHandler.Android.cs` 175–205) and never demotes | AX5 |
+| **A8b Inclusion on retained cells** (R1) | A `CollectionView` with `ReuseItemTrees` whose items are images of three kinds — A described, B `AccessibilityHidden()`, C plain — scrolled so retained trees rebind across kinds: each rebound image against a fresh image of its new kind, naive and three-layer | — | AX5 |
+| **A9 The seam** (R2) | The seam probe on both registries: the order of `Configure`, the `Semantics` mappings and the handler hooks at mount; a late `SemanticProperties` write, an app style with a semantic setter and a binding, each with Reactor's declarations unchanged; an equal Reactor render after them; a reconnect (the view removed, its handler disconnected, inserted again), with a callback posted before it | `ElementHandler.SetVirtualView` creates the platform view, sets the view's handler, connects, then maps every key (`ElementHandler.cs`); Controls' `HandlerChanged` fires from the handler setter | AX6 |
+| **A10 Ghosts** (R3) | A label exiting over 4 s (a linear fade) beside a kept label, on both registries: its direction, place and ink while the page flips to RTL, returns to `MatchParent`, and its parent gets an explicit RTL | Ghosts take no reconciliation (§3.4.5 E2) but stay in their parent's native list and arrange | FD11, AX7 |
+| **A11 Traversal** (R4) | (a) A plain MAUI `Shell` with two tabs: the Shell flipped to RTL and back to `MatchParent`; the pages' own `FlowDirection`; the Beta tab realized after the clear; a prototype walk alone, and after restoring the pages' declared direction. (b) A 200-item `CollectionView` on each registry: a page flip, the prototype walk, a clear, cells realized after the clear (scrolled to 150), the walk again, and an explicit LTR as the positive control | iOS's `ShellSectionRootRenderer.cs` 549–565 writes the Shell's direction onto a `MatchParent` page | FD4, FD5 |
+| **A12 Bridged z-index** (R5) | Two overlapping buttons in a direct `Grid`, the first a Controls `Button` (its parent is the layout's bridge, `Bridges.cs` 334–343): z-index set directly on the Controls view and back, raised by a Reactor update; the same clip-wrapped and shadow-wrapped; a direct button whose z-index comes from a theme; a direct button replaced by a Controls one (a clip added after mount), then raised. Pixel at the overlap, the tap, and the native order, before and after the owner route | MAUI's `MapZIndex` invokes the layout's `UpdateZIndex` only when `view.Parent is ILayout` (`ViewHandler.cs` 715–721) | LM1 |
+| **A13 Rotation** (R8) | The rotation marker at 30° and 90°, LTR and under a page RTL, both registries | Rotation is about the centre, clockwise | FD9, §4.7 |
+| **A14 Lifecycle** (R9) | Under a page RTL on the direct registry: a direct label `AccessibilityHidden()` (prototype), then each eligibility replacement in both directions (a clip, a swipe, a style whose setter needs Controls); a leaf bridge (a direct label inside an anchored Controls `FlexLayout`); a 200-row `CollectionView` with `ReuseItemTrees`, scrolled so trees rebind (fresh cells as the positive control). Direction, ink side and inclusion flags | A replacement Controls view's parent is the bridge (FD7's case); a rebind remaps text (§3.4.6) | FD7, FD12, AX5 |
+| **A15 System locale** (R10) | Launched in Arabic or Hebrew (`REACTOR_APP_LOCALE`): the app's and MAUI's layout direction; A1's tree on plain MAUI and A2's on both registries with nothing declared, then the page explicit LTR, then back to `MatchParent`; anchored Controls views; placement and ink | `Unspecified` views follow the app's direction on iOS; Android resolves the root's layout direction from the locale (`supportsRtl`) | FD10 |
+| **A16 Host tree** (R8, R10) | Three screens, each dumped by the host: plain MAUI (a plain label, a described one, one `IsInAccessibleTree(false)`, a layout `ExcludedWithChildren`, an unnamed image with an `AutomationId`); a direct label with a description; the same after the description is cleared. Against the in-process exposure walk | — | AX1, AX3 |
+
+#### 4.1.1 Results
+
+Run on demand at the fixtures' commit on all four devices (13 fixtures each, every instrument's positive control
+passing; A2b on the iPhone), twice: a first round, then a second with the refinements the first suggested (the explicit-LTR restore,
+the clears, the proposed repairs, 150-unit vertical swipes). Real iOS touches ran on the iPhone; the iPad and Mac
+Catalyst used the recognizer driver. Logs: `artifacts/device-tests/<platform>.tap` of each run.
+
+**A1, plain MAUI.** The same on all four devices, except where noted.
+
+| Case | Native direction (content) | Children's placement | Label, entry |
+|---|---|---|---|
+| No direction | Apple `unspec/LTR`, Android `LTR` | stack `0,40,80`; grid `10,70,130`; flex `0,40,80`; absolute `10` | left; ink `0.00–0.10` |
+| Page RTL at mount | `forceRTL/RTL`, Android `RTL` | **mirrored in every layout**: stack `260,220,180`; grid `250,190,130`; flex `260,220,180`; absolute `250` | **right**; ink `0.90–1.00` (Apple's `TextAlignment` is `Right`; Android keeps `gravity Left, ViewStart`, which resolves right) |
+| A layout RTL at mount | the same below it | mirrored | right |
+| Window RTL at mount | **unchanged** (`unspec/LTR`, `LTR`), while Controls' managed direction is RTL | **not mirrored** | left |
+| Page RTL, a stack explicit LTR | the stack and its children `forceLTR`; the rest `forceRTL` | only the stack unmirrored | right |
+| Flip LTR → RTL after mount | as at mount, settled before the first sample (no extra layout pass needed) | mirrored; a child added later lands mirrored (`140`) | right |
+| Flip back RTL → `MatchParent` | **Apple: every view stays `forceRTL`**, managed LTR. Android: back to `LTR` | **Apple: stays mirrored.** Android: restored | Apple: stays right |
+| Then explicit LTR on the page | `forceLTR/LTR` | restored | left |
+| A layout's explicit RTL cleared to `MatchParent` | **Apple: the layout `unspec`, its children stay `forceRTL`** (managed LTR). Android: restored | Apple: the layout's own arrange restores its children's places (`0,40,80`); their own content stays RTL | — |
+
+So on Apple platforms MAUI propagates only an explicit attribute (`ViewExtensions.cs` 183–212): returning to
+`MatchParent` leaves every descendant at the old direction, while an explicit value restores them. Android inherits
+natively and has neither defect. `Window.FlowDirection` reaches no native view on any platform.
+
+**A2, through Reactor.**
+
+| Case | Controls registry | Direct registry |
+|---|---|---|
+| Page flip, mount under RTL, re-render, a child added by a render | as A1: every view `forceRTL`/`RTL`, every layout mirrored, text right | direct views as A1. **Apple: Controls views anchored in a direct layout stay `unspec/LTR`** (managed RTL through the bridge): a `FlexLayout` and an `AbsoluteLayout` there **don't mirror their children** (`f0@0`, `a0@10`) and a tapped label's text stays **left** (ink `0.00–0.09`). Android: correct, by native inheritance |
+| An explicit RTL on a stack, page unset | the stack and its subtree `forceRTL`/`RTL`, mirrored | the prototype mapping: the direct stack and its direct children `forceRTL`, mirrored. An anchored `BoxView` is placed mirrored (its parent's arrange does it) but its own direction stays `unspec`; its managed direction stays **LTR** on every platform, Android included (the bridge doesn't carry the direct stack's direction) |
+| Page RTL, the stack explicit LTR | the stack's subtree `forceLTR`, unmirrored | the same |
+| The stack's explicit direction cleared to `MatchParent` | as A1 | as A1 (the prototype's `MatchParent` reproduces it) |
+| **The proposed anchored repair** (FD7) after a flip: each Controls view whose parent is a bridge gets its native direction from Controls' effective direction, then MAUI's propagation to its children | — | Apple: the `FlexLayout`'s and `AbsoluteLayout`'s children mirror (`260,220,180`; `250`), the tapped label's text goes right (ink `0.90–1.00`) |
+
+**A2b, the repair as a mapping (rejected; all four devices).** A repair appended to `ViewHandler.ViewMapper`'s
+`FlowDirection` key ran for the anchored layouts only on Apple platforms (`FlexLayout`, `AbsoluteLayout`; a `BoxView`
+and a `Label` never reached it: Controls replaced the view mapper after their handlers' mappers chained the original,
+as §3.1.1's first run found). After a page flip it ran **and was undone** on the Mac, the iPhone and the iPad: MAUI updates Controls' managed direction first, which
+maps the anchored view, then its native propagation from the page reaches the anchored view by a direct call
+(`UpdateFlowDirection`, not the mapper) and resets it to `unspec` through the bridge. Only a mount under RTL ended
+right. The repair has to run after MAUI's propagation, not inside its mapping (FD7). Android needed no repair: its
+anchored views were right in every case.
+
+**A3, navigation chrome.**
+
+| | `NavigationPage` | `Shell` tabs | `Shell` flyout |
+|---|---|---|---|
+| RTL on the window | nothing mirrors | nothing mirrors | opens on the left |
+| RTL on the `NavigationPage` / `Shell` | **the bar doesn't mirror** on any platform (iOS's `MauiNavigationBar` stays `LTR/Unspecified`, the back button at the left, x̄ 38 of 402 on the iPhone; Android's `MaterialToolbar` stays `LTR`) | the bars go `ForceRightToLeft`/`RTL` and the tabs swap (Alpha at 244 of 402, Beta at 158) | opens on the right (the header at 241 of 402 on the iPhone, 872 of 1032 on the iPad, 2085 of 2245 on the Mac, 243 of 411 on Android) |
+
+**A4, semantics.** The platform's readback; iOS, iPad and Mac Catalyst agree except that an image isn't an
+accessibility element by default on the simulators (it is on the Mac).
+
+| Case | Plain MAUI (`ClearValue`) | Controls registry | Direct registry |
+|---|---|---|---|
+| Set, updated | label, hint, `Header` trait / content description, `HintText`, `Heading` all follow; a layout with a description becomes one element | the same | the same |
+| The description cleared, hint kept | the label's own text returns; a layout synthesizes its children's text | the same | the same |
+| **All cleared** after a set | **Apple: the hint and the `Header` trait stay** on non-layouts (the layout is reset). **Android: `Heading` stays** | cleared (Reactor writes `null` with `SetDescription`/`SetHint`, so `IsSet` keeps `Semantics` non-null) | **Apple: the description, hint and trait all stay** (`label=D1 hint=H1 header=True`), so VoiceOver keeps reading the old text. **Android: `Heading` stays** |
+| A heading alone, set at mount, then cleared | stays (Apple trait, Android `Heading`) | **stays** (nothing else was ever set, so `Semantics` is null) | stays |
+| **Proposed fix** (AX1): an empty `Semantics` written instead of null | — | — | every value cleared on every device |
+| `AutomationId` | iOS `AccessibilityIdentifier`; Android `ViewIdResourceName`. MAUI also writes it as the raw content description, and its accessibility delegate removes it from the node it builds, so it is **not** the accessible name (revision 0 read it as one, because the walk then listed names and identifiers together; corrected by A16, §4.1.2) | the same | the same; a changed id is ignored (applied once, spec 070 §4.17) |
+| A description cleared on a non-layout that wasn't an element by default (an image on iOS) | it stays an element | — | the same |
+
+**A5, `AutomationProperties`.** Apple and Android agree except where noted.
+
+| Case | Plain MAUI | Direct views (prototype) |
+|---|---|---|
+| `IsInAccessibleTree` false on a label, button, entry | removed from the exposure walk (Apple `IsAccessibilityElement` false; Android `No`) | the same |
+| `true` on a layout | it becomes one element (Apple; its labels are no longer reached); Android `Yes` (its labels still are) | the same |
+| **Cleared (`ClearValue`)** | **nothing changes**: the views stay hidden, the layout stays an element | — (no mapping) |
+| `ExcludedWithChildren` true on a layout | the layout and its labels leave the walk (Apple `AccessibilityElementsHidden`; Android `NoHideDescendants`) | the same |
+| **Then false** | Apple: restored. **Android: stays `NoHideDescendants`** (false falls through to an unset `IsInAccessibleTree`) | — |
+| **Cleared** | **stays hidden** on every platform | — |
+| **`IsInAccessibleTree` false, then a description set** | **the description wins**: the label is exposed again (Apple's `UpdateSemantics` sets `IsAccessibilityElement`; Android's turns it `Yes`) | **the same, from a re-render that only sets the description** |
+| A description first, then `IsInAccessibleTree` false | hidden (the later write wins) | — |
+| A later description change | exposed again | the same |
+| A text change (Text remapped) | no effect | no effect |
+| Both on a layout | Apple: hidden (the hidden flag wins over an element); Android: `NoHideDescendants` | — |
+| A child added to an excluded layout | — | hidden with it |
+| MAUI's keys invoked on a direct view | — | **no effect**: the keys exist in `ViewHandler.ViewMapper`, and their mappings return for anything that isn't a Controls `Element` |
+
+**A6, geometry.** Identical on all four devices, and on both registries except z-index.
+
+| Modifier | Set / update / clear | Under RTL |
+|---|---|---|
+| `Translation(30, 0)` → `(50, 10)` → none | the presented centre moves by +30, then +50/+10; the layout frame never moves; the model reads 30, 50, 0 | **physical**: +30 moves right (iPhone centre 342 → 372) |
+| `Scale(0.5)` → `1.5` | about the centre (presented 40×20 then 120×60, centre unchanged) | the same |
+| `Rotation(30)` → `60` | about the centre (presented bounds 89×75, then 75×89) | the same model angle (no mirroring) |
+| `ZIndex(1)` on the first of two buttons in one cell → the second `2` → none | Controls registry: the first goes on top (red at the corner, the tap reaches it, subview index 1 of 2), then the second, then document order. **Direct registry: nothing changes on update** (blue, the tap reaches the second, index unchanged). Set at mount, it works on both | the same |
+| **Direct z-index fix** (LM1): MAUI's `ZIndex` command invoked after the update | the first goes on top | — |
+| `Opacity(0.5)` → `0.25` | the pixel over white `(1, 0.5, 0.5)`, then `(1, 0.75, 0.75)` | the same |
+| `Clip(0,0,50,60)` on a 100×60 button → `(50,0,50,60)` → none | the clipped half shows the background; **a tap on the clipped half still reaches the button** on every platform | **physical**: the left half stays visible under RTL |
+| `Shadow` offset `(10,10)` → `(-10,10)` | a dark band below-right, then below-left | **physical**: offset `(10,10)` still falls below-right |
+| `Clip` or `Shadow` on the direct registry | a Controls view (`Label`, `Button`) replaces the direct one, and the direct one returns when the clip or shadow is removed (§2.11's routing) | the same |
+
+**A7, gestures.**
+
+Revision 1 (R8) relabels the Apple driver as dispatch-only and adds real drags on the iPad (§4.1.2 A7).
+
+| Case | Mac Catalyst (dispatch-only driver) | iPhone and iPad (real touches; other cases by the driver) | Android (touch events and a real drag) |
+|---|---|---|---|
+| Views | both registries: a Controls view in a `WrapperView`, four swipe recognizers or one pan recognizer on the wrapper; a direct `VStack` with `.OnSwipe` becomes a Controls `VerticalStackLayout` | the same | a Controls view with MAUI's touch listener |
+| Swipe in four directions | the configured direction's callback runs (dispatch only) | real (right only, `host-gestures.py` drags horizontally): `Right` for a 200-unit drag in 150 ms, 3 of 4 on each device (the run's first drag, which WDA took 1.0–1.1 s to perform, wasn't recognized); the other directions dispatch-only, as on the Mac | `Right`, `Left` for 200 units, `Down`, `Up` for 150; nothing for 90 |
+| Under the threshold (40 units) | — (the driver can't express distance; a driven 40-unit "swipe" reports `Right`, which proves nothing) | — | nothing (MAUI's threshold of 100) |
+| A view rotated 90° | **a right swipe reports `Down`** (MAUI rotates the direction) | the same | **`Right`** (no rotation) |
+| Pan | **unproven**: the driver produces no `Running` update (MAUI compares `NumberOfTouches`, which is 0 for a driven recognizer, and reports `Completed` at once) | real, after a `Running` update as the positive control: `Started`, `Running` 4 … 140 along x (iPad 4 … 136), `Completed` with **0, 0**; the iPad's first pan was cut short after one update (the first-drag delay) | `Started`, `Running` 15 … 159 (device-independent units), `Completed` with **0, 0** |
+| Under RTL | dispatch only, unproven | **physical**: a real `Right`, and positive `Running` totals; the direct registry's targets read LTR until repaired (§4.1.2 A7) | **physical** |
+
+**What the measurements establish:**
+
+- Layout mirroring, text alignment and Shell's chrome follow MAUI's direction on every platform, on both registries,
+  except two Apple-only defects: returning to `MatchParent` leaves descendants stale, and Controls views anchored in
+  direct layouts never get a native direction. A third is MAUI's and cross-platform: `NavigationPage` bars never
+  mirror, and `Window.FlowDirection` reaches no native view.
+- Transforms, clips, shadows, swipe directions and pan translations are physical under RTL.
+- Clearing a semantic value or an `AutomationProperties` value doesn't restore the platform on either platform; a
+  semantic description defeats `IsInAccessibleTree(false)` when it is written after it.
+- The direct registry's z-index updates never reach the platform (nor, §4.1.2 A12 found, do a Controls view's in a
+  direct layout).
+- Swipe thresholds and rotation differ between Apple platforms and Android.
+
+**What they left open** (revision 0), and where revision 1 answers it:
+
+- The system locale's direction: characterized in A15 (§4.1.2).
+- Real VoiceOver and TalkBack traversal: the host's own trees are read in A16 (§4.1.2); no screen reader was driven,
+  which stays a phase-5 shipping prerequisite (§4.10).
+- Real touches on the iPad: A7 with host drags (§4.1.2). Mac Catalyst stays dispatch-only (no host driver).
+
+#### 4.1.2 Review-round results (A7 revised, A8–A16)
+
+Run on demand with the fixtures committed at `cf3e8124`, on all four devices: Mac Catalyst and Android ran every row;
+the iPhone and the iPad ran every row with real drags from `host-gestures.py`; A15 ran on the iPhone (Arabic), the iPad
+(Hebrew) and Android (Arabic). A9, A14 and Mac Catalyst's and Android's A11 were rerun after the fixtures' last two
+changes (A9's log of the platform view, the ink classifier below); the iPhone's and the iPad's A11 used the earlier
+classifier, whose readings agree with their positive controls. Every instrument's positive control passed. Two
+fixture defects were found and fixed before these runs were read, and are recorded because they changed earlier
+readings:
+
+- **A12 and A13 rendered a different tree from the one they mounted** (without its wrapper), so the render replaced the
+  root; revision 0's reading that z-index "works" for an anchored Controls child came from that.
+- **The ink-side classifier** first counted a label as right-aligned when its ink string contained `0.9`. Right-aligned
+  ink reading `0.84–1.00` counted as left, which made recycled RTL cells look stale on three devices. It now reads the
+  ink's two ends (`A11ySide`: right if the ink starts past the middle, left if it ends before it), with fresh cells as
+  the positive control.
+
+**A7 revised (R8).** Every Apple driver result is now labelled *dispatch-only* and every driven pan *unproven*; real
+pans are read only after a non-zero `Running` update (iPhone `Running` 4 … 140, iPad 4 … 136, Android 15 … 159, all
+`Completed` with `0, 0`). Before measuring "under RTL", the fixture asserts the target's direction: **on the direct
+registry, both targets read `unspec/LTR` on every Apple device** while the page was RTL. They are Controls views
+anchored in a direct layout (`OnSwipe` and `OnPan` force Controls), so they are FD7's case, and revision 0's "under RTL"
+measurement on that registry measured an LTR view. With the prototype repair applied first they read `forceRTL/RTL`, and
+the real drags remain physical: `Right`, positive `Running` totals.
+
+**A8, inclusion layers (R1).** The same on the iPhone, the iPad and Mac Catalyst except where noted.
+
+| | Apple | Android |
+|---|---|---|
+| Intrinsic, at connect → after layout | label `element True`; image `False` (Mac Catalyst: the direct registry's image `True`, the Controls registry's `False`); **button `False` at connect, `True` after layout**; layout `False` | label `Yes`, image `Auto`, button `Yes`, layout `Auto`, the same before and after layout |
+| Promotion | a description or a hint makes every kind an element; a heading alone promotes the label and the button but not an image or a layout | a description or hint: `Yes` |
+| The sequence description → `IsInAccessibleTree(false)` → both cleared, **naive** (capture at the first write) | the image and the layout end as elements (`True`), so the walk lists `<unnamed MauiImageView>` or the layout instead of its children; a fresh one isn't | the image and the layout end `Yes` (fresh: `Auto`) |
+| The same, **three-layer** | matches a fresh mount for every kind | matches, **once the platform delegate is removed** (the prototype's first Android run, which cleared it through `ViewCompat`, installed AndroidX's default delegate and kept the cleared image `Yes`) |
+| The 18 final states from a dirty native | **three-layer 0 mismatches** on every kind, registry and device; naive 3 each for the image and the layout | three-layer 0; naive 2 each for the image and the layout |
+| A replacement native (a clip added; on the Controls registry a wrapper around the same native) | the direct registry's replacement loses the declared `false` (`element True`, the walk lists the description); enforcing the three layers on the new native matches a fresh one | the same |
+
+**Mac Catalyst anomaly.** A direct image's `IsAccessibilityElement` reads `True` even after a `false` write (A8b's fresh
+B cell reads `True` there, while the Controls registry's reads `False`). Nothing in the fixtures explains it; it is open
+item 1 of the implementation's characterization (§4.10), and gate premise 3 covers it.
+
+**A8b, retained cells.** Fresh cells read A (described) `True`, B (hidden) `False`, C (plain) `False` on Apple (Mac
+Catalyst's direct registry: all `True`, the anomaly); `Yes`, `No`, `Auto` on Android. Rebinding a retained image to a
+new kind, the **naive** algorithm left every B→A image unexposed (`False`, fresh `True`) on every device and registry
+(iPhone 2/2 and 4/4 wrong, Controls and direct; iPad 6/6 and 4/4; Mac Catalyst's Controls registry 5/5; Android 1/1
+and 2/2), and most A→C images exposed. The **three-layer** algorithm, with the intrinsic taken from a fresh C cell,
+got every rebind right on every device.
+
+**A9, the seam (R2).** The same order on all four devices (frame numbers differ):
+
+| | Controls registry | Direct registry |
+|---|---|---|
+| Mount | `Configure` runs for each view **before it has a handler**; then, per view, `ViewMapper.Semantics` → the concrete mapper's `Semantics` → Controls' `HandlerChanged`. So `HandlerChanged` comes **after** the bulk mapping | per view, `DirectView`'s handler hook **first** → `ViewMapper.Semantics` → `LabelHandler.Semantics` → `DirectLabelHandler.Semantics`. A callback posted from the hook finds the platform view **null** at the hook (`null → MauiLabel`, the same handler): MAUI's `ToHandler` sets the view's handler before `SetVirtualView` creates the platform view (`ElementExtensions.cs` 97–100), and `DirectView`'s setter only records it |
+| A late `SemanticProperties` write, an app style setter, a binding (declarations unchanged) | each remaps `Semantics` through both appends (the binding twice) | — (direct views have no bindable semantics; a ref's `Set` writes the native) |
+| An equal Reactor render afterwards | runs `Configure` again and maps nothing: the app's late values (`label=bound again hint=styled hint`) stay | — |
+| A reconnect (new native) | `HandlerChanged(null)` → both `Semantics` appends → `HandlerChanged(handler)`; a callback posted before the reconnect runs against the new native | the hook twice, then the three `Semantics` mappings; the same stale callback |
+
+So the `Semantics` key is the one point that runs after MAUI's promotion at every connect, reconnect and late
+producer, on both registries; `HandlerChanged` is not (it precedes the mapping on the direct registry and follows the
+promotion on the Controls one, but not later producers).
+
+**A10, ghosts (R3).** Both registries alike.
+
+| During the exit | Apple | Android |
+|---|---|---|
+| The page flipped to RTL | the ghost **moves and mirrors** with the page (`forceRTL`; x 20 → 82 on the iPhone, 1925 on the Mac) | moves and mirrors (`RTL`, ink 0.84–1.00) |
+| Back to `MatchParent` | stays `forceRTL` and mirrored (A1's stale clear) | back to `LTR` |
+| Its parent explicit RTL | `forceRTL` | `RTL` |
+
+**A11, traversal (R4).**
+
+| | Apple (iPhone, iPad, Mac Catalyst) | Android |
+|---|---|---|
+| A `Shell` flipped to RTL | content `forceRTL`, tab bar and navigation bar mirrored | mirrored |
+| The `Shell` back to `MatchParent` | the bars return; **the page's content stays `forceRTL`**, because iOS's Shell wrote `RightToLeft` onto the `MatchParent` page's own `FlowDirection` (the pages read `RightToLeft, MatchParent`) | restored |
+| A walk alone | 0 writes, nothing changes: the page now declares RTL, so the walk stops there | — |
+| The pages' declared value restored (`ClearValue`), then the walk | restored, **2 writes**; the walk's trace passes the handlerless `FlyoutItem`, `ShellSection` and `ShellContent` to their pages | — |
+| A tab realized after the clear | correct (`unspec/LTR`) | correct |
+| A `CollectionView`'s realized cells after a page flip, both registries | **no cell takes the flip**, including cells realized after it (iPhone 20 → 30 realized, all `unspec/LTR`, left) | every cell `RTL`, right |
+| The prototype walk including realized cells (bridges resolved on the direct registry) | every cell `forceRTL`, right (60 and 90 writes on the iPhone) | 0 writes |
+| The page back to `MatchParent` | the cells stay `forceRTL`; cells realized afterwards are correct | restored |
+| The walk again | every cell restored (61 and 91 writes) | 0 writes |
+
+**A12, bridged z-index (R5).** Identical on the four devices: every update below leaves the pixel, the tap and the
+native order unchanged, and routing MAUI's `UpdateZIndex` through the visual owner (here the `DirectGrid`) raises the
+button (red at the overlap, the tap reaches it, index 1 of 2):
+
+| Case | The Controls view's parent | Update without the route |
+|---|---|---|
+| `ZIndex` set directly on the Controls `Button`, and back | the bridge | no effect |
+| Raised by a Reactor update | the bridge | no effect |
+| Clip-wrapped, shadow-wrapped | the bridge (the wrapper is the native that moves) | no effect |
+| A direct button whose `ZIndex` comes from a theme | the `DirectGrid` | no effect (revision 0's LM1: a property remap) |
+| A direct button replaced by a Controls one (a clip added after mount), then raised | the bridge | no effect |
+
+Mount-time order is right in every case (MAUI's layout inserts by z-index).
+
+**A13, rotation (R8).** Within 0.1–0.6 units of the clockwise prediction at 30° and 90°, LTR and RTL, both registries,
+on every device; the mutant (−θ) lands 36.6–36.9 units away at 30° and 73.2–73.7 at 90°. Under RTL the marker starts
+at the right (the box's start) and turns the same physical way: rotation isn't mirrored.
+
+**A14, lifecycle (R9).** Under a page RTL, the direct registry:
+
+| | Apple | Android |
+|---|---|---|
+| The direct label, plain and `AccessibilityHidden()` | `forceRTL`, right; hidden | `RTL`, right; `No` |
+| Each replacement (a clip, a swipe, a style setter that needs Controls) | **the Controls replacement is anchored: `unspec/LTR`, left, and `element True`** (its inclusion lost) | `RTL`, right, but `importance Yes` (its inclusion lost) |
+| Back to the direct view | `forceRTL`, right, hidden again | restored |
+| A leaf bridge (a direct label in an anchored `FlexLayout`) | **`unspec/LTR`, left** | `RTL`, right |
+| Recycled cells (`ReuseItemTrees`) | fresh cells `forceRTL` right (positive control); every rebound cell `forceRTL` right (iPhone 23, iPad 42, Mac 20) | fresh and rebound `RTL` right |
+
+**A15, the system locale (R10).** **iOS lays an app out right to left only for a language its bundle declares**: the
+first iPhone run (culture `ar`, preferred language `ar`) read the app's layout direction `LeftToRight` and skipped, until
+the test app's `Info.plist` declared `CFBundleLocalizations` (en, ar, he). MAUI's templates declare none. Then:
+
+| | iPhone (ar), iPad (he) | Android (ar) |
+|---|---|---|
+| The app and MAUI | `UIApplication` and `RequestedLayoutDirection` right to left; the page's `EffectiveFlowDirection` RTL; the window's none | the configuration's layout direction and `RequestedLayoutDirection` RTL |
+| Nothing declared, plain MAUI and both registries | every view `unspec/RTL`, every layout mirrored, text right; **anchored Controls views too** (they inherit natively) | every view `RTL`, mirrored, right, anchored views too |
+| The page explicit LTR | Controls registry: everything `forceLTR`, unmirrored, left. Direct registry: direct views `forceLTR`; **anchored Controls views stay `unspec/RTL`, mirrored, right** (FD7's case, now visible without any declared RTL) | everything `LTR` |
+| Back to `MatchParent` | **every view stays `forceLTR`, unmirrored, left** (A1's stale clear: under an RTL locale it leaves the page LTR) | everything `RTL` again |
+
+**A16, the host's trees (R8, R10).**
+
+| | iOS (XCUITest; the iPhone and the iPad agree) | Android (uiautomator, compressed) | In-process walk |
+|---|---|---|---|
+| Plain MAUI | `plain label`; `Described name` (identifier `host-described`); `hidden label` with **`accessible=false`**; the excluded layout's child absent; the unnamed image **`accessible=true`**, no label | `plain label`; `visible text` with content description `Described name`; the hidden label and the excluded child absent; the image present, **content description empty, resource id `…:id/host-image`** | iOS: `plain label`, `Described name` (no image); Android and Mac Catalyst: those and the unnamed image |
+| A direct label described | `Direct name` | content description `Direct name` | the same |
+| The description cleared | **`Direct name` stays** (A4's defect, seen by the host) | cleared (text `direct text`) | the same as the host |
+
+So the AutomationId is never the accessible name: Android carries it only as the resource id. The one disagreement is the
+unnamed image on iOS, which XCUITest calls accessible and the in-process walk doesn't (UIKit's `IsAccessibilityElement`
+reads `false`); a screen reader settles it (§4.10).
+
+**What revision 1's rows establish:**
+
+- Inclusion needs all three layers per native; the naive algorithm fails on images and layouts on every device, on
+  fresh, retained and replacement natives.
+- The `Semantics` mapping is a seam both registries share, and the only one after every promotion; native identity
+  changes under deferred work, and the direct registry has no platform view at its handler hook.
+- Ghosts follow direction changes unless something freezes them.
+- On Apple platforms MAUI's propagation misses Shell's pages (a one-way write) and CollectionView cells, for flips as
+  well as clears.
+- Z-index updates reach no Controls view in a direct layout; routing through the visual owner fixes every case.
+- Anchored Controls views are wrong on Apple platforms after a replacement, under a leaf bridge, and under an RTL
+  locale with an explicit LTR ancestor; recycled cells are right.
+- The system locale works on both platforms with nothing declared, once iOS apps declare the language; the stale clear
+  then leaves whole pages in the wrong direction.
+
+#### 4.1.3 Confirmation-round results (B1, B2, B4; `A11yConfirmCharacterization.cs`)
+
+**B1, Android's delegate chain** (emulator, both registries alike). A `CollectionView` (its `RecyclerView`'s delegate
+gives collection info `60x1` and the scroll actions) and a tapped label (Controls' delegate gives the click action),
+each described, hidden with `IsInAccessibleTree(false)`, then cleared and the inclusion toggled again:
+
+| | `CollectionView` | Tapped label |
+|---|---|---|
+| Fresh | `RecyclerViewAccessibilityDelegate`; collection `60x1`; `scrollForward`, `scrollToPosition` | `ControlsAccessibilityDelegate`; `click` |
+| Described | `MauiAccessibilityDelegateCompat > RecyclerViewAccessibilityDelegate`; all kept | `ControlsAccessibilityDelegate > MauiAccessibilityDelegateCompat`; `click` |
+| Cleared by MAUI alone | **AndroidX's blank delegate; no collection info, no scroll actions** (MAUI's semantic clear drops the wrapped delegate) | kept (Controls' delegate is on top) |
+| Cleared by revision 1's raw null | **no delegate; no collection info, no scroll actions** | **no delegate; no `click`** |
+| Cleared with MAUI's wrapper unwound first | `RecyclerViewAccessibilityDelegate`; matches fresh | `ControlsAccessibilityDelegate > …`; `click`; matches fresh |
+| Then hidden and restored | matches fresh | matches fresh |
+
+**B4, image hiding** (gate premise 3). On Mac Catalyst a `MauiImageView`'s `IsAccessibilityElement` reads `True`
+right after a `false` write, on both registries, with no mapping in between, before and after the image loads, and
+with a description too; on the iPhone the same write sticks. `AccessibilityElementsHidden` hides the image on Mac
+Catalyst (the exposure walk loses it, and clearing the flag brings it back). AX5's layer 3 uses that fallback for a leaf.
+
+### 4.2 What WinUI has
+
+Spec 068 §1's rule: where WinUI Reactor has the feature, the MAUI API takes its name and shape; a MAUI-only name needs
+a reason here.
+
+| Feature | WinUI Reactor | MAUI's own | 4d-3 |
+|---|---|---|---|
+| Flow direction | the `FrameworkElement.FlowDirection` property, through `.Set(…)` only; `RichTextRun.FlowDirection`; BiDi-aware `MarginInlineStart`/`End` and friends (`ElementExtensions.cs` 91–100) | `VisualElement.FlowDirection` (`MatchParent`, `LeftToRight`, `RightToLeft`), inherited | **`.FlowDirection(FlowDirection)`**: WinUI's property name as a modifier, MAUI's enum (WinUI's has no `MatchParent`) |
+| Hidden from assistive technology | `.AccessibilityView(AccessibilityView)` (Content, Control, Raw) and its shorthand `.AccessibilityHidden()` = Raw (`ElementExtensions.cs` 3161–3175). Raw removes the element from the views screen readers use; its children stay | `AutomationProperties.IsInAccessibleTree` (`bool?`): false removes the view, its children stay; true makes the view one element (on iOS its children are no longer reached, ⟨A5⟩) | **`.AccessibilityHidden()`**, WinUI's name, which is exactly `IsInAccessibleTree = false` ⟨A5⟩ |
+| A view as one element | none (Content and Control are UIA views, not grouping) | `IsInAccessibleTree = true` | **`.IsInAccessibleTree(bool)`**: MAUI's name, because WinUI has no counterpart for `true` |
+| Hidden with its subtree | none (Raw hides one element) | `AutomationProperties.ExcludedWithChildren` | **`.ExcludedWithChildren(bool)`**: MAUI's name, no WinUI counterpart |
+| Accessible name, help text, heading | `.AutomationName`, `.HelpText`, `.HeadingLevel(AutomationHeadingLevel)` | `SemanticProperties.Description`, `Hint`, `HeadingLevel` | already shipped as `.Semantics(description, hint, headingLevel)` (MAUI's grouping). Decision 6 proposes adding WinUI's three names |
+| AutomationId | `.AutomationId` | `AutomationId` | unchanged |
+| Opacity, rotation, scale, translation | `.Opacity`, `.Rotation`, `.Scale`, `.Translation` (compositor). **Under RTL the transform space is flow-relative**: `x = 0` is the leading edge (spec 066 506–507, its `CompositionModel` oracle), so a positive translation moves toward the trailing side | the same names; **physical** under RTL ⟨A6, A13⟩ | names unchanged; **physical**, MAUI's meaning: a documented renderer difference from WinUI (FD9, decision 8), not parity |
+| Clip, shadow | no modifier (`.Set(…)` on the control's `Clip`, or a `ThemeShadow`) | `Clip` geometry and `Shadow.Offset`, physical ⟨A6⟩ | physical (FD9) |
+| Pan | `.OnPan(onChanged, onEnded, onBegan, onCancelled, minimumDistance, axis, withInertia)` with `PanGesture` records in `src/Reactor/Input` | `PanGestureRecognizer` | **unchanged** (`.OnPan(Action<PanUpdatedEventArgs>)`); adopting WinUI's shape needs its records in the shared core and belongs with 4e's `OnPinch`, which shares them (decision 9) |
+| Swipe | none | `SwipeGestureRecognizer` | unchanged (`.OnSwipe`) |
+
+### 4.3 API
+
+```csharp
+namespace Microsoft.UI.Reactor.Maui;
+
+public sealed record ViewModifiers
+{
+    // … existing members …
+    /// <summary>The view's own direction; null inherits (MAUI's MatchParent).</summary>
+    public FlowDirection? FlowDirection { get; init; }
+    /// <summary>MAUI's AutomationProperties.IsInAccessibleTree; null leaves the platform's default.</summary>
+    public bool? IsInAccessibleTree { get; init; }
+    /// <summary>MAUI's AutomationProperties.ExcludedWithChildren; null leaves the platform's default.</summary>
+    public bool? ExcludedWithChildren { get; init; }
+}
+
+public sealed record PageElement { /* … */ public FlowDirection? FlowDirection { get; init; } }
+public sealed record ShellElement { /* … */ public FlowDirection? FlowDirection { get; init; } }
+
+public static class ViewElementExtensions
+{
+    /// <summary>Lays the view and its subtree out left to right or right to left; MatchParent clears it.</summary>
+    public static T FlowDirection<T>(this T element, FlowDirection direction) where T : ViewElement;
+
+    /// <summary>WinUI's name: the view itself isn't exposed to assistive technology; its children are.</summary>
+    public static T AccessibilityHidden<T>(this T element) where T : ViewElement;       // IsInAccessibleTree = false
+
+    /// <summary>MAUI's name. True makes the view one accessibility element; false hides it (its children stay).</summary>
+    public static T IsInAccessibleTree<T>(this T element, bool inTree) where T : ViewElement;
+
+    /// <summary>MAUI's name: hides the view and its whole subtree from assistive technology.</summary>
+    public static T ExcludedWithChildren<T>(this T element, bool excluded = true) where T : ViewElement;
+
+    // Decision 6 (proposed): WinUI's names for the shipped semantics, each setting one field of .Semantics(...).
+    public static T AutomationName<T>(this T element, string? name) where T : ViewElement;              // SemanticDescription
+    public static T HelpText<T>(this T element, string? text) where T : ViewElement;                    // SemanticHint
+    public static T HeadingLevel<T>(this T element, SemanticHeadingLevel level) where T : ViewElement;  // SemanticHeadingLevel
+}
+
+public static class ShellElementExtensions   // the existing class that holds PageElement's Shell modifiers (Shell.cs 97)
+{
+    public static PageElement FlowDirection(this PageElement page, FlowDirection direction);
+    public static ShellElement FlowDirection(this ShellElement shell, FlowDirection direction);
+}
+```
+
+`FlowDirection` and `SemanticHeadingLevel` are MAUI's enums, already in the package's implicit usings. Nothing moves to
+the core and WinUI doesn't change.
+
+**Ports, mapped:**
+
+| Port pattern | Reactor |
+|---|---|
+| A localized page that flips direction (LocalizationDemo `SettingsPage.xaml.cs` 13–16) | `Page(title, content).FlowDirection(rtl ? FlowDirection.RightToLeft : FlowDirection.LeftToRight)` (explicit both ways, FD2) |
+| A decorative chart or shimmer hidden from screen readers (DeveloperBalance `CategoryChart.xaml` 14; WhatToEat's images and scroll views) | `.AccessibilityHidden()` |
+| A check box made one element with a description (DeveloperBalance `TaskView.xaml` 61–62) | `CheckBox(…).IsInAccessibleTree(true).Semantics(description: title)` |
+
+### 4.4 Rules
+
+#### 4.4.1 Flow direction
+
+- **FD1. The value.** `ViewModifiers.FlowDirection` (null = inherit, MAUI's `MatchParent`); `.FlowDirection(MatchParent)`
+  stores null. It is **not a look property**: the inventory classifies it "layout direction" (§4.6), so theme values,
+  styles and the look patch never touch it (decision 2). It never forces a Controls view (`NeedsControls` unchanged),
+  so §2.11's eligibility is unaffected.
+- **FD2. The Controls registry** writes `VisualElement.FlowDirectionProperty` with `Props.Set` (a set, an update, a
+  clear by `ClearValue`), and MAUI's mapping does the rest: mirroring, text alignment, Shell's chrome ⟨A1, A3⟩.
+- **FD3. The direct registry.** `DirectView` gains a declared direction field; `IView.FlowDirection` returns it instead
+  of `MatchParent` (`DirectView.cs` 90). `ApplyModifiers` remaps `FlowDirection` (a property in MAUI's mapper,
+  `ViewHandler.cs` 49) and invalidates the view's measure, so its parent re-arranges it (MAUI mirrors in the arrange)
+  and it re-arranges its children ⟨A2's prototype⟩. MAUI's stock handlers then behave as on Controls views: iOS maps
+  every value at connect (`MatchParent` from the parent's native attribute) and Android maps only explicit values
+  (`ViewHandler.cs` 538–549).
+- **FD4. The completion walk (Apple platforms; R4).** MAUI's Apple propagation leaves the wrong native direction in three
+  places: a return to inherit (it propagates only explicit attributes, `ViewExtensions.cs` 183–212 ⟨A1⟩); a
+  `CollectionView`'s cells, which take no direction change at all, flip or clear, including cells realized after a
+  flip ⟨A11⟩; and Shell's pages, because iOS's Shell writes its direction onto a `MatchParent` page's own property
+  (`ShellSectionRootRenderer.cs` 549–565), so a Shell clear leaves the page right to left ⟨A11⟩. So whenever a
+  direction Reactor declares changes on a view, a page or a Shell (set, update or clear, on both registries), Reactor
+  walks the changed node's subtree after MAUI's mapping, in the same turn.
+  - **What it visits.** Every node reached through MAUI's visual children (`IVisualTreeElement`); Controls' logical
+    children, which include Shell's handlerless `ShellItem`, `ShellSection` and `ShellContent`; a `ShellContent`'s
+    realized page (`IShellContentController.Page`); an items view's realized cells (the cell roots Reactor mounted,
+    §3.4.6, which MAUI's visual children don't reach); and bridges, resolved to their direct views
+    (`ReactorVisualTree.Resolve`). It **never prunes**: it descends through a node without a handler, and past a node
+    whose attribute already matches, because its descendants may not ⟨A11: the cells under a mirrored page⟩.
+  - **Where it stops.** At a node with a declared direction of its own, which owns its subtree, and at an Exiting node
+    (FD11).
+  - **What it writes.** For each node with a native view and no declared direction: its parent's native attribute
+    (`Force…` or `Unspecified`; an anchored Controls view takes its owner's, FD7). It writes only on change, and remaps
+    `HorizontalTextAlignment` on a text view whose attribute it changed or whose alignment disagrees with its effective
+    direction. The `IView`s keep reporting `MatchParent`, so a later ancestor change still reaches them through MAUI.
+  - **Shell first.** Before walking a Shell, or a page under one, Reactor restores each of its pages' declared
+    direction: `ClearValue` when Reactor declares none, Reactor's value otherwise ⟨A11: a walk alone writes nothing,
+    because the page now declares RTL; the restore and the walk fix it in 2 writes⟩.
+  - **Late content.** A cell bound or rebound later (realized, recycled, §3.4.6), and a Controls view attached later
+    to a direct layout (FD7), are walked from their parent when the items view's or the owner's native attribute is
+    `Force…`. With `Unspecified` all the way up (no direction declared, an RTL locale included) nothing runs, because
+    UIKit's inheritance is right there ⟨A11, A15⟩. Content MAUI realizes itself (a tab realized after the change)
+    resolves through MAUI's own mapping ⟨A11⟩.
+  - **Oracle:** after any change, every view reads what a fresh mount under the same declarations reads (direction,
+    placement, ink), Shell pages and realized and late cells included.
+
+  Android needs none of it (native inheritance) ⟨A1, A11⟩. A direction the app sets on a page or a Shell outside
+  Reactor stays MAUI's behaviour.
+- **FD5. Pages and Shell.** `PageElement.FlowDirection` and `ShellElement.FlowDirection` write the page's and the Shell's
+  property (both are Controls objects on both registries); FD4 restores Shell's pages and walks them. Shell mirrors its
+  tab bar, navigation bar and flyout ⟨A3, A11⟩. A `NavigationPage`'s bar mirrors on no platform ⟨A3⟩: `NavigationStack`,
+  `Tabs` and `Flyout` get no property in 4d-3, their pages carry it, and the bar's gap is documented as MAUI's (§4.10).
+  The window gets nothing: `Window.FlowDirection` reaches no native view ⟨A1, A3⟩.
+- **FD6. Bridges carry a direct view's own direction.** As with enabling (§2.8 rule 3), a direct view's bridge holds its
+  declared direction as a local value (`MatchParent` when unset), so Controls' managed propagation gives anchored
+  Controls views the right `EffectiveFlowDirection` under an explicit direct direction ⟨A2: LTR today on every platform⟩.
+  The bridge stays inert (§2.11.1 rule 4): the write raises managed notifications only, and it happens in
+  `ApplyModifiers`, never during an arrange (FD7).
+- **FD7. Anchored Controls views get their native direction at arrange (Apple platforms; R6).** MAUI resolves a
+  `MatchParent` view through `Parent.Handler.PlatformView` (`ViewExtensions.cs` 162–181). An anchored view's parent is a
+  bridge with no handler, so the view stays `Unspecified` ⟨A2⟩. Under an explicit direction its layouts don't mirror and
+  its text keeps the wrong side; under an RTL locale an explicit LTR ancestor doesn't reach it ⟨A15⟩. The same holds for
+  a Controls view that replaces a direct one (eligibility, §2.11) ⟨A14⟩, and for direct views below an anchored Controls
+  layout (a leaf bridge) ⟨A14⟩.
+  - **Where.** Inside the direct layout's `CrossPlatformArrange`, **before** it arranges its children. For each
+    Controls child with no declared direction, Reactor compares the child's native attribute with the layout's. On a
+    difference it writes the layout's, then runs FD4's walk from the child, which reaches leaf bridges (MAUI's own
+    `UpdateFlowDirection` doesn't resolve bridges). The child's own arrange, which mirrors its children, then sees the
+    right direction in the same pass. MAUI's propagation from an ancestor resets the anchored view through the bridge
+    synchronously, before the layout pass ⟨A2b⟩; the arrange runs after it, so the repair lands last. Every direction
+    change is mirrored by an arrange that MAUI schedules itself ⟨A1⟩, and FD3 invalidates the direct layout's measure
+    for its own changes.
+  - **At attach**, too: a Controls child entering a direct layout (`Bridges.Attached`, an eligibility replacement
+    included) gets the same write before its first arrange, so a replacement never shows a frame in the wrong
+    direction.
+  - **Bounded.** It writes only on change, so an unchanged re-arrange performs zero native writes and zero
+    invalidations. It never writes managed state during arrange (the Controls view's `FlowDirection`, the bridge). It is
+    re-entrancy safe: a write may mark the child for layout but never re-enters the running arrange (a per-layout flag;
+    a nested arrange of the same layout skips the repair). A layout without Controls children pays one null check.
+  - **Counted** (§4.7): native writes, measure invalidations and arranges, from the change until the tree settles.
+  - **Rejected:** a mapping appended to MAUI's `FlowDirection` key, which MAUI's own propagation undoes and some
+    handlers never reach ⟨A2b⟩; a repair after the arrange or a frame later, which shows a frame in the wrong
+    direction (§4.7's mutant); an explicit direction on the anchored view, which changes what app code reads and stops
+    MAUI's inheritance for it.
+
+  Android needs nothing ⟨A2, A14, A15⟩.
+- **FD8. Text.** Alignment follows the native direction; Reactor declares nothing for it. `TextAlignment.Start` is
+  right under RTL on every platform ⟨A1⟩. FD4 and FD7 remap it with the attribute.
+- **FD9. Physical geometry: a documented renderer difference from WinUI (R7).** Translation, scale and rotation, `Clip`
+  geometry, `Shadow` offsets, swipe directions and pan translations are physical under RTL on every platform
+  ⟨A6, A7, A13⟩, as MAUI defines them. WinUI's transform space is flow-relative (spec 066 506–507: `x = 0` is the
+  leading edge), so the same Reactor code translates the other way under RTL there. Reactor keeps MAUI's meaning:
+  reversing it would move every MAUI app's transforms under RTL, against MAUI's own handlers. It is recorded as a
+  difference between the renderers (the README's list of differences from WinUI), not as parity.
+  - **4d-2's animations** share the physical space: the translation channel animates physical values, and
+    `Transition.Slide(Edge.Left)` enters from the left edge under RTL too (WinUI's from the leading edge).
+  - **Reading-direction choices** (which edge a slide comes from, which way a carousel advances) use the **resolved
+    effective direction**, inherited from an ancestor, a Shell or the system locale, never only the declared one
+    ⟨A15: with nothing declared, every view is RTL⟩. 4d-3 adds no leading or trailing edge: the shared core's `Edge` is
+    physical, and changing it is out of scope. A component reads the resolved direction from a Controls view's
+    `EffectiveFlowDirection` (a ref); a hook for it is an open question (§4.10).
+- **FD10. The system locale (R10).** Reactor never writes an explicit LTR to mean "inherit". An unset direction is
+  MAUI's `MatchParent`, and FD4 and FD7 copy `Unspecified` where the parent is unspecified, so an RTL locale flows
+  through UIKit's and Android's inheritance on both registries, anchored views included ⟨A15⟩. FD4 and FD7 fix the two
+  cases the locale exposes: a clear that leaves a page `forceLTR`, and an anchored view that misses an explicit LTR
+  ancestor ⟨A15⟩. **An iOS app must declare its right-to-left languages** (`CFBundleLocalizations` or `.lproj`
+  folders), or iOS lays it out left to right in every locale ⟨A15⟩. The README says so, and the shipping gate's
+  consumer declares one.
+- **FD11. Exiting is the highest owner of direction (R3).** At exit start (§3.4.5 E2), alongside E9's isolation,
+  Reactor freezes each exit root's direction. It writes the root's **resolved effective direction** (`LeftToRight` or
+  `RightToLeft`, read from the native) as the root's explicit direction (Controls: `FlowDirection` with `SetValue`;
+  direct: the field and a remap). A ghost takes no reconciliation, so nothing reads that managed value back. MAUI's
+  propagation treats the root as explicit, so later flips and clears from ancestors stop at it on both platforms
+  ⟨A10: without it the ghost's content changes direction mid-exit, and on Apple a clear leaves it stale⟩.
+  - Its **slot** still follows its parent's arrange, like a live sibling's (E8 keeps the slot).
+  - The freeze goes through the same declared-direction path as an app's `.FlowDirection(…)`, so a direct exit root's
+    **bridge carries the frozen value too** (FD6; B2). An ancestor change that Controls propagates through the logical
+    tree then stops at the bridge instead of remapping the ghost's anchored Controls descendants, which would reset
+    them through the bridge on Apple platforms.
+  - FD4's walk stops at Exiting nodes. FD7's repair inside a ghost layout copies the ghost root's frozen attribute to
+    its anchored children, which keeps them frozen too.
+  - A reconnecting ghost native maps the frozen value through its handler like any explicit direction.
+- **FD12. Lifecycle (R9).** A native that replaces another is a new native. That covers eligibility in either direction
+  (a clip, a shadow, a gesture or a style that needs Controls, §2.11) and a reconnect.
+  - It gets its declared direction through its handler's mapping (FD2, FD3), FD7 at attach when it is anchored, and
+    AX5's three layers on its new identity.
+  - A leaf bridge is reached by FD7's walk.
+  - A rebound cell (§3.4.6) applies a changed declared direction like any modifier. Under an unchanged ancestor
+    direction, recycled cells are already right ⟨A14: 20–42 rebinds per device, all right⟩, and FD4's late-content
+    rule covers an items view whose native attribute is `Force…`.
+- **FD13. Other interactions.** Theme and style passes skip direction (FD1). `ReactorScrollView` and `CollectionView`
+  follow MAUI's own RTL handling for scrolling (`MauiScrollView.cs` 652–686, 774–776), which 4d-3 doesn't change.
+
+#### 4.4.2 Accessibility
+
+- **AX1. A semantic clear restores the platform (direct registry).** Once a direct view has had semantics, clearing all
+  three writes an **empty** `Semantics` (no description, no hint, `HeadingLevel.None`), never null ⟨A4: with null the
+  description, hint and heading stay⟩. A view that never had semantics keeps null (no allocation).
+- **AX2. A semantic clear restores the platform (Controls registry).** Reactor never `ClearValue`s a semantic property:
+  it writes `null` for the description and hint (as today) and `HeadingLevel.None` for the heading, so MAUI's
+  `Semantics` stays non-null and the platform clears ⟨A4: a heading alone, cleared with `ClearValue`, stays⟩.
+- **AX3. `AutomationId` is an identity, not a name (R8).** It is unchanged (applied once, spec 070 §4.17). On Android
+  MAUI writes it as the raw content description and its delegate removes it from the node it builds, so accessibility
+  services see it only as the resource id ⟨A16⟩. Every oracle reads the accessible name and the identity apart (§4.1),
+  and an unnamed element stays unnamed in them.
+- **AX4. Reactor owns inclusion on both registries.** A view's inclusion is its declared `IsInAccessibleTree` and
+  `ExcludedWithChildren`. One platform port writes it on the handler's platform view, MAUI's target (`Element.iOS.cs`
+  11–42, `AutomationPropertiesProvider.cs` 151–163), in AX5's layers:
+  - iOS and Mac Catalyst: `IsAccessibilityElement` from `IsInAccessibleTree`, `AccessibilityElementsHidden` from
+    `ExcludedWithChildren`;
+  - Android: `ImportantForAccessibility`: `NoHideDescendants` when excluded (MAUI's precedence), else `Yes` or `No`.
+
+  Reactor doesn't set MAUI's attached properties: their mappings can't clear and act only on Controls views ⟨A5⟩
+  (decision 4).
+- **AX5. Three layers per native (R1).** Reactor computes a native's inclusion flags from three layers and writes them
+  together, in order:
+  1. **Intrinsic**: the flags the native has with no semantics and no declaration. Reactor takes it, in order of
+     preference:
+     - from the native itself, read just before Reactor's first semantic or inclusion write to it, when nothing has
+       mapped semantics into it yet (its view had none at mount and has none now), and only once it has been laid out:
+       an Apple button reads `False` at connect and `True` after layout ⟨A8⟩. A write needed before the first layout
+       (an update in the mount's frame) can't read it, because its own write would change what a later read sees,
+       so it falls through to the next source;
+     - else from a **kind table** keyed by the registry (Controls or direct), the managed view's type, the handler
+       type and the platform-view type (B3), filled by those reads. The registry and the managed type are in the key
+       because the Controls and direct images share `ImageHandler`'s mapping and `MauiImageView`, yet differ on Mac
+       Catalyst ⟨A8⟩;
+     - else from **the platform's documented default for the platform-view type** (revision 2 replaces revision 1's
+       probe, which would mount app elements outside their tree): UIKit's standard controls and text views are
+       elements (`UIControl`, `UILabel`, `UITextField`, `UITextView`), other views aren't; on Android the read is
+       always available, since a fresh native's importance is the same before and after layout ⟨A8⟩.
+  2. **Promotion**: MAUI's own, recomputed. Before MAUI maps `Semantics`, Reactor writes layer 1 and, on Android,
+     **unwinds only MAUI's semantic wrapper** (B1): when the top delegate is `MauiAccessibilityDelegateCompat`, its
+     wrapped delegate is put back, and a raw `View.SetAccessibilityDelegate(null)` is used only when it wrapped none
+     (AndroidX's `ViewCompat` null installs a default delegate, which keeps an `Auto` view important ⟨A8⟩). Any other
+     delegate stays: a RecyclerView's (collection info, scroll actions) and Controls' tap delegate (the accessible click
+     action) can't be rebuilt by a remap ⟨B1⟩. MAUI's mapping then finds no wrapper of its own, wraps what is there when
+     the semantics need it, and has nothing to drop when they don't. (MAUI alone drops the wrapped delegate on a
+     semantic clear, so a CollectionView loses its collection info; the unwind before the mapping prevents that.)
+  3. **Declared**, last, each nullable flag on its own. iOS: `IsInAccessibleTree` → `IsAccessibilityElement`, and
+     `ExcludedWithChildren` → `AccessibilityElementsHidden`, each only when set. Android: `ExcludedWithChildren` true
+     → `NoHideDescendants`, else `IsInAccessibleTree` → `Yes` or `No`, else layers 1–2 stand. So
+     `ExcludedWithChildren(false)` means "not excluded", and A5's Android `NoHideDescendants` is gone.
+
+  **When.** Any change to an input recomputes all three at the next seam (AX6): either declared flag, the semantics (a
+  clear included: AX1 and AX2 recompute the promotion, so a cleared view matches a fresh one), or the native's identity
+  (a reconnect, an eligibility replacement, a cell rebind, FD12).
+
+  **Scope.** Only natives whose view has had a declared inclusion or a Reactor semantic clear. Any other view costs
+  nothing and keeps MAUI's behaviour.
+
+  **Evidence:** 18 final states × 4 kinds × 2 registries on four devices, 0 mismatches against a fresh mount; retained
+  cells rebound across kinds, 0 wrong; replacement natives match once enforced ⟨A8, A8b⟩. It also fixes A4's image,
+  which MAUI leaves an element after its description is cleared.
+- **AX6. The seam: around MAUI's `Semantics` mapping (R2).** Reactor prepends layers 1–2's preparation (the intrinsic
+  write and the delegate unwind) and appends layer 3 to the `Semantics` key of `ViewHandler.ViewMapper`, which every
+  handler on both registries reaches ⟨A9⟩, so every mapping pass computes the three layers in order without a second
+  remap. It also appends to the key of any
+  concrete mapper in its registries that owns the key (MAUI lets a derived handler own it, `VisualElement.Mapper.cs`
+  40–47). The enforcement is idempotent and runs once per mapping pass per native, so two appends cost one.
+  - **Why there.** MAUI's promotion happens in that mapping, so the enforcement sees the promoted flags and applies the
+    layers last. It runs at every connect (the bulk mapping), every reconnect (a new native maps `Semantics` again)
+    and every later semantic producer that goes through MAUI (`SemanticProperties` writes, app styles, bindings), on
+    both registries ⟨A9⟩. So the declared inclusion takes precedence over all of them.
+  - **Not `HandlerChanged`.** On the direct registry it fires before the platform view exists; on the Controls
+    registry it follows the connect but no later producer ⟨A9⟩.
+  - **Reactor's own writes.** Mount and update apply the element's semantics and declarations after `Configure`, the
+    `.Set` escape hatch ⟨A9: `Configure` runs first, before a handler exists at mount⟩. A semantic change goes through
+    the mapping, and the seam enforces after it. A change to the declarations alone runs the enforcement directly. An
+    equal render does nothing ⟨A9⟩.
+  - **The escape hatch, delimited.** A write that bypasses MAUI's `Semantics` mapping is the app's until Reactor's
+    next seam: the next semantic mapping, declaration change or reconnect, not an equal render. That covers `.Set(…)`
+    or a ref writing the native flags, and an app mapper appended after Reactor's. This is documented with `.Set`.
+  - **Deferred work is guarded.** Anything that runs later carries the native identity it was issued for, the view's
+    binding epoch (each cell rebind increments it, §3.4.6) and its exit state. That covers a layer-1 read and a probe's
+    result. It drops itself if the handler's platform view is another native, the epoch moved, or the node is Exiting
+    ⟨A9: a callback queued before a reconnect runs against the new native, and a direct view's callback queued at its
+    handler hook finds a platform view that didn't exist then⟩.
+- **AX7. Exiting wins (R3).** At exit start a ghost's natives take E9's isolation (§3.4.5), and from then on AX5 skips
+  them:
+  - no layer is computed;
+  - no intrinsic is read from a ghost or entered in the kind table;
+  - the seam's enforcement on a ghost native writes E9's isolation instead (`AccessibilityElementsHidden`,
+    `NoHideDescendants`). The seam fires on a reconnect or a late app producer.
+
+  E9's "undone never" therefore holds across reconnects.
+- **AX8. Platform semantics stay the platform's.** `IsInAccessibleTree(true)` on a layout makes it one element on iOS
+  (its children are no longer reached) and an important view on Android (its children still are) ⟨A5⟩: MAUI's
+  meaning, documented.
+- **AX9. Not look.** The three values and the semantics are classified "semantics" (§4.6): no theme values, no styles,
+  no eligibility effect.
+
+#### 4.4.3 The 🧪 look modifiers
+
+- **LM1. Z-index reaches the platform through the visual layout owner (R5).** MAUI maps `ZIndex` as a command
+  (`ViewHandler.cs` 95), whose mapping asks `view.Parent` for its layout's handler (715–721). Two cases never get there:
+  - a direct view, whose `ZIndex` Reactor remaps as a property (`DirectView.cs` 282) that no mapping handles ⟨A6⟩;
+  - a Controls view in a direct layout, whose `Parent` is the layout's bridge, not an `ILayout` ⟨A12⟩. That holds
+    whether the z-index is set directly, by a Reactor update, on a clip- or shadow-wrapped view, or after an
+    eligibility replacement.
+
+  The fix has two parts:
+  - **The route.** Reactor appends to the `ZIndex` command on `ViewHandler.ViewCommandMapper` (Controls doesn't
+    replace it). When the view's `Parent` isn't an `ILayout` with a handler, the append finds the view's visual layout
+    owner (`DirectLayout.VisualParentOf`, the bridge's owner) and invokes MAUI's `UpdateZIndex` on that owner's handler
+    with the view. MAUI's layout command then moves the outermost native, a clip or shadow wrapper included ⟨A12: every
+    case raises the view — pixel, tap and order⟩. A z-index the app sets on a Controls view goes through Controls' own
+    command (`VisualElement.cs` 2102–2106), and so through the append.
+  - **Direct views.** `ApplyModifiers` invokes the `ZIndex` command for a changed `ZIndex` instead of remapping a
+    property, as Controls does. Look passes go through `ApplyModifiers` (`ThemeSource.cs` 232), so themed and styled
+    z-indexes follow ⟨A12: the themed case⟩.
+
+  At mount, MAUI's layout handler already inserts by z-index ⟨A6, A12⟩.
+- **LM2. `Clip` and `Shadow` stay Controls-only.** They force a Controls view on the direct registry (§2.11) and return
+  to the direct view when removed ⟨A6⟩. A clip clips drawing, not hit testing, on every platform ⟨A6⟩: MAUI's behaviour,
+  documented. Giving direct views MAUI's core `IShape`/`IShadow` is an open question (§4.10).
+- **LM3. Opacity, rotation, scale and translation** are unchanged (4d-2's presented values, §3.4.4); FD9 for RTL.
+
+#### 4.4.4 Gestures
+
+- **GS1. Swipe and pan stay Controls-only.** MAUI's recognizers exist only on Controls views; the direct registry renders
+  a Controls view for them, a layout included ⟨A7⟩. Unchanged.
+- **GS2. Physical directions** ⟨A7⟩. Documented differences: iOS rotates a swipe's direction by the view's rotation and
+  Android doesn't; Android's threshold is 100 units; a pan's `Completed` carries zero totals on every platform (the last
+  `Running` holds the translation). On the direct registry a gesture's target is a Controls view anchored in a direct
+  layout, so its direction under RTL is FD7's ⟨A7: LTR on every Apple device until repaired⟩.
+- **GS4. What the tests may claim (R8).** The Apple in-process driver is dispatch-only: it proves a callback reaches the
+  element, not recognition, distance or thresholds. Pan totals count only after a non-zero `Running` update. A
+  measurement "under RTL" first asserts the target reads RTL.
+- **GS3. Recognizers** are added once and read the live element (`ViewHandler.cs` 224–249), unchanged.
+
+### 4.5 Both registries
+
+| | Controls registry | Direct registry |
+|---|---|---|
+| Direction | the bindable property; MAUI maps it; on Apple platforms FD4's walk completes it (clears, Shell's pages, cells, late content) | a `DirectView` field through the same stock mapping (FD3); FD4's walk; the bridge carries it (FD6); anchored Controls views repaired at arrange and attach (FD7) |
+| Ghosts | the root's resolved direction frozen as its property (FD11) | the root's field (FD11) |
+| Semantics | `SemanticProperties`, never `ClearValue`d (AX2) | `IView.Semantics`, empty rather than null after first use (AX1) |
+| Inclusion | Reactor's port, three layers at the `Semantics` seam; MAUI's attached properties stay unset (AX4–AX6) | the same port and seam; MAUI has no mapping for direct views ⟨A5⟩ |
+| Z-index | the bindable property (Controls invokes MAUI's command); routed through the owner when anchored in a direct layout (LM1) | MAUI's command, routed through the owner (LM1) |
+| Clip, Shadow, swipe, pan | Controls views | a Controls view replaces the direct one (unchanged) |
+
+Nothing in 4d-3 forces a Controls view or changes §2.11's eligibility, routing or bridge topology. FD6 adds one local
+value to the bridge, FD7 one loop to the arrange of direct layouts that have Controls children, AX6 an append to MAUI's
+`Semantics` key and LM1 one to its `ZIndex` command; AX5's probe mounts through the same registry in a host of its own.
+
+### 4.6 Census and inventory
+
+- **Inventory** (`LookInventoryTests`' `NotLook`): `Modifiers.FlowDirection` under a new class "layout direction";
+  `Modifiers.IsInAccessibleTree` and `Modifiers.ExcludedWithChildren` under "identity, placement, semantics or a
+  Controls escape hatch", beside the semantic modifiers.
+- **The modifier census (new).** `ElementCensusTests` excludes `ViewElement.Modifiers` (`PropertyMatrix.cs` 365), and
+  4d-1 covers only the look modifiers (§2.12). 4d-3 adds `ModifierCensusTests`: every public `ViewModifiers` property
+  must have exactly one claim, and the test fails on an unclaimed or doubly claimed key, or a claim naming no key:
+  - **look** (4d-1's `ACommonLookProperty_IsSetUpdatedClearedThemedAndStyled`): the 22 look modifiers;
+  - **4d-3 cases** (set, update, equal render, clear to a fresh view's value, on both registries, with the platform
+    write counted): `FlowDirection`, `IsInAccessibleTree`, `ExcludedWithChildren`, `SemanticDescription`, `SemanticHint`,
+    `SemanticHeadingLevel`;
+  - **events** (a callback swap without a native write, the recognizer added once and removed on clear): `OnTap`,
+    `TapCount`, `OnSwipe`, `OnPan`;
+  - **covered by** a named test with mutation evidence: `AutomationId` (spec 070 §4.17's tests), `AnimationConfig`,
+    `ElementTransition` (§3.6), `Style`, `StyleClass` (§2.7), the placement modifiers (the layout tests), `Configure`;
+  - **excluded with a reason**: none expected.
+- **Element properties.** `PageElement.FlowDirection` and `ShellElement.FlowDirection` join `ElementCensusTests` with
+  matrix cases (a set, an update, an equal render, a clear).
+- **The z-index oracle (LM1).** 4d-1's census counts a direct view's write as any `UpdateValue` *or* command
+  (`LookInventoryTests.cs` 373), so it passed with the defect. For `ZIndex` it counts the command only, and for a
+  Controls view anchored in a direct layout the owner's `UpdateZIndex` with that view (a recorded layout handler).
+- **Spec 068 rows** become ✅ with evidence: Opacity … ZIndex (99), flow direction (100), swipe and pan (115),
+  accessibility (128), `AutomationProperties` (129). Phase 4's look rows then have no 🧪 left.
+
+### 4.7 Tests
+
+Each oracle names the mutation that must turn it red, and every zero-count oracle has a positive control in the same
+test. Write counts name what they count: **property mappings** (`UpdateValue`), **commands** (`Invoke`), **native
+writes** (the port's), **invalidations** and **arranges**.
+
+**Headless** (`tests/Reactor.Maui.Tests`; the platform port, the layout handler and the mappers are recording stubs; the
+stub's promotion model is MAUI's, A8's table).
+
+| Test | Oracle | Mutation |
+|---|---|---|
+| Direction set, update, equal render, clear (both registries) | Controls: the property follows, one write each, zero on an equal render, unset after the clear. Direct: `IView.FlowDirection` follows, one `FlowDirection` mapping each, measure invalidated, zero writes on an equal render | the direct view keeps returning `MatchParent`; no invalidation; remap on every render |
+| `MatchParent` stores null | `.FlowDirection(MatchParent)` equals an element without it | store the enum |
+| The walk (FD4) | A recorded tree: a Shell with handlerless items, sections and contents and two realized pages (one with its property written by the stub's "iOS Shell"); an items view with realized cells; a bridge with direct content; a node without a handler; a node whose attribute matches above a child that doesn't; a nested explicit view; an Exiting node. After a flip and after a clear: every unset node holds its parent's recorded attribute; native writes only where the attribute differed (counted); Shell pages restored before the walk (`ClearValue` when undeclared, Reactor's value otherwise); text remapped once per changed text view; the explicit and Exiting subtrees untouched | prune at a handlerless node; prune at a matching attribute; skip the cells; skip the Shell restore; walk into an Exiting node; write unconditionally |
+| Late content (FD4) | a cell bound and a cell rebound under an items view whose attribute is `Force…`: each walked once from its root; under `Unspecified`: zero walks (positive control: the `Force…` case) | walk only at the change, never on bind |
+| The bridge carries it (FD6) | a direct stack with `.FlowDirection(RightToLeft)` and a Controls child: the bridge's `FlowDirection` is `RightToLeft`, the child's `EffectiveFlowDirection` is right to left; unset → `MatchParent` and the child's follows its ancestors; the bridge never gets a handler; the write happens in `ApplyModifiers`, never in an arrange | no write to the bridge; write during arrange |
+| The anchored repair (FD7) | A recorded direct layout with Controls children (one with an explicit direction, one a layout with a leaf bridge). The arrange records, in order: the repair's write for the unset child, then that child's arrange; none for the explicit child; FD4's walk reaching the leaf bridge. A second, unchanged arrange: zero native writes, zero invalidations (positive control: the first). A write that requests a nested arrange of the same layout doesn't repeat the repair. No managed write (the Controls view's `FlowDirection`, the bridge) during an arrange. A child attached (a replacement included) gets the write before its first arrange. A layout without Controls children: zero port calls (positive control: one child, one call) | repair after the children's arrange; repair a frame later (posted); write unconditionally; write the managed property; repair explicit children; skip attach; propagate with MAUI's `UpdateFlowDirection` (misses the leaf bridge) |
+| Ghosts (FD11) | at exit start each exit root's **resolved** direction (an inherited RTL included) becomes its explicit direction (Controls property, direct field); a later parent flip, a clear and an FD4 walk leave it; FD7 skips it; a reconnected ghost native maps it | freeze the declared value (null for an inherited RTL); no freeze; walk into the ghost |
+| Not look (FD1, AX9) | a theme switch and a style with every look property set write nothing to direction or inclusion (positive: the themed `Opacity` is written) | classify as look |
+| Semantics clear (AX1, AX2) | direct: after set → clear the view holds an empty `Semantics` and remaps it once; a never-set view keeps null. Controls: the heading's clear writes `None` (`IsSet` true), the description and hint `null` | write null; `ClearValue` the heading |
+| Inclusion layers (AX4, AX5) | For each of the 18 final states × the four kinds, from every other state on the same native: the port's writes are layer 1 → (Android) the platform delegate removal → `Semantics` remap → layer 3, and the result equals the stub's fresh native; each nullable flag restored on its own; `ExcludedWithChildren(false)` with `IsInAccessibleTree` unset leaves layers 1–2. Layer 1's source: the native's own read before the first write when nothing mapped semantics into it and it has been laid out (an update in the mount's frame skips it); else the kind table, keyed by registry, managed view type, handler type and platform-view type — a Controls image and a direct image sharing a handler type and a platform-view type get separate entries (B3); else the documented default for the platform-view type. On Android the unwind removes only MAUI's semantic wrapper: a recorded RecyclerView delegate and a Controls tap delegate survive a semantic clear and an inclusion toggle (B1); a wrapper with nothing inside is replaced by a raw null. A replacement native and a rebound cell recompute all three on the new identity. MAUI's attached properties stay unset | the naive capture at the first write; skip the remap; remove the delegate through `ViewCompat`; `ExcludedWithChildren(false)` → `NoHideDescendants`; clear both flags when one clears; key the table by handler and platform-view type only (the B3 collision); a blanket delegate null (B1); keep the old native's layers on a replacement |
+| The seam (AX6) | The enforcement runs after the `Semantics` mapping at connect, at a reconnect (new native) and after a late `SemanticProperties` write with Reactor's declarations unchanged (the declared `false` wins again), once per pass although two appends fire; a declaration-only change enforces without a remap; an equal render enforces nothing (positive control: a changed declaration). A deferred result issued for native A, epoch 1, does nothing when the platform view is B, the epoch is 2, or the node is Exiting (positive control: A, 1, live) | enforce in `HandlerChanged`; skip reconnects; enforce on every render; no identity, epoch or exit guard; enforce twice per pass |
+| Ghosts (AX7) | an exiting ghost's isolation isn't undone by a parent render, a theme pass, a late `SemanticProperties` write or a reconnect (the seam writes the isolation again); no layer computed and no intrinsic read on a ghost; the kind table never takes a ghost's flags | compute layers on a ghost; read the intrinsic from a ghost; skip the reconnect |
+| Z-index (LM1) | a direct view's `ZIndex` change invokes the command once and maps no `ZIndex` property; a themed switch does the same. The append routes to the owner's `UpdateZIndex` with the view, once, for a Controls child of a direct layout set directly, by an update, clip- or shadow-wrapped, and after an eligibility replacement; a view whose `Parent` is an `ILayout` with a handler isn't routed by the append (MAUI's own call happens once) | remap the property (today's code); route to `view.Parent`; route twice |
+| Gestures (GS3) | `OnSwipe`: four recognizers added once; a callback swap adds none and the new callback runs; removal removes all four; the direct registry renders a Controls view. `OnPan` likewise with one | add per render; keep the first callback |
+| Census | `ModifierCensusTests` as §4.6; the floor: 48 `ViewModifiers` keys (45 today, 3 added) | drop a claim; claim twice |
+
+**Device** (`A11yFixtures.cs`, all four devices, `[controls]` and `[direct]`; plain MAUI is the oracle where it has no
+defect, a fresh mount of the same declarations where it has; waits accept only observations after the action; every
+"under RTL" first asserts the target reads RTL, GS4). Each fixture names the mutant it must catch on a device.
+
+| Fixture | Oracle | Device mutant |
+|---|---|---|
+| `Flow_Layouts` | A1's and A2's cases: every layout's children's placement and the label's and entry's ink equal plain MAUI's, at mount, after a flip, after a render, with a child added, with an explicit inner direction; on clear, equal to a fresh mount (FD4) | the walk disabled |
+| `Flow_Walk` | A11 through Reactor: a Shell flipped and cleared (the pages' content and the bars equal a fresh mount); a `CollectionView` flipped and cleared, with cells realized before, cells realized after a flip and after a clear (late-realized cells), on both registries | skip the Shell restore; skip the cells; skip the bind hook |
+| `Flow_Anchored` | A2's anchored `FlexLayout`, `AbsoluteLayout`, `BoxView` and label in a direct layout, a replacement (a clip added and removed) and a leaf bridge: mirrored and right-aligned like their Controls-registry twins after a flip and a clear. **Frame-sampled**: no frame after the change shows the label's ink on the wrong side (§2.1's frame sampler). **Counted** through settling: native writes, invalidations and arranges; an unchanged re-arrange writes nothing | the repair a frame later (posted); the repair after the children's arrange; write unconditionally (the counts) |
+| `Flow_Ghosts` | A10 with the fix: during a 3 s exit, a parent explicit flip, then a clear, then a reconnect of the ghost's handler: the ghost's content keeps the direction it had at exit start (its ink side), its slot follows the parent, and its isolation holds (the exposure walk omits it). B2: an RTL→LTR flip during the exit of a direct-layout ghost with anchored Controls children (a `FlexLayout`, a tapped label): the anchored children keep RTL, on Apple and Android | no freeze; freeze the declared value; freeze without the bridge |
+| `Flow_Locale` | A15 (`REACTOR_APP_LOCALE=ar`, iPhone and Android; `he` on the iPad; skipped with the reason elsewhere): with nothing declared every view is RTL, mirrored, right, anchored ones included; a page explicit LTR makes every view LTR, anchored ones included (FD7); back to `MatchParent`, every view is RTL again (FD4) | the walk disabled; FD7 disabled |
+| `Flow_Chrome` | A3 through Reactor's `Shell` and `PageElement`: Shell's tabs swap and its flyout opens on the right; a page's content mirrors | — (MAUI's) |
+| `Semantics_Readback` | A4's cases on every view type: set, update, each clear and all clears read back as a fresh view; the exposure walk lists the description by name, never the `AutomationId` | write null (AX1) |
+| `Inclusion_Readback` | B1 on Android (a `CollectionView`'s collection info and scroll actions, a tapped view's click action, through a semantic set and clear and an inclusion toggle); A5's cases, and A8's 18 final states × four kinds from dirty natives, equal to a fresh mount (flags and exposure walk); A8b's retained cells rebound across kinds; a replacement native; a late `SemanticProperties` write after `.AccessibilityHidden()` (still hidden); a reconnect (still hidden); a child added to an excluded layout (hidden) | the naive algorithm; the seam in `HandlerChanged` |
+| `Host_Tree` | A16 with the host (`host-gestures.py` on the simulators, `run.sh` on Android; skipped without it): a hidden view is not accessible, an excluded child absent, a cleared description gone from the host's tree, an unnamed image has no name (the `AutomationId` isn't one) | write null (AX1) |
+| `Geometry_Modifiers` | A6's cases, LTR and RTL: the presented-frame deltas for translation and scale; **A13's marker oracle for rotation**; opacity's pixel; clip's and shadow's pixels on each side; on both registries | the declared −θ (A13's mutant) |
+| `ZIndex_Bridged` | A12's five cases and a direct view: after each update, the pixel at the overlap, the tap and the native order show the raised view | the route disabled; the property remap |
+| `Lifecycle_RTL` | A14: under RTL, each replacement in both directions keeps the direction (ink side) and the declared inclusion; the leaf bridge is RTL; recycled cells are right (fresh cells as the positive control) | FD7 skipped at attach; layers kept on the old native |
+| `Gestures_Real` | A7 under GS4: Android's in-process and host drags; the iPhone's and iPad's host drags (`REACTOR_HOST_GESTURES=1`; skipped without the host driver, with that reason); the dispatch-only driver on Mac Catalyst, counted as dispatch evidence only; directions, the threshold (Android), rotation, pan totals after a `Running` update, RTL | — |
+
+### 4.8 Gate
+
+Hard premises, characterized first in the implementation. If one fails on a device, stop and report.
+
+1. **Mirroring, alignment and the walk.** On all four devices and both registries, every `Flow_Layouts` and
+   `Flow_Walk` case equals plain MAUI's placement and ink where MAUI is right, and a fresh mount where it isn't: clears,
+   Shell's pages, realized cells and cells realized later.
+2. **Anchored views at arrange.** `Flow_Anchored` passes on Mac Catalyst, the iPhone and the iPad with the frame-sampled
+   oracle and the counts (an unchanged re-arrange writes nothing), and on Android unchanged.
+3. **Clears restore the platform, in three layers.** Every `Semantics_Readback` and `Inclusion_Readback` case reads as a
+   fresh view on all four devices, both registries: the 18 states × four kinds, retained cells and replacement natives.
+   Mac Catalyst's direct-image anomaly (§4.1.2 A8) is characterized first: if a direct image can't be hidden there,
+   stop and report.
+4. **Declared inclusion wins.** After `.AccessibilityHidden()`, the view stays out of the exposure walk on all four
+   devices whatever comes next: a description written before or after it, a late `SemanticProperties` write, a style
+   setter, a binding, or a reconnect.
+5. **Z-index.** `ZIndex_Bridged`'s cases change the pixel, the order and the tap on all four devices.
+6. **Ghosts.** `Flow_Ghosts` passes on all four devices: a ghost's content keeps its direction through a flip, a clear
+   and a reconnect, and its isolation holds.
+7. **The system locale** (R10). `Flow_Locale` passes under Arabic on the iPhone and Android and under Hebrew on the iPad.
+8. **The host's trees.** `Host_Tree` passes on the iPhone, the iPad (XCUITest) and Android (uiautomator).
+9. **Geometry and gestures** as A6, A7 and A13 on both registries, LTR and RTL, under GS4's claims.
+10. **Performance.** Paired and calibrated as in §2.14 premise 6 (rule 1, both controls), with budgets fixed before
+    measuring:
+    - the unanimated tree within tolerance of the 4d-2 head (`0d3f78cc`) on every metric, both registries;
+    - one RTL leg (the same tree under a right-to-left page) within tolerance of its own LTR leg;
+    - **R6's benchmark**: a nested mixed tree (direct layouts three deep, each anchoring many Controls children, some
+      of them layouts) whose root flips explicit RTL → inherit → explicit LTR repeatedly. Per flip: the time to settle,
+      the arranges, the native writes (bounded by the views whose attribute changed) and zero writes on unchanged
+      re-arranges.
+11. **WinUI unchanged.** No file under `src/Reactor` or `src/Reactor.Core` changes; `Reactor.Tests` and the WinUI
+    selftests pass on CI.
+
+Then:
+- full device suites on all four devices;
+- Release builds of `Reactor.Maui.slnx` and `Reactor.slnx` with no warnings;
+- the mutants of §4.7, headless and on a device;
+- the census;
+- the shipping gate (§2.14 premise 10), with an RTL page, `.AccessibilityHidden()` and a declared RTL localization in
+  the consumer;
+- spec 068's rows;
+- the README (FD9's difference from WinUI, FD10's localization requirement, AX6's escape hatch).
+
+### 4.9 Decisions to review
+
+Decisions 1, 2, 5, 6, 7, 9 and 10 stood in the review of revision 0; 3 and 4 are revised (R1–R6) and 8 is restated (R7).
+
+1. **`.FlowDirection(FlowDirection)`** with MAUI's enum on views, pages and Shell; nothing on `NavigationStack`, `Tabs`,
+   `Flyout` or the window, whose MAUI counterparts don't mirror ⟨A1, A3⟩.
+2. **Direction isn't a look property** (no theme values, no styles). Alternative: a look descriptor, so `ElementStyles`
+   could set a type's direction; no port does, and a direction per theme has no use.
+3. **Reactor completes MAUI's Apple propagation** (revised, R3, R4, R6, R9):
+   - **FD4's walk**, after every direction Reactor declares changes: it covers Shell's handlerless nodes and its pages,
+     which it first restores from iOS's one-way write; realized cells; bridges; and late content under a `Force…`
+     parent. It never prunes, and it stops only at explicit and Exiting nodes.
+   - **FD7's repair** of anchored Controls views, inside the direct layout's arrange before its children's, and at
+     attach: written on change, counted, re-entrancy safe, and never touching managed state.
+   - **FD11's freeze**: a ghost's resolved direction, written at exit start.
+
+   The alternatives measured: none (stale views ⟨A1, A2, A11, A15⟩), a mapping (undone ⟨A2b⟩), a later repair (a wrong
+   frame), an explicit Controls value on anchored views (changes what app code reads).
+4. **Reactor owns the inclusion write on both registries, in three layers at the `Semantics` seam** (revised, R1, R2):
+   - the intrinsic is read per native, else from a kind table, else from a probe;
+   - MAUI's promotion is recomputed by a remap, with Android's delegate reset;
+   - each declared flag is applied last, on its own;
+   - the enforcement runs after every `Semantics` mapping (connect, reconnect, late producers) and is guarded by
+     native identity, epoch and exit state; Exiting wins (AX7);
+   - writes that bypass MAUI's mapping are a delimited escape hatch.
+
+   MAUI's attached properties stay unset. Alternative: set them on Controls views and patch around MAUI's mapping
+   (clears, order), which keeps `AutomationProperties.GetIsInAccessibleTree` truthful for app code but runs two
+   writers on one flag and still needs the three layers to clear. Alternative for the intrinsic: capture once per
+   kind at startup from probes (simpler, but A8 shows it varies by handler, and content may matter).
+5. **Names:** WinUI's `.AccessibilityHidden()`; MAUI's `.IsInAccessibleTree(bool)` and `.ExcludedWithChildren(bool)`,
+   which WinUI has no counterpart for; no `.AccessibilityView(…)`, since MAUI can't express Control-only exposure.
+6. **WinUI's semantic names** (`.AutomationName`, `.HelpText`, `.HeadingLevel`) added beside the shipped `.Semantics(…)`,
+   per spec 068's rule. Alternative: keep `.Semantics(…)` only and record it as a MAUI-side name.
+7. **The fixes the characterization found**, in 4d-3: semantic clears (AX1, AX2) and z-index (LM1, now also for
+   Controls views in direct layouts, R5).
+8. **Physical geometry under RTL** (FD9; restated, R7): MAUI's meaning is kept, a **documented renderer difference from
+   WinUI**, whose transform space is flow-relative (spec 066 506–507). Nothing mirrors transforms, clips, shadows,
+   swipes, pans, the translation channel or 4d-2's slides. Reading-direction choices use the resolved effective
+   direction (locale included). Alternative: mirror translations, slide edges and shadow offsets under RTL for parity,
+   which would change every MAUI app's RTL rendering and fight MAUI's handlers.
+9. **`OnPan`'s shape stays MAUI's** in 4d-3. WinUI's `.OnPan(onChanged, onEnded, …)` with `PanGesture` needs its records
+   in the shared core; it belongs with 4e's `OnPinch`, which shares `GesturePhase`.
+10. **`Clip` and `Shadow` stay Controls-only**, and a clip doesn't clip hit testing (MAUI's).
+
+### 4.10 Open questions
+
+1. **Mac Catalyst's images** (characterized, B4): `IsAccessibilityElement` reads true immediately after a `false`
+   write, on both registries, before and after the image loads, with no mapping in between. UIKit's getter ignores the
+   stored value there. `AccessibilityElementsHidden` does hide it (the exposure walk loses it; clearing it brings it
+   back). So AX5's layer 3 reads the flag back after writing `false`, and when it didn't stick on a native without
+   subviews (a leaf, where hiding the subtree is hiding the element), it writes `AccessibilityElementsHidden` too; the
+   intrinsic restores it. Gate premise 3 holds with this fallback.
+2. **Real VoiceOver and TalkBack traversal** stays a **shipping prerequisite for phase 5**, by hand once per device. A16
+   reads the host's trees (XCUITest, uiautomator), which agree with the in-process walk except one case: XCUITest calls
+   an unnamed image on iOS accessible while UIKit's flag reads false. A screen reader settles which is right. A screen
+   reader's own traversal wasn't driven: XCUITest exposes the tree, not VoiceOver's focus order (VoiceOver doesn't run
+   on the simulators), and TalkBack, which the emulator image has, intercepts touches once enabled, so every other
+   fixture's synthetic and `adb` drags on the shared emulator would change. It needs an isolated, manual session.
+3. **A hook for the resolved direction** (FD9): a component that picks a reading-direction edge needs the resolved
+   effective direction; today it reads `EffectiveFlowDirection` through a Controls ref. A MAUI-side `UseFlowDirection()`
+   (resolved, locale included) would cover direct views.
+4. **AX5's documented defaults** are the last resort for the intrinsic on Apple platforms (a native mounted with
+   semantics or a declaration, of a kind the table hasn't seen clean in a window). A UIKit class whose default differs
+   from its documented one would read wrong there; the device tests cover the common kinds.
+5. **The window's direction.** `Window.FlowDirection` reaches no native view ⟨A1⟩. Should `ReactorWindow` forward a
+   direction to its root page?
+6. **`NavigationPage`'s bar** never mirrors ⟨A3⟩. Reactor could set the native bar's attribute (iOS) and the toolbar's
+   layout direction (Android), as Shell does, or leave it to MAUI.
+7. **Direct views with `Clip` and `Shadow`**, through MAUI's core `IShape`/`IShadow`, which MAUI's handlers already
+   wrap.
+8. **MAUI issues to file** (pending approval):
+   - a return to `MatchParent` leaves descendants stale on iOS;
+   - a `MatchParent` view under a parent without a handler never resolves (relevant beyond Reactor wherever a logical
+     parent has no handler);
+   - iOS's Shell writes its direction onto `MatchParent` pages;
+   - CollectionView cells don't take a direction change on iOS;
+   - `NavigationPage` bars don't mirror;
+   - `Window.FlowDirection` has no native effect;
+   - cleared `SemanticProperties` and `AutomationProperties` aren't restored, and the promotion is never undone;
+   - `ExcludedWithChildren(false)` keeps `NoHideDescendants` on Android;
+   - a later description overrides `IsInAccessibleTree(false)`;
+   - `MapZIndex` misses a parent that isn't an `ILayout`;
+   - a clip doesn't clip hit testing;
+   - a pan's `Completed` carries zero totals;
+   - the iOS templates declare no localizations, so an RTL locale lays the app out left to right.
+
+Answered by revision 1: the system locale (A15, FD10, gate premise 7); Android's `AutomationId` (not the name, A16,
+AX3); a description cleared on an image (AX5 restores it).
+
+### 4.11 Out of scope
+
+- WinUI's BiDi-aware margins (`MarginInlineStart`, …) and `.AccessibilityView(…)`'s Content/Control distinction.
+- WinUI's other accessibility modifiers (`LabeledBy`, `DescribedBy`, `Landmark`, `LiveRegion`, `PositionInSet`,
+  `Required`, …): spec 068 has no row for them; a later phase.
+- Pinch, pointer, drag and drop and WinUI's gesture shapes (4e).
+- Windows (4g).
+- A leading or trailing `Edge` for slides (the shared core's `Edge` is physical; FD9).
+- Driving VoiceOver or TalkBack (phase 5's shipping prerequisite, §4.10).
+
+### 4.12 As built
+
+4d-3 was implemented on `maui/phase-04d3-a11y` from the 4d-2 head (`0d3f78cc`), after the confirmation round on
+revision 1 and revision 2's characterization (§4.1.3). Nothing under `src/Reactor` or `src/Reactor.Core` changed
+(`git diff 0d3f78cc -- src/Reactor src/Reactor.Core` is empty), so gate premise 11 holds by construction.
+
+#### 4.12.1 Commits
+
+| Commit | What |
+|---|---|
+| `96594210` | §4 revision 2 (B1–B3) and the confirmation-round characterization (`A11yConfirmCharacterization.cs`: B1 on Android, B4 on Mac Catalyst, B5's seam trace) |
+| `e4337962` | The implementation: the API, `FlowRepair` (FD4, FD5, FD7, FD11), `Inclusion` (AX5–AX7), the z-index route (LM1), the semantic clears (AX1, AX2); the headless tests |
+| `693fac52` | The seam on concrete mappers and the kind table's record of clean natives (deviations 1 and 2); the gate's device fixtures (`A11yFixtures.cs`); `REACTOR_BENCH_MODE=flow`; README, spec 068, CHANGELOG |
+| `49058f7c` | `Host_Tree` and `host-tree-check.py`; real XCUITest drags in `Gestures_Real`; `Flow_Walk`'s Mac Catalyst teardown (deviation 9) |
+| `64fe8e6e` | The seam on the items handlers each platform's lists get (deviation 1); the device tests Release-clean |
+| `2a8bac10` | Deviation 1's install tested against MAUI's cached chain (M19, M20); `Flow_Ghosts` reads MAUI's resolution (B2's device oracle) |
+| `6939cd94` | The device tests' gesture counter only where a host driver exists (Release on Mac Catalyst) |
+| `ed2de21a` | FD7 at connect (deviation 11), from the RTL leg's miss; `FlowBench`'s diagnostic arm |
+| `d5a4e89a` | `Flow_Layouts` samples a fresh mount once it is laid out |
+| `59440fe8` | This section and the benchmark results |
+| `b7bc1544` | Review I1 and I2: a clear by MAUI's promotion rule; the kind table learns only from provably clean natives (deviations 13, 14) |
+| `c5600800` | Review: `.Semantics` writes only what it is given; tests through the production call sites; walk and reconnect oracles |
+| `413c192e` | Review alternatives: one wrap per mapping pass for both keys, one page table, the arrange repair through the walk's visit (deviation 17) |
+| `cbd615dc` | Review: device oracles for every 🧪 claim, the Apple intrinsic read only once laid out (deviation 15), MAUI's own layout demotion (deviation 16), blank names; the gate's RTL page, inclusion and `CFBundleLocalizations`; run.sh's locale trap and opt-in dumps |
+| `0bc101d7` | Review: the carousel's accessibility enable saves the automation switch too; `Flow_Layouts`' arrange-only case under an RTL locale |
+| `1709235e` | Review: the shipping gate's hidden check gets a positive control |
+| `7f95ce78` | Review: the headless gate consumer imports `MauiHandlers`' namespace |
+| `e8f97bc7` | §4.12's review round: deviations 12–17, mutants M24–M47 and D9–D11, the final counts, the shipping gate |
+| `591e4508` | Verification round: an unknown history is never clean; `AutomationProperties` mappings count as touched (deviation 18) |
+| `8b073ac9` | §4.12.7's verification round |
+| `f0f0ad32` | The connect probe binds once and treats any bind failure as unavailable |
+| `911b424f` | §4.12.7's last finding and the mount leg |
+| `eb2246f3` | `Flow_Ghosts` and A10's ghosts skip when the platform's animations are off (CI's Reduce Motion) |
+| this commit | §4.12.7's CI round |
+
+#### 4.12.2 The API as built
+
+As §4.3:
+
+- `.FlowDirection(FlowDirection)` on every `ViewElement` (both registries), `PageElement` and `ShellElement`.
+  `MatchParent` stores nothing, so an element with it equals one without (`ViewModifiers.FlowDirection`,
+  `PageElement.FlowDirection`, `ShellElement.FlowDirection` are `FlowDirection?`).
+- `.AutomationName(string?)`, `.HelpText(string?)` and `.HeadingLevel(SemanticHeadingLevel)` (WinUI's names) write the
+  same `ViewModifiers` keys as `.Semantics(…)`; `HeadingLevel(None)` stores nothing.
+  Since the review round `.Semantics(…)` writes only the arguments it's given (the aliases clear a single field), and
+  a blank description or hint is stored as none (deviation 14).
+- `.AccessibilityHidden()` (`IsInAccessibleTree = false`), `.IsInAccessibleTree(bool)` and
+  `.ExcludedWithChildren(bool = true)`: `ViewModifiers.IsInAccessibleTree` and `ViewModifiers.ExcludedWithChildren`,
+  `bool?`, each restored on its own when it goes away.
+- `ModifierCensusTests`: 48 `ViewModifiers` keys (45 before, 3 added), 22 of them look keys; neither direction nor
+  inclusion is a look key (FD1, AX9).
+
+#### 4.12.3 Deviations
+
+1. **The seam is installed on concrete mappers too, at the first root mount.** MAUI's chained `PropertyMapper` caches
+   the actions it resolved per mapper, so a handler type that had mapped once before Reactor modified
+   `ViewHandler.ViewMapper` kept the old `Semantics` action. The first Mac Catalyst gate run showed it, with the seam
+   installed lazily at the first declaration: every hide failed where a handler of that type had mapped earlier in the
+   run. AX6 now installs when the first `ReactorRoot` mounts, which alone reaches every handler in the device app (the
+   device mutant D6 survives), and modifies the `Semantics` key of `ViewMapper` and of every concrete mapper Reactor's
+   registries render with (28, plus the items handlers each platform's lists get: MAUI's second generation on Apple
+   platforms, the first elsewhere), for a handler type that mapped before the first root: an app that shows MAUI pages
+   before Reactor's (headless: M19, M20). A thread-static guard keyed by the handler runs the three layers once per
+   pass whichever modification fires first. An app handler type that owns the key itself and mapped before the first
+   root isn't covered (open item 2).
+2. **The kind table also records clean natives.** On Android a `TextView` and a `RecyclerView` set their own importance
+   to `Yes` when it is `Auto`, so the documented default (`Auto`) was wrong for them: the first Android gate run failed
+   `Semantics_Readback` and `Inclusion_DelegateChain` (a cleared label and list read `Auto`, a fresh one `Yes`). A
+   native that nothing has written semantics into, at its first `Semantics` mapping, now records its kind's flags
+   (Android always; Apple once it is in a window and laid out, deviation 15), so a later clear restores them. Since the
+   review round (deviation 13) "nothing has written semantics into" is tracked per native identity, whoever wrote them,
+   and a record fills a missing entry but never replaces one. Headless: the record test and mutant M18.
+3. **Documented defaults instead of a probe** (revision 2, §4.10 item 4): the intrinsic's last resort.
+4. **`Configure` still runs after Reactor's writes** on the Controls registry (`ViewApplier`), as before 4d-3, where AX6
+   said Reactor's declarations apply after it. So `.Set(…)` is re-applied on every render after Reactor's own writes and
+   a native flag it writes wins; a write through a ref (outside any render) lasts until the view's next `Semantics`
+   mapping. The README describes the two separately, and that MAUI's `AutomationProperties` stay unset (setting them
+   through `.Set` beside these modifiers isn't supported; a headless test pins them unset).
+5. **Inclusion has no deferred work; the Shell restore has one.** The layers run synchronously inside the mapping, so
+   AX6's identity, epoch and exit guards on deferred results have nothing to guard; the headless seam tests cover the
+   synchronous cases (connect, reconnect, a late `SemanticProperties` write, a declaration-only change, an equal
+   render). FD5's Shell restore, though, also dispatches one recheck after a Shell's declared change (iOS's Shell can
+   write its pages again at its next layout): it restores the pages again and walks the Shell if that changed
+   anything. It is unguarded by design: it only compares and writes the Shell's own realized pages, and a Shell
+   unmounted by then has none Reactor declared that differ.
+6. **FD7 at attach** is covered by the arrange: a child attached to a direct layout is arranged before it is shown,
+   and the repair runs before that arrange, so no separate attach hook was needed. Headless, the positive control of
+   `ALayoutWithoutControlsChildren_NeverReadsADirectionAtArrange` attaches a Controls child by a render and the next
+   arrange repairs it; on the devices, `Lifecycle_RTL`'s replacements in both directions.
+7. **Late cells** are repaired from Reactor's cell (`ReactorCell`): after it renders its item and when its handler
+   connects, it takes its items view's attribute when that is explicit (FD4's late content).
+8. **Mac Catalyst's image fallback** (B4, §4.10 item 1): after a `false` write that doesn't stick on a leaf, layer 3
+   writes `AccessibilityElementsHidden`.
+9. **`Flow_Walk`'s Mac Catalyst teardown.** The full gate run hung on Mac Catalyst at the start of the fixture after
+   `Flow_Walk [controls]`: Core Animation laid out a cell's content (`MauiView.LayoutSubviews` → the safe-area walk →
+   `Superview`) while the cell's `TemplatedCell2` managed peer was already queued for finalization, so the marshal
+   failed and AppKit re-raised it in a loop. Bisected on the device: it reproduces with the flow repairs, the walk's
+   text remap and the inclusion seam each disabled, and with all of them disabled at once, so it isn't 4d-3's code;
+   a near-identical sequence (the same tree, flips, scrolls and teardown, with and without the ink measurement)
+   doesn't reproduce at `0d3f78cc` or at the 4d-3 head, so it is timing (a collection while the unmounted list's cells still had a layout pending). The fixture now collects
+   the unmounted list's cells before the next fixture runs. Open item 1.
+10. **Fixture names.** `Flow_Anchored`'s cases are in `Flow_Layouts`: the anchored views, the frame sampler, and since
+    the review round the counts (premise 2: a fresh RTL mount repairs the anchored label at its connect and nothing at
+    arrange; a clear writes and invalidates, the positive control; a forced re-arrange runs the arrange check and
+    writes and invalidates nothing; and the arrange-only case, a layout's attribute written outside Reactor and MAUI
+    while its anchored label is in the window). `Flow_Chrome` is `Flow_Shell`; B1's Android delegate chain is its own
+    fixture (`Inclusion_DelegateChain`); `Host_Tree` asserts through `host-tree-check.py`, which run.sh runs when the
+    fixture logged its dumps.
+11. **FD7 also runs at connect** (`ed2de21a`, from the RTL leg's miss, §4.12.6). MAUI maps a Controls view's unset
+    direction from its parent's handler, and a view anchored in a direct layout has a bridge there, so it maps
+    unspecified; FD7 then wrote it at the first arrange, with the view already in the window. Now, right after MAUI's
+    `FlowDirection` mapping, an anchored view that isn't in a window yet takes its direct layout's attribute (installed
+    with the inclusion seam, on the same mappers): its text alignment maps after, so no remap is needed, and the arrange
+    finds nothing left at a mount. A remap in a window (a flip reaching it through the bridge) is left to the walk and
+    the arrange, so the flips' write counts are unchanged. Headless: the connect-repair test; mutants M21–M23.
+
+12. **The walk remaps alignment only where it wrote.** FD4 said it also remaps a text view "whose alignment disagrees
+    with its effective direction" where its attribute is already right. No such case appeared on the four devices (the
+    alignment is remapped whenever the attribute changes, by the walk, the arrange repair and MAUI's connect order),
+    so the disagreement check wasn't built.
+13. **Inclusion's history per native (review I2).** A native is read as clean only if nothing ever mapped semantics
+    into it or declared on it — a style, a binding or an app's `SemanticProperties` count as much as Reactor — and its
+    view asks for none; the kind table takes a read only to fill a missing entry. Before, a declaration-only change on a
+    styled view, or an app's own set-and-clear, taught the kind its promoted flags.
+14. **A clear by MAUI's promotion rule (review I1).** A Reactor change is a clear when the previous semantics promoted
+    (a non-blank description or hint) and the next don't, so dropping the description while keeping a heading counts;
+    a heading going away alone isn't one (MAUI doesn't promote on it). A blank description or hint is stored as none
+    (UIKit hides a label whose name is empty, and no explicit flag could restore its computed default).
+15. **Apple reads a clean intrinsic only once laid out (review I3).** A MAUI Button and a bare UIButton in the window
+    read `IsAccessibilityElement` False before their first layout and True after (characterized on Mac Catalyst,
+    `Characterize_A11y_I3_InWindowButton`); a native with empty bounds isn't read, the kind table answers.
+16. **MAUI demotes a promoted layout itself (R12, found by the review's layout kind).** MAUI's iOS layout path turns a
+    promoted layout's children-synthesized label off only while demoting it, which needs the native still promoted.
+    Writing layer 1 first left a cleared hint's synthesized label on (`Characterize_A11y_R12_LayoutLabel`). Where the
+    port says MAUI demotes a native itself (an iOS `MauiView` layout that is an element) and the pass promotes nothing,
+    layer 1 follows MAUI's mapping; nothing was promoted in that pass for it to undo.
+17. **One wrap per mapping pass, for both keys.** `MapperWraps.Install` wraps `Semantics` (the seam) and `FlowDirection`
+    (deviation 11) on the view mapper and the concrete mappers and runs each once per pass; the connect repair ran
+    twice per pass before. A Shell's pages are its contents' logical children, so the walk's separate
+    `IShellContentController` branch (its mutant survived) was removed.
+18. **A native's history starts at its connect (verification round).** Deviation 13's "nothing ever mapped semantics
+    into it" was only what the seam had seen: a native it first saw partway through its life (created, described and
+    promoted before the seam was installed at the first root, then cleared) read as clean and taught its kind promoted
+    flags. The seam now records each native's history at its first sight: *born* only when that sight is MAUI's connect
+    pass, the one that creates the native (`ElementHandler.SetVirtualView`, `ElementHandlerState.Connecting`, read
+    through MAUI's internal `InternalElementHandlerExtensions.IsConnectingHandler` with an `UnsafeAccessor`), otherwise
+    *unknown*, and *touched* once anything writes semantics or inclusion into it. Only a born, untouched native is read.
+    A handler whose state can't be read (not an `ElementHandler`, or the accessor gone in a later MAUI) reads unknown:
+    its kind falls back to another native's read or the documented default (deviation 3), never to a guess. The
+    accessor is bound once, lazily (`ConnectProbe`: its first call passes a null handler, which MAUI's method reads as
+    not connecting), and any bind failure (`MissingMemberException`, `TypeLoadException`, `FileNotFoundException`,
+    `FileLoadException`, `NotSupportedException`, `BadImageFormatException`) makes it unavailable for good.
+    MAUI maps `AutomationProperties.IsInAccessibleTree` and `ExcludedWithChildren` under their own keys
+    (`Element.Mapper.cs`), never through `Semantics`: the same `MapperWraps` now wraps both keys on the seam's mappers,
+    and a mapping of a set value marks the native touched (every connect pass maps every key, so an unset one doesn't).
+    A Controls view with either property set, by a style, a binding or `.Set`, is never clean either, which covers a
+    concrete mapper that resolved the key before the wrap.
+
+#### 4.12.4 Tests and mutants
+
+Release: `dotnet restore Reactor.Maui.slnx -p:Configuration=Release`, then `dotnet build Reactor.Maui.slnx --no-restore
+-c Release`: 0 warnings, 0 errors at `d5a4e89a`, and again after the review round at `1709235e` (the head differs only
+in the shipping gate's consumer, which isn't in the solution). `Reactor.slnx` in Release is the Windows CI step (nothing under
+`src/Reactor` or `src/Reactor.Core` changed).
+
+Headless: `Reactor.Maui.Tests` 2,031 (4d-2's head plus `FlowAndAccessibilityTests`, `ModifierCensusTests`,
+`ReadmeFlowSnippetTests` and the new matrix and inventory cases), `Reactor.Maui.Engine.Tests` 80, all passing; after
+the review round (`1709235e`) 2,138 and 80, all passing, none skipped.
+Mutants (`~/.cache/devruns/4d3/mut`), each against the test that names it; all 23 killed again at `d5a4e89a`, and
+with the review round's (M24–M47, less M37 and M39) all 45 killed at `cbd615dc`. Since the review, M4 mutates `Visit`
+(which the walk and the arrange share, deviation 17), and M19 the shared `MapperWraps`:
+
+| Mutant | Killed by |
+|---|---|
+| M1 the walk prunes at a matching attribute | the walk test |
+| M2 the walk skips the cells | the walk's cell test |
+| M3 no Shell restore | the Shell test |
+| M4 the arrange writes unconditionally | the arrange test (an unchanged re-arrange writes nothing) |
+| M5 the freeze takes the declared value | the ghost tests |
+| M6 the naive capture | the 18 states from a dirty native |
+| M7 the unwind after MAUI's mapping | the delegate-chain test |
+| M8 the kind key without registry and managed type (B3) | the kind-table collision test |
+| M9 the direct z-index as a property | the z-index test |
+| M10 a direct semantic clear writes null | the direct clear test |
+| M11 the Controls heading cleared with `ClearValue` | the heading test |
+| M12 the z-index routed to `view.Parent` | the route test |
+| M13 layers computed on a ghost | the ghost inclusion test |
+| M14 the bridge doesn't carry the direction | the bridge test |
+| M15 no enforcement on a declaration-only change | the seam test |
+| M16 the arrange repair skipped | the arrange test |
+| M17 the census counts the direct z-index as a property | the census |
+| M18 no record of clean natives | the record test |
+| M19 the install wraps the view mapper only | the cached-chain test (deviation 1) |
+| M20 the concrete mappers left out of the list | the list test |
+| M21 no repair at connect | the connect-repair test |
+| M22 the connect repair ignores the direct layout | the connect-repair test |
+| M23 the connect repair also in a window | the connect-repair test |
+| M24 clean ignores the native's history (I2) | the styled-semantics and external set-and-clear tests |
+| M25 clean ignores the view's semantics (I2) | the styled-semantics test |
+| M26 a read replaces the kind entry (I2) | the external set-and-clear test |
+| M27 a clear needs every field gone (I1) | the heading-only and blank cases of the 72-state sweep |
+| M28 a blank description promotes (I1) | MAUI's own layout demotion, an app's blank `SemanticProperties` |
+| M29 `.Semantics` overwrites every field | the both-orders test |
+| M30–M32 no walk from the Controls, direct or page call site | the call-site tests through `host.Render` |
+| M33 a walk at mount | the mount call-site test |
+| M34, M35 no repair at a cell bind, at a cell connect | the `ReactorCell` tests |
+| M36 the walk prunes at a node without an attribute | the pass-through test |
+| M38 the walk doesn't remap alignment | the pass-through test's recording handler |
+| M40 a new native keeps the old intrinsic | the reconnect test (a second native with another intrinsic) |
+| M41 an exit doesn't mark the ghost | the real-ghost reconnect test |
+| M42 no enforcement on a Controls declaration-only change | the Controls declaration-only test |
+| M43 no walk from the Shell call site | the Shell change test |
+| M44 no clear is ever a clear | the sweep, asserted unconditionally |
+| M45 the wrap runs at every chained mapper | the once-per-pass test |
+| M46 layer one always before MAUI | MAUI's own layout demotion (R12) |
+| M47 a blank name is a name | the both-orders test |
+| M48 a native's first sight is always born | the pre-install description and post-install clear |
+| M49 the probe reads every mapping as a connect | the probe on a real `ViewHandler` (`SetVirtualView`, then `UpdateValue`) |
+| M50 clean ignores a set `AutomationProperties` value | the styled exclusion mapped outside the wrap |
+| M51 an `AutomationProperties` mapping marks nothing | the styled exclusion set then removed; the wrap test |
+| M52 the `AutomationProperties` keys unwrapped | the wrap test |
+| M53 an unset `AutomationProperties` mapping marks the native | the wrap test (a plain label stays untouched) |
+| M54 only `MissingMethodException` is a bind failure | the probe against a missing type and a missing assembly |
+| M55 a bind failure leaves the probe available | the probe against a missing type, assembly and method |
+| M56 a missing type is not a bind failure | the probe against a missing type |
+| M57 a missing assembly is not a bind failure | the probe against a missing assembly |
+
+Device mutants (`~/.cache/devruns/4d3/devmut.py`, the mutant worktree at `64fe8e6e`, `D3` again at `2a8bac10`), each
+run on the fixtures it must turn red; the unmutated control is the gate run on the same device (all passing):
+
+| Mutant | Device | Result |
+|---|---|---|
+| D1 the walk disabled | Mac Catalyst | killed: `Flow_Layouts` and `Flow_Walk`, both registries |
+| D2 FD7 disabled | Mac Catalyst | killed: `Flow_Layouts [direct]`, `Lifecycle_RTL` |
+| D3 the freeze doesn't reach the bridge (B2) | Mac Catalyst, Android | **survived**, on the native checks and on MAUI's resolution |
+| D4 no freeze | Mac Catalyst | killed: `Flow_Ghosts`, both registries |
+| D5 the naive capture | Mac Catalyst | killed: `Inclusion_Readback`, both registries |
+| D6 the seam on the view mapper only | Mac Catalyst | **survived** |
+| D7 the z-index route disabled | Mac Catalyst | killed: `ZIndex_Bridged` |
+| D8 a direct semantic clear writes null | Mac Catalyst | killed: `Semantics_Readback [direct]` |
+| D9 no repair at connect (at `cbd615dc`) | Mac Catalyst | killed: `Flow_Layouts [direct]` ("repaired at connect": 0 at connect, 4 at arrange) |
+| D10 the arrange repair off (at `cbd615dc`) | Mac Catalyst | killed: `Flow_Layouts [direct]` ("the re-arrange ran the arrange check": 0) |
+| D11 the arrange check repairs nothing (at `cbd615dc`) | Mac Catalyst | killed: `Flow_Layouts [direct]`, the arrange-only case (`xl` stays LTR; checks 2, repairs counted 3, nothing written) |
+
+- **D3.** B2's hazard (an ancestor's change reaching a frozen ghost's Controls descendants through a `MatchParent`
+  bridge) didn't reproduce. MAUI propagates `FlowDirection` over an element's *visual* children
+  (`VisualElement.PropagatePropertyChanged`), and a bridge stands in the visual tree for its direct view (rule 3), so an
+  ancestor's propagation stops at the ghost's direct view and never reaches its bridge. The natives keep the frozen
+  direction on their own (Android inherits natively; on Apple FD7 copies the frozen layout's attribute). The freeze
+  still writes the bridge, so what MAUI resolves for the ghost's Controls views stays the frozen direction if anything
+  later re-resolves them from their parent; the headless M14 kills the missing write, and `Flow_Ghosts` keeps B2's
+  scenario and MAUI's resolution as a regression guard.
+- **D2 at head (review test 3).** D2 ran before the connect repair existed, so D9 and D10 split it at `cbd615dc`.
+  The arrange repair isn't dead after the connect repair: `Flow_Layouts`' arrange-only case writes a layout's native
+  attribute outside Reactor and MAUI while its anchored label is already in the window, and only the arrange check
+  repairs it (3 views in a normal run). D10 removes the check (its positive control fails first); D11 keeps the check and
+  drops its write, and the anchored label stays LTR. It stays: a ref or a native style can write a layout's attribute, and
+  a connect repair only runs once.
+- **D6.** The device app's first root mounts before any handler maps, so the view mapper's wrap reaches every handler.
+  Deviation 1's concrete mappers matter for a handler type that mapped before the first root (an app that shows MAUI
+  pages before Reactor's), which a device fixture can't stage after the process's first root. Its oracles are
+  headless: the cached-chain test (M19) and the list test (M20).
+
+**The shipping gate** (`tests/Reactor.Maui.ShippingGate/run.sh`, §2.14 premise 10), packed at `1709235e` (the same `src` as
+`cbd615dc` and the head: nothing after `cbd615dc` touches it). The C# app's §4 page: a right-to-left
+`ContentPage` with an explicit right-to-left direct stack anchoring a tappable (Controls) label, a named label, a
+named `.AccessibilityHidden()` label and an `.ExcludedWithChildren()` stack; its Info.plists declare `en`, `ar` and `he`
+(`CFBundleLocalizations`). Both labels are named so MAUI promotes them: the hidden one is out of the tree only by
+Reactor's write, and the named sibling is the positive control (without an assistive client UIKit's own default
+already leaves a label out, so the check alone passed with nothing written). The headless consumer declares a direct
+stack's and a page's direction beside the inclusion modifiers.
+
+| Consumer | Build | Result | Reactor IL warnings |
+|---|---|---|---|
+| headless (`net11.0`) | Debug | 6/6 (first run: CS0103, `cbd615dc`'s page check lacked `MauiHandlers`' namespace; fixed in `7f95ce78`) | — |
+| C# | Mac Catalyst Debug | 16/16 | 0 |
+| XAML | Mac Catalyst Debug | 12/12 | 0 |
+| C# | iPhone `FBB64EA5` Debug | 16/16 | 0 |
+| C# | Mac Catalyst NativeAOT (`REACTOR_SHIP_PUBLISH=1`) | 14/14 (hot reload skips in a published app) | 0 |
+| C# | Android emulator-5560 trimmed (`TrimMode=full`) | 14/14 | 0 |
+
+Gate mutant **G1** (`Inclusion.After` never applies the declared layer), packed and run on Mac Catalyst: killed, 2 of
+16 fail (the hidden label reads `element True`, MAUI's promotion; the excluded stack `hidden False`), while the named
+label's positive control and the direction check pass.
+
+#### 4.12.5 Devices
+
+**The final code** (`ed2de21a`, and `d5a4e89a`'s fixture timing fix), both registries. Full suites (every fixture
+that isn't on demand: 4d-2's 321 and 4d-3's 23), the simulators with `REACTOR_HOST_MOTION=1` as in §3.12.6:
+
+| Device | Fixtures | Passed | Skipped | Failed |
+|---|---|---|---|---|
+| Mac Catalyst | 344 | 312 | 32 | 0 |
+| iPhone simulator `FBB64EA5` (iOS 27.0) | 344 | 311 | 33 | 0 |
+| iPad simulator `222A93E8` (iOS 27.2) | 344 | 316 | 27 | 1 |
+| Android emulator-5560 | 344 | 320 | 24 | 0 |
+
+The iPad's failure is 4d-2's `Animation_ReducedMotion [controls]`: the host didn't turn Reduce Motion back off in time
+(`switched back on (False)`), and the next five animation fixtures skipped with that reason. Run again with the host
+(`REACTOR_HOST_MOTION=1`, `Animation_`): 10/10. The same suites at `64fe8e6e` (before deviation 11; Mac Catalyst at
+`49058f7c`) passed with no failure: 312, 311, 321 and 320.
+
+4d-3's own runs on top of the suites:
+
+| Device | Locale | Host tree (`Host_Tree` + `host-tree-check.py`) | Real drags (`Gestures_Real`) |
+|---|---|---|---|
+| Mac Catalyst | — (no locale launch) | — (no host driver) | dispatch only |
+| iPhone | `ar`: `Flow_Locale`, `Flow_Layouts` 4/4 | XCUITest: 18/18 checks | XCUITest swipes and a pan, `Running` 12 … 140, LTR and RTL |
+| iPad | `he`: 3/4, then 4/4 twice after `d5a4e89a` (a run's first mount sampled before its first arrange, every width 0) | XCUITest: 18/18 | as the iPhone |
+| Android | `ar`: 4/4 | uiautomator: 18/18 (in the full suite) | in-process and `adb` drags |
+
+What the device runs showed, beyond the passes:
+
+- **XCUITest keeps every element** and marks the ones VoiceOver skips `accessible="false"`: a hidden label is in the
+  page source with that mark, so the host check counts a node as listed only without it. uiautomator's compressed
+  dump drops them.
+- **The host's first drag** also starts its XCUITest session (WebDriverAgent), up to tens of seconds; the fixture waits
+  for it, else every later drag's events shift by one.
+
+**After the review round** (`cbd615dc`, §4.12.7), the same suites with the hosts attached (iOS: Appium and
+`host-gestures.py`, `REACTOR_HOST_MOTION=1`, `REACTOR_HOST_GESTURES=1`; Android: `REACTOR_HOST_A11Y_DUMP=1`), every
+`run.sh` exiting 0, `host-tree-check.py` included:
+
+| Device | Fixtures | Passed | Skipped | Failed | Host tree |
+|---|---|---|---|---|---|
+| Mac Catalyst | 344 | 312 | 32 | 0 | — |
+| iPhone simulator `FBB64EA5` | 344 | 315 | 29 | 0 | XCUITest: 26/26 checks |
+| iPad simulator `222A93E8` | 344 | 325 | 19 | 0 | XCUITest: 26/26 |
+| Android emulator-5560 | 344 | 320 | 24 | 0 | uiautomator: 22/22 |
+
+The locale runs (`Flow_Locale`, `Flow_Layouts`) then failed one case on both simulators: the review's arrange-only
+case (§4.12.3 deviation 10) wrote the root right to left and required the anchored label to still read left to right,
+which an `ar` or `he` locale already resolves to right to left (`unspec/RTL`). It now writes the opposite of what the
+inherited tree resolved to (`0bc101d7`): `ar` iPhone 4/4, `he` iPad 4/4, Mac Catalyst 2/2 (its two `Flow_Locale`
+cases skip, no locale launch), Android `ar` 4/4 (Android has no repairs, so the case doesn't run there). The other
+change after `cbd615dc` (the carousel's accessibility enable, §4.12.7) was run on the iPhone with the fixtures it
+touches (`CarouselView_Accessibility`, `Semantics_Readback`): 4/4.
+
+#### 4.12.6 Performance (premise 10)
+
+Measured on Mac Catalyst (this Mac) and Android emulator-5560 (`~/.cache/devruns/4d3/bench`), Release, nothing else of
+ours running, under 4d-1's protocol: rule 1 (a metric fails only if it misses in two runs of the same instrument),
+in-process controls, budgets fixed before measuring (§4.8 premise 10).
+
+**The unanimated tree against the 4d-2 head** (`paired.py <platform> --baseline` at `0d3f78cc`, 9 rotated quadruplets
+B/C/B2/X, both registries, four scenarios, render, layout and allocations; candidate `6939cd94`). Both platforms pass
+under rule 1 (`paired.py --combine`):
+
+| Platform | Run 1 | Run 2 | Rule 1 |
+|---|---|---|---|
+| Mac Catalyst | the candidate passes every metric (largest: `Mount/direct/render` +2.9% against T 3.0%); B vs B misses `Reverse/*/layout` | the candidate passes every metric; B vs B misses `UpdateAll/controls/render` | pass: no metric misses twice; X fails the gate adequately on every reachable metric in both runs |
+| Android | the candidate passes every metric; B vs B misses `Mount/controls/render` | gate passes outright (candidate, B vs B, X) | pass |
+
+The candidate's only code on the unanimated path is AX6's and FD7's installs (one wrapped mapping per handler type,
+returning at once for a view that declares nothing) and FD7's arrange check (a layout without Controls children reads
+nothing).
+
+**The RTL leg and R6's flips** (`REACTOR_BENCH_MODE=flow`, `FlowBench.cs`): the tree of §4.8 (eight sections of direct
+layouts three deep, 48 Controls views anchored in them, half of them layouts) mounted LTR twice (the control and
+its calibration) and under an explicit RTL, rotated, 9 measured iterations; from run 2 on, a diagnostic arm mounts the
+RTL tree without Reactor's Apple repairs (`rtlbare`), to attribute the RTL leg's cost.
+
+- **A miss, attributed and fixed.** Mac Catalyst's direct registry laid the RTL tree out 18.8%, 18.0% and 16.0% slower
+  than LTR in runs 1–3 (T 3.0–7.5%), and the bare arm attributed 14.7–16.4 points of it to the repairs: FD7 wrote the 48
+  anchored views at their first arrange, with the views already in the window, each write a relayout and a text remap.
+  Deviation 11 moves that write to the views' connect (`ed2de21a`). Runs 8 and 9, the final code: **+2.9% (T 3.0%) and
+  +2.0% (T 4.5%)**, the repairs' share 2.2% and 1.6%; the Controls registry, where Reactor writes nothing at mount,
+  measures +2.8% and +3.4% (MAUI's and UIKit's own RTL cost; its one miss isn't repeated). Every other RTL metric passes
+  in both runs on both platforms (Android, runs 2 and 3: one `direct/layout` miss in run 3 with a 2 ms layout, not
+  repeated; Android has no repairs).
+- **R6's flips** (root explicit RTL → inherit → explicit LTR → inherit, 9 times each, Mac Catalyst): the native writes per
+  flip are bounded by the views whose attribute changed — the Controls registry 0 for an explicit flip (MAUI propagates
+  it) and 184 for a return to inherit (every view MAUI left stale); the direct registry 96 for an explicit flip and 184
+  for a return. **An unchanged re-arrange wrote nothing in every flip** (`rearrangeWrites` 0), one walk per flip, no
+  arrange repairs left after the walk. A flip settles in 12–26 ms of render and 1–20 ms of layout (the same order as
+  the LTR mount's own layout). On Android nothing is written (no repairs).
+
+#### 4.12.7 The review round (PR #24 at `59440fe8`)
+
+Each finding was fixed test-first: the test red at `59440fe8` (or against the mutant named), then green. Resuming the
+round (`0bc101d7`, `1709235e`, `7f95ce78`) found three more, each red first: the carousel fixtures' accessibility
+enable bypassed the automation switch's save, the review's own arrange-only case assumed a left-to-right locale, and the
+shipping gate's hidden check had no positive control (its headless consumer also didn't compile).
+
+| Finding | Red | Fix | Mutants |
+|---|---|---|---|
+| I1 a partial clear | heading-only and `""` cases of the sweep, both registries (10 failures with I2's) | deviation 14 | M27, M28, M44, M47 |
+| I2 cache poisoning | the styled-semantics test; an app's set-and-clear, then Reactor's image of that kind | deviation 13 | M24, M25, M26 |
+| I3 Apple read timing | `Characterize_A11y_I3_InWindowButton`: False in the window before layout | deviation 15 | — (device characterization; the stub port's `Windowed`) |
+| R12, found by test 12 | the layout kind's cleared hint kept its synthesized label (Mac) | deviation 16 | M46 |
+| 1 FlowBench flips | the re-arrange counts `rearrangeChecks`, required > 0 (`InvalidateLayouts` forces it) | — | M4 (the flips leg) |
+| 2 flow counts | `Flow_Layouts`' counts (deviation 10) | — | D9, D10, D11 |
+| 3 FD7 at head | D9, D10 at `cbd615dc`; the arrange-only case | — | D9, D10, D11 |
+| 4 call sites | `host.Render` on each registry and a page; `ReactorCell` bind and connect | the cell hook guarded by `Handler` | M30–M35, M43 |
+| 5 walk gaps | a node with no attribute over a stale child; a recording alignment handler | the redundant Shell branch removed (deviation 17) | M36, M38 |
+| 6 unconditional sweep | `clears = false` survived the `IsManaged` guard | the guard removed | M44 |
+| 7 reconnect oracle | a second native with another intrinsic | — | M40 |
+| 8 AX7 ghost reconnect | a real ghost's new native; `Flow_Ghosts`' reconnect on device | — | M41 |
+| 9 positive controls | `Flow_Walk`, `Lifecycle_RTL`: reads non-empty and on the expected side; the late read includes a newly realized row | — | — |
+| 10 `Host_Tree` | run.sh runs `host-tree-check.py` on a `HOST-TREE` line and fails on its exit; AX3 (an image's AutomationId never a name) | — | — |
+| 11 geometry | clear back to fresh (the set read the positive control), z-index lowered, a tap on the clipped-away half still hits | — | — |
+| 12 semantics kinds | layout and entry kinds; set → update → clear | R12 | M46 |
+| 13 inclusion | a reconnect still hidden, `ReuseItemTrees` rebinds across kinds, a child under `ExcludedWithChildren`, a style after `AccessibilityHidden` | — | — |
+| 14 census | the Controls declaration-only test; both registries named | — | M42 |
+| 15 delegate chain | Android's fresh read contains `collection` and `click` | — | — |
+| `.Semantics` overwrites | the both-orders test | merge (§4.12.2) | M29 |
+| attached properties unset | a headless test pins `AutomationProperties` unset | README | — |
+| README, spec text | the grouping snippet (`ReadmeFlowSnippetTests`), `.Set` and ref lifetimes, `.Set(FlowDirection)` unrepaired, the Tabs/Flyout claim limited to `NavigationStack`, deviations 4, 5, 12; "half"; spec 068's 4e line | — | — |
+| shipping gate | an RTL page, `.AccessibilityHidden()`, `.ExcludedWithChildren()`, `CFBundleLocalizations` en/ar/he; then a named positive control for the hidden check, which passed with nothing written (`1709235e`), and the headless consumer's missing namespace (`7f95ce78`) | — | G1 (§4.12.4) |
+| security | run.sh's trap set before `set-app-locales`, the prior locales restored; Android dumps only with `REACTOR_HOST_A11Y_DUMP=1`, in `/data/local/tmp`, removed after the pull; `_AXSSetAutomationEnabled` persists, so the first enable saves it and the runner restores it at the end. The carousel fixtures' own enable bypassed the save (found resuming the round): with a carousel fixture before an A11y one, the iPhone's `com.apple.Accessibility AutomationEnabled` went 0 → 1 across a run (red, which is also the persistence proof), and 0 → 0 once both enables share the save (`0bc101d7`) | the carousel's enable through `A11yPlatform` | — |
+| alternatives | `MapperWraps` (deviation 17); one `States` lookup; the arrange through `Visit`; one page table; the cell hook only with a handler; the FlowBench scroll leg | — | M45, M4, M19 |
+
+Decided otherwise, or deferred:
+
+- **A heading going away alone isn't a clear.** The finding suggested it as an example; MAUI promotes only on a non-blank
+  description or hint, so by the finding's own rule it doesn't demote, and the sweep pins both.
+- **A blank name is stored as none** rather than matching UIKit's hidden-empty-label quirk: an empty
+  `accessibilityLabel` hides a `UILabel` and no explicit flag restores its computed default (deviation 14).
+- **Tabs and Flyout under RTL** weren't characterized; the README claims only `NavigationStack`.
+- **The disagreement remap** wasn't built (deviation 12).
+- **The iPad simulator's `AutomationEnabled`** was 1 before the runner saved it (an earlier run's); it was left as found.
+- **D3 and D6** still survive on device, for the reasons above; their oracles are headless (M14, M19, M20).
+- **The locale fix's mutant.** The arrange-only case writes the opposite of what the inherited tree resolved to; under a
+  left-to-right locale that is the same write as before, so D10 and D11 (killed by it at `cbd615dc`) weren't run again.
+- **The shipping gate's XAML consumer on iOS, its published runs, and the C# consumer's published iOS run** weren't
+  run in this round: the §4 page is only in the C# consumer, which ran Debug on Mac Catalyst and the iPhone, NativeAOT
+  on Mac Catalyst and trimmed on Android; the XAML consumer ran Debug on Mac Catalyst.
+
+**The verification round** (on `e8f97bc7`). Both reviewers confirmed I1–I3 fixed and found the same hole left in I2's
+"provably clean": a native whose history the seam doesn't know read as clean. Fixed in `591e4508` (deviation 18),
+each case red first:
+
+| Finding | Red at `e8f97bc7` | Mutants |
+|---|---|---|
+| An unknown history is not clean (high, reproduced) | an app's label described before the install, cleared after it: its kind learned the promoted flags, and a Reactor label of that kind, described and cleared, ended promoted | M48, M49; D12 |
+| `AutomationProperties` keys count as touched (medium) | a styled `ExcludedWithChildren`, then `.IsInAccessibleTree(true)`: the kind learned the hidden flags, mapped through the wrap, outside it, and with the style set then removed (3 cases) | M50–M53 |
+
+Headless: `Reactor.Maui.Tests` 2,144 (6 new: the two regressions, the probe on a real `ViewHandler`, the wrap on a
+mapper), `Reactor.Maui.Engine.Tests` 80, all passing; Release 0 warnings, 0 errors at `591e4508`. Device mutant **D12**
+(the probe never reads a connect, so every native is unknown): killed on Android (`Semantics_Readback`,
+`Inclusion_Readback`, `Inclusion_DelegateChain` on both registries, 6 of 6 red; unmutated 6/6), which also shows the
+`UnsafeAccessor` binds on the device's runtime; it survives on Mac Catalyst (6/6), where the documented defaults already
+equal the gate kinds' intrinsics, so the headless M48 and M49 are its oracles there.
+
+Full suites at `591e4508` (Android with `REACTOR_HOST_A11Y_DUMP=1`):
+
+| Device | Passed | Skipped | Failed | Host tree |
+|---|---|---|---|---|
+| Mac Catalyst | 311 | 32 | 1 | — |
+| Android emulator-5560 | 319 | 24 | 1 | uiautomator: 22/22 |
+
+Both failures are timing fixtures outside 4d-3, run while the machine's load average stood at 150–230 (other
+sessions' builds). Mac Catalyst's `Characterize_FlyoutPage_LayoutBehaviors` (4b) sampled the flyout mid-animation
+(`animating [UIView[position]]`); run alone 2 of 3, then interleaved with the pre-fix commit `e8f97bc7`: 4/4 at each.
+Android's `CarouselView_Fling` (a known flake, §2.18.5) saw no deceleration frames after the lift; interleaved,
+16/16 at the head and 15/16 at `e8f97bc7`. No mechanism connects either to the change (a history entry per native and
+two `IsSet` reads per `AutomationProperties` mapping).
+
+**The probe's bind failures** (the second verification, on `8b073ac9`; medium, both reviewers, reproduced). The
+accessor's fallback caught only `MissingMethodException`, but CoreCLR resolves an `UnsafeAccessorType` at the first
+call and throws `TypeLoadException` for a moved or renamed type and `FileNotFoundException` for a missing assembly,
+which escaped on every `Semantics` mapping. `f0f0ad32` binds the accessor once, lazily, through `ConnectProbe`, and
+any bind failure (deviation 18's list) makes it unavailable for good. Red first: the probe's shape against a missing
+type and a missing assembly threw those two exceptions (a missing method was already caught); green, all three read
+unknown, set `Unavailable` and don't throw, beside a positive control that binds the real member. M54–M57 killed.
+Headless 2,147 and 80, all passing; Release 0 warnings, 0 errors at `f0f0ad32`; Android's D12 fixtures
+(`Semantics_Readback`, `Inclusion_*`) 6/6 at `f0f0ad32`, so the eager bind still binds on the device.
+
+**The mount leg after the per-native history** (the review asked whether a `ConditionalWeakTable` entry per native at
+its connect stays inside tolerance): `paired.py maccatalyst --baseline` against the 4d-2 head `0d3f78cc`, candidate
+`f0f0ad32`, the protocol of §4.12.6 (9 rotated quadruplets B/C/B2/X, both registries, four scenarios). The gate passes
+in this one run (candidate, B vs B, and X failing adequately on every reachable metric), so rule 1 needs no second:
+
+| Metric | C vs B | T | Run 2 at `6939cd94` |
+|---|---|---|---|
+| `Mount/controls/render` | +1.4% | 3.0% | +0.8% |
+| `Mount/controls/layout` | +1.4% | 3.0% | +0.2% |
+| `Mount/controls/alloc` | +0.0% | 3.0% | +0.0% |
+| `Mount/direct/render` | +2.4% | 3.0% | +1.2% |
+| `Mount/direct/layout` | +0.9% | 3.0% | +0.2% |
+| `Mount/direct/alloc` | +0.1% | 3.0% | +0.1% |
+
+The direct registry's mount render moved up about a point, still inside T; every other metric of the run passes too
+(largest `UpdateAll/controls/layout` +1.6% against 3.6%). The machine was shared with other sessions' builds when the
+run started (load average 335, falling to 6 by its second half).
+
+**CI on `911b424f`** (MAUI workflow run 47175880918; WinUI green after two known flakes were rerun):
+
+- **Mac Catalyst, `Flow_Ghosts [controls|direct]`: "no IView found on screen".** GitHub's macOS runner has Reduce
+  Motion on (§3, 4d-2), so an exit finishes at once and the ghost is gone before the fixture reads it. Reproduced on the
+  iPhone simulator with Reduce Motion turned on for the run (4 of 4 red, with A10's on-demand ghosts). Both now go
+  through 4d-2's `Motion` gate (MAUI's ticker; `SkipException` naming the setting), `eb2246f3`: with Reduce Motion on,
+  4 skipped; with it off (restored to the simulator's 0) 4/4, Mac Catalyst 4/4. No other 4d-3 fixture needs a ghost or
+  motion (the scan covered every device-test file 4d-3 changed: only these two declare a transition or an animation).
+- **iOS, `CollectionView_SelectionInItems_Recycling [direct]` (no cell showed two items) and `Border_Geometry
+  [controls]` (timed out after 30 s)**, both from before 4d-3 (4c-2, 4c-3a). On the iPhone simulator, interleaved
+  with the 4d-2 head `0d3f78cc`: 10 runs of the pair alone, 0 failures at `911b424f` and 0 at `0d3f78cc`; 5 runs in
+  suite context (`CollectionView_`, `SwipeView_`, `Border_`, `ContentView_`, 36 fixtures), 0 and 0. The rates are equal,
+  and none of 4d-3's paths acts on them: neither fixture declares a direction, so FD4's cell hook returns after one
+  read of the list's attribute and the walk never runs; `Border_Geometry [controls]` has no direct layout, so FD7 (the
+  arrange check and the connect repair) never runs; neither changes a z-index. They are recorded as pre-existing CI
+  flakes of the slower runner (the same job's history has the collection fixtures' others, e.g.
+  `CollectionView_RefsInItemComponents_FollowTheirCells`, before 4d-3).
+
+#### 4.12.8 Open items
+
+1. **The Mac Catalyst teardown race** (deviation 9): a list unmounted on Mac Catalyst can have a cell's content laid
+   out after the cell's managed peer is queued for finalization. It reproduced only under the gate fixture's timing,
+   with 4d-3's code disabled; whether apps hit it, and whether Reactor's cell retirement (spec 070) or MAUI should
+   change, is for a follow-up with a deterministic repro.
+2. **An app handler that owns the `Semantics` key** and was created before the first root isn't covered by the seam
+   (deviation 1); the README's escape-hatch note covers writes that bypass the mapping.
+3. §4.10's items 2–8 stand.
+4. **The connect probe reads a MAUI internal** (`IsConnectingHandler`, deviation 18). If a later MAUI renames or moves
+   it (the method, its type or its assembly), the probe binds as unavailable without throwing, every native reads
+   unknown, and Android's cleared labels fall back to the documented defaults (D12's failures); the headless probe test
+   (M49) fails first on a MAUI update. A public connect signal in MAUI would remove it.
