@@ -453,7 +453,8 @@ public static partial class Fixtures
         var events = new List<string>();
         try
         {
-            var target = new CLabel { Text = "pinch", AutomationId = "reactor-pinch-target", WidthRequest = 240, HeightRequest = 240, BackgroundColor = MColors.LightBlue, HorizontalOptions = LayoutOptions.Center, VerticalOptions = LayoutOptions.Center };
+            // Tall enough for Android's minimum scaling span (27 mm, ScaleGestureDetector) with both fingers on the view.
+            var target = new CLabel { Text = "pinch", AutomationId = "reactor-pinch-target", WidthRequest = 240, HeightRequest = DeviceInfo.Platform == DevicePlatform.Android ? 560 : 240, BackgroundColor = MColors.LightBlue, HorizontalOptions = LayoutOptions.Center, VerticalOptions = LayoutOptions.Center };
             var product = 1.0;
             var pinch = new PinchGestureRecognizer();
             pinch.PinchUpdated += (_, e) =>
@@ -472,18 +473,19 @@ public static partial class Fixtures
             {
                 events.Clear();
                 string how;
-                if (DeviceInfo.Platform == DevicePlatform.Android) how = await DesktopPlatform.AndroidPinch(c.Window, center, from, to);
+                if (DeviceInfo.Platform == DevicePlatform.Android) how = await DesktopPlatform.AndroidPinch(c.Window, center, from, to, 30, 16, vertical: true);
                 else if (DeviceInfo.Platform == DevicePlatform.iOS)
                     how = DesktopPlatform.HostPinch(to / from, to > from ? 1.5 : -1.5) ? $"xcuitest pinch scale {to / from:0.##}" : "no host driver";
                 else how = await DesktopPlatform.AppleDriveRecognizers(target, "pinch");
                 await DeskQuiet(events, 800, 10000);
                 log.Add($"{name} (view Scale {target.Scale}): {how}\n      → {DeskTake(events)}");
             }
-            await Pinch("spread ×2", 100, 200);
-            await Pinch("close ×0.5", 200, 100);
+            await Pinch("spread ×2", 240, 480);
+            await Pinch("close ×0.5", 480, 240);
+            await Pinch("spread ×2 again", 240, 480);
             target.Scale = 2;
             await c.Settle(300);
-            await Pinch("spread ×2 with the view's Scale 2", 100, 200);
+            await Pinch("spread ×2 with the view's Scale 2", 240, 480);
             target.Scale = 1;
         }
         finally
@@ -568,6 +570,9 @@ public static partial class Fixtures
                     ? DesktopPlatform.HostDragAndDrop(source, sc, to, 2500) ? "adb input draganddrop 2500 ms" : "no host"
                     : DesktopPlatform.HostLongDrag(source, sc, to, 1200, 900) ? "xcuitest press 1200 ms, drag 900 ms" : "no host driver";
                 await DeskQuiet(events, 1500, 15000);
+                // A session still running when the tree unmounts crashes MAUI's iOS delegate (I4 finding): wait for its end.
+                var ending = System.Diagnostics.Stopwatch.StartNew();
+                while (events.Count > 0 && !events.Any(e => e.StartsWith("DropCompleted", StringComparison.Ordinal)) && ending.ElapsedMilliseconds < 15000) await Task.Delay(100);
                 log.Add($"drag {name}: {how}\n      → {DeskTake(events)}");
             }
         }
@@ -849,6 +854,12 @@ public static partial class Fixtures
             ((MenuFlyoutItem)custom[1]).IsEnabled = false;
             custom.Add(Item("Reactor Added", KeyboardAcceleratorModifiers.Cmd, "B"));
             await c.Settle(1500);
+            if (DesktopPlatform.IsPad)
+            {
+                // UIKit rebuilds the iPad's menu lazily, when it is next needed: a key command asks for it.
+                await Do("key ⌘B (the added item's accelerator)", async () => DesktopPlatform.HostKey("b", 1 << 4) ? "host key" : "no host");
+                await Do("key ⌃⇧J", async () => DesktopPlatform.HostKey("j", (1 << 2) | (1 << 1)) ? "host key" : "no host");
+            }
             ReadMenus("after rename, disable and add");
 #if IOS || MACCATALYST
             UIKit.UIMenuSystem.MainSystem.SetNeedsRebuild();
@@ -880,6 +891,11 @@ public static partial class Fixtures
                 ReadMenus($"prototype: the page's items replaced by fresh instances{round}");
                 if (DeviceInfo.Platform == DevicePlatform.MacCatalyst)
                     await Do($"perform Reactor > Reactor Gamma{round}", () => Task.FromResult(DesktopPlatform.MacPerformMenuItem("Reactor", "Reactor Gamma" + round)));
+                if (DesktopPlatform.IsPad)
+                {
+                    await Do($"key ⌘K{round}", async () => DesktopPlatform.HostKey("k", 1 << 4) ? "host key" : "no host");
+                    ReadMenus($"after the key{round}");
+                }
             }
             if (DeviceInfo.Platform == DevicePlatform.MacCatalyst)
                 Check(log.Any(l => l.Contains("Reactor Alpha")), "the AppKit main menu lists the page's items (positive control)");
@@ -1040,6 +1056,7 @@ public static partial class Fixtures
                     if (how is "none" or "failed") break;
                     await c.Settle(DeviceInfo.Platform == DevicePlatform.MacCatalyst ? 250 : 900);
                     var editorTabs = ((ed as IEditor)?.Text ?? "").Count(ch => ch == '\t');
+                    Note($"  [{name}] key {i + 1}: {DesktopPlatform.Focused(c.Window, all)}");
                     seq.Add($"{(i >= tabs ? "⇧Tab" : "Tab")}→{DesktopPlatform.Focused(c.Window, all)}{(keyed.Count > 0 ? $" (command {string.Join(",", keyed)})" : "")}{(editorTabs > tabsBefore ? " (the editor inserted a tab)" : "")}");
                     tabsBefore = editorTabs;
                 }
@@ -1063,8 +1080,11 @@ public static partial class Fixtures
             natives[2].Focusable = false;
             await Sequence("prototype: and e3 not focusable", 3, 0);
             natives[2].Focusable = true;
+            // Two views naming the same next view (e2 and e3 both → e4) hung the app on the Tab from e4 (an ANR, android2 run):
+            // the chain keeps one predecessor per view.
+            natives[2].NextFocusForwardId = Android.Views.View.NoId;
             natives[1].NextFocusForwardId = natives[3].Id;
-            await Sequence("prototype: e2's next skips e3 (e3 still focusable)", 3, 0);
+            await Sequence("prototype: e1→e2→e4, e3 still focusable with no next", 3, 0);
 #elif IOS || MACCATALYST
             var page = (Page)c.Window.Page!;
             var undoTab = DesktopPlatform.AppleAddTabCommand(page, shift: false, priority: true);

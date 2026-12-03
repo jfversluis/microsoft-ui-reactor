@@ -149,7 +149,7 @@ public static class DesktopPlatform
         {
             var (x, y, _) = DecorPoint(window, p);
             using var e = Android.Views.MotionEvent.Obtain(t0, t, action, x, y, 0)!;
-            e.Source = Android.Views.InputSourceType.Mouse;
+            e.SetSource(Android.Views.InputSourceType.Mouse);
             decor.DispatchGenericMotionEvent(e);
         }
         var t = t0;
@@ -196,7 +196,7 @@ public static class DesktopPlatform
     /// A two-finger pinch in process (Android): DOWN, POINTER_DOWN, moves spreading or closing the fingers about
     /// <paramref name="center"/>, POINTER_UP, UP, dispatched to the decor view; ScaleGestureDetector sees them as touches.
     /// </summary>
-    public static async Task<string> AndroidPinch(Window window, Point center, double startSpan, double endSpan, int steps = 10, int stepMs = 16)
+    public static async Task<string> AndroidPinch(Window window, Point center, double startSpan, double endSpan, int steps = 10, int stepMs = 16, bool vertical = false)
     {
 #if ANDROID
         var decor = Decor(window);
@@ -210,11 +210,17 @@ public static class DesktopPlatform
         Android.Views.MotionEvent.PointerCoords[] Coords(double span)
         {
             var half = (float)(span * d / 2);
-            return
-            [
-                new Android.Views.MotionEvent.PointerCoords { X = cx - half, Y = cy, Pressure = 1, Size = 1 },
-                new Android.Views.MotionEvent.PointerCoords { X = cx + half, Y = cy, Pressure = 1, Size = 1 },
-            ];
+            return vertical
+                ?
+                [
+                    new Android.Views.MotionEvent.PointerCoords { X = cx, Y = cy - half, Pressure = 1, Size = 1 },
+                    new Android.Views.MotionEvent.PointerCoords { X = cx, Y = cy + half, Pressure = 1, Size = 1 },
+                ]
+                :
+                [
+                    new Android.Views.MotionEvent.PointerCoords { X = cx - half, Y = cy, Pressure = 1, Size = 1 },
+                    new Android.Views.MotionEvent.PointerCoords { X = cx + half, Y = cy, Pressure = 1, Size = 1 },
+                ];
         }
         void Send(int action, int count, long t, double span)
         {
@@ -236,7 +242,7 @@ public static class DesktopPlatform
         t += 10;
         Send((int)Android.Views.MotionEventActions.Up, 1, t, endSpan);
         await Task.Delay(50);
-        return $"android two-finger touch events (in process), span {startSpan:0} → {endSpan:0}";
+        return $"android two-finger touch events (in process), {(vertical ? "vertical" : "horizontal")} span {startSpan:0} → {endSpan:0} in {steps} steps";
 #else
         await Task.CompletedTask;
         return "n/a";
