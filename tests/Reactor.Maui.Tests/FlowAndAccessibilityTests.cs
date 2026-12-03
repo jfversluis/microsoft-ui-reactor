@@ -68,6 +68,11 @@ internal sealed class RecordingInclusionPort : IInclusionPort
 
     public void UnwindSemanticDelegate(object native) => Log.Add("unwind");
 
+    /// <summary>Natives MAUI demotes itself (iOS's promoted layouts).</summary>
+    public HashSet<object> SelfDemoting { get; } = new(ReferenceEqualityComparer.Instance);
+
+    public bool DemotesItself(IView view, object native) => SelfDemoting.Contains(native);
+
     public void ApplyDeclared(object native, bool? inTree, bool? excluded)
     {
         Log.Add("declared");
@@ -142,6 +147,10 @@ public sealed class FlowAndAccessibilityTests : IDisposable
         Assert.Equal(("n", "h", SemanticHeadingLevel.Level1), Fields(Label("x").Semantics(hint: "h").AutomationName("n").HeadingLevel(SemanticHeadingLevel.Level1)));
         // A field it is given replaces the alias's.
         Assert.Equal(("d", null, null), Fields(Label("x").AutomationName("n").Semantics("d")));
+        // A blank name or hint is none, given through either form; a blank given to .Semantics clears an alias's.
+        Assert.Equal((null, null, null), Fields(Label("x").Semantics("", " ")));
+        Assert.Equal((null, null, null), Fields(Label("x").AutomationName(" ").HelpText("")));
+        Assert.Equal((null, "h", null), Fields(Label("x").AutomationName("n").HelpText("h").Semantics("")));
     }
 
     // ── FD2, FD3: the value on both registries ─────────────────────────────
@@ -625,6 +634,31 @@ public sealed class FlowAndAccessibilityTests : IDisposable
         // so its native isn't read as clean: the intrinsic comes from the documented default here (I2).
         host.Render(Label("x").Semantics("D").AccessibilityHidden());
         Assert.Equal(["default", "intrinsic", "unwind", "maui", "declared"], _inclusion.Log);
+    }
+
+    [Fact]
+    public void ANativeMauiDemotesItself_TakesLayerOneAfterMausMapping_WhenNothingPromotes()
+    {
+        var host = Controls().Render(VStack(Label("a")).Semantics(hint: "H"));
+        var layout = host.View<Microsoft.Maui.Controls.VerticalStackLayout>();
+        var handler = new StubViewHandler { PlatformView = new object() };
+        ((IElement)layout).Handler = handler;
+        handler.OnUpdateValue = p => { if (IsSemanticKey(p)) MapSemantics(handler, layout); };
+        _inclusion.SelfDemoting.Add(handler.PlatformView!);
+        List<string> Steps() => [.. _inclusion.Log.Where(e => e != "default")];
+        _inclusion.Log.Clear();
+        // The clear promotes nothing: MAUI demotes the promoted layout itself, then layer 1.
+        host.Render(VStack(Label("a")));
+        Assert.Equal(["unwind", "maui", "intrinsic", "declared"], Steps());
+        // A pass that promotes keeps layer 1 first (positive control).
+        _inclusion.Log.Clear();
+        host.Render(VStack(Label("a")).Semantics("D"));
+        Assert.Equal(["intrinsic", "unwind", "maui", "declared"], Steps());
+        // A blank description from outside Reactor promotes nothing either (MAUI's rule).
+        host.Render(VStack(Label("a")));
+        _inclusion.Log.Clear();
+        SemanticProperties.SetDescription(layout, " ");
+        Assert.Equal(["unwind", "maui", "intrinsic", "declared"], Steps());
     }
 
     [Fact]

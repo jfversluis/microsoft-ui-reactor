@@ -72,6 +72,20 @@ public static class A11yPlatform
 #endif
     }
 
+    /// <summary>Writes a view's native attribute alone (Apple), as an app's ref could: no MAUI mapping, no propagation.</summary>
+    public static void WriteNativeDirection(IView view, FlowDirection direction)
+    {
+#if IOS || MACCATALYST
+        if (Native(view) is UIKit.UIView v)
+            v.SemanticContentAttribute = direction switch
+            {
+                FlowDirection.RightToLeft => UIKit.UISemanticContentAttribute.ForceRightToLeft,
+                FlowDirection.LeftToRight => UIKit.UISemanticContentAttribute.ForceLeftToRight,
+                _ => UIKit.UISemanticContentAttribute.Unspecified,
+            };
+#endif
+    }
+
     /// <summary>Emulates MAUI's own FlowDirection mapping for an explicit direction on a view whose IView can't declare one (a direct view today).</summary>
     public static void PrototypeDirection(IView view, FlowDirection direction)
     {
@@ -188,11 +202,29 @@ public static class A11yPlatform
     [DllImport("/usr/lib/libobjc.dylib", EntryPoint = "objc_msgSend")]
     private static extern void SendTranslation(IntPtr receiver, IntPtr selector, CoreGraphics.CGPoint translation, IntPtr view);
 
-    /// <summary>Loads UIKit's accessibility runtime, as UI test frameworks do (spec 070 §5's carousel fixtures).</summary>
+    [DllImport("/usr/lib/libAccessibility.dylib", EntryPoint = "_AXSAutomationEnabled")]
+    private static extern int AutomationEnabled();
+
+    private static int? s_priorAutomation;
+
+    /// <summary>
+    /// Loads UIKit's accessibility runtime, as UI test frameworks do (spec 070 §5's carousel fixtures). The switch is a
+    /// persisted preference (<c>com.apple.Accessibility AutomationEnabled</c>; a simulator keeps it across launches,
+    /// checked on the iPad: 1 after a run), so its prior value is saved here and put back when the run ends.
+    /// </summary>
     public static async Task EnableAccessibilityRuntime()
     {
+        s_priorAutomation ??= AutomationEnabled();
         SetAutomationEnabled(1);
         await Task.Delay(500);
+    }
+
+    /// <summary>Puts the automation switch back to what it was before the run's first enable.</summary>
+    public static void RestoreAccessibilityRuntime()
+    {
+        if (s_priorAutomation is not { } prior) return;
+        SetAutomationEnabled(prior);
+        s_priorAutomation = null;
     }
 #elif ANDROID
     // The node's own name (what TalkBack reads: MAUI's delegate drops a content description equal to the
@@ -217,8 +249,12 @@ public static class A11yPlatform
     }
 
     public static Task EnableAccessibilityRuntime() => Task.CompletedTask;
+
+    public static void RestoreAccessibilityRuntime() { }
 #else
     public static Task EnableAccessibilityRuntime() => Task.CompletedTask;
+
+    public static void RestoreAccessibilityRuntime() { }
 #endif
 
     // ── Inclusion layers (spec 071 §4 review R1) ───────────────────────────

@@ -33,7 +33,7 @@ public sealed class ReadmeFlowSnippetTests
         Action<bool> setDone = _ => { };
         var task = new { Title = title };
         var image = Image(chart).AccessibilityHidden();
-        var row = HStack(CheckBox(done, setDone), Label(task.Title))
+        var row = CheckBox(done, setDone)
             .IsInAccessibleTree(true).AutomationName(task.Title);
         Assert.False(image.Modifiers!.IsInAccessibleTree);
         Assert.Equal((true, "Write the spec"), (row.Modifiers!.IsInAccessibleTree, row.Modifiers.SemanticDescription));

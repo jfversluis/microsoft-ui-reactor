@@ -37,17 +37,21 @@ public static partial class Fixtures
     /// layout and a label whose <c>.AutomationName</c> is set and then cleared. The dumps are saved by the host; each is
     /// logged as <c>HOST-TREE &lt;registry&gt; &lt;state&gt; &lt;id&gt;</c> for the host-side check
     /// (<c>host-tree-check.py</c>), which asserts the plain text present (the positive control), the hidden text and the
-    /// excluded child absent, and the name present before the clear and gone after it.
+    /// excluded child absent, the name present before the clear and gone after it, and an image with only an AutomationId
+    /// never announced by it (AX3).
     /// </summary>
     private static async Task HostTree(FixtureContext c, ElementHandlerRegistry registry, string name)
     {
-        if (!OperatingSystem.IsAndroid() && !A11yPlatform.HostGestures)
-            throw new SkipException("needs the host's tree: run.sh on Android, or host-gestures.py with REACTOR_HOST_GESTURES=1 on an iOS simulator");
+        var hosted = OperatingSystem.IsAndroid() ? Environment.GetEnvironmentVariable("REACTOR_HOST_A11Y_DUMP") == "1" : A11yPlatform.HostGestures;
+        if (!hosted)
+            throw new SkipException("needs the host's tree: REACTOR_HOST_A11Y_DUMP=1 on Android, or host-gestures.py with REACTOR_HOST_GESTURES=1 on an iOS simulator");
         Element Tree(string? automationName) => VStack(8,
             Label("ht plain text").AutomationId("ht-plain"),
             Label("ht hidden text").AccessibilityHidden().AutomationId("ht-hidden"),
             VStack(Label("ht excluded child")).ExcludedWithChildren().AutomationId("ht-excluded"),
-            Label("ht cleared text").AutomationName(automationName).AutomationId("ht-cleared")).Padding(20).AutomationId("ht-root");
+            Label("ht cleared text").AutomationName(automationName).AutomationId("ht-cleared"),
+            // AX3: an image with only an AutomationId: the id identifies it, it is never its announced name.
+            Image(A11yImageSource()).Size(24, 24).AutomationId("ht-image")).Padding(20).AutomationId("ht-root");
         try
         {
             await A11yPlatform.EnableAccessibilityRuntime();
@@ -163,12 +167,91 @@ public static partial class Fixtures
             var toLtr = FlowState(c);
             log.Add("explicit LTR: " + toLtr);
             Check(toLtr == explicitLtr, $"an explicit LTR equals a fresh explicit-LTR mount:\n  updated {toLtr}\n  fresh   {explicitLtr}");
+
+            if (FlowRepair.Port.Repairs) await FlowCounts(c, registry, log);
         }
         finally
         {
+            DirectView.MeasureInvalidated = null;
             A11yDump("Flow_Layouts", log);
             c.Unmount();
         }
+    }
+
+    /// <summary>
+    /// Gate premise 2's counts (Apple platforms, where Reactor repairs): a fresh RTL mount repairs the anchored label at its
+    /// connect and nothing at arrange; a flip writes and invalidates (the positive control); a forced re-arrange with nothing
+    /// changed runs the arrange check, writes nothing and invalidates nothing; and a change only the arrange repair can fix
+    /// (the layout's native attribute written outside Reactor and MAUI, as a ref could, the anchored view in the window).
+    /// </summary>
+    private static async Task FlowCounts(FixtureContext c, ElementHandlerRegistry registry, List<string> log)
+    {
+        var (connect0, arrange0) = (FlowRepair.ConnectRepairs, FlowRepair.ArrangeRepairs);
+        await FreshFlow(c, registry, FlowDirection.RightToLeft);
+        var direct = c.TryFind<IView>(v => v.AutomationId == "root") is DirectView;
+        var (mountConnect, mountArrange) = (FlowRepair.ConnectRepairs - connect0, FlowRepair.ArrangeRepairs - arrange0);
+        log.Add($"counts: RTL mount: connect repairs {mountConnect}, arrange repairs {mountArrange}");
+        if (direct)
+        {
+            Check(mountConnect > 0, $"the anchored label is repaired at its connect (positive control): {mountConnect}");
+            Check(mountArrange == 0, $"a fresh mount leaves the arrange nothing to repair: {mountArrange}");
+        }
+
+        var invalidations = 0;
+        DirectView.MeasureInvalidated = _ => invalidations++;
+        var writes0 = FlowRepair.Writes;
+        // RTL → inherit: MAUI leaves the views stale on both registries, so the walk writes (the positive control).
+        c.Render(GateFlowTree(null));
+        await c.Drain();
+        await c.Settle(400);
+        var (flipWrites, flipInvalidations) = (FlowRepair.Writes - writes0, invalidations);
+        var (writes1, checks1, repairs1) = (FlowRepair.Writes, FlowRepair.ArrangeChecks, FlowRepair.ArrangeRepairs);
+        var root = c.ById<IView>("root");
+        InvalidateLayouts(root);
+        invalidations = 0;
+        await c.Settle(400);
+        var (rearrangeWrites, rearrangeChecks, rearrangeInvalidations) = (FlowRepair.Writes - writes1, FlowRepair.ArrangeChecks - checks1, invalidations);
+        log.Add($"counts: flip writes {flipWrites}, invalidations {flipInvalidations}; forced re-arrange writes {rearrangeWrites}, checks {rearrangeChecks}, repairs {FlowRepair.ArrangeRepairs - repairs1}, invalidations {rearrangeInvalidations}");
+        Check(flipWrites > 0 && (!direct || flipInvalidations > 0), $"a flip writes and invalidates (positive control): {flipWrites}, {flipInvalidations}");
+        Check(rearrangeWrites == 0 && rearrangeInvalidations == 0, $"an unchanged re-arrange writes nothing and invalidates nothing: {rearrangeWrites}, {rearrangeInvalidations}");
+        if (direct) Check(rearrangeChecks > 0, $"the re-arrange ran the arrange check (positive control): {rearrangeChecks}");
+        DirectView.MeasureInvalidated = null;
+
+        if (!direct) return;
+        // Only the arrange repair can fix this: no declared change (no walk), and the anchored label is already in the window.
+        var xl = c.ById<IView>("xl");
+        A11yPlatform.WriteNativeDirection(root, FlowDirection.RightToLeft);
+        var before = A11yPlatform.Direction(xl);
+        Check(A11yPlatform.IsRtl(xl) == false, $"the anchored label is still left to right after the outside write (positive control): {before}");
+        var arrange2 = FlowRepair.ArrangeRepairs;
+        root.InvalidateMeasure();
+        await c.Settle(400);
+        log.Add($"counts: the root's attribute written outside Reactor: xl {before} → {A11yPlatform.Direction(xl)}, arrange repairs {FlowRepair.ArrangeRepairs - arrange2}");
+        Check(A11yPlatform.IsRtl(xl) == true && FlowRepair.ArrangeRepairs - arrange2 > 0, $"the next arrange repairs it: {A11yPlatform.Direction(xl)}, {FlowRepair.ArrangeRepairs - arrange2}");
+    }
+
+    private static void InvalidateLayouts(IView view)
+    {
+        if (view is Microsoft.Maui.ILayout) view.InvalidateMeasure();
+        if (view is IVisualTreeElement visual)
+            foreach (var child in visual.GetVisualChildren())
+                if (child is IView v) InvalidateLayouts(v);
+    }
+
+    /// <summary>Every on-screen row read, and all on <paramref name="side"/>: a read with no rows proves nothing.</summary>
+    private static void CheckSides(string sides, string side, string what) =>
+        Check(sides.StartsWith(side + " ×", StringComparison.Ordinal) && !sides.Contains(',', StringComparison.Ordinal), $"{what}: every on-screen row reads {side}, and there is one: {sides}");
+
+    /// <summary>
+    /// The numbers of the rows inside the list's viewport ("row 17" → 17): a list keeps prefetched and spare cells in the
+    /// window beyond its bounds, so being in the window isn't being shown.
+    /// </summary>
+    private static HashSet<int> CellRows(FixtureContext c)
+    {
+        var viewport = Platform.WindowFrame(c.Find<Microsoft.Maui.Controls.CollectionView>());
+        return [.. c.FindAll<IView>(v => v is ILabel l && l.Text?.StartsWith("row ", StringComparison.Ordinal) == true && v.Handler is not null && OnScreen(v)
+                && Platform.WindowFrame(v) is var f && f.Bottom > viewport.Top + 1 && f.Top < viewport.Bottom - 1)
+            .Select(v => int.Parse(((ILabel)v).Text![4..], System.Globalization.CultureInfo.InvariantCulture))];
     }
 
     private static string CellSides(FixtureContext c)
@@ -226,7 +309,7 @@ public static partial class Fixtures
             await c.Settle(500);
             var freshRtl = CellSides(c);
             log.Add("fresh RTL: " + freshRtl);
-            Check(freshRtl.StartsWith("right", StringComparison.Ordinal) && !freshRtl.Contains("left", StringComparison.Ordinal), $"a fresh RTL list's cells are right-aligned (positive control): {freshRtl}");
+            CheckSides(freshRtl, "right", "a fresh RTL list (positive control)");
 
             c.Unmount(keepWindowPage: true);
             c.Show(Tree(null), registry);
@@ -237,26 +320,32 @@ public static partial class Fixtures
             await c.Settle(500);
             var flipped = CellSides(c);
             log.Add("flipped to RTL: " + flipped);
-            Check(!flipped.Contains("left", StringComparison.Ordinal), $"every realized cell takes the flip: {flipped}");
+            CheckSides(flipped, "right", "every realized cell takes the flip");
+            var beforeScroll = CellRows(c);
 
             var list = c.Find<Microsoft.Maui.Controls.CollectionView>();
             list.ScrollTo(150, position: ScrollToPosition.Start, animate: false);
             await c.Settle(800);
             var late = CellSides(c);
             log.Add("scrolled to 150 under RTL (late cells): " + late);
-            Check(!late.Contains("left", StringComparison.Ordinal), $"cells realized after the flip are right-aligned: {late}");
+            CheckSides(late, "right", "cells realized after the flip");
+            var lateRows = CellRows(c);
+            Check(lateRows.Any(r => r >= 150 && !beforeScroll.Contains(r)), $"the late read includes a newly realized row: [{string.Join(",", lateRows.Order())}]");
 
             c.Render(Tree(null));
             await c.Drain();
             await c.Settle(500);
             var cleared = CellSides(c);
             log.Add("cleared: " + cleared);
-            Check(!cleared.Contains("right", StringComparison.Ordinal), $"every realized cell takes the clear: {cleared}");
+            CheckSides(cleared, "left", "every realized cell takes the clear");
+            var beforeBack = CellRows(c);
             list.ScrollTo(20, position: ScrollToPosition.Start, animate: false);
             await c.Settle(800);
             var lateCleared = CellSides(c);
             log.Add("scrolled back to 20 (late cells after the clear): " + lateCleared);
-            Check(!lateCleared.Contains("right", StringComparison.Ordinal), $"cells realized after the clear are left-aligned: {lateCleared}");
+            CheckSides(lateCleared, "left", "cells realized after the clear");
+            var backRows = CellRows(c);
+            Check(backRows.Any(r => r < 60 && !beforeBack.Contains(r)), $"the late read includes a newly realized row: [{string.Join(",", backRows.Order())}]");
         }
         finally
         {
@@ -360,6 +449,24 @@ public static partial class Fixtures
             log.Add("parent cleared during the exit: " + Sides(ids.Prepend("keep").ToArray()) + "; resolved " + Managed());
             Check(ids.All(id => A11yPlatform.IsRtl(c.ById<IView>(id)) == true), $"after the clear too: {Sides(ids)}");
             Check(controlsIds.All(ManagedRtl), $"and MAUI's resolution too: {Managed()}");
+
+            // A reconnect during the exit (AX7, FD11): the anchored Controls label leaves its layout, its handler
+            // disconnects, and it goes back: the new native keeps the frozen direction and the isolation.
+            var tapped = c.ById<IView>("g-tapped");
+            var parent = DirectLayout.VisualParentOf(tapped) is { } owner ? (IList<IView>)owner
+                : (IList<IView>)((Microsoft.Maui.Controls.Element)tapped).Parent!;
+            var index = parent.IndexOf(tapped);
+            var oldNative = A11yPlatform.Native(tapped);
+            parent.RemoveAt(index);
+            tapped.Handler?.DisconnectHandler();
+            if (tapped.Handler is not null) tapped.Handler = null;
+            parent.Insert(index, tapped);
+            await c.Settle(400);
+            var reconnected = !ReferenceEquals(oldNative, A11yPlatform.Native(tapped));
+            log.Add($"g-tapped reconnected ({(reconnected ? "new native" : "same native")}): {Sides("g-tapped")}; exposed [{string.Join(" | ", A11yPlatform.Exposed(c.ById<IView>("root")))}]");
+            Check(reconnected, "the reconnect made a new native (positive control)");
+            Check(A11yPlatform.IsRtl(tapped) == true, $"the reconnected native keeps the frozen direction: {Sides("g-tapped")}");
+            Check(!A11yPlatform.Exposed(c.ById<IView>("root")).Any(n => n.Contains("tapped", StringComparison.Ordinal)), "the reconnected native stays isolated");
             Check(!A11yPlatform.Exposed(c.ById<IView>("root")).Any(n => n.Contains("ghost", StringComparison.Ordinal) || n.Contains("flex text", StringComparison.Ordinal) || n.Contains("tapped", StringComparison.Ordinal)),
                 $"the ghost stays isolated: [{string.Join(" | ", A11yPlatform.Exposed(c.ById<IView>("root")))}]");
         }
@@ -417,7 +524,7 @@ public static partial class Fixtures
 
     // ── Accessibility ──────────────────────────────────────────────────────
 
-    private static readonly string[] SemanticKinds = ["label", "button", "image"];
+    private static readonly string[] SemanticKinds = ["label", "button", "image", "layout", "entry"];
 
     /// <summary>AX1, AX2 (gate premise 3): a view whose semantics are cleared reads back as a fresh one.</summary>
     private static async Task SemanticsReadback(FixtureContext c, ElementHandlerRegistry registry)
@@ -428,11 +535,13 @@ public static partial class Fixtures
             await A11yPlatform.EnableAccessibilityRuntime();
             foreach (var kind in SemanticKinds)
             {
-                foreach (var (name, set) in new (string, Func<ViewElement, ViewElement>)[]
+                foreach (var (name, set, update) in new (string, Func<ViewElement, ViewElement>, Func<ViewElement, ViewElement>?)[]
                 {
-                    ("all three", e => e.Semantics("D", "H", SemanticHeadingLevel.Level1)),
-                    ("a heading alone", e => e.HeadingLevel(SemanticHeadingLevel.Level2)),
-                    ("WinUI's names", e => e.AutomationName("N").HelpText("T")),
+                    ("all three", e => e.Semantics("D", "H", SemanticHeadingLevel.Level1), null),
+                    ("a heading alone", e => e.HeadingLevel(SemanticHeadingLevel.Level2), null),
+                    ("a hint alone", e => e.HelpText("T"), null),
+                    ("WinUI's names", e => e.AutomationName("N").HelpText("T"), null),
+                    ("set, updated, cleared", e => e.Semantics("D", "H", SemanticHeadingLevel.Level1), e => e.Semantics("D2", "H2", SemanticHeadingLevel.Level2)),
                 })
                 {
                     var plain = A11yInclusionSubject(kind, null);
@@ -447,6 +556,15 @@ public static partial class Fixtures
                     await c.Drain();
                     await c.Settle(250);
                     var described = A11yPlatform.Describe(subject);
+                    if (update is not null)
+                    {
+                        c.Render(VStack(8, Label("anchor"), update(plain)).Padding(20).AutomationId("root"));
+                        await c.Drain();
+                        await c.Settle(250);
+                        var updated = A11yPlatform.Describe(subject);
+                        log.Add($"{kind}, {name}: updated {updated}");
+                        Check(updated != described, $"{kind}, {name}: the update reached the platform: {updated}");
+                    }
                     c.Render(VStack(8, Label("anchor"), plain).Padding(20).AutomationId("root"));
                     await c.Drain();
                     await c.Settle(250);
@@ -528,6 +646,87 @@ public static partial class Fixtures
             SemanticProperties.SetDescription((BindableObject)ps, "late description");
             await c.Settle(250);
             Check(A11yPlatform.Exposed(pr).Any(n => n.Contains("late description", StringComparison.Ordinal)), "a late description on a plain view is exposed (positive control)");
+
+            // I1 on the device: a description dropped while a heading stays, and a blank description, read as fresh.
+            foreach (var kind in new[] { "label", "image", "button", "layout" })
+                foreach (var (name, from, to) in new (string, Func<ViewElement, ViewElement>, Func<ViewElement, ViewElement>)[]
+                {
+                    ("the description dropped, the heading kept", e => e.Semantics("D", headingLevel: SemanticHeadingLevel.Level1), e => e.HeadingLevel(SemanticHeadingLevel.Level1)),
+                    ("a blank description", e => e.Semantics("D"), e => e.Semantics("")),
+                })
+                {
+                    Element T(Func<ViewElement, ViewElement> f) => VStack(8, Label("anchor"), f(A11yInclusionSubject(kind, null))).Padding(20).AutomationId("root");
+                    var (fr2, fs2) = await Mount(T(to));
+                    var fresh2 = A11yState(fr2, fs2);
+                    var (r2, s2) = await Mount(T(from));
+                    var described2 = A11yState(r2, s2);
+                    c.Render(T(to));
+                    await c.Drain();
+                    await c.Settle(200);
+                    var reached2 = A11yState(r2, s2);
+                    if (reached2 != fresh2) mismatches.Add($"{kind}, {name}: reached {reached2}; fresh {fresh2} (described {described2})");
+                }
+
+            // A reconnect: the hidden subject's native is replaced; the new one is hidden too.
+            var (cr, cs) = await Mount(VStack(8, Label("anchor"), Label("reconnected text").Set<LabelElement, CLabel>(_ => { }).AccessibilityHidden()).Padding(20).AutomationId("root"));
+            var parent = DirectLayout.VisualParentOf(cs) is { } owner ? (IList<IView>)owner : (IList<IView>)((Microsoft.Maui.Controls.Element)cs).Parent!;
+            var index = parent.IndexOf(cs);
+            var oldNative = A11yPlatform.Native(cs);
+            parent.RemoveAt(index);
+            cs.Handler?.DisconnectHandler();
+            if (cs.Handler is not null) cs.Handler = null;
+            parent.Insert(index, cs);
+            await c.Settle(300);
+            var afterReconnect = string.Join(" | ", A11yPlatform.Exposed(cr));
+            log.Add($"a reconnect ({(ReferenceEquals(oldNative, A11yPlatform.Native(cs)) ? "same native" : "new native")}): exposed [{afterReconnect}]");
+            Check(!ReferenceEquals(oldNative, A11yPlatform.Native(cs)), "the reconnect made a new native (positive control)");
+            Check(afterReconnect.Contains("anchor", StringComparison.Ordinal) && !afterReconnect.Contains("reconnected", StringComparison.Ordinal), $"the reconnected native stays hidden: [{afterReconnect}]");
+
+            // A child added under ExcludedWithChildren is hidden with its siblings; without the exclusion it is exposed.
+            foreach (var excluded in new[] { false, true })
+            {
+                Element X(bool added) => VStack(8, Label("anchor"), Declared(added ? VStack(Label("first child"), Label("added child")) : VStack(Label("first child")), null, excluded ? true : null)).Padding(20).AutomationId("root");
+                var (xr, _) = await Mount(X(false));
+                c.Render(X(true));
+                await c.Drain();
+                await c.Settle(250);
+                var exposed = string.Join(" | ", A11yPlatform.Exposed(xr));
+                log.Add($"a child added {(excluded ? "under ExcludedWithChildren" : "without exclusion (positive control)")}: exposed [{exposed}]");
+                Check(exposed.Contains("added child", StringComparison.Ordinal) != excluded, $"a child added {(excluded ? "under ExcludedWithChildren is hidden" : "to a plain layout is exposed")}: [{exposed}]");
+            }
+
+            // A style setter's description after AccessibilityHidden: still hidden; the same style on a plain label is exposed.
+            var style = new Style(typeof(CLabel)) { Setters = { new Setter { Property = SemanticProperties.DescriptionProperty, Value = "styled description" } } };
+            foreach (var hidden in new[] { false, true })
+            {
+                var styled = Label("styled text").Set<LabelElement, CLabel>(_ => { }).Style(style);
+                var (sr, _) = await Mount(VStack(8, Label("anchor"), hidden ? styled.AccessibilityHidden() : styled).Padding(20).AutomationId("root"));
+                var exposed = string.Join(" | ", A11yPlatform.Exposed(sr));
+                log.Add($"a style's description {(hidden ? "after AccessibilityHidden" : "on a plain label (positive control)")}: exposed [{exposed}]");
+                Check(exposed.Contains("styled description", StringComparison.Ordinal) != hidden, $"a style's description {(hidden ? "loses to AccessibilityHidden" : "is exposed")}: [{exposed}]");
+            }
+
+            // ReuseItemTrees cells rebound across kinds: a hidden item and a described one take turns on the same trees.
+            var items = Enumerable.Range(0, 200).Select(i => $"cell {i}").ToList();
+            c.Unmount(keepWindowPage: true);
+            c.Show(VStack(8, Label("anchor"), (CollectionView(items, s => s, s => int.Parse(s[5..], System.Globalization.CultureInfo.InvariantCulture) % 2 == 0
+                    ? Label(s).Height(44).AccessibilityHidden()
+                    : Label(s).Height(44).Semantics($"described {s}")) with { ReuseItemTrees = true }).Height(500)).Padding(20).AutomationId("root"), A11yRegistry(variant));
+            var listRoot = await Loaded<IView>(c, "root");
+            await c.WaitFor(() => c.TryFind<IView>(v => v is ILabel { Text: "cell 0" } && v.Handler is not null) is not null, "cell 0");
+            var cv = c.Find<Microsoft.Maui.Controls.CollectionView>();
+            cv.ScrollTo(121, position: ScrollToPosition.Start, animate: false);
+            await c.Settle(800);
+            var cellsExposed = A11yPlatform.Exposed(listRoot).ToList();
+            var shown = c.FindAll<IView>(v => v is ILabel l && l.Text?.StartsWith("cell ", StringComparison.Ordinal) == true && v.Handler is not null && OnScreen(v))
+                .Select(v => ((ILabel)v).Text!).ToList();
+            var evenExposed = shown.Where(t => int.Parse(t[5..], System.Globalization.CultureInfo.InvariantCulture) % 2 == 0 && cellsExposed.Any(n => n == t)).ToList();
+            var oddExposed = shown.Where(t => int.Parse(t[5..], System.Globalization.CultureInfo.InvariantCulture) % 2 == 1 && cellsExposed.Any(n => n == "described " + t)).ToList();
+            log.Add($"ReuseItemTrees, rebound across kinds: {shown.Count} shown; hidden ones exposed [{string.Join(", ", evenExposed)}]; described ones exposed {oddExposed.Count}");
+            Check(shown.Any(t => int.Parse(t[5..], System.Globalization.CultureInfo.InvariantCulture) >= 100), $"the read is of rebound cells (positive control): [{string.Join(", ", shown)}]");
+            Check(oddExposed.Count > 0, "the described cells are exposed by their description (positive control)");
+            Check(evenExposed.Count == 0, $"no hidden cell is exposed after a rebind: [{string.Join(", ", evenExposed)}]");
+            await LetCellsGo(c);
         }
         finally
         {
@@ -567,6 +766,12 @@ public static partial class Fixtures
                 var s = ((IList<IView>)root)[1];
                 string Read() => A11yPlatform.NodeExtras(s) + "; " + A11yPlatform.ReadFlags(s);
                 var fresh = Read();
+                // The chain the sequence must keep is there to begin with (B1): a list's collection info, a tapped view's click.
+                if (OperatingSystem.IsAndroid())
+                    Check(kind == "list"
+                            ? fresh.Contains("collection ", StringComparison.Ordinal) && !fresh.Contains("no collection", StringComparison.Ordinal)
+                            : fresh.Contains("click", StringComparison.Ordinal),
+                        $"{kind}: the fresh read carries what the chain provides (positive control): {fresh}");
                 foreach (var (d, hidden) in new[] { ("D", false), ("D", true), ((string?)null, false), (null, true), (null, false) })
                 {
                     c.Render(Tree(d, hidden));
@@ -599,15 +804,20 @@ public static partial class Fixtures
         {
             foreach (var rtl in new[] { false, true })
             {
+                // 0 fresh, 1 every modifier set, 2 the z-index lowered back to 0, 3 everything cleared.
                 var step = 0;
+                var clicks = new Dictionary<string, int> { ["c"] = 0 };
                 Element Tree()
                 {
-                    var set = step == 1;
+                    var set = step is 1 or 2;
                     LabelElement Box(string id, Color color) => Label(id).FontSize(9).BackgroundColor(color).Size(80, 40).AutomationId(id);
                     var t = Box("t", MColors.Red);
                     var s = Box("s", MColors.Green);
                     var o = Label("o").BackgroundColor(MColors.Red).Size(60, 60).HorizontalOptions(LayoutOptions.Start).AutomationId("o");
-                    var cl = Label("c").BackgroundColor(MColors.Red).Size(100, 60).HorizontalOptions(LayoutOptions.Start).AutomationId("c");
+                    var cl = Label("c").BackgroundColor(MColors.Red).Size(100, 60).HorizontalOptions(LayoutOptions.Start).OnTap(() => clicks["c"]++).AutomationId("c");
+                    var za = Box("za", MColors.Red);
+                    if (step == 1) za = za.ZIndex(1);
+                    else if (step == 2) za = za.ZIndex(0);
                     var sh = Label("sh").FontSize(9).BackgroundColor(MColors.Red).Size(60, 40).Margin(20).HorizontalOptions(LayoutOptions.Start).VerticalOptions(LayoutOptions.Start).AutomationId("sh");
                     if (set)
                     {
@@ -621,10 +831,27 @@ public static partial class Fixtures
                         HStack(30, t, s).Height(70).AutomationId("row"),
                         Grid("60", "200", o).Size(200, 60).BackgroundColor(MColors.White).HorizontalOptions(LayoutOptions.Start).AutomationId("og"),
                         Grid("80", "200", cl).Size(200, 80).BackgroundColor(MColors.White).HorizontalOptions(LayoutOptions.Start).AutomationId("cg"),
-                        Grid("80", "200", sh).Size(200, 80).BackgroundColor(MColors.White).HorizontalOptions(LayoutOptions.Start).AutomationId("sg"))
+                        Grid("80", "200", sh).Size(200, 80).BackgroundColor(MColors.White).HorizontalOptions(LayoutOptions.Start).AutomationId("sg"),
+                        // z-index: za first, zb over it unless za is raised.
+                        Grid("40", "80", za, Box("zb", MColors.Blue)).Size(80, 40).HorizontalOptions(LayoutOptions.Start).AutomationId("zg"))
                         .Padding(20).BackgroundColor(MColors.White).AutomationId("root");
                     return rtl ? root.FlowDirection(FlowDirection.RightToLeft) : root;
                 }
+                async Task Step(int next)
+                {
+                    step = next;
+                    c.Render(Tree());
+                    await c.Drain();
+                    await c.Settle(400);
+                }
+                Rgba Centre(string host, string id)
+                {
+                    var p = A11yPlatform.Presented(c.ById<IView>(id));
+                    var f = A11yFraction(c.ById<IView>(host), p.Center.X, p.Center.Y);
+                    return Snapshot.Capture(c.ById<IView>(host)).At(f.X, f.Y);
+                }
+                static bool IsRed(Rgba px) => px.R > 0.8 && px.G < 0.3 && px.B < 0.3;
+                static bool IsBlue(Rgba px) => px.B > 0.8 && px.R < 0.3 && px.G < 0.3;
                 c.Unmount(keepWindowPage: true);
                 c.Show(Tree(), registry);
                 await Loaded<IView>(c, "sh");
@@ -633,10 +860,9 @@ public static partial class Fixtures
                 if (rtl) Check(A11yPlatform.IsRtl(c.ById<IView>("t")) == true, $"the RTL targets are right to left ({A11yPlatform.Direction(c.ById<IView>("t"))})");
                 var t0 = A11yPlatform.Presented(c.ById<IView>("t"));
                 var s0 = A11yPlatform.Presented(c.ById<IView>("s"));
-                step = 1;
-                c.Render(Tree());
-                await c.Drain();
-                await c.Settle(400);
+                var (o0, z0) = (Centre("og", "o"), Centre("zg", "zb"));
+                Check(IsRed(o0) && IsBlue(z0), $"{dir}: fresh reads (positive controls): opacity {A11yPx(o0)}, z-order {A11yPx(z0)}");
+                await Step(1);
                 var t1 = A11yPlatform.Presented(c.ById<IView>("t"));
                 var s1 = A11yPlatform.Presented(c.ById<IView>("s"));
                 log.Add($"{dir}: translation centre {t0.Center.X:0} → {t1.Center.X:0}; scale {s0.Width:0}x{s0.Height:0} → {s1.Width:0}x{s1.Height:0} centre {s0.Center.X:0} → {s1.Center.X:0}");
@@ -664,6 +890,32 @@ public static partial class Fixtures
                 var (br, bl) = (S(sp.Right + 6, sp.Bottom + 6), S(sp.X - 6, sp.Bottom + 6));
                 log.Add($"{dir}: shadow below-right {A11yPx(br)}, below-left {A11yPx(bl)}");
                 Check(br.R < 0.5 && bl.R > 0.8, $"{dir}: a (10, 10) shadow falls below-right (physical): below-right {A11yPx(br)}, below-left {A11yPx(bl)}");
+
+                var z1 = Centre("zg", "zb");
+                Check(IsRed(z1), $"{dir}: a raised z-index puts za on top: {A11yPx(z1)}");
+
+                // A clip doesn't clip hit testing (MAUI's): the clipped-away half still takes the tap; the kept half is
+                // the positive control.
+                var cview = c.ById<IView>("c");
+                var named = new Dictionary<string, IView> { ["c"] = cview };
+                var keptTap = await AnimTap(c, cview, named, clicks, (cp.X + 25, cp.Center.Y));
+                var clippedTap = await AnimTap(c, cview, named, clicks, (cp.X + 75, cp.Center.Y));
+                log.Add($"{dir}: tap on the kept half → {keptTap}, on the clipped-away half → {clippedTap}");
+                Check(keptTap == "c" && clippedTap == "c", $"{dir}: both halves of the clipped view take the tap: kept {keptTap}, clipped away {clippedTap}");
+
+                await Step(2);
+                var z2 = Centre("zg", "zb");
+                log.Add($"{dir}: z-index lowered back to 0: {A11yPx(z2)}");
+                Check(IsBlue(z2), $"{dir}: a z-index lowered back to 0 puts zb on top again: {A11yPx(z2)}");
+
+                await Step(3);
+                var t3 = A11yPlatform.Presented(c.ById<IView>("t"));
+                var s3 = A11yPlatform.Presented(c.ById<IView>("s"));
+                var (o3, z3) = (Centre("og", "o"), Centre("zg", "zb"));
+                log.Add($"{dir}: cleared: translation centre {t3.Center.X:0}, scale {s3.Width:0}x{s3.Height:0}, opacity {A11yPx(o3)}, z-order {A11yPx(z3)}");
+                Check(Math.Abs(t3.Center.X - t0.Center.X) < 2 && Math.Abs(s3.Width - s0.Width) < 2 && Math.Abs(s3.Center.X - s0.Center.X) < 2,
+                    $"{dir}: a cleared translation and scale read as fresh: {t3.Center.X:0} vs {t0.Center.X:0}, {s3.Width:0} vs {s0.Width:0}");
+                Check(IsRed(o3) && IsBlue(z3), $"{dir}: a cleared opacity and z-index read as fresh: {A11yPx(o3)}, {A11yPx(z3)}");
             }
 
             // Rotation: the asymmetric marker (A13), with the −θ mutant as the oracle's own control.
@@ -854,7 +1106,8 @@ public static partial class Fixtures
             await c.WaitFor(() => c.TryFind<IView>(v => v is ILabel { Text: "row 0" } && v.Handler is not null) is not null, "row 0");
             await c.Settle(500);
             var fresh = CellSides(c);
-            Check(!fresh.Contains("left", StringComparison.Ordinal), $"fresh RTL cells are right-aligned (positive control): {fresh}");
+            CheckSides(fresh, "right", "fresh RTL cells (positive control)");
+            var freshRows = CellRows(c);
             var cv = c.Find<Microsoft.Maui.Controls.CollectionView>();
             cv.ScrollTo(199, position: ScrollToPosition.End, animate: true);
             await c.Settle(1200);
@@ -862,7 +1115,9 @@ public static partial class Fixtures
             await c.Settle(1200);
             var recycled = CellSides(c);
             log.Add($"recycled cells: {recycled}");
-            Check(!recycled.Contains("left", StringComparison.Ordinal), $"recycled cells stay right-aligned: {recycled}");
+            CheckSides(recycled, "right", "recycled cells");
+            var recycledRows = CellRows(c);
+            Check(recycledRows.Any(r => r >= 80 && !freshRows.Contains(r)), $"the recycled read includes rows the fresh one didn't show: [{string.Join(",", recycledRows.Order())}]");
         }
         finally
         {

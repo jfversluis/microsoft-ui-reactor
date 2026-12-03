@@ -44,8 +44,11 @@ internal static class FlowRepair
     /// <summary>The platform port; tests replace it.</summary>
     internal static IFlowPort Port { get => t_port ??= new PlatformFlowPort(); set => t_port = value; }
 
-    /// <summary>Native writes, walks, arrange repairs and connect repairs; for tests and the gate's counts.</summary>
-    internal static int Writes, Walks, ArrangeRepairs, ConnectRepairs;
+    /// <summary>
+    /// Native writes, walks, arrange checks (a layout with Controls children read its attribute at arrange), arrange repairs
+    /// and connect repairs; for tests and the gate's counts.
+    /// </summary>
+    internal static int Writes, Walks, ArrangeChecks, ArrangeRepairs, ConnectRepairs;
 
     private static bool s_installed;
 
@@ -224,6 +227,7 @@ internal static class FlowRepair
     {
         var port = Port;
         if (!port.Repairs || !port.TryRead(layout, out var direction)) return;
+        ArrangeChecks++;
         HashSet<object>? visited = null;
         var written = 0;
         for (var i = 0; i < layout.Count; i++)
@@ -255,7 +259,7 @@ internal static class FlowRepair
         }
     }
 
-    internal static void ResetCountersForTests() => Writes = Walks = ArrangeRepairs = ConnectRepairs = 0;
+    internal static void ResetCountersForTests() => Writes = Walks = ArrangeChecks = ArrangeRepairs = ConnectRepairs = 0;
 }
 
 /// <summary>The platform port: UIKit's semantic content attribute; Android's resolved layout direction.</summary>

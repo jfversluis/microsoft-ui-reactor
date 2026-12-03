@@ -184,7 +184,7 @@ The order follows the ports: what blocks the most of them lands first.
 4. **4d**: look: animations, the theme value (`ThemeRef`-style), styling direct views, flow
    direction, `AutomationProperties`, and tests for every 🧪 modifier.
 5. **4e**: desktop interaction: pinch, pointer, drag and drop, context menus, MenuBar, tooltips,
-   accelerators, keyboard navigation, and tests for swipe and pan.
+   accelerators and keyboard navigation (swipe and pan were tested in 4d-3, spec 071 §4).
 6. **4f**: interop and extensibility: `Native<TView>`, `ReactorView`, `UseService<T>`, behaviors,
    HybridWebView, Toast and Snackbar, and the wrapper generator with its validation libraries.
 7. **4g**: Windows on the Dev Box runner (TitleBar, window properties, multi-window, MenuBar on

@@ -10,7 +10,7 @@ design reviews (`bc46b5ea`: D1–D12; `f72f44ae`: E1–E10; `f63bbb5f`: F1–F6;
 H2, M1, cited where they apply), not yet built.
 §3 is 4d-2's design (animations), reviewed on paper by both model families over three rounds. §4 is 4d-3's
 design (flow direction, `AutomationProperties` and the remaining 🧪 modifiers), characterized on four devices,
-revised after one design review (`33cbffce`: R1–R10), not yet built.
+revised after one design review (`33cbffce`: R1–R10) and a confirmation round, and built: §4.12 records it as built.
 
 ## 1. The phase
 
@@ -5833,7 +5833,7 @@ returning at once for a view that declares nothing) and FD7's arrange check (a l
 nothing).
 
 **The RTL leg and R6's flips** (`REACTOR_BENCH_MODE=flow`, `FlowBench.cs`): the tree of §4.8 (eight sections of direct
-layouts three deep, 48 Controls views anchored in them, a third of them layouts) mounted LTR twice (the control and
+layouts three deep, 48 Controls views anchored in them, half of them layouts) mounted LTR twice (the control and
 its calibration) and under an explicit RTL, rotated, 9 measured iterations; from run 2 on, a diagnostic arm mounts the
 RTL tree without Reactor's Apple repairs (`rtlbare`), to attribute the RTL leg's cost.
 

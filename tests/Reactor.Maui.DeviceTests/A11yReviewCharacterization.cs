@@ -40,6 +40,7 @@ public static partial class Fixtures
             "label" => Label("label text"),
             "image" => Image(A11yImageSource()).Size(24, 24),
             "button" => Button("button text"),
+            "entry" => Entry("entry text"),
             _ => VStack(Label("child one"), Label("child two")),
         };
         e = e.Semantics(description);

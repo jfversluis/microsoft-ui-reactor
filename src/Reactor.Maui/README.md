@@ -1012,6 +1012,10 @@ Page("Settings", content).FlowDirection(rtl ? FlowDirection.RightToLeft : FlowDi
 VStack(Label(caption), Entry(name, setName)).FlowDirection(FlowDirection.RightToLeft)
 ```
 
+Use `.FlowDirection(…)`, not `.Set(v => v.FlowDirection = …)`: the latter sets MAUI's property alone, and on iOS and Mac
+Catalyst Reactor's repairs (a return to inherit, list cells, Controls views inside direct layouts) run only for a
+direction declared with the modifier.
+
 - **iOS and Mac Catalyst need the language declared.** iOS lays an app out right to left only for a language its bundle
   declares. MAUI's templates declare none, so add your right-to-left languages to `Platforms/iOS/Info.plist` (and Mac
   Catalyst's):
@@ -1031,27 +1035,35 @@ VStack(Label(caption), Entry(name, setName)).FlowDirection(FlowDirection.RightTo
   positive translation moves toward the trailing side), so code that mirrors by hand on one renderer won't on the other.
   When something should follow the reading direction (which edge a panel slides in from), use the direction the view is
   actually laid out in, which an RTL locale or a parent can set: a Controls view's `EffectiveFlowDirection`, through a ref.
-- A `NavigationStack`'s, `Tabs`' or `Flyout`'s bar doesn't mirror, and the window has no direction (MAUI's behavior).
+- A `NavigationStack`'s bar doesn't mirror, and the window has no direction (MAUI's behavior). `Tabs` and `Flyout`
+  (MAUI's `TabbedPage` and `FlyoutPage`) haven't been characterized under right to left yet; Shell's bars do mirror.
 
-**Accessibility.** `.Semantics(description, hint, headingLevel)` sets what a screen reader announces; WinUI's names
-`.AutomationName(…)`, `.HelpText(…)` and `.HeadingLevel(…)` set one of them each. Three modifiers decide what is in the
-accessibility tree:
+**Accessibility.** `.Semantics(description, hint, headingLevel)` sets what a screen reader announces, writing only the
+fields it is given; WinUI's names `.AutomationName(…)`, `.HelpText(…)` and `.HeadingLevel(…)` set one each, in either
+order with it. Three modifiers decide what is in the accessibility tree:
 
 - `.AccessibilityHidden()` hides the view itself; its children stay reachable (WinUI's name for MAUI's
   `IsInAccessibleTree = false`).
-- `.IsInAccessibleTree(true)` makes a view one element (on iOS its children are then no longer reached separately).
+- `.IsInAccessibleTree(true)` makes a view an element. On a layout it groups differently per platform: on iOS and Mac
+  Catalyst the layout becomes one element and its children are no longer reached separately; on Android the layout is
+  focusable but TalkBack still reaches its children.
 - `.ExcludedWithChildren()` hides the view and its whole subtree.
 
 ```csharp
 Image(chart).AccessibilityHidden()                              // decorative
-HStack(CheckBox(done, setDone), Label(task.Title))
-    .IsInAccessibleTree(true).AutomationName(task.Title)        // one element
+CheckBox(done, setDone)
+    .IsInAccessibleTree(true).AutomationName(task.Title)        // a named check box, its state still announced
 ```
 
 Clearing any of these restores exactly what a view that never had it shows, on both platforms, and a declared inclusion
 wins over a description added later (by Reactor, an app style or a binding). `.AutomationId(id)` is for UI tests; it is
-never announced. A native write through `.Set(…)` or a ref that changes these flags stands until Reactor's next
-semantic or inclusion change, or the view's next handler.
+never announced.
+
+Reactor writes the platform's flags itself and leaves MAUI's `AutomationProperties` attached properties unset, so
+`AutomationProperties.GetIsInAccessibleTree(view)` reads its default; setting those properties yourself (through
+`.Set(…)`) on a view that uses these modifiers isn't supported. `.Set(…)` runs after Reactor's own writes on every
+render, so a native flag it writes wins; a write through a ref lasts until the view's next semantic mapping (a semantic
+or inclusion change, a style or binding that maps semantics, or a new handler).
 
 **Not supported yet:** WinUI's other automation properties (`LabeledBy`, `LiveRegion`, `PositionInSet`, …),
 `.AccessibilityView(…)`'s Content and Control views, BiDi-aware margins, leading and trailing slide edges, and Windows

@@ -15,7 +15,115 @@ public static partial class Fixtures
         .. new[] { "controls", "direct" }.Select(v => new Fixture($"Characterize_A11y_B1_DelegateChain [{v}]", c => A11yDelegateChain(c, v), 180, OnDemand: true)),
         .. new[] { "controls", "direct" }.Select(v => new Fixture($"Characterize_A11y_B4_ImageHiding [{v}]", c => A11yImageHiding(c, v), 120, OnDemand: true)),
         .. new[] { "controls", "direct", "direct-rtl", "late" }.Select(v => new Fixture($"Characterize_A11y_B5_SeamTrace [{v}]", c => A11ySeamTrace(c, v), 60, OnDemand: true)),
+        new("Characterize_A11y_I3_InWindowButton", A11yInWindowButton, 60, OnDemand: true),
+        new("Characterize_A11y_R12_LayoutLabel", A11yLayoutLabel, 60, OnDemand: true),
     ];
+
+    /// <summary>
+    /// The review's layout kind in Semantics_Readback (Controls registry, Mac Catalyst): a cleared layout read a label made
+    /// of its children's where a fresh one reads none. A MAUI layout's native label: fresh, set, set to null; and through
+    /// SemanticProperties set and cleared; with the accessibility runtime loaded.
+    /// </summary>
+    private static async Task A11yLayoutLabel(FixtureContext c)
+    {
+        var log = new List<string>();
+        try
+        {
+            await A11yPlatform.EnableAccessibilityRuntime();
+#if IOS || MACCATALYST
+            Microsoft.Maui.Controls.VerticalStackLayout Make() => new() { Children = { new Microsoft.Maui.Controls.Label { Text = "child one" }, new Microsoft.Maui.Controls.Label { Text = "child two" } } };
+            var a = Make();
+            var b = Make();
+            var d = Make();
+            c.ShowNative(new Microsoft.Maui.Controls.VerticalStackLayout { Padding = new Thickness(20), Children = { a, b, d } });
+            await NativeLoaded(c, d);
+            await c.Settle(300);
+            static string L(IView v) => v.Handler?.PlatformView is UIKit.UIView u ? $"label={u.AccessibilityLabel ?? "null"} element={u.IsAccessibilityElement} class={u.GetType().Name}" : "-";
+            log.Add($"fresh: {L(a)}");
+            var na = (UIKit.UIView)a.Handler!.PlatformView!;
+            na.AccessibilityLabel = "D";
+            log.Add($"native label D: {L(a)}");
+            na.AccessibilityLabel = null;
+            log.Add($"native label null: {L(a)}");
+            na.IsAccessibilityElement = true;
+            na.AccessibilityLabel = "D";
+            na.IsAccessibilityElement = false;
+            na.AccessibilityLabel = null;
+            log.Add($"native element true + D, then false + null: {L(a)}");
+            SemanticProperties.SetDescription(b, "D");
+            await c.Settle(200);
+            log.Add($"SemanticProperties D: {L(b)}");
+            b.ClearValue(SemanticProperties.DescriptionProperty);
+            await c.Settle(200);
+            log.Add($"SemanticProperties cleared: {L(b)}");
+            SemanticProperties.SetDescription(d, "D");
+            await c.Settle(200);
+            SemanticProperties.SetDescription(d, null);
+            await c.Settle(200);
+            log.Add($"SemanticProperties set to null: {L(d)}");
+#endif
+        }
+        finally
+        {
+            A11yDump("R12 a MAUI layout's native label, fresh, set and cleared", log);
+            c.Unmount();
+        }
+    }
+
+    /// <summary>
+    /// I3 (pr-review): what a button's element flag reads once it is in a window but before its first layout — the moment
+    /// AX5's clean read could take it — against after layout. A MAUI Button added to a laid-out layout (its native joins the
+    /// window synchronously) and a bare UIButton added to a view in the window, each read at once, then after a layout pass.
+    /// </summary>
+    private static async Task A11yInWindowButton(FixtureContext c)
+    {
+        var log = new List<string>();
+        try
+        {
+            await A11yPlatform.EnableAccessibilityRuntime();
+            var host = new Microsoft.Maui.Controls.VerticalStackLayout { Padding = new Thickness(20), Children = { new Microsoft.Maui.Controls.Label { Text = "anchor" } } };
+            c.ShowNative(host);
+            await NativeLoaded(c, host);
+            await c.Settle(300);
+            for (var round = 0; round < 3; round++)
+            {
+                var button = new Microsoft.Maui.Controls.Button { Text = $"button {round}" };
+                host.Children.Add(button);
+                var atAdd = Read(button);
+                await c.Settle(300);
+                log.Add($"MAUI Button {round}: at add {atAdd}; after layout {Read(button)}");
+            }
+#if IOS || MACCATALYST
+            if (host.Handler?.PlatformView is UIKit.UIView container)
+            {
+                var bare = new UIKit.UIButton(UIKit.UIButtonType.System);
+                bare.SetTitle("bare", UIKit.UIControlState.Normal);
+                container.AddSubview(bare);
+                var atAdd = $"window {(bare.Window is null ? "no" : "yes")}, bounds {bare.Bounds.Width:0}x{bare.Bounds.Height:0}, element {bare.IsAccessibilityElement}";
+                bare.Frame = new CoreGraphics.CGRect(20, 200, 120, 44);
+                bare.LayoutIfNeeded();
+                log.Add($"bare UIButton: at add {atAdd}; after layout element {bare.IsAccessibilityElement}");
+                bare.RemoveFromSuperview();
+            }
+#endif
+        }
+        finally
+        {
+            A11yDump("I3 an in-window button's element flag before and after layout", log);
+            c.Unmount();
+        }
+
+        static string Read(IView view)
+        {
+#if IOS || MACCATALYST
+            return view.Handler?.PlatformView is UIKit.UIView v
+                ? $"window {(v.Window is null ? "no" : "yes")}, bounds {v.Bounds.Width:0}x{v.Bounds.Height:0}, element {v.IsAccessibilityElement}"
+                : "no native";
+#else
+            return A11yPlatform.ReadFlags(view).ToString();
+#endif
+        }
+    }
 
     /// <summary>
     /// B1: a CollectionView (its RecyclerView's delegate gives collection info and scroll actions) and a tapped label

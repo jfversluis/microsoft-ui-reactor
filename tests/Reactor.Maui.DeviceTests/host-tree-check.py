@@ -47,6 +47,13 @@ def main(platform):
             ('the hidden label is not listed', not listed(tree, 'ht hidden text')),
             ("the excluded layout's child is not listed", not listed(tree, 'ht excluded child')),
         ]
+        # AX3: the image's AutomationId identifies it (the positive control: it is in the tree) and is never its name:
+        # not XCUITest's label nor uiautomator's text or content-desc.
+        if platform == 'ios':
+            # uiautomator's compressed dump drops an unimportant image, so the positive control is XCUITest's.
+            checks.append(('the image is in the tree by its AutomationId (positive control)', 'name="ht-image"' in tree))
+        checks.append(('the AutomationId is never announced as a name',
+                       not re.search(r'(label|text|content-desc)="ht-image"', tree)))
         if state == 'set':
             checks.append(('the name is listed', listed(tree, 'ht described name')))
         else:
@@ -56,7 +63,7 @@ def main(platform):
             print(f"{'ok' if ok else 'not ok'} - {registry} {state} (dump {did}): {what}")
             failures += 0 if ok else 1
     if len(seen) != 4:
-        print(f'not ok - expected 4 dumps (2 registries × set, cleared), found {len(seen)}')
+        print(f'not ok - expected 4 dumps (2 registries x set, cleared), found {len(seen)}')
         failures += 1
     print(f'# {failures} failure(s)')
     return 1 if failures else 0

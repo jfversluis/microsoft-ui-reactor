@@ -18,7 +18,9 @@ namespace Reactor.Maui.Benchmark;
 /// <item><c>flips</c> (R6): a nested mixed tree (direct layouts three deep, each anchoring Controls children, some of them
 /// layouts) whose root goes explicit RTL → inherit → explicit LTR → inherit, repeatedly; per flip the render and layout
 /// time, the native direction writes, FD7's arrange repairs and FD4's walks; then an unchanged re-arrange, which must
-/// write nothing.</item>
+/// write nothing, with at least one arrange check as its positive control (every anchoring layout is invalidated).</item>
+/// <item><c>scroll</c>: a CollectionView scrolled 20 steps under an explicit RTL against LTR (cells realized late take
+/// the list's direction at their bind), both registries; the time and the native writes.</item>
 /// </list>
 /// </summary>
 internal static class FlowBench
@@ -117,7 +119,7 @@ internal static class FlowBench
             BenchTiming.Layout(host, bounds);
             await Task.Delay(500);
             var sequence = new FlowDirection?[] { FlowDirection.RightToLeft, null, FlowDirection.LeftToRight, null };
-            var flips = new List<(string To, double RenderMs, double LayoutMs, int Writes, int Repairs, int Walks, int RearrangeWrites)>();
+            var flips = new List<(string To, double RenderMs, double LayoutMs, int Writes, int Repairs, int Walks, int RearrangeWrites, int RearrangeChecks)>();
             for (var iteration = 0; iteration < warmup + measured; iteration++)
                 foreach (var to in sequence)
                 {
@@ -126,14 +128,15 @@ internal static class FlowBench
                     var sample = await BenchTiming.Time(host, bounds, () => root.Render(Tree(to)));
                     await Task.Delay(300);
                     var settled = (FlowRepair.Writes - writes, FlowRepair.ArrangeRepairs - repairs, FlowRepair.Walks - walks);
-                    // An unchanged re-arrange: the tree is invalidated and laid out again with nothing changed.
-                    var before = FlowRepair.Writes;
-                    (host.Children.FirstOrDefault() as IView)?.InvalidateMeasure();
+                    // An unchanged re-arrange: every layout anchoring Controls views is invalidated and the tree laid out
+                    // again with nothing changed; the arrange checks are the positive control (the repair did run).
+                    var (before, checks) = (FlowRepair.Writes, FlowRepair.ArrangeChecks);
+                    if (host.Children.FirstOrDefault() is IView rootView) InvalidateLayouts(rootView);
                     BenchTiming.Layout(host, bounds);
                     await Task.Delay(200);
                     var rearrange = FlowRepair.Writes - before;
                     if (iteration >= warmup)
-                        flips.Add((to?.ToString() ?? "inherit", sample.RenderMs, sample.LayoutMs, settled.Item1, settled.Item2, settled.Item3, rearrange));
+                        flips.Add((to?.ToString() ?? "inherit", sample.RenderMs, sample.LayoutMs, settled.Item1, settled.Item2, settled.Item3, rearrange, FlowRepair.ArrangeChecks - checks));
                 }
             foreach (var group in flips.GroupBy(f => f.To))
                 emit(Line("flips", $"{registry}/{group.Key}", new
@@ -145,10 +148,80 @@ internal static class FlowBench
                     arrangeRepairs = Median(group.Select(f => (double)f.Repairs)),
                     walks = Median(group.Select(f => (double)f.Walks)),
                     rearrangeWrites = group.Max(f => f.RearrangeWrites),
+                    rearrangeChecks = group.Min(f => f.RearrangeChecks),
+                    // Where Reactor repairs (Apple platforms): the re-arrange ran the repair and wrote nothing.
+                    pass = !FlowRepair.Port.Repairs || (group.Min(f => f.RearrangeChecks) > 0 && group.Max(f => f.RearrangeWrites) == 0),
                 }));
             root.Unmount();
         }
+        // ── scroll: a CollectionView scrolled under RTL against LTR (late cells, FD4's bind hook) ──
+        foreach (var registry in new[] { "controls", "direct" })
+        {
+            var samples = new Dictionary<string, List<double>>();
+            var writes = new Dictionary<string, List<int>>();
+            for (var iteration = 0; iteration < warmup + measured; iteration++)
+                foreach (var arm in Rotate(["ltr", "ltr2", "rtl"], iteration))
+                {
+                    status.Text = $"scroll {registry} {iteration + 1}/{warmup + measured}: {arm}";
+                    SetRoot(null);
+                    var root = new ReactorRoot(registry == "controls" ? MauiHandlers.CreateRegistry() : DirectHandlers.CreateRegistry(), new MauiRenderScheduler(host.Dispatcher), SetRoot);
+                    root.Render(ScrollTree(arm == "rtl" ? FlowDirection.RightToLeft : null));
+                    BenchTiming.Layout(host, bounds);
+                    await Task.Delay(300);
+                    var list = FindList(host.Children.FirstOrDefault());
+                    var before = FlowRepair.Writes;
+                    var clock = System.Diagnostics.Stopwatch.StartNew();
+                    for (var step = 1; step <= 20 && list is not null; step++)
+                    {
+                        list.ScrollTo(step * 20, position: ScrollToPosition.Start, animate: false);
+                        await Task.Delay(16);
+                    }
+                    var elapsed = clock.Elapsed.TotalMilliseconds;
+                    var written = FlowRepair.Writes - before;
+                    root.Unmount();
+                    if (iteration < warmup) continue;
+                    (samples.TryGetValue(arm, out var l) ? l : samples[arm] = []).Add(elapsed);
+                    (writes.TryGetValue(arm, out var w) ? w : writes[arm] = []).Add(written);
+                }
+            var effect = Median(Enumerable.Range(0, measured).Select(i => samples["rtl"][i] / samples["ltr"][i] - 1));
+            var noise = Median(Enumerable.Range(0, measured).Select(i => Math.Abs(samples["ltr2"][i] / samples["ltr"][i] - 1)));
+            emit(Line("scroll", registry, new
+            {
+                ltr = Median(samples["ltr"]),
+                rtl = Median(samples["rtl"]),
+                effect,
+                noise,
+                tolerance = Math.Max(0.03, 2 * noise),
+                pass = effect <= Math.Max(0.03, 2 * noise),
+                rtlWrites = Median(writes["rtl"].Select(x => (double)x)),
+                ltrWrites = Median(writes["ltr"].Select(x => (double)x)),
+            }));
+        }
         emit("REACTOR_BENCH_DONE");
+    }
+
+    private static Element ScrollTree(FlowDirection? direction)
+    {
+        var items = Enumerable.Range(0, 500).Select(i => $"row {i}").ToList();
+        var root = VStack(CollectionView(items, s => s, s => HStack(4, Label(s), Label("·").OnTap(static () => { }))).Height(600));
+        return direction is { } d ? root.FlowDirection(d) : root;
+    }
+
+    private static Microsoft.Maui.Controls.CollectionView? FindList(object? node)
+    {
+        if (node is Microsoft.Maui.Controls.CollectionView list) return list;
+        if (node is IVisualTreeElement visual)
+            foreach (var child in visual.GetVisualChildren())
+                if (FindList(child) is { } found) return found;
+        return null;
+    }
+
+    private static void InvalidateLayouts(IView view)
+    {
+        if (view is DirectLayout or Microsoft.Maui.ILayout) view.InvalidateMeasure();
+        if (view is IVisualTreeElement visual)
+            foreach (var child in visual.GetVisualChildren())
+                if (child is IView v) InvalidateLayouts(v);
     }
 
     private sealed class NoRepairs(IFlowPort inner) : IFlowPort

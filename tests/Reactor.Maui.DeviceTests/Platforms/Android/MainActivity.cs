@@ -15,6 +15,8 @@ public class MainActivity : MauiAppCompatActivity
         // run.sh passes REACTOR_HOST_MOTION=1 on when it may change the device's motion settings (opt-in).
         if (Intent?.GetStringExtra("REACTOR_HOST_MOTION") == "1")
             System.Environment.SetEnvironmentVariable("REACTOR_HOST_MOTION", "1");
+        if (Intent?.GetStringExtra("REACTOR_HOST_A11Y_DUMP") == "1")
+            System.Environment.SetEnvironmentVariable("REACTOR_HOST_A11Y_DUMP", "1");
         base.OnCreate(savedInstanceState);
     }
 }

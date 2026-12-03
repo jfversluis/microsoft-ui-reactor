@@ -26,6 +26,13 @@ internal interface IInclusionPort
     /// <summary>Android: removes MAUI's semantic wrapper when it is the top delegate, putting back what it wrapped (B1).</summary>
     void UnwindSemanticDelegate(object native);
 
+    /// <summary>
+    /// Whether MAUI's own mapping demotes this native when its semantics no longer promote, and needs it still promoted to
+    /// do so: iOS's layout path resets a layout's synthesized label only from a promoted native. Layer 1 then follows
+    /// MAUI's mapping instead of preceding it.
+    /// </summary>
+    bool DemotesItself(IView view, object native) => false;
+
     /// <summary>Layer 3: each declared flag on its own (and Mac Catalyst's leaf fallback, B4).</summary>
     void ApplyDeclared(object native, bool? inTree, bool? excluded);
 
@@ -49,6 +56,8 @@ internal static class Inclusion
         public InclusionFlags? Intrinsic;
         public bool FromDefault;
         public bool Exiting;
+        // Layer 1 waits for MAUI's own demotion in this pass (DemotesItself).
+        public bool Deferred;
     }
 
     private static readonly ConditionalWeakTable<IView, State> States = new();
@@ -206,8 +215,14 @@ internal static class Inclusion
                 state.FromDefault = true;
             }
         }
-        Observer?.Invoke("intrinsic", view);
-        port.Write(native, state.Intrinsic!.Value);
+        // A pass that promotes nothing on a native MAUI demotes itself: layer 1 after MAUI's mapping, which then sees the
+        // promoted native it needs (nothing is promoted in this pass for layer 1 to undo).
+        state.Deferred = !Promotes(view.Semantics?.Description, view.Semantics?.Hint) && port.DemotesItself(view, native);
+        if (!state.Deferred)
+        {
+            Observer?.Invoke("intrinsic", view);
+            port.Write(native, state.Intrinsic!.Value);
+        }
         port.UnwindSemanticDelegate(native);
     }
 
@@ -242,6 +257,12 @@ internal static class Inclusion
             return;
         }
         if (handler.PlatformView is not { } native) return;
+        if (state.Deferred)
+        {
+            state.Deferred = false;
+            Observer?.Invoke("intrinsic", view);
+            port.Write(native, state.Intrinsic!.Value);
+        }
         Observer?.Invoke("declared", view);
         port.ApplyDeclared(native, state.InTree, state.Excluded);
     }
@@ -266,7 +287,14 @@ internal sealed class PlatformInclusionPort : IInclusionPort
         if (v.AccessibilityElementsHidden != flags.Hidden) v.AccessibilityElementsHidden = flags.Hidden;
     }
 
-    public bool CanReadIntrinsic(object native) => native is UIKit.UIView { Window: not null };
+    // In a window and laid out: a button in the window reads False until its first layout and True after (I3, characterized
+    // on Mac Catalyst for a MAUI Button and a bare UIButton); an empty bounds means no arrange yet, so the table answers.
+    public bool CanReadIntrinsic(object native) => native is UIKit.UIView { Window: not null } v && !v.Bounds.IsEmpty;
+
+    // MAUI's iOS layout path (SemanticExtensions.UpdateSemantics): a promoted layout whose hint and description go blank is
+    // demoted there, and only there is its children-synthesized label switched off (R12, characterized).
+    public bool DemotesItself(IView view, object native) =>
+        view is Microsoft.Maui.ILayout && native is Microsoft.Maui.Platform.MauiView { IsAccessibilityElement: true };
 
     // UIKit documents its standard controls and text views as accessible by default, other views as not.
     public InclusionFlags DocumentedDefault(object native) =>

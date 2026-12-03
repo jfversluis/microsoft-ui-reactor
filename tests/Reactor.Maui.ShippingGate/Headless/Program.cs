@@ -41,6 +41,21 @@ public static class Program
             Ship.Check(animatedStack.Count == 1 && Math.Abs(animatedStack[0].Opacity - 0.2) < 1e-9,
                 "headless: .Animate and an exit .Transition without a platform write at once", $"{animatedStack.Count} views, opacity {animatedStack[0].Opacity}");
             animations.Unmount();
+
+            // Spec 071 §4 without a platform: a declared direction on a page and a direct stack, and the inclusion modifiers.
+            object? flowRoot = null;
+            var flow = new ReactorRoot(DirectHandlers.CreateRegistry(), new Immediate(), n => flowRoot = n);
+            flow.Render(VStack(Label("right to left"), Label("hidden").AccessibilityHidden(), VStack(Label("excluded")).ExcludedWithChildren())
+                .FlowDirection(FlowDirection.RightToLeft));
+            var flowStack = (IView)flowRoot!;
+            Ship.Check(flowStack.FlowDirection == FlowDirection.RightToLeft && flowStack is IList<IView> { Count: 3 },
+                "headless: .FlowDirection declares a direct stack's direction, beside .AccessibilityHidden() and .ExcludedWithChildren()", $"{flowStack.FlowDirection}");
+            flow.Unmount();
+            object? pageRoot = null;
+            var pages = new ReactorRoot(MauiHandlers.CreateRegistry(), new Immediate(), n => pageRoot = n);
+            pages.Render(Page("rtl", Label("page")).FlowDirection(FlowDirection.RightToLeft));
+            Ship.Check(pageRoot is Page { FlowDirection: FlowDirection.RightToLeft }, "headless: a page declares right to left", $"{(pageRoot as Page)?.FlowDirection}");
+            pages.Unmount();
         }
         catch (Exception error)
         {
