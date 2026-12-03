@@ -19,7 +19,8 @@ public static partial class Fixtures
         .. Renderers.Select(r => new Fixture($"Flow_Layouts [{r.Name}]", c => FlowLayouts(c, r.Create()), 120)),
         .. Renderers.Select(r => new Fixture($"Flow_Walk [{r.Name}]", c => FlowWalk(c, r.Create()), 120)),
         new("Flow_Shell", FlowShell, 90),
-        .. Renderers.Select(r => new Fixture($"Flow_Ghosts [{r.Name}]", c => FlowGhosts(c, r.Create(), r.Name), 90)),
+        // A ghost needs the platform's animations: with them off its exit finishes at once and there is nothing to read.
+        .. Renderers.Select(r => new Fixture($"Flow_Ghosts [{r.Name}]", Motion(c => FlowGhosts(c, r.Create(), r.Name)), 90)),
         .. Renderers.Select(r => new Fixture($"Flow_Locale [{r.Name}]", c => FlowLocale(c, r.Create()), 90)),
         .. Renderers.Select(r => new Fixture($"Semantics_Readback [{r.Name}]", c => SemanticsReadback(c, r.Create()), 120)),
         .. Renderers.Select(r => new Fixture($"Inclusion_Readback [{r.Name}]", c => InclusionReadback(c, r.Name), 600)),

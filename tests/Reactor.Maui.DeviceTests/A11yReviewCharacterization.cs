@@ -20,7 +20,7 @@ public static partial class Fixtures
         .. new[] { "controls", "direct" }.Select(v => new Fixture($"Characterize_A11y_A8_InclusionLayers [{v}]", c => A11yInclusionLayers(c, v), 600, OnDemand: true)),
         .. new[] { "controls", "direct" }.Select(v => new Fixture($"Characterize_A11y_A8b_InclusionCells [{v}]", c => A11yInclusionCells(c, v), 180, OnDemand: true)),
         new("Characterize_A11y_A9_MappingSeam", A11yMappingSeam, 120, OnDemand: true),
-        .. new[] { "controls", "direct" }.Select(v => new Fixture($"Characterize_A11y_A10_Ghosts [{v}]", c => A11yGhosts(c, v), 60, OnDemand: true)),
+        .. new[] { "controls", "direct" }.Select(v => new Fixture($"Characterize_A11y_A10_Ghosts [{v}]", Motion(c => A11yGhosts(c, v)), 60, OnDemand: true)),
         .. new[] { "native-shell", "controls", "direct" }.Select(v => new Fixture($"Characterize_A11y_A11_Traversal [{v}]", c => A11yTraversal(c, v), 120, OnDemand: true)),
         new("Characterize_A11y_A12_ZIndexBridged", A11yZIndexBridged, 180, OnDemand: true),
         .. new[] { "controls", "direct" }.Select(v => new Fixture($"Characterize_A11y_A13_Rotation [{v}]", c => A11yRotation(c, v), 90, OnDemand: true)),
