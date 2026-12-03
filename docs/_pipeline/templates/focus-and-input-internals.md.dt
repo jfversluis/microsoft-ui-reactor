@@ -172,7 +172,7 @@ solely so assistive tech has a stable target for live updates.
 
 ## Continuous gesture phases
 
-```csharp snippet="source:src/Reactor/Input/Gestures.cs#gesture-phases"
+```csharp snippet="source:src/Reactor.Core/Input/GestureTypes.cs#gesture-phases"
 ```
 
 Pan, pinch, rotate, and long-press are continuous gestures — they

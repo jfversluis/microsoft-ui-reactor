@@ -3,7 +3,7 @@ namespace Microsoft.UI.Reactor.Input;
 /// <summary>
 /// Drag-and-drop operation flags. Source declares what it allows via
 /// <c>ElementExtensions.OnDragStart</c>; target negotiates the final
-/// operation by setting <see cref="DragTargetArgs.AcceptedOperation"/>.
+/// operation by setting <c>DragTargetArgs.AcceptedOperation</c>.
 /// </summary>
 [Flags]
 public enum DragOperations
@@ -30,3 +30,23 @@ public enum DragOperations
 public readonly record struct DragEndContext(
     DragOperations CompletedOperation,
     bool WasCancelled);
+
+/// <summary>
+/// Negotiation helpers shared by the reconciler and tests.
+/// </summary>
+public static class DragOperationNegotiation
+{
+    /// <summary>
+    /// Returns the first of <see cref="DragOperations.Move"/> / <see cref="DragOperations.Copy"/>
+    /// / <see cref="DragOperations.Link"/> that both source and target agree on. The preference
+    /// order (Move before Copy before Link) matches the Windows shell's default.
+    /// </summary>
+    public static DragOperations Negotiate(DragOperations source, DragOperations target)
+    {
+        var intersection = source & target;
+        if ((intersection & DragOperations.Move) != 0) return DragOperations.Move;
+        if ((intersection & DragOperations.Copy) != 0) return DragOperations.Copy;
+        if ((intersection & DragOperations.Link) != 0) return DragOperations.Link;
+        return DragOperations.None;
+    }
+}
