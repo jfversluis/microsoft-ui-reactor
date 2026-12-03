@@ -141,8 +141,18 @@ public static class ViewElementExtensions
     public static T AutomationId<T>(this T element, string automationId) where T : ViewElement =>
         Modify(element, m => m with { AutomationId = automationId });
 
+    /// <summary>
+    /// What a screen reader announces: the description (the accessible name), the hint and the heading level. Writes only
+    /// the fields it is given, so it composes with <c>.AutomationName</c>, <c>.HelpText</c> and <c>.HeadingLevel</c> in
+    /// either order; a heading level of <c>None</c> clears the heading.
+    /// </summary>
     public static T Semantics<T>(this T element, string? description = null, string? hint = null, SemanticHeadingLevel? headingLevel = null) where T : ViewElement =>
-        Modify(element, m => m with { SemanticDescription = description, SemanticHint = hint, SemanticHeadingLevel = headingLevel });
+        Modify(element, m => m with
+        {
+            SemanticDescription = description ?? m.SemanticDescription,
+            SemanticHint = hint ?? m.SemanticHint,
+            SemanticHeadingLevel = headingLevel is { } level ? level == Microsoft.Maui.SemanticHeadingLevel.None ? null : level : m.SemanticHeadingLevel,
+        });
 
     /// <summary>WinUI's name for the accessible name: sets <c>.Semantics</c>' description alone.</summary>
     public static T AutomationName<T>(this T element, string? name) where T : ViewElement =>

@@ -328,7 +328,7 @@ internal sealed class ReactorCell : ContentView
         if (!_host.ReuseItemTrees) element = element with { Key = key };
         if (rebind) _root.RenderRebind(element);
         else _root.Render(element);
-        FlowRepair.AfterCellBind(this);
+        if (Handler is not null) FlowRepair.AfterCellBind(this);
     }
 
     protected override void OnHandlerChanged()

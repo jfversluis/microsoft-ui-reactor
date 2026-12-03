@@ -159,8 +159,9 @@ internal static class FlowRepair
     }
 
     /// <summary>
-    /// FD4's walk from <paramref name="root"/>: every node below it, through visual and logical children, Shell's pages,
-    /// realized cells and bridges, never pruning; it stops at a view with a declared direction of its own.
+    /// FD4's walk from <paramref name="root"/>: every node below it, through visual and logical children (a Shell's pages
+    /// are its contents' logical children), realized cells and bridges, never pruning; it stops at a view with a declared
+    /// direction of its own.
     /// </summary>
     internal static int Walk(object root)
     {
@@ -205,7 +206,6 @@ internal static class FlowRepair
         if (node is ControlsElement element)
             foreach (var child in ((IElementController)element).LogicalChildren)
                 yield return child;
-        if (node is IShellContentController { Page: { } page }) yield return page;
         var host = node switch
         {
             ReactorCollectionView collection => collection.Host,

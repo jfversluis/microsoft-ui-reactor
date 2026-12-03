@@ -8,15 +8,15 @@ namespace Microsoft.UI.Reactor.Maui.Tests;
 /// </summary>
 public sealed class ModifierCensusTests
 {
-    // The 4d-3 cases (set, update, equal render, clear, both registries), named by the test that holds them.
+    // The 4d-3 cases (set, update, equal render, clear), named by the tests that hold them on each registry.
     private static readonly Dictionary<string, string> FourD3 = new(StringComparer.Ordinal)
     {
-        [nameof(ViewModifiers.FlowDirection)] = $"{nameof(FlowAndAccessibilityTests)}.{nameof(FlowAndAccessibilityTests.DirectDirection_IsAFieldMappedOnce_AndInvalidatesMeasure)}",
-        [nameof(ViewModifiers.IsInAccessibleTree)] = $"{nameof(FlowAndAccessibilityTests)}.{nameof(FlowAndAccessibilityTests.EveryFinalState_ReachedFromADirtyNative_EqualsAFreshOne)}",
-        [nameof(ViewModifiers.ExcludedWithChildren)] = $"{nameof(FlowAndAccessibilityTests)}.{nameof(FlowAndAccessibilityTests.EveryFinalState_ReachedFromADirtyNative_EqualsAFreshOne)}",
-        [nameof(ViewModifiers.SemanticDescription)] = $"{nameof(FlowAndAccessibilityTests)}.{nameof(FlowAndAccessibilityTests.ADirectSemanticClear_WritesAnEmptySemantics_AndANeverSetViewKeepsNull)}",
-        [nameof(ViewModifiers.SemanticHint)] = $"{nameof(FlowAndAccessibilityTests)}.{nameof(FlowAndAccessibilityTests.ADirectSemanticClear_WritesAnEmptySemantics_AndANeverSetViewKeepsNull)}",
-        [nameof(ViewModifiers.SemanticHeadingLevel)] = $"{nameof(FlowAndAccessibilityTests)}.{nameof(FlowAndAccessibilityTests.AControlsHeadingClear_WritesNone_SoMauisSemanticsStaysNonNull)}",
+        [nameof(ViewModifiers.FlowDirection)] = $"controls: {nameof(FlowAndAccessibilityTests)}.{nameof(FlowAndAccessibilityTests.ControlsDirection_IsSetUpdatedAndClearedWithOneWriteEach)}; direct: {nameof(FlowAndAccessibilityTests)}.{nameof(FlowAndAccessibilityTests.DirectDirection_IsAFieldMappedOnce_AndInvalidatesMeasure)}",
+        [nameof(ViewModifiers.IsInAccessibleTree)] = $"both: {nameof(FlowAndAccessibilityTests)}.{nameof(FlowAndAccessibilityTests.EveryFinalState_ReachedFromADirtyNative_EqualsAFreshOne)}, {nameof(FlowAndAccessibilityTests.ADeclarationOnlyChange_EnforcesOnce_AndAnEqualRenderNothing)}",
+        [nameof(ViewModifiers.ExcludedWithChildren)] = $"both: {nameof(FlowAndAccessibilityTests)}.{nameof(FlowAndAccessibilityTests.EveryFinalState_ReachedFromADirtyNative_EqualsAFreshOne)}, {nameof(FlowAndAccessibilityTests.ADeclarationOnlyChange_EnforcesOnce_AndAnEqualRenderNothing)}",
+        [nameof(ViewModifiers.SemanticDescription)] = $"direct: {nameof(FlowAndAccessibilityTests)}.{nameof(FlowAndAccessibilityTests.ADirectSemanticClear_WritesAnEmptySemantics_AndANeverSetViewKeepsNull)}; both: {nameof(FlowAndAccessibilityTests.EveryFinalState_ReachedFromADirtyNative_EqualsAFreshOne)}",
+        [nameof(ViewModifiers.SemanticHint)] = $"direct: {nameof(FlowAndAccessibilityTests)}.{nameof(FlowAndAccessibilityTests.ADirectSemanticClear_WritesAnEmptySemantics_AndANeverSetViewKeepsNull)}; controls: the device fixture Semantics_Readback (spec 071 §4.7)",
+        [nameof(ViewModifiers.SemanticHeadingLevel)] = $"controls: {nameof(FlowAndAccessibilityTests)}.{nameof(FlowAndAccessibilityTests.AControlsHeadingClear_WritesNone_SoMauisSemanticsStaysNonNull)}; direct: {nameof(FlowAndAccessibilityTests.ADirectSemanticClear_WritesAnEmptySemantics_AndANeverSetViewKeepsNull)}; both: {nameof(FlowAndAccessibilityTests.EveryFinalState_ReachedFromADirtyNative_EqualsAFreshOne)}",
     };
 
     // Events: the recognizer added once, a callback swap without a native write, removal on clear.
