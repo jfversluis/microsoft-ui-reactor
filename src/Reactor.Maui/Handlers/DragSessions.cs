@@ -45,6 +45,10 @@ internal static class DragSessions
 
     [ThreadStatic] private static List<DragSession>? t_active;
     [ThreadStatic] private static Action<string>? t_diagnostic;
+    [ThreadStatic] private static int t_terminals;
+
+    /// <summary>Test seam: how many terminals ran on this thread (DD6's exactly-once, counted on device).</summary>
+    internal static int Terminals => t_terminals;
 
     /// <summary>The sessions whose terminal hasn't run (UI thread).</summary>
     internal static List<DragSession> Active => t_active ??= [];
@@ -124,6 +128,7 @@ internal static class DragSessions
     {
         if (session.TerminalRan) return;
         session.TerminalRan = true;
+        t_terminals++;
         var view = session.Source!;
         var node = session.OwnerNode!;
         var state = Interaction.StateOf(view);

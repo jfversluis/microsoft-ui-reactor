@@ -630,7 +630,8 @@ public sealed class InteractionTests : IDisposable
         Assert.True(session.Terminated);
         Assert.False(session.TerminalRan);
         Assert.Same(drag, One<DragGestureRecognizer>(source));
-        Complete(source); // a second signal is ignored
+        // A second signal (MAUI's recognizer filters its own repeats, so it is raised past it) is ignored.
+        DragSessions.OnDropCompleted(source, new DropCompletedEventArgs());
         Assert.Equal(1, host.Scheduler.Pending);
         host.Scheduler.Drain();
         Assert.Empty(source.GestureRecognizers);
@@ -652,10 +653,15 @@ public sealed class InteractionTests : IDisposable
         var errors = new List<Exception>();
         host.Root.UnhandledException += errors.Add;
         Start(source);
+        var session = Assert.Single(DragSessions.Active);
+        var terminals = DragSessions.Terminals;
         Complete(source);
-        Complete(source);
+        DragSessions.OnDropCompleted(source, new DropCompletedEventArgs());
+        host.Scheduler.Drain();
+        DragSessions.RunTerminal(session); // exactly once, whoever asks again
         host.Scheduler.Drain();
         Assert.Equal(["onEnd True manual=False active=0"], order);
+        Assert.Equal(terminals + 1, DragSessions.Terminals);
 
         throwIt = true;
         Start(source);

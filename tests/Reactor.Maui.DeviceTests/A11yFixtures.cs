@@ -24,6 +24,12 @@ public static partial class Fixtures
         .. Renderers.Select(r => new Fixture($"Flow_Locale [{r.Name}]", c => FlowLocale(c, r.Create()), 90)),
         .. Renderers.Select(r => new Fixture($"Semantics_Readback [{r.Name}]", c => SemanticsReadback(c, r.Create()), 120)),
         .. Renderers.Select(r => new Fixture($"Inclusion_Readback [{r.Name}]", c => InclusionReadback(c, r.Name), 600)),
+        .. Renderers.Select(r => new Fixture($"Inclusion_Readback_Interaction [{r.Name}]", async c =>
+        {
+            A11yWithInteraction = true;
+            try { await InclusionReadback(c, r.Name); }
+            finally { A11yWithInteraction = false; }
+        }, 600)),
         .. Renderers.Select(r => new Fixture($"Inclusion_DelegateChain [{r.Name}]", c => InclusionDelegateChain(c, r.Create()), 120)),
         .. Renderers.Select(r => new Fixture($"Geometry_Modifiers [{r.Name}]", c => GeometryModifiers(c, r.Create()), 120)),
         new("ZIndex_Bridged", ZIndexBridgedGate, 120),

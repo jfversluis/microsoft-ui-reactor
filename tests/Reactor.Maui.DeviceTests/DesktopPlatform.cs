@@ -196,7 +196,8 @@ public static class DesktopPlatform
     /// A two-finger pinch in process (Android): DOWN, POINTER_DOWN, moves spreading or closing the fingers about
     /// <paramref name="center"/>, POINTER_UP, UP, dispatched to the decor view; ScaleGestureDetector sees them as touches.
     /// </summary>
-    public static async Task<string> AndroidPinch(Window window, Point center, double startSpan, double endSpan, int steps = 10, int stepMs = 16, bool vertical = false)
+    public static async Task<string> AndroidPinch(Window window, Point center, double startSpan, double endSpan, int steps = 10, int stepMs = 16, bool vertical = false,
+        Action<int, double>? onStep = null, int cancelAt = 0)
     {
 #if ANDROID
         var decor = Decor(window);
@@ -231,11 +232,22 @@ public static class DesktopPlatform
         Send((int)Android.Views.MotionEventActions.Down, 1, t, startSpan);
         t += 10;
         Send((int)Android.Views.MotionEventActions.PointerDown | (1 << 8), 2, t, startSpan);
+        onStep?.Invoke(0, startSpan);
         for (var i = 1; i <= steps; i++)
         {
             await Task.Delay(stepMs);
             t += stepMs;
-            Send((int)Android.Views.MotionEventActions.Move, 2, t, startSpan + (endSpan - startSpan) * i / steps);
+            var span = startSpan + (endSpan - startSpan) * i / steps;
+            // Before the dispatch, so a callback the move raises sees its step.
+            onStep?.Invoke(i, span);
+            if (i == cancelAt)
+            {
+                // The platform aborts the gesture (a window losing touch focus): ACTION_CANCEL, no ups.
+                Send((int)Android.Views.MotionEventActions.Cancel, 2, t, span);
+                await Task.Delay(50);
+                return $"android pinch cancelled at step {i}";
+            }
+            Send((int)Android.Views.MotionEventActions.Move, 2, t, span);
         }
         t += 10;
         Send((int)Android.Views.MotionEventActions.PointerUp | (1 << 8), 2, t, endSpan);
