@@ -5654,7 +5654,9 @@ revision 1 and revision 2's characterization (§4.1.3). Nothing under `src/React
 | `0bc101d7` | Review: the carousel's accessibility enable saves the automation switch too; `Flow_Layouts`' arrange-only case under an RTL locale |
 | `1709235e` | Review: the shipping gate's hidden check gets a positive control |
 | `7f95ce78` | Review: the headless gate consumer imports `MauiHandlers`' namespace |
-| this commit | §4.12's review round: deviations 12–17, mutants M24–M47 and D9–D11, the final counts, the shipping gate |
+| `e8f97bc7` | §4.12's review round: deviations 12–17, mutants M24–M47 and D9–D11, the final counts, the shipping gate |
+| `591e4508` | Verification round: an unknown history is never clean; `AutomationProperties` mappings count as touched (deviation 18) |
+| this commit | §4.12.7's verification round |
 
 #### 4.12.2 The API as built
 
@@ -5761,6 +5763,20 @@ As §4.3:
     (deviation 11) on the view mapper and the concrete mappers and runs each once per pass; the connect repair ran
     twice per pass before. A Shell's pages are its contents' logical children, so the walk's separate
     `IShellContentController` branch (its mutant survived) was removed.
+18. **A native's history starts at its connect (verification round).** Deviation 13's "nothing ever mapped semantics
+    into it" was only what the seam had seen: a native it first saw partway through its life (created, described and
+    promoted before the seam was installed at the first root, then cleared) read as clean and taught its kind promoted
+    flags. The seam now records each native's history at its first sight: *born* only when that sight is MAUI's connect
+    pass, the one that creates the native (`ElementHandler.SetVirtualView`, `ElementHandlerState.Connecting`, read
+    through MAUI's internal `InternalElementHandlerExtensions.IsConnectingHandler` with an `UnsafeAccessor`), otherwise
+    *unknown*, and *touched* once anything writes semantics or inclusion into it. Only a born, untouched native is read.
+    A handler whose state can't be read (not an `ElementHandler`, or the accessor gone in a later MAUI) reads unknown:
+    its kind falls back to another native's read or the documented default (deviation 3), never to a guess.
+    MAUI maps `AutomationProperties.IsInAccessibleTree` and `ExcludedWithChildren` under their own keys
+    (`Element.Mapper.cs`), never through `Semantics`: the same `MapperWraps` now wraps both keys on the seam's mappers,
+    and a mapping of a set value marks the native touched (every connect pass maps every key, so an unset one doesn't).
+    A Controls view with either property set, by a style, a binding or `.Set`, is never clean either, which covers a
+    concrete mapper that resolved the key before the wrap.
 
 #### 4.12.4 Tests and mutants
 
@@ -5820,6 +5836,12 @@ with the review round's (M24–M47, less M37 and M39) all 45 killed at `cbd615dc
 | M45 the wrap runs at every chained mapper | the once-per-pass test |
 | M46 layer one always before MAUI | MAUI's own layout demotion (R12) |
 | M47 a blank name is a name | the both-orders test |
+| M48 a native's first sight is always born | the pre-install description and post-install clear |
+| M49 the probe reads every mapping as a connect | the probe on a real `ViewHandler` (`SetVirtualView`, then `UpdateValue`) |
+| M50 clean ignores a set `AutomationProperties` value | the styled exclusion mapped outside the wrap |
+| M51 an `AutomationProperties` mapping marks nothing | the styled exclusion set then removed; the wrap test |
+| M52 the `AutomationProperties` keys unwrapped | the wrap test |
+| M53 an unset `AutomationProperties` mapping marks the native | the wrap test (a plain label stays untouched) |
 
 Device mutants (`~/.cache/devruns/4d3/devmut.py`, the mutant worktree at `64fe8e6e`, `D3` again at `2a8bac10`), each
 run on the fixtures it must turn red; the unmutated control is the gate run on the same device (all passing):
@@ -6022,6 +6044,36 @@ Decided otherwise, or deferred:
   run in this round: the §4 page is only in the C# consumer, which ran Debug on Mac Catalyst and the iPhone, NativeAOT
   on Mac Catalyst and trimmed on Android; the XAML consumer ran Debug on Mac Catalyst.
 
+**The verification round** (on `e8f97bc7`). Both reviewers confirmed I1–I3 fixed and found the same hole left in I2's
+"provably clean": a native whose history the seam doesn't know read as clean. Fixed in `591e4508` (deviation 18),
+each case red first:
+
+| Finding | Red at `e8f97bc7` | Mutants |
+|---|---|---|
+| An unknown history is not clean (high, reproduced) | an app's label described before the install, cleared after it: its kind learned the promoted flags, and a Reactor label of that kind, described and cleared, ended promoted | M48, M49; D12 |
+| `AutomationProperties` keys count as touched (medium) | a styled `ExcludedWithChildren`, then `.IsInAccessibleTree(true)`: the kind learned the hidden flags, mapped through the wrap, outside it, and with the style set then removed (3 cases) | M50–M53 |
+
+Headless: `Reactor.Maui.Tests` 2,144 (6 new: the two regressions, the probe on a real `ViewHandler`, the wrap on a
+mapper), `Reactor.Maui.Engine.Tests` 80, all passing; Release 0 warnings, 0 errors at `591e4508`. Device mutant **D12**
+(the probe never reads a connect, so every native is unknown): killed on Android (`Semantics_Readback`,
+`Inclusion_Readback`, `Inclusion_DelegateChain` on both registries, 6 of 6 red; unmutated 6/6), which also shows the
+`UnsafeAccessor` binds on the device's runtime; it survives on Mac Catalyst (6/6), where the documented defaults already
+equal the gate kinds' intrinsics, so the headless M48 and M49 are its oracles there.
+
+Full suites at `591e4508` (Android with `REACTOR_HOST_A11Y_DUMP=1`):
+
+| Device | Passed | Skipped | Failed | Host tree |
+|---|---|---|---|---|
+| Mac Catalyst | 311 | 32 | 1 | — |
+| Android emulator-5560 | 319 | 24 | 1 | uiautomator: 22/22 |
+
+Both failures are timing fixtures outside 4d-3, run while the machine's load average stood at 150–230 (other
+sessions' builds). Mac Catalyst's `Characterize_FlyoutPage_LayoutBehaviors` (4b) sampled the flyout mid-animation
+(`animating [UIView[position]]`); run alone 2 of 3, then interleaved with the pre-fix commit `e8f97bc7`: 4/4 at each.
+Android's `CarouselView_Fling` (a known flake, §2.18.5) saw no deceleration frames after the lift; interleaved,
+16/16 at the head and 15/16 at `e8f97bc7`. No mechanism connects either to the change (a history entry per native and
+two `IsSet` reads per `AutomationProperties` mapping).
+
 #### 4.12.8 Open items
 
 1. **The Mac Catalyst teardown race** (deviation 9): a list unmounted on Mac Catalyst can have a cell's content laid
@@ -6031,3 +6083,6 @@ Decided otherwise, or deferred:
 2. **An app handler that owns the `Semantics` key** and was created before the first root isn't covered by the seam
    (deviation 1); the README's escape-hatch note covers writes that bypass the mapping.
 3. §4.10's items 2–8 stand.
+4. **The connect probe reads a MAUI internal** (`IsConnectingHandler`, deviation 18). If a later MAUI renames it, every
+   native reads unknown and Android's cleared labels fall back to the documented defaults (D12's failures); the headless
+   probe test (M49) fails first on a MAUI update. A public connect signal in MAUI would remove it.
