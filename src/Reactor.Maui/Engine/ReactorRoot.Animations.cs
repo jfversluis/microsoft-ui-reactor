@@ -246,9 +246,13 @@ public sealed partial class ReactorRoot
         DrainAnimations();
     }
 
+    /// <summary>How many times this root was rebound to another item: part of an interaction's owner (spec 072 §3.3.5 OW1).</summary>
+    internal long RebindGeneration { get; private set; }
+
     /// <summary>A cell's root renders another item on the same tree (§3.4.6): an ownership reset, then B applied at once.</summary>
     internal void RenderRebind(Element? element)
     {
+        RebindGeneration++;
         _rebindPending = _root is not null;
         try
         {

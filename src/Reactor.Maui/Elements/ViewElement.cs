@@ -97,6 +97,35 @@ public sealed record ViewModifiers
     public Action<SwipeDirection>? OnSwipe { get; init; }
     public Action<PanUpdatedEventArgs>? OnPan { get; init; }
 
+    // Interaction under WinUI's names (spec 072 §3). Each forces a Controls view, as the gestures above do.
+
+    /// <summary>A primary or secondary press on the view; MAUI's <c>PointerGestureRecognizer</c>.</summary>
+    public Action<object, PointerEventArgs>? OnPointerPressed { get; init; }
+
+    /// <summary>The pointer moves over the view, hovering or pressed.</summary>
+    public Action<object, PointerEventArgs>? OnPointerMoved { get; init; }
+
+    /// <summary>A press on the view is released.</summary>
+    public Action<object, PointerEventArgs>? OnPointerReleased { get; init; }
+
+    /// <summary>The pointer enters the view (a hovering pointer: mouse, trackpad or pen).</summary>
+    public Action<object, PointerEventArgs>? OnPointerEntered { get; init; }
+
+    /// <summary>The pointer leaves the view.</summary>
+    public Action<object, PointerEventArgs>? OnPointerExited { get; init; }
+
+    /// <summary>WinUI's pinch, set by <c>.OnPinch</c>.</summary>
+    public Microsoft.UI.Reactor.Input.PinchGestureConfig? Pinch { get; init; }
+
+    /// <summary>WinUI's pan, set by <c>.OnPan(Action&lt;PanGesture&gt;, …)</c>; beside MAUI's <see cref="OnPan"/>, on one recognizer.</summary>
+    public Microsoft.UI.Reactor.Input.PanGestureConfig? Pan { get; init; }
+
+    /// <summary>The view as a drag source, set by <c>.OnDragStart</c>.</summary>
+    public Microsoft.UI.Reactor.Input.DragSourceConfig? DragSource { get; init; }
+
+    /// <summary>The view as a drop target, set by <c>.OnDrop</c> and <c>.OnDragEnter/Over/Leave</c>.</summary>
+    public Microsoft.UI.Reactor.Input.DropTargetConfig? DropTarget { get; init; }
+
     /// <summary>Runs against the native MAUI view after every mount and update; the escape hatch for anything not modelled.</summary>
     public Action<object>? Configure { get; init; }
 
@@ -111,10 +140,17 @@ public sealed record ViewModifiers
     /// <summary>The ref <c>.Ref(...)</c> attached; the engine binds it to the mounted view.</summary>
     internal Microsoft.UI.Reactor.Hosting.ElementRefCell? Ref { get; init; }
 
+    /// <summary>Whether a 4e-1 interaction modifier is set (spec 072 §3.3.6).</summary>
+    internal bool HasInteraction =>
+        OnPointerPressed is not null || OnPointerMoved is not null || OnPointerReleased is not null
+        || OnPointerEntered is not null || OnPointerExited is not null
+        || Pinch is not null || Pan is not null || DragSource is not null || DropTarget is not null;
+
     /// <summary>Whether a setting that only a <c>Microsoft.Maui.Controls</c> view supports is used.</summary>
     internal bool NeedsControls =>
         Style is not null || StyleClass is not null || Shadow is not null || Clip is not null || Handlers.BrushComparer.Normalize(Background) is not null
         || OnTap is not null || OnSwipe is not null || OnPan is not null || Configure is not null
+        || HasInteraction
         || FlexGrow is not null || FlexShrink is not null || FlexBasis is not null || FlexAlignSelf is not null
         || AbsoluteBounds is not null || AbsoluteFlags is not null;
 }

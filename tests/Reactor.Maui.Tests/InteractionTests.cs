@@ -1,0 +1,908 @@
+using Microsoft.UI.Reactor.Maui.Direct;
+using Microsoft.UI.Reactor.Maui.Handlers;
+using static Microsoft.UI.Reactor.Maui.Factories;
+using MauiLabel = Microsoft.Maui.Controls.Label;
+
+namespace Microsoft.UI.Reactor.Maui.Tests;
+
+/// <summary>The platform side of interaction, recorded (spec 072 §3.6): native values come from the test.</summary>
+internal sealed class RecordingInteractionPort : InteractionPort
+{
+    public double? NativeScale;
+    public bool Pairs;
+    public PanSample? NativePanSample;
+    public Point TrackedVelocity;
+    public TimeSpan Clock;
+    public bool DefaultFocusable { get; set; }
+    public List<(TimeSpan Delay, Action Work)> Delays { get; } = [];
+    public List<View> PointerRemovals { get; } = [];
+    public List<View> CancelRequests { get; } = [];
+    public Dictionary<View, bool> Focusable { get; } = new(ReferenceEqualityComparer.Instance);
+
+    public override TimeSpan Now => Clock;
+    public override void Delay(TimeSpan delay, Action work) => Delays.Add((delay, work));
+    public override double? NativePinchScale(View view) => NativeScale;
+    public override bool PairsPanWithPointer => Pairs;
+    public override PanSample? NativePan(View view) => NativePanSample;
+    public override Point TrackPointer(View view, PointerEventArgs e, bool down) => TrackedVelocity;
+    public override void PointerRecognizerRemoved(View view) => PointerRemovals.Add(view);
+
+    public override bool RequestDragCancel(View view)
+    {
+        CancelRequests.Add(view);
+        return true;
+    }
+
+    public override bool? ReadFocusable(View view) => Focusable.TryGetValue(view, out var value) ? value : null;
+    public override void WriteFocusable(View view, bool focusable) => Focusable[view] = focusable;
+    public override void RestoreDefaultFocusable(View view) => Focusable[view] = DefaultFocusable;
+}
+
+/// <summary>A drag event at a position.</summary>
+internal sealed class DragAt(DataPackage package, Point position) : DragEventArgs(package)
+{
+    public override Point? GetPosition(Microsoft.Maui.Controls.Element? relativeTo) => position;
+}
+
+/// <summary>Spec 072 §3.6, headless: pointer, pinch, pan, drag and drop, owners and the lease.</summary>
+public sealed class InteractionTests : IDisposable
+{
+    private readonly RecordingInteractionPort _port = new();
+
+    public InteractionTests()
+    {
+        InteractionPort.Override = _port;
+        DragSessions.Active.Clear();
+        DragSessions.Diagnostic = null;
+        Interaction.t_flushedPans = 0;
+    }
+
+    public void Dispose()
+    {
+        InteractionPort.Override = null;
+        DragSessions.Active.Clear();
+        DragSessions.Diagnostic = null;
+    }
+
+    private static TestHost Controls() => new(MauiHandlers.CreateRegistry());
+    private static TestHost Direct() => new(DirectHandlers.CreateRegistry());
+    private static TestHost Host(string registry) => registry == "direct" ? Direct() : Controls();
+
+    private static MauiLabel First(TestHost host) => (MauiLabel)((IList<IView>)host.RootView!)[0];
+    internal static T One<T>(View view) => Assert.Single(view.GestureRecognizers.OfType<T>());
+
+    private static string P(Point p) => $"{p.X:0.##},{p.Y:0.##}";
+
+    // ── R1: the OnPan compile corpus (§3.6 step 1) ─────────────────────────
+
+    private static void Consume(object value) => GC.KeepAlive(value);
+    private static void Legacy(PanUpdatedEventArgs e) => GC.KeepAlive(e);
+    private static void WinUI(PanGesture g) => GC.KeepAlive(g);
+
+    [Fact]
+    public void TheOnPanCorpus_BindsEveryCallThatCompiledBefore_ToMauisShape_AndPanGestureCalls_ToWinUIs()
+    {
+        static string Bound(LabelElement element) =>
+            (element.Modifiers?.OnPan, element.Modifiers?.Pan) switch
+            {
+                ({ }, null) => "maui",
+                (null, { }) => "winui",
+                (null, null) => "none",
+                _ => "both",
+            };
+        var a = Label("a");
+        var cases = new (string Name, LabelElement Element, string Expected)[]
+        {
+            ("discard", a.OnPan(_ => { }), "maui"),
+            ("empty", a.OnPan(e => { }), "maui"),
+            ("object-consuming", a.OnPan(e => Consume(e)), "maui"),
+            ("Console.WriteLine", a.OnPan(e => Console.Out.Write(e)), "maui"),
+            ("typed maui", a.OnPan((PanUpdatedEventArgs e) => { }), "maui"),
+            ("typed winui", a.OnPan((PanGesture g) => { }), "winui"),
+            ("method group maui", a.OnPan(Legacy), "maui"),
+            ("method group winui", a.OnPan(WinUI), "winui"),
+            ("named onPan", a.OnPan(onPan: e => { }), "maui"),
+            ("named onChanged", a.OnPan(onChanged: g => { }), "winui"),
+            ("member maui", a.OnPan(e => _ = e.TotalX), "maui"),
+            ("member winui", a.OnPan(g => _ = g.Translation), "winui"),
+            ("winui extra argument", a.OnPan(g => { }, minimumDistance: 4), "winui"),
+            ("winui second callback", a.OnPan(g => { }, g => { }), "winui"),
+        };
+        foreach (var (name, element, expected) in cases) Assert.True(Bound(element) == expected, $"{name}: {Bound(element)}");
+
+        // null clears MAUI's shape: it binds there, not to a WinUI config holding a null callback.
+        var cleared = a.OnPan(e => { }).OnPan(null!);
+        Assert.Equal("none", Bound(cleared));
+    }
+
+    // ── Pointer (PT1, PT2, PT5) ────────────────────────────────────────────
+
+    [Theory]
+    [InlineData("controls")]
+    [InlineData("direct")]
+    public void PointerModifiers_ShareOneRecognizer_AddedOnce_CallbacksSwappedWithoutAWrite_RemovedWithTheLast(string registry)
+    {
+        var seen = new List<string>();
+        var host = Host(registry).Render(VStack(Label("a").OnPointerPressed((s, e) => seen.Add($"first {e.Button}"))));
+        var label = First(host);
+        var pointer = One<PointerGestureRecognizer>(label);
+        Assert.Equal(ButtonsMask.Primary | ButtonsMask.Secondary, pointer.Buttons);
+
+        host.Render(VStack(Label("a")
+            .OnPointerPressed((s, e) => seen.Add($"pressed {e.Button} {ReferenceEquals(s, label)} {P(e.GetPosition((Microsoft.Maui.Controls.Element)s)!.Value)}"))
+            .OnPointerMoved((_, _) => seen.Add("moved"))
+            .OnPointerReleased((_, _) => seen.Add("released"))
+            .OnPointerEntered((_, _) => seen.Add("entered"))
+            .OnPointerExited((_, _) => seen.Add("exited"))));
+        Assert.Same(label, First(host));
+        Assert.Same(pointer, One<PointerGestureRecognizer>(label));
+
+        pointer.SendPointerEntered(label, _ => new Point(1, 2));
+        pointer.SendPointerPressed(label, _ => new Point(3, 4), button: ButtonsMask.Secondary);
+        pointer.SendPointerMoved(label, _ => new Point(5, 6));
+        pointer.SendPointerReleased(label, _ => new Point(5, 6));
+        pointer.SendPointerExited(label, _ => new Point(9, 9));
+        Assert.Equal(["entered", "pressed Secondary True 3,4", "moved", "released", "exited"], seen);
+
+        host.Render(VStack(Label("a").OnPointerExited((_, _) => { })));
+        Assert.Same(pointer, One<PointerGestureRecognizer>(label));
+        Assert.Empty(_port.PointerRemovals);
+        host.Render(VStack(Label("a").OnTap(() => { })));
+        Assert.Empty(label.GestureRecognizers.OfType<PointerGestureRecognizer>());
+        Assert.Equal([label], _port.PointerRemovals);
+    }
+
+    [Fact]
+    public void OnTheDirectRegistry_APointerModifier_RendersAControlsView_AndClearingItRendersTheDirectOneAgain()
+    {
+        var host = Direct().Render(VStack(Label("a").OnPointerEntered((_, _) => { })));
+        Assert.IsType<MauiLabel>(((IList<IView>)host.RootView!)[0]);
+        host.Render(VStack(Label("a")));
+        Assert.IsType<DirectLabel>(((IList<IView>)host.RootView!)[0]);
+    }
+
+    // ── Pinch (PI2, PI3, PI5, PI6) ─────────────────────────────────────────
+
+    [Theory]
+    [InlineData(1.0)]
+    [InlineData(2.0)]
+    public void AndroidPinch_InvertsMauisValues_WithTheScaleCapturedAtStarted_AndWritingScaleMidPinchChangesNothing(double k)
+    {
+        var seen = new List<PinchGesture>();
+        var host = Controls().Render(VStack(Label("a").Scale(k).OnPinch(seen.Add, onBegan: seen.Add, onEnded: seen.Add)));
+        var label = First(host);
+        var pinch = (IPinchGestureController)One<PinchGestureRecognizer>(label);
+        double[] ratios = [1.10, 1.20, 0.90];
+        pinch.SendPinchStarted(label, new Point(0.5, 0.5));
+        Assert.Empty(seen);
+        foreach (var r in ratios)
+        {
+            pinch.SendPinch(label, 1 + (r - 1) * k, new Point(0.5, 0.25));
+            label.Scale = 3; // the app scales the view by the pinch: k stays what it was at Started
+        }
+        Assert.Equal([GesturePhase.Began, GesturePhase.Changed, GesturePhase.Changed, GesturePhase.Changed], seen.Select(g => g.Phase));
+        var changed = seen.Where(g => g.Phase == GesturePhase.Changed).ToArray();
+        for (var i = 0; i < ratios.Length; i++)
+        {
+            Assert.Equal(ratios[i], changed[i].ScaleDelta, 9);
+            Assert.Equal(ratios.Take(i + 1).Aggregate(1.0, (x, y) => x * y), changed[i].Scale, 9);
+        }
+        Assert.Equal(seen[0] with { Phase = GesturePhase.Changed }, seen[1]);
+        pinch.SendPinchEnded(label);
+        Assert.Equal(new PinchGesture(1, 1, changed[^1].Center, GesturePhase.Ended, false), seen[^1]);
+    }
+
+    [Fact]
+    public void ApplePinch_ReadsUIKitsCumulativeScale_AndItsRatios_NotMauisDifferences()
+    {
+        var seen = new List<PinchGesture>();
+        var host = Controls().Render(VStack(Label("a").Scale(2).OnPinch(seen.Add)));
+        var label = First(host);
+        var pinch = (IPinchGestureController)One<PinchGestureRecognizer>(label);
+        pinch.SendPinchStarted(label, Point.Zero);
+        foreach (var native in new[] { 1.2, 1.5, 1.2 })
+        {
+            _port.NativeScale = native;
+            pinch.SendPinch(label, 1.7, Point.Zero); // MAUI's own value is ignored on Apple
+        }
+        Assert.Equal([1.2, 1.5, 1.2], seen.Select(g => Math.Round(g.Scale, 9)));
+        Assert.Equal([1.2, 1.25, 0.8], seen.Select(g => Math.Round(g.ScaleDelta, 9)));
+    }
+
+    [Fact]
+    public void APinchThatNeverRan_RaisesNoEnd_AndAStartedWithAnOpenSession_CancelsItFirst_ThenStartsAtOne()
+    {
+        var seen = new List<string>();
+        var host = Controls().Render(VStack(Label("a").OnPinch(g => seen.Add($"changed {g.Scale:0.##}"),
+            onEnded: g => seen.Add("ended"), onBegan: g => seen.Add("began"), onCancelled: g => seen.Add($"cancelled {g.Scale:0.##}"))));
+        var label = First(host);
+        var pinch = (IPinchGestureController)One<PinchGestureRecognizer>(label);
+        pinch.SendPinchStarted(label, Point.Zero);
+        pinch.SendPinchEnded(label);
+        pinch.SendPinchStarted(label, Point.Zero);
+        pinch.SendPinchCanceled(label);
+        Assert.Empty(seen);
+
+        pinch.SendPinchStarted(label, Point.Zero);
+        pinch.SendPinch(label, 1.5, Point.Zero);
+        pinch.SendPinchStarted(label, Point.Zero); // a missing end
+        pinch.SendPinch(label, 1.1, Point.Zero);
+        Assert.Equal(["began", "changed 1.5", "cancelled 1.5", "began", "changed 1.1"], seen);
+    }
+
+    [Fact]
+    public void APinch_IsRetired_WhenItsViewGetsANewHandler_AndTheNextPinchWorks()
+    {
+        var seen = new List<string>();
+        var host = Controls().Render(VStack(Label("a").OnPinch(g => seen.Add($"changed {g.Scale:0.##}"), onEnded: _ => seen.Add("ended"))));
+        var label = First(host);
+        var pinch = (IPinchGestureController)One<PinchGestureRecognizer>(label);
+        pinch.SendPinchStarted(label, Point.Zero);
+        pinch.SendPinch(label, 1.5, Point.Zero);
+        label.Handler = new StubViewHandler(); // a new native or container: MAUI moves the recognizers
+        pinch.SendPinch(label, 1.2, Point.Zero);
+        pinch.SendPinchEnded(label);
+        Assert.Equal(["changed 1.5"], seen);
+        pinch.SendPinchStarted(label, Point.Zero);
+        pinch.SendPinch(label, 1.2, Point.Zero);
+        Assert.Equal(["changed 1.5", "changed 1.2"], seen);
+    }
+
+    // ── Pan (PN2–PN6) ──────────────────────────────────────────────────────
+
+    [Fact]
+    public void APan_IsGatedByMinimumDistance_AndItsFirstDelta_IsThePlatformsLatestIncrement()
+    {
+        var seen = new List<PanGesture>();
+        var host = Controls().Render(VStack(Label("a").OnPan(seen.Add, onBegan: seen.Add, minimumDistance: 40)));
+        var label = First(host);
+        var pan = (IPanGestureController)One<PanGestureRecognizer>(label);
+        pan.SendPanStarted(label, 1);
+        pan.SendPan(label, 18, 0, 1);
+        pan.SendPan(label, 36, 0, 1);
+        Assert.Empty(seen);
+        pan.SendPan(label, 54, 0, 1);
+        Assert.Equal([GesturePhase.Began, GesturePhase.Changed], seen.Select(g => g.Phase));
+        Assert.All(seen, g => Assert.Equal(new Point(54, 0), g.Translation));
+        Assert.All(seen, g => Assert.Equal(new Point(18, 0), g.Delta));
+        pan.SendPan(label, 60, 0, 1);
+        Assert.Equal(new Point(6, 0), seen[^1].Delta);
+    }
+
+    [Fact]
+    public void AnAxisRestriction_ZeroesTheOtherComponent_OnEveryEvent_AndGatesOnTheRestrictedLength()
+    {
+        var seen = new List<PanGesture>();
+        var host = Controls().Render(VStack(Label("a").OnPan(seen.Add, seen.Add, seen.Add, minimumDistance: 30, axis: PanAxis.Horizontal)));
+        var label = First(host);
+        var pan = (IPanGestureController)One<PanGestureRecognizer>(label);
+        pan.SendPanStarted(label, 1);
+        pan.SendPan(label, 10, 50, 1); // unrestricted length 51: gated on 10
+        Assert.Empty(seen);
+        pan.SendPan(label, 31, 60, 1);
+        pan.SendPanCompleted(label, 1);
+        Assert.Equal(3, seen.Count);
+        Assert.All(seen, g => Assert.Equal(0, g.Translation.Y));
+        Assert.All(seen, g => Assert.Equal(0, g.Delta.Y));
+        Assert.Equal(21, seen[0].Delta.X);
+    }
+
+    [Fact]
+    public void ApplePan_PositionAndVelocity_AreTheNativeRecognizers_NotStartPlusTranslation()
+    {
+        var seen = new List<PanGesture>();
+        var host = Controls().Render(VStack(Label("a").OnPan(seen.Add, onEnded: seen.Add)));
+        var label = First(host);
+        var pan = (IPanGestureController)One<PanGestureRecognizer>(label);
+        _port.NativePanSample = new PanSample(new Point(10, 10), new Point(0, 0));
+        pan.SendPanStarted(label, 1);
+        // The view moves under the finger: the native position isn't the start plus the translation.
+        _port.NativePanSample = new PanSample(new Point(12, 40), new Point(0.25, -0.01));
+        pan.SendPan(label, 30, 0, 1);
+        _port.NativePanSample = new PanSample(new Point(13, 41), new Point(0.2, 0));
+        pan.SendPanCompleted(label, 1);
+        Assert.Equal(new Point(10, 10), seen[0].StartPosition);
+        Assert.Equal(new Point(12, 40), seen[0].Position);
+        Assert.Equal(new Point(0.25, -0.01), seen[0].Velocity);
+        Assert.NotEqual(new Point(40, 10), seen[0].Position);
+        var end = seen[^1];
+        Assert.Equal((GesturePhase.Ended, new Point(30, 0), new Point(0, 0), new Point(13, 41)), (end.Phase, end.Translation, end.Delta, end.Position));
+    }
+
+    [Fact]
+    public void AndroidPan_WaitsForThePointerEventOfTheSameTouch_AndOneWithoutIt_IsFlushedWhenTheDispatchUnwinds()
+    {
+        _port.Pairs = true;
+        var seen = new List<PanGesture>();
+        var host = Controls().Render(VStack(Label("a").OnPan(seen.Add, onEnded: seen.Add)));
+        var label = First(host);
+        var pan = (IPanGestureController)One<PanGestureRecognizer>(label);
+        var helper = One<PointerGestureRecognizer>(label);
+        Assert.Equal(ButtonsMask.Primary, helper.Buttons);
+
+        helper.SendPointerPressed(label, _ => new Point(4, 4));
+        pan.SendPanStarted(label, 1);
+        pan.SendPan(label, 20, 0, 1);
+        Assert.Empty(seen);
+        _port.TrackedVelocity = new Point(0.3, 0);
+        helper.SendPointerMoved(label, _ => new Point(24, 5));
+        var first = Assert.Single(seen);
+        Assert.Equal((new Point(24, 5), new Point(4, 4), new Point(0.3, 0)), (first.Position, first.StartPosition, first.Velocity));
+
+        pan.SendPan(label, 30, 0, 1); // no pointer event follows
+        Assert.Single(seen);
+        host.Scheduler.Drain();
+        Assert.Equal(2, seen.Count);
+        Assert.Equal(new Point(24, 5), seen[1].Position);
+        Assert.Equal(1, Interaction.t_flushedPans);
+
+        pan.SendPanCompleted(label, 1);
+        helper.SendPointerReleased(label, _ => new Point(34, 6));
+        Assert.Equal((GesturePhase.Ended, new Point(34, 6)), (seen[^1].Phase, seen[^1].Position));
+        Assert.Equal(1, Interaction.t_flushedPans);
+    }
+
+    [Fact]
+    public void APanEnd_CarriesTheLastTranslation_AndNoEndIsRaisedWithoutBegan_AndTheStateResets()
+    {
+        var seen = new List<string>();
+        var host = Controls().Render(VStack(Label("a").OnPan(g => seen.Add($"changed {g.Translation.X}"),
+            onEnded: g => seen.Add($"ended {g.Translation.X} {g.Delta.X}"), onBegan: _ => seen.Add("began"),
+            onCancelled: g => seen.Add($"cancelled {g.Translation.X}"), minimumDistance: 10)));
+        var label = First(host);
+        var pan = (IPanGestureController)One<PanGestureRecognizer>(label);
+        pan.SendPanStarted(label, 1);
+        pan.SendPan(label, 5, 0, 1);
+        pan.SendPanCompleted(label, 1);
+        pan.SendPanStarted(label, 2);
+        pan.SendPan(label, 4, 0, 2);
+        pan.SendPanCanceled(label, 2);
+        Assert.Empty(seen);
+
+        pan.SendPanStarted(label, 3);
+        pan.SendPan(label, 12, 0, 3);
+        pan.SendPanCompleted(label, 3);
+        pan.SendPanStarted(label, 4);
+        pan.SendPan(label, 11, 0, 4);
+        pan.SendPanCanceled(label, 4);
+        Assert.Equal(["began", "changed 12", "ended 12 0", "began", "changed 11", "cancelled 11"], seen);
+    }
+
+    [Fact]
+    public void BothPanShapes_ShareOneRecognizer_AndEachReceivesItsOwn()
+    {
+        var seen = new List<string>();
+        var host = Controls().Render(VStack(Label("a").OnPan((PanUpdatedEventArgs e) => seen.Add($"maui {e.StatusType}"))));
+        var label = First(host);
+        var recognizer = One<PanGestureRecognizer>(label);
+        host.Render(VStack(Label("a").OnPan((PanUpdatedEventArgs e) => seen.Add($"maui {e.StatusType}")).OnPan(g => seen.Add($"winui {g.Phase}"))));
+        Assert.Same(recognizer, One<PanGestureRecognizer>(label));
+        var pan = (IPanGestureController)recognizer;
+        pan.SendPanStarted(label, 1);
+        pan.SendPan(label, 3, 0, 1);
+        Assert.Equal(["maui Started", "maui Running", "winui Changed"], seen);
+        host.Render(VStack(Label("a").OnPan(g => { })));
+        Assert.Same(recognizer, One<PanGestureRecognizer>(label));
+        host.Render(VStack(Label("a")));
+        Assert.Empty(label.GestureRecognizers);
+    }
+
+    // ── Drag and drop (DD2–DD6) ────────────────────────────────────────────
+
+    internal sealed record Card(string Name);
+
+    private static Element Board(Func<Card> payload, Action<DragEndContext>? onEnd, DropTargetConfig? target, bool source = true, DragOperations? allowed = null) =>
+        VStack(
+            source ? Label("source").OnDragStart(payload, allowed, onEnd) : Label("source"),
+            Label("target") with { Modifiers = (Label("target").Modifiers ?? ViewModifiers.Empty) with { DropTarget = target } });
+
+    private static (MauiLabel Source, MauiLabel Target) Views(TestHost host)
+    {
+        var list = (IList<IView>)host.RootView!;
+        return ((MauiLabel)list[0], (MauiLabel)list[1]);
+    }
+
+    internal static DragStartingEventArgs Start(MauiLabel source) => One<DragGestureRecognizer>(source).SendDragStarting(source);
+
+    internal static void Complete(MauiLabel source)
+    {
+        // As MAUI raises it: from inside an enumeration of the view's recognizers (DragAndDropDelegate.cs 140–153).
+        foreach (var recognizer in source.GestureRecognizers)
+            if (recognizer is DragGestureRecognizer drag) drag.SendDropCompleted(new DropCompletedEventArgs());
+    }
+
+    [Fact]
+    public void ADrag_PinsGetDatasSingleResult_AndARenderOfTheSourceMidSession_DoesntChangeWhatTheTargetReads()
+    {
+        var calls = 0;
+        Card? dropped = null;
+        var target = Label("t").OnDrop<LabelElement, Card>(c => dropped = c).Modifiers!.DropTarget!;
+        var host = Controls().Render(Board(() => new Card($"a{++calls}"), null, target));
+        var (source, targetView) = Views(host);
+        var start = Start(source);
+        Assert.False(start.Cancel);
+        host.Render(Board(() => new Card($"b{++calls}"), null, target));
+        One<DropGestureRecognizer>(targetView).SendDragOver(new DragEventArgs(start.Data));
+        One<DropGestureRecognizer>(targetView).SendDragOver(new DragEventArgs(start.Data));
+        One<DropGestureRecognizer>(targetView).SendDrop(new DropEventArgs(start.Data.View));
+        Assert.Equal(1, calls);
+        Assert.Equal(new Card("a1"), dropped);
+    }
+
+    [Fact]
+    public void CanDragFalse_CancelsTheDrag_AndAForeignPackagesText_ArrivesAsDragDataText()
+    {
+        var host = Controls().Render(VStack(Label("s").OnDragStart(() => 1).DraggableWhen(() => false),
+            Label("t").OnDrop(args => { })));
+        var list = (IList<IView>)host.RootView!;
+        var source = (MauiLabel)list[0];
+        Assert.True(Start(source).Cancel);
+        Assert.Empty(DragSessions.Active);
+
+        string? text = null;
+        host.Render(VStack(Label("s"), Label("t").OnDragEnter(a => a.Data.TryGetText(out text))));
+        var package = new DataPackage { Text = "from elsewhere" };
+        One<DropGestureRecognizer>((MauiLabel)list[1]).SendDragOver(new DragEventArgs(package));
+        Assert.Equal("from elsewhere", text);
+    }
+
+    [Fact]
+    public void Negotiation_SetsTheDefaultBeforeTheCallback_AnExplicitNoneRejects_AndOnlyADropCommits()
+    {
+        var reads = new List<DragOperations>();
+        DragEndContext? ended = null;
+        var reject = false;
+        var target = new DropTargetConfig
+        {
+            OnDragOver = a => { reads.Add(a.AcceptedOperation); if (reject) a.AcceptedOperation = DragOperations.None; },
+            AcceptedOperations = DragOperations.Copy | DragOperations.Link,
+        };
+        var host = Controls().Render(Board(() => new Card("x"), e => ended = e, target, allowed: DragOperations.Move | DragOperations.Link));
+        var (source, targetView) = Views(host);
+        var start = Start(source);
+        var over = new DragEventArgs(start.Data);
+        One<DropGestureRecognizer>(targetView).SendDragOver(over);
+        Assert.Equal([DragOperations.Link], reads);
+        Assert.Equal(DataPackageOperation.Copy, over.AcceptedOperation);
+        reject = true;
+        over = new DragEventArgs(start.Data);
+        One<DropGestureRecognizer>(targetView).SendDragOver(over);
+        Assert.Equal(DataPackageOperation.None, over.AcceptedOperation);
+
+        // Accepted on hover, then dropped elsewhere: a proposal alone never completes the session.
+        reject = false;
+        One<DropGestureRecognizer>(targetView).SendDragOver(new DragEventArgs(start.Data));
+        Complete(source);
+        host.Scheduler.Drain();
+        Assert.Equal(new DragEndContext(DragOperations.None, true), ended);
+
+        // A committed drop: WinUI's negotiation of the source's and the target's operations.
+        start = Start(source);
+        One<DropGestureRecognizer>(targetView).SendDragOver(new DragEventArgs(start.Data));
+        One<DropGestureRecognizer>(targetView).SendDrop(new DropEventArgs(start.Data.View));
+        Complete(source);
+        host.Scheduler.Drain();
+        Assert.Equal(new DragEndContext(DragOperations.Link, false), ended);
+    }
+
+    [Theory]
+    [InlineData(DragOperations.All, DragOperations.All, DragOperations.Move)]
+    [InlineData(DragOperations.Copy | DragOperations.Link, DragOperations.All, DragOperations.Copy)]
+    [InlineData(DragOperations.Link, DragOperations.Copy, DragOperations.None)]
+    public void TheDefault_IsWinUIsNegotiation_OfAllowedAndAccepted(DragOperations allowed, DragOperations accepted, DragOperations expected)
+    {
+        DragTargetArgs? seen = null;
+        var host = Controls().Render(Board(() => new Card("x"), null, new DropTargetConfig { OnDragOver = a => seen = a, AcceptedOperations = accepted }, allowed: allowed));
+        var (source, target) = Views(host);
+        var over = new DragEventArgs(Start(source).Data);
+        One<DropGestureRecognizer>(target).SendDragOver(over);
+        Assert.Equal(expected, seen!.AcceptedOperation);
+        Assert.Equal(allowed, seen.AllowedOperations);
+        Assert.Equal(expected == DragOperations.None ? DataPackageOperation.None : DataPackageOperation.Copy, over.AcceptedOperation);
+    }
+
+    [Fact]
+    public void TwoRejectedVisits_EachEnterOnce_AndARejectedDropsVisit_IsClearedAtTheTerminal()
+    {
+        var log = new List<string>();
+        var target = new DropTargetConfig
+        {
+            OnDragEnter = a => log.Add($"enter {a.AcceptedOperation}"),
+            OnDragOver = a => { log.Add("over"); a.AcceptedOperation = DragOperations.None; },
+            OnDragLeave = _ => log.Add("leave"),
+            OnDrop = _ => log.Add("drop"),
+        };
+        DragEndContext? ended = null;
+        var host = Controls().Render(Board(() => new Card("x"), e => ended = e, target));
+        var (source, targetView) = Views(host);
+        var drop = One<DropGestureRecognizer>(targetView);
+        var start = Start(source);
+        drop.SendDragOver(new DragEventArgs(start.Data));
+        drop.SendDragOver(new DragEventArgs(start.Data));
+        drop.SendDragLeave(new DragEventArgs(start.Data));
+        drop.SendDragOver(new DragEventArgs(start.Data));
+        // Rejected and released: the platform raises neither Drop nor DragLeave, only the source's completion.
+        Complete(source);
+        Assert.NotNull(Interaction.StateOf(targetView)!.Visit);
+        host.Scheduler.Drain();
+        Assert.Null(Interaction.StateOf(targetView)!.Visit);
+        Assert.Equal(["enter Move", "over", "over", "leave", "enter Move", "over"], log);
+        Assert.Equal(new DragEndContext(DragOperations.None, true), ended);
+
+        // The next drag starts a fresh visit.
+        log.Clear();
+        drop.SendDragOver(new DragEventArgs(Start(source).Data));
+        Assert.Equal(["enter Move", "over"], log);
+    }
+
+    [Fact]
+    public void ADropTarget_UnmountedMidVisit_RejectsNatively_AndItsVisitIsClearedAtTheTerminal()
+    {
+        var host = Controls().Render(Board(() => new Card("x"), null, new DropTargetConfig { OnDrop = _ => { } }));
+        var (source, targetView) = Views(host);
+        var start = Start(source);
+        One<DropGestureRecognizer>(targetView).SendDragOver(new DragEventArgs(start.Data));
+        host.Render(VStack(Label("source").OnDragStart(() => new Card("x"))));
+        var over = new DragEventArgs(start.Data);
+        One<DropGestureRecognizer>(targetView).SendDragOver(over);
+        Assert.Equal(DataPackageOperation.None, over.AcceptedOperation);
+        Complete(source);
+        host.Scheduler.Drain();
+        Assert.Null(Interaction.StateOf(targetView)!.Visit);
+    }
+
+    // ── The lease (DD5, DD6) ───────────────────────────────────────────────
+
+    private static (TestHost Host, MauiLabel Source, StubViewHandler Handler, StubViewHandler StackHandler) Leased(Action<DragEndContext>? onEnd = null)
+    {
+        var host = Controls().Render(VStack(VStack(Label("source").OnDragStart(() => new Card("x"), onEnd: onEnd)), Label("other")));
+        var outer = (VerticalStackLayout)host.RootView!;
+        var inner = (VerticalStackLayout)outer[0];
+        var source = (MauiLabel)inner[0];
+        var handler = new StubViewHandler();
+        source.Handler = handler;
+        var stackHandler = new StubViewHandler();
+        inner.Handler = stackHandler;
+        return (host, source, handler, stackHandler);
+    }
+
+    [Theory]
+    [InlineData("source")]
+    [InlineData("ancestor")]
+    [InlineData("page")]
+    public void ARelease_DuringTheSession_LeavesTheSourceConnected_UntilTheTerminal_WhichDisconnectsIt(string released)
+    {
+        var (host, source, handler, stackHandler) = Leased();
+        var start = Start(source);
+        Assert.Equal(HandlerDisconnectPolicy.Manual, HandlerProperties.GetDisconnectPolicy(source));
+        switch (released)
+        {
+            case "source":
+                host.Render(VStack(VStack(), Label("other")));
+                break;
+            case "ancestor":
+                host.Render(VStack(Label("other")));
+                Assert.Null(stackHandler.VirtualView); // the ancestor itself was disconnected
+                break;
+            default:
+                var page = new ContentPage { Content = (View)host.RootView! };
+                RemovedViews.Release(page); // Reactor's release of a page: MAUI disconnects it once popped
+                page.DisconnectHandlers();
+                break;
+        }
+        Assert.Same(source, handler.VirtualView);
+        Complete(source);
+        Assert.Same(source, handler.VirtualView);
+        host.Scheduler.Drain();
+        Assert.Null(handler.VirtualView);
+        Assert.False(source.IsSet(HandlerProperties.DisconnectPolicyProperty));
+        Assert.Empty(DragSessions.Active);
+        _ = start;
+    }
+
+    [Fact]
+    public void ASourceNeverReleased_StaysConnected_AfterTheTerminal_WithItsPriorPolicyRestored()
+    {
+        var (host, source, handler, _) = Leased();
+        HandlerProperties.SetDisconnectPolicy(source, HandlerDisconnectPolicy.Automatic);
+        Start(source);
+        Complete(source);
+        host.Scheduler.Drain();
+        Assert.Same(source, handler.VirtualView);
+        Assert.True(source.IsSet(HandlerProperties.DisconnectPolicyProperty));
+        Assert.Equal(HandlerDisconnectPolicy.Automatic, HandlerProperties.GetDisconnectPolicy(source));
+    }
+
+    [Fact]
+    public void ClearingOnDragStartMidSession_KeepsTheRecognizer_UntilTheTerminal_WhichRemovesItAfterMauisEnumeration()
+    {
+        DragEndContext? ended = null;
+        var host = Controls().Render(VStack(Label("source").OnDragStart(() => new Card("x"), onEnd: e => ended = e)));
+        var source = First(host);
+        var drag = One<DragGestureRecognizer>(source);
+        Start(source);
+        host.Render(VStack(Label("source")));
+        Assert.Same(drag, One<DragGestureRecognizer>(source));
+
+        // Latched inside MAUI's enumeration: no exception, the recognizer still there, the session Terminated.
+        var session = Assert.Single(DragSessions.Active);
+        Complete(source);
+        Assert.True(session.Terminated);
+        Assert.False(session.TerminalRan);
+        Assert.Same(drag, One<DragGestureRecognizer>(source));
+        Complete(source); // a second signal is ignored
+        Assert.Equal(1, host.Scheduler.Pending);
+        host.Scheduler.Drain();
+        Assert.Empty(source.GestureRecognizers);
+        Assert.Null(ended); // the source no longer declares onEnd
+    }
+
+    [Fact]
+    public void OnEnd_RunsOnce_AfterTheCleanup_OnlyForACurrentOwner_AndAThrowingOne_SkipsNoCleanup()
+    {
+        var order = new List<string>();
+        MauiLabel? sourceView = null;
+        var throwIt = false;
+        var (host, source, handler, _) = Leased(e =>
+        {
+            order.Add($"onEnd {e.WasCancelled} manual={HandlerProperties.GetDisconnectPolicy(sourceView!) == HandlerDisconnectPolicy.Manual} active={DragSessions.Active.Count}");
+            if (throwIt) throw new InvalidOperationException("boom");
+        });
+        sourceView = source;
+        var errors = new List<Exception>();
+        host.Root.UnhandledException += errors.Add;
+        Start(source);
+        Complete(source);
+        Complete(source);
+        host.Scheduler.Drain();
+        Assert.Equal(["onEnd True manual=False active=0"], order);
+
+        throwIt = true;
+        Start(source);
+        Complete(source);
+        host.Scheduler.Drain();
+        Assert.Equal(2, order.Count);
+        Assert.IsType<InvalidOperationException>(Assert.Single(errors));
+        Assert.Empty(DragSessions.Active);
+        Assert.False(source.IsSet(HandlerProperties.DisconnectPolicyProperty));
+        Assert.Null(Interaction.StateOf(source)!.DragSession);
+
+        // Unmounted mid-session: the terminal releases the source, and no onEnd.
+        order.Clear();
+        throwIt = false;
+        (host, source, handler, _) = Leased(e => order.Add("onEnd"));
+        Assert.False(Start(source).Cancel);
+        host.Render(VStack(VStack(), Label("other")));
+        Complete(source);
+        host.Scheduler.Drain();
+        Assert.Empty(order);
+        Assert.Null(handler.VirtualView);
+    }
+
+    [Fact]
+    public void Inactivity_LogsOnce_AndRequestsCancellation_ButNeverReleasesTheLease()
+    {
+        var logged = new List<string>();
+        DragSessions.Diagnostic = logged.Add;
+        var (host, source, handler, _) = Leased();
+        var start = Start(source);
+        var (delay, check) = Assert.Single(_port.Delays);
+        Assert.Equal(TimeSpan.FromSeconds(60), delay);
+
+        // Activity at 15 s: the check at 60 s re-arms for the rest of the limit instead of logging.
+        _port.Clock = TimeSpan.FromSeconds(15);
+        Assert.Single(DragSessions.Active).LastActivity = _port.Clock;
+        _port.Clock = TimeSpan.FromSeconds(60);
+        check();
+        Assert.Empty(logged);
+        Assert.Equal(TimeSpan.FromSeconds(15), _port.Delays[^1].Delay);
+        _port.Clock = TimeSpan.FromSeconds(75);
+        _port.Delays[^1].Work();
+        Assert.Single(logged);
+        _port.Delays[^1].Work();
+        Assert.Single(logged);
+        Assert.Equal([source], _port.CancelRequests);
+        host.Render(VStack(Label("other")));
+        Assert.Same(source, handler.VirtualView);
+        Assert.Equal(HandlerDisconnectPolicy.Manual, HandlerProperties.GetDisconnectPolicy(source));
+        Assert.Single(DragSessions.Active);
+        _ = start;
+    }
+
+    // ── Owners (OW1–OW3) ───────────────────────────────────────────────────
+
+    private static readonly List<string> Calls = [];
+
+    private static Element Row(string id) =>
+        Label(id)
+            .OnPan(g => Calls.Add($"{id} pan {g.Phase}"))
+            .OnPinch(g => Calls.Add($"{id} pinch {g.Phase}"))
+            .OnPointerMoved((_, _) => Calls.Add($"{id} moved"))
+            .OnPointerReleased((_, _) => Calls.Add($"{id} released"))
+            .OnDrop<LabelElement, Card>(c => Calls.Add($"{id} drop {c.Name}"));
+
+    private static (TestHost Host, ContentView Cell, System.Collections.IList Items) Cells()
+    {
+        Calls.Clear();
+        var host = Controls().Render(CollectionView(new[] { "A", "B" }, i => i, Row) with { ReuseItemTrees = true });
+        var view = host.View<CollectionView>();
+        var cell = (ContentView)view.ItemTemplate.CreateContent();
+        var items = (System.Collections.IList)view.ItemsSource;
+        cell.BindingContext = items[0];
+        host.Scheduler.Drain();
+        return (host, cell, items);
+    }
+
+    [Fact]
+    public void TheOwner_Changes_WithARebind_ANewNativeOrHandler_ARetirement_AnUnmount()
+    {
+        var (host, cell, items) = Cells();
+        var label = (MauiLabel)cell.Content;
+        var node = Interaction.StateOf(label)!.Node;
+        var before = InteractionOwner.Of(node, label);
+        Assert.NotNull(before);
+        Assert.Equal(before, InteractionOwner.Of(node, label));
+        cell.BindingContext = items[1];
+        host.Scheduler.Drain();
+        Assert.Same(label, cell.Content);
+        var rebound = InteractionOwner.Of(node, label);
+        Assert.NotNull(rebound);
+        Assert.NotEqual(before, rebound);
+        label.Handler = new StubViewHandler();
+        Assert.NotEqual(rebound, InteractionOwner.Of(node, label));
+        cell.BindingContext = null;
+        host.Scheduler.Drain();
+        Assert.Null(InteractionOwner.Of(node, label));
+
+        var direct = Direct().Render(VStack(Label("a").OnPinch(_ => { })));
+        var controls = First(direct);
+        var directNode = Interaction.StateOf(controls)!.Node;
+        Assert.NotNull(InteractionOwner.Of(directNode, controls));
+        direct.Render(VStack(Label("a")));
+        Assert.Null(InteractionOwner.Of(directNode, controls));
+        direct.Render(VStack());
+        Assert.True(directNode.Unmounted);
+    }
+
+    [Fact]
+    public void SequencesOpenAcrossARebind_DeliverNothingAfterwards_ToEitherElement()
+    {
+        var (host, cell, items) = Cells();
+        var label = (MauiLabel)cell.Content;
+        var pan = (IPanGestureController)One<PanGestureRecognizer>(label);
+        var pinch = (IPinchGestureController)One<PinchGestureRecognizer>(label);
+        var pointer = One<PointerGestureRecognizer>(label);
+        pan.SendPanStarted(label, 1);
+        pan.SendPan(label, 5, 0, 1);
+        pinch.SendPinchStarted(label, Point.Zero);
+        pinch.SendPinch(label, 1.1, Point.Zero);
+        pointer.SendPointerPressed(label, _ => Point.Zero);
+        pointer.SendPointerMoved(label, _ => Point.Zero);
+        Assert.Equal(["A pan Changed", "A pinch Changed", "A moved"], Calls);
+
+        cell.BindingContext = items[1];
+        host.Scheduler.Drain();
+        Calls.Clear();
+        pan.SendPan(label, 9, 0, 1);
+        pan.SendPanCompleted(label, 1);
+        pinch.SendPinch(label, 1.2, Point.Zero);
+        pinch.SendPinchEnded(label);
+        pointer.SendPointerMoved(label, _ => Point.Zero);
+        pointer.SendPointerReleased(label, _ => Point.Zero);
+        Assert.Empty(Calls);
+
+        // The next sequences belong to B.
+        pan.SendPanStarted(label, 2);
+        pan.SendPan(label, 5, 0, 2);
+        pointer.SendPointerPressed(label, _ => Point.Zero);
+        pointer.SendPointerReleased(label, _ => Point.Zero);
+        Assert.Equal(["B pan Changed", "B released"], Calls);
+    }
+
+    [Fact]
+    public void ADropTargetReboundMidVisit_RejectsEveryLaterOver_AndRefusesItsDrop()
+    {
+        var (host, cell, items) = Cells();
+        var label = (MauiLabel)cell.Content;
+        var package = new DataPackage();
+        var session = new DragSession { Data = DragData.Typed(new Card("x")), Allowed = DragOperations.All };
+        package.Properties[DragSessions.PackageKey] = session;
+        var drop = One<DropGestureRecognizer>(label);
+        var over = new DragEventArgs(package);
+        drop.SendDragOver(over);
+        Assert.Equal(DataPackageOperation.Copy, over.AcceptedOperation);
+
+        cell.BindingContext = items[1];
+        host.Scheduler.Drain();
+        over = new DragEventArgs(package);
+        drop.SendDragOver(over);
+        Assert.Equal(DataPackageOperation.None, over.AcceptedOperation);
+        var dropped = new DropEventArgs(package.View);
+        drop.SendDrop(dropped);
+        Assert.True(dropped.Handled);
+        Assert.DoesNotContain(Calls, c => c.Contains("drop"));
+        Assert.Equal(DragOperations.None, session.Committed);
+    }
+
+    // ── Android focusability (§3.3.6) ──────────────────────────────────────
+
+    [Fact]
+    public void TheNativesFocusability_IsRestored_WhenTheLastRecognizerIsRemoved()
+    {
+        var host = Controls().Render(VStack(Label("a")));
+        var label = First(host);
+        _port.Focusable[label] = false;
+        host.Render(VStack(Label("a").OnTap(() => { })));
+        _port.Focusable[label] = true; // MAUI makes it focusable for a tap and never restores it
+        host.Render(VStack(Label("a").OnTap(() => { }).OnPointerEntered((_, _) => { })));
+        host.Render(VStack(Label("a").OnPointerEntered((_, _) => { })));
+        Assert.True(_port.Focusable[label]);
+        host.Render(VStack(Label("a")));
+        Assert.False(_port.Focusable[label]);
+    }
+}
+
+/// <summary>Spec 072 §3.3.6, headless: an exiting view takes no input, and a leased source that exits.</summary>
+[Collection(nameof(Animation.AnimationState))]
+public sealed class InteractionGhostTests : IDisposable
+{
+    public InteractionGhostTests()
+    {
+        InteractionPort.Override = new RecordingInteractionPort();
+        DragSessions.Active.Clear();
+    }
+
+    public void Dispose()
+    {
+        InteractionPort.Override = null;
+        DragSessions.Active.Clear();
+    }
+
+    [Fact]
+    public void AnExitingViews_Callbacks_NeverRunAfterExitStart_AndALeasedSourceThatExits_IsReleasedAfterBothClaims()
+    {
+        var log = new List<string>();
+        using var h = new Animation.AnimationHarness();
+        Element Tree(bool show) => VStack(show
+            ? Label("x").AutomationId("x").Transition(Microsoft.UI.Reactor.Animation.Transition.Fade, Microsoft.UI.Reactor.Animation.Curve.Linear(160))
+                .OnPointerMoved((_, _) => log.Add("moved")).OnPan(_ => log.Add("pan")).OnPinch(_ => log.Add("pinch"))
+                .OnDragStart(() => new InteractionTests.Card("x"), onEnd: _ => log.Add("end")).OnDrop(_ => log.Add("drop"))
+            : null, show
+            ? Label("y").AutomationId("y").Transition(Microsoft.UI.Reactor.Animation.Transition.Fade, Microsoft.UI.Reactor.Animation.Curve.Linear(160))
+                .OnDragStart(() => new InteractionTests.Card("y"), onEnd: _ => log.Add("end y"))
+            : null);
+        h.Render(Tree(true));
+        var x = h.Find<MauiLabel>("x");
+        var y = h.Find<MauiLabel>("y");
+        var handler = new StubViewHandler();
+        x.Handler = handler;
+        InteractionTests.One<PointerGestureRecognizer>(x).SendPointerMoved(x, _ => Point.Zero);
+        Assert.Equal(["moved"], log);
+        var start = InteractionTests.Start(x);
+
+        h.Render(Tree(false));
+        Assert.True(h.NodeOf(x).Exiting);
+        InteractionTests.One<PointerGestureRecognizer>(x).SendPointerMoved(x, _ => Point.Zero);
+        var pan = (IPanGestureController)InteractionTests.One<PanGestureRecognizer>(x);
+        pan.SendPanStarted(x, 1);
+        pan.SendPan(x, 3, 0, 1);
+        var pinch = (IPinchGestureController)InteractionTests.One<PinchGestureRecognizer>(x);
+        pinch.SendPinchStarted(x, Point.Zero);
+        pinch.SendPinch(x, 1.2, Point.Zero);
+        var over = new DragEventArgs(start.Data);
+        InteractionTests.One<DropGestureRecognizer>(x).SendDragOver(over);
+        Assert.Equal(DataPackageOperation.None, over.AcceptedOperation);
+        Assert.True(InteractionTests.Start(y).Cancel); // no drag starts on a ghost
+        Assert.Equal(["moved"], log);
+
+        // The exit finishes first: its ledger release is held by the lease; the terminal releases it.
+        h.Run(200);
+        Assert.Contains(x, h.Releases);
+        Assert.True(Assert.Single(DragSessions.Active).ReleasedWhileLeased);
+        Assert.Same(x, handler.VirtualView);
+        InteractionTests.Complete(x);
+        h.Host.Scheduler.Drain();
+        Assert.Null(handler.VirtualView);
+        Assert.Equal(["moved"], log);
+    }
+}

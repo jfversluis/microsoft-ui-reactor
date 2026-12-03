@@ -131,7 +131,6 @@ internal static class ViewApplier
     {
         public TapGestureRecognizer? Tap;
         public SwipeGestureRecognizer[]? Swipes;
-        public PanGestureRecognizer? Pan;
     }
 
     private static readonly ConditionalWeakTable<View, GestureState> Gestures = new();
@@ -217,13 +216,18 @@ internal static class ViewApplier
     private static void ApplyGestures<TElement>(HandlerContext<TElement> context, View view, ViewModifiers p, ViewModifiers n)
         where TElement : ViewElement
     {
-        if (p.OnTap is null && n.OnTap is null && p.OnSwipe is null && n.OnSwipe is null && p.OnPan is null && n.OnPan is null)
+        if (p.OnTap is null && n.OnTap is null && p.OnSwipe is null && n.OnSwipe is null
+            && !Interaction.Has(p) && !Interaction.Has(n) && Interaction.StateOf(view) is null)
             return;
 
         var state = Gestures.GetOrCreateValue(view);
+        var port = InteractionPort.Current;
+        var tracked = Interaction.Track(context.Node, view);
+        var removed = false;
 
         if (n.OnTap is not null && state.Tap is null)
         {
+            Interaction.BeforeAdd(view, tracked, port);
             state.Tap = new TapGestureRecognizer();
             state.Tap.Tapped += (_, _) => context.Live?.Modifiers?.OnTap?.Invoke();
             view.GestureRecognizers.Add(state.Tap);
@@ -232,11 +236,13 @@ internal static class ViewApplier
         {
             view.GestureRecognizers.Remove(state.Tap);
             state.Tap = null;
+            removed = true;
         }
         if (state.Tap is not null) state.Tap.NumberOfTapsRequired = n.TapCount ?? 1;
 
         if (n.OnSwipe is not null && state.Swipes is null)
         {
+            Interaction.BeforeAdd(view, tracked, port);
             state.Swipes = [.. new[] { SwipeDirection.Left, SwipeDirection.Right, SwipeDirection.Up, SwipeDirection.Down }.Select(direction =>
             {
                 var swipe = new SwipeGestureRecognizer { Direction = direction };
@@ -249,19 +255,12 @@ internal static class ViewApplier
         {
             foreach (var swipe in state.Swipes) view.GestureRecognizers.Remove(swipe);
             state.Swipes = null;
+            removed = true;
         }
 
-        if (n.OnPan is not null && state.Pan is null)
-        {
-            state.Pan = new PanGestureRecognizer();
-            state.Pan.PanUpdated += (_, e) => context.Live?.Modifiers?.OnPan?.Invoke(e);
-            view.GestureRecognizers.Add(state.Pan);
-        }
-        else if (n.OnPan is null && state.Pan is not null)
-        {
-            view.GestureRecognizers.Remove(state.Pan);
-            state.Pan = null;
-        }
+        // MAUI's pan, WinUI's pan, pointer, pinch, drag and drop (spec 072 §3.3).
+        Interaction.Apply(context.Node, view, p, n);
+        if (removed) Interaction.AfterRemove(view, tracked, port);
     }
 }
 
@@ -295,6 +294,8 @@ internal static class RemovedViews
     /// </summary>
     public static void Release(object native)
     {
+        // A leased drag source inside is skipped by MAUI's walk and released by its session's terminal (spec 072 DD5).
+        DragSessions.NoteRelease(native);
         if (native is Page || native is not IView { Handler: not null } view) return;
         if (view is VisualElement { IsLoaded: true } loaded)
         {

@@ -77,6 +77,8 @@ public sealed class LookInventoryTests
             "SwipeViewElement.OnSwipeChanging", "SwipeViewElement.OnSwipeEnded", "SwipeViewElement.OnSwipeStarted", "SwitchElement.OnToggled",
             "TabsElement.OnSelectedIndexChanged", "TimePickerElement.OnTimeSelected", "WebViewElement.OnNavigated", "WebViewElement.OnNavigating",
             "Modifiers.OnPan", "Modifiers.OnSwipe", "Modifiers.OnTap", "Modifiers.TapCount",
+            "Modifiers.OnPointerPressed", "Modifiers.OnPointerMoved", "Modifiers.OnPointerReleased", "Modifiers.OnPointerEntered",
+            "Modifiers.OnPointerExited", "Modifiers.Pinch", "Modifiers.Pan", "Modifiers.DragSource", "Modifiers.DropTarget",
         ]),
         ("behavior", [
             "CarouselViewElement.IsScrollAnimated", "CarouselViewElement.Loop", "CarouselViewElement.PeekAreaInsets",

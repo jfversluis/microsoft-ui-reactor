@@ -26,7 +26,20 @@ public sealed class ModifierCensusTests
         [nameof(ViewModifiers.TapCount)] = $"{nameof(ModifierTests)}.{nameof(ModifierTests.OnTap_AddsOneRecognizer_ThatCallsTheCurrentCallback_AndIsRemovedWithTheModifier)}",
         [nameof(ViewModifiers.OnSwipe)] = $"{nameof(FlowAndAccessibilityTests)}.{nameof(FlowAndAccessibilityTests.OnSwipe_AddsFourRecognizersOnce_CallsTheCurrentCallback_AndRemovesThem)}",
         [nameof(ViewModifiers.OnPan)] = $"{nameof(FlowAndAccessibilityTests)}.{nameof(FlowAndAccessibilityTests.OnPan_AddsOneRecognizerOnce_CallsTheCurrentCallback_AndRemovesIt)}",
+        // Spec 072 §3.5 (4e-1).
+        [nameof(ViewModifiers.OnPointerPressed)] = Pointer,
+        [nameof(ViewModifiers.OnPointerMoved)] = Pointer,
+        [nameof(ViewModifiers.OnPointerReleased)] = Pointer,
+        [nameof(ViewModifiers.OnPointerEntered)] = Pointer,
+        [nameof(ViewModifiers.OnPointerExited)] = Pointer,
+        [nameof(ViewModifiers.Pinch)] = $"{nameof(InteractionTests)}.{nameof(InteractionTests.APinch_IsRetired_WhenItsViewGetsANewHandler_AndTheNextPinchWorks)}, {nameof(InteractionTests.AndroidPinch_InvertsMauisValues_WithTheScaleCapturedAtStarted_AndWritingScaleMidPinchChangesNothing)}",
+        [nameof(ViewModifiers.Pan)] = $"{nameof(InteractionTests)}.{nameof(InteractionTests.BothPanShapes_ShareOneRecognizer_AndEachReceivesItsOwn)}",
+        [nameof(ViewModifiers.DragSource)] = $"{nameof(InteractionTests)}.{nameof(InteractionTests.ClearingOnDragStartMidSession_KeepsTheRecognizer_UntilTheTerminal_WhichRemovesItAfterMauisEnumeration)}",
+        [nameof(ViewModifiers.DropTarget)] = $"{nameof(InteractionTests)}.{nameof(InteractionTests.TwoRejectedVisits_EachEnterOnce_AndARejectedDropsVisit_IsClearedAtTheTerminal)}",
     };
+
+    private const string Pointer =
+        $"{nameof(InteractionTests)}.{nameof(InteractionTests.PointerModifiers_ShareOneRecognizer_AddedOnce_CallbacksSwappedWithoutAWrite_RemovedWithTheLast)}";
 
     // Covered by named tests with mutation evidence elsewhere.
     private static readonly Dictionary<string, string> Covered = new(StringComparer.Ordinal)
@@ -49,8 +62,8 @@ public sealed class ModifierCensusTests
         [nameof(ViewModifiers.AbsoluteFlags)] = "the layout tests (placement)",
     };
 
-    // The 45 keys before 4d-3, and its three.
-    private const int KeyFloor = 48;
+    // The 45 keys before 4d-3, its three, and 4e-1's nine.
+    private const int KeyFloor = 57;
 
     private static IReadOnlyList<string> Keys() =>
         [.. typeof(ViewModifiers).GetProperties(BindingFlags.Public | BindingFlags.Instance)

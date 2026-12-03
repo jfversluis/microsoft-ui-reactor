@@ -1,0 +1,334 @@
+using System.Diagnostics;
+using Microsoft.Maui.Graphics;
+using Microsoft.UI.Reactor.Hosting;
+using Microsoft.UI.Reactor.Input;
+
+namespace Microsoft.UI.Reactor.Maui.Handlers;
+
+/// <summary>
+/// One drag from a Reactor source (spec 072 §3.3.4 DD2): the payload pinned when it started, the source's allowed
+/// operations, its owner, the operation a target committed, and the native lease on the source (DD5).
+/// </summary>
+internal sealed class DragSession
+{
+    private static long s_next;
+
+    public long Id { get; } = Interlocked.Increment(ref s_next);
+    public View? Source;
+    public Node? OwnerNode;
+    public InteractionOwner? Owner;
+    public DragData? Data;
+    public DragOperations Allowed;
+    public DragOperations Committed;
+
+    /// <summary>Latched by the platform's termination; the rest of the terminal is posted (DD6).</summary>
+    public bool Terminated;
+    public bool TerminalRan;
+
+    /// <summary>A release reached the source (itself, an ancestor or its page) while it was leased.</summary>
+    public bool ReleasedWhileLeased;
+    public bool PolicyWasSet;
+    public HandlerDisconnectPolicy PriorPolicy;
+    public readonly List<Interaction.State> Visited = [];
+    public TimeSpan LastActivity;
+    public bool InactivityReported;
+}
+
+/// <summary>Drag sources and drop targets (spec 072 §3.3.4): sessions, negotiation, visits, the lease and the terminal.</summary>
+internal static class DragSessions
+{
+    /// <summary>The <c>DataPackage.Properties</c> key a Reactor drag carries its session under.</summary>
+    internal const string PackageKey = "Microsoft.UI.Reactor.DragSession";
+
+    /// <summary>A session that sees no drag activity this long logs once and asks the platform to cancel; it is never released (DD6).</summary>
+    internal static readonly TimeSpan InactivityLimit = TimeSpan.FromSeconds(60);
+
+    [ThreadStatic] private static List<DragSession>? t_active;
+    [ThreadStatic] private static Action<string>? t_diagnostic;
+
+    /// <summary>The sessions whose terminal hasn't run (UI thread).</summary>
+    internal static List<DragSession> Active => t_active ??= [];
+
+    /// <summary>Test seam: each diagnostic the sessions log.</summary>
+    internal static Action<string>? Diagnostic { get => t_diagnostic; set => t_diagnostic = value; }
+
+    // ── Source ──────────────────────────────────────────────────────────────
+
+    public static void OnDragStarting(View view, DragStartingEventArgs e)
+    {
+        if (Interaction.StateOf(view) is not { } state || state.DragSession is { TerminalRan: false })
+        {
+            e.Cancel = true;
+            return;
+        }
+        var node = state.Node;
+        var owner = InteractionOwner.Of(node, view);
+        var config = owner is null ? null : (node.Element as ViewElement)?.Modifiers?.DragSource;
+        if (config is null)
+        {
+            e.Cancel = true;
+            return;
+        }
+        DragData data;
+        try
+        {
+            if (config.CanDrag is { } canDrag && !canDrag())
+            {
+                e.Cancel = true;
+                return;
+            }
+            data = config.GetData();
+        }
+        catch (Exception error)
+        {
+            e.Cancel = true;
+            node.Root.ReportCallbackError(node, error);
+            return;
+        }
+
+        var port = InteractionPort.Current;
+        var session = new DragSession
+        {
+            Source = view,
+            OwnerNode = node,
+            Owner = owner,
+            Data = data,
+            Allowed = config.AllowedOperations ?? DragOperations.All,
+            LastActivity = port.Now,
+        };
+        // DD5: MAUI's DisconnectHandlers skips a Manual view and its subtree, whichever release reaches it.
+        session.PolicyWasSet = view.IsSet(HandlerProperties.DisconnectPolicyProperty);
+        session.PriorPolicy = HandlerProperties.GetDisconnectPolicy(view);
+        HandlerProperties.SetDisconnectPolicy(view, HandlerDisconnectPolicy.Manual);
+        state.DragSession = session;
+        Active.Add(session);
+
+        e.Data.Properties[PackageKey] = session;
+        if (data.TryGetText(out var text)) e.Data.Text = text;
+        port.Delay(InactivityLimit, () => CheckInactivity(session));
+    }
+
+    /// <summary>
+    /// DD6: MAUI raises <c>DropCompleted</c> while it enumerates the view's recognizers, so this only latches the
+    /// termination; the recognizer's removal, the lease's release and <c>onEnd</c> run once that dispatch has unwound.
+    /// </summary>
+    public static void OnDropCompleted(View view, DropCompletedEventArgs e)
+    {
+        if (Interaction.StateOf(view)?.DragSession is not { Terminated: false } session) return;
+        session.Terminated = true;
+        session.OwnerNode!.Root.Post(() => RunTerminal(session));
+    }
+
+    /// <summary>The posted terminal (DD6): exactly once; native cleanup first, then <c>onEnd</c> for a current owner.</summary>
+    internal static void RunTerminal(DragSession session)
+    {
+        if (session.TerminalRan) return;
+        session.TerminalRan = true;
+        var view = session.Source!;
+        var node = session.OwnerNode!;
+        var state = Interaction.StateOf(view);
+        var errors = new List<Exception>();
+
+        Try(errors, () =>
+        {
+            if (session.PolicyWasSet) HandlerProperties.SetDisconnectPolicy(view, session.PriorPolicy);
+            else view.ClearValue(HandlerProperties.DisconnectPolicyProperty);
+        });
+        Try(errors, () =>
+        {
+            if (state is { DragRemovalDeferred: true, Drag: { } drag })
+            {
+                view.GestureRecognizers.Remove(drag);
+                state.Drag = null;
+                state.DragRemovalDeferred = false;
+                Interaction.AfterRemove(view, state, InteractionPort.Current);
+            }
+        });
+        // A release the lease held back now reaches the view (RemovedViews defers it to Unloaded if still loaded).
+        Try(errors, () =>
+        {
+            if (session.ReleasedWhileLeased) RemovedViews.Release(view);
+        });
+        foreach (var target in session.Visited)
+            if (target.Visit?.Session == session) target.Visit = null;
+        Active.Remove(session);
+        if (state?.DragSession == session) state.DragSession = null;
+
+        var current = InteractionOwner.Of(node, view);
+        var onEnd = current is not null && current == session.Owner ? (node.Element as ViewElement)?.Modifiers?.DragSource?.OnEnd : null;
+        var committed = session.Committed;
+        session.Source = null;
+        session.Data = null;
+        session.Owner = null;
+        session.OwnerNode = null;
+        session.Visited.Clear();
+
+        foreach (var error in errors) Trace.TraceError($"Reactor: ending a drag session failed: {error}");
+        if (onEnd is null) return;
+        try
+        {
+            onEnd(new DragEndContext(committed, committed == DragOperations.None));
+        }
+        catch (Exception error)
+        {
+            node.Root.ReportCallbackError(node, error);
+        }
+    }
+
+    private static void Try(List<Exception> errors, Action step)
+    {
+        try
+        {
+            step();
+        }
+        catch (Exception error)
+        {
+            errors.Add(error);
+        }
+    }
+
+    /// <summary>DD6's inactivity diagnostic: logs once and requests a cancel where the platform allows; never releases.</summary>
+    internal static void CheckInactivity(DragSession session)
+    {
+        if (session.Terminated || session.TerminalRan || session.InactivityReported) return;
+        var port = InteractionPort.Current;
+        var idle = port.Now - session.LastActivity;
+        if (idle < InactivityLimit)
+        {
+            port.Delay(InactivityLimit - idle, () => CheckInactivity(session));
+            return;
+        }
+        session.InactivityReported = true;
+        var cancelled = session.Source is { } source && port.RequestDragCancel(source);
+        var message = $"Reactor: drag session {session.Id} saw no activity for {InactivityLimit.TotalSeconds:0} s; "
+            + (cancelled ? "cancellation requested" : "the platform has no cancellation")
+            + ". Its source stays leased until the platform ends the drag.";
+        Trace.TraceWarning(message);
+        Diagnostic?.Invoke(message);
+    }
+
+    /// <summary>
+    /// Called by every Reactor release (<see cref="RemovedViews.Release"/>): a leased source inside the released native
+    /// is skipped by MAUI's walk now, and released by its terminal (DD5).
+    /// </summary>
+    internal static void NoteRelease(object native)
+    {
+        if (t_active is not { Count: > 0 } active) return;
+        foreach (var session in active)
+            if (!session.TerminalRan && session.Source is { } source && Contains(native, source))
+                session.ReleasedWhileLeased = true;
+    }
+
+    private static bool Contains(object ancestor, object view)
+    {
+        for (object? current = view; current is not null;)
+        {
+            if (ReferenceEquals(current, ancestor)) return true;
+            current = (current as Microsoft.Maui.Controls.Element)?.Parent as object
+                ?? (current as IVisualTreeElement)?.GetVisualParent();
+        }
+        return false;
+    }
+
+    // ── Target ──────────────────────────────────────────────────────────────
+
+    private static DragSession? SessionOf(DataPackagePropertySet properties) =>
+        properties.TryGetValue(PackageKey, out var value) ? value as DragSession : null;
+
+    private static DragSession? SessionOf(DataPackagePropertySetView properties) =>
+        properties.TryGetValue(PackageKey, out var value) ? value as DragSession : null;
+
+    private static DragOperations Invoke(Action<DragTargetArgs> callback, DragData data, Point position, DragOperations allowed, DropTargetConfig config)
+    {
+        // DD3: the negotiated default is set before the callback, so an explicit None is a rejection.
+        var args = new DragTargetArgs(data, position, allowed)
+        {
+            AcceptedOperation = DragOperationNegotiation.Negotiate(allowed, config.AcceptedOperations),
+        };
+        callback(args);
+        return args.AcceptedOperation;
+    }
+
+    public static void OnDragOver(View view, DragEventArgs e)
+    {
+        if (Interaction.StateOf(view) is not { } state) return;
+        var session = SessionOf(e.Data.Properties);
+        if (session is { Terminated: true })
+        {
+            e.AcceptedOperation = DataPackageOperation.None;
+            return;
+        }
+        var port = InteractionPort.Current;
+        if (session is not null) session.LastActivity = port.Now;
+        var owner = InteractionOwner.Of(state.Node, view);
+        object key = (object?)session ?? e.Data;
+        var entering = false;
+        if (state.Visit is not { } visit || !ReferenceEquals(visit.Key, key))
+        {
+            visit = state.Visit = new Interaction.DropVisit { Key = key, Session = session, Owner = owner };
+            session?.Visited.Add(state);
+            entering = true;
+        }
+        // OW3: a target whose owner changed during the visit rejects natively for the rest of it.
+        if (visit.Owner is null || visit.Owner != owner) visit.Stale = true;
+        var config = visit.Stale ? null : (state.Node.Element as ViewElement)?.Modifiers?.DropTarget;
+        if (config is null)
+        {
+            visit.Proposal = DragOperations.None;
+            e.AcceptedOperation = DataPackageOperation.None;
+            return;
+        }
+        var data = visit.Data ??= session?.Data ?? DragData.Text(e.Data.Text ?? string.Empty);
+        var allowed = session?.Allowed ?? DragOperations.Copy;
+        var position = e.GetPosition(view) ?? Point.Zero;
+        if (entering && config.OnDragEnter is { } enter) Invoke(enter, data, position, allowed, config);
+        // WinUI's DragOver: the callback's result, or the negotiated default without one.
+        var result = config.OnDragOver is { } over
+            ? Invoke(over, data, position, allowed, config)
+            : DragOperationNegotiation.Negotiate(allowed, config.AcceptedOperations);
+        visit.Proposal = result;
+        e.AcceptedOperation = result == DragOperations.None ? DataPackageOperation.None : DataPackageOperation.Copy;
+    }
+
+    public static void OnDragLeave(View view, DragEventArgs e)
+    {
+        if (Interaction.StateOf(view) is not { Visit: { } visit } state) return;
+        var session = SessionOf(e.Data.Properties);
+        if (!ReferenceEquals(visit.Key, (object?)session ?? e.Data)) return;
+        state.Visit = null;
+        if (session is not null) session.LastActivity = InteractionPort.Current.Now;
+        var owner = InteractionOwner.Of(state.Node, view);
+        if (visit.Stale || visit.Owner != owner || (state.Node.Element as ViewElement)?.Modifiers?.DropTarget is not { } config) return;
+        if (config.OnDragLeave is { } leave)
+            Invoke(leave, visit.Data ?? new DragData(), e.GetPosition(view) ?? Point.Zero, session?.Allowed ?? DragOperations.Copy, config);
+    }
+
+    public static void OnDrop(View view, DropEventArgs e)
+    {
+        // MAUI's own drop (setting text or an image on the target) never runs on a Reactor target.
+        e.Handled = true;
+        if (Interaction.StateOf(view) is not { } state) return;
+        var session = SessionOf(e.Data.Properties);
+        var visit = state.Visit;
+        state.Visit = null;
+        if (visit is null || visit.Session != session) return;
+        if (session is not null) session.LastActivity = InteractionPort.Current.Now;
+        // OW3: a stale visit's drop is refused: no callback, no commit.
+        var owner = InteractionOwner.Of(state.Node, view);
+        if (visit.Stale || visit.Owner is null || visit.Owner != owner) return;
+        if ((state.Node.Element as ViewElement)?.Modifiers?.DropTarget is not { } config) return;
+        var allowed = session?.Allowed ?? DragOperations.Copy;
+        var data = visit.Data ??= session?.Data ?? DragData.Text(TextOf(e.Data));
+        var committed = visit.Proposal;
+        if ((config.TypedDrop ?? config.OnDrop) is { } callback)
+            committed = Invoke(callback, data, e.GetPosition(view) ?? Point.Zero, allowed, config);
+        // DD3: only a drop commits; a proposal alone never completes a session.
+        if (session is not null && committed != DragOperations.None) session.Committed = committed;
+    }
+
+    private static string TextOf(DataPackageView view)
+    {
+        var task = view.GetTextAsync();
+        return task.IsCompletedSuccessfully ? task.Result ?? string.Empty : string.Empty;
+    }
+}
