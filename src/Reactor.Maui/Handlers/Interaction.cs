@@ -64,6 +64,7 @@ internal static class Interaction
         public double K = 1;
         public double Scale = 1;
         public double LastNative = 1;
+        public double LastViewScale = 1;
         public Point Center;
     }
 
@@ -364,12 +365,12 @@ internal static class Interaction
                 // PI5: a Started with a session open closes it first.
                 if (state.PinchSession is { Retired: false, Began: true } open && open.Owner == owner)
                     modifiers?.Pinch?.OnCancelled?.Invoke(new PinchGesture(open.Scale, 1, open.Center, GesturePhase.Cancelled, false));
-                state.PinchSession = new PinchSession { Owner = owner, K = view.Scale, LastNative = 1 };
+                state.PinchSession = new PinchSession { Owner = owner, K = view.Scale, LastNative = 1, LastViewScale = ViewScale(view) };
                 return;
             case GestureStatus.Running:
             {
                 if (state.PinchSession is not { } session)
-                    session = state.PinchSession = new PinchSession { Owner = owner, K = view.Scale, LastNative = 1 };
+                    session = state.PinchSession = new PinchSession { Owner = owner, K = view.Scale, LastNative = 1, LastViewScale = ViewScale(view) };
                 if (session.Retired) return;
                 if (session.Owner is null || session.Owner != owner)
                 {
@@ -386,8 +387,12 @@ internal static class Interaction
                 }
                 else
                 {
-                    // Android: MAUI's d = 1 + (r − 1)·k, k captured at Started (PI2).
-                    ratio = 1 + (e.Scale - 1) / (session.K == 0 ? 1 : session.K);
+                    // Android: MAUI's d = 1 + (r − 1)·k, k captured at Started (PI2). The detector measures the fingers in
+                    // the view's own coordinates, so a Scale the app writes mid-pinch shrinks or stretches its spans: the
+                    // ratio of the view's scales at the two events puts the fingers' own ratio back.
+                    var viewScale = ViewScale(view);
+                    ratio = (1 + (e.Scale - 1) / (session.K == 0 ? 1 : session.K)) * (session.LastViewScale == 0 ? 1 : viewScale / session.LastViewScale);
+                    session.LastViewScale = viewScale;
                     session.Scale *= ratio;
                 }
                 session.Center = new Point(e.ScaleOrigin.X * view.Width, e.ScaleOrigin.Y * view.Height);
@@ -414,6 +419,9 @@ internal static class Interaction
             }
         }
     }
+
+    /// <summary>The scale the platform applies to the view's own coordinates (MAUI's <c>Scale</c> times <c>ScaleX</c> and <c>ScaleY</c>).</summary>
+    private static double ViewScale(View view) => view.Scale * Math.Sqrt(Math.Abs(view.ScaleX * view.ScaleY));
 
     // ── Pan (§3.3.3) ────────────────────────────────────────────────────────
 

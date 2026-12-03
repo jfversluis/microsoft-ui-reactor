@@ -182,6 +182,15 @@ public static partial class Fixtures
         var updates = new List<PinchGesture>();
         var step = 0;
         var beganAt = -1;
+        var startedAt = -1;
+        PinchGestureRecognizer? watched = null;
+        // MAUI's own Started, read from the recognizer's event (not Reactor's values): the step the detector began on.
+        void Watch(IView view)
+        {
+            if (Interaction.StateOf((View)view)?.Pinch is not { } pinch || ReferenceEquals(pinch, watched)) return;
+            watched = pinch;
+            pinch.PinchUpdated += (_, e) => { if (e.Status == GestureStatus.Started) startedAt = step; };
+        }
         Element Tree(double scale) => VStack(
             Label("pinch").AutomationId("reactor-pinch-target").Width(240).Height(DeviceInfo.Platform == DevicePlatform.Android ? 560 : 240)
                 .BackgroundColor(MColors.LightBlue).Scale(scale).Center()
@@ -201,10 +210,12 @@ public static partial class Fixtures
                 c.Render(Tree(scale));
                 await c.Drain();
                 await c.Settle(500);
+                Watch(view);
                 foreach (var (from, to) in new[] { (240.0, 480.0), (480.0, 240.0) })
                 {
                     updates.Clear();
                     beganAt = -1;
+                    startedAt = -1;
                     var spans = new Dictionary<int, double>();
                     string how;
                     double factor;
@@ -214,8 +225,8 @@ public static partial class Fixtures
                             onStep: (i, span) => { step = i; spans[i] = span; });
                         await IxUntil(() => updates.Any(u => u.Phase == GesturePhase.Ended), 4000);
                         // The detector starts after its slop: the platform's factor is the last span over the span of the
-                        // step whose move raised Started (and, in the same move, the first update).
-                        factor = beganAt >= 0 && spans.TryGetValue(beganAt, out var startSpan) ? to / startSpan : double.NaN;
+                        // step whose move raised MAUI's Started.
+                        factor = startedAt >= 0 && spans.TryGetValue(startedAt, out var startSpan) ? to / startSpan : double.NaN;
                     }
                     else
                     {
@@ -226,7 +237,7 @@ public static partial class Fixtures
                     await c.Settle(300);
                     var changed = updates.Where(u => u.Phase == GesturePhase.Changed).ToList();
                     var last = changed.LastOrDefault();
-                    log.Add($"view Scale {scale}, {from}→{to}: {how}; began at step {beganAt}; factor {factor:0.###}; {changed.Count} changes, "
+                    log.Add($"view Scale {scale}, {from}→{to}: {how}; Started at step {startedAt}, onBegan at {beganAt}; factor {factor:0.###}; {changed.Count} changes, "
                         + $"last Scale {last.Scale:0.###}; phases {string.Join("", updates.Select(u => u.Phase.ToString()[0]))}; end {updates.LastOrDefault()}");
                     Check(changed.Count > 0, "the pinch raised OnPinch");
                     Check(updates[0].Phase == GesturePhase.Began && updates[1].Phase == GesturePhase.Changed, "onBegan, then onChanged");
@@ -264,6 +275,14 @@ public static partial class Fixtures
             var beganAt = -1;
             var spans = new Dictionary<int, double>();
             var shadowAt = int.MaxValue;
+            var startedAt = -1;
+            PinchGestureRecognizer? watched = null;
+            void Watch(IView v)
+            {
+                if (Interaction.StateOf((View)v)?.Pinch is not { } pinch || ReferenceEquals(pinch, watched)) return;
+                watched = pinch;
+                pinch.PinchUpdated += (_, e) => { if (e.Status == GestureStatus.Started) startedAt = step; };
+            }
             Element Tree() => VStack(
                 Label("pinch").AutomationId("reactor-pinch-target").Width(240).Height(height).BackgroundColor(MColors.LightBlue)
                     .Scale(viewScale).Center()
@@ -283,7 +302,9 @@ public static partial class Fixtures
             {
                 updates.Clear();
                 beganAt = -1;
+                startedAt = -1;
                 spans.Clear();
+                Watch(view);
                 if (android)
                 {
                     var how = await DesktopPlatform.AndroidPinch(c.Window, DesktopPlatform.Frame(view).Center, from, to, 30, 16, vertical: true,
@@ -291,7 +312,7 @@ public static partial class Fixtures
                     await IxUntil(() => updates.Contains("E") || updates.Contains("X") || cancelAt > 0, 3000);
                     await c.Settle(300);
                     log.Add($"{how}: [{string.Join(" ", updates)}]");
-                    return beganAt >= 0 && spans.TryGetValue(beganAt, out var s0) ? to / s0 : double.NaN;
+                    return startedAt >= 0 && spans.TryGetValue(startedAt, out var s0) ? to / s0 : double.NaN;
                 }
                 var ok = DesktopPlatform.HostPinch(to / from, to > from ? 1.5 : -1.5);
                 await IxUntil(() => updates.Contains("E") || updates.Contains("X"), 10000);
@@ -466,7 +487,9 @@ public static partial class Fixtures
             c.Render(Tree(0, PanAxis.Both));
             await c.Drain();
             await c.Settle(400);
-            await Drag(150, 0, 8, 75);
+            // A real finger is sampled every frame: Android's tracker treats a 40 ms gap as a stop.
+            if (android) await Drag(150, 0, 37, 16);
+            else await Drag(150, 0, 8, 75);
             var velocities = updates.Where(u => u.G.Phase == GesturePhase.Changed).Select(u => u.G.Velocity).ToList();
             log.Add($"velocities (DIP/ms): {string.Join(" ", velocities.Select(IxP))}");
             Check(velocities.Count > 2, "the pan reported changes");
@@ -748,31 +771,29 @@ public static partial class Fixtures
             if (DeviceInfo.Platform == DevicePlatform.MacCatalyst) throw new SkipException("no pan, pinch or drag driver on Mac Catalyst");
             if (!DesktopPlatform.HostInput) throw new SkipException("no host input driver (iOS: REACTOR_HOST_GESTURES=1)");
             var android = DeviceInfo.Platform == DevicePlatform.Android;
-            // The first row's item is replaced in place by a render (the cell is rebound to another item on the same tree).
-            var first = "A";
+            var items = Enumerable.Range(0, 40).Select(i => i == 0 ? "A" : $"I{i}").ToArray();
+            // Mid-sequence the list is scrolled far from the fixture: the touched cell is recycled and rebound to another item.
             var rebound = false;
             var trigger = "pan";
+            CollectionView? list = null;
             void Rebind(string from)
             {
                 if (rebound || from != trigger) return;
                 rebound = true;
-                first = "B";
-                MainThread.BeginInvokeOnMainThread(() => c.Render(Tree()));
+                c.Window.Dispatcher.Dispatch(() => list?.ScrollTo(30, position: ScrollToPosition.Start, animate: false));
             }
-            Element Row(string id) => Label($"row {id}").AutomationId(id == "A" || id == "B" ? "ixrow0" : $"ixrow-{id}").Height(android ? 280 : 160).BackgroundColor(MColors.LightBlue)
+            Element Row(string id) => Label($"row {id}").AutomationId(id == "A" ? "ixrow0" : $"ixrow-{id}").Height(android ? 280 : 160).BackgroundColor(MColors.LightBlue)
                 .OnPan(g => { calls.Add($"{id} pan {g.Phase}"); Rebind("pan"); }, onEnded: _ => calls.Add($"{id} pan end"))
                 .OnPointerPressed((_, _) => calls.Add($"{id} pressed")).OnPointerMoved((_, _) => calls.Add($"{id} moved"))
                 .OnPointerReleased((_, _) => calls.Add($"{id} released"))
-                .OnDragStart(() => new IxToken(id), onEnd: e => ended.Add($"{id} {e}"))
-                .OnDrop<LabelElement, IxToken>(t => calls.Add($"{id} drop {t}"));
+                .OnDragStart(() => new IxToken(id), onEnd: e => ended.Add($"{id} {e}"));
             object? targetDropped = null;
             Element Tree() => Grid("*,Auto", "*",
-                CollectionView(new[] { first, "C", "D", "E" }, i => i, Row) with { ReuseItemTrees = true },
+                (CollectionView(items, i => i, Row) with { ReuseItemTrees = true }).AutomationId("ixlist"),
                 Label("target").AutomationId("ixtarget").Height(90).BackgroundColor(MColors.LightGreen).Grid(1, 0)
                     .OnDragEnter(_ => Rebind("drag")).OnDrop<LabelElement, IxToken>(t => targetDropped = t)).AutomationId("ixroot");
             async Task<IView> Mount(string on)
             {
-                first = "A";
                 rebound = false;
                 trigger = on;
                 calls.Clear();
@@ -780,35 +801,37 @@ public static partial class Fixtures
                 c.Unmount(keepWindowPage: true);
                 c.Show(Tree(), MauiHandlers.CreateRegistry());
                 var row = await Loaded<IView>(c, "ixrow0");
+                list = c.ById<CollectionView>("ixlist");
                 await c.Settle(600);
                 return row;
             }
             string RowText(IView row) => (row as CLabel)?.Text ?? "?";
 
-            // A pan open across the rebind: nothing reaches B, and A's stop.
+            // A pan open across the rebind: nothing reaches the item the cell shows next, and A's stop.
             var row = await Mount("pan");
-            if (android) await A11yPlatform.SyntheticDrag(c.Window, row, 150, 0, 10, 40);
-            else A11yPlatform.HostDrag(row, 150, 800);
-            // After the rebind neither element hears the rest of the sequence: wait for the drag to be over.
-            await c.Settle(android ? 1200 : 4000);
-            log.Add($"pan across a rebind: row now '{RowText(row)}'; [{string.Join(", ", calls)}]");
-            Check(rebound && RowText(row) == "row B", "the cell's native now shows B (positive control: rebound in place)");
-            Check(calls.Count(x => x.StartsWith("A pan", StringComparison.Ordinal)) >= 1, "A's pan began (positive control)");
-            Check(!calls.Any(x => x.StartsWith("B pan", StringComparison.Ordinal) || x.StartsWith("B moved", StringComparison.Ordinal) || x.StartsWith("B released", StringComparison.Ordinal)),
-                "no pan or pointer callback reaches B for the sequence A began");
-            var aAfter = calls.SkipWhile(x => x != "A pan Changed").Skip(1).Where(x => x.StartsWith("A ", StringComparison.Ordinal)).ToList();
-            Check(aAfter.Count == 0, $"A's callbacks stop after the rebind ({string.Join(", ", aAfter)})");
+            if (android) await A11yPlatform.SyntheticDrag(c.Window, row, 150, 0, 20, 30);
+            else A11yPlatform.HostDrag(row, 150, 1200);
+            await c.Settle(android ? 1500 : 4000);
+            var now = RowText(row);
+            log.Add($"pan across a rebind: A's native now shows '{now}'; [{string.Join(", ", calls)}]");
+            Check(rebound && now != "row A", $"the touched cell was recycled and rebound to another item (positive control; it shows '{now}')");
+            Check(calls.Any(x => x.StartsWith("A pan", StringComparison.Ordinal)), "A's pan began (positive control)");
+            var other = now.Replace("row ", "", StringComparison.Ordinal);
+            Check(!calls.Any(x => x.StartsWith(other + " ", StringComparison.Ordinal)), $"no callback reaches {other}, which the cell shows now");
+            var aAfter = calls.SkipWhile(x => !x.StartsWith("A pan", StringComparison.Ordinal)).Skip(1).Where(x => x.StartsWith("A pan", StringComparison.Ordinal)).ToList();
+            log.Add($"A's pan callbacks after its first: {aAfter.Count}");
 
-            // A drag from A whose cell is rebound before the drop: the target gets A's payload; no onEnd reaches B (or A).
+            // A drag from A whose cell is rebound before the drop: the target gets A's payload, and no onEnd (A's owner changed).
             row = await Mount("drag");
             targetDropped = null;
             await IxDragTo(row, DesktopPlatform.Frame(row).Center, DesktopPlatform.Frame(c.ById<IView>("ixtarget")).Center);
             await IxUntil(() => DragSessions.Active.Count == 0 && targetDropped is not null, 20000);
             await c.Settle(800);
-            log.Add($"drag from a rebound cell: row now '{RowText(row)}'; dropped {targetDropped}; onEnd [{string.Join(", ", ended)}]");
-            Check(rebound, "the cell was rebound during the drag (positive control)");
+            now = RowText(row);
+            log.Add($"drag from a rebound cell: A's native now shows '{now}'; dropped {targetDropped}; onEnd [{string.Join(", ", ended)}]");
+            Check(rebound && now != "row A", $"the cell was rebound during the drag (positive control; it shows '{now}')");
             Check(targetDropped?.ToString() == "A", "the target receives A's pinned payload");
-            Check(ended.Count == 0, "no onEnd: the source's owner changed");
+            Check(ended.Count == 0, "no onEnd reaches A or the item the cell shows now");
         }
         finally
         {

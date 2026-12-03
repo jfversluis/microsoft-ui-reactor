@@ -30,6 +30,9 @@ internal sealed class DragSession
     public bool PolicyWasSet;
     public HandlerDisconnectPolicy PriorPolicy;
     public readonly List<Interaction.State> Visited = [];
+
+    /// <summary>The platform's own end-of-drag observer (Android), disposed by the terminal.</summary>
+    public IDisposable? EndObserver;
     public TimeSpan LastActivity;
     public bool InactivityReported;
 }
@@ -110,6 +113,9 @@ internal static class DragSessions
 
         e.Data.Properties[PackageKey] = session;
         if (data.TryGetText(out var text)) e.Data.Text = text;
+        // Android reports the end to the views attached when it ends: a source whose page went is told by nobody, so
+        // the window's own end of the drag is observed too (a confirmed termination, not a timeout).
+        session.EndObserver = port.ObserveDragEnd(view, () => Latch(session));
         port.Delay(InactivityLimit, () => CheckInactivity(session));
     }
 
@@ -119,9 +125,15 @@ internal static class DragSessions
     /// </summary>
     public static void OnDropCompleted(View view, DropCompletedEventArgs e)
     {
-        if (Interaction.StateOf(view)?.DragSession is not { Terminated: false } session) return;
+        if (Interaction.StateOf(view)?.DragSession is { } session) Latch(session);
+    }
+
+    /// <summary>Latches a confirmed termination, once, and posts the terminal.</summary>
+    internal static void Latch(DragSession session)
+    {
+        if (session.Terminated || session.OwnerNode is not { } owner) return;
         session.Terminated = true;
-        session.OwnerNode!.Root.Post(() => RunTerminal(session));
+        owner.Root.Post(() => RunTerminal(session));
     }
 
     /// <summary>The posted terminal (DD6): exactly once; native cleanup first, then <c>onEnd</c> for a current owner.</summary>
@@ -135,6 +147,7 @@ internal static class DragSessions
         var state = Interaction.StateOf(view);
         var errors = new List<Exception>();
 
+        Try(errors, () => session.EndObserver?.Dispose());
         Try(errors, () =>
         {
             if (session.PolicyWasSet) HandlerProperties.SetDisconnectPolicy(view, session.PriorPolicy);
@@ -288,7 +301,19 @@ internal static class DragSessions
         var data = visit.Data ??= session?.Data ?? DragData.Text(e.Data.Text ?? string.Empty);
         var allowed = session?.Allowed ?? DragOperations.Copy;
         var position = e.GetPosition(view) ?? Point.Zero;
-        if (entering && config.OnDragEnter is { } enter) Invoke(enter, data, position, allowed, config);
+        if (entering && config.OnDragEnter is { } enter)
+        {
+            Invoke(enter, data, position, allowed, config);
+            // The enter may have rendered the target away (or its drop target off): MAUI's one event is WinUI's two.
+            if (InteractionOwner.Of(state.Node, view) != owner || (state.Node.Element as ViewElement)?.Modifiers?.DropTarget is not { } current)
+            {
+                visit.Stale = true;
+                visit.Proposal = DragOperations.None;
+                e.AcceptedOperation = DataPackageOperation.None;
+                return;
+            }
+            config = current;
+        }
         // WinUI's DragOver: the callback's result, or the negotiated default without one.
         var result = config.OnDragOver is { } over
             ? Invoke(over, data, position, allowed, config)

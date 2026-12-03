@@ -502,7 +502,7 @@ public static class DesktopPlatform
 #endif
     }
 
-    /// <summary>A mouse path through -[NSApplication sendEvent:]: moves (or drags when <paramref name="dragType"/> is set) along the points.</summary>
+    /// <summary>A mouse path through -[NSApplication sendEvent:]: moves (or drags when <paramref name="moveType"/> is set) along the points.</summary>
     public static async Task MacPath(Window window, IReadOnlyList<Point> points, nuint moveType = MouseMoved, int stepMs = 30)
     {
         foreach (var p in points)

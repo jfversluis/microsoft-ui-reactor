@@ -56,6 +56,12 @@ internal class InteractionPort
     /// <summary>Reactor removed its pointer recognizer: the Mac's leftover right-click interaction goes too (PT2).</summary>
     public virtual void PointerRecognizerRemoved(View view) { }
 
+    /// <summary>
+    /// Observes the platform's own end of the drag a source started (Android: the window's <c>ACTION_DRAG_ENDED</c>), for a
+    /// source MAUI no longer hears about; <see langword="null"/> where MAUI's report is enough.
+    /// </summary>
+    public virtual IDisposable? ObserveDragEnd(View source, Action ended) => null;
+
     /// <summary>Asks the platform to cancel a running drag; false where there is no public cancellation (DD6).</summary>
     public virtual bool RequestDragCancel(View view) => false;
 
@@ -137,6 +143,48 @@ internal class InteractionPort
             tracker.ComputeCurrentVelocity(1);
             var density = Outer(view)?.Resources?.DisplayMetrics?.Density ?? 1f;
             return new Point(tracker.XVelocity / density, tracker.YVelocity / density);
+        }
+
+        public override IDisposable? ObserveDragEnd(View source, Action ended)
+        {
+            if (Outer(source)?.RootView is not { } root) return null;
+            var observer = new DragEndObserver(root, ended);
+            root.SetOnDragListener(observer);
+            return observer;
+        }
+
+        /// <summary>
+        /// The window root's drag listener for one drag: interested from its start, so the platform tells it the end,
+        /// and nothing else (a drop that reaches the root, outside every target, is refused as it would be without it).
+        /// </summary>
+        private sealed class DragEndObserver(global::Android.Views.View root, Action ended)
+            : Java.Lang.Object, global::Android.Views.View.IOnDragListener, IDisposable
+        {
+            private bool _done;
+
+            public bool OnDrag(global::Android.Views.View? v, global::Android.Views.DragEvent? e)
+            {
+                switch (e?.Action)
+                {
+                    case global::Android.Views.DragAction.Started:
+                        return true;
+                    case global::Android.Views.DragAction.Ended:
+                        if (!_done)
+                        {
+                            _done = true;
+                            ended();
+                        }
+                        return true;
+                    default:
+                        return false;
+                }
+            }
+
+            void IDisposable.Dispose()
+            {
+                _done = true;
+                root.SetOnDragListener(null);
+            }
         }
 
         public override bool RequestDragCancel(View view)

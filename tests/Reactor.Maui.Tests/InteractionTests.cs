@@ -33,6 +33,20 @@ internal sealed class RecordingInteractionPort : InteractionPort
         return true;
     }
 
+    public Action? DragEnded;
+    public int DragEndObserversDisposed;
+
+    public override IDisposable? ObserveDragEnd(View source, Action ended)
+    {
+        DragEnded = ended;
+        return new Disposer(() => DragEndObserversDisposed++);
+    }
+
+    private sealed class Disposer(Action dispose) : IDisposable
+    {
+        public void Dispose() => dispose();
+    }
+
     public override bool? ReadFocusable(View view) => Focusable.TryGetValue(view, out var value) ? value : null;
     public override void WriteFocusable(View view, bool focusable) => Focusable[view] = focusable;
     public override void RestoreDefaultFocusable(View view) => Focusable[view] = DefaultFocusable;
@@ -175,10 +189,16 @@ public sealed class InteractionTests : IDisposable
         double[] ratios = [1.10, 1.20, 0.90];
         pinch.SendPinchStarted(label, new Point(0.5, 0.5));
         Assert.Empty(seen);
+        // The detector measures the fingers in the view's coordinates: with the view's scale S at an event and S' at the
+        // previous one, MAUI's value is d = 1 + (r·S'/S − 1)·k, k the Scale at Started.
+        var previous = label.Scale;
+        var write = 3.0;
         foreach (var r in ratios)
         {
-            pinch.SendPinch(label, 1 + (r - 1) * k, new Point(0.5, 0.25));
-            label.Scale = 3; // the app scales the view by the pinch: k stays what it was at Started
+            var now = label.Scale;
+            pinch.SendPinch(label, 1 + (r * previous / now - 1) * k, new Point(0.5, 0.25));
+            previous = now;
+            label.Scale = write++; // the app scales the view by the pinch: k stays what it was at Started
         }
         Assert.Equal([GesturePhase.Began, GesturePhase.Changed, GesturePhase.Changed, GesturePhase.Changed], seen.Select(g => g.Phase));
         var changed = seen.Where(g => g.Phase == GesturePhase.Changed).ToArray();
@@ -499,6 +519,47 @@ public sealed class InteractionTests : IDisposable
         Assert.Equal(expected, seen!.AcceptedOperation);
         Assert.Equal(allowed, seen.AllowedOperations);
         Assert.Equal(expected == DragOperations.None ? DataPackageOperation.None : DataPackageOperation.Copy, over.AcceptedOperation);
+    }
+
+    [Fact]
+    public void AnEnterThatRendersTheDropTargetAway_RejectsNatively_AndRunsNoOver()
+    {
+        var log = new List<string>();
+        TestHost? host = null;
+        var accepting = true;
+        Element Tree() => VStack(
+            Label("source").OnDragStart(() => new Card("x")),
+            accepting
+                ? Label("target").OnDragEnter(_ => { log.Add("enter"); accepting = false; host!.Render(Tree()); }).OnDragOver(_ => log.Add("over"))
+                : Label("target"));
+        host = Controls().Render(Tree());
+        var (source, target) = Views(host);
+        var over = new DragEventArgs(Start(source).Data);
+        One<DropGestureRecognizer>(target).SendDragOver(over);
+        Assert.Equal(["enter"], log);
+        Assert.Equal(DataPackageOperation.None, over.AcceptedOperation);
+    }
+
+    [Fact]
+    public void APlatformsOwnEndOfDrag_EndsASessionMauiNeverReports_AndTheObserverIsDisposed()
+    {
+        var (host, source, handler, _) = Leased();
+        Start(source);
+        Assert.NotNull(_port.DragEnded);
+        // The source's page goes; MAUI's DropCompleted never comes (no MAUI view hears Android's end).
+        var page = new ContentPage { Content = (View)host.RootView! };
+        RemovedViews.Release(page);
+        page.DisconnectHandlers();
+        Assert.Same(source, handler.VirtualView);
+        _port.DragEnded!();
+        _port.DragEnded!();
+        host.Scheduler.Drain();
+        Assert.Null(handler.VirtualView);
+        Assert.Empty(DragSessions.Active);
+        Assert.Equal(1, _port.DragEndObserversDisposed);
+        Complete(source); // MAUI's late report changes nothing
+        host.Scheduler.Drain();
+        Assert.Equal(1, _port.DragEndObserversDisposed);
     }
 
     [Fact]
