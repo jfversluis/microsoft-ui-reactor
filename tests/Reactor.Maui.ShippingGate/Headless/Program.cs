@@ -1,4 +1,5 @@
 using Microsoft.UI.Reactor.Hosting;
+using Microsoft.UI.Reactor.Maui.Handlers;
 using static Microsoft.UI.Reactor.Maui.Factories;
 using MauiLabel = Microsoft.Maui.Controls.Label;
 
