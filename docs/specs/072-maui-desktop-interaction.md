@@ -619,17 +619,28 @@ as the source.
     deferred to the terminal.
   - **Exits and ghosts.** A source that also exits holds two claims on its native (the lease and the ghost's ledger);
     the native is disconnected when the last is released.
-- **DD6. Terminal.** A session ends on the first of: MAUI's `DropCompleted` on the source (after a drop, a rejection and
-  a cancel ⟨I4⟩), the source's lease backstop (below), or the app's teardown. **The first implementation step**
-  characterizes, on the iPhone, iPad and Android, whether every termination raises `DropCompleted`: a committed drop, a
-  rejection, a cancel, a drop on another app, the app backgrounded mid-drag. If one doesn't, a backstop ends the session
-  after 60 s without drag activity. The terminal:
-  - runs **exactly once** (an idempotent guard), whatever triggered it;
-  - restores the prior disconnect policy; removes the deferred recognizer; disconnects the view's handlers if it was
-    released while leased; clears every visit of the session; drops the session's references (payload, view, owner);
-  - **then**, and only if the source's owner is still current (mounted, same epoch), calls `onEnd` with the committed
-    operation, or `(None, cancelled)` without a committed drop. Native cleanup never waits for, or depends on, a user
-    callback; a callback's exception is reported after the cleanup (spec 071 §3.4.7).
+- **DD6. Terminal.** A session ends only on **confirmed native termination**: MAUI's `DropCompleted` on the source
+  (after a drop, a rejection and a cancel ⟨I4⟩), or the app's teardown. **The first implementation step** characterizes,
+  on the iPhone, iPad and Android, which terminations raise `DropCompleted`: a committed drop, a rejection, a cancel, a
+  drop on another app, the app backgrounded mid-drag.
+  - **No release backstop.** Inactivity doesn't prove the native drag has ended, and releasing a source whose session is
+    still alive recreates the iOS crash. A session that sees no activity for 60 s logs one diagnostic and, where the
+    platform allows it, requests cancellation (Android: `View.CancelDragAndDrop()`, API 24+; iOS has no public
+    cancellation); it **never** releases the lease. **Trade-off, documented:** a termination MAUI never reports leaks the
+    source's handler (and its subtree) until the app ends: bounded to one native subtree per such drag, and preferred to
+    a crash.
+  - **Latch, then defer (MAUI's enumeration).** MAUI raises `DropCompleted` from inside a `foreach` over
+    `view.GestureRecognizers` (`DragAndDropDelegate.cs` 140–153, called at 252–255; Android's handler alike). Removing the
+    recognizer there would modify the collection being enumerated (`InvalidOperationException`). So Reactor's
+    `DropCompleted` handler only **latches** the termination, synchronously and idempotently (the session's state flips to
+    Terminated; a second signal is ignored), and **posts** the rest to the dispatcher, to run after MAUI's dispatch has
+    unwound: the recognizer's removal, the disconnect and the lease's release, and the user's `onEnd`.
+  - **The posted terminal** runs **exactly once**: it restores the prior disconnect policy; removes the deferred
+    recognizer; disconnects the view's handlers if it was released while leased; clears every visit of the session;
+    drops the session's references (payload, view, owner); **then**, and only if the source's owner is still current
+    (mounted, same epoch), calls `onEnd` with the committed operation, or `(None, cancelled)` without a committed drop.
+    Native cleanup never waits for, or depends on, a user callback; a callback's exception is reported after the cleanup
+    (spec 071 §3.4.7).
 - **DD7. Positions** are target-local (`GetPosition(target)`), physical under RTL.
 - **DD8. Not modelled:** WinUI's `Modifiers` and `UIOverride`, the platform preview image (PointOfSale sets one, §6 question 4),
   files, bitmaps, HTML, RTF, URIs and drags between apps.
@@ -736,7 +747,8 @@ pinch scale, pan location and velocity, and Android's `MotionEvent`s come from a
 | Drag sessions and payload (DD2) | the session's payload is `GetData`'s single result; a source render mid-session doesn't change what the target reads; `CanDrag` false cancels; a foreign package's text arrives as `DragData` text | call `GetData` per `DragOver`; read the live element |
 | Negotiation (DD3) | the default is set before the callback (a callback that only reads sees the negotiated value); an explicit `None` writes `None`; the matrix of allowed × accepted gives WinUI's negotiation; `onEnd` succeeds only with a committed drop | set the default after the callback (an explicit `None` overwritten); succeed on a proposal |
 | Visits (DD4) | two consecutive rejected visits each raise `OnDragEnter` once and start with no stale proposal; a rejected drop's visit is cleared at the session's terminal; a target unmounted mid-visit is cleared | keep the visit after a rejected drop; enter on every over |
-| The lease (DD5, DD6) | the policy set at `DragStarting` and restored at the terminal; a release of the source, of an ancestor and of the page during the session leaves the source's handler connected (the recorded `DisconnectHandlers` walk skips it); at the terminal it is disconnected iff it was released; clearing `.OnDragStart` mid-session keeps the recognizer until the terminal; the terminal runs exactly once across `DropCompleted`, the backstop and teardown; `onEnd` only for a current owner, after the cleanup; a throwing `onEnd` doesn't skip the cleanup; the session registry is empty afterwards | disconnect at unmount; lease only the topmost removed native (an ancestor's release reaches the source); remove the recognizer at clear; run the terminal twice; call `onEnd` for an unmounted source; clean up after `onEnd` |
+| The lease (DD5, DD6) | the policy set at `DragStarting` and restored at the terminal; a release of the source, of an ancestor and of the page during the session leaves the source's handler connected (the recorded `DisconnectHandlers` walk skips it); at the terminal it is disconnected iff it was released; clearing `.OnDragStart` mid-session keeps the recognizer until the terminal; `DropCompleted` raised twice and teardown: one terminal; 60 s of inactivity logs and requests cancellation but releases nothing (the lease still held); `onEnd` only for a current owner, after the cleanup; a throwing `onEnd` doesn't skip the cleanup; the session registry is empty afterwards | disconnect at unmount; lease only the topmost removed native (an ancestor's release reaches the source); remove the recognizer at clear; run the terminal twice; release on inactivity; call `onEnd` for an unmounted source; clean up after `onEnd` |
+| Latch and defer (DD6) | `DropCompleted` raised the way MAUI raises it (from a `foreach` over the view's `GestureRecognizers`): no exception; inside the handler the session is Terminated and the recognizer still present; after the dispatcher runs, the recognizer removed, the lease released and `onEnd` called once | synchronous removal in the handler (`InvalidOperationException` from the enumeration) |
 | Epochs (OW1–OW3) | a rebind, a native change, a retirement, an unmount and an exit start each increment the epoch; a pan, a pinch and a pointer sequence open across a rebind deliver nothing afterwards to either element; a target rebound mid-visit writes `None` on every later `DragOver` and refuses its `Drop` | no epoch check; skip the user callback but keep the native acceptance (the drop lands on the new item) |
 | Ghosts | an exiting view's pointer, pinch, pan and drop callbacks never run after exit start (positive control: before it); a leased source that exits is disconnected only after both claims end | no exit gate; disconnect at the first claim |
 | Focusability (§3.3.6) | the Android port's `Focusable` restored after the last tap recognizer is removed | leave MAUI's value |
@@ -760,7 +772,7 @@ and the gate report until a person records it; it never counts as a pass.
 | `Pan_Values` (R2) | from the driver's path: with `MinimumDistance` 40 and 18-unit steps (Android in process, exact points), `onBegan`'s translation is the path's displacement at the third step (±2) and its `Delta` one step (18 ± 2), not 54; a **diagonal** drag with `Axis.Horizontal`: every `Translation.Y` is 0 and `X` follows the path; a **moving and scaled** target (translated by a running animation, `Scale` 2): `Position` equals the driver's window point mapped into the view by its presented frame (±2), which differs from `StartPosition + Translation` by more than 10; **velocity**: 150 units over 600 ms gives a mean of 0.25 DIP/ms, every `Changed` velocity's X within [0.05, 1.0] and `|Y|` below 0.05 on the horizontal drag; `onEnded`'s translation equals the last `onChanged`'s (MAUI's is 0) | update the last translation after gating; `StartPosition + Translation`; points per second (1000× out of range) |
 | `DragDrop_Reactor` | I4's cases through Reactor: the typed payload the same instance, rejection without `OnDrop`, `OnDragEnter` once per visit, `onEnd`'s operation | enter on every over; succeed on a proposal |
 | `DragDrop_Negotiation` (R5) | two consecutive rejected visits on one target (each `OnDragEnter` once, no `Drop`, `onEnd` `(None, cancelled)`); accept on hover then cancel by dropping outside (no commit, `onEnd` `(None, cancelled)`); a target removed by a render mid-session (no callback on it afterwards, the next target works) | keep the visit's proposal; succeed on a proposal |
-| `DragDrop_Lease` (R3) | iPhone and iPad (Android run too): during a session, each of: the source unmounted, its ancestor layout removed, its page replaced, a page popped from the navigation stack it lives in, `.OnDragStart` cleared, the drop's own callback unmounting the source, a cancel, and the source exiting with a transition. Each: the app survives; the source's handler is connected until the session's terminal and disconnected after it (where it was released); the disconnect policy restored; one terminal; no `onEnd` for an unmounted source. I4's crash in plain MAUI is the positive control (on demand) | disconnect at unmount; lease only the topmost native |
+| `DragDrop_Lease` (R3) | iPhone and iPad (Android run too): during a session, each of: the source unmounted, its ancestor layout removed, its page replaced, a page popped from the navigation stack it lives in, `.OnDragStart` cleared, the drop's own callback unmounting the source, a cancel, and the source exiting with a transition. Each: the app survives, with no `InvalidOperationException`; the source's handler is connected until the session's terminal and disconnected after it (where it was released); the disconnect policy restored; one terminal; no `onEnd` for an unmounted source. I4's crash in plain MAUI is the positive control (on demand) | disconnect at unmount; lease only the topmost native; remove the recognizer synchronously in `DropCompleted` |
 | `Recycle_Interaction` (R4) | a `CollectionView` with `ReuseItemTrees`, cells A and B: during a pan, a pinch and a press sequence on A's cell, a scroll from the fixture rebinds it to B: no callback reaches B's element and A's stop; a drag from A whose cell is rebound before the drop: the target receives A's payload, no `onEnd` reaches B; a drop target cell rebound mid-visit: the drop doesn't land (no `OnDrop` on B, the source's `onEnd` cancelled) | no epoch; skip the callback but keep the native acceptance |
 | `Interaction_Matrix` | §3.3.7's cases on the iPhone, iPad and Android with real input (Mac Catalyst: the cases a secondary click or the dispatch-only driver can reach, the rest PENDING-MANUAL) | no exit gate; recognizers left on the old native |
 | `Gestures_Census` | each 4e-1 modifier on both registries: the native recognizers I1 lists, none left after clearing (Mac: no `FakeRightClickPointerInteraction` left) | leave the interaction |
@@ -775,8 +787,9 @@ Hard premises, characterized first in the implementation. If one fails on a devi
 3. **Pan**: `Pan_Values` on the iPhone, the iPad and Android: the threshold trace, the axis-restricted diagonal, the moving
    and scaled target and the velocity range.
 4. **Drag and drop**: `DragDrop_Reactor` and `DragDrop_Negotiation` on the iPhone, the iPad and Android;
-   `DragDrop_Lease` survives every case on the iPhone and the iPad and passes on Android; `Recycle_Interaction` on all
-   three.
+   `DragDrop_Lease` survives every case on the iPhone and the iPad and passes on Android, with no
+   `InvalidOperationException` from MAUI's `DropCompleted` enumeration (a source whose `onEnd` unmounts it, or clears
+   `.OnDragStart`, included); `Recycle_Interaction` on all three.
 5. **The type move**: the API index byte-identical; the precompiled consumer; the linked-source consumer against both
    renderers; WinUI CI green; `git diff cb43959d -- src/Reactor src/Reactor.Core` shows only the five types' move, their
    forwards and the snippet's path.
@@ -1089,8 +1102,8 @@ Decisions 1–3, 6, 8 and 11 stood in the review of revision 0. The rest are dec
    recognizer's states directly.
 4. **A drag's preview image** (PointOfSale sets one through `DragStartingEventArgs.Data.Image` and platform args). A
    `DragSourceConfig.Preview` with MAUI's image type, or out of scope?
-5. **The drag backstop** (DD6): needed only if a termination raises no `DropCompleted`; its 60 s inactivity bound is a
-   proposal for the confirmation round.
+5. **Unreported drag terminations** (DD6): a termination MAUI never reports leaks the source's handler until the app ends
+   (no release backstop); the first implementation step records which terminations, if any, are unreported.
 6. **The Disabled variant and pointer states** (spec 071 §2.16): whether `ElementStyles` gains a pointer-over variant now
    that pointer events exist.
 7. **WinUI follow-up:** `PanGesture.Velocity`'s documentation says "per second" while WinUI passes DIP per millisecond
