@@ -219,15 +219,17 @@ public static partial class Fixtures
 
         if (!direct) return;
         // Only the arrange repair can fix this: no declared change (no walk), and the anchored label is already in the window.
+        // The root is written the other way from what the inherited tree resolved to (right to left under an RTL locale).
         var xl = c.ById<IView>("xl");
-        A11yPlatform.WriteNativeDirection(root, FlowDirection.RightToLeft);
+        var wasRtl = A11yPlatform.IsRtl(xl) == true;
+        A11yPlatform.WriteNativeDirection(root, wasRtl ? FlowDirection.LeftToRight : FlowDirection.RightToLeft);
         var before = A11yPlatform.Direction(xl);
-        Check(A11yPlatform.IsRtl(xl) == false, $"the anchored label is still left to right after the outside write (positive control): {before}");
+        Check(A11yPlatform.IsRtl(xl) == wasRtl, $"the anchored label keeps its direction after the outside write (positive control): {before}");
         var arrange2 = FlowRepair.ArrangeRepairs;
         root.InvalidateMeasure();
         await c.Settle(400);
         log.Add($"counts: the root's attribute written outside Reactor: xl {before} → {A11yPlatform.Direction(xl)}, arrange repairs {FlowRepair.ArrangeRepairs - arrange2}");
-        Check(A11yPlatform.IsRtl(xl) == true && FlowRepair.ArrangeRepairs - arrange2 > 0, $"the next arrange repairs it: {A11yPlatform.Direction(xl)}, {FlowRepair.ArrangeRepairs - arrange2}");
+        Check(A11yPlatform.IsRtl(xl) == !wasRtl && FlowRepair.ArrangeRepairs - arrange2 > 0, $"the next arrange repairs it: {A11yPlatform.Direction(xl)}, {FlowRepair.ArrangeRepairs - arrange2}");
     }
 
     private static void InvalidateLayouts(IView view)
