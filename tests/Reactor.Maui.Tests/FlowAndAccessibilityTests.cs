@@ -879,6 +879,124 @@ public sealed class FlowAndAccessibilityTests : IDisposable
         Assert.Equal(new InclusionFlags(false, false, 1), Inclusion.KnownIntrinsic(kind));
     }
 
+    // ── I2, verification round: unknown history, and AutomationProperties ──
+
+    private static InclusionKind StubLabelKind => new(false, typeof(MauiLabel), typeof(StubViewHandler), typeof(object));
+
+    [Fact]
+    public void APreInstallDescription_ThenAPostInstallClear_NeverTeachesTheKind()
+    {
+        var intrinsic = new InclusionFlags(false, false, 0);
+        _inclusion.Default = intrinsic;
+        // An app's label described before the seam was installed: MAUI promoted its native, and the seam never saw it.
+        var (_, early, earlyNative) = WiredLabel("early", intrinsic);
+        var earlyHandler = (StubViewHandler)early.Handler!;
+        var seam = earlyHandler.OnUpdateValue;
+        earlyHandler.OnUpdateValue = null;
+        SemanticProperties.SetDescription(early, "pre");
+        _inclusion.Promote(earlyNative, ((IView)early).Semantics);
+        Assert.True(_inclusion.Flags[earlyNative].Element);
+        // The seam's first sight of that native is partway through its life (not MAUI's connect pass): the clear.
+        earlyHandler.OnUpdateValue = seam;
+        earlyHandler.IsConnecting = false;
+        SemanticProperties.SetDescription(early, null);
+        Assert.Null(Inclusion.KnownIntrinsic(StubLabelKind));
+
+        // A Reactor label of that kind, described and cleared: as fresh, not the early native's promoted flags.
+        var (host, _, native) = WiredLabel("reactor", intrinsic);
+        host.Render(Label("reactor").Semantics("D"));
+        host.Render(Label("reactor"));
+        Assert.Equal(intrinsic, _inclusion.Flags[native]);
+
+        // Positive control: a plain label seen from its connect pass teaches the kind its flags.
+        var (_, plain, _) = WiredLabel("plain", new InclusionFlags(false, false, 2));
+        plain.Handler!.UpdateValue(nameof(IView.Semantics));
+        Assert.Equal(new InclusionFlags(false, false, 2), Inclusion.KnownIntrinsic(StubLabelKind));
+    }
+
+    /// <summary>A real MAUI handler over a plain object: its connect pass is MAUI's own (SetVirtualView).</summary>
+    private sealed class ObjectHandler(IPropertyMapper mapper) : Microsoft.Maui.Handlers.ViewHandler<IView, object>(mapper)
+    {
+        protected override object CreatePlatformView() => new();
+    }
+
+    [Fact]
+    public void TheConnectProbe_ReadsMauisConnectPass()
+    {
+        var seen = new List<bool>();
+        var mapper = new PropertyMapper<IView, IViewHandler> { [nameof(IView.Semantics)] = (h, _) => seen.Add(HandlerStates.IsConnecting(h)) };
+        var label = new MauiLabel();
+        var handler = new ObjectHandler(mapper);
+        ((IElement)label).Handler = handler;
+        handler.UpdateValue(nameof(IView.Semantics));
+        Assert.Equal([true, false], seen);
+    }
+
+    public enum AutomationCase { Mapped, MappedOutsideTheWrap, SetThenRemoved }
+
+    [Theory]
+    [InlineData(AutomationCase.Mapped)]
+    [InlineData(AutomationCase.MappedOutsideTheWrap)]
+    [InlineData(AutomationCase.SetThenRemoved)]
+    public void AStyledExclusion_ThenIsInAccessibleTree_DoesNotTeachTheKindHiddenFlags(AutomationCase which)
+    {
+        var intrinsic = new InclusionFlags(false, false, 0);
+        _inclusion.Default = intrinsic;
+        var (styledHost, styled, styledNative) = WiredLabel("styled", intrinsic);
+        var handler = (StubViewHandler)styled.Handler!;
+        // MAUI's mapping of the AutomationProperties keys (Element.Mapper.cs: they map under their own names, never
+        // through Semantics): it writes a set flag and never restores an unset one. The wrap's hook runs after it,
+        // except for a concrete mapper that resolved the key before the wrap was installed.
+        handler.OnUpdateValue = key =>
+        {
+            if (IsSemanticKey(key)) MapSemantics(handler, styled);
+            else if (key is "ExcludedWithChildren" or "IsInAccessibleTree")
+            {
+                if (styled.IsSet(AutomationProperties.ExcludedWithChildrenProperty))
+                    _inclusion.Flags[styledNative] = _inclusion.Flags[styledNative] with { Hidden = AutomationProperties.GetExcludedWithChildren(styled) == true, Importance = 4 };
+                if (which != AutomationCase.MappedOutsideTheWrap) Inclusion.AutomationMapped(handler, styled);
+            }
+        };
+        styled.Style = new Style(typeof(MauiLabel)) { Setters = { new Setter { Property = AutomationProperties.ExcludedWithChildrenProperty, Value = true } } };
+        Assert.True(_inclusion.Flags[styledNative].Hidden);
+        if (which == AutomationCase.SetThenRemoved)
+        {
+            styled.Style = null;
+            Assert.False(styled.IsSet(AutomationProperties.ExcludedWithChildrenProperty));
+        }
+        styledHost.Render(Label("styled").IsInAccessibleTree(true));
+        Assert.Null(Inclusion.KnownIntrinsic(StubLabelKind));
+
+        // A Reactor label of the same kind, described and cleared: as fresh, not hidden.
+        var (host, _, native) = WiredLabel("sibling", intrinsic);
+        host.Render(Label("sibling").Semantics("D"));
+        host.Render(Label("sibling"));
+        Assert.Equal(intrinsic, _inclusion.Flags[native]);
+    }
+
+    [Fact]
+    public void TheAutomationKeys_AreWrapped_AndASetKeyMarksTheNative()
+    {
+        // The wrap on a mapper of the AutomationProperties keys: a set value's mapping marks the native; an unset one's
+        // doesn't (every connect pass maps every key).
+        var mapper = new PropertyMapper<IView, IViewHandler>
+        {
+            ["IsInAccessibleTree"] = static (_, _) => { },
+            ["ExcludedWithChildren"] = static (_, _) => { },
+        };
+        Inclusion.InstallAutomation([mapper]);
+        var plain = new MauiLabel();
+        var plainHandler = new ObjectHandler(mapper);
+        ((IElement)plain).Handler = plainHandler;
+        Assert.False(Inclusion.IsTouched(plainHandler.PlatformView!));
+        var set = new MauiLabel();
+        AutomationProperties.SetIsInAccessibleTree(set, true);
+        var setHandler = new ObjectHandler(mapper);
+        ((IElement)set).Handler = setHandler;
+        Assert.True(Inclusion.IsTouched(setHandler.PlatformView!));
+        Assert.Contains(ViewHandler.ViewMapper, Inclusion.Mappers());
+    }
+
     // ── AX7: ghosts ─────────────────────────────────────────────────────────
 
     [Fact]

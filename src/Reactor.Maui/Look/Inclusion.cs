@@ -40,6 +40,41 @@ internal interface IInclusionPort
     void Isolate(object native);
 }
 
+/// <summary>A handler that reports MAUI's connect pass itself (the headless tests' stubs).</summary>
+internal interface IConnectingHandler
+{
+    bool IsConnecting { get; }
+}
+
+/// <summary>
+/// Whether a handler is in MAUI's connect pass: the one that creates its native and maps every key
+/// (<c>ElementHandler.SetVirtualView</c>, <c>ElementHandlerState.Connecting</c>, read through MAUI's internal
+/// <c>IsConnectingHandler</c>). Unknown (a handler MAUI's state doesn't cover, or the accessor missing) reads false.
+/// </summary>
+internal static class HandlerStates
+{
+    private static bool s_unavailable;
+
+    internal static bool IsConnecting(IElementHandler handler)
+    {
+        if (handler is IConnectingHandler reported) return reported.IsConnecting;
+        if (s_unavailable) return false;
+        try
+        {
+            return IsConnectingHandler(null, handler);
+        }
+        catch (MissingMethodException)
+        {
+            s_unavailable = true;
+            return false;
+        }
+    }
+
+    [UnsafeAccessor(UnsafeAccessorKind.StaticMethod, Name = "IsConnectingHandler")]
+    private static extern bool IsConnectingHandler(
+        [UnsafeAccessorType("Microsoft.Maui.InternalElementHandlerExtensions, Microsoft.Maui")] object? owner, IElementHandler handler);
+}
+
 /// <summary>
 /// Inclusion in three layers per native (spec 071 §4.4.2 AX5–AX7): the intrinsic, MAUI's semantic promotion recomputed,
 /// then the declared flags; computed around MAUI's own <c>Semantics</c> mapping, so every pass (connect, reconnect, a late
@@ -61,10 +96,13 @@ internal static class Inclusion
     }
 
     private static readonly ConditionalWeakTable<IView, State> States = new();
-    // I2: natives anything has mapped semantics into or declared on, by identity, whoever wrote them (Reactor, a style,
-    // a binding, an app's SemanticProperties): their flags may be promoted, so they are never read as an intrinsic.
-    private static readonly ConditionalWeakTable<object, object> Touched = new();
-    private static readonly object s_touched = new();
+    // I2: each native's semantic history, by identity. Born: the seam has seen it since MAUI's connect pass created it,
+    // and nothing has written semantics or inclusion into it since. Unknown: first seen partway through its life (created
+    // before the seam was installed), so it may already be promoted. Touched: anything has mapped semantics into it or
+    // declared on it, whoever wrote them (Reactor, a style, a binding, an app's SemanticProperties or
+    // AutomationProperties). Only a born native's flags are ever read as an intrinsic.
+    private static readonly ConditionalWeakTable<object, object> History = new();
+    private static readonly object s_born = new(), s_unknown = new(), s_touched = new();
     // Per UI thread (the seam only runs there); tests on parallel threads get their own.
     [ThreadStatic] private static Dictionary<InclusionKind, InclusionFlags>? t_kinds;
     private static Dictionary<InclusionKind, InclusionFlags> Kinds => t_kinds ??= [];
@@ -90,8 +128,16 @@ internal static class Inclusion
         Install(Mappers());
     }
 
-    /// <summary>Wraps each mapper's <c>Semantics</c> key, once per mapping pass (<see cref="MapperWraps"/>).</summary>
-    internal static void Install(IEnumerable<IPropertyMapper> mappers) => MapperWraps.Install(mappers, nameof(IView.Semantics), Seam);
+    /// <summary>
+    /// Wraps each mapper's <c>Semantics</c> key, once per mapping pass (<see cref="MapperWraps"/>), and MAUI's
+    /// <c>AutomationProperties</c> keys, which Controls maps under their own names, never through <c>Semantics</c>.
+    /// </summary>
+    internal static void Install(IEnumerable<IPropertyMapper> mappers)
+    {
+        var list = mappers as IReadOnlyCollection<IPropertyMapper> ?? [.. mappers];
+        MapperWraps.Install(list, nameof(IView.Semantics), Seam);
+        InstallAutomation(list);
+    }
 
     internal static IEnumerable<IPropertyMapper> Mappers() =>
     [
@@ -166,9 +212,23 @@ internal static class Inclusion
     private static bool HasAny(Semantics? s) =>
         s is not null && (s.Description is not null || s.Hint is not null || s.HeadingLevel != SemanticHeadingLevel.None);
 
-    // I2: the native's flags are its intrinsic: it has never had semantics mapped or a declaration applied, and the view
-    // asks for none.
-    private static bool IsClean(IView view, object native) => !Touched.TryGetValue(native, out _) && !HasAny(view.Semantics);
+    // I2: the native's flags are its intrinsic: the seam has seen it since its creation, it has never had semantics mapped
+    // or a declaration applied, and the view asks for none (no description, no AutomationProperties value, from any source).
+    private static bool IsClean(IView view, object native) =>
+        History.TryGetValue(native, out var history) && ReferenceEquals(history, s_born) && !HasAny(view.Semantics) && !AutomationSet(view);
+
+    // A Controls view's AutomationProperties set by anyone (a style, a binding, .Set): MAUI maps them onto the native.
+    private static bool AutomationSet(IView view) =>
+        view is BindableObject b
+        && (b.IsSet(AutomationProperties.IsInAccessibleTreeProperty) || b.IsSet(AutomationProperties.ExcludedWithChildrenProperty));
+
+    // The seam's first sight of a native decides whether its history is known: only MAUI's connect pass, which created
+    // it, is its beginning.
+    private static void Observe(IViewHandler handler, object native)
+    {
+        if (History.TryGetValue(native, out _)) return;
+        History.Add(native, HandlerStates.IsConnecting(handler) ? s_born : s_unknown);
+    }
 
     private static InclusionKind KindOf(IViewHandler handler, IView view, object native) =>
         new(view is DirectView, view.GetType(), handler.GetType(), native.GetType());
@@ -180,6 +240,7 @@ internal static class Inclusion
     private static void Before(IViewHandler handler, IView view, State? state)
     {
         if (handler.PlatformView is not { } native) return;
+        Observe(handler, native);
         if (state is null)
         {
             Record(handler, view, native);
@@ -244,7 +305,7 @@ internal static class Inclusion
     private static void After(IViewHandler handler, IView view, State? state)
     {
         if (handler.PlatformView is { } mapped && (HasAny(view.Semantics) || state is { InTree: not null } or { Excluded: not null } or { Exiting: true }))
-            Touched.AddOrUpdate(mapped, s_touched);
+            History.AddOrUpdate(mapped, s_touched);
         if (state is null) return;
         var port = Port;
         if (state.Exiting)
@@ -266,6 +327,31 @@ internal static class Inclusion
         Observer?.Invoke("declared", view);
         port.ApplyDeclared(native, state.InTree, state.Excluded);
     }
+
+    /// <summary>MAUI mapped an <c>AutomationProperties</c> key (<c>IsInAccessibleTree</c>, <c>ExcludedWithChildren</c>).</summary>
+    internal static void AutomationMapped(IViewHandler handler, IView view)
+    {
+        // Every connect pass maps every key: only a set value is a write into the native.
+        if (handler.PlatformView is { } native && AutomationSet(view)) History.AddOrUpdate(native, s_touched);
+    }
+
+    /// <summary>Wraps MAUI's <c>AutomationProperties</c> keys: their mapping is a write into the native's history.</summary>
+    internal static void InstallAutomation(IEnumerable<IPropertyMapper> mappers)
+    {
+        foreach (var key in AutomationKeys)
+            MapperWraps.Install(mappers, key, static (handler, view, previous) =>
+            {
+                previous?.Invoke(handler, view);
+                AutomationMapped(handler, view);
+            });
+    }
+
+    // Element.Mapper.cs maps these on ViewHandler.ViewMapper under the attached properties' names.
+    private static readonly string[] AutomationKeys =
+        [AutomationProperties.IsInAccessibleTreeProperty.PropertyName, AutomationProperties.ExcludedWithChildrenProperty.PropertyName];
+
+    /// <summary>Whether anything has written semantics or inclusion into the native; for tests.</summary>
+    internal static bool IsTouched(object native) => History.TryGetValue(native, out var history) && ReferenceEquals(history, s_touched);
 
     /// <summary>The kind table's entry; for tests.</summary>
     internal static InclusionFlags? KnownIntrinsic(InclusionKind kind) => Kinds.TryGetValue(kind, out var flags) ? flags : null;
