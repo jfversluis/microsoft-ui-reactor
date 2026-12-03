@@ -28,6 +28,9 @@ internal interface IFlowPort
 
     /// <summary>The direction the view is laid out in now, inherited and locale-driven included; null if unknown.</summary>
     FlowDirection? Resolved(IView view);
+
+    /// <summary>Whether the view's native is in a window (a connect maps it before it is).</summary>
+    bool InWindow(IView view) => false;
 }
 
 /// <summary>
@@ -41,8 +44,48 @@ internal static class FlowRepair
     /// <summary>The platform port; tests replace it.</summary>
     internal static IFlowPort Port { get => t_port ??= new PlatformFlowPort(); set => t_port = value; }
 
-    /// <summary>Native writes, walks and arrange repairs; for tests and the gate's counts.</summary>
-    internal static int Writes, Walks, ArrangeRepairs;
+    /// <summary>Native writes, walks, arrange repairs and connect repairs; for tests and the gate's counts.</summary>
+    internal static int Writes, Walks, ArrangeRepairs, ConnectRepairs;
+
+    private static bool s_installed;
+
+    /// <summary>
+    /// FD7 at connect: MAUI resolves a Controls view's unset direction from its parent's handler, and a view anchored in a
+    /// direct layout has a bridge there, so it maps unspecified. Right after MAUI's <c>FlowDirection</c> mapping such a
+    /// view takes its direct layout's attribute: at connect that is before the view is in a window and before its text
+    /// alignment maps, where a write at the first arrange cost a relayout (§4.12.6). The arrange repair stays for what
+    /// changes later. Installed with the inclusion seam, on the same mappers, when the first root mounts.
+    /// </summary>
+    internal static void EnsureInstalled()
+    {
+        if (s_installed) return;
+        s_installed = true;
+        Install(Inclusion.Mappers());
+    }
+
+    internal static void Install(IEnumerable<IPropertyMapper> mappers)
+    {
+        foreach (var mapper in mappers)
+            ((IPropertyMapper<IElement, IElementHandler>)mapper).ModifyMapping<IView, IViewHandler>(nameof(IView.FlowDirection), static (handler, view, previous) =>
+            {
+                previous?.Invoke(handler, view);
+                AfterFlowMapping(view);
+            });
+    }
+
+    /// <summary>FD7 at connect: an anchored Controls view, not yet in a window, takes its direct layout's attribute.</summary>
+    internal static void AfterFlowMapping(IView view)
+    {
+        var port = Port;
+        if (!port.Repairs || view is DirectView || view.FlowDirection != FlowDirection.MatchParent) return;
+        if (view is not ControlsElement { Parent: ReactorBridge } || DirectLayout.VisualParentOf(view) is not { } owner) return;
+        // A later remap (a flip propagating through the bridge) is the walk's and the arrange's: the owner may be stale.
+        if (port.InWindow(view)) return;
+        if (!port.TryRead(owner, out var direction) || !port.TryRead(view, out var current) || current == direction) return;
+        port.Write(view, direction);
+        Writes++;
+        ConnectRepairs++;
+    }
 
     // Reactor's declared direction for the pages it mounts: what FD5's restore puts back after iOS's Shell writes its own.
     private static readonly ConditionalWeakTable<Page, Box> DeclaredPages = new();
@@ -230,7 +273,7 @@ internal static class FlowRepair
         }
     }
 
-    internal static void ResetCountersForTests() => Writes = Walks = ArrangeRepairs = 0;
+    internal static void ResetCountersForTests() => Writes = Walks = ArrangeRepairs = ConnectRepairs = 0;
 }
 
 /// <summary>The platform port: UIKit's semantic content attribute; Android's resolved layout direction.</summary>
@@ -269,6 +312,8 @@ internal sealed class PlatformFlowPort : IFlowPort
     public FlowDirection? Resolved(IView view) => view.Handler?.PlatformView is UIKit.UIView native
         ? native.EffectiveUserInterfaceLayoutDirection == UIKit.UIUserInterfaceLayoutDirection.RightToLeft ? FlowDirection.RightToLeft : FlowDirection.LeftToRight
         : null;
+
+    public bool InWindow(IView view) => view.Handler?.PlatformView is UIKit.UIView { Window: not null };
 #else
     public bool Repairs => false;
 

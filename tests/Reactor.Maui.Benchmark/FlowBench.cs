@@ -13,7 +13,8 @@ namespace Reactor.Maui.Benchmark;
 /// <list type="bullet">
 /// <item><c>rtl</c>: the same tree mounted LTR (twice: the control and its calibration) and under an explicit RTL, in
 /// rotated arms, both registries; render and forced layout time and allocations. Gate: RTL within T = max(3%, 2 s) of LTR,
-/// s the LTR-vs-LTR noise.</item>
+/// s the LTR-vs-LTR noise. A diagnostic arm mounts the RTL tree without Reactor's Apple repairs, which attributes the
+/// RTL leg's cost (<c>repairsShare</c> = RTL / bare RTL - 1).</item>
 /// <item><c>flips</c> (R6): a nested mixed tree (direct layouts three deep, each anchoring Controls children, some of them
 /// layouts) whose root goes explicit RTL → inherit → explicit LTR → inherit, repeatedly; per flip the render and layout
 /// time, the native direction writes, FD7's arrange repairs and FD4's walks; then an unchanged re-arrange, which must
@@ -61,12 +62,24 @@ internal static class FlowBench
         {
             var samples = new Dictionary<string, List<BenchTiming.Sample>>();
             for (var iteration = 0; iteration < warmup + measured; iteration++)
-                foreach (var arm in Rotate(["ltr", "ltr2", "rtl"], iteration))
+                foreach (var arm in Rotate(["ltr", "ltr2", "rtl", "rtlbare"], iteration))
                 {
                     status.Text = $"rtl {registry} {iteration + 1}/{warmup + measured}: {arm}";
                     SetRoot(null);
                     var root = new ReactorRoot(registry == "controls" ? MauiHandlers.CreateRegistry() : DirectHandlers.CreateRegistry(), new MauiRenderScheduler(host.Dispatcher), SetRoot);
-                    var sample = await BenchTiming.Time(host, bounds, () => root.Render(Tree(arm == "rtl" ? FlowDirection.RightToLeft : null)));
+                    // rtlbare: the same RTL tree without Reactor's Apple repairs (FD4, FD7), to attribute the RTL leg's cost;
+                    // its views end wrong, so it is a diagnostic arm, not a candidate.
+                    var port = FlowRepair.Port;
+                    if (arm == "rtlbare") FlowRepair.Port = new NoRepairs(port);
+                    BenchTiming.Sample sample;
+                    try
+                    {
+                        sample = await BenchTiming.Time(host, bounds, () => root.Render(Tree(arm.StartsWith("rtl", StringComparison.Ordinal) ? FlowDirection.RightToLeft : null)));
+                    }
+                    finally
+                    {
+                        FlowRepair.Port = port;
+                    }
                     root.Unmount();
                     if (iteration < warmup) continue;
                     if (!samples.TryGetValue(arm, out var list)) samples[arm] = list = [];
@@ -89,6 +102,8 @@ internal static class FlowBench
                     noise = s,
                     tolerance,
                     pass = effect <= tolerance,
+                    rtlbare = Median(samples["rtlbare"].Select(Value)),
+                    repairsShare = Median(Enumerable.Range(0, measured).Select(i => Value(samples["rtl"][i]) / Value(samples["rtlbare"][i]) - 1)),
                 }));
             }
         }
@@ -134,6 +149,14 @@ internal static class FlowBench
             root.Unmount();
         }
         emit("REACTOR_BENCH_DONE");
+    }
+
+    private sealed class NoRepairs(IFlowPort inner) : IFlowPort
+    {
+        public bool Repairs => false;
+        public bool TryRead(IView view, out NativeDirection direction) => inner.TryRead(view, out direction);
+        public void Write(IView view, NativeDirection direction) => inner.Write(view, direction);
+        public FlowDirection? Resolved(IView view) => inner.Resolved(view);
     }
 
     private static string Line(string leg, string key, object summary) =>

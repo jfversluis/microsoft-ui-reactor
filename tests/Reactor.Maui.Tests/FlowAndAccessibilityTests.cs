@@ -33,6 +33,10 @@ internal sealed class RecordingFlowPort : IFlowPort
     }
 
     public FlowDirection? Resolved(IView view) => ResolvedDirection;
+
+    public HashSet<IView> Windowed { get; } = new(ReferenceEqualityComparer.Instance);
+
+    public bool InWindow(IView view) => Windowed.Contains(view);
 }
 
 /// <summary>
@@ -304,6 +308,44 @@ public sealed class FlowAndAccessibilityTests : IDisposable
         Assert.Equal(2, _flow.Writes.Count);
         // Managed state is never written during the arrange.
         Assert.False(((BindableObject)anchored).IsSet(VisualElement.FlowDirectionProperty));
+    }
+
+    [Fact]
+    public void TheConnectRepair_GivesAnAnchoredControlsViewItsDirectLayoutsAttribute_SoTheArrangeHasNothingLeft()
+    {
+        var host = Direct().Render(VStack(
+            Label("tap").OnTap(static () => { }),
+            Label("explicit").OnTap(static () => { }).FlowDirection(FlowDirection.LeftToRight),
+            Label("direct")));
+        var layout = host.View<DirectStackLayout>();
+        var anchored = layout[0];
+        var @explicit = layout[1];
+        var direct = layout[2];
+        _flow.Attributes[layout] = NativeDirection.RightToLeft;
+        _flow.Attributes[anchored] = NativeDirection.Unspecified;
+        _flow.Attributes[@explicit] = NativeDirection.LeftToRight;
+        _flow.Attributes[direct] = NativeDirection.Unspecified;
+        // A mapper standing for the handlers' own, its FlowDirection key MAUI's (nothing on a headless host).
+        var mapper = new PropertyMapper<IView, IViewHandler> { [nameof(IView.FlowDirection)] = static (_, _) => { } };
+        FlowRepair.Install([mapper]);
+
+        foreach (var view in new[] { anchored, @explicit, direct })
+            mapper.UpdateProperty(new StubViewHandler(), view, nameof(IView.FlowDirection));
+        Assert.Equal(NativeDirection.RightToLeft, _flow.Attributes[anchored]);
+        Assert.Equal(NativeDirection.LeftToRight, _flow.Attributes[@explicit]);
+        Assert.Equal(NativeDirection.Unspecified, _flow.Attributes[direct]);
+        Assert.Single(_flow.Writes);
+
+        // A second mapping and the first arrange find nothing left to write.
+        mapper.UpdateProperty(new StubViewHandler(), anchored, nameof(IView.FlowDirection));
+        ((Microsoft.Maui.ILayout)layout).CrossPlatformArrange(new Rect(0, 0, 300, 300));
+        Assert.Single(_flow.Writes);
+
+        // In a window, a remap (a flip reaching it through the bridge) is left to the walk and the arrange.
+        _flow.Windowed.Add(anchored);
+        _flow.Attributes[anchored] = NativeDirection.Unspecified;
+        mapper.UpdateProperty(new StubViewHandler(), anchored, nameof(IView.FlowDirection));
+        Assert.Single(_flow.Writes);
     }
 
     [Fact]
