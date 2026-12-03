@@ -95,6 +95,8 @@ public static partial class Fixtures
         c.Unmount(keepWindowPage: true);
         c.Show(GateFlowTree(root), registry);
         await Loaded<IView>(c, "ent");
+        // Laid out, not just loaded: a run's first mount can be sampled before its first arrange (the iPad, once).
+        await c.WaitFor(() => c.TryFind<IView>(v => v.AutomationId == "hs") is { } hs && Platform.WindowFrame(hs).Width > 0, "the stack laid out");
         await c.Settle(400);
         return FlowState(c);
     }
