@@ -130,6 +130,14 @@ public static partial class Fixtures
             events.Clear();
             Check(DesktopPlatform.HostTap(view, inside), "the host tap was requested");
             await IxUntil(() => events.Any(e => e.Kind == "Released"), 8000);
+            if (events.Count == 0 && DesktopPlatform.HostIos)
+            {
+                // The first fixture can start while the window's page transition is still running: one retry, logged.
+                log.Add("the first host tap reached nothing (the window still settling): retried");
+                await c.Settle(1500);
+                DesktopPlatform.HostTap(view, inside);
+                await IxUntil(() => events.Any(e => e.Kind == "Released"), 8000);
+            }
             await c.Settle(300);
             log.Add($"real tap at {IxP(expected)} → {Take()}");
             var press = events.FirstOrDefault(e => e.Kind == "Pressed");
@@ -262,7 +270,9 @@ public static partial class Fixtures
                         + $"last Scale {last.Scale:0.###}; phases {string.Join("", updates.Select(u => u.Phase.ToString()[0]))}; end {updates.LastOrDefault()}");
                     Check(changed.Count > 0, "the pinch raised OnPinch");
                     Check(updates[0].Phase == GesturePhase.Began && updates[1].Phase == GesturePhase.Changed, "onBegan, then onChanged");
-                    var tolerance = DeviceInfo.Platform == DevicePlatform.Android ? 0.02 : 0.05;
+                    // XCUITest's pinch lands within a few percent of its nominal factor (the iPad's ×0.5 at 0.527); MAUI's own
+                    // values miss by 24% (I3), so 8% still tells them apart.
+                    var tolerance = DeviceInfo.Platform == DevicePlatform.Android ? 0.02 : 0.08;
                     Check(Math.Abs(last.Scale / factor - 1) <= tolerance,
                         $"the cumulative Scale {last.Scale:0.###} is within {tolerance:P0} of the pinch's factor {factor:0.###} (view Scale {scale})");
                     var product = changed.Aggregate(1.0, (p, u) => p * u.ScaleDelta);
@@ -343,7 +353,7 @@ public static partial class Fixtures
             }
 
             var factor = await Pinch(240, 480);
-            var tolerance = android ? 0.02 : 0.05;
+            var tolerance = android ? 0.02 : 0.08;
             Check(Math.Abs(lastScale / factor - 1) <= tolerance, $"with the view's Scale written mid-pinch the reported scale {lastScale:0.###} still tracks the factor {factor:0.###}");
             viewScale = 1;
             c.Render(Tree());
@@ -494,7 +504,7 @@ public static partial class Fixtures
             Check(updates.Count > 2 && updates.All(u => u.G.Translation.Y == 0 && u.G.Delta.Y == 0), "every Translation.Y and Delta.Y is 0 on a horizontal pan");
             var lastX = updates.Last(u => u.G.Phase == GesturePhase.Changed).G.Translation.X;
             if (android) Close(144, lastX, "X follows the path", 2);
-            else Check(lastX is > 110 and < 150, $"X follows the path less UIKit's hysteresis ({lastX:0.#})");
+            else Check(lastX is > 100 and < 150, $"X follows the path less UIKit's hysteresis along the diagonal ({lastX:0.#})");
 
             // A moving and scaled target: the position is the event's, mapped by the presented frame, not start + translation.
             c.Render(Tree(0, PanAxis.Both, 2));

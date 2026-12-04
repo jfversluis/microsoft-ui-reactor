@@ -162,9 +162,21 @@ Conventions for contributors:
   `.AutomationName`, `.HelpText` and `.HeadingLevel` beside `.Semantics`. A cleared semantic value now
   restores the platform on both registries, and a z-index update now reaches the platform for direct
   views and for Controls views inside direct layouts.
+  Pointer, pinch, pan and drag and drop under WinUI's names (spec 072 §3): `.OnPointerPressed`, `Moved`,
+  `Released`, `Entered` and `Exited` (primary and secondary buttons, MAUI's platform semantics); `.OnPinch` with
+  WinUI's cumulative `Scale`, whatever the view's own `Scale`; WinUI's `.OnPan(Action<PanGesture>, …)` with
+  `minimumDistance`, `axis`, the platform event's position and velocity in DIP per millisecond, beside MAUI's
+  `.OnPan(Action<PanUpdatedEventArgs>)`, which every existing call keeps binding to; `.OnDragStart`,
+  `.DraggableWhen`, `.OnDrop`, `.OnDragEnter`, `.OnDragOver` and `.OnDragLeave` with typed payloads, text and
+  custom formats in process, WinUI's negotiation, and `onEnd` with the committed operation. A drag source's view
+  stays connected until the platform ends its drag, even when the app removes it, its page or an ancestor
+  mid-drag (a MAUI crash on iOS otherwise); a recycled list cell's gestures and drops never reach the item it
+  shows next. `PanGesture`, `PinchGesture`, `DragData`, `DragTargetArgs` and the configs share WinUI's full
+  names: code using their common members compiles for either renderer, one renderer per compilation. These
+  modifiers render a Controls view on the direct registry.
   Built with `Reactor.Maui.slnx` and tested in `.github/workflows/maui.yml`, including a
-  device tier that runs on the real platform controls. Apart from the animation types' move to the
-  shared core (below), it doesn't change the WinUI packages.
+  device tier that runs on the real platform controls. Apart from the animation and input types' moves to
+  the shared core (below), it doesn't change the WinUI packages.
 
 - **The `Microsoft-UI-Reactor-Perf` trace now says whether a render was worth it (spec 023
   §10.3–10.4, issue #1538).** Schema revision 3 appends `memoMiss` to `ComponentRender` Start,
@@ -196,6 +208,11 @@ Conventions for contributors:
   own message and no fix.
 
 ### Changed
+
+- **`GesturePhase`, `PanAxis`, `DragOperations`, `DragEndContext` and `DragOperationNegotiation` live in
+  `Microsoft.UI.Reactor.Core` (spec 072 §3.1).** They moved from `Reactor.dll` to the shared core, same namespace
+  (`Microsoft.UI.Reactor.Input`), with `[TypeForwardedTo]` in `Reactor.dll`: source- and binary-compatible, and
+  the API index is unchanged. The MAUI renderer uses the same types.
 
 - **`Curve`, `Transition`, `AnimateProperty` and their records live in `Microsoft.UI.Reactor.Core` (spec 071
   §3.2).** `Curve`, `SpringCurve`, `EaseCurve`, `LinearCurve`, `Easing`, `Transition` and its records, `Edge`,
