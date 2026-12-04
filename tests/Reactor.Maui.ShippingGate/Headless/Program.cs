@@ -57,6 +57,24 @@ public static class Program
             pages.Render(Page("rtl", Label("page")).FlowDirection(FlowDirection.RightToLeft));
             Ship.Check(pageRoot is Page { FlowDirection: FlowDirection.RightToLeft }, "headless: a page declares right to left", $"{(pageRoot as Page)?.FlowDirection}");
             pages.Unmount();
+
+            // Spec 072 §3: WinUI's interaction names through the package's global usings, on the direct registry.
+            object? ixRoot = null;
+            var interaction = new ReactorRoot(DirectHandlers.CreateRegistry(), new Immediate(), native => ixRoot = native);
+            var pans = new List<PanGesture>();
+            interaction.Render(VStack(Label("interactive")
+                .OnPointerEntered(static (_, _) => { })
+                .OnPan(pans.Add, minimumDistance: 4, axis: PanAxis.Horizontal)
+                .OnDragStart(() => DragData.Typed(1), DragOperations.Copy)
+                .OnDrop<LabelElement, int>(static _ => { })));
+            var ix = (ixRoot as IList<IView>)?[0] as Microsoft.Maui.Controls.View;
+            var kinds = ix?.GestureRecognizers.Select(r => r.GetType().Name).ToList() ?? [];
+            ((Microsoft.Maui.Controls.IPanGestureController?)ix?.GestureRecognizers.OfType<Microsoft.Maui.Controls.PanGestureRecognizer>().FirstOrDefault())?.SendPanStarted(ix!, 1);
+            ((Microsoft.Maui.Controls.IPanGestureController?)ix?.GestureRecognizers.OfType<Microsoft.Maui.Controls.PanGestureRecognizer>().FirstOrDefault())?.SendPan(ix!, 10, 3, 1);
+            Ship.Check(ix is Microsoft.Maui.Controls.Label && kinds.Count == 4 && pans is [{ Translation.Y: 0, Delta.X: 10 }, ..],
+                "headless: pointer, pan, drag and drop render a Controls view with MAUI's recognizers, and WinUI's pan restricts its axis",
+                $"{string.Join(",", kinds)}; {pans.Count} pans");
+            interaction.Unmount();
         }
         catch (Exception error)
         {

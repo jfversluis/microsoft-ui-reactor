@@ -1103,8 +1103,11 @@ Cart(order)
   `.OnDrop(args => …)`, `.OnDragEnter`, `.OnDragOver` and `.OnDragLeave`, in process: typed payloads, text and custom
   formats, no files, bitmaps or drags between apps. The payload is taken once when the drag starts. A target's
   `AcceptedOperation` starts at WinUI's negotiation; set `None` to reject. `onEnd` reports the operation a drop
-  committed, or `None` and cancelled. A source's view stays connected until the platform ends its drag, even when it is
-  removed mid-drag; if the platform never reports the end, it stays connected until the app ends.
+  committed, or `None` and cancelled. A source's view stays connected until the platform ends its drag, and a target's
+  while a drag is over it, even when they are removed mid-drag; if the platform never reports the end, the source stays
+  connected until the app ends. On iOS, changing a hovered target's container mid-drag (adding or removing a background,
+  shadow or clip on it) crashes MAUI's drop delegate: change the look from state after the drop, not during the hover.
+  A render your callback runs synchronously applies its gesture-recognizer changes after the platform's dispatch.
 - **Lists:** in a `CollectionView` with `ReuseItemTrees`, a gesture or drop that began on one item never reaches the
   item its cell shows next.
 

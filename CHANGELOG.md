@@ -169,9 +169,11 @@ Conventions for contributors:
   `.OnPan(Action<PanUpdatedEventArgs>)`, which every existing call keeps binding to; `.OnDragStart`,
   `.DraggableWhen`, `.OnDrop`, `.OnDragEnter`, `.OnDragOver` and `.OnDragLeave` with typed payloads, text and
   custom formats in process, WinUI's negotiation, and `onEnd` with the committed operation. A drag source's view
-  stays connected until the platform ends its drag, even when the app removes it, its page or an ancestor
-  mid-drag (a MAUI crash on iOS otherwise); a recycled list cell's gestures and drops never reach the item it
-  shows next. `PanGesture`, `PinchGesture`, `DragData`, `DragTargetArgs` and the configs share WinUI's full
+  stays connected until the platform ends its drag, and a drop target's while a drag is over it, even when the app
+  removes it, its page or an ancestor mid-drag (MAUI crashes on iOS otherwise); on Android the window's own end of
+  the drag ends a session whose source's page went. A recycled list cell's gestures and drops never reach the item
+  it shows next, and gesture-recognizer changes a callback's synchronous render makes wait for the platform's
+  dispatch (MAUI enumerates the recognizers while it raises the event). `PanGesture`, `PinchGesture`, `DragData`, `DragTargetArgs` and the configs share WinUI's full
   names: code using their common members compiles for either renderer, one renderer per compilation. These
   modifiers render a Controls view on the direct registry.
   Built with `Reactor.Maui.slnx` and tested in `.github/workflows/maui.yml`, including a
