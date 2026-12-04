@@ -497,7 +497,9 @@ public static partial class Fixtures
             else
             {
                 Check(began.Translation.X >= 40, $"no callback before the minimum distance ({began.Translation.X:0.#})");
-                Check(began.Delta.X > 0 && began.Delta.X < began.Translation.X - 20,
+                // UIKit's first translation past its hysteresis varies (40–47 for this drag) and its steps are ~21: the
+                // oracle separates one step from the whole translation (the broken value equals it), not a fixed margin.
+                Check(began.Delta.X > 0 && began.Delta.X < began.Translation.X - 5,
                     $"onBegan's delta is the platform's latest increment ({began.Delta.X:0.#}), not the translation since the start ({began.Translation.X:0.#})");
             }
             var lastChanged = updates.Last(u => u.G.Phase == GesturePhase.Changed).G;
