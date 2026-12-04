@@ -451,9 +451,17 @@ public static partial class Fixtures
         var updates = new List<(PanGesture G, Point Window, long Ms)>();
         var clock = System.Diagnostics.Stopwatch.StartNew();
         IView? target = null;
-        void Add(PanGesture g) => updates.Add((g, target is null ? default : IxWindow(target, g.Position), clock.ElapsedMilliseconds));
+        // MAUI's own shape on the same recognizer records every platform step, gated or not: the oracle for onBegan's delta.
+        var raw = new List<double>();
+        var rawAtBegan = new List<double>();
+        void Add(PanGesture g)
+        {
+            if (g.Phase == GesturePhase.Began) rawAtBegan = [.. raw];
+            updates.Add((g, target is null ? default : IxWindow(target, g.Position), clock.ElapsedMilliseconds));
+        }
         Element Tree(double minimum, PanAxis axis, double scale = 1) => VStack(
             Label("pan").AutomationId("ixpan").Width(300).Height(160).BackgroundColor(MColors.LightBlue).Scale(scale)
+                .OnPan((PanUpdatedEventArgs e) => { if (e.StatusType == GestureStatus.Running) raw.Add(e.TotalX); })
                 .OnPan(Add, onEnded: Add, onBegan: Add, minimumDistance: minimum, axis: axis)).Padding(20, 60);
         string Trace() => string.Join(" ", updates.Select(u => $"{u.G.Phase.ToString()[0]}{IxP(u.G.Translation)}/d{IxP(u.G.Delta)}@{IxP(u.G.Position)}"));
         try
@@ -472,6 +480,8 @@ public static partial class Fixtures
             async Task Drag(double dx, double dy, int steps, int stepMs)
             {
                 updates.Clear();
+                raw.Clear();
+                rawAtBegan.Clear();
                 Interaction.t_flushedPans = 0;
                 string how;
                 if (android) how = await A11yPlatform.SyntheticDrag(c.Window, target, dx, dy, steps, stepMs);
@@ -497,10 +507,12 @@ public static partial class Fixtures
             else
             {
                 Check(began.Translation.X >= 40, $"no callback before the minimum distance ({began.Translation.X:0.#})");
-                // UIKit's first translation past its hysteresis varies (40–47 for this drag) and its steps are ~21: the
-                // oracle separates one step from the whole translation (the broken value equals it), not a fixed margin.
-                Check(began.Delta.X > 0 && began.Delta.X < began.Translation.X - 5,
-                    $"onBegan's delta is the platform's latest increment ({began.Delta.X:0.#}), not the translation since the start ({began.Translation.X:0.#})");
+                // UIKit delivers its first step past its own hysteresis, sometimes already past the minimum (then the
+                // latest increment is the whole translation); MAUI's own values on the recognizer say which it was.
+                var latest = rawAtBegan.Count == 0 ? double.NaN : rawAtBegan[^1] - (rawAtBegan.Count > 1 ? rawAtBegan[^2] : 0);
+                log.Add($"MAUI's steps up to onBegan: [{string.Join(" ", rawAtBegan.Select(r => r.ToString("0.#", System.Globalization.CultureInfo.InvariantCulture)))}]");
+                Check(rawAtBegan.Count > 0 && Math.Abs(began.Delta.X - latest) <= 0.6,
+                    $"onBegan's delta ({began.Delta.X:0.#}) is the platform's latest increment ({latest:0.#}), not the translation since the start ({began.Translation.X:0.#})");
             }
             var lastChanged = updates.Last(u => u.G.Phase == GesturePhase.Changed).G;
             var ended = updates.Last().G;
