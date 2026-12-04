@@ -541,7 +541,13 @@ public static partial class Fixtures
             Check(updates.Count > 2 && updates.All(u => u.G.Translation.Y == 0 && u.G.Delta.Y == 0), "every Translation.Y and Delta.Y is 0 on a horizontal pan");
             var lastX = updates.Last(u => u.G.Phase == GesturePhase.Changed).G.Translation.X;
             if (android) Close(144, lastX, "X follows the path", 2);
-            else Check(lastX is > 100 and < 150, $"X follows the path less UIKit's hysteresis along the diagonal ({lastX:0.#})");
+            else
+            {
+                // UIKit's hysteresis along the diagonal and the driver's timing decide where the recognized pan starts;
+                // MAUI's own steps on the same recognizer are the platform's X, which the restricted axis keeps.
+                Check(lastX > 40, $"the diagonal drag moved the pan ({lastX:0.#})");
+                Check(raw.Count > 0 && Math.Abs(raw[^1] - lastX) <= 0.6, $"X is the platform's own X ({(raw.Count > 0 ? raw[^1] : double.NaN):0.#}) on a horizontal pan ({lastX:0.#})");
+            }
 
             // A moving and scaled target: the position is the event's, mapped by the presented frame, not start + translation.
             c.Render(Tree(0, PanAxis.Both, 2));
