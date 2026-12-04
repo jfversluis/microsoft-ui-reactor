@@ -130,10 +130,12 @@ public static partial class Fixtures
             events.Clear();
             Check(DesktopPlatform.HostTap(view, inside), "the host tap was requested");
             await IxUntil(() => events.Any(e => e.Kind == "Released"), 8000);
+            var retried = false;
             if (events.Count == 0 && DesktopPlatform.HostIos)
             {
                 // The first fixture can start while the window's page transition is still running: one retry, logged.
                 log.Add("the first host tap reached nothing (the window still settling): retried");
+                retried = true;
                 await c.Settle(1500);
                 DesktopPlatform.HostTap(view, inside);
                 await IxUntil(() => events.Any(e => e.Kind == "Released"), 8000);
@@ -146,6 +148,13 @@ public static partial class Fixtures
             IxNear(expected, press!.At, "the press's view-local position");
             IxNear(expected, release?.At, "the release's view-local position");
             Check(events.All(e => e.Generation == "second"), "no event reaches the first element");
+            if (retried)
+            {
+                // The unanswered first tap can still land late: let it, and start the next case without it.
+                await c.Settle(2500);
+                if (events.Count(e => e.Kind == "Pressed") > 1) log.Add($"a late first tap landed after the retry: {Take()}");
+                events.Clear();
+            }
 
             if (DeviceInfo.Platform == DevicePlatform.Android)
             {
