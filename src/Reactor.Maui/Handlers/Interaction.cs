@@ -92,6 +92,7 @@ internal static class Interaction
         public required object Key;
         public required DragSession? Session;
         public required InteractionOwner? Owner;
+        public View? Target;
         public DragData? Data;
         public bool Stale;
         public DragOperations Proposal;
@@ -266,7 +267,7 @@ internal static class Interaction
             var drop = state.Drop;
             Mutate(node, () => view.GestureRecognizers.Remove(drop));
             state.Drop = null;
-            state.Visit = null;
+            DragSessions.EndVisit(state);
             removed = true;
         }
 

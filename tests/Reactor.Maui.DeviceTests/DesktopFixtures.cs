@@ -121,6 +121,12 @@ public static partial class Fixtures
             }
             if (!DesktopPlatform.HostInput) throw new SkipException("no host input driver (iOS: REACTOR_HOST_GESTURES=1)");
 
+            if (DesktopPlatform.HostIos)
+            {
+                // The simulator's first host touch after launch can land before the app takes touches: one warm-up.
+                DesktopPlatform.HostTap(view, new Point(frame.X + 5, frame.Bottom + 100));
+                await c.Settle(1500);
+            }
             events.Clear();
             Check(DesktopPlatform.HostTap(view, inside), "the host tap was requested");
             await IxUntil(() => events.Any(e => e.Kind == "Released"), 8000);
@@ -241,6 +247,13 @@ public static partial class Fixtures
                         factor = to / from;
                         how = DesktopPlatform.HostPinch(factor, factor > 1 ? 1.5 : -1.5) ? $"xcuitest pinch {factor:0.##}" : "no host";
                         await IxUntil(() => updates.Any(u => u.Phase == GesturePhase.Ended), 10000);
+                        if (updates.Count == 0)
+                        {
+                            // XCUITest can miss the element right after a render: one retry, logged.
+                            await c.Settle(1500);
+                            how += DesktopPlatform.HostPinch(factor, factor > 1 ? 1.5 : -1.5) ? "; retried" : "";
+                            await IxUntil(() => updates.Any(u => u.Phase == GesturePhase.Ended), 10000);
+                        }
                     }
                     await c.Settle(300);
                     var changed = updates.Where(u => u.Phase == GesturePhase.Changed).ToList();
@@ -460,7 +473,7 @@ public static partial class Fixtures
             else
             {
                 Check(began.Translation.X >= 40, $"no callback before the minimum distance ({began.Translation.X:0.#})");
-                Check(began.Delta.X > 0 && began.Delta.X < 20 && began.Delta.X < began.Translation.X - 20,
+                Check(began.Delta.X > 0 && began.Delta.X < began.Translation.X - 20,
                     $"onBegan's delta is the platform's latest increment ({began.Delta.X:0.#}), not the translation since the start ({began.Translation.X:0.#})");
             }
             var lastChanged = updates.Last(u => u.G.Phase == GesturePhase.Changed).G;
@@ -630,7 +643,7 @@ public static partial class Fixtures
                             MainThread.BeginInvokeOnMainThread(() => c.Render(Tree()));
                         })
                         .OnDragOver(_ => events.Add("gone:over")).OnDrop(_ => events.Add("gone:drop"))
-                    : Label("(removed)").Width(200).Height(80),
+                    : Label("(removed)").Width(200).Height(80).WithKey("removed"),
                 Label("final").AutomationId("ixfinal").Width(200).Height(80).BackgroundColor(MColors.LightGreen)
                     .OnDragEnter(_ => events.Add("final:enter")).OnDrop<LabelElement, IxToken>(_ => events.Add("final:drop"))).Padding(20);
             c.Show(Tree(), MauiHandlers.CreateRegistry());

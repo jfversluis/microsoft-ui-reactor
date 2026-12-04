@@ -66,16 +66,14 @@ public sealed class InteractionTests : IDisposable
     public InteractionTests()
     {
         InteractionPort.Override = _port;
-        DragSessions.Active.Clear();
-        DragSessions.Diagnostic = null;
+        DragSessions.ResetForTests();
         Interaction.t_flushedPans = 0;
     }
 
     public void Dispose()
     {
         InteractionPort.Override = null;
-        DragSessions.Active.Clear();
-        DragSessions.Diagnostic = null;
+        DragSessions.ResetForTests();
     }
 
     private static TestHost Controls() => new(MauiHandlers.CreateRegistry());
@@ -661,6 +659,34 @@ public sealed class InteractionTests : IDisposable
         _ = start;
     }
 
+    [Theory]
+    [InlineData("leave")]
+    [InlineData("terminal")]
+    public void ADropTargetRemovedMidVisit_StaysConnected_UntilItsVisitEnds_ThenIsReleased(string end)
+    {
+        // MAUI's iOS drop delegate reads the target's handler when the session exits it (a crash once disconnected).
+        var (host, source, _, _) = Leased();
+        var showTarget = true;
+        Element Tree() => VStack(VStack(Label("source").OnDragStart(() => new Card("x"))), showTarget ? Label("target").OnDrop(_ => { }) : null);
+        host.Render(Tree());
+        var target = (MauiLabel)((IList<IView>)host.RootView!)[1];
+        var handler = new StubViewHandler();
+        target.Handler = handler;
+        var start = Start(source);
+        One<DropGestureRecognizer>(target).SendDragOver(new DragEventArgs(start.Data));
+        Assert.Equal(HandlerDisconnectPolicy.Manual, HandlerProperties.GetDisconnectPolicy(target));
+        showTarget = false;
+        host.Render(Tree());
+        Assert.Same(target, handler.VirtualView);
+        if (end == "leave") One<DropGestureRecognizer>(target).SendDragLeave(new DragEventArgs(start.Data));
+        else Complete(source);
+        Assert.Same(target, handler.VirtualView); // not inside the platform's dispatch
+        host.Scheduler.Drain();
+        Assert.Null(handler.VirtualView);
+        Assert.False(target.IsSet(HandlerProperties.DisconnectPolicyProperty));
+        Assert.Null(DragSessions.LeaseOf(target));
+    }
+
     [Fact]
     public void ASourceNeverReleased_StaysConnected_AfterTheTerminal_WithItsPriorPolicyRestored()
     {
@@ -870,6 +896,28 @@ public sealed class InteractionTests : IDisposable
     }
 
     [Fact]
+    public void ARecycledCell_RebindsWithoutNewSessionStateOrRecognizers()
+    {
+        // Gate premise 8's structural half: a rebind costs the owner's generation, nothing per interaction.
+        var (host, cell, items) = Cells();
+        var label = (MauiLabel)cell.Content;
+        var state = Interaction.StateOf(label);
+        var recognizers = label.GestureRecognizers.ToArray();
+        for (var i = 0; i < 50; i++)
+        {
+            cell.BindingContext = items[i % 2 == 0 ? 1 : 0];
+            host.Scheduler.Drain();
+        }
+        Assert.Same(state, Interaction.StateOf(label));
+        Assert.Equal(recognizers, label.GestureRecognizers.ToArray());
+        Assert.Null(state!.PanSession);
+        Assert.Null(state.PinchSession);
+        Assert.Null(state.PendingPan);
+        Assert.Null(state.Visit);
+        Assert.Equal(0, host.Scheduler.Pending);
+    }
+
+    [Fact]
     public void SequencesOpenAcrossARebind_DeliverNothingAfterwards_ToEitherElement()
     {
         var (host, cell, items) = Cells();
@@ -954,13 +1002,13 @@ public sealed class InteractionGhostTests : IDisposable
     public InteractionGhostTests()
     {
         InteractionPort.Override = new RecordingInteractionPort();
-        DragSessions.Active.Clear();
+        DragSessions.ResetForTests();
     }
 
     public void Dispose()
     {
         InteractionPort.Override = null;
-        DragSessions.Active.Clear();
+        DragSessions.ResetForTests();
     }
 
     [Fact]

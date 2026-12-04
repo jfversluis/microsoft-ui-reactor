@@ -26,9 +26,7 @@ internal sealed class DragSession
     public bool TerminalRan;
 
     /// <summary>A release reached the source (itself, an ancestor or its page) while it was leased.</summary>
-    public bool ReleasedWhileLeased;
-    public bool PolicyWasSet;
-    public HandlerDisconnectPolicy PriorPolicy;
+    public bool ReleasedWhileLeased => Source is { } source && DragSessions.LeaseOf(source) is { Released: true };
     public readonly List<Interaction.State> Visited = [];
 
     /// <summary>The platform's own end-of-drag observer (Android), disposed by the terminal.</summary>
@@ -46,12 +44,74 @@ internal static class DragSessions
     /// <summary>A session that sees no drag activity this long logs once and asks the platform to cancel; it is never released (DD6).</summary>
     internal static readonly TimeSpan InactivityLimit = TimeSpan.FromSeconds(60);
 
+    /// <summary>
+    /// A native held through every disconnect while a platform drag can still call MAUI's delegate on it (DD5): a drag's
+    /// source for its session, and a drop target for its visit (MAUI's iOS drop delegate dereferences the target's handler
+    /// when the session exits it). Counted, so a view that is both is held until both end.
+    /// </summary>
+    internal sealed class Lease
+    {
+        public int Count;
+        public bool PolicyWasSet;
+        public HandlerDisconnectPolicy PriorPolicy;
+        public bool Released;
+    }
+
+    [ThreadStatic] private static Dictionary<View, Lease>? t_leases;
+
+    private static Dictionary<View, Lease> Leases => t_leases ??= new(ReferenceEqualityComparer.Instance);
+
+    internal static Lease? LeaseOf(View view) => t_leases is { } leases && leases.TryGetValue(view, out var lease) ? lease : null;
+
+    /// <summary>Holds <paramref name="view"/>'s handler: MAUI's <c>DisconnectHandlers</c> skips a Manual view and its subtree.</summary>
+    internal static void Acquire(View view)
+    {
+        if (!Leases.TryGetValue(view, out var lease))
+        {
+            lease = new Lease { PolicyWasSet = view.IsSet(HandlerProperties.DisconnectPolicyProperty), PriorPolicy = HandlerProperties.GetDisconnectPolicy(view) };
+            Leases[view] = lease;
+            HandlerProperties.SetDisconnectPolicy(view, HandlerDisconnectPolicy.Manual);
+        }
+        lease.Count++;
+    }
+
+    /// <summary>Lets go of one hold; the last restores the prior policy and releases the view if a release reached it meanwhile.</summary>
+    internal static void ReleaseLease(View view)
+    {
+        if (LeaseOf(view) is not { } lease || --lease.Count > 0) return;
+        Leases.Remove(view);
+        if (lease.PolicyWasSet) HandlerProperties.SetDisconnectPolicy(view, lease.PriorPolicy);
+        else view.ClearValue(HandlerProperties.DisconnectPolicyProperty);
+        // A release the lease held back now reaches the view (RemovedViews defers it to Unloaded if still loaded).
+        if (lease.Released) RemovedViews.Release(view);
+    }
+
+    /// <summary>Ends a target's visit: its state cleared now, its lease after the running dispatch.</summary>
+    internal static void EndVisit(Interaction.State target)
+    {
+        if (target.Visit is not { } visit) return;
+        target.Visit = null;
+        if (visit.Target is { } view)
+        {
+            visit.Target = null;
+            Interaction.Mutate(target.Node, () => ReleaseLease(view));
+        }
+    }
+
     [ThreadStatic] private static List<DragSession>? t_active;
     [ThreadStatic] private static Action<string>? t_diagnostic;
     [ThreadStatic] private static int t_terminals;
 
     /// <summary>Test seam: how many terminals ran on this thread (DD6's exactly-once, counted on device).</summary>
     internal static int Terminals => t_terminals;
+
+    /// <summary>Test seam: forgets this thread's sessions and leases.</summary>
+    internal static void ResetForTests()
+    {
+        t_active?.Clear();
+        t_leases?.Clear();
+        t_diagnostic = null;
+    }
 
     /// <summary>The sessions whose terminal hasn't run (UI thread).</summary>
     internal static List<DragSession> Active => t_active ??= [];
@@ -105,9 +165,7 @@ internal static class DragSessions
             LastActivity = port.Now,
         };
         // DD5: MAUI's DisconnectHandlers skips a Manual view and its subtree, whichever release reaches it.
-        session.PolicyWasSet = view.IsSet(HandlerProperties.DisconnectPolicyProperty);
-        session.PriorPolicy = HandlerProperties.GetDisconnectPolicy(view);
-        HandlerProperties.SetDisconnectPolicy(view, HandlerDisconnectPolicy.Manual);
+        Acquire(view);
         state.DragSession = session;
         Active.Add(session);
 
@@ -150,11 +208,6 @@ internal static class DragSessions
         Try(errors, () => session.EndObserver?.Dispose());
         Try(errors, () =>
         {
-            if (session.PolicyWasSet) HandlerProperties.SetDisconnectPolicy(view, session.PriorPolicy);
-            else view.ClearValue(HandlerProperties.DisconnectPolicyProperty);
-        });
-        Try(errors, () =>
-        {
             if (state is { DragRemovalDeferred: true, Drag: { } drag })
             {
                 view.GestureRecognizers.Remove(drag);
@@ -163,13 +216,9 @@ internal static class DragSessions
                 Interaction.AfterRemove(view, state, InteractionPort.Current);
             }
         });
-        // A release the lease held back now reaches the view (RemovedViews defers it to Unloaded if still loaded).
-        Try(errors, () =>
-        {
-            if (session.ReleasedWhileLeased) RemovedViews.Release(view);
-        });
+        Try(errors, () => ReleaseLease(view));
         foreach (var target in session.Visited)
-            if (target.Visit?.Session == session) target.Visit = null;
+            if (target.Visit?.Session == session) Try(errors, () => EndVisit(target));
         Active.Remove(session);
         if (state?.DragSession == session) state.DragSession = null;
 
@@ -232,10 +281,10 @@ internal static class DragSessions
     /// </summary>
     internal static void NoteRelease(object native)
     {
-        if (t_active is not { Count: > 0 } active) return;
-        foreach (var session in active)
-            if (!session.TerminalRan && session.Source is { } source && Contains(native, source))
-                session.ReleasedWhileLeased = true;
+        if (t_leases is not { Count: > 0 } leases) return;
+        foreach (var (view, lease) in leases)
+            if (Contains(native, view))
+                lease.Released = true;
     }
 
     private static bool Contains(object ancestor, object view)
@@ -285,7 +334,10 @@ internal static class DragSessions
         var entering = false;
         if (state.Visit is not { } visit || !ReferenceEquals(visit.Key, key))
         {
-            visit = state.Visit = new Interaction.DropVisit { Key = key, Session = session, Owner = owner };
+            EndVisit(state);
+            // The target is held for its visit: MAUI's iOS delegate reads its handler when the session exits it.
+            Acquire(view);
+            visit = state.Visit = new Interaction.DropVisit { Key = key, Session = session, Owner = owner, Target = view };
             session?.Visited.Add(state);
             entering = true;
         }
@@ -328,7 +380,7 @@ internal static class DragSessions
         if (Interaction.StateOf(view) is not { Visit: { } visit } state) return;
         var session = SessionOf(e.Data.Properties);
         if (!ReferenceEquals(visit.Key, (object?)session ?? e.Data)) return;
-        state.Visit = null;
+        EndVisit(state);
         if (session is not null) session.LastActivity = InteractionPort.Current.Now;
         var owner = InteractionOwner.Of(state.Node, view);
         if (visit.Stale || visit.Owner != owner || (state.Node.Element as ViewElement)?.Modifiers?.DropTarget is not { } config) return;
@@ -344,7 +396,7 @@ internal static class DragSessions
         if (Interaction.StateOf(view) is not { } state) return;
         var session = SessionOf(e.Data.Properties);
         var visit = state.Visit;
-        state.Visit = null;
+        EndVisit(state);
         if (visit is null || visit.Session != session) return;
         if (session is not null) session.LastActivity = InteractionPort.Current.Now;
         // OW3: a stale visit's drop is refused: no callback, no commit.
