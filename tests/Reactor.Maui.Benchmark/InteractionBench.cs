@@ -9,12 +9,11 @@ using static Microsoft.UI.Reactor.Maui.Factories;
 namespace Reactor.Maui.Benchmark;
 
 /// <summary>
-/// Spec 072 §3.7 premise 8, REACTOR_BENCH_MODE=interaction: 200 rows, each with a pointer and a drag source, mounted against
-/// the same rows with <c>.OnTap</c> (twice: the control and its calibration), in rotated arms, both registries; render and
-/// forced layout time and allocations. Gate: within T = max(3%, 2 s) of the tap rows, s the tap-vs-tap noise. A diagnostic
-/// arm (<c>bare</c>) mounts the rows with no recognizer, which attributes the recognizers' own cost; on the Controls
-/// registry a second (<c>maui</c>) adds the same two MAUI recognizers by hand (<c>.Set</c>), which separates Reactor's
-/// share of the rows' cost from MAUI's.
+/// Spec 072 §3.7 premise 8 (as decided in §3.8.7), REACTOR_BENCH_MODE=interaction: 200 rows, each with a pointer and a drag
+/// source, mounted against the same rows with the same two MAUI recognizers added by hand (<c>maui</c>, through
+/// <c>.Set</c>), in rotated arms, both registries; render and forced layout time and allocations. Gate: within
+/// T = max(3%, 2 s) of the maui rows, s the noise of two identical tap arms. Attribution arms: <c>tap</c> (one recognizer:
+/// the distance to maui is MAUI's second recognizer) and <c>bare</c> (none); the element records' bytes are measured apart.
 /// </summary>
 internal static class InteractionBench
 {
@@ -63,24 +62,34 @@ internal static class InteractionBench
         foreach (var registry in new[] { "controls", "direct" })
         {
             var samples = new Dictionary<string, List<BenchTiming.Sample>>();
-            // The direct registry's views aren't MAUI Labels (the .Set wouldn't run): the maui arm is the Controls registry's.
-            string[] arms = registry == "controls" ? ["tap", "tap2", "ix", "bare", "maui"] : ["tap", "tap2", "ix", "bare"];
+            var elementBytes = new Dictionary<string, List<double>>();
+            // .Set renders a Controls view on the direct registry too (as the recognizers do): the maui arm is both registries'.
+            string[] arms = ["tap", "tap2", "ix", "bare", "maui"];
             for (var iteration = 0; iteration < warmup + measured; iteration++)
                 foreach (var arm in Rotate(arms, iteration))
                 {
                     status.Text = $"interaction {registry} {iteration + 1}/{warmup + measured}: {arm}";
                     SetRoot(null);
                     var root = new ReactorRoot(registry == "controls" ? MauiHandlers.CreateRegistry() : DirectHandlers.CreateRegistry(), new MauiRenderScheduler(host.Dispatcher), SetRoot);
+                    // The rows' element records alone, outside the timed window (which builds them too): the attribution's
+                    // "records" share.
+                    var before = GC.GetAllocatedBytesForCurrentThread();
+                    _ = Tree(arm);
+                    var built = GC.GetAllocatedBytesForCurrentThread() - before;
                     var sample = await BenchTiming.Time(host, bounds, () => root.Render(Tree(arm)));
                     root.Unmount();
                     if (iteration < warmup) continue;
                     if (!samples.TryGetValue(arm, out var list)) samples[arm] = list = [];
                     list.Add(sample);
+                    if (!elementBytes.TryGetValue(arm, out var bytes)) elementBytes[arm] = bytes = [];
+                    bytes.Add(built);
                 }
             foreach (var metric in new[] { "render", "layout", "bytes" })
             {
                 double Value(BenchTiming.Sample s) => metric switch { "render" => s.RenderMs, "layout" => s.LayoutMs, _ => s.AllocatedBytes };
-                var ratios = Enumerable.Range(0, measured).Select(i => Value(samples["ix"][i]) / Value(samples["tap"][i]) - 1).ToList();
+                // The gate (spec 072 §3.8.7): Reactor's rows against the same MAUI recognizers added by hand. Against the
+                // tap rows (ixOverTap) the difference is mostly MAUI's: two recognizers against one.
+                var ratios = Enumerable.Range(0, measured).Select(i => Value(samples["ix"][i]) / Value(samples["maui"][i]) - 1).ToList();
                 var noise = Enumerable.Range(0, measured).Select(i => Math.Abs(Value(samples["tap2"][i]) / Value(samples["tap"][i]) - 1)).ToList();
                 var effect = Median(ratios);
                 var s = Median(noise);
@@ -91,6 +100,7 @@ internal static class InteractionBench
                     tap2 = Median(samples["tap2"].Select(Value)),
                     ix = Median(samples["ix"].Select(Value)),
                     bare = Median(samples["bare"].Select(Value)),
+                    maui = Median(samples["maui"].Select(Value)),
                     effect,
                     noise = s,
                     tolerance,
@@ -98,10 +108,11 @@ internal static class InteractionBench
                     // The rows' recognizers against none: what the pointer and drag source cost over a tap's.
                     tapOverBare = Median(Enumerable.Range(0, measured).Select(i => Value(samples["tap"][i]) / Value(samples["bare"][i]) - 1)),
                     ixOverBare = Median(Enumerable.Range(0, measured).Select(i => Value(samples["ix"][i]) / Value(samples["bare"][i]) - 1)),
-                    // Reactor's rows against MAUI's own recognizers added by hand: Reactor's share (Controls only).
-                    maui = samples.TryGetValue("maui", out var m) ? Median(m.Select(Value)) : (double?)null,
-                    ixOverMaui = samples.TryGetValue("maui", out var m2)
-                        ? Median(Enumerable.Range(0, measured).Select(i => Value(samples["ix"][i]) / Value(m2[i]) - 1)) : (double?)null,
+                    ixOverTap = Median(Enumerable.Range(0, measured).Select(i => Value(samples["ix"][i]) / Value(samples["tap"][i]) - 1)),
+                    mauiOverTap = Median(Enumerable.Range(0, measured).Select(i => Value(samples["maui"][i]) / Value(samples["tap"][i]) - 1)),
+                    // Per row: the element records' bytes of the ix and maui arms (their difference is Reactor's records).
+                    ixElementBytesPerRow = Median(elementBytes["ix"]) / Rows,
+                    mauiElementBytesPerRow = Median(elementBytes["maui"]) / Rows,
                 }));
             }
         }
