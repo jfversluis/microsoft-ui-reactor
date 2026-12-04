@@ -1026,8 +1026,10 @@ public static partial class Fixtures
                 .OnPointerPressed((s, e) => { at = IxAt(e, s); events.Add("tween pressed"); })).Padding(40), MauiHandlers.CreateRegistry());
             var tween = (View)await Loaded<IView>(c, "ixtween");
             await c.Settle(400);
-            var animation = Task.WhenAll(tween.TranslateToAsync(80, 40, 2500), tween.ScaleToAsync(1.5, 2500));
-            await Task.Delay(900);
+            // Slow enough that the driver's latency between reading the presented frame and its tap landing (about 0.2 s
+            // under load) moves the view by well under the tolerance.
+            var animation = Task.WhenAll(tween.TranslateToAsync(80, 40, 7500), tween.ScaleToAsync(1.5, 7500));
+            await Task.Delay(2700);
             await Tap(tween, DesktopPlatform.Frame(tween).Center);
             await animation;
             log.Add($"mid-tween tap at the presented centre → {(at is { } a ? IxP(a) : "none")}");
