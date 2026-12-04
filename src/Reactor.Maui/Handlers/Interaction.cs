@@ -135,10 +135,14 @@ internal static class Interaction
     public static void Apply(Node node, View view, ViewModifiers p, ViewModifiers n)
     {
         if (!Has(p) && !Has(n) && StateOf(view) is null) return;
-        var state = States.GetValue(view, _ => new State());
+        var state = States.GetValue(view, static _ => new State());
         state.Node = node;
         var port = InteractionPort.Current;
         var removed = false;
+
+        // Every callback below is static and finds its view from MAUI's sender (the view for pointer, pan, pinch and a
+        // drag's start; the recognizer's parent for the rest, which MAUI raises only for recognizers the view holds), so
+        // a view's recognizers allocate no closures; neither does this method unless a change waits for a dispatch.
 
         // Pointer (PT1, PT2): one recognizer, primary and secondary, for any of the five.
         var wantsPointer = n.OnPointerPressed is not null || n.OnPointerMoved is not null || n.OnPointerReleased is not null
@@ -147,22 +151,17 @@ internal static class Interaction
         {
             BeforeAdd(view, state, port);
             var pointer = new PointerGestureRecognizer { Buttons = ButtonsMask.Primary | ButtonsMask.Secondary };
-            pointer.PointerPressed += (_, e) => OnPointer(view, PointerKind.Pressed, e);
-            pointer.PointerMoved += (_, e) => OnPointer(view, PointerKind.Moved, e);
-            pointer.PointerReleased += (_, e) => OnPointer(view, PointerKind.Released, e);
-            pointer.PointerEntered += (_, e) => OnPointer(view, PointerKind.Entered, e);
-            pointer.PointerExited += (_, e) => OnPointer(view, PointerKind.Exited, e);
+            pointer.PointerPressed += static (s, e) => OnPointer(ViewOf(s), PointerKind.Pressed, e);
+            pointer.PointerMoved += static (s, e) => OnPointer(ViewOf(s), PointerKind.Moved, e);
+            pointer.PointerReleased += static (s, e) => OnPointer(ViewOf(s), PointerKind.Released, e);
+            pointer.PointerEntered += static (s, e) => OnPointer(ViewOf(s), PointerKind.Entered, e);
+            pointer.PointerExited += static (s, e) => OnPointer(ViewOf(s), PointerKind.Exited, e);
             state.Pointer = pointer;
-            Mutate(node, () => view.GestureRecognizers.Add(pointer));
+            AddRecognizer(node, view, pointer);
         }
         else if (!wantsPointer && state.Pointer is not null)
         {
-            var pointer = state.Pointer;
-            Mutate(node, () =>
-            {
-                view.GestureRecognizers.Remove(pointer);
-                port.PointerRecognizerRemoved(view);
-            });
+            RemovePointer(node, view, state.Pointer, port);
             state.Pointer = null;
             removed = true;
             state.Press = state.Hover = null;
@@ -174,14 +173,13 @@ internal static class Interaction
         {
             BeforeAdd(view, state, port);
             var pan = new PanGestureRecognizer();
-            pan.PanUpdated += (_, e) => OnPanUpdated(view, e);
+            pan.PanUpdated += static (s, e) => OnPanUpdated(ViewOf(s), e);
             state.Pan = pan;
-            Mutate(node, () => view.GestureRecognizers.Add(pan));
+            AddRecognizer(node, view, pan);
         }
         else if (!wantsPan && state.Pan is not null)
         {
-            var pan = state.Pan;
-            Mutate(node, () => view.GestureRecognizers.Remove(pan));
+            RemoveRecognizer(node, view, state.Pan);
             state.Pan = null;
             removed = true;
             state.PanSession = null;
@@ -193,16 +191,15 @@ internal static class Interaction
         if (wantsPanPointer && state.PanPointer is null)
         {
             var helper = new PointerGestureRecognizer { Buttons = ButtonsMask.Primary };
-            helper.PointerPressed += (_, e) => OnPanPointer(view, e, down: true);
-            helper.PointerMoved += (_, e) => OnPanPointer(view, e, down: false);
-            helper.PointerReleased += (_, e) => OnPanPointer(view, e, down: false);
+            helper.PointerPressed += static (s, e) => OnPanPointer(ViewOf(s), e, down: true);
+            helper.PointerMoved += static (s, e) => OnPanPointer(ViewOf(s), e, down: false);
+            helper.PointerReleased += static (s, e) => OnPanPointer(ViewOf(s), e, down: false);
             state.PanPointer = helper;
-            Mutate(node, () => view.GestureRecognizers.Add(helper));
+            AddRecognizer(node, view, helper);
         }
         else if (!wantsPanPointer && state.PanPointer is not null)
         {
-            var helper = state.PanPointer;
-            Mutate(node, () => view.GestureRecognizers.Remove(helper));
+            RemoveRecognizer(node, view, state.PanPointer);
             state.PanPointer = null;
             removed = true;
         }
@@ -212,14 +209,13 @@ internal static class Interaction
         {
             BeforeAdd(view, state, port);
             var pinch = new PinchGestureRecognizer();
-            pinch.PinchUpdated += (_, e) => OnPinchUpdated(view, e);
+            pinch.PinchUpdated += static (s, e) => OnPinchUpdated(ViewOf(s), e);
             state.Pinch = pinch;
-            Mutate(node, () => view.GestureRecognizers.Add(pinch));
+            AddRecognizer(node, view, pinch);
         }
         else if (n.Pinch is null && state.Pinch is not null)
         {
-            var pinch = state.Pinch;
-            Mutate(node, () => view.GestureRecognizers.Remove(pinch));
+            RemoveRecognizer(node, view, state.Pinch);
             state.Pinch = null;
             removed = true;
             state.PinchSession = null;
@@ -233,10 +229,10 @@ internal static class Interaction
             {
                 BeforeAdd(view, state, port);
                 var drag = new DragGestureRecognizer();
-                drag.DragStarting += (_, e) => DragSessions.OnDragStarting(view, e);
-                drag.DropCompleted += (_, e) => DragSessions.OnDropCompleted(view, e);
+                drag.DragStarting += static (s, e) => DragSessions.OnDragStarting(ViewOf(s), e);
+                drag.DropCompleted += static (s, e) => DragSessions.OnDropCompleted(ViewOf(s), e);
                 state.Drag = drag;
-                Mutate(node, () => view.GestureRecognizers.Add(drag));
+                AddRecognizer(node, view, drag);
             }
         }
         else if (state.Drag is not null)
@@ -244,8 +240,7 @@ internal static class Interaction
             if (state.DragSession is { TerminalRan: false }) state.DragRemovalDeferred = true;
             else
             {
-                var drag = state.Drag;
-                Mutate(node, () => view.GestureRecognizers.Remove(drag));
+                RemoveRecognizer(node, view, state.Drag);
                 state.Drag = null;
                 removed = true;
             }
@@ -256,23 +251,60 @@ internal static class Interaction
         {
             BeforeAdd(view, state, port);
             var drop = new DropGestureRecognizer { AllowDrop = true };
-            drop.DragOver += (_, e) => DragSessions.OnDragOver(view, e);
-            drop.DragLeave += (_, e) => DragSessions.OnDragLeave(view, e);
-            drop.Drop += (_, e) => DragSessions.OnDrop(view, e);
+            drop.DragOver += static (s, e) => DragSessions.OnDragOver(ViewOf(s), e);
+            drop.DragLeave += static (s, e) => DragSessions.OnDragLeave(ViewOf(s), e);
+            drop.Drop += static (s, e) => DragSessions.OnDrop(ViewOf(s), e);
             state.Drop = drop;
-            Mutate(node, () => view.GestureRecognizers.Add(drop));
+            AddRecognizer(node, view, drop);
         }
         else if (n.DropTarget is null && state.Drop is not null)
         {
-            var drop = state.Drop;
-            Mutate(node, () => view.GestureRecognizers.Remove(drop));
+            RemoveRecognizer(node, view, state.Drop);
             state.Drop = null;
             DragSessions.EndVisit(state);
             removed = true;
         }
 
-        if (removed) Mutate(node, () => AfterRemove(view, state, port));
+        if (removed) AfterRemoveDeferred(node, view, state, port);
     }
+
+    /// <summary>
+    /// The view a recognizer's event is for: MAUI passes the view itself for pointer, pan, pinch and a drag's start, and
+    /// the recognizer's parent for a drag's completion and the drop events (the recognizer itself once detached, when
+    /// MAUI no longer raises them: <see langword="null"/>).
+    /// </summary>
+    internal static View? ViewOf(object? sender) => sender as View;
+
+    /// <summary>Adds a recognizer now, or after the running gesture dispatch (see <see cref="Dispatching"/>).</summary>
+    internal static void AddRecognizer(Node node, View view, IGestureRecognizer recognizer)
+    {
+        if (t_dispatching > 0) PostAdd(node, view, recognizer);
+        else view.GestureRecognizers.Add(recognizer);
+    }
+
+    /// <summary>Removes a recognizer now, or after the running gesture dispatch.</summary>
+    internal static void RemoveRecognizer(Node node, View view, IGestureRecognizer recognizer)
+    {
+        if (t_dispatching > 0) PostRemove(node, view, recognizer);
+        else view.GestureRecognizers.Remove(recognizer);
+    }
+
+    // The closures live in their own methods so that only a deferred change allocates one.
+    private static void PostAdd(Node node, View view, IGestureRecognizer recognizer) =>
+        node.Root.Post(() => view.GestureRecognizers.Add(recognizer));
+
+    private static void PostRemove(Node node, View view, IGestureRecognizer recognizer) =>
+        node.Root.Post(() => view.GestureRecognizers.Remove(recognizer));
+
+    private static void RemovePointer(Node node, View view, PointerGestureRecognizer pointer, InteractionPort port) =>
+        Mutate(node, () =>
+        {
+            view.GestureRecognizers.Remove(pointer);
+            port.PointerRecognizerRemoved(view);
+        });
+
+    internal static void AfterRemoveDeferred(Node node, View view, State state, InteractionPort port) =>
+        Mutate(node, () => AfterRemove(view, state, port));
 
     /// <summary>Records the native's focusability before Reactor's first recognizer (§3.3.6).</summary>
     internal static void BeforeAdd(View view, State state, InteractionPort port)
@@ -297,7 +329,7 @@ internal static class Interaction
     /// <summary>The shared Android focusability bookkeeping for the tap and long-press recognizers ViewApplier adds.</summary>
     internal static State Track(Node node, View view)
     {
-        var state = States.GetValue(view, _ => new State());
+        var state = States.GetValue(view, static _ => new State());
         state.Node = node;
         return state;
     }
@@ -312,9 +344,9 @@ internal static class Interaction
 
     private enum PointerKind { Pressed, Moved, Released, Entered, Exited }
 
-    private static void OnPointer(View view, PointerKind kind, PointerEventArgs e)
+    private static void OnPointer(View? view, PointerKind kind, PointerEventArgs e)
     {
-        if (StateOf(view) is not { } state) return;
+        if (view is null || StateOf(view) is not { } state) return;
         using var dispatch = Dispatch();
         var modifiers = LiveModifiers(state, view, out var owner);
         // PT5: a sequence belongs to the owner it started under; after a change its events are dropped until the next start.
@@ -354,9 +386,9 @@ internal static class Interaction
 
     // ── Pinch (§3.3.2) ──────────────────────────────────────────────────────
 
-    private static void OnPinchUpdated(View view, PinchGestureUpdatedEventArgs e)
+    private static void OnPinchUpdated(View? view, PinchGestureUpdatedEventArgs e)
     {
-        if (StateOf(view) is not { } state) return;
+        if (view is null || StateOf(view) is not { } state) return;
         using var dispatch = Dispatch();
         var port = InteractionPort.Current;
         var modifiers = LiveModifiers(state, view, out var owner);
@@ -426,9 +458,9 @@ internal static class Interaction
 
     // ── Pan (§3.3.3) ────────────────────────────────────────────────────────
 
-    private static void OnPanUpdated(View view, PanUpdatedEventArgs e)
+    private static void OnPanUpdated(View? view, PanUpdatedEventArgs e)
     {
-        if (StateOf(view) is not { } state) return;
+        if (view is null || StateOf(view) is not { } state) return;
         using var dispatch = Dispatch();
         var modifiers = LiveModifiers(state, view, out var owner);
         modifiers?.OnPan?.Invoke(e);
@@ -567,9 +599,9 @@ internal static class Interaction
         }
     }
 
-    private static void OnPanPointer(View view, PointerEventArgs e, bool down)
+    private static void OnPanPointer(View? view, PointerEventArgs e, bool down)
     {
-        if (StateOf(view) is not { } state) return;
+        if (view is null || StateOf(view) is not { } state) return;
         using var dispatch = Dispatch();
         var port = InteractionPort.Current;
         var position = e.GetPosition(view) ?? state.LastPointerPosition;

@@ -227,59 +227,78 @@ internal static class ViewApplier
     private static void UpdateGestures<TElement>(HandlerContext<TElement> context, View view, ViewModifiers p, ViewModifiers n)
         where TElement : ViewElement
     {
-        var state = Gestures.GetOrCreateValue(view);
-        var port = InteractionPort.Current;
         var node = context.Node;
+        var port = InteractionPort.Current;
         var tracked = Interaction.Track(node, view);
         var removed = false;
+        // Only a view that has, or had, a tap or a swipe keeps their state.
+        var state = n.OnTap is not null || n.OnSwipe is not null ? Gestures.GetOrCreateValue(view)
+            : Gestures.TryGetValue(view, out var existing) ? existing : null;
 
-        if (n.OnTap is not null && state.Tap is null)
+        if (state is not null)
         {
-            Interaction.BeforeAdd(view, tracked, port);
-            state.Tap = new TapGestureRecognizer();
-            state.Tap.Tapped += (_, _) =>
+            if (n.OnTap is not null && state.Tap is null)
             {
-                using var dispatch = Interaction.Dispatch();
-                context.Live?.Modifiers?.OnTap?.Invoke();
-            };
-            var tap = state.Tap;
-            Interaction.Mutate(context.Node, () => view.GestureRecognizers.Add(tap));
-        }
-        else if (n.OnTap is null && state.Tap is not null)
-        {
-            var tap = state.Tap;
-            Interaction.Mutate(context.Node, () => view.GestureRecognizers.Remove(tap));
-            state.Tap = null;
-            removed = true;
-        }
-        if (state.Tap is not null) state.Tap.NumberOfTapsRequired = n.TapCount ?? 1;
+                Interaction.BeforeAdd(view, tracked, port);
+                state.Tap = NewTap(context);
+                Interaction.AddRecognizer(node, view, state.Tap);
+            }
+            else if (n.OnTap is null && state.Tap is not null)
+            {
+                Interaction.RemoveRecognizer(node, view, state.Tap);
+                state.Tap = null;
+                removed = true;
+            }
+            // Written only when it changes: a bindable property's write boxes the value.
+            if (state.Tap is { } current && current.NumberOfTapsRequired != (n.TapCount ?? 1)) current.NumberOfTapsRequired = n.TapCount ?? 1;
 
-        if (n.OnSwipe is not null && state.Swipes is null)
-        {
-            Interaction.BeforeAdd(view, tracked, port);
-            state.Swipes = [.. new[] { SwipeDirection.Left, SwipeDirection.Right, SwipeDirection.Up, SwipeDirection.Down }.Select(direction =>
+            if (n.OnSwipe is not null && state.Swipes is null)
             {
-                var swipe = new SwipeGestureRecognizer { Direction = direction };
-                swipe.Swiped += (_, e) =>
-                {
-                    using var dispatch = Interaction.Dispatch();
-                    context.Live?.Modifiers?.OnSwipe?.Invoke(e.Direction);
-                };
-                Interaction.Mutate(node, () => view.GestureRecognizers.Add(swipe));
-                return swipe;
-            })];
-        }
-        else if (n.OnSwipe is null && state.Swipes is not null)
-        {
-            var swipes = state.Swipes;
-            Interaction.Mutate(context.Node, () => { foreach (var swipe in swipes) view.GestureRecognizers.Remove(swipe); });
-            state.Swipes = null;
-            removed = true;
+                Interaction.BeforeAdd(view, tracked, port);
+                state.Swipes = NewSwipes(context);
+                foreach (var swipe in state.Swipes) Interaction.AddRecognizer(node, view, swipe);
+            }
+            else if (n.OnSwipe is null && state.Swipes is not null)
+            {
+                foreach (var swipe in state.Swipes) Interaction.RemoveRecognizer(node, view, swipe);
+                state.Swipes = null;
+                removed = true;
+            }
         }
 
         // MAUI's pan, WinUI's pan, pointer, pinch, drag and drop (spec 072 §3.3).
-        Interaction.Apply(context.Node, view, p, n);
-        if (removed) Interaction.Mutate(context.Node, () => Interaction.AfterRemove(view, tracked, port));
+        Interaction.Apply(node, view, p, n);
+        if (removed) Interaction.AfterRemoveDeferred(node, view, tracked, port);
+    }
+
+    // The tap's and swipes' callbacks read the live element through the handler's context; they are built here so that
+    // only a view gaining one allocates their closure.
+    private static TapGestureRecognizer NewTap<TElement>(HandlerContext<TElement> context) where TElement : ViewElement
+    {
+        var tap = new TapGestureRecognizer();
+        tap.Tapped += (_, _) =>
+        {
+            using var dispatch = Interaction.Dispatch();
+            context.Live?.Modifiers?.OnTap?.Invoke();
+        };
+        return tap;
+    }
+
+    private static SwipeGestureRecognizer[] NewSwipes<TElement>(HandlerContext<TElement> context) where TElement : ViewElement
+    {
+        var swipes = new SwipeGestureRecognizer[4];
+        var directions = new[] { SwipeDirection.Left, SwipeDirection.Right, SwipeDirection.Up, SwipeDirection.Down };
+        for (var i = 0; i < swipes.Length; i++)
+        {
+            var swipe = new SwipeGestureRecognizer { Direction = directions[i] };
+            swipe.Swiped += (_, e) =>
+            {
+                using var dispatch = Interaction.Dispatch();
+                context.Live?.Modifiers?.OnSwipe?.Invoke(e.Direction);
+            };
+            swipes[i] = swipe;
+        }
+        return swipes;
     }
 }
 

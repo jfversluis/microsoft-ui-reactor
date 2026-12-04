@@ -896,6 +896,32 @@ public sealed class InteractionTests : IDisposable
     }
 
     [Fact]
+    public void AnUpdateOfViewsWithRecognizers_AllocatesNothingMoreThanTheSameUpdateWithout()
+    {
+        // Gate premise 8's per-row state: the gesture pass keeps its recognizers and allocates no closure per update.
+        static Element Rows(double width, bool interactive) => VStack([.. Enumerable.Range(0, 50).Select(i =>
+        {
+            var label = Label($"row {i}").Width(width);
+            return interactive
+                ? label.OnPointerPressed(static (_, _) => { }).OnPan(static (PanGesture _) => { }).OnDragStart(() => i)
+                    .OnDrop(static _ => { }).OnTap(static () => { })
+                : (Element)label;
+        })]);
+        static long Update(bool interactive)
+        {
+            var host = Controls().Render(Rows(80, interactive));
+            host.Render(Rows(81, interactive));
+            var next = Rows(82, interactive);
+            var before = GC.GetAllocatedBytesForCurrentThread();
+            host.Render(next);
+            return GC.GetAllocatedBytesForCurrentThread() - before;
+        }
+
+        Update(true);
+        Assert.Equal(Update(false), Update(true));
+    }
+
+    [Fact]
     public void ARecycledCell_RebindsWithoutNewSessionStateOrRecognizers()
     {
         // Gate premise 8's structural half: a rebind costs the owner's generation, nothing per interaction.

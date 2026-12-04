@@ -121,10 +121,10 @@ internal static class DragSessions
 
     // ── Source ──────────────────────────────────────────────────────────────
 
-    public static void OnDragStarting(View view, DragStartingEventArgs e)
+    public static void OnDragStarting(View? view, DragStartingEventArgs e)
     {
         using var dispatch = Interaction.Dispatch();
-        if (Interaction.StateOf(view) is not { } state || state.DragSession is { TerminalRan: false })
+        if (view is null || Interaction.StateOf(view) is not { } state || state.DragSession is { TerminalRan: false })
         {
             e.Cancel = true;
             return;
@@ -181,9 +181,9 @@ internal static class DragSessions
     /// DD6: MAUI raises <c>DropCompleted</c> while it enumerates the view's recognizers, so this only latches the
     /// termination; the recognizer's removal, the lease's release and <c>onEnd</c> run once that dispatch has unwound.
     /// </summary>
-    public static void OnDropCompleted(View view, DropCompletedEventArgs e)
+    public static void OnDropCompleted(View? view, DropCompletedEventArgs e)
     {
-        if (Interaction.StateOf(view)?.DragSession is { } session) Latch(session);
+        if (view is not null && Interaction.StateOf(view)?.DragSession is { } session) Latch(session);
     }
 
     /// <summary>Latches a confirmed termination, once, and posts the terminal.</summary>
@@ -317,10 +317,15 @@ internal static class DragSessions
         return args.AcceptedOperation;
     }
 
-    public static void OnDragOver(View view, DragEventArgs e)
+    public static void OnDragOver(View? view, DragEventArgs e)
     {
         using var dispatch = Interaction.Dispatch();
-        if (Interaction.StateOf(view) is not { } state) return;
+        if (view is null || Interaction.StateOf(view) is not { } state)
+        {
+            // MAUI raises drop events only for recognizers the view holds; a detached one refuses, as a cleared target does.
+            if (view is null) e.AcceptedOperation = DataPackageOperation.None;
+            return;
+        }
         var session = SessionOf(e.Data.Properties);
         if (session is { Terminated: true })
         {
@@ -374,10 +379,10 @@ internal static class DragSessions
         e.AcceptedOperation = result == DragOperations.None ? DataPackageOperation.None : DataPackageOperation.Copy;
     }
 
-    public static void OnDragLeave(View view, DragEventArgs e)
+    public static void OnDragLeave(View? view, DragEventArgs e)
     {
         using var dispatch = Interaction.Dispatch();
-        if (Interaction.StateOf(view) is not { Visit: { } visit } state) return;
+        if (view is null || Interaction.StateOf(view) is not { Visit: { } visit } state) return;
         var session = SessionOf(e.Data.Properties);
         if (!ReferenceEquals(visit.Key, (object?)session ?? e.Data)) return;
         EndVisit(state);
@@ -388,12 +393,12 @@ internal static class DragSessions
             Invoke(leave, visit.Data ?? new DragData(), e.GetPosition(view) ?? Point.Zero, session?.Allowed ?? DragOperations.Copy, config);
     }
 
-    public static void OnDrop(View view, DropEventArgs e)
+    public static void OnDrop(View? view, DropEventArgs e)
     {
         using var dispatch = Interaction.Dispatch();
         // MAUI's own drop (setting text or an image on the target) never runs on a Reactor target.
         e.Handled = true;
-        if (Interaction.StateOf(view) is not { } state) return;
+        if (view is null || Interaction.StateOf(view) is not { } state) return;
         var session = SessionOf(e.Data.Properties);
         var visit = state.Visit;
         EndVisit(state);
