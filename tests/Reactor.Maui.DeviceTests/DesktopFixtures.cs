@@ -183,13 +183,19 @@ public static partial class Fixtures
         var step = 0;
         var beganAt = -1;
         var startedAt = -1;
+        var lastRunningAt = -1;
         PinchGestureRecognizer? watched = null;
-        // MAUI's own Started, read from the recognizer's event (not Reactor's values): the step the detector began on.
+        // MAUI's own Started and last Running, read from the recognizer's events (not Reactor's values): the steps the
+        // detector began and last measured on (Android's detector ends a pinch whose span drops below its minimum).
         void Watch(IView view)
         {
             if (Interaction.StateOf((View)view)?.Pinch is not { } pinch || ReferenceEquals(pinch, watched)) return;
             watched = pinch;
-            pinch.PinchUpdated += (_, e) => { if (e.Status == GestureStatus.Started) startedAt = step; };
+            pinch.PinchUpdated += (_, e) =>
+            {
+                if (e.Status == GestureStatus.Started) startedAt = step;
+                if (e.Status == GestureStatus.Running) lastRunningAt = step;
+            };
         }
         Element Tree(double scale) => VStack(
             Label("pinch").AutomationId("reactor-pinch-target").Width(240).Height(DeviceInfo.Platform == DevicePlatform.Android ? 560 : 240)
@@ -216,6 +222,7 @@ public static partial class Fixtures
                     updates.Clear();
                     beganAt = -1;
                     startedAt = -1;
+                    lastRunningAt = -1;
                     var spans = new Dictionary<int, double>();
                     string how;
                     double factor;
@@ -226,7 +233,8 @@ public static partial class Fixtures
                         await IxUntil(() => updates.Any(u => u.Phase == GesturePhase.Ended), 4000);
                         // The detector starts after its slop: the platform's factor is the last span over the span of the
                         // step whose move raised MAUI's Started.
-                        factor = startedAt >= 0 && spans.TryGetValue(startedAt, out var startSpan) ? to / startSpan : double.NaN;
+                        factor = startedAt >= 0 && spans.TryGetValue(startedAt, out var startSpan) && spans.TryGetValue(lastRunningAt, out var endSpan)
+                            ? endSpan / startSpan : double.NaN;
                     }
                     else
                     {
@@ -237,7 +245,7 @@ public static partial class Fixtures
                     await c.Settle(300);
                     var changed = updates.Where(u => u.Phase == GesturePhase.Changed).ToList();
                     var last = changed.LastOrDefault();
-                    log.Add($"view Scale {scale}, {from}→{to}: {how}; Started at step {startedAt}, onBegan at {beganAt}; factor {factor:0.###}; {changed.Count} changes, "
+                    log.Add($"view Scale {scale}, {from}→{to}: {how}; Started at step {startedAt}, onBegan at {beganAt}, last Running at {lastRunningAt}; factor {factor:0.###}; {changed.Count} changes, "
                         + $"last Scale {last.Scale:0.###}; phases {string.Join("", updates.Select(u => u.Phase.ToString()[0]))}; end {updates.LastOrDefault()}");
                     Check(changed.Count > 0, "the pinch raised OnPinch");
                     Check(updates[0].Phase == GesturePhase.Began && updates[1].Phase == GesturePhase.Changed, "onBegan, then onChanged");
@@ -338,7 +346,9 @@ public static partial class Fixtures
                 c.Render(Tree());
                 await c.Settle(400);
                 await Pinch(240, 480, cancelAt: 20);
-                Check(updates.Contains("X") || !updates.Any(u => u.StartsWith('B')), "ACTION_CANCEL mid-pinch: onCancelled (or nothing had begun)");
+                // MAUI's Android handler reports a cancelled pinch as completed (its detector's end): MAUI's semantics.
+                log.Add($"ACTION_CANCEL mid-pinch ends the pinch with {(updates.Contains("X") ? "onCancelled" : updates.Contains("E") ? "onEnded (MAUI reports Completed)" : "nothing")}");
+                Check(updates.Contains("X") || updates.Contains("E"), "ACTION_CANCEL mid-pinch ends the session");
                 await Pinch(240, 480);
                 var again = updates.FirstOrDefault(u => u.StartsWith('B'));
                 Check(again is not null && double.Parse(again[1..], System.Globalization.CultureInfo.InvariantCulture) < 1.3, $"the pinch after a cancel starts at 1 ({again})");
@@ -348,11 +358,22 @@ public static partial class Fixtures
                 shadowAt = 18;
                 c.Render(Tree());
                 await c.Settle(400);
-                await Pinch(240, 480);
-                var after = updates.Where(u => u.StartsWith('C') && int.Parse(u.Split('@')[1], System.Globalization.CultureInfo.InvariantCulture) > shadowAt).ToList();
-                log.Add($"shadow added at step {shadowAt}: {after.Count} changes after it; container {A11yPlatform.Types(view)}");
-                Check(updates.Any(u => u.StartsWith('C')), "the pinch ran before the shadow (positive control)");
-                Check(after.Count == 0 && !updates.Contains("E"), "no callback after the container changed (OW2)");
+                try
+                {
+                    await Pinch(240, 480);
+                    var after = updates.Where(u => u.StartsWith('C') && int.Parse(u.Split('@')[1], System.Globalization.CultureInfo.InvariantCulture) > shadowAt).ToList();
+                    log.Add($"shadow added at step {shadowAt}: {after.Count} changes after it; container {A11yPlatform.Types(view)}");
+                    Check(updates.Any(u => u.StartsWith('C')), "the pinch ran before the shadow (positive control)");
+                    Check(after.Count == 0 && !updates.Contains("E"), "no callback after the container changed (OW2)");
+                }
+                catch (ObjectDisposedException ex) when (ex.ObjectName?.Contains("TapAndPanGestureDetector", StringComparison.Ordinal) == true)
+                {
+                    // MAUI's Android gesture manager disposes its detector when the view gains a container, while the
+                    // touch stream still reaches it: the next move throws inside MAUI (a crash with real input).
+                    Console.WriteLine($"# MAUI-LIMITATION Interaction_Pinch_Dynamic: a container added mid-pinch: {ex.GetType().Name} in {ex.ObjectName}");
+                    log.Add($"shadow added at step {shadowAt}: MAUI threw {ex.GetType().Name} in {ex.ObjectName}; Reactor's callbacks before it [{string.Join(" ", updates)}]");
+                    await c.Settle(500);
+                }
                 shadowAt = int.MaxValue;
                 viewScale = 1;
                 c.Render(Tree());
@@ -776,11 +797,21 @@ public static partial class Fixtures
             var rebound = false;
             var trigger = "pan";
             CollectionView? list = null;
+            IView? touched = null;
             void Rebind(string from)
             {
                 if (rebound || from != trigger) return;
                 rebound = true;
-                c.Window.Dispatcher.Dispatch(() => list?.ScrollTo(30, position: ScrollToPosition.Start, animate: false));
+                // Far, then elsewhere: the platform keeps a few detached cells unbound before it rebinds them.
+                c.Window.Dispatcher.Dispatch(async () =>
+                {
+                    foreach (var index in new[] { 30, 12, 36, 20, 39 })
+                    {
+                        list?.ScrollTo(index, position: ScrollToPosition.Start, animate: false);
+                        await Task.Delay(120);
+                        if ((touched as CLabel)?.Text is { } text && text != "row A") break;
+                    }
+                });
             }
             Element Row(string id) => Label($"row {id}").AutomationId(id == "A" ? "ixrow0" : $"ixrow-{id}").Height(android ? 280 : 160).BackgroundColor(MColors.LightBlue)
                 .OnPan(g => { calls.Add($"{id} pan {g.Phase}"); Rebind("pan"); }, onEnded: _ => calls.Add($"{id} pan end"))
@@ -801,6 +832,7 @@ public static partial class Fixtures
                 c.Unmount(keepWindowPage: true);
                 c.Show(Tree(), MauiHandlers.CreateRegistry());
                 var row = await Loaded<IView>(c, "ixrow0");
+                touched = row;
                 list = c.ById<CollectionView>("ixlist");
                 await c.Settle(600);
                 return row;
