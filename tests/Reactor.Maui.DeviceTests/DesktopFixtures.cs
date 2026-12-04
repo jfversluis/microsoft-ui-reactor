@@ -409,7 +409,7 @@ public static partial class Fixtures
             updates.Clear();
             var scrolled = new List<double>();
             c.Render(ScrollView(VStack(
-                Label("pinch").AutomationId("reactor-pinch-target").Width(240).Height(height).BackgroundColor(MColors.LightBlue).Center()
+                Label("pinch").AutomationId("reactor-pinch-target").Width(android ? 400 : 240).Height(height).BackgroundColor(MColors.LightBlue).Center()
                     .OnPinch(g => updates.Add($"C{g.Scale:0.###}"), onEnded: _ => updates.Add("E")),
                 Label("filler").Height(1600))).AutomationId("ixscroll")
                 .Set<ScrollViewElement, ScrollView>(s => { s.Scrolled -= OnScrolled; s.Scrolled += OnScrolled; }));
@@ -419,9 +419,23 @@ public static partial class Fixtures
             view = c.ById<IView>("reactor-pinch-target");
             var scroll = c.ById<ScrollView>("ixscroll");
             var before = scroll.ScrollY;
-            await Pinch(240, 480);
-            log.Add($"in a vertical ScrollView: [{string.Join(" ", updates)}]; scroll {before} → {scroll.ScrollY}");
-            Check(updates.Contains("E") && Math.Abs(scroll.ScrollY - before) < 1, "the pinch reaches the target inside a scroll view, and the scroll offset is unchanged");
+            if (android)
+            {
+                // Pinned arbitration: fingers moving along the scroll axis are the scroll view's (it intercepts the
+                // vertical moves and scrolls); a pinch across the axis is the target's.
+                await Pinch(240, 480);
+                log.Add($"in a vertical ScrollView, a vertical pinch: [{string.Join(" ", updates)}]; scroll {before} → {scroll.ScrollY}");
+                await scroll.ScrollToAsync(0, 0, false);
+                await c.Settle(500);
+                before = scroll.ScrollY;
+                updates.Clear();
+                await DesktopPlatform.AndroidPinch(c.Window, DesktopPlatform.Frame(view).Center, 200, 360, 30, 16, vertical: false);
+                await IxUntil(() => updates.Contains("E"), 3000);
+                await c.Settle(300);
+            }
+            else await Pinch(240, 480);
+            log.Add($"in a vertical ScrollView{(android ? ", a horizontal pinch" : "")}: [{string.Join(" ", updates)}]; scroll {before} → {scroll.ScrollY}");
+            Check(updates.Contains("E") && Math.Abs(scroll.ScrollY - before) < 1, "the pinch across the scroll axis reaches the target inside a scroll view, and the scroll offset is unchanged");
         }
         finally
         {
