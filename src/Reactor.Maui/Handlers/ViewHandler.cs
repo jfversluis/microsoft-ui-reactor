@@ -219,7 +219,14 @@ internal static class ViewApplier
         if (p.OnTap is null && n.OnTap is null && p.OnSwipe is null && n.OnSwipe is null
             && !Interaction.Has(p) && !Interaction.Has(n) && Interaction.StateOf(view) is null)
             return;
+        UpdateGestures(context, view, p, n);
+    }
 
+    // Apart from ApplyGestures so that a view without gestures allocates nothing: the recognizers' callbacks capture
+    // the parameters, and a closure over parameters is allocated on entry to the method that declares them.
+    private static void UpdateGestures<TElement>(HandlerContext<TElement> context, View view, ViewModifiers p, ViewModifiers n)
+        where TElement : ViewElement
+    {
         var state = Gestures.GetOrCreateValue(view);
         var port = InteractionPort.Current;
         var node = context.Node;
