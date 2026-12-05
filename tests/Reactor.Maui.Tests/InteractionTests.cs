@@ -1505,10 +1505,11 @@ public sealed class InteractionTests : IDisposable
     }
 
     [Fact]
-    public void MountingRowsWithAPointerAndADragSource_CostsAtMost400BytesARowOverTheSameRecognizersByHand()
+    public void MountingRowsWithAPointerAndADragSource_CostsAtMost340BytesARowOverTheSameRecognizersByHand()
     {
-        // Gate premise 8's per-row state (§3.8.7): 381 bytes measured in this Debug build; the elements are built outside
-        // the measurement. One capturing recognizer callback (a closure and its delegate) is about 90 more.
+        // Gate premise 8's per-row state (§3.8.7): 296 bytes measured in this Debug build (the least of three pairs; 381
+        // with a table's growth landing in it); the elements are built outside the measurement. One capturing
+        // recognizer callback (a closure and its delegate) is 80 more (RV-MT: 376).
         static Element Rows(bool reactor) => VStack([.. Enumerable.Range(0, 50).Select(i =>
         {
             var row = Label($"row {i}").Height(24);
@@ -1543,7 +1544,7 @@ public sealed class InteractionTests : IDisposable
         // The least of three pairs: amortized growth of shared tables (the state table holds other tests' views until a
         // collection) lands on whichever mount crosses a boundary.
         var perRow = Enumerable.Range(0, 3).Min(_ => (Mount(true) - Mount(false)) / 50);
-        Assert.InRange(perRow, 0, 400);
+        Assert.InRange(perRow, 0, 340);
     }
 
     [Fact]
