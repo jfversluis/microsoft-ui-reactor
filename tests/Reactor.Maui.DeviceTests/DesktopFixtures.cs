@@ -397,9 +397,9 @@ public static partial class Fixtures
                 {
                     await Pinch(240, 480);
                     var after = updates.Where(u => u.StartsWith('C') && int.Parse(u.Split('@')[1], System.Globalization.CultureInfo.InvariantCulture) > shadowAt).ToList();
-                    log.Add($"shadow added at step {shadowAt}: {after.Count} changes after it; container {A11yPlatform.Types(view)}");
+                    log.Add($"shadow added at step {shadowAt}: {after.Count} changes after it, ended at step {endedAt}; container {A11yPlatform.Types(view)}");
                     Check(updates.Any(u => u.StartsWith('C')), "the pinch ran before the shadow (positive control)");
-                    Check(after.Count == 0 && !updates.Contains("E"), "no callback after the container changed (OW2)");
+                    Check(after.Count == 0 && endedAt < shadowAt, $"no callback after the container changed (OW2; ended at step {endedAt})");
                 }
                 catch (ObjectDisposedException ex) when (ex.ObjectName?.Contains("TapAndPanGestureDetector", StringComparison.Ordinal) == true)
                 {
