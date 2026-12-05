@@ -610,7 +610,7 @@ public static partial class Fixtures
         try
         {
             await A11yPlatform.EnableAccessibilityRuntime();
-            async Task<(IView Root, IView Subject)> Mount(Element tree)
+            async Task<(IView Root, IView Subject)> Mount(Element tree, bool subject = false)
             {
                 c.Unmount(keepWindowPage: true);
                 c.Show(tree, A11yRegistry(variant));
@@ -619,7 +619,7 @@ public static partial class Fixtures
                 await c.Settle(250);
                 // Inclusion_Readback_Interaction: the readback runs with every 4e-1 recognizer really on the subject.
                 var recognizers = (((IList<IView>)root)[1] as View)?.GestureRecognizers.Count ?? 0;
-                if (A11yWithInteraction && recognizers < 5) mismatches.Add($"the subject carries {recognizers} recognizers, not the five 4e-1 ones");
+                if (subject && A11yWithInteraction && recognizers < 5) mismatches.Add($"the subject carries {recognizers} recognizers, not the five 4e-1 ones");
                 return (root, ((IList<IView>)root)[1]);
             }
             Element Tree(string kind, string? d, bool? t, bool? x) =>
@@ -630,11 +630,11 @@ public static partial class Fixtures
                 var checkedStates = 0;
                 foreach (var (d, t, x) in states)
                 {
-                    var (fr, fs) = await Mount(Tree(kind, d, t, x));
+                    var (fr, fs) = await Mount(Tree(kind, d, t, x), subject: true);
                     var fresh = A11yState(fr, fs);
                     foreach (var start in new[] { ("D", (bool?)false, (bool?)true), ((string?)null, (bool?)null, (bool?)null) })
                     {
-                        var (r, s) = await Mount(Tree(kind, start.Item1, start.Item2, start.Item3));
+                        var (r, s) = await Mount(Tree(kind, start.Item1, start.Item2, start.Item3), subject: true);
                         c.Render(Tree(kind, d, t, x));
                         await c.Drain();
                         await c.Settle(200);
