@@ -152,14 +152,13 @@ public sealed class ReferenceFromAssemblyTests
     }
 
     /// <summary>A C# 14 extension-block member is documented on its receiver as the instance
-    /// member a caller writes, under the doc ID the XML reader files its docs at; a classic
-    /// extension method stays on its declaring class.</summary>
+    /// member a caller writes, under the doc ID the XML reader files its docs at, in a model read
+    /// from one assembly as much as in a merged one; a classic extension method stays on its
+    /// declaring class.</summary>
     [Fact]
     public void ExtensionBlockMember_MovesToItsReceiver_AsAnInstanceMember()
     {
-        var merged = ApiModel.Merge(new[] { Model.Value, new ApiModel(Array.Empty<ApiType>(), fromMetadata: true) });
-
-        var receiver = merged.TypesByDocId[DocIdOf<ExtensionReceiverFixture>()];
+        var receiver = TypeOf<ExtensionReceiverFixture>();
         var measure = Assert.Single(receiver.Members, m => m.Name == "Measure");
         Assert.Equal(DocIdOf<ExtensionReceiverFixture>().Replace("T:", "M:") + ".Measure(System.String)", measure.DocId);
         Assert.Equal("public int Measure(string label)", measure.Signature);
@@ -167,11 +166,32 @@ public sealed class ReferenceFromAssemblyTests
         Assert.False(measure.IsStatic);
         Assert.False(measure.IsExtension);
         Assert.Same(receiver, measure.DeclaringType);
+        Assert.Same(measure, Model.Value.MembersByDocId[measure.DocId]);
 
-        var holder = merged.TypesByDocId["T:" + typeof(ExtensionBlockFixture).FullName];
+        var holder = Model.Value.TypesByDocId["T:" + typeof(ExtensionBlockFixture).FullName];
         Assert.DoesNotContain(holder.Members, m => m.Name == "Measure");
         var classic = Assert.Single(holder.Members, m => m.Name == "Classic");
         Assert.True(classic.IsExtension);
+    }
+
+    /// <summary>When the model lacks the receiver (the receiver's assembly isn't an input), the
+    /// member stays what the compiler emitted: a static extension method of its declaring class,
+    /// under that class's doc ID.</summary>
+    [Fact]
+    public void ExtensionBlockMember_WithoutItsReceiver_StaysAStaticExtensionMethod()
+    {
+        var path = Path.Combine(AppContext.BaseDirectory, typeof(FixtureApi).Assembly.GetName().Name + ".dll");
+        using var stream = File.OpenRead(path);
+        using var pe = new global::System.Reflection.PortableExecutable.PEReader(stream);
+        var types = new MetadataModelReader(global::System.Reflection.Metadata.PEReaderExtensions.GetMetadataReader(pe)).ReadTypes();
+        var model = new ApiModel(types.Where(t => t.DocId != DocIdOf<ExtensionReceiverFixture>()), fromMetadata: true);
+
+        var holder = model.TypesByDocId["T:" + typeof(ExtensionBlockFixture).FullName];
+        var measure = Assert.Single(holder.Members, m => m.Name == "Measure");
+        Assert.Same(holder, measure.DeclaringType);
+        Assert.StartsWith("M:" + typeof(ExtensionBlockFixture).FullName + ".Measure(", measure.DocId, StringComparison.Ordinal);
+        Assert.True(measure.IsStatic);
+        Assert.True(measure.IsExtension);
     }
 }
 

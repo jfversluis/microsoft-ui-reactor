@@ -68,11 +68,16 @@ internal sealed class ApiMember
     public required ApiType DeclaringType { get; set; }
 
     /// <summary>
-    /// For a C# 14 extension-block member (<c>extension(RenderContext ctx) { … }</c>), the doc ID
-    /// of the receiver type. Such a member is read as the instance member a caller writes
-    /// (<c>ctx.UseWindowSize()</c>), with the receiver's doc ID, and
-    /// <see cref="ApiModel.Merge"/> moves it onto the receiver when the receiver is documented.
+    /// For a C# 14 extension-block member (<c>extension(RenderContext ctx) { … }</c>), read as
+    /// the static extension method the compiler emits: the same member as a caller writes it
+    /// (<c>ctx.UseWindowSize()</c>), an instance member of the receiver under the receiver's doc
+    /// ID, where the XML reader files its documentation. <see cref="ApiModel"/> puts it on the
+    /// receiver in place of this member whenever the receiver is in the model; otherwise this
+    /// member stays, a consistent static extension method of its declaring class.
     /// </summary>
+    public ApiMember? InstanceForm { get; init; }
+
+    /// <summary>On an <see cref="InstanceForm"/>, the doc ID of the receiver type.</summary>
     public string? ExtensionBlockReceiverDocId { get; init; }
 
     /// <summary>The full C# declaration line, without a body.</summary>
@@ -124,6 +129,9 @@ internal sealed class ApiModel
     {
         Types = types.OrderBy(t => t.DocId, StringComparer.Ordinal).ToList();
         TypesByDocId = Types.ToDictionary(t => t.DocId, StringComparer.Ordinal);
+        // Every model, from one assembly or merged from several: a member that moves keeps one
+        // declaring type and one doc ID, both the receiver's.
+        RehomeExtensionBlockMembers(TypesByDocId);
         var members = new Dictionary<string, ApiMember>(StringComparer.Ordinal);
         foreach (var t in Types)
         {
@@ -273,7 +281,7 @@ internal sealed class ApiModel
                 existing.EnumValues.AddRange(t.EnumValues.Where(m => knownValues.Add(m.DocId)));
             }
         }
-        RehomeExtensionBlockMembers(types);
+        // The constructor moves extension-block members whose receiver another assembly declares.
         return new ApiModel(types.Values, models.All(m => m.FromMetadata));
     }
 
@@ -287,14 +295,18 @@ internal sealed class ApiModel
     {
         foreach (var holder in types.Values.ToList())
         {
-            var moved = holder.Members.Where(m => m.ExtensionBlockReceiverDocId is { } r && types.ContainsKey(r)).ToList();
+            var moved = holder.Members
+                .Where(m => m.InstanceForm?.ExtensionBlockReceiverDocId is { } r && types.ContainsKey(r))
+                .ToList();
             foreach (var m in moved)
             {
                 holder.Members.Remove(m);
-                var receiver = types[m.ExtensionBlockReceiverDocId!];
-                if (receiver.Members.Any(x => x.DocId == m.DocId)) continue;
-                m.DeclaringType = receiver;
-                receiver.Members.Add(m);
+                var instance = m.InstanceForm!;
+                var receiver = types[instance.ExtensionBlockReceiverDocId!];
+                if (receiver.Members.Any(x => x.DocId == instance.DocId)) continue;
+                instance.DeclaringType = receiver;
+                instance.Package = m.Package;
+                receiver.Members.Add(instance);
             }
         }
     }
@@ -1178,9 +1190,10 @@ internal sealed class MetadataModelReader
             }
         }
 
-        // An extension-block member on a non-generic receiver reads as the receiver's instance
+        // An extension-block member on a non-generic receiver also reads as the receiver's instance
         // member: no `this` parameter, the receiver's doc ID (the one the XML reader files its docs
-        // under), and not static.
+        // under), and not static. ApiModel swaps it in when the receiver is in the model.
+        ApiMember? instanceForm = null;
         if (extensionBlock && isExtension && kind == ApiMemberKind.Method && extended.Count == 1
             && TRefFormat.Strip(sig.ParameterTypes[0]) is not GenParamTRef)
         {
@@ -1188,7 +1201,7 @@ internal sealed class MetadataModelReader
             var rest = ps.Skip(1).ToList();
             var restDocIds = paramDocIds.Skip(1).ToList();
             var instanceModifiers = MethodModifiers(m.Attributes & ~MethodAttributes.Static, null);
-            return new ApiMember
+            instanceForm = new ApiMember
             {
                 DocId = "M:" + receiverStem + "." + docName + (restDocIds.Count > 0 ? "(" + string.Join(",", restDocIds) + ")" : string.Empty),
                 Kind = kind,
@@ -1207,6 +1220,7 @@ internal sealed class MetadataModelReader
 
         return new ApiMember
         {
+            InstanceForm = instanceForm,
             DocId = docId,
             Kind = kind,
             Name = displayName,

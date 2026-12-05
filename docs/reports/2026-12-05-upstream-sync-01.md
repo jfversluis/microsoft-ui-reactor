@@ -222,11 +222,11 @@ Windows CI's index check is the authority.
 
   Fix:
   - `ApiModel` reads an extension-block member as its receiver's instance member, under the doc ID the XML reader files
-    its docs at, and `Merge` moves it onto the receiver.
+    its docs at, whenever the receiver is in the model (read from one assembly or merged from several). Without the receiver it stays the static extension method the compiler emitted. The review of the merge found the first version moved members only in a multi-assembly `Merge`; fixed in a follow-up commit.
   - The planner treats `ReactorComponent` as a hook owner.
   - `reference-map.yaml` places the two types.
 
-  A fixture test pins the move and fails without it. The regenerated reference (75 files: 73 changed, 2 new pages) now
+  Fixture tests pin the move in a single-assembly model and the static fallback without the receiver; both fail on the first version. The regenerated reference (75 files: 73 changed, 2 new pages) now
   differs from upstream's only by the extraction itself: a "Package: `Microsoft.UI.Reactor.Core`" line on core types,
   `Element : ReactorElement` with `Key` on `ReactorElement`'s page, and a few crefs the core can't make to WinUI types
   (now plain code spans). `ReactorApplication.md` keeps `IComponentConnector`, which the Mac build lacks.
