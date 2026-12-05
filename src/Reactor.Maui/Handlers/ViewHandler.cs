@@ -231,9 +231,10 @@ internal static class ViewApplier
         }
         else if (n.OnTap is null && state.Tap is not null)
         {
-            Interaction.RemoveRecognizer(node, view, state.Tap);
+            var removed = state.Tap;
+            Interaction.RemoveRecognizer(node, view, removed);
             state.Tap = null;
-            Interaction.AfterTapRemovedDeferred(node, view, state, port);
+            Interaction.AfterTapRemovedDeferred(node, view, state, removed, port);
         }
         // Written only when it changes: a bindable property's write boxes the value.
         if (state.Tap is { } current && current.NumberOfTapsRequired != (n.TapCount ?? 1)) current.NumberOfTapsRequired = n.TapCount ?? 1;

@@ -1101,17 +1101,19 @@ Cart(order)
   `withInertia` is accepted; `IsInertial` is always false.
 - **Drag and drop:** `.OnDragStart(() => payload, allowedOperations, onEnd)`, `.DraggableWhen` (after `.OnDragStart`,
   which replaces the whole source), `.OnDrop<T, TPayload>`, `.OnDrop(args => …)`, `.OnDragEnter`, `.OnDragOver` and
-  `.OnDragLeave`: typed payloads, text and custom formats (eager or from a provider), no files or bitmaps. **In process
-  only:** a Reactor drag carries nothing another app can read (on Apple an empty item provider, no text or snapshot; on
-  Android no global flags), and a Reactor target refuses drags from other apps (files, text from another app or from a
-  native text field on Apple) with no callback; a plain-MAUI drag in the same app arrives as text. Dragging between
-  apps is a future opt-in. The payload is taken once when the drag starts. A target's `AcceptedOperation` starts at
+  `.OnDragLeave`: typed payloads, text and custom formats (eager or from a provider, resolved once as the drag starts),
+  no files or bitmaps. **In process only:** a Reactor drag carries nothing another app can read (on Apple an empty item
+  provider, no text or snapshot; on Android no global flags, so it stays **within its window**), and a Reactor target
+  refuses drags from other apps (files, text from another app or from a native text field on Apple; on Android, a drag
+  from another window, whose local state isn't this window's) with no callback; a plain-MAUI drag in the same app (on
+  Android, the same window) arrives as text. Dragging between windows or apps is a future opt-in. The payload is taken once when the drag starts. A target's `AcceptedOperation` starts at
   WinUI's negotiation; set `None` in `.OnDragOver` or `.OnDrop` to reject (`.OnDragEnter` only notifies). `onEnd`
   reports the operation a drop committed, or `None` and cancelled; it isn't called when the source element is
   unmounted, or its cell rebound to another item, before the end, so clean up a move in the target's `.OnDrop`. A
   source's view stays connected until the platform ends its drag, and a target's while a drag is over it, even when
-  they are removed mid-drag. If the platform never reports a drag's end (on Apple, a copy onto a native text field), the
-  source stays connected until it is lifted again, which ends that drag as cancelled. On iOS, changing a hovered target's container mid-drag (adding or removing a background,
+  they are removed mid-drag. A source can be dragged again while an earlier drag of it is still running (UIKit allows
+  simultaneous drags); each ends by its own completion. If the platform never reports a drag's end (on Apple, a copy
+  onto a native text field: MAUI forwards no such end), that drag's session keeps its source connected (spec 072 §3.8.10). On iOS, changing a hovered target's container mid-drag (adding or removing a background,
   shadow or clip on it) crashes MAUI's drop delegate: change the look from state after the drop, not during the hover.
   A render your callback runs synchronously applies its gesture-recognizer changes after the platform's dispatch.
 - **Lists:** in a `CollectionView` with `ReuseItemTrees`, a gesture or drop that began on one item never reaches the

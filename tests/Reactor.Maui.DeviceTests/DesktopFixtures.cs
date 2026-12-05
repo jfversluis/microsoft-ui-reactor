@@ -33,6 +33,7 @@ public static partial class Fixtures
         new("Interaction_DragDrop_Lease", IxLease, 600),
         new("Interaction_Recycle", IxRecycle, 300),
         new("Interaction_Matrix", IxMatrix, 300),
+        new("Interaction_DropTarget_Roots", IxDropTargetRoots, 120),
     ];
 
     private static ElementHandlerRegistry IxRegistry(string r) => r == "direct" ? DirectHandlers.CreateRegistry() : MauiHandlers.CreateRegistry();
@@ -1028,6 +1029,57 @@ public static partial class Fixtures
         finally
         {
             A11yDump("Interaction_Recycle", log);
+        }
+    }
+
+    // ── DropTarget_Roots (review of #25, V5) ───────────────────────────────
+
+    private static async Task IxDropTargetRoots(FixtureContext c)
+    {
+        var log = new List<string>();
+        try
+        {
+#if !ANDROID
+            throw new SkipException("Android's window-root end-of-drag observer only");
+#else
+            var port = InteractionPort.Current;
+            c.Show(VStack(Label("target").AutomationId("ixroots").Width(200).Height(80).OnDrop(_ => { })).Padding(20), MauiHandlers.CreateRegistry());
+            var target = (View)await Loaded<IView>(c, "ixroots");
+            await c.Settle(400);
+            var stack = (Layout)target.Parent;
+            static string Root(View v) => (v.Handler?.PlatformView as Android.Views.View) is { IsAttachedToWindow: true } p ? $"{p.RootView?.GetType().Name}#{p.RootView?.GetHashCode()}" : "detached";
+            log.Add($"mounted: root {Root(target)}, tracked {port.HasRootDragTracker(target)}");
+            Check(port.HasRootDragTracker(target) == true, "the target's window root has the tracker once it is attached");
+
+            // Detached, then attached to another window (a modal is its own window on Android).
+            var modal = new ContentPage { Title = "roots", Content = new VerticalStackLayout { new Label { Text = "plain" } } };
+            await c.Window.Navigation.PushModalAsync(modal, false);
+            await c.WaitFor(() => modal.IsLoaded, "the modal");
+            await c.Settle(400);
+            var plain = (View)((VerticalStackLayout)modal.Content)[0];
+            log.Add($"modal: root {Root(plain)}, tracked {port.HasRootDragTracker(plain)}");
+            Check(port.HasRootDragTracker(plain) == false, "a window with no drop target has no tracker (positive control)");
+            stack.Remove(target);
+            await c.Settle(300);
+            log.Add($"detached: {Root(target)}");
+            ((VerticalStackLayout)modal.Content).Add(target);
+            await c.Settle(500);
+            log.Add($"moved to the modal: root {Root(target)}, tracked {port.HasRootDragTracker(target)}");
+            Check(port.HasRootDragTracker(target) == true, "moved to another window, the target's new root has the tracker");
+
+            // And back to the first window.
+            ((VerticalStackLayout)modal.Content).Remove(target);
+            await c.Window.Navigation.PopModalAsync(false);
+            await c.Settle(400);
+            stack.Add(target);
+            await c.Settle(500);
+            log.Add($"back: root {Root(target)}, tracked {port.HasRootDragTracker(target)}");
+            Check(port.HasRootDragTracker(target) == true, "reattached to the first window, its root has the tracker");
+#endif
+        }
+        finally
+        {
+            A11yDump("Interaction_DropTarget_Roots", log);
         }
     }
 

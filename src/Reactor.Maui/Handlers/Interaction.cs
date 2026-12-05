@@ -55,7 +55,8 @@ internal static class Interaction
         public PinchGestureRecognizer? Pinch;
         public DragGestureRecognizer? Drag;
         public bool DragRemovalDeferred;
-        public DragSession? DragSession;
+        /// <summary>The source's open drags (more than one where the platform allows simultaneous drags).</summary>
+        public List<DragSession>? DragSessions;
         public DropGestureRecognizer? Drop;
         public DropVisit? Visit;
 
@@ -80,6 +81,8 @@ internal static class Interaction
         // before the tap, read when the tap is added or, before the native exists, at its birth.
         public bool FocusableRecorded;
         public bool Focusable;
+        /// <summary>The tap the record belongs to: a tap replaced in one render hands it on, and only its own removal restores.</summary>
+        public TapGestureRecognizer? FocusableFor;
         public IDisposable? FocusableWatch;
     }
 
@@ -259,7 +262,7 @@ internal static class Interaction
         }
         else if (state.Drag is not null)
         {
-            if (state.DragSession is { TerminalRan: false }) state.DragRemovalDeferred = true;
+            if (state.DragSessions is { Count: > 0 }) state.DragRemovalDeferred = true;
             else
             {
                 RemoveRecognizer(node, view, state.Drag);
@@ -331,7 +334,8 @@ internal static class Interaction
     {
         state.FocusableWatch?.Dispose();
         state.FocusableWatch = null;
-        if (!state.FocusableRecorded && port.ReadFocusable(view) is { } focusable) Record(state, focusable);
+        if (state.FocusableRecorded) state.FocusableFor = tap;
+        else if (port.ReadFocusable(view) is { } focusable) Record(state, tap, focusable);
         if (!state.FocusableRecorded && port.WatchNativeBirth(view, born => OnNativeBirth(view, state, tap, born)) is { } watch)
         {
             state.FocusableWatch = watch;
@@ -344,28 +348,32 @@ internal static class Interaction
     {
         state.FocusableWatch?.Dispose();
         state.FocusableWatch = null;
-        Record(state, focusable);
+        Record(state, tap, focusable);
         if (ReferenceEquals(state.Tap, tap) && !view.GestureRecognizers.Contains(tap)) AddRecognizer(state.Node, view, tap);
     }
 
-    private static void Record(State state, bool focusable)
+    private static void Record(State state, TapGestureRecognizer tap, bool focusable)
     {
+        state.FocusableFor = tap;
         if (state.FocusableRecorded) return;
         state.Focusable = focusable;
         state.FocusableRecorded = true;
     }
 
     /// <summary>After the tap's removal: writes the recorded focusability back (§3.3.6; MAUI never restores it).</summary>
-    internal static void AfterTapRemoved(View view, State state, InteractionPort port)
+    internal static void AfterTapRemoved(View view, State state, TapGestureRecognizer tap, InteractionPort port)
     {
+        // A tap that replaced this one in the same render owns the record now: its own removal restores.
+        if (!ReferenceEquals(state.FocusableFor, tap)) return;
         state.FocusableWatch?.Dispose();
         state.FocusableWatch = null;
         if (state.FocusableRecorded) port.WriteFocusable(view, state.Focusable);
         state.FocusableRecorded = false;
+        state.FocusableFor = null;
     }
 
-    internal static void AfterTapRemovedDeferred(Node node, View view, State state, InteractionPort port) =>
-        Mutate(node, () => AfterTapRemoved(view, state, port));
+    internal static void AfterTapRemovedDeferred(Node node, View view, State state, TapGestureRecognizer tap, InteractionPort port) =>
+        Mutate(node, () => AfterTapRemoved(view, state, tap, port));
 
     /// <summary>The view's interaction state, created for any recognizer (ViewApplier's tap and swipes included).</summary>
     internal static State Track(Node node, View view)

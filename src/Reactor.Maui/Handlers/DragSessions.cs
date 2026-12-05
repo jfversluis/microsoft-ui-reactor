@@ -33,6 +33,13 @@ internal sealed class DragSession
     public IDisposable? EndObserver;
     public TimeSpan LastActivity;
     public bool InactivityReported;
+
+    /// <summary>
+    /// The platform's identity of this drag (Apple: the native drag session), which its completion carries: a source can
+    /// have more than one drag at once (UIKit allows simultaneous drags), and a late completion ends its own.
+    /// <see langword="null"/> where the platform has one drag at a time (Android) or none (headless).
+    /// </summary>
+    public object? NativeKey;
 }
 
 /// <summary>Drag sources and drop targets (spec 072 §3.3.4): sessions, negotiation, visits, the lease and the terminal.</summary>
@@ -133,28 +140,30 @@ internal static class DragSessions
             e.Cancel = true;
             return;
         }
-        // A new lift on this source proves its previous drag ended, whether or not MAUI said so (on Apple a copy onto a
-        // native text field or into another app never reaches DropCompleted): that one ends now, cancelled if uncommitted.
-        if (state.DragSession is { Terminated: false } previous) Latch(previous);
         var node = state.Node;
-        // The recognizer starting the drag: its DropCompleted is the session's end, so it must still be the view's.
+        // The recognizer starting the drag (its DropCompleted is the session's end) and the element's session-level owner
+        // (the node and its rebinds): a synchronous render inside a callback that clears, unmounts or rebinds the source
+        // (a recycled cell bound to another item) cancels the start.
         var drag = state.Drag;
-        if (!IsCurrent(node, view, state, drag, out var config))
+        var owner = SessionOwner.Of(node);
+        if (owner is null || !IsCurrent(node, view, state, drag, owner.Value, out var config))
         {
             e.Cancel = true;
             return;
         }
         DragData data;
+        string? text;
         try
         {
-            // Each callback may render synchronously: the source cleared, unmounted or rebound cancels the start.
-            if (config.CanDrag is { } canDrag && (!canDrag() || !IsCurrent(node, view, state, drag, out config)))
+            // Everything user-supplied runs here, before anything is published: the gate, the payload and its providers.
+            if (config.CanDrag is { } canDrag && (!canDrag() || !IsCurrent(node, view, state, drag, owner.Value, out config)))
             {
                 e.Cancel = true;
                 return;
             }
-            data = config.GetData();
-            if (!IsCurrent(node, view, state, drag, out config))
+            data = config.GetData().Resolved();
+            text = data.TryGetText(out var resolved) ? resolved : null;
+            if (!IsCurrent(node, view, state, drag, owner.Value, out config))
             {
                 e.Cancel = true;
                 return;
@@ -172,18 +181,19 @@ internal static class DragSessions
         {
             Source = view,
             OwnerNode = node,
-            Owner = SessionOwner.Of(node),
+            Owner = owner,
             Data = data,
             Allowed = config.AllowedOperations ?? DragOperations.All,
             LastActivity = port.Now,
+            NativeKey = port.DragStartKey(e),
         };
         // DD5: MAUI's DisconnectHandlers skips a Manual view and its subtree, whichever release reaches it.
         Acquire(view, node);
-        state.DragSession = session;
+        (state.DragSessions ??= []).Add(session);
         Active.Add(session);
 
         e.Data.Properties[PackageKey] = session;
-        if (data.TryGetText(out var text)) e.Data.Text = text;
+        if (text is not null) e.Data.Text = text;
         // In process only: nothing of the drag leaves the app (no text or snapshot for other apps; Android's local flags).
         port.RestrictDragToProcess(e);
         // Android reports the end to the views attached when it ends: a source whose page went is told by nobody, so
@@ -193,10 +203,11 @@ internal static class DragSessions
     }
 
     /// <summary>The source is still this element's, with its recognizer, its drag source set and no removal pending.</summary>
-    private static bool IsCurrent(Node node, View view, Interaction.State state, DragGestureRecognizer? drag, out DragSourceConfig config)
+    private static bool IsCurrent(Node node, View view, Interaction.State state, DragGestureRecognizer? drag, SessionOwner owner, out DragSourceConfig config)
     {
         config = null!;
-        if (drag is null || !ReferenceEquals(state.Drag, drag) || state.DragRemovalDeferred || InteractionOwner.Of(node, view) is null) return false;
+        if (drag is null || !ReferenceEquals(state.Drag, drag) || state.DragRemovalDeferred || InteractionOwner.Of(node, view) is null
+            || SessionOwner.Of(node) != owner) return false;
         if ((node.Element as ViewElement)?.Modifiers?.DragSource is not { } current) return false;
         config = current;
         return true;
@@ -208,7 +219,19 @@ internal static class DragSessions
     /// </summary>
     public static void OnDropCompleted(View? view, DropCompletedEventArgs e)
     {
-        if (view is not null && Interaction.StateOf(view)?.DragSession is { } session) Latch(session);
+        if (view is null || Interaction.StateOf(view)?.DragSessions is not { Count: > 0 } sessions) return;
+        // The completion's own session: by the platform's identity where drags can overlap (Apple), else the oldest open
+        // one (Android has one drag at a time). A completion for a session already ended latches nothing.
+        var key = InteractionPort.Current.DragEndKey(e);
+        foreach (var session in sessions)
+        {
+            if (session.Terminated) continue;
+            if (key is null || session.NativeKey is null || Equals(session.NativeKey, key))
+            {
+                Latch(session);
+                return;
+            }
+        }
     }
 
     /// <summary>Latches a confirmed termination, once, and posts the terminal.</summary>
@@ -233,7 +256,8 @@ internal static class DragSessions
         Try(errors, () => session.EndObserver?.Dispose());
         Try(errors, () =>
         {
-            if (state is { DragRemovalDeferred: true, Drag: { } drag } && state.DragSession == session)
+            state?.DragSessions?.Remove(session);
+            if (state is { DragRemovalDeferred: true, Drag: { } drag, DragSessions: null or { Count: 0 } })
             {
                 view.GestureRecognizers.Remove(drag);
                 state.Drag = null;
@@ -244,7 +268,6 @@ internal static class DragSessions
         foreach (var target in session.Visited)
             if (target.Visit?.Session == session) Try(errors, () => EndVisit(target));
         Active.Remove(session);
-        if (state?.DragSession == session) state.DragSession = null;
 
         // Session-level: the element, not its native's container (a shadow added mid-drag keeps the end).
         var current = SessionOwner.Of(node);

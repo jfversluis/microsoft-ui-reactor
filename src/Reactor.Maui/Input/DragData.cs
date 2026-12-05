@@ -11,8 +11,9 @@ namespace Microsoft.UI.Reactor.Input;
 /// </summary>
 /// <remarks>
 /// In process only: a Reactor drag carries nothing another app can read (Apple: an empty item provider, no text or
-/// snapshot; Android: no global drag flags), and a Reactor drop target refuses drags from other apps. Dragging between
-/// apps is a future opt-in. A plain-MAUI drag in the same app arrives as text.
+/// snapshot; Android: no global drag flags, so it stays in its window), and a Reactor drop target refuses drags from
+/// other apps (on Android, from other windows: a drag's local state is its window's). Dragging between windows or apps
+/// is a future opt-in. A plain-MAUI drag in the same app (on Android, the same window) arrives as text.
 /// </remarks>
 public sealed class DragData
 {
@@ -52,7 +53,7 @@ public sealed class DragData
         return this;
     }
 
-    /// <summary>Adds text produced by <paramref name="provider"/> when a target reads it.</summary>
+    /// <summary>Adds text produced by <paramref name="provider"/>; a drag resolves it once, as it starts.</summary>
     public DragData WithText(Func<string> provider)
     {
         _formats[TextFormatId] = new Provider(() => provider());
@@ -73,11 +74,25 @@ public sealed class DragData
         return this;
     }
 
-    /// <summary>Adds the value <paramref name="provider"/> produces when a target reads <paramref name="formatId"/>.</summary>
+    /// <summary>Adds the value <paramref name="provider"/> produces under <paramref name="formatId"/>; a drag resolves it once, as it starts.</summary>
     public DragData WithCustomFormat(string formatId, Func<object> provider)
     {
         _formats[formatId] = new Provider(() => provider());
         return this;
+    }
+
+    /// <summary>
+    /// The payload a drag pins (spec 072 DD2): every provider resolved now, once, so a drag's start runs all of the
+    /// app's code (and its errors) before the drag is published, and every target reads the same values.
+    /// </summary>
+    internal DragData Resolved()
+    {
+        var hasProvider = false;
+        foreach (var value in _formats.Values) hasProvider |= value is Provider;
+        if (!hasProvider) return this;
+        var resolved = new DragData();
+        foreach (var (format, value) in _formats) resolved._formats[format] = value is Provider provider ? provider.Resolve() : value;
+        return resolved;
     }
 
     /// <summary>The text, if the payload holds one.</summary>
@@ -129,7 +144,7 @@ public sealed record DragSourceConfig(
 
 /// <summary>
 /// A drop target's configuration, set by <c>.OnDrop</c>, <c>.OnDragEnter</c>, <c>.OnDragOver</c> and <c>.OnDragLeave</c>.
-/// In process only: a drag from another app is refused natively and never calls back.
+/// In process only: a drag from another app (on Android, another window) is refused natively and never calls back.
 /// </summary>
 public sealed record DropTargetConfig
 {

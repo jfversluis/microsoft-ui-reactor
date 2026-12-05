@@ -77,6 +77,12 @@ internal class InteractionPort
     /// </summary>
     public virtual bool IsForeignDrag(DragEventArgs e) => e.Data is null;
 
+    /// <summary>The platform's identity of a starting drag (Apple: the native drag session), or <see langword="null"/>.</summary>
+    public virtual object? DragStartKey(DragStartingEventArgs e) => null;
+
+    /// <summary>The platform's identity of the drag a completion ends (Apple: its native drag session), or <see langword="null"/>.</summary>
+    public virtual object? DragEndKey(DropCompletedEventArgs e) => null;
+
     /// <summary>The platform's drop session, as a visit's key when MAUI passes no package (Apple).</summary>
     public virtual object? PlatformDragKey(DragEventArgs e) => null;
 
@@ -88,8 +94,14 @@ internal class InteractionPort
     /// </summary>
     public virtual IDisposable? ObserveVisitEnd(View target, Action ended) => null;
 
-    /// <summary>A drop target was set up: the platform's end-of-drag observer is installed before any drag starts (Android).</summary>
+    /// <summary>
+    /// A drop target was set up: the platform's end-of-drag observer is installed on the window it is attached to, before
+    /// any drag starts, and again on every attach (Android: a view moved to another window, or a new native).
+    /// </summary>
     public virtual void PrepareDropTarget(View target) { }
+
+    /// <summary>Test seam: whether the window the view is attached to has the end-of-drag observer (Android), else <see langword="null"/>.</summary>
+    internal virtual bool? HasRootDragTracker(View view) => null;
 
     /// <summary>The native's focusability (Android), or <see langword="null"/> when there is no native yet or nothing to keep.</summary>
     public virtual bool? ReadFocusable(View view) => null;
@@ -139,6 +151,12 @@ internal class InteractionPort
         public override void RestrictDragToProcess(DragStartingEventArgs e) =>
             e.PlatformArgs?.SetItemProvider(new Foundation.NSItemProvider());
 
+        public override object? DragStartKey(DragStartingEventArgs e) =>
+            e.PlatformArgs?.DragSession is ObjCRuntime.INativeObject session ? session.Handle : null;
+
+        public override object? DragEndKey(DropCompletedEventArgs e) =>
+            (e.PlatformArgs?.DragSession ?? e.PlatformArgs?.DropSession?.LocalDragSession) is ObjCRuntime.INativeObject session ? session.Handle : null;
+
         public override object? PlatformDragKey(DragEventArgs e) =>
             e.PlatformArgs?.DropSession is ObjCRuntime.INativeObject session ? session.Handle : null;
 
@@ -182,29 +200,49 @@ internal class InteractionPort
         }
 
         public override IDisposable? ObserveDragEnd(View source, Action ended) =>
-            RootDragTracker.For(Outer(source)?.RootView)?.Register(ended);
+            RootDragTracker.For(WindowRoot(Outer(source)))?.Register(ended);
+
+        /// <summary>The window root of an attached native; a detached one's RootView is only its own subtree's top.</summary>
+        private static global::Android.Views.View? WindowRoot(global::Android.Views.View? platform) =>
+            platform is { IsAttachedToWindow: true } ? platform.RootView : null;
+
+        internal override bool? HasRootDragTracker(View view) =>
+            WindowRoot(Outer(view)) is { } root ? RootDragTracker.Has(root) : null;
 
         public override void RestrictDragToProcess(DragStartingEventArgs e) =>
             e.PlatformArgs?.SetDragFlags((global::Android.Views.DragFlags)0);
 
         public override bool IsForeignDrag(DragEventArgs e) => e.Data is null || e.PlatformArgs?.DragEvent?.LocalState is null;
 
+        private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<View, object> Prepared = new();
+
         public override void PrepareDropTarget(View target)
         {
-            if (RootDragTracker.For(Outer(target)?.RootView) is not null) return;
-            void OnLoaded(object? sender, EventArgs e)
+            if (Prepared.TryGetValue(target, out _)) return;
+            Prepared.Add(target, new object());
+            // Every native the view gets, on every attach: the window it is attached to has the tracker.
+            global::Android.Views.View? hooked = null;
+            void OnAttached(object? sender, global::Android.Views.View.ViewAttachedToWindowEventArgs e) => RootDragTracker.For(WindowRoot(hooked));
+            void Hook()
             {
-                target.Loaded -= OnLoaded;
-                RootDragTracker.For(Outer(target)?.RootView);
+                // The platform view, not its container: it stays through a container change and attaches with it.
+                var platform = target.Handler?.PlatformView as global::Android.Views.View;
+                if (ReferenceEquals(platform, hooked)) return;
+                if (hooked is not null) hooked.ViewAttachedToWindow -= OnAttached;
+                hooked = platform;
+                if (hooked is null) return;
+                hooked.ViewAttachedToWindow += OnAttached;
+                RootDragTracker.For(WindowRoot(hooked));
             }
-            target.Loaded += OnLoaded;
+            target.HandlerChanged += (_, _) => Hook();
+            Hook();
         }
 
         public override IDisposable? ObserveVisitEnd(View target, Action ended)
         {
             if (Outer(target) is not { } platform) return null;
             var once = new Once(ended);
-            var registration = RootDragTracker.For(platform.RootView)?.Register(once.Run);
+            var registration = RootDragTracker.For(WindowRoot(platform))?.Register(once.Run);
             void OnDetached(object? sender, global::Android.Views.View.ViewDetachedFromWindowEventArgs e) => once.Run();
             platform.ViewDetachedFromWindow += OnDetached;
             return new Disposer(() =>
@@ -240,6 +278,8 @@ internal class InteractionPort
         {
             private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<global::Android.Views.View, RootDragTracker> Roots = new();
             private readonly List<Action> _ended = [];
+
+            public static bool Has(global::Android.Views.View root) => Roots.TryGetValue(root, out _);
 
             public static RootDragTracker? For(global::Android.Views.View? root)
             {
