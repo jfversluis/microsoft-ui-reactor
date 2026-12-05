@@ -316,6 +316,7 @@ public static partial class Fixtures
             var spans = new Dictionary<int, double>();
             var shadowAt = int.MaxValue;
             var startedAt = -1;
+            var endedAt = -1;
             PinchGestureRecognizer? watched = null;
             void Watch(IView v)
             {
@@ -333,7 +334,7 @@ public static partial class Fixtures
                         lastScale = g.Scale;
                         viewScale = g.Scale;
                         c.Render(Tree());
-                    }, onBegan: g => { beganAt = step; updates.Add($"B{g.Scale:0.###}"); }, onEnded: _ => updates.Add("E"), onCancelled: _ => updates.Add("X")));
+                    }, onBegan: g => { beganAt = step; updates.Add($"B{g.Scale:0.###}"); }, onEnded: _ => { endedAt = step; updates.Add("E"); }, onCancelled: _ => updates.Add("X")));
             c.Show(Tree(), MauiHandlers.CreateRegistry());
             var view = await Loaded<IView>(c, "reactor-pinch-target");
             await c.Settle(500);
@@ -343,6 +344,7 @@ public static partial class Fixtures
                 updates.Clear();
                 beganAt = -1;
                 startedAt = -1;
+                endedAt = -1;
                 spans.Clear();
                 Watch(view);
                 if (android)
@@ -388,6 +390,7 @@ public static partial class Fixtures
                 // A shadow added mid-pinch wraps the view in a new container: the open session is retired.
                 viewScale = 1;
                 shadowAt = 18;
+                step = 0; // the last pinch left it at its end: the shadow comes at step 18 of this one, not now
                 c.Render(Tree());
                 await c.Settle(400);
                 try
@@ -408,7 +411,7 @@ public static partial class Fixtures
                     var stale = updates.Where(u => u.StartsWith('C') && u.Contains('@', StringComparison.Ordinal)
                         && int.Parse(u.Split('@')[1], System.Globalization.CultureInfo.InvariantCulture) > shadowAt).ToList();
                     Check(updates.Any(u => u.StartsWith('C')), "the pinch ran before the shadow (positive control)");
-                    Check(stale.Count == 0 && !updates.Contains("E"), $"no callback after the container changed, up to MAUI's throw ({string.Join(" ", stale)})");
+                    Check(stale.Count == 0 && endedAt < shadowAt, $"no callback after the container changed, up to MAUI's throw ({string.Join(" ", stale)}; ended at {endedAt})");
                     await c.Settle(500);
                 }
                 shadowAt = int.MaxValue;
@@ -917,7 +920,7 @@ public static partial class Fixtures
                 .OnPointerReleased((_, _) => calls.Add($"{id} released"))
                 .OnPinch(g => { calls.Add($"{id} pinch {g.Phase}"); Rebind("pinch"); }, onEnded: _ => calls.Add($"{id} pinch end"))
                 .OnDragStart(() => new IxToken(id), onEnd: e => ended.Add($"{id} {e}"))
-                .OnDragEnter(_ => { calls.Add($"{id} enter"); Rebind("cell target"); })
+                .OnDragEnter(_ => { calls.Add($"{id} enter"); if (id == "A") Rebind("cell target"); })
                 .OnDrop<LabelElement, IxToken>(t => calls.Add($"{id} drop {t}"));
             object? targetDropped = null;
             Element Tree() => Grid("*,Auto", "*",
@@ -971,7 +974,7 @@ public static partial class Fixtures
             Check(ended.Count == 0, "no onEnd reaches A or the item the cell shows now");
 
             // A drop target cell rebound mid-visit: the item it shows next takes no drop, and the source's drag ends cancelled.
-            await Mount("cell target");
+            row = await Mount("cell target");
             var outside = c.ById<IView>("ixoutside");
             await IxDragTo(outside, DesktopPlatform.Frame(outside).Center, DesktopPlatform.Frame(row).Center);
             await IxUntil(() => DragSessions.Active.Count == 0 && ended.Count > 0, 20000);
