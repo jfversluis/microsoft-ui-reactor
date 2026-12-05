@@ -8,7 +8,7 @@ When `threadSafe` is true, reads and writes are synchronized with a per-hook loc
 public (T Value, Action<T> Set) UseState<T>(T initialValue, bool threadSafe = false)
 ```
 
-Declared on [`RenderContext`](../components/RenderContext.md).
+Declared on [`RenderContext`](../components/RenderContext.md). Package: `Microsoft.UI.Reactor.Core`.
 
 **Learn more:** [Hooks](../../hooks.md)
 

@@ -6,7 +6,7 @@ Passed to function components and provides access to hooks. Each component insta
 public sealed class RenderContext
 ```
 
-Namespace: `Microsoft.UI.Reactor.Core`.
+Namespace: `Microsoft.UI.Reactor.Core`. Package: `Microsoft.UI.Reactor.Core`.
 
 **Learn more:** [Components](../../components.md), [Hooks](../../hooks.md)
 

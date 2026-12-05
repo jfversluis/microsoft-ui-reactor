@@ -710,6 +710,10 @@ defaults:
   - match: "Microsoft.UI.Reactor.Core.Component*.Use*"
     category: hooks
     guide-pages: [hooks]
+  # The framework-neutral core's component base (spec 901) declares the shared hooks.
+  - match: "Microsoft.UI.Reactor.Core.ReactorComponent.Use*"
+    category: hooks
+    guide-pages: [hooks]
 
   # ── Components ─────────────────────────────────────────────────────────
   - match: "Microsoft.UI.Reactor.Core.Component"
@@ -721,6 +725,10 @@ defaults:
   - match: "Microsoft.UI.Reactor.Core.RenderContext"
     category: components
     guide-pages: [components, hooks]
+  # The neutral core's component base (spec 901).
+  - match: "Microsoft.UI.Reactor.Core.ReactorComponent"
+    category: components
+    guide-pages: [components]
   - match: "Microsoft.UI.Reactor.Core.Context`1"
     category: components
     guide-pages: [context]
@@ -762,6 +770,10 @@ defaults:
   # Element records are found by their base type; this rule only places
   # the base record itself.
   - match: "Microsoft.UI.Reactor.Core.Element"
+    category: elements
+    guide-pages: [reconciliation]
+  # The neutral core's element base (spec 901), which Element derives from.
+  - match: "Microsoft.UI.Reactor.Core.ReactorElement"
     category: elements
     guide-pages: [reconciliation]
 

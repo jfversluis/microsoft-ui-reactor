@@ -6,7 +6,7 @@ A typed, named context that can be provided to a subtree and consumed by any des
 public sealed class Context<T> : ContextBase
 ```
 
-Namespace: `Microsoft.UI.Reactor.Core`. Inherits from [`ContextBase`](ContextBase.md).
+Namespace: `Microsoft.UI.Reactor.Core`. Package: `Microsoft.UI.Reactor.Core`. Inherits from [`ContextBase`](ContextBase.md).
 
 **Learn more:** [Context](../../context.md)
 

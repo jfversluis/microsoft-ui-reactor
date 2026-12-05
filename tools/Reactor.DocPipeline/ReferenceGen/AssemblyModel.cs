@@ -65,7 +65,15 @@ internal sealed class ApiMember
 
     /// <summary>The member name as a reader looks it up (<c>Margin</c>, or the type name for a constructor).</summary>
     public required string Name { get; init; }
-    public required ApiType DeclaringType { get; init; }
+    public required ApiType DeclaringType { get; set; }
+
+    /// <summary>
+    /// For a C# 14 extension-block member (<c>extension(RenderContext ctx) { … }</c>), the doc ID
+    /// of the receiver type. Such a member is read as the instance member a caller writes
+    /// (<c>ctx.UseWindowSize()</c>), with the receiver's doc ID, and
+    /// <see cref="ApiModel.Merge"/> moves it onto the receiver when the receiver is documented.
+    /// </summary>
+    public string? ExtensionBlockReceiverDocId { get; init; }
 
     /// <summary>The full C# declaration line, without a body.</summary>
     public required string Signature { get; init; }
@@ -265,7 +273,30 @@ internal sealed class ApiModel
                 existing.EnumValues.AddRange(t.EnumValues.Where(m => knownValues.Add(m.DocId)));
             }
         }
+        RehomeExtensionBlockMembers(types);
         return new ApiModel(types.Values, models.All(m => m.FromMetadata));
+    }
+
+    /// <summary>
+    /// Moves C# 14 extension-block members onto their receiver type, so WinUI's hooks declared in
+    /// an extension block on the core's <c>RenderContext</c> (spec 901) are documented on
+    /// <c>RenderContext</c>, as members a caller calls on it. Their doc IDs already name the
+    /// receiver, which is where the XML reader files their documentation.
+    /// </summary>
+    internal static void RehomeExtensionBlockMembers(IReadOnlyDictionary<string, ApiType> types)
+    {
+        foreach (var holder in types.Values.ToList())
+        {
+            var moved = holder.Members.Where(m => m.ExtensionBlockReceiverDocId is { } r && types.ContainsKey(r)).ToList();
+            foreach (var m in moved)
+            {
+                holder.Members.Remove(m);
+                var receiver = types[m.ExtensionBlockReceiverDocId!];
+                if (receiver.Members.Any(x => x.DocId == m.DocId)) continue;
+                m.DeclaringType = receiver;
+                receiver.Members.Add(m);
+            }
+        }
     }
 }
 
@@ -801,6 +832,17 @@ internal sealed class MetadataModelReader
             return;
         }
 
+        // A C# 14 extension block compiles to a nested `<G>$…` grouping type holding the members as
+        // a caller sees them, plus static implementation methods on this class.
+        var extensionBlockNames = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var nh in def.GetNestedTypes())
+        {
+            var nested = _md.GetTypeDefinition(nh);
+            if (!_md.GetString(nested.Name).StartsWith("<G>$", StringComparison.Ordinal)) continue;
+            foreach (var gm in nested.GetMethods())
+                extensionBlockNames.Add(_md.GetString(_md.GetMethodDefinition(gm).Name));
+        }
+
         foreach (var mh in def.GetMethods())
         {
             if (accessors.Contains(mh)) continue;
@@ -812,7 +854,8 @@ internal sealed class MetadataModelReader
             if (IsCompilerGenerated(m.GetCustomAttributes()) || IsHidden(m.GetCustomAttributes())) continue;
             if (isRecord && name is "PrintMembers" or "Deconstruct" or "Equals" or "GetHashCode" or "ToString" or "op_Equality" or "op_Inequality") continue;
             if (name is "Finalize") continue;
-            var member = BuildMethod(type, def, m, typeContext, ctx, typeStem, asDelegate: false);
+            var member = BuildMethod(type, def, m, typeContext, ctx, typeStem, asDelegate: false,
+                extensionBlock: extensionBlockNames.Contains(name));
             // A record's copy constructor is protected plumbing, not something to call.
             if (member.Kind == ApiMemberKind.Constructor && member.Params.Count == 1 && member.Params[0].TypeDocId == type.DocId) continue;
             type.Members.Add(member);
@@ -1021,7 +1064,7 @@ internal sealed class MetadataModelReader
         return result;
     }
 
-    private ApiMember BuildMethod(ApiType type, TypeDefinition def, MethodDefinition m, byte? typeContext, GenericNames typeCtx, string typeStem, bool asDelegate)
+    private ApiMember BuildMethod(ApiType type, TypeDefinition def, MethodDefinition m, byte? typeContext, GenericNames typeCtx, string typeStem, bool asDelegate, bool extensionBlock = false)
     {
         var name = _md.GetString(m.Name);
         var ctx = Context(def, m);
@@ -1133,6 +1176,33 @@ internal sealed class MetadataModelReader
             {
                 extended.Add(id);
             }
+        }
+
+        // An extension-block member on a non-generic receiver reads as the receiver's instance
+        // member: no `this` parameter, the receiver's doc ID (the one the XML reader files its docs
+        // under), and not static.
+        if (extensionBlock && isExtension && kind == ApiMemberKind.Method && extended.Count == 1
+            && TRefFormat.Strip(sig.ParameterTypes[0]) is not GenParamTRef)
+        {
+            var receiverStem = extended[0][2..];
+            var rest = ps.Skip(1).ToList();
+            var restDocIds = paramDocIds.Skip(1).ToList();
+            var instanceModifiers = MethodModifiers(m.Attributes & ~MethodAttributes.Static, null);
+            return new ApiMember
+            {
+                DocId = "M:" + receiverStem + "." + docName + (restDocIds.Count > 0 ? "(" + string.Join(",", restDocIds) + ")" : string.Empty),
+                Kind = kind,
+                Name = displayName,
+                DeclaringType = type,
+                Signature = Access(m.Attributes) + instanceModifiers + returnText + " " + name + typeParamText + "(" + string.Join(", ", rest.Select(FormatParam)) + ")" + constraints,
+                ShortSignature = name + typeParamText + "(" + string.Join(", ", rest.Select(p => p.Type)) + ")",
+                Params = rest,
+                TypeParameters = methodTypeParams,
+                ReturnType = returnText,
+                ReturnDocId = TRefFormat.DefinitionDocId(sig.ReturnType),
+                ExtensionBlockReceiverDocId = extended[0],
+                ObsoleteMessage = ObsoleteMessage(m.GetCustomAttributes()),
+            };
         }
 
         return new ApiMember

@@ -98,10 +98,13 @@ internal static class ReferencePlanner
     internal const string RenderContextDocId = "T:Microsoft.UI.Reactor.Core.RenderContext";
     internal const string ComponentDocId = "T:Microsoft.UI.Reactor.Core.Component";
     internal const string ComponentOfTDocId = "T:Microsoft.UI.Reactor.Core.Component`1";
+    // The framework-neutral core's component base (spec 901), which declares the class-component
+    // overloads of the shared hooks that Component inherits.
+    internal const string ReactorComponentDocId = "T:Microsoft.UI.Reactor.Core.ReactorComponent";
     internal const string FactoriesDocId = "T:Microsoft.UI.Reactor.Factories";
 
     private static readonly Regex HookName = new("^Use[A-Z]", RegexOptions.CultureInvariant);
-    private static readonly string[] HookOwners = { RenderContextDocId, ComponentDocId, ComponentOfTDocId };
+    private static readonly string[] HookOwners = { RenderContextDocId, ComponentDocId, ComponentOfTDocId, ReactorComponentDocId };
 
     internal static readonly RefArea OtherArea = new("other", "Other", "Controls that do not fit one of the other areas.",
         Array.Empty<string>(), Array.Empty<string>(), Array.Empty<string>());
@@ -523,8 +526,8 @@ internal static class ReferencePlanner
     }
 
     private static bool IsComponentSide(ApiMember m) =>
-        m.DeclaringType.DocId is ComponentDocId or ComponentOfTDocId
-        || (m.IsExtension && m.ExtendedTypeDocIds.Any(id => id is ComponentDocId or ComponentOfTDocId)
+        m.DeclaringType.DocId is ComponentDocId or ComponentOfTDocId or ReactorComponentDocId
+        || (m.IsExtension && m.ExtendedTypeDocIds.Any(id => id is ComponentDocId or ComponentOfTDocId or ReactorComponentDocId)
             && !m.ExtendedTypeDocIds.Contains(RenderContextDocId));
 
     /// <summary>The overload shape without the <c>this</c> parameter, so an extension on

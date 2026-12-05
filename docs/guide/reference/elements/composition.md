@@ -11,7 +11,7 @@ Element records are immutable descriptions of a control. You usually create them
 Wraps a Component class so it can participate in the element tree. Created automatically by Component\<T\>() factory method.
 
 ```csharp
-public record ComponentElement(Type ComponentType, object? Props = null) : Element
+public record ComponentElement(Type ComponentType, object? Props = null) : Element, IComponentElement
 ```
 
 Namespace: `Microsoft.UI.Reactor.Core`. Inherits from [`Element`](Element.md).
@@ -82,7 +82,7 @@ Namespace: `Microsoft.UI.Reactor.Core`. Inherits from [`Element`](Element.md).
 A component defined inline via a render function (like a React function component).
 
 ```csharp
-public record FuncElement(Func<RenderContext, Element> RenderFunc) : Element
+public record FuncElement(Func<RenderContext, Element> RenderFunc) : Element, IRenderFunctionElement
 ```
 
 Namespace: `Microsoft.UI.Reactor.Core`. Inherits from [`Element`](Element.md).
@@ -115,7 +115,7 @@ Issue #327 — an opt-in, typed keyed memo wrapper produced by the `Memo(key, fa
 
 **Used outside a virtualized factory** (e.g. a plain `VStack` child), the reconciler treats it as a *transparent, keyed* wrapper: a re-render with the same [`KeyedMemoElement.MemoKey`](#keyedmemoelement) is a no-op (by the purity contract the factory output is identical to the mounted inner, so there is nothing to diff), and a CHANGED key replaces the inner (unmount + fresh mount of the new [`KeyedMemoElement.Factory`](#keyedmemoelement) output). The old factory is never re-invoked at update time, so it is always safe to drop a `Memo(key, …)` anywhere a normal element is expected. The one exception to the no-op: when a component inside the mounted subtree updates its own state, the reconciler runs the current [`KeyedMemoElement.Factory`](#keyedmemoelement) again and walks that output against itself to reach the component, so the update renders. The cross-recycle cache benefit only applies on the [`ElementFactory<T>`](../components/ElementFactory.md) recycle path.
 
-The positional parameter is named `MemoKey` (not `Key`) so it does not clash with the inherited [`Element.Key`](Element.md#key) string used for keyed reconciliation.
+The positional parameter is named `MemoKey` (not `Key`) so it does not clash with the inherited [`ReactorElement.Key`](ReactorElement.md#key) string used for keyed reconciliation.
 
 ```csharp
 public sealed record KeyedMemoElement(object MemoKey, Func<Element> Factory) : Element
@@ -153,7 +153,7 @@ Namespace: `Microsoft.UI.Reactor.Localization`. Inherits from [`Element`](Elemen
 A memoized function component. Skips re-render when Dependencies haven't changed. null Dependencies = render once on mount + self-triggered state changes only.
 
 ```csharp
-public record MemoElement(Func<RenderContext, Element> RenderFunc, object?[]? Dependencies = null) : Element
+public record MemoElement(Func<RenderContext, Element> RenderFunc, object?[]? Dependencies = null) : Element, IMemoElement, IRenderFunctionElement
 ```
 
 Namespace: `Microsoft.UI.Reactor.Core`. Inherits from [`Element`](Element.md).

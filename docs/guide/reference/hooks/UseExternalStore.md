@@ -6,7 +6,7 @@ Subscribes to an external store that exposes a current snapshot getter. Re-rende
 public TSnapshot UseExternalStore<TSnapshot>(Func<Action, Action> subscribe, Func<TSnapshot> getSnapshot, IEqualityComparer<TSnapshot>? comparer = null)
 ```
 
-Declared on [`RenderContext`](../components/RenderContext.md).
+Declared on [`RenderContext`](../components/RenderContext.md). Package: `Microsoft.UI.Reactor.Core`.
 
 **Learn more:** [Reactivity Model](../../reactivity-model.md), [Hooks](../../hooks.md)
 

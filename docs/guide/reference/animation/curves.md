@@ -12,7 +12,7 @@ Describes the timing/physics of an animation. Immutable, shareable, zero-allocat
 public abstract record Curve
 ```
 
-Namespace: `Microsoft.UI.Reactor.Animation`.
+Namespace: `Microsoft.UI.Reactor.Animation`. Package: `Microsoft.UI.Reactor.Core`.
 
 ### Constructors
 
@@ -74,7 +74,7 @@ public static Curve Spring(float dampingRatio = 0.8f, float period = 0.05f)
 public sealed record EaseCurve(TimeSpan Duration, Easing Easing) : Curve
 ```
 
-Namespace: `Microsoft.UI.Reactor.Animation`. Inherits from [`Curve`](#curve).
+Namespace: `Microsoft.UI.Reactor.Animation`. Package: `Microsoft.UI.Reactor.Core`. Inherits from [`Curve`](#curve).
 
 ### Constructors
 
@@ -113,7 +113,7 @@ Cubic bezier easing definition. Presets match WinUI/Fluent Design motion guideli
 public readonly record struct Easing(float X1, float Y1, float X2, float Y2)
 ```
 
-Namespace: `Microsoft.UI.Reactor.Animation`.
+Namespace: `Microsoft.UI.Reactor.Animation`. Package: `Microsoft.UI.Reactor.Core`.
 
 ### Constructors
 
@@ -227,7 +227,7 @@ public static readonly Easing Standard
 public sealed record LinearCurve(TimeSpan Duration) : Curve
 ```
 
-Namespace: `Microsoft.UI.Reactor.Animation`. Inherits from [`Curve`](#curve).
+Namespace: `Microsoft.UI.Reactor.Animation`. Package: `Microsoft.UI.Reactor.Core`. Inherits from [`Curve`](#curve).
 
 ### Constructors
 
@@ -257,7 +257,7 @@ public TimeSpan Duration  // get, init
 public sealed record SpringCurve(float DampingRatio, float Period) : Curve
 ```
 
-Namespace: `Microsoft.UI.Reactor.Animation`. Inherits from [`Curve`](#curve).
+Namespace: `Microsoft.UI.Reactor.Animation`. Package: `Microsoft.UI.Reactor.Core`. Inherits from [`Curve`](#curve).
 
 ### Constructors
 

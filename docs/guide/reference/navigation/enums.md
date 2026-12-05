@@ -30,7 +30,7 @@ Represents the direction/type of a navigation operation.
 public enum NavigationMode
 ```
 
-Namespace: `Microsoft.UI.Reactor.Navigation`.
+Namespace: `Microsoft.UI.Reactor.Navigation`. Package: `Microsoft.UI.Reactor.Core`.
 
 ### Values
 

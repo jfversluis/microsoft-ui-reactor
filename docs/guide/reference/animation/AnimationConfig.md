@@ -6,7 +6,7 @@ Configuration for the .Animate() modifier — declaration-site implicit animatio
 public record AnimationConfig(Curve Curve, AnimateProperty Properties = AnimateProperty.All)
 ```
 
-Namespace: `Microsoft.UI.Reactor.Animation`.
+Namespace: `Microsoft.UI.Reactor.Animation`. Package: `Microsoft.UI.Reactor.Core`.
 
 **Learn more:** [Animation](../../animation.md)
 

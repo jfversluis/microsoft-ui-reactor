@@ -21,6 +21,7 @@ A component is a class whose `Render` method returns an element tree. These type
 | [`IReactorKeyed`](IReactorKeyed.md) | Identity-on-data convention for items rendered into Reactor collection elements (`TemplatedListElementBase` and `LazyStackElementBase`) and into hand-built keyed children (`FlexColumn(items.Select(... .WithKey(item)))`). |
 | [`Observable<T>`](Observable.md) | A single-value cell that raises `INotifyPropertyChanged.PropertyChanged` when `Observable.Value` is assigned a different value. |
 | [`Optional<T>`](Optional.md) | Represents either an explicit value or an unset state. |
+| [`ReactorComponent`](ReactorComponent.md) | The framework-neutral base of every stateful component (spec 901). |
 | [`Ref<T>`](Ref.md) | A mutable reference that persists across renders (like React's useRef). |
 | [`RenderContext`](RenderContext.md) | Passed to function components and provides access to hooks. |
 | [`SourceLocation`](SourceLocation.md) | Spec 010 — the C# source location that produced an `Element`. |

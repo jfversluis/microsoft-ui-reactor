@@ -12,7 +12,7 @@ Process-lifetime persisted-state scope (spec 033 §2). Replaces the previous `Co
 public sealed class ApplicationPersistedScope : IPersistedStateScope, IDisposable
 ```
 
-Namespace: `Microsoft.UI.Reactor.Core`.
+Namespace: `Microsoft.UI.Reactor.Core`. Package: `Microsoft.UI.Reactor.Core`.
 
 ### Remarks
 
@@ -142,7 +142,7 @@ A keyed object cache used by `UsePersisted`. Two implementations: [`ApplicationP
 public interface IPersistedStateScope : IDisposable
 ```
 
-Namespace: `Microsoft.UI.Reactor.Core`.
+Namespace: `Microsoft.UI.Reactor.Core`. Package: `Microsoft.UI.Reactor.Core`.
 
 ### Remarks
 
@@ -430,13 +430,13 @@ Selector for the lifetime/visibility scope of [`UsePersisted`](../hooks/UsePersi
 public enum PersistedScope
 ```
 
-Namespace: `Microsoft.UI.Reactor.Core`.
+Namespace: `Microsoft.UI.Reactor.Core`. Package: `Microsoft.UI.Reactor.Core`.
 
 ### Values
 
 | Name | Value | Description |
 | --- | --- | --- |
-| `Window` | `0` | Bound to the lifetime of the hosting [`ReactorHost`](ReactorHost.md) or [`ReactorHostControl`](ReactorHostControl.md). State is dropped when the host unloads. Recommended default for new code. |
+| `Window` | `0` | Bound to the lifetime of the hosting `ReactorHost` or `ReactorHostControl`. State is dropped when the host unloads. Recommended default for new code. |
 | `Application` | `1` | Process-lifetime. State persists across windows in the same process. Replaces the legacy default (which was implicit application-scope). |
 
 ## `UnpackagedAppDataStore`
@@ -514,13 +514,13 @@ public void Write(string id, byte[] data)
 
 ## `WindowPersistedScope`
 
-Per-host (per-window) persisted-state scope. Owned by a [`ReactorHost`](ReactorHost.md) / [`ReactorHostControl`](ReactorHostControl.md) and disposed when the host unloads — so window-scoped state is bounded by window lifetime, not process lifetime.
+Per-host (per-window) persisted-state scope. Owned by a `ReactorHost` / `ReactorHostControl` and disposed when the host unloads — so window-scoped state is bounded by window lifetime, not process lifetime.
 
 ```csharp
 public sealed class WindowPersistedScope : IPersistedStateScope, IDisposable
 ```
 
-Namespace: `Microsoft.UI.Reactor.Core`.
+Namespace: `Microsoft.UI.Reactor.Core`. Package: `Microsoft.UI.Reactor.Core`.
 
 ### Remarks
 

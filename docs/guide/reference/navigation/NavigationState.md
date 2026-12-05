@@ -1,12 +1,12 @@
 # NavigationState\<TRoute\>
 
-A snapshot of a [`NavigationHandle<TRoute>`](NavigationHandle.md)'s full state: the back stack, the currently active route, and the forward stack. Obtained from [`NavigationHandle.GetState`](NavigationHandle.md#getstate) and restored via [`NavigationHandle.SetState`](NavigationHandle.md#setstate).
+A snapshot of a `NavigationHandle<TRoute>`'s full state: the back stack, the currently active route, and the forward stack. Obtained from `NavigationHandle<TRoute>.GetState` and restored via `NavigationHandle<TRoute>.SetState`.
 
 ```csharp
 public sealed record NavigationState<TRoute>(IReadOnlyList<TRoute> BackStack, TRoute Current, IReadOnlyList<TRoute> ForwardStack) where TRoute : notnull
 ```
 
-Namespace: `Microsoft.UI.Reactor.Navigation`.
+Namespace: `Microsoft.UI.Reactor.Navigation`. Package: `Microsoft.UI.Reactor.Core`.
 
 **Learn more:** [Navigation](../../navigation.md)
 
@@ -18,7 +18,7 @@ Reactor intentionally does not pick a serialization format for navigation state.
 
 ### `NavigationState`
 
-A snapshot of a [`NavigationHandle<TRoute>`](NavigationHandle.md)'s full state: the back stack, the currently active route, and the forward stack. Obtained from [`NavigationHandle.GetState`](NavigationHandle.md#getstate) and restored via [`NavigationHandle.SetState`](NavigationHandle.md#setstate).
+A snapshot of a `NavigationHandle<TRoute>`'s full state: the back stack, the currently active route, and the forward stack. Obtained from `NavigationHandle<TRoute>.GetState` and restored via `NavigationHandle<TRoute>.SetState`.
 
 ```csharp
 public NavigationState(IReadOnlyList<TRoute> BackStack, TRoute Current, IReadOnlyList<TRoute> ForwardStack)

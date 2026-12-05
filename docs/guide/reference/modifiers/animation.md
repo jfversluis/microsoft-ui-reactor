@@ -11,7 +11,7 @@ Modifiers are extension methods that return a changed copy of the element, so yo
 Enables implicit compositor animation on visual property changes. All visual property changes (Opacity, Scale, Rotation, Translation, CenterPoint) will animate using the specified curve.
 
 ```csharp
-T Animate<T>(this T el, Curve curve, AnimateProperty properties = AnimateProperty.All) where T : Element
+T Animate<T>(this T el, Curve curve, AnimateProperty properties = (AnimateProperty)31) where T : Element
 ```
 
 Declared in `ElementExtensions`.
@@ -23,7 +23,7 @@ Declared in `ElementExtensions`.
 | Name | Type | Default | Description |
 | --- | --- | --- | --- |
 | `curve` | [`Curve`](../animation/curves.md#curve) |  |  |
-| `properties` | [`AnimateProperty`](../animation/enums.md#animateproperty) | `AnimateProperty.All` |  |
+| `properties` | [`AnimateProperty`](../animation/enums.md#animateproperty) | `(AnimateProperty)31` |  |
 
 ## `BackgroundTransition`
 

@@ -3,10 +3,10 @@
 A lightweight, immutable description of a UI node (the "virtual DOM"). Elements are cheap to create and diff — they never touch real controls directly.
 
 ```csharp
-public abstract record Element
+public abstract record Element : ReactorElement
 ```
 
-Namespace: `Microsoft.UI.Reactor.Core`.
+Namespace: `Microsoft.UI.Reactor.Core`. Inherits from [`ReactorElement`](ReactorElement.md).
 
 **Learn more:** [Reconciliation](../../reconciliation.md)
 
@@ -106,14 +106,6 @@ Interaction states configuration (.InteractionStates() modifier). When set, the 
 
 ```csharp
 public InteractionStatesConfig? InteractionStates  // get, init
-```
-
-### `Key`
-
-Optional key for stable identity across re-renders (like React's key prop). When set, the reconciler uses it to match elements across list reorderings.
-
-```csharp
-public string? Key  // get, init
 ```
 
 ### `KeyframeAnimations`

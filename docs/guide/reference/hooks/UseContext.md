@@ -6,7 +6,7 @@ Reads the nearest ancestor's provided value for the given context. Returns the c
 public T UseContext<T>(Context<T> context)
 ```
 
-Declared on [`RenderContext`](../components/RenderContext.md).
+Declared on [`RenderContext`](../components/RenderContext.md). Package: `Microsoft.UI.Reactor.Core`.
 
 **Learn more:** [Context](../../context.md), [Hooks](../../hooks.md)
 

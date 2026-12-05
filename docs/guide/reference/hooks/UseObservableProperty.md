@@ -6,7 +6,7 @@ Subscribes to a specific property on an INotifyPropertyChanged source. Re-render
 public TProp UseObservableProperty<T, TProp>(T source, Func<T, TProp> selector, string propertyName) where T : INotifyPropertyChanged
 ```
 
-Declared on [`RenderContext`](../components/RenderContext.md).
+Declared on [`RenderContext`](../components/RenderContext.md). Package: `Microsoft.UI.Reactor.Core`.
 
 **Learn more:** [Reactivity Model](../../reactivity-model.md), [Hooks](../../hooks.md)
 

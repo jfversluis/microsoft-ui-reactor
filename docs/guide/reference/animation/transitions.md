@@ -10,7 +10,7 @@ Enter and exit transitions for elements.
 public sealed record AsymmetricTransition : Transition
 ```
 
-Namespace: `Microsoft.UI.Reactor.Animation`. Inherits from [`Transition`](#transition_1).
+Namespace: `Microsoft.UI.Reactor.Animation`. Package: `Microsoft.UI.Reactor.Core`. Inherits from [`Transition`](#transition_1).
 
 ### Constructors
 
@@ -47,7 +47,7 @@ public Transition ExitTransition  // get, init
 public sealed record CombinedTransition(Transition First, Transition Second) : Transition
 ```
 
-Namespace: `Microsoft.UI.Reactor.Animation`. Inherits from [`Transition`](#transition_1).
+Namespace: `Microsoft.UI.Reactor.Animation`. Package: `Microsoft.UI.Reactor.Core`. Inherits from [`Transition`](#transition_1).
 
 ### Constructors
 
@@ -84,7 +84,7 @@ public Transition Second  // get, init
 public sealed record DirectionalTransition : Transition
 ```
 
-Namespace: `Microsoft.UI.Reactor.Animation`. Inherits from [`Transition`](#transition_1).
+Namespace: `Microsoft.UI.Reactor.Animation`. Package: `Microsoft.UI.Reactor.Core`. Inherits from [`Transition`](#transition_1).
 
 ### Constructors
 
@@ -123,7 +123,7 @@ Edge enum for slide direction.
 public enum Edge
 ```
 
-Namespace: `Microsoft.UI.Reactor.Animation`.
+Namespace: `Microsoft.UI.Reactor.Animation`. Package: `Microsoft.UI.Reactor.Core`.
 
 ### Values
 
@@ -142,7 +142,7 @@ Stores transition configuration on an Element. Includes the transition definitio
 public record ElementTransition(Transition Transition, Curve? Curve = null)
 ```
 
-Namespace: `Microsoft.UI.Reactor.Animation`.
+Namespace: `Microsoft.UI.Reactor.Animation`. Package: `Microsoft.UI.Reactor.Core`.
 
 ### Constructors
 
@@ -181,7 +181,7 @@ public Transition Transition  // get, init
 public sealed record FadeTransition : Transition
 ```
 
-Namespace: `Microsoft.UI.Reactor.Animation`. Inherits from [`Transition`](#transition_1).
+Namespace: `Microsoft.UI.Reactor.Animation`. Package: `Microsoft.UI.Reactor.Core`. Inherits from [`Transition`](#transition_1).
 
 ### Constructors
 
@@ -197,7 +197,7 @@ public FadeTransition()
 public sealed record ScaleTransition(float From) : Transition
 ```
 
-Namespace: `Microsoft.UI.Reactor.Animation`. Inherits from [`Transition`](#transition_1).
+Namespace: `Microsoft.UI.Reactor.Animation`. Package: `Microsoft.UI.Reactor.Core`. Inherits from [`Transition`](#transition_1).
 
 ### Constructors
 
@@ -227,7 +227,7 @@ public float From  // get, init
 public sealed record SlideTransition(Edge Edge) : Transition
 ```
 
-Namespace: `Microsoft.UI.Reactor.Animation`. Inherits from [`Transition`](#transition_1).
+Namespace: `Microsoft.UI.Reactor.Animation`. Package: `Microsoft.UI.Reactor.Core`. Inherits from [`Transition`](#transition_1).
 
 ### Constructors
 
@@ -259,7 +259,7 @@ Describes enter/exit transitions for conditional rendering. Transitions are comp
 public abstract record Transition
 ```
 
-Namespace: `Microsoft.UI.Reactor.Animation`.
+Namespace: `Microsoft.UI.Reactor.Animation`. Package: `Microsoft.UI.Reactor.Core`.
 
 ### Constructors
 

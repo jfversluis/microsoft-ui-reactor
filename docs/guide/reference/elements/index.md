@@ -33,3 +33,4 @@ Every control in Reactor is described by an element record. Factory methods crea
 | Type | Description |
 | --- | --- |
 | [`Element`](Element.md) | A lightweight, immutable description of a UI node (the "virtual DOM"). |
+| [`ReactorElement`](ReactorElement.md) | The framework-neutral base of every Reactor element: an immutable description of a UI node that the reconciler matches across renders. |

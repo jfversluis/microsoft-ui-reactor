@@ -454,7 +454,7 @@ Delivered to the source's `onEnd` callback when the drag concludes. Distinguishe
 public readonly record struct DragEndContext(DragOperations CompletedOperation, bool WasCancelled)
 ```
 
-Namespace: `Microsoft.UI.Reactor.Input`.
+Namespace: `Microsoft.UI.Reactor.Input`. Package: `Microsoft.UI.Reactor.Core`.
 
 ### Constructors
 
@@ -499,7 +499,7 @@ Negotiation helpers shared by the reconciler and tests.
 public static class DragOperationNegotiation
 ```
 
-Namespace: `Microsoft.UI.Reactor.Input`.
+Namespace: `Microsoft.UI.Reactor.Input`. Package: `Microsoft.UI.Reactor.Core`.
 
 ### Methods
 
@@ -520,13 +520,13 @@ public static DragOperations Negotiate(DragOperations source, DragOperations tar
 
 ## `DragOperations`
 
-Drag-and-drop operation flags. Source declares what it allows via `ElementExtensions.OnDragStart`; target negotiates the final operation by setting [`DragTargetArgs.AcceptedOperation`](#acceptedoperation).
+Drag-and-drop operation flags. Source declares what it allows via `ElementExtensions.OnDragStart`; target negotiates the final operation by setting `DragTargetArgs.AcceptedOperation`.
 
 ```csharp
 public enum DragOperations
 ```
 
-Namespace: `Microsoft.UI.Reactor.Input`.
+Namespace: `Microsoft.UI.Reactor.Input`. Package: `Microsoft.UI.Reactor.Core`.
 
 ### Values
 

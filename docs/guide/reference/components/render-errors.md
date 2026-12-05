@@ -16,7 +16,7 @@ Derives from [`InvalidOperationException`](https://learn.microsoft.com/dotnet/ap
 public sealed class HookOrderException : InvalidOperationException
 ```
 
-Namespace: `Microsoft.UI.Reactor.Core`. Inherits from [`InvalidOperationException`](https://learn.microsoft.com/dotnet/api/system.invalidoperationexception).
+Namespace: `Microsoft.UI.Reactor.Core`. Package: `Microsoft.UI.Reactor.Core`. Inherits from [`InvalidOperationException`](https://learn.microsoft.com/dotnet/api/system.invalidoperationexception).
 
 ### Constructors
 

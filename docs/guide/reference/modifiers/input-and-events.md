@@ -265,8 +265,8 @@ Declared in `ElementExtensions`.
 ## `OnDrop`
 
 ```csharp
-T OnDrop<T>(this T el, Action<DragTargetArgs> onDrop, DragOperations acceptedOps = DragOperations.All) where T : Element
-T OnDrop<T, TPayload>(this T el, Action<TPayload> onDrop, DragOperations acceptedOps = DragOperations.All) where T : Element
+T OnDrop<T>(this T el, Action<DragTargetArgs> onDrop, DragOperations acceptedOps = (DragOperations)7) where T : Element
+T OnDrop<T, TPayload>(this T el, Action<TPayload> onDrop, DragOperations acceptedOps = (DragOperations)7) where T : Element
 ```
 
 Declared in `ElementExtensions`.
@@ -283,7 +283,7 @@ Declared in `ElementExtensions`.
 | Name | Type | Default | Description |
 | --- | --- | --- | --- |
 | `onDrop` | `Action<DragTargetArgs>` or `Action<TPayload>` |  |  |
-| `acceptedOps` | [`DragOperations`](../input/drag-and-drop.md#dragoperations) | `DragOperations.All` |  |
+| `acceptedOps` | [`DragOperations`](../input/drag-and-drop.md#dragoperations) | `(DragOperations)7` |  |
 
 ## `OnGotFocus`
 
@@ -401,7 +401,7 @@ Declared in `ElementExtensions`.
 Attaches a pan (single-finger translation) gesture recognizer. The reconciler wires [`UIElement.ManipulationDelta`](https://learn.microsoft.com/windows/windows-app-sdk/api/winrt/microsoft.ui.xaml.uielement.manipulationdelta) and computes [`UIElement.ManipulationMode`](https://learn.microsoft.com/windows/windows-app-sdk/api/winrt/microsoft.ui.xaml.uielement.manipulationmode) based on the chosen `axis` and `withInertia` flag. `minimumDistance` gates callbacks until the cumulative translation exceeds that distance — on first crossing, `onBegan` fires once with [`GesturePhase.Began`](../input/gestures.md#values), then a [`GesturePhase.Changed`](../input/gestures.md#values) follows.
 
 ```csharp
-T OnPan<T>(this T el, Action<PanGesture> onChanged, Action<PanGesture>? onEnded = null, Action<PanGesture>? onBegan = null, Action<PanGesture>? onCancelled = null, double minimumDistance = 0, PanAxis axis = PanAxis.Both, bool withInertia = false) where T : Element
+T OnPan<T>(this T el, Action<PanGesture> onChanged, Action<PanGesture>? onEnded = null, Action<PanGesture>? onBegan = null, Action<PanGesture>? onCancelled = null, double minimumDistance = 0, PanAxis axis = default, bool withInertia = false) where T : Element
 ```
 
 Declared in `ElementExtensions`.
@@ -417,7 +417,7 @@ Declared in `ElementExtensions`.
 | `onBegan` | `Action<PanGesture>?` | `null` |  |
 | `onCancelled` | `Action<PanGesture>?` | `null` |  |
 | `minimumDistance` | `double` | `0` |  |
-| `axis` | [`PanAxis`](../input/gestures.md#panaxis) | `PanAxis.Both` |  |
+| `axis` | [`PanAxis`](../input/gestures.md#panaxis) | `default` |  |
 | `withInertia` | `bool` | `false` |  |
 
 ## `OnPinch`

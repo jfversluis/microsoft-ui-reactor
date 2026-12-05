@@ -4,7 +4,7 @@ Processes a Command for use in a component. Always consumes a **stable hook shap
 
 ```csharp
 public Command UseCommand(Command command)
-public Command<T> UseCommand<T>(Command<T> command)
+public Command<T> UseCommand<T>(Command<T> command) where T : notnull
 ```
 
 Declared on [`RenderContext`](../components/RenderContext.md).
@@ -37,7 +37,7 @@ public Command UseCommand(Command command)
 Processes a parameterized Command for use in a component. Consumes the same **stable hook shape** as the non-generic [`UseCommand`](#usecommandcommand) and applies the same async tracking and leading-edge [`Command.DebounceMs`](../input/Command-1.md#debouncems) debounce.
 
 ```csharp
-public Command<T> UseCommand<T>(Command<T> command)
+public Command<T> UseCommand<T>(Command<T> command) where T : notnull
 ```
 
 **Parameters**

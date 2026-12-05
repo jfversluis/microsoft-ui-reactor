@@ -6,7 +6,7 @@ Maps URI patterns to route constructors for deep linking. Patterns use `/segment
 public sealed class DeepLinkMap<TRoute> where TRoute : notnull
 ```
 
-Namespace: `Microsoft.UI.Reactor.Navigation`.
+Namespace: `Microsoft.UI.Reactor.Navigation`. Package: `Microsoft.UI.Reactor.Core`.
 
 **Learn more:** [Navigation](../../navigation.md)
 

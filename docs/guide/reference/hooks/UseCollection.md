@@ -6,7 +6,7 @@ Subscribes to an ObservableCollection and re-renders on Add/Remove/Reset. Return
 public IReadOnlyList<T> UseCollection<T>(ObservableCollection<T> collection)
 ```
 
-Declared on [`RenderContext`](../components/RenderContext.md).
+Declared on [`RenderContext`](../components/RenderContext.md). Package: `Microsoft.UI.Reactor.Core`.
 
 **Learn more:** [Collections](../../collections.md), [Hooks](../../hooks.md)
 

@@ -6,7 +6,7 @@ Provides typed access to parameters extracted from a URI pattern match.
 public sealed class RouteArgs
 ```
 
-Namespace: `Microsoft.UI.Reactor.Navigation`.
+Namespace: `Microsoft.UI.Reactor.Navigation`. Package: `Microsoft.UI.Reactor.Core`.
 
 **Learn more:** [Navigation](../../navigation.md)
 

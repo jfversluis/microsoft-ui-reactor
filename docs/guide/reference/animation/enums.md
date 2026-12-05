@@ -12,7 +12,7 @@ Flags enum specifying which compositor properties should have implicit animation
 public enum AnimateProperty
 ```
 
-Namespace: `Microsoft.UI.Reactor.Animation`.
+Namespace: `Microsoft.UI.Reactor.Animation`. Package: `Microsoft.UI.Reactor.Core`.
 
 ### Values
 

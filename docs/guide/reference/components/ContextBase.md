@@ -6,7 +6,7 @@ Non-generic base for type-erased storage in the context scope stack.
 public abstract class ContextBase
 ```
 
-Namespace: `Microsoft.UI.Reactor.Core`.
+Namespace: `Microsoft.UI.Reactor.Core`. Package: `Microsoft.UI.Reactor.Core`.
 
 **Learn more:** [Context](../../context.md)
 

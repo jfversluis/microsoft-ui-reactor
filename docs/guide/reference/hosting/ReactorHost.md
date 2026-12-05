@@ -3,7 +3,7 @@
 Hosts a Reactor component tree inside a WinUI Window. Manages the render loop: when state changes, re-renders the component and reconciles the virtual tree against the real WinUI control tree.
 
 ```csharp
-public sealed class ReactorHost : IDisposable
+public sealed class ReactorHost : IDisposable, IRenderOwner
 ```
 
 Namespace: `Microsoft.UI.Reactor.Hosting`.

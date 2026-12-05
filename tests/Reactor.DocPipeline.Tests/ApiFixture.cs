@@ -88,3 +88,19 @@ internal sealed class InternalFixture
 {
     public void NotShown() { }
 }
+
+public sealed class ExtensionReceiverFixture
+{
+}
+
+// A C# 14 extension block next to a classic extension method: the block's member is read as an
+// instance member of the receiver (spec 901: WinUI's hooks extend the core's RenderContext).
+public static class ExtensionBlockFixture
+{
+    extension(ExtensionReceiverFixture receiver)
+    {
+        public int Measure(string label) => label.Length;
+    }
+
+    public static int Classic(this ExtensionReceiverFixture receiver) => 0;
+}

@@ -6,7 +6,7 @@ Result of a deep link resolution attempt.
 public readonly struct DeepLinkResult<TRoute>
 ```
 
-Namespace: `Microsoft.UI.Reactor.Navigation`.
+Namespace: `Microsoft.UI.Reactor.Navigation`. Package: `Microsoft.UI.Reactor.Core`.
 
 **Learn more:** [Navigation](../../navigation.md)
 

@@ -13,7 +13,7 @@ public void UseEffect<T1, T2, T3>(Action effect, T1 d1, T2 d2, T3 d3)
 public void UseEffect<T1, T2, T3>(Func<Action> effectWithCleanup, T1 d1, T2 d2, T3 d3)
 ```
 
-Declared on [`RenderContext`](../components/RenderContext.md).
+Declared on [`RenderContext`](../components/RenderContext.md). Package: `Microsoft.UI.Reactor.Core`.
 
 **Learn more:** [Effects and Lifecycle](../../effects.md), [Effects Scheduling](../../effects-scheduling.md), [Hooks](../../hooks.md)
 

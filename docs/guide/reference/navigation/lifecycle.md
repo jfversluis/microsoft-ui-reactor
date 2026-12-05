@@ -12,7 +12,7 @@ Context passed to `onNavigatedFrom` lifecycle callbacks after a page is no longe
 public sealed class NavigatedFromContext
 ```
 
-Namespace: `Microsoft.UI.Reactor.Navigation`.
+Namespace: `Microsoft.UI.Reactor.Navigation`. Package: `Microsoft.UI.Reactor.Core`.
 
 ### Properties
 
@@ -42,7 +42,7 @@ Context passed to `onNavigatedTo` lifecycle callbacks after a page becomes activ
 public sealed class NavigatedToContext
 ```
 
-Namespace: `Microsoft.UI.Reactor.Navigation`.
+Namespace: `Microsoft.UI.Reactor.Navigation`. Package: `Microsoft.UI.Reactor.Core`.
 
 ### Properties
 
@@ -72,7 +72,7 @@ Context passed to navigation guards before a navigation occurs. Call [`Navigatin
 public sealed class NavigatingFromContext
 ```
 
-Namespace: `Microsoft.UI.Reactor.Navigation`.
+Namespace: `Microsoft.UI.Reactor.Navigation`. Package: `Microsoft.UI.Reactor.Core`.
 
 ### Properties
 
@@ -116,7 +116,7 @@ Context passed to `onNavigatingTo` destination-side guard callbacks before a pag
 public sealed class NavigatingToContext
 ```
 
-Namespace: `Microsoft.UI.Reactor.Navigation`.
+Namespace: `Microsoft.UI.Reactor.Navigation`. Package: `Microsoft.UI.Reactor.Core`.
 
 ### Properties
 

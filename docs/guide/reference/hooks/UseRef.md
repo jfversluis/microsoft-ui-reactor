@@ -6,7 +6,7 @@ Returns a mutable ref object that persists across renders.
 public Ref<T> UseRef<T>(T initialValue = default)
 ```
 
-Declared on [`RenderContext`](../components/RenderContext.md).
+Declared on [`RenderContext`](../components/RenderContext.md). Package: `Microsoft.UI.Reactor.Core`.
 
 **Learn more:** [Hooks](../../hooks.md)
 

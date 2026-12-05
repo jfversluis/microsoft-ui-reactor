@@ -6,7 +6,7 @@ A mutable reference that persists across renders (like React's useRef).
 public class Ref<T>
 ```
 
-Namespace: `Microsoft.UI.Reactor.Core`.
+Namespace: `Microsoft.UI.Reactor.Core`. Package: `Microsoft.UI.Reactor.Core`.
 
 **Learn more:** [Hooks](../../hooks.md)
 

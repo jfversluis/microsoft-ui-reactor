@@ -9,7 +9,7 @@ Usage in code-behind: reactorHost.Mount(new MyComponent()); — or — reactorHo
 Features: - Thread-safe render batching (setState from any thread) - Low-priority re-enqueue so layout/paint/input aren't starved - Render performance stats (FPS, frame timing) - Automatic theme change detection and re-render - Connected animation flushing - Error boundary with fallback UI - Clean lifecycle via Loaded/Unloaded
 
 ```csharp
-public sealed class ReactorHostControl : ContentControl, IDisposable
+public sealed class ReactorHostControl : ContentControl, IDisposable, IRenderOwner
 ```
 
 Namespace: `Microsoft.UI.Reactor.Hosting`. Inherits from [`ContentControl`](https://learn.microsoft.com/windows/windows-app-sdk/api/winrt/microsoft.ui.xaml.controls.contentcontrol).

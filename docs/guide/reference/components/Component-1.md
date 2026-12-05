@@ -3,7 +3,7 @@
 Base class for components that receive typed props (e.g., navigation parameters). Props are set by the host before rendering.
 
 ```csharp
-public abstract class Component<TProps> : Component
+public abstract class Component<TProps> : Component, IPropsReceiver, IPropsComparable
 ```
 
 Namespace: `Microsoft.UI.Reactor.Core`. Inherits from [`Component`](Component.md).

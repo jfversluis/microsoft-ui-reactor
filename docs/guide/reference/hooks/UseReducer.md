@@ -7,7 +7,7 @@ public (T Value, Action<Func<T, T>> Update) UseReducer<T>(T initialValue, bool t
 public (TState Value, Action<TAction> Dispatch) UseReducer<TState, TAction>(Func<TState, TAction, TState> reducer, TState initialValue, bool threadSafe = false)
 ```
 
-Declared on [`RenderContext`](../components/RenderContext.md).
+Declared on [`RenderContext`](../components/RenderContext.md). Package: `Microsoft.UI.Reactor.Core`.
 
 **Learn more:** [Hooks](../../hooks.md)
 

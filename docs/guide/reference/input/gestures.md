@@ -12,7 +12,7 @@ Phase of a continuous gesture (pan / pinch / rotate / long-press). The callback 
 public enum GesturePhase
 ```
 
-Namespace: `Microsoft.UI.Reactor.Input`.
+Namespace: `Microsoft.UI.Reactor.Input`. Package: `Microsoft.UI.Reactor.Core`.
 
 ### Values
 
@@ -137,13 +137,13 @@ public Action<LongPressGesture> OnTriggered  // get, init
 
 ## `PanAxis`
 
-Axis constraint for `.OnPan`. Controls which translation axes are tracked and which flag bits end up in the computed [`ManipulationModes`](https://learn.microsoft.com/windows/windows-app-sdk/api/winrt/microsoft.ui.xaml.input.manipulationmodes).
+Axis constraint for `.OnPan`. Controls which translation axes are tracked and which flag bits end up in the computed `Microsoft.UI.Xaml.Input.ManipulationModes`.
 
 ```csharp
 public enum PanAxis
 ```
 
-Namespace: `Microsoft.UI.Reactor.Input`.
+Namespace: `Microsoft.UI.Reactor.Input`. Package: `Microsoft.UI.Reactor.Core`.
 
 ### Values
 

@@ -9,7 +9,7 @@ public Action UseCallback<T1, T2>(Action callback, T1 d1, T2 d2)
 public Action UseCallback<T1, T2, T3>(Action callback, T1 d1, T2 d2, T3 d3)
 ```
 
-Declared on [`RenderContext`](../components/RenderContext.md).
+Declared on [`RenderContext`](../components/RenderContext.md). Package: `Microsoft.UI.Reactor.Core`.
 
 **Learn more:** [Hooks](../../hooks.md), [Performance](../../performance.md)
 

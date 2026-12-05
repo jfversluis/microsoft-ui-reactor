@@ -1,12 +1,12 @@
 # Component
 
-Base class for stateful components (like React class components, but using hooks). Components hold a RenderContext that tracks their hook state across re-renders.
+Base class for stateful components (like React class components, but using hooks). Components hold a RenderContext that tracks their hook state across re-renders. The shared hooks (`UseState`, `UseEffect`, …) come from [`ReactorComponent`](ReactorComponent.md), the framework-neutral base (spec 901); this class adds WinUI's.
 
 ```csharp
-public abstract class Component
+public abstract class Component : ReactorComponent
 ```
 
-Namespace: `Microsoft.UI.Reactor.Core`.
+Namespace: `Microsoft.UI.Reactor.Core`. Inherits from [`ReactorComponent`](ReactorComponent.md).
 
 **Learn more:** [Components](../../components.md)
 
@@ -98,29 +98,16 @@ Override to describe the UI. Use UseState, UseEffect, etc. from the context. Mus
 public abstract Element Render()
 ```
 
-### `ShouldUpdate`
-
-Controls whether this propless component should re-render when its parent re-renders. Default: false — propless components only re-render from their own state changes or context changes. Override and return true to always re-render when the parent re-renders.
-
-```csharp
-protected virtual bool ShouldUpdate()
-```
-
 ## Hooks
 
 - [`UseAnnounce`](../hooks/UseAnnounce.md)
 - [`UseBreakpoint`](../hooks/UseBreakpoint.md)
-- [`UseCallback`](../hooks/UseCallback.md)
 - [`UseClosingGuard`](../hooks/UseClosingGuard.md)
-- [`UseCollection`](../hooks/UseCollection.md)
 - [`UseColorScheme`](../hooks/UseColorScheme.md)
 - [`UseCommand`](../hooks/UseCommand.md)
-- [`UseContext`](../hooks/UseContext.md)
 - [`UseDataSource`](../hooks/UseDataSource.md)
 - [`UseDisplays`](../hooks/UseDisplays.md)
 - [`UseDpi`](../hooks/UseDpi.md)
-- [`UseEffect`](../hooks/UseEffect.md)
-- [`UseExternalStore`](../hooks/UseExternalStore.md)
 - [`UseHighContrast`](../hooks/UseHighContrast.md)
 - [`UseHighContrastScheme`](../hooks/UseHighContrastScheme.md)
 - [`UseInfiniteResource`](../hooks/UseInfiniteResource.md)
@@ -128,20 +115,13 @@ protected virtual bool ShouldUpdate()
 - [`UseIsActive`](../hooks/UseIsActive.md)
 - [`UseIsCovered`](../hooks/UseIsCovered.md)
 - [`UseIsDarkTheme`](../hooks/UseIsDarkTheme.md)
-- [`UseMemo`](../hooks/UseMemo.md)
 - [`UseMutation`](../hooks/UseMutation.md)
 - [`UseNavigation`](../hooks/UseNavigation.md)
 - [`UseNavigationLifecycle`](../hooks/UseNavigationLifecycle.md)
-- [`UseObservable`](../hooks/UseObservable.md)
-- [`UseObservableProperty`](../hooks/UseObservableProperty.md)
 - [`UseObservableTree`](../hooks/UseObservableTree.md)
 - [`UseOpenWindow`](../hooks/UseOpenWindow.md)
-- [`UsePersisted`](../hooks/UsePersisted.md)
 - [`UseReducedMotion`](../hooks/UseReducedMotion.md)
-- [`UseReducer`](../hooks/UseReducer.md)
-- [`UseRef`](../hooks/UseRef.md)
 - [`UseResource`](../hooks/UseResource.md)
-- [`UseState`](../hooks/UseState.md)
 - [`UseSystemBackButton`](../hooks/UseSystemBackButton.md)
 - [`UseTrayIcon`](../hooks/UseTrayIcon.md)
 - [`UseWindow`](../hooks/UseWindow.md)

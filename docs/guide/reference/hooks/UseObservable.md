@@ -6,7 +6,7 @@ Subscribes to an INotifyPropertyChanged source and re-renders when any property 
 public T UseObservable<T>(T source) where T : INotifyPropertyChanged
 ```
 
-Declared on [`RenderContext`](../components/RenderContext.md).
+Declared on [`RenderContext`](../components/RenderContext.md). Package: `Microsoft.UI.Reactor.Core`.
 
 **Learn more:** [Reactivity Model](../../reactivity-model.md), [Hooks](../../hooks.md)
 

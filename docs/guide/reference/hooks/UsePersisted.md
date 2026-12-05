@@ -7,7 +7,7 @@ public (T Value, Action<T> Set) UsePersisted<T>(string key, T initialValue)
 public (T Value, Action<T> Set) UsePersisted<T>(string key, T initialValue, PersistedScope scope)
 ```
 
-Declared on [`RenderContext`](../components/RenderContext.md).
+Declared on [`RenderContext`](../components/RenderContext.md). Package: `Microsoft.UI.Reactor.Core`.
 
 **Learn more:** [Persistence](../../persistence.md), [Hooks](../../hooks.md)
 
@@ -55,7 +55,7 @@ public (T Value, Action<T> Set) UsePersisted<T>(string key, T initialValue, Pers
 
 **Remarks**
 
-[`PersistedScope.Window`](../hosting/persistence.md#values) resolves to the [`ReactorWindow.PersistedScope`](../hosting/ReactorWindow.md#persistedscope) of the window whose host renders this component; content without an owning window (tray flyouts, `ReactorHostControl`, unit-test contexts) falls back to the process-wide scope. Two windows of the same component class therefore hold independent state under [`PersistedScope.Window`](../hosting/persistence.md#values). (spec 036 §3.4 / §4.4 — closes spec 033 §7.5.)
+[`PersistedScope.Window`](../hosting/persistence.md#values) resolves to the `ReactorWindow.PersistedScope` of the window whose host renders this component; content without an owning window (tray flyouts, `ReactorHostControl`, unit-test contexts) falls back to the process-wide scope. Two windows of the same component class therefore hold independent state under [`PersistedScope.Window`](../hosting/persistence.md#values). (spec 036 §3.4 / §4.4 — closes spec 033 §7.5.)
 
 ## Use from a class component
 

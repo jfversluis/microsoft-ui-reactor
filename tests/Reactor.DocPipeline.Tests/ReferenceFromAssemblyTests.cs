@@ -150,4 +150,28 @@ public sealed class ReferenceFromAssemblyTests
 
         Assert.False(Model.Value.TypesByDocId.ContainsKey("T:" + typeof(FixtureApi).Namespace + ".InternalFixture"));
     }
+
+    /// <summary>A C# 14 extension-block member is documented on its receiver as the instance
+    /// member a caller writes, under the doc ID the XML reader files its docs at; a classic
+    /// extension method stays on its declaring class.</summary>
+    [Fact]
+    public void ExtensionBlockMember_MovesToItsReceiver_AsAnInstanceMember()
+    {
+        var merged = ApiModel.Merge(new[] { Model.Value, new ApiModel(Array.Empty<ApiType>(), fromMetadata: true) });
+
+        var receiver = merged.TypesByDocId[DocIdOf<ExtensionReceiverFixture>()];
+        var measure = Assert.Single(receiver.Members, m => m.Name == "Measure");
+        Assert.Equal(DocIdOf<ExtensionReceiverFixture>().Replace("T:", "M:") + ".Measure(System.String)", measure.DocId);
+        Assert.Equal("public int Measure(string label)", measure.Signature);
+        Assert.Equal("Measure(string)", measure.ShortSignature);
+        Assert.False(measure.IsStatic);
+        Assert.False(measure.IsExtension);
+        Assert.Same(receiver, measure.DeclaringType);
+
+        var holder = merged.TypesByDocId["T:" + typeof(ExtensionBlockFixture).FullName];
+        Assert.DoesNotContain(holder.Members, m => m.Name == "Measure");
+        var classic = Assert.Single(holder.Members, m => m.Name == "Classic");
+        Assert.True(classic.IsExtension);
+    }
 }
+
