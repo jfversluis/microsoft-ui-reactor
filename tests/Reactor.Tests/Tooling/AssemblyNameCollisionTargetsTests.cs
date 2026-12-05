@@ -164,6 +164,7 @@ public sealed class ProjectNameRulesTests
     [Theory]
     [InlineData("Reactor", "Reactor.csproj")]
     [InlineData("Reactor.Advanced", "Reactor.Advanced.csproj")]
+    [InlineData("Reactor.Core", "Reactor.Core.csproj")]
     [InlineData("Reactor.Devtools", "Reactor.Devtools.csproj")]
     [InlineData("Reactor.Wrappers.Abstractions", "Reactor.Wrappers.Abstractions.csproj")]
     public void ShippedAssemblyName_IsReserved(string projectDir, string projectFile)

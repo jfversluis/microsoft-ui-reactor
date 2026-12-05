@@ -16,6 +16,7 @@ internal static class ProjectNameRules
     [
         "Microsoft.UI.Reactor",
         "Microsoft.UI.Reactor.Advanced",
+        "Microsoft.UI.Reactor.Core",
         "Microsoft.UI.Reactor.Devtools",
         "Reactor.Interop.WinForms",
         "Reactor.Wrappers.Abstractions",
