@@ -616,6 +616,9 @@ Conventions for contributors:
 
 ### Fixed
 
+- `mur --create` also refuses the project name `Microsoft.UI.Reactor.Core`, the shared core's assembly, which
+  would shadow it the same way as the other reserved names (issue #1664).
+
 - **MAUI renderer (spec 904 §4.16, §4.17).** A Shell's flyout presentation no longer reports MAUI's
   own opens and closes as the user's: those MAUI makes when Reactor changes the flyout behavior or the
   selection (a tab bar has no flyout), and those it forces at appear and at every page change under
