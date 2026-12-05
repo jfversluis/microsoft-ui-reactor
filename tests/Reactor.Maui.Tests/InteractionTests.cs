@@ -42,14 +42,16 @@ internal sealed class RecordingInteractionPort : InteractionPort
     /// </summary>
     public bool NativeEnds;
 
-    /// <summary>The views whose window the end-of-drag observer was ensured on (S6), and how many times.</summary>
+    /// <summary>
+    /// The views whose window the end-of-drag observer was ensured on (S6), when <see cref="RecordEnsures"/> (off by
+    /// default: the allocation bounds measure the renderer, not this port).
+    /// </summary>
     public HashSet<View> Ensured { get; } = new(ReferenceEqualityComparer.Instance);
-    public int EnsureCount;
+    public bool RecordEnsures;
 
     public override void EnsureDragObserver(View view)
     {
-        Ensured.Add(view);
-        EnsureCount++;
+        if (RecordEnsures) Ensured.Add(view);
     }
     public override void PrepareDragAndDrop(View view) => EnsureDragObserver(view);
     public object? VisitDropKey;
@@ -1538,7 +1540,9 @@ public sealed class InteractionTests : IDisposable
         }
         Mount(true);
         Mount(false);
-        var perRow = (Mount(true) - Mount(false)) / 50;
+        // The least of three pairs: amortized growth of shared tables (the state table holds other tests' views until a
+        // collection) lands on whichever mount crosses a boundary.
+        var perRow = Enumerable.Range(0, 3).Min(_ => (Mount(true) - Mount(false)) / 50);
         Assert.InRange(perRow, 0, 400);
     }
 
@@ -1711,6 +1715,7 @@ public sealed class InteractionTests : IDisposable
     public void TheEndOfDragObserver_IsEnsuredOnTheViewsCurrentWindow_AtApply_AtTheStart_AndAtAVisit()
     {
         // S6, ensure on use: besides the attach hooks, every use names the window the view is in now.
+        _port.RecordEnsures = true;
         var host = Controls().Render(VStack(Label("s").OnDragStart(() => new Card("x")), Label("t").OnDrop(_ => { })));
         var stack = (VerticalStackLayout)host.RootView!;
         var (source, target) = ((MauiLabel)stack[0], (MauiLabel)stack[1]);
