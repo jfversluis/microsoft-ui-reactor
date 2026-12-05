@@ -41,6 +41,17 @@ internal sealed class RecordingInteractionPort : InteractionPort
     /// source's session has no platform end (the drop side ends before the drag side's delegate is done with it).
     /// </summary>
     public bool NativeEnds;
+
+    /// <summary>The views whose window the end-of-drag observer was ensured on (S6), and how many times.</summary>
+    public HashSet<View> Ensured { get; } = new(ReferenceEqualityComparer.Instance);
+    public int EnsureCount;
+
+    public override void EnsureDragObserver(View view)
+    {
+        Ensured.Add(view);
+        EnsureCount++;
+    }
+    public override void PrepareDragAndDrop(View view) => EnsureDragObserver(view);
     public object? VisitDropKey;
     public object? VisitDragKey;
 
@@ -75,6 +86,10 @@ internal sealed class RecordingInteractionPort : InteractionPort
     public object? EndKey;
     public override object? DragStartKey(DragStartingEventArgs e) => StartKey;
     public override object? DragEndKey(DropCompletedEventArgs e) => EndKey;
+
+    /// <summary>Apple's refusal of a second lift (no drag items, MAUI's start not cancelled), counted.</summary>
+    public int Refused;
+    public override void RefuseDrag(DragStartingEventArgs e) => Refused++;
 
     public int Restricted;
     public override void RestrictDragToProcess(DragStartingEventArgs e) => Restricted++;
@@ -1307,10 +1322,10 @@ public sealed class InteractionTests : IDisposable
     }
 
     [Fact]
-    public void TwoOverlappingDragsOfOneSource_EachEndsByItsOwnCompletion_InAnyOrder()
+    public void ASecondLiftWhileTheFirstDragIsLive_IsCancelled_AndTheFirstEndsByItsOwnCompletion()
     {
-        // V3: UIKit allows simultaneous drags; a late completion ends its own session, not whichever is newest. MAUI's
-        // recognizer reports one completion per start (its _isDragActive), so the completions here are the native ones.
+        // S1: one live drag per source. UIKit's multi-touch second lift is refused at its start; the first is untouched
+        // (its end isn't synthesized) and ends by its own completion; then the source can be dragged again.
         var ended = new List<DragEndContext>();
         var (host, source, handler, _) = Leased(e => ended.Add(e));
         _port.StartKey = "first";
@@ -1318,31 +1333,63 @@ public sealed class InteractionTests : IDisposable
         _port.StartKey = "second";
         var second = Start(source);
         Assert.False(first.Cancel);
-        Assert.False(second.Cancel);
-        Assert.Equal(2, DragSessions.Active.Count);
-        Assert.Equal(2, DragSessions.LeaseOf(source)?.Count);
-        var firstSession = (DragSession)first.Data.Properties[DragSessions.PackageKey];
-        firstSession.Committed = DragOperations.Copy;
-
-        _port.EndKey = "second";
-        DragSessions.OnDropCompleted(source, new DropCompletedEventArgs());
-        host.Scheduler.Drain();
-        Assert.Equal([new DragEndContext(DragOperations.None, true)], ended);
-        Assert.Same(firstSession, Assert.Single(DragSessions.Active));
+        Assert.Equal(1, _port.Refused); // refused natively (Apple: no drag items), MAUI's start not cancelled…
+        Assert.False(second.Cancel);    // …so its recognizer still reports the first drag's completion
+        Assert.False(second.Data.Properties.ContainsKey(DragSessions.PackageKey));
+        var live = Assert.Single(DragSessions.Active);
+        Assert.Equal("first", live.NativeKey);
+        Assert.False(live.Terminated);
         Assert.Equal(1, DragSessions.LeaseOf(source)?.Count);
 
-        _port.EndKey = "second"; // a late, repeated completion of the ended drag latches nothing
+        _port.EndKey = "second"; // a completion naming another drag latches nothing
         DragSessions.OnDropCompleted(source, new DropCompletedEventArgs());
         host.Scheduler.Drain();
-        Assert.Single(ended);
-
+        Assert.Empty(ended);
         _port.EndKey = "first";
-        DragSessions.OnDropCompleted(source, new DropCompletedEventArgs());
+        Complete(source);
         host.Scheduler.Drain();
-        Assert.Equal(new DragEndContext(DragOperations.Copy, false), ended[1]);
+        Assert.Equal([new DragEndContext(DragOperations.None, true)], ended);
         Assert.Empty(DragSessions.Active);
         Assert.Null(DragSessions.LeaseOf(source));
+
+        _port.StartKey = "third";
+        Assert.False(Start(source).Cancel); // the source is free again
         Assert.Same(source, handler.VirtualView);
+    }
+
+    [Fact]
+    public void ATargetWithALiveVisit_RefusesAnotherDrag_AndTheFirstDragsDropLands_LeavingTheOtherUntouched()
+    {
+        // S1: Over(A), Over(B), Drop(A) lands A; B is refused with no callback and never touches A's visit; B's drop
+        // after A's visit ended starts nothing either (it never had a visit).
+        var calls = new List<string>();
+        var host = Controls().Render(VStack(
+            Label("a").OnDragStart(() => new Card("A")),
+            Label("b").OnDragStart(() => new Card("B")),
+            Label("t").OnDragEnter(a => calls.Add($"enter {Payload(a)}")).OnDragOver(a => calls.Add($"over {Payload(a)}"))
+                .OnDrop(a => calls.Add($"drop {Payload(a)}"))));
+        static string Payload(DragTargetArgs a) => a.Data.TryGetTypedPayload<Card>(out var c) ? c.Name : "?";
+        var stack = (VerticalStackLayout)host.RootView!;
+        var (a, b, target) = ((MauiLabel)stack[0], (MauiLabel)stack[1], (MauiLabel)stack[2]);
+        var startA = Start(a);
+        var startB = Start(b);
+        var drop = One<DropGestureRecognizer>(target);
+        drop.SendDragOver(new DragEventArgs(startA.Data));
+        var overB = new DragEventArgs(startB.Data);
+        drop.SendDragOver(overB);
+        Assert.Equal(DataPackageOperation.None, overB.AcceptedOperation);
+        Assert.Equal(["enter A", "over A"], calls);
+        Assert.Same(startA.Data.Properties[DragSessions.PackageKey], Interaction.StateOf(target)!.Visit?.Session);
+
+        drop.SendDrop(new DropEventArgs(startB.Data.View)); // B's drop while A's visit is live: nothing
+        Assert.Equal(["enter A", "over A"], calls);
+        Assert.NotNull(Interaction.StateOf(target)!.Visit);
+        drop.SendDrop(new DropEventArgs(startA.Data.View));
+        Assert.Equal(["enter A", "over A", "drop A"], calls);
+        Assert.Null(Interaction.StateOf(target)!.Visit);
+        var sessionA = (DragSession)startA.Data.Properties[DragSessions.PackageKey];
+        Assert.NotEqual(DragOperations.None, sessionA.Committed);
+        Assert.Equal(DragOperations.None, ((DragSession)startB.Data.Properties[DragSessions.PackageKey]).Committed);
     }
 
     [Theory]
@@ -1544,6 +1591,140 @@ public sealed class InteractionTests : IDisposable
         host.Render(VStack(Label("a")));
         Assert.False(_port.Focusable[label]);
         Assert.Empty(label.GestureRecognizers.OfType<TapGestureRecognizer>());
+    }
+
+    [Fact]
+    public void ATapRemovedBeforeItsNativesBirth_DisposesItsWatcher_AndALateBirthRecordsNothing()
+    {
+        // S7: the record (and its watcher) is the tap's before the watcher is installed.
+        _port.WaitsForNativeBirth = true;
+        var host = Controls().Render(VStack(Label("a").OnTap(() => { })));
+        var label = First(host);
+        var born = _port.Births[label];
+        host.Render(VStack(Label("a")));
+        host.Scheduler.Drain();
+        Assert.False(_port.Births.ContainsKey(label)); // the watcher went with the tap
+        born(true); // a birth the disposed watcher would have reported
+        var state = Interaction.StateOf(label)!;
+        Assert.False(state.FocusableRecorded);
+        Assert.Null(state.FocusableFor);
+        Assert.Empty(label.GestureRecognizers.OfType<TapGestureRecognizer>());
+        Assert.False(_port.Focusable.ContainsKey(label)); // nothing written back for a tap that was never added
+    }
+
+    // ── Verification round 2 (S2, S3, S5, S6) ──────────────────────────────
+
+    private sealed class FakeNative;
+
+    [Fact]
+    public void ANativeIdentity_MatchesOnlyItsOwnObject_NotAnotherAtTheSameHandle_AndIsDroppedAtTheTerminal()
+    {
+        // S2: identities hold the native object and compare by it, never by the handle (which the platform reuses once
+        // the object is freed); a session's identity is let go at its terminal.
+        _port.NativeEnds = true;
+        var ended = new List<DragEndContext>();
+        var (host, source, _, _) = Leased(ended.Add);
+        var first = new FakeNative();
+        _port.StartKey = new NativeIdentity(first, 0x42);
+        Start(source);
+        var session = Assert.Single(DragSessions.Active);
+        _port.EndKey = new NativeIdentity(new FakeNative(), 0x42); // another object at the same address
+        DragSessions.OnDropCompleted(source, new DropCompletedEventArgs());
+        host.Scheduler.Drain();
+        Assert.Empty(ended);
+        Assert.False(session.Terminated);
+
+        var target = (MauiLabel)((VerticalStackLayout)host.RootView!)[1];
+        host.Render(VStack(VStack(Label("source").OnDragStart(() => new Card("x"), onEnd: ended.Add)), Label("other").OnDragOver(a => a.AcceptedOperation = DragOperations.None)));
+        (_port.VisitDropKey, _port.VisitDragKey) = (new NativeIdentity(new FakeNative(), 0x77), null);
+        var visitKey = (NativeIdentity)_port.VisitDropKey!;
+        One<DropGestureRecognizer>(target).SendDragOver(new DragEventArgs(new DataPackage { Text = "plain" }));
+        NativeDragEnds.End(new NativeIdentity(new FakeNative(), 0x77), null); // same handle, another object
+        host.Scheduler.Drain();
+        Assert.NotNull(Interaction.StateOf(target)!.Visit);
+        NativeDragEnds.End(new NativeIdentity(visitKey.Native, 0x77), null);
+        host.Scheduler.Drain();
+        Assert.Null(Interaction.StateOf(target)!.Visit);
+
+        _port.EndKey = new NativeIdentity(first, 0x42);
+        Complete(source);
+        host.Scheduler.Drain();
+        Assert.Single(ended);
+        Assert.Null(session.NativeKey);
+    }
+
+    [Fact]
+    public void AHandlerReplacedByTheSourcesOwnGetData_CancelsTheStart()
+    {
+        // S3: before the session is published the start is the native's too: the full owner, handler included.
+        var replace = false;
+        MauiLabel? source = null;
+        var host = Controls().Render(VStack(Label("s").OnDragStart(() =>
+        {
+            if (replace) source!.Handler = new StubViewHandler();
+            return new Card("x");
+        }), Label("other")));
+        source = First(host);
+        source.Handler = new StubViewHandler();
+        var control = Start(source);
+        Assert.False(control.Cancel); // positive control: the same start, no replacement
+        Complete(source);
+        host.Scheduler.Drain();
+
+        replace = true;
+        var start = Start(source);
+        Assert.True(start.Cancel);
+        Assert.Empty(DragSessions.Active);
+        Assert.Null(DragSessions.LeaseOf(source));
+        Assert.False(start.Data.Properties.ContainsKey(DragSessions.PackageKey));
+    }
+
+    [Fact]
+    public void AReactorSessionsVisit_EndsAtTheWindowsEndOfItsDrag_WhileTheSessionRuns_AndLeavesItsList()
+    {
+        // S5: a Reactor-backed visit registers for the platform's end of its drag too, independently of its source; an
+        // ended visit (that end, or a leave) leaves the session's list.
+        _port.NativeEnds = true;
+        var host = Controls().Render(VStack(Label("s").OnDragStart(() => new Card("x")), Label("t").OnDrop(_ => { }), Label("u").OnDrop(_ => { })));
+        var stack = (VerticalStackLayout)host.RootView!;
+        var (source, t, u) = ((MauiLabel)stack[0], (MauiLabel)stack[1], (MauiLabel)stack[2]);
+        var start = Start(source);
+        var session = (DragSession)start.Data.Properties[DragSessions.PackageKey];
+        var key = new NativeIdentity(new FakeNative(), 1);
+        (_port.VisitDropKey, _port.VisitDragKey) = (key, null);
+        One<DropGestureRecognizer>(t).SendDragOver(new DragEventArgs(start.Data));
+        Assert.NotNull(DragSessions.LeaseOf(t));
+        NativeDragEnds.End(key, null);
+        host.Scheduler.Drain();
+        Assert.Null(Interaction.StateOf(t)!.Visit);
+        Assert.Null(DragSessions.LeaseOf(t));
+        Assert.DoesNotContain(Interaction.StateOf(t)!, session.Visited);
+        Assert.Same(session, Assert.Single(DragSessions.Active)); // the source's session is the platform's to end
+
+        One<DropGestureRecognizer>(u).SendDragOver(new DragEventArgs(start.Data));
+        Assert.Contains(Interaction.StateOf(u)!, session.Visited);
+        One<DropGestureRecognizer>(u).SendDragLeave(new DragEventArgs(start.Data));
+        Assert.Empty(session.Visited);
+    }
+
+    [Fact]
+    public void TheEndOfDragObserver_IsEnsuredOnTheViewsCurrentWindow_AtApply_AtTheStart_AndAtAVisit()
+    {
+        // S6, ensure on use: besides the attach hooks, every use names the window the view is in now.
+        var host = Controls().Render(VStack(Label("s").OnDragStart(() => new Card("x")), Label("t").OnDrop(_ => { })));
+        var stack = (VerticalStackLayout)host.RootView!;
+        var (source, target) = ((MauiLabel)stack[0], (MauiLabel)stack[1]);
+        Assert.Contains(source, _port.Ensured);
+        Assert.Contains(target, _port.Ensured);
+        _port.Ensured.Clear();
+        host.Render(VStack(Label("s").OnDragStart(() => new Card("x")), Label("t").OnDrop(_ => { })));
+        Assert.Contains(target, _port.Ensured); // an update applies it again
+        _port.Ensured.Clear();
+        var start = Start(source);
+        Assert.Contains(source, _port.Ensured);
+        Assert.DoesNotContain(target, _port.Ensured);
+        One<DropGestureRecognizer>(target).SendDragOver(new DragEventArgs(start.Data));
+        Assert.Contains(target, _port.Ensured);
     }
 }
 

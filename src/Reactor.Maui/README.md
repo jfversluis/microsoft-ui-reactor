@@ -1111,16 +1111,19 @@ Cart(order)
   reports the operation a drop committed, or `None` and cancelled; it isn't called when the source element is
   unmounted, or its cell rebound to another item, before the end, so clean up a move in the target's `.OnDrop`. A
   source's view stays connected until the platform ends its drag, and a target's while a drag is over it, even when
-  they are removed mid-drag. A source can be dragged again while an earlier drag of it is still running (UIKit allows
-  simultaneous drags); a completion ends its own drag only. MAUI's Apple delegate reports no end for a drop a target
-  rejected when no Reactor drag is involved (a plain-MAUI source), so Reactor watches UIKit's own end of each drag through
-  one observing drop interaction on every window that has a Reactor drag source or drop target, and releases such a
-  target there. It never takes a drop: it accepts a drag only where the drag first crosses an area no drop target covers
-  (usually at the lift) and declines it from then on, so drops onto native text fields and empty space land as without
-  it. On Apple a source waits for MAUI's own completion (UIKit is still using it after the window hears the end), so a
-  source stays connected after a drag MAUI never ends: a second drag of one source started before the first ended
-  (MAUI reports one end per source), or a copy onto a native text field. So does a target whose drag starts on a drop
-  target and never leaves drop targets (spec 072 §3.8.10). On iOS, changing a hovered target's container mid-drag (adding or removing a background,
+  they are removed mid-drag. **One drag at a time per view:** while a source's drag runs, a second
+  lift of it (UIKit's multi-touch) is refused; while a target has a drag over it, another drag over it is refused with
+  no callback and leaves the first alone, and a drop ends only its own drag's visit. Concurrent drags from or onto one
+  view aren't supported (Android allows one drag at a time anyway). MAUI's Apple delegate reports no end for a drop a
+  target rejected, so Reactor watches UIKit's own end of each drag through one observing drop interaction on every
+  window that has a Reactor drag source or drop target, and releases the target there. It never takes a drop: it
+  accepts a drag only where the drag first crosses a plain area (no drop interaction or text input under it, usually
+  at the lift) and declines it from then on, so drops onto native text fields and empty space land as without it. A
+  drag that never crosses a plain area (lifted from a drop target straight onto others) isn't observed: its targets rely
+  on MAUI's leave and drop and its session's completion. On Apple a source waits for MAUI's own completion (UIKit is
+  still using it when the window hears the end): if the platform never reports a drag's end, its source stays
+  connected and refuses further drags, and a target whose visit's end is never reported stays held and refuses other
+  drags (spec 072 §3.8.10, §3.8.11). On iOS, changing a hovered target's container mid-drag (adding or removing a background,
   shadow or clip on it) crashes MAUI's drop delegate: change the look from state after the drop, not during the hover.
   A render your callback runs synchronously applies its gesture-recognizer changes after the platform's dispatch.
 - **Lists:** in a `CollectionView` with `ReuseItemTrees`, a gesture or drop that began on one item never reaches the

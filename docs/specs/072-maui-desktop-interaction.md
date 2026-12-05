@@ -1363,6 +1363,26 @@ The first full iPhone run (`de128172`) crashed in `Interaction_DragDrop_Lease` (
 `Inclusion_Readback_Interaction` takes about 86.8 s here (98.7 s before it skipped the base variant's plain-label
 sections, §3.8.8).
 
+#### 3.8.11 Verification round 2 (`6b067c18`)
+
+Both families re-reviewed; V1 (the rebind), V2, V5 and V7 were confirmed. The rest, with a contract simplified at the
+root (decided):
+
+| Finding | Fix | Test (mutant) |
+|---|---|---|
+| **S1** overlapping drags (gpt high: `Over(A)`, `Over(B)`, `Drop(A)` let B end A's visit; V3's per-source session lists) | **One live drag per source and per target, on every platform** — a deliberate contract (README): concurrent multi-touch drags from or onto one view aren't supported. A source with a live session refuses a second lift; the first is left alone (its end isn't synthesized). A target with a live visit refuses another drag's over (`None`, no callback) without touching the visit. A drop ends only its own drag's visit: its Reactor session, and on Apple its native drop session (`DropVisit.NativeKey`; a drop carries a `DataPackageView`, not the visit's package), checked before `EndVisit`. **Found:** MAUI's `SendDragStarting` clears the recognizer's active flag and sets it only for a start that isn't cancelled, so cancelling the second lift made MAUI swallow the **first** drag's completion. `InteractionPort.RefuseDrag` refuses natively without cancelling: Apple, no drag items (`SetDragItems([])`, UIKit begins no drag); elsewhere a cancel (Android routes every touch to a running drag: a source can't be lifted again) | `ASecondLiftWhileTheFirstDragIsLive…` (S1-a, S1-b); `ATargetWithALiveVisit…` (S1-c, S1-d) |
+| **S2** native identity by handle (reused once the object is freed) | `NativeIdentity` holds the native object (Apple: its managed peer, `Runtime.GetNSObject`, the same peer for the same live object) and compares by it, never by the handle; a session's is dropped at its terminal, a visit's with the visit, a registration's when it runs or is disposed; the observer's accepted set holds identities until the end | `ANativeIdentity_MatchesOnlyItsOwnObject…` (S2-a: by handle; S2-b: kept after the terminal) |
+| **S3** a handler replaced inside `GetData` | Until the session is published, the start compares the full `InteractionOwner` it began with (handler, container, native); after it, session-level comparisons stay node and rebinds | `AHandlerReplacedByTheSourcesOwnGetData…` with its positive control (S3) |
+| **S4** accept-once routing | The observer declines an ask while the view under the drag, up to the window, has a drop interaction of its own or is a native text input (`UITextField`, `UITextView`, `IUITextInput`; private interaction classes resolved through their peers), and accepts the first ask over a plain area. A drag that never crosses a plain area isn't observed; its Reactor targets rely on MAUI's leave, drop and the session's completion (README) | device `Interaction_DragDrop_WindowObserver`: a plain source with its own drop interaction, straight into an Entry and an Editor below it (the same with and without the observer), and to the rejecting target (released with the observer: accepted where the drag first crossed a plain area) |
+| **S5** Reactor-backed visits | Every visit registers for the platform's end of its drag, independently of its source; an ended visit leaves its session's list | `AReactorSessionsVisit…` (S5-a, S5-b) |
+| **S6** Apple window transfer | Ensure on use: `EnsureDragObserver` at the start, at a visit's beginning and at every apply of a drag source or drop target (besides the attach hooks); Android's root tracker likewise. Not drivable on device (one window on iPhone and iPad; no drag driver on Mac Catalyst): headless | `TheEndOfDragObserver_IsEnsured…` (S6-a, S6-b, S6-c) |
+| **S7** the tap's birth watcher | The record is the tap's before the watcher is installed; a birth records only for the tap that holds it and is still the view's; the tap's removal disposes its watcher | `ATapRemovedBeforeItsNativesBirth…` (S7-a, S7-b) |
+
+**What this contract costs** (README): on Apple, a source whose drag's end the platform never reports refuses further
+drags, and a target whose visit's end is never reported (a drag that never crosses a plain area, rejected over it by a
+plain-MAUI source) refuses other drags. Both were bounded retention before; neither is reachable from a Reactor source
+in process (its empty item provider makes a native text field refuse, so MAUI reports the cancel).
+
 ## 4. 4e-2: context menus, MenuBar, tooltips, accelerators, keyboard navigation
 
 > **OPEN.** This section is revision 0's 4e-2 design. The reviews' blockers G–K (R7–R11) revise it: their direction is

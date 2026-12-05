@@ -125,7 +125,9 @@ internal static class Interaction
         public View? Target;
         /// <summary>A drag from outside the process (or from no MAUI source): refused natively, never called back.</summary>
         public bool Foreign;
-        /// <summary>The platform's own end of the drag for a visit no Reactor session ends (Android's window), disposed at its end.</summary>
+        /// <summary>The platform's drop session (Apple), held until the visit ends (S2): a drop is matched with it (S1).</summary>
+        public object? NativeKey;
+        /// <summary>The platform's own end of the drag (the window's observer), disposed at the visit's end (S5).</summary>
         public IDisposable? EndObserver;
         public DragData? Data;
         public bool Stale;
@@ -258,7 +260,6 @@ internal static class Interaction
                 drag.DropCompleted += static (s, e) => DragSessions.OnDropCompleted(ViewOf(s), e);
                 state.Drag = drag;
                 AddRecognizer(node, view, drag);
-                port.PrepareDragAndDrop(view);
             }
         }
         else if (state.Drag is not null)
@@ -280,7 +281,6 @@ internal static class Interaction
             drop.Drop += static (s, e) => DragSessions.OnDrop(ViewOf(s), e);
             state.Drop = drop;
             AddRecognizer(node, view, drop);
-            port.PrepareDragAndDrop(view);
         }
         else if (n.DropTarget is null && state.Drop is not null)
         {
@@ -288,7 +288,9 @@ internal static class Interaction
             state.Drop = null;
             DragSessions.EndVisit(state);
         }
-
+        // S6, ensure on use: every apply of a drag source or drop target installs the end-of-drag observer on the window
+        // the view is in now (the attach hooks are installed once, here too).
+        if (n.DragSource is not null || n.DropTarget is not null) port.PrepareDragAndDrop(view);
     }
 
     /// <summary>
@@ -335,8 +337,10 @@ internal static class Interaction
     {
         state.FocusableWatch?.Dispose();
         state.FocusableWatch = null;
-        if (state.FocusableRecorded) state.FocusableFor = tap;
-        else if (port.ReadFocusable(view) is { } focusable) Record(state, tap, focusable);
+        // S7: the record (and its watcher) is this tap's before anything is installed, so the tap's removal disposes
+        // the watcher and a replaced tap's birth records nothing.
+        state.FocusableFor = tap;
+        if (!state.FocusableRecorded && port.ReadFocusable(view) is { } focusable) Record(state, tap, focusable);
         if (!state.FocusableRecorded && port.WatchNativeBirth(view, born => OnNativeBirth(view, state, tap, born)) is { } watch)
         {
             state.FocusableWatch = watch;
@@ -347,6 +351,8 @@ internal static class Interaction
 
     private static void OnNativeBirth(View view, State state, TapGestureRecognizer tap, bool focusable)
     {
+        // S7: only the tap that holds the record records, and only while it is the view's tap.
+        if (!ReferenceEquals(state.FocusableFor, tap) || !ReferenceEquals(state.Tap, tap)) return;
         state.FocusableWatch?.Dispose();
         state.FocusableWatch = null;
         Record(state, tap, focusable);

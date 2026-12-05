@@ -80,11 +80,23 @@ internal class InteractionPort
     /// </summary>
     public virtual bool IsForeignDrag(DragEventArgs e) => e.Data is null;
 
+    /// <summary>
+    /// Refuses a second lift of a source whose drag is live (S1) without disturbing the first: MAUI's recognizer forgets a
+    /// running drag when a start is cancelled (<c>SendDragStarting</c> clears its active flag and sets it only for a
+    /// start that isn't), so the first drag's completion would never be reported. Apple: the start goes on with no drag
+    /// items, so UIKit begins no drag. Elsewhere a cancel (Android has one drag system-wide: a source can't be lifted
+    /// again while it runs).
+    /// </summary>
+    public virtual void RefuseDrag(DragStartingEventArgs e) => e.Cancel = true;
+
     /// <summary>The platform's identity of a starting drag (Apple: the native drag session), or <see langword="null"/>.</summary>
     public virtual object? DragStartKey(DragStartingEventArgs e) => null;
 
     /// <summary>The platform's identity of the drag a completion ends (Apple: its native drag session), or <see langword="null"/>.</summary>
     public virtual object? DragEndKey(DropCompletedEventArgs e) => null;
+
+    /// <summary>The platform's drop session of a drop (Apple), matched with the visit's (S1); <see langword="null"/> elsewhere.</summary>
+    public virtual object? PlatformDropKey(DropEventArgs e) => null;
 
     /// <summary>The platform's drop session, as a visit's key when MAUI passes no package (Apple).</summary>
     public virtual object? PlatformDragKey(DragEventArgs e) => null;
@@ -103,6 +115,12 @@ internal class InteractionPort
     /// attached to, before any drag starts, and again on every attach (a view moved to another window, or a new native).
     /// </summary>
     public virtual void PrepareDragAndDrop(View view) { }
+
+    /// <summary>
+    /// Makes sure the window the view is in now has the end-of-drag observer (S6, "ensure on use"): called as a drag
+    /// starts, as a visit begins and whenever a drag source or drop target is applied, besides the attach hooks.
+    /// </summary>
+    public virtual void EnsureDragObserver(View view) { }
 
     /// <summary>Test seam: whether the window the view is attached to has the end-of-drag observer, else <see langword="null"/>.</summary>
     internal virtual bool? HasRootDragTracker(View view) => null;
@@ -161,34 +179,49 @@ internal class InteractionPort
         public override void RestrictDragToProcess(DragStartingEventArgs e) =>
             e.PlatformArgs?.SetItemProvider(new Foundation.NSItemProvider());
 
-        public override object? DragStartKey(DragStartingEventArgs e) =>
-            e.PlatformArgs?.DragSession is ObjCRuntime.INativeObject session ? session.Handle : null;
+        /// <summary>
+        /// S2: a native session's identity holds its managed peer, so the object (and its handle) lives as long as the
+        /// identity is kept; the runtime returns the same peer for the same live object, so identities compare by it.
+        /// </summary>
+        private static NativeIdentity? Identity(object? native) =>
+            native is ObjCRuntime.INativeObject { Handle: var handle } && handle != ObjCRuntime.NativeHandle.Zero
+                && ObjCRuntime.Runtime.GetNSObject(handle) is { } peer ? new NativeIdentity(peer, (nint)handle) : null;
+
+        public override object? DragStartKey(DragStartingEventArgs e) => Identity(e.PlatformArgs?.DragSession);
+
+        public override void RefuseDrag(DragStartingEventArgs e)
+        {
+            if (e.PlatformArgs is { } platform) platform.SetDragItems([]);
+            else e.Cancel = true;
+        }
 
         public override object? DragEndKey(DropCompletedEventArgs e) =>
-            (e.PlatformArgs?.DragSession ?? e.PlatformArgs?.DropSession?.LocalDragSession) is ObjCRuntime.INativeObject session ? session.Handle : null;
+            Identity(e.PlatformArgs?.DragSession ?? e.PlatformArgs?.DropSession?.LocalDragSession);
 
-        public override object? PlatformDragKey(DragEventArgs e) =>
-            e.PlatformArgs?.DropSession is ObjCRuntime.INativeObject session ? session.Handle : null;
+        public override object? PlatformDragKey(DragEventArgs e) => Identity(e.PlatformArgs?.DropSession);
+
+        public override object? PlatformDropKey(DropEventArgs e) => Identity(e.PlatformArgs?.DropSession);
 
         public override IDisposable? ObserveVisitEnd(View target, DragEventArgs e, Action ended)
         {
             WindowDropObserver.Ensure(Outer(target)?.Window);
             // The drop session, and the drag it carries (an in-process drag's), whichever the window's end names.
             var drop = e.PlatformArgs?.DropSession;
-            return NativeDragEnds.Register(drop is ObjCRuntime.INativeObject d ? d.Handle : null,
-                drop?.LocalDragSession is ObjCRuntime.INativeObject local ? local.Handle : null, ended);
+            return NativeDragEnds.Register(Identity(drop), Identity(drop?.LocalDragSession), ended);
         }
+
+        public override void EnsureDragObserver(View view) => WindowDropObserver.Ensure(Outer(view)?.Window);
 
         private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<View, object> Prepared = new();
 
         public override void PrepareDragAndDrop(View view)
         {
+            EnsureDragObserver(view);
             if (Prepared.TryGetValue(view, out _)) return;
             Prepared.Add(view, new object());
             // Every native the view gets, in every window it is loaded into (Loaded follows the native's window).
             view.HandlerChanged += static (s, _) => WindowDropObserver.Ensure(Outer((View)s!)?.Window);
             view.Loaded += static (s, _) => WindowDropObserver.Ensure(Outer((View)s!)?.Window);
-            WindowDropObserver.Ensure(Outer(view)?.Window);
         }
 
         internal override bool? HasRootDragTracker(View view) =>
@@ -208,8 +241,11 @@ internal class InteractionPort
         /// end of every session that entered it (I11). It accepts only a session's first ask, so it is entered (where the
         /// drag first crosses an area no other drop interaction covers, typically at the lift) and told the end, then
         /// declines every later ask: an interaction on every view's ancestor that kept accepting is asked again when UIKit
-        /// re-routes a drop over a default-height text field, takes it and cancels it (I12: an Entry's drop lost). While it
-        /// is the destination it proposes <c>Cancel</c>, as no target would,
+        /// re-routes a drop over a default-height text field, takes it and cancels it (I12: an Entry's drop lost). It also
+        /// declines an ask while the drag is over a view with a drop interaction of its own or a native text input (S4):
+        /// there it would stand in for UIKit's own routing; a session that never crosses a plain area isn't observed, and
+        /// Reactor targets fall back to MAUI's leave, drop and the session's completion. While it is the destination it
+        /// proposes <c>Cancel</c>, as no target would,
         /// and it never performs a drop. One per window. Its ends release drop targets' visits only: a source's session waits
         /// for MAUI's completion, which follows the drag side's <c>willEndWithOperation</c> (the drop side ends first).
         /// </summary>
@@ -220,8 +256,8 @@ internal class InteractionPort
 
             internal static bool Enabled = true;
 
-            // The drop sessions this window's observer has accepted, until their end.
-            private readonly HashSet<nint> _accepted = [];
+            // The drop sessions this window's observer has accepted, held (S2) until their end.
+            private readonly HashSet<NativeIdentity> _accepted = [];
 
             private sealed class Installed(WindowDropObserver observer, UIKit.UIDropInteraction interaction)
             {
@@ -253,16 +289,38 @@ internal class InteractionPort
                 s_installed.Clear();
             }
 
-            public override bool CanHandleSession(UIKit.UIDropInteraction interaction, UIKit.IUIDropSession session) =>
-                _accepted.Add(session.Handle);
+            public override bool CanHandleSession(UIKit.UIDropInteraction interaction, UIKit.IUIDropSession session)
+            {
+                if (Identity(session) is not { } identity || _accepted.Contains(identity)) return false;
+                if (interaction.View is not UIKit.UIView window || !PlainAt(window, session.LocationInView(window), interaction)) return false;
+                return _accepted.Add(identity);
+            }
+
+            /// <summary>
+            /// S4: no view under the drag, up to the window, has a drop interaction of its own or is a native text input;
+            /// there the observer accepting changes nothing UIKit would route.
+            /// </summary>
+            private static bool PlainAt(UIKit.UIView window, CoreGraphics.CGPoint location, UIKit.UIDropInteraction own)
+            {
+                for (var view = window.HitTest(location, null); view is not null && !ReferenceEquals(view, window); view = view.Superview)
+                {
+                    if (view is UIKit.UITextField or UIKit.UITextView or UIKit.IUITextInput) return false;
+                    // Interactions of private classes come back as protocol wrappers: their peers name the bound class.
+                    foreach (var other in view.Interactions)
+                        if (other is ObjCRuntime.INativeObject { Handle: var handle } && handle != own.Handle
+                            && ObjCRuntime.Runtime.GetNSObject(handle) is UIKit.UIDropInteraction) return false;
+                }
+                return true;
+            }
 
             public override UIKit.UIDropProposal SessionDidUpdate(UIKit.UIDropInteraction interaction, UIKit.IUIDropSession session) =>
                 new(UIKit.UIDropOperation.Cancel);
 
             public override void SessionDidEnd(UIKit.UIDropInteraction interaction, UIKit.IUIDropSession session)
             {
-                _accepted.Remove(session.Handle);
-                NativeDragEnds.End(session.Handle, session.LocalDragSession is ObjCRuntime.INativeObject local ? local.Handle : null);
+                var identity = Identity(session);
+                if (identity is not null) _accepted.Remove(identity);
+                NativeDragEnds.End(identity, Identity(session.LocalDragSession));
             }
         }
 
@@ -320,10 +378,13 @@ internal class InteractionPort
 
         public override bool IsForeignDrag(DragEventArgs e) => e.Data is null || e.PlatformArgs?.DragEvent?.LocalState is null;
 
+        public override void EnsureDragObserver(View view) => RootDragTracker.For(WindowRoot(Outer(view)));
+
         private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<View, object> Prepared = new();
 
         public override void PrepareDragAndDrop(View target)
         {
+            EnsureDragObserver(target);
             if (Prepared.TryGetValue(target, out _)) return;
             Prepared.Add(target, new object());
             // Every native the view gets, on every attach: the window it is attached to has the tracker.
@@ -448,6 +509,24 @@ internal class InteractionPort
         }
     }
 #endif
+}
+
+/// <summary>
+/// A platform object's identity (spec 072 §3.8.11, S2): it holds the object itself, strongly, for as long as the identity
+/// is kept (a session's key until its terminal, a visit's until it ends, a registration until it runs), so the object
+/// can't be freed and its handle reused by another while anything compares with it. Identities are equal when they hold
+/// the same object; the handle is for diagnostics only and is never compared.
+/// </summary>
+internal sealed class NativeIdentity(object native, nint handle)
+{
+    public object Native { get; } = native;
+    public nint Handle { get; } = handle;
+
+    public override bool Equals(object? obj) => obj is NativeIdentity other && ReferenceEquals(Native, other.Native);
+
+    public override int GetHashCode() => System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(Native);
+
+    public override string ToString() => $"native 0x{Handle:x}";
 }
 
 /// <summary>

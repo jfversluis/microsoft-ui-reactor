@@ -35,9 +35,9 @@ internal sealed class DragSession
     public bool InactivityReported;
 
     /// <summary>
-    /// The platform's identity of this drag (Apple: the native drag session), which its completion carries: a source can
-    /// have more than one drag at once (UIKit allows simultaneous drags), and a late completion ends its own.
-    /// <see langword="null"/> where the platform has one drag at a time (Android) or none (headless).
+    /// The platform's identity of this drag (Apple: a <see cref="NativeIdentity"/> holding the native drag session until
+    /// the terminal, S2), which its completion carries, so a late completion of an ended drag latches nothing.
+    /// <see langword="null"/> where the platform names none (Android, one drag at a time).
     /// </summary>
     public object? NativeKey;
 }
@@ -100,6 +100,7 @@ internal static class DragSessions
     {
         if (target.Visit is not { } visit) return;
         target.Visit = null;
+        visit.Session?.Visited.Remove(target); // S5: an ended visit leaves its session's list
         visit.EndObserver?.Dispose();
         visit.EndObserver = null;
         if (visit.Target is { } view)
@@ -147,7 +148,17 @@ internal static class DragSessions
         // (a recycled cell bound to another item) cancels the start.
         var drag = state.Drag;
         var owner = SessionOwner.Of(node);
-        if (owner is null || !IsCurrent(node, view, state, drag, owner.Value, out var config))
+        // S3: until the session is published the start is the native's too: a callback that replaces the handler (or
+        // its native) cancels it. After the start, a session is the element's (SessionOwner).
+        var starting = InteractionOwner.Of(node, view);
+        // S1: one live drag per source. A second lift while the first runs (UIKit's multi-touch) is refused, and the
+        // first is left alone: its end is the platform's to report (and MAUI's, which a plain cancel would lose).
+        if (HasLiveSession(state))
+        {
+            InteractionPort.Current.RefuseDrag(e);
+            return;
+        }
+        if (owner is null || starting is null || !IsCurrent(node, view, state, drag, owner.Value, starting.Value, out var config))
         {
             e.Cancel = true;
             return;
@@ -157,14 +168,14 @@ internal static class DragSessions
         try
         {
             // Everything user-supplied runs here, before anything is published: the gate, the payload and its providers.
-            if (config.CanDrag is { } canDrag && (!canDrag() || !IsCurrent(node, view, state, drag, owner.Value, out config)))
+            if (config.CanDrag is { } canDrag && (!canDrag() || !IsCurrent(node, view, state, drag, owner.Value, starting.Value, out config)))
             {
                 e.Cancel = true;
                 return;
             }
             data = config.GetData().Resolved();
             text = data.TryGetText(out var resolved) ? resolved : null;
-            if (!IsCurrent(node, view, state, drag, owner.Value, out config))
+            if (!IsCurrent(node, view, state, drag, owner.Value, starting.Value, out config))
             {
                 e.Cancel = true;
                 return;
@@ -178,6 +189,8 @@ internal static class DragSessions
         }
 
         var port = InteractionPort.Current;
+        // S6: the window the source is in now has the end-of-drag observer (a view moved between windows).
+        port.EnsureDragObserver(view);
         var session = new DragSession
         {
             Source = view,
@@ -204,11 +217,23 @@ internal static class DragSessions
         port.Delay(InactivityLimit, () => CheckInactivity(session));
     }
 
-    /// <summary>The source is still this element's, with its recognizer, its drag source set and no removal pending.</summary>
-    private static bool IsCurrent(Node node, View view, Interaction.State state, DragGestureRecognizer? drag, SessionOwner owner, out DragSourceConfig config)
+    /// <summary>A drag of this source whose platform end hasn't come (S1).</summary>
+    private static bool HasLiveSession(Interaction.State state)
+    {
+        if (state.DragSessions is not { } sessions) return false;
+        foreach (var session in sessions)
+            if (!session.Terminated) return true;
+        return false;
+    }
+
+    /// <summary>
+    /// The source is still this element's and this native's (the full owner the start began with, S3), with its
+    /// recognizer, its drag source set and no removal pending.
+    /// </summary>
+    private static bool IsCurrent(Node node, View view, Interaction.State state, DragGestureRecognizer? drag, SessionOwner owner, InteractionOwner starting, out DragSourceConfig config)
     {
         config = null!;
-        if (drag is null || !ReferenceEquals(state.Drag, drag) || state.DragRemovalDeferred || InteractionOwner.Of(node, view) is null
+        if (drag is null || !ReferenceEquals(state.Drag, drag) || state.DragRemovalDeferred || InteractionOwner.Of(node, view) != starting
             || SessionOwner.Of(node) != owner) return false;
         if ((node.Element as ViewElement)?.Modifiers?.DragSource is not { } current) return false;
         config = current;
@@ -222,8 +247,8 @@ internal static class DragSessions
     public static void OnDropCompleted(View? view, DropCompletedEventArgs e)
     {
         if (view is null || Interaction.StateOf(view)?.DragSessions is not { Count: > 0 } sessions) return;
-        // The completion's own session: by the platform's identity where drags can overlap (Apple), else the oldest open
-        // one (Android has one drag at a time). A completion for a session already ended latches nothing.
+        // The completion's own session (one is live at a time, S1): by the platform's identity where the platform names
+        // it (Apple), so a late completion of an ended drag latches nothing.
         var key = InteractionPort.Current.DragEndKey(e);
         foreach (var session in sessions)
         {
@@ -267,7 +292,7 @@ internal static class DragSessions
             }
         });
         Try(errors, () => ReleaseLease(view));
-        foreach (var target in session.Visited)
+        foreach (var target in session.Visited.ToArray())
             if (target.Visit?.Session == session) Try(errors, () => EndVisit(target));
         Active.Remove(session);
 
@@ -277,6 +302,7 @@ internal static class DragSessions
         var committed = session.Committed;
         session.Source = null;
         session.Data = null;
+        session.NativeKey = null; // S2: the identity holds the native session; its lifetime ends here
         session.Owner = null;
         session.OwnerNode = null;
         session.Visited.Clear();
@@ -396,24 +422,30 @@ internal static class DragSessions
         var owner = SessionOwner.Of(state.Node);
         var key = KeyOf(session, e);
         var entering = false;
-        if (state.Visit is not { } visit || !Equals(visit.Key, key))
+        if (state.Visit is { } busy && !Equals(busy.Key, key))
         {
-            EndVisit(state);
+            // S1: one live visit per target. Another drag over it meanwhile (UIKit's multi-touch) is refused, with no
+            // callback, and the live visit is left alone.
+            e.AcceptedOperation = DataPackageOperation.None;
+            return;
+        }
+        if (state.Visit is not { } visit)
+        {
             // The target is held for its visit, whoever's the drag: MAUI's iOS delegate reads its handler when any session
-            // exits it. Released only at the visit's confirmed native end (a leave, a drop, the session's terminal, or,
-            // for a visit no Reactor session ends, the platform's own end of the drag).
+            // exits it. Released only at the visit's confirmed native end (a leave, a drop, the session's terminal, or
+            // the platform's own end of the drag).
+            port.EnsureDragObserver(view); // S6: on the window the target is in now
             Acquire(view, state.Node);
             visit = state.Visit = new Interaction.DropVisit
             {
                 Key = key, Session = session, Owner = owner, Target = view,
                 Foreign = session is null && port.IsForeignDrag(e),
+                NativeKey = port.PlatformDragKey(e),
             };
             if (session is not null) session.Visited.Add(state);
-            else
-            {
-                var started = visit;
-                visit.EndObserver = port.ObserveVisitEnd(view, e, () => EndVisitIfCurrent(state, started));
-            }
+            // S5: every visit, a Reactor session's too, ends at the platform's own end of its drag, whatever its source.
+            var started = visit;
+            visit.EndObserver = port.ObserveVisitEnd(view, e, () => EndVisitIfCurrent(state, started));
             entering = true;
         }
         // Cross-app drags are refused natively, with no callback: in process only (§3.3.4, review of #25).
@@ -456,7 +488,7 @@ internal static class DragSessions
         e.AcceptedOperation = result == DragOperations.None ? DataPackageOperation.None : DataPackageOperation.Copy;
     }
 
-    /// <summary>The platform's own end of the drag reached a visit no Reactor session ends (the window's observer).</summary>
+    /// <summary>The platform's own end of the drag reached a visit (the window's observer).</summary>
     private static void EndVisitIfCurrent(Interaction.State state, Interaction.DropVisit visit) =>
         // Deferred: the platform is still dispatching its end of the drag.
         state.Node.Root.Post(() =>
@@ -487,8 +519,12 @@ internal static class DragSessions
         if (view is null || Interaction.StateOf(view) is not { } state) return;
         var session = e.Data is { } package ? SessionOf(package.Properties) : null;
         var visit = state.Visit;
+        // S1: a drop ends only its own drag's visit (its Reactor session, and on Apple its native drop session): another
+        // drag's drop leaves the live visit alone.
+        if (visit is null || visit.Session != session
+            || (visit.NativeKey is { } visitKey && InteractionPort.Current.PlatformDropKey(e) is { } dropKey && !Equals(visitKey, dropKey))) return;
         EndVisit(state);
-        if (visit is null || visit.Foreign || visit.Session != session) return;
+        if (visit.Foreign) return;
         if (session is not null) session.LastActivity = InteractionPort.Current.Now;
         // OW3: a stale visit's drop is refused: no callback, no commit.
         var owner = SessionOwner.Of(state.Node);
