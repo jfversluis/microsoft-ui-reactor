@@ -399,7 +399,9 @@ public static partial class Fixtures
                     var after = updates.Where(u => u.StartsWith('C') && int.Parse(u.Split('@')[1], System.Globalization.CultureInfo.InvariantCulture) > shadowAt).ToList();
                     log.Add($"shadow added at step {shadowAt}: {after.Count} changes after it, ended at step {endedAt}; container {A11yPlatform.Types(view)}");
                     Check(updates.Any(u => u.StartsWith('C')), "the pinch ran before the shadow (positive control)");
-                    Check(after.Count == 0 && endedAt < shadowAt, $"no callback after the container changed (OW2; ended at step {endedAt})");
+                    // Android reparents the native into its new container mid-touch and cancels the touch: MAUI ends the
+                    // pinch at the change, under the owner it began with (Completed for a cancel, deviation 7). Nothing after.
+                    Check(after.Count == 0 && endedAt <= shadowAt, $"no callback after the container changed (OW2; ended at step {endedAt})");
                 }
                 catch (ObjectDisposedException ex) when (ex.ObjectName?.Contains("TapAndPanGestureDetector", StringComparison.Ordinal) == true)
                 {
@@ -411,7 +413,7 @@ public static partial class Fixtures
                     var stale = updates.Where(u => u.StartsWith('C') && u.Contains('@', StringComparison.Ordinal)
                         && int.Parse(u.Split('@')[1], System.Globalization.CultureInfo.InvariantCulture) > shadowAt).ToList();
                     Check(updates.Any(u => u.StartsWith('C')), "the pinch ran before the shadow (positive control)");
-                    Check(stale.Count == 0 && endedAt < shadowAt, $"no callback after the container changed, up to MAUI's throw ({string.Join(" ", stale)}; ended at {endedAt})");
+                    Check(stale.Count == 0 && endedAt <= shadowAt, $"no callback after the container changed, up to MAUI's throw ({string.Join(" ", stale)}; ended at {endedAt})");
                     await c.Settle(500);
                 }
                 shadowAt = int.MaxValue;
