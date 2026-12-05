@@ -1,0 +1,319 @@
+# Upstream sync 1 — microsoft/microsoft-ui-reactor `main` into the MAUI stack
+
+Date: 2026-12-05. Branch `maui/sync-upstream-01`, on top of the 4e-1 head `ef3440377`.
+
+## 1. Range and result
+
+| | |
+| --- | --- |
+| Upstream range | `14172dce0..7d7284f94` (2026-11-22 → 2026-12-04), 123 commits (118 first-parent) |
+| Fork side | `ef3440377` (the pushed `maui/phase-04e-desktop` head at the start) |
+| Commits on this branch | `fdb838ae3` merge · `99b64a8ef` reserve the core's assembly name · `8decf516d` core tests for the ported fixes · `48cf26d60` spec renumbering · `9735b4360` API reference for the core's bases · `c203ba874` CHANGELOG · this report |
+| Textual conflicts | 16 files (as the trial merge predicted) |
+| Semantic conflicts | 3: the assembly rename (core InternalsVisibleTo), upstream's reference generator vs. the extracted surface, the shipped-name reservation |
+| Upstream changes lost | none found (§3) |
+| Design-level conflict | none: upstream's spec 067 (table-driven modifiers) is all WinUI-side code under `src/Reactor`, which the extraction left in place |
+
+Upstream's generated files (`*.Generated.cs`, 7 files) all live in `src/Reactor/Core`, which the fork did not move. They
+merged without conflict, and `dotnet run --project tools/Reactor.ModifierGen -- --check` reports nothing stale. Positive
+control: one appended line makes it report `stale: src/Reactor/Core/ElementPool.Generated.cs`. No generator output path
+or partial split needed changing.
+
+## 2. Conflicts
+
+| File | Upstream intent | Fork intent | Resolution |
+| --- | --- | --- | --- |
+| `src/Reactor/Core/Reconciler.cs` | #1706 split it into per-concern partials; #1712 moved static partials to classes; later fixes | phase 2 moved the component gate, render kernel, re-render cap and `ComponentNode` into the core (21 hunks) | Took upstream's file and partials. Re-applied all 21 fork hunks where the code now lives (`tools`: a hunk locator that matched each hunk's old text in exactly one partial). Before that, the fork-replaced regions were checked to be byte-identical between the base and upstream, so no upstream edit sat under a fork rewrite. Hunks landed in `Reconciler.cs` (15), `Reconciler.ExitTransitions.cs` (3), `Reconciler.Navigation.cs` (2), `Reconciler.SourcePublishing.cs` (1), `Reconciler.ReactorState.cs` (1). |
+| `src/Reactor/Core/ChildReconciler.cs` | #1742 `ReplaceUnmounted`; #1661 update `childIndex`; #1680 `ApplyAmbientEnterAnimation(…, reconciler)`; #1712 `GestureDispatch`; #1710 `KeyframesRebuiltOnSkip`; #1654 `ImplicitAnimationSlots.Claim` | the diff is the core's generic `ChildReconciler<TElement,TNative,THost>`; this file is WinUI's façade and `WinUIChildHost` | Kept the façade. Ported each upstream change to its new home: `WinUIChildHost.NeedsRefreshOnSkip` (#1712, #1710), `OnInsertedUnderAmbient` (#1680), `ApplyAmbientMove` (#1654). The neutral parts go into the core: `IChildReconcileHost.UpdateChildTracked` gains `int childIndex`, passed from all four engine arms (#1661), and `ReplaceUnmounted` becomes the core's `ChildListExtensions.ReplaceUnmounted<TNative>`, used at all four engine replace sites (#1742). MAUI's `ChildHost` and the test host take the new parameter. Two new engine tests fail with either port reverted. |
+| `src/Reactor/Core/ChildCollection.cs` (auto-merged) | #1742 added `ChildCollectionExtensions.ReplaceUnmounted(IChildCollection…)` | `ReplaceChildWithExitTransition` now takes the core's `IChildList<UIElement>` | Dropped the WinUI-only extension in favor of the core's generic one, which `Reconciler.ExitTransitions` uses too. |
+| `tools/Reactor.DocPipeline/ReferenceGen/ReferenceGenerator.cs` | #1691/#1730 rewrote the generator: metadata + XML per assembly | read `Microsoft.UI.Reactor.Core.xml` beside the framework's | Took upstream's rewrite. `NeutralCoreInputBeside` adds the core's XML and DLL as an input when they sit beside the framework's, in both `Generate` overloads. Follow-up `9735b4360` is in §6. |
+| `tests/Reactor.Tests/Architecture/AdvancedInternalSurfaceTests.cs` | #1673 renamed `CoreAssemblyName` and messages | resolves the scanned core's name dynamically (two cores: WinUI's and the neutral one) | Kept the fork's dynamic scan, with upstream's renamed message text. |
+| `tests/Reactor.Tests/CheckCommandTests/TestCompilation.cs` | added the `Microsoft.UI.Reactor` prefix | the same line, with a comment about the core | One line, with the fork's comment reworded to cover both. |
+| `tests/build_metrics/ci/BuildMetricsLib.Tests.ps1` | renamed DLL and new sort order | Core package rows | Upstream's rows and asserts, plus the fork's Core rows and asserts. |
+| `tests/coverage/ci/Measure-Coverage.ps1`, `tools/coverage/run-coverage.ps1` | renamed DLLs | `Microsoft.UI.Reactor.Core.dll` instrumented too | Upstream's names plus the Core DLL. |
+| `coverage.settings.xml` | renamed module filter | Core module filter | Both. |
+| `build/pipelines/templates/reactor-build-steps.yml` | renamed signing globs | Core signing glob | Upstream's globs plus the Core glob. |
+| `.gitignore` | dropped `/site/` (MkDocs → Blume) | MAUI artifacts | Upstream's removal, plus the fork's lines. |
+| `CHANGELOG.md` (3 hunks) | upstream [Unreleased] entries | fork [Unreleased] entries | Both sets, fork's first within each heading. |
+| `docs/_pipeline/templates/getting-started.md.dt` + compiled copy | #1692 rewrote the page | listed the Core nupkg under `mur pack-local` | Upstream's page. The listing now lives in `CONTRIBUTING.md`, which gains the Core line. |
+| `docs/_pipeline/templates/reactor-vs-xaml.md.dt` + compiled copy (modify/delete) | #1692 replaced the page with `xaml-developers` | snippet paths into `src/Reactor.Core` | Deleted, as upstream did. `xaml-developers` has no stale snippet path. All 113 `snippet="source:…"` references resolve. |
+
+Semantic conflicts that compiled cleanly but were wrong:
+
+- **Assembly rename (#1673).** `Reactor.dll` is now `Microsoft.UI.Reactor.dll`, and `Reactor.Advanced` is `Microsoft.UI.Reactor.Advanced`. The
+  core's `InternalsVisibleTo Include="Reactor"`/`"Reactor.Advanced"` would have hidden every engine internal from WinUI.
+  Fixed in the merge. `NeutralCoreBoundaryTests` (IVT parity and the forwarded-type resolution, now by
+  `Microsoft.UI.Reactor`) would have caught the IVT half on Windows CI.
+- **Shipped-name reservation (#1664/#1673).** `mur --create` refuses names that shadow a shipped assembly; the core is one
+  (`99b64a8ef`, with its test row).
+- **Reference generator (#1691/#1730) vs. the extraction.** See §6.
+
+## 3. Port ledger
+
+Method (`devruns/sync1/tools/ledger.py`, not committed): for every upstream commit in the range that touches
+`src/Reactor/**` or `tests/Reactor.Tests/**` (78 of 123; the other 45 touch only docs, workflows, samples, tools or other
+tests and merged with no overlap beyond §2), each added non-trivial line of its diff is looked up:
+
+- *same*: in the merged tree, in the same file or wherever upstream `main` itself holds it;
+- *superseded*: absent from upstream `main` too (a later upstream commit changed it);
+- *fork-rewrote*: existed at the base, and the fork removed it everywhere (code the extraction replaced on purpose);
+- *moved*: present in the merged tree only in a file upstream doesn't have, such as `src/Reactor.Core/**`;
+- *lost*: none of the above.
+
+Lines an upstream commit deleted were checked too. Any still in the same file of the merged tree but not in upstream's
+file would be flagged; only 2 were, both the fork's own `ComponentRerender._owner` field.
+
+File-level check: no file exists only in upstream `main` without the fork having deleted it. No file exists only in the
+merged tree without the fork having added it.
+
+Controls:
+
+- **Negative control.** Run against the fork parent (no merge): 77 of 78 commits are flagged `LOST?`.
+- **Positive control.** The ledger flags exactly the 6 commits whose lines were ported in transformed form. It finds #1742's
+  `ReplaceUnmounted` body at its new location (`68fabe318`: 11 lines *moved* into
+  `src/Reactor.Core/Engine/ChildReconcileHost.cs`).
+
+Each flagged line was then mapped by hand.
+
+| Verdict | Commits |
+| --- | --- |
+| landed as-is | 71 |
+| landed, with the fork's rewrites re-applied over it (Reconciler split) | 1 |
+| ported, transformed into the core and `WinUIChildHost` | 5 |
+| landed + adapted (assembly rename) | 1 |
+| superseded / not applicable | 0 |
+| lost | 0 |
+
+Per commit (line counts from the ledger; *lost* is 0 for every commit after the hand mapping):
+
+| Commit | Upstream change | Verdict | Lines (same / moved / superseded / fork-rewrote) |
+| --- | --- | --- | --- |
+| `e7b907322` | Fail the build when the app assembly name shadows a reference (#1667) | landed as-is | 104 / 0 / 15 / 0 |
+| `244b77b22` | Spec 066 layer 1: share implicit animation keys through ImplicitAnimationSlots (#1654) | landed as-is | 418 / 0 / 51 / 0 |
+| `e24d1a498` | Restore XML documentation diagnostics in Reactor.Tests (#1658) | landed as-is | 43 / 0 / 0 / 0 |
+| `dbda02aa1` | Fix themed foreground on RichTextBlock (#1655) | landed as-is | 55 / 0 / 9 / 0 |
+| `1f0784368` | Spec 066 layer 3: pool lanes and the native VisualTaken marker (#1656) | landed as-is | 492 / 0 / 63 / 0 |
+| `defbf2a39` | Spec 066 layer 2: compositor-only implicit transitions (#1661) | ported (transformed): the update-stagger `childIndex` now flows through the core's `IChildReconcileHost.UpdateChildTracked(…, int childIndex)` from every engine arm (`src/Reactor.Core/Engine/ChildReconciler.cs`) into `WinUIChildHost` | 495 / 2 / 21 / 0 |
+| `0234f14f3` | Name the shipped assemblies after their package ids (#1673) | landed + adapted: upstream's renamed messages kept; the `CoreAssemblyName` const is gone because the fork resolves the scanned assembly's name dynamically (`coreIndex.AssemblyName`); core IVT and `NeutralCoreBoundaryTests` follow the rename | 125 / 0 / 0 / 0 |
+| `561c55739` | Spec 066 layer 4: transforms always on the composition visual (#1668) | landed as-is | 185 / 0 / 23 / 0 |
+| `1154b5abf` | Spec 066 layer 5: .TransformOrigin(x, y) (#1671) | landed as-is | 283 / 0 / 14 / 0 |
+| `a851745d1` | Clear a pooled control's leaked local values on return (#1695) | landed as-is | 22 / 0 / 16 / 0 |
+| `e46a5b854` | Fix stale ItemsRepeater rows after reorders (#1686) | landed as-is | 340 / 0 / 0 / 0 |
+| `8ed5346f9` | Restart an opacity keyframe that XAML's opacity push stopped (fixes flaky OpacityLoop selftest) (#1682) | landed as-is | 151 / 0 / 106 / 0 |
+| `0951bc4db` | Play an exit .Transition() declared on a keyed Memo (#1696) | landed as-is | 68 / 0 / 0 / 0 |
+| `c95366ec0` | Clear a .Ref declared on a keyed Memo or ModifiedElement on unmount (#1697) | landed as-is | 55 / 0 / 1 / 0 |
+| `2c8b89a7f` | Restart an enter fade that XAML's first opacity push stopped, and end it at the element's opacity (#1680) (#1701) | ported (transformed): `ApplyAmbientEnterAnimation(control, kind, _reconciler)` in `WinUIChildHost.OnInsertedUnderAmbient` (the engine calls it from every insert arm) | 212 / 0 / 20 / 0 |
+| `67a982813` | Gallery: align header weight, card images, and nav glyphs with WinUI Gallery (#1610) | landed as-is | 28 / 0 / 0 / 0 |
+| `41d360e5b` | Use linear easing for non-spring layout animations (#1689) | landed as-is | 2 / 0 / 0 / 0 |
+| `dbb6cebe9` | Fix flaky exact-byte allocation check in LayoutModifiersTests (#1705) | landed as-is | 10 / 0 / 0 / 0 |
+| `4df0f6feb` | Split Reconciler.cs into per-concern partial files (#1706) | landed + fork hunks re-applied: upstream's split taken; the 136 lines the fork had already rewritten (component gate, render kernel, re-render climb) stay rewritten — all 21 fork hunks re-applied to the partials; the 19 "moved" lines are found in `src/Reactor.Core/Engine/{ComponentGate,ComponentRenderKernel,RerenderReentrancy}.cs` | 6710 / 19 / 338 / 136 |
+| `d73cdc261` | Break ApplyModifiers into per-family helpers (#1711) | landed as-is | 194 / 0 / 30 / 0 |
+| `7e136d5be` | Reapply a refused WindowLevel.AlwaysOnTop when the app is activated (#1714) | landed as-is | 62 / 0 / 0 / 0 |
+| `82f92dc04` | Move all-static Reconciler partials into internal static classes (#1712) | ported (transformed): `GestureDispatch.HasGestureOrDragSlots` in `WinUIChildHost.NeedsRefreshOnSkip` (one predicate serves all three engine skip arms) | 2164 / 0 / 9 / 0 |
+| `c3bf4299d` | Move composition state off process-wide statics into a per-control CompositionState (#1713) | landed as-is | 259 / 0 / 10 / 0 |
+| `2cac4959a` | Skip unchanged renders for rebuilt animation declarations (#1710) | ported (transformed): `Reconciler.KeyframesRebuiltOnSkip` added to `WinUIChildHost.NeedsRefreshOnSkip` | 267 / 0 / 0 / 0 |
+| `dc21094d7` | Docs: move the site to Blume, add a home page and Showcase (#1690) | landed as-is | 9 / 0 / 0 / 0 |
+| `a77944049` | Compare XYFocusKeyboardNavigation in the modifier skip gate (#1719) | landed as-is | 13 / 0 / 0 / 0 |
+| `789c91b50` | Docs: generate the full API reference from the XML docs (#1691) | landed as-is | 12 / 0 / 0 / 0 |
+| `3ee1efb6d` | Preserve opacity keyframe playback and restore declared values (#1688) | landed as-is | 104 / 0 / 0 / 0 |
+| `d0846dd08` | Move Reconciler.InteractionStates into an internal static InteractionStateApplier (#1725) | landed as-is | 255 / 0 / 18 / 0 |
+| `f2a76dcc7` | Docs: new Get started and tools pages, version menu, Changelog (#1692) | landed as-is | 6 / 0 / 0 / 0 |
+| `c0e0eb077` | Share the Foreground dependency property lookup across modifier paths (#1687) | landed as-is | 159 / 0 / 49 / 0 |
+| `1d0aef979` | Bypass the system proxy for devtools loopback HTTP and instrument the Devtools selftests (#1729) | landed as-is | 137 / 0 / 2 / 0 |
+| `bd9eb3f12` | Add spec 067 layer 0 modifier contract tests (#1726) | landed as-is | 458 / 0 / 134 / 0 |
+| `d22615dbf` | Clear RequestedTheme when a control returns to the pool (#1732) | landed as-is | 3 / 0 / 3 / 0 |
+| `73a694d12` | Add the spec 067 modifier schema and derive the analyzer gates from it (#1734) | landed as-is | 484 / 0 / 78 / 0 |
+| `68fabe318` | Refuse docs screenshots that show a render error; fix Win2D replace dropping a sibling (#1742) | ported to the core: `ReplaceUnmounted` is `ChildListExtensions.ReplaceUnmounted<TNative>` in `src/Reactor.Core/Engine/ChildReconcileHost.cs`, used by all four engine replace sites and by `Reconciler.ExitTransitions`; the ledger finds its body there (11 lines "moved") | 143 / 11 / 0 / 0 |
+| `00b463a66` | Spec 067 layer 1b: generated modifier probes and the frozen matrix selftest (#1736) | landed as-is | 109 / 0 / 0 / 0 |
+| `e75e9774b` | Spec 067 layer 2a: generate the modifier skip equality and Merge bodies (#1737) | landed as-is | 416 / 0 / 0 / 0 |
+| `9e985ac04` | Release padding when .Padding and an inline edge drop together (#1751) | landed as-is | 5 / 0 / 3 / 0 |
+| `90598cb39` | Spec 067 layer 2b: generate AppliedModifierMap and the ThemeRef rows (#1738) | landed as-is | 278 / 0 / 0 / 0 |
+| `cad42c21b` | Preserve Flyout hover foreground across equivalent brush rebuilds (#1740) | landed as-is | 38 / 0 / 12 / 0 |
+| `2539c8d26` | Spec 067 layer 3a: generate the sizing and alignment apply arms (#1744) | landed as-is | 30 / 0 / 16 / 0 |
+| `40fca4f0f` | Spec 067 layer 3b: generate the automation and focus apply arms (#1745) | landed as-is | 96 / 0 / 2 / 0 |
+| `81ec7d6f1` | Spec 067 layer 3c: generate the typography apply arms (#1746) | landed as-is | 32 / 0 / 2 / 0 |
+| `583ecb33f` | Spec 067 layer 3d: generate the IsEnabled and CornerRadius apply arms (#1747) | landed as-is | 23 / 0 / 0 / 0 |
+| `6af6d00eb` | Spec 067 layer 3e: generate the IsVisible and ToolTipPlacement apply arms (#1748) | landed as-is | 41 / 0 / 2 / 0 |
+| `2a7fa33ed` | Spec 067 layer 4a: generate Padding's receiver write and reader (#1750) | landed as-is | 90 / 0 / 12 / 0 |
+| `91754c813` | Spec 067 layer 4b: generate BorderThickness's receiver write and reader (#1752) | landed as-is | 43 / 0 / 0 / 0 |
+| `93ecabb7c` | Refresh resolved theme brushes when WinUI applies a contrast theme (#1755) | landed as-is | 175 / 0 / 0 / 0 |
+| `7a3c7085c` | Fix Flyout target foreground restoration (#1741) | landed as-is | 170 / 0 / 29 / 0 |
+| `d88df3fe5` | Spec 067 layer 5a: declare pool resets in the schema and pin them (#1756) | landed as-is | 101 / 0 / 18 / 0 |
+| `7b7749472` | Spec 067 layer 5b: generate the pool's modifier reset (#1757) | landed as-is | 237 / 0 / 9 / 0 |
+| `94acd6f38` | Spec 067 layer 5c: generate PoolableTypes and finish layer 5 (#1758) | landed as-is | 34 / 0 / 0 / 0 |
+| `e5b8c2eef` | Spec 067 layer 6a: pin the VisualOwningModifiers key set (#1765) | landed as-is | 16 / 0 / 0 / 0 |
+| `20c04b201` | Release .WithFlyout on pool return and when it's dropped (#1753) (#1754) | landed as-is | 153 / 0 / 5 / 0 |
+| `5bf4fb8cb` | Spec 067 layer 6b: generate the composition metadata (#1768) | landed as-is | 60 / 0 / 1 / 0 |
+| `ecdb5de25` | Spec 067 layer 7: generate the accessibility arms (#1772) | landed as-is | 116 / 0 / 0 / 0 |
+| `128d0a473` | Build mur offline; let loc translate fall back to an installed Copilot CLI (#1773) | landed as-is | 242 / 0 / 0 / 0 |
+| `c414a001d` | Warm up the loopback HTTP path once per selftest host (fixes #1718) (#1770) | landed as-is | 151 / 0 / 0 / 0 |
+| `e10a174b9` | Observe the ConnectedNav options window at operation start (#1771) (#1775) | landed as-is | 27 / 0 / 0 / 0 |
+| `807b345eb` | Guard CI build reproduction docs against drift (#1760) | landed as-is | 132 / 0 / 0 / 0 |
+| `1d376952a` | Wire Reactor source mapping for every sample built from source (#1774) | landed as-is | 107 / 0 / 0 / 0 |
+| `662fc6aee` | Retire REACTOR_POOL_001; its writes report REACTOR_MOD_002 (spec 067 §13 Q4) (#1776) | landed as-is | 340 / 0 / 0 / 0 |
+| `49771ba7b` | Authenticate the DevTools HTTP single-instance probe (#1759) | landed as-is | 35 / 0 / 0 / 0 |
+| `2563df5eb` | Fix Markdown drag routing past nested scroll hosts (#1500) | landed as-is | 31 / 0 / 0 / 0 |
+| `2e3139817` | Harden RichTextBlock scroll-anchor rearming and lifetime (#1786) | landed as-is | 117 / 0 / 0 / 0 |
+| `e89b118ce` | Wrapper generator: text-or-element slots, slot ownership and descriptor-mode metadata registration (#1799) | landed as-is | 265 / 0 / 21 / 0 |
+| `8fa86b07b` | Fix gallery-lint shadowing with SemanticModel (#1785) | landed as-is | 489 / 0 / 0 / 0 |
+| `1f5ba8237` | Wrapper generator: icon-typed slots accept IconData (#1800) | landed as-is | 128 / 0 / 1 / 0 |
+| `94f9f9e9e` | Wrapper generator: element slots restore the control's constructor default on release (#1807) | landed as-is | 98 / 0 / 6 / 0 |
+| `919ec86b6` | Fix stuck hover brushes and Border record/modifier precedence with reused brushes (#1780) (#1783) | landed as-is | 65 / 0 / 0 / 0 |
+| `bdbeafbef` | Wrapper generator: an event's callback turns on the bool that gates it (#1803) | landed as-is | 222 / 0 / 2 / 0 |
+| `d9f6f9238` | Wrapper generator: infer element and text-or-element slots (#1808) | landed as-is | 297 / 0 / 1 / 0 |
+| `53b094b80` | Wrapper generator: fluent modifiers for surfaced members (#1806) | landed as-is | 315 / 0 / 0 / 0 |
+| `ebadfa060` | Make Border BorderBrush and Canvas Background modifiers win over the record (#1790) | landed as-is | 96 / 0 / 17 / 0 |
+| `afc51647a` | Wrapper generator: Reactor Command support for ButtonBase-derived wrapped controls (#1805) | landed as-is | 444 / 0 / 0 / 0 |
+| `7020f0c88` | Remove the legacy ModifiedElement record (#1819) (#1820) | landed as-is | 52 / 0 / 4 / 0 |
+| `3bc8c7053` | Keep the wrapper's modifier winning on a shared target after an update (#1787) | landed as-is | 807 / 0 / 0 / 0 |
+
+## 4. Spec renumbering
+
+Upstream owns 067 (`067-table-driven-modifiers.md`) and will keep numbering upward, so the fork's specs moved to 9xx
+(`48cf26d60`, `git mv`):
+
+| Old | New |
+| --- | --- |
+| 067-shared-core | 901-shared-core |
+| 068-maui-feature-inventory | 902-maui-feature-inventory |
+| 069-maui-navigation | 903-maui-navigation |
+| 070-maui-controls | 904-maui-controls |
+| 071-maui-look | 905-maui-look |
+| 072-maui-desktop-interaction | 906-maui-desktop-interaction |
+
+References were rewritten by origin against the merge's parents. A line identical to one in the fork parent (and not in
+upstream's), or written in the merge, is the fork's: 975 lines in 329 files were renumbered (code comments, exception
+and test messages, docs, templates and their compiled copies, reports, the CHANGELOG, workflows). A line that came from
+upstream keeps "spec 067": 128 lines, all meaning the table-driven modifiers. Three hand fixes followed, for references
+not written as "spec NNN" ("… and 068 §3", "**A new spec, 072**", a wrapped "070 §5"). The 4c-1 report's note
+predicting this collision keeps the old numbers. `901-shared-core.md` opens with the old → new map. Spec 065 (the MAUI
+renderer) keeps its number: upstream has no 065 today, but it could take one (§9). The repository has no spec-reference
+lint, so none was added. After the rewrite, no "spec 067–072" outside upstream's lines remains, except that note.
+
+## 5. API index
+
+`skills/reactor.api.txt` and the plugin copy are byte-identical. They merged without conflict, and against upstream
+`main` the diff is additive only: 11 added lines, 0 removed. Every upstream addition is present.
+
+```
++ Equals(ReactorElement other) → bool                       (Element)
++ ### class ReactorComponent / Render() → ReactorElement
++ ### record ReactorElement / Key, Equals ×2, GetHashCode, ToString
+```
+
+The generator was run on the merged tree (macOS: `tools/Reactor.SignaturesGen` built for ARM64). It reproduces the
+committed index exactly, apart from the three members the WinUI XAML compiler generates, which only exist on Windows:
+`ReactorApplication.Connect/GetBindingConnector/InitializeComponent` and `XamlMetaDataProvider`. Those were restored.
+Windows CI's index check is the authority.
+
+## 6. Docs
+
+- Templates: §2. `dotnet run --project tools/Reactor.DocPipeline -- compile --no-screenshots --no-build` ran on macOS
+  (`EnableWindowsTargeting`). Every guide page compiled byte-identical to the committed one ("Documentation compiled
+  successfully."; 0 phantom-API, 0 cross-link findings). The only changes were to the generated API reference.
+- **The API reference needed a generator change** (`9735b4360`). Upstream's new metadata-based generator, run on the
+  merged surface, dropped what the extraction moved:
+  - WinUI's hooks are C# 14 extension members of the core's `RenderContext`. They rendered as static methods of
+    `WinUIHooks` with no docs, and `RenderContext.md` lost `Pick*Async`.
+  - Every hook page lost its "Use from a class component" section, because those overloads now live on `ReactorComponent`.
+  - `ReactorComponent` and `ReactorElement` had no page (`REFGEN_004`).
+
+  Fix:
+  - `ApiModel` reads an extension-block member as its receiver's instance member, under the doc ID the XML reader files
+    its docs at, and `Merge` moves it onto the receiver.
+  - The planner treats `ReactorComponent` as a hook owner.
+  - `reference-map.yaml` places the two types.
+
+  A fixture test pins the move and fails without it. The regenerated reference (75 files: 73 changed, 2 new pages) now
+  differs from upstream's only by the extraction itself: a "Package: `Microsoft.UI.Reactor.Core`" line on core types,
+  `Element : ReactorElement` with `Key` on `ReactorElement`'s page, and a few crefs the core can't make to WinUI types
+  (now plain code spans). `ReactorApplication.md` keeps `IComponentConnector`, which the Mac build lacks.
+- CHANGELOG: both [Unreleased] sets kept.
+
+## 7. Build and tests
+
+| Check | Before (fork head `ef3440377`) | After (this branch) |
+| --- | --- | --- |
+| `dotnet build Reactor.Maui.slnx --no-restore -c Release` | 0 warnings, 0 errors (4e journal, `4798844a0`) | 0 warnings, 0 errors (`c203ba874`) |
+| WinUI type-check, `src/Reactor` Release (macOS, XAML pages stubbed) | 0 diagnostics | 0 diagnostics, `Microsoft.UI.Reactor.dll` built |
+| WinUI type-check, `tests/Reactor.Tests` Release | 0 diagnostics | 0 diagnostics, built (includes Advanced, Cli, tools) |
+| WinUI type-check, `tests/Reactor.DocPipeline.Tests`, `Reactor.SourceMap.Tests`, `Reactor.Advanced.Tests` Release | — | 0 code diagnostics (NU1801 only: nuget.org unreachable) |
+| WinUI type-check, `tests/Reactor.AppTests.Host` (selftest fixtures) Release | — | only the 2 `.xaml.cs` errors the Mac always gives (no XAML compiler); 15 Toolkit packages fetched through www.nuget.org into a local feed to restore it |
+| `NeutralCoreBoundaryTests` + `ApiIndexGeneratorTests` on macOS (scratch host over the ARM64 WinUI build) | — | 25/27. The 2 index-staleness tests fail only on the Mac-missing XAML members (first diff at `ReactorApplication.Connect`). Positive control: the core's IVT back to `Reactor` fails `NeutralCore_GrantsInternalsToEveryAssemblyReactorDoes`. |
+| `tests/Reactor.Maui.Engine.Tests` | 80/80 | 80/80 |
+| `tests/Reactor.Maui.Tests` (headless) | 2190/2190 | 2190/2190 |
+| Neutral core tests (`NeutralChildReconciler/ComponentGate/RenderKernel/HandlerTable/RendererSeam`, on macOS) | 34 tests | 36/36 (2 new, each mutation-checked) |
+| `tests/Reactor.DocPipeline.Tests` (macOS) | — | 497 pass, 98 fail, 2 skipped. The 98 are platform-bound (GDI+, NTFS junctions, `\` paths, `/private` tmp) and are the same set before and after the reference change. The new test passes. |
+| `tools/Reactor.ModifierGen --check` | — | clean (positive control: stale file detected) |
+
+### Device suites (full, `tests/Reactor.Maui.DeviceTests/run.sh`, `REACTOR_DEVICE_TEST_TIMEOUT=5000`)
+
+The sync's MAUI code is identical across this branch's commits from `48cf26d60` on; later commits touch only tools,
+docs and tests outside MAUI.
+
+| Device | Before: the 4e-1 fork head (impl-4e's latest full run) | After: this branch |
+| --- | --- | --- |
+| Mac Catalyst | 319 passed / 42 skipped / 0 failed (`590d6781d`) | **319 / 42 / 0** |
+| iPhone (iOS 27.0, `FBB64EA5`) | 329 / 31 / 1 (`34630caaa`, with the host gesture driver; the one failure, `Interaction_Recycle`, passed on impl-4e's rerun) | **313 / 48 / 0** (no host gesture driver: the 17 more skips are the fixtures that need it) |
+| iPad (iOS 27.2, `222A93E8`) | 338 / 21 / 2 (`34630caaa`, host gestures; both failures passed on impl-4e's rerun) | **323 / 38 / 0** (no host gesture driver) |
+| Android (`emulator-5560`) | 334 / 26 / 1 (`590d6781d`; `Interaction_Pinch_Dynamic`, which a fork fixture fix turned to 2/2) | **335 / 26 / 0** |
+
+The machine is shared, and three runs were cut short by other agents' runs on the same device. Those were discarded and
+run again:
+
+- An iPad run was killed by `simctl launch --terminate-running-process` from a concurrent run on the same simulator.
+- An Android run lost its app to a concurrent reinstall.
+- An iPad run's Appium session died when the shared Appium server restarted, so every host-driven touch failed with
+  "the host's touch never arrived".
+
+As a result, the host-gesture fixtures (CarouselView swipes, `Interaction_*` on iOS) skip in this branch's iOS runs. They
+are covered by the 4e-1 gates, which the sync doesn't touch: the sync's only MAUI change is the `childIndex` parameter on
+`ReactorRoot`'s child host.
+
+### Shipping gate (`tests/Reactor.Maui.ShippingGate/run.sh`, private `REACTOR_SHIP_WORK`)
+
+| Leg | Before (4e journal, `04ab71a9c`/`f52af3049`) | After |
+| --- | --- | --- |
+| pack | ok | ok (`0.0.0-ship.20261205155201`) |
+| headless | 7 checks, 0 failures | 7 / 0 |
+| csharp maccatalyst | 18 / 0 | 18 / 0 |
+| xaml maccatalyst | 12 / 0 | 12 / 0 |
+| csharp ios (iPhone) | 18 / 0 | 18 / 0 |
+| xaml ios (iPhone) | 12 / 0 | 12 / 0 |
+| csharp android | 18 / 0 | 18 / 0 |
+| `REACTOR_SHIP_PUBLISH=1` csharp maccatalyst (NativeAOT) | 16 / 0, 0 IL warnings | 16 / 0, 0 IL warnings |
+| `REACTOR_SHIP_PUBLISH=1` csharp ios (NativeAOT) | 16 / 0, 0 IL warnings | 16 / 0, 0 IL warnings |
+| `REACTOR_SHIP_PUBLISH=1` csharp android (trimmed) | 16 / 0, 0 IL warnings | 16 / 0, 0 IL warnings |
+
+
+## 8. Deferred to Windows CI (fork CI on push)
+
+- The full `Reactor.slnx` Release build. On the Mac, only type-checks ran (XAML pages stubbed), and these projects could not
+  restore: `Reactor.AppTests.Host` needs Toolkit packages that aren't cached; `Reactor.SourceMap.Tests` and
+  `Reactor.Advanced.Tests` hit NU1801 because api.nuget.org was unreachable during this session.
+- Unit tests (`Reactor.Tests`, 13,000+), selftests, packaged selftests and E2E. These carry the behavioral oracle for the
+  Reconciler hunk re-application and the `WinUIChildHost` ports: ambient enter/move, update stagger, `ReplaceUnmounted`
+  under Win2D, and keyframe skip-refresh.
+- AOT/trim proofs, `NeutralCoreBoundaryTests` and `AdvancedInternalSurfaceTests` (they read the built DLLs), the API index
+  regeneration check, "Verify compiled docs are committed", the strict Blume site build, build metrics, and coverage.
+- The two lines the Mac can't produce, which were hand-kept: `IComponentConnector` in `ReactorApplication.md`, and the XAML
+  members in the API index.
+
+## 9. Open risks and decisions
+
+1. **The final 4e-1 head is not in this sync yet.**
+   - On instruction, this branch is not merged with the final 4e-1 head while impl-4e's last fix round is still
+     running. The pushed `fork/maui/phase-04e-desktop` was `2255ce33b` (13 commits past `ef3440377`) when last checked.
+   - A trial merge of `2255ce33b` was done and aborted. It conflicts only in `docs/specs/906-maui-desktop-interaction.md`
+     and `src/Reactor.Maui/Handlers/Interaction.cs`. This branch changed those two files only by renumbering, so the
+     resolution is: take the 4e side, then renumber the 4e lines by origin. That rewrote 51 "spec 072" lines, and no
+     old fork number remained.
+   - To do after the final merge: the MAUI Release build, headless, engine and shipping-gate runs, and any device suite
+     whose MAUI code changed.
+2. **Spec 065.** The map renumbered 067–072 only. 065 (MAUI renderer) is the fork's too, and upstream skipped that number,
+   so it could collide later. Recommend 900. Needs a decision.
+3. **Reference generator change** (`9735b4360`). This is fork code in upstream's tool. It holds as long as upstream's
+   `ApiModel` shape does. Future syncs that touch `AssemblyModel.cs` should rerun the reference compile.
+4. **WinUI behavior after the Reconciler re-application.** All of it compiles, and the re-applied regions were
+   byte-identical before. Runtime proof is Windows CI (selftests).
+5. **`IChildReconcileHost.UpdateChildTracked` gained a parameter.** Internal; both renderers and the test host updated.
