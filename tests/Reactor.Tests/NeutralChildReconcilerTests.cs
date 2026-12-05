@@ -25,6 +25,10 @@ public class NeutralChildReconcilerTests
     {
         public int Mounts, Updates, Unmounts, Moves, Skipped;
         public bool KeylessNatives;
+        public readonly List<(string Text, int ChildIndex)> UpdateIndices = [];
+        // An update to a text starting with '!' remounts, and its unmount detaches the old native
+        // from this list (as Win2D's RemoveFromVisualTree does on WinUI).
+        public NativeList? DetachOnRemount;
     }
 
     sealed class NativeList(Log log) : IChildList<Native>
@@ -56,7 +60,16 @@ public class NeutralChildReconcilerTests
         public Native? UpdateChildTracked(ReactorElement oldElement, ReactorElement newElement, Native control, global::System.Action requestRerender, out bool unmountedByUpdate, int childIndex)
         {
             log.Updates++;
-            control.Text = ((Item)newElement).Text;
+            var text = ((Item)newElement).Text;
+            log.UpdateIndices.Add((text, childIndex));
+            if (log.DetachOnRemount is { } list && text.StartsWith('!'))
+            {
+                list.Items.Remove(control);
+                log.Unmounts++;
+                unmountedByUpdate = true;
+                return new Native(newElement.Key, text);
+            }
+            control.Text = text;
             unmountedByUpdate = false;
             return null;
         }
@@ -192,5 +205,32 @@ public class NeutralChildReconcilerTests
         Assert.Same(q, list.Items[2]);
         Assert.Equal(1, log.Mounts);
         Assert.Equal(0, log.Unmounts);
+    }
+
+    [Fact]
+    public void Remount_WhoseUnmountDetachedTheOldNative_FillsTheGapInsteadOfReplacingTheNextSibling()
+    {
+        ReactorElement[] old = [new Item("a"), new Item("b"), new Item("c")];
+        var (list, log) = Render(old);
+        log.DetachOnRemount = list;
+        var c = list.Items[2];
+
+        Rerender(list, log, old, [new Item("a"), new Item("!b"), new Item("c")]);
+
+        Assert.Equal(["a", "!b", "c"], list.Items.Select(n => n.Text));
+        Assert.Same(c, list.Items[2]);
+    }
+
+    [Fact]
+    public void KeyedUpdate_ReportsTheChildsIndexInTheNewList()
+    {
+        var old = Keyed("a", "b", "c");
+        var (list, log) = Render(old);
+        ReactorElement[] next = [new Item("x") { Key = "x" }, new Item("a") { Key = "a" }, new Item("b2") { Key = "b" }, new Item("c") { Key = "c" }];
+
+        Rerender(list, log, old, next);
+
+        Assert.Equal(["x", "a", "b2", "c"], list.Items.Select(n => n.Text));
+        Assert.Equal([("b2", 2)], log.UpdateIndices);
     }
 }
