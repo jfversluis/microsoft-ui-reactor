@@ -1243,7 +1243,7 @@ Both families re-reviewed the fixes; H1, H4, H5, the container-only `onEnd`, the
 | **V1** `IsCurrent` checked that an owner existed, not that it was the one captured before the callback: a cell rebound inside `CanDrag` or `GetData` started A's lift under B's epoch and `onEnd` | The session-level owner (node and rebind generation) is captured before any user callback and compared after each one | `ACellReboundByItsOwnDragCallback…` canDrag, getData (V1) |
 | **V2** the text provider ran after the session was published and the lease acquired, outside the catch | Everything user-supplied (gate, payload, every provider through `DragData.Resolved()`, the text) is resolved in the guarded preparation, revalidated, and only then published, leased and observed | `AThrowingTextProvider…` text, custom format (V2b; V2a, the text read moved after the guard, survives as an equivalent mutant: `Resolved()` already ran the provider inside the guard) |
 | **V3** "a new lift cancels the previous" latched the wrong session under UIKit's simultaneous drags | Withdrawn. A source holds a list of sessions, each keyed by its platform identity (Apple: the `UIDragSession` handle, from `PlatformDragStartingEventArgs.DragSession`; at the end `PlatformDropCompletedEventArgs.DragSession`, else `DropSession.LocalDragSession`); a completion latches its own session only, a repeated one nothing; the recognizer's deferred removal waits for the last | `TwoOverlappingDragsOfOneSource…` in either order (V3) |
-| **V4** Apple: a session-less visit (a plain-MAUI source) rejected over a mounted target never releases its lease: MAUI's `DragAndDropDelegate` receives UIKit's ends and forwards nothing | **Open, blocked: the forwarding proxy isn't feasible** (below) | characterization `Characterize_Desk_I11_SessionEnd` |
+| **V4** Apple: a session-less visit (a plain-MAUI source) rejected over a mounted target never releases its lease: MAUI's `DragAndDropDelegate` receives UIKit's ends and forwards nothing | The forwarding proxy isn't feasible (below); decided: option (d), a window observer, plus (e) for its residue. `4e5e03e5`, then the first-ask rule after I12 | headless `ApplesWindowEnd_…` ×2 (V4-b, V4-c, V4-d); device `Interaction_DragDrop_WindowObserver`; characterizations I11, I12 |
 | **V5** Android's tracker preparation was one-shot (an unattached view's temporary root; no later attach) | `PrepareDropTarget` is persistent: the target's `HandlerChanged` and its native's `ViewAttachedToWindow` install the tracker on every attach; a root is taken only from an attached native | device `Interaction_DropTarget_Roots` (Android): detached, moved into a modal (another window), back; positive control: a window with no target has no tracker |
 | **V6** Android's `LocalState` is per window | Docs: Reactor drags stay within one window on Android (flags 0: no `DRAG_FLAG_GLOBAL`); a drag from another window is refused like another app's; cross-window and cross-app drag are a future opt-in (README, `DragData`, `DropTargetConfig`) | — |
 | **V7** a tap cleared and re-added in one callback lost its focusability restore (the old tap's queued removal reset the record the new tap reused) | The record names the tap that holds it (`FocusableFor`); a new tap takes it over; a removal restores only for the tap that holds it | `ATapReplacedInOneCallback…` (V7) |
@@ -1282,8 +1282,38 @@ never crosses the ancestor's own area isn't reported. Options, none built:
   session that never enters the root's own area; target side only (the source side stays on MAUI's single completion).
 - **(e) Accept the bounded retention** on Apple: documented, as now; the inactivity diagnostic names it.
 
-Until decided, on Apple a session-less visit rejected over a target that is then removed, an overlapping second drag
-of one source, and a drag MAUI never ends (a copy onto a native text field) keep their lease and connection (README).
+**Decided: (d), with (e) for what it can't see; not (c)** (isa-swizzling MAUI's private delegate is too fragile across
+MAUI versions). As built:
+
+- **One observer per window.** `PrepareDragAndDrop` (a drag source's or a drop target's setup; formerly
+  `PrepareDropTarget`) installs an observing `UIDropInteraction` on the view's `UIWindow`, again on every
+  `HandlerChanged` and `Loaded` (a view moved to another window, a new native), like Android's tracker (V5). The window's
+  table keeps the delegate alive (an interaction holds its delegate weakly).
+- **It never takes a drop.** While it is the destination it proposes `Cancel`; it never performs. And it accepts only
+  a session's **first** ask (`canHandleSession:` once per drop session, until its end): **I12** found that an
+  interaction on every view's ancestor that keeps accepting is the destination wherever no deeper interaction is hit,
+  so UIKit no longer gave an Entry (a `UITextField`) the drops in its touch slop: a plain-MAUI drop onto an Entry was
+  cancelled, 2 of 2 and 4 of 4 runs, where without the observer it landed. Declining every ask (no observer, in effect)
+  gets no end; accepting the first only got the end on every drag (4 of 4) and routed like no observer (the short
+  Entry's edge drop failed 1 of 2 both ways: UIKit's own variance at the field's edge).
+- **Native identity.** `NativeDragEnds` (neutral, headless-testable) holds registrations by native key, each run once
+  for its own drag: a source's session by its `UIDragSession` (V3's key), a visit by its drop session or the drag it
+  carries (`LocalDragSession`). The window's `sessionDidEnd:` ends both keys; the registrations post their work
+  (`Latch` posts the terminal; a visit's end posts `EndVisit`), so nothing is released inside UIKit's dispatch.
+  MAUI's `DropCompleted` stays the primary terminal; the window's end is the confirmation, idempotent.
+- **What it closes:** H3 on Apple (a rejected session-less visit, then the target removed: released at the native end),
+  V3's overlapping second drag whose completion MAUI swallows, and a drag MAUI never ends.
+- **(e) The residue**, documented in the README: a drag that starts on a drop target and never crosses an area no drop
+  target covers never enters the observer, so it keeps its lease and connection (the inactivity diagnostic names it);
+  and a drop into a text field's touch slop before the drag has crossed any drop target is cancelled rather than given
+  to the field (the observer is still the destination there).
+
+**Device check** (`Interaction_DragDrop_WindowObserver`, iPhone 27.0): after a warm-up drag, every case runs without
+the observer, with it, without and with again, and must land the same in all four: a plain-MAUI drop and a Reactor drop
+on Reactor targets, a plain-MAUI drop into a native Entry and Editor, a Reactor drop on an Entry (refused: its item
+provider is empty, so `onEnd` cancelled), a Reactor drop on empty space (cancelled). All identical. H3: the rejecting
+target's lease after the native end was `held (1)` in both runs without the observer and `released` in both with it;
+removed afterwards, its handler disconnected. Overlapping drags aren't drivable (one XCUITest finger): headless only.
 
 **Verification of `98e149ce`:** headless `Reactor.Maui.Tests` 2,210 (2,205), all passing; mutants 67 (RV-LIFT removed;
 V1, V2a, V2b, V3, V7 added; DD5-c, FO-a, RV-H2a, RV-H2b, RV-SO re-anchored): 64 killed, R1c by a compile error, R1a and

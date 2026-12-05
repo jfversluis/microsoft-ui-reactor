@@ -18,6 +18,7 @@ public static partial class Fixtures
     private static IEnumerable<Fixture> SessionEndCharacterizationFixtures() =>
     [
         new("Characterize_Desk_I11_SessionEnd", DeskSessionEnd, 300, OnDemand: true),
+        new("Characterize_Desk_I12_TextFieldDrop", DeskTextFieldDrop, 300, OnDemand: true),
     ];
 
 #if IOS || MACCATALYST
@@ -46,9 +47,135 @@ public static partial class Fixtures
         public override void SessionDidEnd(UIKit.UIDragInteraction interaction, UIKit.IUIDragSession session, UIKit.UIDropOperation operation) => log.Add($"{name} didEnd {operation}");
     }
 
+    private sealed class ProbingDropDelegate(List<string> log, UIKit.UIWindow window, Func<UIKit.IUIDropSession, bool> canHandle) : UIKit.UIDropInteractionDelegate
+    {
+        private string Hit(UIKit.IUIDropSession session)
+        {
+            var at = session.LocationInView(window);
+            var hit = window.HitTest(at, null);
+            return hit is null ? "nothing" : $"{hit.Class.Name}";
+        }
+        public override bool CanHandleSession(UIKit.UIDropInteraction interaction, UIKit.IUIDropSession session)
+        {
+            var result = canHandle(session);
+            log.Add($"canHandle@{Hit(session)}={result}");
+            return result;
+        }
+        public override void SessionDidEnter(UIKit.UIDropInteraction interaction, UIKit.IUIDropSession session) => log.Add($"enter@{Hit(session)}");
+        public override UIKit.UIDropProposal SessionDidUpdate(UIKit.UIDropInteraction interaction, UIKit.IUIDropSession session)
+        {
+            var entry = $"update@{Hit(session)}";
+            if (log.Count == 0 || log[^1] != entry) log.Add(entry);
+            return new UIKit.UIDropProposal(UIKit.UIDropOperation.Cancel);
+        }
+        public override void SessionDidExit(UIKit.UIDropInteraction interaction, UIKit.IUIDropSession session) => log.Add($"exit@{Hit(session)}");
+        public override void SessionDidEnd(UIKit.UIDropInteraction interaction, UIKit.IUIDropSession session) => log.Add("end");
+    }
+
+    private static string DeskClass(UIKit.IUIInteraction i) =>
+        ObjCRuntime.Runtime.GetNSObject<Foundation.NSObject>(((ObjCRuntime.INativeObject)i).Handle)?.Class.Name ?? "?";
+
+    private static string DeskInteractions(UIKit.UIView view, int depth = 0)
+    {
+        var own = string.Join("+", view.Interactions.Select(i => DeskClass(i)));
+        var line = $"{new string(' ', depth * 2)}{view.Class.Name}{(own.Length > 0 ? $" [{own}]" : "")}";
+        return depth > 4 ? line : string.Join("\n#         ", new[] { line }.Concat(view.Subviews.Select(v => DeskInteractions(v, depth + 1))));
+    }
+
     private static UIKit.UIView? DeskOuter(IView view) =>
         view.Handler is IViewHandler h ? (h.ContainerView ?? h.PlatformView) as UIKit.UIView : null;
 #endif
+
+    private static async Task DeskTextFieldDrop(FixtureContext c)
+    {
+        var log = new List<string>();
+        var port = InteractionPort.Current;
+        View? any = null;
+        try
+        {
+#if IOS || MACCATALYST
+            if (!DesktopPlatform.HostInput) throw new SkipException("no host input driver (iOS: REACTOR_HOST_GESTURES=1)");
+            var events = new List<string>();
+            c.Show(VStack(14,
+                Label("plain text").AutomationId("ixtplain").Width(200).Height(60).BackgroundColor(MColors.LightBlue)
+                    .Set<LabelElement, CLabel>(l =>
+                    {
+                        if (l.GestureRecognizers.Count > 0) return;
+                        var drag = new DragGestureRecognizer();
+                        drag.DropCompleted += (_, _) => events.Add("completed");
+                        l.GestureRecognizers.Add(drag);
+                    }),
+                Entry("", t => events.Add($"entry '{t}'")).AutomationId("ixtentry").Width(220),
+                Editor("", t => events.Add($"editor '{t}'")).AutomationId("ixteditor").Width(220).Height(70)).Padding(20), MauiHandlers.CreateRegistry());
+            var plain = await Loaded<IView>(c, "ixtplain");
+            var entry = c.ById<IView>("ixtentry");
+            var editor = c.ById<IView>("ixteditor");
+            any = (View)plain;
+            await c.Settle(600);
+            port.SetWindowObservers(any, false);
+            var window = DeskOuter(entry)!.Window!;
+            log.Add($"entry native: {DeskInteractions(DeskOuter(entry)!)}");
+            log.Add($"editor native: {DeskInteractions(DeskOuter(editor)!)}");
+            var hitEntry = window.HitTest(new CoreGraphics.CGPoint(DesktopPlatform.Frame(entry).Center.X, DesktopPlatform.Frame(entry).Center.Y), null);
+            log.Add($"hit at the entry: {hitEntry?.Class.Name}; chain: {string.Join(" > ", Chain(hitEntry))}");
+            static IEnumerable<string> Chain(UIKit.UIView? v)
+            {
+                for (var i = 0; v is not null && i < 6; v = v.Superview, i++)
+                    yield return v.Class.Name + (v.Interactions.Length > 0 ? $"[{string.Join("+", v.Interactions.Select(x => DeskClass(x)))}]" : "");
+            }
+            var asked = new HashSet<nint>();
+            foreach (var mode in new[] { "none", "window, canHandle only on a session's first ask", "window, canHandle true", "window, canHandle false" })
+            {
+                var probe = new List<string>();
+                UIKit.UIDropInteraction? interaction = null;
+                if (mode != "none")
+                {
+                    var delegate_ = new ProbingDropDelegate(probe, window, session => mode switch
+                    {
+                        "window, canHandle false" => false,
+                        "window, canHandle only on a session's first ask" => asked.Add(((ObjCRuntime.INativeObject)session).Handle),
+                        "window, canHandle false over a text input" => window.HitTest(session.LocationInView(window), null) is not (UIKit.UITextField or UIKit.UITextView)
+                            && window.HitTest(session.LocationInView(window), null)?.Superview is not (UIKit.UITextField or UIKit.UITextView),
+                        _ => true,
+                    });
+                    interaction = new UIKit.UIDropInteraction(delegate_);
+                    window.AddInteraction(interaction);
+                    GC.KeepAlive(delegate_);
+                    log.Add($"mode {mode}: window interactions {window.Interactions.Length}");
+                    foreach (var to in new[] { entry, editor, entry, editor })
+                    {
+                        events.Clear();
+                        probe.Clear();
+                        DesktopPlatform.HostLongDrag(plain, DesktopPlatform.Frame(plain).Center, DesktopPlatform.Frame(to).Center, 1200, 900);
+                        await c.Settle(5000);
+                        log.Add($"  to the {(to == entry ? "entry" : "editor")}: [{string.Join(", ", events.Distinct())}]; probe [{string.Join(", ", probe)}]");
+                    }
+                    window.RemoveInteraction(interaction);
+                    GC.KeepAlive(delegate_);
+                }
+                else
+                {
+                    log.Add("mode none");
+                    foreach (var to in new[] { entry, editor })
+                    {
+                        events.Clear();
+                        DesktopPlatform.HostLongDrag(plain, DesktopPlatform.Frame(plain).Center, DesktopPlatform.Frame(to).Center, 1200, 900);
+                        await c.Settle(5000);
+                        log.Add($"  to the {(to == entry ? "entry" : "editor")}: [{string.Join(", ", events.Distinct())}]");
+                    }
+                }
+            }
+            Check(true, "measured");
+#else
+            throw new SkipException("UIKit's drag and drop interactions only");
+#endif
+        }
+        finally
+        {
+            if (any is not null) port.SetWindowObservers(any, true);
+            A11yDump("Characterize_Desk_I12_TextFieldDrop", log);
+        }
+    }
 
     private static async Task DeskSessionEnd(FixtureContext c)
     {

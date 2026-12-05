@@ -210,8 +210,12 @@ internal class InteractionPort
         /// The window's observing drop interaction (spec 072 §3.8.10, V4): MAUI's drag and drop delegate receives UIKit's
         /// ends of a session and forwards nothing, and its interactions' delegates are readonly. An interaction on the
         /// window itself, an ancestor of every view in it, leaves MAUI's untouched (characterization I11) and is told the
-        /// end of every session that entered the window: it never takes a drop (it can handle any session, proposes
-        /// <c>Cancel</c>, so a drop outside every target is refused as without it, and never performs one). One per window.
+        /// end of every session that entered it (I11). It accepts only a session's first ask, so it is entered (where the
+        /// drag first crosses an area no other drop interaction covers, typically at the lift) and told the end, then
+        /// declines every later ask: an interaction on every view's ancestor that kept accepting would take the drop
+        /// wherever no deeper interaction is hit, and UIKit would no longer give a text field the drops in its touch slop
+        /// (I12: an Entry's drop cancelled). While it is the destination it proposes <c>Cancel</c>, as no target would,
+        /// and it never performs a drop. One per window.
         /// </summary>
         private sealed class WindowDropObserver : UIKit.UIDropInteractionDelegate
         {
@@ -219,6 +223,9 @@ internal class InteractionPort
             private static readonly List<WeakReference<UIKit.UIWindow>> s_installed = [];
 
             internal static bool Enabled = true;
+
+            // The drop sessions this window's observer has accepted, until their end.
+            private readonly HashSet<nint> _accepted = [];
 
             private sealed class Installed(WindowDropObserver observer, UIKit.UIDropInteraction interaction)
             {
@@ -250,13 +257,17 @@ internal class InteractionPort
                 s_installed.Clear();
             }
 
-            public override bool CanHandleSession(UIKit.UIDropInteraction interaction, UIKit.IUIDropSession session) => true;
+            public override bool CanHandleSession(UIKit.UIDropInteraction interaction, UIKit.IUIDropSession session) =>
+                _accepted.Add(session.Handle);
 
             public override UIKit.UIDropProposal SessionDidUpdate(UIKit.UIDropInteraction interaction, UIKit.IUIDropSession session) =>
                 new(UIKit.UIDropOperation.Cancel);
 
-            public override void SessionDidEnd(UIKit.UIDropInteraction interaction, UIKit.IUIDropSession session) =>
+            public override void SessionDidEnd(UIKit.UIDropInteraction interaction, UIKit.IUIDropSession session)
+            {
+                _accepted.Remove(session.Handle);
                 NativeDragEnds.End(session.Handle, session.LocalDragSession is ObjCRuntime.INativeObject local ? local.Handle : null);
+            }
         }
 
         public override void PointerRecognizerRemoved(View view)

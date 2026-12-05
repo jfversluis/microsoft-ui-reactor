@@ -16,7 +16,7 @@ public static partial class Fixtures
 {
     private static IEnumerable<Fixture> WindowObserverFixtures() =>
     [
-        new("Interaction_DragDrop_WindowObserver", IxWindowObserver, 600),
+        new("Interaction_DragDrop_WindowObserver", IxWindowObserver, 900),
     ];
 
     private static async Task IxWindowObserver(FixtureContext c)
@@ -51,7 +51,8 @@ public static partial class Fixtures
                     ? Label("rejects").AutomationId("ixwrej").Width(220).Height(70).BackgroundColor(MColors.Pink)
                         .OnDragOver(a => { events.Add("rej:over"); a.AcceptedOperation = DragOperations.None; })
                     : Label("(removed)").Width(220).Height(70).WithKey("removed"),
-                Entry("", t => events.Add($"entry '{t}'")).AutomationId("ixwentry").Width(220),
+                // Tall: a drop at its centre lies well inside, away from the edge where UIKit's own routing varies (I12).
+                Entry("", t => events.Add($"entry '{t}'")).AutomationId("ixwentry").Width(220).Height(70),
                 Editor("", t => events.Add($"editor '{t}'")).AutomationId("ixweditor").Width(220).Height(70),
                 Label("blank").AutomationId("ixwblank").Width(220).Height(70)).Padding(16);
             c.Show(Tree(), MauiHandlers.CreateRegistry());
@@ -93,33 +94,42 @@ public static partial class Fixtures
                 ("Reactor -> Entry", source, "ixwentry", true),
                 ("Reactor -> blank", source, "ixwblank", true),
             };
-            var outcomes = new Dictionary<string, (string Off, string On)>();
+            // The driver's first touch can be late: a warm-up drag nobody compares.
+            await Run("warm-up", plain, "ixwblank", false);
+            var outcomes = new Dictionary<string, List<(bool On, string Outcome)>>();
             string? leaseOff = null;
-            foreach (var on in new[] { false, true })
+            // Off and on twice, alternating: a difference that is the observer's repeats; the driver's noise doesn't.
+            foreach (var on in new[] { false, true, false, true })
             {
                 port.SetWindowObservers((View)source, on);
                 log.Add($"observer {(on ? "on" : "off")}: installed {port.HasRootDragTracker((View)source)}");
                 foreach (var (name, from, to, reactor) in cases)
                 {
                     var outcome = await Run(name, from, to, reactor);
-                    outcomes[name] = on ? (outcomes[name].Off, outcome) : (outcome, "");
+                    (outcomes.TryGetValue(name, out var list) ? list : outcomes[name] = []).Add((on, outcome));
                 }
                 // H3: a plain-MAUI drop the target rejects; MAUI forwards no leave or drop for it.
                 await Run("plain -> rejecting target", plain, "ixwrej", false);
                 var lease = DragSessions.LeaseOf(rejecting) is { } held ? $"held ({held.Count})" : "released";
                 log.Add($"  the rejecting target's lease after the native end: {lease}");
-                if (!on) leaseOff = lease;
+                if (!on) leaseOff ??= lease;
                 else
                 {
                     Check(events.Contains("rej:over"), "the plain drag reached the rejecting target (positive control)");
                     Check(DragSessions.LeaseOf(rejecting) is null, "with the observer, the rejected visit's lease is released at the native end");
                 }
             }
-            foreach (var (name, (off, on)) in outcomes)
-                Check(off == on, $"{name}: the same with and without the observer ({off} / {on})");
-            Check(outcomes["plain -> Reactor target"].On.Contains("acc:drop 'plain text'", StringComparison.Ordinal), "a plain-MAUI drop lands on a Reactor target");
-            Check(outcomes["Reactor -> Reactor target"].On.Contains("acc:drop card", StringComparison.Ordinal), "a Reactor drop lands on a Reactor target");
-            Check(outcomes["Reactor -> blank"].On.Contains("WasCancelled = True", StringComparison.Ordinal), "a drop on empty space cancels");
+            foreach (var (name, list) in outcomes)
+            {
+                var distinct = list.Select(o => o.Outcome).Distinct().ToList();
+                Check(distinct.Count == 1, $"{name}: the same in every run, with and without the observer ({string.Join(" / ", list.Select(o => $"{(o.On ? "on" : "off")} {o.Outcome}"))})");
+            }
+            string On(string name) => outcomes[name].Last(o => o.On).Outcome;
+            Check(On("plain -> Reactor target").Contains("acc:drop 'plain text'", StringComparison.Ordinal), "a plain-MAUI drop lands on a Reactor target");
+            Check(On("Reactor -> Reactor target").Contains("acc:drop card", StringComparison.Ordinal), "a Reactor drop lands on a Reactor target");
+            Check(On("plain -> Entry").Contains("entry 'plain text'", StringComparison.Ordinal), "a plain-MAUI drop lands in a native Entry");
+            Check(On("plain -> Editor").Contains("editor 'plain text'", StringComparison.Ordinal), "a plain-MAUI drop lands in a native Editor");
+            Check(On("Reactor -> blank").Contains("WasCancelled = True", StringComparison.Ordinal), "a drop on empty space cancels");
             log.Add($"without the observer the rejected visit's lease was {leaseOff} (the bug the observer closes, when held)");
 
             // The target removed after the native end: its handler disconnects, no crash.
