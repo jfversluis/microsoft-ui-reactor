@@ -68,9 +68,9 @@ internal static class Interaction
         public Point LastPointerPosition;
         public Point? PressPosition;
 
-        // MAUI's shape of the pan (§3.3.3 PN6): its sequence's owner, captured at Started.
-        public InteractionOwner? LegacyPanOwner;
-        public bool LegacyPanOpen;
+        // MAUI's shape of the pan (§3.3.3 PN6): its open sequence's owner, captured at Started (boxed: a view without a
+        // pan carries one reference for it).
+        public System.Runtime.CompilerServices.StrongBox<InteractionOwner>? LegacyPan;
 
         // The tap and the swipes ViewApplier adds (one state per view for every recognizer).
         public TapGestureRecognizer? Tap;
@@ -506,17 +506,10 @@ internal static class Interaction
         var modifiers = LiveModifiers(state, view, out var owner);
         // PN6: MAUI's shape keeps MAUI's phases, within the owner its sequence started under (as WinUI's shape does).
         if (e.StatusType == GestureStatus.Started)
-        {
-            state.LegacyPanOwner = owner;
-            state.LegacyPanOpen = owner is not null;
-        }
-        if (state.LegacyPanOpen && owner is not null && owner == state.LegacyPanOwner) modifiers?.OnPan?.Invoke(e);
-        else state.LegacyPanOpen = false;
-        if (e.StatusType is GestureStatus.Completed or GestureStatus.Canceled)
-        {
-            state.LegacyPanOpen = false;
-            state.LegacyPanOwner = null;
-        }
+            state.LegacyPan = owner is { } started ? new System.Runtime.CompilerServices.StrongBox<InteractionOwner>(started) : null;
+        if (state.LegacyPan is { } open && owner == open.Value) modifiers?.OnPan?.Invoke(e);
+        else state.LegacyPan = null;
+        if (e.StatusType is GestureStatus.Completed or GestureStatus.Canceled) state.LegacyPan = null;
         PanWinUI(view, state, e, owner);
     }
 
