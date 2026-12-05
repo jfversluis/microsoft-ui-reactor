@@ -1324,18 +1324,19 @@ public sealed class InteractionTests : IDisposable
     }
 
     [Fact]
-    public void DragData_ResolvesProviders_AndItsAsyncReadsMatchTheSyncOnes()
+    public async Task DragData_ResolvesProviders_AndItsAsyncReadsMatchTheSyncOnes()
     {
+        var token = TestContext.Current.CancellationToken;
         var calls = 0;
         var data = new DragData().WithText(() => $"t{++calls}").WithCustomFormat("app/x", () => (object)42);
         Assert.True(data.HasFormat(DragData.TextFormatId));
         Assert.Equal(0, calls);
         Assert.True(data.TryGetText(out var text));
         Assert.Equal("t1", text);
-        Assert.Equal("t2", data.GetTextAsync().Result);
-        Assert.Equal(42, data.GetCustomFormatAsync<int>("app/x").Result);
-        Assert.Null(data.GetCustomFormatAsync<string>("app/missing").Result);
-        Assert.Null(new DragData().GetTextAsync().Result);
+        Assert.Equal("t2", await data.GetTextAsync(token));
+        Assert.Equal(42, await data.GetCustomFormatAsync<int>("app/x", token));
+        Assert.Null(await data.GetCustomFormatAsync<string>("app/missing", token));
+        Assert.Null(await new DragData().GetTextAsync(token));
     }
 
     // ── Android focusability (§3.3.6) ──────────────────────────────────────
