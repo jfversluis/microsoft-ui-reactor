@@ -35,8 +35,18 @@ internal sealed class RecordingInteractionPort : InteractionPort
     public Action? DragEnded;
     public int DragEndObserversDisposed;
 
-    public override IDisposable? ObserveDragEnd(View source, Action ended)
+    /// <summary>
+    /// Apple's shape (spec 072 §3.8.10): the window observer's ends by native identity, through the shared
+    /// <see cref="NativeDragEnds"/>; sessions by their start key, visits by <see cref="VisitDropKey"/> and
+    /// <see cref="VisitDragKey"/>.
+    /// </summary>
+    public bool NativeEnds;
+    public object? VisitDropKey;
+    public object? VisitDragKey;
+
+    public override IDisposable? ObserveDragEnd(View source, object? nativeKey, Action ended)
     {
+        if (NativeEnds) return NativeDragEnds.Register(nativeKey, null, ended);
         DragEnded = ended;
         return new Disposer(() => DragEndObserversDisposed++);
     }
@@ -75,8 +85,9 @@ internal sealed class RecordingInteractionPort : InteractionPort
 
     public List<(View Target, Action Ended, bool Disposed)> VisitEnds { get; } = [];
 
-    public override IDisposable? ObserveVisitEnd(View target, Action ended)
+    public override IDisposable? ObserveVisitEnd(View target, DragEventArgs e, Action ended)
     {
+        if (NativeEnds) return NativeDragEnds.Register(VisitDropKey, VisitDragKey, ended);
         var index = VisitEnds.Count;
         VisitEnds.Add((target, ended, false));
         return new Disposer(() => VisitEnds[index] = VisitEnds[index] with { Disposed = true });
@@ -1181,6 +1192,84 @@ public sealed class InteractionTests : IDisposable
         Assert.False(target.IsSet(HandlerProperties.DisconnectPolicyProperty));
         Assert.Null(DragSessions.LeaseOf(target));
         Assert.True(_port.VisitEnds.Single(v => v.Target == target).Disposed);
+    }
+
+    [Fact]
+    public void ApplesWindowEnd_ReleasesOnlyTheRejectedVisitsOfItsOwnDrag_AfterItsDispatch()
+    {
+        // V4 (Apple's shape): MAUI forwards no end for a drop the target rejected; the window observer's end, by the
+        // drop session or the drag it carries, releases that drag's visits only, deferred past UIKit's dispatch.
+        _port.NativeEnds = true;
+        var show = true;
+        Element Tree() => VStack(show ? Label("t1").OnDragOver(a => a.AcceptedOperation = DragOperations.None) : null,
+            show ? Label("t2").OnDragOver(a => a.AcceptedOperation = DragOperations.None) : null, Label("other"));
+        var host = Controls().Render(Tree());
+        var stack = (VerticalStackLayout)host.RootView!;
+        var t1 = (MauiLabel)stack[0];
+        var t2 = (MauiLabel)stack[1];
+        var h1 = new StubViewHandler();
+        var h2 = new StubViewHandler();
+        t1.Handler = h1;
+        t2.Handler = h2;
+        (_port.VisitDropKey, _port.VisitDragKey) = ("drop 1", "drag 1");
+        One<DropGestureRecognizer>(t1).SendDragOver(new DragEventArgs(new DataPackage { Text = "one" }));
+        (_port.VisitDropKey, _port.VisitDragKey) = ("drop 2", "drag 2");
+        One<DropGestureRecognizer>(t2).SendDragOver(new DragEventArgs(new DataPackage { Text = "two" }));
+        show = false;
+        host.Render(Tree());
+        host.Scheduler.Drain();
+        Assert.Same(t1, h1.VirtualView);
+        Assert.Same(t2, h2.VirtualView);
+        Assert.Equal(2, NativeDragEnds.Waiting);
+
+        NativeDragEnds.End("drop 2", "drag 2");
+        Assert.Same(t2, h2.VirtualView); // inside UIKit's dispatch: nothing released yet
+        Assert.NotNull(DragSessions.LeaseOf(t2));
+        host.Scheduler.Drain();
+        Assert.Null(h2.VirtualView);
+        Assert.Null(DragSessions.LeaseOf(t2));
+        Assert.Same(t1, h1.VirtualView); // another drag's visit stays held
+        Assert.NotNull(DragSessions.LeaseOf(t1));
+
+        NativeDragEnds.End("another window's drop", "drag 1"); // the drag it carries names it too
+        host.Scheduler.Drain();
+        Assert.Null(h1.VirtualView);
+        Assert.False(t1.IsSet(HandlerProperties.DisconnectPolicyProperty));
+        Assert.Equal(0, NativeDragEnds.Waiting);
+    }
+
+    [Fact]
+    public void ApplesWindowEnd_EndsAnOverlappingDragWhoseCompletionMauiSwallowed_AndOnlyThatOne()
+    {
+        // V3 and V4: MAUI's recognizer reports one completion per start; the window's end of the second drag's native
+        // session ends it (cancelled: no drop committed it), deferred, and leaves the first drag running.
+        _port.NativeEnds = true;
+        var ended = new List<DragEndContext>();
+        var (host, source, handler, _) = Leased(ended.Add);
+        _port.StartKey = "first";
+        Start(source);
+        _port.StartKey = "second";
+        Start(source);
+        Assert.Equal(2, DragSessions.LeaseOf(source)?.Count);
+
+        NativeDragEnds.End("its drop session", "second");
+        Assert.Equal(2, DragSessions.Active.Count); // inside UIKit's dispatch: only latched
+        Assert.Equal(2, DragSessions.LeaseOf(source)?.Count);
+        host.Scheduler.Drain();
+        Assert.Equal([new DragEndContext(DragOperations.None, true)], ended);
+        Assert.Equal("first", Assert.Single(DragSessions.Active).NativeKey);
+        Assert.Equal(1, DragSessions.LeaseOf(source)?.Count);
+
+        _port.EndKey = "first"; // MAUI's completion, the primary terminal; the window's later end is a no-op
+        Complete(source);
+        host.Scheduler.Drain();
+        NativeDragEnds.End("its drop session", "first");
+        host.Scheduler.Drain();
+        Assert.Equal(2, ended.Count);
+        Assert.Empty(DragSessions.Active);
+        Assert.Null(DragSessions.LeaseOf(source));
+        Assert.Equal(0, NativeDragEnds.Waiting);
+        Assert.Same(source, handler.VirtualView);
     }
 
     [Fact]

@@ -258,6 +258,7 @@ internal static class Interaction
                 drag.DropCompleted += static (s, e) => DragSessions.OnDropCompleted(ViewOf(s), e);
                 state.Drag = drag;
                 AddRecognizer(node, view, drag);
+                port.PrepareDragAndDrop(view);
             }
         }
         else if (state.Drag is not null)
@@ -279,7 +280,7 @@ internal static class Interaction
             drop.Drop += static (s, e) => DragSessions.OnDrop(ViewOf(s), e);
             state.Drop = drop;
             AddRecognizer(node, view, drop);
-            port.PrepareDropTarget(view);
+            port.PrepareDragAndDrop(view);
         }
         else if (n.DropTarget is null && state.Drop is not null)
         {

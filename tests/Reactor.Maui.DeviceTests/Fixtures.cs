@@ -63,6 +63,7 @@ public static partial class Fixtures
         .. DesktopCharacterizationFixtures(),
         .. DesktopFixtures(),
         .. SessionEndCharacterizationFixtures(),
+        .. WindowObserverFixtures(),
         .. A11yFixtures(),
         new("NavigationStack_PushReachesThePlatform_AndBackIsReported", NavigationBack),
         new("NavigationStack_BackDuringThePushAnimation_IsReported", NavigationBackDuringPush),

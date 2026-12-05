@@ -57,10 +57,12 @@ internal class InteractionPort
     public virtual void PointerRecognizerRemoved(View view) { }
 
     /// <summary>
-    /// Observes the platform's own end of the drag a source started (Android: the window's <c>ACTION_DRAG_ENDED</c>), for a
-    /// source MAUI no longer hears about; <see langword="null"/> where MAUI's report is enough.
+    /// Observes the platform's own end of the drag a source started, a confirmation beside MAUI's <c>DropCompleted</c>
+    /// (the primary terminal): Android, the window's <c>ACTION_DRAG_ENDED</c>; Apple, the window's observing drop
+    /// interaction's <c>sessionDidEnd</c> for the drag's native session (<paramref name="nativeKey"/>, spec 072 §3.8.10).
+    /// <paramref name="ended"/> must defer its work: it runs inside the platform's dispatch.
     /// </summary>
-    public virtual IDisposable? ObserveDragEnd(View source, Action ended) => null;
+    public virtual IDisposable? ObserveDragEnd(View source, object? nativeKey, Action ended) => null;
 
     /// <summary>Asks the platform to cancel a running drag; false where there is no public cancellation (DD6).</summary>
     public virtual bool RequestDragCancel(View view) => false;
@@ -88,20 +90,27 @@ internal class InteractionPort
 
     /// <summary>
     /// Observes the platform's own end of the drag a target is visited by, for a visit no Reactor session ends (Android:
-    /// the window's <c>ACTION_DRAG_ENDED</c>, or the target's detachment, after which Android dispatches nothing to it).
-    /// <see langword="null"/> where MAUI's leave or drop always ends the visit (Apple: UIKit tells the drop interaction
-    /// the session exited even after its view was removed, §3.8.4 deviation 5).
+    /// the window's <c>ACTION_DRAG_ENDED</c>, or the target's detachment, after which Android dispatches nothing to it;
+    /// Apple: the window's observing drop interaction's <c>sessionDidEnd</c> for the visit's drop session, which UIKit
+    /// reports even when MAUI's delegate forwards no leave or drop, as for a drop the target rejected). MAUI's leave and
+    /// drop still end the visit first where they come. <paramref name="ended"/> must defer its work.
     /// </summary>
-    public virtual IDisposable? ObserveVisitEnd(View target, Action ended) => null;
+    public virtual IDisposable? ObserveVisitEnd(View target, DragEventArgs e, Action ended) => null;
 
     /// <summary>
-    /// A drop target was set up: the platform's end-of-drag observer is installed on the window it is attached to, before
-    /// any drag starts, and again on every attach (Android: a view moved to another window, or a new native).
+    /// A drag source or drop target was set up: the platform's end-of-drag observer is installed on the window it is
+    /// attached to, before any drag starts, and again on every attach (a view moved to another window, or a new native).
     /// </summary>
-    public virtual void PrepareDropTarget(View target) { }
+    public virtual void PrepareDragAndDrop(View view) { }
 
-    /// <summary>Test seam: whether the window the view is attached to has the end-of-drag observer (Android), else <see langword="null"/>.</summary>
+    /// <summary>Test seam: whether the window the view is attached to has the end-of-drag observer, else <see langword="null"/>.</summary>
     internal virtual bool? HasRootDragTracker(View view) => null;
+
+    /// <summary>
+    /// Test seam (Apple): removes the window observers and stops installing them (<see langword="false"/>), or installs
+    /// them again on the view's window (<see langword="true"/>), to characterize a drag with and without them.
+    /// </summary>
+    internal virtual void SetWindowObservers(View anyView, bool on) { }
 
     /// <summary>The native's focusability (Android), or <see langword="null"/> when there is no native yet or nothing to keep.</summary>
     public virtual bool? ReadFocusable(View view) => null;
@@ -160,6 +169,96 @@ internal class InteractionPort
         public override object? PlatformDragKey(DragEventArgs e) =>
             e.PlatformArgs?.DropSession is ObjCRuntime.INativeObject session ? session.Handle : null;
 
+        public override IDisposable? ObserveDragEnd(View source, object? nativeKey, Action ended)
+        {
+            WindowDropObserver.Ensure(Outer(source)?.Window);
+            return NativeDragEnds.Register(nativeKey, null, ended);
+        }
+
+        public override IDisposable? ObserveVisitEnd(View target, DragEventArgs e, Action ended)
+        {
+            WindowDropObserver.Ensure(Outer(target)?.Window);
+            // The drop session, and the drag it carries (an in-process drag's), whichever the window's end names.
+            var drop = e.PlatformArgs?.DropSession;
+            return NativeDragEnds.Register(drop is ObjCRuntime.INativeObject d ? d.Handle : null,
+                drop?.LocalDragSession is ObjCRuntime.INativeObject local ? local.Handle : null, ended);
+        }
+
+        private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<View, object> Prepared = new();
+
+        public override void PrepareDragAndDrop(View view)
+        {
+            if (Prepared.TryGetValue(view, out _)) return;
+            Prepared.Add(view, new object());
+            // Every native the view gets, in every window it is loaded into (Loaded follows the native's window).
+            view.HandlerChanged += static (s, _) => WindowDropObserver.Ensure(Outer((View)s!)?.Window);
+            view.Loaded += static (s, _) => WindowDropObserver.Ensure(Outer((View)s!)?.Window);
+            WindowDropObserver.Ensure(Outer(view)?.Window);
+        }
+
+        internal override bool? HasRootDragTracker(View view) =>
+            Outer(view)?.Window is { } window ? WindowDropObserver.Has(window) : null;
+
+        internal override void SetWindowObservers(View anyView, bool on)
+        {
+            WindowDropObserver.Enabled = on;
+            if (on) WindowDropObserver.Ensure(Outer(anyView)?.Window);
+            else WindowDropObserver.RemoveAll();
+        }
+
+        /// <summary>
+        /// The window's observing drop interaction (spec 072 §3.8.10, V4): MAUI's drag and drop delegate receives UIKit's
+        /// ends of a session and forwards nothing, and its interactions' delegates are readonly. An interaction on the
+        /// window itself, an ancestor of every view in it, leaves MAUI's untouched (characterization I11) and is told the
+        /// end of every session that entered the window: it never takes a drop (it can handle any session, proposes
+        /// <c>Cancel</c>, so a drop outside every target is refused as without it, and never performs one). One per window.
+        /// </summary>
+        private sealed class WindowDropObserver : UIKit.UIDropInteractionDelegate
+        {
+            private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<UIKit.UIWindow, Installed> Windows = new();
+            private static readonly List<WeakReference<UIKit.UIWindow>> s_installed = [];
+
+            internal static bool Enabled = true;
+
+            private sealed class Installed(WindowDropObserver observer, UIKit.UIDropInteraction interaction)
+            {
+                // The interaction holds its delegate weakly: the window's entry keeps it alive.
+                public WindowDropObserver Observer { get; } = observer;
+                public UIKit.UIDropInteraction Interaction { get; } = interaction;
+            }
+
+            public static bool Has(UIKit.UIWindow window) => Windows.TryGetValue(window, out _);
+
+            public static void Ensure(UIKit.UIWindow? window)
+            {
+                if (!Enabled || window is null || Windows.TryGetValue(window, out _)) return;
+                var observer = new WindowDropObserver();
+                var interaction = new UIKit.UIDropInteraction(observer);
+                window.AddInteraction(interaction);
+                Windows.Add(window, new Installed(observer, interaction));
+                s_installed.Add(new WeakReference<UIKit.UIWindow>(window));
+            }
+
+            public static void RemoveAll()
+            {
+                foreach (var weak in s_installed)
+                    if (weak.TryGetTarget(out var window) && Windows.TryGetValue(window, out var installed))
+                    {
+                        window.RemoveInteraction(installed.Interaction);
+                        Windows.Remove(window);
+                    }
+                s_installed.Clear();
+            }
+
+            public override bool CanHandleSession(UIKit.UIDropInteraction interaction, UIKit.IUIDropSession session) => true;
+
+            public override UIKit.UIDropProposal SessionDidUpdate(UIKit.UIDropInteraction interaction, UIKit.IUIDropSession session) =>
+                new(UIKit.UIDropOperation.Cancel);
+
+            public override void SessionDidEnd(UIKit.UIDropInteraction interaction, UIKit.IUIDropSession session) =>
+                NativeDragEnds.End(session.Handle, session.LocalDragSession is ObjCRuntime.INativeObject local ? local.Handle : null);
+        }
+
         public override void PointerRecognizerRemoved(View view)
         {
 #if MACCATALYST
@@ -199,7 +298,7 @@ internal class InteractionPort
             return new Point(tracker.XVelocity / density, tracker.YVelocity / density);
         }
 
-        public override IDisposable? ObserveDragEnd(View source, Action ended) =>
+        public override IDisposable? ObserveDragEnd(View source, object? nativeKey, Action ended) =>
             RootDragTracker.For(WindowRoot(Outer(source)))?.Register(ended);
 
         /// <summary>The window root of an attached native; a detached one's RootView is only its own subtree's top.</summary>
@@ -216,7 +315,7 @@ internal class InteractionPort
 
         private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<View, object> Prepared = new();
 
-        public override void PrepareDropTarget(View target)
+        public override void PrepareDragAndDrop(View target)
         {
             if (Prepared.TryGetValue(target, out _)) return;
             Prepared.Add(target, new object());
@@ -238,7 +337,7 @@ internal class InteractionPort
             Hook();
         }
 
-        public override IDisposable? ObserveVisitEnd(View target, Action ended)
+        public override IDisposable? ObserveVisitEnd(View target, DragEventArgs e, Action ended)
         {
             if (Outer(target) is not { } platform) return null;
             var once = new Once(ended);
@@ -342,4 +441,56 @@ internal class InteractionPort
         }
     }
 #endif
+}
+
+/// <summary>
+/// The platform's own ends of drags, by native identity (spec 072 §3.8.10, V4): Apple's window observers report each
+/// drop session's end with the drag session it carries, and each registration (a source's session by its drag session,
+/// a target's visit by its drop session or the drag in it) runs once, for its own drag only. A registration must defer its
+/// work (the end runs inside UIKit's dispatch) and be idempotent: MAUI's own report may have ended it already.
+/// </summary>
+internal static class NativeDragEnds
+{
+    private sealed class Registration(object? key, object? alternate, Action ended) : IDisposable
+    {
+        public object? Key { get; } = key;
+        public object? Alternate { get; } = alternate;
+        public Action Ended { get; } = ended;
+
+        public bool Matches(object? a, object? b) =>
+            (Key is not null && (Equals(Key, a) || Equals(Key, b))) || (Alternate is not null && (Equals(Alternate, a) || Equals(Alternate, b)));
+
+        public void Dispose() => t_waiting?.Remove(this);
+    }
+
+    [ThreadStatic] private static List<Registration>? t_waiting;
+
+    /// <summary>Test seam: the registrations waiting on this thread.</summary>
+    internal static int Waiting => t_waiting?.Count ?? 0;
+
+    internal static void ResetForTests() => t_waiting?.Clear();
+
+    /// <summary>Runs <paramref name="ended"/> once when a drag named by either key ends; <see langword="null"/> with no key.</summary>
+    public static IDisposable? Register(object? key, object? alternate, Action ended)
+    {
+        if (key is null && alternate is null) return null;
+        var registration = new Registration(key, alternate, ended);
+        (t_waiting ??= []).Add(registration);
+        return registration;
+    }
+
+    /// <summary>The platform ended the drag named by <paramref name="key"/> (and <paramref name="alternate"/>).</summary>
+    public static void End(object? key, object? alternate)
+    {
+        if (t_waiting is not { Count: > 0 } waiting) return;
+        List<Registration>? ended = null;
+        for (var i = waiting.Count - 1; i >= 0; i--)
+            if (waiting[i].Matches(key, alternate))
+            {
+                (ended ??= []).Add(waiting[i]);
+                waiting.RemoveAt(i);
+            }
+        if (ended is null) return;
+        for (var i = ended.Count - 1; i >= 0; i--) ended[i].Ended();
+    }
 }

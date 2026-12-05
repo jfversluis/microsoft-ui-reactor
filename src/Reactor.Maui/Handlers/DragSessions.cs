@@ -121,6 +121,7 @@ internal static class DragSessions
     {
         t_active?.Clear();
         t_leases?.Clear();
+        NativeDragEnds.ResetForTests();
         t_diagnostic = null;
     }
 
@@ -196,9 +197,10 @@ internal static class DragSessions
         if (text is not null) e.Data.Text = text;
         // In process only: nothing of the drag leaves the app (no text or snapshot for other apps; Android's local flags).
         port.RestrictDragToProcess(e);
-        // Android reports the end to the views attached when it ends: a source whose page went is told by nobody, so
-        // the window's own end of the drag is observed too (a confirmed termination, not a timeout).
-        session.EndObserver = port.ObserveDragEnd(view, () => Latch(session));
+        // Android reports the end to the views attached when it ends: a source whose page went is told by nobody; MAUI's
+        // Apple delegate reports one end per recognizer (an overlapping drag's is swallowed) and none for a drop it didn't
+        // see. So the window's own end of the drag is observed too (a confirmed termination, not a timeout).
+        session.EndObserver = port.ObserveDragEnd(view, session.NativeKey, () => Latch(session));
         port.Delay(InactivityLimit, () => CheckInactivity(session));
     }
 
@@ -410,7 +412,7 @@ internal static class DragSessions
             else
             {
                 var started = visit;
-                visit.EndObserver = port.ObserveVisitEnd(view, () => EndVisitIfCurrent(state, started));
+                visit.EndObserver = port.ObserveVisitEnd(view, e, () => EndVisitIfCurrent(state, started));
             }
             entering = true;
         }
@@ -454,7 +456,7 @@ internal static class DragSessions
         e.AcceptedOperation = result == DragOperations.None ? DataPackageOperation.None : DataPackageOperation.Copy;
     }
 
-    /// <summary>The platform's own end of the drag reached a visit no Reactor session ends (Android's window).</summary>
+    /// <summary>The platform's own end of the drag reached a visit no Reactor session ends (the window's observer).</summary>
     private static void EndVisitIfCurrent(Interaction.State state, Interaction.DropVisit visit) =>
         // Deferred: the platform is still dispatching its end of the drag.
         state.Node.Root.Post(() =>
