@@ -6,15 +6,26 @@ namespace Microsoft.UI.Reactor.Input;
 // and custom formats. Source compatible with WinUI's for those members, not binary interchangeable.
 
 /// <summary>
-/// A drag's payload: typed payloads, text and custom formats, in process. The source's <c>GetData</c> is called once
-/// when the drag starts, and every target of that drag reads the same instance.
+/// A drag's payload: typed payloads, text and custom formats. The source's <c>GetData</c> is called once when the drag
+/// starts, and every target of that drag reads the same instance.
 /// </summary>
+/// <remarks>
+/// In process only: a Reactor drag carries nothing another app can read (Apple: an empty item provider, no text or
+/// snapshot; Android: no global drag flags), and a Reactor drop target refuses drags from other apps. Dragging between
+/// apps is a future opt-in. A plain-MAUI drag in the same app arrives as text.
+/// </remarks>
 public sealed class DragData
 {
     /// <summary>The format id of text, WinUI's <c>StandardDataFormats.Text</c>.</summary>
     internal const string TextFormatId = "Text";
 
     private readonly Dictionary<string, object?> _formats = new(StringComparer.Ordinal);
+
+    // A sync provider, called on each read (as WinUI's are).
+    private sealed class Provider(Func<object?> resolve)
+    {
+        public object? Resolve() => resolve();
+    }
 
     /// <summary>Creates an empty payload; add formats with the <c>With…</c> methods.</summary>
     public DragData() { }
@@ -34,10 +45,17 @@ public sealed class DragData
     /// <summary>Whether the payload holds <paramref name="formatId"/>.</summary>
     public bool HasFormat(string formatId) => _formats.ContainsKey(formatId);
 
-    /// <summary>Adds text; a drop on a view outside Reactor reads it.</summary>
+    /// <summary>Adds text; a drop on a plain-MAUI view in the same app reads it.</summary>
     public DragData WithText(string text)
     {
         _formats[TextFormatId] = text;
+        return this;
+    }
+
+    /// <summary>Adds text produced by <paramref name="provider"/> when a target reads it.</summary>
+    public DragData WithText(Func<string> provider)
+    {
+        _formats[TextFormatId] = new Provider(() => provider());
         return this;
     }
 
@@ -55,6 +73,13 @@ public sealed class DragData
         return this;
     }
 
+    /// <summary>Adds the value <paramref name="provider"/> produces when a target reads <paramref name="formatId"/>.</summary>
+    public DragData WithCustomFormat(string formatId, Func<object> provider)
+    {
+        _formats[formatId] = new Provider(() => provider());
+        return this;
+    }
+
     /// <summary>The text, if the payload holds one.</summary>
     public bool TryGetText(out string value) => TryGet(TextFormatId, out value);
 
@@ -64,9 +89,17 @@ public sealed class DragData
     /// <summary>The value under <paramref name="formatId"/>, if the payload holds one of type <typeparamref name="T"/>.</summary>
     public bool TryGetCustomFormat<T>(string formatId, out T value) => TryGet(formatId, out value);
 
+    /// <summary>The text, or <see langword="null"/>; WinUI's asynchronous read (every value here is in process, so it completes at once).</summary>
+    public Task<string?> GetTextAsync(CancellationToken cancellationToken = default) =>
+        Task.FromResult(TryGet<string>(TextFormatId, out var text) ? text : null);
+
+    /// <summary>The value under <paramref name="formatId"/> as <typeparamref name="T"/>, or the default; WinUI's asynchronous read.</summary>
+    public Task<T?> GetCustomFormatAsync<T>(string formatId, CancellationToken cancellationToken = default) =>
+        Task.FromResult(TryGet<T>(formatId, out var value) ? value : default(T?));
+
     private bool TryGet<T>(string formatId, out T value)
     {
-        if (_formats.TryGetValue(formatId, out var stored) && stored is T cast)
+        if (_formats.TryGetValue(formatId, out var stored) && (stored is Provider provider ? provider.Resolve() : stored) is T cast)
         {
             value = cast;
             return true;
@@ -83,14 +116,21 @@ public sealed record DragSourceConfig(
     /// <summary>The operations the source allows; null means all.</summary>
     public DragOperations? AllowedOperations { get; init; }
 
-    /// <summary>When it returns false, the drag is cancelled as it starts.</summary>
+    /// <summary>When it returns false, the drag is cancelled as it starts (set by <c>.DraggableWhen</c>, after <c>.OnDragStart</c>).</summary>
     public Func<bool>? CanDrag { get; init; }
 
-    /// <summary>Called once when the drag ends: the committed operation, or <see cref="DragOperations.None"/> and cancelled.</summary>
+    /// <summary>
+    /// Called once when the drag ends: the committed operation, or <see cref="DragOperations.None"/> and cancelled. Not
+    /// called when the source element is unmounted (or its cell rebound to another item) before the end: clean up a move
+    /// in the target's <c>OnDrop</c> instead.
+    /// </summary>
     public Action<DragEndContext>? OnEnd { get; init; }
 }
 
-/// <summary>A drop target's configuration, set by <c>.OnDrop</c>, <c>.OnDragEnter</c>, <c>.OnDragOver</c> and <c>.OnDragLeave</c>.</summary>
+/// <summary>
+/// A drop target's configuration, set by <c>.OnDrop</c>, <c>.OnDragEnter</c>, <c>.OnDragOver</c> and <c>.OnDragLeave</c>.
+/// In process only: a drag from another app is refused natively and never calls back.
+/// </summary>
 public sealed record DropTargetConfig
 {
     /// <summary>The drop handler with the full <see cref="DragTargetArgs"/>.</summary>
@@ -99,7 +139,10 @@ public sealed record DropTargetConfig
     /// <summary>The typed drop handler; it runs instead of <see cref="OnDrop"/> when set.</summary>
     public Action<DragTargetArgs>? TypedDrop { get; init; }
 
-    /// <summary>Called when a drag enters the view, before its first <see cref="OnDragOver"/>.</summary>
+    /// <summary>
+    /// Called when a drag enters the view, before its first <see cref="OnDragOver"/>. It only notifies: accept or reject in
+    /// <see cref="OnDragOver"/> (and <see cref="OnDrop"/>); without an <see cref="OnDragOver"/>, the negotiated default holds.
+    /// </summary>
     public Action<DragTargetArgs>? OnDragEnter { get; init; }
 
     /// <summary>Called as a drag moves over the view.</summary>

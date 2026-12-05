@@ -65,13 +65,43 @@ internal class InteractionPort
     /// <summary>Asks the platform to cancel a running drag; false where there is no public cancellation (DD6).</summary>
     public virtual bool RequestDragCancel(View view) => false;
 
+    /// <summary>
+    /// Keeps a starting drag in the process (review of #25): Apple's drag item carries an empty item provider (no text
+    /// and no snapshot for another app), Android's drag has no global flags.
+    /// </summary>
+    public virtual void RestrictDragToProcess(DragStartingEventArgs e) { }
+
+    /// <summary>
+    /// Whether a drag over a target came from outside the process: no MAUI package (Apple) or no local state (Android).
+    /// In-process drags from plain MAUI sources aren't foreign.
+    /// </summary>
+    public virtual bool IsForeignDrag(DragEventArgs e) => e.Data is null;
+
+    /// <summary>The platform's drop session, as a visit's key when MAUI passes no package (Apple).</summary>
+    public virtual object? PlatformDragKey(DragEventArgs e) => null;
+
+    /// <summary>
+    /// Observes the platform's own end of the drag a target is visited by, for a visit no Reactor session ends (Android:
+    /// the window's <c>ACTION_DRAG_ENDED</c>, or the target's detachment, after which Android dispatches nothing to it).
+    /// <see langword="null"/> where MAUI's leave or drop always ends the visit (Apple: UIKit tells the drop interaction
+    /// the session exited even after its view was removed, §3.8.4 deviation 5).
+    /// </summary>
+    public virtual IDisposable? ObserveVisitEnd(View target, Action ended) => null;
+
+    /// <summary>A drop target was set up: the platform's end-of-drag observer is installed before any drag starts (Android).</summary>
+    public virtual void PrepareDropTarget(View target) { }
+
     /// <summary>The native's focusability (Android), or <see langword="null"/> when there is no native yet or nothing to keep.</summary>
     public virtual bool? ReadFocusable(View view) => null;
 
     public virtual void WriteFocusable(View view, bool focusable) { }
 
-    /// <summary>The view's recognizers were added before its native existed: write the native class's own default (§3.3.6).</summary>
-    public virtual void RestoreDefaultFocusable(View view) { }
+    /// <summary>
+    /// Reports the focusability of the view's native once it exists, after MAUI's gesture manager has set it up (Android:
+    /// the view's <c>HandlerChanged</c>, raised after MAUI's own handler, which subscribed in the view's constructor).
+    /// <see langword="null"/> when there is nothing to wait for.
+    /// </summary>
+    public virtual IDisposable? WatchNativeBirth(View view, Action<bool> born) => null;
 
 #if IOS || MACCATALYST
     private sealed class ApplePort : InteractionPort
@@ -105,6 +135,12 @@ internal class InteractionPort
             var velocity = pan.VelocityInView(null);
             return new PanSample(new Point(location.X, location.Y), new Point(velocity.X / 1000, velocity.Y / 1000));
         }
+
+        public override void RestrictDragToProcess(DragStartingEventArgs e) =>
+            e.PlatformArgs?.SetItemProvider(new Foundation.NSItemProvider());
+
+        public override object? PlatformDragKey(DragEventArgs e) =>
+            e.PlatformArgs?.DropSession is ObjCRuntime.INativeObject session ? session.Handle : null;
 
         public override void PointerRecognizerRemoved(View view)
         {
@@ -145,22 +181,82 @@ internal class InteractionPort
             return new Point(tracker.XVelocity / density, tracker.YVelocity / density);
         }
 
-        public override IDisposable? ObserveDragEnd(View source, Action ended)
+        public override IDisposable? ObserveDragEnd(View source, Action ended) =>
+            RootDragTracker.For(Outer(source)?.RootView)?.Register(ended);
+
+        public override void RestrictDragToProcess(DragStartingEventArgs e) =>
+            e.PlatformArgs?.SetDragFlags((global::Android.Views.DragFlags)0);
+
+        public override bool IsForeignDrag(DragEventArgs e) => e.Data is null || e.PlatformArgs?.DragEvent?.LocalState is null;
+
+        public override void PrepareDropTarget(View target)
         {
-            if (Outer(source)?.RootView is not { } root) return null;
-            var observer = new DragEndObserver(root, ended);
-            root.SetOnDragListener(observer);
-            return observer;
+            if (RootDragTracker.For(Outer(target)?.RootView) is not null) return;
+            void OnLoaded(object? sender, EventArgs e)
+            {
+                target.Loaded -= OnLoaded;
+                RootDragTracker.For(Outer(target)?.RootView);
+            }
+            target.Loaded += OnLoaded;
+        }
+
+        public override IDisposable? ObserveVisitEnd(View target, Action ended)
+        {
+            if (Outer(target) is not { } platform) return null;
+            var once = new Once(ended);
+            var registration = RootDragTracker.For(platform.RootView)?.Register(once.Run);
+            void OnDetached(object? sender, global::Android.Views.View.ViewDetachedFromWindowEventArgs e) => once.Run();
+            platform.ViewDetachedFromWindow += OnDetached;
+            return new Disposer(() =>
+            {
+                registration?.Dispose();
+                platform.ViewDetachedFromWindow -= OnDetached;
+            });
+        }
+
+        private sealed class Once(Action action)
+        {
+            private bool _done;
+
+            public void Run()
+            {
+                if (_done) return;
+                _done = true;
+                action();
+            }
+        }
+
+        private sealed class Disposer(Action dispose) : IDisposable
+        {
+            public void Dispose() => dispose();
         }
 
         /// <summary>
-        /// The window root's drag listener for one drag: interested from its start, so the platform tells it the end,
+        /// The window root's drag listener: interested in every drag from its start, so the platform tells it every end,
         /// and nothing else (a drop that reaches the root, outside every target, is refused as it would be without it).
+        /// One per window, shared by sources' sessions and targets' visits.
         /// </summary>
-        private sealed class DragEndObserver(global::Android.Views.View root, Action ended)
-            : Java.Lang.Object, global::Android.Views.View.IOnDragListener, IDisposable
+        private sealed class RootDragTracker : Java.Lang.Object, global::Android.Views.View.IOnDragListener
         {
-            private bool _done;
+            private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<global::Android.Views.View, RootDragTracker> Roots = new();
+            private readonly List<Action> _ended = [];
+
+            public static RootDragTracker? For(global::Android.Views.View? root)
+            {
+                if (root is null) return null;
+                return Roots.GetValue(root, static r =>
+                {
+                    var tracker = new RootDragTracker();
+                    r.SetOnDragListener(tracker);
+                    return tracker;
+                });
+            }
+
+            public IDisposable Register(Action ended)
+            {
+                _ended.Add(ended);
+                return new Disposer(() => _ended.Remove(ended));
+            }
 
             public bool OnDrag(global::Android.Views.View? v, global::Android.Views.DragEvent? e)
             {
@@ -169,21 +265,13 @@ internal class InteractionPort
                     case global::Android.Views.DragAction.Started:
                         return true;
                     case global::Android.Views.DragAction.Ended:
-                        if (!_done)
-                        {
-                            _done = true;
-                            ended();
-                        }
+                        var ended = _ended.ToArray();
+                        _ended.Clear();
+                        foreach (var action in ended) action();
                         return true;
                     default:
                         return false;
                 }
-            }
-
-            void IDisposable.Dispose()
-            {
-                _done = true;
-                root.SetOnDragListener(null);
             }
         }
 
@@ -201,19 +289,16 @@ internal class InteractionPort
             if (Outer(view) is { } platform) platform.Focusable = focusable;
         }
 
-        public override void RestoreDefaultFocusable(View view)
+        public override IDisposable? WatchNativeBirth(View view, Action<bool> born)
         {
-            if (Outer(view) is not { } platform) return;
-            try
+            void OnChanged(object? sender, EventArgs e)
             {
-                // A fresh native of the same class says what MAUI's tap recognizer overwrote.
-                var constructor = platform.Class.GetConstructor(Java.Lang.Class.FromType(typeof(global::Android.Content.Context)));
-                if (platform.Context is { } context && constructor.NewInstance(context) is global::Android.Views.View fresh) platform.Focusable = fresh.Focusable;
+                if (Outer(view) is not { } platform) return;
+                view.HandlerChanged -= OnChanged;
+                born(platform.Focusable);
             }
-            catch (Java.Lang.Exception)
-            {
-                // No (Context) constructor: leave the platform's value.
-            }
+            view.HandlerChanged += OnChanged;
+            return new Disposer(() => view.HandlerChanged -= OnChanged);
         }
     }
 #endif
