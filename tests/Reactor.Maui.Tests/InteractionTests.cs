@@ -896,6 +896,28 @@ public sealed class InteractionTests : IDisposable
     }
 
     [Fact]
+    public void AModifierRecordCopy_CarriesTheNineInteractionFieldsAsOneReference_AndEqualityIsUnchanged()
+    {
+        // Spec 072 §3.8.7: a ViewModifiers copy (one per modifier call, on every element) was 544 bytes at 4d-3; 4e-1's
+        // nine fields add one reference, not nine. A new field changes this number: update it deliberately.
+        Action<object, PointerEventArgs> pressed = static (_, _) => { };
+        var withInteraction = new ViewModifiers { Width = 1, OnPointerPressed = pressed };
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        var copy = withInteraction with { Width = 2 };
+        Assert.Equal(552, GC.GetAllocatedBytesForCurrentThread() - before);
+        Assert.Same(pressed, copy.OnPointerPressed);
+
+        // Equality (and so the reconciler's skip) is the nine values', as it was with the fields inline.
+        Assert.Equal(new ViewModifiers { Width = 1 }, new ViewModifiers { Width = 1, OnPointerPressed = null, Pinch = null });
+        Assert.Equal(new ViewModifiers { Width = 1 }, withInteraction with { OnPointerPressed = null });
+        Assert.False((withInteraction with { OnPointerPressed = null }).HasInteraction);
+        Assert.Equal(withInteraction, new ViewModifiers { Width = 1, OnPointerPressed = pressed });
+        Assert.NotEqual(withInteraction, new ViewModifiers { Width = 1, OnPointerPressed = static (_, _) => { } });
+        Assert.NotEqual(withInteraction, withInteraction with { OnPointerMoved = pressed });
+        Assert.Equal(withInteraction.GetHashCode(), new ViewModifiers { Width = 1, OnPointerPressed = pressed }.GetHashCode());
+    }
+
+    [Fact]
     public void AnUpdateOfViewsWithRecognizers_AllocatesNothingMoreThanTheSameUpdateWithout()
     {
         // Gate premise 8's per-row state: the gesture pass keeps its recognizers and allocates no closure per update.
