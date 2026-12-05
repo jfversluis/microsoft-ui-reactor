@@ -58,9 +58,10 @@ internal class InteractionPort
 
     /// <summary>
     /// Observes the platform's own end of the drag a source started, a confirmation beside MAUI's <c>DropCompleted</c>
-    /// (the primary terminal): Android, the window's <c>ACTION_DRAG_ENDED</c>; Apple, the window's observing drop
-    /// interaction's <c>sessionDidEnd</c> for the drag's native session (<paramref name="nativeKey"/>, spec 072 §3.8.10).
-    /// <paramref name="ended"/> must defer its work: it runs inside the platform's dispatch.
+    /// (the primary terminal): Android, the window's <c>ACTION_DRAG_ENDED</c>. <see langword="null"/> on Apple: the drop
+    /// side's end (the window observer's <c>sessionDidEnd</c>) comes before UIKit asks the drag interaction's delegate
+    /// <c>willEndWithOperation</c>, whose cancel path reads the source's handler, so it can't release a source (spec 072
+    /// §3.8.10: releasing there crashed MAUI's delegate). <paramref name="ended"/> must defer its work.
     /// </summary>
     public virtual IDisposable? ObserveDragEnd(View source, object? nativeKey, Action ended) => null;
 
@@ -169,12 +170,6 @@ internal class InteractionPort
         public override object? PlatformDragKey(DragEventArgs e) =>
             e.PlatformArgs?.DropSession is ObjCRuntime.INativeObject session ? session.Handle : null;
 
-        public override IDisposable? ObserveDragEnd(View source, object? nativeKey, Action ended)
-        {
-            WindowDropObserver.Ensure(Outer(source)?.Window);
-            return NativeDragEnds.Register(nativeKey, null, ended);
-        }
-
         public override IDisposable? ObserveVisitEnd(View target, DragEventArgs e, Action ended)
         {
             WindowDropObserver.Ensure(Outer(target)?.Window);
@@ -215,7 +210,8 @@ internal class InteractionPort
         /// declines every later ask: an interaction on every view's ancestor that kept accepting is asked again when UIKit
         /// re-routes a drop over a default-height text field, takes it and cancels it (I12: an Entry's drop lost). While it
         /// is the destination it proposes <c>Cancel</c>, as no target would,
-        /// and it never performs a drop. One per window.
+        /// and it never performs a drop. One per window. Its ends release drop targets' visits only: a source's session waits
+        /// for MAUI's completion, which follows the drag side's <c>willEndWithOperation</c> (the drop side ends first).
         /// </summary>
         private sealed class WindowDropObserver : UIKit.UIDropInteractionDelegate
         {

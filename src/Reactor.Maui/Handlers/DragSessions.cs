@@ -197,9 +197,9 @@ internal static class DragSessions
         if (text is not null) e.Data.Text = text;
         // In process only: nothing of the drag leaves the app (no text or snapshot for other apps; Android's local flags).
         port.RestrictDragToProcess(e);
-        // Android reports the end to the views attached when it ends: a source whose page went is told by nobody; MAUI's
-        // Apple delegate reports one end per recognizer (an overlapping drag's is swallowed) and none for a drop it didn't
-        // see. So the window's own end of the drag is observed too (a confirmed termination, not a timeout).
+        // Android reports the end to the views attached when it ends: a source whose page went is told by nobody, so the
+        // window's own end of the drag is observed too (a confirmed termination, not a timeout). Apple has none that is
+        // safe for a source (InteractionPort.ObserveDragEnd).
         session.EndObserver = port.ObserveDragEnd(view, session.NativeKey, () => Latch(session));
         port.Delay(InactivityLimit, () => CheckInactivity(session));
     }

@@ -1112,13 +1112,15 @@ Cart(order)
   unmounted, or its cell rebound to another item, before the end, so clean up a move in the target's `.OnDrop`. A
   source's view stays connected until the platform ends its drag, and a target's while a drag is over it, even when
   they are removed mid-drag. A source can be dragged again while an earlier drag of it is still running (UIKit allows
-  simultaneous drags); each ends by its own end. MAUI's Apple delegate reports a single end per source and none for
-  some drops (a copy onto a native text field, a drop a target rejected), so Reactor also watches UIKit's own end of each
-  drag through one observing drop interaction on every window that has a Reactor drag source or drop target. It never
-  takes a drop: it accepts a drag only where the drag first crosses an area no drop target covers (usually at the lift)
-  and declines it from then on, so drops onto native text fields and empty space land as without it. The residue: a
-  drag that starts on a drop target and never leaves drop targets keeps its source or target connected (spec 072
-  §3.8.10). On iOS, changing a hovered target's container mid-drag (adding or removing a background,
+  simultaneous drags); a completion ends its own drag only. MAUI's Apple delegate reports no end for a drop a target
+  rejected when no Reactor drag is involved (a plain-MAUI source), so Reactor watches UIKit's own end of each drag through
+  one observing drop interaction on every window that has a Reactor drag source or drop target, and releases such a
+  target there. It never takes a drop: it accepts a drag only where the drag first crosses an area no drop target covers
+  (usually at the lift) and declines it from then on, so drops onto native text fields and empty space land as without
+  it. On Apple a source waits for MAUI's own completion (UIKit is still using it after the window hears the end), so a
+  source stays connected after a drag MAUI never ends: a second drag of one source started before the first ended
+  (MAUI reports one end per source), or a copy onto a native text field. So does a target whose drag starts on a drop
+  target and never leaves drop targets (spec 072 §3.8.10). On iOS, changing a hovered target's container mid-drag (adding or removing a background,
   shadow or clip on it) crashes MAUI's drop delegate: change the look from state after the drop, not during the hover.
   A render your callback runs synchronously applies its gesture-recognizer changes after the platform's dispatch.
 - **Lists:** in a `CollectionView` with `ReuseItemTrees`, a gesture or drop that began on one item never reaches the
