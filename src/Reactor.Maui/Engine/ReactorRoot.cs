@@ -857,7 +857,7 @@ public sealed partial class ReactorRoot
     {
         public Node? Mount(Element element, Action requestRerender) => root.Mount(element, parent);
 
-        public Node? UpdateChildTracked(Element oldElement, Element newElement, Node control, Action requestRerender, out bool unmountedByUpdate)
+        public Node? UpdateChildTracked(Element oldElement, Element newElement, Node control, Action requestRerender, out bool unmountedByUpdate, int childIndex)
         {
             var replacement = root.Update(control, newElement);
             unmountedByUpdate = replacement is not null;

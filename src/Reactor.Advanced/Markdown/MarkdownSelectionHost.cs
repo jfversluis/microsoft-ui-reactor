@@ -33,6 +33,7 @@ internal sealed partial class MarkdownSelectionHost : ContentControl
     private readonly Dictionary<MarkdownSelectionMarker, Rect> _surfaceBounds = [];
     private readonly HashSet<FrameworkElement> _layoutOwners = [];
     private readonly Dictionary<MarkdownSelectionMarker, TextSegment[]> _segments = [];
+    private readonly Dictionary<FrameworkElement, GeneralTransform> _transforms = [];
     private readonly DispatcherTimer _dragTimer = new() { Interval = TimeSpan.FromMilliseconds(40) };
     private readonly DispatcherTimer _clickTimer = new();
     private readonly PointerEventHandler _pressed;
@@ -66,7 +67,15 @@ internal sealed partial class MarkdownSelectionHost : ContentControl
     internal MarkdownTextSelectionOptions Options { get; set; } = null!;
     internal UIElement? Body { get; private set; }
     internal MarkdownSelectionDocument Document { get; } = new();
+    internal bool IsDocumentDirty => _documentDirty;
+    internal bool IsTrackingLayout => _trackingLayout;
+    internal bool HasPendingNativePress => _nativePressOwner is not null;
     internal int CachedCharacterCount => _characterRects.Count;
+    internal int CachedGlyphCount => _glyphRects.Count;
+    internal int LayoutPassCount { get; private set; }
+    internal int MembershipCheckCount { get; private set; }
+    internal int SegmentReadCount { get; private set; }
+    internal int TransformCount { get; private set; }
 
     internal MarkdownSelectionHost()
     {
@@ -100,17 +109,21 @@ internal sealed partial class MarkdownSelectionHost : ContentControl
     internal void InvalidateDocument()
     {
         _documentDirty = true;
-        if (_loaded && !_trackingLayout && !_refreshPending)
+        if (_loaded && !_trackingLayout && !_refreshPending && _automationPeer is not null
+            && AutomationPeer.ListenerExists(AutomationEvents.TextPatternOnTextChanged))
         {
-            // A real content/layout invalidation gets one coalesced refresh; idle scopes
-            // remain detached from the window-wide LayoutUpdated event.
             _refreshPending = true;
             UpdateLayoutTracking();
+            // LayoutUpdated only fires after a layout pass. Semantic-only changes
+            // (a Visibility gate, surface text or separator) don't schedule one.
+            InvalidateArrange();
         }
     }
 
     private void UpdateLayoutTracking()
     {
+        // LayoutUpdated is window-wide, not subtree-scoped. Idle messages must
+        // unsubscribe, rather than scan native text merely to discover no change.
         bool track = !_detached && _loaded && (_refreshPending || _pointer is not null
             || _nativePressOwner is not null || Document.Start != Document.End || HasVisibleCaret);
         if (track == _trackingLayout) return;
@@ -193,7 +206,9 @@ internal sealed partial class MarkdownSelectionHost : ContentControl
     private void OnLayout(object? sender, object e)
     {
         if (_detached || !IsLoaded) return;
+        LayoutPassCount++;
         _refreshPending = false;
+        _transforms.Clear();
         _surfaceBounds.Clear();
         CheckMembership();
         bool nativeTextChanged = InvalidateNativeSegments();
@@ -272,6 +287,7 @@ internal sealed partial class MarkdownSelectionHost : ContentControl
         ClearVisibilitySubscriptions();
         _layoutOwners.Clear();
         _segments.Clear();
+        _transforms.Clear();
         _documentDirty = true;
         Document.Rebuild([]);
         _overlay.Children.Clear();
@@ -299,6 +315,7 @@ internal sealed partial class MarkdownSelectionHost : ContentControl
 
     private void CheckMembership()
     {
+        MembershipCheckCount++;
         _membership.Clear();
         _visibilityNodes.Clear();
         if (Body is not null) Visit(Body, _membership, ancestorsVisible: true);
@@ -317,6 +334,7 @@ internal sealed partial class MarkdownSelectionHost : ContentControl
         {
             if (!membershipChecked)
             {
+                _transforms.Clear();
                 _surfaceBounds.Clear();
                 CheckMembership();
             }
@@ -434,10 +452,21 @@ internal sealed partial class MarkdownSelectionHost : ContentControl
     {
         try
         {
+            TransformCount++;
             return element.TransformToVisual(this)
                 .TransformBounds(new Rect(0, 0, element.ActualWidth, element.ActualHeight));
         }
         catch (ArgumentException) { return default; }
+    }
+
+    private GeneralTransform Transform(FrameworkElement element)
+    {
+        if (!_transforms.TryGetValue(element, out var transform))
+        {
+            TransformCount++;
+            _transforms[element] = transform = element.TransformToVisual(this);
+        }
+        return transform;
     }
 
     private Rect SurfaceBounds(MarkdownSelectionMarker surface)
@@ -449,14 +478,20 @@ internal sealed partial class MarkdownSelectionHost : ContentControl
     internal Rect Viewport()
         => Intersect(new Rect(0, 0, ActualWidth, ActualHeight), ScrollViewport());
 
-    internal Rect ScrollViewport()
+    internal Rect ScrollViewport() => ScrollViewport(null, out _);
+
+    private Rect ScrollViewport(Point? dragPoint, out FrameworkElement? outermostCrossed)
     {
+        outermostCrossed = null;
         Rect? rect = null;
         for (DependencyObject? parent = VisualTreeHelper.GetParent(this); parent is not null;
             parent = VisualTreeHelper.GetParent(parent))
         {
-            if (parent is ScrollView or ScrollViewer && parent is FrameworkElement viewport)
-                rect = rect is { } clipped ? Intersect(clipped, Bounds(viewport)) : Bounds(viewport);
+            if (parent is not (ScrollView or ScrollViewer) || parent is not FrameworkElement viewport) continue;
+            var bounds = Bounds(viewport);
+            rect = rect is { } clipped ? Intersect(clipped, bounds) : bounds;
+            // This edge also clips every nearer scroller, but never a farther one.
+            if (dragPoint is { } point && DragScrollDelta(bounds, point) != 0) outermostCrossed = viewport;
         }
         return rect ?? new Rect(0, 0, ActualWidth, ActualHeight);
     }
@@ -495,6 +530,7 @@ internal sealed partial class MarkdownSelectionHost : ContentControl
     {
         if (source is Hyperlink hyperlink)
         {
+            Refresh();
             for (var node = (DependencyObject)hyperlink; node is not null && !ReferenceEquals(node, this);
                 node = VisualTreeHelper.GetParent(node))
             {
@@ -580,11 +616,11 @@ internal sealed partial class MarkdownSelectionHost : ContentControl
         var link = LinkSegmentAtPoint(_dragPoint, glyphOffset, entry, e.OriginalSource as Hyperlink);
         var nativeOwner = (UIElement?)linkButton ?? link?.Owner;
         _pointer = e.Pointer;
+        UpdateLayoutTracking();
         if (nativeOwner is not null && count == 1 && !shift)
         {
             // Let the native control activate and retain focus for an ordinary click.
             _nativePressOwner = nativeOwner;
-            UpdateLayoutTracking();
             DrawSelection();
             return;
         }
@@ -700,25 +736,44 @@ internal sealed partial class MarkdownSelectionHost : ContentControl
     internal void ScrollDrag(Point rootPoint)
     {
         _dragPoint = LocalPoint(rootPoint);
-        double delta = DragScrollDelta(ScrollViewport(), _dragPoint);
+        double delta = DragScrollDelta(ScrollViewport(_dragPoint, out var outermostCrossed), _dragPoint);
         if (delta == 0) return;
+        if (outermostCrossed is not null)
+            TryScrollAncestor(ScrollAncestors(outermostCrossed), delta, static (host, offset, amount) =>
+                host is ScrollView modern
+                    ? modern.ScrollBy(0, amount, new ScrollingScrollOptions(
+                        ScrollingAnimationMode.Disabled, ScrollingSnapPointsMode.Ignore)) != -1
+                    : ((ScrollViewer)host).ChangeView(null, offset + amount, null, true));
+        _dragPoint = LocalPoint(rootPoint);
+        UpdateDragSelection();
+    }
+
+    private IEnumerable<(FrameworkElement Host, double Offset, double Height)> ScrollAncestors(FrameworkElement outermostCrossed)
+    {
         for (DependencyObject? parent = VisualTreeHelper.GetParent(this); parent is not null;
             parent = VisualTreeHelper.GetParent(parent))
         {
             if (parent is ScrollView modern)
-            {
-                modern.ScrollBy(0, delta, new ScrollingScrollOptions(
-                    ScrollingAnimationMode.Disabled, ScrollingSnapPointsMode.Ignore));
-                break;
-            }
-            if (parent is ScrollViewer legacy)
-            {
-                legacy.ChangeView(null, legacy.VerticalOffset + delta, null, true);
-                break;
-            }
+                yield return (modern, modern.VerticalOffset, modern.ScrollableHeight);
+            else if (parent is ScrollViewer legacy)
+                yield return (legacy, legacy.VerticalOffset, legacy.ScrollableHeight);
+            if (ReferenceEquals(parent, outermostCrossed)) yield break;
         }
-        _dragPoint = LocalPoint(rootPoint);
-        UpdateDragSelection();
+    }
+
+    internal static bool TryScrollAncestor<T>(IEnumerable<(T Host, double Offset, double Height)> ancestors,
+        double delta, Func<T, double, double, bool> request)
+    {
+        if (delta == 0) return false;
+        foreach (var (host, offset, height) in ancestors)
+        {
+            // A native offset can settle a fraction of a DIP short of its limit.
+            if (height <= 0 || (delta < 0 ? offset : height - offset) <= 0.5) continue;
+            double amount = delta < 0 ? Math.Max(delta, -offset) : Math.Min(delta, height - offset);
+            // Acceptance, not a synchronous offset change, consumes this tick.
+            if (request(host, offset, amount)) return true;
+        }
+        return false;
     }
 
     private static bool IsDown(VirtualKey key) =>
@@ -727,7 +782,6 @@ internal sealed partial class MarkdownSelectionHost : ContentControl
     private void OnKeyDown(object sender, KeyRoutedEventArgs e)
     {
         if (!CanHandleKey(e.OriginalSource, e.Handled)) return;
-        Refresh();
         bool extend = IsDown(VirtualKey.Shift), ctrl = IsDown(VirtualKey.Control);
         e.Handled = HandleKey(e.Key, extend, ctrl);
     }
@@ -766,13 +820,14 @@ internal sealed partial class MarkdownSelectionHost : ContentControl
 
     internal bool HandleKey(VirtualKey key, bool extend, bool ctrl)
     {
+        Refresh();
         switch (key)
         {
             case VirtualKey.A when ctrl:
                 Document.Select(0, Document.Text.Length);
                 break;
             case VirtualKey.C when ctrl:
-                CopySelection();
+                CopySelectionCore();
                 break;
             case VirtualKey.Left:
                 Document.Move(-1, extend);
@@ -806,6 +861,12 @@ internal sealed partial class MarkdownSelectionHost : ContentControl
 
     internal void CopySelection(Action<string>? write = null)
     {
+        Refresh();
+        CopySelectionCore(write);
+    }
+
+    private void CopySelectionCore(Action<string>? write = null)
+    {
         string text = Document.SelectedText;
         if (text.Length == 0) return;
         MarkdownSelectionCopy.Write(text, write ?? (static value =>
@@ -831,7 +892,7 @@ internal sealed partial class MarkdownSelectionHost : ContentControl
         var entry = Document.EntryAt(Document.Caret);
         if (entry?.Identity is not MarkdownSelectionMarker marker) return;
         var rect = CharacterBounds(Document.Caret);
-        var local = marker.TransformToVisual(this).Inverse.TransformBounds(rect);
+        var local = Transform(marker).Inverse.TransformBounds(rect);
         marker.StartBringIntoView(new BringIntoViewOptions { TargetRect = local, AnimationDesired = false });
     }
 
@@ -946,7 +1007,7 @@ internal sealed partial class MarkdownSelectionHost : ContentControl
             var pointer = segment.Start.GetPositionAtOffset(endOffset, LogicalDirection.Backward);
             if (pointer is not null)
             {
-                var end = segment.Owner.TransformToVisual(this).TransformBounds(
+                var end = Transform(segment.Owner).TransformBounds(
                     pointer.GetCharacterRect(LogicalDirection.Backward));
                 return _glyphRects[(offset, next)] = GlyphRectangle(start, end);
             }
@@ -1015,7 +1076,7 @@ internal sealed partial class MarkdownSelectionHost : ContentControl
         if (entry?.Identity is not MarkdownSelectionMarker marker) return;
         marker.StartBringIntoView(new BringIntoViewOptions
         {
-            TargetRect = marker.TransformToVisual(this).Inverse.TransformBounds(CharacterBounds(offset)),
+            TargetRect = Transform(marker).Inverse.TransformBounds(CharacterBounds(offset)),
             VerticalAlignmentRatio = alignToTop ? 0 : 1,
             AnimationDesired = false
         });
@@ -1039,7 +1100,7 @@ internal sealed partial class MarkdownSelectionHost : ContentControl
             var pointer = segment.Start.GetPositionAtOffset(segmentOffset, LogicalDirection.Forward);
             if (pointer is not null)
             {
-                var rect = segment.Owner.TransformToVisual(this).TransformBounds(
+                var rect = Transform(segment.Owner).TransformBounds(
                     pointer.GetCharacterRect(LogicalDirection.Forward));
                 rect.Width = Math.Max(1, rect.Width);
                 rect.Height = Math.Max(1, rect.Height);
@@ -1069,7 +1130,7 @@ internal sealed partial class MarkdownSelectionHost : ContentControl
             if (!_segments.TryGetValue(surface, out var cached)) continue;
             int index = 0;
             bool matches = true;
-            foreach (var current in SurfaceTextSegments(surface))
+            foreach (var current in ReadSegments(surface))
             {
                 if (current.Text.Length == 0) continue;
                 if (index >= cached.Length || !ReferenceEquals(current.Identity, cached[index].Identity)
@@ -1135,7 +1196,7 @@ internal sealed partial class MarkdownSelectionHost : ContentControl
         if (!_segments.TryGetValue(marker, out var segments))
         {
             int offset = 0;
-            _segments[marker] = segments = SurfaceTextSegments(marker).Where(segment => segment.Text.Length > 0)
+            _segments[marker] = segments = ReadSegments(marker).Where(segment => segment.Text.Length > 0)
                 .Select(segment =>
                 {
                     var indexed = segment with { LocalStart = offset };
@@ -1145,6 +1206,12 @@ internal sealed partial class MarkdownSelectionHost : ContentControl
         }
 
         return segments;
+    }
+
+    private IEnumerable<TextSegment> ReadSegments(MarkdownSelectionMarker marker)
+    {
+        SegmentReadCount++;
+        return SurfaceTextSegments(marker);
     }
 
     private static IEnumerable<TextSegment> SurfaceTextSegments(MarkdownSelectionMarker marker)
@@ -1198,6 +1265,11 @@ internal sealed partial class MarkdownSelectionHost : ContentControl
 
     private void DrawSelection()
     {
+        if (Document.Start == Document.End && (FocusState == FocusState.Unfocused || Document.Text.Length == 0))
+        {
+            if (_overlay.Children.Count > 0) _overlay.Children.Clear();
+            return;
+        }
         // Keep layout stable: the overlay is non-hit-testable and never participates
         // in document registration. Only selected, viewport-intersecting cells are drawn.
         _selectionRectangles.Clear();
@@ -1214,9 +1286,29 @@ internal sealed partial class MarkdownSelectionHost : ContentControl
             if (entry.End <= Document.Start || entry.Start >= Document.End) continue;
             var surfaceBounds = Intersect(SurfaceBounds((MarkdownSelectionMarker)entry.Identity), viewport);
             if (surfaceBounds.Width <= 0 || surfaceBounds.Height <= 0) continue;
+            // For a single LTR character, WinUI resolves forward(i) and backward(i+1)
+            // from the same normalized cell's left/right edges. Adjacent forward and
+            // backward carets need NOT coincide (for example with negative spacing).
+            bool canSkipRight =
+                _segments.TryGetValue((MarkdownSelectionMarker)entry.Identity, out var segments) &&
+                segments is [var segment] && segment.Identity is Run { FlowDirection: FlowDirection.LeftToRight } &&
+                segment.Text == entry.Text && segment.Text.All(character => character is >= ' ' and <= '~') &&
+                segment.Owner is RichTextBlock { FlowDirection: FlowDirection.LeftToRight } rich &&
+                rich.Blocks.Count == 1 && rich.Blocks[0] is Paragraph { Inlines.Count: 1 } paragraph &&
+                ReferenceEquals(paragraph.Inlines[0], segment.Identity) &&
+                IsPositiveAxisAligned(Transform(rich));
             for (int offset = Math.Max(Document.Start, entry.Start); offset < Math.Min(Document.End, entry.End);)
             {
                 int next = Document.MoveGrapheme(offset, 1);
+                if (canSkipRight && next < entry.End &&
+                    _characterRects.TryGetValue(offset, out var start) &&
+                    _characterRects.TryGetValue(next, out var following) &&
+                    start.X > viewport.Right && following.X > viewport.Right &&
+                    Math.Abs(start.Y - following.Y) < .5)
+                {
+                    offset = Math.Max(offset + 1, next);
+                    continue;
+                }
                 var rect = Intersect(GlyphBounds(offset, next), viewport);
                 if (rect.Width > 0 && rect.Height > 0)
                 {
@@ -1248,7 +1340,17 @@ internal sealed partial class MarkdownSelectionHost : ContentControl
         }
     }
 
+    // Sampling three points cannot establish monotonicity for a perspective transform.
+    private static bool IsPositiveAxisAligned(GeneralTransform transform) =>
+        transform is MatrixTransform { Matrix: { M11: > 0, M12: 0, M21: 0, M22: > 0 } };
+
     internal void Select(int start, int end)
+    {
+        Refresh();
+        SelectRefreshed(start, end);
+    }
+
+    internal void SelectRefreshed(int start, int end)
     {
         Document.Select(start, end);
         DrawSelection();

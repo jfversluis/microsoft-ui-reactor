@@ -17,6 +17,9 @@ internal interface IChildCollection : IChildList<UIElement>
     // a single call.
 }
 
+// ReplaceUnmounted (insert into the gap an unmount left) is the neutral core's
+// ChildListExtensions.ReplaceUnmounted, so the core's child reconciler uses it too.
+
 /// <summary>
 /// Wraps Panel.Children (StackPanel, Grid, Canvas, etc.).
 /// </summary>

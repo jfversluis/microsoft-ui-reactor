@@ -53,7 +53,7 @@ public class NeutralChildReconcilerTests
             return new Native(element.Key, ((Item)element).Text);
         }
 
-        public Native? UpdateChildTracked(ReactorElement oldElement, ReactorElement newElement, Native control, global::System.Action requestRerender, out bool unmountedByUpdate)
+        public Native? UpdateChildTracked(ReactorElement oldElement, ReactorElement newElement, Native control, global::System.Action requestRerender, out bool unmountedByUpdate, int childIndex)
         {
             log.Updates++;
             control.Text = ((Item)newElement).Text;

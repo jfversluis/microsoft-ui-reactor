@@ -1,8 +1,8 @@
 using System.Runtime.CompilerServices;
 
-// Types that moved from Reactor.dll into the framework-neutral Microsoft.UI.Reactor.Core.dll
+// Types that moved from Microsoft.UI.Reactor.dll into the framework-neutral Microsoft.UI.Reactor.Core.dll
 // (spec 067). Same namespaces, so source compiles unchanged; the forwards keep binaries built
-// against an earlier Reactor.dll (a component library, a plug-in) resolving them too.
+// against an earlier Microsoft.UI.Reactor.dll (a component library, a plug-in) resolving them too.
 [assembly: TypeForwardedTo(typeof(Microsoft.UI.Reactor.Core.ApplicationPersistedScope))]
 [assembly: TypeForwardedTo(typeof(Microsoft.UI.Reactor.Core.Context<>))]
 [assembly: TypeForwardedTo(typeof(Microsoft.UI.Reactor.Core.ContextBase))]

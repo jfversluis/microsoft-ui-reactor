@@ -180,6 +180,72 @@ Conventions for contributors:
   device tier that runs on the real platform controls. Apart from the animation and input types' moves to
   the shared core (below), it doesn't change the WinUI packages.
 
+- **Generated wrappers of `ButtonBase`-derived controls take a Reactor `Command` (spec 058 §8.5,
+  issue #1793).** `[GenerateReactorWrapper]` on a control such as the Toolkit `SettingsCard` now
+  surfaces `Command? Command`, a `command:` factory parameter and a `.Command(cmd)` modifier. A click runs the command (an
+  `OnClick` callback takes precedence, and a command that can't run never runs), the control is
+  disabled while `Command.IsEnabled` is false, and the description, accelerator and access key are
+  applied, as with `Button(Command)`. A command with an action also turns on the click's gating
+  bool, so `SettingsCard(command: save)` is clickable as with `onClick`. The label shows only where
+  `[WrapCommand]` maps it:
+  `[WrapCommand(Label = "Header", Description = "Description", Icon = "HeaderIcon")]` fills those
+  control properties from the command when the element leaves them unset, and `REACTORGEN024`
+  reports a target it can't map. The building blocks are public on `CommandBindings`
+  (`Invoke`, `EffectiveCallback` and the `BindCommand` descriptor entry), so hand-written
+  descriptors get the same behaviour.
+
+- **A generated wrapper's event turns on the bool that gates it (spec 058 §8, issue #1794).** When
+  a wrapped control has a surfaced `{Event}` and a settable `bool Is{Event}Enabled`, setting
+  `On{Event}` writes `Is{Event}Enabled = true` while the element leaves it unset, so the Toolkit
+  `SettingsCard(onClick: …)` is clickable without `isClickEnabled: true`. An explicit value still
+  wins, and dropping the callback clears a DP-backed property back to the control or style default.
+  `[WrapEvent("E", Enables = "Prop")]` names a bool that doesn't follow the convention (and works in
+  descriptor-only mode), `Enables = ""` turns the pairing off, `REACTORGEN020` reports an
+  `Enables` that isn't a public settable `bool`, and `REACTORGEN021` warns when an explicit `Enables`
+  pairs nothing.
+
+- **Wrapper generator: text-or-element slots and descriptor-mode metadata registration (spec 058).**
+  `[WrapElementSlot("HeaderContent", ControlProperty = "Header", TextProperty = "Header")]` writes the
+  string while the element is null, so an `object` property such as a Toolkit `Header` keeps its
+  native string behavior (`REACTORGEN017` rejects a non-`object` target, `REACTORGEN018` a
+  non-`string` text member, one that is the slot itself, or an undeclared one on a descriptor-only
+  record). `[GenerateReactorDescriptor(..., RegisterAssembly = true)]` registers a third-party
+  control's XAML metadata, including for a library's own subclass of that control, and
+  `REACTORGEN019` warns when such a descriptor sets neither value. A descriptor for a non-public
+  control is generated `internal`, and a nullable `Items` record member maps to an empty list
+  (issue #1505).
+
+- **Wrapper generator: icon slots take `IconData` (spec 058, issue #1795).** A
+  `[WrapElementSlot]` on an `IconElement` property, such as a Toolkit `SettingsCard.HeaderIcon`,
+  is now `IconData?` on the record and factory, so callers write `headerIcon: FontIcon("\uE701")`
+  instead of `headerIcon: Icon(FontIcon("\uE701"))`. The generator mounts `Icon(data)` with the
+  slot's usual in-place reconcile, ownership and release rules, and equal icon data keeps the
+  mounted icon. A property typed as a concrete icon such as `FontIcon` stays an element slot. A slot member the record declares decides the type, so a full wrapper that needs a
+  custom icon element declares `public Element? HeaderIcon { get; init; }`, and a
+  `[GenerateReactorDescriptor]` record opts in by declaring it `IconData?`. Existing full wrappers
+  that passed an element to an `IconElement` slot need one of the two changes.
+
+- **Generated wrappers get fluent modifiers (spec 058 §5.5, issue #1792).** A
+  `[GenerateReactorWrapper]` record now also gets a type-preserving modifier per surfaced value
+  property, element slot, controlled change callback and event, in a generated
+  `static partial class {Element}Extensions`, so `SettingsCard(header: "Wi-Fi").Description("On").Click(onClick)`
+  reads like a built-in. Events use the bare event name (`Click`), not `OnClick`, which is the record's
+  delegate property. A name that is already a core modifier for every element (`Width`, `Margin`,
+  `IsEnabled`, …) or a member of the record is skipped and reported as `REACTORGEN022` (Info), and a
+  conflicting `{Element}Extensions` type is reported as `REACTORGEN023`. `GenerateModifiers = false`
+  turns them off. Upgrading: if you already hand-wrote modifiers in a non-partial
+  `{Element}Extensions` class, make it `static partial` (same-named members in it win) or set
+  `GenerateModifiers = false`.
+
+- **`.TransformOrigin(x, y)` sets a size-relative pivot for `.Scale()` and `.Rotation()` (spec 066
+  §8, issue #773).** `(0.5f, 0.5f)` is the centre. The pivot is a compositor expression on the
+  element's visual size, so it follows resizes, and hit-testing and UI Automation bounds honour it. It
+  works with `.InteractionStates`, `.Keyframes`, `.Transition` and navigation, and `x` is
+  flow-relative (`0` is the right edge in a right-to-left layout). A `.CenterPoint()` on the same
+  element becomes a pixel offset added to the origin, and animating it (`.Animate()`, `WithAnimation`)
+  animates that offset. The default pivot is still the leading top corner. Navigation's DrillIn now uses the same
+  binding, and puts back a page's own origin when it ends.
+
 - **The `Microsoft-UI-Reactor-Perf` trace now says whether a render was worth it (spec 023
   §10.3–10.4, issue #1538).** Schema revision 3 appends `memoMiss` to `ComponentRender` Start,
   `changes` and `ownStateSets` to `ComponentRender` Stop and `ownStateSets` to `Effects` Stop, and adds
@@ -193,10 +259,15 @@ Conventions for contributors:
   element construction with `Size`. The code fix preserves argument evaluation order
   and only rewrites calls that bind to Reactor's combined modifier (spec 034 §A).
 
-- The Toolkit compatibility harness can capture and measure SettingsCard header
-  and description fit at an already-active OS text scale above 100%. Other
-  controls retain explicit unimplemented outcomes; no desktop settings are
-  changed, and runtime acceptance still requires an approved host (issue #1602).
+- The Toolkit compatibility harness can measure SettingsCard header/description
+  fit and explicit initial plain-text targets in eleven additional header, item
+  and panel controls at an already-active OS text scale above 100%. It checks
+  OS-profile stability and separates high-contrast capture completion from the
+  still-blocked actual-host appearance review. Unsupported shapes remain blocked;
+  no desktop settings are changed, and runtime acceptance still requires an
+  approved host. Panel fixture slots accommodate measured label sizes, and the
+  document theme check permits equal Light/Dark brushes under stable OS high
+  contrast without weakening text containment (issue #1602).
 
 - **`REACTOR_ANIM_004` catches facade transforms written through `.Set` on an element that uses
   the composition visual (spec 066 §9.1, issue #1642).** It warns when `.Set` writes `Rotation`,
@@ -208,6 +279,39 @@ Conventions for contributors:
   also flags a `.Set` `Translation` write next to `.Translation(…)`, which conflicts with it and is
   ignored once translation is enabled on the visual (the build-time half of #1642). That arm has its
   own message and no fix.
+
+- **New and rewritten pages in the user guide.** Get started has a new Installation page, a
+  step-by-step "Your first app" tutorial (it replaces "Getting started"), and "Thinking in
+  Reactor". "Reactor vs. XAML" is merged into "Coming from XAML", and its old URL redirects.
+  Tools has new pages for hot reload and live preview, Devtools, the analyzers (one section
+  per `REACTOR_*` ID), the `mur` CLI, and building with AI agents. New guides cover Native
+  AOT, the sample apps, services and dependency injection, and desktop integration (tray
+  icons, the taskbar, launch activation, file pickers, the clipboard, and drag and drop)
+  (PR #1692).
+
+- **The API reference covers the whole public API.** It used to list only the hooks. The
+  generator now writes a page for every public hook, component, element, factory group,
+  modifier group and type, from the XML docs and the built `Microsoft.UI.Reactor.dll`.
+  Pages are grouped into 18 categories, such as Hosting and windows, Theming, Data,
+  Animation and Validation.
+  Each entry shows its signature, a parameter table with defaults, examples and links to the
+  matching guide. Links from the guides go to the right section of the right page. Run
+  `compile --reference-only` to regenerate only the reference, and add
+  `--reference-nav-out <path>` to also write its `nav.json` groups. The old per-hook pages
+  redirect to their new sections (PR #1691).
+
+- **The docs site has a Changelog page.** `/changelog` lists every release with its date,
+  and each release has its own page with the Added, Changed and Fixed notes from
+  `CHANGELOG.md`, plus an RSS feed at `/changelog/rss.xml`. The site build generates it, so
+  links to guide pages become site links and `#1234` references link to GitHub. The header
+  and the footer link to it (PR #1692).
+
+- **Guide pages can use tabs, steps and copyable prompts.** Templates mark them with
+  `<!-- tabs -->`, `<!-- steps -->` and `<!-- prompt -->` comments, so `docs/guide` still reads
+  as plain Markdown on GitHub, and the site turns them into Blume's Tabs, Steps and Prompt
+  components. Installation, Build with AI, the Visual Studio extension and Hot reload use them,
+  for example one tab each for `winapp`, `dotnet new` and a coding agent. The markers are
+  described in `docs/_pipeline/ai-author-skill.md` (PR #1692).
 
 ### Changed
 
@@ -257,6 +361,102 @@ Conventions for contributors:
 
   No public API or behavior changes. Selftests pin the component lifecycle's observable sequence
   (renders, effects, cleanups, logs, events and output) on every tier, captured before the move.
+
+- **A generated wrapper of a `ButtonBase`-derived control no longer surfaces the native
+  `ICommand Command` (spec 058 §8.5, issue #1793).** The name now holds the Reactor `Command`.
+  **Migration:** wrap an MVVM command with `command: CommandInterop.FromCommand(vm.SaveCommand, "Save")`
+  to keep the new behaviour. To keep the native `ICommand`, set it with `.Set(c => c.Command = myCommand)`,
+  or keep it as a property under another name with `[WrapAlias("NativeCommand", "Command")]`.
+  `Exclude = new[] { "Command" }` opts out of the Reactor command.
+
+- **Breaking: wrapper generator full wrappers infer element and text-or-element slots (spec 058
+  §8.4, issue #1797).** A `UIElement`-typed property other than the content slot
+  (`SettingsCard.HeaderIcon` and `ActionIcon`, `SettingsExpander.ItemsHeader`) becomes an `Element?`
+  slot instead of being dropped, or an `IconData?` icon slot when typed exactly `IconElement`. A content-like `object` property (`Header`, `Description`, `Footer`,
+  `*Header`, `*Footer`, or one with a `{Prop}Template` companion) becomes a `string?` plus an
+  `Element?` `{Prop}Content`, so a bare `[GenerateReactorWrapper(typeof(SettingsCard))]` needs no
+  `[WrapElementSlot]`. Data properties (`CommandParameter`, `Tag`, `ItemsSource`, `SelectedItem`,
+  `Value`) stay `object?` values. Strings, null and positional calls keep working: the converted
+  parameter keeps its place and new ones go after the events. What breaks is passing any other value
+  to a converted property, and passing a string to a `Content` that is not the content slot (an items
+  host's `SettingsExpander.Content`), which is now element-only. To keep the old `object?` shape, add
+  `[WrapOneWay("Header")]` or set `ObjectProperties = ObjectPropertyMode.Value`. A DP-backed slot now
+  reads its property through `GetValue`, so a style value of another type (the Toolkit's glyph
+  `ActionIcon`) can't throw.
+
+- **A concrete brush modifier now wins over the record brush on every update, as it already did at
+  mount (spec 047 §6.2, issues #1780, #1781).** This covers a `Border`'s `.Background(brush)`
+  and `.BorderBrush(brush)` against its record `Background` and `BorderBrush`, and a `Canvas`'s
+  `.Background(brush)` against its record `Background`. Before, whichever of the two had changed
+  last won. Removing the modifier shows the record brush, and setting the record to `null` with no
+  modifier releases the property, so a `.Background(Theme.X)` or `.BorderBrush(Theme.X)` brush,
+  which still yields to the record, shows again.
+- **Wrapper generator: element slots track the child they mounted (spec 058).** A
+  `[WrapElementSlot]` now reconciles, unmounts and clears only the child it put in the control
+  property. A value written there by a `.Set(...)` setter or an `OnUnmount` callback is left alone,
+  and the slot's own child is still torn down. A slot whose control property is a dependency
+  property is released without a null write, so a style value comes back, and unmount also releases
+  the slot's own text and the null an `Empty()` element wrote.
+
+- **Wrapper generator: element slots restore the control's constructor default on release (spec
+  058, issue #1796).** A dependency-property-backed `[WrapElementSlot]` remembers the property's
+  local value from before its first write and puts it back when its element is removed or the
+  control unmounts, instead of clearing it. A default the control's constructor set locally, such
+  as the chevron some Toolkit versions give `SettingsCard.ActionIcon`, now comes back without a
+  hand-written subclass. With no local value the property is still cleared, so a style value shows.
+  A `null` slot means the control's default, and `Empty()` suppresses it.
+
+- ReactorGallery now looks closer to WinUI Gallery. Category labels are sentence case
+  ("Date & time"), every card has an image, the nav uses WinUI Gallery's category glyphs, and
+  page titles use the regular title weight. Category keys, deep-link slugs and the search index
+  are unchanged.
+
+- **`.Scale()`, `.Rotation()`, `.Translation()` and `.CenterPoint()` always write the composition
+  visual (spec 066 §9 rows 1 to 3, issue #1630).** A non-identity value takes the element's visual
+  the first time it is written, so the transforms use one channel whether or not a compositor
+  feature is present. An identity value (`.Scale(1)`, `.Rotation(0)`) on a control whose visual
+  wasn't taken writes nothing. On a transformed element `fe.Scale`, `fe.Rotation` and
+  `fe.CenterPoint` read back identity (read `ElementCompositionPreview.GetElementVisual(fe)`
+  instead), and WinUI rejects a `.Set(...)` or `.OnMount(...)` that writes `Rotation`, `Scale`,
+  `CenterPoint`, `RotationAxis`, `TransformMatrix` or a XAML `*Transition` property after the
+  visual was taken. **Migration:** move the write into the modifier. `REACTOR_ANIM_004` now treats
+  the four transform modifiers as taking the visual, flags such a `.Set` at build time and rewrites
+  a single assignment (`.Set(fe => fe.Rotation = 45).Scale(2)` becomes `.Rotation(45).Scale(2)`), and
+  the run-time `DiagnosticLog` warning that names the modifier also covers `.OnMount(...)`. A
+  `.Set` write on mount still works for `Rotation`, `Scale` and `CenterPoint` (the value moves to the
+  visual), but not on a later render. Transformed controls are pooled in the visual lane, and the
+  first handoff costs about 0.1 ms per element. `REACTOR_ANIM_004` checks `.Set` only, so a facade write
+  in `.OnMount(...)` surfaces at run time. `ReactorDiagnostics.GetAppliedProperties` reports the four
+  modifiers as `Visual.Scale`, `Visual.RotationAngle`, `Visual.Translation` and `Visual.CenterPoint`.
+- **Breaking: each package's main assembly is now named after the package (issue #1664).**
+  `Reactor.dll` is now `Microsoft.UI.Reactor.dll` and `Reactor.Advanced.dll` is now
+  `Microsoft.UI.Reactor.Advanced.dll`, matching the `Microsoft.UI.Reactor` and
+  `Microsoft.UI.Reactor.Advanced` package ids (`Microsoft.UI.Reactor.Devtools.dll` already
+  matched). The bundled helper `Reactor.Wrappers.Abstractions.dll` keeps its name. Namespaces and
+  package ids don't change, but upgrade `Microsoft.UI.Reactor`, `Microsoft.UI.Reactor.Advanced` and
+  `Microsoft.UI.Reactor.Devtools` together: an older Advanced or Devtools package references the
+  `Reactor` assembly and fails to load next to the new core. Also update anything that names the
+  files or the assembly, such as assembly-qualified type names (`"…, Reactor"`),
+  `InternalsVisibleTo`, `TrimmerRootAssembly`, signing or coverage filters, and
+  `ms-appx:///Reactor/…` paths, which are now `ms-appx:///Microsoft.UI.Reactor/…`. A file-based app
+  saved as `reactor.cs` no longer collides with Reactor. `mur --create` still refuses `Reactor`,
+  because its generated solution already has a project with that name.
+
+- **An element with `.OpacityTransition()`, `.ScaleTransition()`, `.RotationTransition()` or
+  `.TranslationTransition()` keeps its transforms on the composition visual (spec 066 §9 rows 1
+  and 2).** The transitions take the element's visual, so on such an element `fe.Scale`,
+  `fe.Rotation` and `fe.CenterPoint` read back identity for values set with `.Scale()`, `.Rotation()`
+  and `.CenterPoint()` (read `ElementCompositionPreview.GetElementVisual(fe)` instead), and WinUI
+  rejects a `.Set(...)` that writes `Rotation`, `Scale`, `CenterPoint`, `RotationAxis`,
+  `TransformMatrix` or a XAML `*Transition` property on a later render. Use the modifiers. Reactor
+  now logs a `DiagnosticLog` warning that names them when WinUI rejects a setter's facade write or
+  a user facade blocks the visual, and `REACTOR_ANIM_004` treats the four transition modifiers as
+  taking the visual and suggests them, with a code fix, for the matching `*Transition` writes.
+
+- **`.Animate(curve, properties)` animates only the properties it names (spec 066 §5.3).** A
+  `.Scale()`, `.Rotation()`, `.Translation()` or `.CenterPoint()` change on an element whose
+  `.Animate(...)` excludes that property used to animate with its curve anyway. It now jumps, or
+  follows the element's transition for that property.
 
 - Opt-in Markdown text selection supports double-click to select a word and
   triple-click to select a text surface, including drag extension by either unit.
@@ -328,9 +528,75 @@ Conventions for contributors:
   `Chart()` builder's line and area charts skip non-finite points, leaving a gap.
   Malformed `PathIcon(...)` markup still throws, as before (PR #1622).
 
+- **The documentation site is now built with Blume instead of MkDocs.** Material for MkDocs
+  is no longer developed, so the site at <https://microsoft.github.io/microsoft-ui-reactor/>
+  moves to [Blume](https://www.npmjs.com/package/blume), built from the new `docs/_website`
+  project. The pages are still generated from `docs/_pipeline/templates` into `docs/guide`.
+  Old page URLs redirect to their new location and every heading keeps its anchor, so
+  existing links keep working, including links to a section of a page that moved. Versions
+  published before the move stay MkDocs sites until they are backfilled with `Publish docs`;
+  a backfill rebuilds them with Blume, the new version menu and a banner that links to the latest release. `docs/_website/scripts/publish.mjs`
+  replaces mike, and the PR docs check now runs a strict Blume build. Contributors preview
+  the site with `npm run dev` in `docs/_website` (Node 22.23.4 or newer) instead of Python.
+
+- **Guide pages now open with their title and a one-sentence summary.** Each page in
+  `docs/guide` starts with its `#` title, then a short summary that the site shows under the
+  title, then the longer overview. Before, many pages put the overview above the title, and
+  16 pages opened with the WinUI reference note; that note now sits just before the first
+  section. Lint rule `TIER_008` now counts the overview between the title and the first `##`
+  heading. The site build also rewrites links whose text wraps onto a second line, and it
+  fails a page whose opening paragraph can't be shown as its summary (it has a link or runs
+  over 420 characters).
+
+- **The docs site has a new home page, a Showcase page and a clearer structure.** The home
+  page opens with a banner for the latest Reactor post on the Windows developer blog, links to
+  the new Showcase page, and explains that Reactor builds native WinUI apps in C# next to a
+  live counter example. It then leads into
+  Get started, the developer tools, Guides, Controls, Recipes, API reference and How it works.
+  Showcase lists the sample apps in the repo, each with a link to its source. The site tabs
+  are now Get started, Guides, Controls, Tools, API reference and How it works ("Internals" is
+  renamed). Get started also holds the cheat sheet and the rules of Reactor. Guides is grouped
+  into Core concepts, Layout and styling, Building apps, Ship your app, Recipes, and Interop
+  and migration. Tools collects hot reload, Devtools, the Visual Studio and VS Code
+  extensions, AI agent support, the analyzers, the `mur` CLI and diagnostics. Old page URLs
+  still redirect, and `nav.json` can now list extra redirects for pages that were merged or
+  renamed. The site now uses the Reactor icon.
+  The site header and social cards show the WinUI logo next to the Reactor name.
+  Each Showcase app has a screenshot, and a "Submit your app" link opens a new Showcase
+  issue form for open-source apps. A Showcase entry can link to a folder in this repo or to
+  the app's own repository. The cards use soft color gradients drawn in CSS, so they need no image files.
+
+- **The API reference now covers `Microsoft.UI.Reactor.Advanced`.** Charting (with the D3
+  scales, shapes and layouts, and chart accessibility), the data grid, docking, Markdown and the
+  Win2D canvas have reference pages. Their elements, factories, modifiers and hooks are listed
+  next to the core ones, and their other types get new Charting, Docking, Markdown and Win2D
+  canvas sections. Every Advanced page says which package it comes from. Links between the two
+  packages work, for example from an Advanced element to the core `Element`. The docs compile
+  now reads `Microsoft.UI.Reactor.Advanced.xml` and its DLL beside the core ones, and a
+  `--ci` compile fails if either build is missing (issue #1721).
+
 ### Deprecated
 
 ### Removed
+
+- **`ModifiedElement` is removed (issue #1819).** It was a wrapper record kept for code written
+  before modifiers were stored on the element, and nothing in Reactor has produced it since
+  before the first preview. The fluent modifiers (`.Margin()`, `.Background()`, `.OnMount()` and
+  the rest) already store modifiers on `Element.Modifiers`, so only code that built one by hand
+  breaks. Replace `new ModifiedElement(inner, mods)` with the fluent modifiers, or with
+  `inner with { Modifiers = inner.Modifiers?.Merge(mods) ?? mods }`. The reconciler,
+  source publishing and keyed-list diagnostics no longer look through the wrapper.
+
+- **`REACTOR_POOL_001` is retired (spec 067 §13 Q4, issues #1193 and #1195).** It warned that a
+  `.Set` write to a property `ElementPool` clears is lost when the control is reused. It isn't:
+  the pool clears a control when it is returned, and the next mount and every update run the
+  `.Set` callback again. The writes it reported, such as `Margin`, `Width`, `Padding`,
+  `Background`, `IsEnabled` and the `AutomationProperties.*` setters, now report
+  `REACTOR_MOD_002` (Info), with the same modifier suggestion and code fix. A build that treated
+  the old warning as an error no longer fails on these writes. Suppressions of
+  `REACTOR_POOL_001` can be removed. To keep failing the build on them, raise
+  `dotnet_diagnostic.REACTOR_MOD_002.severity` instead, which also covers the writes that already
+  reported `REACTOR_MOD_002`.
 
 - **`PathDataParser` is removed.** It only handled the absolute `M L A Q C Z` and relative
   `h v` commands that D3's `PathBuilder` emits, and silently skipped anything else. For that
@@ -387,6 +653,299 @@ Conventions for contributors:
   all. The request now walks its ancestors from the component that asked, so it is counted once
   and climbs on a constant stack; a component that really re-requests a render synchronously
   still stops after 50 requests (spec 067 §11.4).
+
+- **On a shared target, the wrapper's modifier keeps winning after an update, as it does at mount
+  (spec 067 §6.3, issue #1784).** A flyout decorator or keyed `Memo` puts its modifiers on the
+  control of the element it wraps, and both can declare the same property. The wrapper applies last
+  at mount, so its value showed. But an update that changed only the inner value wrote it over the
+  wrapper's unchanged one: `Flyout(TextBlock(t).Width(100 → 200), …).Width(50)` went from 50 to
+  200. Removing the wrapper's value cleared the property instead of bringing back the inner one.
+  This applied to every property modifier, including brushes on a `Border`, whose descriptor writes
+  the modifier background itself. Now each layer skips the property fields a wrapper declares, a
+  wrapper never clears a field the inner element declares, and a field the wrapper drops is
+  written from the element underneath. An active interaction-state brush on the wrapper survives
+  an update that changes only the inner element. Inside a composite family such as `.Margin()`
+  with its inline edges, a wrapper's inline edge still lays over the target's margin, as at mount.
+  Handlers, callbacks, `.Ref()`, reference edges and
+  `.WithToolTip()` / `.WithFlyout()` / `.WithContextFlyout()` content still apply per layer.
+- **A `Border`'s `BorderBrush` and a `Canvas`'s `Background` no longer lose their brush on an
+  update (spec 047 §6.2, issue #1781).** With a modifier that reused one brush instance, an
+  unrelated update switched to the record brush. Removing the modifier cleared the property even
+  while the record still declared a brush, and setting the record to `null` left the old brush in
+  place. A hover state now exits to whichever brush wins, and keeps showing while a removed
+  modifier hands the property to the record.
+
+- **Reusing a brush instance no longer leaves a hover brush on screen, or lets a `Border`'s record
+  `Background` replace its `.Background(brush)` modifier (issue #1780).** The modifier apply arms
+  skip a brush that is the same instance as last render, so these bugs only showed up for a cached
+  brush, not a fluent `.Background("Blue")`:
+  - Removing `.InteractionStates()` while hovered left the hover `Background` or `BorderBrush`
+    in place.
+  - The same happened to the foreground of a flyout's target when only the target dropped its
+    states and the flyout wrapper declared `.Foreground(brush)`.
+  - `Border(child).Background(brush) with { Background = record }` mounted with the modifier
+    colour, but an unrelated update could switch it to the record colour.
+
+  An update that drops the states now puts the captured normal brush back wherever a state's
+  brush still shows. A brush the update changes is still written over it, and a normal brush
+  declared while a state is showing becomes the one the state restores, even when it is the
+  state's own brush instance.
+
+- RichTextBlock scroll anchors discard unreachable intent after a bounded recovery
+  episode that overlapping edits cannot extend. Expiry is checked before rearming or
+  restoring, so later growth after a quiet period cannot replay an old offset.
+  Deferred work from older arms or pooled renters cannot alter the current arm.
+  Fresh arms refresh their offset/extent baseline; active overlapping arms retain
+  clamp-filtered intent (issue #718). See the
+  [design and validation notes](docs/research/rich-text-scroll-anchor-hardening.md).
+
+- Samples built from source now compile Reactor source mapping whenever an app using the
+  package would, which by default means Debug builds, so DevTools shows the C# line that
+  created each element (spec 010). `samples/Directory.Build.targets` wires
+  `Reactor.SourceMap.Generator` and `REACTOR_SOURCEMAP` for every sample. Before, only
+  ReactorGallery and source-map-explorer wired them, so `winapp devtools inspect` recorded no
+  C# locations for the other samples.
+
+- `mur` builds from source without network access. When the Copilot runtime download
+  fails, the build skips it with warning `REACTORCLI001` instead of failing with `MSB3923`.
+  `mur loc translate` no longer needs the bundled runtime either, which the release builds
+  of `mur` never included: it uses the full path in `COPILOT_CLI_PATH` or a Copilot CLI
+  installed with `winget install GitHub.Copilot`. If it has no runtime, or the runtime
+  fails to start, it reports that once with how to fix it, instead of failing every batch.
+  `COPILOT_CLI_PATH` must now be a full path. `mur doctor` shows which runtime the command
+  uses (issue #1133).
+
+- A pooled `TextBlock`, `Border`, `Grid`, `StackPanel`, `Image` or other non-Button control
+  no longer keeps the previous renter's `.WithFlyout(...)` flyout. On any control, including a
+  `Button`, dropping `.WithFlyout(...)` on an update now removes the flyout instead of leaving it
+  attached, and when the control unmounts the flyout's content is unmounted with it, so
+  components inside it run their effect cleanups. `REACTOR_MOD_002` now also reports
+  `.Set(c => FlyoutBase.SetAttachedFlyout(c, ...))` on a non-Button control and suggests
+  `.WithFlyout(element)`, with no code fix (issue #1753).
+
+- `bootstrap.ps1` preserves the downloaded Copilot runtime's dot-files when packing
+  `mur`, instead of failing Release packaging with NU5119 (issue #1507).
+
+- Theme brushes that Reactor resolves itself now follow a Windows contrast theme being turned
+  on or off while the app runs: `.Resources(...)` overrides with `Theme` tokens,
+  `ThemeRef.Resolve` in a render, and validation styling, memoized subtrees included. Each
+  `ReactorHost` and `ReactorHostControl` now hears WinUI apply the contrast theme and
+  re-renders then. Before, a window without a chart never re-rendered for it, and an embedded
+  host re-rendered on the system notification, before WinUI had switched (#1506).
+
+- `bootstrap.ps1` now installs the Windows App SDK template pack from the NuGet mirror or
+  `-NuGetConfig` it selected, like its other steps. Before, the template step ran from the repo
+  root, where `dotnet new install` reads the repo `nuget.config` (nuget.org only), so it failed
+  on networks that block nuget.org. With a selected feed the step now runs from a temporary
+  folder outside the repo; without one nothing changes (#1508).
+
+- Rebuilding an equivalent normal foreground brush preserves an unchanged active interaction
+  foreground on Flyout targets while its tracker survives the update, and updates the brush
+  restored when the state ends (#1727).
+
+- Dropping `.Padding(x)` and `.PaddingInlineStart(y)` or `.PaddingInlineEnd(y)` in
+  the same render now releases the padding. Before, the control kept `x` as a
+  local value, so a `Button` never got its themed padding back (issue #1749).
+
+- Replacing a `Win2DCanvas`, `Win2DAnimatedCanvas` or `Win2DVirtualCanvas` with an
+  element of another type no longer removes the following sibling, or throws
+  `ArgumentOutOfRangeException` when the canvas was the last child. This covers a
+  direct child, a `Flyout` target, and a component whose root changes type. The
+  Win2D unmount detaches the control from its panel, and the reconciler then
+  replaced by a stale index.
+
+- The docs screenshot pipeline no longer writes a frame that shows Reactor's
+  render-error panel. The preview host reports, on `/status` (`renderError`), the
+  first render error since the last component switch, or that the switch has not
+  rendered yet. Capture then fails with `REACTOR_DOC_SHOT_003`, leaving the
+  existing image untouched.
+
+- **A pooled control no longer keeps the previous renter's `.RequestedTheme(...)` (issue #1717).**
+  The pool never cleared `RequestedTheme` when a control returned to it, and a mount doesn't clear
+  modifiers the new element doesn't declare. So a control that had rendered with
+  `.RequestedTheme(ElementTheme.Dark)` and was then reused by an element without that modifier kept
+  rendering its whole subtree in the dark theme. The pool now clears it, like every other modifier
+  value.
+
+- **`mur devtools` traffic to `127.0.0.1` no longer goes through the system proxy (issue #1718).**
+  The CLI's devtools client and its session liveness probe used a default `HttpClient`. With
+  Windows "Automatically detect settings" on, every request first asked WinHTTP for a proxy, so
+  slow WPAD discovery could use up the probe's 500 ms budget, and a PAC script that doesn't exempt
+  loopback sent the request to a proxy that can't reach the app. When that happened, a live session
+  read as stale and the CLI deleted its lockfile. These clients now connect directly, and only to
+  loopback.
+
+- A second DevTools launch targeting the same lockfile now exits with code `3` while the
+  first HTTP session is active, preserving its lockfile. VS Code and Visual Studio previews
+  check for conflicts before announcing a capture port and show the active session's address
+  and PID so you can close it before retrying (spec 025 §6, issue #1743).
+
+- `RichTextBlock` and all `IconElement` types, including `AnimatedIcon`, now
+  support common `.Foreground(brush)` modifiers and interaction-state foreground
+  overrides. `.Foreground(ThemeRef)` uses the same receiver lookup, and
+  `REACTOR_MOD_003` now accepts the supported `.Foreground(...)` calls (issue #1674).
+
+- Flyout, MenuFlyout, and CommandBarFlyout retain the shared interaction tracker
+  when their target removes its own states while the outer state remains active.
+  Foreground updates follow the same equivalent-brush and active-state checks as
+  plain targets. Saved `Foreground`, `Background`, and `BorderBrush` restore values
+  stay current, including typed brush writes, without changing setter order.
+  Releasing foreground overrides avoids restoring removed or replaced brushes (#1728).
+
+- Changing `.Opacity()` preserves playback progress when the current keyframe entry
+  animates opacity and its trigger stays the same. Removing the looping entry or
+  finishing a one-shot applies the latest declared opacity (#1651, #1660).
+
+- **Changing only `.XYFocusKeyboardNavigation(...)` now updates the control (spec 067 §14).** The
+  reconciler's skip check never compared this modifier, so an element whose only change was its
+  XY focus keyboard navigation mode skipped the update and kept the old mode.
+
+- **Elements using `.Keyframes()`, `.ScrollLinked()`, an implicit transition such as
+  `.OpacityTransition()`, `.WithTransitions()` or `.InteractionStates()` skip unchanged renders
+  again (issue #1702; follow-up to #1536, spec 014).** Each render rebuilds these declarations with
+  new arrays and WinUI objects, and the skip check compared those by reference, so such an element
+  always ran a full update. `.ScrollLinked()` also restarted its expressions on every parent render.
+  The declarations now compare by value: keyframes, scroll expressions with the same `ScrollViewer`,
+  transition durations and settings, and solid brushes by color and opacity. A changed or removed
+  declaration still updates. Turning Windows' "Animation effects" setting on or off now refreshes
+  every element in every Reactor host, so implicit transitions on unchanged elements follow it too.
+
+- **`WindowLevel.AlwaysOnTop` refused by Windows is now reapplied (spec 054, issue #1707).** Windows
+  can decline a runtime topmost request from an app that doesn't own the foreground, for example
+  while the workstation is locked. The call reports success but the window never becomes topmost, and
+  Reactor never retried, so `Spec.Level` said `AlwaysOnTop` while the window wasn't. Reactor now checks
+  the result, logs a `DiagnosticLog` warning once, and reapplies the level the next time the app is
+  activated, either by gaining the foreground or by one of its windows activating.
+
+- `.LayoutAnimation()` uses linear easing for position and optional size changes in
+  non-spring mode (#1652).
+
+- **Unmount clears a `.Ref` declared on a keyed `Memo` (issue #1659).** A keyed Memo
+  mounts no control of its own, so the ref points at the control its child mounted, and
+  unmount only cleared refs declared on that control's own element and its decorators. The ref kept
+  pointing at the control after it left the tree, and after an unrelated element rented it from the
+  pool. Unmount now clears every ref the reconciler pointed at the control, whichever layer declared
+  it.
+
+- **An exit `.Transition()` declared on a keyed `Memo(key, …)` now plays when the Memo is removed or
+  its key changes (issues #1663 and #1665).** The control used to leave the tree at once, while the
+  same exit declared on the element itself kept it
+  until the exit finished. A Memo that adds or drops its exit on a render that keeps its key is
+  honoured too.
+
+- An enter fade (`.Transition(Transition.Fade)`, and the default enter under
+  `Animations.Animate(...)`) on an element with its own opacity (a `.Opacity(x)` modifier or a
+  style setter) now fades in, and ends at that opacity instead of 1.
+  XAML writes the element's opacity to the visual when it first renders it, which stopped the fade,
+  so `Border(...).Opacity(0.4).Transition(Transition.Fade)` snapped to 0.4. A pooled control that
+  gets no such write faded to 1 and stayed there. Reactor now restarts the fade once after that
+  first frame, keeping the element hidden until then, unless a modifier or `.Set(...)` changed the
+  opacity in between (spec 066 §3, issue #1680).
+
+- An opacity `.Keyframes(...)` animation that starts before XAML has rendered the element's own
+  `Opacity` (a `.Opacity(x)` modifier or a style setter, for example at mount) now keeps playing.
+  XAML writes that value to the visual when it first renders it, which stopped the animation, so
+  `Border(...).Opacity(0.4).Keyframes("fade", ...)` never animated. Reactor restarts the keyframe
+  once after that frame unless an intervening write, such as a `.Set(...)` callback, has taken
+  over opacity. A `.Opacity(...)` update is deferred while the keyframe still owns opacity.
+  A later style change to `Opacity` still stops a running opacity keyframe (spec 066 §3, issue #1669).
+
+- Reordering a `LazyVStack`, `LazyHStack`, `ItemsRepeater` or `ItemsView` no longer
+  corrupts rows. The next re-render used to paint one row twice, with one copy frozen,
+  and drop another row, because WinUI's `ItemsRepeater` doesn't update its element
+  indices for a move and Reactor looked rows up by index. Reactor now tracks realized
+  rows by key. A focused row that moved or was removed while scrolled out of view no
+  longer comes back showing the wrong item. Focus moves to a nearby row instead, so the
+  repeater recycles the stale control. WinUI's own indices are still stale after a move,
+  so `ItemsView` click and selection right after a reorder, and app code that calls
+  `ItemsRepeater.TryGetElement`, can still land on the wrong row (spec 042 §4,
+  microsoft/microsoft-ui-xaml#12659).
+
+- Markdown selection skips offscreen glyph queries during drag growth for single-run
+  printable-ASCII left-to-right paragraphs with positive axis-aligned 2D transforms.
+  Right-to-left Runs and other layouts retain the reference geometry path; offscreen
+  text remains selected for copy, UI Automation and scrolling (PR #1698).
+
+- **A `UIElement.Translation` drag keeps working when the element also uses a transform, a
+  transition or a compositor feature (spec 066 §4.3, issues #1642 and #1630).** Taking the
+  composition visual moved a facade `Translation` to the visual and enabled translation there, after
+  which WinUI ignored every later `fe.Translation` write, so a drag card that wrote `fe.Translation`
+  from a handler stopped moving once it gained a hover state, a transition, `.Animate(...)` or an
+  animated scale, and with transforms on the visual a plain `.Scale(pressed ? 0.97f : 1)` would have
+  done the same.
+  Reactor now enables translation only for a declared `.Translation()`, `translation:` keyframe or
+  `.InteractionStates` translation, and no longer zeroes the facade when it writes the visual. Don't
+  write `fe.Translation` on an element that declares one of those.
+
+- **A pooled control no longer hands its previous renter's local values to the next renter
+  (spec 066 §7, issue #1662).** A `TextBlock` or control mounted where one with `.Foreground(...)`
+  was removed kept the old brush, and so did a `RichTextBlock` a custom handler rented itself. A
+  `Button`, `TextBox` or `ToggleSwitch` kept
+  a previous `.FontSize(...)`, `.FontFamily(...)`, `.FontWeight(...)`, `.TabIndex(...)` or
+  `.SoundMode(...)`, any element kept `.XYFocusKeyboardNavigation(...)` and `.TabNavigation(...)`,
+  and a `.Set(c => c.Clip = …)` clipped the next renter, in both pool lanes. The pool now clears
+  them all on return, so a renter shows its own values or the defaults.
+
+- Idle Markdown text-selection scopes no longer enumerate native text or compute
+  transforms on unrelated window layout passes. Input and automation access refresh
+  stale documents lazily; active selections retain layout tracking and streaming
+  endpoint remapping. One scope per message remains supported (PR #1475).
+
+- `RichTextBlock(...).Foreground(ThemeRef)` now uses the theme resource for the
+  block's default text brush and updates it when the block's effective theme
+  changes (issue #1002).
+
+- **`.LayoutAnimation()`, `.Animate()` and the implicit transitions no longer remove each other's
+  animations, and removing a transition modifier removes the transition (spec 066 §6, issues #1625
+  and #1626).** They all install implicit animations on the element's composition visual, and now
+  claim and release them per property through one owner. Applying or removing `.LayoutAnimation()`
+  replaced the whole collection, so a `.OpacityTransition()`, `.ScaleTransition()` or
+  `.RotationTransition()` installed on the compositor (after another feature took the visual)
+  stopped animating. Dropping `.OpacityTransition()`, `.ScaleTransition()`, `.RotationTransition()`
+  or `.TranslationTransition()` on a later render now clears it, on WinUI's XAML transition and on
+  the compositor, so the property jumps again. When two features animate the same property, the
+  winner keeps the rule it had (`.LayoutAnimation()` over `.Animate()` over a transition), and
+  removing the winner brings the other back instead of leaving no animation. A removed
+  `.BackgroundTransition()` is cleared too (spec 066 layer 2).
+
+- **`.OpacityTransition()`, `.ScaleTransition()`, `.RotationTransition()` and
+  `.TranslationTransition()` work with every compositor feature (spec 066 §5, issue #1623).** They
+  set WinUI's XAML transitions, which block the composition visual, so combining one with
+  `.LayoutAnimation()`, `.Animate()`, `.Transition()`, `.InteractionStates()` or `.Keyframes()` threw
+  `UnauthorizedAccessException`. They now run on the visual with WinUI's own curve,
+  cubic-bezier (0.8, 0, 0.2, 1), instead of the linear one the compositor fallback used, keep a
+  `Vector3Transition`'s `Components` axis mask, and still jump when the Windows "Animation effects"
+  setting is off, as WinUI's do. `.TranslationTransition()` now animates `.Translation()` changes, as
+  WinUI's does, instead of layout moves, which the fallback animated by mistake; use
+  `.LayoutAnimation()` for those. On an update, adding or removing a transition applies to values
+  changed in the same render.
+
+- **The pool no longer hands a renter the previous renter's `.BackgroundTransition()` or
+  `OpacityTransition` (spec 066 §5.6 and §7.4, issue #1624).** Both lanes clear a panel's
+  `BackgroundTransition`, and dropping `.BackgroundTransition()` on a later render clears it too
+  (the Background arm of #1626). `.OpacityTransition()` no longer sets WinUI's XAML transition, so its
+  control is pooled in the visual lane, and a control whose `OpacityTransition` a `.Set` wrote is
+  dropped, because that transition locks its `RenderTransform` as the transform transitions do.
+
+- **Controls whose composition visual Reactor took are pooled again, and the pool no longer hands a
+  renter the previous renter's theme transitions or a taken visual (spec 066 §7, issues #1624,
+  #1639 and #1643).** `.Animate()`, `.Transition()`, `.InteractionStates()`, `.Keyframes()`,
+  `.LayoutAnimation()` and `.ScrollLinked()` take the element's visual for good, which made the
+  control unpoolable, so every remove and remount built a new control and took its visual again.
+  The pool now keeps those controls in a second lane, reset to a fresh control's pixels (animations
+  stopped, implicit animations dropped, identity transforms), and hands them only to an element that
+  takes the visual at mount and has no `.Set` setter or `.OnMount` callback, so user code never meets a
+  control whose `Rotation` or `Scale` write would throw. The marker that picks the lane now lives on
+  the native control and is set on every handoff, so a staggered panel's children no longer reach a
+  plain renter, where a `.Set(b => b.Rotation = …)` threw `UnauthorizedAccessException` (#1643). Both
+  lanes clear `ChildrenTransitions`, `ChildTransitions` and `ContentTransitions`, so a pooled panel,
+  border or button no longer plays the previous renter's `.WithTransitions(...)` (#1639).
+- An app whose assembly name matches one of its references, such as a file-based app saved as
+  `microsoft.ui.reactor.cs` next to Reactor's own `Microsoft.UI.Reactor.dll`, now fails the build with `REACTOR_BUILD_001`
+  instead of crashing at startup with a `TypeLoadException` for
+  `ReactorStaticInfoBuilder`. Assembly names are case-insensitive, so the app loaded in place of
+  the reference. Set `ReactorSkipAssemblyNameCollisionCheck=true` to opt out. `mur --create` also
+  rejects project names that collide with Reactor's assemblies (issue #1664).
 
 - Removing a `.Keyframes(...)` animation, or unmounting its element, now stops a running
   `rotation:` channel when the keyframes never used `translation:`. The cleanup stopped every
@@ -465,6 +1024,16 @@ Conventions for contributors:
 - Tight Markdown list items keep their leading text before child lists, headings,
   blockquotes, and code blocks. Ordered numbering is preserved across nesting
   levels, including in cross-block text selection (PR #1628).
+
+- Markdown selection drag autoscroll uses the enclosing scroll viewport's edges,
+  not individual message boundaries. Dragging above or below a message while still
+  inside the enclosing `ScrollView`/`ScrollViewer` no longer causes autoscroll
+  (PR #1631, openclaw/openclaw-windows-node#1844).
+
+- Markdown edge-drag autoscroll tries the next enclosing scroller when a nested
+  `ScrollView` or `ScrollViewer` cannot move farther in the drag direction or
+  declines the request, but only if the pointer is beyond the enclosing
+  scroller's visible edge (PR #1500, follow-up to #1475).
 
 - Removing the last `.Scale()`, `.Rotation()`, `.Translation()` or `.CenterPoint()`
   declaration restores its identity value and releases modifier-owned composition
@@ -629,8 +1198,8 @@ Conventions for contributors:
   `.Transition(..., Curve.Linear(...))` enter and exit animations, and the compositor fallback
   for `.OpacityTransition()`, `.RotationTransition()`, `.ScaleTransition()` and
   `.TranslationTransition()` on an element whose visual was already handed out. That fallback
-  is built on the linear curve, so it is now linear too. Spec 066 later moves it to the XAML
-  transition curve.
+  is built on the linear curve, so it was linear too, until spec 066 layer 2 replaced it with
+  the XAML transition curve (see the #1623 entry above).
 
 - ReactorGallery search keeps complete samples that contain ellipses in comments
   or display text, restoring the Pan and `OpacityTransition` examples in
@@ -640,6 +1209,15 @@ Conventions for contributors:
   cards even after index regeneration
   ([issue #1020](https://github.com/microsoft/microsoft-ui-reactor/issues/1020),
   [spec 064 §3.2](docs/specs/064-search-index-framework-concepts.md#32-every-clean-card-is-emitted)).
+
+- The doc pipeline's `render-diagrams` and `new-diagram` commands now reject
+  rooted topics and topics that resolve outside `docs/_pipeline/diagrams`.
+  Rendering a topic with a trailing directory separator keeps its SVGs under
+  that topic's image directory. `new-diagram` also rejects IDs that are rooted
+  or would place the `.mmd` outside the topic directory. Both commands report
+  path errors on stderr and return exit code `1`
+  ([issue #1034](https://github.com/microsoft/microsoft-ui-reactor/issues/1034),
+  [spec 041 §10.3](docs/specs/041-docs-comprehensive-uplift.md#103-image-and-diagram-pipeline-changes)).
 
 ### Security
 
@@ -1397,7 +1975,7 @@ Conventions for contributors:
   Shell link activation, property stores and removal queries no longer depend on
   built-in COM marshalling. Worker calls use a balanced explicit COM apartment scope and
   release transaction-owned interfaces deterministically. See the
-  [Jump list guide](docs/guide/windows.md#jump-list) (spec 036 §11.3).
+  [Jump list guide](docs/guide/desktop-integration.md#jump-list) (spec 036 §11.3).
 
 - **`.InteractionStates()` and `.Keyframes()` translations no longer move an element to its
   parent's origin** (issue #1432). Both animated the handoff visual's `Offset`, and on a

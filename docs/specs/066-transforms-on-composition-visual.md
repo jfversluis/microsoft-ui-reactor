@@ -1,7 +1,7 @@
 # Spec 066 — Transform modifiers on the composition visual
 
-> Status: **accepted** (2026-11-20), in progress (layers E and 0 have landed). Rollout in §13. Originating issue: [#1630](https://github.com/microsoft/microsoft-ui-reactor/issues/1630).
-> Plans fixes for [#1623](https://github.com/microsoft/microsoft-ui-reactor/issues/1623),
+> Status: **implemented** (2026-11-24). Accepted 2026-11-20. All §13 layers landed: E (#1645, #1646), V (#1653), 0 (#1644), 1 (#1654), 3 (#1656), 2 (#1661), 4 (#1668) and 5 (#1671). Originating issue: [#1630](https://github.com/microsoft/microsoft-ui-reactor/issues/1630).
+> Fixed [#1623](https://github.com/microsoft/microsoft-ui-reactor/issues/1623),
 > [#1624](https://github.com/microsoft/microsoft-ui-reactor/issues/1624),
 > [#1625](https://github.com/microsoft/microsoft-ui-reactor/issues/1625),
 > [#1626](https://github.com/microsoft/microsoft-ui-reactor/issues/1626),
@@ -138,7 +138,18 @@ Invariants:
    visual's implicit `Opacity` animation (Q4c). So static `.Opacity()` doesn't need the visual, and
    Reactor must not keep an independent opacity value on the visual. A later `UIElement.Opacity` write
    would replace it. Q4d did not test both write orders against both getters after a second commit, so
-   §12 adds that test before anything relies on a stronger equivalence.
+   §12 adds that test before anything relies on a stronger equivalence. The push also stops whatever
+   animation runs on the visual's `Opacity`, and it lands with the first frame that renders the element
+   (not while it is off the tree or under a collapsed ancestor). An opacity keyframe started before that
+   frame, next to `.Opacity(x)` or a style setter, would never play, so `ApplyKeyframeAnimations`
+   restarts it once after that frame's commit unless a modifier or setter wrote the opacity in between (#1669).
+   An enter fade (`.Transition(Fade)`, and the ambient enter under `Animations.Animate`) starts at mount
+   too, so it gets the same restart. Until the check runs it hides the visual with `Visual.IsVisible`,
+   which XAML doesn't push, so the frame that pushes doesn't flash the element's opacity before the fade
+   starts again from 0. The fade ends at the element's own opacity, not 1: its `UIElement.Opacity`, or
+   the `.Opacity()` value while Reactor writes that to the visual (an animated modifier leaves
+   `UIElement.Opacity` alone). XAML pushes only a changed value, and a pooled renter whose opacity equals
+   its previous push gets no push at all, so a fade that ended at 1 would stay there (#1680).
 
 ## §4 Modifier behaviour
 
@@ -151,7 +162,7 @@ All four transform modifiers share one write path in `AnimationHelper`. `SetScal
 | `.Rotation(deg)` | `Visual.RotationAngle = rad(deg)` | same | `RotationAngle = 0` | explicit animation on `RotationAngle`, radians (#1621, unchanged) |
 | `.Translation(x,y,z)` | `SetIsTranslationEnabled(true)` once, then `Properties["Translation"] = v` | same | `Properties["Translation"] = Zero` | explicit animation on `Translation` (unchanged) |
 | `.CenterPoint(v)` | static `Visual.CenterPoint = v`, or the origin expression's offset when `.TransformOrigin` is set (§8) | same | `Zero`, or offset `Zero` | explicit animation on `CenterPoint`, or on the `ReactorOriginOffset` property when an origin is set, so the expression survives (§8.2) |
-| `.Opacity(o)` | `UIElement.Opacity = o` (no handoff). If Reactor has animated or written the visual's `Opacity` on this control (recorded in `CompositionModifierProperties`), also `StopAnimation("Opacity")` and write `Visual.Opacity = o`. A `UIElement.Opacity` write that doesn't change the value commits nothing, so without this the visual would stay at the animated value | same | `ClearValue(Opacity)`, plus the same visual stop-and-write when recorded | explicit animation on `Opacity` (unchanged) |
+| `.Opacity(o)` | `UIElement.Opacity = o` (no handoff). If Reactor has animated or written the visual's `Opacity` on this control (recorded in the control's `CompositionState.ModifierProperties`), also `StopAnimation("Opacity")` and write `Visual.Opacity = o`. A `UIElement.Opacity` write that doesn't change the value commits nothing, so without this the visual would stay at the animated value | same | `ClearValue(Opacity)`, plus the same visual stop-and-write when recorded | explicit animation on `Opacity` (unchanged) |
 
 Details:
 
@@ -163,7 +174,7 @@ Details:
   `CenterPoint` Zero), *and* the matching facade still reads identity. When a user setter left the
   facade non-identity, the write takes the visual so the modifier overrides the setter (§3 invariant 2).
   Once the visual is taken, every write goes to it, including identity.
-- **Rest values.** `ReactorState.TransformRest` (#1627) keeps the declared values that hover-out,
+- **Rest values.** `CompositionState.TransformRest` (#1627) keeps the declared values that hover-out,
   `Transition.Scale` and `Keyframes` restore. It works unchanged, because it already reads values from
   declarations and not from the facades.
 - **Decorators and keyed `Memo`.** `FindRemainingModifierOwner` and `GetRetainedModifierAnimationSource`
@@ -172,7 +183,7 @@ Details:
   `catch (UnauthorizedAccessException)`. It keeps the `StopAnimation` + direct-write + suspended
   `ImplicitAnimations` sequence (P4 shows `StopAnimation` alone leaves the last animated value) and the
   loop-keyframe deferral.
-- **`CompositionModifierProperties` / `PropertyFlag`.** They stay, but only to record which
+- **`CompositionState.ModifierProperties` / `PropertyFlag`.** They stay, but only to record which
   channels Reactor wrote, so the unset and pool reset know what to restore. They no longer pick a
   channel.
 
@@ -283,6 +294,26 @@ setting today. This spec doesn't change them.
 (Q5a, Q5c, Q5d), and it still animates after the handoff (F2). A brush animation has no
 equivalent on the handoff visual, so it stays a XAML property. Two changes are needed. The pool clears
 it (§7), and an update that drops `.BackgroundTransition()` sets it back to null (§6.3).
+
+### §5.7 As shipped in layer 2
+
+- **The visual is taken even with animations off.** `ApplyImplicitTransitions` takes it whenever one of
+  the four transitions is declared, and only then applies the §5.5 gate. So readback (§9 row 2), the
+  setters that throw (§9 row 1) and the pool lane (§7.2 demand) don't depend on a machine setting.
+- **`TranslationTransition` is a claim without a key.** It goes through `ImplicitAnimationSlots` under
+  the `"Translation"` key like the others (so slots, chain precedence, release and `ReleaseAll` apply),
+  but the sink publishes nothing for it. `ResolvePolicy` reads the effective claim.
+- **Mount order is unchanged** (modifiers, then transitions), so a declared initial value jumps, which
+  matches the compositor half of Layer V's write-then-attach probe. A XAML transition attached after the
+  write has nothing to animate either, so no §9 row is needed.
+- **A `.Set`-written `OpacityTransition` locks `RenderTransform` too**, like the transform transitions
+  (measured in `ElementPoolLanes_ImplicitTransitions`). The pool nulls it and the `RenderTransform` reset
+  then refuses, so the control is dropped rather than leaked (§7.4).
+- **Fixtures.** `CompositorTransitionFixtures` (#1623 per transition × feature × order, curve, mask,
+  reduced motion, same-reconcile ordering, readback, Background removal, the §9 diagnostic) and
+  `PoolLaneFixtures.ImplicitTransitionResidue`. The curve and mask oracles read RenderTargetBitmap with a
+  seeked controller and skip, with a positive control, on a desktop where RTB doesn't show composition
+  animations in flight (the same condition that fails `TransformsMatrix_Instrument_Motion`).
 
 ## §6 ImplicitAnimations ownership
 
@@ -399,7 +430,9 @@ context as a new argument. The **visual lane** is eligible only when both of the
   A transform counts only when its effective value isn't identity, the same rule as §3 invariant 2.
   An identity-only chain such as `Border().Scale(1).Ref(r)` would never take the visual on a fresh
   control, so it must not get a visual-lane control that would throw on a later facade write
-  through the ref.
+  through the ref. For the same reason a feature counts only when it takes the visual at mount:
+  `.InteractionStates` takes it on the first state change, an exit-only `.Transition` on removal,
+  and `.ScrollLinked` without a `ScrollViewer` never, so none of those is demand on its own.
 - *Compatibility.* No declaration in the chain carries setters (`.Set`, `.OnMount`-style callbacks) and
   the control isn't a custom or third-party handler. A setter could write a facade that throws on a
   rented visual-taken control but works on a fresh one. Example: `.Set(b => b.Rotation = 10).Scale(2)`
@@ -411,7 +444,7 @@ never meets a control it couldn't have met fresh, and most transformed elements 
 They aren't pooled today, because `_compositorTainted` excludes them. Each lane keeps its own cap of 32.
 
 **The lane marker lives on the native control (#1643).** `Return` decides the lane from a permanent
-`VisualTaken` flag in the native control's attached `ReactorState`. Every successful
+`VisualTaken` flag on the native control's attached state (`ReactorState.Composition`, a `CompositionState`). Every successful
 `AnimationHelper.GetElementVisual` sets it (§3 invariant 3), and pool cleanup never clears it. Today's
 `_compositorTainted` can't do this job, for two reasons. It's a `ConditionalWeakTable` keyed by the
 managed wrapper, which another RCW for the same control doesn't see (the duplicate-RCW problem
@@ -423,23 +456,36 @@ managed wrapper, which another RCW for the same control doesn't see (the duplica
 
 Applied in `CleanElement` when the control's `VisualTaken` flag is set. Measured cost is in §11.
 
-1. `StopAnimation` for `Opacity`, `Scale`, `RotationAngle`, `RotationAngleInDegrees`, `CenterPoint`,
-   `Offset`, `Size`, `Orientation`, `AnchorPoint` and `TransformMatrix`. Stop `Translation` **only if the
+1. `StopAnimation` for every animatable `Visual` property: `Opacity`, `Scale`, `RotationAngle`,
+   `RotationAngleInDegrees`, `RotationAxis`, `CenterPoint`, `Offset`, `Size`, `Orientation`, `AnchorPoint`,
+   `TransformMatrix`, `RelativeOffsetAdjustment` and `RelativeSizeAdjustment`. A `.ScrollLinked` expression
+   can target any of them, and a keyed `Memo`'s isn't stopped at unmount. Stopping a property also stops its
+   subchannels (`Offset.Y`). Stop `Translation` **only if the
    property exists** (`Properties.TryGetVector3("Translation")`). `StopAnimation` on a property-set entry
    that was never inserted throws `ArgumentException` (measured in the perf run). Step 1 also stops a
    `.TransformOrigin` expression and looping keyframes.
 2. `ImplicitAnimationSlots.ReleaseAll` (`ImplicitAnimations = null`).
-3. Identity writes. `Opacity = 1`, `Scale = One`, `RotationAngle = 0`, `RotationAxis = UnitZ`,
+3. Identity writes. `Opacity = 1`. XAML pushes `UIElement.Opacity` to the visual only when it changes, so on the first
+   layout pass that finds a visual-lane renter in the live tree (or its `Loaded`, which WinUI can raise late or skip for a
+   re-added control), the visual gets its `UIElement.Opacity` unless a Reactor feature owns the visual's
+   opacity by then, or something wrote the visual first (navigation hiding a page). The renter's implicit `Opacity`
+   key is held back for that write, so the value shows without a fade. Otherwise a style or modifier opacity equal to the previous renter's would never reach it.
+   Then `Scale = One`, `RotationAngle = 0`, `RotationAxis = UnitZ`,
    `CenterPoint = Zero`, `AnchorPoint = Zero`, `Orientation = Identity`, `TransformMatrix = Identity`,
-   `Clip = null`, and `Properties["Translation"] = Zero` when the property exists. Then `SetIsTranslationEnabled(false)`,
+   zero relative adjustments, `Clip = null`, and `Properties["Translation"] = Zero` when the property exists. Then `SetIsTranslationEnabled(false)`,
    and then `UIElement.Translation = Zero` when it isn't already. That facade stays writable after the
    handoff (Q8a, P1g). §4.3 leaves it to user code when no Reactor Translation channel is declared, so
    a control mounted with `.Set(b => b.Translation = …).Scale(2)` would otherwise carry its offset to
    the next renter.
-   `Offset` and `Size` are left to layout (P2).
-4. Clear the `ReactorState` composition bookkeeping. That covers `CompositionModifierProperties`,
+   `Offset` and `Size` belong to layout (P2). Layout writes `Offset` only when the position changes, so a
+   stopped animation's last value, or a direct write through the visual, would stay. The reset writes
+   `ActualOffset` back unconditionally, because a stopped expression's last value lands after the stop. The control has
+   usually left the tree by then, where `ActualOffset` reads zero, so the renter's load-time sync (below) also writes its own
+   layout offset, with its implicit `Offset` key held back. `Size`
+   is left alone, since a fresh handoff visual doesn't reliably carry `ActualSize`.
+4. Clear the renter-owned fields of the control's `CompositionState` (`ResetForPool`). That covers `ModifierProperties`,
    `TransformRest`, `KeyframeChannelOwners`, `DeferredModifierResets`, the implicit-slot claims, the
-   origin bookkeeping, and the keyframe trigger table entries for the control. The origin itself is put
+   origin bookkeeping, the stagger delay and the keyframe trigger entries. `VisualTaken`, the handed-out visual and the renter's opacity sync stay. The interaction tracker is cleared with its handlers. The origin itself is put
    into the §8.2 inactive state, because the property set can't drop its entries.
 5. The plain-lane steps stay as they are (#1620 facade resets, `RenderTransform`, `FlowDirection`, …). The
    `Rotation`, `Scale`, `CenterPoint`, `RotationAxis` and `TransformMatrix` facade writes are skipped
@@ -494,8 +540,9 @@ nothing else may start an animation on that property or write it.
   write happens. The offset animation above replaces it.
 - `ResetCompositionModifier("CenterPoint")` is origin-aware. It resets the offset, not the property.
 - Navigation's `NormalizeVisual` stops `"CenterPoint"` unconditionally. After a transition it calls
-  `EnsureOrigin(visual)`, which restarts the expression when the element still declares an origin
-  (`ReactorState` records that).
+  `TransformOriginBinding.Restore(page, visual)`, which restarts the expression when the element still
+  declares an origin (`ReactorState` records that), or else leaves the inactive state. DrillIn binds
+  its centre pivot with the same expression (`BindCentre`, origin `(0.5, 0.5)`).
 
 Measured (the earlier #773 investigation and this spike, see Appendix A):
 

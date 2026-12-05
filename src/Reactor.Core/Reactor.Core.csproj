@@ -26,16 +26,16 @@
 
   <!-- The WinUI renderer uses the engine's internals, and so does every assembly that sees the
        renderer's internals (its tests, hosts and companions), because engine internals used to live
-       in Reactor.dll itself. Mirrors src/Reactor/Reactor.csproj's list, plus Reactor;
+       in Microsoft.UI.Reactor.dll itself. Mirrors src/Reactor/Reactor.csproj's list, plus that assembly;
        NeutralCoreBoundaryTests keeps the two in step. -->
   <ItemGroup>
-    <InternalsVisibleTo Include="Reactor" />
+    <InternalsVisibleTo Include="Microsoft.UI.Reactor" />
     <InternalsVisibleTo Include="Reactor.Tests" />
     <InternalsVisibleTo Include="Reactor.AppTests.Host" />
     <InternalsVisibleTo Include="Reactor.PackagedTests.Host" />
     <InternalsVisibleTo Include="Reactor.Fuzz" />
     <InternalsVisibleTo Include="Reactor.SourceMap.Tests" />
-    <InternalsVisibleTo Include="Reactor.Advanced" />
+    <InternalsVisibleTo Include="Microsoft.UI.Reactor.Advanced" />
     <InternalsVisibleTo Include="Microsoft.UI.Reactor.Devtools" />
     <InternalsVisibleTo Include="PerfBench.ControlModel" />
     <InternalsVisibleTo Include="PerfBench.RowMemo" />
