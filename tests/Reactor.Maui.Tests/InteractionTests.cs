@@ -1107,10 +1107,12 @@ public sealed class InteractionTests : IDisposable
         // H2: CanDrag and GetData run before the session exists; a synchronous render inside them is revalidated.
         TestHost? host = null;
         var mode = "on";
+        var payloads = 0;
         Element Tree() => VStack(mode switch
         {
             "on" => Label("s").OnDragStart(() =>
             {
+                payloads++;
                 if (how.StartsWith("getData", StringComparison.Ordinal))
                 {
                     mode = how.EndsWith("clears", StringComparison.Ordinal) ? "cleared" : "gone";
@@ -1133,6 +1135,7 @@ public sealed class InteractionTests : IDisposable
         var source = First(host);
         var start = Start(source);
         Assert.True(start.Cancel);
+        Assert.Equal(how.StartsWith("canDrag", StringComparison.Ordinal) ? 0 : 1, payloads); // no GetData of a source gone
         Assert.Empty(DragSessions.Active);
         Assert.Null(DragSessions.LeaseOf(source));
         Assert.False(start.Data.Properties.ContainsKey(DragSessions.PackageKey));
@@ -1281,10 +1284,10 @@ public sealed class InteractionTests : IDisposable
     }
 
     [Fact]
-    public void MountingRowsWithAPointerAndADragSource_CostsAtMost480BytesARowOverTheSameRecognizersByHand()
+    public void MountingRowsWithAPointerAndADragSource_CostsAtMost400BytesARowOverTheSameRecognizersByHand()
     {
-        // Gate premise 8's per-row state (§3.8.7): 432 bytes measured in this Debug build (308 in Release); the elements
-        // are built outside the measurement. A closure per recognizer callback (the state before the savings) is ~1 KB.
+        // Gate premise 8's per-row state (§3.8.7): 381 bytes measured in this Debug build; the elements are built outside
+        // the measurement. One capturing recognizer callback (a closure and its delegate) is about 90 more.
         static Element Rows(bool reactor) => VStack([.. Enumerable.Range(0, 50).Select(i =>
         {
             var row = Label($"row {i}").Height(24);
@@ -1317,7 +1320,7 @@ public sealed class InteractionTests : IDisposable
         Mount(true);
         Mount(false);
         var perRow = (Mount(true) - Mount(false)) / 50;
-        Assert.InRange(perRow, 0, 480);
+        Assert.InRange(perRow, 0, 400);
     }
 
     [Fact]
