@@ -9,11 +9,10 @@ gated head is `cb43959d`.
 4e adds no look property and shares none of 071's machinery except its interaction rules (bridges, eligibility, ghosts,
 RTL, inclusion), which this spec cites. Its structure follows spec 071 §4.
 
-**Status: 4e-1 built (§3.8, as built); 4e-2 not built.** Earlier: revision 1, characterized on four devices (§2). Revision 0 (`ec42a2ff`) was reviewed by both
-families (Claude and gpt-6.1-sol, both "revise"); the orchestrator's decisions R1–R11 are final and are applied here.
-4e-1 (§3) is fully specified for a confirmation round; 4e-2's open design (R7–R11) is collected in the **§7 addendum,
-OPEN**, reviewed again before any 4e-2 code. 4e-1 depends on nothing in §4 or §7. Nothing in this revision changes product
-code.
+**Status: 4e-1 built and reviewed (§3.8, as built; PR #25's review fixed in §3.8.9); 4e-2 designed, not built.**
+History: characterized on four devices (§2); revision 0 (`ec42a2ff`) reviewed by both families (Claude and gpt-6.1-sol,
+both "revise"), whose decisions R1–R11 are applied below; revision 1 confirmed and implemented (§3.8). 4e-2's open design
+(R7–R11) is the **§7 addendum, OPEN**, reviewed again before any 4e-2 code; 4e-1 depends on nothing in §4 or §7.
 
 | Decision | Topic | Where |
 |---|---|---|
@@ -901,10 +900,12 @@ each of the nine an event claim; the inventory lists them under "an event".
    that ends the visit (a leave, a drop, the session's terminal, or the drop target cleared). **Not mitigated:** a
    container change of a hovered target (a background, shadow or clip added or removed mid-visit) disposes MAUI's
    delegate the same way; MAUI's to fix (§6 question 8), documented in the README.
-6. **A container change mid-pinch on Android** (PI6). The view gaining a container mid-gesture (a shadow) makes MAUI's
-   disposed `TapAndPanGestureDetector` receive the next move (`ObjectDisposedException` inside MAUI). Reactor retires
-   the session as specified; the crash is MAUI's (`Interaction_Pinch_Dynamic` reports it as `MAUI-LIMITATION`); on iOS the
-   case isn't driven (XCUITest's pinch is atomic).
+6. **A container change mid-pinch on Android** (PI6). The view gaining a container mid-gesture (a shadow) reparents the
+   native, which cancels the touch: MAUI ends the pinch at the change, under the owner it began with (`Completed`, as for
+   any cancel, deviation 7), and nothing follows. In one earlier run MAUI's disposed `TapAndPanGestureDetector` received
+   the next move instead (`ObjectDisposedException` inside MAUI); `Interaction_Pinch_Dynamic` reports that as
+   `MAUI-LIMITATION` and still checks that nothing of Reactor's came after the change. On iOS the case isn't driven
+   (XCUITest's pinch is atomic).
 7. **MAUI's pinch cancel on Android** is `Completed`: an `ACTION_CANCEL` mid-pinch raises `onEnded`, not `onCancelled`
    (MAUI's semantics, as PT3); the next pinch starts at 1.
 8. **UIKit's residue in the census.** Removing MAUI's right-click interaction (PT2) leaves UIKit's own
@@ -920,14 +921,16 @@ each of the nine an event claim; the inventory lists them under "an event".
 
 #### 3.8.5 Tests
 
-**Headless** (`tests/Reactor.Maui.Tests`): 2,147 at `cb43959d` → **2,190** (43 new: `InteractionTests` 42, including
+**Headless** (`tests/Reactor.Maui.Tests`): 2,147 at `cb43959d` → **2,205** (58 new: `InteractionTests` 57, including
 the corpus and the dispatch, lease and observer cases of the deviations, and `InteractionGhostTests` 1), all passing;
 the census floor 57. Failing-first: each test was written against the rule and every mutant below was run against the
 committed suite (`~/.cache/devruns/4d2-mutate.py`, a separate worktree, the edit, the build, the named tests, the file
-restored): **47 mutants, 46 killed** (R1c by the corpus failing to compile), **R1a survives as predicted** (without the
+restored): **63 mutants, 62 killed** (R1c by the corpus failing to compile), **R1a survives as predicted** (without the
 attribute the corpus binds the same: the attribute is the stated preference, not load-bearing on this compiler). Rerun
 in full at `83a126a6` (PT-b, FO-a and DS-a re-anchored to the closure-free code, DS-a covering the new add and remove
-paths; AL-a–c added) with the same verdicts; NM-a and NM-b (the nested record) run at `4798844a`, killed.
+paths; AL-a–c added) with the same verdicts; NM-a and NM-b (the nested record) run at `4798844a`, killed; the
+whole set rerun after the review of #25 (§3.8.9, RV-* and FO-a re-anchored) at `34630caa`, and the eight mutants
+touching `590d6781`'s change (RV-H4 re-anchored) rerun there, all killed.
 
 | Mutant | What | Verdict | Red tests |
 |---|---|---|---|
@@ -978,6 +981,22 @@ paths; AL-a–c added) with the same verdicts; NM-a and NM-b (the nested record)
 | AL-c | per-row state: the tap count written on every update (boxed) | killed | `AnUpdateOfViewsWithRecognizers…` |
 | NM-a | nested record: an all-unset assignment keeps an empty nested record (equality differs) | killed | `AModifierRecordCopy…` |
 | NM-b | nested record: the inline layout's eight extra references per copy | killed | `AModifierRecordCopy…` |
+| RV-H1a | target: dereference MAUI's missing package | killed | `ADragMauiHasNoPackageFor…` |
+| RV-H1b | target: call back for a foreign drag | killed | `ADragMauiHasNoPackageFor…`, `AnotherAppsDrag…` |
+| RV-H2a | start: no revalidation after `CanDrag` | killed | `ASourceItsOwnCallbackRendersAway…` |
+| RV-H2b | start: no revalidation after `GetData` | killed | `ASourceItsOwnCallbackRendersAway…` |
+| RV-H3a | visits: no platform end for a visit no session ends | killed | `ARejectedVisitByAPlainMauiDrag…` |
+| RV-H3b | visits: no lease without a Reactor session | killed | `ARejectedVisitByAPlainMauiDrag…`, `ADragMauiHasNoPackageFor…` |
+| RV-H3c | visits: the platform's end released inside its dispatch | killed | `ARejectedVisitByAPlainMauiDrag…` |
+| RV-H4 | MAUI's pan shape: no owner guard | killed | `MauisPanShape_IsOwnedLikeWinUIs…` |
+| RV-PT5 | hover: the sequence's owner not captured | killed | `AHoverAcrossARebind…` |
+| RV-SO | session owner: `onEnd` also requires the start's handler | killed | `ASourcesHandlerOrContainerChangingMidSession…` |
+| RV-LIFT | a new lift on an unended source is cancelled (the old rule) | killed | `ANewLiftOnASourceWhoseDragMauiNeverEnded…` |
+| RV-DL | lease: only Reactor's walk marks a release | killed | `ASourceInADirectLayoutRemovedMidSession…` |
+| RV-SEC | source: no in-process restriction | killed | `AnotherAppsDrag…` |
+| RV-TAP | tap: added before the native's birth | killed | `ATapOnAViewWithNoNative…` |
+| RV-DD | `DragData`: a provider returned instead of its value | killed | `DragData_ResolvesProviders…` |
+| RV-MT | per-row state at mount: a closure per pointer callback | killed | `MountingRowsWithAPointerAndADragSource…` |
 
 **Compatibility.** The API index regenerated by SignaturesGen on this Mac before (`cb43959d`) and after the move is
 **byte-identical** (the moved types are in it; the committed files are untouched; the Mac's output lacks only the XAML
@@ -1152,6 +1171,55 @@ a Reactor assembly in all seven builds.
   before any code; the PT2-with-a-context-flyout combination and the drag-versus-context-menu arbitration test moved
   there.
 
+
+#### 3.8.9 The review of PR #25
+
+Seven Claude dimensions and gpt-6.1-sol reviewed `ef344037`; the five highs were confirmed by both families. Fixed in
+`57322885` and `590d6781` (product), `8d61466f`, `34630caa` and `440900e3` (tests, docs, the shipping gate) and the
+device fixtures' corrections listed below, each with a headless test and a mutant (§3.8.5's table, RV-*):
+
+| Finding | Fix | Test (mutant) |
+|---|---|---|
+| **H1** MAUI passes no package (Apple) for a drag it didn't start; `SessionOf(e.Data.Properties)` threw inside UIKit's delegate | The three target handlers guard it; such a drag is foreign: refused natively, no callback; the visit is keyed by the platform's drop session and still leases the target (MAUI's delegate reads the handler on any session's exit) | `ADragMauiHasNoPackageFor…` (RV-H1a, RV-H1b) |
+| **H2** `CanDrag` and `GetData` ran before the session; a render inside them could clear or unmount the source | After each callback the owner, the live drag source and the starting recognizer are revalidated; any change cancels the start, and `GetData` doesn't run after a `CanDrag` that rendered the source away | `ASourceItsOwnCallbackRendersAway…` ×3 (RV-H2a, RV-H2b) |
+| **H3** a visit no Reactor session ends (a plain-MAUI source) kept its target lease forever | Released only at the platform's confirmed end, deferred past its dispatch: Apple, MAUI's leave or drop (UIKit tells the drop interaction the session exited even after its view's removal, deviation 5); Android, the window's `ACTION_DRAG_ENDED` through one shared root tracker installed when a drop target is set up (sources' sessions use it too), or the target's detachment, after which Android dispatches nothing to it. Never on unmount, and never skipped for a missing key | `ARejectedVisitByAPlainMauiDrag…` leave and platform end (RV-H3a, RV-H3b, RV-H3c) |
+| **H4** MAUI's `OnPan` shape was invoked before the owner check | Its sequence's owner is captured at `Started`; delivery within it only, MAUI's phases kept | `MauisPanShape_IsOwnedLikeWinUIs…` (RV-H4) |
+| **H5** the lease fixture's "the drop unmounts the source" could pass without a drop | Requires the drop, the render and the removal, then the released path's checks | device `Interaction_DragDrop_Lease` |
+| Cross-app data | In process only: sources carry an empty item provider (Apple) and no global flags (Android); targets refuse drags with no package (Apple) or no local state (Android); a plain-MAUI drag in process still arrives as text. README, `DragData`, `DropTargetConfig`: cross-app drag is a future opt-in | `AnotherAppsDrag…` (RV-SEC, RV-H1b); device `Interaction_DragDrop_Reactor` reads the start's platform arguments (Android flags 0, Apple's provider without types) |
+| `onEnd` lost on a container change | Session-level owners (`onEnd`, visits) are the node and its rebinds (`SessionOwner`); pointer, pan and pinch keep the full owner | `ASourcesHandlerOrContainerChangingMidSession…` (RV-SO) |
+| An Apple drag MAUI never ends blocked the source | A new lift on the source ends its previous drag (cancelled if uncommitted); README's trade-off updated | `ANewLiftOnASourceWhoseDragMauiNeverEnded…` (RV-LIFT) |
+| A direct layout's removal never marked the lease released | The last release also releases the view when the lease's node is unmounted | `ASourceInADirectLayoutRemovedMidSession…` (RV-DL) |
+| `AfterRemove` ran twice | Gone: focusability is the tap's alone, restored once when the tap goes | `TheNativesFocusability_IsRecordedBeforeTheTap…` (FO-a) |
+| Alternatives | One `Interaction.State` per view (the tap and swipes folded in, one table); Android focusability recorded for the tap only: with no native yet, the tap waits for the native's birth (`HandlerChanged`, after MAUI's own gesture manager, which subscribed in the view's constructor and makes a view focusable only for a tap) and is added then; no native rebuilt by reflection | `ATapOnAViewWithNoNative_WaitsForItsBirth…` (RV-TAP) |
+| API and docs | README and PT4 `e.GetPosition(sender as View)`; WinUI's pan by `(PanGesture g) =>` or `onChanged:`; `DragData.WithText(Func<string>)`, `WithCustomFormat(string, Func<object>)`, `GetTextAsync`, `GetCustomFormatAsync<T>`; enter only notifies; when `onEnd` isn't called; `DraggableWhen` after `OnDragStart`; renderer-neutral core docs. The headless shipping gate compiles the README's forms | `DragData_ResolvesProviders…` (RV-DD); shipping gate headless |
+| Tests | Recycle: a target cell rebound mid-visit, A's callbacks after the rebind checked, an Android pinch across a rebind (Apple's XCUITest pinch is atomic: not driven); Pan_Values: Apple's delta oracle needs two platform steps (slower retries, else `INCONCLUSIVE`), Android's flushed updates at most one a drag; Pinch_Dynamic asserts no stale update up to MAUI's throw; Matrix: re-enabled drag and pan, and the replaced native's recognizer with real input; Census: Android's positive control; hover across a rebind; a mount bound on per-row state; the shipping gate's Android claim narrowed; Inclusion_Readback_Interaction checks the five recognizers | `AHoverAcrossARebind…` (RV-PT5); `MountingRowsWithAPointerAndADragSource…` (RV-MT) |
+
+**Deferred to 4g:** WinUI's `PanGesture` XML doc (velocity in DIP per millisecond, `onBegan`'s delta) needs the
+Windows doc pipeline's regeneration; recorded, not changed.
+
+**Verification at the review-fix head** (`590d6781`; the fixtures' corrections after it change no product code):
+
+| Tier | Result |
+|---|---|
+| Headless | `Reactor.Maui.Tests` 2,205 (2,190 at `ef344037`), `Reactor.Maui.Engine.Tests` 80, all passing |
+| Mutants | 63: 61 killed by the tests, R1c by the corpus failing to compile, R1a surviving as predicted |
+| Release build | `Reactor.Maui.slnx`, split restore and build: 0 warnings, 0 errors (a first try found two xUnit analyzer errors in a new test, fixed in `440900e3`) |
+| Mac Catalyst, full | 361: 319 passed, 42 skipped, 0 failed |
+| Android emulator-5560, full | 361: 334 passed, 26 skipped, 1 failed: `Interaction_Pinch_Dynamic`, whose shadow case now really lands mid-pinch (it was added before the pinch, `6463f0ee`) and found that Android ends the pinch at the container change itself: reparenting the native cancels the touch, MAUI reports it as `Completed` (deviation 7) under the owner the pinch began with, and nothing follows. The fixture accepts the end at the change and nothing after (`3f9d60a8`); rerun twice, passed |
+| iPhone FBB64EA5 (iOS 27.0), full at `34630caa` | 361: 329 passed, 31 skipped, 1 failed: `Interaction_Recycle`'s new target case, whose scroll moved other cells under the pointer (fresh visits, rightly dropped on); rebuilt in place (`f5d77058`, `059d114f`); `Interaction_` rerun at `590d6781`: 15/15 |
+| iPad 222A93E8 (iPadOS 27.2), full at `34630caa` | 361: 338 passed, 21 skipped, 2 failed: the same `Interaction_Recycle` case, and `CollectionView_RefsInItemComponents_FollowTheirCells` (4c-2's, its positive control: no cell recycled in that run); rerun at `590d6781`: the collection fixture passed, `Interaction_` 14/15 with `Interaction_Pointer_Events [controls]`'s first host tap reaching nothing twice (the driver's first-touch latency), which passed 2/2 rerun alone |
+| Shipping gate, all 14 legs | pack; headless 8/8 (the README's forms compile); C# and XAML on Mac Catalyst, iPhone and Android; with `REACTOR_SHIP_PUBLISH=1` C# and XAML NativeAOT on Mac Catalyst and iPhone and trimmed on Android: every leg exit 0 and `failures=0`, 0 IL warnings naming a Reactor assembly |
+| Interaction bench, Android | ix vs the hand-built arm: render +3.3% (T 92.6%) and +0.2%, layout +2.7% and +16.5% (T 16.9%), passing; bytes +14.8% and +15.0%: 1,928 bytes a row of element records (phase 9) and 340 of state (2.2%, T 3%) |
+
+`Interaction_Recycle`'s target case is `INCONCLUSIVE` on all three drivable devices: replacing the item gave the new
+item another cell (MAUI reloads the list), so A's native wasn't rebound under the pointer and the new item's visit was
+a fresh one (its drop rightly ran); no driver here rebinds the same native while a drag hovers it, and the headless
+`ADropTargetReboundMidVisit…` pins the rule. Android's pinch across a rebind ran: A's pinch ended at the rebind (the
+scroll cancels the touch) and nothing reached A or the new item after it. Apple's `Interaction_Pan_Values` needed its
+slower retry once (UIKit's first step was already past the minimum), after which the oracle discriminated (five steps).
+
+**Not fixed:** none of the findings. The WinUI `PanGesture` doc (DIP per millisecond, the first delta) waits for 4g's
+Windows doc pipeline; the Mac's real pointer and the iPad's hover stay `PENDING-MANUAL`.
 
 ## 4. 4e-2: context menus, MenuBar, tooltips, accelerators, keyboard navigation
 
