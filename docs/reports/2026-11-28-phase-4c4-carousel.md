@@ -1,4 +1,4 @@
-# Phase 4c-4 gate: CarouselView and IndicatorView (spec 070 §5)
+# Phase 4c-4 gate: CarouselView and IndicatorView (spec 904 §5)
 
 This phase adds a controlled `CarouselView` position and `IndicatorView`, the last 8 properties of the census.
 The carousel is the hardest controlled value so far:
@@ -11,7 +11,7 @@ MAUI's events. PR #21, stacked on #20.
 
 ## What changed
 
-- **Characterization first** (spec 070 §5.1, `CarouselCharacterization.cs`, on Mac Catalyst, the iPhone and iPad
+- **Characterization first** (spec 904 §5.1, `CarouselCharacterization.cs`, on Mac Catalyst, the iPhone and iPad
   simulators and the Android emulator):
   - **iOS:** `IsDragging` is never set, and MAUI's `ScrollTo` does nothing with an `ItemSpacing` and no peek.
   - **Android:** it reports a position during a drag, `ScrollTo(item)` never updates `Position`, and a slow
@@ -22,7 +22,7 @@ MAUI's events. PR #21, stacked on #20.
     `PeekAreaInsets`, `ItemSpacing` and `IsScrollAnimated`.
   - `IndicatorView(count, position, onPositionChanged)` with colours, size, `IndicatorsShape`, `MaximumVisible`
     and `HideSingle`.
-  - MAUI's names are kept. The WinUI counterparts (`FlipView`, `PipsPager`) are recorded in spec 068.
+  - MAUI's names are kept. The WinUI counterparts (`FlipView`, `PipsPager`) are recorded in spec 902.
 - **The controlled position** (§5.4, §5.4.1). `CarouselPositionController` has two regions:
   - **Motion:** `Resting`, `Watching{input}`, `OwnProjecting{target}` and `AwaitingAnswer{seq}`.
   - **Items:** published, deferred until rest, and the barrier window of an epoch.
@@ -49,8 +49,8 @@ MAUI's events. PR #21, stacked on #20.
   - A fling fixture.
   - `run.sh` now handles gesture requests only from the app's PID, as whole lines with integer fields. This fixes
     a host command-injection that review found.
-- **Docs:** spec 070 §5 (characterization, design, the state machine, the as-built record with deviations and
-  mutants), spec 068 rows (CarouselView 🟡 with gaps no port needs, IndicatorView ✅), specs 065 and 067, the README
+- **Docs:** spec 904 §5 (characterization, design, the state machine, the as-built record with deviations and
+  mutants), spec 902 rows (CarouselView 🟡 with gaps no port needs, IndicatorView ✅), specs 065 and 901, the README
   (Carousels section with per-platform caveats, factory table) and the CHANGELOG.
 
 ## Tests
@@ -149,7 +149,7 @@ All fixed, each with a regression test.
    limitation.
 4. **The position is an index, not a key**, as in MAUI and WinUI. A key-based position stays an open question.
    Recommendation: accept.
-5. **Windows falls back to MAUI's `Position` until the 4g port.** Recommendation: accept; noted in spec 068 and
+5. **Windows falls back to MAUI's `Position` until the 4g port.** Recommendation: accept; noted in spec 902 and
    the README.
 6. **`IndicatorTemplate` and vertical carousels are out of scope.** Recommendation: accept.
 

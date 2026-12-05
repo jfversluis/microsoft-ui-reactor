@@ -3,7 +3,7 @@ using System.Text.Json.Serialization;
 using Microsoft.UI.Reactor.Navigation;
 
 // Resolves a deep link to a typed route stack, snapshots it as NavigationState, and round-trips the
-// snapshot through source-generated JSON, all under Native AOT (spec 069 §2.5).
+// snapshot through source-generated JSON, all under Native AOT (spec 903 §2.5).
 var map = new DeepLinkMap<Route>()
     .Map("/items/{id:int}", args => new Route.Item(args.Get<int>("id")), () => [new Route.Home()])
     .Map("/", _ => new Route.Home());

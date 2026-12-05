@@ -3,7 +3,7 @@ using System.Runtime.CompilerServices;
 namespace Microsoft.UI.Reactor.Core;
 
 /// <summary>
-/// What the render kernel needs from the renderer for one component render (spec 067 §11.2): how a
+/// What the render kernel needs from the renderer for one component render (spec 901 §11.2): how a
 /// render is wrapped and its output transformed, when effects run, and what each failure reports.
 /// A struct, so each renderer's kernel is specialized for it.
 /// </summary>
@@ -54,7 +54,7 @@ internal enum ComponentRenderMode : byte
 }
 
 /// <summary>
-/// Renders one component (spec 067 §11.2): begins the render on its context, renders, flushes
+/// Renders one component (spec 901 §11.2): begins the render on its context, renders, flushes
 /// effects, recovers from a hot-reload hook-order change, and sorts a failure into rethrow (a boundary
 /// or the host handles it) or the in-tree fallback. Construction, mounting the output and the
 /// renderer's traces around the whole render stay with the renderer.

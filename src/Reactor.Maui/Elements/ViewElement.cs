@@ -82,13 +82,13 @@ public sealed record ViewModifiers
     public string? SemanticHint { get; init; }
     public SemanticHeadingLevel? SemanticHeadingLevel { get; init; }
 
-    /// <summary>MAUI's <c>AutomationProperties.IsInAccessibleTree</c>; null leaves the platform's default (spec 071 §4.4.2).</summary>
+    /// <summary>MAUI's <c>AutomationProperties.IsInAccessibleTree</c>; null leaves the platform's default (spec 905 §4.4.2).</summary>
     public bool? IsInAccessibleTree { get; init; }
 
     /// <summary>MAUI's <c>AutomationProperties.ExcludedWithChildren</c>; null leaves the platform's default.</summary>
     public bool? ExcludedWithChildren { get; init; }
 
-    /// <summary>The view's own layout direction; null inherits (MAUI's <c>MatchParent</c>, spec 071 §4.4.1 FD1).</summary>
+    /// <summary>The view's own layout direction; null inherits (MAUI's <c>MatchParent</c>, spec 905 §4.4.1 FD1).</summary>
     public FlowDirection? FlowDirection { get; init; }
 
     // Gestures
@@ -97,7 +97,7 @@ public sealed record ViewModifiers
     public Action<SwipeDirection>? OnSwipe { get; init; }
     public Action<PanUpdatedEventArgs>? OnPan { get; init; }
 
-    // Interaction under WinUI's names (spec 072 §3). Each forces a Controls view, as the gestures above do. The nine live
+    // Interaction under WinUI's names (spec 906 §3). Each forces a Controls view, as the gestures above do. The nine live
     // in one nested record, so every copy of this record (one per modifier call, on every element) carries one reference
     // for them rather than nine; an assignment that leaves all nine unset stores none, which keeps equality as it was.
     private InteractionModifiers? _interaction;
@@ -171,7 +171,7 @@ public sealed record ViewModifiers
     /// <summary>Runs against the native MAUI view after every mount and update; the escape hatch for anything not modelled.</summary>
     public Action<object>? Configure { get; init; }
 
-    // Animation configuration (spec 071 §3.3), under WinUI's names. Neither forces a Controls view.
+    // Animation configuration (spec 905 §3.3), under WinUI's names. Neither forces a Controls view.
 
     /// <summary>Animates later changes of opacity, translation, scale and rotation; set by <c>.Animate</c>.</summary>
     public Microsoft.UI.Reactor.Animation.AnimationConfig? AnimationConfig { get; init; }
@@ -182,7 +182,7 @@ public sealed record ViewModifiers
     /// <summary>The ref <c>.Ref(...)</c> attached; the engine binds it to the mounted view.</summary>
     internal Microsoft.UI.Reactor.Hosting.ElementRefCell? Ref { get; init; }
 
-    /// <summary>Whether a 4e-1 interaction modifier is set (spec 072 §3.3.6): the nested record exists only then.</summary>
+    /// <summary>Whether a 4e-1 interaction modifier is set (spec 906 §3.3.6): the nested record exists only then.</summary>
     internal bool HasInteraction => _interaction is not null;
 
     /// <summary>Whether a setting that only a <c>Microsoft.Maui.Controls</c> view supports is used.</summary>
@@ -194,7 +194,7 @@ public sealed record ViewModifiers
         || AbsoluteBounds is not null || AbsoluteFlags is not null;
 }
 
-/// <summary>The nine interaction fields of <see cref="ViewModifiers"/> (spec 072 §3.8.7): stored apart, one reference per copy.</summary>
+/// <summary>The nine interaction fields of <see cref="ViewModifiers"/> (spec 906 §3.8.7): stored apart, one reference per copy.</summary>
 internal sealed record InteractionModifiers
 {
     public static readonly InteractionModifiers Empty = new();

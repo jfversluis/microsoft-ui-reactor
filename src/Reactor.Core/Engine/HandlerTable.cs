@@ -4,7 +4,7 @@ using System.Diagnostics.CodeAnalysis;
 namespace Microsoft.UI.Reactor.Core;
 
 /// <summary>
-/// The lookup both renderers' handler registries share (spec 067 §15): an element type resolves to
+/// The lookup both renderers' handler registries share (spec 901 §15): an element type resolves to
 /// the value registered for exactly that type, or else to the value registered for its nearest base
 /// type (registrations "for derived types"). Base-type results, including misses, are cached per
 /// element type, except for collectible types, whose load context the cache would otherwise keep

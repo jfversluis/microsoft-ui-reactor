@@ -78,7 +78,7 @@ public static class ApiIndexGenerator
         EmitReferenceBuilders(asm, sb);
         EmitHooks(asm, sb);
         EmitTheme(asm, sb);
-        // Types that moved into the framework-neutral core (spec 067) are still part of the
+        // Types that moved into the framework-neutral core (spec 901) are still part of the
         // framework's surface: Microsoft.UI.Reactor.dll forwards them and every app gets the core with it.
         var neutralCore = FindNeutralCore(asm);
         EmitEnums(asm, sb, neutralCore: neutralCore);
@@ -200,7 +200,7 @@ public static class ApiIndexGenerator
             .Where(m => m.IsDefined(typeof(global::System.Runtime.CompilerServices.ExtensionAttribute), false))
             .Where(IsHookExtension)
             // Same name gate as the instance hooks: WinUI's pickers are RenderContext extension
-            // members too (spec 067) but are not hooks — they run from event handlers, not Render.
+            // members too (spec 901) but are not hooks — they run from event handlers, not Render.
             .Where(m => m.Name.StartsWith("Use", StringComparison.Ordinal))
             .Where(m => !IsObsolete(m))
             .Select(FormatMethod);
@@ -346,7 +346,7 @@ public static class ApiIndexGenerator
             Section(lines);
 
             // Properties (instance + static), excluding indexers. Properties a type inherits
-            // directly from the framework-neutral core (spec 067; e.g. Element.Key, declared on
+            // directly from the framework-neutral core (spec 901; e.g. Element.Key, declared on
             // ReactorElement) are listed on it: that is where an author meets them, and the core
             // assembly is not indexed on its own.
             var props = DeclaringTypesForProperties(t)
@@ -374,7 +374,7 @@ public static class ApiIndexGenerator
                 .Where(m => !IsObsolete(m))
                 .Select(FormatMethod)
                 // C# 14 extension-block members are called like the receiver's own members
-                // (`ctx.UseWindow()`), so they are listed on it too (spec 067: WinUI's hooks
+                // (`ctx.UseWindow()`), so they are listed on it too (spec 901: WinUI's hooks
                 // on the core's RenderContext).
                 .Concat(extensionMembers.TryGetValue(t, out var ext) ? ext : []);
             Section(methods);

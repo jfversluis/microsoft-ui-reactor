@@ -1,7 +1,7 @@
 namespace Microsoft.UI.Reactor.Maui.Handlers;
 
 /// <summary>
-/// One reading of a carousel's platform (spec 070 §5.4): the item whose cell is nearest the
+/// One reading of a carousel's platform (spec 904 §5.4): the item whose cell is nearest the
 /// carousel's center, whether that cell is centered, where it is (to compare frames), and the
 /// platform's motion flags.
 /// </summary>
@@ -12,7 +12,7 @@ namespace Microsoft.UI.Reactor.Maui.Handlers;
 /// <param name="UserDragging">A finger moves the carousel: iOS tracking or dragging; Android dragging.</param>
 internal readonly record struct CarouselSample(int Shown, bool Aligned, double Offset, bool Moving, bool UserDragging);
 
-/// <summary>A carousel's platform, as the position controller reads and moves it (spec 070 §5.4).</summary>
+/// <summary>A carousel's platform, as the position controller reads and moves it (spec 904 §5.4).</summary>
 internal interface ICarouselPort
 {
     /// <summary>The native view, as an identity token: a handler replacement changes it.</summary>
@@ -42,7 +42,7 @@ internal interface ICarouselPort
     void Watch(Action onInteraction);
 }
 
-/// <summary>The motion region of the carousel's state machine (spec 070 §5.4).</summary>
+/// <summary>The motion region of the carousel's state machine (spec 904 §5.4).</summary>
 internal enum CarouselMotion
 {
     /// <summary>At a verified rest (or nothing seen yet); nothing polls.</summary>
@@ -59,7 +59,7 @@ internal enum CarouselMotion
 }
 
 /// <summary>
-/// The controlled position of a carousel (spec 070 §5.4), an explicit state machine in two regions.
+/// The controlled position of a carousel (spec 904 §5.4), an explicit state machine in two regions.
 /// <para>
 /// <b>Motion</b> (<see cref="CarouselMotion"/>): <c>Resting{rest}</c>, <c>Watching{input}</c>,
 /// <c>OwnProjecting{target, scrolls}</c> and <c>AwaitingAnswer{seq}</c>. <b>Items</b>: published, with

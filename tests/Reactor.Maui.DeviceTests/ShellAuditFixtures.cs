@@ -8,7 +8,7 @@ using MauiShell = Microsoft.Maui.Controls.Shell;
 
 namespace Reactor.Maui.DeviceTests;
 
-// Spec 070 §4.16.3 (4c-3c): the Shell's flyout presentation under each behavior, on the platform, and
+// Spec 904 §4.16.3 (4c-3c): the Shell's flyout presentation under each behavior, on the platform, and
 // a prompt's fields through the platform's own text field.
 public static partial class Fixtures
 {

@@ -14,7 +14,7 @@
              report silently stops measuring them and the headline percentage drops even
              though nothing regressed. -->
         <ModulePath>.*[/\\]Microsoft\.UI\.Reactor\.Advanced\.dll$</ModulePath>
-        <!-- Spec 067: the framework-neutral core holds engine code (the keyed child
+        <!-- Spec 901: the framework-neutral core holds engine code (the keyed child
              reconciler first) that used to live in Microsoft.UI.Reactor.dll; same reason as above. -->
         <ModulePath>.*[/\\]Microsoft\.UI\.Reactor\.Core\.dll$</ModulePath>
       </Include>

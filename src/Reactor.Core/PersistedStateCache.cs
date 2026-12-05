@@ -110,7 +110,7 @@ public sealed class ApplicationPersistedScope : IPersistedStateScope
 
     // ── Memory-pressure escape valve ────────────────────────────────────────
     // The pressure signal is platform-specific (WinUI: Windows.System.MemoryManager), so the
-    // renderer installs it as MemoryPressureSource (spec 067). A scope constructed before that
+    // renderer installs it as MemoryPressureSource (spec 901). A scope constructed before that
     // (the static Default can be) is remembered weakly and registered when the source arrives.
     // The static fields it uses are declared above Default, whose initializer runs first.
 

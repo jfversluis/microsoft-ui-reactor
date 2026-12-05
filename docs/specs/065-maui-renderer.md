@@ -16,14 +16,14 @@ model targets Android, iOS, Mac Catalyst and Windows through MAUI.
 | Architecture | A renderer-neutral core plus one renderer per UI framework, as React splits `react-reconciler` from `react-dom` | The hooks, diffing and scheduling are the product; the target framework is a detail. |
 | Renderer strategy | **Hybrid.** Direct views (MAUI Core interfaces, no Controls layer) for primitives and layouts; Controls for `CollectionView`, Shell, navigation and third-party controls | §4: direct is 27–58% faster on bulk work, but Controls owns virtualization, Shell and the ecosystem. |
 | Location | This repo, as `src/Reactor.Maui` over the shared `src/Reactor.Core`, with its own solution (`Reactor.Maui.slnx`) and CI (`.github/workflows/maui.yml`, macOS) | Keeps the WinUI build and pipelines untouched while sharing the repo. |
-| WinUI convergence | Superseded by spec 067, which extracts the shared core from the WinUI engine and re-hosts this renderer on it | Originally deferred: moving the 9,000-line WinUI reconciler is the riskiest step; a core designed from one consumer gets its seams wrong. |
-| Names | `Microsoft.UI.Reactor.Maui`, over the shared `Microsoft.UI.Reactor.Core` | Spec 067 extracted the shared core from the WinUI engine; the transitional `Microsoft.UI.Reactor.Maui.Core` was deleted when this renderer moved onto it (spec 067 §13). |
+| WinUI convergence | Superseded by spec 901, which extracts the shared core from the WinUI engine and re-hosts this renderer on it | Originally deferred: moving the 9,000-line WinUI reconciler is the riskiest step; a core designed from one consumer gets its seams wrong. |
+| Names | `Microsoft.UI.Reactor.Maui`, over the shared `Microsoft.UI.Reactor.Core` | Spec 901 extracted the shared core from the WinUI engine; the transitional `Microsoft.UI.Reactor.Maui.Core` was deleted when this renderer moved onto it (spec 901 §13). |
 
 ## 3. Layout
 
 | Project | Target | Role |
 |---|---|---|
-| `src/Reactor.Core` | `net10.0` | The core shared with WinUI (spec 067): `ReactorElement`, `ReactorComponent`, `RenderContext` and its hooks, `Context<T>`, the skip gate, the render kernel and the keyed child diff (`ChildReconciler`). No UI framework reference. |
+| `src/Reactor.Core` | `net10.0` | The core shared with WinUI (spec 901): `ReactorElement`, `ReactorComponent`, `RenderContext` and its hooks, `Context<T>`, the skip gate, the render kernel and the keyed child diff (`ChildReconciler`). No UI framework reference. |
 | `src/Reactor.Maui` | `net11.0` + `-android/-ios/-maccatalyst/-windows` | The MAUI `Element` and `Component`, the node engine (`Engine/`: the retained node tree and its host for the core's child diff, batched scheduler, handler contract), MAUI element records, both renderers (§4), `ReactorPage`. The plain `net11.0` target exists for headless tests. |
 | `tests/Reactor.Maui.Engine.Tests` | `net11.0` | Headless engine tests against an in-memory fake renderer. |
 | `tests/Reactor.Maui.Tests` | `net11.0` | Headless renderer tests: real Controls objects and direct views, no platform handlers. |
@@ -32,7 +32,7 @@ model targets Android, iOS, Mac Catalyst and Windows through MAUI.
 | `samples/maui/Reactor.Maui.Sample` | MAUI app | Gallery: tabs, a navigation stack held in state, counter, background-timer effect, keyed todo list, value controls, a `CollectionView`, the app hooks. `REACTOR_RENDERER=direct` switches renderer; `REACTOR_SAMPLE_ROUTE=<demo>` opens a demo at startup. |
 
 The shared core targets `net10.0` and references no UI framework; the MAUI renderer runs its
-components, hooks and context on it (spec 067 §13). The MAUI projects target `net11.0` because that is what the MAUI workload ships for SDK 11.
+components, hooks and context on it (spec 901 §13). The MAUI projects target `net11.0` because that is what the MAUI workload ships for SDK 11.
 They inherit the repo-root MSBuild settings; `Directory.Packages.props` pins
 `Microsoft.Maui.Controls` to the installed workload's `$(MauiVersion)`, and `samples/maui/`
 chains straight to the root props to skip the WinUI-specific sample wiring.
@@ -74,13 +74,13 @@ differs.
 
 The direct renderer covers Label, Button, Entry, CheckBox, Switch, Slider, ProgressBar,
 ActivityIndicator, Image, the two stacks and Grid. Every other element (shapes and `ContentView` included,
-spec 070 §4.3 and §4.5), and any element that uses
+spec 904 §4.3 and §4.5), and any element that uses
 a setting only Controls implements (styles, gestures, shadows, clipping, brushes, Flex/Absolute
 placement, `.Set()`, a ref typed to a Controls type such as `ElementRef<Entry>`; per element, for
 example Label `MaxLines` or formatted `Inlines`), falls back to the Controls renderer in the same
 tree (`HybridHandler`).
 A ref typed to a Core interface (`ElementRef<IView>`) keeps the direct view, which can be focused
-(spec 070 §2.5). Mixing works in both directions because Controls
+(spec 904 §2.5). Mixing works in both directions because Controls
 layouts accept any `IView` child. The one boundary is a Controls slot typed as `View` (page or
 scroll view content), where a direct view is hosted in a reused `DirectViewHost` grid. A Controls
 view inside a direct tree gets that host as its logical parent, so resources reach it. The sample
@@ -95,17 +95,17 @@ and every comparison it makes, has to be re-derived.
   Controls maps `Label.LineBreakMode` (word wrap by default) itself, so a Core label keeps
   `UILabel`'s single truncated line. `DirectLabelHandler` adds the mapping.
 - A direct check box remapped its color on every render: it compared a new paint per render by
-  reference. The property census of spec 070 §4.14 found it (an equal render must write nothing);
+  reference. The property census of spec 904 §4.14 found it (an equal render must write nothing);
   it compares the color now.
 
 Direct views implement `IVisualTreeElement`, so MAUI's visual-tree tools, inspectors and
 test drivers see them. Controls layouts list only Controls elements as visual children, so
 `DirectViewHost` re-implements the interface to list its direct child. A Controls view's logical parent skips the direct layouts above it, so MAUI's
 `ScrollView.ScrollToAsync(Element, …)` computes a wrong position through them; Reactor's
-`ScrollToAsync(ElementRef<T>, …)` walks the visual parents instead (spec 070 §2.6.1).
+`ScrollToAsync(ElementRef<T>, …)` walks the visual parents instead (spec 904 §2.6.1).
 The same gap breaks MAUI's radio button groups, which search logical children: a Controls radio
 button inside a direct layout is never found as a peer. Reactor groups radio buttons itself, on both
-renderers, from its own tree (spec 070 §3.6).
+renderers, from its own tree (spec 904 §3.6).
 
 ### 4.1 Benchmark results
 
@@ -190,16 +190,16 @@ Design choices that differ from today's WinUI Reactor, and why:
   subtree (when it unloads, if it is still loaded), honoring `HandlerDisconnectPolicy.Manual`. Pages
   are left to MAUI's own disconnect after a pop. Reactor never reuses an unmounted view. Without
   this, a removed input view stayed subscribed to app theme changes, and on Android a theme change
-  crashed on its released native views (spec 067 §16).
+  crashed on its released native views (spec 901 §16).
 - **Controls are described or hand-written.** A public `ControlDescriptor<TElement, TView>` builds
   a handler from entries (`Property`, `OneWay`, `Initial`, `Controlled`, `Event`) with verbs modeled on WinUI's,
-  and applies the element's modifiers like every built-in control (spec 067 §16). Eight built-ins use
+  and applies the element's modifiers like every built-in control (spec 901 §16). Eight built-ins use
   it; the rest are hand-written handlers.
 - **The registry is per root, and the last registration wins**, so an app overrides a built-in
   handler by registering its own. `RegisterForDerivedTypes` registers one handler for a family of
   element records that share a non-generic base (for example the closed types of a generic record
   derived from it); an exact registration wins over it. The
-  lookup is the shared core's (spec 067 §15).
+  lookup is the shared core's (spec 901 §15).
 - **Components and groups produce no native control.** After reconciling, the engine
   flattens each host's descendants into the ordered native children it should have and
   hands that list to the children strategy, which moves only what changed.
@@ -207,17 +207,17 @@ Design choices that differ from today's WinUI Reactor, and why:
   `IsEchoing`), so a programmatic write's change event is not reported as user input.
   `IsEchoing` is also true once the element is unmounted. Every controlled form control raises its
   change event synchronously inside the write, so a scope around the write is enough for them
-  (spec 067 §14 lists the controls not characterized yet). A control whose events don't tell who
-  moved it needs more: the carousel's position (spec 070 §5) takes the platform's resting item as the
+  (spec 901 §14 lists the controls not characterized yet). A control whose events don't tell who
+  moved it needs more: the carousel's position (spec 904 §5) takes the platform's resting item as the
   truth, read on every display frame from the cells' platform views once a MAUI event or interaction
   arms the poll; it reports and writes only at a verified rest, projects declarations by scrolling
   (iOS and Mac Catalyst: the page scroller's offset; Android: MAUI's `ScrollTo`; MAUI's `Position` is
   written only at mount), and publishes items and layout changes at rest behind a barrier on MAUI's
-  own update. It is an explicit state machine (spec 070 §5.4.1); the platform specifics live behind a
+  own update. It is an explicit state machine (spec 904 §5.4.1); the platform specifics live behind a
   small port (`ICarouselPort`, which also says when its own scroll is pending), so the controller is
   tested headlessly against a stub. Without a port (Windows until 4g) it falls back to MAUI's
   `Position` and `PositionChanged`.
-- **Typed navigation is WinUI's API over the shared model** (spec 069). `UseNavigation` and
+- **Typed navigation is WinUI's API over the shared model** (spec 903). `UseNavigation` and
   `NavigationHandle<TRoute>` keep the core's `NavigationStack`; `NavigationHost` is a built-in
   component that declares the back stack and current route as a `NavigationStack` (one key per
   entry) and drives the lifecycle through a non-generic binding the stack's handler calls. It finds
@@ -227,7 +227,7 @@ Design choices that differ from today's WinUI Reactor, and why:
   that `ReactorNavigationPage` consumes. `NavigationStackElement.Animated` applies to the operations
   toward that declaration; the host's configured stack sets its default. A throwing lifecycle
   callback is reported to its component's error boundaries (`ReactorRoot.ReportCallbackError`).
-- **Shell is declarative** (spec 069 §4). Reactor builds every Shell object itself and keys the tabs
+- **Shell is declarative** (spec 903 §4). Reactor builds every Shell object itself and keys the tabs
   and top tabs by the app's keys; `ReactorShell` holds the declared selection, applies it at the level
   it names, and reports a user's switch from `Navigated`, comparing what Shell shows with what Reactor
   last selected. Collections sync in stages (add, select, remove, reorder around the current item), so
@@ -235,7 +235,7 @@ Design choices that differ from today's WinUI Reactor, and why:
   is the app's only under the effective `Flyout` behavior: Reactor's whole projection onto the Shell
   (the behavior write, the item and selection staging, the flyout slots) is one echo scope, the
   declaration is applied once the staging has finished, and MAUI's forcing writes under `Locked` and
-  `Disabled` are the platform's (spec 070 §4.16.4). The host binding talks to an
+  `Disabled` are the platform's (spec 904 §4.16.4). The host binding talks to an
   internal `INativeStack`: a `NavigationPage`'s `StackNavigator`, or a Shell section's
   `ShellSectionNavigator`, which pushes and pops through the section one awaited operation at a time,
   tags them as its own, preflights the user's back in `Shell.Navigating` and stays busy until the
@@ -244,7 +244,7 @@ Design choices that differ from today's WinUI Reactor, and why:
   `ReactorShell.OnBackButtonPressed`. A page change waits while the section's own modal is shown. Both
   navigators share `OwnedModals`. `WindowPageSetter` waits for a busy section as for a busy navigation
   page, including one whose Shell has just unmounted (it stays listed until it settles).
-- **Dialogs, the back key and the window's lifecycle are hooks on the engine** (spec 069 §5). A hook
+- **Dialogs, the back key and the window's lifecycle are hooks on the engine** (spec 903 §5). A hook
   finds its node through the root's render owner while it renders. Dialogs go through one queue per
   window (`DialogQueue`), on the window's dispatcher, over an `IDialogPlatform` that shows MAUI's page
   dialogs and tells when the native dialog has gone; the declarative dialogs are `ComponentElement`
@@ -258,7 +258,7 @@ Design choices that differ from today's WinUI Reactor, and why:
 ## 6. What has been proven
 
 **Engine, headless** (`tests/Reactor.Maui.Engine.Tests`, 73 tests). It runs the renderer conformance
-scenarios WinUI runs, with the same expected results (spec 067 §13.6–13.7). Mounting through components and
+scenarios WinUI runs, with the same expected results (spec 901 §13.6–13.7). Mounting through components and
 groups. A keyed reorder keeps component state *and* the same native controls. Removal unmounts
 and runs effect cleanups. Duplicate keys fail loudly, and changing the root's key remounts it.
 Setters are batched into one posted flush, across components, and hosts are re-synced only after
@@ -269,7 +269,7 @@ roots), `Memo`, `ErrorBoundary` with recovery, `UseResource` cancellation, contr
 restored when a callback rejects input, `CanUpdate` remounts, and hot reload re-rendering every live
 root, and errors a handler reports from its own asynchronous work (`HandlerContext.ReportError`)
 reaching boundaries. A boundary test fails if the core references anything but `System.*`. The
-shared navigation model (spec 069): the stack's operations and guard order, `PopToIndex` bounds,
+shared navigation model (spec 903): the stack's operations and guard order, `PopToIndex` bounds,
 state restored without guards, the lifecycle hook's order and lookup, and a handle over an injected
 scheduler (including one that refuses).
 
@@ -277,7 +277,7 @@ scheduler (including one that refuses).
 views, no platform handlers: modifiers, every control's props and echo-free events, the hybrid
 fallback and mixed trees, `CollectionView` cells as child roots, pages, toolbar items, the
 navigation stack's reconcile, the user-pop rule (below), tabs and flyout (including swapping the
-two flyout pages between slots). `NavigationHost` (spec 069): every handle operation reaching the
+two flyout pages between slots). `NavigationHost` (spec 903): every handle operation reaching the
 stack, entry keys (routes equal only by string or hash, equal routes at two positions, replace,
 pages below a push or pop kept mounted), a refusing guard, WinUI's lifecycle order, a refusing
 destination (the previous page stays mounted), a superseded navigation (every page left is told,
@@ -289,7 +289,7 @@ throwing callbacks reaching error boundaries (including one that survived its co
 replacement), `Animated` from the options (ending with that navigation) and the host's configured
 default (and the stack's title in tabs), `SetState` into a mounted host and off the render thread,
 context for descendants, off-thread calls on two roots and a refusing scheduler, hot reload keeping
-the history, allocation-free mutators, and the README snippet. Shell (spec 069 §4): items, tabs and
+the history, allocation-free mutators, and the README snippet. Shell (spec 903 §4): items, tabs and
 top tabs built, updated, reordered and removed (keeping their objects), duplicate keys, selection from
 code at each level and from the user (reported once, from `Navigated`), a refused switch restored
 (also after rapid switches), no selection and an unknown key's fallback reported once, the selected
@@ -309,7 +309,7 @@ handler (not retried, model unchanged; a declaration made meanwhile still tried)
 back-key presses (a level each, each guard once, also when later pops complete at once), a key-back pop
 that throws (reported, the navigator idle and usable), a Shell mounted over a handle with a history,
 a nested host in a tab's page, conditional tabs, the pages' Shell properties, the flyout, and the
-README snippet. Dialogs, the back key and the lifecycle (spec 069 §5): the dialog queue's order, one
+README snippet. Dialogs, the back key and the lifecycle (spec 903 §5): the dialog queue's order, one
 dialog at a time per window, the dismissal barrier (and Android's posted turn) and the hold during a
 navigation until the navigator is idle (in the page and in a modal), a failed presentation completing
 with the cancel answer (reported to the caller's boundary when it has one) while the queue moves on,
@@ -342,7 +342,7 @@ native views show, not the virtual tree:
   Pixel), for both renderers. Mac Catalyst is exempt: MAUI lays page content under its title bar
   there, whatever renders it.
 - A long label wraps (several lines' height) on both renderers, with identical metrics.
-- Echo, on both renderers (spec 067 §14): Reactor's writes to the eleven controlled form controls
+- Echo, on both renderers (spec 901 §14): Reactor's writes to the eleven controlled form controls
   report nothing, at once or later; a coerced write shows the coerced value and reports nothing,
   without looping; input the app refuses is reported once and restored; input after unmount is not
   reported. A page the app removes doesn't report `OnDisappearing`; a covered page does. Removed
@@ -362,7 +362,7 @@ native views show, not the virtual tree:
   key and a back key while the push still animates each run the guard exactly once, accepted or
   refused, and a consumed key never makes MAUI pop as well; the lifecycle runs in WinUI's order, with
   `onNavigatedTo` only once the navigator is idle; the animation argument of each push, pop and modal
-  follows `NavigateOptions.Animated` and the host's configured default. Shell (spec 069 §4.6), each
+  follows `NavigateOptions.Animated` and the host's configured default. Shell (spec 903 §4.6), each
   checking the page the platform displays and, on iOS and Mac Catalyst, the section's native depth:
   a tab tap reported and a refused one undone (also rapid taps, refused and accepted); push, pop,
   reset and a new root in a tab; a restored history; the native back (the back button's path on iOS
@@ -377,7 +377,7 @@ native views show, not the virtual tree:
   (a few of 200 cells realized) and reports selection, `UseWindowSize` and `UseAppTheme` follow the
   window and the theme, an `ErrorBoundary` catches an event-handler failure, and effects clean up on
   unmount.
-- Dialogs and the back key (spec 069 §5): an alert with one and two buttons, an action sheet, a
+- Dialogs and the back key (spec 903 §5): an alert with one and two buttons, an action sheet, a
   prompt and a declarative alert, each answered through its native button (clicked in process on
   Android; on iOS and Mac Catalyst the chosen action's own handler runs as the alert dismisses), with
   the native dialog gone afterwards; two queued dialogs never on screen at once (none left on screen
@@ -431,7 +431,7 @@ and the direct-renderer todos page were checked on the iPhone simulator.
 
 ## 7. Open issues
 
-- **MAUI carousel defects** (11.0.0) that Reactor works around or avoids are listed in spec 070 §5.13
+- **MAUI carousel defects** (11.0.0) that Reactor works around or avoids are listed in spec 904 §5.13
   (an Android crash with `KeepScrollOffset`, `ScrollTo` landing one off during item animations, a
   stale or throwing `Position`, iOS `ScrollTo` doing nothing with spacing and no peek, and others); to
   be filed upstream.
@@ -471,13 +471,13 @@ and the direct-renderer todos page were checked on the iPhone simulator.
   gesture in flight at the moment of the swap.
 - **Android's predictive back-to-home preview at the root.** Android shows it only while no back
   callback is enabled. Reactor's callback is enabled only while a `UseSystemBackButton` handler is
-  registered in the window (spec 069 §5.2), so the preview is lost then, and only then, for a `Page`
+  registered in the window (spec 903 §5.2), so the preview is lost then, and only then, for a `Page`
   or `Tabs` root. MAUI keeps its own callback enabled for a page that overrides `OnBackButtonPressed`,
   which `NavigationHost`'s navigation page and Reactor's Shell do (since 4b-1 and 4b-2), so a root
   of either never shows the preview.
 - **MAUI bug on Mac Catalyst: a sheet-style modal can't be dismissed.** With
   `ModalPresentationStyle.PageSheet`, MAUI's `PopModalAsync` never completes on Mac Catalyst 26.7
   (`DismissViewControllerAsync` doesn't return), and every later modal of the window then waits. So
-  Reactor applies the style on iOS only (spec 069 §5.6). Worth filing in dotnet/maui.
+  Reactor applies the style on iOS only (spec 903 §5.6). Worth filing in dotnet/maui.
 - **About 46,000 outstanding JNI global references** were logged during the Android benchmark;
   worth investigating for leaks (§4.1).

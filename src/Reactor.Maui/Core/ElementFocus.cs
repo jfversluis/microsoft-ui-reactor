@@ -5,7 +5,7 @@ using Microsoft.UI.Reactor.Maui.Direct;
 namespace Microsoft.UI.Reactor.Core;
 
 /// <summary>
-/// The state behind <c>UseElementFocus()</c> (spec 070 §2.6.2): focuses the referenced view once it is
+/// The state behind <c>UseElementFocus()</c> (spec 904 §2.6.2): focuses the referenced view once it is
 /// ready, meaning its handler is connected and its platform view is in a window. A request is dropped
 /// when the ref stops naming the view it waited for (the element unmounted or another took the ref).
 /// </summary>

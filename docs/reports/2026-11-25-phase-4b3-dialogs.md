@@ -1,4 +1,4 @@
-# Phase 4b-3 gate: page dialogs, the system back button, presentation style, window lifecycle (spec 069 §5)
+# Phase 4b-3 gate: page dialogs, the system back button, presentation style, window lifecycle (spec 903 §5)
 
 This phase completes app navigation on MAUI: alerts, action sheets and prompts (five of the seven
 ports use them), a back-key hook, iOS sheet presentation for modals, and window lifecycle hooks.
@@ -6,7 +6,7 @@ PR #15, stacked on #14.
 
 ## What changed
 
-- **Design (spec 069 §5).** Reviewed in three rounds by both model families before code. Those
+- **Design (spec 903 §5).** Reviewed in three rounds by both model families before code. Those
   rounds corrected several points:
   - MAUI's window back entry point can't be overridden, so the hook intercepts at the page;
   - the system-key-only scope (iOS passes back straight on);
@@ -47,8 +47,8 @@ PR #15, stacked on #14.
   - `onDestroying` errors are held and reported after teardown.
 - **Also fixed:** a pre-existing flaky Shell test. MAUI's process-wide Shell routing was used by two
   test classes at once; they now share a collection.
-- **Docs:** spec 069 §5 and §5.6 ("as built"), spec 065 (including the open issues for §7 on Mac
-  Catalyst sheets), spec 068 rows, the README (dialogs, back key and lifecycle sections, with
+- **Docs:** spec 903 §5 and §5.6 ("as built"), spec 065 (including the open issues for §7 on Mac
+  Catalyst sheets), spec 902 rows, the README (dialogs, back key and lifecycle sections, with
   snippets that tests mirror), and the CHANGELOG.
 
 ## Tests

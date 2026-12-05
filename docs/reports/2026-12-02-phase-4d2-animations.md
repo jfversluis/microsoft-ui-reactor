@@ -1,4 +1,4 @@
-# Phase 4d-2 gate: animations (spec 071 §3)
+# Phase 4d-2 gate: animations (spec 905 §3)
 
 4d-2 brings WinUI's animation model to the MAUI renderer:
 
@@ -33,8 +33,8 @@ The one WinUI change is that `Curve`, `Transition` and the related records move 
   - **Waiters:** `WithAnimationAsync` has batch identity with per-capture ownership.
   - **Errors:** routed through 4d-1's error paths.
 - **Docs:**
-  - spec 071 §3, including §3.12, the as-built record with 39 deviations;
-  - spec 068 Animations row 🟡, with the unsupported list (stagger, keyframes, layout animation, spring velocity);
+  - spec 905 §3, including §3.12, the as-built record with 39 deviations;
+  - spec 902 Animations row 🟡, with the unsupported list (stagger, keyframes, layout animation, spring velocity);
   - the README Animations section and the CHANGELOG.
 
 ## Tests

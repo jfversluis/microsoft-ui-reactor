@@ -8,7 +8,7 @@ using MauiLabel = Microsoft.Maui.Controls.Label;
 
 namespace Microsoft.UI.Reactor.Maui.Tests;
 
-// The README's look snippets (spec 071 §2), compiled and rendered.
+// The README's look snippets (spec 905 §2), compiled and rendered.
 [Collection(nameof(GlobalLookState))]
 public sealed class ReadmeLookSnippetTests : IDisposable
 {

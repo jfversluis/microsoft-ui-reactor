@@ -12,7 +12,7 @@ using MauiStack = Microsoft.Maui.Controls.VerticalStackLayout;
 
 namespace Reactor.Maui.DeviceTests;
 
-// Spec 071 §2.13's device rows the PR review found without a fixture (T1, T9): the style matrix through Reactor, the
+// Spec 905 §2.13's device rows the PR review found without a fixture (T1, T9): the style matrix through Reactor, the
 // host-driven theme changes, shield ownership through Reactor, and registered fonts' spellings.
 public static partial class Fixtures
 {

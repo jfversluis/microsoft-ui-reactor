@@ -4,7 +4,7 @@ using System.Reflection;
 namespace ShipApp;
 
 /// <summary>
-/// Hot Reload's premises (spec 071 §2.14 premise 10): no Reactor type shares its full name with another loaded type
+/// Hot Reload's premises (spec 905 §2.14 premise 10): no Reactor type shares its full name with another loaded type
 /// (ReactorHotReloadCopier matches by full name), and the edit pass the runtime triggers keeps the bridge topology.
 /// Reflection only, so it isn't compiled into the trimmed and AOT publishes.
 /// </summary>

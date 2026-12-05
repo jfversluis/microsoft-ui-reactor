@@ -2,7 +2,7 @@
 
   <!--
     The .NET MAUI renderer for Reactor (spec 065): its elements, components and node engine over the
-    shared core (src/Reactor.Core, spec 067 §13), and its handlers. The plain net11.0 target has no
+    shared core (src/Reactor.Core, spec 901 §13), and its handlers. The plain net11.0 target has no
     platform handlers; it exists so the headless suites can mount element trees.
   -->
   <PropertyGroup>
@@ -54,7 +54,7 @@
     <ProjectReference Include="..\Reactor.Core\Reactor.Core.csproj" />
   </ItemGroup>
 
-  <!-- Reactor's analyzers ship in this package as in Microsoft.UI.Reactor's (spec 071 §3.12, pr-review): REACTOR_ANIM_003
+  <!-- Reactor's analyzers ship in this package as in Microsoft.UI.Reactor's (spec 905 §3.12, pr-review): REACTOR_ANIM_003
        catches an async lambda passed to AnimationScope.WithAnimationAsync, which would otherwise compile as async void.
        Built first (no output reference, no package dependency), never run on this project itself; its output is
        architecture-neutral under bin\$(Configuration)\netstandard2.0 (AppendPlatformToOutputPath=false there). -->

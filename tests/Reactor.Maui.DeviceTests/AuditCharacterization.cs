@@ -5,7 +5,7 @@ using static Reactor.Maui.DeviceTests.FixtureContext;
 
 namespace Reactor.Maui.DeviceTests;
 
-// Spec 070 §4.14 (4c-3b): characterizations of plain MAUI and of today's Reactor before the 4c-3b
+// Spec 904 §4.14 (4c-3b): characterizations of plain MAUI and of today's Reactor before the 4c-3b
 // design is fixed. They log what they measure and assert only that the measurement ran.
 public static partial class Fixtures
 {

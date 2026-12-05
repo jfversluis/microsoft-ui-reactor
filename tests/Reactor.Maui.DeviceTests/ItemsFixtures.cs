@@ -13,7 +13,7 @@ using MauiSwipeView = Microsoft.Maui.Controls.SwipeView;
 
 namespace Reactor.Maui.DeviceTests;
 
-/// <summary>Spec 070 §3 (phase 4c-2): collections, swipe items, radio buttons, picker display and label spans.</summary>
+/// <summary>Spec 904 §3 (phase 4c-2): collections, swipe items, radio buttons, picker display and label spans.</summary>
 public static partial class Fixtures
 {
     private static IEnumerable<Fixture> ItemsFixtures() =>
@@ -473,7 +473,7 @@ public static partial class Fixtures
     {
         foreach (var child in from.GetVisualChildren())
         {
-            // A bridge stands for the direct view it represents (spec 071 §2.11.1 rule 12).
+            // A bridge stands for the direct view it represents (spec 905 §2.11.1 rule 12).
             if (ReactorVisualTree.Resolve(child) is IView view && view.AutomationId == automationId) return view;
             if (Descendant(child, automationId) is { } found) return found;
         }

@@ -4,7 +4,7 @@ namespace Microsoft.UI.Reactor.Core;
 
 /// <summary>
 /// An immutable description of a MAUI UI node: the MAUI renderer's element base, over the shared
-/// core's <see cref="ReactorElement"/> (spec 067 §13), which carries <see cref="ReactorElement.Key"/>.
+/// core's <see cref="ReactorElement"/> (spec 901 §13), which carries <see cref="ReactorElement.Key"/>.
 /// Control elements derive from it; the composition primitives below are the renderer's own records
 /// of the shared component contracts. WinUI's <c>Element</c> has the same full name in its assembly,
 /// so code written against it compiles for either renderer.
@@ -12,7 +12,7 @@ namespace Microsoft.UI.Reactor.Core;
 public abstract record Element : ReactorElement
 {
     /// <summary>
-    /// The element's theme bindings, keyed by look property (spec 071 §2.5; WinUI's name). A binding resolves for the
+    /// The element's theme bindings, keyed by look property (spec 905 §2.5; WinUI's name). A binding resolves for the
     /// app's theme and is rewritten at a theme change without rendering; a literal value of the same property always
     /// wins. Set through the <c>AppThemeValue</c> overloads and <c>.Themed(...)</c>.
     /// </summary>

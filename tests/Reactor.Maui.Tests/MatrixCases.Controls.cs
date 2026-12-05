@@ -27,7 +27,7 @@ using MauiWebView = Microsoft.Maui.Controls.WebView;
 
 namespace Microsoft.UI.Reactor.Maui.Tests;
 
-// 4c-3b's claims (spec 070 §4.14.2): the controls and layouts of the 🧪 rows and the ✅ control rows.
+// 4c-3b's claims (spec 904 §4.14.2): the controls and layouts of the 🧪 rows and the ✅ control rows.
 public static partial class MatrixCases
 {
     private static object? Get(object view, BindableProperty property) => ((BindableObject)view).GetValue(property);
@@ -268,7 +268,7 @@ public static partial class MatrixCases
         static object FreshStack(object native) => native is DirectStackLayout stack ? new DirectStackLayout(stack.Orientation) : Activator.CreateInstance(native.GetType())!;
 
         // Stacks: direct views on the direct registry, whose spacing only invalidates the measure. The
-        // spacing keeps its public double; a presence bit tells unset, which clears (spec 071 §2.4).
+        // spacing keeps its public double; a presence bit tells unset, which clears (spec 905 §2.4).
         yield return Case(() => VStack(), nameof(VStackElement.Spacing), static (e, s) => e with { Spacing = s }, static () => 4d, static () => 8d,
             v => ((IStackLayout)v).Spacing, StackBase.SpacingProperty, direct: nameof(IView.InvalidateMeasure))
             with { Fresh = FreshStack };
@@ -482,7 +482,7 @@ public static partial class MatrixCases
 
 public static partial class MatrixCases
 {
-    // Each claim's mutation was run against its test (spec 070 §4.15, C1 to C26).
+    // Each claim's mutation was run against its test (spec 904 §4.15, C1 to C26).
     private static IEnumerable<CoveredClaim> ControlCovered()
     {
         const string layoutFacets = "set, reorder by key keeping the views, add, remove, clear; both registries";

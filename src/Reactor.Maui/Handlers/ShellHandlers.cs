@@ -3,7 +3,7 @@ using Microsoft.UI.Reactor.Hosting;
 
 namespace Microsoft.UI.Reactor.Maui.Handlers;
 
-/// <summary>What Reactor attaches to the Shell objects it builds (spec 069 §4).</summary>
+/// <summary>What Reactor attaches to the Shell objects it builds (spec 903 §4).</summary>
 internal static class ShellNatives
 {
     private static readonly BindableProperty KeyProperty =
@@ -66,7 +66,7 @@ internal static class ShellNatives
 
 /// <summary>
 /// The Shell Reactor renders. It holds the declared selection, routes Shell's navigation events to
-/// the sections' navigators, and reports the user's switches (spec 069 §4.3).
+/// the sections' navigators, and reports the user's switches (spec 903 §4.3).
 /// </summary>
 internal sealed class ReactorShell : Shell, IFlyoutBehaviorObserver
 {
@@ -94,7 +94,7 @@ internal sealed class ReactorShell : Shell, IFlyoutBehaviorObserver
     /// <summary>
     /// Whether leaving a <c>Disabled</c> behavior re-projects a pane that should show (locked, or a flyout
     /// declared open) on the next turn: Android's drawer, never realized under a first <c>Disabled</c>,
-    /// stays closed otherwise (spec 070 §4.16.4 item 1). Tests set it.
+    /// stays closed otherwise (spec 904 §4.16.4 item 1). Tests set it.
     /// </summary>
     internal bool ReprojectsLeavingDisabled { get; set; } = OperatingSystem.IsAndroid();
 
@@ -157,7 +157,7 @@ internal sealed class ReactorShell : Shell, IFlyoutBehaviorObserver
     }
 
     /// <summary>
-    /// The presentation policy (spec 070 §4.16.4 item 1): under <c>Flyout</c> the declaration is written;
+    /// The presentation policy (spec 904 §4.16.4 item 1): under <c>Flyout</c> the declaration is written;
     /// under <c>Locked</c> and <c>Disabled</c> the property is the platform's.
     /// </summary>
     internal void Present()
@@ -263,7 +263,7 @@ internal sealed class ReactorShell : Shell, IFlyoutBehaviorObserver
     protected override bool OnBackButtonPressed()
     {
         // On Android, MAUI's Shell adds its own back callback when an item's view is created, which can
-        // sit above Reactor's: the handlers are asked here then, once per back (spec 069 §5.6).
+        // sit above Reactor's: the handlers are asked here then, once per back (spec 903 §5.6).
         var asked = Hosting.SystemBack.AskFromPage(Window, out var handled);
         if (handled) return true;
         var result = ShellBack();
@@ -301,7 +301,7 @@ internal sealed class ReactorShell : Shell, IFlyoutBehaviorObserver
         foreach (var navigator in Navigators.ToList()) navigator.OnNavigated(args);
         if (_writing || !Mounted) return;
 
-        // Reported once committed, never from Navigating, which is only a proposal (spec 069 §4.3).
+        // Reported once committed, never from Navigating, which is only a proposal (spec 903 §4.3).
         var section = CurrentItem?.CurrentItem;
         if (section is null || (ReferenceEquals(section, ExpectedSection) && ReferenceEquals(section.CurrentItem, ExpectedContent))) return;
         if (ShownKey() is not { } shown) return;
@@ -400,7 +400,7 @@ internal sealed class ReactorShell : Shell, IFlyoutBehaviorObserver
 
     /// <summary>
     /// Syncs a Shell collection with the declared natives in stages, so the selection never rests on
-    /// MAUI's asynchronous fallback for a removed current item (spec 069 §4.3): new items are added,
+    /// MAUI's asynchronous fallback for a removed current item (spec 903 §4.3): new items are added,
     /// the selection is applied, the old ones are removed, then the order is fixed without removing
     /// the current one.
     /// </summary>
@@ -439,7 +439,7 @@ internal sealed class ReactorShell : Shell, IFlyoutBehaviorObserver
             if (!ReferenceEquals(desired[i], keep)) actual.Insert(i, desired[i]);
     }
 
-    /// <summary>Selectable keys are unique across the Shell (spec 069 §4.1).</summary>
+    /// <summary>Selectable keys are unique across the Shell (spec 903 §4.1).</summary>
     internal static void ValidateKeys(IEnumerable<ShellItem> items)
     {
         var seen = new HashSet<string>(StringComparer.Ordinal);

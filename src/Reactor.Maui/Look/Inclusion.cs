@@ -7,7 +7,7 @@ namespace Microsoft.UI.Reactor.Maui;
 /// <summary>A native view's inclusion flags: iOS's element and hidden flags; Android's raw importance.</summary>
 internal readonly record struct InclusionFlags(bool Element, bool Hidden, int Importance);
 
-/// <summary>What an intrinsic is remembered by (spec 071 §4.4.2 AX5, B3): registry, managed type, handler and native type.</summary>
+/// <summary>What an intrinsic is remembered by (spec 905 §4.4.2 AX5, B3): registry, managed type, handler and native type.</summary>
 internal readonly record struct InclusionKind(bool Direct, Type View, Type Handler, Type Native);
 
 /// <summary>The platform side of inclusion (AX4): reading and writing the flags, Android's delegate unwind, isolation.</summary>
@@ -36,7 +36,7 @@ internal interface IInclusionPort
     /// <summary>Layer 3: each declared flag on its own (and Mac Catalyst's leaf fallback, B4).</summary>
     void ApplyDeclared(object native, bool? inTree, bool? excluded);
 
-    /// <summary>A ghost's isolation (spec 071 §3.4.5 E9), written again whenever its native maps semantics (AX7).</summary>
+    /// <summary>A ghost's isolation (spec 905 §3.4.5 E9), written again whenever its native maps semantics (AX7).</summary>
     void Isolate(object native);
 }
 
@@ -104,7 +104,7 @@ internal sealed class ConnectProbe(Func<IElementHandler?, bool> accessor)
 }
 
 /// <summary>
-/// Inclusion in three layers per native (spec 071 §4.4.2 AX5–AX7): the intrinsic, MAUI's semantic promotion recomputed,
+/// Inclusion in three layers per native (spec 905 §4.4.2 AX5–AX7): the intrinsic, MAUI's semantic promotion recomputed,
 /// then the declared flags; computed around MAUI's own <c>Semantics</c> mapping, so every pass (connect, reconnect, a late
 /// semantic producer) orders them the same way (AX6). Only views that have had a declaration or a Reactor semantic clear
 /// take part; any other view keeps MAUI's behaviour and costs one table lookup per semantic mapping.

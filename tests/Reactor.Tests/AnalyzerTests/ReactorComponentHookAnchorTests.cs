@@ -8,7 +8,7 @@ using Xunit;
 namespace Microsoft.UI.Reactor.Tests.AnalyzerTests;
 
 /// <summary>
-/// Spec 067 moved the shared hook shortcuts (<c>UseState</c>, <c>UseEffect</c>, <c>UsePersisted</c>,
+/// Spec 901 moved the shared hook shortcuts (<c>UseState</c>, <c>UseEffect</c>, <c>UsePersisted</c>,
 /// …) from <c>Component</c> to its framework-neutral base <c>ReactorComponent</c>, so an unqualified
 /// hook call in a class component now binds to a method declared on <c>ReactorComponent</c>. The other
 /// analyzer suites stub the hooks directly on <c>Component</c>; these stubs mirror the real hierarchy,

@@ -1,4 +1,4 @@
-# Phase 4a gate: MAUI feature inventory (spec 068), and the Android window-swap crash
+# Phase 4a gate: MAUI feature inventory (spec 902), and the Android window-swap crash
 
 Phase 4 starts with an inventory of every .NET MAUI 11 control and feature against Reactor's MAUI
 renderer. It sets the bar each item must meet, and the order the remaining work lands in. The review
@@ -7,7 +7,7 @@ from phase 3e, so 4a ships the workaround as well. PR #12, stacked on #11.
 
 ## What changed
 
-- **Spec 068** (new), the phase 4 inventory:
+- **Spec 902** (new), the phase 4 inventory:
   - The bar for "implemented" (§1). It now includes using WinUI's name and shape when WinUI already
     has the feature.
   - A status for every MAUI 11 control, page, layout and mechanism (§2). There is a new 🧪 status
@@ -96,13 +96,13 @@ reconciliation, then a review of the new product code and a check of the fixes.
   - the swap-timing oracle.
 - **Medium, documented instead:** a user-initiated back pop followed by a root switch. Treating
   platform pops as busy could wait forever, because nothing re-checks them while the navigator is
-  idle. It is recorded in spec 065 §7 and 068 §3.
+  idle. It is recorded in spec 065 §7 and 902 §3.
 - **Low, fixed:** the CI wording in spec 065, the BlazorWebView acceptance case, and the 4d names.
 - **Security and packaging:** clean.
 
 ## Decisions for the gate
 
-1. **The inventory and its exclusions (spec 068 §2).** Recommendation: accept the ⛔ rows.
-2. **The order 4b–4g (spec 068 §4)**, driven by the ports, with Shell first. Recommendation: accept.
+1. **The inventory and its exclusions (spec 902 §2).** Recommendation: accept the ⛔ rows.
+2. **The order 4b–4g (spec 902 §4)**, driven by the ports, with Shell first. Recommendation: accept.
 3. **The Android window-swap workaround.** It is an internal deferral, Android only, proven 0/18 vs
    5/10. Recommendation: accept, and file the plain-MAUI repro in dotnet/maui.

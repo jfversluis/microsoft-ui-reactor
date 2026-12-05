@@ -1,7 +1,7 @@
 namespace Microsoft.UI.Reactor.Core;
 
 /// <summary>
-/// Installs WinUI's implementations of the framework-neutral core's platform seams (spec 067):
+/// Installs WinUI's implementations of the framework-neutral core's platform seams (spec 901):
 /// the memory-pressure signal behind <see cref="ApplicationPersistedScope"/>. The UI dispatcher
 /// is pushed separately, wherever <see cref="ReactorApp.UIDispatcher"/> is set. Called before any
 /// context renders (from the <see cref="Reconciler"/> constructor and the dispatcher setter)

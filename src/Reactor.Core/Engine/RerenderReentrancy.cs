@@ -1,7 +1,7 @@
 namespace Microsoft.UI.Reactor.Core;
 
 /// <summary>
-/// Bounds re-render request re-entrancy (TASK-059, spec 067 §11.2): a component that synchronously
+/// Bounds re-render request re-entrancy (TASK-059, spec 901 §11.2): a component that synchronously
 /// requests its own re-render from inside <c>Render()</c> or an effect cleanup fails fast instead of
 /// recursing to a stack overflow. The renderer brackets each request it forwards with
 /// <see cref="Enter"/>/<see cref="Exit"/> and checks <see cref="ThrowIfTooDeep"/> first.

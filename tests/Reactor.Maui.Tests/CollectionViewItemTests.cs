@@ -71,7 +71,7 @@ internal static class Cells
         ((System.Collections.IList)view.ItemsSource).OfType<ItemBox>().Single(b => b.Key == key);
 }
 
-/// <summary>Spec 070 §3.3: what an item template knows about its selection.</summary>
+/// <summary>Spec 904 §3.3: what an item template knows about its selection.</summary>
 public class ItemStateTests
 {
     private static readonly string[] Keys = ["a", "b", "c"];
@@ -201,7 +201,7 @@ public class ItemStateTests
     }
 }
 
-/// <summary>Spec 070 §3.4: selection reports, echo and the native verification.</summary>
+/// <summary>Spec 904 §3.4: selection reports, echo and the native verification.</summary>
 public class CollectionSelectionTests
 {
     private sealed record SelectionProps(SelectionMode Mode, List<string> Log, bool Accept, Action<Action<int>>? Other = null);
@@ -276,7 +276,7 @@ public class CollectionSelectionTests
     }
 
     /// <summary>
-    /// Spec 070 §4.16.2 group K: with both keys declared, the mode decides which counts; the callback is
+    /// Spec 904 §4.16.2 group K: with both keys declared, the mode decides which counts; the callback is
     /// the current one; a mode change with a selection; nothing after unmount. Both registries.
     /// </summary>
     [Theory]
@@ -341,7 +341,7 @@ public class CollectionSelectionTests
     }
 }
 
-/// <summary>Spec 070 §3.4: the native selection verification, driven through a stub port.</summary>
+/// <summary>Spec 904 §3.4: the native selection verification, driven through a stub port.</summary>
 public class NativeSelectionVerificationTests
 {
     private sealed class StubPort : ISelectionPort
@@ -672,7 +672,7 @@ public class NativeSelectionVerificationTests
     }
 }
 
-/// <summary>Spec 070 §3.4: layouts, slots, threshold, grouping and ScrollToKey.</summary>
+/// <summary>Spec 904 §3.4: layouts, slots, threshold, grouping and ScrollToKey.</summary>
 public class CollectionViewFeatureTests
 {
     [Fact]
@@ -904,7 +904,7 @@ public class CollectionViewFeatureTests
     }
 }
 
-/// <summary>Spec 070 §4.16.4 item 2: a template's exception reaches the boundaries above the list.</summary>
+/// <summary>Spec 904 §4.16.4 item 2: a template's exception reaches the boundaries above the list.</summary>
 public class TemplateErrorTests
 {
     public enum Role { Item, GroupHeader, GroupFooter }

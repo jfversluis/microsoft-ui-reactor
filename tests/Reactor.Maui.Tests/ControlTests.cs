@@ -679,7 +679,7 @@ public class ControlDescriptorEntryTests
 
         host.Render(RadioButton("r", true, groupName: "g") with { FontSize = 18 });
         var radio = (Microsoft.Maui.Controls.RadioButton)host.RootView!;
-        // Reactor groups radio buttons itself; the native name is its own (spec 070 §3.6).
+        // Reactor groups radio buttons itself; the native name is its own (spec 904 §3.6).
         var nativeGroup = radio.GroupName;
         Assert.StartsWith("reactor-", nativeGroup, StringComparison.Ordinal);
         Assert.Equal(("r", true, 18d), ((string)radio.Content, radio.IsChecked, radio.FontSize));

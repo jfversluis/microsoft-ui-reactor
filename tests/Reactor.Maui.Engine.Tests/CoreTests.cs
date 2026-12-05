@@ -336,7 +336,7 @@ public class EchoTests
 
 public class CoreBoundaryTests
 {
-    // Spec 067 §13: MAUI components, elements and hooks are the shared core's, and that core stays
+    // Spec 901 §13: MAUI components, elements and hooks are the shared core's, and that core stays
     // free of UI frameworks. (Reactor.Tests checks the same core on Windows; this runs on macOS.)
     [Fact]
     public void MauiComponentsAndElements_RunOnTheSharedCore_WhichReferencesNoUiFramework()

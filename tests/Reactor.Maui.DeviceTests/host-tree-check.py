@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Checks the Host_Tree fixture's dumps (spec 071 §4.8 premise 8) after a run on Android or an iOS simulator.
+"""Checks the Host_Tree fixture's dumps (spec 905 §4.8 premise 8) after a run on Android or an iOS simulator.
 
     python3 tests/Reactor.Maui.DeviceTests/host-tree-check.py android|ios
 

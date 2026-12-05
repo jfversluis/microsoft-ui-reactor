@@ -67,7 +67,7 @@ public readonly struct HandlerContext<TElement> where TElement : Element
     internal Node Node => (Node)_live;
 
     /// <summary>Whether the element is still mounted. False once Reactor has unmounted it.</summary>
-    // An exiting node (spec 071 §3.4.5 E2) is still mounted for its cleanups, but takes no input: Live is null.
+    // An exiting node (spec 905 §3.4.5 E2) is still mounted for its cleanups, but takes no input: Live is null.
     public bool IsMounted => !((Node)_live).Unmounted && !((Node)_live).Exiting;
 
     /// <summary>
@@ -111,7 +111,7 @@ public readonly struct HandlerContext<TElement> where TElement : Element
 
     /// <summary>
     /// Runs <paramref name="report"/> on the root's scheduler instead of inside a platform callback
-    /// (spec 070 §2.9). The caller detaches the state it reports before posting or at the start of
+    /// (spec 904 §2.9). The caller detaches the state it reports before posting or at the start of
     /// <paramref name="report"/>, and invokes callbacks through <see cref="Live"/>, which is checked
     /// again before each. Nothing runs once the element has unmounted. An exception goes to the error
     /// boundaries, never into the dispatcher; with <paramref name="restore"/>, the control is restored

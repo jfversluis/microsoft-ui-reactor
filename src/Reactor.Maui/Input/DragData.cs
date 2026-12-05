@@ -2,7 +2,7 @@ using Microsoft.Maui.Graphics;
 
 namespace Microsoft.UI.Reactor.Input;
 
-// WinUI's drag-and-drop types under their full names (spec 072 §3.1, §3.3.4). In process only: typed payloads, text
+// WinUI's drag-and-drop types under their full names (spec 906 §3.1, §3.3.4). In process only: typed payloads, text
 // and custom formats. Source compatible with WinUI's for those members, not binary interchangeable.
 
 /// <summary>

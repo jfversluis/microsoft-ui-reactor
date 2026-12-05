@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <!--
-    The shipping gate's headless consumer (spec 071 §2.14 premise 10): the packed package's plain net11.0 target,
+    The shipping gate's headless consumer (spec 905 §2.14 premise 10): the packed package's plain net11.0 target,
     the path a unit-test project takes, with no platform handlers.
   -->
   <PropertyGroup>

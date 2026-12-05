@@ -5,7 +5,7 @@ namespace Microsoft.UI.Reactor.Maui.Hosting;
 
 /// <summary>
 /// Finds the window a tree is shown in for the window hooks (<c>UseWindowSize</c>, <c>UseDialogs</c>,
-/// <c>UseWindowLifecycle</c>, <c>UseSystemBackButton</c>; spec 069 §5.4). A <c>ReactorWindow</c>
+/// <c>UseWindowLifecycle</c>, <c>UseSystemBackButton</c>; spec 903 §5.4). A <c>ReactorWindow</c>
 /// provides itself; a <c>ReactorPage</c> hosted by a non-Reactor app has a window only while it is in
 /// one, so its <c>Window</c> property is followed: to a later window, to another one, and to none.
 /// </summary>

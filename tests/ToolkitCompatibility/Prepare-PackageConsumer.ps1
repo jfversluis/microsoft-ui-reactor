@@ -22,7 +22,7 @@ if ($LASTEXITCODE) { throw 'Reactor restore failed; see restore.log.' }
 & dotnet pack $reactor --no-restore -c Release -p:Platform=x64 -p:SkipSignaturesGen=true `
     "-p:Version=$version" -o $feed -m:1 -nr:false --verbosity quiet *> (Join-Path $destinationPath 'pack.log')
 if ($LASTEXITCODE) { throw 'Reactor pack failed; see pack.log.' }
-# Microsoft.UI.Reactor depends on the neutral core (spec 067) at the same version; only this feed has it.
+# Microsoft.UI.Reactor depends on the neutral core (spec 901) at the same version; only this feed has it.
 & dotnet pack (Join-Path $repo 'src\Reactor.Core\Reactor.Core.csproj') --no-restore -c Release `
     "-p:Version=$version" -o $feed -m:1 -nr:false --verbosity quiet *> (Join-Path $destinationPath 'pack-core.log')
 if ($LASTEXITCODE) { throw 'Reactor.Core pack failed; see pack-core.log.' }

@@ -5,7 +5,7 @@ using Microsoft.UI.Reactor.Maui.Direct;
 namespace Microsoft.UI.Reactor.Maui;
 
 /// <summary>
-/// The app-wide theme authority (spec 071 §2.5 rules 3–5, §2.6): the theme MAUI last announced through
+/// The app-wide theme authority (spec 905 §2.5 rules 3–5, §2.6): the theme MAUI last announced through
 /// <c>Application.RequestedThemeChanged</c>, published as one immutable <c>(Theme, Generation)</c> snapshot by a single
 /// reference write. Generations only increase. Before its first announcement it holds <c>RequestedTheme</c> read when it
 /// subscribed. It wakes each subscribed top root through that root's own scheduler; a notification carries no theme.
@@ -110,14 +110,14 @@ internal sealed class ThemeSource
 }
 
 /// <summary>
-/// Projection and the look patch (spec 071 §2.3): a host's applied element is its declaration with its theme bindings
+/// Projection and the look patch (spec 905 §2.3): a host's applied element is its declaration with its theme bindings
 /// resolved for the current theme (a literal always wins); a look patch writes only the look properties that changed,
 /// through their descriptors, and never runs the handler's <c>Update</c>.
 /// </summary>
 internal static class Look
 {
     /// <summary>
-    /// The applied element for <paramref name="declared"/> under <paramref name="theme"/> (spec 071 §2.5 rule 1, §2.7
+    /// The applied element for <paramref name="declared"/> under <paramref name="theme"/> (spec 905 §2.5 rule 1, §2.7
     /// rule 1, §2.8 rule 7): per property, the declared literal, else the declared binding, else the style's literal,
     /// else the style's binding; while <paramref name="disabled"/>, the Disabled variant's values above all of them.
     /// <paramref name="themed"/> is whether a binding applies, i.e. whether a theme change can change the result.
@@ -174,14 +174,14 @@ internal static class Look
         return themed;
     }
 
-    /// <summary>Copies made by projections on this thread, for the allocation bound's counting test (spec 071 §2.14 premise 6 (ii)).</summary>
+    /// <summary>Copies made by projections on this thread, for the allocation bound's counting test (spec 905 §2.14 premise 6 (ii)).</summary>
     [ThreadStatic] internal static int ElementCopies;
 
     /// <summary>Copies of a host's <see cref="ViewModifiers"/> made by projections on this thread, counted apart.</summary>
     [ThreadStatic] internal static int ModifierCopies;
 
 
-    /// <summary>Called for each primary patch write to a Controls view (spec 071 §2.13's write counts); for tests.</summary>
+    /// <summary>Called for each primary patch write to a Controls view (spec 905 §2.13's write counts); for tests.</summary>
     internal static Action<object, LookProperty>? PatchWritten { get; set; }
 
     /// <summary>Writes the look properties that differ between <paramref name="previous"/> and <paramref name="next"/>.</summary>
@@ -238,7 +238,7 @@ internal static class Look
 }
 
 /// <summary>
-/// A projection's one private copy of a declaration (spec 071 §2.14 premise 6 (ii)): created at the first value that
+/// A projection's one private copy of a declaration (spec 905 §2.14 premise 6 (ii)): created at the first value that
 /// differs from the declaration, then filled in place through the descriptors' init-setter accessors. Successive states
 /// (the eligibility envelope's themes and Disabled variant, then the applied state) reuse the same copy: a property an
 /// earlier state wrote goes back to the declaration's value.

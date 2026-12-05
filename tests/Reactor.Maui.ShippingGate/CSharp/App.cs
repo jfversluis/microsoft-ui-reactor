@@ -145,7 +145,7 @@ internal static class Checks
         root.Unmount();
     }
 
-    // Spec 071 §4: a right-to-left page with an anchored Controls label, a hidden label and an excluded layout.
+    // Spec 905 §4: a right-to-left page with an anchored Controls label, a hidden label and an excluded layout.
     private static async Task FlowAndAccessibilityAsync(ContentPage page, MauiGrid host)
     {
         var holder = new MauiGrid();
@@ -180,7 +180,7 @@ internal static class Checks
         host.Remove(holder);
     }
 
-    // Spec 072 §3.7: a pointer, a pan and a drag source through the packed package, on the direct registry.
+    // Spec 906 §3.7: a pointer, a pan and a drag source through the packed package, on the direct registry.
     private static async Task InteractionAsync(ContentPage page, MauiGrid host)
     {
         var holder = new MauiGrid();
@@ -265,7 +265,7 @@ internal static class Checks
 #endif
     }
 
-    // Spec 071 §3: an implicit animation (.Animate) and an exit transition, through the package's global aliases.
+    // Spec 905 §3: an implicit animation (.Animate) and an exit transition, through the package's global aliases.
     private static Element Animated(double opacity, bool leaving) => VStack(8,
         Label("animated").AutomationId("animated").Opacity(opacity).Animate(Curve.Linear(300)),
         leaving ? Label("leaving").AutomationId("leaving").Transition(Transition.Fade + Transition.Slide(Edge.Left), Curve.Linear(300)) : null,

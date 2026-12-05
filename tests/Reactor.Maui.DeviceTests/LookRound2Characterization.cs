@@ -10,7 +10,7 @@ using MauiLabel = Microsoft.Maui.Controls.Label;
 
 namespace Reactor.Maui.DeviceTests;
 
-// Spec 071 §2.1, the second review round of f72f44ae: where a Controls view's color comes from (E1), Android's
+// Spec 905 §2.1, the second review round of f72f44ae: where a Controls view's color comes from (E1), Android's
 // default resolver measured inside the theme change and against fresh handler-created views (E1, E2), and what
 // MAUI shows around a suppressed nested theme set, plus when the platform's appearance settles and on which
 // thread the change is raised (E9, E10). On demand.

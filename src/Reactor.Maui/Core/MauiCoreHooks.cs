@@ -3,7 +3,7 @@ using Microsoft.UI.Reactor.Hosting;
 namespace Microsoft.UI.Reactor.Core;
 
 /// <summary>
-/// The MAUI renderer's hooks on the shared <see cref="RenderContext"/> (spec 067 §13). Component
+/// The MAUI renderer's hooks on the shared <see cref="RenderContext"/> (spec 901 §13). Component
 /// classes reach them through <see cref="Component"/>'s shortcuts.
 /// </summary>
 public static class MauiCoreHooks
@@ -35,7 +35,7 @@ public static class MauiCoreHooks
         /// <summary>
         /// A ref to attach to a view with <c>.Ref(...)</c>, and a <c>RequestFocus</c> that focuses it as
         /// soon as it can: at once when the view is on screen, otherwise when it gets there (Android
-        /// can't focus a view in the first effect of a newly shown tree; spec 070 §2.6.2): a Controls
+        /// can't focus a view in the first effect of a newly shown tree; spec 904 §2.6.2): a Controls
         /// view's <c>Loaded</c>, a direct view's platform view joining a window (Android's
         /// <c>ViewAttachedToWindow</c>; on iOS and Mac Catalyst, checked at growing intervals up to a
         /// second). Callable from any thread: it runs on the root's render thread. A request is
@@ -86,7 +86,7 @@ public static class MauiCoreHooks
 
         /// <summary>
         /// Registers callbacks that a <c>NavigationHost</c> calls while this component is part of the
-        /// page it shows (spec 069 §2.3):
+        /// page it shows (spec 903 §2.3):
         /// <list type="bullet">
         /// <item><c>onNavigatingFrom</c> — before navigating away from the page. Call <c>Cancel()</c> to block.</item>
         /// <item><c>onNavigatingTo</c> — when the page is about to become active. Call <c>Cancel()</c> to keep the previous page.</item>

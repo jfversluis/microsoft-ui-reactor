@@ -76,7 +76,7 @@ public class AnimationBugTests
         var method = typeof(Reconciler).GetMethod("RemoveChildWithExitTransition",
             global::System.Reflection.BindingFlags.NonPublic | global::System.Reflection.BindingFlags.Instance)!;
         var parameters = method.GetParameters();
-        // The child-collection seam the neutral engine passes (spec 067); IChildCollection derives from it.
+        // The child-collection seam the neutral engine passes (spec 901); IChildCollection derives from it.
         Assert.Equal(typeof(IChildList<global::Microsoft.UI.Xaml.UIElement>), parameters[0].ParameterType);
         Assert.Equal(typeof(int), parameters[1].ParameterType);
     }
@@ -91,7 +91,7 @@ public class AnimationBugTests
             global::System.Reflection.BindingFlags.NonPublic | global::System.Reflection.BindingFlags.Instance);
         var exitMethod = reconcilerMethods.FirstOrDefault(m => m.Name == "RemoveChildWithExitTransition");
         Assert.NotNull(exitMethod);
-        // The method must accept the child list ChildReconciler passes (IChildList<UIElement>, spec 067)
+        // The method must accept the child list ChildReconciler passes (IChildList<UIElement>, spec 901)
         Assert.Equal(typeof(IChildList<global::Microsoft.UI.Xaml.UIElement>), exitMethod!.GetParameters()[0].ParameterType);
     }
 

@@ -9,7 +9,7 @@ using MauiSwitch = Microsoft.Maui.Controls.Switch;
 
 namespace Microsoft.UI.Reactor.Maui.Handlers;
 
-/// <summary>The built-in controls written as <see cref="ControlDescriptor{TElement, TView}"/>s (spec 067 §16).</summary>
+/// <summary>The built-in controls written as <see cref="ControlDescriptor{TElement, TView}"/>s (spec 901 §16).</summary>
 internal static class ControlDescriptors
 {
     public static ControlDescriptor<BoxViewElement, MauiBoxView> BoxView() =>
@@ -34,7 +34,7 @@ internal static class ControlDescriptors
     }
 
     /// <summary>
-    /// Page indicators (spec 070 §5.5): the position is controlled, clamped to the count (MAUI accepts any
+    /// Page indicators (spec 904 §5.5): the position is controlled, clamped to the count (MAUI accepts any
     /// value, and each platform shows something different beyond it). A write's change event is raised
     /// inside the write; a tap's inside the platform's action (measured, §5.1).
     /// </summary>

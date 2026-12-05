@@ -87,7 +87,7 @@ internal sealed class WebViewHandler : ViewHandler<WebViewElement, MauiWebView>
             catch (Exception ex)
             {
                 // Never into the platform's decision callback (an iOS crash); refused instead, as a
-                // throwing navigation guard refuses (spec 070 §2.7).
+                // throwing navigation guard refuses (spec 904 §2.7).
                 e.Cancel = true;
                 context.ReportError(ex);
             }

@@ -6,7 +6,7 @@ using Xunit;
 namespace Microsoft.UI.Reactor.Tests;
 
 /// <summary>
-/// Spec 067: the keyed child-reconciliation engine in the neutral core, driven through a fake
+/// Spec 901: the keyed child-reconciliation engine in the neutral core, driven through a fake
 /// renderer with no WinUI types, so these prove the engine runs (and diffs correctly) for a
 /// renderer other than WinUI. The WinUI façade is covered by the reconciler tests and selftests.
 /// </summary>

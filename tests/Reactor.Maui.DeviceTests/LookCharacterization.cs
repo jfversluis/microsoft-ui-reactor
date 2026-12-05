@@ -13,7 +13,7 @@ using MauiLabel = Microsoft.Maui.Controls.Label;
 
 namespace Reactor.Maui.DeviceTests;
 
-/// <summary>Platform readback for the spec 071 characterizations: text colors, fonts, the platform's appearance.</summary>
+/// <summary>Platform readback for the spec 905 characterizations: text colors, fonts, the platform's appearance.</summary>
 public static class LookPlatform
 {
     /// <summary>The color the platform draws a text view's text in, resolved for the view's own appearance.</summary>
@@ -178,7 +178,7 @@ public sealed class CapturedLogs : ILoggerProvider
     }
 }
 
-// Spec 071 §2.1 (4d-1): characterizations of how MAUI applies themes, styles and fonts, on Controls views,
+// Spec 905 §2.1 (4d-1): characterizations of how MAUI applies themes, styles and fonts, on Controls views,
 // on Reactor's two registries and on the anchored Controls views inside direct layouts, before the theme value
 // and direct-view styling are designed. They log what they measure and assert only that the measurement ran
 // (each oracle has a positive control). On demand: REACTOR_DEVICE_TEST_FILTER=Characterize_Look.

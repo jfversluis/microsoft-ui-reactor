@@ -998,7 +998,7 @@ changes land at once and exits finish at once, as MAUI's own animations do.
 **Not supported yet:** staggered and keyframe animations, interaction states, scroll-linked and layout animations,
 connected animations, animating colors, sizes or margins, anchors and `CenterPoint`, `RotationX`/`RotationY` and
 `ScaleX`/`ScaleY`, page transitions, keeping an animation's velocity when a change retargets it (it restarts from the
-shown value), and Windows (spec 071 §3.11).
+shown value), and Windows (spec 905 §3.11).
 
 ## Right to left and accessibility
 
@@ -1067,11 +1067,11 @@ or inclusion change, a style or binding that maps semantics, or a new handler).
 
 **Not supported yet:** WinUI's other automation properties (`LabeledBy`, `LiveRegion`, `PositionInSet`, …),
 `.AccessibilityView(…)`'s Content and Control views, BiDi-aware margins, leading and trailing slide edges, and Windows
-(spec 071 §4.11).
+(spec 905 §4.11).
 
 ## Pointer, pinch, pan, drag and drop
 
-WinUI's modifiers, over MAUI's gesture recognizers (spec 072 §3). Each renders a Controls view on the direct registry,
+WinUI's modifiers, over MAUI's gesture recognizers (spec 906 §3). Each renders a Controls view on the direct registry,
 as `.OnTap` does.
 
 ```csharp

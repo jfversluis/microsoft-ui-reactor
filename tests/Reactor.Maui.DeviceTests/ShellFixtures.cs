@@ -9,7 +9,7 @@ using MauiShell = Microsoft.Maui.Controls.Shell;
 namespace Reactor.Maui.DeviceTests;
 
 /// <summary>
-/// Declarative Shell on the platform (spec 069 §4.6): selection, stacks in tabs and the user's back,
+/// Declarative Shell on the platform (spec 903 §4.6): selection, stacks in tabs and the user's back,
 /// asserting what the platform shows, not only Shell's model.
 /// </summary>
 public static partial class Fixtures
@@ -34,7 +34,7 @@ public static partial class Fixtures
         new("Shell_DeepLink_SelectsATabAndItsStack", ShellDeepLink),
         new("Shell_WindowSwap_WaitsForABusySection", ShellWindowSwap),
         // The real iOS edge swipe, made from outside the app (Appium, or a person) while the fixture
-        // waits (spec 069 §4.7). Run only when the filter names them, e.g. "ManualSwipe_Completes".
+        // waits (spec 903 §4.7). Run only when the filter names them, e.g. "ManualSwipe_Completes".
         .. (Environment.GetEnvironmentVariable("REACTOR_DEVICE_TEST_FILTER")?.Contains("ManualSwipe", StringComparison.Ordinal) == true
             ? new Fixture[]
             {

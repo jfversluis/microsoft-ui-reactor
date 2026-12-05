@@ -12,7 +12,7 @@ using RChannel = Microsoft.UI.Reactor.Maui.Animation.AnimChannel;
 
 namespace Reactor.Maui.DeviceTests;
 
-// Spec 071 §3.7 (4d-2): the animation engine on device, both registries. Waits accept only frames sampled after the
+// Spec 905 §3.7 (4d-2): the animation engine on device, both registries. Waits accept only frames sampled after the
 // action; each zero count has a positive control in the same fixture. The C-numbers are §3.1's characterizations.
 public static partial class Fixtures
 {

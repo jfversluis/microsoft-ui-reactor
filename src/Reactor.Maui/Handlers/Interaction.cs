@@ -6,7 +6,7 @@ using Microsoft.UI.Reactor.Input;
 namespace Microsoft.UI.Reactor.Maui.Handlers;
 
 /// <summary>
-/// Who owns a view's input at a moment (spec 072 §3.3.5): the node, the rebinds of its roots, and the view's handler,
+/// Who owns a view's input at a moment (spec 906 §3.3.5): the node, the rebinds of its roots, and the view's handler,
 /// container and platform view. A sequence or a drag captures it when it starts; any change (a rebind, a new native,
 /// handler or container, an unmount or an exit start) makes the captured owner stale. <see langword="null"/> when
 /// the node takes no input (unmounted, exiting, or no longer rendering this view).
@@ -24,7 +24,7 @@ internal readonly record struct InteractionOwner(Node Node, long Rebinds, object
 }
 
 /// <summary>
-/// Pointer, pinch, WinUI's pan, and drag and drop on a Controls view (spec 072 §3.3). Recognizers are added once and
+/// Pointer, pinch, WinUI's pan, and drag and drop on a Controls view (spec 906 §3.3). Recognizers are added once and
 /// removed when their modifiers clear; their events read the live element and the current owner.
 /// </summary>
 internal static class Interaction

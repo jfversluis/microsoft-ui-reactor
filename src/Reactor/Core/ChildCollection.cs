@@ -12,7 +12,7 @@ namespace Microsoft.UI.Reactor.Core;
 internal interface IChildCollection : IChildList<UIElement>
 {
     // Count, Get, Insert, RemoveAt, Move, Replace and IndexOf come from the framework-neutral
-    // IChildList (spec 067). IndexOf: the reconciler calls it once per dirty child of a container
+    // IChildList (spec 901). IndexOf: the reconciler calls it once per dirty child of a container
     // rather than reading every child, so implementations over a live collection should answer in
     // a single call.
 }

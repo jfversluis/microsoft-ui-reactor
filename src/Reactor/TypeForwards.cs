@@ -1,7 +1,7 @@
 using System.Runtime.CompilerServices;
 
 // Types that moved from Microsoft.UI.Reactor.dll into the framework-neutral Microsoft.UI.Reactor.Core.dll
-// (spec 067). Same namespaces, so source compiles unchanged; the forwards keep binaries built
+// (spec 901). Same namespaces, so source compiles unchanged; the forwards keep binaries built
 // against an earlier Microsoft.UI.Reactor.dll (a component library, a plug-in) resolving them too.
 [assembly: TypeForwardedTo(typeof(Microsoft.UI.Reactor.Core.ApplicationPersistedScope))]
 [assembly: TypeForwardedTo(typeof(Microsoft.UI.Reactor.Core.Context<>))]
@@ -21,7 +21,7 @@ using System.Runtime.CompilerServices;
 [assembly: TypeForwardedTo(typeof(Microsoft.UI.Reactor.Navigation.NavigationMode))]
 [assembly: TypeForwardedTo(typeof(Microsoft.UI.Reactor.Navigation.NavigationState<>))]
 [assembly: TypeForwardedTo(typeof(Microsoft.UI.Reactor.Navigation.RouteArgs))]
-// Animation's framework-neutral records moved in phase 4d-2 (spec 071 §3.2), so the MAUI renderer shares them.
+// Animation's framework-neutral records moved in phase 4d-2 (spec 905 §3.2), so the MAUI renderer shares them.
 [assembly: TypeForwardedTo(typeof(Microsoft.UI.Reactor.Animation.AnimateProperty))]
 [assembly: TypeForwardedTo(typeof(Microsoft.UI.Reactor.Animation.AnimationConfig))]
 [assembly: TypeForwardedTo(typeof(Microsoft.UI.Reactor.Animation.AsymmetricTransition))]
@@ -38,7 +38,7 @@ using System.Runtime.CompilerServices;
 [assembly: TypeForwardedTo(typeof(Microsoft.UI.Reactor.Animation.SlideTransition))]
 [assembly: TypeForwardedTo(typeof(Microsoft.UI.Reactor.Animation.SpringCurve))]
 [assembly: TypeForwardedTo(typeof(Microsoft.UI.Reactor.Animation.Transition))]
-// Input's framework-neutral gesture and drag types moved in phase 4e-1 (spec 072 §3.1), so the MAUI renderer shares them.
+// Input's framework-neutral gesture and drag types moved in phase 4e-1 (spec 906 §3.1), so the MAUI renderer shares them.
 [assembly: TypeForwardedTo(typeof(Microsoft.UI.Reactor.Input.DragEndContext))]
 [assembly: TypeForwardedTo(typeof(Microsoft.UI.Reactor.Input.DragOperationNegotiation))]
 [assembly: TypeForwardedTo(typeof(Microsoft.UI.Reactor.Input.DragOperations))]

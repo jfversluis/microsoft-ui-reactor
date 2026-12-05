@@ -36,7 +36,7 @@ public sealed class UsePersistedScopeAnalyzer : DiagnosticAnalyzer
     private const string MethodName = "UsePersisted";
     private const string RenderContextTypeName = "RenderContext";
     private const string ComponentTypeName = "Component";
-    // Declares the shared hook shortcuts since spec 067 (Component derives from it).
+    // Declares the shared hook shortcuts since spec 901 (Component derives from it).
     private const string ReactorComponentTypeName = "ReactorComponent";
     private const string ReactorNamespacePrefix = "Microsoft.UI.Reactor";
     private const string ScopeParameterName = "scope";
@@ -122,7 +122,7 @@ public sealed class UsePersistedScopeAnalyzer : DiagnosticAnalyzer
     /// <c>UsePersisted&lt;T&gt;(string key, T initialValue)</c> hook — the overload that
     /// silently resolves to <c>PersistedScope.Application</c>. Recognized both on
     /// <c>RenderContext</c> (where it is declared) and on <c>ReactorComponent</c> (whose
-    /// <c>protected</c> wrapper delegates to it, <c>ReactorComponent.cs</c>; before spec 067 the
+    /// <c>protected</c> wrapper delegates to it, <c>ReactorComponent.cs</c>; before spec 901 the
     /// wrapper was on <c>Component</c>, still accepted), because an unqualified
     /// <c>UsePersisted(...)</c> in a component's <c>Render</c> binds to that wrapper.
     /// </summary>

@@ -79,7 +79,7 @@ public static class DirectHandlers
 
         public virtual IChildrenStrategy<TElement, TView>? Children => null;
 
-        // An unmounted direct view's bridge leaves every logical list (spec 071 §2.11.1 rule 7).
+        // An unmounted direct view's bridge leaves every logical list (spec 905 §2.11.1 rule 7).
         public void Unmount(TView control) => BridgeTopology.Retire(control);
 
         protected abstract TView Create(TElement element);
@@ -276,7 +276,7 @@ internal sealed class HybridHandler<TElement, TDirect, TControls> : Reactor.Host
         Children = _directChildren is null && _controlsChildren is null ? null : new HybridChildren(this);
     }
 
-    // A ref whose type the direct view isn't (ElementRef<Entry>) needs the Controls view (spec 070 §2.5).
+    // A ref whose type the direct view isn't (ElementRef<Entry>) needs the Controls view (spec 904 §2.5).
     private bool UseDirect(TElement element) =>
         !(element.Modifiers?.NeedsControls ?? false) && !_needsControls(element)
         && (element.Modifiers?.Ref is not { } cell || cell.ExpectedType.IsAssignableFrom(typeof(TDirect)));
@@ -311,7 +311,7 @@ internal sealed class HybridHandler<TElement, TDirect, TControls> : Reactor.Host
     }
 
     // The engine routes a backend change itself, from the eligibility envelope (declaration, style, variant, both
-    // themes) against the backend the host was mounted with, replacing the host with a fresh node (spec 071 §2.11).
+    // themes) against the backend the host was mounted with, replacing the host with a fresh node (spec 905 §2.11).
     public bool CanUpdate(TElement oldElement, TElement newElement) => true;
 
     public IChildrenStrategy<TElement, object>? Children { get; }
@@ -332,7 +332,7 @@ internal sealed class HybridHandler<TElement, TDirect, TControls> : Reactor.Host
 }
 
 /// <summary>
-/// Spec 071 §2.7 rule 8: a direct view ignores the app's implicit XAML styles. When one mounts while the app's resources
+/// Spec 905 §2.7 rule 8: a direct view ignores the app's implicit XAML styles. When one mounts while the app's resources
 /// define an implicit style for the Controls type it stands for, Reactor warns once per type and app.
 /// </summary>
 internal static class XamlStyleGap

@@ -12,7 +12,7 @@ using static Microsoft.UI.Reactor.Factories;
 namespace Microsoft.UI.Reactor.AppTests.Host.SelfTest.Fixtures;
 
 /// <summary>
-/// Spec 067 §11.4 step 0: characterization of the component lifecycle, captured from the reconciler
+/// Spec 901 §11.4 step 0: characterization of the component lifecycle, captured from the reconciler
 /// before phase 2b moves the component runtime into the core. Each scenario records one ordered log
 /// of what an app and a trace listener can observe: renders, effects, cleanups, rendered output, the
 /// host logger's messages and the component-related <c>ReactorEventSource</c> events (delivered
@@ -554,7 +554,7 @@ internal static class ComponentLifecycleCharacterization
         }
     }
 
-    // ── Goldens, captured on the unchanged reconciler (spec 067 phase 2b, step 0) ──
+    // ── Goldens, captured on the unchanged reconciler (spec 901 phase 2b, step 0) ──
 
     private static readonly Dictionary<string, string[]> KindsGoldens = new()
     {

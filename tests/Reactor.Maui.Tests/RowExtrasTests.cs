@@ -9,7 +9,7 @@ using MauiLabel = Microsoft.Maui.Controls.Label;
 
 namespace Microsoft.UI.Reactor.Maui.Tests;
 
-/// <summary>What spec 070 §4.7 asks of the 🧪 rows beyond the property matrix.</summary>
+/// <summary>What spec 904 §4.7 asks of the 🧪 rows beyond the property matrix.</summary>
 public class RowExtrasTests
 {
     public static TheoryData<string> Registries() => ["controls", "direct"];
@@ -114,7 +114,7 @@ public class RowExtrasTests
     [Fact]
     public void AnImplicitProgressBarStyle_AppliesToReactorsProgressBar()
     {
-        // Reactor renders MAUI's own ProgressBar (spec 070 §4.15), so an app's themed bars keep their style.
+        // Reactor renders MAUI's own ProgressBar (spec 904 §4.15), so an app's themed bars keep their style.
         var host = new TestHost(MauiHandlers.CreateRegistry()).Render(ProgressBar(0.5));
         var bar = host.View<Microsoft.Maui.Controls.ProgressBar>();
         var style = new Style(typeof(Microsoft.Maui.Controls.ProgressBar)) { Setters = { new Setter { Property = VisualElement.HeightRequestProperty, Value = 27d } } };
@@ -130,7 +130,7 @@ public class RowExtrasTests
 public sealed class DatePickerWriteCollection;
 
 /// <summary>
-/// When the date picker writes (spec 070 §4.15): counted through the handler's process-wide write seam,
+/// When the date picker writes (spec 904 §4.15): counted through the handler's process-wide write seam,
 /// so these tests don't run alongside others.
 /// </summary>
 [Collection(nameof(DatePickerWriteTests))]

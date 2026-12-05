@@ -8,7 +8,7 @@ using MauiLabel = Microsoft.Maui.Controls.Label;
 
 namespace Reactor.Maui.DeviceTests;
 
-// Spec 071 §2.1, the third review round of f63bbb5f: the Android repair hook's ownership and generation (F1), and
+// Spec 905 §2.1, the third review round of f63bbb5f: the Android repair hook's ownership and generation (F1), and
 // MAUI's own enabling under Reactor (F2). On demand.
 public static partial class Fixtures
 {
@@ -195,7 +195,7 @@ public static partial class Fixtures
                 Button("xaml-disabled").Style(disabledButton).AutomationId("f2-styled"),
                 Button("local-disabled").Set<ButtonElement, MauiButton>(b => b.IsEnabled = false).AutomationId("f2-local"),
                 // The Controls child first: a direct child before a Controls child in a Controls layout makes MAUI's
-                // Layout.Insert throw (InsertLogicalChild with the view index), a defect recorded in spec 071 §2.1.8.
+                // Layout.Insert throw (InsertLogicalChild with the view index), a defect recorded in spec 905 §2.1.8.
                 VStack(
                     Button("anchored in it").OnTap(() => { }).AutomationId("f2-anchored"),
                     Button("in a xaml-disabled layout").AutomationId("f2-child"),

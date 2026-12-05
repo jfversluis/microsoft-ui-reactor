@@ -63,7 +63,7 @@ internal static class XmlDocReader
     // the callable implementation `M:Holder.Name(Receiver,params)` only carries an
     // <inheritdoc cref="…<G>$hash.Name…"/>. A caller writes `receiver.Name(...)`, so the page
     // belongs to the receiver: rename `Holder.<G>$hash.` to `Receiver.` in member names and
-    // crefs, and drop the implementation stubs. This keeps WinUI's hooks, which spec 067 turned
+    // crefs, and drop the implementation stubs. This keeps WinUI's hooks, which spec 901 turned
     // into extension members of the core's RenderContext, at their RenderContext crefs.
     private static readonly System.Text.RegularExpressions.Regex ExtensionStub = new(
         @"^M:(?<holder>[^(]+)\.(?<name>[^.(]+)\((?<receiver>[^,)]+)[,)]",

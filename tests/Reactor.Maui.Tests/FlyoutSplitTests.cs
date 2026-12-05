@@ -72,7 +72,7 @@ internal sealed class FakeDisplay : IDeviceDisplay
 public sealed class FlyoutSplitCollection;
 
 /// <summary>
-/// The flyout's split rule (spec 070 §4.14.3). Headless MAUI's idiom is Unknown, not a phone, so
+/// The flyout's split rule (spec 904 §4.14.3). Headless MAUI's idiom is Unknown, not a phone, so
 /// <c>Split</c> really splits here: assigning it forces IsPresented true and a false write throws.
 /// </summary>
 [Collection(nameof(FlyoutSplitTests))]

@@ -102,7 +102,7 @@ public static partial class ReactorApp
         internal set
         {
             Volatile.Write(ref _uiDispatcher, value);
-            // The framework-neutral core marshals off-thread hook setters through this (spec 067).
+            // The framework-neutral core marshals off-thread hook setters through this (spec 901).
             Core.RenderScheduler.TryEnqueueOnUIThread = value is null ? null : work => value.TryEnqueue(work.Invoke);
             Core.WinUICoreServices.EnsureInstalled();
         }

@@ -182,7 +182,7 @@ jobs:
           -o artifacts/nupkg
 
       - name: Pack Core NuGet
-        # Microsoft.UI.Reactor.Core is the framework-neutral engine (spec 067). The framework
+        # Microsoft.UI.Reactor.Core is the framework-neutral engine (spec 901). The framework
         # package depends on it at the same version, so it ships alongside. The framework build
         # above already built it AnyCPU, through its ProjectReference.
         run: >
@@ -306,7 +306,7 @@ jobs:
           if ($problems.Count -gt 0) { throw "Package layout problems:`n$($problems -join "`n")" }
           Write-Host "One lib/ folder in each of $($packages.Count) packages."
 
-      # Microsoft.UI.Reactor.dll binds Microsoft.UI.Reactor.Core's internals (spec 067), so the framework must
+      # Microsoft.UI.Reactor.dll binds Microsoft.UI.Reactor.Core's internals (spec 901), so the framework must
       # depend on exactly its own core version; Reactor.csproj's _PinReactorCoreDependency
       # writes the [V] range. Checked here because only a packed nuspec shows it.
       - name: Check the framework pins its core

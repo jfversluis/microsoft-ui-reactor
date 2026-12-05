@@ -5,7 +5,7 @@ using Microsoft.UI.Reactor.Maui.Testing;
 namespace Microsoft.UI.Reactor.Maui.Tests;
 
 /// <summary>
-/// Spec 071 §2.13 (K1, J4): Reactor's layouts are MAUI's stock types on both registries, so every type-based style
+/// Spec 905 §2.13 (K1, J4): Reactor's layouts are MAUI's stock types on both registries, so every type-based style
 /// contract holds. The style matrix (shared with the device fixture <c>Layouts_StyleMatrix</c>) runs headlessly through
 /// each registry's real factories against plain stock layouts; a plain subclass is the negative control.
 /// </summary>

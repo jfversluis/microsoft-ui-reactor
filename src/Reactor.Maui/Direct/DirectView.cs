@@ -17,10 +17,10 @@ public abstract class DirectView : IView, IVisualTreeElement
 
     public IElement? Parent { get; internal set; }
 
-    /// <summary>The bridge that carries this view's Controls memberships and represents it in a stock layout (spec 071 §2.11.1).</summary>
+    /// <summary>The bridge that carries this view's Controls memberships and represents it in a stock layout (spec 905 §2.11.1).</summary>
     internal ReactorBridge? Bridge { get; set; }
 
-    // The view's own enabling and transparency, which its bridge carries as local values (spec 071 §2.8 rule 3,
+    // The view's own enabling and transparency, which its bridge carries as local values (spec 905 §2.8 rule 3,
     // §2.11.2 rule 2); the view itself is written its effective values.
     internal bool OwnEnabled { get; set; } = true;
     internal bool OwnTransparent { get; set; }
@@ -32,7 +32,7 @@ public abstract class DirectView : IView, IVisualTreeElement
     internal global::Microsoft.UI.Reactor.Hosting.Node? InputOwner { get; set; }
 
     // Visual-tree tools (hot reload, inspectors, UI test drivers) walk this tree. The parent is the slot owner's
-    // managed node: its bridge when it is represented by one (spec 071 §2.11.1 rule 3).
+    // managed node: its bridge when it is represented by one (spec 905 §2.11.1 rule 3).
     IVisualTreeElement? IVisualTreeElement.GetVisualParent() =>
         Parent is DirectView { Bridge: { } bridge } ? bridge : Parent as IVisualTreeElement;
 
@@ -61,7 +61,7 @@ public abstract class DirectView : IView, IVisualTreeElement
     /// <summary>Raised after a handler connects or disconnects.</summary>
     internal event Action? HandlerChanged;
 
-    // Android's default resolver's registration of this view (spec 071 §2.9): null, the resolver (registered, no handler
+    // Android's default resolver's registration of this view (spec 905 §2.9): null, the resolver (registered, no handler
     // adopted yet), or the adoption record it shares with every view adopted in the same generation. One field, so
     // other platforms pay one reference per view.
     internal object? Defaults { get; set; }
@@ -91,7 +91,7 @@ public abstract class DirectView : IView, IVisualTreeElement
     private FlowDirection _flowDirection = FlowDirection.MatchParent;
 
     /// <summary>
-    /// Sets the view's own direction (spec 071 §4.4.1 FD3): the field MAUI's mapping reads, its bridge's local value (FD6),
+    /// Sets the view's own direction (spec 905 §4.4.1 FD3): the field MAUI's mapping reads, its bridge's local value (FD6),
     /// and a measure invalidation, since MAUI mirrors in the arrange. A ghost's freeze goes through here too (FD11, B2).
     /// </summary>
     internal void SetOwnFlowDirection(FlowDirection direction)
@@ -113,7 +113,7 @@ public abstract class DirectView : IView, IVisualTreeElement
     public int ZIndex { get; private set; }
     public bool InputTransparent { get; private set; }
 
-    // The channels (spec 071 §3.4.4): MAUI reads the presented value while a tween owns one, the declared value otherwise.
+    // The channels (spec 905 §3.4.4): MAUI reads the presented value while a tween owns one, the declared value otherwise.
     public double TranslationX => Shown(Animation.AnimChannel.Translation, _translationX);
     public double TranslationY => _presented is { } p && p.Has[(int)Animation.AnimChannel.Translation] ? p.Y : _translationY;
     public double Scale => Shown(Animation.AnimChannel.Scale, _scale);
@@ -196,7 +196,7 @@ public abstract class DirectView : IView, IVisualTreeElement
         _ => nameof(IView.Rotation),
     };
 
-    /// <summary>Makes a ghost's view input-transparent for the rest of its exit (spec 071 §3.4.5 E9).</summary>
+    /// <summary>Makes a ghost's view input-transparent for the rest of its exit (spec 905 §3.4.5 E9).</summary>
     internal void ForceInputTransparent()
     {
         if (InputTransparent) return;
@@ -217,7 +217,7 @@ public abstract class DirectView : IView, IVisualTreeElement
     public Size Measure(double widthConstraint, double heightConstraint) =>
         DesiredSize = this.ComputeDesiredSize(widthConstraint, heightConstraint);
 
-    /// <summary>Whether a layout pass has arranged this view: its default <see cref="Frame"/> of zero can't tell (spec 070 §2.6.1).</summary>
+    /// <summary>Whether a layout pass has arranged this view: its default <see cref="Frame"/> of zero can't tell (spec 904 §2.6.1).</summary>
     internal bool IsArranged { get; private set; }
 
     public Size Arrange(Rect bounds)
@@ -294,7 +294,7 @@ public abstract class DirectView : IView, IVisualTreeElement
         Set(_scale, n.Scale ?? 1, v => _scale = v, nameof(IView.Scale));
         Set(_translationX, n.TranslationX ?? 0, v => _translationX = v, nameof(IView.TranslationX));
         Set(_translationY, n.TranslationY ?? 0, v => _translationY = v, nameof(IView.TranslationY));
-        // ZIndex is a command in MAUI's mapper, never a property (spec 071 §4.4.3 LM1).
+        // ZIndex is a command in MAUI's mapper, never a property (spec 905 §4.4.3 LM1).
         if (Set(ZIndex, n.ZIndex ?? 0, v => ZIndex = v, null)) Invoke(nameof(IView.ZIndex));
         Set(InputTransparent, n.InputTransparent ?? false, v => InputTransparent = v, nameof(IView.InputTransparent));
         if (!Equals(p.BackgroundColor, n.BackgroundColor))
@@ -308,7 +308,7 @@ public abstract class DirectView : IView, IVisualTreeElement
         if (semanticsChanged)
         {
             // Once a view has had semantics, a clear writes an empty Semantics, never null: MAUI keeps a nulled description,
-            // hint and heading on the platform (spec 071 §4.4.2 AX1).
+            // hint and heading on the platform (spec 905 §4.4.2 AX1).
             Semantics = n.SemanticDescription is null && n.SemanticHint is null && n.SemanticHeadingLevel is null
                 ? Semantics is null ? null : new Semantics()
                 : new Semantics
@@ -335,7 +335,7 @@ public abstract class DirectView : IView, IVisualTreeElement
 
     [ThreadStatic] private static Action<DirectView, string>? t_written;
 
-    /// <summary>Called for each property write ApplyModifiers issues on a direct view (attempted writes, spec 071 §3.1); for tests.</summary>
+    /// <summary>Called for each property write ApplyModifiers issues on a direct view (attempted writes, spec 905 §3.1); for tests.</summary>
     internal static Action<DirectView, string>? Written { get => t_written; set => t_written = value; }
 
     private bool Set<T>(T current, T value, Action<T> assign, string? property)

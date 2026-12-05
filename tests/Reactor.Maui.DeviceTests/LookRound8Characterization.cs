@@ -40,7 +40,7 @@ public static class ShieldOwner
     }
 }
 
-// Spec 071 §2.1, the eighth review round of f640cf88: shield ownership (L1). On demand.
+// Spec 905 §2.1, the eighth review round of f640cf88: shield ownership (L1). On demand.
 public static partial class Fixtures
 {
     private static IEnumerable<Fixture> LookRound8CharacterizationFixtures() =>

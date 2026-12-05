@@ -51,7 +51,7 @@ public sealed class TestBridge(IView presented) : VisualElement, IVisualTreeElem
     }
 }
 
-// Spec 071 §2.1, the fifth review round of da45a0d0: one bridge topology for stand-ins and enabling adapters, with
+// Spec 905 §2.1, the fifth review round of da45a0d0: one bridge topology for stand-ins and enabling adapters, with
 // separate logical and visual projections (H1). On demand.
 public static partial class Fixtures
 {

@@ -7,7 +7,7 @@ namespace Microsoft.UI.Reactor.Hosting;
 /// registration for the same type replaces the earlier one, so an app can override a built-in
 /// handler. An element type with no registration of its own uses the handler registered for its
 /// nearest base type with <see cref="RegisterForDerivedTypes"/>. The lookup is the shared core's
-/// (spec 067 §15), the one WinUI's <c>ControlRegistry</c> uses.
+/// (spec 901 §15), the one WinUI's <c>ControlRegistry</c> uses.
 /// </summary>
 public sealed class ElementHandlerRegistry
 {
@@ -83,7 +83,7 @@ internal interface IHandlerAdapter
     bool IsSlotted { get; }
     void SyncSlots(Element element, object control, IReadOnlyList<IReadOnlyList<object>> slots);
 
-    /// <summary>Whether the host keeps a list of children, where a removed child can play its exit (spec 071 §3.4.5 E1).</summary>
+    /// <summary>Whether the host keeps a list of children, where a removed child can play its exit (spec 905 §3.4.5 E1).</summary>
     bool KeepsList { get; }
 }
 

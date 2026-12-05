@@ -50,7 +50,7 @@ internal static class Props
 {
     [ThreadStatic] private static Action<BindableObject, BindableProperty>? t_written;
 
-    /// <summary>Called for each write a handler issues through these helpers (spec 071 §3.1's attempted writes); for tests.</summary>
+    /// <summary>Called for each write a handler issues through these helpers (spec 905 §3.1's attempted writes); for tests.</summary>
     internal static Action<BindableObject, BindableProperty>? Written { get => t_written; set => t_written = value; }
 
     /// <summary>Writes a changed value, or clears the property back to its default when it was unset.</summary>
@@ -82,7 +82,7 @@ internal static class Props
     }
 
     /// <summary>
-    /// Whether two image sources show the same image (spec 070 §4.6). Factories create a new source on
+    /// Whether two image sources show the same image (spec 904 §4.6). Factories create a new source on
     /// every render, so reference equality would reload the image each time.
     /// </summary>
     public static bool SameImage(ImageSource? a, ImageSource? b) => ImageSources.Same(a, b);
@@ -193,7 +193,7 @@ internal static class ViewApplier
             if (p.SemanticHeadingLevel != n.SemanticHeadingLevel)
             {
                 // Never cleared: with nothing else set, MAUI's Semantics would be null and the platform would keep the
-                // heading (spec 071 §4.4.2 AX2). None is what a fresh view reads.
+                // heading (spec 905 §4.4.2 AX2). None is what a fresh view reads.
                 Props.Written?.Invoke(view, SemanticProperties.HeadingLevelProperty);
                 view.SetValue(SemanticProperties.HeadingLevelProperty, n.SemanticHeadingLevel ?? SemanticHeadingLevel.None);
             }
@@ -266,7 +266,7 @@ internal static class ViewApplier
             }
         }
 
-        // MAUI's pan, WinUI's pan, pointer, pinch, drag and drop (spec 072 §3.3).
+        // MAUI's pan, WinUI's pan, pointer, pinch, drag and drop (spec 906 §3.3).
         Interaction.Apply(node, view, p, n);
         if (removed) Interaction.AfterRemoveDeferred(node, view, tracked, port);
     }
@@ -304,7 +304,7 @@ internal static class ViewApplier
 
 /// <summary>
 /// The Grid that hosts a direct view in a Controls-only slot (page, scroll view or border content). A stock Grid in
-/// enumeration: its logical child is the direct view's bridge, which represents the view (spec 071 §2.11.1 rule 3).
+/// enumeration: its logical child is the direct view's bridge, which represents the view (spec 905 §2.11.1 rule 3).
 /// Plain MAUI has no node here, so app styles never reach it (rule 11).
 /// </summary>
 internal sealed class DirectViewHost : Grid
@@ -332,7 +332,7 @@ internal static class RemovedViews
     /// </summary>
     public static void Release(object native)
     {
-        // A leased drag source inside is skipped by MAUI's walk and released by its session's terminal (spec 072 DD5).
+        // A leased drag source inside is skipped by MAUI's walk and released by its session's terminal (spec 906 DD5).
         DragSessions.NoteRelease(native);
         if (native is Page || native is not IView { Handler: not null } view) return;
         if (view is VisualElement { IsLoaded: true } loaded)

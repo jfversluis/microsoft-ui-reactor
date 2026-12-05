@@ -4,7 +4,7 @@ using Xunit;
 namespace Microsoft.UI.Reactor.Tests.Core;
 
 /// <summary>
-/// Spec 067 §11.2: the component skip gate, driven through elements and components that carry no
+/// Spec 901 §11.2: the component skip gate, driven through elements and components that carry no
 /// WinUI type, so the gate is shown to work for any renderer.
 /// </summary>
 public class NeutralComponentGateTests

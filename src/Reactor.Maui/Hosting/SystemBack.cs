@@ -3,7 +3,7 @@ using Microsoft.UI.Reactor.Hosting;
 namespace Microsoft.UI.Reactor.Maui.Hosting;
 
 /// <summary>
-/// The <c>UseSystemBackButton</c> handlers and their dispatch (spec 069 §5.2). Handlers are kept per
+/// The <c>UseSystemBackButton</c> handlers and their dispatch (spec 903 §5.2). Handlers are kept per
 /// window: a handler joins the window its tree is shown in (found as the window hooks find it). On
 /// Android, a window with handlers gets one AndroidX <c>OnBackPressedCallback</c>, added after MAUI's
 /// so it is asked first and enabled only while a handler is registered: it asks the handlers of the page

@@ -5,7 +5,7 @@ using static Reactor.Maui.DeviceTests.FixtureContext;
 
 namespace Reactor.Maui.DeviceTests;
 
-/// <summary>Platform readback for the spec 070 §3 fixtures (collections, radio buttons, swipe views, spans).</summary>
+/// <summary>Platform readback for the spec 904 §3 fixtures (collections, radio buttons, swipe views, spans).</summary>
 public static partial class ItemsPlatform
 {
     private static object? Native(IView view) => view.Handler?.PlatformView;
@@ -154,7 +154,7 @@ public static partial class Fixtures
     }
 
     /// <summary>
-    /// Hard gate 1 (spec 070 §3.4, §3.11): every SelectionChanged a programmatic write causes is
+    /// Hard gate 1 (spec 904 §3.4, §3.11): every SelectionChanged a programmatic write causes is
     /// raised inside that write, on plain MAUI.
     /// </summary>
     private static async Task SelectionChangedInsideWrite(FixtureContext c)
@@ -220,7 +220,7 @@ public static partial class Fixtures
     }
 
     /// <summary>
-    /// Hard gate 3 (spec 070 §3.4): on iOS and Mac Catalyst, MAUI's deferred native selection (a write
+    /// Hard gate 3 (spec 904 §3.4): on iOS and Mac Catalyst, MAUI's deferred native selection (a write
     /// while the list isn't loaded) completes before a barrier issued after it, and UIKit completes
     /// queued batches in order.
     /// </summary>
@@ -282,7 +282,7 @@ public static partial class Fixtures
     }
 
     /// <summary>
-    /// Hard gate 2 (spec 070 §3.6): every CheckedChanged a programmatic write causes is raised inside
+    /// Hard gate 2 (spec 904 §3.6): every CheckedChanged a programmatic write causes is raised inside
     /// that write, for text and templated radio buttons with unique group names.
     /// </summary>
     private static async Task CheckedChangedInsideWrite(FixtureContext c)
@@ -312,7 +312,7 @@ public static partial class Fixtures
     }
 
     /// <summary>
-    /// Hard gate 4 (spec 070 §3.6): a write to a radio button whose IsChecked setter is still active
+    /// Hard gate 4 (spec 904 §3.6): a write to a radio button whose IsChecked setter is still active
     /// (inside its own notification) is applied only after that notification returns.
     /// </summary>
     private static async Task RadioNestedWriteDelayed(FixtureContext c)

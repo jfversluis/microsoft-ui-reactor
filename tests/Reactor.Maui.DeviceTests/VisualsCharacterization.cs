@@ -5,7 +5,7 @@ using static Reactor.Maui.DeviceTests.FixtureContext;
 
 namespace Reactor.Maui.DeviceTests;
 
-/// <summary>Platform readback for the spec 070 §4 fixtures (shapes, brushes, images).</summary>
+/// <summary>Platform readback for the spec 904 §4 fixtures (shapes, brushes, images).</summary>
 public static class VisualsPlatform
 {
     /// <summary>The decoded platform image an Image or ImageButton shows, or null.</summary>
@@ -34,7 +34,7 @@ public static class VisualsPlatform
 
 public static partial class Fixtures
 {
-    // Characterizations of plain MAUI for spec 070 §4 (4c-3a): no Reactor code runs in them.
+    // Characterizations of plain MAUI for spec 904 §4 (4c-3a): no Reactor code runs in them.
     private static IEnumerable<Fixture> VisualsCharacterizationFixtures() =>
     [
         new("Gate_Pixels_Sampler", PixelsSampler),
@@ -94,7 +94,7 @@ public static partial class Fixtures
     private const string TrianglePath = "M 0,0 L 100,0 L 0,100 Z";
 
     /// <summary>
-    /// Spec 070 §4.3: MAUI's PathHandler.MapRenderTransform updates the drawable only for a non-null
+    /// Spec 904 §4.3: MAUI's PathHandler.MapRenderTransform updates the drawable only for a non-null
     /// transform. Records what clearing shows, and whether writing an identity transform first fixes it.
     /// </summary>
     private static async Task PathRenderTransformClear(FixtureContext c)
@@ -140,7 +140,7 @@ public static partial class Fixtures
         Equal(original, identityThenClear, "identity transform then clear restores the original drawing");
     }
 
-    /// <summary>Spec 070 §4.6: how many times one mount of a stream source calls its delegate.</summary>
+    /// <summary>Spec 904 §4.6: how many times one mount of a stream source calls its delegate.</summary>
     private static async Task StreamImageLoadCount(FixtureContext c)
     {
         var png = TestPng.Solid(24, 12, 200, 30, 30);
@@ -170,7 +170,7 @@ public static partial class Fixtures
         Console.WriteLine($"# stream image: a new instance opened {Volatile.Read(ref opens) - atMount} more; new platform image {!ReferenceEquals(first, VisualsPlatform.PlatformImage(image))}");
     }
 
-    /// <summary>Spec 070 §4.10: where MAUI places a Border's content (padding and stroke).</summary>
+    /// <summary>Spec 904 §4.10: where MAUI places a Border's content (padding and stroke).</summary>
     private static async Task BorderContentInset(FixtureContext c)
     {
         var content = new BoxView { Color = Colors.Blue };

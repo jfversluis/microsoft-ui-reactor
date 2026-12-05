@@ -1,6 +1,6 @@
 namespace Microsoft.UI.Reactor.Maui.Tests;
 
-// The pending list exactly as the census generated it when it landed (spec 070 §4.8, 4c-3a). Never
+// The pending list exactly as the census generated it when it landed (spec 904 §4.8, 4c-3a). Never
 // edit this file: CensusBaseline.Pending may only drop entries from it, and its hash below is checked.
 public static partial class CensusBaseline
 {

@@ -63,7 +63,7 @@ public static class PackLocalCommand
             _ => null,
         };
 
-        // 1. Neutral core — Microsoft.UI.Reactor.Core.<version>.nupkg (spec 067). The framework
+        // 1. Neutral core — Microsoft.UI.Reactor.Core.<version>.nupkg (spec 901). The framework
         // package depends on it at the same version, so a feed without it fails restore.
         Console.WriteLine($"Packing Microsoft.UI.Reactor.Core {version} → {feed}");
         var rc = RunPack(repoRoot, Path.Join("src", "Reactor.Core", "Reactor.Core.csproj"), configuration, version, feed, arch);

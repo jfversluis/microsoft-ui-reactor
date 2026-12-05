@@ -6,7 +6,7 @@ using Xunit;
 namespace Microsoft.UI.Reactor.Tests;
 
 /// <summary>
-/// Spec 067 §10: the memory-pressure signal is a seam the renderer installs as
+/// Spec 901 §10: the memory-pressure signal is a seam the renderer installs as
 /// <c>ApplicationPersistedScope.MemoryPressureSource</c>. These tests swap that process-wide source,
 /// so they share the non-parallel <c>PersistedStateCache</c> collection and restore it afterwards.
 /// </summary>

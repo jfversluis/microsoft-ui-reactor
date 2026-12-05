@@ -59,7 +59,7 @@ internal static class HotReloadService
     // decide whether a HookOrderException raised by a non-root child is a
     // hot-reload recovery trigger (reset + retry) rather than a hard error.
     //
-    // The flag lives in the framework-neutral core (HotReloadState, spec 067),
+    // The flag lives in the framework-neutral core (HotReloadState, spec 901),
     // whose hook migration reads it; it is [ThreadStatic] there, which is correct:
     // Render runs on the UI dispatcher and all child Render() calls run
     // synchronously on that same thread within the pass.

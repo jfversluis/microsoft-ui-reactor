@@ -17,7 +17,7 @@ using Shapes = Microsoft.Maui.Controls.Shapes;
 
 namespace Microsoft.UI.Reactor.Maui.Tests;
 
-/// <summary>The census's claims (spec 070 §4.8): matrix cases first, then the few other kinds.</summary>
+/// <summary>The census's claims (spec 904 §4.8): matrix cases first, then the few other kinds.</summary>
 public static partial class MatrixCases
 {
     // Before the cases: static fields initialize in order.
@@ -48,19 +48,19 @@ public static partial class MatrixCases
     [
         new(typeof(BorderElement), nameof(BorderElement.Content), typeof(VisualsTests), nameof(VisualsTests.Border_Content_IsSetReplacedAndCleared),
             "set, update in place (state kept), replace, clear (unmounted), direct child hosted",
-            "content not cleared on null (M25) and a remount on every update (M26): red (spec 070 §4.13)"),
+            "content not cleared on null (M25) and a remount on every update (M26): red (spec 904 §4.13)"),
         new(typeof(ContentViewElement), nameof(ContentViewElement.Content), typeof(VisualsTests), nameof(VisualsTests.ContentView_Content_IsSetReplacedAndCleared),
             "set, update in place (state kept), replace, clear (unmounted), direct child hosted",
-            "content not cleared on null (M23) and a remount on every update (M24): red (spec 070 §4.13)"),
+            "content not cleared on null (M23) and a remount on every update (M24): red (spec 904 §4.13)"),
         .. ControlCovered(),
         .. PageCovered(),
         .. CarouselCovered(),
         new(typeof(StylesElement), nameof(StylesElement.Styles), typeof(StyleTests), nameof(StyleTests.Restyling_ReachesEveryMember_BeneathASkippedComponent_WithoutRendering),
             "fill unset fieldwise; per-type fall-through; a new instance restyles every member without rendering, an outer change reaching inner scopes; the same instance resolves and writes nothing; both registries",
-            "restyle only enrolled hosts (S2), restyle every render (S3), inner hides outer (S1), inner scopes not restyled (S10): red (spec 071 §2.7)"),
+            "restyle only enrolled hosts (S2), restyle every render (S3), inner hides outer (S1), inner scopes not restyled (S10): red (spec 905 §2.7)"),
         new(typeof(StylesElement), nameof(StylesElement.Child), typeof(StyleTests), nameof(StyleTests.Scopes_FallThroughPerType),
             "mounted and updated in place below the scope; cells continue the list's scope, standalone roots start with none",
-            "cells not continuing the scope (S5): red (spec 071 §2.7)"),
+            "cells not continuing the scope (S5): red (spec 905 §2.7)"),
     ];
 
     public static readonly IReadOnlyList<ExcludedClaim> Excluded = [];
@@ -129,7 +129,7 @@ public static partial class MatrixCases
             Clears = clears,
         };
 
-    // ── Shapes (spec 070 §4.3) ──────────────────────────────────────────────
+    // ── Shapes (spec 904 §4.3) ──────────────────────────────────────────────
 
     private static IEnumerable<PropertyCase> ShapeCases()
     {
@@ -225,7 +225,7 @@ public static partial class MatrixCases
             v => ((MauiContentView)v).Padding, new Thickness(4), new Thickness(1, 2, 3, 4), MauiContentView.PaddingProperty);
     }
 
-    // ── Images (spec 070 §4.6) ──────────────────────────────────────────────
+    // ── Images (spec 904 §4.6) ──────────────────────────────────────────────
 
     internal static FontImageSource Glyph(string glyph) => new() { Glyph = glyph, Size = 20, Color = Colors.Black };
 

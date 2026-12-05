@@ -30,22 +30,22 @@ Conventions for contributors:
 
 - **Reactor for .NET MAUI, in preview (spec 065).** A new package, `Microsoft.UI.Reactor.Maui`, a
   renderer for Android, iOS and Mac Catalyst. Its components, hooks and context run on
-  `Microsoft.UI.Reactor.Core`, the core shared with WinUI (spec 067 §13): the same `RenderContext`,
+  `Microsoft.UI.Reactor.Core`, the core shared with WinUI (spec 901 §13): the same `RenderContext`,
   skip gate and render kernel, so a custom hook or view-model component written with the core's
   hooks compiles for either renderer. The MAUI package has the
   standard controls, layouts, `CollectionView`/`CarouselView`, pages, a navigation stack held in
   state, tabs, flyouts and `UseAppTheme`/`UseWindowSize`. It renders primitives and layouts as direct
   views that skip the Controls layer (27–58% faster on bulk work) and falls back to Controls per
   element. An app overrides a built-in handler by registering its own on the registry, and
-  `RegisterForDerivedTypes` registers one handler for a family of element types (spec 067 §15).
+  `RegisterForDerivedTypes` registers one handler for a family of element types (spec 901 §15).
   A `ControlDescriptor` describes a custom control in a few lines, with verbs modeled on WinUI's
-  descriptors (spec 067 §16). Custom handlers invoke callbacks through `HandlerContext.Live`, which is `null` once the
+  descriptors (spec 901 §16). Custom handlers invoke callbacks through `HandlerContext.Live`, which is `null` once the
   element is unmounted, so input a control raises after teardown reaches no callback; a page the app
-  removes doesn't report `OnDisappearing` (use an effect's cleanup) (spec 067 §14). Views Reactor
-  removes have their MAUI handlers disconnected (spec 067 §16). On Android, a `ReactorWindow` whose
+  removes doesn't report `OnDisappearing` (use an effect's cleanup) (spec 901 §14). Views Reactor
+  removes have their MAUI handlers disconnected (spec 901 §16). On Android, a `ReactorWindow` whose
   root switches away from a `NavigationStack` mid-navigation waits for the running push or pop before
   replacing the window's page, which works around a MAUI crash (spec 065 §7).
-  Typed navigation has WinUI's API (spec 069 §2): `UseNavigation<TRoute>(initial)` and
+  Typed navigation has WinUI's API (spec 903 §2): `UseNavigation<TRoute>(initial)` and
   `UseNavigation<TRoute>()`, `NavigationHandle<TRoute>` (`Navigate`, `GoBack`, `GoForward`,
   `Replace`, `Reset`, `PopTo`, `GetState`/`SetState`, off-thread calls scheduled on the root's render
   thread), `UseNavigationLifecycle` and `NavigationHost(nav, routeMap, stack)` over a
@@ -56,7 +56,7 @@ Conventions for contributors:
   package's global usings add a `NavigationMode` alias, since MAUI declares one too. The navigation
   model and lifecycle hook state moved to `Microsoft.UI.Reactor.Core`, forwarded from `Reactor.dll`,
   so WinUI's API is unchanged; a Native AOT proof covers deep links and state snapshots.
-  A declarative Shell (spec 069 §4): `Shell(selected, onSelectedChanged, items…)` with `TabBar`,
+  A declarative Shell (spec 903 §4): `Shell(selected, onSelectedChanged, items…)` with `TabBar`,
   `FlyoutItem`, `ShellMenuItem`, `ShellTab` and top-tab `ShellContent` elements keyed by the app
   (icons optional, null children skipped), the selection held in state (a user's switch reported once
   shown, a refused one undone), and a `NavigationHost` in a tab rendering that tab's stack: the back
@@ -65,7 +65,7 @@ Conventions for contributors:
   waits for a busy tab, even after the Shell unmounts. Flyout state, header, footer and content, the
   appearance colors, and the pages' Shell properties (`NavBarIsVisible`, `TabBarIsVisible`,
   `TitleView`, `SearchHandler`, `PresentationMode`, `BackButtonBehavior`) are declarative too.
-  Page dialogs, the back key and the window's lifecycle (spec 069 §5): `UseDialogs()` returns a
+  Page dialogs, the back key and the window's lifecycle (spec 903 §5): `UseDialogs()` returns a
   stable `Dialogs` whose `Alert`, `ActionSheet` and `Prompt` are awaitable and never throw (a dialog
   that can't be answered completes with the cancel answer), and the `Alert`, `ActionSheet` and
   `Prompt` elements open with `IsOpen` and report to `OnClosed` for the content shown; a window shows
@@ -79,8 +79,8 @@ Conventions for contributors:
   `UseWindowLifecycle(onActivated, onDeactivated, onStopped, onResumed, onDestroying)` follows the
   window; a `ReactorWindow` now unmounts its tree in `OnDestroying`, after the `Destroying` event's
   handlers. `PageElement.ModalPresentationStyle` sets an iOS modal's presentation (not on Mac
-  Catalyst, spec 069 §5.6).
-  Element refs and the calls they enable (spec 070 §2): WinUI's `UseElementRef<T>()`, `.Ref(...)`,
+  Catalyst, spec 903 §5.6).
+  Element refs and the calls they enable (spec 904 §2): WinUI's `UseElementRef<T>()`, `.Ref(...)`,
   `TypedElementRef.Create<T>()` and `UseElementFocus()` in `Microsoft.UI.Reactor.Input`, with `T : IView`
   (a ref typed to a Controls view such as `ElementRef<Entry>` renders that element as a Controls
   view, and direct views can be focused); `ScrollToAsync(ElementRef<T>, …)` scrolls to an element in
@@ -88,7 +88,7 @@ Conventions for contributors:
   passes MAUI's `WebNavigatedEventArgs` with the result (it passed the URL); `Entry.CursorPosition`,
   `SelectionLength` and `OnSelectionChanged` with WinUI's semantics. The `ScrollView` element renders a
   `ScrollView` subclass, so an implicit style for it needs `ApplyToDerivedTypes`.
-  Collections and items (spec 070 §3): a `CollectionView` template can take the item's `ItemState`
+  Collections and items (spec 904 §3): a `CollectionView` template can take the item's `ItemState`
   (its declared selection) and then turns off the platform's selection highlight; grouped lists;
   `ScrollToKey`; selection is reported from the event, multiple selection compares key sets, and
   on iOS and Mac Catalyst Reactor repairs a native selection MAUI's deferred batch updates leave
@@ -101,7 +101,7 @@ Conventions for contributors:
   `onIsCheckedChanged` (WinUI's name; it was `onCheckedChanged`). `Picker(items, display, …)`
   shows a text per item, and `Label(Run(…), Hyperlink(…))` shows formatted runs, with `LineHeight` and
   `TextTransform` on the label too.
-  Shapes, brushes and images (spec 070 §4): `Rectangle`, `Ellipse`, `RoundRectangle`, `Line`,
+  Shapes, brushes and images (spec 904 §4): `Rectangle`, `Ellipse`, `RoundRectangle`, `Line`,
   `Polygon`, `Polyline` and `Path2D` (WinUI's names where WinUI has the shape), with fills, strokes,
   dashes, caps, joins and `Aspect`; `LinearGradientBrush(…)` and `RadialGradientBrush(…)` factories;
   `ContentView(child)`. Brushes are compared by value (exactly), so a gradient built in `Render` is
@@ -113,7 +113,7 @@ Conventions for contributors:
   `Render` isn't reloaded; `StreamImage(key, open)` gives a stream image a key. A path whose
   `RenderTransform` goes away, however it's cleared (the element, a style, a parent's resources, a ref),
   is redrawn untransformed (MAUI's path handlers keep the old transform otherwise).
-  Carousel and indicators (spec 070 §5): `CarouselView`'s position is a controlled value that is never
+  Carousel and indicators (spec 904 §5): `CarouselView`'s position is a controlled value that is never
   written or reported while the user moves the carousel: input is reported once the carousel rests,
   from the item the platform shows; a refused move scrolls back at rest; a declared change scrolls
   there (animated by `IsScrollAnimated`), and an items or layout change waits for rest, then jumps to
@@ -123,7 +123,7 @@ Conventions for contributors:
   now `Func<object?, ItemState, Element?>` (the factory with a one-argument template is unchanged).
   Windows has no carousel port yet: there the position falls back to MAUI's `Position` and
   `PositionChanged`, as before.
-  Theme values, styles and fonts (spec 071 §2): `AppThemeValue.Of(light, dark)` binds a property per
+  Theme values, styles and fonts (spec 905 §2): `AppThemeValue.Of(light, dark)` binds a property per
   theme through the common modifiers (`.TextColor`, `.BackgroundColor`, `.Background`, `.Fill`,
   `.Stroke`) or `.Themed(LookProperties.…, value)` (or `.Themed(property, light, dark)`), and is applied
   on MAUI's theme change in MAUI's frame without re-rendering; a declared literal always wins.
@@ -139,7 +139,7 @@ Conventions for contributors:
   theme divergences are reported once through the diagnostic log. The resource keys
   `Microsoft.UI.Reactor.Maui.Direct.ReactorBridge` and `Microsoft.UI.Reactor.Maui.Handlers.DirectViewHost`
   in `Application.Resources` are reserved.
-  Animations (spec 071 §3): `.Animate(curve, properties)` animates later changes of opacity, translation,
+  Animations (spec 905 §3): `.Animate(curve, properties)` animates later changes of opacity, translation,
   scale and rotation from what the view shows; `.Transition(transition, curve)` plays enter and exit
   transitions, with exits deferred as on WinUI (the view stays in its list layout, isolated from input,
   focus and assistive technology, and its cleanup runs after the exit); `AnimationScope.WithAnimation`
@@ -151,7 +151,7 @@ Conventions for contributors:
   package's global usings gain the aliases `Curve`, `Transition`, `Edge`, `AnimateProperty` and
   `AnimationScope`. The package now ships Reactor's analyzers, so `REACTOR_ANIM_003` flags an async lambda
   passed to `WithAnimationAsync`.
-  Right to left and accessibility (spec 071 §4): `.FlowDirection(FlowDirection)` on views, pages and
+  Right to left and accessibility (spec 905 §4): `.FlowDirection(FlowDirection)` on views, pages and
   Shell, both registries; on Apple platforms Reactor completes MAUI's propagation (a return to inherit,
   Shell's pages, list cells, Controls views inside direct layouts), a ghost keeps its direction while it
   exits, and transforms stay physical (a documented difference from WinUI's flow-relative ones). iOS
@@ -162,7 +162,7 @@ Conventions for contributors:
   `.AutomationName`, `.HelpText` and `.HeadingLevel` beside `.Semantics`. A cleared semantic value now
   restores the platform on both registries, and a z-index update now reaches the platform for direct
   views and for Controls views inside direct layouts.
-  Pointer, pinch, pan and drag and drop under WinUI's names (spec 072 §3): `.OnPointerPressed`, `Moved`,
+  Pointer, pinch, pan and drag and drop under WinUI's names (spec 906 §3): `.OnPointerPressed`, `Moved`,
   `Released`, `Entered` and `Exited` (primary and secondary buttons, MAUI's platform semantics); `.OnPinch` with
   WinUI's cumulative `Scale`, whatever the view's own `Scale`; WinUI's `.OnPan(Action<PanGesture>, …)` with
   `minimumDistance`, `axis`, the platform event's position and velocity in DIP per millisecond, beside MAUI's
@@ -316,18 +316,18 @@ Conventions for contributors:
 ### Changed
 
 - **`GesturePhase`, `PanAxis`, `DragOperations`, `DragEndContext` and `DragOperationNegotiation` live in
-  `Microsoft.UI.Reactor.Core` (spec 072 §3.1).** They moved from `Reactor.dll` to the shared core, same namespace
+  `Microsoft.UI.Reactor.Core` (spec 906 §3.1).** They moved from `Reactor.dll` to the shared core, same namespace
   (`Microsoft.UI.Reactor.Input`), with `[TypeForwardedTo]` in `Reactor.dll`: source- and binary-compatible, and
   the API index is unchanged. The MAUI renderer uses the same types.
 
-- **`Curve`, `Transition`, `AnimateProperty` and their records live in `Microsoft.UI.Reactor.Core` (spec 071
+- **`Curve`, `Transition`, `AnimateProperty` and their records live in `Microsoft.UI.Reactor.Core` (spec 905
   §3.2).** `Curve`, `SpringCurve`, `EaseCurve`, `LinearCurve`, `Easing`, `Transition` and its records, `Edge`,
   `ElementTransition`, `AnimateProperty` and `AnimationConfig` moved from `Reactor.dll` to the shared core, same
   namespace (`Microsoft.UI.Reactor.Animation`), with `[TypeForwardedTo]` in `Reactor.dll`: source- and
   binary-compatible (an app compiled against the earlier `Reactor.dll` runs unchanged), and the API index is
   unchanged. The MAUI renderer uses the same types.
 
-- **`Microsoft.UI.Reactor` now depends on a new `Microsoft.UI.Reactor.Core` package (spec 067).** It
+- **`Microsoft.UI.Reactor` now depends on a new `Microsoft.UI.Reactor.Core` package (spec 901).** It
   is the framework-neutral core that the WinUI and MAUI renderers will share. This first stage moves
   element identity and the keyed child-reconciliation engine into it: `Element` now derives from
   `Microsoft.UI.Reactor.Core.ReactorElement`, which declares `Key`. Apps recompile unchanged, and
@@ -354,7 +354,7 @@ Conventions for contributors:
   `ReactorComponent`, which declares `ShouldUpdate()` and the shared hooks' shortcuts, so a doc
   comment `cref="Component.UseState"` needs `cref="ReactorComponent.UseState"`.
 
-- **The component runtime moved into `Microsoft.UI.Reactor.Core` too (spec 067, phase 2b):**
+- **The component runtime moved into `Microsoft.UI.Reactor.Core` too (spec 901, phase 2b):**
   - the skip gate (`ShouldUpdate`, memo dependencies, consumed context);
   - the render kernel (effects, the hot-reload hook-order retry, error routing);
   - the re-render re-entrancy cap.
@@ -616,7 +616,7 @@ Conventions for contributors:
 
 ### Fixed
 
-- **MAUI renderer (spec 070 §4.16, §4.17).** A Shell's flyout presentation no longer reports MAUI's
+- **MAUI renderer (spec 904 §4.16, §4.17).** A Shell's flyout presentation no longer reports MAUI's
   own opens and closes as the user's: those MAUI makes when Reactor changes the flyout behavior or the
   selection (a tab bar has no flyout), and those it forces at appear and at every page change under
   `Locked` (open) and `Disabled` (closed); an accepting callback overwrote the declaration with them.
@@ -631,7 +631,7 @@ Conventions for contributors:
   `.AutomationId(…)` renders): MAUI threw "AutomationId may only be set one time" on the Controls
   renderer, and the direct renderer overwrote the id (§4.17, C-B7).
 
-- **MAUI renderer (spec 070 §4.14, §4.15).** A split flyout (iPad and Mac Catalyst with `Split` or
+- **MAUI renderer (spec 904 §4.14, §4.15).** A split flyout (iPad and Mac Catalyst with `Split` or
   `SplitOnPortrait`, Android tablets per orientation) no longer fails to load: while split, and while
   the platform changes mode, its `IsPresented` is the platform's (never written, never reported), and
   the declaration applies again when it stops being split (§4.14.3). A toolbar item a rebuild retired
@@ -645,14 +645,14 @@ Conventions for contributors:
 - An effect cleanup that throws while effects are flushed now runs only once: it is cleared before
   it runs, so unmounting the component no longer runs it again. An effect scheduled a second time
   before the flush (a render that failed and was retried) now keeps the cleanup it staged instead
-  of dropping it (spec 067 §13).
+  of dropping it (spec 901 §13).
 
 - A state change in a component nested more than 50 components deep no longer throws "Render loop
   detected". The re-render loop guard (TASK-059) counted every ancestor component the request
   passed through on its way to the host, so a deep enough tree reached the cap with no loop at
   all. The request now walks its ancestors from the component that asked, so it is counted once
   and climbs on a constant stack; a component that really re-requests a render synchronously
-  still stops after 50 requests (spec 067 §11.4).
+  still stops after 50 requests (spec 901 §11.4).
 
 - **On a shared target, the wrapper's modifier keeps winning after an update, as it does at mount
   (spec 067 §6.3, issue #1784).** A flyout decorator or keyed `Memo` puts its modifiers on the

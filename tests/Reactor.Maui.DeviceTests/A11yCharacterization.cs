@@ -15,7 +15,7 @@ using MColors = Microsoft.Maui.Graphics.Colors;
 
 namespace Reactor.Maui.DeviceTests;
 
-// Spec 071 §4.1 (4d-3): characterizations of flow direction, accessibility, geometry and gestures, on plain MAUI and on
+// Spec 905 §4.1 (4d-3): characterizations of flow direction, accessibility, geometry and gestures, on plain MAUI and on
 // Reactor's two registries, before 4d-3 is designed. They log what they measure (A-rows) and assert only that each
 // instrument works. On demand: REACTOR_DEVICE_TEST_FILTER=Characterize_A11y.
 public static partial class Fixtures

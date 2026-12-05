@@ -1,16 +1,16 @@
-# Spec 070: MAUI controls (phase 4c)
+# Spec 904: MAUI controls (phase 4c)
 
-Phase 4c closes the controls rows of spec 068's inventory. It lands in four gated PRs:
+Phase 4c closes the controls rows of spec 902's inventory. It lands in four gated PRs:
 
 | PR | Scope |
 |---|---|
 | 4c-1 | Element refs, and the imperative commands they enable: focusing, scrolling and WebView commands from code; cancelling a WebView navigation; `Entry` cursor and selection; tests for `ScrollView` and `RefreshView` |
 | 4c-2 | Collections and items: CollectionView layouts, spacing, sizing, header, footer, empty view, threshold, grouping and selection state in items; SwipeView items and opening from code; Picker item display; RadioButton with view content and Reactor-owned groups; Label spans |
-| 4c-3 | Shapes, gradient brushes, ContentView, image source equality, tests for every remaining 🧪 control and layout, and the §1 audit of every ✅ row of spec 068 |
+| 4c-3 | Shapes, gradient brushes, ContentView, image source equality, tests for every remaining 🧪 control and layout, and the §1 audit of every ✅ row of spec 902 |
 | 4c-4 | CarouselView and IndicatorView (moved out of 4c-2 in its design review) |
 
 This spec details 4c-1 (§2), 4c-2 (§3), 4c-3 (§4, three PRs: 4c-3a, 4c-3b and 4c-3c, the last split off
-4c-3b in its design review, §4.14.2) and 4c-4 (§5). The bar for each item is spec 068 §1.
+4c-3b in its design review, §4.14.2) and 4c-4 (§5). The bar for each item is spec 902 §1.
 
 ## 1. Scope
 
@@ -19,7 +19,7 @@ This spec details 4c-1 (§2), 4c-2 (§3), 4c-3 (§4, three PRs: 4c-3a, 4c-3b and
   `GoBack`, `GoForward` and `EvaluateJavaScriptAsync`; an `OnNavigating` callback that can cancel;
   `CursorPosition`, `SelectionLength` and `OnSelectionChanged` on `Entry`, on both registries;
   `Entry` return type tests; headless and device tests for `ScrollView`, `RefreshView` and `WebView`.
-  Rows it closes in spec 068: Element refs, Focus and keyboard, Entry, ScrollView and RefreshView,
+  Rows it closes in spec 902: Element refs, Focus and keyboard, Entry, ScrollView and RefreshView,
   WebView.
 - **4c-2, collections and items** (§3). It reuses 4c-1's refs for `CollectionView.ScrollTo` and
   `SwipeView.Open`/`Close`.
@@ -67,7 +67,7 @@ unverified and out of scope (§2.14).
 WinUI's `ElementRef` can't move: its public `Current` is a `FrameworkElement`, and the public API is
 fixed. What MAUI needs is small: a cell, an owner, and a type check. WinUI wouldn't call a shared
 cell (its cell also feeds reference edges and the dirty set), so there is no second consumer, and
-spec 069's rule applies: share only what both renderers use.
+spec 903's rule applies: share only what both renderers use.
 
 | Where | What |
 |---|---|
@@ -137,7 +137,7 @@ sealed class Search : Component
   subtree, or `FailRoot` unmounts the root), a replaced child, and root and window teardown. So
   every failure path releases.
 - That covers every handler kind (Controls, descriptor, direct, hybrid, third-party), as removed-view
-  release does (spec 067 §16). The engine reads the declared cell through an internal interface that
+  release does (spec 901 §16). The engine reads the declared cell through an internal interface that
   `ViewElement` implements, so the engine tests' fake elements can implement it too.
 
 | Case | Behaviour |
@@ -355,7 +355,7 @@ public Action<WebNavigatedEventArgs>? OnNavigated { get; init; }     // was Acti
   - **Navigations started by Reactor** (a changed `Url`) are reported too.
   - After unmount the callback isn't called (`context.Live`), and the navigation is allowed.
   - A throwing callback cancels the navigation, and the exception goes to the error boundaries
-    (`HandlerContext.ReportError`), as a throwing navigation guard does (spec 069 §2.6). It must not
+    (`HandlerContext.ReportError`), as a throwing navigation guard does (spec 903 §2.6). It must not
     escape into the platform's callback, which on iOS would crash the app.
 - **What a cancel leaves on screen depends on when the platform asks** (from MAUI's sources; the
   device fixture confirms each row):
@@ -464,7 +464,7 @@ end; two writes in one batch and in consecutive renders; a text and selection wr
 keyboard, password and `MaxLength` changes while focused; text growing and shrinking between a
 write, Android's execution of it and the flush. Per case it records whether the notification
 arrives inside the write or late, the final platform selection, and the exact callback sequence
-after settling (400 ms, as spec 067 §14's fixtures, then one more dispatcher turn). §2.15
+after settling (400 ms, as spec 901 §14's fixtures, then one more dispatcher turn). §2.15
 keeps the table.
 
 **Both renderers.** `DirectEntry` implements `IEntry.CursorPosition` and `SelectionLength` as plain
@@ -569,11 +569,11 @@ only the final state.
 - **MAUI**: headless, engine and device suites green on Mac Catalyst, iOS and Android; each §2.10
   mutation turns its oracle red; the selection characterization table and the focus-on-mount results
   are in §2.15; the MAUI benchmark within noise.
-- **Selection isn't controlled** (§2.8): recorded in spec 068's Entry row as WinUI parity.
+- **Selection isn't controlled** (§2.8): recorded in spec 902's Entry row as WinUI parity.
 - **Docs**: `src/Reactor.Maui/README.md` documents refs (multi-attach, retirement, hot reload, refs
   held outside a tree), the commands and the scroll bridge (validation, readiness, insets,
   supersession, and MAUI's overload's limits), the WebView events (attempts, results, per-platform
-  cancel), `Url` as the requested source with the snippet of §2.7, and the selection properties; spec 068's rows (Element refs, Focus and keyboard, Entry, ScrollView and RefreshView,
+  cancel), `Url` as the requested source with the snippet of §2.7, and the selection properties; spec 902's rows (Element refs, Focus and keyboard, Entry, ScrollView and RefreshView,
   WebView) are updated with their evidence.
 
 ### 2.12 Decisions to review
@@ -605,7 +605,7 @@ only the final state.
    (delayed `OnPageStarted` attempts, overlapping navigations to one URL).
 9. **Selection reporting has one state, a baseline** read from the platform (§2.8), and prefers
    reporting an ambiguous change to swallowing input. No echo mechanism is shared with WinUI:
-   nothing late-echoing remains controlled, so spec 067 §14's extraction trigger isn't reached.
+   nothing late-echoing remains controlled, so spec 901 §14's extraction trigger isn't reached.
 
 ### 2.13 Open questions, resolved in review rounds 1 to 3
 
@@ -846,8 +846,8 @@ allocations +0.0–0.2%.
 
 ### 3.1 Scope, and what moved out
 
-4c-2 closes these rows of spec 068: CollectionView, SwipeView, RadioButton, Picker and Label. Ordered
-by the ports (spec 068 §4), it lands as:
+4c-2 closes these rows of spec 902: CollectionView, SwipeView, RadioButton, Picker and Label. Ordered
+by the ports (spec 902 §4), it lands as:
 
 1. **Port-driven**: Label spans (PointOfSale), CollectionView layouts, spacing, sizing, header,
    footer, empty view and threshold tests (3 ports), selection state in items (the ports' `Selected`
@@ -1015,7 +1015,7 @@ public static CollectionViewElement CollectionView<TGroup, T>(
   group remounts unless `ReuseItemTrees`. They retire like item cells (§2.4).
 - Not in MAUI: sticky headers. Group headers aren't selectable (MAUI's behavior).
 
-**Selection: reports, writes and the native selection** (spec 067 §14 left it uncharacterized).
+**Selection: reports, writes and the native selection** (spec 901 §14 left it uncharacterized).
 
 - **A report is captured at notification.** The keys come from the `SelectionChanged` arguments'
   `CurrentSelection`, the selection MAUI raised, never from a later read of the view.
@@ -1192,7 +1192,7 @@ child. So radio buttons in direct stacks never uncheck their peers. Reactor take
   on an ancestor (set through `.Set`), whose controller rewrites the descendants' names; documented.
 - **Peers come from Reactor's tree**, through a table per top-level root (shared with its child
   roots), keyed by a scope and a name. Registration follows mount, a `GroupName` change and unmount;
-  the handler is hand-written for it (it needs the engine node, spec 067 §16).
+  the handler is hand-written for it (it needs the engine node, spec 901 §16).
   - **A named group is scoped to its page.** A top-level root holds several pages at once (a
     navigation stack's pages and modals, tabs), so a root-wide name would join groups across pages.
     The scope is the radio button's page, found as `SystemBack.PageOf` finds it: up through host
@@ -1432,7 +1432,7 @@ device assertions, §3.6), the carousel (deferred). No question is open.
 
 **Out of scope, with where each goes.**
 
-- **Explicitly partial in spec 068** (🟡, gaps no port needs), found while reading MAUI: CollectionView
+- **Explicitly partial in spec 902** (🟡, gaps no port needs), found while reading MAUI: CollectionView
   reordering (`CanReorderItems`, `ReorderCompleted`), `Scrolled` and `ItemsUpdatingScrollMode`;
   SwipeView's `SwipeBehaviorOnInvoked` (per side in MAUI, per item in WinUI). The gate writes them
   into the rows' notes so the rows say what is missing.
@@ -1453,7 +1453,7 @@ device assertions, §3.6), the carousel (deferred). No question is open.
 - **Docs**: `src/Reactor.Maui/README.md` documents item state and its rules, the highlight, grouping
   and what a cross-group move keeps, `ScrollToKey`, swipe items and opening through a ref, radio
   content, groups (their scopes, the transaction order, conflicting declarations) and accessibility,
-  the Picker overload and label spans; spec 068's rows
+  the Picker overload and label spans; spec 902's rows
   (CollectionView, SwipeView, RadioButton, Picker, Label) are updated with their evidence, the
   partial gaps and the exclusion of §3.11; the CarouselView and IndicatorView rows point to 4c-4.
 
@@ -1663,17 +1663,17 @@ item (`CollectionView_SelectionInItems_Recycling`, Android: native `0:0`).
 - Android: plain MAUI's infinite loop on a text radio button written from its own notification
   (deviation 4), and MAUI's iOS `ValidateAndSelectItem` not checking that its item is still the
   selected one (§3.4): both to file upstream.
-- Not in 4c-2, as designed: CarouselView and IndicatorView (§5), the spec 068 gaps of §3.11, Windows
+- Not in 4c-2, as designed: CarouselView and IndicatorView (§5), the spec 902 gaps of §3.11, Windows
   (4g).
 
 ## 4. 4c-3: shapes, brushes, ContentView, image equality, tests and the audit
 
 ### 4.1 Scope, and a proposed split
 
-4c-3 closes the last controls rows of spec 068 that aren't CarouselView or IndicatorView: the new
+4c-3 closes the last controls rows of spec 902 that aren't CarouselView or IndicatorView: the new
 items (shapes, gradient brushes, ContentView), image source equality, tests for every remaining 🧪
 control and layout, and the §1 audit of every ✅ row. Modifiers (fonts, opacity, shadow, clip,
-transforms, accessibility, swipe and pan) stay in 4d and 4e (spec 068 §4).
+transforms, accessibility, swipe and pan) stay in 4d and 4e (spec 902 §4).
 
 **Two gated PRs** (proposed here, accepted in design review round 1; 4c-3b's design later split its
 audit, moving the page, navigation, Shell, dialog, collection and swipe properties to a third, 4c-3c,
@@ -1829,13 +1829,13 @@ also treat `Brush.Default` as unset, so `with { Fill = nullColor }` clears too.
 **Both registries.** Shapes render as Controls shapes on both; the direct registry inherits the
 registration and hosts nothing inside them. A direct shape (MAUI's `ShapeViewHandler` draws any
 `IShapeView`) was considered and rejected: each kind's path would be a copy of MAUI's `GetPath`
-geometry code, for no port that needs it. Recorded in spec 068's Shapes row.
+geometry code, for no port that needs it. Recorded in spec 902's Shapes row.
 
 **Handler**: a `ControlDescriptor` per shape, sharing the base entries through one internal
 `ShapeProperties()` extension (as `TextProperties()` does): `Property` for scalars, the projected
 entry for the two collections, and a brush entry (comparer, `Brush.Default` as unset) for `Fill` and
 `Stroke`. `Path` adds hand-written entries for the conversion and its fallback, and for clearing the
-transform (spec 067 §16).
+transform (spec 901 §16).
 
 ### 4.4 Gradient brushes, and brush equality
 
@@ -2000,7 +2000,7 @@ these, by row:
 | CheckBox, Switch | the direct views (`DirectCheckBox`, `DirectSwitch`) remap their colors on set, update and clear (a recording stub handler) | the existing echo fixtures; plus the direct views' colors set, updated and cleared on the platform (the switch's on and thumb tints, the check box's tint; which platform properties to read is characterized first), since the remap is Reactor's code |
 | SearchBar | `OnSearch` reports the text, the current render's callback, nothing after unmount | none (echo exists) |
 | ActivityIndicator, ProgressBar | — | new: `IsRunning` on, off, on and `Progress` changes reach the platform (iOS `IsAnimating`, `UIProgressView.Progress`; Android visibility and progress, characterized first), colors set and cleared to a fresh control's platform default, on both registries (the direct views are Reactor's) |
-| DatePicker, TimePicker | headless (none today): `Date`/`Time` controlled per spec 067 §14 (a write unreported, input reported once, refused restored, nothing after unmount); `MinimumDate`, `MaximumDate`, `Format` set, updated and cleared; a declared date outside a new range shows MAUI's coerced date, reports nothing, and an equal re-render raises no `PropertyChanged` | the existing echo fixtures, plus the range and the date changed in one render (spec 067 §14's untested "several values on one control") |
+| DatePicker, TimePicker | headless (none today): `Date`/`Time` controlled per spec 901 §14 (a write unreported, input reported once, refused restored, nothing after unmount); `MinimumDate`, `MaximumDate`, `Format` set, updated and cleared; a declared date outside a new range shows MAUI's coerced date, reports nothing, and an equal re-render raises no `PropertyChanged` | the existing echo fixtures, plus the range and the date changed in one render (spec 901 §14's untested "several values on one control") |
 | GraphicsView | a new drawable is assigned; the same one is invalidated on every update (counted through a stub handler's `Invoke("Invalidate")`) | new: a re-render redraws (a counting drawable) and shows the drawable's current color (pixels, §4.10) |
 | Border | in 4c-3a (§4.4) | 4c-3a |
 | FlexLayout, AbsoluteLayout | the layout properties and the children's `.Flex(…)` and `.Absolute(…)` attached values set, updated and cleared; a direct child with one of them becomes a Controls view (`NeedsControls`) | new: geometry for direction, wrap, justify, align, grow, and absolute and proportional bounds, with direct children (no modifier) placed in order |
@@ -2073,9 +2073,9 @@ is added. Instead:
      method or an interface call, as the existing tests use). Trigger: callback 1 once, with the
      expected arguments; render with callback 2, trigger: callback 2 once, callback 1 not again;
      unmount, trigger: nothing (the earlier calls are the positive control).
-   - **controlled values** are claimed by their echo tests (spec 067 §14 and the per-control tests),
+   - **controlled values** are claimed by their echo tests (spec 901 §14 and the per-control tests),
      not the matrix, which can't express a refusal.
-5. **The device need**, recorded per element in the census claims' comments and spec 068's rows: a
+5. **The device need**, recorded per element in the census claims' comments and spec 902's rows: a
    device fixture when Reactor code sits between the element and the platform (a direct view's remap,
    a layout of Reactor's, an input path, a quirk characterized), or when the result is rendering that
    a property read can't show (shapes, gradients, images loading, geometry). A bindable property on a
@@ -2244,19 +2244,19 @@ pixel samples at a per-channel tolerance with the raw values logged. No question
   change).
 - **Docs**: `src/Reactor.Maui/README.md` documents shapes (sizing, path data and its fallback),
   gradient brushes and that brushes and image sources are values (equality, not mutating,
-  `StreamImage`), with its snippets mirrored by tests; spec 068's rows (Shapes, Brushes, ContentView,
+  `StreamImage`), with its snippets mirrored by tests; spec 902's rows (Shapes, Brushes, ContentView,
   Image and ImageButton, Border) are updated with their evidence; GraphicsView/Border is split so
   Border shows ✅; spec 065's direct-renderer notes and the CHANGELOG record the new elements and the
   `Border.Stroke` break.
 
 **4c-3b:**
 
-- The census has no pending claim; every 🧪 control and layout row of spec 068 is ✅ (or 🟡 with a
+- The census has no pending claim; every 🧪 control and layout row of spec 902 is ✅ (or 🟡 with a
   gap no port needs), and each ✅ row's note names its census claims' evidence.
 - The flyout characterization recorded in §4.13, with neither hard gate broken (or the design revised
   and reviewed); each §4.10 mutation of 4c-3b turns its oracle red.
 - Suites green on the three platforms; the benchmark within noise if a handler changed.
-- **Docs**: README sections for the flyout's split mode and toolbar items; spec 068's "not modeled"
+- **Docs**: README sections for the flyout's split mode and toolbar items; spec 902's "not modeled"
   gaps (§4.7) written into their rows.
 
 ### 4.13 As built (4c-3a)
@@ -2481,7 +2481,7 @@ The pending list holds 348 properties of 47 types. By mechanism:
 | T. Text and font settings | `FontFamily`, `FontSize`, `FontAttributes`, `CharacterSpacing`, `TextColor` and, where present, `TextDecorations`, `TextTransform`, `LineHeight` on Button, DatePicker, Editor, Entry, Label, Picker, RadioButton, SearchBar, TimePicker | 48 | one shared generator, `TextCases(make, registryFacts)`, emitting a matrix case per property per element (both registries; the direct views' font remap is Reactor's code, so its cases run on the direct registry against the stub handler's `UpdateValue`) |
 | P. Plain values | `Text` of a Button and a Label (not controlled), colors (Switch's `OnColor` included), `CornerRadius`, placeholders, `Keyboard`, `MaxLength`, alignments, `ClearButtonVisibility`, `IsSpellCheckEnabled`, `IsReadOnly`, `AutoSize`, ranges (`Minimum`, `Maximum`, `Increment`, `MinimumDate`, `MaximumDate`), `Format`, `Title`, `LayoutBehavior`, scroll bar visibility, `Orientation`, `GroupName`, `IsIndicatorVisible`, `Url`/`Html`, `IsRunning`, `Progress`, toolbar `Order`/`Priority`/`Icon`/`Text` | 63 | matrix property cases (typed `Case`), domain-aware values |
 | L. Layout | `Padding`, `Spacing`, `RowSpacing`, `ColumnSpacing`, `Rows`, `Columns` (definitions as sequence values), the flex container's five enums | 18 | matrix cases; `.Flex(…)` and `.Absolute(…)` attached values as cases on a child (they are modifiers, so outside the census, but §4.7 lists them) |
-| C. Controlled values | `Text` (Editor, Entry, SearchBar), `IsChecked` (CheckBox, RadioButton), `IsToggled`, `Value` (Slider, Stepper), `SelectedIndex`, `Date`, `Time`, `CursorPosition`, `SelectionLength`, `IsRefreshing`, `IsPresented` | 15 | covered-by the echo tests (spec 067 §14), each claim listing its facets and its mutation evidence; a facet missing (Date and Time have no headless test) is written first |
+| C. Controlled values | `Text` (Editor, Entry, SearchBar), `IsChecked` (CheckBox, RadioButton), `IsToggled`, `Value` (Slider, Stepper), `SelectedIndex`, `Date`, `Time`, `CursorPosition`, `SelectionLength`, `IsRefreshing`, `IsPresented` | 15 | covered-by the echo tests (spec 901 §14), each claim listing its facets and its mutation evidence; a facet missing (Date and Time have no headless test) is written first |
 | E. Events | `OnClick`, `OnTextChanged`, `OnCompleted`, `OnToggled`, `OnValueChanged`, `OnDragCompleted`, `OnCheckedChanged`, `OnSearch`, `OnDateSelected`, `OnTimeSelected`, `OnSelectedIndexChanged`, Entry's `OnSelectionChanged`, `OnScrolled`, `OnRefresh`, `OnNavigating`, `OnNavigated`, `OnIsPresentedChanged`, toolbar `OnClick` | 23 | matrix event cases (callback 1, callback 2, unmount; earlier calls the positive control); a controlled value's change event is claimed with its echo test where that already proves report-once and nothing-after-unmount |
 | S. Structure | `Children`, `Content`, `ContentElement`, `Inlines`, `Items` (Picker), `Flyout`, `Detail`, `Drawable` (14), and `PageElement.ToolbarItems` (claimed by §4.14.4's tests) | 15 | covered-by the reconcile tests (set, replace keeping state, clear running cleanup), each listing its facets and mutation; a missing facet written first |
 | R. Rich text runs | `RichTextRun` (10), `RichTextHyperlink` (11) | 21 | a value-record variant of the matrix: the owner label is the native, the reader reads the span at the run's index; the "same native instance" step applies to the label; in-place span updates are claimed from 4c-2's tests (accepted) |
@@ -2632,7 +2632,7 @@ and range in one render is added to the date picker's).
 3. **Design first** if the fix changes semantics (a controlled value, a new rule like the flyout's):
    a short note in this section, reviewed before it is built; the audit continues around it.
 4. **Exclude with a reason** only where the property can't be observed or isn't Reactor's to prove
-   (an `ExcludedClaim`, its reason printed and listed in the as-built section); the row in spec 068 goes
+   (an `ExcludedClaim`, its reason printed and listed in the as-built section); the row in spec 902 goes
    🟡 naming the gap if the property matters to a port.
 
 No pending claim of a T-to-R type may remain at 4c-3b's gate, so a find can't be deferred silently.
@@ -2976,7 +2976,7 @@ show):
    template throws, unmounts the old item's tree (review of `45020b46`). Mutants: the catch removed;
    the old tree kept.
 3. **A dialog's content changed while it shows** is not presented (MAUI can't update or dismiss a
-   shown dialog; spec 069 §5.1 says so), and turning `IsOpen` off while it shows drops the answer but
+   shown dialog; spec 903 §5.1 says so), and turning `IsOpen` off while it shows drops the answer but
    leaves it on screen. Both are documented behaviors, kept (answered): the dialog theory pins them.
 4. **`Page.AutomationId`** changed after mount was silently ignored; it now warns once (answered).
 5. **`ShellMenuItem`'s `Clicked`** stays subscribed after unmount; the handler reads `context.Live`, so
@@ -3002,7 +3002,7 @@ show):
    three (the answer's fallback, "the platform's while locked", applied to `Disabled` by its
    measurement).
 2. A changed `AutomationId` warns once (`DiagnosticLog`, deduplicated); documented in the README.
-3. Spec 069's dialog behavior is kept and pinned by the dialog theory.
+3. Spec 903's dialog behavior is kept and pinned by the dialog theory.
 4. Bar, tab and Shell colors are headless only, as in 4c-3b.
 5. One PR for the 137 keys.
 6. Template exceptions go to the list's boundaries (§4.16.4 item 2).
@@ -3375,7 +3375,7 @@ Rules (revised after the design review of `56750e0e`; each change names its find
      milliseconds) is overwritten by the projection, not reported. Motion in the window (a drag, a
      settle) and **identifiable ref commands** are not overwritten: a `ScrollToRequested` raised
      outside Reactor's own scroll (MAUI's `ItemsView.ScrollTo`, `ItemsView.cs` 223–245, 294–296) cancels
-     the pending projection and is reported at rest. Recorded in spec 068 and the README.
+     the pending projection and is reported at rest. Recorded in spec 902 and the README.
 4. **Reports only at rest, from the platform.** Triggers: MAUI's `PositionChanged` and
    `CurrentItemChanged` raised outside Reactor's echo scope, `ItemsView.Scrolled`,
    `ScrollToRequested` outside Reactor's scope, Android's scroll-state changes, and iOS's page
@@ -3457,7 +3457,7 @@ animation hasn't started").
 Every probe of the review is a headless regression test that failed on `d7f8d28f` and passes now
 (§5.13 lists them with their red results); the per-guard mutants are in §5.13.
 
-Against spec 067 §14: Reactor's writes aren't reported (rules 2, 5); refused input is restored, at
+Against spec 901 §14: Reactor's writes aren't reported (rules 2, 5); refused input is restored, at
 rest (rules 2, 4); nothing is reported after unmount (rule 7); and nothing is written, published or
 reported during a drag (rules 2, 3, 4).
 
@@ -3469,7 +3469,7 @@ a `ControlDescriptor`: its `Position` is a controlled value whose writes run in 
 `0…Count−1` (0 for an empty count): MAUI accepts any value virtually while each platform shows
 something different. `IndicatorColor`, `SelectedIndicatorColor`, `IndicatorSize`, `IndicatorsShape`,
 `MaximumVisible` and `HideSingle` are plain values. `IndicatorTemplate` is excluded: render a row of
-elements from the count and position instead (spec 068 records the exclusion).
+elements from the count and position instead (spec 902 records the exclusion).
 
 ### 5.6 Both registries
 
@@ -3479,7 +3479,7 @@ wraps `CollectionView`. Cells host direct item trees as in 4c-2 (`ReactorCell`).
 ### 5.7 Census keys and their evidence
 
 4c-4 empties the pending list (ceiling 0): the eight `Phase4c4` keys and every new key get claims
-(spec 070 §4.14–§4.17's conventions: matrix cases, the controlled-value runner, covered-by claims
+(spec 904 §4.14–§4.17's conventions: matrix cases, the controlled-value runner, covered-by claims
 with facets and their own mutant).
 
 | Keys | Evidence |
@@ -3556,7 +3556,7 @@ Hard premises, characterized first in the implementation; if one fails on a devi
 4. **Shown** from cell geometry is the visually centered item with `Loop` and peek, on every platform.
 
 Then: full device suites on all four devices, the Release build of `Reactor.Maui.slnx` with no
-warnings, the mutants above, and spec 068's rows.
+warnings, the mutants above, and spec 902's rows.
 
 ### 5.10 Decisions to review
 

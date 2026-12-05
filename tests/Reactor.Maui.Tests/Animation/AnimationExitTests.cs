@@ -40,7 +40,7 @@ public sealed class Leaver : Component<Func<Element>>
     }
 }
 
-/// <summary>Spec 071 §3.7, headless: exits, the Exiting state and finalization (§3.4.5).</summary>
+/// <summary>Spec 905 §3.7, headless: exits, the Exiting state and finalization (§3.4.5).</summary>
 [Collection(nameof(AnimationState))]
 public sealed class AnimationExitTests
 {

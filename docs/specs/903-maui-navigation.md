@@ -1,7 +1,7 @@
-# Spec 069: MAUI navigation, typed routes in the shared core, and Shell (phase 4b)
+# Spec 903: MAUI navigation, typed routes in the shared core, and Shell (phase 4b)
 
 Phase 4b makes navigation complete on MAUI. Six of the seven port targets use Shell as their root, and
-five show alerts (spec 068 §2). WinUI Reactor already has typed, state-driven navigation:
+five show alerts (spec 902 §2). WinUI Reactor already has typed, state-driven navigation:
 `UseNavigation<TRoute>`, `NavigationHandle<TRoute>`, `NavigationHost`, and lifecycle hooks whose
 `onNavigatingFrom` can cancel a navigation. MAUI gets the same API by moving that model into the
 shared core, rather than by growing a second one.
@@ -429,7 +429,7 @@ menu item is `ShellMenuItem`, icons are optional and last, and children may be n
   same, then pushes the rest. The user may see those steps. They are the adapter's own operations
   (tagged), and never become separate navigations in the model.
 - **Completion** of the adapter's own operations is its awaited task. A user pop completes at
-  `Navigated`. Inside Shell, this replaces the 3-second platform-pop window (spec 068 §3).
+  `Navigated`. Inside Shell, this replaces the 3-second platform-pop window (spec 902 §3).
 - **A deselected tab keeps its stack.** MAUI doesn't reset a section's stack when the selection
   changes, and neither does Reactor: the app's handle for that tab still holds its routes.
 - **Window swaps.** `WindowPageSetter` treats a Shell whose section adapters are busy like a
@@ -444,7 +444,7 @@ menu item is `ShellMenuItem`, icons are optional and last, and children may be n
 - **A user's switch** (a tab tap, a flyout item, a top-tab swipe) is reported when it is committed:
   `onSelectedChanged` runs from `Navigated`, with the key of the selection now shown. Reactor doesn't
   report from `Navigating`, which is only a proposal.
-- **A refused switch is restored**, like any controlled control (spec 067 §14). If the app doesn't
+- **A refused switch is restored**, like any controlled control (spec 901 §14). If the app doesn't
   change state, the latest declared selection is set back once state settles. Each restore has a
   generation, so rapid switches restore only to the latest declaration. Cancelling in `Navigating`
   isn't used, because Windows' `NavigationView` has already changed visually by then.
@@ -651,7 +651,7 @@ differs from §4.1–4.6, or §4 left a choice open:
 
 ### 5.1 Page dialogs
 
-Five of the seven ports show alerts, action sheets or prompts (spec 068 §2), and they do it from
+Five of the seven ports show alerts, action sheets or prompts (spec 902 §2), and they do it from
 event handlers: `if (await DisplayAlertAsync(...)) Delete();`. Reactor offers that shape directly,
 and a declarative one like WinUI's `ContentDialog`. Both feed the same queue.
 

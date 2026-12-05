@@ -179,7 +179,7 @@ public class DirectRendererTests
         var stack = Assert.IsType<DirectStackLayout>(Assert.Single(wrapper));
         var stepper = Assert.IsType<Stepper>(stack[0]);
         // A Controls view inside a direct tree has the stack's bridge as its logical parent, under the wrapper, so
-        // styles, resources and enabling reach it (spec 071 §2.11.1).
+        // styles, resources and enabling reach it (spec 905 §2.11.1).
         var bridge = Assert.IsType<Microsoft.UI.Reactor.Maui.Direct.ReactorBridge>(stepper.Parent);
         Assert.Same(wrapper, bridge.Parent);
         // Visual-tree tools see the wrapper, then the bridge that represents the stack, then the Controls view.

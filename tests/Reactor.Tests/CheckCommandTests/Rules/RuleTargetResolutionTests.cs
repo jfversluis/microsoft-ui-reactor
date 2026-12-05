@@ -65,7 +65,7 @@ public class RuleTargetResolutionTests
         // main assembly works as the load anchor; AsyncValue is small,
         // dependency-free, and unlikely to be retired.
         _ = typeof(Microsoft.UI.Reactor.Core.AsyncValue<int>).Assembly;
-        // Element derives from the neutral core's ReactorElement (spec 067), so binding any
+        // Element derives from the neutral core's ReactorElement (spec 901), so binding any
         // element member needs that assembly too, and nothing above forces it to load.
         _ = typeof(Microsoft.UI.Reactor.Core.ReactorElement).Assembly;
 

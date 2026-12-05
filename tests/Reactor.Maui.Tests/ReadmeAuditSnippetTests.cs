@@ -4,7 +4,7 @@ using static Microsoft.UI.Reactor.Maui.Factories;
 
 namespace Microsoft.UI.Reactor.Maui.Tests;
 
-/// <summary>The README's flyout and toolbar snippets (spec 070 §4.14), as written there.</summary>
+/// <summary>The README's flyout and toolbar snippets (spec 904 §4.14), as written there.</summary>
 public class ReadmeAuditSnippetTests
 {
     public sealed class MailApp : Component

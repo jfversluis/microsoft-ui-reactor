@@ -8,7 +8,7 @@ using static Microsoft.UI.Reactor.Maui.Factories;
 
 namespace Microsoft.UI.Reactor.Maui.Tests;
 
-/// <summary>Spec 071 §2.12: the styleable inventory, the fill-unset census and the descriptors' writers.</summary>
+/// <summary>Spec 905 §2.12: the styleable inventory, the fill-unset census and the descriptors' writers.</summary>
 [Collection(nameof(GlobalLookState))]
 public sealed class LookInventoryTests
 {
@@ -27,7 +27,7 @@ public sealed class LookInventoryTests
     private static Dictionary<string, string> Group(params (string Reason, string[] Keys)[] groups) =>
         groups.SelectMany(g => g.Keys.Select(k => (k, g.Reason))).ToDictionary(x => x.k, x => x.Reason, StringComparer.Ordinal);
 
-    // Classified as not look (spec 071 §2.12): content, controlled values, events, behavior, identity and placement.
+    // Classified as not look (spec 905 §2.12): content, controlled values, events, behavior, identity and placement.
     private static readonly Dictionary<string, string> NotLook = Group(
         ("content", [
             "AbsoluteLayoutElement.Children", "FlexLayoutElement.Children", "GridElement.Children", "HStackElement.Children", "VStackElement.Children",
@@ -97,15 +97,15 @@ public sealed class LookInventoryTests
             "Modifiers.FlexGrow", "Modifiers.FlexShrink", "Modifiers.GridColumn", "Modifiers.GridColumnSpan", "Modifiers.GridRow", "Modifiers.GridRowSpan",
             "Modifiers.SemanticDescription", "Modifiers.SemanticHeadingLevel", "Modifiers.SemanticHint", "Modifiers.Style", "Modifiers.StyleClass", "Modifiers.Configure",
         ]),
-        // Spec 071 §3.6: how later changes animate, not a value a style or theme sets.
+        // Spec 905 §3.6: how later changes animate, not a value a style or theme sets.
         ("animation configuration", [
             "Modifiers.AnimationConfig", "Modifiers.ElementTransition",
         ]),
-        // Spec 071 §4.6 (4d-3): the layout direction, never themed or styled (FD1).
+        // Spec 905 §4.6 (4d-3): the layout direction, never themed or styled (FD1).
         ("layout direction", [
             "Modifiers.FlowDirection", "PageElement.FlowDirection", "ShellElement.FlowDirection",
         ]),
-        // Spec 071 §4.6: inclusion in the accessibility tree, beside the semantic modifiers (AX9).
+        // Spec 905 §4.6: inclusion in the accessibility tree, beside the semantic modifiers (AX9).
         ("accessibility inclusion", [
             "Modifiers.IsInAccessibleTree", "Modifiers.ExcludedWithChildren",
         ]));
@@ -199,7 +199,7 @@ public sealed class LookInventoryTests
     [Fact]
     public void ThePropertiesThatDecideABackend_AreExactlyThoseTheDirectRegistrysChecksRead()
     {
-        // The envelope skips a host's styled and themed states when none of their properties is flagged (spec 071
+        // The envelope skips a host's styled and themed states when none of their properties is flagged (spec 905
         // §2.11), so a check that reads an unflagged property would route the host to the wrong backend.
         var registry = DirectHandlers.CreateRegistry();
         var read = new HashSet<LookProperty>();
@@ -306,7 +306,7 @@ public sealed class LookInventoryTests
         Assert.True(compared > 22 * 40, $"{compared} comparisons");
     }
 
-    // ── The common-look census: the modifiers that are look properties (spec 071 §2.12) ─────
+    // ── The common-look census: the modifiers that are look properties (spec 905 §2.12) ─────
 
     public static TheoryData<string, string> CommonCases()
     {
@@ -380,7 +380,7 @@ public sealed class LookInventoryTests
             if (native is BindableObject bindable)
                 bindable.PropertyChanged += (_, e) => { if (e.PropertyName == property.ControlsProperty!.PropertyName) writes++; };
             else
-                // ZIndex is a command in MAUI's mapper: a property remap of it reaches nothing (spec 071 §4.6, LM1).
+                // ZIndex is a command in MAUI's mapper: a property remap of it reaches nothing (spec 905 §4.6, LM1).
                 ((DirectView)native).Handler = property.Name == nameof(ViewModifiers.ZIndex)
                     ? new StubViewHandler { OnCommand = c => { if (c == nameof(IView.ZIndex)) writes++; } }
                     : new StubViewHandler { OnUpdateValue = _ => writes++, OnCommand = _ => writes++ };

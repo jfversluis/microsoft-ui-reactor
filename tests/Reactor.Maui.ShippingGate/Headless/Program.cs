@@ -31,7 +31,7 @@ public static class Program
             Identity.CheckNoCollidingTypes();
             root.Unmount();
 
-            // Spec 071 §3 without a platform: no animation manager, so a change lands at once and an exit finishes at once.
+            // Spec 905 §3 without a platform: no animation manager, so a change lands at once and an exit finishes at once.
             object? animatedRoot = null;
             var animations = new ReactorRoot(DirectHandlers.CreateRegistry(), new Immediate(), n => animatedRoot = n);
             Element Animated(double opacity, bool leaving) => VStack(Label("animated").Opacity(opacity).Animate(Curve.Linear(300)),
@@ -43,7 +43,7 @@ public static class Program
                 "headless: .Animate and an exit .Transition without a platform write at once", $"{animatedStack.Count} views, opacity {animatedStack[0].Opacity}");
             animations.Unmount();
 
-            // Spec 071 §4 without a platform: a declared direction on a page and a direct stack, and the inclusion modifiers.
+            // Spec 905 §4 without a platform: a declared direction on a page and a direct stack, and the inclusion modifiers.
             object? flowRoot = null;
             var flow = new ReactorRoot(DirectHandlers.CreateRegistry(), new Immediate(), n => flowRoot = n);
             flow.Render(VStack(Label("right to left"), Label("hidden").AccessibilityHidden(), VStack(Label("excluded")).ExcludedWithChildren())
@@ -58,7 +58,7 @@ public static class Program
             Ship.Check(pageRoot is Page { FlowDirection: FlowDirection.RightToLeft }, "headless: a page declares right to left", $"{(pageRoot as Page)?.FlowDirection}");
             pages.Unmount();
 
-            // Spec 072 §3: WinUI's interaction names through the package's global usings, on the direct registry.
+            // Spec 906 §3: WinUI's interaction names through the package's global usings, on the direct registry.
             object? ixRoot = null;
             var interaction = new ReactorRoot(DirectHandlers.CreateRegistry(), new Immediate(), native => ixRoot = native);
             var pans = new List<PanGesture>();

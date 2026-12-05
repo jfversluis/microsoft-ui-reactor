@@ -102,7 +102,7 @@ public class AdvancedInternalSurfaceTests
 
         // ── Framework-level operations ────────────────────────────────────────
         // (ReactorEventSource, DiagnosticLog/LogCategory and the component Context moved to the
-        // neutral core in spec 067; they are pinned in ApprovedNeutralCoreSurface below.)
+        // neutral core in spec 901; they are pinned in ApprovedNeutralCoreSurface below.)
         "member: Microsoft.UI.Reactor.Controls.ReflectionTypeMetadataProvider::BuildInitOnlySetter",
         "member: Microsoft.UI.Reactor.Controls.Validation.ValidationContext::ClearInternal",
         "member: Microsoft.UI.Reactor.ReactorApp::OpenWindowCore",
@@ -148,7 +148,7 @@ public class AdvancedInternalSurfaceTests
     }
 
     /// <summary>
-    /// Spec 067: the internals Reactor.Advanced reaches in the framework-neutral core, which grants
+    /// Spec 901: the internals Reactor.Advanced reaches in the framework-neutral core, which grants
     /// it InternalsVisibleTo like Reactor does. Each moved there from Microsoft.UI.Reactor.dll with the code that
     /// declares it, keeping the rationale it had in <see cref="ApprovedSurface"/>.
     /// </summary>
@@ -161,7 +161,7 @@ public class AdvancedInternalSurfaceTests
         "member: Microsoft.UI.Reactor.Core.ReactorComponent::get_Context");
 
     /// <summary>
-    /// Spec 067: the framework-neutral core grants Reactor.Advanced internals too (it mirrors
+    /// Spec 901: the framework-neutral core grants Reactor.Advanced internals too (it mirrors
     /// Reactor's grants, because engine internals used to live in Microsoft.UI.Reactor.dll). Any use beyond
     /// <see cref="ApprovedNeutralCoreSurface"/> should be a reviewed decision like the list above.
     /// </summary>
@@ -180,7 +180,7 @@ public class AdvancedInternalSurfaceTests
         var removed = ApprovedNeutralCoreSurface.Except(actual).ToArray();
         Assert.True(added.Length == 0,
             "Reactor.Advanced reaches Microsoft.UI.Reactor.Core internals that are not in the reviewed " +
-            "allowlist (spec 067). Prefer the public API; if the internal is really required, add it to " +
+            "allowlist (spec 901). Prefer the public API; if the internal is really required, add it to " +
             "ApprovedNeutralCoreSurface with a rationale.\n  New: " + string.Join("\n  New: ", added));
         Assert.True(removed.Length == 0,
             "Reactor.Advanced no longer reaches these neutral core internals; remove them from " +

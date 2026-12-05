@@ -14,7 +14,7 @@ using MauiStack = Microsoft.Maui.Controls.VerticalStackLayout;
 
 namespace Reactor.Maui.DeviceTests;
 
-// Spec 071 §2.13 (4d-1): the look fixtures through Reactor's real registries.
+// Spec 905 §2.13 (4d-1): the look fixtures through Reactor's real registries.
 public static partial class Fixtures
 {
     private static IEnumerable<Fixture> LookFixtures() =>

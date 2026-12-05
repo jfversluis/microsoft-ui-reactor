@@ -3,7 +3,7 @@ using System.Reflection;
 namespace Microsoft.UI.Reactor.Maui.Tests;
 
 /// <summary>
-/// Spec 071 §4.6 (4d-3): every public <see cref="ViewModifiers"/> property has exactly one claim — a look descriptor
+/// Spec 905 §4.6 (4d-3): every public <see cref="ViewModifiers"/> property has exactly one claim — a look descriptor
 /// (4d-1's matrix covers it), a 4d-3 case, an event case, a named covering test, or an exclusion with a reason.
 /// </summary>
 public sealed class ModifierCensusTests
@@ -15,7 +15,7 @@ public sealed class ModifierCensusTests
         [nameof(ViewModifiers.IsInAccessibleTree)] = $"both: {nameof(FlowAndAccessibilityTests)}.{nameof(FlowAndAccessibilityTests.EveryFinalState_ReachedFromADirtyNative_EqualsAFreshOne)}, {nameof(FlowAndAccessibilityTests.ADeclarationOnlyChange_EnforcesOnce_AndAnEqualRenderNothing)}",
         [nameof(ViewModifiers.ExcludedWithChildren)] = $"both: {nameof(FlowAndAccessibilityTests)}.{nameof(FlowAndAccessibilityTests.EveryFinalState_ReachedFromADirtyNative_EqualsAFreshOne)}, {nameof(FlowAndAccessibilityTests.ADeclarationOnlyChange_EnforcesOnce_AndAnEqualRenderNothing)}",
         [nameof(ViewModifiers.SemanticDescription)] = $"direct: {nameof(FlowAndAccessibilityTests)}.{nameof(FlowAndAccessibilityTests.ADirectSemanticClear_WritesAnEmptySemantics_AndANeverSetViewKeepsNull)}; both: {nameof(FlowAndAccessibilityTests.EveryFinalState_ReachedFromADirtyNative_EqualsAFreshOne)}",
-        [nameof(ViewModifiers.SemanticHint)] = $"direct: {nameof(FlowAndAccessibilityTests)}.{nameof(FlowAndAccessibilityTests.ADirectSemanticClear_WritesAnEmptySemantics_AndANeverSetViewKeepsNull)}; controls: the device fixture Semantics_Readback (spec 071 §4.7)",
+        [nameof(ViewModifiers.SemanticHint)] = $"direct: {nameof(FlowAndAccessibilityTests)}.{nameof(FlowAndAccessibilityTests.ADirectSemanticClear_WritesAnEmptySemantics_AndANeverSetViewKeepsNull)}; controls: the device fixture Semantics_Readback (spec 905 §4.7)",
         [nameof(ViewModifiers.SemanticHeadingLevel)] = $"controls: {nameof(FlowAndAccessibilityTests)}.{nameof(FlowAndAccessibilityTests.AControlsHeadingClear_WritesNone_SoMauisSemanticsStaysNonNull)}; direct: {nameof(FlowAndAccessibilityTests.ADirectSemanticClear_WritesAnEmptySemantics_AndANeverSetViewKeepsNull)}; both: {nameof(FlowAndAccessibilityTests.EveryFinalState_ReachedFromADirtyNative_EqualsAFreshOne)}",
     };
 
@@ -26,7 +26,7 @@ public sealed class ModifierCensusTests
         [nameof(ViewModifiers.TapCount)] = $"{nameof(ModifierTests)}.{nameof(ModifierTests.OnTap_AddsOneRecognizer_ThatCallsTheCurrentCallback_AndIsRemovedWithTheModifier)}",
         [nameof(ViewModifiers.OnSwipe)] = $"{nameof(FlowAndAccessibilityTests)}.{nameof(FlowAndAccessibilityTests.OnSwipe_AddsFourRecognizersOnce_CallsTheCurrentCallback_AndRemovesThem)}",
         [nameof(ViewModifiers.OnPan)] = $"{nameof(FlowAndAccessibilityTests)}.{nameof(FlowAndAccessibilityTests.OnPan_AddsOneRecognizerOnce_CallsTheCurrentCallback_AndRemovesIt)}",
-        // Spec 072 §3.5 (4e-1).
+        // Spec 906 §3.5 (4e-1).
         [nameof(ViewModifiers.OnPointerPressed)] = Pointer,
         [nameof(ViewModifiers.OnPointerMoved)] = Pointer,
         [nameof(ViewModifiers.OnPointerReleased)] = Pointer,
@@ -45,10 +45,10 @@ public sealed class ModifierCensusTests
     private static readonly Dictionary<string, string> Covered = new(StringComparer.Ordinal)
     {
         [nameof(ViewModifiers.AutomationId)] = $"{nameof(PageAuditTests)}.{nameof(PageAuditTests.AViewsAutomationId_IsSetAtMount_AndAChange_WritesNothing_AndWarnsOncePerView)}",
-        [nameof(ViewModifiers.AnimationConfig)] = "Animation.AnimationMatrixTests (spec 071 §3.6)",
-        [nameof(ViewModifiers.ElementTransition)] = "Animation.AnimationExitTests (spec 071 §3.6)",
-        [nameof(ViewModifiers.Style)] = $"{nameof(StyleTests)} (spec 071 §2.7)",
-        [nameof(ViewModifiers.StyleClass)] = $"{nameof(StyleTests)} (spec 071 §2.7)",
+        [nameof(ViewModifiers.AnimationConfig)] = "Animation.AnimationMatrixTests (spec 905 §3.6)",
+        [nameof(ViewModifiers.ElementTransition)] = "Animation.AnimationExitTests (spec 905 §3.6)",
+        [nameof(ViewModifiers.Style)] = $"{nameof(StyleTests)} (spec 905 §2.7)",
+        [nameof(ViewModifiers.StyleClass)] = $"{nameof(StyleTests)} (spec 905 §2.7)",
         [nameof(ViewModifiers.Configure)] = $"{nameof(ModifierTests)}.{nameof(ModifierTests.Set_RunsAgainstTheNativeView_OnMountAndUpdate)}",
         [nameof(ViewModifiers.GridRow)] = "the layout tests (placement)",
         [nameof(ViewModifiers.GridColumn)] = "the layout tests (placement)",

@@ -2,7 +2,7 @@ using Microsoft.UI.Reactor.Maui.Handlers;
 
 namespace Microsoft.UI.Reactor.Maui;
 
-/// <summary>Commands for a <c>CollectionView</c> reached through a ref (spec 070 §3.4).</summary>
+/// <summary>Commands for a <c>CollectionView</c> reached through a ref (spec 904 §3.4).</summary>
 public static class CollectionViewExtensions
 {
     /// <summary>

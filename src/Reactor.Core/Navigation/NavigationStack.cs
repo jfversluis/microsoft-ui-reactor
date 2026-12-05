@@ -216,14 +216,14 @@ internal sealed class NavigationStack<TRoute> where TRoute : notnull
     /// <summary>
     /// Pops back to the back-stack entry at <paramref name="matchIndex"/> (0 is the root), as
     /// <see cref="PopTo"/> does for the entry its predicate matches. A renderer uses it when the user
-    /// went back to a position rather than a route (spec 069 §2.4).
+    /// went back to a position rather than a route (spec 903 §2.4).
     /// </summary>
     internal bool PopToIndex(int matchIndex) => PopToIndex(matchIndex, approved: false);
 
     /// <summary>
     /// <see cref="PopToIndex(int)"/>, skipping the guards when <paramref name="approved"/>: a renderer
     /// that already ran them for this pop (<see cref="CanPopToIndex"/>, before the platform moved the
-    /// page) commits it once the platform has finished (spec 069 §4.2).
+    /// page) commits it once the platform has finished (spec 903 §4.2).
     /// </summary>
     internal bool PopToIndex(int matchIndex, bool approved)
     {

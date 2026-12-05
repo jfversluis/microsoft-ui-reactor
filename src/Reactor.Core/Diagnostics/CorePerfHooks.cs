@@ -4,7 +4,7 @@ namespace Microsoft.UI.Reactor.Core.Diagnostics;
 
 /// <summary>
 /// What the framework-neutral core reports to the renderer's <c>Microsoft-UI-Reactor-Perf</c>
-/// provider (spec 067). The provider (WinUI's <c>ReactorPerfTrace</c>) owns the ETW session state
+/// provider (spec 901). The provider (WinUI's <c>ReactorPerfTrace</c>) owns the ETW session state
 /// and publishes the two gates here whenever a session changes them, so a core hook pays one
 /// volatile read when nobody listens, as it did before the split.
 /// </summary>

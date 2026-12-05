@@ -5,7 +5,7 @@ using MauiPage = Microsoft.Maui.Controls.Page;
 
 namespace Microsoft.UI.Reactor.Maui.Tests;
 
-// The README's right-to-left and accessibility snippets (spec 071 §4), compiled and rendered.
+// The README's right-to-left and accessibility snippets (spec 905 §4), compiled and rendered.
 public sealed class ReadmeFlowSnippetTests
 {
     [Theory]

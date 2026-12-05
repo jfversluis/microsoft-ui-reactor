@@ -21,7 +21,7 @@ using MauiFlexLayout = Microsoft.Maui.Controls.FlexLayout;
 namespace Microsoft.UI.Reactor.Maui;
 
 /// <summary>
-/// A property a theme value or a style can set (spec 071 §2.3, §2.12's inventory). Instances are static and compared by
+/// A property a theme value or a style can set (spec 905 §2.3, §2.12's inventory). Instances are static and compared by
 /// reference: one binding is one property. A descriptor knows how to read, set and clear its value on an element
 /// record (<see langword="null"/> is unset), and how to write it to a Controls view.
 /// </summary>
@@ -80,7 +80,7 @@ public abstract class LookProperty
     /// </summary>
     internal bool DecidesBackend => LookProperties.DecidesBackend(this);
 
-    /// <summary>Writes the value into a projection's private copy of an element, in place (spec 071, one copy per host).</summary>
+    /// <summary>Writes the value into a projection's private copy of an element, in place (spec 905, one copy per host).</summary>
     internal abstract void Assign(Element copy, object? value);
 
     /// <summary>Writes the value into a projection's private copy of the modifiers, in place.</summary>
@@ -149,7 +149,7 @@ public sealed class LookProperty<TOwner, TValue> : LookProperty where TOwner : E
 
 }
 
-/// <summary>The look-property descriptors, grouped by owner (spec 071 §2.12).</summary>
+/// <summary>The look-property descriptors, grouped by owner (spec 905 §2.12).</summary>
 public static class LookProperties
 {
     private static readonly List<LookProperty> Registered = [];
@@ -187,7 +187,7 @@ public static class LookProperties
     /// <summary>
     /// The look properties the direct registry's backend checks read (<c>ViewModifiers.NeedsControls</c> and the hybrid
     /// handlers' own checks in <c>DirectHandlers</c>): the eligibility envelope works through a host's styled and
-    /// themed states only when one of them is assigned (spec 071 §2.11). A census test keeps the list equal to what the
+    /// themed states only when one of them is assigned (spec 905 §2.11). A census test keeps the list equal to what the
     /// checks read.
     /// </summary>
     internal static bool DecidesBackend(LookProperty property) =>

@@ -11,7 +11,7 @@ using MauiPage = Microsoft.Maui.Controls.Page;
 
 namespace Microsoft.UI.Reactor.Maui.Tests;
 
-/// <summary>A flow port over a dictionary: a view is "connected" when it has an entry (spec 071 §4.7's recording stub).</summary>
+/// <summary>A flow port over a dictionary: a view is "connected" when it has an entry (spec 905 §4.7's recording stub).</summary>
 internal sealed class RecordingFlowPort : IFlowPort
 {
     public Dictionary<IView, NativeDirection> Attributes { get; } = new(ReferenceEqualityComparer.Instance);

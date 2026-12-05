@@ -56,14 +56,14 @@ public static class MauiHooks
 
     /// <summary>
     /// MAUI's page dialogs (alert, action sheet, prompt) for the window the tree is shown in
-    /// (spec 069 §5.1). The returned object is stable across renders: capture it in event handlers
+    /// (spec 903 §5.1). The returned object is stable across renders: capture it in event handlers
     /// and effects (<c>if (await dialogs.Alert("Delete?", null, "Delete", "Cancel")) …</c>). Dialogs are
     /// shown one at a time per window, on its top modal or else its page.
     /// </summary>
     public static Dialogs UseDialogs(this RenderContext context) => Dialogs.Use(context);
 
     /// <summary>
-    /// Registers a handler for Android's back key while this component is mounted (spec 069 §5.2;
+    /// Registers a handler for Android's back key while this component is mounted (spec 903 §5.2;
     /// Windows' back button in 4g; iOS and Mac Catalyst have no back key). Return true when the
     /// handler handled the back. Only the handlers of the page the user sees, and of components that
     /// render the tree's root page, are asked: deepest
@@ -100,7 +100,7 @@ public static class MauiHooks
         });
 
     /// <summary>
-    /// Subscribes to the lifecycle of the window the tree is shown in (spec 069 §5.4): MAUI's
+    /// Subscribes to the lifecycle of the window the tree is shown in (spec 903 §5.4): MAUI's
     /// <c>Activated</c>, <c>Deactivated</c>, <c>Stopped</c>, <c>Resumed</c> and <c>Destroying</c>. The
     /// callbacks are refreshed every render and unsubscribed at unmount. An error in a callback goes to
     /// the component's error boundary, except in <paramref name="onDestroying"/> under a
@@ -192,7 +192,7 @@ internal sealed class WindowLifecycleCallbacks(Node owner)
         catch (Exception ex)
         {
             // Boundary handling is posted, so it would run after the teardown: a ReactorWindow holds
-            // the error until it has unmounted its tree, then reports it (spec 069 §5.4).
+            // the error until it has unmounted its tree, then reports it (spec 903 §5.4).
             if (sender is ReactorWindow window && ReferenceEquals(window.Root, owner.Root.TopRoot)) window.HoldDestroyingError(ex);
             else owner.Root.ReportCallbackError(owner, ex);
         }

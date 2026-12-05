@@ -85,7 +85,7 @@ internal sealed class ReferenceGenerator
 
     /// <summary>
     /// The framework-neutral core's docs and surface (RenderContext and its hooks, the component
-    /// and element bases, spec 067) ship as their own assembly, which the build copies next to the
+    /// and element bases, spec 901) ship as their own assembly, which the build copies next to the
     /// framework's. Its types are forwarded from <c>Microsoft.UI.Reactor</c>, so the reference
     /// reads them from there. Null when the core is not beside <paramref name="xmlPath"/>.
     /// </summary>

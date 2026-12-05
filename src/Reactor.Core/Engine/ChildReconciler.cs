@@ -13,7 +13,7 @@ namespace Microsoft.UI.Reactor.Core;
 //   animation) goes through THost, a struct the JIT specializes the engine for.
 
 /// <summary>
-/// The framework-neutral child reconciler (spec 067): diffs a container's old and new child
+/// The framework-neutral child reconciler (spec 901): diffs a container's old and new child
 /// elements and edits its live native children to match, with keyed reconciliation by
 /// longest increasing subsequence (LIS).
 ///
@@ -928,7 +928,7 @@ internal static class ChildReconcilerShared
 {
     // The key helpers take ReactorElement rather than the engine's TElement on purpose. The engine's
     // body is shared code for reference-type instantiations, where calling a sibling generic method
-    // costs a generic-context argument and inlines less readily; these run per child (spec 067 §4).
+    // costs a generic-context argument and inlines less readily; these run per child (spec 901 §4).
     internal static bool HasAnyKeys(ReactorElement[] elements)
     {
         for (int i = 0; i < elements.Length; i++)

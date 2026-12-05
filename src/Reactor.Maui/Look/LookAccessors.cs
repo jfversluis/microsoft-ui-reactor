@@ -1,4 +1,4 @@
-// Hand-maintained beside LookProperty.cs's descriptors (spec 071, the single-copy projection); LookInventoryTests checks
+// Hand-maintained beside LookProperty.cs's descriptors (spec 905, the single-copy projection); LookInventoryTests checks
 // every descriptor's writer. Each accessor calls a property's init setter on a projection's private copy, so a projection
 // fills every value into one copy instead of copying per value.
 using System.Runtime.CompilerServices;

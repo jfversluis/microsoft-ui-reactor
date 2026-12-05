@@ -3,7 +3,7 @@ using Microsoft.UI.Reactor.Maui.Direct;
 namespace Microsoft.UI.Reactor.Maui;
 
 /// <summary>
-/// Identity normalization for managed visual-tree tools (spec 071 §2.11.1 rules 12 and 13). A direct view that
+/// Identity normalization for managed visual-tree tools (spec 905 §2.11.1 rules 12 and 13). A direct view that
 /// occupies a slot in a Controls layout appears in a managed walk as a Reactor bridge, a logical-only node that
 /// represents it; <see cref="Resolve"/> maps it back to the view. Opt-in: Reactor never calls it on a tool's
 /// behalf, and nothing changes for tools that don't call it. It normalizes identity only: it doesn't rewrite a

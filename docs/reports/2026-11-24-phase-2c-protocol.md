@@ -1,7 +1,7 @@
-# Phase 2c gate: the handler protocol (spec 067)
+# Phase 2c gate: the handler protocol (spec 901)
 
 Phase 2c was planned to make the handler protocol neutral. Mapped against both renderers, that
-work is better done in phase 3, with MAUI as a second consumer (spec 067 §12). This phase delivers
+work is better done in phase 3, with MAUI as a second consumer (spec 901 §12). This phase delivers
 that analysis and the fix the phase 2b gate asked for. PRs: #5 (the fix, stacked on #4) and #6
 (the analysis, stacked on #5).
 
@@ -52,7 +52,7 @@ row within noise, for example StocksGrid reconcile −1.1% [−3.9, +1.8], skip 
 which isn't a gate metric. The callback still allocates one object and one delegate per
 component, as the closure did, and the climb adds no allocation per ancestor.
 
-## The protocol analysis (PR #6, spec 067 §12)
+## The protocol analysis (PR #6, spec 901 §12)
 
 **Findings:**
 

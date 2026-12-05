@@ -1,7 +1,7 @@
 namespace Microsoft.UI.Reactor.Maui;
 
 /// <summary>
-/// Wraps one key of several chained mappers (spec 071 §4.12.3 deviation 1): a view mapper and the concrete mappers that
+/// Wraps one key of several chained mappers (spec 905 §4.12.3 deviation 1): a view mapper and the concrete mappers that
 /// chain to it each get the wrap, because a concrete mapper caches what it resolved; a mapping pass that runs through two
 /// of them runs the wrap once, the inner one only passing through.
 /// </summary>

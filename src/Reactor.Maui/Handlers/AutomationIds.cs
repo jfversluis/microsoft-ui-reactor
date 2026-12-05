@@ -5,7 +5,7 @@ namespace Microsoft.UI.Reactor.Maui.Handlers;
 
 /// <summary>
 /// MAUI lets an automation id be set once, so Reactor writes a page's or view's at mount only; a changed
-/// declaration is reported once per native (spec 070 §4.16.4 item 4).
+/// declaration is reported once per native (spec 904 §4.16.4 item 4).
 /// </summary>
 internal static class AutomationIds
 {

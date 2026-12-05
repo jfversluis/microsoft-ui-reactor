@@ -11,7 +11,7 @@ using MauiStepper = Microsoft.Maui.Controls.Stepper;
 
 namespace Reactor.Maui.DeviceTests;
 
-// Spec 071 (4d-1): the bridge topology through Reactor's real registries (§2.13 device rows).
+// Spec 905 (4d-1): the bridge topology through Reactor's real registries (§2.13 device rows).
 public static partial class Fixtures
 {
     private static IEnumerable<Fixture> BridgeFixtures() =>

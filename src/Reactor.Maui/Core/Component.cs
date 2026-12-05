@@ -6,7 +6,7 @@ namespace Microsoft.UI.Reactor.Core;
 /// Base class for stateful MAUI components. Hook state lives in a <see cref="RenderContext"/> and is
 /// tracked by call order, so hooks must be called unconditionally and in the same order on every
 /// render. The shared hooks (<c>UseState</c>, <c>UseEffect</c>, …) come from
-/// <see cref="ReactorComponent"/>, the core base shared with WinUI (spec 067 §13); this class narrows
+/// <see cref="ReactorComponent"/>, the core base shared with WinUI (spec 901 §13); this class narrows
 /// <see cref="Render"/> to the MAUI <see cref="Element"/> and adds the MAUI renderer's hooks.
 /// </summary>
 public abstract class Component : ReactorComponent

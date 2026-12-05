@@ -4,7 +4,7 @@ using Microsoft.UI.Reactor.Core.Internal;
 namespace Microsoft.UI.Reactor.Core;
 
 // AI-HINT: The keyed/positional child diff lives in the framework-neutral core
-//   (src/Reactor.Core/Engine/ChildReconciler.cs, spec 067), generic over the element type, the
+//   (src/Reactor.Core/Engine/ChildReconciler.cs, spec 901), generic over the element type, the
 //   native control type and a struct host. This file is WinUI's side: the façade the reconciler,
 //   handlers and tests call, and WinUIChildHost, which answers the engine's questions the way
 //   the WinUI reconciler always has (skip contract, exit transitions, ambient animation).

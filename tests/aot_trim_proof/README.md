@@ -23,7 +23,7 @@ tests/aot_trim_proof/
 ├── RegStaticReadBench/                        ← Phase 2 perf baseline (spec §9)
 │   ├── RegStaticReadBench.csproj
 │   └── Program.cs
-└── Reactor.Navigation.AotSmoke/               ← spec 069 §2.5: the shared navigation model
+└── Reactor.Navigation.AotSmoke/               ← spec 903 §2.5: the shared navigation model
                                                   under Native AOT, on any OS (see its csproj)
 ```
 

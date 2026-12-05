@@ -3,14 +3,14 @@ using Microsoft.UI.Reactor.Hooks;
 
 namespace Microsoft.UI.Reactor.Core;
 
-// AI-HINT: RenderContext itself lives in the framework-neutral core (src/Reactor.Core, spec 067).
+// AI-HINT: RenderContext itself lives in the framework-neutral core (src/Reactor.Core, spec 901).
 //   The hooks below need WinUI (windows, pickers, navigation, theme and accessibility settings,
 //   commands, localization), so they are C# 14 extension members: call sites keep the
 //   `ctx.UseWindow()` / `RenderContext.PickerService` spelling.
 
 /// <summary>
 /// The WinUI hooks on <see cref="RenderContext"/>: windowing, pickers, navigation, theme and
-/// accessibility settings, commands and localization (spec 067).
+/// accessibility settings, commands and localization (spec 901).
 /// </summary>
 public static partial class WinUIHooks
 {
@@ -28,7 +28,7 @@ public static partial class WinUIHooks
         internal Microsoft.UI.Reactor.ReactorWindow? OwningReactorWindow => (ctx.Owner as IContentOwner)?.ReactorWindow;
 
         // Not in the core yet: ObservableTreeTracker marshals through the current thread's
-        // DispatcherQueue, a seam the core doesn't have (spec 067).
+        // DispatcherQueue, a seam the core doesn't have (spec 901).
         /// <summary>
         /// Observes an object and all nested INotifyPropertyChanged values
         /// reachable through its properties. Re-renders when any property

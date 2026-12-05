@@ -17,7 +17,7 @@ public sealed partial class Reconciler
 
     /// <summary>
     /// WinUI's side of a component render through the core's <see cref="ComponentRenderKernel"/>
-    /// (spec 067 §11.2): the validation scope and its <c>Provide</c> transformation, effect timing,
+    /// (spec 901 §11.2): the validation scope and its <c>Provide</c> transformation, effect timing,
     /// and the traces, logs and fallback each path reports. Held in a local and passed by reference,
     /// so what a failure arm records (<see cref="RenderReported"/>, <see cref="RenderedStart"/>) is
     /// visible to the caller afterwards.

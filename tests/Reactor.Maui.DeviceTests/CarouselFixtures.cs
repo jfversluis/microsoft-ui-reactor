@@ -15,7 +15,7 @@ using UIKitView = Android.Views.View;
 
 namespace Reactor.Maui.DeviceTests;
 
-/// <summary>Spec 070 §5 (4c-4): the carousel's controlled position and the indicator, on the platforms.</summary>
+/// <summary>Spec 904 §5 (4c-4): the carousel's controlled position and the indicator, on the platforms.</summary>
 public static partial class Fixtures
 {
     private static IEnumerable<Fixture> CarouselFixtures() =>
@@ -144,7 +144,7 @@ public static partial class Fixtures
             frames.Add($"{now.Shown}:{now.Offset:0}{(now.Moving ? "m" : "")}{(pending ? "p" : "")}");
             landed = now.Shown == 3 && now.Aligned;
             if (!landed) offsets.Add($"{now.Shown}:{now.Offset:0}");
-            // Motion the port doesn't cover with its pending scroll is taken for input (spec 070 §5.4).
+            // Motion the port doesn't cover with its pending scroll is taken for input (spec 904 §5.4).
             if (!landed && now.Moving && !pending) uncovered++;
             var moved = now.Moving || last is not { } l || l.Shown != now.Shown || Math.Abs(l.Offset - now.Offset) > 0.5;
             // A still frame the port doesn't cover with its pending scroll is one the controller counts toward a rest.
@@ -452,7 +452,7 @@ public static partial class Fixtures
         Equal("p0", ShownKey(view), "item 0 shows");
     }
 
-    /// <summary>A fling: nothing reported during the deceleration, the resting item once (spec 070 §5.8, review M9).</summary>
+    /// <summary>A fling: nothing reported during the deceleration, the resting item once (spec 904 §5.8, review M9).</summary>
     private static async Task CarouselFling(FixtureContext c, ElementHandlerRegistry registry)
     {
 #if IOS || MACCATALYST

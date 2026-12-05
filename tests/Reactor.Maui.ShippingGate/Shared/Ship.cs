@@ -3,7 +3,7 @@ using Microsoft.UI.Reactor.Hosting;
 namespace ShipApp;
 
 /// <summary>
-/// The shipping gate's checks (spec 071 §2.14 premise 10): each prints one marker line that run.sh reads from the
+/// The shipping gate's checks (spec 905 §2.14 premise 10): each prints one marker line that run.sh reads from the
 /// app's console, then a final summary line.
 /// </summary>
 public static class Ship

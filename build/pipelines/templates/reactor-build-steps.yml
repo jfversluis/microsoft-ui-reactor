@@ -297,7 +297,7 @@ steps:
       displayName: 'Build Advanced (AnyCPU)'
 
     # ── Build Reactor.Core (AnyCPU) for packing. ──
-    # The framework-neutral core (spec 067) is a direct slnx member, so the slnx build above
+    # The framework-neutral core (spec 901) is a direct slnx member, so the slnx build above
     # produced it for the solution platform only. `dotnet pack` below needs the AnyCPU output.
     # Same shape as the Advanced step above.
     - pwsh: |

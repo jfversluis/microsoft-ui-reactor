@@ -9,7 +9,7 @@ using static Reactor.Maui.DeviceTests.FixtureContext;
 namespace Reactor.Maui.DeviceTests;
 
 /// <summary>
-/// Echo characterization (spec 067 §12.3): what a controlled control reports when Reactor writes
+/// Echo characterization (spec 901 §12.3): what a controlled control reports when Reactor writes
 /// it, when the platform coerces the write, when the user changes it and the app refuses, and after
 /// it is unmounted, on each platform and for both renderers.
 /// </summary>
@@ -110,7 +110,7 @@ public static partial class Fixtures
         var slider = c.ById<ISlider>("slider");
         var stepper = c.ById<IStepper>("stepper");
         var picker = c.ById<IPicker>("picker");
-        // The control shows the coerced value and nothing is reported, as on WinUI (spec 067 §14):
+        // The control shows the coerced value and nothing is reported, as on WinUI (spec 901 §14):
         // the app's state keeps the value it declared. Re-rendering it neither loops nor reports.
         for (var phase = 1; phase <= 2; phase++)
         {
@@ -221,7 +221,7 @@ public static partial class Fixtures
     }
 
     // A page the app removes is unmounted before the platform pops it, so its Disappearing is not
-    // reported; a page that is covered while still declared reports it (spec 067 §14).
+    // reported; a page that is covered while still declared reports it (spec 901 §14).
     private static async Task PageRemovedByTheApp(FixtureContext c)
     {
         var log = new List<string>();

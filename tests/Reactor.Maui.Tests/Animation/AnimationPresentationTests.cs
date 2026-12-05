@@ -5,7 +5,7 @@ using static Microsoft.UI.Reactor.Maui.Factories;
 
 namespace Microsoft.UI.Reactor.Maui.Tests.Animation;
 
-/// <summary>Spec 071 §3.7, headless: direct presentation (§3.4.4), rebinds (§3.4.6) and batches (§3.4.8).</summary>
+/// <summary>Spec 905 §3.7, headless: direct presentation (§3.4.4), rebinds (§3.4.6) and batches (§3.4.8).</summary>
 [Collection(nameof(AnimationState))]
 public sealed class AnimationPresentationTests
 {

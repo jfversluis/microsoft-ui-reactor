@@ -139,7 +139,7 @@ public sealed class ApiIndexGeneratorTests
         Assert.Contains("SetPosition(double x, double y)", block);
     }
 
-    // Spec 067 moved RenderContext into the neutral core and made WinUI's hooks C# 14 extension
+    // Spec 901 moved RenderContext into the neutral core and made WinUI's hooks C# 14 extension
     // members of it. Its block keeps listing both, and types that moved keep their blocks.
     [Fact]
     public void PublicTypes_ListMovedCoreTypes_AndExtensionMembersOnTheirReceiver()
@@ -159,7 +159,7 @@ public sealed class ApiIndexGeneratorTests
         Assert.DoesNotContain(hooks, l => l.Contains(".Pick", StringComparison.Ordinal));
     }
 
-    // Spec 067 moved Key to ReactorElement in the neutral core, which is not indexed on its own.
+    // Spec 901 moved Key to ReactorElement in the neutral core, which is not indexed on its own.
     // Element must keep listing it, and a type further down must not repeat it.
     [Fact]
     public void PublicTypes_ListNeutralCoreProperties_OnTheTypeThatInheritsThem()

@@ -18,7 +18,7 @@ using Shapes = Microsoft.Maui.Controls.Shapes;
 
 namespace Microsoft.UI.Reactor.Maui.Tests;
 
-/// <summary>Spec 070 §4 (4c-3a): brushes, shapes, containers and image sources, beyond the property matrix.</summary>
+/// <summary>Spec 904 §4 (4c-3a): brushes, shapes, containers and image sources, beyond the property matrix.</summary>
 public class VisualsTests
 {
     private static TestHost Host(bool direct = false) => new(direct ? DirectHandlers.CreateRegistry() : MauiHandlers.CreateRegistry());
@@ -678,7 +678,7 @@ public class VisualsTests
     }
 }
 
-/// <summary>Path markup MAUI rejects (spec 070 §4.3); a collection of its own, since the warnings are process-wide.</summary>
+/// <summary>Path markup MAUI rejects (spec 904 §4.3); a collection of its own, since the warnings are process-wide.</summary>
 [Collection("PathDataWarnings")]
 public class PathDataWarningTests
 {

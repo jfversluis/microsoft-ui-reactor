@@ -5,7 +5,7 @@ namespace Microsoft.UI.Reactor.Maui.Handlers;
 /// it (a <c>NavigationPage</c>'s or a Shell section's), so each manages only the modals it pushed,
 /// pops only one that is on top, and, once its element unmounts, dismisses its modals through the
 /// window it presented them in, top down while they are on top; a modal covered by another stack's
-/// modal goes when that one is dismissed (spec 065 §6, spec 069 §4.7).
+/// modal goes when that one is dismissed (spec 065 §6, spec 903 §4.7).
 /// </summary>
 internal sealed class OwnedModals
 {

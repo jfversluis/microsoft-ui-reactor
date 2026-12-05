@@ -1,4 +1,4 @@
-# Phase 4c-3b gate: control and layout audit, FlyoutPage split mode, toolbar items (spec 070 §4.14–§4.15)
+# Phase 4c-3b gate: control and layout audit, FlyoutPage split mode, toolbar items (spec 904 §4.14–§4.15)
 
 This phase finishes the §1 audit for every control and layout property. It fixes a flyout that never
 loaded on Mac Catalyst and iPad, and toolbar items that ran another item's action. PR #19, stacked on
@@ -38,7 +38,7 @@ loaded on Mac Catalyst and iPad, and toolbar items that ran another item's actio
   - on Android, a cleared progress-bar colour stayed drawn. Reactor restores the bar's own or the
     theme's colour on its own bars only (tracked by an ownership record), so app progress bars and
     implicit `ProgressBar` styles are untouched.
-- **Docs:** spec 070 §4.14 and §4.15 (as built, deviations), spec 068 rows (no ✅ with pending keys;
+- **Docs:** spec 904 §4.14 and §4.15 (as built, deviations), spec 902 rows (no ✅ with pending keys;
   unmodelled properties say no port needs them), spec 065, the README and the CHANGELOG (under
   Fixed).
 
@@ -83,7 +83,7 @@ There were no highs in the first round; security and the cross-check were clean.
   - the flyout's split guard in the re-apply path was untested and duplicated;
   - the split-rotation fixture passed without a mode change;
   - the date picker's equal-render check couldn't fail;
-  - docs: CHANGELOG buckets, README, spec 068 cells.
+  - docs: CHANGELOG buckets, README, spec 902 cells.
 - **High in verification, fixed:** gpt-6.1-sol reproduced that the first scoping fix, a
   `ReactorProgressBar` subclass, broke apps' implicit `ProgressBar` styles. An ownership record
   replaced the subclass.

@@ -48,7 +48,7 @@ internal static class ChildListExtensions
 }
 
 /// <summary>
-/// Everything the framework-neutral child reconciler (spec 067) needs from a renderer: mounting,
+/// Everything the framework-neutral child reconciler (spec 901) needs from a renderer: mounting,
 /// updating and unmounting children, and the renderer's skip, transition and animation policy.
 /// Implemented by a <c>struct</c> and passed through a generic constraint, so the JIT specializes
 /// the reconciler for each renderer and these calls are direct, not interface dispatch.

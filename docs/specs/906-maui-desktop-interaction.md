@@ -1,13 +1,13 @@
-# Spec 072: MAUI desktop interaction (phase 4e)
+# Spec 906: MAUI desktop interaction (phase 4e)
 
-Phase 4e gives Reactor's MAUI renderer the interaction features spec 068 lists for it: pinch, pointer (hover, press,
+Phase 4e gives Reactor's MAUI renderer the interaction features spec 902 lists for it: pinch, pointer (hover, press,
 move), drag and drop, context menus, the menu bar on desktop, tooltips, keyboard accelerators and keyboard navigation,
-and it converges `OnPan` with WinUI's gesture records (spec 071 §4.9 decision 9). It stacks on 4d-3 (spec 071 §4), whose
+and it converges `OnPan` with WinUI's gesture records (spec 905 §4.9 decision 9). It stacks on 4d-3 (spec 905 §4), whose
 gated head is `cb43959d`.
 
-**Why a new spec.** Spec 071 is the look spec: themes, styles, fonts, animations, direction and accessibility inclusion.
+**Why a new spec.** Spec 905 is the look spec: themes, styles, fonts, animations, direction and accessibility inclusion.
 4e adds no look property and shares none of 071's machinery except its interaction rules (bridges, eligibility, ghosts,
-RTL, inclusion), which this spec cites. Its structure follows spec 071 §4.
+RTL, inclusion), which this spec cites. Its structure follows spec 905 §4.
 
 **Status: 4e-1 built (§3.8, as built); 4e-2 not built.** Earlier: revision 1, characterized on four devices (§2). Revision 0 (`ec42a2ff`) was reviewed by both
 families (Claude and gpt-6.1-sol, both "revise"); the orchestrator's decisions R1–R11 are final and are applied here.
@@ -37,13 +37,13 @@ at Reactor `cb43959d` and MAUI 11.0.0 `4e6582f7397a5736bc85984228c549d09a85a1de`
 
 ### 1.1 Scope
 
-From spec 068's inventory (the Interaction rows, and the two ⛔ rows that point at 4e):
+From spec 902's inventory (the Interaction rows, and the two ⛔ rows that point at 4e):
 
-| Item | Spec 068 row | WinUI counterpart | Sub-phase |
+| Item | Spec 902 row | WinUI counterpart | Sub-phase |
 |---|---|---|---|
 | Pinch | ⬜ 4e | `.OnPinch(onChanged, onEnded, onBegan, onCancelled, withInertia)` | 4e-1 |
 | Pointer: hover, press, move | ⬜ 4e | `.OnPointerPressed/Moved/Released/Entered/Exited` | 4e-1 |
-| `OnPan` with WinUI's records | — (spec 071 §4.9 decision 9) | `.OnPan(onChanged, …, minimumDistance, axis, withInertia)` | 4e-1 |
+| `OnPan` with WinUI's records | — (spec 905 §4.9 decision 9) | `.OnPan(onChanged, …, minimumDistance, axis, withInertia)` | 4e-1 |
 | Drag and drop | ⬜ 4e | `.OnDragStart`, `.OnDrop`, `.OnDragEnter`, `.OnDragOver`, `.OnDragLeave`, `.DraggableWhen` | 4e-1 |
 | ContextFlyout (context menus) | ⬜ 4e | `.WithContextFlyout(MenuItems(…))` | 4e-2 |
 | MenuBar (desktop) | ⬜ 4e | `MenuBar(Menu(…), …)` | 4e-2 (Mac Catalyst and iPad; Windows in 4g) |
@@ -52,14 +52,14 @@ From spec 068's inventory (the Interaction rows, and the two ⛔ rows that point
 | Keyboard navigation (`TabIndex`, `IsTabStop`) | ⬜ 4e | `.TabIndex(int)`, `.IsTabStop(bool)` | 4e-2 |
 | VisualStateManager's `PointerOver` and `AcceptDrop` | ⛔ (row 102: "pointer events (4e)", "drag and drop (4e)") | — | 4e-1 provides the events |
 
-**Ports** (from the `maui-samples` 11.0 sources; BaristaNotes and eShop are counted before the gate, as in spec 071 §3.1):
+**Ports** (from the `maui-samples` 11.0 sources; BaristaNotes and eShop are counted before the gate, as in spec 905 §3.1):
 
 | Port | Uses |
 |---|---|
 | PointOfSale | a `DragGestureRecognizer` on product cards carrying the product in `Data.Properties`, a custom preview image, `DropCompleted`; a `DropGestureRecognizer` on the cart with an `AcceptDrop` visual state and, on Apple, `PlatformArgs.SetDropProposal(Copy)` (`HomePage.xaml` 40, 185; `HomePage.xaml.cs` 77–133; `OrderCartView.xaml` 9); a `MenuFlyout` context flyout on each card (`HomePage.xaml` 58–63); `MenuBarItems` with an item carrying two accelerators, `Cmd,Shift+A` and `Ctrl+A`, and a font icon (`HomePage.xaml` 6–20); `ToolTipProperties.Text` on the Shell's radio buttons (`AppShell.xaml` 90–117); `PointerOver` visual states |
 | WeatherTwentyOne | `MenuBarItems` (File, Locations, View) with `MenuFlyout` items (`HomePage.xaml` 16–27) |
 | DeveloperBalance | `IsTabStop` on WinUI's own `contentPanel` in a Windows handler customization (`MauiProgram.cs` 33): native WinUI, not MAUI's API (4g) |
-| WordPuzzle, DeveloperBalance, PointOfSale | `PointerOver` in the template's `Styles.xaml` button states: Controls views keep their own visual states (spec 068 row 102) |
+| WordPuzzle, DeveloperBalance, PointOfSale | `PointerOver` in the template's `Styles.xaml` button states: Controls views keep their own visual states (spec 902 row 102) |
 
 ### 1.2 Two sub-phases
 
@@ -79,7 +79,7 @@ only change that touches WinUI's assembly, so decision 2 proposes landing 4e-1 f
 
 ### 1.3 WinUI names
 
-Spec 068 §1's rule: where WinUI Reactor has the feature, the MAUI API takes its name and shape; a MAUI-side name or shape
+Spec 902 §1's rule: where WinUI Reactor has the feature, the MAUI API takes its name and shape; a MAUI-side name or shape
 needs a reason here.
 
 | Feature | WinUI Reactor | MAUI renderer (proposed) | Why it differs |
@@ -97,7 +97,7 @@ needs a reason here.
 
 ### 1.4 Principles
 
-These carry over from spec 071 §1.4:
+These carry over from spec 905 §1.4:
 - Characterize on devices first.
 - Never guess provenance across deferred notifications.
 - Prefer reporting over swallowing.
@@ -114,7 +114,7 @@ result below says which one produced it.
 
 ## 2. Characterization (device, `DesktopCharacterization.cs`, `DesktopPlatform.cs`)
 
-**Setup.** As spec 071 §4.1:
+**Setup.** As spec 905 §4.1:
 
 - **Baselines.** Plain MAUI 11.0.0 first (Controls views shown without Reactor), then Reactor's direct registry where the
   question is how MAUI's mechanisms reach a direct view. Where Reactor has no API yet, a prototype in the fixture assembly
@@ -137,7 +137,7 @@ The fixtures log what they measure and assert only that each instrument works. L
 | **adb** (Android) | `run.sh` answers `REACTOR-TAP`, `-HOLD`, `-KEY`, `-KEYCOMBO`, `-DND` (`input draganddrop`), `-MOUSE` (`input mouse motionevent`) and the existing `-GESTURE` | real input injected by the system | a tap reports `Pressed@120,60` (I2) |
 | **In-process dispatch** (Android) | `MotionEvent`s dispatched to the decor view: mouse-source hover moves (`dispatchGenericMotionEvent`), mouse clicks with a button state, two-finger pinches | the view system's own dispatch and detectors (ScaleGestureDetector, hover enter and exit synthesis); not the input pipeline | a hover path reports `Entered`, then `Exited` outside (I2) |
 | **AppKit events in process** (Mac Catalyst) | `NSEvent`s sent through `-[NSApplication sendEvent:]`. Mouse events built with `+[NSEvent mouseEventWithType:…]`; key events built as Quartz events (`CGEventCreateKeyboardEvent`, `+[NSEvent eventWithCGEvent:]`), each modifier pressed and released as its own key. Menus driven through `-[NSMenu performActionForItemAtIndex:]`, the action a click performs | AppKit's and UIKit's dispatch of an event; not the window server (the cursor never moves: this Mac is shared, and posting window-server events needs an Accessibility permission this process doesn't have, `CGPreflightPostEventAccess` false) | an injected click on a Controls `Button` raises `Clicked` once (I2) |
-| **Dispatch-only recognizer driver** (Apple) | MAUI's attached UIKit recognizers driven through `setState:` (spec 071 §4.1) | that a recognizer's callback reaches the element; **no position, distance or touch count** | — (labelled wherever used) |
+| **Dispatch-only recognizer driver** (Apple) | MAUI's attached UIKit recognizers driven through `setState:` (spec 905 §4.1) | that a recognizer's callback reaches the element; **no position, distance or touch count** | — (labelled wherever used) |
 
 What the drivers can't do, measured rather than assumed:
 - **Mac Catalyst has no driver for UIKit gesture recognizers.** Injected clicks reach `UIControl` tracking (a button's
@@ -306,7 +306,7 @@ Ctrl+Shift+J, G and Ctrl+K do nothing; typing into an entry works.
 ### 2.2 What the measurements establish
 
 - **Gesture recognizers exist only on Controls views**, MAUI attaches them to the outer native, and a direct view needs
-  either a Controls view (spec 071 GS1) or recognizers of Reactor's own, which work on its native ⟨I1⟩.
+  either a Controls view (spec 905 GS1) or recognizers of Reactor's own, which work on its native ⟨I1⟩.
 - **Tooltips and context flyouts are core interfaces**: any `IView` implementing `IToolTipElement` or
   `IContextFlyoutElement` gets MAUI's mapping, a direct view included ⟨I1⟩. Context menus exist on Mac Catalyst only;
   iOS, iPadOS and Android show nothing ⟨I5⟩ (Android's `MenuFlyoutHandler` throws `NotImplementedException`).
@@ -353,7 +353,7 @@ move. Five types reference only `System` and move into `Microsoft.UI.Reactor.Cor
 - `DragOperations` and `DragEndContext` (`Input/DragOperations.cs`);
 - `DragOperationNegotiation` (`Input/DragConfigs.cs` 65–80).
 
-**How WinUI stays compatible** (spec 071 §3.2's procedure):
+**How WinUI stays compatible** (spec 905 §3.2's procedure):
 
 - **Type forwards:** five `TypeForwardedTo` entries in `src/Reactor/TypeForwards.cs`. The `// <snippet:gesture-phases>`
   region moves with `GesturePhase`; the template that extracts it (`focus-and-input-internals.md.dt` 175) changes only
@@ -372,7 +372,7 @@ move. Five types reference only `System` and move into `Microsoft.UI.Reactor.Cor
 different assemblies: source compatible, **not binary interchangeable**. A library compiled against one renderer doesn't
 run against the other; a library that serves both is built twice (multi-targeted or linked source). The README says so.
 
-**What MAUI declares** under WinUI's full names (spec 067 §13.1: an app references one renderer, so the names never meet),
+**What MAUI declares** under WinUI's full names (spec 901 §13.1: an app references one renderer, so the names never meet),
 in `src/Reactor.Maui/Input/`: `PanGesture`, `PinchGesture` (with `Microsoft.Maui.Graphics.Point`), `PanGestureConfig`,
 `PinchGestureConfig`, `DragData`, `DragSourceConfig`, `DropTargetConfig`, `DragTargetArgs`. Code written against these
 names compiles for either renderer as long as it uses the members both have (§3.2).
@@ -498,8 +498,8 @@ MAUI-side difference; ambiguity never ships.
 #### 3.3.1 Pointer
 
 - **PT1. Controls views.** Any pointer modifier adds one `PointerGestureRecognizer` to the Controls view (added once,
-  removed when all five clear, the callback read from the live element, spec 071 GS3). On the direct registry a pointer
-  modifier makes the view a Controls view, like tap, swipe and pan (spec 071 GS1, decision 8) ⟨I1⟩.
+  removed when all five clear, the callback read from the live element, spec 905 GS3). On the direct registry a pointer
+  modifier makes the view a Controls view, like tap, swipe and pan (spec 905 GS1, decision 8) ⟨I1⟩.
 - **PT2. Buttons.** The recognizer's mask is primary and secondary, so `OnPointerPressed` sees both buttons as on WinUI;
   `PointerEventArgs.Button` says which. On Mac Catalyst a secondary mask adds MAUI's `FakeRightClickPointerInteraction`
   and its recognizers, which MAUI never removes ⟨I1⟩: Reactor removes them when it removes the recognizer. How the
@@ -509,7 +509,7 @@ MAUI-side difference; ambiguity never ships.
   more on iOS, and `Moved` past the bounds then `Released` on Android; with a tap recognizer the order is `Pressed,
   Released, Tapped` on iOS and `Pressed, Tapped, Released` on Android. Reactor doesn't normalize them (decision 7).
 - **PT4. Positions are MAUI's** `GetPosition(relativeTo)`; the sender is the Controls view, so `e.GetPosition((Element)s)`
-  is view-local. Physical under RTL (spec 071 FD9).
+  is view-local. Physical under RTL (spec 905 FD9).
 - **PT5. Sequences are owned** (§3.3.5): a press sequence (`Pressed` → `Moved`* → `Released` or `Exited`) and a hover
   sequence (`Entered` → `Moved`* → `Exited`) belong to the epoch they started in; their later events are dropped after
   a change of owner, until the next `Pressed` or `Entered`.
@@ -578,7 +578,7 @@ as the source.
   `Translation = last`, `Delta` zero, the final native position and velocity (lines 547–558); `Canceled` raises
   `onCancelled` with the last values; neither unless `onBegan` fired; then the state resets (lines 581–585).
   `IsInertial` is always false (decision 6).
-- **PN7. Physical** under RTL (spec 071 FD9). **Owned** (§3.3.5).
+- **PN7. Physical** under RTL (spec 905 FD9). **Owned** (§3.3.5).
 
 #### 3.3.4 Drag and drop
 
@@ -645,7 +645,7 @@ as the source.
     drops the session's references (payload, view, owner); **then**, and only if the source's owner is still current
     (mounted, same epoch), calls `onEnd` with the committed operation, or `(None, cancelled)` without a committed drop.
     Native cleanup never waits for, or depends on, a user callback; a callback's exception is reported after the cleanup
-    (spec 071 §3.4.7).
+    (spec 905 §3.4.7).
 - **DD7. Positions** are target-local (`GetPosition(target)`), physical under RTL.
 - **DD8. Not modelled:** WinUI's `Modifiers` and `UIOverride`, the platform preview image (PointOfSale sets one, §6 question 4),
   files, bitmaps, HTML, RTF, URIs and drags between apps.
@@ -666,7 +666,7 @@ as the source.
   arrives is refused (no callback, no commit, `Handled` set): a drop can't land on the item the cell now shows.
 - **OW4. The lease ignores epochs.** DD5 keeps a native safe whatever its owner does.
 
-#### 3.3.6 Interactions with spec 071's machinery
+#### 3.3.6 Interactions with spec 905's machinery
 
 - **Bridges and eligibility.** The 4e-1 modifiers join `NeedsControls` (`ViewElement.cs` 115–119), like tap, swipe and pan.
   A Controls view replacing a direct one gets its recognizers on its own native; nothing is carried across; the epoch
@@ -675,10 +675,10 @@ as the source.
   never touch them.
 - **Animations and ghosts.** Exit start increments the epoch, which retires the view's sequences and refuses its drops;
   its recognizers stay attached (the native is MAUI's until cleanup) and raise nothing. A leased source that exits: DD5.
-- **RTL.** Positions, translations, pinch centres and drop positions are physical (spec 071 FD9).
+- **RTL.** Positions, translations, pinch centres and drop positions are physical (spec 905 FD9).
 - **Inclusion.** MAUI's iOS gesture manager gives a view with a tap or long-press recognizer the button trait (and groups
   a layout's children) for accessibility (`GesturePlatformManager.iOS.cs` 769–800); pointer, pinch, pan, drag and drop
-  recognizers don't. Gate premise 6 checks that no 4e-1 recognizer changes a view's inclusion (spec 071 AX5).
+  recognizers don't. Gate premise 6 checks that no 4e-1 recognizer changes a view's inclusion (spec 905 AX5).
 - **Android focusability.** MAUI makes a view focusable for a tap or long-press recognizer and never restores it when the
   recognizer is removed ⟨I1⟩. Reactor records the native's focusability before adding its first recognizer and writes it
   back when it removes the last (4e-2's Tab order relies on it).
@@ -689,8 +689,8 @@ Each case asserts a **native outcome** (what real input does, what the platform 
 
 | Case | Native outcome asserted |
 |---|---|
-| Inherited disabled through a mixed bridge (a disabled direct layout, a Controls child with pointer, pan and a drag source; spec 071 §2.8) | real input raises no event and starts no drag session; the native reads disabled (iOS `UserInteractionEnabled` or the control's `Enabled`, Android `Enabled`); re-enabled, the same input works (positive control) |
-| `InputTransparent` (spec 071 §2.11.2) on the view, then on its direct parent | a real tap reaches the view beneath (its own recognizer fires); the transparent view's recognizers raise nothing |
+| Inherited disabled through a mixed bridge (a disabled direct layout, a Controls child with pointer, pan and a drag source; spec 905 §2.8) | real input raises no event and starts no drag session; the native reads disabled (iOS `UserInteractionEnabled` or the control's `Enabled`, Android `Enabled`); re-enabled, the same input works (positive control) |
+| `InputTransparent` (spec 905 §2.11.2) on the view, then on its direct parent | a real tap reaches the view beneath (its own recognizer fires); the transparent view's recognizers raise nothing |
 | Direct ↔ Controls replacement while mounted (a modifier that forces Controls added, then removed) | the recognizers are on the new native and none is left on the old (the natives' recognizer and interaction lists, I1's reader); an open sequence is retired (OW2) |
 | Animated transforms (4d-2 `.Animate`, a translation and a scale mid-tween) | a real tap at the presented centre reports the view-local centre (within 2 units); a pan's positions follow the presented frame |
 | Ghosts (an exit transition) | real input on the ghost's presented frame raises nothing; a drag can't start on it; a drop on it is refused natively |
@@ -700,7 +700,7 @@ Each case asserts a **native outcome** (what real input does, what the platform 
 
 | | Controls registry | Direct registry |
 |---|---|---|
-| Pointer, pinch, pan, drag, drop | MAUI's recognizers on the view | a Controls view replaces the direct one (spec 071 GS1, unchanged); its recognizers as on the Controls registry |
+| Pointer, pinch, pan, drag, drop | MAUI's recognizers on the view | a Controls view replaces the direct one (spec 905 GS1, unchanged); its recognizers as on the Controls registry |
 | Values (pinch, pan) | Reactor's computation over MAUI's events and the native recognizer | the same |
 | Epochs (§3.3.5) | per node, as above | the same; the replacement itself changes the epoch |
 | Leases (DD5) | the Controls view's disconnect policy | the replacing Controls view's |
@@ -713,7 +713,7 @@ Each case asserts a **native outcome** (what real input does, what the platform 
   `Pinch`, `Pan`, `DragSource`, `DropTarget`. The floor rises from 48 to 57.
 - **Inventory** (`LookInventoryTests`' `NotLook`): the nine under "an event", beside `OnTap`, `TapCount`, `OnSwipe` and
   `OnPan`.
-- **Spec 068:** Pinch and pointer, drag and drop become ✅ (with the Mac's manual evidence, §3.7); row 102's `PointerOver`
+- **Spec 902:** Pinch and pointer, drag and drop become ✅ (with the Mac's manual evidence, §3.7); row 102's `PointerOver`
   and `AcceptDrop` cite 4e-1.
 
 ### 3.6 Tests
@@ -758,7 +758,7 @@ pinch scale, pan location and velocity, and Android's `MotionEvent`s come from a
 | Ghosts | an exiting view's pointer, pinch, pan and drop callbacks never run after exit start (positive control: before it); a leased source that exits is disconnected only after both claims end | no exit gate; disconnect at the first claim |
 | Focusability (§3.3.6) | the Android port's `Focusable` restored after the last tap recognizer is removed | leave MAUI's value |
 | Census | the nine keys claimed; floor 57 | drop a claim |
-| Names (a compile test with MAUI's and the package's implicit usings) | `PanGesture`, `PinchGesture`, `GesturePhase`, `PanAxis`, `DragData`, `DragOperations`, `DragTargetArgs` and the modifiers resolve without CS0104 beside `Microsoft.Maui.Controls` (the package imports `Microsoft.UI.Reactor.Input` globally), as spec 071 §3.12.5 checked the animation aliases | a type named like a Controls type |
+| Names (a compile test with MAUI's and the package's implicit usings) | `PanGesture`, `PinchGesture`, `GesturePhase`, `PanAxis`, `DragData`, `DragOperations`, `DragTargetArgs` and the modifiers resolve without CS0104 beside `Microsoft.Maui.Controls` (the package imports `Microsoft.UI.Reactor.Input` globally), as spec 905 §3.12.5 checked the animation aliases | a type named like a Controls type |
 
 **Compatibility.** The API index regenerated before and after the move is byte-identical. A consumer precompiled against
 the pre-move `Reactor.dll` (gesture phases, pan axes, drag operations, negotiation, end contexts) runs unchanged, and
@@ -798,18 +798,18 @@ Hard premises, characterized first in the implementation. If one fails on a devi
 5. **The type move**: the API index byte-identical; the precompiled consumer; the linked-source consumer against both
    renderers; WinUI CI green; `git diff cb43959d -- src/Reactor src/Reactor.Core` shows only the five types' move, their
    forwards and the snippet's path.
-6. **Inclusion unchanged**: spec 071's `Inclusion_Readback` passes with a 4e-1 recognizer on every view it exercises.
+6. **Inclusion unchanged**: spec 905's `Inclusion_Readback` passes with a 4e-1 recognizer on every view it exercises.
 7. **The integration matrix** on the iPhone, the iPad and Android.
 8. **Performance**: the unanimated tree within tolerance of the 4d-3 head (`cb43959d`) on every metric, both registries
-   (spec 071 §2.14 premise 6); a list of 200 rows each with a pointer and a drag source mounts within tolerance of the
+   (spec 905 §2.14 premise 6); a list of 200 rows each with a pointer and a drag source mounts within tolerance of the
    same list with `OnTap`; a recycled list scrolled under a pan allocates no session state per rebind beyond the epoch.
 9. **PENDING-MANUAL, never a pass:** Mac Catalyst's real pointer (hover, a primary click on a recognizer, a drag, a
    trackpad pinch) and the iPad's pointer hover, checked by a person and recorded with the gate report; until then the
-   spec 068 rows say so.
+   spec 902 rows say so.
 
 Then: full device suites on all four devices; Release builds of `Reactor.Maui.slnx` and `Reactor.slnx` with no warnings;
-the mutants of §3.6, headless and on a device; the census; the shipping gate (spec 071 §2.14 premise 10) with a pointer,
-a pan and a drag source in the consumer; spec 068's rows; the README (one renderer per compilation, §3.1; velocity's
+the mutants of §3.6, headless and on a device; the census; the shipping gate (spec 905 §2.14 premise 10) with a pointer,
+a pan and a drag source in the consumer; spec 902's rows; the README (one renderer per compilation, §3.1; velocity's
 unit, PN5).
 
 ### 3.8 As built
@@ -834,7 +834,7 @@ the snippet's path (gate premise 5).
 | `588f66ab` | Device fixtures: Android's scroll-view arbitration pinned (a pinch along the scroll axis is the scroll view's) |
 | `4cc944ee` | The interaction bench's hand-built MAUI arm (Reactor's share of the rows' cost, §3.8.7) |
 | `a68cccb4` | The gesture pass allocates nothing for a view without gestures (the paired bench's UpdateOne regression, §3.8.7) |
-| `d1f0d74b` | This section's first version; spec 068 |
+| `d1f0d74b` | This section's first version; spec 902 |
 | `83a126a6` | Per-row state without closures: static callbacks reading MAUI's sender, closure-free adds outside a dispatch, the tap and swipe state only where used, the tap count written only on a change; the allocation test |
 | `c67fa9a4`, `8a22acf7`, `063a7607`, `d868340b`, `37291614` | Device fixture oracles: the Apple pan against MAUI's own steps, the mid-tween tween slowed, the iPad's late first tap drained |
 | `04ab71a9` | The interaction bench gated against the hand-built MAUI arm on both registries; element records measured apart |
@@ -1021,7 +1021,7 @@ didn't start because the driver was asked for iOS 27.2 on the 27.0 simulator.)
 
 #### 3.8.7 Performance, compatibility and the shipping gate
 
-**The unanimated tree** (premise 8, spec 071 §2.14 premise 6; `paired.py` against `~/.cache/wt-4d3` at `cb43959d`, rule 1,
+**The unanimated tree** (premise 8, spec 905 §2.14 premise 6; `paired.py` against `~/.cache/wt-4d3` at `cb43959d`, rule 1,
 two runs combined): **passes** on both platforms, at `a68cccb4`. Mac Catalyst: both runs pass every one of the 24 metrics (candidate,
 baseline against baseline, and the injected positive control failing adequately on every reachable metric); the
 closest is Reverse/controls/layout +2.2% (T 4.8%). Android emulator-5560: run 1 passes all 24; run 2's candidate passes
@@ -1173,7 +1173,7 @@ a Reactor assembly in all seven builds.
 ### 4.2 API
 
 ```csharp
-// Records under WinUI's full names (Element.cs 2945–2986, 6101; spec 067 §13.1), with MAUI's types. Slot values.
+// Records under WinUI's full names (Element.cs 2945–2986, 6101; spec 901 §13.1), with MAUI's types. Slot values.
 namespace Microsoft.UI.Reactor.Core;
 public record MenuBarItemData(string Title, MenuFlyoutItemBase[] Items) { public bool IsEnabled { get; init; } = true; }
 public abstract record MenuFlyoutItemBase;
@@ -1325,13 +1325,13 @@ take `VirtualKey`), nor do toggle and radio items.
 - **KN7. RTL.** The order is logical (WinUI's): `TabIndex`, then tree order, whatever the direction. The platform's own
   order under RTL is a gate premise (§7.6 question 4).
 
-#### 4.3.6 Interactions with spec 071's machinery
+#### 4.3.6 Interactions with spec 905's machinery
 
 - **Bridges and eligibility.** None of the 4e-2 modifiers joins `NeedsControls`. A direct view replaced by a Controls view
   (another modifier's eligibility) gets its tooltip, context flyout and order on the new native in the same pass.
 - **The look patch.** None is a look property ("interaction", §4.5).
 - **Animations and ghosts.** At exit start a view's context interaction and tooltip are removed and it leaves the order
-  (isolation, spec 071 §3.4.5).
+  (isolation, spec 905 §3.4.5).
 - **RTL.** KN7; menus and tooltips are the system's.
 - **Inclusion.** A tooltip is exposed by the platforms as accessibility help on some of them; AX5's layers don't read it.
   Gate premise 6 checks that a tooltip doesn't change a view's inclusion. Android's `IsTabStop(false)` leaves
@@ -1353,7 +1353,7 @@ take `VirtualKey`), nor do toggle and radio items.
   `IsTabStop` (covered by `TabOrderTests`, named with mutation evidence). The floor rises to 61.
 - **Element census:** `PageElement.MenuBar` (a structure case in `StructureAuditTests`).
 - **Inventory:** the four keys under a new class, "interaction".
-- **Spec 068:** context menus and MenuBar, tooltips, accelerators and keyboard navigation become ✅, each with its
+- **Spec 902:** context menus and MenuBar, tooltips, accelerators and keyboard navigation become ✅, each with its
   platforms.
 
 ### 4.6 Tests
@@ -1395,20 +1395,20 @@ take `VirtualKey`), nor do toggle and radio items.
    hand once.
 5. **Tab order**: `TabOrder` on the iPad, Android and Mac Catalyst, both registries; under RTL on each (the platform's own
    order recorded first).
-6. **Inclusion unchanged**: spec 071's `Inclusion_Readback` with a tooltip, a context flyout and a Tab order on its views.
+6. **Inclusion unchanged**: spec 905's `Inclusion_Readback` with a tooltip, a context flyout and a Tab order on its views.
 7. **Performance**: the unanimated tree within tolerance of the 4e-1 head; a page whose 200 entries all declare
    `TabIndex`, re-ordered by a render: the chain's writes bounded by the views whose neighbours changed.
 8. **WinUI unchanged**: no file under `src/Reactor` or `src/Reactor.Core` changes in 4e-2.
 
 Then: full device suites; Release builds without warnings; the mutants; the census; the shipping gate with a context
-flyout, a menu bar and a Tab order; spec 068's rows; the README.
+flyout, a menu bar and a Tab order; spec 902's rows; the README.
 
 ## 5. Decisions
 
 Decisions 1–3, 6, 8 and 11 stood in the review of revision 0. The rest are decided by R1–R11 as below; 4e-2's (10, 12,
 14, 15) move to the §7 addendum and are not final for 4e-2's code.
 
-1. **A new spec, 072**, rather than spec 071 §5: 4e is interaction, not look, and shares only 071's rules.
+1. **A new spec, 906**, rather than spec 905 §5: 4e is interaction, not look, and shares only 905's rules.
 2. **Two sub-phases** (§1.2), 4e-1 first because it carries the only WinUI-touching change; 4e-2 is designed in the §7
    addendum and reviewed again before its code. 4e-1 depends on none of it.
 3. **The type move** (§3.1): `GesturePhase`, `PanAxis`, `DragOperations`, `DragEndContext` and
@@ -1425,7 +1425,7 @@ Decisions 1–3, 6, 8 and 11 stood in the review of revision 0. The rest are dec
 6. **`withInertia` accepted and ignored**; `IsInertial` always false.
 7. **Pointer semantics are MAUI's, documented** (PT3); primary and secondary buttons; the Mac's leftover right-click
    interaction removed with the recognizer (PT2). The secondary button beside a context flyout is 4e-2's (§7.4).
-8. **4e-1's recognizers stay Controls-only** on the direct registry (spec 071 GS1).
+8. **4e-1's recognizers stay Controls-only** on the direct registry (spec 905 GS1).
 9. **A native-session lease (R3)** keeps a drag source's handler connected through every recursive disconnect until its
    session's single terminal, through MAUI's own `Manual` disconnect policy (DD5, DD6).
 10. **Ownership epochs (R4)** retire continuous gestures and drags across rebinds, replacements, unmounts and exits; a
@@ -1450,7 +1450,7 @@ Decisions 1–3, 6, 8 and 11 stood in the review of revision 0. The rest are dec
    `DragSourceConfig.Preview` with MAUI's image type, or out of scope?
 5. **Unreported drag terminations** (DD6): a termination MAUI never reports leaks the source's handler until the app ends
    (no release backstop); the first implementation step records which terminations, if any, are unreported.
-6. **The Disabled variant and pointer states** (spec 071 §2.16): whether `ElementStyles` gains a pointer-over variant now
+6. **The Disabled variant and pointer states** (spec 905 §2.16): whether `ElementStyles` gains a pointer-over variant now
    that pointer events exist.
 7. **WinUI follow-up:** `PanGesture.Velocity`'s documentation says "per second" while WinUI passes DIP per millisecond
    (`Input/Gestures.cs` 46, `Reconciler.Gestures.cs` 534). Not changed in 4e.
@@ -1498,7 +1498,7 @@ full, characterized where it says so, and reviewed in a round of its own before 
   native focus system express `TabIndex` (an order) and `IsTabStop(false)` (an exclusion) without consuming Tab?
 - **If it can**, 4e-2 uses that integration, and its tests drive real keys (Full Keyboard Access on and off).
 - **If it can't**, `TabIndex` and `IsTabStop` ship on Apple platforms as a **documented 🟡 platform limitation**: no
-  effect, one diagnostic per app run naming the first element that declares them; spec 068's row says so.
+  effect, one diagnostic per app run naming the first element that declares them; spec 902's row says so.
 
 ### 7.2 Android Tab order (R8)
 
@@ -1557,7 +1557,7 @@ full, characterized where it says so, and reviewed in a round of its own before 
 ## 8. Out of scope
 
 - WinUI's `OnRotate`, `OnLongPress`, `OnTapped`, `OnDoubleTapped`, `OnRightTapped`, `OnHolding`, `OnPointerCanceled`,
-  `OnPointerCaptureLost` and `OnPointerWheelChanged` (no spec 068 row; MAUI 11 has a `LongPressGestureRecognizer`, which a
+  `OnPointerCaptureLost` and `OnPointerWheelChanged` (no spec 902 row; MAUI 11 has a `LongPressGestureRecognizer`, which a
   later phase can map to `OnLongPress`).
 - Cursors (PointOfSale's `CursorBehavior` is a behavior, 4f).
 - Rich tooltips (`WithToolTip(Element)`), tooltip placement and placement targets.

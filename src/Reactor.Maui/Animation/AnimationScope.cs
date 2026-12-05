@@ -4,7 +4,7 @@ using Microsoft.UI.Reactor.Maui.Animation;
 namespace Microsoft.UI.Reactor.Animation;
 
 /// <summary>
-/// The ambient animation scope of the MAUI renderer (spec 071 §3.4.8), with WinUI's full name and members. Inside
+/// The ambient animation scope of the MAUI renderer (spec 905 §3.4.8), with WinUI's full name and members. Inside
 /// <see cref="WithAnimation"/>, the state changes the action makes animate every channel change of the renders they
 /// cause, with the scope's curve (which wins over <c>.Animate</c>'s). <see langword="null"/> means no ambient curve:
 /// <c>.Animate</c> still applies.

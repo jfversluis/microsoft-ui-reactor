@@ -3,7 +3,7 @@ using Microsoft.UI.Reactor.Animation;
 namespace Microsoft.UI.Reactor.Maui;
 
 /// <summary>
-/// An ease over a fixed duration with one of MAUI's <see cref="Microsoft.Maui.Easing"/> functions (spec 071 §3.3), so a
+/// An ease over a fixed duration with one of MAUI's <see cref="Microsoft.Maui.Easing"/> functions (spec 905 §3.3), so a
 /// port keeps its easing: <c>Curve.Ease(800, Easing.CubicOut)</c>. Validated like WinUI's curves when it runs: a
 /// duration that isn't finite and positive writes at once, and an easing that returns a non-finite value fails its tween.
 /// </summary>

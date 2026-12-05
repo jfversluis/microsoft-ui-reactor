@@ -33,7 +33,7 @@ public static class Factories
         CoreFactories.ErrorBoundary(child, fallback);
 
     /// <summary>
-    /// Provides <paramref name="styles"/> to <paramref name="child"/>'s subtree (spec 071 §2.7). Nested scopes fall
+    /// Provides <paramref name="styles"/> to <paramref name="child"/>'s subtree (spec 905 §2.7). Nested scopes fall
     /// through per element type; a render with a different instance restyles the subtree without rendering it.
     /// </summary>
     public static StylesElement WithStyles(ElementStyles styles, Element? child) =>
@@ -97,7 +97,7 @@ public static class Factories
         return Handlers.ImageSources.Keyed(key, ImageSource.FromStream(open));
     }
 
-    // ── Shapes (spec 070 §4.3; WinUI's names, MAUI's for the shapes WinUI Reactor lacks) ─────────
+    // ── Shapes (spec 904 §4.3; WinUI's names, MAUI's for the shapes WinUI Reactor lacks) ─────────
 
     public static RectangleElement Rectangle() => new();
 
@@ -123,7 +123,7 @@ public static class Factories
     /// <summary>A path drawn from a MAUI geometry, compared by reference: create it once.</summary>
     public static PathElement Path2D(Microsoft.Maui.Controls.Shapes.Geometry data) => new() { Data = data };
 
-    // ── Brushes (spec 070 §4.4): named after their type, as WinUI's AcrylicBrush is ────────────
+    // ── Brushes (spec 904 §4.4): named after their type, as WinUI's AcrylicBrush is ────────────
 
     /// <summary>
     /// A linear gradient from <paramref name="startPoint"/> to <paramref name="endPoint"/>, relative to the
@@ -262,7 +262,7 @@ public static class Factories
     /// mapped to its page by <paramref name="routeMap"/>, and provides <paramref name="nav"/> to the
     /// pages, so a descendant can call <c>UseNavigation&lt;TRoute&gt;()</c>. Navigating through the
     /// handle pushes or pops pages; the user's back button, gesture or Android back key goes back
-    /// through the handle, so guards and lifecycle callbacks run (spec 069 §2.4).
+    /// through the handle, so guards and lifecycle callbacks run (spec 903 §2.4).
     /// </summary>
     /// <param name="nav">The handle from <c>UseNavigation</c>.</param>
     /// <param name="routeMap">The page for a route.</param>
@@ -287,7 +287,7 @@ public static class Factories
         return CoreFactories.Component<Navigation.NavigationHostComponent<TRoute>, Navigation.NavigationHostProps<TRoute>>(new(nav, routeMap, stack));
     }
 
-    // ── Dialogs (spec 069 §5.1) ──
+    // ── Dialogs (spec 903 §5.1) ──
 
     /// <summary>A declarative one-button alert. Open it with <c>with { IsOpen = …, OnClosed = … }</c>.</summary>
     public static AlertElement Alert(string title, string? message, string close) => new(title, message, null, close);
@@ -308,7 +308,7 @@ public static class Factories
     public static FlyoutElement Flyout(Element? flyout, Element? detail, bool isPresented, Action<bool>? onIsPresentedChanged = null) =>
         new(flyout, detail, isPresented, onIsPresentedChanged);
 
-    // ── Shell (spec 069 §4) ─────────────────────────────────────────────────
+    // ── Shell (spec 903 §4) ─────────────────────────────────────────────────
 
     /// <summary>
     /// A Shell of <paramref name="items"/> (<c>TabBar</c>, <c>FlyoutItem</c> and <c>ShellMenuItem</c>
@@ -411,7 +411,7 @@ public static class Factories
         };
     }
 
-    /// <summary>A carousel whose position is controlled (spec 070 §5): reported at rest, written at rest.</summary>
+    /// <summary>A carousel whose position is controlled (spec 904 §5): reported at rest, written at rest.</summary>
     public static CarouselViewElement CarouselView<T>(
         IReadOnlyList<T> items, Func<T, string> key, Func<T, Element?> itemTemplate, int position, Action<int>? onPositionChanged = null) =>
         new(new ItemsAdapter<T>(items), item => key((T)item!), (item, _) => itemTemplate((T)item!), position, onPositionChanged);

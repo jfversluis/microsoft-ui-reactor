@@ -25,7 +25,7 @@ internal abstract class LayoutHandler<TElement, TLayout> : ViewHandler<TElement,
 
     public sealed override IChildrenStrategy<TElement, TLayout> Children { get; } = new LayoutChildren();
 
-    // A direct child's slot in the layout's logical children holds its bridge (spec 071 §2.11.1).
+    // A direct child's slot in the layout's logical children holds its bridge (spec 905 §2.11.1).
     private sealed class LayoutChildren : IChildrenStrategy<TElement, TLayout>, Microsoft.UI.Reactor.Hosting.IKeepsChildList
     {
         public bool KeepsList => true;
@@ -68,7 +68,7 @@ internal sealed class GridHandler : LayoutHandler<GridElement, MauiGrid>
 }
 
 /// <summary>
-/// A layout spacing (spec 071 §2.4): a present value is written, an unset one cleared, so MAUI's default or the app's
+/// A layout spacing (spec 905 §2.4): a present value is written, an unset one cleared, so MAUI's default or the app's
 /// XAML style shows (§2.7 rule 7) — the same rule as every other look property's <c>null</c>.
 /// </summary>
 internal static class Spacings
@@ -233,7 +233,7 @@ internal sealed class SwipeViewHandler : ViewHandler<SwipeViewElement, ReactorSw
     }
 
     // An item invokes only while it is the one at its index on its side of what the view shows, and the
-    // element is mounted (spec 070 §3.5): an item a rebuild replaced may still be held by the platform.
+    // element is mounted (spec 904 §3.5): an item a rebuild replaced may still be held by the platform.
     private static void Invoke(HandlerContext<SwipeViewElement> context, ReactorSwipeView view, int side, int index, Microsoft.Maui.Controls.ISwipeItem item)
     {
         if (context.Live is not { } live) return;

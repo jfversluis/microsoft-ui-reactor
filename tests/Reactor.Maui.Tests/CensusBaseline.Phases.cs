@@ -1,6 +1,6 @@
 namespace Microsoft.UI.Reactor.Maui.Tests;
 
-// The pending properties each later phase owns, generated once from spec 070 §4.14.2's grouping when
+// The pending properties each later phase owns, generated once from spec 904 §4.14.2's grouping when
 // 4c-3b started. Never edit this file: the pending list may hold only these keys, each with its phase,
 // and the hashes below are checked. Everything else 4c-3b had to cover.
 public static partial class CensusBaseline
@@ -11,7 +11,7 @@ public static partial class CensusBaseline
     /// <summary>SHA-256 of <see cref="Phase4c4"/>, sorted ordinally and joined with newlines.</summary>
     public const string Phase4c4Hash = "d58d6351f00ab58479aad913d7875848e1f9b60a27564f418d0aa8289e84a0a5";
 
-    /// <summary>Pages, navigation, Shell, dialogs, collections and swipe (spec 070 §4.14.2, group X).</summary>
+    /// <summary>Pages, navigation, Shell, dialogs, collections and swipe (spec 904 §4.14.2, group X).</summary>
     public static readonly string[] Phase4c3c =
     [
         "ActionSheetElement.Buttons",
@@ -153,7 +153,7 @@ public static partial class CensusBaseline
         "TabsElement.UnselectedTabColor",
     ];
 
-    /// <summary>CarouselView, redesigned in 4c-4 (spec 070 §4.14.2, group K).</summary>
+    /// <summary>CarouselView, redesigned in 4c-4 (spec 904 §4.14.2, group K).</summary>
     public static readonly string[] Phase4c4 =
     [
         "CarouselViewElement.ItemKey",

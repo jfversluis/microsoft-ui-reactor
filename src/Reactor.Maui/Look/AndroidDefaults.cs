@@ -14,7 +14,7 @@ public static class ReactorTheme
 
     /// <summary>
     /// Whether Reactor re-resolves Android's theme-derived defaults (the colors a view shows when nothing sets them)
-    /// after a theme change, natively, from MAUI's own view recipes (spec 071 §2.9). Read once, when the first root
+    /// after a theme change, natively, from MAUI's own view recipes (spec 905 §2.9). Read once, when the first root
     /// mounts; setting it afterwards throws, so a process never mixes repaired and unrepaired views. Ignored off Android.
     /// </summary>
     public static bool ResolveAndroidDefaults
@@ -42,7 +42,7 @@ public static class ReactorTheme
     }
 }
 
-/// <summary>A theme-derived Android default Reactor repairs (spec 071 §2.9 rule 2; premise 3's stale properties).</summary>
+/// <summary>A theme-derived Android default Reactor repairs (spec 905 §2.9 rule 2; premise 3's stale properties).</summary>
 internal enum DefaultKey
 {
     LabelText,
@@ -70,7 +70,7 @@ internal interface IDefaultsPlatform
 }
 
 /// <summary>
-/// Android's theme-derived defaults (spec 071 §2.9). A view whose default shows (no source supplies the property) keeps
+/// Android's theme-derived defaults (spec 905 §2.9). A view whose default shows (no source supplies the property) keeps
 /// its inflation-time colors on Android after a theme change, and MAUI restores those stale colors when a value is
 /// cleared. Reactor writes the current generation's reference lists natively: in the theme pass, and after MAUI's own
 /// mapping of the key, through an appended mapping that rechecks live ownership on every invocation.
@@ -132,7 +132,7 @@ internal sealed class AndroidDefaults(IDefaultsPlatform platform, Func<long> gen
     public int Writes { get; private set; }
     public int ReferencesBuilt { get; private set; }
 
-    /// <summary>How many views this resolver has registered now; the gate's per-view bound (spec 071 §2.14).</summary>
+    /// <summary>How many views this resolver has registered now; the gate's per-view bound (spec 905 §2.14).</summary>
     public int RegisteredCount { get; private set; }
 
     /// <summary>

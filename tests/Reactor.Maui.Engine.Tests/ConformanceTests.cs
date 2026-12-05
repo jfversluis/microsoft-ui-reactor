@@ -3,7 +3,7 @@ using static Microsoft.UI.Reactor.CoreFactories;
 
 namespace Microsoft.UI.Reactor.Core.Tests;
 
-// ── Renderer conformance (spec 067 §13.6–13.7) ──────────────────────────────
+// ── Renderer conformance (spec 901 §13.6–13.7) ──────────────────────────────
 // The scenarios and their expected results are tests/_shared/RendererConformanceScenarios.cs, which
 // the WinUI selftest hosts run too (RendererConformance.Identity / .Lifecycle).
 

@@ -3,7 +3,7 @@ using MauiScrollView = Microsoft.Maui.Controls.ScrollView;
 
 namespace Reactor.Maui.DeviceTests;
 
-/// <summary>Platform readback and input for the spec 070 fixtures (focus, scrolling, selection, refresh).</summary>
+/// <summary>Platform readback and input for the spec 904 fixtures (focus, scrolling, selection, refresh).</summary>
 public static class RefPlatform
 {
     private static object? Native(IView view) => view.Handler?.PlatformView;

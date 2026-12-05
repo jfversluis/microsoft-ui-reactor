@@ -3,7 +3,7 @@ using Microsoft.UI.Reactor.Maui.Direct;
 namespace Microsoft.UI.Reactor.Maui.Animation;
 
 /// <summary>
-/// Ghost isolation's platform side (spec 071 §3.4.5 E9, C8): hides an exit root's subtree from assistive technology,
+/// Ghost isolation's platform side (spec 905 §3.4.5 E9, C8): hides an exit root's subtree from assistive technology,
 /// announces the change, and finds and clears focus inside it. Tests observe it through <see cref="Observer"/>.
 /// </summary>
 internal static class GhostPlatform

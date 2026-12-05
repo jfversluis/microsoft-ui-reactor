@@ -54,7 +54,7 @@ public static class ControlRegistry
     // variant of a non-generic intermediate base (the T-erasure pattern used by
     // TemplatedListElementBase, LazyStackElementBase, ItemsRepeater, and
     // ItemsView). The lookup (exact, then a memoised BaseType walk) is the core's
-    // HandlerTable, shared with the MAUI renderer (spec 067 §15); first-wins is
+    // HandlerTable, shared with the MAUI renderer (spec 901 §15); first-wins is
     // this registry's policy (TryAdd).
     private static readonly HandlerTable<Func<IV1HandlerEntry>> s_table = new();
     private static readonly ConcurrentDictionary<Type, (int Generation, IV1SourceTargetResolver? Resolver)> s_sourceTargetResolvers = new();

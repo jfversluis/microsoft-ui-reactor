@@ -7,7 +7,7 @@ using MauiPicker = Microsoft.Maui.Controls.Picker;
 
 namespace Microsoft.UI.Reactor.Maui.Tests;
 
-/// <summary>Spec 070 §3.9: a label's formatted runs.</summary>
+/// <summary>Spec 904 §3.9: a label's formatted runs.</summary>
 public class LabelInlineTests
 {
     private static TestHost Host() => new(MauiHandlers.CreateRegistry());
@@ -180,7 +180,7 @@ public class LabelInlineTests
     }
 }
 
-/// <summary>Spec 070 §3.8: a picker showing a text per item.</summary>
+/// <summary>Spec 904 §3.8: a picker showing a text per item.</summary>
 public class PickerDisplayTests
 {
     private sealed record Project(string Id, string Name);

@@ -144,7 +144,7 @@ public sealed class StaticInfoTests : IDisposable
             ReactorSourceMap.GetRenderFunctionHooks(memo.CallSite!.Value));
     }
 
-    // Spec 067 split Reactor in two: RenderContext's hooks live in the neutral core, WinUI's are
+    // Spec 901 split Reactor in two: RenderContext's hooks live in the neutral core, WinUI's are
     // C# 14 extension members of it (no receiver parameter), and helpers like UseElementRef stay
     // in Reactor.dll. Each must still be seen as a Reactor hook: UseElementRef takes one slot, the
     // window hook is listed with an untracked slot count, so the hook after it reads `?`.

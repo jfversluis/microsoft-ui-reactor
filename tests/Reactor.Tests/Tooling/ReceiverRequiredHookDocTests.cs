@@ -153,7 +153,7 @@ public sealed class ReceiverRequiredHookDocTests
     /// </summary>
     static List<string> ComputeReceiverRequiredHooks(string root)
     {
-        // Spec 067: the shared hooks and their protected shortcuts (ReactorComponent) live in the
+        // Spec 901: the shared hooks and their protected shortcuts (ReactorComponent) live in the
         // neutral core, WinUI's in src/Reactor (Component).
         var src = global::System.IO.Path.Combine(root, "src", "Reactor");
         var core = global::System.IO.Path.Combine(root, "src", "Reactor.Core");

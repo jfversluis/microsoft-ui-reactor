@@ -7,7 +7,7 @@ using MColors = Microsoft.Maui.Graphics.Colors;
 
 namespace Reactor.Maui.DeviceTests;
 
-// Spec 071 §4.1 (4d-3), A6 and A7: geometry of the 🧪 look modifiers (opacity, transforms, z-index, clip, shadow) on both
+// Spec 905 §4.1 (4d-3), A6 and A7: geometry of the 🧪 look modifiers (opacity, transforms, z-index, clip, shadow) on both
 // registries and under RTL; how swipe and pan are recognized. On demand.
 public static partial class Fixtures
 {
@@ -163,7 +163,7 @@ public static partial class Fixtures
             var how = await A11yPlatform.SyntheticDrag(c.Window, c.ById<IView>(id), dx, dy, steps);
             await c.Settle(250);
             // On Apple platforms the driver picks the recognizer of the drag's direction and fires it: dispatch only,
-            // it measures no direction, threshold or translation (spec 071 §4 review R8).
+            // it measures no direction, threshold or translation (spec 905 §4 review R8).
             var kind = how.StartsWith("states", StringComparison.Ordinal) ? "dispatch-only driver" : how;
             var panNote = how.StartsWith("states", StringComparison.Ordinal) && id == "pn" ? " (pan values unproven: the driver can't produce a Running update)" : "";
             log.Add($"{name}: {kind} → [{string.Join(", ", events)}]{panNote}");

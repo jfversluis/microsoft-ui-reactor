@@ -39,7 +39,7 @@ reconciler is the single mutator.
 
 | Subsystem | Files | What it owns |
 |---|---|---|
-| Component shell | `src/Reactor.Core/ReactorComponent.cs`, `src/Reactor/Core/Component.cs` | `Render()` contract, `ShouldUpdate`, hook convenience methods (the framework-neutral base and WinUI's `Component`, spec 067) |
+| Component shell | `src/Reactor.Core/ReactorComponent.cs`, `src/Reactor/Core/Component.cs` | `Render()` contract, `ShouldUpdate`, hook convenience methods (the framework-neutral base and WinUI's `Component`, spec 901) |
 | Hook table | `src/Reactor.Core/RenderContext.cs`, `src/Reactor/Core/RenderContext.WinUI.cs` | Slot table, hook implementations, UI-thread invariant; WinUI's hooks as extension members |
 | Elements | `src/Reactor/Core/Element.cs`, `ElementFactory.cs` | Immutable records, factory plumbing for ItemsRepeater |
 | Reconciler | `src/Reactor/Core/Reconciler*.cs`, `src/Reactor.Core/Engine/ChildReconciler.cs` | Mount / Update / Unmount, keyed LIS diff |
@@ -110,7 +110,7 @@ matters: records are value-like, structurally immutable, and cheap to
 allocate. A render produces a fresh tree on the heap; the previous
 tree's records become garbage as soon as the reconciler finishes the
 pass. `Key`, inherited from the framework-neutral `ReactorElement` base
-(spec 067), is the identity primitive — set it via `.WithKey()`
+(spec 901), is the identity primitive — set it via `.WithKey()`
 on collection items so the [child reconciler](reconciliation.md) can
 match elements across reorderings.
 

@@ -1,4 +1,4 @@
-# Phase 4c-2 gate: collections and items (spec 070 §3)
+# Phase 4c-2 gate: collections and items (spec 904 §3)
 
 This phase brings the item controls the ports need to MAUI: list items that show their selection,
 grouped lists, swipe actions, radio buttons with view content, picker display text and formatted
@@ -6,7 +6,7 @@ labels. PR #17, stacked on #16.
 
 ## What changed
 
-- **Design (spec 070 §3).** Reviewed in three rounds by both model families before code. The rounds:
+- **Design (spec 904 §3).** Reviewed in three rounds by both model families before code. The rounds:
   - deferred CarouselView and IndicatorView to 4c-4 (§5). Their position couldn't be reported
     without either moving the carousel under the user's finger or guessing where a change came
     from, and no port needs them;
@@ -55,7 +55,7 @@ labels. PR #17, stacked on #16.
   - A hyperlink taps only while its recognizer is still installed.
   - `Underline` and `Strikethrough` each toggle only their own flag.
   - `LineHeight` and `TextTransform` are available on labels as well as runs.
-- **Docs:** spec 070 §3 with its as-built record (§3.13), the §5 stub for 4c-4, spec 068 rows, spec 065
+- **Docs:** spec 904 §3 with its as-built record (§3.13), the §5 stub for 4c-4, spec 902 rows, spec 065
   and 067 notes, the README (with test-mirrored snippets) and the CHANGELOG.
 
 ## Tests

@@ -9,7 +9,7 @@ using System.Runtime.CompilerServices;
 
 namespace Microsoft.UI.Reactor.Maui.Tests;
 
-/// <summary>Spec 070 §3.6: radio buttons with view content.</summary>
+/// <summary>Spec 904 §3.6: radio buttons with view content.</summary>
 [Collection("RadioDescriptionWarnings")]
 public class RadioContentTests
 {
@@ -100,7 +100,7 @@ public class RadioDescriptionTests
     }
 }
 
-/// <summary>Spec 070 §3.6: Reactor-owned radio groups, their scopes and transactions.</summary>
+/// <summary>Spec 904 §3.6: Reactor-owned radio groups, their scopes and transactions.</summary>
 public class RadioGroupTests
 {
     private static ElementRef<MauiRadioButton>[] Refs(int count) => [.. Enumerable.Range(0, count).Select(_ => TypedElementRef.Create<MauiRadioButton>())];
@@ -142,7 +142,7 @@ public class RadioGroupTests
     [InlineData(true)]
     public void MauisOwnGrouping_FindsPeersInDirectStacks_ThroughTheBridge_AsInControlsLayouts(bool direct)
     {
-        // Before spec 071's bridges, MAUI's own search missed peers in direct stacks (they had no common logical
+        // Before spec 905's bridges, MAUI's own search missed peers in direct stacks (they had no common logical
         // parent there). Now they are logical children of the stack's bridge, so it finds them on both registries.
         var log = new List<string>();
         var r = Refs(2);
@@ -317,7 +317,7 @@ public class RadioGroupTests
     }
 }
 
-/// <summary>Spec 070 §3.6: a user's check is one transaction, never reentrant.</summary>
+/// <summary>Spec 904 §3.6: a user's check is one transaction, never reentrant.</summary>
 public class RadioTransactionTests
 {
     private static void Tap(ElementRef<MauiRadioButton> radio) => ((IRadioButton)radio.Current!).IsChecked = true;
@@ -622,7 +622,7 @@ public class RadioTransactionTests
     }
 }
 
-/// <summary>Spec 070 §3.6: conflicting declarations are applied verbatim, with a warning after the pass.</summary>
+/// <summary>Spec 904 §3.6: conflicting declarations are applied verbatim, with a warning after the pass.</summary>
 public class RadioConflictTests
 {
     [Fact]

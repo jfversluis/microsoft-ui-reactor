@@ -2,7 +2,7 @@ using Microsoft.Maui.Graphics;
 
 namespace Microsoft.UI.Reactor.Input;
 
-// WinUI's gesture records under their full names (spec 072 §3.1), with MAUI's Point. Source compatible with WinUI's,
+// WinUI's gesture records under their full names (spec 906 §3.1), with MAUI's Point. Source compatible with WinUI's,
 // not binary interchangeable: an app references one renderer.
 
 /// <summary>

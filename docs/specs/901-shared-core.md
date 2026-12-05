@@ -1,4 +1,13 @@
-# Spec 067 — A shared Reactor core for WinUI and MAUI
+# Spec 901 — A shared Reactor core for WinUI and MAUI
+
+> **Renumbered (upstream sync 1, 2026-12-05).** This fork's specs moved to a reserved 9xx range,
+> because upstream `main` took spec 067 (`067-table-driven-modifiers.md`, table-driven common
+> modifiers) and keeps adding numbers. Old → new: 067-shared-core → **901**, 068-maui-feature-inventory
+> → **902**, 069-maui-navigation → **903**, 070-maui-controls → **904**, 071-maui-look → **905**,
+> 072-maui-desktop-interaction → **906**. Every fork reference ("spec 067 §11", …) was rewritten to
+> the new number; a "spec 067" that remains in this repository means upstream's table-driven
+> modifiers. Gate reports written before the sync describe the old numbers only where they quote
+> that history. Spec 065 (the MAUI renderer) kept its number.
 
 > Status: draft for the phase 1 gate. Plan: one framework-neutral core, extracted from the
 > WinUI engine; WinUI re-platformed onto it with source compatibility; MAUI re-hosted on it
@@ -779,13 +788,13 @@ write returns), `CollectionView` selection, `RefreshView.IsRefreshing`, tabs and
 readback, and several controlled properties on one control (the slider's range and value are written
 together, but only the value is controlled).
 
-`CarouselView`'s position was characterized in 4c-4 (spec 070 §5.1), and it is the late echo this
+`CarouselView`'s position was characterized in 4c-4 (spec 904 §5.1), and it is the late echo this
 section anticipated: iOS 26 debounces a `Position` write (its event about 100 ms later), Android drops
 a write during a settle and reports a reverse change late, and neither tells a user's move from a
 correction of MAUI's. Neither echo mechanism fits, so none was extracted: Reactor writes `Position`
 only at mount, projects later declarations by scrolling (iOS and Mac Catalyst: the page scroller's
 offset; Android: MAUI's `ScrollTo`), and reports from the platform's resting item instead of from
-events (spec 070 §5.4).
+events (spec 904 §5.4).
 
 **What this means for sharing.** WinUI needs its value-diff arm and suppress counter because some
 WinUI controls raise their change event after the write returns (`RichEditBox`, `AutoSuggestBox`),
@@ -900,7 +909,7 @@ The gate's four points, on MAUI:
 
 Eight built-in Controls handlers are now descriptors (`ControlDescriptors`): `BoxView`,
 `ActivityIndicator`, `ProgressBar`, `CheckBox`, `Switch`, `RadioButton`, `Editor` and `SearchBar`.
-(Spec 070 §3.6 made `RadioButton` hand-written again in 4c-2: Reactor owns its groups, which a
+(Spec 904 §3.6 made `RadioButton` hand-written again in 4c-2: Reactor owns its groups, which a
 descriptor's single controlled value can't express.)
 Controls with coercion or several coupled values (`Entry`'s text and selection, `Slider`, `Stepper`,
 the pickers) stay hand-written for now. That is a MAUI decision: WinUI describes its slider, text box,

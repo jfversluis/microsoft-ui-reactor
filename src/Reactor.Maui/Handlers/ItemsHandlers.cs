@@ -44,7 +44,7 @@ internal sealed class ItemsHost
 
     /// <summary>
     /// Reports an exception of app code the list calls when the platform binds a cell (its templates), to
-    /// the error boundaries above the list, as a cell tree's own render error goes (spec 070 §4.16.4 item 2).
+    /// the error boundaries above the list, as a cell tree's own render error goes (spec 904 §4.16.4 item 2).
     /// </summary>
     public Action<Exception> ReportError { get; }
 
@@ -55,7 +55,7 @@ internal sealed class ItemsHost
     public Func<object?, Element?>? GroupFooterTemplate { get; set; }
     public bool ReuseItemTrees { get; set; }
 
-    /// <summary>The state an item renders with (spec 070 §3.3); set by the list's handler on every apply.</summary>
+    /// <summary>The state an item renders with (spec 904 §3.3); set by the list's handler on every apply.</summary>
     public Func<string, ItemState> StateOf { get; set; } = static _ => default;
 
     /// <summary>Whether item cells keep the platform's selection highlight. Fixed for the list's lifetime.</summary>
@@ -205,7 +205,7 @@ internal sealed class ItemsHost
             if (cell.BindingContext is { } bound && !replaced.Contains(bound)) cell.Render();
     }
 
-    /// <summary>The cells the platform created, for reading which one it shows (spec 070 §5.4).</summary>
+    /// <summary>The cells the platform created, for reading which one it shows (spec 904 §5.4).</summary>
     internal IEnumerable<ReactorCell> Cells => _cells;
 
     /// <summary>Re-renders every realized cell with its current item (no change is published).</summary>
@@ -282,7 +282,7 @@ internal sealed class ReactorCell : ContentView
         Render(rebind: true);
     }
 
-    /// <param name="rebind">The cell shows another item on the same tree: an ownership reset (spec 071 §3.4.6).</param>
+    /// <param name="rebind">The cell shows another item on the same tree: an ownership reset (spec 905 §3.4.6).</param>
     public void Render(bool rebind = false)
     {
         if (_host.Stopped) return;
@@ -307,7 +307,7 @@ internal sealed class ReactorCell : ContentView
                 default:
                     // Retired: MAUI cleared the cell's item (iOS and Mac Catalyst's TemplatedCell2.Unbind sets
                     // it to null). Its tree unmounts, running cleanups and releasing refs; a later item mounts
-                    // a fresh one, with or without ReuseItemTrees (spec 070 §2.4).
+                    // a fresh one, with or without ReuseItemTrees (spec 904 §2.4).
                     Unmount();
                     return;
             }
@@ -334,7 +334,7 @@ internal sealed class ReactorCell : ContentView
     protected override void OnHandlerChanged()
     {
         base.OnHandlerChanged();
-        // A cell connected after its bind takes its items view's explicit direction (spec 071 §4.4.1 FD4, late content).
+        // A cell connected after its bind takes its items view's explicit direction (spec 905 §4.4.1 FD4, late content).
         if (Handler is not null) FlowRepair.AfterCellBind(this);
     }
 
@@ -372,7 +372,7 @@ internal sealed class SlotRoot(ItemsHost host, Action<View?> assign)
     }
 }
 
-/// <summary>The declared selection, by spec 070 §3.3's rules, shared by the item state and the selection write.</summary>
+/// <summary>The declared selection, by spec 904 §3.3's rules, shared by the item state and the selection write.</summary>
 internal static class SelectionRules
 {
     /// <summary>Whether a key is selected by the declaration, existing or not.</summary>
@@ -434,7 +434,7 @@ internal sealed class CollectionViewHandler : ViewHandler<CollectionViewElement,
         view.SelectionChanged += (_, e) =>
         {
             if (context.IsEchoing(view)) return;
-            // Captured from the notification's arguments, never read back later (spec 070 §3.4). User
+            // Captured from the notification's arguments, never read back later (spec 904 §3.4). User
             // input makes any pending native correction stale.
             var keys = e.CurrentSelection.OfType<ItemBox>().Select(static b => b.Key).ToArray();
             view.Verifier.Invalidate();
@@ -494,7 +494,7 @@ internal sealed class CollectionViewHandler : ViewHandler<CollectionViewElement,
         view.EmptySlot.Render(next.EmptyView);
 
         // A commit that wrote the selection or its mode, or one after user input, verifies the native
-        // selection behind MAUI's pending batches (spec 070 §3.4).
+        // selection behind MAUI's pending batches (spec 904 §3.4).
         view.Verifier.Schedule(wroteSelection);
     }
 
@@ -557,16 +557,16 @@ internal sealed class ReactorCarouselView : MauiCarouselView
 
     /// <summary>
     /// No platform port exists here (Windows until 4g): the position falls back to writing
-    /// <c>Position</c> and reporting <c>PositionChanged</c>, without the drag safety of spec 070 §5.4.
+    /// <c>Position</c> and reporting <c>PositionChanged</c>, without the drag safety of spec 904 §5.4.
     /// </summary>
     internal bool Portless { get; set; }
 
-    /// <summary>The element whose items and layout MAUI has (spec 070 §5.4 rule 3: published only at rest).</summary>
+    /// <summary>The element whose items and layout MAUI has (spec 904 §5.4 rule 3: published only at rest).</summary>
     public CarouselViewElement? Published;
 }
 
 /// <summary>
-/// The carousel (spec 070 §5). Its position is controlled by <see cref="CarouselPositionController"/>:
+/// The carousel (spec 904 §5). Its position is controlled by <see cref="CarouselPositionController"/>:
 /// MAUI's <c>Position</c> is written once, before the handler exists; later declarations scroll there
 /// at rest, and the item the platform rests on is reported when it differs.
 /// </summary>

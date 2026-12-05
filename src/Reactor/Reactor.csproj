@@ -155,7 +155,7 @@
          Because PrivateAssets blocks transitive flow, the in-repo consumers that
          author/run the generator (AppTests.Host, WctControls, Reactor.Tests)
          reference this project directly. -->
-    <!-- The framework-neutral core (spec 067). Its types are part of this assembly's public API
+    <!-- The framework-neutral core (spec 901). Its types are part of this assembly's public API
          (Element derives from ReactorElement), so it flows to consumers: in-repo through this
          reference, and as a package dependency on Microsoft.UI.Reactor.Core. -->
     <ProjectReference Include="..\Reactor.Core\Reactor.Core.csproj" />

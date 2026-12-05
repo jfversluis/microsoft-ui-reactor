@@ -5,7 +5,7 @@ using Microsoft.Maui.Handlers;
 namespace Microsoft.UI.Reactor.Maui.Handlers;
 
 /// <summary>
-/// Completes MAUI's clear of a progress bar's color on Android (spec 070 §4.15). MAUI 11 sets a color as
+/// Completes MAUI's clear of a progress bar's color on Android (spec 904 §4.15). MAUI 11 sets a color as
 /// the bar's progress tint list but clears it by clearing a color filter, so a cleared color stays drawn.
 /// Reactor wraps the mapping once, acting only on its own bars (MAUI's <c>ProgressBar</c>, marked when
 /// Reactor creates it, and <c>DirectProgressBar</c>): when a color MAUI applied is cleared, the bar's own

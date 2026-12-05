@@ -10,7 +10,7 @@ using UIModalPresentationStyle = Microsoft.Maui.Controls.PlatformConfiguration.i
 namespace Reactor.Maui.DeviceTests;
 
 /// <summary>
-/// Spec 069 §5 on the platform: MAUI's page dialogs answered through their native buttons, the
+/// Spec 903 §5 on the platform: MAUI's page dialogs answered through their native buttons, the
 /// one-at-a-time queue, the Android back key reaching <c>UseSystemBackButton</c>, the window's
 /// lifecycle, and a page-sheet modal.
 /// </summary>
@@ -1020,7 +1020,7 @@ public static partial class Fixtures
         var presented = (c.Window.Handler?.PlatformView as UIKit.UIWindow)?.RootViewController?.PresentedViewController
             ?? throw new CheckFailedException("no presented view controller");
 #if MACCATALYST
-        // Ignored on Mac Catalyst, where MAUI can't dismiss a sheet (spec 069 §5.6).
+        // Ignored on Mac Catalyst, where MAUI can't dismiss a sheet (spec 903 §5.6).
         Equal(UIKit.UIModalPresentationStyle.FullScreen, presented.ModalPresentationStyle, "the modal's presentation style");
 #else
         Equal(UIKit.UIModalPresentationStyle.PageSheet, presented.ModalPresentationStyle, "the modal's presentation style");

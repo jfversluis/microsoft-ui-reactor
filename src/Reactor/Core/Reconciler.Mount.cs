@@ -991,7 +991,7 @@ public sealed partial class Reconciler
         bool traceRendered = Diagnostics.ComponentRenderTrace.IsEnabled;
         long renderedStart = traceRendered ? global::System.Diagnostics.Stopwatch.GetTimestamp() : 0;
 
-        // Render, effects and failure handling: the core's component kernel (spec 067 §11.2).
+        // Render, effects and failure handling: the core's component kernel (spec 901 §11.2).
         var renderHost = new WinUIComponentRenderHost
         {
             Reconciler = this, Node = node, Element = compElement, Site = ComponentRenderSite.MountClass,

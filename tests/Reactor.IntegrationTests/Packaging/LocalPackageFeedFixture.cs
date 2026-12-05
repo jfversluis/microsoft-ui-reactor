@@ -38,7 +38,7 @@ public sealed class LocalPackageFeedFixture : IDisposable
             RepoRoot,
             CommandEnvironment,
             timeoutMs: 300_000);
-        // Microsoft.UI.Reactor depends on the neutral core (spec 067) at the same version, and
+        // Microsoft.UI.Reactor depends on the neutral core (spec 901) at the same version, and
         // no other source carries this version, so the feed needs it for any consumer restore.
         RunHelpers.RunDotnet(
             $"pack \"{Path.Join(RepoRoot, "src", "Reactor.Core", "Reactor.Core.csproj")}\" --no-restore --configuration Release -o \"{PackageSourceDir}\" -p:Version={PackageVersion}",

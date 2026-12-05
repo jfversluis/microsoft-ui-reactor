@@ -3,11 +3,11 @@ using Microsoft.Maui.Graphics;
 
 namespace Microsoft.UI.Reactor.Maui.Handlers;
 
-/// <summary>A native pan sample: the pointer in the view, and its velocity in DIP per millisecond (spec 072 §3.3.3 PN3, PN5).</summary>
+/// <summary>A native pan sample: the pointer in the view, and its velocity in DIP per millisecond (spec 906 §3.3.3 PN3, PN5).</summary>
 internal readonly record struct PanSample(Point Position, Point Velocity);
 
 /// <summary>
-/// The platform side of interaction (spec 072 §3.3): the native pan and pinch recognizers' values, Android's pointer
+/// The platform side of interaction (spec 906 §3.3): the native pan and pinch recognizers' values, Android's pointer
 /// pairing and velocity, the Mac's leftover right-click interaction, drag cancellation and Android focusability.
 /// Headless tests replace it through <see cref="Override"/>.
 /// </summary>

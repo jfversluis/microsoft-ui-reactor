@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Spec 071 §2.14 premise 6 (i): the paired, noise-calibrated gate between a baseline build and the candidate.
+"""Spec 905 §2.14 premise 6 (i): the paired, noise-calibrated gate between a baseline build and the candidate.
 
     tests/Reactor.Maui.Benchmark/paired.py <platform> [device] --baseline <worktree> [--pairs 9] [--warmups 2]
         [--inject-ns 200000] [--inject-bytes 3072]
@@ -43,10 +43,10 @@ AppThemeBinding (within 1.2x), and on Android the resolver's first and later pas
 
     tests/Reactor.Maui.Benchmark/paired.py --anim artifacts/maui-bench/<platform>-anim.jsonl
 
-Spec 071 §3.8 premise 8, the animation budgets fixed before measuring: per tick, Reactor <= 1.2x MAUI's FadeToAsync at
+Spec 905 §3.8 premise 8, the animation budgets fixed before measuring: per tick, Reactor <= 1.2x MAUI's FadeToAsync at
 1, 10, 100 and 300 tweens (bytes per fire reported; Reactor's own code allocating nothing is the headless gate); a fling
 with enter fades <= 2 long frames (> 1.5x nominal) per second more than without, none longer than the unanimated
-fling's longest frame + 5 ms (restated from 50 ms, spec 071 §3.12.7), both over the frames without a garbage
+fling's longest frame + 5 ms (restated from 50 ms, spec 905 §3.12.7), both over the frames without a garbage
 collection in them (round 3; runs that recorded none use every frame), and the enter fades' allocation per fling <= 1.03x
 the arm without; with the plain-MAUI control arm in the run (round 5, MAUI's FadeToAsync on the same cells), the
 ceiling is that arm's longest frame + 5 ms and the allocation bound its ratio over the arm without + 0.03; a cell rebind or retirement with 4 tweens in flight
@@ -207,7 +207,7 @@ def analyze_mixed(path):
 
 
 def summarize_look(path):
-    """Spec 071 §2.14 premise 6 (ii) and (iii), as restated: styled against literal, overhead ≤ max(10%, 0.5 µs per styled
+    """Spec 905 §2.14 premise 6 (ii) and (iii), as restated: styled against literal, overhead ≤ max(10%, 0.5 µs per styled
     or themed host); the theme switch excluding Android's resolver ≤ 1.2× MAUI's AppThemeBinding (the total reported);
     the resolver ≤ 5 µs per registered view cold and ≤ 2 µs warm."""
     styled, switch, resolver, hosts, retries = {}, {}, None, 3000, "not recorded"
@@ -296,7 +296,7 @@ EXPECTED_ANIM_ROWS = (
 
 
 def summarize_anim(path):
-    """Spec 071 §3.8 premise 8's animation budgets (see the module docstring), from one anim-mode run. Writes the rows
+    """Spec 905 §3.8 premise 8's animation budgets (see the module docstring), from one anim-mode run. Writes the rows
     beside the run (.gate.json) for --combine; a row's effect is how far its worst measure sits over its budget."""
     legs = {"tick": {}, "fling": {}, "cell": {}}
     for line in Path(path).read_text().splitlines():
@@ -325,7 +325,7 @@ def summarize_anim(path):
             cells.append(f"{r['microsPerFire']:.1f} ({ratio:.2f}x)")
         b = [legs["tick"][f"{n}/{a}"]["bytesPerFire"] for a in ("maui", "controls", "direct")]
         lines.append(f"| {n} | {maui['microsPerFire']:.1f} | {cells[0]} | {cells[1]} | {b[0]:.0f}, {b[1]:.0f}, {b[2]:.0f} | {'✅' if passed else '❌'} |")
-    # The ceiling is relative (spec 071 §3.12.7): the unanimated fling's own worst frame plus 5 ms, measured in the run,
+    # The ceiling is relative (spec 905 §3.12.7): the unanimated fling's own worst frame plus 5 ms, measured in the run,
     # over the frames without a garbage collection in either arm (round 3: where a collection lands set the maxima);
     # the frames with one are reported, and the enter fades' allocation is gated instead (<= 3% over the arm without).
     lines += ["", "## Fling, 3 s (enter fades: <= 2 long frames/s more; no frame without a collection longer than the plain-MAUI "
@@ -372,7 +372,7 @@ def summarize_anim(path):
             lines.append(f"| {registry} | {none['maxFrameNoGcMs']:.1f}, {enter['maxFrameNoGcMs']:.1f}, {maui['maxFrameNoGcMs']:.1f} | "
                          f"{none['allocatedKb']:.0f}, {enter['allocatedKb']:.0f} ({enter['allocatedKb'] / none['allocatedKb']:.3f}), "
                          f"{maui['allocatedKb']:.0f} ({maui['allocatedKb'] / none['allocatedKb']:.3f}) | {maui.get('gcFrameMs')} |")
-    # The per-host budget is bounded by MAUI's own abort (spec 071 §3.12.7): max(25 us, 1.25x the abort4 control's cost
+    # The per-host budget is bounded by MAUI's own abort (spec 905 §3.12.7): max(25 us, 1.25x the abort4 control's cost
     # per host) at the median and max(50 us, 1.25x) at p95, both from the same run.
     control = legs["cell"].get("maui/abort4")
     host50 = max(25, 1.25 * control["p50"] / 4) if control else 25
@@ -418,7 +418,7 @@ def summarize_anim(path):
 
 
 def combine(first, second):
-    """Rule 1 (spec 071 §2.14): a metric fails only if it misses in both independent runs; the same for the
+    """Rule 1 (spec 905 §2.14): a metric fails only if it misses in both independent runs; the same for the
     baseline-vs-baseline control. The positive control must fail the gate in each run."""
     a, b = json.loads(Path(first).read_text()), json.loads(Path(second).read_text())
     second_rows = {r["metric"]: r for r in b["rows"]}

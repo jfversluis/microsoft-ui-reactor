@@ -269,7 +269,7 @@ public sealed record RadioButtonElement(string Content, bool IsChecked, Action<b
 
 // ── Layout ──────────────────────────────────────────────────────────────────
 
-// The layout spacings carry a presence bit beside their public double (spec 071 §2.4): set by every init, copied by
+// The layout spacings carry a presence bit beside their public double (spec 905 §2.4): set by every init, copied by
 // `with`, compared by equality, so an explicit 0 is present and a style can fill only an unset spacing.
 
 public sealed record VStackElement(Element?[] Children) : LayoutElement(Children)
@@ -422,7 +422,7 @@ public enum ItemsArrangement
 }
 
 /// <summary>
-/// The state an item template can render (spec 070 §3.3, §5.4). <see cref="IsSelected"/> is a
+/// The state an item template can render (spec 904 §3.3, §5.4). <see cref="IsSelected"/> is a
 /// <c>CollectionView</c>'s declared selection: <c>SelectionMode.None</c> selects nothing; <c>Single</c>
 /// compares the item's key with <c>SelectedKey</c>; <c>Multiple</c> looks it up in <c>SelectedKeys</c>.
 /// </summary>
@@ -498,7 +498,7 @@ public sealed record CollectionViewElement(
 }
 
 /// <summary>
-/// A swipeable carousel of items, rendered like <see cref="CollectionViewElement"/> (spec 070 §5).
+/// A swipeable carousel of items, rendered like <see cref="CollectionViewElement"/> (spec 904 §5).
 /// <see cref="Position"/> is controlled: it is written to the platform only while the carousel rests,
 /// and <see cref="OnPositionChanged"/> reports the item the platform comes to rest on when it differs,
 /// once, never during a drag. Create it with the generic <c>CarouselView&lt;T&gt;</c> factory.
@@ -519,7 +519,7 @@ public sealed record CarouselViewElement(
 }
 
 /// <summary>
-/// A row of page indicators (spec 070 §5.5). <see cref="Position"/> is controlled: a tap on an indicator
+/// A row of page indicators (spec 904 §5.5). <see cref="Position"/> is controlled: a tap on an indicator
 /// is reported through <see cref="OnPositionChanged"/>; link it to a carousel through app state.
 /// </summary>
 public sealed record IndicatorViewElement(int Count, int Position, Action<int>? OnPositionChanged = null) : ViewElement

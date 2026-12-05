@@ -7,7 +7,7 @@ using UIKit;
 namespace Microsoft.UI.Reactor.Maui.Handlers;
 
 /// <summary>
-/// Keeps a Shell section's stack in step with the pages a <c>NavigationHost</c> declares (spec 069
+/// Keeps a Shell section's stack in step with the pages a <c>NavigationHost</c> declares (spec 903
 /// §4.2). The root is the section's content page (<see cref="ShellSection.Stack"/>[0] is a null
 /// sentinel); the pages above it go through <c>ShellSection.Navigation</c>, one awaited
 /// <c>PushAsync</c>, <c>PopAsync</c> or <c>PopToRootAsync</c> at a time, never inserting or removing
@@ -498,7 +498,7 @@ internal sealed class ShellSectionNavigator : INativeStack
 
     /// <summary>
     /// A back the user started on this (shown) section, offered by Shell before any page moves: the
-    /// iOS and Mac Catalyst back button and swipe (spec 069 §4.2), and Android's when the back key isn't
+    /// iOS and Mac Catalyst back button and swipe (spec 903 §4.2), and Android's when the back key isn't
     /// taken in <c>OnBackButtonPressed</c>. Runs the guards; a refusal cancels it, so no page moves.
     /// Accepted, the navigator is busy until the platform has finished, and the model follows then.
     /// </summary>
@@ -522,7 +522,7 @@ internal sealed class ShellSectionNavigator : INativeStack
         {
             // The model holds a change not shown yet, or the stack is mid-operation: the back becomes
             // a guarded navigation of the model, which the navigator then shows, as the back key does
-            // for a NavigationPage (spec 069 §2.6).
+            // for a NavigationPage (spec 903 §2.6).
             args.Cancel();
             binding.OnBackButton();
             return;
@@ -555,7 +555,7 @@ internal sealed class ShellSectionNavigator : INativeStack
     /// nowhere to go, it is passed on to the app or the OS. A key pressed while the previous one's pop
     /// is outstanding is consumed and queued: it goes back one more level once that pop has landed, so
     /// two presses go back two levels, each level's guards running once, as with a
-    /// <c>NavigationPage</c> (spec 069 §2.6).
+    /// <c>NavigationPage</c> (spec 903 §2.6).
     /// </summary>
     public bool OnBackKey()
     {
@@ -719,13 +719,13 @@ internal sealed class ShellSectionNavigator : INativeStack
     }
 }
 
-/// <summary>Schedules the next dispatcher turn of a user's back watch (spec 069 §4.2); headless tests drive it.</summary>
+/// <summary>Schedules the next dispatcher turn of a user's back watch (spec 903 §4.2); headless tests drive it.</summary>
 internal interface IShellTurns
 {
     void Next(Action work);
 }
 
-/// <summary>The platform's view of a section's navigation transitions (spec 069 §4.2); headless tests fake it.</summary>
+/// <summary>The platform's view of a section's navigation transitions (spec 903 §4.2); headless tests fake it.</summary>
 internal interface IShellTransitions
 {
     /// <summary>

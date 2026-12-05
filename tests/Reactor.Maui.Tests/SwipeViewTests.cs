@@ -7,7 +7,7 @@ using MauiSwipeView = Microsoft.Maui.Controls.SwipeView;
 
 namespace Microsoft.UI.Reactor.Maui.Tests;
 
-/// <summary>Spec 070 §3.5: swipe items on four sides, content items, threshold, events and liveness.</summary>
+/// <summary>Spec 904 §3.5: swipe items on four sides, content items, threshold, events and liveness.</summary>
 public class SwipeViewTests
 {
     private sealed class Badge : Component<(string Name, List<string> Log, string Generation)>

@@ -366,7 +366,7 @@ dotnet run --project samples/Reactor.TestApp
 ## Project layout
 
 ```
-src/Reactor.Core/                 Framework-neutral core (spec 067), shared by the renderers
+src/Reactor.Core/                 Framework-neutral core (spec 901), shared by the renderers
   ReactorComponent.cs             Component base: Render() contract, shared hook shortcuts
   RenderContext.cs                Hook state storage, effect tracking, the shared hooks
   Engine/ChildReconciler.cs       Keyed child-reconciliation engine
@@ -436,7 +436,7 @@ Use unit tests in `tests/Reactor.Tests/` for element creation and pure managed l
 
 ## How to add a new hook
 
-Hooks live in two places (spec 067). A hook that needs no UI-framework type goes in the
+Hooks live in two places (spec 901). A hook that needs no UI-framework type goes in the
 framework-neutral core: implement it on `RenderContext` in `src/Reactor.Core/RenderContext.cs` and
 add its protected shortcut to `ReactorComponent` in `src/Reactor.Core/ReactorComponent.cs`. A hook
 that uses WinUI types goes in `src/Reactor/Core/RenderContext.WinUI.cs`, as a member of the

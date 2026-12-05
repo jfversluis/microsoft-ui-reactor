@@ -3,7 +3,7 @@ using Microsoft.UI.Reactor.Core;
 namespace Microsoft.UI.Reactor.Maui;
 
 /// <summary>
-/// A MAUI <see cref="Microsoft.Maui.Controls.Shell"/> (spec 069 §4): items (<c>TabBar</c>,
+/// A MAUI <see cref="Microsoft.Maui.Controls.Shell"/> (spec 903 §4): items (<c>TabBar</c>,
 /// <c>FlyoutItem</c>, <c>MenuItem</c>), each holding tabs. <see cref="Selected"/> is the key of the
 /// tab (or top tab) shown, held by the app; <see cref="OnSelectedChanged"/> receives the key the user
 /// switched to once Shell has shown it. A switch the app doesn't accept is undone.

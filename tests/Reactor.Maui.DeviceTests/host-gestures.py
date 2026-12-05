@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Performs device-test drags as real XCUITest touches on an iOS simulator (spec 070 §5.1).
+"""Performs device-test drags as real XCUITest touches on an iOS simulator (spec 904 §5.1).
 
 An app can't inject real touches into itself on iOS, so fixtures that need one log
 `REACTOR-GESTURE <id> <x> <y> <dx> <moveMs> <holdMs>` (window points) and wait for UIKit to report
@@ -29,7 +29,7 @@ LOG = os.path.join(HERE, '..', '..', 'artifacts', 'device-tests', 'ios.log')
 # REACTOR-A11Y-DUMP <id>: the accessibility tree as XCUITest reads it (the session's page source), saved beside the log.
 DUMP = re.compile(r'REACTOR-A11Y-DUMP (\d{1,6})$', re.MULTILINE)
 PATTERN = re.compile(r'REACTOR-GESTURE (\d{1,6}) (-?\d{1,5}) (-?\d{1,5}) (-?\d{1,5}) (\d{1,5}) (\d{1,5})$', re.MULTILINE)
-# Spec 072 (4e) requests, integers only except the key name (a letter, a digit or one of KEY_NAMES):
+# Spec 906 (4e) requests, integers only except the key name (a letter, a digit or one of KEY_NAMES):
 # REACTOR-TAP <id> <x> <y>; REACTOR-HOLD <id> <x> <y> <ms>; REACTOR-LDRAG <id> <x> <y> <x2> <y2> <pressMs> <moveMs>;
 # REACTOR-PINCH <id> <scale%> <velocity%> (the element whose accessibility id is reactor-pinch-target);
 # REACTOR-KEYS <id> <XCUIKeyModifierFlags> <key> (iPad: `mobile: keys`); REACTOR-HOVER <id> <x> <y> (a W3C mouse move, tried).

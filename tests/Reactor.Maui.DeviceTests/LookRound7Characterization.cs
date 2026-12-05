@@ -167,7 +167,7 @@ public static class StyleProbe
     public static int Of(BindableObject target) => Changes.TryGetValue(target, out var box) ? box.Value : 0;
 }
 
-// Spec 071 §2.1, the seventh review round of 3e8770bb: the style matrix for every projection option (K1), the
+// Spec 905 §2.1, the seventh review round of 3e8770bb: the style matrix for every projection option (K1), the
 // shield's timing (K2), leaf bridges with every direct primitive (K3) and bridge inertness (K4). On demand.
 public static partial class Fixtures
 {

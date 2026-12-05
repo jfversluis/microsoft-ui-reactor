@@ -249,7 +249,7 @@ swap forces unmount + mount.
 
 ## Child reconciler — keyed vs positional
 
-The child diff lives in the framework-neutral core (spec 067), generic over the element
+The child diff lives in the framework-neutral core (spec 901), generic over the element
 type, the native control type and a renderer host. WinUI runs it with `Element`, `UIElement`
 and a host that forwards to the reconciler.
 

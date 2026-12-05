@@ -3,7 +3,7 @@ using System.Runtime.CompilerServices;
 namespace Microsoft.UI.Reactor.Maui;
 
 /// <summary>
-/// A window's dialogs, shown one at a time (spec 069 §5.1). Every operation runs on the window's
+/// A window's dialogs, shown one at a time (spec 903 §5.1). Every operation runs on the window's
 /// dispatcher. The presenter is resolved when a dialog is dequeued: the window's top modal, else its
 /// page. The next dialog waits until the previous one's native UI has gone (MAUI completes the answer
 /// before the platform has finished dismissing it) and while one of Reactor's navigators runs.

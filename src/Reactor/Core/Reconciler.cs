@@ -662,7 +662,7 @@ public sealed partial class Reconciler : IDisposable, IDirtyPathProbe<UIElement>
         // Registered before the first render, so a perf session already running (or started
         // later, e.g. by `winapp perf`) enables the provider. Once per process.
         Diagnostics.ReactorPerfTrace.EnsureRegistered();
-        // The core's platform seams (spec 067), before any context renders. Once per process.
+        // The core's platform seams (spec 901), before any context renders. Once per process.
         WinUICoreServices.EnsureInstalled();
         // Spec 048 §3.4 — no more bootstrap. Built-in handlers register
         // themselves lazily on first factory call (per-control Reg<>/
@@ -1217,7 +1217,7 @@ public sealed partial class Reconciler : IDisposable, IDirtyPathProbe<UIElement>
 
         if (!selfTriggered)
         {
-            // Class (ShouldUpdate) and memo (dependencies) gates, in the core (spec 067 §11.2).
+            // Class (ShouldUpdate) and memo (dependencies) gates, in the core (spec 901 §11.2).
             var gate = ComponentGate.Evaluate(node, newEl, _contextScope);
             bool skipRender = gate.Skip;
             if (gate.Gated)
@@ -1292,7 +1292,7 @@ public sealed partial class Reconciler : IDisposable, IDirtyPathProbe<UIElement>
                 forcedRender, HotReloadService.WithinUpdatePass || _hotReloadRetryActive, selfTriggered, memoReason)
             : null;
         // Render, effects, the hot-reload hook-order retry and failure handling: the core's
-        // component kernel (spec 067 §11.2).
+        // component kernel (spec 901 §11.2).
         var renderHost = new WinUIComponentRenderHost
         {
             Reconciler = this, Node = node, Element = newEl, Site = ComponentRenderSite.Update,
@@ -1890,7 +1890,7 @@ public sealed partial class Reconciler : IDisposable, IDirtyPathProbe<UIElement>
     // ── Enum conversions removed — Reactor now uses WinUI types directly ──
 
     /// <summary>
-    /// The core's <see cref="Core.ComponentNode"/> (spec 067) seen through WinUI's types: the
+    /// The core's <see cref="Core.ComponentNode"/> (spec 901) seen through WinUI's types: the
     /// component, its element and its rendered output are WinUI's <see cref="Core.Component"/> and
     /// <see cref="Core.Element"/>, which the reconciler mounts. Found through the component's anchor
     /// (<c>_componentNodes</c>).

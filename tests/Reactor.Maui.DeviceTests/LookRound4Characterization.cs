@@ -14,7 +14,7 @@ public sealed class LogicalStandIn : VisualElement
 {
 }
 
-// Spec 071 §2.1, the fourth review round of 938621cb: inserting into a Controls layout with direct children without
+// Spec 905 §2.1, the fourth review round of 938621cb: inserting into a Controls layout with direct children without
 // detaching siblings (G1, G4), and inherited enabling without writing a child's manual layer (G3). On demand.
 public static partial class Fixtures
 {
@@ -395,7 +395,7 @@ public static partial class Fixtures
 }
 
 /// <summary>
-/// The characterizations of rounds 4–6 predate the bridges (spec 071 §2.11.1): they anchored a direct view with the
+/// The characterizations of rounds 4–6 predate the bridges (spec 905 §2.11.1): they anchored a direct view with the
 /// product's former <c>AttachToControlsParent</c>, which 4d-1 removed. This keeps them compiling; rerun now, they
 /// measure the bridges, not the former anchoring.
 /// </summary>

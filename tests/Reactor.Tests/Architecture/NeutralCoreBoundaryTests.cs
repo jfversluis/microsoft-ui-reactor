@@ -7,7 +7,7 @@ using Xunit;
 namespace Microsoft.UI.Reactor.Tests.Architecture;
 
 /// <summary>
-/// Spec 067: <c>Microsoft.UI.Reactor.Core</c> is the framework-neutral engine shared by the WinUI
+/// Spec 901: <c>Microsoft.UI.Reactor.Core</c> is the framework-neutral engine shared by the WinUI
 /// and MAUI renderers. These guard the two properties the split depends on.
 /// </summary>
 public class NeutralCoreBoundaryTests
@@ -36,7 +36,7 @@ public class NeutralCoreBoundaryTests
         Assert.NotEmpty(references);
         Assert.All(references, name => Assert.True(
             name.StartsWith("System.", global::System.StringComparison.Ordinal) || name == "netstandard",
-            $"Microsoft.UI.Reactor.Core references '{name}'; the neutral core may reference only System.* (spec 067)."));
+            $"Microsoft.UI.Reactor.Core references '{name}'; the neutral core may reference only System.* (spec 901)."));
     }
 
     /// <summary>
@@ -85,7 +85,7 @@ public class NeutralCoreBoundaryTests
     /// Engine internals used to live in Microsoft.UI.Reactor.dll, so every assembly with access to Reactor's
     /// internals (tests, hosts, companions) relied on them. The core must grant each of those
     /// access too, or moving an internal type into it breaks them. Its only other grants are the
-    /// MAUI renderer and the assemblies that see its internals (spec 067 §11.2, §13).
+    /// MAUI renderer and the assemblies that see its internals (spec 901 §11.2, §13).
     /// </summary>
     [Fact]
     public void NeutralCore_GrantsInternalsToEveryAssemblyReactorDoes()

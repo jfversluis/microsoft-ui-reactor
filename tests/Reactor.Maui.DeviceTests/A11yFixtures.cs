@@ -11,7 +11,7 @@ using MColors = Microsoft.Maui.Graphics.Colors;
 
 namespace Reactor.Maui.DeviceTests;
 
-// Spec 071 §4.7 (4d-3): the gate's device fixtures, through Reactor's real registries and the product's own code.
+// Spec 905 §4.7 (4d-3): the gate's device fixtures, through Reactor's real registries and the product's own code.
 public static partial class Fixtures
 {
     private static IEnumerable<Fixture> A11yFixtures() =>
@@ -273,7 +273,7 @@ public static partial class Fixtures
     /// <summary>
     /// Mac Catalyst: a list's cells are released after its unmount, by the GC; until then a cell's content can still be
     /// laid out, and when its cell's managed peer is already queued for finalization MAUI's safe-area walk can't marshal
-    /// the cell (spec 071 §4.12, a pre-existing race the gate's timing exposed). Collect them here, not in the next fixture.
+    /// the cell (spec 905 §4.12, a pre-existing race the gate's timing exposed). Collect them here, not in the next fixture.
     /// </summary>
     private static async Task LetCellsGo(FixtureContext c)
     {

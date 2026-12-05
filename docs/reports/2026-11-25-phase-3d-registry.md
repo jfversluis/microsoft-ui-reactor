@@ -1,6 +1,6 @@
-# Phase 3d gate: one handler lookup for both registries (spec 067 §15)
+# Phase 3d gate: one handler lookup for both registries (spec 901 §15)
 
-The spec 067 §12.3 registry gate says that state stays per renderer or per root, and that each renderer
+The spec 901 §12.3 registry gate says that state stays per renderer or per root, and that each renderer
 owns its duplicate and override policy. What the two registries share is the lookup: an exact type
 first, then the nearest base type registered for derived types, with a collectible-aware cache.
 Phase 3d makes that lookup one core type, `HandlerTable<TValue>`. PR #10, stacked on #9.
@@ -23,7 +23,7 @@ Phase 3d makes that lookup one core type, `HandlerTable<TValue>`. PR #10, stacke
 - **Unchanged:** WinUI's per-host `V1HandlerRegistry` (single-threaded and on the hot path) and its
   registration latches.
 - **Docs:**
-  - spec 067 §15;
+  - spec 901 §15;
   - spec 065;
   - a new "custom handlers" section in the MAUI README;
   - the CHANGELOG.
@@ -93,7 +93,7 @@ blind scan, then reconciliation in two rounds).
   - the README section;
   - the nearest-base oracle;
   - the MAUI update path;
-  - the scope and dispatch wording in spec 067 §15, and the spec 048 reference.
+  - the scope and dispatch wording in spec 901 §15, and the spec 048 reference.
 - **Security and packaging:** nothing beyond the race above.
 
 ## Decisions for the gate

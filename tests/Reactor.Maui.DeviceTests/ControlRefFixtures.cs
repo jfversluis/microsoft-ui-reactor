@@ -14,7 +14,7 @@ using MauiWebView = Microsoft.Maui.Controls.WebView;
 namespace Reactor.Maui.DeviceTests;
 
 /// <summary>
-/// Spec 070 §2 (phase 4c-1): element refs and what they enable on the platform: focus, scrolling,
+/// Spec 904 §2 (phase 4c-1): element refs and what they enable on the platform: focus, scrolling,
 /// WebView commands and cancellation, and an entry's selection.
 /// </summary>
 public static partial class Fixtures
@@ -123,7 +123,7 @@ public static partial class Fixtures
         }
     }
 
-    // What focusing from the first effect of a newly shown tree does on each platform (spec 070 §2.6.2).
+    // What focusing from the first effect of a newly shown tree does on each platform (spec 904 §2.6.2).
     // Recorded after measurement; null means "not measured on this platform yet": record only.
     private static bool? EffectFocusWorks(string renderer) => DeviceInfo.Platform == DevicePlatform.Android ? false
         : DeviceInfo.Platform == DevicePlatform.iOS ? true
@@ -154,7 +154,7 @@ public static partial class Fixtures
         }
 
         if (EffectFocusWorks(renderer) is { } expected)
-            Equal(expected, effectFocused, $"focus from the first effect on {DeviceInfo.Platform} (spec 070 §2.15)");
+            Equal(expected, effectFocused, $"focus from the first effect on {DeviceInfo.Platform} (spec 904 §2.15)");
 
         // Where the effect can't, UseElementFocus' RequestFocus waits until the view is ready.
         c.Unmount();
@@ -528,7 +528,7 @@ public static partial class Fixtures
     // A new web view's first page can wait for WebKit to launch a WebContent process: each WKWebView
     // gets its own, from a prewarmed spare when one is ready, else from a launch (the first in a
     // process also launches the GPU process). Until it is up, nothing is asked or reported. Measured
-    // (spec 070 §2.15): a launch took 6.4 s on a freshly erased iOS simulator, and a later web view
+    // (spec 904 §2.15): a launch took 6.4 s on a freshly erased iOS simulator, and a later web view
     // whose spare wasn't ready waited 8.2 s and more than 10 s on a loaded Mac; CI's hosted simulator timed out
     // at 10 s on its third. So every new web view's first page gets this wait; navigations inside a
     // live web view keep the ordinary one.
@@ -568,7 +568,7 @@ public static partial class Fixtures
     }
 
     // MAUI's Android EvaluateJavaScriptAsync never completes when a navigation replaces the document
-    // before the script answers (measured: 5 of 17 polls during navigations; spec 070 §2.15), so no
+    // before the script answers (measured: 5 of 17 polls during navigations; spec 904 §2.15), so no
     // call here awaits it unbounded. Null means it wasn't answered in time.
     private static async Task<string?> TryJs(ElementRef<MauiWebView> web, string script, int timeoutMs)
     {

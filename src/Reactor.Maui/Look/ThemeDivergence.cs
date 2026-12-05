@@ -3,7 +3,7 @@ using Microsoft.UI.Reactor.Maui.Direct;
 
 namespace Microsoft.UI.Reactor.Maui;
 
-/// <summary>A window's view of the theme, for the divergence diagnostic (spec 071 §2.5 rule 5).</summary>
+/// <summary>A window's view of the theme, for the divergence diagnostic (spec 905 §2.5 rule 5).</summary>
 internal interface IThemeProbe
 {
     /// <summary>The window the check is about; reports are once per kind and window.</summary>
@@ -19,7 +19,7 @@ internal interface IThemeProbe
 /// <summary>
 /// Reports, never repairs, a disagreement between the announced theme, <c>RequestedTheme</c> and the window's
 /// platform appearance, read from a settled observation: two frame callbacks after the announcement, and only while
-/// the generation hasn't moved (spec 071 §2.5 rules 4–5).
+/// the generation hasn't moved (spec 905 §2.5 rules 4–5).
 /// </summary>
 internal static class ThemeDivergence
 {

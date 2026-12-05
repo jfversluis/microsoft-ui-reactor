@@ -32,7 +32,7 @@ public sealed class BlockingTaskAnalyzer : DiagnosticAnalyzer
     public const string DiagnosticId = "REACTOR_THREAD_002";
 
     private const string ComponentType = "Microsoft.UI.Reactor.Core.Component";
-    // Declares the shared hook shortcuts since spec 067 (Component derives from it).
+    // Declares the shared hook shortcuts since spec 901 (Component derives from it).
     private const string ReactorComponentType = "Microsoft.UI.Reactor.Core.ReactorComponent";
     private const string RenderContextType = "Microsoft.UI.Reactor.Core.RenderContext";
 

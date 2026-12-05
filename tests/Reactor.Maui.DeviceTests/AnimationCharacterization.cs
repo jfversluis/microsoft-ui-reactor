@@ -11,7 +11,7 @@ using MColors = Microsoft.Maui.Graphics.Colors;
 
 namespace Reactor.Maui.DeviceTests;
 
-// Spec 071 §3.1 (4d-2): characterizations of MAUI's animation machinery on each platform, on plain Controls views and on
+// Spec 905 §3.1 (4d-2): characterizations of MAUI's animation machinery on each platform, on plain Controls views and on
 // Reactor's two registries through a prototype driver, before the animation engine is built. They log what they measure
 // and assert only that each instrument works (each has a positive control). On demand: REACTOR_DEVICE_TEST_FILTER=Characterize_Anim.
 public static partial class Fixtures

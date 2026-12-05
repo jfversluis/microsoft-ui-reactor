@@ -4,7 +4,7 @@ using Android.Widget;
 
 namespace Reactor.Maui.DeviceTests;
 
-/// <summary>An activity of the test app that covers the main one, so its window stops (spec 069 §5.5).</summary>
+/// <summary>An activity of the test app that covers the main one, so its window stops (spec 903 §5.5).</summary>
 [Activity(Exported = false)]
 public class CoverActivity : Activity
 {

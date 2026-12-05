@@ -9,7 +9,7 @@ using MauiStack = Microsoft.Maui.Controls.VerticalStackLayout;
 
 namespace Microsoft.UI.Reactor.Maui.Tests;
 
-/// <summary>Spec 071 §2.7: element styles, scopes, membership and restyling without rendering.</summary>
+/// <summary>Spec 905 §2.7: element styles, scopes, membership and restyling without rendering.</summary>
 [Collection(nameof(GlobalLookState))]
 public sealed class StyleTests : IDisposable
 {

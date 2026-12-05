@@ -31,7 +31,7 @@ public abstract class DirectLayout : DirectView, Microsoft.Maui.ILayout, IList<I
 
     public Size CrossPlatformArrange(Rect bounds)
     {
-        // FD7 (spec 071 §4.4.1): anchored Controls children take this layout's direction before they are arranged, so
+        // FD7 (spec 905 §4.4.1): anchored Controls children take this layout's direction before they are arranged, so
         // their own arrange mirrors in the same pass. Never re-entered: a write marks for layout, it doesn't arrange.
         if (_controlsChildren > 0 && !_repairing)
         {
@@ -112,7 +112,7 @@ public abstract class DirectLayout : DirectView, Microsoft.Maui.ILayout, IList<I
     IEnumerator IEnumerable.GetEnumerator() => _children.GetEnumerator();
 
     // A Controls child's Parent is this layout's bridge (styles, resources, enabling); its visual parent, which
-    // scrolling to it needs (spec 070 §2.6.1), is recorded here.
+    // scrolling to it needs (spec 904 §2.6.1), is recorded here.
     private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<IView, DirectLayout> VisualParents = new();
 
     /// <summary>The direct layout a Controls view was attached to, or <see langword="null"/>.</summary>
@@ -217,7 +217,7 @@ public sealed class DirectGrid : DirectLayout, IGridLayout
 }
 
 /// <summary>
-/// Spec 071 §4.4.3 LM1: MAUI's <c>ZIndex</c> command asks <c>view.Parent</c> for its layout's handler, which a Controls
+/// Spec 905 §4.4.3 LM1: MAUI's <c>ZIndex</c> command asks <c>view.Parent</c> for its layout's handler, which a Controls
 /// view anchored in a direct layout doesn't have (its parent is the bridge). The append routes it to the view's visual
 /// layout owner, whose layout command moves the outermost native (a clip or shadow wrapper included).
 /// </summary>

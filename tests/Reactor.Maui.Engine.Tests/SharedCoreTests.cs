@@ -3,7 +3,7 @@ using static Microsoft.UI.Reactor.CoreFactories;
 
 namespace Microsoft.UI.Reactor.Core.Tests;
 
-// ── Behavior that depends on how the engine plugs into the shared core (spec 067 §13) ──
+// ── Behavior that depends on how the engine plugs into the shared core (spec 901 §13) ──
 
 /// <summary>Equal by id only, as an entity often is.</summary>
 public sealed class Session(int id, string name)
