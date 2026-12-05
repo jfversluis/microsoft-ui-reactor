@@ -1346,6 +1346,23 @@ failed at the mount check: at mount the native isn't attached yet, so only the h
 run, the full suites and the shipping gate wait for V4's decision: every option touches every Apple drag. The iPad was
 held by another agent's suite.
 
+**Verification at `c089e82e`** (V4 as built, window end for targets only):
+
+| Tier | Result |
+|---|---|
+| Headless | `Reactor.Maui.Tests` 2,211, all passing |
+| Mutants | 69: 66 killed, R1c by a compile error, R1a and V2a surviving as predicted (equivalent); device: V4-dev-a, V4-dev-b, V4-dev-c, V5-dev killed |
+| Release build | `Reactor.Maui.slnx`, split restore and build: 0 warnings, 0 errors |
+| iPhone FBB64EA5 (iOS 27.0), full | 363: 331 passed, 32 skipped, 0 failed |
+| iPad 222A93E8 (iPadOS 27.2), full | 363: 341 passed, 22 skipped, 0 failed |
+| Mac Catalyst, full | 363: 319 passed, 44 skipped, 0 failed |
+| Android emulator-5560, full (at `de128172`; no Android code changed after it) | 363: 335 passed, 27 skipped, 1 failed: `Interaction_Matrix`'s re-enabled tap reached nothing (the host's tap, after the disabled case's drags); alone, 3 of 3 passed |
+| Shipping gate, all 14 legs | pack; headless 8/8; C# and XAML on Mac Catalyst, iPhone and Android; with `REACTOR_SHIP_PUBLISH=1` NativeAOT on Mac Catalyst and iPhone and trimmed on Android: every leg exit 0 and `failures=0`, 0 IL warnings |
+
+The first full iPhone run (`de128172`) crashed in `Interaction_DragDrop_Lease` (V4-dev-c above); fixed in `c089e82e`.
+`Inclusion_Readback_Interaction` takes about 86.8 s here (98.7 s before it skipped the base variant's plain-label
+sections, §3.8.8).
+
 ## 4. 4e-2: context menus, MenuBar, tooltips, accelerators, keyboard navigation
 
 > **OPEN.** This section is revision 0's 4e-2 design. The reviews' blockers G–K (R7–R11) revise it: their direction is
