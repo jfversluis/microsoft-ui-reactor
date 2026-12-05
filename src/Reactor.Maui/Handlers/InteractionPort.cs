@@ -212,9 +212,9 @@ internal class InteractionPort
         /// window itself, an ancestor of every view in it, leaves MAUI's untouched (characterization I11) and is told the
         /// end of every session that entered it (I11). It accepts only a session's first ask, so it is entered (where the
         /// drag first crosses an area no other drop interaction covers, typically at the lift) and told the end, then
-        /// declines every later ask: an interaction on every view's ancestor that kept accepting would take the drop
-        /// wherever no deeper interaction is hit, and UIKit would no longer give a text field the drops in its touch slop
-        /// (I12: an Entry's drop cancelled). While it is the destination it proposes <c>Cancel</c>, as no target would,
+        /// declines every later ask: an interaction on every view's ancestor that kept accepting is asked again when UIKit
+        /// re-routes a drop over a default-height text field, takes it and cancels it (I12: an Entry's drop lost). While it
+        /// is the destination it proposes <c>Cancel</c>, as no target would,
         /// and it never performs a drop. One per window.
         /// </summary>
         private sealed class WindowDropObserver : UIKit.UIDropInteractionDelegate

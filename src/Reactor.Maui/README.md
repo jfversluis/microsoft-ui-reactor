@@ -1116,9 +1116,9 @@ Cart(order)
   some drops (a copy onto a native text field, a drop a target rejected), so Reactor also watches UIKit's own end of each
   drag through one observing drop interaction on every window that has a Reactor drag source or drop target. It never
   takes a drop: it accepts a drag only where the drag first crosses an area no drop target covers (usually at the lift)
-  and declines it from then on. Residues: a drag that starts on a drop target and never leaves drop targets keeps its
-  source or target connected; a drop into a text field's touch slop (just outside its bounds) before the drag has
-  crossed any drop target is cancelled rather than given to the field (spec 072 §3.8.10). On iOS, changing a hovered target's container mid-drag (adding or removing a background,
+  and declines it from then on, so drops onto native text fields and empty space land as without it. The residue: a
+  drag that starts on a drop target and never leaves drop targets keeps its source or target connected (spec 072
+  §3.8.10). On iOS, changing a hovered target's container mid-drag (adding or removing a background,
   shadow or clip on it) crashes MAUI's drop delegate: change the look from state after the drop, not during the hover.
   A render your callback runs synchronously applies its gesture-recognizer changes after the platform's dispatch.
 - **Lists:** in a `CollectionView` with `ReuseItemTrees`, a gesture or drop that began on one item never reaches the

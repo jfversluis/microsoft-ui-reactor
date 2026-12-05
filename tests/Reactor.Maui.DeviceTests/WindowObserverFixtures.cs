@@ -51,9 +51,11 @@ public static partial class Fixtures
                     ? Label("rejects").AutomationId("ixwrej").Width(220).Height(70).BackgroundColor(MColors.Pink)
                         .OnDragOver(a => { events.Add("rej:over"); a.AcceptedOperation = DragOperations.None; })
                     : Label("(removed)").Width(220).Height(70).WithKey("removed"),
-                // Tall: a drop at its centre lies well inside, away from the edge where UIKit's own routing varies (I12).
+                // Tall: a drop at its centre lies well inside the field (I12 saw UIKit's own routing vary at a short one's edge).
                 Entry("", t => events.Add($"entry '{t}'")).AutomationId("ixwentry").Width(220).Height(70),
                 Editor("", t => events.Add($"editor '{t}'")).AutomationId("ixweditor").Width(220).Height(70),
+                // Default height: the shape an always-accepting observer broke (I12; the observer's first-ask rule).
+                Entry("", t => events.Add($"short entry '{t}'")).AutomationId("ixwshort").Width(220),
                 Label("blank").AutomationId("ixwblank").Width(220).Height(70)).Padding(16);
             c.Show(Tree(), MauiHandlers.CreateRegistry());
             var plain = await Loaded<IView>(c, "ixwplain");
@@ -91,6 +93,8 @@ public static partial class Fixtures
                 ("Reactor -> Reactor target", source, "ixwacc", true),
                 ("plain -> Entry", plain, "ixwentry", false),
                 ("plain -> Editor", plain, "ixweditor", false),
+                // The shape an always-accepting observer broke (I12): a short Entry, dropped on at its centre.
+                ("plain -> short Entry", plain, "ixwshort", false),
                 ("Reactor -> Entry", source, "ixwentry", true),
                 ("Reactor -> blank", source, "ixwblank", true),
             };
@@ -108,6 +112,7 @@ public static partial class Fixtures
                     var outcome = await Run(name, from, to, reactor);
                     (outcomes.TryGetValue(name, out var list) ? list : outcomes[name] = []).Add((on, outcome));
                 }
+
                 // H3: a plain-MAUI drop the target rejects; MAUI forwards no leave or drop for it.
                 await Run("plain -> rejecting target", plain, "ixwrej", false);
                 var lease = DragSessions.LeaseOf(rejecting) is { } held ? $"held ({held.Count})" : "released";
@@ -129,6 +134,7 @@ public static partial class Fixtures
             Check(On("Reactor -> Reactor target").Contains("acc:drop card", StringComparison.Ordinal), "a Reactor drop lands on a Reactor target");
             Check(On("plain -> Entry").Contains("entry 'plain text'", StringComparison.Ordinal), "a plain-MAUI drop lands in a native Entry");
             Check(On("plain -> Editor").Contains("editor 'plain text'", StringComparison.Ordinal), "a plain-MAUI drop lands in a native Editor");
+            Check(On("plain -> short Entry").Contains("short entry 'plain text'", StringComparison.Ordinal), "a plain-MAUI drop lands in a short native Entry");
             Check(On("Reactor -> blank").Contains("WasCancelled = True", StringComparison.Ordinal), "a drop on empty space cancels");
             log.Add($"without the observer the rejected visit's lease was {leaseOff} (the bug the observer closes, when held)");
 
