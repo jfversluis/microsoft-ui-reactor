@@ -1088,7 +1088,7 @@ Cart(order)
 ```
 
 - **Pointer:** `.OnPointerPressed`, `Moved`, `Released`, `Entered` and `Exited`, for the primary and secondary buttons
-  (`e.Button`); `e.GetPosition((Element)sender)` is view-local. The platform's semantics are MAUI's: hover needs a
+  (`e.Button`); `e.GetPosition(sender as View)` is view-local (the sender is the Controls view). The platform's semantics are MAUI's: hover needs a
   pointer (a Mac, an iPad with a pointer, Android with a mouse), and a press dragged out of the view ends with
   `Exited` on iOS but `Released` on Android.
 - **Pinch:** `.OnPinch(onChanged, onEnded, onBegan, onCancelled)` reports WinUI's cumulative `Scale` (1 when the pinch
@@ -1096,16 +1096,22 @@ Cart(order)
   does.
 - **Pan:** WinUI's `.OnPan(Action<PanGesture> onChanged, …, minimumDistance, axis)` beside MAUI's
   `.OnPan(Action<PanUpdatedEventArgs>)`; a lambda that compiles against both (`.OnPan(e => …)`) binds to MAUI's, as it
-  did before. `Translation` counts from where the platform's pan began (after UIKit's 10-point hysteresis on Apple),
+  did before. For WinUI's shape, type the parameter (`.OnPan((PanGesture g) => …)`) or name it (`.OnPan(onChanged: g => …)`). `Translation` counts from where the platform's pan began (after UIKit's 10-point hysteresis on Apple),
   `Position` is the event's own, and **`Velocity` is in device-independent units per millisecond**, as WinUI's is.
   `withInertia` is accepted; `IsInertial` is always false.
-- **Drag and drop:** `.OnDragStart(() => payload, allowedOperations, onEnd)`, `.DraggableWhen`, `.OnDrop<T, TPayload>`,
-  `.OnDrop(args => …)`, `.OnDragEnter`, `.OnDragOver` and `.OnDragLeave`, in process: typed payloads, text and custom
-  formats, no files, bitmaps or drags between apps. The payload is taken once when the drag starts. A target's
-  `AcceptedOperation` starts at WinUI's negotiation; set `None` to reject. `onEnd` reports the operation a drop
-  committed, or `None` and cancelled. A source's view stays connected until the platform ends its drag, and a target's
-  while a drag is over it, even when they are removed mid-drag; if the platform never reports the end, the source stays
-  connected until the app ends. On iOS, changing a hovered target's container mid-drag (adding or removing a background,
+- **Drag and drop:** `.OnDragStart(() => payload, allowedOperations, onEnd)`, `.DraggableWhen` (after `.OnDragStart`,
+  which replaces the whole source), `.OnDrop<T, TPayload>`, `.OnDrop(args => …)`, `.OnDragEnter`, `.OnDragOver` and
+  `.OnDragLeave`: typed payloads, text and custom formats (eager or from a provider), no files or bitmaps. **In process
+  only:** a Reactor drag carries nothing another app can read (on Apple an empty item provider, no text or snapshot; on
+  Android no global flags), and a Reactor target refuses drags from other apps (files, text from another app or from a
+  native text field on Apple) with no callback; a plain-MAUI drag in the same app arrives as text. Dragging between
+  apps is a future opt-in. The payload is taken once when the drag starts. A target's `AcceptedOperation` starts at
+  WinUI's negotiation; set `None` in `.OnDragOver` or `.OnDrop` to reject (`.OnDragEnter` only notifies). `onEnd`
+  reports the operation a drop committed, or `None` and cancelled; it isn't called when the source element is
+  unmounted, or its cell rebound to another item, before the end, so clean up a move in the target's `.OnDrop`. A
+  source's view stays connected until the platform ends its drag, and a target's while a drag is over it, even when
+  they are removed mid-drag. If the platform never reports a drag's end (on Apple, a copy onto a native text field), the
+  source stays connected until it is lifted again, which ends that drag as cancelled. On iOS, changing a hovered target's container mid-drag (adding or removing a background,
   shadow or clip on it) crashes MAUI's drop delegate: change the look from state after the drop, not during the hover.
   A render your callback runs synchronously applies its gesture-recognizer changes after the platform's dispatch.
 - **Lists:** in a `CollectionView` with `ReuseItemTrees`, a gesture or drop that began on one item never reaches the

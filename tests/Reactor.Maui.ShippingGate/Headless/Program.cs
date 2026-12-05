@@ -75,6 +75,15 @@ public static class Program
                 "headless: pointer, pan, drag and drop render a Controls view with MAUI's recognizers, and WinUI's pan restricts its axis",
                 $"{string.Join(",", kinds)}; {pans.Count} pans");
             interaction.Unmount();
+
+            // The README's forms compile under the package's global usings (review of #25): a view-local position from
+            // the sender, WinUI's pan by a typed parameter or by name, and a provider of text.
+            _ = Label("forms")
+                .OnPointerPressed(static (sender, e) => _ = e.GetPosition(sender as View))
+                .OnPan(static (PanGesture g) => _ = g.Delta)
+                .OnPan(onChanged: static g => _ = g.Velocity)
+                .OnDragStart(static () => new DragData().WithText(static () => "provided"));
+            Ship.Check(true, "headless: the README's pointer, pan and drag forms compile against the package");
         }
         catch (Exception error)
         {

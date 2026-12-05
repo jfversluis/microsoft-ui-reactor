@@ -508,8 +508,8 @@ MAUI-side difference; ambiguity never ships.
   Android with a mouse); a touch on iOS reports no `Entered`; a press dragged out of the view reports `Exited` and nothing
   more on iOS, and `Moved` past the bounds then `Released` on Android; with a tap recognizer the order is `Pressed,
   Released, Tapped` on iOS and `Pressed, Tapped, Released` on Android. Reactor doesn't normalize them (decision 7).
-- **PT4. Positions are MAUI's** `GetPosition(relativeTo)`; the sender is the Controls view, so `e.GetPosition((Element)s)`
-  is view-local. Physical under RTL (spec 071 FD9).
+- **PT4. Positions are MAUI's** `GetPosition(relativeTo)`; the sender is the Controls view, so `e.GetPosition(s as View)`
+  is view-local (`(Element)s` doesn't compile under the package's `Element` alias, review of #25). Physical under RTL (spec 071 FD9).
 - **PT5. Sequences are owned** (§3.3.5): a press sequence (`Pressed` → `Moved`* → `Released` or `Exited`) and a hover
   sequence (`Entered` → `Moved`* → `Exited`) belong to the epoch they started in; their later events are dropped after
   a change of owner, until the next `Pressed` or `Entered`.

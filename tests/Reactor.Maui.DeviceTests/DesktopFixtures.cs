@@ -404,6 +404,11 @@ public static partial class Fixtures
                     // touch stream still reaches it: the next move throws inside MAUI (a crash with real input).
                     Console.WriteLine($"# MAUI-LIMITATION Interaction_Pinch_Dynamic: a container added mid-pinch: {ex.GetType().Name} in {ex.ObjectName}");
                     log.Add($"shadow added at step {shadowAt}: MAUI threw {ex.GetType().Name} in {ex.ObjectName}; Reactor's callbacks before it [{string.Join(" ", updates)}]");
+                    // What Reactor controls still holds before MAUI's throw: no update after the container changed (OW2).
+                    var stale = updates.Where(u => u.StartsWith('C') && u.Contains('@', StringComparison.Ordinal)
+                        && int.Parse(u.Split('@')[1], System.Globalization.CultureInfo.InvariantCulture) > shadowAt).ToList();
+                    Check(updates.Any(u => u.StartsWith('C')), "the pinch ran before the shadow (positive control)");
+                    Check(stale.Count == 0 && !updates.Contains("E"), $"no callback after the container changed, up to MAUI's throw ({string.Join(" ", stale)})");
                     await c.Settle(500);
                 }
                 shadowAt = int.MaxValue;
@@ -502,10 +507,19 @@ public static partial class Fixtures
                 await IxUntil(() => updates.Any(u => u.G.Phase is GesturePhase.Ended or GesturePhase.Cancelled), 8000);
                 await c.Settle(300);
                 log.Add($"drag {dx},{dy} in {steps}×{stepMs} ms: {how}; flushed {Interaction.t_flushedPans}\n      {Trace()}");
+                // PN3: at most the drag's last update lacks a paired pointer event (it came after the last step).
+                if (android) Check(Interaction.t_flushedPans <= 1, $"at most one update per drag is flushed without its pointer event ({Interaction.t_flushedPans})");
             }
 
             // The threshold trace: MinimumDistance 40, steps of 18 (Android: exact points; iOS: a real drag).
             await Drag(144, 0, 8, 16);
+            // Apple: the delta oracle discriminates only when UIKit delivered a step below the minimum first (with one, the
+            // latest increment is the whole translation either way); slower drags until it does, else inconclusive.
+            for (var attempt = 0; !android && rawAtBegan.Count < 2 && attempt < 2; attempt++)
+            {
+                log.Add($"MAUI's steps up to onBegan: [{string.Join(" ", rawAtBegan)}]: one step, retried slower");
+                await Drag(144, 0, 8, 40 + 40 * attempt);
+            }
             var began = updates.FirstOrDefault(u => u.G.Phase == GesturePhase.Began).G;
             Check(updates.Count > 2 && updates[0].G.Phase == GesturePhase.Began && updates[1].G.Phase == GesturePhase.Changed, "onBegan, then onChanged");
             if (android)
@@ -520,7 +534,9 @@ public static partial class Fixtures
                 // latest increment is the whole translation); MAUI's own values on the recognizer say which it was.
                 var latest = rawAtBegan.Count == 0 ? double.NaN : rawAtBegan[^1] - (rawAtBegan.Count > 1 ? rawAtBegan[^2] : 0);
                 log.Add($"MAUI's steps up to onBegan: [{string.Join(" ", rawAtBegan.Select(r => r.ToString("0.#", System.Globalization.CultureInfo.InvariantCulture)))}]");
-                Check(rawAtBegan.Count > 0 && Math.Abs(began.Delta.X - latest) <= 0.6,
+                if (rawAtBegan.Count < 2)
+                    Console.WriteLine($"# INCONCLUSIVE Interaction_Pan_Values: UIKit's first step was past the minimum in three drags; onBegan's delta isn't discriminated");
+                else Check(Math.Abs(began.Delta.X - latest) <= 0.6 && began.Delta.X < began.Translation.X,
                     $"onBegan's delta ({began.Delta.X:0.#}) is the platform's latest increment ({latest:0.#}), not the translation since the start ({began.Translation.X:0.#})");
             }
             var lastChanged = updates.Last(u => u.G.Phase == GesturePhase.Changed).G;
@@ -641,6 +657,9 @@ public static partial class Fixtures
             var reject = c.ById<IView>("ixrej");
             await c.Settle(500);
             log.Add($"source {DesktopPlatform.Attached(source)}; target {DesktopPlatform.Attached(accept)}");
+            // In process only: read what the start let out, after Reactor's handler (subscribed first) ran.
+            var restriction = "none";
+            ((View)source).GestureRecognizers.OfType<DragGestureRecognizer>().Single().DragStarting += (_, e) => restriction = DesktopPlatform.DragRestriction(e);
 
             async Task Run(string name, IView to)
             {
@@ -653,6 +672,8 @@ public static partial class Fixtures
             }
 
             await Run("to the accepting target", accept);
+            log.Add($"the drag's platform arguments: {restriction}");
+            Check(restriction is "flags 0" or "provider []", $"nothing of the drag leaves the process ({restriction})");
             Check(ReferenceEquals(dropped, token), "the target receives the source's payload instance");
             Check(events.Count(e => e == "acc:enter") == 1, "OnDragEnter once for the visit");
             Check(ended is [{ CompletedOperation: DragOperations.Move, WasCancelled: false }], "onEnd once, with the committed Move");
@@ -833,6 +854,13 @@ public static partial class Fixtures
                     Expect(sourceView.Handler is null, "the exiting source is disconnected once both claims ended");
                     Expect(ended.Count == 0, "no onEnd for an exiting source");
                 }
+                if (name == "the drop unmounts the source")
+                {
+                    // H5 (review of #25): the case is the released path only if the drop happened and removed the source.
+                    Expect(trace.Contains("dropped"), "the drop happened (positive control)");
+                    Expect(changed, "the drop's render ran");
+                    Expect(sourceView.Parent is null, "the drop's render removed the source");
+                }
                 if (stillMounted) Expect(handlerAfter, "a source that stays is still connected");
                 if (name == "OnDragStart cleared") Expect(sourceView.GestureRecognizers.Count == 0 && ended.Count == 0, "the recognizer removed at the terminal, and no onEnd (no longer declared)");
                 if (name == "cancel") Expect(ended is [{ WasCancelled: true }], "a cancel ends with onEnd cancelled");
@@ -875,7 +903,11 @@ public static partial class Fixtures
                     {
                         list?.ScrollTo(index, position: ScrollToPosition.Start, animate: false);
                         await Task.Delay(120);
-                        if ((touched as CLabel)?.Text is { } text && text != "row A") break;
+                        if ((touched as CLabel)?.Text is { } text && text != "row A")
+                        {
+                            calls.Add("rebound");
+                            break;
+                        }
                     }
                 });
             }
@@ -883,12 +915,17 @@ public static partial class Fixtures
                 .OnPan(g => { calls.Add($"{id} pan {g.Phase}"); Rebind("pan"); }, onEnded: _ => calls.Add($"{id} pan end"))
                 .OnPointerPressed((_, _) => calls.Add($"{id} pressed")).OnPointerMoved((_, _) => calls.Add($"{id} moved"))
                 .OnPointerReleased((_, _) => calls.Add($"{id} released"))
-                .OnDragStart(() => new IxToken(id), onEnd: e => ended.Add($"{id} {e}"));
+                .OnPinch(g => { calls.Add($"{id} pinch {g.Phase}"); Rebind("pinch"); }, onEnded: _ => calls.Add($"{id} pinch end"))
+                .OnDragStart(() => new IxToken(id), onEnd: e => ended.Add($"{id} {e}"))
+                .OnDragEnter(_ => { calls.Add($"{id} enter"); Rebind("cell target"); })
+                .OnDrop<LabelElement, IxToken>(t => calls.Add($"{id} drop {t}"));
             object? targetDropped = null;
             Element Tree() => Grid("*,Auto", "*",
                 (CollectionView(items, i => i, Row) with { ReuseItemTrees = true }).AutomationId("ixlist"),
-                Label("target").AutomationId("ixtarget").Height(90).BackgroundColor(MColors.LightGreen).Grid(1, 0)
-                    .OnDragEnter(_ => Rebind("drag")).OnDrop<LabelElement, IxToken>(t => targetDropped = t)).AutomationId("ixroot");
+                HStack(Label("target").AutomationId("ixtarget").Width(200).Height(90).BackgroundColor(MColors.LightGreen)
+                        .OnDragEnter(_ => Rebind("drag")).OnDrop<LabelElement, IxToken>(t => targetDropped = t),
+                    Label("outside source").AutomationId("ixoutside").Width(200).Height(90).BackgroundColor(MColors.Yellow)
+                        .OnDragStart(() => new IxToken("outside"), onEnd: e => ended.Add($"outside {e}"))).Grid(1, 0)).AutomationId("ixroot");
             async Task<IView> Mount(string on)
             {
                 rebound = false;
@@ -916,8 +953,10 @@ public static partial class Fixtures
             Check(calls.Any(x => x.StartsWith("A pan", StringComparison.Ordinal)), "A's pan began (positive control)");
             var other = now.Replace("row ", "", StringComparison.Ordinal);
             Check(!calls.Any(x => x.StartsWith(other + " ", StringComparison.Ordinal)), $"no callback reaches {other}, which the cell shows now");
-            var aAfter = calls.SkipWhile(x => !x.StartsWith("A pan", StringComparison.Ordinal)).Skip(1).Where(x => x.StartsWith("A pan", StringComparison.Ordinal)).ToList();
-            log.Add($"A's pan callbacks after its first: {aAfter.Count}");
+            var aAfter = calls.SkipWhile(x => x != "rebound").Skip(1).Where(x => x.StartsWith("A ", StringComparison.Ordinal)).ToList();
+            log.Add($"A's callbacks after the rebind was seen: [{string.Join(", ", aAfter)}]");
+            Check(calls.Contains("rebound") && aAfter.Count == 0, "no callback reaches A once its cell was rebound");
+            Check(!calls.Contains("A pan end"), "A's pan is retired, not ended: no onEnded");
 
             // A drag from A whose cell is rebound before the drop: the target gets A's payload, and no onEnd (A's owner changed).
             row = await Mount("drag");
@@ -930,6 +969,32 @@ public static partial class Fixtures
             Check(rebound && now != "row A", $"the cell was rebound during the drag (positive control; it shows '{now}')");
             Check(targetDropped?.ToString() == "A", "the target receives A's pinned payload");
             Check(ended.Count == 0, "no onEnd reaches A or the item the cell shows now");
+
+            // A drop target cell rebound mid-visit: the item it shows next takes no drop, and the source's drag ends cancelled.
+            await Mount("cell target");
+            var outside = c.ById<IView>("ixoutside");
+            await IxDragTo(outside, DesktopPlatform.Frame(outside).Center, DesktopPlatform.Frame(row).Center);
+            await IxUntil(() => DragSessions.Active.Count == 0 && ended.Count > 0, 20000);
+            await c.Settle(800);
+            now = RowText(row);
+            log.Add($"a target cell rebound mid-visit: it shows '{now}'; [{string.Join(", ", calls)}]; onEnd [{string.Join(", ", ended)}]");
+            Check(rebound && now != "row A" && calls.Contains("A enter"), $"the visit entered A and the cell was rebound (positive control; it shows '{now}')");
+            Check(!calls.Any(x => x.Contains(" drop ", StringComparison.Ordinal)), "no item's OnDrop runs: the visit is stale");
+            Check(ended is [var only] && only.Contains("WasCancelled = True", StringComparison.Ordinal), "the source's drag ends cancelled");
+
+            // Android: a pinch open across a rebind (in process; Apple's XCUITest pinch is atomic, so it isn't driven there).
+            if (android)
+            {
+                row = await Mount("pinch");
+                var how = await DesktopPlatform.AndroidPinch(c.Window, DesktopPlatform.Frame(row).Center, 200, 360, 30, 30, vertical: false);
+                await c.Settle(1500);
+                now = RowText(row);
+                var other2 = now.Replace("row ", "", StringComparison.Ordinal);
+                var aPinchAfter = calls.SkipWhile(x => x != "rebound").Skip(1).Where(x => x.StartsWith("A ", StringComparison.Ordinal)).ToList();
+                log.Add($"pinch across a rebind ({how}): it shows '{now}'; [{string.Join(", ", calls)}]");
+                Check(rebound && now != "row A" && calls.Any(x => x.StartsWith("A pinch", StringComparison.Ordinal)), $"A's pinch began and the cell was rebound (positive control; it shows '{now}')");
+                Check(aPinchAfter.Count == 0 && !calls.Any(x => x.StartsWith(other2 + " ", StringComparison.Ordinal)), "nothing reaches A after the rebind, or the item the cell shows now");
+            }
         }
         finally
         {
@@ -991,6 +1056,20 @@ public static partial class Fixtures
             await Tap(child, DesktopPlatform.Frame(child).Center);
             log.Add($"re-enabled: a tap → [{string.Join(", ", events)}]");
             Check(events.Contains("child pressed"), "re-enabled, the same input works (positive control)");
+            if (!mac)
+            {
+                // The disabled case's drag and pan, re-enabled: the same drivers reach the recognizers (positive controls).
+                events.Clear();
+                A11yPlatform.HostDrag(child, 120, 600);
+                await c.Settle(2500);
+                var terminals = DragSessions.Terminals;
+                await IxDragTo(child, DesktopPlatform.Frame(child).Center, new Point(DesktopPlatform.Frame(child).Center.X, DesktopPlatform.Frame(child).Bottom + 150));
+                await IxUntil(() => DragSessions.Terminals > terminals, 20000);
+                await c.Settle(800);
+                log.Add($"re-enabled: a drag and a long-press drag → [{string.Join(", ", events)}]; sessions {DragSessions.Terminals - terminals}");
+                Check(events.Contains("child pan"), "re-enabled, the same drag pans (positive control)");
+                Check(DragSessions.Terminals > terminals, "re-enabled, the same long-press drag starts a session (positive control)");
+            }
 
             // 2. InputTransparent on the view, then on its direct parent: the view beneath takes the tap.
             foreach (var on in new[] { "view", "parent" })
@@ -1032,6 +1111,18 @@ public static partial class Fixtures
             log.Add($"the old native's recognizers after the replacement: [{leftOnOld}]");
             Check(!leftOnOld.Contains("Hover", StringComparison.Ordinal) && !leftOnOld.Contains("CustomPress", StringComparison.Ordinal) && controls.Handler is null,
                 "nothing of Reactor's is left live on the old native");
+            // And back: the new Controls native carries the recognizer, and real input reaches it (falsifiable on Android
+            // too, where no recognizer list can be read natively).
+            interactive = true;
+            c.Render(Swap());
+            await c.Drain();
+            await c.Settle(500);
+            var again = c.ById<IView>("ixswap");
+            events.Clear();
+            await Tap(again, DesktopPlatform.Frame(again).Center);
+            log.Add($"replacement back: {again.GetType().Name} [{DesktopPlatform.Attached(again)}] recognizers {(again as View)?.GestureRecognizers.Count}; a tap → [{string.Join(", ", events)}]");
+            Check(again is View { GestureRecognizers.Count: > 0 } && !ReferenceEquals(again, direct), "the new Controls native has the pointer recognizer");
+            Check(events.Contains("swap pressed"), "real input on the new native reaches the element");
 
             // 4. Animated transforms: a real tap at the presented centre mid-tween reports the view-local centre.
             events.Clear();
@@ -1137,6 +1228,7 @@ public static partial class Fixtures
                 await c.Settle(400);
                 Check(ReferenceEquals(view, c.ById<IView>("ixsub")), "the same native carries the modifier");
                 var before = DesktopPlatform.Attached(view);
+                var recognizersOn = ((View)view).GestureRecognizers.Count;
                 on = false;
                 c.Render(Tree());
                 await c.Drain();
@@ -1152,6 +1244,7 @@ public static partial class Fixtures
                 var left = reactorNative.Where(after.Contains).ToList();
                 if (left.Count > 0) failures.Add($"{name}: left after clearing: {string.Join(", ", left)}");
 #elif ANDROID
+                if (recognizersOn == 0) failures.Add($"{name}: no recognizer with the modifier on (positive control)");
                 if (((View)view).GestureRecognizers.Count != 0) failures.Add($"{name}: recognizers left");
 #endif
             }

@@ -617,6 +617,9 @@ public static partial class Fixtures
                 var root = await Loaded<IView>(c, "root");
                 await c.WaitFor(() => ((IList<IView>)root)[1].Handler?.PlatformView is not null, "the subject's platform view");
                 await c.Settle(250);
+                // Inclusion_Readback_Interaction: the readback runs with every 4e-1 recognizer really on the subject.
+                var recognizers = (((IList<IView>)root)[1] as View)?.GestureRecognizers.Count ?? 0;
+                if (A11yWithInteraction && recognizers < 5) mismatches.Add($"the subject carries {recognizers} recognizers, not the five 4e-1 ones");
                 return (root, ((IList<IView>)root)[1]);
             }
             Element Tree(string kind, string? d, bool? t, bool? x) =>

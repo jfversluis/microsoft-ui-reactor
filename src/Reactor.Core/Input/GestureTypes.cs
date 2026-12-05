@@ -22,8 +22,9 @@ public enum GesturePhase
 // </snippet:gesture-phases>
 
 /// <summary>
-/// Axis constraint for <c>.OnPan</c>. Controls which translation axes are tracked
-/// and which flag bits end up in the computed <c>Microsoft.UI.Xaml.Input.ManipulationModes</c>.
+/// Axis constraint for <c>.OnPan</c>: which translation axes are tracked. The other axis's
+/// translation and delta are reported as zero, and the minimum distance is measured along the
+/// tracked axes. (WinUI also derives its <c>ManipulationModes</c> from it.)
 /// </summary>
 public enum PanAxis
 {
