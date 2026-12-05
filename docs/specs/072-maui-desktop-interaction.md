@@ -1280,7 +1280,13 @@ of one source, and a drag MAUI never ends (a copy onto a native text field) keep
 
 **Verification of `98e149ce`:** headless `Reactor.Maui.Tests` 2,210 (2,205), all passing; mutants 67 (RV-LIFT removed;
 V1, V2a, V2b, V3, V7 added; DD5-c, FO-a, RV-H2a, RV-H2b, RV-SO re-anchored): 64 killed, R1c by a compile error, R1a and
-V2a surviving as predicted (equivalent). Device results, the Release build and the shipping gate: below.
+V2a surviving as predicted (equivalent). Release build (`Reactor.Maui.slnx`, split restore and build): 0 warnings, 0
+errors. `Interaction_` at `2fe6ce57`: iPhone 15 passed, 1 skipped (Roots, Android only), 0 failed (Recycle's target case
+`INCONCLUSIVE` as before); Mac Catalyst 5 passed, 11 skipped (no drivers), 0 failed; Android 16/16, `DropTarget_Roots`
+seeing two distinct window roots and the tracker on each after every attach; its device mutant (the attach hook a no-op)
+failed at the mount check: at mount the native isn't attached yet, so only the hook installs the tracker. The iPad's
+run, the full suites and the shipping gate wait for V4's decision: every option touches every Apple drag. The iPad was
+held by another agent's suite.
 
 ## 4. 4e-2: context menus, MenuBar, tooltips, accelerators, keyboard navigation
 
