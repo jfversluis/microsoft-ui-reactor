@@ -1662,9 +1662,16 @@ public sealed class GallerySampleLintTests
                 MetadataReference.CreateFromFile(typeof(global::Windows.UI.Color).Assembly.Location),
                 MetadataReference.CreateFromFile(typeof(global::WinRT.WindowsRuntimeTypeAttribute).Assembly.Location),
                 MetadataReference.CreateFromFile(typeof(global::Microsoft.Windows.Storage.Pickers.PickerLocationId).Assembly.Location),
-                MetadataReference.CreateFromFile(typeof(global::Microsoft.UI.Reactor.Core.Component).Assembly.Location))
+                MetadataReference.CreateFromFile(typeof(global::Microsoft.UI.Reactor.Core.Component).Assembly.Location),
+                // The framework-neutral core (spec 901): the shared hooks (UseState, UseReducer, …), the
+                // component and element bases (ReactorComponent, ReactorElement) and RenderContext are
+                // declared there and forwarded from Microsoft.UI.Reactor, so every app references it.
+                MetadataReference.CreateFromFile(typeof(global::Microsoft.UI.Reactor.Core.ReactorComponent).Assembly.Location))
             .AddSyntaxTrees(CSharpSyntaxTree.ParseText(BindingGlobalUsings, path: "GalleryBinding.GlobalUsings.g.cs"));
     }
+
+    /// <summary>The reference set <see cref="BindingModel"/> binds against, for the tests that pin it.</summary>
+    internal static CSharpCompilation BindingReferenceSet => BindingCompilation.Value;
 
     internal static SemanticModel BindingModel(SyntaxNode node) => BindingModels.GetValue(node.SyntaxTree,
         static tree => BindingCompilation.Value.AddSyntaxTrees(tree).GetSemanticModel(tree));
@@ -1967,8 +1974,9 @@ public sealed class GallerySampleLintTests
                 Assert.True(info.Symbol is IMethodSymbol,
                     $"{Where(path, hook)}: hook did not bind ({info.CandidateReason}): {hook}");
                 var method = (IMethodSymbol)info.Symbol!;
-                Assert.Equal("Microsoft.UI.Reactor", method.ContainingAssembly.Name);
-                Assert.Equal("Microsoft.UI.Reactor.Core.Component", method.ContainingType.ToDisplayString());
+                // Component inherits the shared hooks from the framework-neutral core's ReactorComponent (spec 901).
+                Assert.Equal("Microsoft.UI.Reactor.Core", method.ContainingAssembly.Name);
+                Assert.Equal("Microsoft.UI.Reactor.Core.ReactorComponent", method.ContainingType.ToDisplayString());
                 count++;
             }
         }

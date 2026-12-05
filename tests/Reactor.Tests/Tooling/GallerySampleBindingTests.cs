@@ -232,12 +232,49 @@ public sealed class GallerySampleBindingTests
             Assert.Equal(CandidateReason.None, info.CandidateReason);
             if (name == hookName)
             {
-                Assert.Equal("Microsoft.UI.Reactor", method.ContainingAssembly.Name);
+                // Component inherits the shared hooks from the framework-neutral core (spec 901).
+                Assert.Equal("Microsoft.UI.Reactor.Core", method.ContainingAssembly.Name);
                 Assert.Equal(SpecialType.System_String, Assert.Single(method.TypeArguments).SpecialType);
             }
             else Assert.Single(method.DeclaringSyntaxReferences);
         }
         Assert.Single(GallerySampleLintTests.CrossCardState(root));
+    }
+
+    /// <summary>
+    /// Positive controls for the hook-binding guards above (spec 901): the gallery's hooks bind only
+    /// because the lint's reference set includes the framework-neutral core, which declares them. The
+    /// same fragment without that reference leaves UseState unbound, which is what those guards
+    /// report; and a hook stubbed in source binds to the stub, so their assembly check tells a real
+    /// hook from a stand-in.
+    /// </summary>
+    [Fact]
+    public void HookBinding_NeedsTheNeutralCore_AndTellsAStubFromTheRealHook()
+    {
+        var tree = CSharpSyntaxTree.ParseText("""
+            class P : Component {
+             public override Element Render() { var (value, set) = UseState("x"); return null!; }
+            }
+            class Q : Component {
+             (T, System.Action<T>) UseState<T>(T initial) => default;
+             public override Element Render() { var (value, set) = UseState("x"); return null!; }
+            }
+            """, cancellationToken: TestContext.Current.CancellationToken);
+        var calls = tree.GetRoot(TestContext.Current.CancellationToken).DescendantNodes().OfType<InvocationExpressionSyntax>()
+            .Where(i => i.Expression.ToString() == "UseState").ToList();
+        Assert.Equal(2, calls.Count);
+
+        var withCore = GallerySampleLintTests.BindingReferenceSet.AddSyntaxTrees(tree).GetSemanticModel(tree);
+        var real = Assert.IsAssignableFrom<IMethodSymbol>(withCore.GetSymbolInfo(calls[0], TestContext.Current.CancellationToken).Symbol);
+        Assert.Equal("Microsoft.UI.Reactor.Core", real.ContainingAssembly.Name);
+        var stub = Assert.IsAssignableFrom<IMethodSymbol>(withCore.GetSymbolInfo(calls[1], TestContext.Current.CancellationToken).Symbol);
+        Assert.NotEqual("Microsoft.UI.Reactor.Core", stub.ContainingAssembly.Name);
+
+        var core = GallerySampleLintTests.BindingReferenceSet.References
+            .Where(r => r.Display is { } path && global::System.IO.Path.GetFileName(path) == "Microsoft.UI.Reactor.Core.dll").ToList();
+        Assert.Single(core);
+        var withoutCore = GallerySampleLintTests.BindingReferenceSet.RemoveReferences(core).AddSyntaxTrees(tree).GetSemanticModel(tree);
+        Assert.Null(withoutCore.GetSymbolInfo(calls[0], TestContext.Current.CancellationToken).Symbol);
     }
 
     static SyntaxNode CompilingImplicitUsingFixture(string source, bool reactor = false)

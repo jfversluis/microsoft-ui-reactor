@@ -10,7 +10,7 @@ Date: 2026-12-05. Branch `maui/sync-upstream-01`, on top of the 4e-1 head `ef344
 | Fork side | `ef3440377` (the pushed `maui/phase-04e-desktop` head at the start) |
 | Commits on this branch | `fdb838ae3` merge · `99b64a8ef` reserve the core's assembly name · `8decf516d` core tests for the ported fixes · `48cf26d60` spec renumbering · `9735b4360` API reference for the core's bases · `c203ba874` CHANGELOG · this report |
 | Textual conflicts | 16 files (as the trial merge predicted) |
-| Semantic conflicts | 3: the assembly rename (core InternalsVisibleTo), upstream's reference generator vs. the extracted surface, the shipped-name reservation |
+| Semantic conflicts | 4: the assembly rename (core InternalsVisibleTo), upstream's reference generator vs. the extracted surface, the shipped-name reservation, upstream's gallery-lint reference set (found by Windows CI) |
 | Upstream changes lost | none found (§3) |
 | Design-level conflict | none: upstream's spec 067 (table-driven modifiers) is all WinUI-side code under `src/Reactor`, which the extraction left in place |
 
@@ -47,6 +47,19 @@ Semantic conflicts that compiled cleanly but were wrong:
 - **Shipped-name reservation (#1664/#1673).** `mur --create` refuses names that shadow a shipped assembly; the core is one
   (`99b64a8ef`, with its test row).
 - **Reference generator (#1691/#1730) vs. the extraction.** See §6.
+- **Gallery-lint binding (#1785) vs. the extraction.** These are upstream's new Roslyn tests. Their reference set had
+  `Microsoft.UI.Reactor.dll` but not the neutral core, so the gallery's `UseState`/`UseReducer` (declared on the core's
+  `ReactorComponent`) and the helpers taking an `Element` (based on `ReactorElement`) didn't bind. That gave 12
+  failures in Windows CI's unit tests (run 47549585579).
+  - Fix: the core is now in that reference set.
+  - Two assertions now name where the hook really lives (`Microsoft.UI.Reactor.Core`, `ReactorComponent`). They are
+    as exact as before.
+  - A new positive control: without the core the hook is unbound, and a hook stubbed in source binds to the stub, so
+    the assembly check still separates them.
+  - Reproduced and verified on macOS, with the gallery-lint classes compiled against the ARM64 WinUI build: 11 of
+    these failures before, 327/327 after. Dropping the core reference brings back those 11, and the new control fails
+    as well. The lint is test-only; `mur check` takes its references from `project.assets.json`, which includes the
+    core.
 
 ## 3. Port ledger
 
