@@ -24,7 +24,7 @@ Phase 3d makes that lookup one core type, `HandlerTable<TValue>`. PR #10, stacke
   registration latches.
 - **Docs:**
   - spec 901 §15;
-  - spec 065;
+  - spec 900;
   - a new "custom handlers" section in the MAUI README;
   - the CHANGELOG.
 

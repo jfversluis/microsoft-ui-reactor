@@ -34,7 +34,7 @@
   </ItemGroup>
 
   <ItemGroup Condition="'$(MauiVersion)' != ''">
-    <!-- .NET MAUI (spec 065). Tracks the installed maui workload, as the MAUI templates do;
+    <!-- .NET MAUI (spec 900). Tracks the installed maui workload, as the MAUI templates do;
          $(MauiVersion) is only defined in projects that set UseMaui. -->
     <PackageVersion Include="Microsoft.Maui.Controls" Version="$(MauiVersion)" />
   </ItemGroup>

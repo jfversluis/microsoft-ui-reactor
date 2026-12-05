@@ -34,7 +34,7 @@ phase fixes it. PR #9, stacked on #8.
   `PageElement.OnDisappearing`.
 - **Docs.** Spec 901 §14 covers what was characterized, what wasn't (`CarouselView.Position`,
   `CollectionView` selection, `RefreshView`, tabs, flyout), and two §12.3 cases still without a
-  fixture. Spec 065 and the CHANGELOG are updated.
+  fixture. Spec 900 and the CHANGELOG are updated.
 - **WinUI:** unchanged.
 
 ## Tests
@@ -82,7 +82,7 @@ benchmark was not re-run. WinUI is unchanged.
 - **Medium, fixed:**
   - list cells bound after unmount started live trees;
   - `Current`'s doc still recommended it for events;
-  - §14 and spec 065 claimed "every MAUI control" when eleven were characterized;
+  - §14 and spec 900 claimed "every MAUI control" when eleven were characterized;
   - the §12.3 coverage gaps weren't stated;
   - the after-unmount fixture discarded callbacks raised during teardown and had no positive control;
   - `Live`-only events had no tests.

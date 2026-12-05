@@ -174,6 +174,7 @@ Upstream owns 067 (`067-table-driven-modifiers.md`) and will keep numbering upwa
 
 | Old | New |
 | --- | --- |
+| 065-maui-renderer | 900-maui-renderer (follow-up commit, see below) |
 | 067-shared-core | 901-shared-core |
 | 068-maui-feature-inventory | 902-maui-feature-inventory |
 | 069-maui-navigation | 903-maui-navigation |
@@ -186,8 +187,9 @@ upstream's), or written in the merge, is the fork's: 975 lines in 329 files were
 and test messages, docs, templates and their compiled copies, reports, the CHANGELOG, workflows). A line that came from
 upstream keeps "spec 067": 128 lines, all meaning the table-driven modifiers. Three hand fixes followed, for references
 not written as "spec NNN" ("… and 068 §3", "**A new spec, 072**", a wrapped "070 §5"). The 4c-1 report's note
-predicting this collision keeps the old numbers. `901-shared-core.md` opens with the old → new map. Spec 065 (the MAUI
-renderer) keeps its number: upstream has no 065 today, but it could take one (§9). The repository has no spec-reference
+predicting this collision keeps the old numbers. `901-shared-core.md` opens with the old → new map. Spec 065 (the MAUI renderer) followed in a separate
+commit, by the same origin-aware rewrite: 900-maui-renderer, 57 lines in 36 files (upstream has no spec 065, so no
+upstream line was kept). The repository has no spec-reference
 lint, so none was added. After the rewrite, no "spec 067–072" outside upstream's lines remains, except that note.
 
 ## 5. API index
@@ -310,10 +312,37 @@ are covered by the 4e-1 gates, which the sync doesn't touch: the sync's only MAU
      old fork number remained.
    - To do after the final merge: the MAUI Release build, headless, engine and shipping-gate runs, and any device suite
      whose MAUI code changed.
-2. **Spec 065.** The map renumbered 067–072 only. 065 (MAUI renderer) is the fork's too, and upstream skipped that number,
-   so it could collide later. Recommend 900. Needs a decision.
+2. **Spec 065** was renumbered to 900 on the orchestrator's decision (§4), so no fork spec number can collide with
+   upstream's sequence.
 3. **Reference generator change** (`9735b4360`). This is fork code in upstream's tool. It holds as long as upstream's
    `ApiModel` shape does. Future syncs that touch `AssemblyModel.cs` should rerun the reference compile.
 4. **WinUI behavior after the Reconciler re-application.** All of it compiles, and the re-applied regions were
    byte-identical before. Runtime proof is Windows CI (selftests).
 5. **`IChildReconcileHost.UpdateChildTracked` gained a parameter.** Internal; both renderers and the test host updated.
+
+## 10. Notes for future syncs
+
+- **Generator and model.** The reference generator carries fork code: `9735b4360` handles extension-block members in
+  `ApiModel`, `ReactorComponent` in the planner, and two `reference-map.yaml` entries. A sync that touches
+  `tools/Reactor.DocPipeline/ReferenceGen/*` should rerun the compile and diff `docs/guide/reference`. The same goes
+  for upstream's modifier generator: run `dotnet run --project tools/Reactor.ModifierGen -- --check` after every sync.
+  It stays authoritative for the WinUI files it writes under `src/Reactor/Core`.
+- **Spec numbers.** The fork's specs are in the 900 range, so upstream's numbering can't collide. A new fork spec takes
+  the next free 9xx number.
+- **Renumbering a later merge of fork branches.** Fork branches cut before this sync still say "spec 065" and
+  "spec 067–072". After merging one, rewrite the lines that came from the fork side, by origin, against upstream
+  `main`, and keep the 901 note. One case is still pending: the final 4e-1 merge (§9).
+- **NuGet without api.nuget.org.** During this session api.nuget.org refused connections, while www.nuget.org worked.
+  The workaround:
+  - Fetch the missing `.nupkg` files from `https://www.nuget.org/api/v2/package/<id>/<version>` into a local folder
+    (here `~/.cache/devruns/sync1/localfeed`: `Microsoft.Diagnostics.Tracing.TraceEvent` 4.0.2, which upstream bumped,
+    and the 15 `CommunityToolkit.WinUI.Controls.*` 8.3.260402-preview2 packages `Reactor.AppTests.Host` needs, with
+    their dependencies).
+  - Build with `-p:RestoreAdditionalProjectSources=<folder> -p:RestoreIgnoreFailedSources=true`, plus
+    `"-p:WarningsNotAsErrors=NU1801%3BNU1301"` in Release.
+
+  Everything else restored from the global packages cache. The shipping gate's consumers did too, since the MAUI
+  packages were cached.
+- **Shared devices.** Check `pgrep -fl run.sh` for the same device before starting a suite.
+  - `simctl launch --terminate-running-process` and `adb install` from another run silently end yours.
+  - The iOS host gesture driver shares one Appium server (`127.0.0.1:4723`), and a restart drops every session on it.

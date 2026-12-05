@@ -28,7 +28,7 @@ Conventions for contributors:
 
 ### Added
 
-- **Reactor for .NET MAUI, in preview (spec 065).** A new package, `Microsoft.UI.Reactor.Maui`, a
+- **Reactor for .NET MAUI, in preview (spec 900).** A new package, `Microsoft.UI.Reactor.Maui`, a
   renderer for Android, iOS and Mac Catalyst. Its components, hooks and context run on
   `Microsoft.UI.Reactor.Core`, the core shared with WinUI (spec 901 §13): the same `RenderContext`,
   skip gate and render kernel, so a custom hook or view-model component written with the core's
@@ -44,7 +44,7 @@ Conventions for contributors:
   removes doesn't report `OnDisappearing` (use an effect's cleanup) (spec 901 §14). Views Reactor
   removes have their MAUI handlers disconnected (spec 901 §16). On Android, a `ReactorWindow` whose
   root switches away from a `NavigationStack` mid-navigation waits for the running push or pop before
-  replacing the window's page, which works around a MAUI crash (spec 065 §7).
+  replacing the window's page, which works around a MAUI crash (spec 900 §7).
   Typed navigation has WinUI's API (spec 903 §2): `UseNavigation<TRoute>(initial)` and
   `UseNavigation<TRoute>()`, `NavigationHandle<TRoute>` (`Navigate`, `GoBack`, `GoForward`,
   `Replace`, `Reset`, `PopTo`, `GetState`/`SetState`, off-thread calls scheduled on the root's render
@@ -75,7 +75,7 @@ Conventions for contributors:
   handle Android's back key on the page on screen, through an AndroidX back callback enabled only
   while a handler is registered (and on each modal's own dialog), before a `NavigationHost`'s or
   Shell's guarded back (Android's
-  back-to-home preview is lost at the root only then, spec 065 §7).
+  back-to-home preview is lost at the root only then, spec 900 §7).
   `UseWindowLifecycle(onActivated, onDeactivated, onStopped, onResumed, onDestroying)` follows the
   window; a `ReactorWindow` now unmounts its tree in `OnDestroying`, after the `Destroying` event's
   handlers. `PageElement.ModalPresentationStyle` sets an iOS modal's presentation (not on Mac

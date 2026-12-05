@@ -38,7 +38,7 @@ renderer keeps a thin public handle, so WinUI's public API is unchanged. PR #13,
 - **AOT:** `tests/aot_trim_proof/Reactor.Navigation.AotSmoke`, a Native AOT console over the core.
   It resolves a deep link and round-trips a navigation snapshot through source-generated JSON. It
   runs in `maui.yml`.
-- **Docs:** spec 903 (including §2.6 "as built"), spec 065, spec 902 (rows for typed navigation and
+- **Docs:** spec 903 (including §2.6 "as built"), spec 900, spec 902 (rows for typed navigation and
   the Android back button), the MAUI README and the CHANGELOG.
 
 ## Tests

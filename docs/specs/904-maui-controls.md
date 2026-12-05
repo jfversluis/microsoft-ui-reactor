@@ -2246,7 +2246,7 @@ pixel samples at a per-channel tolerance with the raw values logged. No question
   gradient brushes and that brushes and image sources are values (equality, not mutating,
   `StreamImage`), with its snippets mirrored by tests; spec 902's rows (Shapes, Brushes, ContentView,
   Image and ImageButton, Border) are updated with their evidence; GraphicsView/Border is split so
-  Border shows ✅; spec 065's direct-renderer notes and the CHANGELOG record the new elements and the
+  Border shows ✅; spec 900's direct-renderer notes and the CHANGELOG record the new elements and the
   `Border.Stroke` break.
 
 **4c-3b:**
@@ -2728,7 +2728,7 @@ No pending claim of a T-to-R type may remain at 4c-3b's gate, so a find can't be
    allocation; an Android tablet's rotation is covered by the headless sequences only (no tablet
    emulator could be booted here).
 6. **Direct children of a Controls layout aren't its visual children**, so `FlexLayout_Geometry` reads
-   them from the layout's list (spec 065 §4 notes the boundary).
+   them from the layout's list (spec 900 §4 notes the boundary).
 7. **No device fixture for the date picker's range and date in one render** (§4.14.5 promised one): the
    bugs it would catch are Reactor's write order on the Controls view (B2, B7), which the headless
    tests see directly, and MAUI's platform handlers map the final range and date whatever order

@@ -29,14 +29,14 @@ from phase 3e, so 4a ships the workaround as well. PR #12, stacked on #11.
   - with the stack inside `Tabs`.
 - **Device runner:** teardown goes through the fixture's page setter, so a swap left waiting can't
   land on the next fixture.
-- **Docs:** spec 065 §6 and §7, the CHANGELOG.
+- **Docs:** spec 900 §6 and §7, the CHANGELOG.
 
 ## The crash
 
 | | |
 |---|---|
 | Symptom | `InvalidOperationException: NavigationManager cannot be null here`, in `NavigationViewFragment.OnCreateView`, on Android |
-| When | A `ReactorWindow` whose root switches away from a `NavigationStack` while a push is running. Plain MAUI reproduced the same crash before (spec 065 §7). |
+| When | A `ReactorWindow` whose root switches away from a `NavigationStack` while a push is running. Plain MAUI reproduced the same crash before (spec 900 §7). |
 | Reproduction | `Window_ReplacingThePageDuringRepeatedPushesAndPops_DoesNotCrash` swaps once MAUI's stack has changed, in alternating pops and pushes. It crashed in round 7 (the fourth push) in **5 of 10 runs** with the wait turned off. A single push, or swaps swept across one push animation (14 delays, 0–208 ms), never crashed: the crash needs the earlier interrupted navigations. |
 | After the fix | **0 of 18 runs** crashed (the three window fixtures, 10 runs, plus 8 earlier runs of the first two) |
 | Why the earlier attempt failed | In phase 3e the fixture swapped through a *new* root, which skipped the reconciler's unmount of the stack. It also swapped at one fixed moment. It never reproduced the crash, so a deferral couldn't be shown to work and wasn't shipped. |
@@ -96,8 +96,8 @@ reconciliation, then a review of the new product code and a check of the fixes.
   - the swap-timing oracle.
 - **Medium, documented instead:** a user-initiated back pop followed by a root switch. Treating
   platform pops as busy could wait forever, because nothing re-checks them while the navigator is
-  idle. It is recorded in spec 065 §7 and 902 §3.
-- **Low, fixed:** the CI wording in spec 065, the BlazorWebView acceptance case, and the 4d names.
+  idle. It is recorded in spec 900 §7 and 902 §3.
+- **Low, fixed:** the CI wording in spec 900, the BlazorWebView acceptance case, and the 4d names.
 - **Security and packaging:** clean.
 
 ## Decisions for the gate

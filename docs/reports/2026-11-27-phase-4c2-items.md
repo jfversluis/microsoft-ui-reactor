@@ -55,7 +55,7 @@ labels. PR #17, stacked on #16.
   - A hyperlink taps only while its recognizer is still installed.
   - `Underline` and `Strikethrough` each toggle only their own flag.
   - `LineHeight` and `TextTransform` are available on labels as well as runs.
-- **Docs:** spec 904 §3 with its as-built record (§3.13), the §5 stub for 4c-4, spec 902 rows, spec 065
+- **Docs:** spec 904 §3 with its as-built record (§3.13), the §5 stub for 4c-4, spec 902 rows, spec 900
   and 067 notes, the README (with test-mirrored snippets) and the CHANGELOG.
 
 ## Tests

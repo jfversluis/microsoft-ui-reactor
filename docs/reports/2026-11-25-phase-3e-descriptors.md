@@ -26,7 +26,7 @@ views of a removed `SearchBar`. The engine now releases removed views. PR #11, s
     loaded, it waits for the `Unloaded` event first.
   - Pages, and so the content of a popped page, are left to MAUI's own disconnect after the pop.
   - `HandlerDisconnectPolicy.Manual` opts a view out.
-- **Docs:** spec 901 §16, spec 065, the README's custom-handler section, the CHANGELOG.
+- **Docs:** spec 901 §16, spec 900, the README's custom-handler section, the CHANGELOG.
 - **Device runner:** the filter accepts `a|b` and is quoted for the Android shell.
 
 ## The crash

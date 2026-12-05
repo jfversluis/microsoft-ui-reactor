@@ -9,7 +9,7 @@ namespace Microsoft.UI.Reactor.Maui.Hosting;
 /// outgoing page's navigation manager is gone. So while any navigation stack in the outgoing page
 /// (the page itself, or one inside its tabs or flyout, or a Shell section's stack, including a user's
 /// back that hasn't settled) is still running a platform operation, the new page is set once those
-/// operations have finished (spec 065 §7, spec 903 §4.2). Other platforms set it at once.
+/// operations have finished (spec 900 §7, spec 903 §4.2). Other platforms set it at once.
 /// </summary>
 internal sealed class WindowPageSetter(Window window, Action<Exception> onError)
 {

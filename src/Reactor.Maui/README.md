@@ -4,7 +4,7 @@ Reactor for .NET MAUI: declarative, component-based UI written in C#, with React
 and keyed reconciliation, rendered to native views on Android, iOS, Mac Catalyst and Windows.
 
 > **Status: preview.** The API can still change. Design notes, decisions and what has been verified
-> on which platform: [spec 065](https://github.com/microsoft/microsoft-ui-reactor/blob/main/docs/specs/065-maui-renderer.md).
+> on which platform: [spec 900](https://github.com/microsoft/microsoft-ui-reactor/blob/main/docs/specs/900-maui-renderer.md).
 
 ## Get started
 
@@ -74,7 +74,7 @@ Both renderers take the same components. They differ only in the registry you pa
 
 | Registry | What it creates | Use it when |
 |---|---|---|
-| `DirectHandlers.CreateRegistry()` (needs `UseReactorDirectViews()`) | Labels, buttons, entries, check boxes, switches, sliders, progress, images and the stack and grid layouts as lightweight views that MAUI's platform handlers render directly, skipping the Controls layer (no bindable properties, bindings or logical tree). Everything else is a regular MAUI control. | You want the fastest rendering. Mounting and full updates are 27–58% faster, with 59–87% fewer allocations (spec 065 §4.1). |
+| `DirectHandlers.CreateRegistry()` (needs `UseReactorDirectViews()`) | Labels, buttons, entries, check boxes, switches, sliders, progress, images and the stack and grid layouts as lightweight views that MAUI's platform handlers render directly, skipping the Controls layer (no bindable properties, bindings or logical tree). Everything else is a regular MAUI control. | You want the fastest rendering. Mounting and full updates are 27–58% faster, with 59–87% fewer allocations (spec 900 §4.1). |
 | `MauiHandlers.CreateRegistry()`, or no registry | Regular MAUI controls for everything. | You rely on implicit styles, `VisualStateManager`, effects or behaviors for every view. |
 
 To render an element with your own handler, or replace a built-in one, register it on the

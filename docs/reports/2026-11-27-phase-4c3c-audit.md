@@ -46,7 +46,7 @@ device tests stable on every platform. PR #20, stacked on #19.
     which can take more than 10 s on a loaded runner. This was reproduced by killing the spare process
     under load. Every new web view's first page now gets 60 s, and the fixture runs under a 150 s limit.
 - **Docs:** spec 904 §4.16 and §4.17 (characterization, rules, the mutant table, deviations), spec 902 rows
-  (only CarouselView pending), spec 065, the README (per-platform flyout behaviour, `AutomationId`, template
+  (only CarouselView pending), spec 900, the README (per-platform flyout behaviour, `AutomationId`, template
   errors) and the CHANGELOG (Fixed).
 
 ## Tests

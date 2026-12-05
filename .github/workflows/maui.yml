@@ -1,6 +1,6 @@
 name: MAUI
 
-# Reactor for .NET MAUI (spec 065). Separate from ci.yml because these projects need the maui
+# Reactor for .NET MAUI (spec 900). Separate from ci.yml because these projects need the maui
 # workload and build for Android, iOS and Mac Catalyst, which only macOS runners can do.
 
 on:

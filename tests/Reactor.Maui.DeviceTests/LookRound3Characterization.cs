@@ -210,7 +210,7 @@ public static partial class Fixtures
             }
             var local = c.ById<IButton>("f2-local");
             var layout = c.ById<IView>("f2-layout");
-            // A Controls layout lists only Controls children as visual children (spec 065 §4), so a direct child is
+            // A Controls layout lists only Controls children as visual children (spec 900 §4), so a direct child is
             // found through the layout's own list.
             var child = c.TryFind<IButton>(v => v.AutomationId == "f2-child")
                 ?? ((IEnumerable<IView>)layout).OfType<IButton>().First(v => v.AutomationId == "f2-child");

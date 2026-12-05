@@ -48,7 +48,7 @@ again. It also lands a property census that 4c-3b will use for the audit. PR #18
   `buildTransitive` props instead of copying them, so the shipped file is compiled. It adds
   `PenLineCap`, `PenLineJoin` and `FillRule` aliases. Importing the shapes namespace would also bring
   in MAUI's `Path` and `Rectangle`, so the props uses aliases instead.
-- **Docs:** spec 904 §4 with its as-built record and deviations (§4.13), spec 902 rows, spec 065, the
+- **Docs:** spec 904 §4 with its as-built record and deviations (§4.13), spec 902 rows, spec 900, the
   README (snippets compiled by tests), and the CHANGELOG.
 
 ## Tests

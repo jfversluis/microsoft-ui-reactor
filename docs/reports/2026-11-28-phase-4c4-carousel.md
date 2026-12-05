@@ -50,7 +50,7 @@ MAUI's events. PR #21, stacked on #20.
   - `run.sh` now handles gesture requests only from the app's PID, as whole lines with integer fields. This fixes
     a host command-injection that review found.
 - **Docs:** spec 904 §5 (characterization, design, the state machine, the as-built record with deviations and
-  mutants), spec 902 rows (CarouselView 🟡 with gaps no port needs, IndicatorView ✅), specs 065 and 901, the README
+  mutants), spec 902 rows (CarouselView 🟡 with gaps no port needs, IndicatorView ✅), specs 900 and 901, the README
   (Carousels section with per-platform caveats, factory table) and the CHANGELOG.
 
 ## Tests

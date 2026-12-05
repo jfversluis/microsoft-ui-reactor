@@ -45,7 +45,7 @@ seven port targets use Shell as their root (spec 902 §2). PR #14, stacked on #1
   - `WindowPageSetter` waits on a busy Shell.
   - Core, internal only: `NavigationStack.CanPopToIndex` and an approved `PopToIndex` that skips the
     guards for an approval already given.
-- **Docs:** spec 903 §4 and §4.7 ("as built"), spec 065, spec 902 (the Shell row), the README's
+- **Docs:** spec 903 §4 and §4.7 ("as built"), spec 900, spec 902 (the Shell row), the README's
   Shell section (its snippet is mirrored by a test), and the CHANGELOG.
 
 ## Tests

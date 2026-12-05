@@ -17,7 +17,7 @@ internal enum NodeKind
 
 /// <summary>
 /// One mounted element. The MAUI renderer keeps this tree itself instead of attaching state to
-/// native controls, and gives components no native anchor (spec 065, spec 901 §11.1). A component
+/// native controls, and gives components no native anchor (spec 900, spec 901 §11.1). A component
 /// node's state is the shared core's <see cref="ComponentNode"/>, so the core's skip gate and render
 /// kernel run on it (spec 901 §13).
 /// </summary>

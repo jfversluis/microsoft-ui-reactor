@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <!--
-    The .NET MAUI renderer for Reactor (spec 065): its elements, components and node engine over the
+    The .NET MAUI renderer for Reactor (spec 900): its elements, components and node engine over the
     shared core (src/Reactor.Core, spec 901 §13), and its handlers. The plain net11.0 target has no
     platform handlers; it exists so the headless suites can mount element trees.
   -->

@@ -2,16 +2,16 @@
 
 > **Renumbered (upstream sync 1, 2026-12-05).** This fork's specs moved to a reserved 9xx range,
 > because upstream `main` took spec 067 (`067-table-driven-modifiers.md`, table-driven common
-> modifiers) and keeps adding numbers. Old → new: 067-shared-core → **901**, 068-maui-feature-inventory
-> → **902**, 069-maui-navigation → **903**, 070-maui-controls → **904**, 071-maui-look → **905**,
-> 072-maui-desktop-interaction → **906**. Every fork reference ("spec 067 §11", …) was rewritten to
-> the new number; a "spec 067" that remains in this repository means upstream's table-driven
-> modifiers. Gate reports written before the sync describe the old numbers only where they quote
-> that history. Spec 065 (the MAUI renderer) kept its number.
+> modifiers) and keeps adding numbers. Old → new: 065-maui-renderer → **900**, 067-shared-core → **901**,
+> 068-maui-feature-inventory → **902**, 069-maui-navigation → **903**, 070-maui-controls → **904**,
+> 071-maui-look → **905**, 072-maui-desktop-interaction → **906**. Every fork reference ("spec 067 §11",
+> …) was rewritten to the new number; a "spec 067" that remains in this repository means upstream's
+> table-driven modifiers. Gate reports written before the sync describe the old numbers only where
+> they quote that history.
 
 > Status: draft for the phase 1 gate. Plan: one framework-neutral core, extracted from the
 > WinUI engine; WinUI re-platformed onto it with source compatibility; MAUI re-hosted on it
-> (spec 065).
+> (spec 900).
 
 ## 1. Goal and scope
 
@@ -84,7 +84,7 @@ full scale through the source-compatibility corpus (§7).
 
 **Naming open point.** `ReactorElement`/`ReactorComponent` are working names. The MAUI renderer then
 exposes `Microsoft.UI.Reactor.Maui.Element`/`Component`, symmetric with WinUI. A MAUI app still
-needs the `Element` alias (spec 065), because MAUI's implicit usings import
+needs the `Element` alias (spec 900), because MAUI's implicit usings import
 `Microsoft.Maui.Controls.Element`. *Settled in §13.1: MAUI keeps WinUI's full names,
 `Microsoft.UI.Reactor.Core.Element`/`Component`, in its own assembly.*
 
@@ -148,7 +148,7 @@ a 1,000-row list of row components adds 1,000 views.
 | Option | WinUI | MAUI | Risk |
 |---|---|---|---|
 | **A. Native anchors everywhere** | Unchanged | One lightweight pass-through view per component (a direct layout with a single child) | Lowest engine risk; MAUI pays per component, measured in the spike |
-| **B. Retained node tree, anchors optional (recommended if A costs more than ~10% on the MAUI benchmark)** | The host policy keeps `Border` anchors, so behavior is identical | Components are wrapper-less; natives are flattened into the parent's collection (as in spec 065's core) | State keyed by managed nodes instead of `UIElement`: a deep WinUI change, gated by all 13k+ tests and perf |
+| **B. Retained node tree, anchors optional (recommended if A costs more than ~10% on the MAUI benchmark)** | The host policy keeps `Border` anchors, so behavior is identical | Components are wrapper-less; natives are flattened into the parent's collection (as in spec 900's core) | State keyed by managed nodes instead of `UIElement`: a deep WinUI change, gated by all 13k+ tests and perf |
 | C. Anchors only where needed | Unchanged | Anchor only components with modifiers or boundaries | The complexity of B with less benefit |
 
 **Spike evidence.** The MAUI benchmark (`tests/Reactor.Maui.Benchmark`, `REACTOR_BENCH_MODE=anchor`)
@@ -191,7 +191,7 @@ Each step keeps every WinUI tier green and perf within noise, and stops at a gat
   removed or changed lines need a reviewed justification.
 - **The neutral boundary:** a test that fails if `Microsoft.UI.Reactor.Core.dll` references anything
   outside `System.*`.
-- **Tests:** all WinUI tiers, the 44 neutral core tests (ported from spec 065's core onto the
+- **Tests:** all WinUI tiers, the 44 neutral core tests (ported from spec 900's core onto the
   extracted engine through a fake renderer), MAUI headless and device tiers.
 - **Perf:** the `perf-compare` legs (StocksGrid, the skip floor, KeyedList, the reconciler
   micro-suite) within the noise measured on an A/A run in phase 0; startup perf; AOT size.
@@ -377,7 +377,7 @@ is unchanged. One more compile-visible edge, the same kind as `Element.Key`: a d
 §4 sketched one generic `Reconciler<TNative>` that owns the tree walk for both renderers. Measured
 against the code, the two walks differ in more than types:
 
-| | WinUI (`Reconciler*.cs`) | MAUI (spec 065, `ReactorRoot`) |
+| | WinUI (`Reconciler*.cs`) | MAUI (spec 900, `ReactorRoot`) |
 |---|---|---|
 | Anchors | a `Border` per component; per-native state (attached DP, dictionaries keyed by `UIElement`) | none: a retained `Node` tree, natives flattened into the nearest host |
 | Re-render | a root pass per batch; `SelfTriggered` marks the path through skippable ancestors | a dirty-node list, rendered parents first |
@@ -519,7 +519,7 @@ reason strings), keep element-neutral logic non-generic, and keep the cached hoo
 `IElementHandler` with `TControl : class`, contexts without WinUI members (those becoming renderer
 extensions), generic children strategies, the registry and its latches, and a descriptor core
 separate from WinUI's DP features. §1 lists the protocol's shape, registration and trimming among
-the core's contents. Mapped against both renderers (WinUI at `9e85a6e0`, MAUI's spec 065
+the core's contents. Mapped against both renderers (WinUI at `9e85a6e0`, MAUI's spec 900
 renderer), the plan meets three facts. A cross-family review (gpt-6.1-sol) checked them and the
 options below.
 
@@ -546,7 +546,7 @@ this is a cost to weigh, not a bar.
 
 **The two protocols differ in structure, not just types.**
 
-| | WinUI (`V1Protocol`) | MAUI (spec 065, `Reactor.Maui/Engine`, formerly `Reactor.Maui.Core/Hosting`) |
+| | WinUI (`V1Protocol`) | MAUI (spec 900, `Reactor.Maui/Engine`, formerly `Reactor.Maui.Core/Hosting`) |
 |---|---|---|
 | Children | the strategy drives mounting: the reconciler diffs children straight into the native collection (`ChildReconciler`, incremental insert/move/remove) | the engine reconciles child nodes, collects the flattened natives, then the strategy's `Sync(control, natives)` reorders by reference; slotted strategies get one group per child |
 | Context | per phase; reconciler, child mount, pooling, routed events, binding helper | one `HandlerContext`, retained by event handlers; the live element, echo guard, child roots, error reporting, restore-after-event |
@@ -613,11 +613,11 @@ a MAUI wrapper generator) has no consumer until MAUI is on the core, so it moves
 ## 13. Phase 3a: MAUI on the shared core
 
 Phase 3 starts by moving MAUI's components and hooks onto the core, which needs no protocol
-(§12.2, option C). The transitional `Microsoft.UI.Reactor.Maui.Core` (spec 065) is deleted.
+(§12.2, option C). The transitional `Microsoft.UI.Reactor.Maui.Core` (spec 900) is deleted.
 
 ### 13.1 What MAUI now shares
 
-| | Before (spec 065's core) | Now |
+| | Before (spec 900's core) | Now |
 |---|---|---|
 | Element base | its own `Element` record | `Microsoft.UI.Reactor.Core.Element : ReactorElement`, in the MAUI assembly |
 | Components | its own `Component`, `Component<TProps>` | `Component : ReactorComponent`, with a covariant `Render()`, like WinUI's |

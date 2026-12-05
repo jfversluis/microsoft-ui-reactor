@@ -101,7 +101,7 @@ cover the new fixtures.
   - Node kinds are decided in one place (`KindOf`), used by mount, the root and the diff.
   - New tests for a dirty unchanged child, several failed cleanups, and a failing reorder under a
     boundary.
-- **Low, fixed:** spec and README wording, and the test count in spec 065.
+- **Low, fixed:** spec and README wording, and the test count in spec 900.
 - **Security: clean.**
 
 ## Decisions for the gate

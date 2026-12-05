@@ -47,7 +47,7 @@ PR #15, stacked on #14.
   - `onDestroying` errors are held and reported after teardown.
 - **Also fixed:** a pre-existing flaky Shell test. MAUI's process-wide Shell routing was used by two
   test classes at once; they now share a collection.
-- **Docs:** spec 903 §5 and §5.6 ("as built"), spec 065 (including the open issues for §7 on Mac
+- **Docs:** spec 903 §5 and §5.6 ("as built"), spec 900 (including the open issues for §7 on Mac
   Catalyst sheets), spec 902 rows, the README (dialogs, back key and lifecycle sections, with
   snippets that tests mirror), and the CHANGELOG.
 

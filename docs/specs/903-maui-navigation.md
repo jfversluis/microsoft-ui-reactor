@@ -125,7 +125,7 @@ Each host provides:
     its task.
   - A pop the user started has no task: it completes when MAUI's stack no longer lists the page,
     which the adapter already tracks. If that hasn't happened within the platform-pop window (spec
-    065 §7), it completes when the window expires. Inside Shell, 4b-2 replaces the window with MAUI's
+    900 §7), it completes when the window expires. Inside Shell, 4b-2 replaces the window with MAUI's
     navigation-completed signal.
 - **Supersession**, as WinUI's `NavigationHostLifecycle` does today. Each navigation has a
   generation. When a newer navigation supersedes one in flight:
@@ -175,7 +175,7 @@ return NavigationHost(nav, route => route switch
     MAUI never pops the page as well. At the root it doesn't consume the key, so the app or the OS
     handles it. A device fixture checks exactly-once guard invocation, including a back press
     during a push.
-  - **Restoring a refused pop.** It is bounded by today's 3-second platform-pop window (spec 065
+  - **Restoring a refused pop.** It is bounded by today's 3-second platform-pop window (spec 900
     §7). Inside Shell, 4b-2 replaces that window with MAUI's navigation-completed signal; a
     `NavigationPage` keeps it.
 - **Lifecycle** follows §2.3's order and supersession rule, so the contexts and order match WinUI
@@ -763,7 +763,7 @@ and a declarative one like WinUI's `ContentDialog`. Both feed the same queue.
   - When nothing handles the back at the root, the key goes on to MAUI and then to the platform's
     default: the activity moves to the back, as without Reactor.
   - Device fixtures check a handler at the root, the default without one, and the callback's state
-    for a `Page` and a `Tabs` root with and without a handler (spec 065 §7).
+    for a `Page` and a `Tabs` root with and without a handler (spec 900 §7).
 - **iOS** has no back key, so the hook doesn't fire there. A stack's back button and swipe go
   through the stack's guards (§2.4, §4.2).
 

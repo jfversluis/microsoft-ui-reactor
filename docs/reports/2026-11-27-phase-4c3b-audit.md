@@ -39,7 +39,7 @@ loaded on Mac Catalyst and iPad, and toolbar items that ran another item's actio
     theme's colour on its own bars only (tracked by an ownership record), so app progress bars and
     implicit `ProgressBar` styles are untouched.
 - **Docs:** spec 904 §4.14 and §4.15 (as built, deviations), spec 902 rows (no ✅ with pending keys;
-  unmodelled properties say no port needs them), spec 065, the README and the CHANGELOG (under
+  unmodelled properties say no port needs them), spec 900, the README and the CHANGELOG (under
   Fixed).
 
 ## Tests

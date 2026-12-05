@@ -1,6 +1,6 @@
 <Solution>
   <!--
-    Reactor for .NET MAUI (spec 065). Deliberately separate from Reactor.slnx: these projects
+    Reactor for .NET MAUI (spec 900). Deliberately separate from Reactor.slnx: these projects
     need the maui workload and build for Android, iOS and Mac Catalyst, which the WinUI
     pipelines neither install nor target. CI: .github/workflows/maui.yml.
   -->

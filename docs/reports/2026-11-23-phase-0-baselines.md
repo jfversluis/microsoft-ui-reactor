@@ -89,7 +89,7 @@ is above spec 901's 10% threshold for option A.
 
 | Tier | Result |
 |---|---|
-| Core headless (spec 065 core) | 44/44 |
+| Core headless (spec 900 core) | 44/44 |
 | Renderer headless | 34/34 |
 | Device tests | 25/25 on Mac Catalyst and the iOS simulator, locally and on the `xcode-27` CI runners; 25/25 on the Pixel 10 before it was detached |
 

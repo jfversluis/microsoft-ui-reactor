@@ -1,4 +1,4 @@
-# Spec 065 — Reactor for .NET MAUI
+# Spec 900 — Reactor for .NET MAUI
 
 > Status: preview. Grew out of a proof of concept on this branch. §6 records what has been verified
 > and where, §7 what is still open.

@@ -517,7 +517,7 @@ public sealed class PhantomSymbolLintTests
     ///
     /// <para>The MAUI renderer projects are excluded: the phantom table describes WinUI
     /// Reactor's API, and names it rejects (<c>VStackElement</c>, a <c>ProgressBar</c>
-    /// factory) are real members of the MAUI renderer (spec 065).</para>
+    /// factory) are real members of the MAUI renderer (spec 900).</para>
     /// </summary>
     [Fact]
     public void SrcDocComments_StayWithinTheKnownPhantomBudget()

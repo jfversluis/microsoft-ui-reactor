@@ -12,7 +12,7 @@ against the phase 0 baselines (`2026-11-23-phase-0-baselines.md`) on PR #2 of th
   host is a struct type parameter, so the JIT specializes WinUI's instantiation.
 - **WinUI**: `Element : ReactorElement`; `ChildReconciler` is a façade over the engine with a
   `WinUIChildHost`. `Microsoft.UI.Reactor` depends on exactly its own core version (`[V]`).
-- **MAUI**: spec 065's core is renamed to a transitional `Microsoft.UI.Reactor.Maui.Core`, which
+- **MAUI**: spec 900's core is renamed to a transitional `Microsoft.UI.Reactor.Maui.Core`, which
   phase 3 retires by re-hosting MAUI on the shared core.
 - **Packaging and tooling**: release workflow, internal pipeline (build, sign, pack), `mur
   pack-local`/`clean-local`, build metrics, coverage, integration-test feed, the toolkit consumer
