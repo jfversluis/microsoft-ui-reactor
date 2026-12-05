@@ -24,6 +24,12 @@ public static partial class Fixtures
         .. Renderers.Select(r => new Fixture($"Flow_Locale [{r.Name}]", c => FlowLocale(c, r.Create()), 90)),
         .. Renderers.Select(r => new Fixture($"Semantics_Readback [{r.Name}]", c => SemanticsReadback(c, r.Create()), 120)),
         .. Renderers.Select(r => new Fixture($"Inclusion_Readback [{r.Name}]", c => InclusionReadback(c, r.Name), 600)),
+        .. Renderers.Select(r => new Fixture($"Inclusion_Readback_Interaction [{r.Name}]", async c =>
+        {
+            A11yWithInteraction = true;
+            try { await InclusionReadback(c, r.Name); }
+            finally { A11yWithInteraction = false; }
+        }, 600)),
         .. Renderers.Select(r => new Fixture($"Inclusion_DelegateChain [{r.Name}]", c => InclusionDelegateChain(c, r.Create()), 120)),
         .. Renderers.Select(r => new Fixture($"Geometry_Modifiers [{r.Name}]", c => GeometryModifiers(c, r.Create()), 120)),
         new("ZIndex_Bridged", ZIndexBridgedGate, 120),
@@ -604,13 +610,16 @@ public static partial class Fixtures
         try
         {
             await A11yPlatform.EnableAccessibilityRuntime();
-            async Task<(IView Root, IView Subject)> Mount(Element tree)
+            async Task<(IView Root, IView Subject)> Mount(Element tree, bool subject = false)
             {
                 c.Unmount(keepWindowPage: true);
                 c.Show(tree, A11yRegistry(variant));
                 var root = await Loaded<IView>(c, "root");
                 await c.WaitFor(() => ((IList<IView>)root)[1].Handler?.PlatformView is not null, "the subject's platform view");
                 await c.Settle(250);
+                // Inclusion_Readback_Interaction: the readback runs with every 4e-1 recognizer really on the subject.
+                var recognizers = (((IList<IView>)root)[1] as View)?.GestureRecognizers.Count ?? 0;
+                if (subject && A11yWithInteraction && recognizers < 5) mismatches.Add($"the subject carries {recognizers} recognizers, not the five 4e-1 ones");
                 return (root, ((IList<IView>)root)[1]);
             }
             Element Tree(string kind, string? d, bool? t, bool? x) =>
@@ -621,11 +630,11 @@ public static partial class Fixtures
                 var checkedStates = 0;
                 foreach (var (d, t, x) in states)
                 {
-                    var (fr, fs) = await Mount(Tree(kind, d, t, x));
+                    var (fr, fs) = await Mount(Tree(kind, d, t, x), subject: true);
                     var fresh = A11yState(fr, fs);
                     foreach (var start in new[] { ("D", (bool?)false, (bool?)true), ((string?)null, (bool?)null, (bool?)null) })
                     {
-                        var (r, s) = await Mount(Tree(kind, start.Item1, start.Item2, start.Item3));
+                        var (r, s) = await Mount(Tree(kind, start.Item1, start.Item2, start.Item3), subject: true);
                         c.Render(Tree(kind, d, t, x));
                         await c.Drain();
                         await c.Settle(200);

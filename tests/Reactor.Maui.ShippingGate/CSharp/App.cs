@@ -123,6 +123,7 @@ internal static class Checks
 
         await AnimationsAsync(page, host);
         await FlowAndAccessibilityAsync(page, host);
+        await InteractionAsync(page, host);
 
 #if SHIP_PUBLISH
         Ship.Skip("hot reload", "a trimmed or AOT publish has no Hot Reload");
@@ -179,6 +180,46 @@ internal static class Checks
         host.Remove(holder);
     }
 
+    // Spec 072 §3.7: a pointer, a pan and a drag source through the packed package, on the direct registry.
+    private static async Task InteractionAsync(ContentPage page, MauiGrid host)
+    {
+        var holder = new MauiGrid();
+        host.Add(holder);
+        var root = new ReactorRoot(DirectHandlers.CreateRegistry(), new Ship.DispatcherScheduler(page.Dispatcher), native =>
+        {
+            holder.Clear();
+            if (native is IView view) holder.Add(view);
+        });
+        PanGesture? last = null;
+        root.Render(VStack(8,
+                Label("interactive").AutomationId("interactive")
+                    .OnPointerEntered(static (_, _) => { })
+                    .OnPan((PanGesture g) => last = g, minimumDistance: 4, axis: PanAxis.Horizontal)
+                    .OnDragStart(() => DragData.Typed(1), DragOperations.Copy)
+                    .OnDrop<LabelElement, int>(static _ => { }))
+            .AutomationId("interaction"));
+        await Ship.Settle();
+        var nodes = Ship.Walk((IVisualTreeElement)holder[0]).Select(w => w.Node).ToList();
+        var view = Ship.Find(nodes, "interactive") as View;
+        var kinds = view?.GestureRecognizers.Select(r => r.GetType().Name).ToList() ?? [];
+        Ship.Check(view is MauiLabel && kinds.Contains(nameof(PointerGestureRecognizer)) && kinds.Contains(nameof(PanGestureRecognizer))
+                && kinds.Contains(nameof(DragGestureRecognizer)) && kinds.Contains(nameof(DropGestureRecognizer)),
+            "interaction: a pointer, a pan, a drag source and a drop target render a Controls view with MAUI's recognizers", string.Join(",", kinds));
+        var native = Platform.Recognizers(view);
+        // Apple lists the native recognizers and interactions; Android has no public read of a view's touch and drag
+        // listeners, so the claim there is only that the native exists (the device fixtures drive real input).
+        var attached = OperatingSystem.IsIOS() || OperatingSystem.IsMacCatalyst()
+            ? native.Contains("UIPanGestureRecognizer", StringComparison.Ordinal) && native.Contains("UIDragInteraction", StringComparison.Ordinal)
+                && native.Contains("UIDropInteraction", StringComparison.Ordinal)
+            : native.Length > 0;
+        Ship.Check(attached, OperatingSystem.IsAndroid()
+            ? "interaction: the Controls view has a native (Android: its listeners have no public read)"
+            : "interaction: the platform attached the pan recognizer and the drag and drop interactions", native);
+        _ = last;
+        root.Unmount();
+        host.Remove(holder);
+    }
+
     // The platform's own reads of direction and inclusion.
     private static class Platform
     {
@@ -208,6 +249,19 @@ internal static class Checks
 #else
             false;
 #endif
+
+        /// <summary>The native recognizers and interactions (Apple), or the drag-and-touch listeners' traces (Android).</summary>
+        public static string Recognizers(IView? view)
+        {
+#if IOS || MACCATALYST
+            if (view?.Handler is not IViewHandler handler || (handler.ContainerView ?? handler.PlatformView) is not UIKit.UIView v) return "";
+            return string.Join(",", (v.GestureRecognizers ?? []).Select(r => r.GetType().Name).Concat(v.Interactions.Select(i => i.GetType().Name)));
+#elif ANDROID
+            return view?.Handler?.PlatformView is Android.Views.View v ? $"android {v.GetType().Name}" : "";
+#else
+            return view is null ? "" : "headless";
+#endif
+        }
 
         public static string Describe(IView view) =>
 #if IOS || MACCATALYST

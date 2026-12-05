@@ -21,7 +21,8 @@
 # by host-gestures.py (XCUITest's source). When a fixture logged HOST-TREE lines, host-tree-check.py checks the dumps
 # after the run, and a failing check fails the run.
 # On Android, a fixture that logs REACTOR-KEY-BACK gets a real back key (adb shell input keyevent 4):
-# an app can't inject key events into itself.
+# an app can't inject key events into itself. The desktop-interaction characterization (spec 072) also logs
+# REACTOR-TAP, -HOLD, -KEY, -KEYCOMBO, -DND and -MOUSE, answered here with adb shell input (iOS: host-gestures.py).
 # The TAP report is written to artifacts/device-tests/<platform>.tap.
 set -euo pipefail
 
@@ -183,6 +184,13 @@ case "$platform" in
     appearance_re="${request}REACTOR-LOOK-TOGGLE-SYSTEM (dark|light)\$"
     to_front_re="${request}REACTOR-BRING-TO-FRONT\$"
     dump_re="${request}REACTOR-A11Y-DUMP ([0-9]{1,6})\$"
+    # Spec 072 (4e): keys, key combinations, drag and drop, mouse events, taps and holds from the shell (integers only).
+    tap_re="${request}REACTOR-TAP [0-9]{1,6} ([0-9]{1,5}) ([0-9]{1,5})\$"
+    hold_re="${request}REACTOR-HOLD [0-9]{1,6} ([0-9]{1,5}) ([0-9]{1,5}) ([0-9]{1,5})\$"
+    key_re="${request}REACTOR-KEY [0-9]{1,6} ([0-9]{1,3})\$"
+    combo_re="${request}REACTOR-KEYCOMBO [0-9]{1,6} ([0-9]{1,3}( [0-9]{1,3}){1,3})\$"
+    dnd_re="${request}REACTOR-DND [0-9]{1,6} ([0-9]{1,5}) ([0-9]{1,5}) ([0-9]{1,5}) ([0-9]{1,5}) ([0-9]{1,5})\$"
+    mouse_re="${request}REACTOR-MOUSE [0-9]{1,6} (MOVE|DOWN|UP) ([0-9]{1,5}) ([0-9]{1,5})\$"
     motion_re="${request}REACTOR-ANIM-MOTION (off|on|lowpower-on|lowpower-off|[0-9]{1,2}(\.[0-9]{1,2})?)\$"
     # A decimal integer the regex already matched (an optional minus and digits), without octal surprises.
     int_of() { local v="$1" sign=1; [[ "$v" == -* ]] && { sign=-1; v="${v#-}"; }; echo $((sign * 10#$v)); }
@@ -245,6 +253,22 @@ case "$platform" in
         ( "${adb_cmd[@]}" shell uiautomator dump --compressed "$dump_path" > /dev/null 2>&1 \
           && "${adb_cmd[@]}" pull "$dump_path" "$out/a11y-$dump_id.xml" > /dev/null 2>&1; \
           "${adb_cmd[@]}" shell rm -f "$dump_path" > /dev/null 2>&1 ) &
+      elif [[ "$line" =~ $tap_re ]]; then
+        "${adb_cmd[@]}" shell input tap "$(int_of "${BASH_REMATCH[1]}")" "$(int_of "${BASH_REMATCH[2]}")" > /dev/null 2>&1 &
+      elif [[ "$line" =~ $hold_re ]]; then
+        hx=$(int_of "${BASH_REMATCH[1]}"); hy=$(int_of "${BASH_REMATCH[2]}")
+        "${adb_cmd[@]}" shell input swipe "$hx" "$hy" "$hx" "$hy" "$(int_of "${BASH_REMATCH[3]}")" > /dev/null 2>&1 &
+      elif [[ "$line" =~ $key_re ]]; then
+        "${adb_cmd[@]}" shell input keyevent "$(int_of "${BASH_REMATCH[1]}")" > /dev/null 2>&1 &
+      elif [[ "$line" =~ $combo_re ]]; then
+        # The codes were matched as space-separated integers; word splitting is intended.
+        # shellcheck disable=SC2086
+        "${adb_cmd[@]}" shell input keycombination ${BASH_REMATCH[1]} > /dev/null 2>&1 &
+      elif [[ "$line" =~ $dnd_re ]]; then
+        "${adb_cmd[@]}" shell input draganddrop "$(int_of "${BASH_REMATCH[1]}")" "$(int_of "${BASH_REMATCH[2]}")" \
+          "$(int_of "${BASH_REMATCH[3]}")" "$(int_of "${BASH_REMATCH[4]}")" "$(int_of "${BASH_REMATCH[5]}")" > /dev/null 2>&1 &
+      elif [[ "$line" =~ $mouse_re ]]; then
+        "${adb_cmd[@]}" shell input mouse motionevent "${BASH_REMATCH[1]}" "$(int_of "${BASH_REMATCH[2]}")" "$(int_of "${BASH_REMATCH[3]}")" > /dev/null 2>&1 &
       elif [[ "$line" =~ $to_front_re ]]; then
         "${adb_cmd[@]}" shell am start -n "$activity" > /dev/null
       elif [[ "$line" =~ $gesture_re ]]; then
