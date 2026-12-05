@@ -890,6 +890,7 @@ public static partial class Fixtures
             if (!DesktopPlatform.HostInput) throw new SkipException("no host input driver (iOS: REACTOR_HOST_GESTURES=1)");
             var android = DeviceInfo.Platform == DevicePlatform.Android;
             var items = Enumerable.Range(0, 40).Select(i => i == 0 ? "A" : $"I{i}").ToArray();
+            var shown = items;
             // Mid-sequence the list is scrolled far from the fixture: the touched cell is recycled and rebound to another item.
             var rebound = false;
             var trigger = "pan";
@@ -899,6 +900,18 @@ public static partial class Fixtures
             {
                 if (rebound || from != trigger) return;
                 rebound = true;
+                if (from == "cell target")
+                {
+                    // The cell stays under the pointer and shows another item: the first item replaced in place.
+                    c.Window.Dispatcher.Dispatch(async () =>
+                    {
+                        shown = ["Z", .. items.Skip(1)];
+                        c.Render(Tree());
+                        await Task.Delay(150);
+                        if ((touched as CLabel)?.Text is { } text && text != "row A") calls.Add("rebound");
+                    });
+                    return;
+                }
                 // Far, then elsewhere: the platform keeps a few detached cells unbound before it rebinds them.
                 c.Window.Dispatcher.Dispatch(async () =>
                 {
@@ -924,7 +937,7 @@ public static partial class Fixtures
                 .OnDrop<LabelElement, IxToken>(t => calls.Add($"{id} drop {t}"));
             object? targetDropped = null;
             Element Tree() => Grid("*,Auto", "*",
-                (CollectionView(items, i => i, Row) with { ReuseItemTrees = true }).AutomationId("ixlist"),
+                (CollectionView(shown, i => i, Row) with { ReuseItemTrees = true }).AutomationId("ixlist"),
                 HStack(Label("target").AutomationId("ixtarget").Width(200).Height(90).BackgroundColor(MColors.LightGreen)
                         .OnDragEnter(_ => Rebind("drag")).OnDrop<LabelElement, IxToken>(t => targetDropped = t),
                     Label("outside source").AutomationId("ixoutside").Width(200).Height(90).BackgroundColor(MColors.Yellow)
@@ -933,6 +946,7 @@ public static partial class Fixtures
             {
                 rebound = false;
                 trigger = on;
+                shown = items;
                 calls.Clear();
                 ended.Clear();
                 c.Unmount(keepWindowPage: true);
