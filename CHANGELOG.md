@@ -168,7 +168,9 @@ Conventions for contributors:
   `minimumDistance`, `axis`, the platform event's position and velocity in DIP per millisecond, beside MAUI's
   `.OnPan(Action<PanUpdatedEventArgs>)`, which every existing call keeps binding to; `.OnDragStart`,
   `.DraggableWhen`, `.OnDrop`, `.OnDragEnter`, `.OnDragOver` and `.OnDragLeave` with typed payloads, text and
-  custom formats in process, WinUI's negotiation, and `onEnd` with the committed operation. A drag source's view
+  custom formats (eager or from providers), WinUI's negotiation, and `onEnd` with the committed operation. In
+  process only: a Reactor drag carries nothing another app can read, and a Reactor drop target refuses drags from
+  other apps (cross-app drag is a future opt-in); a plain-MAUI drag in the same app arrives as text. A drag source's view
   stays connected until the platform ends its drag, and a drop target's while a drag is over it, even when the app
   removes it, its page or an ancestor mid-drag (MAUI crashes on iOS otherwise); on Android the window's own end of
   the drag ends a session whose source's page went. A recycled list cell's gestures and drops never reach the item
