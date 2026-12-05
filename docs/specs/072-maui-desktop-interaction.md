@@ -1175,6 +1175,13 @@ a Reactor assembly in all seven builds.
 - **4e-2** (§4, §7): context menus, MenuBar, tooltips, accelerators and keyboard navigation, designed and reviewed
   before any code; the PT2-with-a-context-flyout combination and the drag-versus-context-menu arbitration test moved
   there.
+- **The device suite's time on CI** (phase 9): PR #25's "Device tests (ios)" hit `REACTOR_DEVICE_TEST_TIMEOUT` (1800 s)
+  with 338 of 361 fixtures done, all ok; the slowest on the hosted simulator were the four `Inclusion_Readback` and
+  `Inclusion_Readback_Interaction` variants (about 100 s each) and `Layouts_StyleMatrix` ×2 (about 80 s). The timeout is
+  now 2700 s and the device job's limit 75 minutes; `Inclusion_Readback_Interaction` no longer repeats the base
+  variant's plain-label sections (they never mount the subject carrying the recognizers), keeping every subject
+  transition it checks. The suite is approaching the limit: sharding it is a phase-9 item (§3.8 of this spec, renumbered
+  906 on the fork).
 
 
 #### 3.8.9 The review of PR #25

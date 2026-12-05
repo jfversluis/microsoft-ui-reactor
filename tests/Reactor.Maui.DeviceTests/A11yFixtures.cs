@@ -646,6 +646,15 @@ public static partial class Fixtures
                 log.Add($"{kind}: {checkedStates} transitions checked");
             }
 
+            // The rest mounts plain labels, never the subject: the interaction variant (the same subject with the 4e-1
+            // recognizers on it) would only repeat it, so it runs in the base variant alone.
+            if (A11yWithInteraction)
+            {
+                log.Add("the plain-label sections run in Inclusion_Readback alone (no subject with recognizers in them)");
+                Check(mismatches.Count == 0, $"{mismatches.Count} final states differ from a fresh mount:\n{string.Join("\n", mismatches.Take(8))}");
+                return;
+            }
+
             // A late semantic producer with Reactor's declaration unchanged (a Controls view: a description written natively).
             var (lr, ls) = await Mount(VStack(8, Label("anchor"), Label("late text").Set<LabelElement, CLabel>(_ => { }).AccessibilityHidden()).Padding(20).AutomationId("root"));
             SemanticProperties.SetDescription((BindableObject)ls, "late description");
