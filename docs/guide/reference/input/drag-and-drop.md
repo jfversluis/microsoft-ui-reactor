@@ -471,7 +471,7 @@ public DragEndContext(DragOperations CompletedOperation, bool WasCancelled)
 | Name | Type | Description |
 | --- | --- | --- |
 | `CompletedOperation` | [`DragOperations`](#dragoperations) | Final operation negotiated with the target, or [`DragOperations.None`](#values) on cancellation. |
-| `WasCancelled` | `bool` | True when the drag was cancelled (ESC key, dropped outside any valid target, system abort). |
+| `WasCancelled` | `bool` | True when the drag was cancelled (dropped outside any accepting target, an Escape key, a system abort). |
 
 ### Properties
 
@@ -485,7 +485,7 @@ public DragOperations CompletedOperation  // get, init
 
 #### `WasCancelled`
 
-True when the drag was cancelled (ESC key, dropped outside any valid target, system abort).
+True when the drag was cancelled (dropped outside any accepting target, an Escape key, a system abort).
 
 ```csharp
 public bool WasCancelled  // get, init
@@ -493,7 +493,7 @@ public bool WasCancelled  // get, init
 
 ## `DragOperationNegotiation`
 
-Negotiation helpers shared by the reconciler and tests.
+Negotiation helpers shared by the renderers and tests.
 
 ```csharp
 public static class DragOperationNegotiation
@@ -520,7 +520,7 @@ public static DragOperations Negotiate(DragOperations source, DragOperations tar
 
 ## `DragOperations`
 
-Drag-and-drop operation flags. Source declares what it allows via `ElementExtensions.OnDragStart`; target negotiates the final operation by setting `DragTargetArgs.AcceptedOperation`.
+Drag-and-drop operation flags. A source declares what it allows with `.OnDragStart`; a target negotiates the final operation by setting `DragTargetArgs.AcceptedOperation`.
 
 ```csharp
 public enum DragOperations
