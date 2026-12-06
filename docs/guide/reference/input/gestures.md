@@ -137,7 +137,7 @@ public Action<LongPressGesture> OnTriggered  // get, init
 
 ## `PanAxis`
 
-Axis constraint for `.OnPan`. Controls which translation axes are tracked and which flag bits end up in the computed `Microsoft.UI.Xaml.Input.ManipulationModes`.
+Axis constraint for `.OnPan`: which translation axes are tracked. The other axis's translation and delta are reported as zero, and the minimum distance is measured along the tracked axes. (WinUI also derives its `ManipulationModes` from it.)
 
 ```csharp
 public enum PanAxis
