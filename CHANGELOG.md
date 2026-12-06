@@ -182,8 +182,9 @@ Conventions for contributors:
   `.WithContextFlyout(MenuItems(MenuItem(…), MenuSeparator(), MenuSubItem(…)))` shows a context menu of Reactor's own
   on Mac Catalyst, iOS and iPadOS (built from the records each time it opens, its items bound to the view that showed
   them) and a popup on Android (MAUI's long press and a mouse's context click); `Page(…).MenuBar(Menu(…))` on Mac
-  Catalyst and iPadOS with item `KeyboardAccelerators` (MAUI's literal modifiers), Reactor's own native commands
-  verified at dispatch so a command kept from an older build runs nothing; `.ToolTip(text)` on both registries;
+  Catalyst and iPadOS with item `KeyboardAccelerators` (MAUI's literal modifiers; one the system's menus already use is
+  left out with a diagnostic), Reactor's own native commands verified at dispatch so a command kept from an older build
+  runs nothing; `.ToolTip(text)` on both registries;
   `.TabIndex(n)` and `.IsTabStop(false)` give a page WinUI's keyboard order on Android and Mac Catalyst (iPadOS keeps
   UIKit's order, with a diagnostic). `UseReactorDirectViews()` registers the menu bar's item handler and the pages'
   keyboard-order host. A file with `using static Factories` that names MAUI's `MenuItem` type now needs it qualified

@@ -1179,8 +1179,9 @@ Button("Help", help).IsTabStop(false);
   (WinUI's records have none for menus or sub-menus). On the Mac a change made while a menu is open waits until it
   closes.
 - **Accelerators** (`KeyboardAccelerators`): MAUI's literal modifiers (`Ctrl` is ⌃ on Apple, `Cmd` ⌘); Apple platforms
-  use the first; a disabled item's accelerator does nothing. Avoid the system's own keys (⌘U is Underline): UIKit drops a
-  menu whose key it already uses.
+  use the first; a disabled item's accelerator does nothing. A key the system's menus already use (⌘U is Underline) would
+  make UIKit drop the whole menu, so Reactor leaves that accelerator out (the item stays) and a diagnostic names the
+  system's command.
 - **Tooltips** (`.ToolTip(text)`, `null` or `""` clears): shown by a hovering pointer and Android's long press; both
   registries, no Controls view.
 - **The keyboard order** (`.TabIndex(n)`, `.IsTabStop(false)`): a page whose views declare either owns WinUI's order —
