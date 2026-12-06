@@ -9,7 +9,9 @@ controls, and the developer loop (hot reload, templates). It stacks on the local
 and lifecycles inside Reactor's tree, and Reactor's tree inside other code. It shares one piece of machinery with the
 earlier specs (the engine's release of removed views, spec 900 §5 and spec 901 §16), and §2 shows that piece has to change.
 
-**Status: revision 1, for the confirmation round. Characterization only; no product code.** Revision 0 (`2ab335a0`) was
+**Status: revision 2, for the final confirmation round. Characterization only; no product code.** Revision 1
+(`1f1d27c6`) was confirmed by both families except four blockers, decided by the orchestrator (R1–R4 below); revision 2
+applies them. Revision 0 (`2ab335a0`) was
 reviewed by both families, which converged: the orchestrator decided its eight questions (Q1–Q8 below), approved P3, P4,
 P7's direction, P9 and P10, and raised blockers B1–B6 and five further fixes (F1–F5). Revision 1 answers them, with new
 characterization (§2.2.10: N9, N10, S2, B6, X2b, T2b). Mac Catalyst is characterized in 4f-1's step 0 (Q7).
@@ -35,13 +37,31 @@ characterization (§2.2.10: N9, N10, S2, B6, X2b, T2b). Mac Catalyst is characte
 | F3 | Performance: both sides write and verify the same changing values | §3.7, §4.5 |
 | F4 | `XamlHost` parity: initialization order, `ReactorView.Props`, explicit versus disconnect-triggered unmount | XH2, RV1–RV4 |
 | F5 | Proposals that conflicted with Q3 (`Native`, `NativeContext`, `NativeElement`) removed | §3.1 |
+| R1 | One counted `HandlerDisconnectPolicy` claim per view, shared by `.Retain()` and 4e-1's drag lease, with one snapshot restored when the last claim ends; 4f-1 moves the lease onto it | OW6, §3.6 |
+| R2 | An instance overload `XamlHost(View view)` (app-owned): a different instance remounts; the factory form is mount-once, replaced only by `typeKey` or `key` | §3.1, XH3, XH10 |
+| R3 | WG6 is a consumable, epoch-bound pending-echo arm (WinUI's value-diff arm, spec 047 §8.3), never a last-written blacklist | WG6, §5.4 |
+| R4 | A parameterless (XAML) `ReactorView` activates only at handler connection, never at construction, `ReactorServices.Default` or not | RV1, §3.6 |
 
 **How claims are marked.** A claim about device behaviour cites the §2 row that settles it as **⟨Nn⟩**. Code is cited at
 Reactor `997d8369` and MAUI 11.0.0 `4e6582f7397a5736bc85984228c549d09a85a1de` (paths under `dotnet/maui`).
 
 ## 0. Changelog
 
-**Revision 1** (this one), against revision 0 (`2ab335a0`):
+**Revision 2** (this one), against revision 1 (`1f1d27c6`):
+- **R1.** OW6 is new: a per-view `DisconnectClaims` record (a count, one snapshot of the original policy, the pending
+  release and the view's owner) shared by `.Retain()` and the drag lease; `Manual` holds while any claim lives; the
+  snapshot is restored when the last ends; a view an app owns is never released by that last end. 4e-1's
+  `DragSessions.Acquire`/`ReleaseLease` become claims; 4e-1's tests stay green. OW3 and OW4 now cite OW6. Tests for both
+  release orders.
+- **R2.** `XamlHost(View view, string? typeKey = null)`: the app's instance, app-owned (`.Retain()` implied); a different
+  instance by reference remounts, releasing the old instance's claim. The factory form is mount-once; XH10's "factory
+  result that is a different object" and its oracle are gone.
+- **R3.** WG6 rewritten as an armed, consumable, epoch-bound echo; its tests include accepted input 0 → 1 → 0 and the
+  last-written mutant.
+- **R4.** RV1 split: the element constructor activates when ready (at construction with `services` or `Default`); the
+  parameterless XAML form only at its first handler connection. Tests in both assignment orders with `Default` set.
+
+**Revision 1**, against revision 0 (`2ab335a0`):
 - **API (Q3, F4, F5).** `Native<TView>`, `NativeElement`, `NativeContext` and `Native(view)` are gone. `XamlHost(factory,
   updater, typeKey)` is WinUI's shape; the typed overload `XamlHost<TView, TProps>(props, factory, update, typeKey)` takes a
   `XamlHostContext<TProps>`; the app-owned case is `.Retain()`. XH2 fixes the initialization order. `ReactorView` gains
@@ -571,6 +591,10 @@ public static partial class Factories
     // creation and on every update of a differing element (XH4). typeKey: two hosts update in place only when they match.
     public static XamlHostElement XamlHost(Func<View> factory, Action<View>? updater = null, string? typeKey = null);
 
+    // The app's own instance (R2): app-owned by definition (.Retain() implied, OW3, OW6). Compared by reference on every
+    // render: a different instance unmounts the old one (releasing its claim) and hosts the new one (XH10).
+    public static XamlHostElement XamlHost(View view, string? typeKey = null);
+
     // The typed overload (decision Q3): typed props compared by value, and a live context for events (XH5, XH6).
     public static XamlHostElement<TView, TProps> XamlHost<TView, TProps>(
         TProps props, Func<XamlHostContext<TProps>, TView> factory, Action<TView, TProps>? update = null, string? typeKey = null)
@@ -580,7 +604,7 @@ public static partial class Factories
 public abstract record XamlHostElementBase : ViewElement     // one handler, registered for the derived types (XH1)
 {
     public string? TypeKey { get; init; }
-    public bool Retain { get; init; }                         // set by .Retain(): the app owns the view (XH3, OW3)
+    public bool Retain { get; init; }                         // .Retain() or the instance form: the app owns the view (XH3, OW3, OW6)
 }
 public sealed record XamlHostElement : XamlHostElementBase { /* Factory, Updater */ }
 public sealed record XamlHostElement<TView, TProps> : XamlHostElementBase where TView : View { /* Props, Factory, Update */ }
@@ -600,7 +624,7 @@ public readonly struct XamlHostTicket<TProps>
 
 public static partial class ViewElementExtensions
 {
-    public static T Retain<T>(this T element) where T : XamlHostElementBase;   // the factory returns a view the app keeps (XH3)
+    public static T Retain<T>(this T element) where T : XamlHostElementBase;   // the factory returns a view the app keeps (XH3); mount-once
 
     // WinUI's mount-only hooks (src/Reactor/Elements/ElementExtensions.cs 2949–2986), on every view element (OM).
     public static T OnMount<T>(this T element, Action<View> action) where T : ViewElement;
@@ -672,7 +696,7 @@ public static class ServiceHooks
 | PointOfSale's signature page (`SignaturePage.xaml` 22–26) | `XamlHost(() => new BlazorWebView { HostPage = "wwwroot/index.html", RootComponents = { new RootComponent { Selector = "#app", ComponentType = typeof(Main) } } }).Grid(1, 0)` with `builder.Services.AddMauiBlazorWebView()`; Clear and Done reach the component through a singleton both sides get (`UseService<SignatureService>()`, `[Inject]`) instead of `WeakReferenceMessenger` |
 | PointOfSale's `ChartView : SKCanvasView` | `XamlHost(new ChartProps(data), ctx => new ChartView(), (v, p) => { v.Data = p.Data; v.InvalidateSurface(); }).Height(200)` |
 | DeveloperBalance's `SfSegmentedControl` (4f-1, until 4f-3's wrapper) | `XamlHost(new SegmentProps(index, onChange), ctx => { var s = new SfSegmentedControl(); s.SelectionChanged += (_, e) => ctx.Props?.OnChange(e.NewIndex); return s; }, (s, p) => …)` with the items written once the control has a parent (X2b; §3.5) |
-| A view the app keeps (a `BlazorWebView` reused across pages) | `XamlHost(() => app.SignatureView).Retain()` |
+| A view the app keeps (a `BlazorWebView` reused across pages) | `XamlHost(app.SignatureView)` (the instance form; switching to another instance remounts) |
 | A view model from the container | `var store = UseService<OrderStore>();` |
 
 ### 3.2 Rules
@@ -684,14 +708,15 @@ public static class ServiceHooks
   Controls view in a direct layout, bridged like any Controls view ⟨N1, N5⟩.
 - **XH2. Initialization order**, at mount: (1) the factory; (2) the updater, or `update(view, props)`; (3) the element's
   modifiers (so a declared modifier wins over a property the updater wrote); (4) `.OnMount` actions; (5) Reactor's event
-  wiring (`XamlHostContext` live); (6) the engine inserts the view into its parent; (7) a `.Retain()` view's policy is
-  set (OW3). On update: (2), then (3). This is `ControlDescriptor`'s order (entries, modifiers, events) with OM between,
+  wiring (`XamlHostContext` live); (6) the engine inserts the view into its parent; (7) an app-owned view's OW6 claim is
+  taken (OW3). On update: (2), then (3). This is `ControlDescriptor`'s order (entries, modifiers, events) with OM between,
   and WinUI's (`OnMountAction` runs inside the modifiers' application, `Reconciler.Modifiers.cs` 843–856). A factory or
   updater that needs the view to have a parent (X2) does that work in a handler of the view's own `ParentChanged`, through
   a ticket (XH6); 4f-3's descriptors do it with WG11.
-- **XH3. Ownership.** Without `.Retain()`, Reactor owns the view: the factory runs once per mount, and at unmount the view
-  is released (its handlers disconnected) under OW. With `.Retain()`, the app owns it: Reactor never disconnects it, and
-  OW3 keeps MAUI's own teardown walks off it while Reactor hosts it. WinUI's `XamlHost` never releases its control (its
+- **XH3. Ownership.** The factory form without `.Retain()`: Reactor owns the view; the factory runs once per mount, and
+  at unmount the view is released (its handlers disconnected) under OW. The factory form with `.Retain()`, and the
+  instance form `XamlHost(view)`: the app owns it; Reactor never disconnects it, and OW3 and OW6 keep MAUI's own teardown
+  walks off it while Reactor hosts it. WinUI's `XamlHost` never releases its control (its
   unmount only detaches Reactor's state, `XamlInterop.cs` 135–145): MAUI's default differs because a MAUI view keeps
   platform resources and app-wide subscriptions until its handler is disconnected (spec 900 §5); `.Retain()` is WinUI's
   behavior, opted into.
@@ -716,9 +741,12 @@ public static class ServiceHooks
 - **XH9. Size.** A view without an intrinsic size collapses in a stack ⟨N3, X3⟩; the docs say to size it or give it a
   filling slot, and a Debug-only diagnostic reports a visible hosted view without a size request whose first layout gave
   it 0 width or 0 height, once per call site.
-- **XH10. Identity and remounts.** A changed `TypeKey`, a different element type (`TView`, `TProps`), or a factory result
-  that is a different object from the one mounted (a `.Retain()` host given another view) remounts. A changed factory
-  delegate doesn't (the factory runs once per mount, as on WinUI).
+- **XH10. Identity and remounts** (R2). The factory form is **mount-once**: the factory runs only at mount, so its result
+  is never compared again, and a changed factory delegate changes nothing (as on WinUI). It is replaced only by a remount:
+  a changed `TypeKey`, a changed element `Key`, or a different element type (`TView`, `TProps`). The **instance form**
+  compares its `view` by reference on every render: a different instance (or a changed `TypeKey` or `Key`) unmounts the
+  old instance under OW3 (detached, never released, its OW6 claim released) and hosts the new one, which takes its own
+  claim.
 - **XH11. Accessibility and refs.** `.Semantics`, `.AutomationId` and the inclusion modifiers apply to the hosted view
   ⟨N6⟩; `.Ref(ElementRef<TView>)` binds it (spec 904 §2.2), and a retained view's ref is released at unmount though the
   view lives on.
@@ -763,22 +791,39 @@ OW replaces the invariant with ownership by object, for every handler.
   So the contract has two parts, kept apart in the rules and the tests:
   - **Leaf removal, re-parenting, replacement and remount** are Reactor's: the node's unmount detaches the view from its
     native parent (by object, before any ancestor's release) and never releases it; a move is OW1's; a replacement (the
-    factory returns another object, XH10) unmounts the old one under this rule and mounts the new one.
-  - **Ancestor and page or window disconnection** are MAUI's walks. While Reactor hosts a retained view it sets the view's
-    `HandlerDisconnectPolicy` to `Manual` (MAUI's walk then skips it and its subtree, `ViewExtensions.cs` 49–52), and at
-    unmount it restores the policy the view had before (4e-1's lease, spec 906 DD5, is the same mechanism and the same
-    restore). If the app set `Manual` itself, Reactor keeps it. A retained view whose ancestor Reactor removes is detached
+    instance form given another instance, XH10) unmounts the old one under this rule and mounts the new one.
+  - **Ancestor and page or window disconnection** are MAUI's walks. While Reactor hosts a retained view it holds an OW6
+    claim on it, so its `HandlerDisconnectPolicy` is `Manual` (MAUI's walk then skips it and its subtree,
+    `ViewExtensions.cs` 49–52), and at unmount it ends that claim; the app's policy comes back when the view's last claim
+    ends (OW6). If the app set `Manual` itself, the snapshot holds `Manual` and it stays. A retained view whose ancestor Reactor removes is detached
     from that ancestor before the ancestor's release, so the walk can't reach it either way. (Without that detach its
     platform view can stay under the detached parent's, a `LayoutView` or `LayoutViewGroup` in N9c's direct case; the
     re-host moved it without an error on both platforms ⟨N9⟩, but nothing promises that.)
   - **Cross-context re-hosting** (another root under another navigation context) gave the view **a new handler on
     Android** even with `Manual`, and kept it on iOS ⟨N9c⟩: MAUI's, documented; the platform state the old handler held is
     rebuilt there.
-- **OW4. `HandlerDisconnectPolicy.Manual` stays honored** for Reactor-owned views (Reactor never releases them), and the
-  drag lease (906 DD5) is a separate claim on the same release.
+- **OW4. `HandlerDisconnectPolicy.Manual` stays honored** for Reactor-owned views (Reactor never releases them). The drag
+  lease (906 DD5) is an OW6 claim like a retained host's.
 - **OW5. Ghosts.** A retained view mounted again while its old node plays an exit transition (spec 905 §3.4.5) moves: the
   exit ends at once (its cleanups run, without a release), then the new node mounts it. Reactor-owned views are never
   mounted twice, so their exits are unchanged.
+- **OW6. One counted claim per view** (R1). Today 4e-1's drag lease (`DragSessions.Acquire`/`ReleaseLease`,
+  `DragSessions.cs` 92–128) snapshots a view's policy, sets `Manual`, and restores the snapshot when its own count ends;
+  a retained host doing the same on its own would let whichever ends first restore the policy under the other, and the
+  lease's last end releases a view a release reached meanwhile, which would release an app-owned view. 4f-1 replaces both
+  with one per-view record, `DisconnectClaims` (keyed by object, as OW1):
+  - **Count and snapshot.** The first claim of any kind (a retained host, a drag source's session, a drop target's visit,
+    and any later claimant) takes **the one snapshot** of the view's policy (whether it was set, and its value) and sets
+    `Manual`; later claims only count. `Manual` holds while any claim lives.
+  - **The last end** restores the snapshot (the app's value, or cleared if it was unset), then decides a held-back
+    release: a release that reached the view while claimed (the lease's `Released`, or its node unmounted) is carried out
+    **only if the view's `MountRecord` says Reactor owns it and is retired** (OW2); a view an app owns (the instance form,
+    `.Retain()`) is **never released**, whichever claim ended last.
+  - **Claim kinds** are recorded for diagnostics and tests, never for precedence: no claim can end another's.
+  - **The refactor.** `DragSessions`' lease becomes two claim kinds on `DisconnectClaims`; its `Released` flag becomes the
+    record's pending release; `RemovedViews.Release`'s note (`NoteRelease`) marks the record. 4e-1's headless lease tests
+    (spec 906 §3.6, "The lease") and device `DragDrop_Lease` stay green unchanged, the evidence that the refactor kept
+    DD5's behavior.
 
 #### 3.2.3 Mount-only hooks (OM; approved, P3)
 
@@ -794,11 +839,18 @@ OW replaces the invariant with ownership by object, for every handler.
 
 #### 3.2.4 ReactorView (RV; approved, P4)
 
-- **RV1. Activation.** A `ReactorView` mounts its tree when it is **ready** (SV3): at construction when given `services`
-  (or when `ReactorServices.Default` is set), otherwise at its first handler connection. The XAML form reads
-  `ComponentFactory` (which wins), else `ComponentType`, and `Props` at activation, in whatever order XAML set them;
-  `Props` reaches the component through `IPropsReceiver`, as WinUI's (`ReactorHostControl.cs` 747–748). Before
-  activation its content is empty.
+- **RV1. Activation** (R4). Two forms, two rules:
+  - **`new ReactorView(root, registry, services)`** has its whole configuration at construction. It activates when ready
+    (SV3): at construction when given `services` or when `ReactorServices.Default` is set, else at its first handler
+    connection.
+  - **The parameterless (XAML) form** activates **only at its first handler connection**, never at construction and never
+    in a property setter, whether or not `ReactorServices.Default` is set: XAML assigns `ComponentType`, `ComponentFactory`
+    and `Props` after the constructor, in source order, and only a connected view has all of them. (A view XAML builds is
+    connected when its page is, before it shows, so nothing renders earlier or later than a user can see.) At activation
+    it reads `ComponentFactory` (which wins), else `ComponentType`, and `Props`; the component receives `Props` through
+    `IPropsReceiver` **before its first render** (WinUI: `ReactorHostControl.cs` 747–748), so state initialized from props
+    sees them. A parameterless view used from code activates the same way, or at `Render`/`Mount`.
+  - Before activation the content is empty.
 - **RV2. Changes after activation.** A new `ComponentFactory` or `ComponentType` remounts with the new component; a new
   `Props` re-renders the same component with them (its state kept); `Render(root)` and `Mount(...)` replace the root as
   `ReactorPage.Render` does.
@@ -908,10 +960,11 @@ every zero oracle has a positive control in the same test). The OW rows are comm
 | XH4 update | the updater once at mount; again for a differing element; not for an equal one (positive control: a closure over a changed value runs it); typed `update` only when props change | run unconditionally; compare props by reference |
 | XH5 sync | a native event raised after an update reads the new props; after unmount and during an exit, `default` | capture props at the factory |
 | **XH6 epochs** (blocker 1) | a ticket captured at epoch e; a rebind (e+1); the deferred work runs: `TryGetProps` false and **neither** the old item's nor the new item's callback runs; the same for unmount, exit start and a native change; **positive control:** an event raised after the rebind, its ticket captured at e+1, delivers to the new item | read the live element at delivery (delivers to the new item); read the element captured at raise (delivers to the old one) |
-| XH10 identity | a type key, `TView`, `TProps` or a different retained object remounts; a factory delegate change doesn't | remount on a delegate change; update across type keys |
+| XH10 identity (R2) | factory form: a type key, `Key`, `TView` or `TProps` change remounts; a factory delegate change and a factory that would now return another object change nothing (the factory isn't called again: counted); instance form: the same instance across renders, no remount; a different instance (by reference): the old one detached, not released, its claim gone and its policy back, the new one hosted with a claim | remount on a delegate change; call the factory again on update; compare instances by `Equals`; keep the old instance's claim |
+| OW6 claims (R1) | **both orders**: (1) a retained host unmounts during an active drag from the view, then the drag ends; (2) the drag ends, then the host unmounts. In each: `Manual` while either claim lives; after the last, the snapshot restored (a view whose policy was unset: cleared; one the app set to `Automatic`: `Automatic`; one set to `Manual`: `Manual`); **the app-owned view never released** (the recorded release hook: zero calls on it, with a positive control: a Reactor-owned drag source removed mid-drag released once at the drag's end). A Reactor-owned view with two drag claims and a release in between: released once, at the last claim's end | restore at the first claim's end; snapshot per claim (the second snapshot reads `Manual`); release at the last end regardless of owner |
 | XH12 errors | a throwing factory, updater and `update` inside an `ErrorBoundary`: the fallback shown, siblings outside mounted (positive control: no throw, the view mounts) | swallow; report outside the element's boundaries |
 | OM1–OM3 | `OnMount` once per native across three renders and a rebind; `OnUnmount` once before the release, for a retired cell and an exit too; `Add` order; a throwing action reported, the release still runs | run per render; unmount after the release |
-| RV1–RV2 | XAML order: `Props`, then `ComponentType` (and the reverse) set before connection: one activation at connection with both; `Props` changed later: one re-render, state kept; `ComponentType` changed later: a remount | activate at the first setter; remount on a `Props` change |
+| RV1–RV2 (R4) | the parameterless form **with `ReactorServices.Default` set**, in both orders (`ComponentType` then `Props`, and `Props` then `ComponentType`): no render before the handler connects (the component's constructor and `Render` counted: zero, with a positive control at connection); at connection one activation, and a component whose `UseState` initial value comes from its props renders that value first (never the default); the element-constructor form with `Default` activates at construction (the contrast); `Props` changed later: one re-render, state kept; `ComponentType` changed later: a remount | activate at construction when `Default` is set; activate at the first setter; set `Props` after the first render; remount on a `Props` change |
 | RV4 kinds | disconnect: unmounted (cleanups ran), reconnect remounts fresh; `Manual`: kept; explicit `Unmount()` then a reconnect: still unmounted; then `Render`: mounted | remount after an explicit `Unmount`; keep the tree across a disconnect |
 | RV5, SV6 | a fake window's `Destroying`, then its scope's disposal: the tree's cleanups recorded before the disposal (each host) | unmount at disconnect only (after the disposal) |
 | RP1 | as RV1–RV5 for `ReactorPage`; the existing headless `ReactorPage` tests pass with `services` given | keep the constructor render without a scope |
@@ -928,6 +981,7 @@ every zero oracle has a positive control in the same test). The OW rows are comm
 | **`Release_CachedDescriptor`** (decision Q8; red first) | all four | a public `ControlDescriptor` whose `create` returns one cached probe (the releasing shape that exists today): moved between parents in one render, then (Apple) its page covered and uncovered, then a later removal. Asserts **the moved handler is the same object** after the move, after the cover and after the pop (identity, not just non-null), Android's flicker included; the later removal raises no exception and disconnects it exactly once. A second case moves it into a nested root that isn't in a window (the immediate path) and back | today's engine (red: Apple at the cover, Android at the move); OW2's immediate-path check removed (the nested-root case red); OW2's deferred-path check removed (the cover case red) |
 | `N8_Recovery` | iPhone, iPad (the bug's platforms), Android and Mac as controls | N8 with a `ReactorPage` on the direct registry: after the page returns, **the sibling's platform view is in the window with a non-empty frame**, a later removal of a child raises nothing (`UnhandledErrors` empty and no exception from `Render`), and the removed child is disconnected once | without step 0's fix or RP1's remount (red as N8) |
 | `XamlHost_Lifecycle` | all four | N1's sequence: created once, updated per differing render, no events on an equal render or a keyed move, disconnected at removal | release on every render |
+| `Retained_DragClaims` (R1) | iPhone, iPad, Android (real drags, spec 906's drivers); Mac PENDING-MANUAL (no drag driver, spec 906 §2) | a retained `XamlHost` that is a drag source: the host unmounted mid-drag then the drag dropped, and the drag dropped then the host unmounted: after each, the view's policy reads the app's original value, its handler is the same object, and it was never disconnected; re-hosting it works | restore at the first end; release at the last end |
 | `XamlHost_Retained` | all four | N9 through `.Retain()`: a leaf removal, an ancestor removal and a page pop keep **the same handler**; re-hosted in the same root, the same handler and the platform view in the window; positive control a Reactor-owned sibling disconnected each time | don't set `Manual`; detach after the ancestor's release |
 | `XamlHost_CrossRoot` | all four | N10 through `.Retain()`, both orders: no exception, the view under its new parent in the window, the same handler | skip OW1's detach-first step (red on Android) |
 | `XamlHost_Cells` | all four | N4 with the typed overload: reused trees create ≤ the platform's cells; **a ticket captured before a rebind delivers nothing to either item; an event after it reaches the new item** | read the live element at delivery |
@@ -941,7 +995,8 @@ every zero oracle has a positive control in the same test). The OW rows are comm
 ### 3.7 Gate premises
 
 1. **OW**: `Release_CachedDescriptor` red on today's engine and green after the first commit, with each of its three mutants
-   red; the full device suite unchanged on all four (the change touches every removal).
+   red; the full device suite unchanged on all four (the change touches every removal). **OW6**: the claims tests in both
+   orders, `Retained_DragClaims`, and 4e-1's lease tests (headless and `DragDrop_Lease`) green after the refactor.
 2. **N8**: `N8_Recovery` on all four (step 0's fix, or RP1's remount with the MAUI issue filed).
 3. **XamlHost**: its fixtures on all four, both registries.
 4. **Hosts**: the `ReactorView` and `ReactorPage` fixtures on all four; the headless `ReactorPage` tests pass.
@@ -1126,11 +1181,21 @@ handler): its unmount only removes it from the collection. Ownership epochs, ref
 - **WG5. Controlled values are annotated.** `[WrapControlled(nameof(SelectedIndex), Event = nameof(SelectionChanged),
   Value = "NewIndex")]`. WinUI's `{P}`/`{P}Changed` pairing stays as a fallback but finds nothing in the validation set
   ⟨X1⟩; a two-way default without an annotation is an info diagnostic, never inferred.
-- **WG6. Change events outside a write.** A controlled entry reports a change event only when its value differs from the
-  element's declared value and from the value Reactor last wrote, whether or not it arrives inside a write scope. X2 and
-  X2b show why a write scope isn't enough: on iOS `SelectionChanged` for a write made before the control loads arrives
-  later, outside the write (`inWrite False`, after load ⟨X2b⟩), as does the event for a selection set at creation ⟨X2⟩;
-  on Android the same write raises it inside ⟨X2b⟩. Both are Reactor's own writes and must not report.
+- **WG6. Echoes: an armed, consumable, epoch-bound match** (R3; WinUI's value-diff arm, spec 047 §8.3:
+  `ArmExpectedEcho`/`ShouldSuppressEcho`, `ReactorState.PendingEchoMatch`). X2 and X2b show why a write scope isn't
+  enough: on iOS the `SelectionChanged` for Reactor's own write arrives later, outside the write (`inWrite False`, after
+  load ⟨X2b⟩), as does the one for a selection set at creation ⟨X2⟩; on Android it arrives inside the write ⟨X2b⟩. The rule:
+  - **Arm only on Reactor's own write**, and only when the write changes the control (its read-back differs from the value
+    written; an equal value raises nothing and arms nothing). The arm is a one-shot predicate on the written value, owned
+    by the entry and the node's epoch (XH6).
+  - **Consume on the first matching echo**: the first change event whose value equals the armed value is dropped and the
+    arm cleared, whether it arrives inside the write (Android) or later, outside it (iOS). It is consumed **once**: a second
+    event with the same value reports.
+  - **A mismatch clears it**: the first event with a different value is the user's (it superseded the pending write); the
+    arm is cleared and the event reports.
+  - **Epoch-bound**: an unmount, a rebind, a native replacement or a new write (which re-arms with its own value) discards
+    the arm.
+  - **Never a blacklist** of the last value Reactor wrote: the user may legitimately select it again.
 - **WG8. Events.** `EventHandler` and `EventHandler<T>` events become `On{Event}` callbacks with the args' public
   properties or the args (WinUI's `WrapEvent` projections), reported synchronously through the live element, or through
   `PostReport` under XH6's epoch rule when the target raises them during layout or from a background thread.
@@ -1172,8 +1237,11 @@ byte-identical; a compile test of every generated wrapper against the real packa
 an `ObjectElement` outside a collection slot errors; a `RequiresControls` slot mounts a direct-capable child as Controls
 (mutant: let it choose); a collection slot's diff applies `Insert`/`RemoveAt`/`Move` on the same collection instance
 (mutant: replace the collection; the getter-only fake rejects a set); WG4's registration after a lookup is resolved
-(mutant: cache forever) and a root's own registration still wins; WG6 (an event after load with the declared value
-reports nothing, a user's differing value reports once; mutant: trust the write scope only); WG11 (deferred writes in
+(mutant: cache forever) and a root's own registration still wins; WG6 (R3: Reactor's write armed and its echo consumed once
+inside the write and, through the stub, outside it after load; a mismatched event reports and clears the arm; a write
+that changes nothing arms nothing; an arm dies with a rebind; **accepted user input 0 → 1 → 0 delivers both changes**, the
+regression case; mutants: a last-written blacklist (red on 0 → 1 → 0), a write-scope-only rule (red on the late echo),
+an arm that isn't consumed (red on a repeated user value), an arm that survives a rebind); WG11 (deferred writes in
 dependency order at the first parent, the latest value only, cancelled by an unmount before the parent, the handler gone
 after it fires and after an unmount, a throwing write reported with the member named; mutants: write at mount, replay
 every value, keep the handler, throw into the callback).
@@ -1228,9 +1296,8 @@ The orchestrator's decisions on revision 0's questions are Q1–Q8 (header table
 2. **`ReactorWindow(root)` defers its first mount to its connection** (SV3). MAUI connects it right after `CreateWindow`,
    before anything shows, so apps see no difference; headless tests that construct a `ReactorWindow` and read its page at
    once would. Acceptable with a CHANGELOG note, as `ReactorPage`'s (Q2)?
-3. **`.Retain()` sets `HandlerDisconnectPolicy.Manual` while hosted** (OW3), which an app can observe on its own view.
-   Acceptable, given the restore at unmount and that `Manual` is MAUI's documented opt-out, or should Reactor reach the same
-   result without touching the policy (it would have to intercept MAUI's walks, which only the policy does)?
+
+(Revision 1's third question, `.Retain()` setting `Manual`, is answered by R1: the policy is a shared, counted claim.)
 
 ## 9. Pending approval (issues worth filing upstream)
 
