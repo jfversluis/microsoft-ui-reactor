@@ -36,6 +36,7 @@ public static partial class Fixtures
         new("Characterize_Desk_I8_ToolTip", DeskToolTip, 150, OnDemand: true),
         .. new[] { "native", "direct" }.Select(v => new Fixture($"Characterize_Desk_I9_KeyboardNavigation [{v}]", c => DeskKeyboard(c, v), 240, OnDemand: true)),
         new("Characterize_Desk_I10_PanData", DeskPanData, 150, OnDemand: true),
+        .. MenusCharacterizationFixtures(),
     ];
 
     private static Point DeskCenter(IView view) => DesktopPlatform.Frame(view).Center;

@@ -10,7 +10,9 @@ public class AppDelegate : MauiUIApplicationDelegate
 	// Spec 906 I6: what MAUI's BuildMenu put in UIKit's menu builder (MAUI clears its own reference when it returns).
 	public override void BuildMenu(UIKit.IUIMenuBuilder builder)
 	{
+		var clock = System.Diagnostics.Stopwatch.StartNew();
 		base.BuildMenu(builder);
+		DesktopPlatform.LastBuildMenuMs = clock.Elapsed.TotalMilliseconds;
 		DesktopPlatform.AfterBuildMenu(this, builder);
 	}
 

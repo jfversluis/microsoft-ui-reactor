@@ -587,6 +587,21 @@ public static class DesktopPlatform
 #endif
     }
 
+    /// <summary>
+    /// Makes this app inactive (I15: a menu-bar change while inactive): hides it, so another application becomes frontmost.
+    /// <see cref="MacActivate"/> brings it back.
+    /// </summary>
+    public static string MacDeactivate()
+    {
+#if MACCATALYST
+        var app = Msg(Cls("NSApplication"), Sel("sharedApplication"));
+        MsgVoid(app, Sel("deactivate"));
+        return "NSApplication deactivate";
+#else
+        return "n/a";
+#endif
+    }
+
     /// <summary>Mac virtual key codes for the keys the characterization types.</summary>
     public static ushort MacKeyCode(char key) => char.ToLowerInvariant(key) switch
     {
@@ -789,6 +804,9 @@ public static class DesktopPlatform
     public static string LastBuiltMenu { get; set; } = "BuildMenu never ran";
     public static int BuildMenuCount { get; set; }
 
+    /// <summary>How long MAUI's own BuildMenu took, the last time it ran (I15's cost).</summary>
+    public static double LastBuildMenuMs { get; set; }
+
     /// <summary>
     /// When set, the app delegate's BuildMenu completes MAUI's menu-bar step for this window if MAUI skipped it because no
     /// window scene was active (a locked screen, an app in the background): it performs MAUI's own step (the window
@@ -835,7 +853,7 @@ public static class DesktopPlatform
         {
             var root = builder.GetMenu("com.apple.menu.root");
             LastBuiltMenu = root is null ? "no root menu" : string.Join("; ", root.Children.OfType<UIKit.UIMenu>()
-                .Where(m => m.Title is "File" or "Reactor" || m.Title.StartsWith("Reactor", StringComparison.Ordinal))
+                .Where(m => m.Title is "File" || m.Title.StartsWith("Reactor", StringComparison.Ordinal) || m.Title.StartsWith("Second", StringComparison.Ordinal) || m.Title.StartsWith("Shell", StringComparison.Ordinal))
                 .Select(m => $"{m.Title} {{{string.Join(", ", m.Children.Select(DescribeMenuElement))}}}"));
         }
         catch (Exception e)
