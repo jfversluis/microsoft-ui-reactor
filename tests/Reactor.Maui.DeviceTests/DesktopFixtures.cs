@@ -1219,9 +1219,12 @@ public static partial class Fixtures
             // 4. Animated transforms: a real tap mid-tween reports the view-local point under it. The oracle is the tap's
             // window point mapped through the presented frame sampled in the handler, at the instant the press is
             // delivered, so the tween's progress between the driver reading the frame and the touch landing doesn't
-            // matter; the element is a 200 × 100 view, so the frame's size is its scale.
+            // matter; the element is a 200 × 100 view, so the frame's size is its scale. The frame is the tween view's own,
+            // never the sender's: a wrong sender (the mutant this exists for) mustn't move the expected point too.
             events.Clear();
             Point? at = null;
+            View? tweenView = null;
+            object? sender = null;
             Rect? delivered = null;
             var transform = "";
             c.Unmount(keepWindowPage: true);
@@ -1229,12 +1232,13 @@ public static partial class Fixtures
                 .OnPointerPressed((s, e) =>
                 {
                     at = IxAt(e, s);
-                    var v = (View)s!;
+                    sender = s;
+                    var v = tweenView!;
                     delivered = DesktopPlatform.Frame(v);
                     transform = $"translation {v.TranslationX:0.#},{v.TranslationY:0.#} scale {v.Scale:0.###}";
                     events.Add("tween pressed");
                 })).Padding(40), MauiHandlers.CreateRegistry());
-            var tween = (View)await Loaded<IView>(c, "ixtween");
+            var tween = tweenView = (View)await Loaded<IView>(c, "ixtween");
             await c.Settle(400);
             var animation = Task.WhenAll(tween.TranslateToAsync(80, 40, 7500), tween.ScaleToAsync(1.5, 7500));
             await Task.Delay(2700);
@@ -1245,7 +1249,7 @@ public static partial class Fixtures
             var f = delivered!.Value;
             var expected = new Point((tapAt.X - f.X) * 200 / f.Width, (tapAt.Y - f.Y) * 100 / f.Height);
             log.Add($"mid-tween tap at {IxP(tapAt)}: delivered on {transform}, presented {IxP(f.Location)} {f.Width:0.#}×{f.Height:0.#}; "
-                + $"reported {(at is { } a ? IxP(a) : "none")}, the point under the tap {IxP(expected)}");
+                + $"reported {(at is { } a ? IxP(a) : "none")}, the point under the tap {IxP(expected)}; sender {(ReferenceEquals(sender, tween) ? "the view" : sender?.GetType().Name)}");
             IxNear(expected, at, "the view-local point under a tap on a translated and scaled view", 3);
 
             // 5. Ghosts: input on an exiting view's presented frame raises nothing.
