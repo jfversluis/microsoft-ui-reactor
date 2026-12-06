@@ -218,6 +218,30 @@ internal static class Checks
         _ = last;
         root.Unmount();
         host.Remove(holder);
+
+        // Spec 906 §7 (4e-2): a context flyout and a tooltip; Apple's context menu is Reactor's own interaction.
+        var deskHolder = new MauiGrid();
+        host.Add(deskHolder);
+        var desk = new ReactorRoot(DirectHandlers.CreateRegistry(), new Ship.DispatcherScheduler(page.Dispatcher), native =>
+        {
+            deskHolder.Clear();
+            if (native is IView v) deskHolder.Add(v);
+        });
+        desk.Render(VStack(Label("menu").AutomationId("menu").ToolTip("a tip")
+            .WithContextFlyout(MenuItems(MenuItem("Copy", static () => { }), MenuSubItem("File", MenuItem("42", static () => { }))))));
+        await Ship.Settle();
+        var deskNodes = Ship.Walk((IVisualTreeElement)deskHolder[0]).Select(w => w.Node).ToList();
+        var menuView = Ship.Find(deskNodes, "menu");
+        var tipText = menuView is BindableObject tipped ? ToolTipProperties.GetText(tipped) as string : (menuView as IToolTipElement)?.ToolTip?.Content as string;
+        var menuNative = Platform.Recognizers(menuView as View);
+        var menuAttached = OperatingSystem.IsIOS() || OperatingSystem.IsMacCatalyst()
+            ? menuNative.Contains("UIContextMenuInteraction", StringComparison.Ordinal)
+            : menuView is View { GestureRecognizers: var gestures } && gestures.Any(g => g is LongPressGestureRecognizer);
+        Ship.Check(tipText == "a tip" && menuAttached, OperatingSystem.IsAndroid()
+            ? "desktop: the tooltip reads back; the context flyout rides MAUI's long press"
+            : "desktop: the tooltip reads back; the context menu is a context-menu interaction on the view", $"'{tipText}'; {menuNative}");
+        desk.Unmount();
+        host.Remove(deskHolder);
     }
 
     // The platform's own reads of direction and inclusion.

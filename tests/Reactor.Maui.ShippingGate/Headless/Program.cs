@@ -84,6 +84,21 @@ public static class Program
                 .OnPan(onChanged: static g => _ = g.Velocity)
                 .OnDragStart(static () => new DragData().WithText(static () => "provided"));
             Ship.Check(true, "headless: the README's pointer, pan and drag forms compile against the package");
+
+            // Spec 906 §7 (4e-2): WinUI's names for menus, tooltips, accelerators and the keyboard order.
+            object? deskRoot = null;
+            var desktop = new ReactorRoot(DirectHandlers.CreateRegistry(), new Immediate(), native => deskRoot = native);
+            desktop.Render(Page("desktop", VStack(
+                    Label("tip").ToolTip("a tip").WithContextFlyout(MenuItems(MenuItem("Copy", static () => { }), MenuSeparator(),
+                        MenuSubItem("More", MenuItem("Paste", static () => { })))),
+                    Entry("first").TabIndex(1),
+                    Entry("skipped").IsTabStop(false)))
+                .MenuBar(Menu("File", MenuItem("Open", static () => { }) with { KeyboardAccelerators = [Accelerator("O", KeyboardAcceleratorModifiers.Cmd)] })));
+            var tipView = (deskRoot as IVisualTreeElement)?.GetVisualTreeDescendants().OfType<IView>().FirstOrDefault(v => v is ILabel);
+            var tip = (tipView as Microsoft.Maui.IToolTipElement)?.ToolTip?.Content as string
+                ?? (tipView is Microsoft.Maui.Controls.BindableObject b ? Microsoft.Maui.Controls.ToolTipProperties.GetText(b) as string : null);
+            Ship.Check(deskRoot is Page && tip == "a tip", "headless: a page with a menu bar, a context flyout, a tooltip and a keyboard order renders; the tooltip reads back", $"{deskRoot?.GetType().Name}; {tipView?.GetType().Name}; '{tip}'");
+            desktop.Unmount();
         }
         catch (Exception error)
         {
