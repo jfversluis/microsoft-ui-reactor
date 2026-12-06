@@ -36,7 +36,7 @@ public sealed partial class ReactorRoot
 
     // The top-most natives of the subtrees unmounted in this pass, released once their hosts have
     // been synchronized (see ReleaseRemoved).
-    private List<object>? _removed;
+    private List<Node>? _removed;
     private Node? _root;
 
     // The error that escaped FailRoot (rethrown with no UnhandledException handler, or thrown by the handler) until the
@@ -488,6 +488,8 @@ public sealed partial class ReactorRoot
                 case NodeKind.Host:
                     bool? backend = node.Handler!.HasBackendChoice ? node.DirectBackend = EnvelopeDirect(node, element) : null;
                     node.Native = node.Handler.Mount(node, _echo, Project(node, element), backend);
+                    // OW1: an object another live node mounts moves here; it leaves its old parent before this one's sync.
+                    if (MountRecords.Claim(node) is { } previous) MoveFrom(previous);
                     AfterApplied(node);
                     if (node.Applied is TextViewElement { FontFamily: { } family } text) FontEvidence.Check(family, text.FontAttributes ?? FontAttributes.None, node.Native);
                     if (AndroidDefaults.Current is { } defaults && AndroidDefaults.KeysFor(node.Native).Count > 0)
@@ -1030,6 +1032,7 @@ public sealed partial class ReactorRoot
             {
                 errors.Add(ex);
             }
+            MountRecords.Retire(node);
         }
     }
 
@@ -1064,21 +1067,35 @@ public sealed partial class ReactorRoot
     private void NoteRemoved(Node node)
     {
         if (_registry.ReleaseNative is null || node.Unmounted) return;
-        CollectNatives(node, _removed ??= []);
+        CollectRemovedHosts(node, _removed ??= []);
+    }
+
+    /// <summary>The top-most host nodes of a subtree that place a native (<see cref="CollectNatives"/>'s, as nodes).</summary>
+    private static void CollectRemovedHosts(Node node, List<Node> hosts)
+    {
+        if (node.Kind == NodeKind.Host)
+        {
+            if (!node.Detached && !node.MovedAway) hosts.Add(node);
+            return;
+        }
+        foreach (var child in node.Children) CollectRemovedHosts(child, hosts);
     }
 
     /// <summary>
-    /// Hands each native removed in this pass to the renderer's release hook, once its host has been
-    /// synchronized, so the native is no longer in the native tree. The engine never reuses an
-    /// unmounted node's native, so the release is final. A failing release is reported like a
-    /// teardown error and doesn't stop the others.
+    /// Hands each native removed in this pass to the renderer's release hook, once its host has been synchronized, so the
+    /// native is no longer in the native tree. A native another node mounted in the meantime (a move, spec 907 OW1) or
+    /// that the app owns is not released (OW2). A failing release is reported like a teardown error and doesn't stop the
+    /// others.
     /// </summary>
     private void ReleaseRemoved()
     {
         if (_removed is not { Count: > 0 } removed || _registry.ReleaseNative is not { } release) return;
         _removed = null;
-        foreach (var native in removed)
+        foreach (var node in removed)
         {
+            // A host whose mount threw has no native.
+            if (node.Native is not { } native) continue;
+            if (!MountRecords.MayRelease(native, node)) continue;
             try
             {
                 release(native);
@@ -1217,12 +1234,92 @@ public sealed partial class ReactorRoot
                 slots.Add(slot);
             }
             host.Handler.SyncSlots(host.Element, host.Native!, slots);
+            host.Synced = new SyncedSlots(host.Element, slots);
             return;
         }
 
         var natives = new List<object>();
         foreach (var child in host.Children) CollectNatives(child, natives);
         host.Handler!.SyncChildren(host.Native!, natives);
+        host.Synced = natives.Count == 0 ? null : natives;
+    }
+
+    /// <summary>A slotted host's last synchronization: the element it was given with its slot groups (spec 907 OW1).</summary>
+    private sealed record SyncedSlots(Element Element, List<IReadOnlyList<object>> Slots);
+
+    /// <summary>
+    /// OW1: <paramref name="previous"/>'s native is being mounted by another node. The previous node stops placing it, and
+    /// the native leaves the native parent it is in now, whichever parent or root the pass synchronizes first: otherwise a
+    /// new parent synchronized first adds a child that still has a parent (Android throws) and the old parent's later
+    /// synchronization takes it from under the new one (iOS). Its release, if one was requested, no longer reaches it (OW2).
+    /// </summary>
+    private static void MoveFrom(Node previous)
+    {
+        previous.MovedAway = true;
+        DetachFromNativeParent(previous);
+    }
+
+    /// <summary>
+    /// Takes <paramref name="node"/>'s native out of the native parent that holds it, by object: its nearest host's last
+    /// synchronization without it (that host may be live, unmounting or already unmounted, and its native still holds
+    /// the object until then), or its root's content.
+    /// </summary>
+    private static void DetachFromNativeParent(Node node)
+    {
+        var native = node.Native!;
+        if (NearestHost(node) is not { } host)
+        {
+            node.Root.DetachRootNative(native);
+            return;
+        }
+        switch (host.Synced)
+        {
+            case List<object> natives:
+            {
+                var index = IndexOf(natives, native);
+                if (index < 0) return;
+                var without = new List<object>(natives);
+                without.RemoveAt(index);
+                host.Handler!.SyncChildren(host.Native!, without);
+                host.Synced = without.Count == 0 ? null : without;
+                break;
+            }
+            case SyncedSlots synced:
+            {
+                var found = false;
+                var slots = new List<IReadOnlyList<object>>(synced.Slots.Count);
+                foreach (var slot in synced.Slots)
+                {
+                    var index = IndexOf(slot, native);
+                    if (index < 0)
+                    {
+                        slots.Add(slot);
+                        continue;
+                    }
+                    found = true;
+                    var without = new List<object>(slot);
+                    without.RemoveAt(index);
+                    slots.Add(without);
+                }
+                if (!found) return;
+                host.Handler!.SyncSlots(synced.Element, host.Native!, slots);
+                host.Synced = synced with { Slots = slots };
+                break;
+            }
+        }
+
+        static int IndexOf(IReadOnlyList<object> list, object item)
+        {
+            for (var i = 0; i < list.Count; i++) if (ReferenceEquals(list[i], item)) return i;
+            return -1;
+        }
+    }
+
+    private void DetachRootNative(object native)
+    {
+        if (!ReferenceEquals(_rootNative, native)) return;
+        _rootNative = null;
+        _setRootNative(null);
     }
 
     private static Node? NearestHost(Node node)
@@ -1250,8 +1347,9 @@ public sealed partial class ReactorRoot
     {
         if (node.Kind == NodeKind.Host)
         {
-            // A ghost's detached native left the native tree; its ledger releases it (spec 905 §3.4.5 E12).
-            if (!node.Detached) natives.Add(node.Native!);
+            // A ghost's detached native left the native tree; its ledger releases it (spec 905 §3.4.5 E12). A native
+            // another node mounts now is that node's to place (spec 907 OW1).
+            if (!node.Detached && !node.MovedAway) natives.Add(node.Native!);
             return;
         }
         foreach (var child in node.Children) CollectNatives(child, natives);

@@ -322,11 +322,13 @@ internal static class RemovedViews
         // Context menus retired, the keyboard order told, a page's menu-bar build retired (spec 906 CX3, KO4, MB4).
         Desktop.Released(native);
         if (native is Page || native is not IView { Handler: not null } view) return;
-        if (view is VisualElement { IsLoaded: true } loaded)
+        if (view is VisualElement loaded && IsLoaded(loaded))
         {
-            void OnUnloaded(object? sender, EventArgs e)
+            // Spec 907 OW2, the deferred path: a node that mounts the view again before it unloads (a move whose new
+            // parent keeps it in the window, Android's Unloaded/Loaded flicker) owns it now, and the disconnect is dropped.
+            AtNextUnloaded(loaded, () =>
             {
-                loaded.Unloaded -= OnUnloaded;
+                if (!MountRecords.MayRelease(loaded, null)) return;
                 try
                 {
                     if (loaded.Handler is not null) loaded.DisconnectHandlers();
@@ -335,10 +337,23 @@ internal static class RemovedViews
                 {
                     System.Diagnostics.Trace.TraceError($"Reactor: disconnecting a removed view failed: {ex}");
                 }
-            }
-            loaded.Unloaded += OnUnloaded;
+            });
             return;
         }
         view.DisconnectHandlers();
     }
+
+    /// <summary>Whether a removed view is still loaded, so its disconnect waits for its <c>Unloaded</c>. Tests replace it.</summary>
+    internal static Func<VisualElement, bool> IsLoaded { get; set; } = static view => view.IsLoaded;
+
+    /// <summary>Runs an action once, at the view's next <c>Unloaded</c>, and unsubscribes. Tests replace it.</summary>
+    internal static Action<VisualElement, Action> AtNextUnloaded { get; set; } = static (view, action) =>
+    {
+        void OnUnloaded(object? sender, EventArgs e)
+        {
+            view.Unloaded -= OnUnloaded;
+            action();
+        }
+        view.Unloaded += OnUnloaded;
+    };
 }

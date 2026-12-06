@@ -63,6 +63,7 @@ public static partial class Fixtures
         .. DesktopCharacterizationFixtures(),
         .. DesktopFixtures(),
         .. InteropCharacterizationFixtures(),
+        .. InteropFixtures(),
         .. SessionEndCharacterizationFixtures(),
         .. WindowObserverFixtures(),
         .. A11yFixtures(),

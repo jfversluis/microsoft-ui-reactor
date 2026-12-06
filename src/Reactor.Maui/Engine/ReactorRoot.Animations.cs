@@ -1205,7 +1205,7 @@ public sealed partial class ReactorRoot
         {
             if (candidate.ExitRoots.Contains(host)) continue;
             host.Detached = true;
-            ghost.Ledger.Add(new DetachedNative(host.Native!));
+            ghost.Ledger.Add(new DetachedNative(host));
         }
         var operation = NewOperation(OperationKind.Exit, ctx);
         operation.Ghost = ghost;
@@ -1317,7 +1317,7 @@ public sealed partial class ReactorRoot
         {
             if (ghost.Phase != ExitPhase.Exiting || root.Host.Unmounted) return;
             root.Host.Detached = true;
-            ghost.Ledger.Add(new DetachedNative(root.Host.Native!));
+            ghost.Ledger.Add(new DetachedNative(root.Host));
             // One native sync per parent host per drain (E4).
             if (ghost.ParentHost is { } parentHost) _detachSyncs.Add(parentHost);
         });
@@ -1414,7 +1414,8 @@ public sealed partial class ReactorRoot
             {
                 if (entry.Native is DirectView direct)
                     foreach (var channel in Channels) direct.ClearPresented(channel, remap: false);
-                if (_registry.ReleaseNative is { } release) release(entry.Native);
+                // Spec 907 OW2: a native mounted again since (a move) or owned by the app is not released.
+                if (_registry.ReleaseNative is { } release && MountRecords.MayRelease(entry.Native, entry.Host)) release(entry.Native);
             }
             catch (Exception ex)
             {
