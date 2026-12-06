@@ -57,6 +57,33 @@ public static class Program
             pages.Render(Page("rtl", Label("page")).FlowDirection(FlowDirection.RightToLeft));
             Ship.Check(pageRoot is Page { FlowDirection: FlowDirection.RightToLeft }, "headless: a page declares right to left", $"{(pageRoot as Page)?.FlowDirection}");
             pages.Unmount();
+
+            // Spec 072 §3: WinUI's interaction names through the package's global usings, on the direct registry.
+            object? ixRoot = null;
+            var interaction = new ReactorRoot(DirectHandlers.CreateRegistry(), new Immediate(), native => ixRoot = native);
+            var pans = new List<PanGesture>();
+            interaction.Render(VStack(Label("interactive")
+                .OnPointerEntered(static (_, _) => { })
+                .OnPan(pans.Add, minimumDistance: 4, axis: PanAxis.Horizontal)
+                .OnDragStart(() => DragData.Typed(1), DragOperations.Copy)
+                .OnDrop<LabelElement, int>(static _ => { })));
+            var ix = (ixRoot as IList<IView>)?[0] as Microsoft.Maui.Controls.View;
+            var kinds = ix?.GestureRecognizers.Select(r => r.GetType().Name).ToList() ?? [];
+            ((Microsoft.Maui.Controls.IPanGestureController?)ix?.GestureRecognizers.OfType<Microsoft.Maui.Controls.PanGestureRecognizer>().FirstOrDefault())?.SendPanStarted(ix!, 1);
+            ((Microsoft.Maui.Controls.IPanGestureController?)ix?.GestureRecognizers.OfType<Microsoft.Maui.Controls.PanGestureRecognizer>().FirstOrDefault())?.SendPan(ix!, 10, 3, 1);
+            Ship.Check(ix is Microsoft.Maui.Controls.Label && kinds.Count == 4 && pans is [{ Translation.Y: 0, Delta.X: 10 }, ..],
+                "headless: pointer, pan, drag and drop render a Controls view with MAUI's recognizers, and WinUI's pan restricts its axis",
+                $"{string.Join(",", kinds)}; {pans.Count} pans");
+            interaction.Unmount();
+
+            // The README's forms compile under the package's global usings (review of #25): a view-local position from
+            // the sender, WinUI's pan by a typed parameter or by name, and a provider of text.
+            _ = Label("forms")
+                .OnPointerPressed(static (sender, e) => _ = e.GetPosition(sender as View))
+                .OnPan(static (PanGesture g) => _ = g.Delta)
+                .OnPan(onChanged: static g => _ = g.Velocity)
+                .OnDragStart(static () => new DragData().WithText(static () => "provided"));
+            Ship.Check(true, "headless: the README's pointer, pan and drag forms compile against the package");
         }
         catch (Exception error)
         {

@@ -29,6 +29,12 @@ LOG = os.path.join(HERE, '..', '..', 'artifacts', 'device-tests', 'ios.log')
 # REACTOR-A11Y-DUMP <id>: the accessibility tree as XCUITest reads it (the session's page source), saved beside the log.
 DUMP = re.compile(r'REACTOR-A11Y-DUMP (\d{1,6})$', re.MULTILINE)
 PATTERN = re.compile(r'REACTOR-GESTURE (\d{1,6}) (-?\d{1,5}) (-?\d{1,5}) (-?\d{1,5}) (\d{1,5}) (\d{1,5})$', re.MULTILINE)
+# Spec 072 (4e) requests, integers only except the key name (a letter, a digit or one of KEY_NAMES):
+# REACTOR-TAP <id> <x> <y>; REACTOR-HOLD <id> <x> <y> <ms>; REACTOR-LDRAG <id> <x> <y> <x2> <y2> <pressMs> <moveMs>;
+# REACTOR-PINCH <id> <scale%> <velocity%> (the element whose accessibility id is reactor-pinch-target);
+# REACTOR-KEYS <id> <XCUIKeyModifierFlags> <key> (iPad: `mobile: keys`); REACTOR-HOVER <id> <x> <y> (a W3C mouse move, tried).
+DESK = re.compile(r'REACTOR-(TAP|HOLD|LDRAG|PINCH|KEYS|HOVER) (\d{1,6})((?: -?\d{1,5}){1,6})(?: ([A-Za-z0-9]{1,6}))?$', re.MULTILINE)
+KEY_NAMES = {'TAB': '\t', 'RETURN': '\r', 'ESC': '\u001b', 'SPACE': ' '}
 
 
 def call(method, path, body=None, timeout=1200):
@@ -84,6 +90,39 @@ def follow(sid):
                 print(f'dump {did}: {len(source)} characters', flush=True)
             except Exception as error:  # noqa: BLE001 - a failed dump is reported; the fixture doesn't wait on it
                 print(f'dump {did} failed: {error}', flush=True)
+        for match in DESK.finditer(data):
+            kind, rid = match.group(1), int(match.group(2))
+            if (kind, rid) in done:
+                continue
+            done.add((kind, rid))
+            nums = [int(v) for v in match.group(3).split()]
+            name = match.group(4)
+            started = time.time()
+            try:
+                if kind == 'TAP':
+                    call('POST', f'/session/{sid}/execute/sync', {'script': 'mobile: tap', 'args': [{'x': nums[0], 'y': nums[1]}]}, timeout=120)
+                elif kind == 'HOLD':
+                    call('POST', f'/session/{sid}/execute/sync', {'script': 'mobile: touchAndHold', 'args': [{'x': nums[0], 'y': nums[1], 'duration': nums[2] / 1000.0}]}, timeout=120)
+                elif kind == 'LDRAG':
+                    x, y, x2, y2, press, move = nums
+                    distance = max(1.0, ((x2 - x) ** 2 + (y2 - y) ** 2) ** 0.5)
+                    args = {'pressDuration': max(0.05, press / 1000.0), 'holdDuration': 0.3, 'velocity': distance / max(move / 1000.0, 0.05),
+                            'fromX': x, 'fromY': y, 'toX': x2, 'toY': y2}
+                    call('POST', f'/session/{sid}/execute/sync', {'script': 'mobile: dragFromToWithVelocity', 'args': [args]}, timeout=120)
+                elif kind == 'PINCH':
+                    found = call('POST', f'/session/{sid}/element', {'using': 'accessibility id', 'value': 'reactor-pinch-target'}, timeout=60)['value']
+                    element = found.get('ELEMENT') or found.get('element-6066-11e4-a52e-4f735466cecf')
+                    call('POST', f'/session/{sid}/execute/sync', {'script': 'mobile: pinch', 'args': [{'elementId': element, 'scale': nums[0] / 100.0, 'velocity': nums[1] / 100.0}]}, timeout=120)
+                elif kind == 'KEYS':
+                    key = KEY_NAMES.get(name, (name or '').lower())
+                    call('POST', f'/session/{sid}/execute/sync', {'script': 'mobile: keys', 'args': [{'keys': [{'key': key, 'modifierFlags': nums[0]}]}]}, timeout=120)
+                elif kind == 'HOVER':
+                    actions = [{'type': 'pointer', 'id': 'mouse', 'parameters': {'pointerType': 'mouse'},
+                                'actions': [{'type': 'pointerMove', 'duration': 250, 'x': nums[0], 'y': nums[1]}]}]
+                    call('POST', f'/session/{sid}/actions', {'actions': actions}, timeout=120)
+                print(f'{kind.lower()} {rid}: {nums} {name or ""} ({time.time() - started:.2f} s)', flush=True)
+            except Exception as error:  # noqa: BLE001 - a failed request is reported; the fixture logs what it saw
+                print(f'{kind.lower()} {rid} failed: {error}', flush=True)
         for match in PATTERN.finditer(data):
             gid, x, y, dx, move, hold = (int(v) for v in match.groups())
             if gid in done:

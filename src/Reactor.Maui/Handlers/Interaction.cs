@@ -1,0 +1,702 @@
+using System.Runtime.CompilerServices;
+using Microsoft.Maui.Graphics;
+using Microsoft.UI.Reactor.Hosting;
+using Microsoft.UI.Reactor.Input;
+
+namespace Microsoft.UI.Reactor.Maui.Handlers;
+
+/// <summary>
+/// Who owns a view's input at a moment (spec 072 §3.3.5): the node, the rebinds of its roots, and the view's handler,
+/// container and platform view. A sequence or a drag captures it when it starts; any change (a rebind, a new native,
+/// handler or container, an unmount or an exit start) makes the captured owner stale. <see langword="null"/> when
+/// the node takes no input (unmounted, exiting, or no longer rendering this view).
+/// </summary>
+internal readonly record struct InteractionOwner(Node Node, long Rebinds, object? Handler, object? Container, object? Platform)
+{
+    public static InteractionOwner? Of(Node node, View view)
+    {
+        if (node.Unmounted || node.Exiting || !ReferenceEquals(node.Native, view)) return null;
+        long rebinds = 0;
+        for (var root = node.Root; root is not null; root = root.ContextParent?.Root) rebinds += root.RebindGeneration;
+        var handler = view.Handler;
+        return new InteractionOwner(node, rebinds, handler, handler?.ContainerView, handler?.PlatformView);
+    }
+}
+
+/// <summary>
+/// Who owns a drag session or a drop visit (spec 072 §3.3.5, review of #25): the node and the rebinds of its roots. A
+/// drag outlives a container or handler change of its view (a shadow added mid-drag), so a session's <c>onEnd</c> and a
+/// visit's callbacks follow the element, not the native; continuous pointer, pan and pinch sequences keep the full
+/// <see cref="InteractionOwner"/>. <see langword="null"/> once the node is unmounted or exiting.
+/// </summary>
+internal readonly record struct SessionOwner(Node Node, long Rebinds)
+{
+    public static SessionOwner? Of(Node node)
+    {
+        if (node.Unmounted || node.Exiting) return null;
+        long rebinds = 0;
+        for (var root = node.Root; root is not null; root = root.ContextParent?.Root) rebinds += root.RebindGeneration;
+        return new SessionOwner(node, rebinds);
+    }
+}
+
+/// <summary>
+/// Pointer, pinch, WinUI's pan, and drag and drop on a Controls view (spec 072 §3.3). Recognizers are added once and
+/// removed when their modifiers clear; their events read the live element and the current owner.
+/// </summary>
+internal static class Interaction
+{
+    internal sealed class State
+    {
+        public Node Node = null!;
+        public PointerGestureRecognizer? Pointer;
+        public PanGestureRecognizer? Pan;
+        public PointerGestureRecognizer? PanPointer;
+        public PinchGestureRecognizer? Pinch;
+        public DragGestureRecognizer? Drag;
+        public bool DragRemovalDeferred;
+        /// <summary>The source's open drags (more than one where the platform allows simultaneous drags).</summary>
+        public List<DragSession>? DragSessions;
+        public DropGestureRecognizer? Drop;
+        public DropVisit? Visit;
+        /// <summary>Native-only holds of this target for drags it refused while busy (R1), one per refused drag.</summary>
+        public List<DropHold>? Holds;
+
+        // Sequences (§3.3.1 PT5, §3.3.2, §3.3.3): each holds the owner it started under.
+        public InteractionOwner? Press;
+        public InteractionOwner? Hover;
+        public PinchSession? PinchSession;
+        public PanSession? PanSession;
+        public PendingPan? PendingPan;
+        public Point LastPointerPosition;
+        public Point? PressPosition;
+
+        // MAUI's shape of the pan (§3.3.3 PN6): its open sequence's owner, captured at Started (boxed: a view without a
+        // pan carries one reference for it).
+        public System.Runtime.CompilerServices.StrongBox<InteractionOwner>? LegacyPan;
+
+        // The tap and the swipes ViewApplier adds (one state per view for every recognizer).
+        public TapGestureRecognizer? Tap;
+        public SwipeGestureRecognizer[]? Swipes;
+
+        // Android focusability (§3.3.6): MAUI makes a view with a tap focusable and never restores it; the native's value
+        // before the tap, read when the tap is added or, before the native exists, at its birth.
+        public bool FocusableRecorded;
+        public bool Focusable;
+        /// <summary>The tap the record belongs to: a tap replaced in one render hands it on, and only its own removal restores.</summary>
+        public TapGestureRecognizer? FocusableFor;
+        public IDisposable? FocusableWatch;
+    }
+
+    internal sealed class PinchSession
+    {
+        public InteractionOwner? Owner;
+        public bool Retired;
+        public bool Began;
+        public double K = 1;
+        public double Scale = 1;
+        public double LastNative = 1;
+        public double LastViewScale = 1;
+        public Point Center;
+    }
+
+    internal sealed class PanSession
+    {
+        public InteractionOwner? Owner;
+        public bool Retired;
+        public bool Began;
+        public Point Last;
+        public Point Start;
+        public Point Position;
+        public Point Velocity;
+    }
+
+    internal sealed class PendingPan(PanSession session, GesturePhase kind, Point translation, Point delta)
+    {
+        public PanSession Session { get; } = session;
+        public GesturePhase Kind { get; } = kind;
+        public Point Translation { get; } = translation;
+        public Point Delta { get; } = delta;
+    }
+
+    /// <summary>
+    /// A busy target's hold for a drag it refused (spec 072 §3.8.12, R1): no callbacks and no visit, only the native
+    /// lifetime. UIKit still asks MAUI's delegate about the refused drag, which reads the target's handler on its exit,
+    /// so the target stays leased until that drag's own exit, drop or end, whatever happens to the visit it refused it for.
+    /// </summary>
+    internal sealed class DropHold
+    {
+        public required object Key;
+        public required DragSession? Session;
+        public required View Target;
+        public object? NativeKey;
+        public IDisposable? EndObserver;
+        /// <summary>This hold's lease was let go (once, whichever end came first).</summary>
+        public bool Released;
+    }
+
+    internal sealed class DropVisit
+    {
+        public required object Key;
+        public required DragSession? Session;
+        public required SessionOwner? Owner;
+        public View? Target;
+        /// <summary>A drag from outside the process (or from no MAUI source): refused natively, never called back.</summary>
+        public bool Foreign;
+        /// <summary>The platform's drop session (Apple), held until the visit ends (S2): a drop is matched with it (S1).</summary>
+        public object? NativeKey;
+        /// <summary>The platform's own end of the drag (the window's observer), disposed at the visit's end (S5).</summary>
+        public IDisposable? EndObserver;
+        public DragData? Data;
+        public bool Stale;
+        public DragOperations Proposal;
+    }
+
+    private static readonly ConditionalWeakTable<View, State> States = new();
+
+    [ThreadStatic] private static int t_dispatching;
+
+    /// <summary>
+    /// Whether a gesture or drag callback is running. MAUI raises them while it enumerates the view's
+    /// <c>GestureRecognizers</c> (Android's drag, pan and tap handlers, Apple's drop completion), so a render the callback
+    /// runs synchronously must not change that collection: its recognizer changes wait until the dispatch has unwound.
+    /// </summary>
+    internal static bool Dispatching => t_dispatching > 0;
+
+    /// <summary>Runs a recognizer change now, or after the running gesture dispatch (see <see cref="Dispatching"/>).</summary>
+    internal static void Mutate(Node node, Action change)
+    {
+        if (t_dispatching > 0) node.Root.Post(change);
+        else change();
+    }
+
+    /// <summary>Marks a gesture or drag callback's dispatch; dispose when it returns.</summary>
+    internal static DispatchScope Dispatch() => new();
+
+    internal readonly struct DispatchScope : IDisposable
+    {
+        public DispatchScope() => t_dispatching++;
+        public void Dispose() => t_dispatching--;
+    }
+
+    internal static State? StateOf(View view) => States.TryGetValue(view, out var state) ? state : null;
+
+    /// <summary>Test seam: pan updates delivered from the end-of-dispatch flush rather than a paired pointer event (§3.3.3 PN3).</summary>
+    [ThreadStatic] internal static int t_flushedPans;
+
+    internal static bool Has(ViewModifiers? m) => m?.HasInteraction == true || m?.OnPan is not null;
+
+    public static void Apply(Node node, View view, ViewModifiers p, ViewModifiers n)
+    {
+        if (!Has(p) && !Has(n) && StateOf(view) is null) return;
+        var state = States.GetValue(view, static _ => new State());
+        state.Node = node;
+        var port = InteractionPort.Current;
+
+        // Every callback below is static and finds its view from MAUI's sender (the view for pointer, pan, pinch and a
+        // drag's start; the recognizer's parent for the rest, which MAUI raises only for recognizers the view holds), so
+        // a view's recognizers allocate no closures; neither does this method unless a change waits for a dispatch.
+
+        // Pointer (PT1, PT2): one recognizer, primary and secondary, for any of the five.
+        var wantsPointer = n.OnPointerPressed is not null || n.OnPointerMoved is not null || n.OnPointerReleased is not null
+            || n.OnPointerEntered is not null || n.OnPointerExited is not null;
+        if (wantsPointer && state.Pointer is null)
+        {
+            var pointer = new PointerGestureRecognizer { Buttons = ButtonsMask.Primary | ButtonsMask.Secondary };
+            pointer.PointerPressed += static (s, e) => OnPointer(ViewOf(s), PointerKind.Pressed, e);
+            pointer.PointerMoved += static (s, e) => OnPointer(ViewOf(s), PointerKind.Moved, e);
+            pointer.PointerReleased += static (s, e) => OnPointer(ViewOf(s), PointerKind.Released, e);
+            pointer.PointerEntered += static (s, e) => OnPointer(ViewOf(s), PointerKind.Entered, e);
+            pointer.PointerExited += static (s, e) => OnPointer(ViewOf(s), PointerKind.Exited, e);
+            state.Pointer = pointer;
+            AddRecognizer(node, view, pointer);
+        }
+        else if (!wantsPointer && state.Pointer is not null)
+        {
+            RemovePointer(node, view, state.Pointer, port);
+            state.Pointer = null;
+            state.Press = state.Hover = null;
+        }
+
+        // Pan (PN1): one MAUI recognizer for MAUI's shape and WinUI's.
+        var wantsPan = n.OnPan is not null || n.Pan is not null;
+        if (wantsPan && state.Pan is null)
+        {
+            var pan = new PanGestureRecognizer();
+            pan.PanUpdated += static (s, e) => OnPanUpdated(ViewOf(s), e);
+            state.Pan = pan;
+            AddRecognizer(node, view, pan);
+        }
+        else if (!wantsPan && state.Pan is not null)
+        {
+            RemoveRecognizer(node, view, state.Pan);
+            state.Pan = null;
+            state.PanSession = null;
+            state.PendingPan = null;
+        }
+
+        // Android pairs WinUI's pan with the pointer event of the same touch (PN3).
+        var wantsPanPointer = n.Pan is not null && port.PairsPanWithPointer;
+        if (wantsPanPointer && state.PanPointer is null)
+        {
+            var helper = new PointerGestureRecognizer { Buttons = ButtonsMask.Primary };
+            helper.PointerPressed += static (s, e) => OnPanPointer(ViewOf(s), e, down: true);
+            helper.PointerMoved += static (s, e) => OnPanPointer(ViewOf(s), e, down: false);
+            helper.PointerReleased += static (s, e) => OnPanPointer(ViewOf(s), e, down: false);
+            state.PanPointer = helper;
+            AddRecognizer(node, view, helper);
+        }
+        else if (!wantsPanPointer && state.PanPointer is not null)
+        {
+            RemoveRecognizer(node, view, state.PanPointer);
+            state.PanPointer = null;
+        }
+
+        // Pinch (PI1).
+        if (n.Pinch is not null && state.Pinch is null)
+        {
+            var pinch = new PinchGestureRecognizer();
+            pinch.PinchUpdated += static (s, e) => OnPinchUpdated(ViewOf(s), e);
+            state.Pinch = pinch;
+            AddRecognizer(node, view, pinch);
+        }
+        else if (n.Pinch is null && state.Pinch is not null)
+        {
+            RemoveRecognizer(node, view, state.Pinch);
+            state.Pinch = null;
+            state.PinchSession = null;
+        }
+
+        // Drag source (DD1, DD5): while a session runs, the recognizer stays (its completion is the session's end).
+        if (n.DragSource is not null)
+        {
+            state.DragRemovalDeferred = false;
+            if (state.Drag is null)
+            {
+                var drag = new DragGestureRecognizer();
+                drag.DragStarting += static (s, e) => DragSessions.OnDragStarting(ViewOf(s), e);
+                drag.DropCompleted += static (s, e) => DragSessions.OnDropCompleted(ViewOf(s), e);
+                state.Drag = drag;
+                AddRecognizer(node, view, drag);
+            }
+        }
+        else if (state.Drag is not null)
+        {
+            if (state.DragSessions is { Count: > 0 }) state.DragRemovalDeferred = true;
+            else
+            {
+                RemoveRecognizer(node, view, state.Drag);
+                state.Drag = null;
+            }
+        }
+
+        // Drop target (DD1).
+        if (n.DropTarget is not null && state.Drop is null)
+        {
+            var drop = new DropGestureRecognizer { AllowDrop = true };
+            drop.DragOver += static (s, e) => DragSessions.OnDragOver(ViewOf(s), e);
+            drop.DragLeave += static (s, e) => DragSessions.OnDragLeave(ViewOf(s), e);
+            drop.Drop += static (s, e) => DragSessions.OnDrop(ViewOf(s), e);
+            state.Drop = drop;
+            AddRecognizer(node, view, drop);
+        }
+        else if (n.DropTarget is null && state.Drop is not null)
+        {
+            RemoveRecognizer(node, view, state.Drop);
+            state.Drop = null;
+            DragSessions.EndVisit(state);
+        }
+        // S6, ensure on use: every apply of a drag source or drop target installs the end-of-drag observer on the window
+        // the view is in now (the attach hooks are installed once, here too).
+        if (n.DragSource is not null || n.DropTarget is not null) port.PrepareDragAndDrop(view);
+    }
+
+    /// <summary>
+    /// The view a recognizer's event is for: MAUI passes the view itself for pointer, pan, pinch and a drag's start, and
+    /// the recognizer's parent for a drag's completion and the drop events (the recognizer itself once detached, when
+    /// MAUI no longer raises them: <see langword="null"/>).
+    /// </summary>
+    internal static View? ViewOf(object? sender) => sender as View;
+
+    /// <summary>Adds a recognizer now, or after the running gesture dispatch (see <see cref="Dispatching"/>).</summary>
+    internal static void AddRecognizer(Node node, View view, IGestureRecognizer recognizer)
+    {
+        if (t_dispatching > 0) PostAdd(node, view, recognizer);
+        else view.GestureRecognizers.Add(recognizer);
+    }
+
+    /// <summary>Removes a recognizer now, or after the running gesture dispatch.</summary>
+    internal static void RemoveRecognizer(Node node, View view, IGestureRecognizer recognizer)
+    {
+        if (t_dispatching > 0) PostRemove(node, view, recognizer);
+        else view.GestureRecognizers.Remove(recognizer);
+    }
+
+    // The closures live in their own methods so that only a deferred change allocates one.
+    private static void PostAdd(Node node, View view, IGestureRecognizer recognizer) =>
+        node.Root.Post(() => view.GestureRecognizers.Add(recognizer));
+
+    private static void PostRemove(Node node, View view, IGestureRecognizer recognizer) =>
+        node.Root.Post(() => view.GestureRecognizers.Remove(recognizer));
+
+    private static void RemovePointer(Node node, View view, PointerGestureRecognizer pointer, InteractionPort port) =>
+        Mutate(node, () =>
+        {
+            view.GestureRecognizers.Remove(pointer);
+            port.PointerRecognizerRemoved(view);
+        });
+
+    /// <summary>
+    /// Adds a tap and records the native's focusability first (§3.3.6): MAUI makes a view with a tap focusable and never
+    /// restores it. With no native yet, the tap waits for the native's birth (Android: after MAUI's gesture manager set
+    /// the new native up, so its focusability is still the native's own), which is read, and then the tap is added.
+    /// </summary>
+    internal static void AddTap(Node node, View view, State state, TapGestureRecognizer tap, InteractionPort port)
+    {
+        state.FocusableWatch?.Dispose();
+        state.FocusableWatch = null;
+        // S7: the record (and its watcher) is this tap's before anything is installed, so the tap's removal disposes
+        // the watcher and a replaced tap's birth records nothing.
+        state.FocusableFor = tap;
+        if (!state.FocusableRecorded && port.ReadFocusable(view) is { } focusable) Record(state, tap, focusable);
+        if (!state.FocusableRecorded && port.WatchNativeBirth(view, born => OnNativeBirth(view, state, tap, born)) is { } watch)
+        {
+            state.FocusableWatch = watch;
+            return;
+        }
+        AddRecognizer(node, view, tap);
+    }
+
+    private static void OnNativeBirth(View view, State state, TapGestureRecognizer tap, bool focusable)
+    {
+        // S7: only the tap that holds the record records, and only while it is the view's tap.
+        if (!ReferenceEquals(state.FocusableFor, tap) || !ReferenceEquals(state.Tap, tap)) return;
+        state.FocusableWatch?.Dispose();
+        state.FocusableWatch = null;
+        Record(state, tap, focusable);
+        if (ReferenceEquals(state.Tap, tap) && !view.GestureRecognizers.Contains(tap)) AddRecognizer(state.Node, view, tap);
+    }
+
+    private static void Record(State state, TapGestureRecognizer tap, bool focusable)
+    {
+        state.FocusableFor = tap;
+        if (state.FocusableRecorded) return;
+        state.Focusable = focusable;
+        state.FocusableRecorded = true;
+    }
+
+    /// <summary>After the tap's removal: writes the recorded focusability back (§3.3.6; MAUI never restores it).</summary>
+    internal static void AfterTapRemoved(View view, State state, TapGestureRecognizer tap, InteractionPort port)
+    {
+        // A tap that replaced this one in the same render owns the record now: its own removal restores.
+        if (!ReferenceEquals(state.FocusableFor, tap)) return;
+        state.FocusableWatch?.Dispose();
+        state.FocusableWatch = null;
+        if (state.FocusableRecorded) port.WriteFocusable(view, state.Focusable);
+        state.FocusableRecorded = false;
+        state.FocusableFor = null;
+    }
+
+    internal static void AfterTapRemovedDeferred(Node node, View view, State state, TapGestureRecognizer tap, InteractionPort port) =>
+        Mutate(node, () => AfterTapRemoved(view, state, tap, port));
+
+    /// <summary>The view's interaction state, created for any recognizer (ViewApplier's tap and swipes included).</summary>
+    internal static State Track(Node node, View view)
+    {
+        var state = States.GetValue(view, static _ => new State());
+        state.Node = node;
+        return state;
+    }
+
+    private static ViewModifiers? LiveModifiers(State state, View view, out InteractionOwner? owner)
+    {
+        owner = InteractionOwner.Of(state.Node, view);
+        return owner is null ? null : (state.Node.Element as ViewElement)?.Modifiers;
+    }
+
+    // ── Pointer (§3.3.1) ────────────────────────────────────────────────────
+
+    private enum PointerKind { Pressed, Moved, Released, Entered, Exited }
+
+    private static void OnPointer(View? view, PointerKind kind, PointerEventArgs e)
+    {
+        if (view is null || StateOf(view) is not { } state) return;
+        using var dispatch = Dispatch();
+        var modifiers = LiveModifiers(state, view, out var owner);
+        // PT5: a sequence belongs to the owner it started under; after a change its events are dropped until the next start.
+        switch (kind)
+        {
+            case PointerKind.Pressed:
+                state.Press = owner;
+                break;
+            case PointerKind.Entered:
+                state.Hover = owner;
+                break;
+            case PointerKind.Moved:
+                if ((state.Press ?? state.Hover) is { } active && active != owner) return;
+                break;
+            case PointerKind.Released:
+                var press = state.Press;
+                state.Press = null;
+                if (press is { } started && started != owner) return;
+                break;
+            case PointerKind.Exited:
+                var sequence = state.Hover ?? state.Press;
+                state.Hover = state.Press = null;
+                if (sequence is { } begun && begun != owner) return;
+                break;
+        }
+        if (modifiers is null) return;
+        var handler = kind switch
+        {
+            PointerKind.Pressed => modifiers.OnPointerPressed,
+            PointerKind.Moved => modifiers.OnPointerMoved,
+            PointerKind.Released => modifiers.OnPointerReleased,
+            PointerKind.Entered => modifiers.OnPointerEntered,
+            _ => modifiers.OnPointerExited,
+        };
+        handler?.Invoke(view, e);
+    }
+
+    // ── Pinch (§3.3.2) ──────────────────────────────────────────────────────
+
+    private static void OnPinchUpdated(View? view, PinchGestureUpdatedEventArgs e)
+    {
+        if (view is null || StateOf(view) is not { } state) return;
+        using var dispatch = Dispatch();
+        var port = InteractionPort.Current;
+        var modifiers = LiveModifiers(state, view, out var owner);
+        switch (e.Status)
+        {
+            case GestureStatus.Started:
+                // PI5: a Started with a session open closes it first.
+                if (state.PinchSession is { Retired: false, Began: true } open && open.Owner == owner)
+                    modifiers?.Pinch?.OnCancelled?.Invoke(new PinchGesture(open.Scale, 1, open.Center, GesturePhase.Cancelled, false));
+                state.PinchSession = new PinchSession { Owner = owner, K = view.Scale, LastNative = 1, LastViewScale = ViewScale(view) };
+                return;
+            case GestureStatus.Running:
+            {
+                if (state.PinchSession is not { } session)
+                    session = state.PinchSession = new PinchSession { Owner = owner, K = view.Scale, LastNative = 1, LastViewScale = ViewScale(view) };
+                if (session.Retired) return;
+                if (session.Owner is null || session.Owner != owner)
+                {
+                    session.Retired = true; // OW2
+                    return;
+                }
+                double ratio;
+                if (port.NativePinchScale(view) is { } native)
+                {
+                    // Apple: UIKit's cumulative scale; the ratio of consecutive ones (PI2).
+                    ratio = session.LastNative == 0 ? 1 : native / session.LastNative;
+                    session.LastNative = native;
+                    session.Scale = native;
+                }
+                else
+                {
+                    // Android: MAUI's d = 1 + (r − 1)·k, k captured at Started (PI2). The detector measures the fingers in
+                    // the view's own coordinates, so a Scale the app writes mid-pinch shrinks or stretches its spans: the
+                    // ratio of the view's scales at the two events puts the fingers' own ratio back.
+                    var viewScale = ViewScale(view);
+                    ratio = (1 + (e.Scale - 1) / (session.K == 0 ? 1 : session.K)) * (session.LastViewScale == 0 ? 1 : viewScale / session.LastViewScale);
+                    session.LastViewScale = viewScale;
+                    session.Scale *= ratio;
+                }
+                session.Center = new Point(e.ScaleOrigin.X * view.Width, e.ScaleOrigin.Y * view.Height);
+                if (modifiers?.Pinch is not { } config) return;
+                if (!session.Began)
+                {
+                    session.Began = true;
+                    config.OnBegan?.Invoke(new PinchGesture(session.Scale, ratio, session.Center, GesturePhase.Began, false));
+                }
+                config.OnChanged(new PinchGesture(session.Scale, ratio, session.Center, GesturePhase.Changed, false));
+                return;
+            }
+            case GestureStatus.Completed:
+            case GestureStatus.Canceled:
+            {
+                var session = state.PinchSession;
+                state.PinchSession = null;
+                if (session is not { Retired: false, Began: true } || session.Owner != owner || modifiers?.Pinch is not { } config) return;
+                if (e.Status == GestureStatus.Completed)
+                    config.OnEnded?.Invoke(new PinchGesture(1, 1, session.Center, GesturePhase.Ended, false));
+                else
+                    config.OnCancelled?.Invoke(new PinchGesture(session.Scale, 1, session.Center, GesturePhase.Cancelled, false));
+                return;
+            }
+        }
+    }
+
+    /// <summary>The scale the platform applies to the view's own coordinates (MAUI's <c>Scale</c> times <c>ScaleX</c> and <c>ScaleY</c>).</summary>
+    private static double ViewScale(View view) => view.Scale * Math.Sqrt(Math.Abs(view.ScaleX * view.ScaleY));
+
+    // ── Pan (§3.3.3) ────────────────────────────────────────────────────────
+
+    private static void OnPanUpdated(View? view, PanUpdatedEventArgs e)
+    {
+        if (view is null || StateOf(view) is not { } state) return;
+        using var dispatch = Dispatch();
+        var modifiers = LiveModifiers(state, view, out var owner);
+        // PN6: MAUI's shape keeps MAUI's phases, within the owner its sequence started under (as WinUI's shape does).
+        if (e.StatusType == GestureStatus.Started)
+            state.LegacyPan = owner is { } started ? new System.Runtime.CompilerServices.StrongBox<InteractionOwner>(started) : null;
+        if (state.LegacyPan is { } open && owner == open.Value) modifiers?.OnPan?.Invoke(e);
+        else state.LegacyPan = null;
+        if (e.StatusType is GestureStatus.Completed or GestureStatus.Canceled) state.LegacyPan = null;
+        PanWinUI(view, state, e, owner);
+    }
+
+    private static void PanWinUI(View view, State state, PanUpdatedEventArgs e, InteractionOwner? owner)
+    {
+        var port = InteractionPort.Current;
+        switch (e.StatusType)
+        {
+            case GestureStatus.Started:
+            {
+                if (state.PendingPan is { } pending) Deliver(view, state, pending, flushed: true);
+                if (state.PanSession is { Retired: false, Began: true } open && open.Owner == owner)
+                    Emit(view, state, open, GesturePhase.Cancelled, open.Last, default, port);
+                var session = state.PanSession = new PanSession { Owner = owner };
+                if (port.NativePan(view) is { } sample)
+                {
+                    session.Start = session.Position = sample.Position;
+                    session.Velocity = sample.Velocity;
+                }
+                else
+                {
+                    session.Start = session.Position = state.PressPosition ?? state.LastPointerPosition;
+                }
+                return;
+            }
+            case GestureStatus.Running:
+            {
+                var session = state.PanSession ??= new PanSession { Owner = owner, Start = state.PressPosition ?? state.LastPointerPosition };
+                if (session.Retired) return;
+                if (session.Owner is null || session.Owner != owner)
+                {
+                    Retire(state, session);
+                    return;
+                }
+                var axis = (state.Node.Element as ViewElement)?.Modifiers?.Pan?.Axis ?? PanAxis.Both;
+                var t = Restrict(new Point(e.TotalX, e.TotalY), axis);
+                // PN2: the last translation is updated before the threshold test (WinUI's Reconciler.Gestures.cs 459–468).
+                var delta = new Point(t.X - session.Last.X, t.Y - session.Last.Y);
+                session.Last = t;
+                if (!session.Began)
+                {
+                    var minimum = (state.Node.Element as ViewElement)?.Modifiers?.Pan?.MinimumDistance ?? 0;
+                    if (Math.Sqrt(t.X * t.X + t.Y * t.Y) < minimum) return;
+                    session.Began = true;
+                    Emit(view, state, session, GesturePhase.Began, t, delta, port);
+                }
+                else Emit(view, state, session, GesturePhase.Changed, t, delta, port);
+                return;
+            }
+            case GestureStatus.Completed:
+            case GestureStatus.Canceled:
+            {
+                var session = state.PanSession;
+                state.PanSession = null;
+                if (session is not { Retired: false, Began: true }) return;
+                if (session.Owner != owner)
+                {
+                    Retire(state, session);
+                    return;
+                }
+                Emit(view, state, session, e.StatusType == GestureStatus.Completed ? GesturePhase.Ended : GesturePhase.Cancelled,
+                    session.Last, default, port);
+                return;
+            }
+        }
+    }
+
+    private static void Retire(State state, PanSession session)
+    {
+        session.Retired = true;
+        if (state.PendingPan?.Session == session) state.PendingPan = null;
+    }
+
+    private static Point Restrict(Point t, PanAxis axis) => axis switch
+    {
+        PanAxis.Horizontal => new Point(t.X, 0),
+        PanAxis.Vertical => new Point(0, t.Y),
+        _ => t,
+    };
+
+    private static void Emit(View view, State state, PanSession session, GesturePhase kind, Point t, Point delta, InteractionPort port)
+    {
+        if (state.PendingPan is { } earlier) Deliver(view, state, earlier, flushed: true);
+        var update = new PendingPan(session, kind, t, delta);
+        if (port.PairsPanWithPointer)
+        {
+            // PN3 (Android): MAUI raises the pan before the pointer event of the same touch; that event completes it,
+            // and an update no pointer event completes is delivered once the dispatch has unwound.
+            state.PendingPan = update;
+            state.Node.Root.Post(() =>
+            {
+                if (state.PendingPan == update) Deliver(view, state, update, flushed: true);
+            });
+            return;
+        }
+        if (port.NativePan(view) is { } sample)
+        {
+            session.Position = sample.Position;
+            session.Velocity = sample.Velocity;
+        }
+        Deliver(view, state, update, flushed: false);
+    }
+
+    private static void Deliver(View view, State state, PendingPan update, bool flushed)
+    {
+        var session = update.Session;
+        if (state.PendingPan == update) state.PendingPan = null;
+        if (session.Retired) return;
+        if (flushed && InteractionPort.Current.PairsPanWithPointer) t_flushedPans++;
+        if (session.Owner != InteractionOwner.Of(state.Node, view))
+        {
+            Retire(state, session);
+            return;
+        }
+        if ((state.Node.Element as ViewElement)?.Modifiers?.Pan is not { } config) return;
+        PanGesture Make(GesturePhase phase) =>
+            new(update.Translation, update.Delta, session.Velocity, session.Position, session.Start, phase, false);
+        switch (update.Kind)
+        {
+            case GesturePhase.Began:
+                config.OnBegan?.Invoke(Make(GesturePhase.Began));
+                config.OnChanged(Make(GesturePhase.Changed));
+                break;
+            case GesturePhase.Changed:
+                config.OnChanged(Make(GesturePhase.Changed));
+                break;
+            case GesturePhase.Ended:
+                config.OnEnded?.Invoke(Make(GesturePhase.Ended));
+                break;
+            default:
+                config.OnCancelled?.Invoke(Make(GesturePhase.Cancelled));
+                break;
+        }
+    }
+
+    private static void OnPanPointer(View? view, PointerEventArgs e, bool down)
+    {
+        if (view is null || StateOf(view) is not { } state) return;
+        using var dispatch = Dispatch();
+        var port = InteractionPort.Current;
+        var position = e.GetPosition(view) ?? state.LastPointerPosition;
+        state.LastPointerPosition = position;
+        var velocity = port.TrackPointer(view, e, down);
+        if (down) state.PressPosition = position;
+        if (state.PanSession is { } session)
+        {
+            session.Position = position;
+            session.Velocity = velocity;
+        }
+        if (state.PendingPan is { } pending)
+        {
+            pending.Session.Position = position;
+            pending.Session.Velocity = velocity;
+            Deliver(view, state, pending, flushed: false);
+        }
+    }
+}

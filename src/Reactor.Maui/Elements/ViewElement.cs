@@ -97,6 +97,77 @@ public sealed record ViewModifiers
     public Action<SwipeDirection>? OnSwipe { get; init; }
     public Action<PanUpdatedEventArgs>? OnPan { get; init; }
 
+    // Interaction under WinUI's names (spec 072 §3). Each forces a Controls view, as the gestures above do. The nine live
+    // in one nested record, so every copy of this record (one per modifier call, on every element) carries one reference
+    // for them rather than nine; an assignment that leaves all nine unset stores none, which keeps equality as it was.
+    private InteractionModifiers? _interaction;
+
+    private static InteractionModifiers? Normalize(InteractionModifiers value) =>
+        value == InteractionModifiers.Empty ? null : value;
+
+    /// <summary>A primary or secondary press on the view; MAUI's <c>PointerGestureRecognizer</c>.</summary>
+    public Action<object, PointerEventArgs>? OnPointerPressed
+    {
+        get => _interaction?.OnPointerPressed;
+        init => _interaction = Normalize((_interaction ?? InteractionModifiers.Empty) with { OnPointerPressed = value });
+    }
+
+    /// <summary>The pointer moves over the view, hovering or pressed.</summary>
+    public Action<object, PointerEventArgs>? OnPointerMoved
+    {
+        get => _interaction?.OnPointerMoved;
+        init => _interaction = Normalize((_interaction ?? InteractionModifiers.Empty) with { OnPointerMoved = value });
+    }
+
+    /// <summary>A press on the view is released.</summary>
+    public Action<object, PointerEventArgs>? OnPointerReleased
+    {
+        get => _interaction?.OnPointerReleased;
+        init => _interaction = Normalize((_interaction ?? InteractionModifiers.Empty) with { OnPointerReleased = value });
+    }
+
+    /// <summary>The pointer enters the view (a hovering pointer: mouse, trackpad or pen).</summary>
+    public Action<object, PointerEventArgs>? OnPointerEntered
+    {
+        get => _interaction?.OnPointerEntered;
+        init => _interaction = Normalize((_interaction ?? InteractionModifiers.Empty) with { OnPointerEntered = value });
+    }
+
+    /// <summary>The pointer leaves the view.</summary>
+    public Action<object, PointerEventArgs>? OnPointerExited
+    {
+        get => _interaction?.OnPointerExited;
+        init => _interaction = Normalize((_interaction ?? InteractionModifiers.Empty) with { OnPointerExited = value });
+    }
+
+    /// <summary>WinUI's pinch, set by <c>.OnPinch</c>.</summary>
+    public Microsoft.UI.Reactor.Input.PinchGestureConfig? Pinch
+    {
+        get => _interaction?.Pinch;
+        init => _interaction = Normalize((_interaction ?? InteractionModifiers.Empty) with { Pinch = value });
+    }
+
+    /// <summary>WinUI's pan, set by <c>.OnPan(Action&lt;PanGesture&gt;, …)</c>; beside MAUI's <see cref="OnPan"/>, on one recognizer.</summary>
+    public Microsoft.UI.Reactor.Input.PanGestureConfig? Pan
+    {
+        get => _interaction?.Pan;
+        init => _interaction = Normalize((_interaction ?? InteractionModifiers.Empty) with { Pan = value });
+    }
+
+    /// <summary>The view as a drag source, set by <c>.OnDragStart</c>.</summary>
+    public Microsoft.UI.Reactor.Input.DragSourceConfig? DragSource
+    {
+        get => _interaction?.DragSource;
+        init => _interaction = Normalize((_interaction ?? InteractionModifiers.Empty) with { DragSource = value });
+    }
+
+    /// <summary>The view as a drop target, set by <c>.OnDrop</c> and <c>.OnDragEnter/Over/Leave</c>.</summary>
+    public Microsoft.UI.Reactor.Input.DropTargetConfig? DropTarget
+    {
+        get => _interaction?.DropTarget;
+        init => _interaction = Normalize((_interaction ?? InteractionModifiers.Empty) with { DropTarget = value });
+    }
+
     /// <summary>Runs against the native MAUI view after every mount and update; the escape hatch for anything not modelled.</summary>
     public Action<object>? Configure { get; init; }
 
@@ -111,12 +182,32 @@ public sealed record ViewModifiers
     /// <summary>The ref <c>.Ref(...)</c> attached; the engine binds it to the mounted view.</summary>
     internal Microsoft.UI.Reactor.Hosting.ElementRefCell? Ref { get; init; }
 
+    /// <summary>Whether a 4e-1 interaction modifier is set (spec 072 §3.3.6): the nested record exists only then.</summary>
+    internal bool HasInteraction => _interaction is not null;
+
     /// <summary>Whether a setting that only a <c>Microsoft.Maui.Controls</c> view supports is used.</summary>
     internal bool NeedsControls =>
         Style is not null || StyleClass is not null || Shadow is not null || Clip is not null || Handlers.BrushComparer.Normalize(Background) is not null
         || OnTap is not null || OnSwipe is not null || OnPan is not null || Configure is not null
+        || HasInteraction
         || FlexGrow is not null || FlexShrink is not null || FlexBasis is not null || FlexAlignSelf is not null
         || AbsoluteBounds is not null || AbsoluteFlags is not null;
+}
+
+/// <summary>The nine interaction fields of <see cref="ViewModifiers"/> (spec 072 §3.8.7): stored apart, one reference per copy.</summary>
+internal sealed record InteractionModifiers
+{
+    public static readonly InteractionModifiers Empty = new();
+
+    public Action<object, PointerEventArgs>? OnPointerPressed { get; init; }
+    public Action<object, PointerEventArgs>? OnPointerMoved { get; init; }
+    public Action<object, PointerEventArgs>? OnPointerReleased { get; init; }
+    public Action<object, PointerEventArgs>? OnPointerEntered { get; init; }
+    public Action<object, PointerEventArgs>? OnPointerExited { get; init; }
+    public Microsoft.UI.Reactor.Input.PinchGestureConfig? Pinch { get; init; }
+    public Microsoft.UI.Reactor.Input.PanGestureConfig? Pan { get; init; }
+    public Microsoft.UI.Reactor.Input.DragSourceConfig? DragSource { get; init; }
+    public Microsoft.UI.Reactor.Input.DropTargetConfig? DropTarget { get; init; }
 }
 
 /// <summary>A row or column size for <c>Grid</c>: <c>Auto</c>, <c>*</c>, <c>2*</c> or an absolute number.</summary>

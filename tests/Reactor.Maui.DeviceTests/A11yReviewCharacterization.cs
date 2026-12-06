@@ -44,8 +44,15 @@ public static partial class Fixtures
             _ => VStack(Label("child one"), Label("child two")),
         };
         e = e.Semantics(description);
+        // Spec 072 §3.7 premise 6: the same readback with every 4e-1 recognizer on the subject.
+        if (A11yWithInteraction)
+            e = e.OnPointerEntered((_, _) => { }).OnPan(_ => { }, minimumDistance: 4).OnPinch(_ => { })
+                .OnDragStart(() => 1).OnDrop(_ => { });
         return clip ? e.Clip(new RectangleGeometry(new Rect(0, 0, 400, 400))) : e;
     }
+
+    /// <summary>Whether <see cref="A11yInclusionSubject"/> adds the 4e-1 recognizers (Inclusion_Readback_Interaction).</summary>
+    private static bool A11yWithInteraction;
 
     private static Element A11yInclusionTree(string kind, string? description, bool clip = false) =>
         VStack(8, Label("anchor"), A11yInclusionSubject(kind, description, clip)).Padding(20).AutomationId("root");

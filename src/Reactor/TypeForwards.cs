@@ -38,3 +38,9 @@ using System.Runtime.CompilerServices;
 [assembly: TypeForwardedTo(typeof(Microsoft.UI.Reactor.Animation.SlideTransition))]
 [assembly: TypeForwardedTo(typeof(Microsoft.UI.Reactor.Animation.SpringCurve))]
 [assembly: TypeForwardedTo(typeof(Microsoft.UI.Reactor.Animation.Transition))]
+// Input's framework-neutral gesture and drag types moved in phase 4e-1 (spec 072 §3.1), so the MAUI renderer shares them.
+[assembly: TypeForwardedTo(typeof(Microsoft.UI.Reactor.Input.DragEndContext))]
+[assembly: TypeForwardedTo(typeof(Microsoft.UI.Reactor.Input.DragOperationNegotiation))]
+[assembly: TypeForwardedTo(typeof(Microsoft.UI.Reactor.Input.DragOperations))]
+[assembly: TypeForwardedTo(typeof(Microsoft.UI.Reactor.Input.GesturePhase))]
+[assembly: TypeForwardedTo(typeof(Microsoft.UI.Reactor.Input.PanAxis))]

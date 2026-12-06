@@ -1,5 +1,6 @@
 using Microsoft.Maui.Controls.Shapes;
 using Microsoft.Maui.Layouts;
+using Microsoft.UI.Reactor.Input;
 
 namespace Microsoft.UI.Reactor.Maui;
 
@@ -195,8 +196,180 @@ public static class ViewElementExtensions
     public static T OnSwipe<T>(this T element, Action<SwipeDirection> onSwipe) where T : ViewElement =>
         Modify(element, m => m with { OnSwipe = onSwipe });
 
+    /// <summary>
+    /// MAUI's pan: every <c>PanGestureRecognizer</c> update, as MAUI reports it. It takes precedence over WinUI's
+    /// <c>.OnPan(Action&lt;PanGesture&gt;, …)</c> for every call that binds to both (spec 072 §3.2, R1).
+    /// </summary>
+    [System.Runtime.CompilerServices.OverloadResolutionPriority(1)]
     public static T OnPan<T>(this T element, Action<PanUpdatedEventArgs> onPan) where T : ViewElement =>
         Modify(element, m => m with { OnPan = onPan });
+
+    // ── Interaction under WinUI's names (spec 072 §3) ───────────────────────
+
+    /// <summary>
+    /// WinUI's pan (spec 072 §3.3.3): no callback until the translation reaches <paramref name="minimumDistance"/>,
+    /// then <paramref name="onBegan"/> once and <paramref name="onChanged"/>; <paramref name="onEnded"/> or
+    /// <paramref name="onCancelled"/> once. Translation counts from where the platform's pan began, the position is
+    /// the platform event's, the velocity is in device-independent units per millisecond. Shares MAUI's recognizer
+    /// with <c>.OnPan(Action&lt;PanUpdatedEventArgs&gt;)</c>.
+    /// </summary>
+    public static T OnPan<T>(this T element,
+        Action<PanGesture> onChanged,
+        Action<PanGesture>? onEnded = null,
+        Action<PanGesture>? onBegan = null,
+        Action<PanGesture>? onCancelled = null,
+        double minimumDistance = 0.0,
+        PanAxis axis = PanAxis.Both,
+        bool withInertia = false) where T : ViewElement =>
+        Modify(element, m => m with
+        {
+            Pan = new PanGestureConfig(onChanged)
+            {
+                OnBegan = onBegan,
+                OnEnded = onEnded,
+                OnCancelled = onCancelled,
+                MinimumDistance = minimumDistance,
+                Axis = axis,
+                WithInertia = withInertia,
+            },
+        });
+
+    /// <summary>
+    /// WinUI's pinch (spec 072 §3.3.2): the cumulative scale since the pinch began, the change since the previous
+    /// update and the centre in the view. <paramref name="onBegan"/> and <paramref name="onChanged"/> with the first
+    /// update; <paramref name="onEnded"/> (scale 1) or <paramref name="onCancelled"/> once.
+    /// </summary>
+    public static T OnPinch<T>(this T element,
+        Action<PinchGesture> onChanged,
+        Action<PinchGesture>? onEnded = null,
+        Action<PinchGesture>? onBegan = null,
+        Action<PinchGesture>? onCancelled = null,
+        bool withInertia = false) where T : ViewElement =>
+        Modify(element, m => m with
+        {
+            Pinch = new PinchGestureConfig(onChanged)
+            {
+                OnBegan = onBegan,
+                OnEnded = onEnded,
+                OnCancelled = onCancelled,
+                WithInertia = withInertia,
+            },
+        });
+
+    /// <summary>A primary or secondary press on the view (<see cref="PointerEventArgs.Button"/> says which); the sender is the view.</summary>
+    public static T OnPointerPressed<T>(this T element, Action<object, PointerEventArgs> handler) where T : ViewElement =>
+        Modify(element, m => m with { OnPointerPressed = handler });
+
+    /// <summary>The pointer moves over the view, hovering or pressed.</summary>
+    public static T OnPointerMoved<T>(this T element, Action<object, PointerEventArgs> handler) where T : ViewElement =>
+        Modify(element, m => m with { OnPointerMoved = handler });
+
+    /// <summary>A press on the view is released.</summary>
+    public static T OnPointerReleased<T>(this T element, Action<object, PointerEventArgs> handler) where T : ViewElement =>
+        Modify(element, m => m with { OnPointerReleased = handler });
+
+    /// <summary>A hovering pointer (mouse, trackpad, pen) enters the view; a touch doesn't.</summary>
+    public static T OnPointerEntered<T>(this T element, Action<object, PointerEventArgs> handler) where T : ViewElement =>
+        Modify(element, m => m with { OnPointerEntered = handler });
+
+    /// <summary>The pointer leaves the view.</summary>
+    public static T OnPointerExited<T>(this T element, Action<object, PointerEventArgs> handler) where T : ViewElement =>
+        Modify(element, m => m with { OnPointerExited = handler });
+
+    /// <summary>
+    /// Makes the view a drag source of <paramref name="getPayload"/>'s value, called once when a drag starts. Every
+    /// target of that drag reads the same value. <paramref name="onEnd"/> is called once when the drag ends, with
+    /// the operation a target committed, or <see cref="DragOperations.None"/> and cancelled; it is not called when the
+    /// element is unmounted (or its cell rebound to another item) before the end, so clean up a move in the target's
+    /// <c>OnDrop</c>. In process only: nothing of the drag reaches another app.
+    /// </summary>
+    public static T OnDragStart<T, TPayload>(this T element,
+        Func<TPayload> getPayload,
+        DragOperations? allowedOperations = null,
+        Action<DragEndContext>? onEnd = null) where T : ViewElement =>
+        Modify(element, m => m with
+        {
+            DragSource = new DragSourceConfig(() => DragData.Typed(getPayload()))
+            {
+                AllowedOperations = allowedOperations,
+                OnEnd = onEnd,
+            },
+        });
+
+    /// <summary>
+    /// Makes the view a drag source of the <see cref="DragData"/> <paramref name="getData"/> builds when a drag starts.
+    /// <paramref name="onEnd"/> as for the typed overload: not called once the element is unmounted or its cell rebound.
+    /// </summary>
+    public static T OnDragStart<T>(this T element,
+        Func<DragData> getData,
+        DragOperations? allowedOperations = null,
+        Action<DragEndContext>? onEnd = null) where T : ViewElement =>
+        Modify(element, m => m with
+        {
+            DragSource = new DragSourceConfig(getData)
+            {
+                AllowedOperations = allowedOperations,
+                OnEnd = onEnd,
+            },
+        });
+
+    /// <summary>
+    /// Gates the view's drag source: when <paramref name="canDrag"/> returns false, a drag is cancelled as it starts. Call
+    /// it after <c>.OnDragStart</c> (which replaces the whole source, as on WinUI); alone, it makes a source of an empty payload.
+    /// </summary>
+    public static T DraggableWhen<T>(this T element, Func<bool> canDrag) where T : ViewElement =>
+        Modify(element, m => m with
+        {
+            DragSource = m.DragSource is { } existing
+                ? existing with { CanDrag = canDrag }
+                : new DragSourceConfig(static () => new DragData()) { CanDrag = canDrag },
+        });
+
+    /// <summary>
+    /// Makes the view a drop target of <typeparamref name="TPayload"/>: <paramref name="onDrop"/> runs with the
+    /// payload of a drag that holds one. The accepted operation is negotiated from <paramref name="acceptedOps"/> and
+    /// the source's allowed operations (Move, then Copy, then Link).
+    /// </summary>
+    public static T OnDrop<T, TPayload>(this T element,
+        Action<TPayload> onDrop,
+        DragOperations acceptedOps = DragOperations.All) where T : ViewElement
+    {
+        var typed = new Action<DragTargetArgs>(args =>
+        {
+            if (!args.Data.TryGetTypedPayload<TPayload>(out var payload)) return;
+            onDrop(payload);
+            if (args.AcceptedOperation == DragOperations.None)
+                args.AcceptedOperation = DragOperationNegotiation.Negotiate(args.AllowedOperations, acceptedOps);
+        });
+        return Modify(element, m => m with
+        {
+            DropTarget = (m.DropTarget ?? new DropTargetConfig()) with { TypedDrop = typed, AcceptedOperations = acceptedOps },
+        });
+    }
+
+    /// <summary>Makes the view a drop target with the full <see cref="DragTargetArgs"/>.</summary>
+    public static T OnDrop<T>(this T element,
+        Action<DragTargetArgs> onDrop,
+        DragOperations acceptedOps = DragOperations.All) where T : ViewElement =>
+        Modify(element, m => m with
+        {
+            DropTarget = (m.DropTarget ?? new DropTargetConfig()) with { OnDrop = onDrop, AcceptedOperations = acceptedOps },
+        });
+
+    /// <summary>
+    /// A drag enters the view. It only notifies, as on WinUI: accept or reject in <c>.OnDragOver</c> or <c>.OnDrop</c>
+    /// (without an <c>.OnDragOver</c>, the negotiated default holds whatever the enter set).
+    /// </summary>
+    public static T OnDragEnter<T>(this T element, Action<DragTargetArgs> handler) where T : ViewElement =>
+        Modify(element, m => m with { DropTarget = (m.DropTarget ?? new DropTargetConfig()) with { OnDragEnter = handler } });
+
+    /// <summary>A drag moves over the view; set <see cref="DragTargetArgs.AcceptedOperation"/> to accept or reject it.</summary>
+    public static T OnDragOver<T>(this T element, Action<DragTargetArgs> handler) where T : ViewElement =>
+        Modify(element, m => m with { DropTarget = (m.DropTarget ?? new DropTargetConfig()) with { OnDragOver = handler } });
+
+    /// <summary>A drag leaves the view without dropping.</summary>
+    public static T OnDragLeave<T>(this T element, Action<DragTargetArgs> handler) where T : ViewElement =>
+        Modify(element, m => m with { DropTarget = (m.DropTarget ?? new DropTargetConfig()) with { OnDragLeave = handler } });
 
     /// <summary>
     /// Attaches <paramref name="target"/>, so its <c>Current</c> is this element's view while the element
