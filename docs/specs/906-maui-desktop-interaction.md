@@ -2560,11 +2560,15 @@ core surface changed, so the API index wasn't regenerated.
 | `d2faa3d7`, `fca82eb0` | Device fixtures: MB8 on a real iPad deactivation (the host driver's `BACKGROUND`), MB12 measured, gate premise 6 (the inclusion readback with a tooltip, a context flyout and an order) |
 | `58b1ef2a` | Deviation 8 (K-10: the iPad's transient focus system) |
 | `0fc9f4fc` | Deviation 9 (DL's state beside the row's state; the per-row gate's estimator) |
-| this commit | This section; spec 902 |
+| `447d4564` | Deviation 14 (MB12 built after step 1 confirmed the collision) |
+| `d29dba91`, `699b6fa1` | The shipping gate's consumers: 4e-2's menus, tooltip and keyboard order |
+| `7d2fbb09` | README and CHANGELOG for MB12 |
+| `a303b4e5` | Deviation 16 (CX1 on a direct view, found by the shipping gate) |
+| this commit | This section; spec 902; the 4e-1 report's addendum |
 
 #### 7.11.2 The API as built
 
-As §7.3: `MenuFlyoutItemData`, `MenuFlyoutSeparatorData`, `MenuFlyoutSubItemData`, `MenuBarItemData`,
+As §7.3: `MenuFlyoutItemBase`, `MenuFlyoutItemData`, `MenuFlyoutSeparatorData`, `MenuFlyoutSubItemData`, `MenuBarItemData`,
 `KeyboardAcceleratorData` and `MenuFlyoutContentElement` (WinUI's records, in `Microsoft.UI.Reactor.Core`'s namespace,
 no `IsEnabled` on a menu or sub-item, K-12); the factories `MenuItems`, `Menu`, `MenuItem`, `MenuSeparator`,
 `MenuSubItem`, `Accelerator`; the modifiers `.WithContextFlyout`, `.ToolTip`, `.TabIndex`, `.IsTabStop` and the page's
@@ -2639,6 +2643,13 @@ modifier keys (57 → 61); `DirectView` implements MAUI's `IToolTipElement`.
     `MauiView.ValidateSafeArea` walked the superviews of a CollectionView cell whose managed peer had been collected
     (`TemplatedCell2` has no handle constructor), inside a layout pass; AppKit's `_crashOnException` then looped. The
     rerun passed in full (§7.11.6). Added to §5's MAUI issues.
+16. **CX1 on a direct view waits for the native** (found by the shipping gate's C# consumer). MAUI's `ToHandler` sets a
+    view's handler before the handler creates its native, and a direct view announces its handler at once, so the
+    context menu's install found no anchor and nothing told it again: a direct label with a context flyout had no menu
+    on Apple platforms. It now looks again once that call has returned (posted, once per handler). The device fixture's
+    `[direct]` case had a pointer too (a Controls view, PT1), so it never saw a direct view; it now also checks a direct
+    view with only a flyout, attached and presented (CX1-dev kills the fix). Android's flyout needs a Controls view
+    (K-8), and KO3's endpoint watches already recompute posted, so neither had the defect.
 
 #### 7.11.5 Tests
 
@@ -2686,6 +2697,7 @@ anyway, so no observable outcome differs.
 | KA2-c-dev the ask's own verdict trusted | iPad | `TabOrder_iPad` | killed (Reactor redirected Tabs) |
 | MB8-dev no rebuild request | iPad | `MenuBar_Lifecycles` | **survived**: the iPad builds lazily at the next key, so no request is needed there (§7.11.3); the Mac's case is PENDING-MANUAL; killed headless (MB8-a) |
 | MB12-dev no collision check | iPad | `MenuBar_Lifecycles` | killed (the Reactor menu absent from the build) |
+| CX1-dev no second look after a direct view's handler | iPhone | `ContextMenu_Apple [direct]` | killed (no interaction on the direct view) |
 | CX9-dev-a no MAUI long press | Android | `ContextMenu_Android` | killed |
 | CX9-dev-b Reactor-side tap suppression | Android | `ContextMenu_Android` | killed (the later tap lost) |
 | TT-dev-a stale tip | Android | `ToolTip_Readback` | killed, both registries |
@@ -2715,6 +2727,9 @@ Later product commits were then covered by the fixtures they touch, at the commi
 | `Desktop_MenuBar_Lifecycles`, iPad (BASE-ipad3, MB12) | `447d4564` | passed |
 | `Inclusion_Readback_Interaction` ×2 and `Desktop_TabOrder_Apple`, Mac (BASE-mac2) | `58b1ef2a`+ | 3 passed |
 | `Inclusion_Readback_Interaction` ×2, Android (BASE-and2) | `58b1ef2a`+ | 2 passed |
+| `Desktop_` on the Mac (FINAL-mac) | `a303b4e5` | 5 passed, 5 skipped (not the Mac's; the menu bar PENDING-MANUAL), 0 failed |
+| `Desktop_` on the iPhone (FINAL-iphone) | `a303b4e5` | 5 passed, 5 skipped, 0 failed |
+| `Desktop_` and `Inclusion_Readback_Interaction` ×2 on the iPad (FINAL-ipad) | `a303b4e5` | 9 passed, 3 skipped, 0 failed |
 
 Repeated runs (no assertion retries; the only retries are the drivers' "reached nothing", logged):
 
@@ -2748,7 +2763,14 @@ What the fixtures showed, per rule:
 
 ⟪PERF⟫
 
-⟪SHIP⟫
+**The shipping gate** (`tests/Reactor.Maui.ShippingGate/run.sh`, all legs, at `a303b4e5`): pack; headless 9 of 9; C#
+Mac Catalyst, iOS and Android 17 to 19 checks each, 0 failures; XAML Mac Catalyst; with `REACTOR_SHIP_PUBLISH=1`, Mac
+Catalyst and iOS NativeAOT and Android trimmed (`TrimMode=full`), 0 failures; **0 IL warnings** in all seven builds.
+The consumers now exercise 4e-2 through the packed package: headless, a page with a menu bar (an accelerator), a
+context flyout with a separator and a sub-item, a tooltip read back, `TabIndex` and `IsTabStop`; the C# app, a direct
+view's tooltip read back and its context menu (Apple: Reactor's `UIContextMenuInteraction` on the view; Android: the
+flyout on MAUI's long press of a Controls view). That check found deviation 16; an earlier run at `447d4564`, before
+the consumers had it, passed every leg.
 
 **Release build:** `dotnet restore Reactor.Maui.slnx -p:Configuration=Release` then
 `dotnet build Reactor.Maui.slnx --no-restore -c Release`: 0 warnings, 0 errors.
