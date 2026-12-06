@@ -506,14 +506,22 @@ public static partial class Fixtures
                 Check(wentInactive && AppActive(), "the app went inactive and came back (positive control)");
                 Check(runs.SequenceEqual(["Alpha 5"]), "after a real reactivation the build made while inactive is the menu (MB8)");
 
-                // MB12, a measurement (step 1): an accelerator the system's menus already use (⌘U, Underline).
+                // MB12: an accelerator the system's menus already use (⌘U, Underline) dropped the whole Reactor menu from
+                // UIKit's build (step 1's measurement); Reactor leaves that accelerator out, keeps the item, and says so.
+                var mbDiagnostics = new List<string>();
+                MenuBars.Diagnostic = mbDiagnostics.Add;
+                var dropped = MenuBars.DroppedAccelerators;
                 generation = 6;
                 alphaKey = "U";
                 c.Render(Tree());
                 await c.Settle(600);
                 await Rebuild("build 6 (Alpha on ⌘U)");
                 var withCollision = DesktopPlatform.LastBuiltMenu;
-                log.Add($"MB12: the Reactor menu {(withCollision.Contains("Reactor 6", StringComparison.Ordinal) ? "present" : "ABSENT")} with ⌘U");
+                MenuBars.Diagnostic = null;
+                log.Add($"MB12: the Reactor menu {(withCollision.Contains("Reactor 6", StringComparison.Ordinal) ? "present" : "ABSENT")} with ⌘U; dropped +{MenuBars.DroppedAccelerators - dropped}; diagnostics [{string.Join(" | ", mbDiagnostics)}]");
+                Check(withCollision.Contains("Alpha 6", StringComparison.Ordinal) && !withCollision.Contains("Alpha 6 [Command 'u']", StringComparison.Ordinal),
+                    "a colliding accelerator is left out and its menu stays (MB12)");
+                Check(mbDiagnostics.Count == 1 && mbDiagnostics[0].Contains("Underline", StringComparison.Ordinal), "one diagnostic names the system's command");
                 alphaKey = "K";
                 generation = 7;
                 c.Render(Tree());

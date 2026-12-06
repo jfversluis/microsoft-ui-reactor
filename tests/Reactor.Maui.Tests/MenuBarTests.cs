@@ -167,6 +167,22 @@ public sealed class MenuBarTests : IDisposable
     }
 
     [Fact]
+    public void ACollidingAccelerator_IsCounted_AndSaidOncePerKey()
+    {
+        var diagnostics = new List<string>();
+        MenuBars.Diagnostic = diagnostics.Add;
+        MenuBars.AcceleratorDropped("Bold text", KeyboardAcceleratorModifiers.Cmd, "U", "Underline");
+        MenuBars.AcceleratorDropped("Bold text", KeyboardAcceleratorModifiers.Cmd, "U", "Underline");
+        Assert.Equal(2, MenuBars.DroppedAccelerators);
+        var said = Assert.Single(diagnostics);
+        Assert.Contains("Cmd+U", said, StringComparison.Ordinal);
+        Assert.Contains("Underline", said, StringComparison.Ordinal);
+        // Another key is said too (positive control).
+        MenuBars.AcceleratorDropped("Copy all", KeyboardAcceleratorModifiers.Cmd, "C", "Copy");
+        Assert.Equal(2, diagnostics.Count);
+    }
+
+    [Fact]
     public void Accelerators_PassThroughInOrder_WithMausLiteralModifiers()
     {
         var (_, page) = Show(Menu("File", MenuItem("Add") with

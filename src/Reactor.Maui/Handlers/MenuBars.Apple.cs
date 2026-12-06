@@ -31,11 +31,60 @@ internal sealed class ReactorMenuBarItemHandler : Microsoft.Maui.Handlers.MenuFl
             if (accelerator.Modifiers.HasFlag(KeyboardAcceleratorModifiers.Cmd)) flags |= UIKit.UIKeyModifierFlags.Command;
             // UIKeyCommand wants a lower-case letter (an upper-case one with Shift silently breaks the menu, MAUI #35279).
             var input = key.Length == 1 && char.IsAsciiLetter(key[0]) ? char.ToLowerInvariant(key[0]).ToString() : key;
-            command = UIKit.UIKeyCommand.Create(item.Text, image, selector, input, flags, token);
+            // MB12: a key equivalent the system's menus already use leaves UIKit's build without Reactor's menu at all
+            // (⌘U, Underline, on the iPad): the item stays, its accelerator is left out, with a diagnostic.
+            if (SystemKeys.Owner(input, flags) is { } owner)
+            {
+                MenuBars.AcceleratorDropped(item.Text, accelerator.Modifiers, key, owner);
+                command = UIKit.UICommand.Create(item.Text, image, selector, token);
+            }
+            else command = UIKit.UIKeyCommand.Create(item.Text, image, selector, input, flags, token);
         }
         else command = UIKit.UICommand.Create(item.Text, image, selector, token);
         if (item.Disabled) command.Attributes = UIKit.UIMenuElementAttributes.Disabled;
         return command;
+    }
+}
+
+/// <summary>
+/// MB12: the key equivalents of the menus UIKit put in the builder MAUI's <c>BuildMenu</c> is filling (the system's own,
+/// read once per build), so a Reactor accelerator that collides can be left out.
+/// </summary>
+internal static class SystemKeys
+{
+    private static readonly System.Reflection.PropertyInfo? BuilderProperty =
+        typeof(Microsoft.Maui.MauiUIApplicationDelegate).GetProperty("MenuBuilder", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+
+    private static IntPtr s_builder;
+    private static Dictionary<(string Input, UIKit.UIKeyModifierFlags Flags), string>? s_keys;
+
+    /// <summary>The title of the system command that already uses this key equivalent, or null (also when unknown).</summary>
+    public static string? Owner(string input, UIKit.UIKeyModifierFlags flags)
+    {
+        if (Microsoft.Maui.MauiUIApplicationDelegate.Current is not { } app
+            || BuilderProperty?.GetValue(app) is not UIKit.IUIMenuBuilder builder) return null;
+        var handle = (builder as ObjCRuntime.INativeObject)?.Handle ?? IntPtr.Zero;
+        if (s_keys is null || handle != s_builder)
+        {
+            s_builder = handle;
+            s_keys = [];
+            if (builder.GetMenu("com.apple.menu.root") is { } root) Collect(root, s_keys);
+        }
+        return s_keys.TryGetValue((input.ToLowerInvariant(), flags), out var title) ? title : null;
+    }
+
+    private static void Collect(UIKit.UIMenuElement element, Dictionary<(string, UIKit.UIKeyModifierFlags), string> keys)
+    {
+        switch (element)
+        {
+            case UIKit.UIKeyCommand { Input: { Length: > 0 } input } command
+                when command.Action is not { Name: ReactorMenuBarItemHandler.CommandSelector or ReactorMenuBarItemHandler.DisabledSelector }:
+                keys.TryAdd((input.ToString().ToLowerInvariant(), command.ModifierFlags), command.Title);
+                break;
+            case UIKit.UIMenu menu:
+                foreach (var child in menu.Children) Collect(child, keys);
+                break;
+        }
     }
 }
 

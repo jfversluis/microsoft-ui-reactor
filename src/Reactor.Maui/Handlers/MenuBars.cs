@@ -74,6 +74,8 @@ internal static class MenuBars
         t_failureReported = false;
         t_replacements = 0;
         t_diagnostic = null;
+        t_droppedReported?.Clear();
+        t_droppedAccelerators = 0;
         Tracking = false;
     }
 
@@ -231,6 +233,26 @@ internal static class MenuBars
 
     /// <summary>MB8: whether any page has a live Reactor menu bar (an activation then requests one rebuild).</summary>
     internal static bool AnyLive => t_live is { Count: > 0 };
+
+    [ThreadStatic] private static HashSet<string>? t_droppedReported;
+    [ThreadStatic] private static int t_droppedAccelerators;
+
+    /// <summary>MB12: accelerators left out because the system's menus use their key (counted per build's item).</summary>
+    internal static int DroppedAccelerators => t_droppedAccelerators;
+
+    /// <summary>
+    /// MB12: an item's accelerator collides with a system command's key equivalent (which would drop Reactor's whole menu
+    /// from UIKit's build): the item is kept without it, said once per key per app run.
+    /// </summary>
+    internal static void AcceleratorDropped(string item, KeyboardAcceleratorModifiers modifiers, string key, string owner)
+    {
+        t_droppedAccelerators++;
+        var shortcut = $"{(modifiers == KeyboardAcceleratorModifiers.None ? "" : modifiers + "+")}{key}";
+        if (!(t_droppedReported ??= []).Add(shortcut)) return;
+        var message = $"Reactor: the menu-bar item '{item}' leaves out its accelerator {shortcut}: the system's '{owner}' uses that key (spec 906 MB12).";
+        Trace.TraceWarning(message);
+        t_diagnostic?.Invoke(message);
+    }
 
     /// <summary>MB8: a scene became active; with a live Reactor menu bar, exactly one rebuild is requested (I15f).</summary>
     internal static void SceneActivated(Action requestRebuild)
