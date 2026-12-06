@@ -1441,6 +1441,21 @@ Both families confirmed S2–S5 and S7; one high remained, raised by both, and o
 | `Interaction_`, Android emulator-5560 | 17: 15 passed, 1 skipped, 1 failed: `Interaction_Matrix`'s mid-tween tap read 90.7,45.4 against 100,50 ± 3 (the tween's progress between the host's tap and its dispatch; no drag code involved); alone, 3 of 3 passed |
 | Shipping gate | pack; headless 8/8; C# NativeAOT on iPhone (`REACTOR_SHIP_PUBLISH=1`) 16/16; 0 IL warnings |
 
+#### 3.8.13 Final confirmation (`bfc2fd60`)
+
+gpt-6.1-sol approved; Claude found one high, fixed with the hardening of a flaky device oracle.
+
+| Finding | Fix | Test (mutant) |
+|---|---|---|
+| **Re-entry before a deferred hold's cleanup** (`Over(A)`, `Over(B)`, `Leave(B)`, `Over(B)` before the queued cleanup: B's re-entry found its old hold and acquired nothing, then the cleanup removed it while B hovered again) | An end retires the matching hold instances synchronously (out of the target's lookup, observer disposed, out of the session's list) and the deferred cleanup releases exactly those instances, once each; a re-entry always acquires a fresh hold. Checked everywhere deferred release exists: a visit's end retires the visit synchronously and its deferred release decrements that visit's own count; the window's end compares the exact visit or hold instance; the terminal runs posted and retires and releases at once | `ARefusedDragReEnteringBeforeItsHoldsCleanup…` (RE-a: the cleanup keyed by the lookup); `AVisitReEnteringBeforeItsReleaseRuns…` (RE-b: a leave's end deferred and keyed by the lookup); R1-b re-anchored |
+| **`Interaction_Matrix`'s mid-tween tap flaked on Android** (once a host tap reached nothing; once it read 90.7,45.4 against the fixed 100,50 ± 3: the tween's progress between the driver reading the frame and the touch landing) | No assertion retries. The expected point is the driver's window point mapped through the tween view's own presented frame, sampled in the handler at the press's delivery (never the sender's); a transform at delivery is required, so the oracle discriminates. A tap that reached nothing (the driver's) is retried with its reason logged, as is the re-enabled tap's positive control | Device mutant (the callback's sender the parent, not the transformed view): fails it, expected 99.4,49.7, got 234.7,153.1. (A first version sampled the sender's frame, which that mutant also moves; it failed only through the fixture's size; corrected in `7984fb68`) |
+
+**Verification at `7984fb68`:** headless `Reactor.Maui.Tests` 2,222, all passing; the mutants this touches (R1-a…d,
+RE-a, RE-b, S1-c, S1-d, S5-a, S5-b) all killed. `Interaction_Matrix` alone: Android 10 of 10, iPhone 3 of 3, no
+retry logged (the expected point under the tap 99.7,49.7 on Android and 99.1,49.6 on the iPhone, whatever the tween's
+progress). `Interaction_`: iPhone 16 passed, 1 skipped; iPad 16, 1; Mac Catalyst 5, 12; Android 16, 1; none failed,
+no retry logged. Android full: 363, 336 passed, 27 skipped, 0 failed.
+
 ## 4. 4e-2: context menus, MenuBar, tooltips, accelerators, keyboard navigation
 
 > **OPEN.** This section is revision 0's 4e-2 design. The reviews' blockers G–K (R7–R11) revise it: their direction is
