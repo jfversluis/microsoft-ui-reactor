@@ -8,7 +8,7 @@ Date: 2026-12-05 (final merge 2026-12-06). Branch `maui/sync-upstream-01`: upstr
 | --- | --- |
 | Upstream range | `14172dce0..7d7284f94` (2026-11-22 → 2026-12-04), 123 commits (118 first-parent) |
 | Fork side | `ef3440377` (the pushed `maui/phase-04e-desktop` head at the start); the final 4e-1 head `d9f7ef0d3` merged in `2ed3fc46b` |
-| Commits on this branch | `fdb838ae3` merge · `99b64a8ef` reserve the core's assembly name · `8decf516d` core tests for the ported fixes · `48cf26d60` spec renumbering 067–072 · `9735b4360` API reference for the core's bases · `c203ba874` CHANGELOG · `4cf64a5e4` report · `a8e5a783f` spec 065 → 900 · `2158f3868` reference review fix · `87024f45e` gallery-lint references · `8bebf020f` reviewer manifest · `2ed3fc46b` final 4e-1 merge · this update |
+| Commits on this branch | `fdb838ae3` merge · `99b64a8ef` reserve the core's assembly name · `8decf516d` core tests for the ported fixes · `48cf26d60` spec renumbering 067–072 · `9735b4360` API reference for the core's bases · `c203ba874` CHANGELOG · `4cf64a5e4` report · `a8e5a783f` spec 065 → 900 · `2158f3868` reference review fix · `87024f45e` gallery-lint references · `8bebf020f` reviewer manifest · `2ed3fc46b` final 4e-1 merge · `370a66f42` report update · the 4e-1 gate report merge |
 | Textual conflicts | 16 files (as the trial merge predicted) |
 | Semantic conflicts | 5: the assembly rename (core InternalsVisibleTo), upstream's reference generator vs. the extracted surface, the shipped-name reservation, upstream's gallery-lint reference set and reviewer-manifest coverage (both found by Windows CI) |
 | Upstream changes lost | none found (§3) |
@@ -327,6 +327,10 @@ upstream line was touched. `maui.yml` keeps 4e's timeouts.
 | `Interaction_` iPad (host gesture driver) | 16 / 1 / 0 | 16 / 1 / 0 |
 | `Interaction_` iPhone (host gesture driver) | 16 / 1 / 0 | 16 / 1 / 0 |
 | Full Android suite | 336 / 27 / 0 | 336 / 27 / 0 |
+
+The 4e-1 gate report (`docs/reports/2026-12-06-phase-4e1-interaction.md`, `32f4993b3`, docs only) was merged
+afterwards. Its 7 references to the fork's specs were renumbered (072 → 906, 068 → 902); it quotes no historical text
+that renumbering would falsify. No tests were rerun for that merge.
 
 Each device run was started only after `pgrep -fl run.sh` showed the device free. The iOS host gesture driver ran
 against an Appium server started for these runs and stopped after them.
