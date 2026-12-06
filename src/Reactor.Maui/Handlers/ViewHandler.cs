@@ -127,13 +127,6 @@ internal static class Props
 internal static class ViewApplier
 {
 
-    private sealed class GestureState
-    {
-        public TapGestureRecognizer? Tap;
-        public SwipeGestureRecognizer[]? Swipes;
-    }
-
-    private static readonly ConditionalWeakTable<View, GestureState> Gestures = new();
 
     // mounting is explicit: an update can pass null modifiers too (an element without any), so a null
     // previous doesn't mean a mount.
@@ -229,46 +222,36 @@ internal static class ViewApplier
     {
         var node = context.Node;
         var port = InteractionPort.Current;
-        var tracked = Interaction.Track(node, view);
-        var removed = false;
-        // Only a view that has, or had, a tap or a swipe keeps their state.
-        var state = n.OnTap is not null || n.OnSwipe is not null ? Gestures.GetOrCreateValue(view)
-            : Gestures.TryGetValue(view, out var existing) ? existing : null;
+        var state = Interaction.Track(node, view);
 
-        if (state is not null)
+        if (n.OnTap is not null && state.Tap is null)
         {
-            if (n.OnTap is not null && state.Tap is null)
-            {
-                Interaction.BeforeAdd(view, tracked, port);
-                state.Tap = NewTap(context);
-                Interaction.AddRecognizer(node, view, state.Tap);
-            }
-            else if (n.OnTap is null && state.Tap is not null)
-            {
-                Interaction.RemoveRecognizer(node, view, state.Tap);
-                state.Tap = null;
-                removed = true;
-            }
-            // Written only when it changes: a bindable property's write boxes the value.
-            if (state.Tap is { } current && current.NumberOfTapsRequired != (n.TapCount ?? 1)) current.NumberOfTapsRequired = n.TapCount ?? 1;
+            state.Tap = NewTap(context);
+            Interaction.AddTap(node, view, state, state.Tap, port);
+        }
+        else if (n.OnTap is null && state.Tap is not null)
+        {
+            var removed = state.Tap;
+            Interaction.RemoveRecognizer(node, view, removed);
+            state.Tap = null;
+            Interaction.AfterTapRemovedDeferred(node, view, state, removed, port);
+        }
+        // Written only when it changes: a bindable property's write boxes the value.
+        if (state.Tap is { } current && current.NumberOfTapsRequired != (n.TapCount ?? 1)) current.NumberOfTapsRequired = n.TapCount ?? 1;
 
-            if (n.OnSwipe is not null && state.Swipes is null)
-            {
-                Interaction.BeforeAdd(view, tracked, port);
-                state.Swipes = NewSwipes(context);
-                foreach (var swipe in state.Swipes) Interaction.AddRecognizer(node, view, swipe);
-            }
-            else if (n.OnSwipe is null && state.Swipes is not null)
-            {
-                foreach (var swipe in state.Swipes) Interaction.RemoveRecognizer(node, view, swipe);
-                state.Swipes = null;
-                removed = true;
-            }
+        if (n.OnSwipe is not null && state.Swipes is null)
+        {
+            state.Swipes = NewSwipes(context);
+            foreach (var swipe in state.Swipes) Interaction.AddRecognizer(node, view, swipe);
+        }
+        else if (n.OnSwipe is null && state.Swipes is not null)
+        {
+            foreach (var swipe in state.Swipes) Interaction.RemoveRecognizer(node, view, swipe);
+            state.Swipes = null;
         }
 
         // MAUI's pan, WinUI's pan, pointer, pinch, drag and drop (spec 906 §3.3).
         Interaction.Apply(node, view, p, n);
-        if (removed) Interaction.AfterRemoveDeferred(node, view, tracked, port);
     }
 
     // The tap's and swipes' callbacks read the live element through the handler's context; they are built here so that

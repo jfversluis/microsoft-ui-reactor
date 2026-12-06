@@ -1,9 +1,8 @@
 namespace Microsoft.UI.Reactor.Input;
 
 /// <summary>
-/// Drag-and-drop operation flags. Source declares what it allows via
-/// <c>ElementExtensions.OnDragStart</c>; target negotiates the final
-/// operation by setting <c>DragTargetArgs.AcceptedOperation</c>.
+/// Drag-and-drop operation flags. A source declares what it allows with <c>.OnDragStart</c>;
+/// a target negotiates the final operation by setting <c>DragTargetArgs.AcceptedOperation</c>.
 /// </summary>
 [Flags]
 public enum DragOperations
@@ -26,13 +25,13 @@ public enum DragOperations
 /// target accepted so the source can apply the matching side-effect (e.g. remove on Move).
 /// </summary>
 /// <param name="CompletedOperation">Final operation negotiated with the target, or <see cref="DragOperations.None"/> on cancellation.</param>
-/// <param name="WasCancelled">True when the drag was cancelled (ESC key, dropped outside any valid target, system abort).</param>
+/// <param name="WasCancelled">True when the drag was cancelled (dropped outside any accepting target, an Escape key, a system abort).</param>
 public readonly record struct DragEndContext(
     DragOperations CompletedOperation,
     bool WasCancelled);
 
 /// <summary>
-/// Negotiation helpers shared by the reconciler and tests.
+/// Negotiation helpers shared by the renderers and tests.
 /// </summary>
 public static class DragOperationNegotiation
 {

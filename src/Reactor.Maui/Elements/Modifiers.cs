@@ -279,7 +279,9 @@ public static class ViewElementExtensions
     /// <summary>
     /// Makes the view a drag source of <paramref name="getPayload"/>'s value, called once when a drag starts. Every
     /// target of that drag reads the same value. <paramref name="onEnd"/> is called once when the drag ends, with
-    /// the operation a target committed, or <see cref="DragOperations.None"/> and cancelled.
+    /// the operation a target committed, or <see cref="DragOperations.None"/> and cancelled; it is not called when the
+    /// element is unmounted (or its cell rebound to another item) before the end, so clean up a move in the target's
+    /// <c>OnDrop</c>. In process only: nothing of the drag reaches another app.
     /// </summary>
     public static T OnDragStart<T, TPayload>(this T element,
         Func<TPayload> getPayload,
@@ -294,7 +296,10 @@ public static class ViewElementExtensions
             },
         });
 
-    /// <summary>Makes the view a drag source of the <see cref="DragData"/> <paramref name="getData"/> builds when a drag starts.</summary>
+    /// <summary>
+    /// Makes the view a drag source of the <see cref="DragData"/> <paramref name="getData"/> builds when a drag starts.
+    /// <paramref name="onEnd"/> as for the typed overload: not called once the element is unmounted or its cell rebound.
+    /// </summary>
     public static T OnDragStart<T>(this T element,
         Func<DragData> getData,
         DragOperations? allowedOperations = null,
@@ -308,7 +313,10 @@ public static class ViewElementExtensions
             },
         });
 
-    /// <summary>Gates the view's drag source: when <paramref name="canDrag"/> returns false, a drag is cancelled as it starts.</summary>
+    /// <summary>
+    /// Gates the view's drag source: when <paramref name="canDrag"/> returns false, a drag is cancelled as it starts. Call
+    /// it after <c>.OnDragStart</c> (which replaces the whole source, as on WinUI); alone, it makes a source of an empty payload.
+    /// </summary>
     public static T DraggableWhen<T>(this T element, Func<bool> canDrag) where T : ViewElement =>
         Modify(element, m => m with
         {
@@ -348,7 +356,10 @@ public static class ViewElementExtensions
             DropTarget = (m.DropTarget ?? new DropTargetConfig()) with { OnDrop = onDrop, AcceptedOperations = acceptedOps },
         });
 
-    /// <summary>A drag enters the view; set <see cref="DragTargetArgs.AcceptedOperation"/> to accept or reject it.</summary>
+    /// <summary>
+    /// A drag enters the view. It only notifies, as on WinUI: accept or reject in <c>.OnDragOver</c> or <c>.OnDrop</c>
+    /// (without an <c>.OnDragOver</c>, the negotiated default holds whatever the enter set).
+    /// </summary>
     public static T OnDragEnter<T>(this T element, Action<DragTargetArgs> handler) where T : ViewElement =>
         Modify(element, m => m with { DropTarget = (m.DropTarget ?? new DropTargetConfig()) with { OnDragEnter = handler } });
 

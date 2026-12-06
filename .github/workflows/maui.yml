@@ -130,7 +130,8 @@ jobs:
     # an emulator on a hosted macOS runner is too slow to be worth the minutes.
     name: Device tests (${{ matrix.platform }})
     runs-on: xcode-27
-    timeout-minutes: 60
+    # Above REACTOR_DEVICE_TEST_TIMEOUT (45 min) plus the workload install and build.
+    timeout-minutes: 75
     strategy:
       fail-fast: false
       matrix:
@@ -188,8 +189,9 @@ jobs:
         run: tests/Reactor.Maui.DeviceTests/run.sh ${{ matrix.platform }}
         env:
           # From launch to the end of the suite; the hosted simulator is several times slower than a
-          # local one.
-          REACTOR_DEVICE_TEST_TIMEOUT: 1800
+          # local one. PR #25's iOS run hit 1800 s with 338 of 361 fixtures done (all ok): the suite is near
+          # the limit, and sharding it is phase 9's (spec 906 §3.8).
+          REACTOR_DEVICE_TEST_TIMEOUT: 2700
 
       - name: Upload TAP report
         if: always()

@@ -13,7 +13,6 @@ internal sealed class RecordingInteractionPort : InteractionPort
     public PanSample? NativePanSample;
     public Point TrackedVelocity;
     public TimeSpan Clock;
-    public bool DefaultFocusable { get; set; }
     public List<(TimeSpan Delay, Action Work)> Delays { get; } = [];
     public List<View> PointerRemovals { get; } = [];
     public List<View> CancelRequests { get; } = [];
@@ -36,8 +35,31 @@ internal sealed class RecordingInteractionPort : InteractionPort
     public Action? DragEnded;
     public int DragEndObserversDisposed;
 
-    public override IDisposable? ObserveDragEnd(View source, Action ended)
+    /// <summary>
+    /// Apple's shape (spec 906 §3.8.10): the window observer's ends by native identity, through the shared
+    /// <see cref="NativeDragEnds"/>, for visits (by <see cref="VisitDropKey"/> and <see cref="VisitDragKey"/>); a
+    /// source's session has no platform end (the drop side ends before the drag side's delegate is done with it).
+    /// </summary>
+    public bool NativeEnds;
+
+    /// <summary>
+    /// The views whose window the end-of-drag observer was ensured on (S6), when <see cref="RecordEnsures"/> (off by
+    /// default: the allocation bounds measure the renderer, not this port).
+    /// </summary>
+    public HashSet<View> Ensured { get; } = new(ReferenceEqualityComparer.Instance);
+    public bool RecordEnsures;
+
+    public override void EnsureDragObserver(View view)
     {
+        if (RecordEnsures) Ensured.Add(view);
+    }
+    public override void PrepareDragAndDrop(View view) => EnsureDragObserver(view);
+    public object? VisitDropKey;
+    public object? VisitDragKey;
+
+    public override IDisposable? ObserveDragEnd(View source, object? nativeKey, Action ended)
+    {
+        if (NativeEnds) return null;
         DragEnded = ended;
         return new Disposer(() => DragEndObserversDisposed++);
     }
@@ -49,7 +71,44 @@ internal sealed class RecordingInteractionPort : InteractionPort
 
     public override bool? ReadFocusable(View view) => Focusable.TryGetValue(view, out var value) ? value : null;
     public override void WriteFocusable(View view, bool focusable) => Focusable[view] = focusable;
-    public override void RestoreDefaultFocusable(View view) => Focusable[view] = DefaultFocusable;
+
+    /// <summary>When set, a tap on a view with no native waits for <see cref="Births"/> (Android's behaviour).</summary>
+    public bool WaitsForNativeBirth;
+    public Dictionary<View, Action<bool>> Births { get; } = new(ReferenceEqualityComparer.Instance);
+
+    public override IDisposable? WatchNativeBirth(View view, Action<bool> born)
+    {
+        if (!WaitsForNativeBirth) return null;
+        Births[view] = born;
+        return new Disposer(() => Births.Remove(view));
+    }
+
+    /// <summary>The native identity the next drag start and completion carry (Apple's drag session).</summary>
+    public object? StartKey;
+    public object? EndKey;
+    public override object? DragStartKey(DragStartingEventArgs e) => StartKey;
+    public override object? DragEndKey(DropCompletedEventArgs e) => EndKey;
+
+    /// <summary>Apple's refusal of a second lift (no drag items, MAUI's start not cancelled), counted.</summary>
+    public int Refused;
+    public override void RefuseDrag(DragStartingEventArgs e) => Refused++;
+
+    public int Restricted;
+    public override void RestrictDragToProcess(DragStartingEventArgs e) => Restricted++;
+
+    /// <summary>Android's rule: a drag with no local state is from another app (tests mark one with this package).</summary>
+    public DataPackage? ForeignPackage;
+    public override bool IsForeignDrag(DragEventArgs e) => e.Data is null || ReferenceEquals(e.Data, ForeignPackage);
+
+    public List<(View Target, Action Ended, bool Disposed)> VisitEnds { get; } = [];
+
+    public override IDisposable? ObserveVisitEnd(View target, DragEventArgs e, Action ended)
+    {
+        if (NativeEnds) return NativeDragEnds.Register(VisitDropKey, VisitDragKey, ended);
+        var index = VisitEnds.Count;
+        VisitEnds.Add((target, ended, false));
+        return new Disposer(() => VisitEnds[index] = VisitEnds[index] with { Disposed = true });
+    }
 }
 
 /// <summary>A drag event at a position.</summary>
@@ -758,7 +817,7 @@ public sealed class InteractionTests : IDisposable
         Assert.IsType<InvalidOperationException>(Assert.Single(errors));
         Assert.Empty(DragSessions.Active);
         Assert.False(source.IsSet(HandlerProperties.DisconnectPolicyProperty));
-        Assert.Null(Interaction.StateOf(source)!.DragSession);
+        Assert.Empty(Interaction.StateOf(source)!.DragSessions ?? []);
 
         // Unmounted mid-session: the terminal releases the source, and no onEnd.
         order.Clear();
@@ -1025,21 +1084,783 @@ public sealed class InteractionTests : IDisposable
         Assert.Equal(DragOperations.None, session.Committed);
     }
 
+    // ── Review of #25 ──────────────────────────────────────────────────────
+
+    [Fact]
+    public void ADragMauiHasNoPackageFor_IsRefusedNatively_WithNoCallback_AndTheTargetIsHeldUntilItsLeave()
+    {
+        // H1: on Apple MAUI passes no package for a drag it didn't start (a file, another app, a text field's).
+        var calls = new List<string>();
+        var host = Controls().Render(VStack(Label("t").OnDragEnter(_ => calls.Add("enter")).OnDragOver(_ => calls.Add("over"))
+            .OnDragLeave(_ => calls.Add("leave")).OnDrop(_ => calls.Add("drop"))));
+        var target = First(host);
+        var handler = new StubViewHandler();
+        target.Handler = handler;
+        var over = new DragEventArgs(null!);
+        One<DropGestureRecognizer>(target).SendDragOver(over);
+        One<DropGestureRecognizer>(target).SendDragOver(new DragEventArgs(null!));
+        Assert.Equal(DataPackageOperation.None, over.AcceptedOperation);
+        Assert.Equal(1, DragSessions.LeaseOf(target)?.Count); // MAUI's iOS delegate reads the handler on any session's exit
+        One<DropGestureRecognizer>(target).SendDragLeave(new DragEventArgs(null!));
+        host.Scheduler.Drain();
+        Assert.Null(DragSessions.LeaseOf(target));
+        var drop = new DropEventArgs(new DataPackage().View);
+        One<DropGestureRecognizer>(target).SendDrop(drop);
+        Assert.True(drop.Handled);
+        Assert.Empty(calls);
+    }
+
+    [Fact]
+    public void AnotherAppsDrag_IsRefused_AndAPlainMauiDragInProcess_IsStillText_AndAReactorDragStaysInProcess()
+    {
+        // In process only: Android marks a drag with no local state as another app's.
+        var calls = new List<string>();
+        var host = Controls().Render(VStack(Label("s").OnDragStart(() => new Card("x")),
+            Label("t").OnDragEnter(a => calls.Add(a.Data.TryGetText(out var t) ? t : "-"))));
+        var list = (IList<IView>)host.RootView!;
+        var target = (MauiLabel)list[1];
+        var foreign = new DataPackage { Text = "from another app" };
+        _port.ForeignPackage = foreign;
+        var over = new DragEventArgs(foreign);
+        One<DropGestureRecognizer>(target).SendDragOver(over);
+        Assert.Equal(DataPackageOperation.None, over.AcceptedOperation);
+        Assert.Empty(calls);
+        One<DropGestureRecognizer>(target).SendDragLeave(new DragEventArgs(foreign));
+        One<DropGestureRecognizer>(target).SendDragOver(new DragEventArgs(new DataPackage { Text = "plain maui" }));
+        Assert.Equal(["plain maui"], calls);
+        Assert.False(Start((MauiLabel)list[0]).Cancel);
+        Assert.Equal(1, _port.Restricted);
+    }
+
+    [Theory]
+    [InlineData("canDrag clears")]
+    [InlineData("getData clears")]
+    [InlineData("getData unmounts")]
+    public void ASourceItsOwnCallbackRendersAway_CancelsTheStart_AndLeavesNoSessionOrLease(string how)
+    {
+        // H2: CanDrag and GetData run before the session exists; a synchronous render inside them is revalidated.
+        TestHost? host = null;
+        var mode = "on";
+        var payloads = 0;
+        Element Tree() => VStack(mode switch
+        {
+            "on" => Label("s").OnDragStart(() =>
+            {
+                payloads++;
+                if (how.StartsWith("getData", StringComparison.Ordinal))
+                {
+                    mode = how.EndsWith("clears", StringComparison.Ordinal) ? "cleared" : "gone";
+                    host!.Render(Tree());
+                }
+                return new Card("x");
+            }).DraggableWhen(() =>
+            {
+                if (how.StartsWith("canDrag", StringComparison.Ordinal))
+                {
+                    mode = "cleared";
+                    host!.Render(Tree());
+                }
+                return true;
+            }),
+            "cleared" => Label("s"),
+            _ => null,
+        }, Label("other"));
+        host = Controls().Render(Tree());
+        var source = First(host);
+        var start = Start(source);
+        Assert.True(start.Cancel);
+        Assert.Equal(how.StartsWith("canDrag", StringComparison.Ordinal) ? 0 : 1, payloads); // no GetData of a source gone
+        Assert.Empty(DragSessions.Active);
+        Assert.Null(DragSessions.LeaseOf(source));
+        Assert.False(start.Data.Properties.ContainsKey(DragSessions.PackageKey));
+        host.Scheduler.Drain();
+        Assert.Empty(Interaction.StateOf(source)!.DragSessions ?? []);
+        if (how.EndsWith("clears", StringComparison.Ordinal)) Assert.Empty(source.GestureRecognizers.OfType<DragGestureRecognizer>());
+        else Assert.False(source.IsSet(HandlerProperties.DisconnectPolicyProperty)); // released as any removed view
+    }
+
+    [Theory]
+    [InlineData("leave")]
+    [InlineData("the platform's end")]
+    public void ARejectedVisitByAPlainMauiDrag_HoldsTheUnmountedTarget_UntilTheNativeEnd_ThenReleasesIt(string end)
+    {
+        // H3: no Reactor session ends this visit; only the platform's own end may release the target.
+        var show = true;
+        Element Tree() => VStack(show ? Label("t").OnDragOver(a => a.AcceptedOperation = DragOperations.None) : null, Label("other"));
+        var host = Controls().Render(Tree());
+        var target = First(host);
+        var handler = new StubViewHandler();
+        target.Handler = handler;
+        var package = new DataPackage { Text = "plain maui" };
+        var over = new DragEventArgs(package);
+        One<DropGestureRecognizer>(target).SendDragOver(over);
+        Assert.Equal(DataPackageOperation.None, over.AcceptedOperation);
+        show = false;
+        host.Render(Tree());
+        host.Scheduler.Drain();
+        Assert.Same(target, handler.VirtualView);
+        Assert.Equal(HandlerDisconnectPolicy.Manual, HandlerProperties.GetDisconnectPolicy(target));
+        var observed = _port.VisitEnds.Single(v => v.Target == target);
+        if (end == "leave") One<DropGestureRecognizer>(target).SendDragLeave(new DragEventArgs(package));
+        else observed.Ended();
+        Assert.Same(target, handler.VirtualView); // deferred past the platform's dispatch
+        host.Scheduler.Drain();
+        Assert.Null(handler.VirtualView);
+        Assert.False(target.IsSet(HandlerProperties.DisconnectPolicyProperty));
+        Assert.Null(DragSessions.LeaseOf(target));
+        Assert.True(_port.VisitEnds.Single(v => v.Target == target).Disposed);
+    }
+
+    [Fact]
+    public void ApplesWindowEnd_ReleasesOnlyTheRejectedVisitsOfItsOwnDrag_AfterItsDispatch()
+    {
+        // V4 (Apple's shape): MAUI forwards no end for a drop the target rejected; the window observer's end, by the
+        // drop session or the drag it carries, releases that drag's visits only, deferred past UIKit's dispatch.
+        _port.NativeEnds = true;
+        var show = true;
+        Element Tree() => VStack(show ? Label("t1").OnDragOver(a => a.AcceptedOperation = DragOperations.None) : null,
+            show ? Label("t2").OnDragOver(a => a.AcceptedOperation = DragOperations.None) : null, Label("other"));
+        var host = Controls().Render(Tree());
+        var stack = (VerticalStackLayout)host.RootView!;
+        var t1 = (MauiLabel)stack[0];
+        var t2 = (MauiLabel)stack[1];
+        var h1 = new StubViewHandler();
+        var h2 = new StubViewHandler();
+        t1.Handler = h1;
+        t2.Handler = h2;
+        (_port.VisitDropKey, _port.VisitDragKey) = ("drop 1", "drag 1");
+        One<DropGestureRecognizer>(t1).SendDragOver(new DragEventArgs(new DataPackage { Text = "one" }));
+        (_port.VisitDropKey, _port.VisitDragKey) = ("drop 2", "drag 2");
+        One<DropGestureRecognizer>(t2).SendDragOver(new DragEventArgs(new DataPackage { Text = "two" }));
+        show = false;
+        host.Render(Tree());
+        host.Scheduler.Drain();
+        Assert.Same(t1, h1.VirtualView);
+        Assert.Same(t2, h2.VirtualView);
+        Assert.Equal(2, NativeDragEnds.Waiting);
+
+        NativeDragEnds.End("drop 2", "drag 2");
+        Assert.Same(t2, h2.VirtualView); // inside UIKit's dispatch: nothing released yet
+        Assert.NotNull(DragSessions.LeaseOf(t2));
+        host.Scheduler.Drain();
+        Assert.Null(h2.VirtualView);
+        Assert.Null(DragSessions.LeaseOf(t2));
+        Assert.Same(t1, h1.VirtualView); // another drag's visit stays held
+        Assert.NotNull(DragSessions.LeaseOf(t1));
+
+        NativeDragEnds.End("another window's drop", "drag 1"); // the drag it carries names it too
+        host.Scheduler.Drain();
+        Assert.Null(h1.VirtualView);
+        Assert.False(t1.IsSet(HandlerProperties.DisconnectPolicyProperty));
+        Assert.Equal(0, NativeDragEnds.Waiting);
+    }
+
+    [Fact]
+    public void MauisPanShape_IsOwnedLikeWinUIs_ASequenceAcrossARebindReachesNeither_AndTheNextReachesB()
+    {
+        // H4: the legacy shape was invoked before the owner check.
+        var calls = new List<string>();
+        var host = Controls().Render(CollectionView(new[] { "A", "B" }, i => i,
+            id => Label(id).OnPan((PanUpdatedEventArgs e) => calls.Add($"{id} {e.StatusType}"))) with { ReuseItemTrees = true });
+        var view = host.View<CollectionView>();
+        var cell = (ContentView)view.ItemTemplate.CreateContent();
+        var items = (System.Collections.IList)view.ItemsSource;
+        cell.BindingContext = items[0];
+        host.Scheduler.Drain();
+        var label = (MauiLabel)cell.Content;
+        var pan = (IPanGestureController)One<PanGestureRecognizer>(label);
+        pan.SendPanStarted(label, 1);
+        pan.SendPan(label, 5, 0, 1);
+        Assert.Equal(["A Started", "A Running"], calls);
+        cell.BindingContext = items[1];
+        host.Scheduler.Drain();
+        calls.Clear();
+        pan.SendPan(label, 9, 0, 1);
+        pan.SendPanCompleted(label, 1);
+        Assert.Empty(calls);
+        pan.SendPanStarted(label, 2);
+        pan.SendPan(label, 3, 0, 2);
+        pan.SendPanCompleted(label, 2);
+        Assert.Equal(["B Started", "B Running", "B Completed"], calls);
+    }
+
+    [Fact]
+    public void AHoverAcrossARebind_ReachesNeitherElement_AndTheNextHoverIsB()
+    {
+        // PT5: a hover sequence belongs to the owner it entered under.
+        var calls = new List<string>();
+        var host = Controls().Render(CollectionView(new[] { "A", "B" }, i => i,
+            id => Label(id).OnPointerEntered((_, _) => calls.Add($"{id} entered")).OnPointerMoved((_, _) => calls.Add($"{id} moved"))
+                .OnPointerExited((_, _) => calls.Add($"{id} exited"))) with { ReuseItemTrees = true });
+        var view = host.View<CollectionView>();
+        var cell = (ContentView)view.ItemTemplate.CreateContent();
+        var items = (System.Collections.IList)view.ItemsSource;
+        cell.BindingContext = items[0];
+        host.Scheduler.Drain();
+        var label = (MauiLabel)cell.Content;
+        var pointer = One<PointerGestureRecognizer>(label);
+        pointer.SendPointerEntered(label, _ => Point.Zero);
+        cell.BindingContext = items[1];
+        host.Scheduler.Drain();
+        pointer.SendPointerMoved(label, _ => Point.Zero);
+        pointer.SendPointerExited(label, _ => Point.Zero);
+        Assert.Equal(["A entered"], calls);
+        pointer.SendPointerEntered(label, _ => Point.Zero);
+        pointer.SendPointerMoved(label, _ => Point.Zero);
+        Assert.Equal(["A entered", "B entered", "B moved"], calls);
+    }
+
+    [Fact]
+    public void ASourcesHandlerOrContainerChangingMidSession_KeepsItsOnEnd()
+    {
+        // A drag outlives a container change of its view (a shadow added mid-drag): onEnd follows the element.
+        var ended = new List<DragEndContext>();
+        var (host, source, _, _) = Leased(e => ended.Add(e));
+        Start(source);
+        source.Handler = new StubViewHandler();
+        Complete(source);
+        host.Scheduler.Drain();
+        Assert.Single(ended);
+    }
+
+    [Fact]
+    public void ASecondLiftWhileTheFirstDragIsLive_IsCancelled_AndTheFirstEndsByItsOwnCompletion()
+    {
+        // S1: one live drag per source. UIKit's multi-touch second lift is refused at its start; the first is untouched
+        // (its end isn't synthesized) and ends by its own completion; then the source can be dragged again.
+        var ended = new List<DragEndContext>();
+        var (host, source, handler, _) = Leased(e => ended.Add(e));
+        _port.StartKey = "first";
+        var first = Start(source);
+        _port.StartKey = "second";
+        var second = Start(source);
+        Assert.False(first.Cancel);
+        Assert.Equal(1, _port.Refused); // refused natively (Apple: no drag items), MAUI's start not cancelled…
+        Assert.False(second.Cancel);    // …so its recognizer still reports the first drag's completion
+        Assert.False(second.Data.Properties.ContainsKey(DragSessions.PackageKey));
+        var live = Assert.Single(DragSessions.Active);
+        Assert.Equal("first", live.NativeKey);
+        Assert.False(live.Terminated);
+        Assert.Equal(1, DragSessions.LeaseOf(source)?.Count);
+
+        _port.EndKey = "second"; // a completion naming another drag latches nothing
+        DragSessions.OnDropCompleted(source, new DropCompletedEventArgs());
+        host.Scheduler.Drain();
+        Assert.Empty(ended);
+        _port.EndKey = "first";
+        Complete(source);
+        host.Scheduler.Drain();
+        Assert.Equal([new DragEndContext(DragOperations.None, true)], ended);
+        Assert.Empty(DragSessions.Active);
+        Assert.Null(DragSessions.LeaseOf(source));
+
+        _port.StartKey = "third";
+        Assert.False(Start(source).Cancel); // the source is free again
+        Assert.Same(source, handler.VirtualView);
+    }
+
+    [Fact]
+    public void ATargetWithALiveVisit_RefusesAnotherDrag_AndTheFirstDragsDropLands_LeavingTheOtherUntouched()
+    {
+        // S1: Over(A), Over(B), Drop(A) lands A; B is refused with no callback and never touches A's visit; B's drop
+        // after A's visit ended starts nothing either (it never had a visit).
+        var calls = new List<string>();
+        var host = Controls().Render(VStack(
+            Label("a").OnDragStart(() => new Card("A")),
+            Label("b").OnDragStart(() => new Card("B")),
+            Label("t").OnDragEnter(a => calls.Add($"enter {Payload(a)}")).OnDragOver(a => calls.Add($"over {Payload(a)}"))
+                .OnDrop(a => calls.Add($"drop {Payload(a)}"))));
+        static string Payload(DragTargetArgs a) => a.Data.TryGetTypedPayload<Card>(out var c) ? c.Name : "?";
+        var stack = (VerticalStackLayout)host.RootView!;
+        var (a, b, target) = ((MauiLabel)stack[0], (MauiLabel)stack[1], (MauiLabel)stack[2]);
+        var startA = Start(a);
+        var startB = Start(b);
+        var drop = One<DropGestureRecognizer>(target);
+        drop.SendDragOver(new DragEventArgs(startA.Data));
+        var overB = new DragEventArgs(startB.Data);
+        drop.SendDragOver(overB);
+        Assert.Equal(DataPackageOperation.None, overB.AcceptedOperation);
+        Assert.Equal(["enter A", "over A"], calls);
+        Assert.Same(startA.Data.Properties[DragSessions.PackageKey], Interaction.StateOf(target)!.Visit?.Session);
+
+        drop.SendDrop(new DropEventArgs(startB.Data.View)); // B's drop while A's visit is live: nothing
+        Assert.Equal(["enter A", "over A"], calls);
+        Assert.NotNull(Interaction.StateOf(target)!.Visit);
+        drop.SendDrop(new DropEventArgs(startA.Data.View));
+        Assert.Equal(["enter A", "over A", "drop A"], calls);
+        Assert.Null(Interaction.StateOf(target)!.Visit);
+        var sessionA = (DragSession)startA.Data.Properties[DragSessions.PackageKey];
+        Assert.NotEqual(DragOperations.None, sessionA.Committed);
+        Assert.Equal(DragOperations.None, ((DragSession)startB.Data.Properties[DragSessions.PackageKey]).Committed);
+    }
+
+    [Theory]
+    [InlineData("canDrag")]
+    [InlineData("getData")]
+    public void ACellReboundByItsOwnDragCallback_CancelsTheStart_AndNoOnEndReachesEitherItem(string where)
+    {
+        // V1: the owner is compared with the one captured before the callback, not only checked to exist.
+        var ended = new List<string>();
+        TestHost? host = null;
+        ContentView? cell = null;
+        System.Collections.IList? items = null;
+        var rebound = false;
+        void Rebind(string at)
+        {
+            if (where != at || rebound) return;
+            rebound = true;
+            cell!.BindingContext = items![1];
+            host!.Scheduler.Drain();
+        }
+        host = Controls().Render(CollectionView(new[] { "A", "B" }, i => i, id => Label(id)
+            .OnDragStart(() => { Rebind("getData"); return new Card(id); }, onEnd: e => ended.Add($"{id} {e.WasCancelled}"))
+            .DraggableWhen(() => { Rebind("canDrag"); return true; })) with { ReuseItemTrees = true });
+        var view = host.View<CollectionView>();
+        cell = (ContentView)view.ItemTemplate.CreateContent();
+        items = (System.Collections.IList)view.ItemsSource;
+        cell.BindingContext = items[0];
+        host.Scheduler.Drain();
+        var label = (MauiLabel)cell.Content;
+        var start = Start(label);
+        Assert.True(rebound);
+        Assert.True(start.Cancel);
+        Assert.Empty(DragSessions.Active);
+        Assert.Null(DragSessions.LeaseOf(label));
+        Complete(label);
+        host.Scheduler.Drain();
+        Assert.Empty(ended);
+    }
+
+    [Theory]
+    [InlineData("text")]
+    [InlineData("custom")]
+    public void AThrowingTextProvider_CancelsTheStart_ReportsTheError_AndPublishesNothing(string which)
+    {
+        // V2: every user-supplied value is resolved inside the start's guarded preparation, before anything is published.
+        var (host, source, handler, _) = Leased();
+        var payload = which == "text"
+            ? new DragData().WithText(() => throw new InvalidOperationException("text"))
+            : new DragData().WithCustomFormat("x-card", () => throw new InvalidOperationException("text"));
+        host.Render(VStack(VStack(Label("source").OnDragStart(() => payload)), Label("other")));
+        var errors = new List<Exception>();
+        host.Root.UnhandledException += errors.Add;
+        var start = Start(source);
+        Assert.True(start.Cancel);
+        Assert.Empty(DragSessions.Active);
+        Assert.Null(DragSessions.LeaseOf(source));
+        Assert.False(start.Data.Properties.ContainsKey(DragSessions.PackageKey));
+        Assert.False(source.IsSet(HandlerProperties.DisconnectPolicyProperty));
+        Assert.Equal(0, _port.Restricted);
+        host.Scheduler.Drain();
+        Assert.Equal("text", Assert.IsType<InvalidOperationException>(Assert.Single(errors)).Message);
+        Assert.Same(source, handler.VirtualView);
+    }
+
+    [Fact]
+    public void ATapReplacedInOneCallback_KeepsTheRecord_AndItsRemovalRestoresTheNativesFocusability()
+    {
+        // V7: the old tap's queued removal mustn't reset the record the new tap took over.
+        var host = Controls().Render(VStack(Label("a")));
+        var label = First(host);
+        _port.Focusable[label] = false;
+        var replace = false;
+        Element Tree(bool tap) => VStack(Label("a").OnPan((PanGesture _) =>
+        {
+            if (!replace) return;
+            replace = false;
+            host!.Render(Tree(tap: false)); // the tap cleared…
+            host.Render(Tree(tap: true));   // …and a new one added, in one callback
+        }).OnTap(tap ? () => { } : null!));
+        host.Render(Tree(tap: true));
+        var oldTap = One<TapGestureRecognizer>(label);
+        _port.Focusable[label] = true; // MAUI made it focusable for the tap
+        replace = true;
+        var pan = (IPanGestureController)One<PanGestureRecognizer>(label);
+        pan.SendPanStarted(label, 1);
+        pan.SendPan(label, 5, 0, 1);
+        host.Scheduler.Drain();
+        Assert.NotSame(oldTap, One<TapGestureRecognizer>(label));
+        _port.Focusable[label] = true; // MAUI's write for the new tap
+        host.Render(VStack(Label("a").OnPan((PanGesture _) => { })));
+        host.Scheduler.Drain();
+        Assert.False(_port.Focusable[label]);
+    }
+
+    [Fact]
+    public void ASourceInADirectLayoutRemovedMidSession_IsDisconnectedAtTheTerminal()
+    {
+        // The release of a direct layout doesn't reach a Controls child through MAUI's tree: the node says it went.
+        var host = Direct().Render(VStack(VStack(Label("s").OnDragStart(() => new Card("x"))), Label("other")));
+        var inner = (IList<IView>)((IList<IView>)host.RootView!)[0];
+        var source = (MauiLabel)inner[0];
+        var handler = new StubViewHandler();
+        source.Handler = handler;
+        Start(source);
+        host.Render(VStack(Label("other")));
+        Assert.Same(source, handler.VirtualView);
+        Complete(source);
+        host.Scheduler.Drain();
+        Assert.Null(handler.VirtualView);
+        Assert.False(source.IsSet(HandlerProperties.DisconnectPolicyProperty));
+    }
+
+    [Fact]
+    public void MountingRowsWithAPointerAndADragSource_CostsAtMost340BytesARowOverTheSameRecognizersByHand()
+    {
+        // Gate premise 8's per-row state (§3.8.7): 296 bytes measured in this Debug build (the least of three pairs; 381
+        // with a table's growth landing in it); the elements are built outside the measurement. One capturing
+        // recognizer callback (a closure and its delegate) is 80 more (RV-MT: 376).
+        static Element Rows(bool reactor) => VStack([.. Enumerable.Range(0, 50).Select(i =>
+        {
+            var row = Label($"row {i}").Height(24);
+            return reactor
+                ? row.OnPointerEntered(static (_, _) => { }).OnPointerPressed(static (_, _) => { }).OnDragStart(() => i)
+                : (Element)row.Set<LabelElement, MauiLabel>(static label =>
+                {
+                    if (label.GestureRecognizers.Count > 0) return;
+                    var pointer = new PointerGestureRecognizer { Buttons = ButtonsMask.Primary | ButtonsMask.Secondary };
+                    pointer.PointerPressed += static (_, _) => { };
+                    pointer.PointerMoved += static (_, _) => { };
+                    pointer.PointerReleased += static (_, _) => { };
+                    pointer.PointerEntered += static (_, _) => { };
+                    pointer.PointerExited += static (_, _) => { };
+                    label.GestureRecognizers.Add(pointer);
+                    var drag = new DragGestureRecognizer();
+                    drag.DragStarting += static (_, _) => { };
+                    drag.DropCompleted += static (_, _) => { };
+                    label.GestureRecognizers.Add(drag);
+                });
+        })]);
+        static long Mount(bool reactor)
+        {
+            var tree = Rows(reactor);
+            var host = Controls();
+            var before = GC.GetAllocatedBytesForCurrentThread();
+            host.Render(tree);
+            return GC.GetAllocatedBytesForCurrentThread() - before;
+        }
+        Mount(true);
+        Mount(false);
+        // The least of three pairs: amortized growth of shared tables (the state table holds other tests' views until a
+        // collection) lands on whichever mount crosses a boundary.
+        var perRow = Enumerable.Range(0, 3).Min(_ => (Mount(true) - Mount(false)) / 50);
+        Assert.InRange(perRow, 0, 340);
+    }
+
+    [Fact]
+    public async Task DragData_ResolvesProviders_AndItsAsyncReadsMatchTheSyncOnes()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var calls = 0;
+        var data = new DragData().WithText(() => $"t{++calls}").WithCustomFormat("app/x", () => (object)42);
+        Assert.True(data.HasFormat(DragData.TextFormatId));
+        Assert.Equal(0, calls);
+        Assert.True(data.TryGetText(out var text));
+        Assert.Equal("t1", text);
+        Assert.Equal("t2", await data.GetTextAsync(token));
+        Assert.Equal(42, await data.GetCustomFormatAsync<int>("app/x", token));
+        Assert.Null(await data.GetCustomFormatAsync<string>("app/missing", token));
+        Assert.Null(await new DragData().GetTextAsync(token));
+    }
+
     // ── Android focusability (§3.3.6) ──────────────────────────────────────
 
     [Fact]
-    public void TheNativesFocusability_IsRestored_WhenTheLastRecognizerIsRemoved()
+    public void TheNativesFocusability_IsRecordedBeforeTheTap_AndRestoredWhenTheTapGoes_WhateverElseStays()
     {
         var host = Controls().Render(VStack(Label("a")));
         var label = First(host);
         _port.Focusable[label] = false;
-        host.Render(VStack(Label("a").OnTap(() => { })));
-        _port.Focusable[label] = true; // MAUI makes it focusable for a tap and never restores it
         host.Render(VStack(Label("a").OnTap(() => { }).OnPointerEntered((_, _) => { })));
+        _port.Focusable[label] = true; // MAUI makes it focusable for the tap and never restores it
         host.Render(VStack(Label("a").OnPointerEntered((_, _) => { })));
-        Assert.True(_port.Focusable[label]);
+        Assert.False(_port.Focusable[label]); // the tap went: restored, though the pointer stays
+        _port.Focusable[label] = true;
+        host.Render(VStack(Label("a")));
+        Assert.True(_port.Focusable[label]); // only the tap is MAUI's focusable recognizer: nothing else writes it
+    }
+
+    [Fact]
+    public void ATapOnAViewWithNoNative_WaitsForItsBirth_RecordsItsOwnFocusability_ThenAddsTheTap()
+    {
+        _port.WaitsForNativeBirth = true;
+        var tapped = 0;
+        var host = Controls().Render(VStack(Label("a").OnTap(() => tapped++)));
+        var label = First(host);
+        Assert.Empty(label.GestureRecognizers.OfType<TapGestureRecognizer>());
+        _port.Births[label](false); // the native is born, MAUI's manager set up with no tap: its own value
+        var tap = Assert.Single(label.GestureRecognizers.OfType<TapGestureRecognizer>());
+        tap.SendTapped(label);
+        Assert.Equal(1, tapped);
+        _port.Focusable[label] = true; // MAUI's tap made it focusable
         host.Render(VStack(Label("a")));
         Assert.False(_port.Focusable[label]);
+        Assert.Empty(label.GestureRecognizers.OfType<TapGestureRecognizer>());
+    }
+
+    [Fact]
+    public void ATapRemovedBeforeItsNativesBirth_DisposesItsWatcher_AndALateBirthRecordsNothing()
+    {
+        // S7: the record (and its watcher) is the tap's before the watcher is installed.
+        _port.WaitsForNativeBirth = true;
+        var host = Controls().Render(VStack(Label("a").OnTap(() => { })));
+        var label = First(host);
+        var born = _port.Births[label];
+        host.Render(VStack(Label("a")));
+        host.Scheduler.Drain();
+        Assert.False(_port.Births.ContainsKey(label)); // the watcher went with the tap
+        born(true); // a birth the disposed watcher would have reported
+        var state = Interaction.StateOf(label)!;
+        Assert.False(state.FocusableRecorded);
+        Assert.Null(state.FocusableFor);
+        Assert.Empty(label.GestureRecognizers.OfType<TapGestureRecognizer>());
+        Assert.False(_port.Focusable.ContainsKey(label)); // nothing written back for a tap that was never added
+    }
+
+    // ── Verification round 2 (S2, S3, S5, S6) ──────────────────────────────
+
+    private sealed class FakeNative;
+
+    [Theory]
+    [InlineData("its exit")]
+    [InlineData("the window's end")]
+    [InlineData("its terminal")]
+    public void ABusyTargetHoldsItsNative_ForADragItRefused_UntilThatDragsOwnEnd_AfterItsVisitEndedAndItWasUnmounted(string end)
+    {
+        // R1: A's visit is the one with callbacks; B, refused meanwhile, gets no visit but UIKit still calls MAUI's delegate
+        // for it, which reads the target's handler on B's exit. The target stays leased for B until B's own end.
+        _port.NativeEnds = true;
+        var show = true;
+        var calls = new List<string>();
+        Element Tree() => VStack(Label("a").OnDragStart(() => new Card("A")), Label("b").OnDragStart(() => new Card("B")),
+            show ? Label("t").OnDragOver(_ => calls.Add("over")).OnDrop(_ => calls.Add("drop")) : null);
+        var host = Controls().Render(Tree());
+        var stack = (VerticalStackLayout)host.RootView!;
+        var (a, b, target) = ((MauiLabel)stack[0], (MauiLabel)stack[1], (MauiLabel)stack[2]);
+        var handler = new StubViewHandler();
+        target.Handler = handler;
+        var startA = Start(a);
+        var startB = Start(b);
+        var drop = One<DropGestureRecognizer>(target);
+        var keyA = new NativeIdentity(new FakeNative(), 1);
+        var keyB = new NativeIdentity(new FakeNative(), 2);
+        (_port.VisitDropKey, _port.VisitDragKey) = (keyA, null);
+        drop.SendDragOver(new DragEventArgs(startA.Data));
+        (_port.VisitDropKey, _port.VisitDragKey) = (keyB, null);
+        var overB = new DragEventArgs(startB.Data);
+        drop.SendDragOver(overB);
+        drop.SendDragOver(new DragEventArgs(startB.Data)); // B again: one hold, however many updates
+        Assert.Equal(DataPackageOperation.None, overB.AcceptedOperation);
+        Assert.Equal(["over"], calls);
+        Assert.Equal(2, DragSessions.LeaseOf(target)?.Count);
+
+        drop.SendDragLeave(new DragEventArgs(startA.Data)); // A's visit ends
+        host.Scheduler.Drain();
+        Assert.Null(Interaction.StateOf(target)!.Visit);
+        show = false;
+        host.Render(Tree()); // the target unmounted while UIKit still has B over it
+        host.Scheduler.Drain();
+        Assert.Same(target, handler.VirtualView);
+        Assert.Equal(HandlerDisconnectPolicy.Manual, HandlerProperties.GetDisconnectPolicy(target));
+
+        switch (end)
+        {
+            case "its exit": drop.SendDragLeave(new DragEventArgs(startB.Data)); break;
+            case "the window's end": NativeDragEnds.End(keyB, null); break;
+            default: _port.EndKey = null; Complete(b); break;
+        }
+        Assert.Same(target, handler.VirtualView); // after the platform's dispatch
+        host.Scheduler.Drain();
+        Assert.Null(handler.VirtualView);
+        Assert.False(target.IsSet(HandlerProperties.DisconnectPolicyProperty));
+        Assert.Null(DragSessions.LeaseOf(target));
+        Assert.Empty(Interaction.StateOf(target)!.Holds ?? []);
+
+        // Idempotent: B's other ends after the release change nothing.
+        drop.SendDragLeave(new DragEventArgs(startB.Data));
+        NativeDragEnds.End(keyB, null);
+        host.Scheduler.Drain();
+        Assert.Null(DragSessions.LeaseOf(target));
+        Assert.Equal(["over"], calls);
+    }
+
+    [Fact]
+    public void ARefusedDragReEnteringBeforeItsHoldsCleanup_GetsAFreshHold_ThatLastsUntilItsNextExit()
+    {
+        // Final review: Over(A), Over(B), Leave(B), Over(B) before the queued cleanup runs. The exit retires that hold
+        // now; the cleanup releases that instance only, so B's re-entry holds the target again.
+        var show = true;
+        Element Tree() => VStack(Label("a").OnDragStart(() => new Card("A")), Label("b").OnDragStart(() => new Card("B")),
+            show ? Label("t").OnDrop(_ => { }) : null);
+        var host = Controls().Render(Tree());
+        var stack = (VerticalStackLayout)host.RootView!;
+        var (a, b, target) = ((MauiLabel)stack[0], (MauiLabel)stack[1], (MauiLabel)stack[2]);
+        var handler = new StubViewHandler();
+        target.Handler = handler;
+        var startA = Start(a);
+        var startB = Start(b);
+        var drop = One<DropGestureRecognizer>(target);
+        drop.SendDragOver(new DragEventArgs(startA.Data));
+        drop.SendDragOver(new DragEventArgs(startB.Data));
+        drop.SendDragLeave(new DragEventArgs(startB.Data));
+        drop.SendDragOver(new DragEventArgs(startB.Data)); // back over before the cleanup ran
+        host.Scheduler.Drain();
+        Assert.Equal(2, DragSessions.LeaseOf(target)?.Count); // A's visit and B's fresh hold
+        Assert.Single(Interaction.StateOf(target)!.Holds!);
+
+        drop.SendDragLeave(new DragEventArgs(startA.Data));
+        host.Scheduler.Drain();
+        show = false;
+        host.Render(Tree());
+        host.Scheduler.Drain();
+        Assert.Same(target, handler.VirtualView); // B hovers again: still held
+        Assert.Equal(HandlerDisconnectPolicy.Manual, HandlerProperties.GetDisconnectPolicy(target));
+        drop.SendDragLeave(new DragEventArgs(startB.Data));
+        host.Scheduler.Drain();
+        Assert.Null(handler.VirtualView);
+        Assert.Null(DragSessions.LeaseOf(target));
+    }
+
+    [Fact]
+    public void AVisitReEnteringBeforeItsReleaseRuns_IsHeldAgain_UntilItsNextExit()
+    {
+        // The same pattern for a visit: Leave(A), Over(A) before the deferred release; the release lets go of the ended
+        // visit's own hold, not the new visit's.
+        var show = true;
+        Element Tree() => VStack(Label("a").OnDragStart(() => new Card("A")), show ? Label("t").OnDrop(_ => { }) : null);
+        var host = Controls().Render(Tree());
+        var stack = (VerticalStackLayout)host.RootView!;
+        var (a, target) = ((MauiLabel)stack[0], (MauiLabel)stack[1]);
+        var handler = new StubViewHandler();
+        target.Handler = handler;
+        var startA = Start(a);
+        var drop = One<DropGestureRecognizer>(target);
+        drop.SendDragOver(new DragEventArgs(startA.Data));
+        drop.SendDragLeave(new DragEventArgs(startA.Data));
+        drop.SendDragOver(new DragEventArgs(startA.Data));
+        host.Scheduler.Drain();
+        Assert.NotNull(Interaction.StateOf(target)!.Visit);
+        Assert.Equal(1, DragSessions.LeaseOf(target)?.Count);
+        show = false;
+        host.Render(Tree());
+        host.Scheduler.Drain();
+        Assert.Same(target, handler.VirtualView);
+        drop.SendDragLeave(new DragEventArgs(startA.Data));
+        host.Scheduler.Drain();
+        Assert.Null(handler.VirtualView);
+        Assert.Null(DragSessions.LeaseOf(target));
+    }
+
+    [Fact]
+    public void ANativeIdentity_MatchesOnlyItsOwnObject_NotAnotherAtTheSameHandle_AndIsDroppedAtTheTerminal()
+    {
+        // S2: identities hold the native object and compare by it, never by the handle (which the platform reuses once
+        // the object is freed); a session's identity is let go at its terminal.
+        _port.NativeEnds = true;
+        var ended = new List<DragEndContext>();
+        var (host, source, _, _) = Leased(ended.Add);
+        var first = new FakeNative();
+        _port.StartKey = new NativeIdentity(first, 0x42);
+        Start(source);
+        var session = Assert.Single(DragSessions.Active);
+        _port.EndKey = new NativeIdentity(new FakeNative(), 0x42); // another object at the same address
+        DragSessions.OnDropCompleted(source, new DropCompletedEventArgs());
+        host.Scheduler.Drain();
+        Assert.Empty(ended);
+        Assert.False(session.Terminated);
+
+        var target = (MauiLabel)((VerticalStackLayout)host.RootView!)[1];
+        host.Render(VStack(VStack(Label("source").OnDragStart(() => new Card("x"), onEnd: ended.Add)), Label("other").OnDragOver(a => a.AcceptedOperation = DragOperations.None)));
+        (_port.VisitDropKey, _port.VisitDragKey) = (new NativeIdentity(new FakeNative(), 0x77), null);
+        var visitKey = (NativeIdentity)_port.VisitDropKey!;
+        One<DropGestureRecognizer>(target).SendDragOver(new DragEventArgs(new DataPackage { Text = "plain" }));
+        NativeDragEnds.End(new NativeIdentity(new FakeNative(), 0x77), null); // same handle, another object
+        host.Scheduler.Drain();
+        Assert.NotNull(Interaction.StateOf(target)!.Visit);
+        NativeDragEnds.End(new NativeIdentity(visitKey.Native, 0x77), null);
+        host.Scheduler.Drain();
+        Assert.Null(Interaction.StateOf(target)!.Visit);
+
+        _port.EndKey = new NativeIdentity(first, 0x42);
+        Complete(source);
+        host.Scheduler.Drain();
+        Assert.Single(ended);
+        Assert.Null(session.NativeKey);
+    }
+
+    [Fact]
+    public void AHandlerReplacedByTheSourcesOwnGetData_CancelsTheStart()
+    {
+        // S3: before the session is published the start is the native's too: the full owner, handler included.
+        var replace = false;
+        MauiLabel? source = null;
+        var host = Controls().Render(VStack(Label("s").OnDragStart(() =>
+        {
+            if (replace) source!.Handler = new StubViewHandler();
+            return new Card("x");
+        }), Label("other")));
+        source = First(host);
+        source.Handler = new StubViewHandler();
+        var control = Start(source);
+        Assert.False(control.Cancel); // positive control: the same start, no replacement
+        Complete(source);
+        host.Scheduler.Drain();
+
+        replace = true;
+        var start = Start(source);
+        Assert.True(start.Cancel);
+        Assert.Empty(DragSessions.Active);
+        Assert.Null(DragSessions.LeaseOf(source));
+        Assert.False(start.Data.Properties.ContainsKey(DragSessions.PackageKey));
+    }
+
+    [Fact]
+    public void AReactorSessionsVisit_EndsAtTheWindowsEndOfItsDrag_WhileTheSessionRuns_AndLeavesItsList()
+    {
+        // S5: a Reactor-backed visit registers for the platform's end of its drag too, independently of its source; an
+        // ended visit (that end, or a leave) leaves the session's list.
+        _port.NativeEnds = true;
+        var host = Controls().Render(VStack(Label("s").OnDragStart(() => new Card("x")), Label("t").OnDrop(_ => { }), Label("u").OnDrop(_ => { })));
+        var stack = (VerticalStackLayout)host.RootView!;
+        var (source, t, u) = ((MauiLabel)stack[0], (MauiLabel)stack[1], (MauiLabel)stack[2]);
+        var start = Start(source);
+        var session = (DragSession)start.Data.Properties[DragSessions.PackageKey];
+        var key = new NativeIdentity(new FakeNative(), 1);
+        (_port.VisitDropKey, _port.VisitDragKey) = (key, null);
+        One<DropGestureRecognizer>(t).SendDragOver(new DragEventArgs(start.Data));
+        Assert.NotNull(DragSessions.LeaseOf(t));
+        NativeDragEnds.End(key, null);
+        host.Scheduler.Drain();
+        Assert.Null(Interaction.StateOf(t)!.Visit);
+        Assert.Null(DragSessions.LeaseOf(t));
+        Assert.DoesNotContain(Interaction.StateOf(t)!, session.Visited);
+        Assert.Same(session, Assert.Single(DragSessions.Active)); // the source's session is the platform's to end
+
+        One<DropGestureRecognizer>(u).SendDragOver(new DragEventArgs(start.Data));
+        Assert.Contains(Interaction.StateOf(u)!, session.Visited);
+        One<DropGestureRecognizer>(u).SendDragLeave(new DragEventArgs(start.Data));
+        Assert.Empty(session.Visited);
+    }
+
+    [Fact]
+    public void TheEndOfDragObserver_IsEnsuredOnTheViewsCurrentWindow_AtApply_AtTheStart_AndAtAVisit()
+    {
+        // S6, ensure on use: besides the attach hooks, every use names the window the view is in now.
+        _port.RecordEnsures = true;
+        var host = Controls().Render(VStack(Label("s").OnDragStart(() => new Card("x")), Label("t").OnDrop(_ => { })));
+        var stack = (VerticalStackLayout)host.RootView!;
+        var (source, target) = ((MauiLabel)stack[0], (MauiLabel)stack[1]);
+        Assert.Contains(source, _port.Ensured);
+        Assert.Contains(target, _port.Ensured);
+        _port.Ensured.Clear();
+        host.Render(VStack(Label("s").OnDragStart(() => new Card("x")), Label("t").OnDrop(_ => { })));
+        Assert.Contains(target, _port.Ensured); // an update applies it again
+        _port.Ensured.Clear();
+        var start = Start(source);
+        Assert.Contains(source, _port.Ensured);
+        Assert.DoesNotContain(target, _port.Ensured);
+        One<DropGestureRecognizer>(target).SendDragOver(new DragEventArgs(start.Data));
+        Assert.Contains(target, _port.Ensured);
     }
 }
 

@@ -206,7 +206,15 @@ internal static class Checks
                 && kinds.Contains(nameof(DragGestureRecognizer)) && kinds.Contains(nameof(DropGestureRecognizer)),
             "interaction: a pointer, a pan, a drag source and a drop target render a Controls view with MAUI's recognizers", string.Join(",", kinds));
         var native = Platform.Recognizers(view);
-        Ship.Check(native.Length > 0, "interaction: the platform attached them", native);
+        // Apple lists the native recognizers and interactions; Android has no public read of a view's touch and drag
+        // listeners, so the claim there is only that the native exists (the device fixtures drive real input).
+        var attached = OperatingSystem.IsIOS() || OperatingSystem.IsMacCatalyst()
+            ? native.Contains("UIPanGestureRecognizer", StringComparison.Ordinal) && native.Contains("UIDragInteraction", StringComparison.Ordinal)
+                && native.Contains("UIDropInteraction", StringComparison.Ordinal)
+            : native.Length > 0;
+        Ship.Check(attached, OperatingSystem.IsAndroid()
+            ? "interaction: the Controls view has a native (Android: its listeners have no public read)"
+            : "interaction: the platform attached the pan recognizer and the drag and drop interactions", native);
         _ = last;
         root.Unmount();
         host.Remove(holder);
