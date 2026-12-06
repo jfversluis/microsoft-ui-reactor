@@ -160,27 +160,32 @@ internal static class DesktopBench
 
         // ── The keyboard order: 200 entries reversed ────────────────────────
         {
+            // A Reactor page shown as the window's page (Reactor's page handler, real natives): the order is owned, its
+            // endpoints exist, and (Apple) the page hosts KA's decisions.
             var forward = true;
             Element Tree() => Page("order", VStack(2, [.. Enumerable.Range(0, 200).Select(i =>
                 (Element)Entry($"e{i}").WithKey($"e{i}").Height(30).TabIndex(forward ? i : 199 - i))]));
             Page? page = null;
+            var window = Application.Current!.Windows[0];
+            var shown = window.Page;
             var root = new ReactorRoot(MauiHandlers.CreateRegistry(), new MauiRenderScheduler(host.Dispatcher), native =>
             {
-                host.Clear();
-                if (native is Page p)
+                if (native is Page p && !ReferenceEquals(page, p))
                 {
                     page = p;
-                    host.Add(p.Handler is null ? new Label { Text = "order" } : new Label { Text = "order" });
+                    window.Page = p;
                 }
             });
             root.Render(Tree());
-            await Task.Delay(500);
+            await Task.Delay(1500);
             TabOrder.Flush();
             var writes = new List<int>();
             var recompute = new List<double>();
+            var decision = new List<double>();
+            var passThrough = new List<double>();
+            const int asks = 200;
             for (var iteration = 0; iteration < warmup + measured; iteration++)
             {
-                status.Text = $"desktop order {iteration + 1}/{warmup + measured}";
                 forward = !forward;
                 root.Render(Tree());
                 TabOrder.Writes = 0;
@@ -192,18 +197,41 @@ internal static class DesktopBench
                     writes.Add(TabOrder.Writes);
                     recompute.Add(clock.Elapsed.TotalMilliseconds);
                 }
+                // A Tab's decision (Apple's host): UIKit's proposal is the order's next, so the decision runs in full and
+                // passes without a move; the comparator is the same call shape returning true.
+                if (page is not null && TabOrder.OrderOf(page) is { Owned: true, Candidates.Count: > 1 } order)
+                {
+                    var candidates = order.Candidates;
+                    Func<FocusHeading, object, object, bool> pass = static (_, _, _) => true;
+                    foreach (var arm in Rotate(["decision", "pass"], iteration))
+                    {
+                        await BenchTiming.Quiesce();
+                        clock = Stopwatch.StartNew();
+                        for (var k = 0; k < asks; k++)
+                        {
+                            var from = candidates[k % (candidates.Count - 1)].Endpoint;
+                            var to = candidates[k % (candidates.Count - 1) + 1].Endpoint;
+                            _ = arm == "decision" ? TabOrder.ShouldUpdateFocus(page, FocusHeading.Next, from, to) : pass(FocusHeading.Next, from, to);
+                        }
+                        clock.Stop();
+                        if (iteration >= warmup) (arm == "decision" ? decision : passThrough).Add(clock.Elapsed.TotalMilliseconds * 1000 / asks);
+                    }
+                }
                 await Task.Delay(50);
             }
             var owned = page is not null && TabOrder.OrderOf(page) is { Owned: true };
             emit(Line("order", "reverse200", new
             {
                 owned,
+                hosted = page?.Handler is ReactorPageHandler,
                 candidates = page is not null ? TabOrder.OrderOf(page)?.Candidates.Count ?? 0 : 0,
                 writes = Median(writes.Select(w => (double)w)), bound = 200, passWrites = writes.All(w => w <= 200),
                 recomputeMs = Median(recompute),
+                decisionUs = Median(decision), passThroughUs = Median(passThrough),
             }));
+            window.Page = shown;
+            await Task.Delay(500);
             root.Unmount();
-            host.Clear();
         }
         emit("REACTOR_BENCH_DONE");
     }
