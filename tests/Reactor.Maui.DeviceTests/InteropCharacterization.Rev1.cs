@@ -253,7 +253,7 @@ public static partial class Fixtures
             if (DeviceInfo.Idiom == DeviceIdiom.Tablet && Environment.GetEnvironmentVariable("REACTOR_IOP_IPAD_WINDOWS") != "1")
                 throw new SkipException("the iPad simulator backgrounds the app on OpenWindow (revision 1's run); measured on the Mac");
 #else
-            throw new SkipException("Android opens no second window here");
+            if (OperatingSystem.IsAndroid()) throw new SkipException("Android opens no second window here");
 #endif
             lock (InteropScopedDisposable.Events) InteropScopedDisposable.Events.Clear();
             var host1 = new VerticalStackLayout { Children = { new CLabel { Text = "window one", AutomationId = "s2-one" } } };

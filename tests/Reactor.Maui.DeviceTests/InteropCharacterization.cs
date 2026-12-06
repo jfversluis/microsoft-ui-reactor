@@ -795,7 +795,7 @@ public static partial class Fixtures
                     $"Application.Handler.MauiContext.Services ({appHandler?.GetType().Name}): {Ids(appHandler)}; same as app {ReferenceEquals(app, appHandler)}\n" +
                     $"Window.Handler.MauiContext.Services ({window?.GetType().Name}): {Ids(window)}; same as app {ReferenceEquals(app, window)}\n" +
                     $"a view's Handler.MauiContext.Services ({view?.GetType().Name}): {Ids(view)}; same as window {ReferenceEquals(view, window)}";
-                return null;
+                return static () => { };
             });
             return Label("services").AutomationId("s1-label").Ref(label);
         }
