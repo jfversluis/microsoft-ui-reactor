@@ -191,6 +191,9 @@ case "$platform" in
     combo_re="${request}REACTOR-KEYCOMBO [0-9]{1,6} ([0-9]{1,3}( [0-9]{1,3}){1,3})\$"
     dnd_re="${request}REACTOR-DND [0-9]{1,6} ([0-9]{1,5}) ([0-9]{1,5}) ([0-9]{1,5}) ([0-9]{1,5}) ([0-9]{1,5})\$"
     mouse_re="${request}REACTOR-MOUSE [0-9]{1,6} (MOVE|DOWN|UP) ([0-9]{1,5}) ([0-9]{1,5})\$"
+    # Spec 906 §7 revision 2 (B2): an acknowledged input, performed synchronously and in order, then its id appended
+    # to the app's files/reactor-acks (run-as works for this debuggable app).
+    seq_re="${request}REACTOR-SEQ ([0-9]{1,6}) (TAP|HOLD|KEY|COMBO) ([0-9]{1,5})( [0-9]{1,5})?( [0-9]{1,5})?\$"
     motion_re="${request}REACTOR-ANIM-MOTION (off|on|lowpower-on|lowpower-off|[0-9]{1,2}(\.[0-9]{1,2})?)\$"
     # A decimal integer the regex already matched (an optional minus and digits), without octal surprises.
     int_of() { local v="$1" sign=1; [[ "$v" == -* ]] && { sign=-1; v="${v#-}"; }; echo $((sign * 10#$v)); }
@@ -253,6 +256,16 @@ case "$platform" in
         ( "${adb_cmd[@]}" shell uiautomator dump --compressed "$dump_path" > /dev/null 2>&1 \
           && "${adb_cmd[@]}" pull "$dump_path" "$out/a11y-$dump_id.xml" > /dev/null 2>&1; \
           "${adb_cmd[@]}" shell rm -f "$dump_path" > /dev/null 2>&1 ) &
+      elif [[ "$line" =~ $seq_re ]]; then
+        seq_id=$(int_of "${BASH_REMATCH[1]}"); seq_a=$(int_of "${BASH_REMATCH[3]}")
+        seq_b="${BASH_REMATCH[4]# }"; seq_c="${BASH_REMATCH[5]# }"
+        case "${BASH_REMATCH[2]}" in
+          TAP) "${adb_cmd[@]}" shell input tap "$seq_a" "$(int_of "$seq_b")" > /dev/null 2>&1 ;;
+          HOLD) "${adb_cmd[@]}" shell input swipe "$seq_a" "$(int_of "$seq_b")" "$seq_a" "$(int_of "$seq_b")" "$(int_of "$seq_c")" > /dev/null 2>&1 ;;
+          KEY) "${adb_cmd[@]}" shell input keyevent "$seq_a" > /dev/null 2>&1 ;;
+          COMBO) "${adb_cmd[@]}" shell input keycombination "$seq_a" "$(int_of "$seq_b")" > /dev/null 2>&1 ;;
+        esac
+        "${adb_cmd[@]}" shell run-as "$app_id" sh -c "'echo $seq_id >> files/reactor-acks'" > /dev/null 2>&1 || true
       elif [[ "$line" =~ $tap_re ]]; then
         "${adb_cmd[@]}" shell input tap "$(int_of "${BASH_REMATCH[1]}")" "$(int_of "${BASH_REMATCH[2]}")" > /dev/null 2>&1 &
       elif [[ "$line" =~ $hold_re ]]; then

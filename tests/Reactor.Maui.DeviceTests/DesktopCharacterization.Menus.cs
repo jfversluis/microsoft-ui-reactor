@@ -662,28 +662,33 @@ public static partial class Fixtures
     private sealed class ProtoContextMenu(List<string> events) : Foundation.NSObject, UIKit.IUIContextMenuInteractionDelegate
     {
         public List<string> Shown = [];
+        public string? Name;
+        public Func<string>? OnWillEnd;
 
         [Foundation.Export("contextMenuInteraction:willDisplayMenuForConfiguration:animator:")]
-        public void WillDisplay(UIKit.UIContextMenuInteraction interaction, UIKit.UIContextMenuConfiguration configuration, UIKit.IUIContextMenuInteractionAnimating? animator) =>
-            Shown.Add("shown");
+        public void WillDisplay(UIKit.UIContextMenuInteraction interaction, UIKit.UIContextMenuConfiguration configuration, UIKit.IUIContextMenuInteractionAnimating? animator)
+            { Shown.Add("shown"); if (Name is not null) events.Add($"{Name} menu willDisplay"); }
 
         [Foundation.Export("contextMenuInteraction:willEndForConfiguration:animator:")]
-        public void WillEnd(UIKit.UIContextMenuInteraction interaction, UIKit.UIContextMenuConfiguration configuration, UIKit.IUIContextMenuInteractionAnimating? animator) =>
-            Shown.Add("ended");
+        public void WillEnd(UIKit.UIContextMenuInteraction interaction, UIKit.UIContextMenuConfiguration configuration, UIKit.IUIContextMenuInteractionAnimating? animator)
+            { Shown.Add("ended"); if (Name is not null) events.Add($"{Name} menu willEnd{OnWillEnd?.Invoke()}"); animator?.AddCompletion(() => { if (Name is not null) events.Add($"{Name} menu ended (animation done)"); }); }
 
         public List<(string Title, string[]? Sub)> Records = [];
+        public UIKit.UIMenu? LastMenu;
         public int Epoch;
         public int Builds;
 
         public UIKit.UIContextMenuConfiguration? GetConfigurationForMenu(UIKit.UIContextMenuInteraction interaction, CoreGraphics.CGPoint location)
         {
             Builds++;
+            if (Name is not null) events.Add($"{Name} menu configuration asked");
             var built = Epoch;
             UIKit.UIMenuElement Action(string title) => UIKit.UIAction.Create(title, null, null, _ => events.Add(built == Epoch ? $"action {title}" : $"stale action {title} (epoch {built}, now {Epoch})"));
             var children = Records.Select(r => r.Sub is { } sub
                 ? (UIKit.UIMenuElement)UIKit.UIMenu.Create(r.Title, null, UIKit.UIMenuIdentifier.None, 0, sub.Select(Action).ToArray())
                 : Action(r.Title)).ToArray();
             var menu = UIKit.UIMenu.Create(string.Empty, null, UIKit.UIMenuIdentifier.None, 0, children);
+            LastMenu = menu;
             return UIKit.UIContextMenuConfiguration.Create(null, null, _ => menu);
         }
     }

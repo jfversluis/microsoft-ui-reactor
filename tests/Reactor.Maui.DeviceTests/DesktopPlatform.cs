@@ -852,6 +852,15 @@ public static class DesktopPlatform
         try
         {
             var root = builder.GetMenu("com.apple.menu.root");
+            LastBuiltCommands.Clear();
+            void Collect(UIKit.UIMenuElement e)
+            {
+                if (e is UIKit.UICommand command) LastBuiltCommands.Add(command);
+                else if (e is UIKit.UIMenu menu) foreach (var child in menu.Children) Collect(child);
+            }
+            if (root is not null)
+                foreach (var m in root.Children.OfType<UIKit.UIMenu>().Where(m => m.Title.StartsWith("Reactor", StringComparison.Ordinal)))
+                    Collect(m);
             LastBuiltMenu = root is null ? "no root menu" : string.Join("; ", root.Children.OfType<UIKit.UIMenu>()
                 .Where(m => m.Title is "File" || m.Title.StartsWith("Reactor", StringComparison.Ordinal) || m.Title.StartsWith("Second", StringComparison.Ordinal) || m.Title.StartsWith("Shell", StringComparison.Ordinal))
                 .Select(m => $"{m.Title} {{{string.Join(", ", m.Children.Select(DescribeMenuElement))}}}"));
@@ -870,6 +879,43 @@ public static class DesktopPlatform
         _ => e.Title,
     };
 #endif
+
+    /// <summary>I18: raised by every prototype host of a probe menu command, with the host's name and the command.</summary>
+    public static Action<string, object>? ProbeCommandFired { get; set; }
+
+    /// <summary>I18: the UICommands MAUI's last BuildMenu put under the menus Reactor reads (its own, retained).</summary>
+    public static List<object> LastBuiltCommands { get; } = [];
+
+    /// <summary>
+    /// Android (spec 906 §7 revision 2, B2): an input request the run script performs synchronously, in order, and then
+    /// acknowledges by appending its id to the app's files/reactor-acks (run-as). Returns once acknowledged (or false after
+    /// <paramref name="timeoutMs"/>). <paramref name="op"/>: TAP x y, HOLD x y ms, KEY code (screen pixels).
+    /// </summary>
+    public static async Task<bool> AndroidAcked(string op, int timeoutMs, params int[] args)
+    {
+#if ANDROID
+        var id = ++s_requests;
+        var file = System.IO.Path.Combine(Android.App.Application.Context.FilesDir!.AbsolutePath, "reactor-acks");
+        Console.WriteLine($"REACTOR-SEQ {id} {op} {string.Join(' ', args)}");
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        while (clock.ElapsedMilliseconds < timeoutMs)
+        {
+            try
+            {
+                if (System.IO.File.Exists(file) && System.IO.File.ReadAllLines(file).Any(l => l.Trim() == id.ToString(System.Globalization.CultureInfo.InvariantCulture))) return true;
+            }
+            catch (System.IO.IOException) { }
+            await Task.Delay(30);
+        }
+        return false;
+#else
+        await Task.CompletedTask;
+        return false;
+#endif
+    }
+
+    /// <summary>Screen pixels for a window point (Android), for <see cref="AndroidAcked"/>.</summary>
+    public static (int X, int Y) ScreenPoint(IView anyView, Point windowPoint) => HostPoint(anyView, windowPoint);
 
     /// <summary>Raised by the app delegate's <c>reactorDeviceTestKey:</c> when a prototype key command fires, with its input.</summary>
     public static Action<string>? KeyCommandFired { get; set; }

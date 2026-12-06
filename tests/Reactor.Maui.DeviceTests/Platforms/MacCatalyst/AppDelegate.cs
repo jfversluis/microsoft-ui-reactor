@@ -17,6 +17,11 @@ public class AppDelegate : MauiUIApplicationDelegate
 	}
 
 	// Spec 906 I9: the target of the characterization's prototype key commands (the app delegate ends the responder chain).
+	// Spec 906 I18: the prototype menu commands' own selector, at the end of the responder chain (a stand-in for a host
+	// Reactor would own); the command arrives with its token.
+	[Export("reactorProbeMenu:")]
+	public void ReactorProbeMenu(UIKit.UICommand command) => DesktopPlatform.ProbeCommandFired?.Invoke("app delegate", command);
+
 	[Export("reactorDeviceTestKey:")]
 	public void ReactorDeviceTestKey(UIKit.UIKeyCommand command) => DesktopPlatform.KeyCommandFired?.Invoke(command.Input ?? "");
 }

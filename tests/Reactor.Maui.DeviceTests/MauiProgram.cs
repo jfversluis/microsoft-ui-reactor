@@ -10,6 +10,8 @@ public static class MauiProgram
         var builder = MauiApp.CreateBuilder()
             .UseMauiApp<App>()
             .UseReactorDirectViews()
+            // Spec 906 §7 revision 2: the characterizations' registered prototypes (test-only).
+            .UseCharacterizationProbes()
             // Spec 905 (4d-1): registered fonts, with the aliases the look fixtures use.
             .ConfigureFonts(fonts =>
             {
