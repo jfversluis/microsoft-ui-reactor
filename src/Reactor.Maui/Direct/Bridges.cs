@@ -106,6 +106,28 @@ internal sealed class ReactorBridge : ControlsLayout, IVisualTreeElement
 
     protected override ILayoutManager CreateLayoutManager() => InertLayoutManager.Instance;
 
+    // N8 (spec 907 RP2): MAUI's DisconnectHandlers walks Element.GetVisualChildren, a Controls layout's logical children.
+    // It meets this bridge (no handler) and then the presented view's children, so the presented view itself was never
+    // disconnected while its children were; reconnected with the same context, MAUI reused its stale handler without
+    // SetVirtualView and reconnected none of them (iOS, Mac Catalyst). When the parent's handler is disconnected, the
+    // presented view's tree is disconnected with it, by the same walk (HandlerDisconnectPolicy.Manual still honored).
+    private ControlsElement? _watchedParent;
+
+    protected override void OnParentSet()
+    {
+        base.OnParentSet();
+        if (ReferenceEquals(_watchedParent, Parent)) return;
+        if (_watchedParent is not null) _watchedParent.HandlerChanging -= OnParentHandlerChanging;
+        _watchedParent = Parent;
+        if (_watchedParent is not null) _watchedParent.HandlerChanging += OnParentHandlerChanging;
+    }
+
+    private void OnParentHandlerChanging(object? sender, HandlerChangingEventArgs e)
+    {
+        if (e.OldHandler is null || e.NewHandler is not null || Presented is not { Handler: not null } presented) return;
+        presented.DisconnectHandlers();
+    }
+
     protected override void OnHandlerChanging(HandlerChangingEventArgs args)
     {
         if (args.NewHandler is not null)

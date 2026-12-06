@@ -19,6 +19,7 @@ public static partial class Fixtures
     [
         .. new[] { "controls", "direct" }.Select(v => new Fixture($"Release_CachedDescriptor_Covered [{v}]", c => ReleaseCachedCovered(c, v), 120)),
         .. new[] { "controls", "direct" }.Select(v => new Fixture($"Release_CachedDescriptor_OffWindowRoot [{v}]", c => ReleaseCachedOffWindow(c, v), 120)),
+        .. new[] { "controls", "direct" }.Select(v => new Fixture($"N8_Recovery [{v}]", c => N8Recovery(c, v), 120)),
     ];
 
     /// <summary>A public descriptor whose <c>create</c> returns the view it is given: the releasing shape that exists today (N7).</summary>
@@ -152,6 +153,55 @@ public static partial class Fixtures
         finally
         {
             nested.Unmount();
+        }
+    }
+
+    /// <summary>
+    /// Spec 907 RP2, N8: a <c>ReactorPage</c> replaced as the window's page (MAUI disconnects its tree) and shown again. The
+    /// tree's direct label is back on screen (a platform view in the window with a non-empty frame), and a later removal
+    /// of a child raises nothing and disconnects it once. Positive control: the plain-MAUI replacement page showed.
+    /// </summary>
+    private static async Task N8Recovery(FixtureContext c, string variant)
+    {
+        var probe = new DisconnectProbe("removed");
+        var errors = new List<Exception>();
+        Element Tree(bool withProbe) => VStack(8,
+            Label("n8").AutomationId("n8r-top"),
+            withProbe ? new CachedDescriptorElement(probe) { Key = "p" } : null,
+            Label("sibling").AutomationId("n8r-sibling"));
+        var page = new ReactorPage(Tree(true), CachedRegistry(variant));
+        page.UnhandledException += errors.Add;
+        try
+        {
+            c.Pages.Set(page);
+            await Loaded<IView>(c, "n8r-sibling");
+            await c.WaitFor(() => probe.Handler is not null, "the probe to connect");
+
+            var elsewhere = new ContentPage { Content = new CLabel { Text = "elsewhere", AutomationId = "n8r-elsewhere" } };
+            c.Pages.Set(elsewhere);
+            await c.WaitFor(() => elsewhere.IsLoaded && page.Handler is null, "the replacement page to show and the ReactorPage to be disconnected");
+
+            c.Pages.Set(page);
+            var sibling = await Loaded<IView>(c, "n8r-sibling");
+            await c.WaitFor(() => Platform.WindowFrame(sibling) is { Width: > 0, Height: > 0 }, "the sibling to be laid out again");
+            var frame = Platform.WindowFrame(sibling);
+            Check(frame.Y >= 0 && frame.X >= 0, $"the sibling is in the window ({frame})");
+            await c.WaitFor(() => probe.Handler is not null, "the probe to reconnect");
+
+            var before = probe.Disconnects;
+            Exception? thrown = null;
+            try { page.Render(Tree(false)); }
+            catch (Exception ex) { thrown = ex; }
+            await c.WaitFor(() => probe.Handler is null, "the removed probe to be disconnected");
+            await c.Settle(400);
+            Check(thrown is null, $"the removal raised nothing: {thrown}");
+            Check(errors.Count == 0 && c.UnhandledErrors.Count == 0,
+                $"no unhandled errors: {string.Join(" | ", errors.Concat(c.UnhandledErrors).Select(e => e.Message))}");
+            Equal(before + 1, probe.Disconnects, "disconnects of the removed probe by its removal");
+        }
+        finally
+        {
+            page.Unmount();
         }
     }
 }
