@@ -1,4 +1,4 @@
-# Phase 4c-3a gate: shapes, gradient brushes, ContentView, image source equality, property census (spec 070 §4)
+# Phase 4c-3a gate: shapes, gradient brushes, ContentView, image source equality, property census (spec 904 §4)
 
 This phase adds the visual elements the ports draw with: shapes (WeatherTwentyOne uses `Ellipse`),
 gradient brushes, `ContentView`, and image sources that don't reload when an equal one is rendered
@@ -6,7 +6,7 @@ again. It also lands a property census that 4c-3b will use for the audit. PR #18
 
 ## What changed
 
-- **Design (spec 070 §4).** Reviewed by both model families before code. The review:
+- **Design (spec 904 §4).** Reviewed by both model families before code. The review:
   - split 4c-3 into 4c-3a and 4c-3b (the 🧪 rows and the ✅ audit);
   - made gradient equality exact (MAUI's tolerant stop comparison drifts over small changes);
   - made collections and brushes values;
@@ -48,7 +48,7 @@ again. It also lands a property census that 4c-3b will use for the audit. PR #18
   `buildTransitive` props instead of copying them, so the shipped file is compiled. It adds
   `PenLineCap`, `PenLineJoin` and `FillRule` aliases. Importing the shapes namespace would also bring
   in MAUI's `Path` and `Rectangle`, so the props uses aliases instead.
-- **Docs:** spec 070 §4 with its as-built record and deviations (§4.13), spec 068 rows, spec 065, the
+- **Docs:** spec 904 §4 with its as-built record and deviations (§4.13), spec 902 rows, spec 900, the
   README (snippets compiled by tests), and the CHANGELOG.
 
 ## Tests

@@ -1,5 +1,5 @@
 // Reactor.ApiIndex — builds the text of skills/reactor.api.txt by reflecting over
-// the built Reactor.dll and optional Reactor.Advanced.dll. The output is a flat, alphabetized signatures index meant
+// the built Microsoft.UI.Reactor.dll and optional Microsoft.UI.Reactor.Advanced.dll. The output is a flat, alphabetized signatures index meant
 // to be loaded by AI agents in lieu of grepping src/Reactor/**/*.cs to verify a
 // factory, modifier, hook, or public-type member signature. One line per symbol;
 // no prose.
@@ -26,7 +26,7 @@ namespace Microsoft.UI.Reactor.ApiIndex;
 public static class ApiIndexGenerator
 {
     // Every entry point below reflects over the whole public surface of the built
-    // Reactor.dll and Reactor.Advanced.dll (GetExportedTypes / GetMembers / GetType-by-name)
+    // Microsoft.UI.Reactor.dll and Microsoft.UI.Reactor.Advanced.dll (GetExportedTypes / GetMembers / GetType-by-name)
     // to emit reactor.api.txt.
     // The tool's entire purpose is to enumerate exactly what the trimmer would remove, so it is
     // inherently trim-unsafe: under trimming the metadata it reads gets pruned. It is a
@@ -38,7 +38,7 @@ public static class ApiIndexGenerator
     // discovery + reflection-invoke only — no runtime codegen — as the successful rooted AOT
     // publish confirms.)
     const string ReflectionJustification =
-        "Reflects over the entire public surface of the built Reactor.dll and Reactor.Advanced.dll to emit reactor.api.txt; " +
+        "Reflects over the entire public surface of the built Microsoft.UI.Reactor.dll and Microsoft.UI.Reactor.Advanced.dll to emit reactor.api.txt; " +
         "enumerates exactly what the trimmer would remove. Build-time-only generator — not AOT-published except via the opt-in ReactorApiAot proof.";
 
     // Single source of truth for the index text. Program.cs (the apphost) and the
@@ -78,8 +78,8 @@ public static class ApiIndexGenerator
         EmitReferenceBuilders(asm, sb);
         EmitHooks(asm, sb);
         EmitTheme(asm, sb);
-        // Types that moved into the framework-neutral core (spec 067) are still part of the
-        // framework's surface: Reactor.dll forwards them and every app gets the core with it.
+        // Types that moved into the framework-neutral core (spec 901) are still part of the
+        // framework's surface: Microsoft.UI.Reactor.dll forwards them and every app gets the core with it.
         var neutralCore = FindNeutralCore(asm);
         EmitEnums(asm, sb, neutralCore: neutralCore);
         EmitPublicTypes(asm, sb, neutralCore: neutralCore);
@@ -200,7 +200,7 @@ public static class ApiIndexGenerator
             .Where(m => m.IsDefined(typeof(global::System.Runtime.CompilerServices.ExtensionAttribute), false))
             .Where(IsHookExtension)
             // Same name gate as the instance hooks: WinUI's pickers are RenderContext extension
-            // members too (spec 067) but are not hooks — they run from event handlers, not Render.
+            // members too (spec 901) but are not hooks — they run from event handlers, not Render.
             .Where(m => m.Name.StartsWith("Use", StringComparison.Ordinal))
             .Where(m => !IsObsolete(m))
             .Select(FormatMethod);
@@ -346,7 +346,7 @@ public static class ApiIndexGenerator
             Section(lines);
 
             // Properties (instance + static), excluding indexers. Properties a type inherits
-            // directly from the framework-neutral core (spec 067; e.g. Element.Key, declared on
+            // directly from the framework-neutral core (spec 901; e.g. Element.Key, declared on
             // ReactorElement) are listed on it: that is where an author meets them, and the core
             // assembly is not indexed on its own.
             var props = DeclaringTypesForProperties(t)
@@ -374,7 +374,7 @@ public static class ApiIndexGenerator
                 .Where(m => !IsObsolete(m))
                 .Select(FormatMethod)
                 // C# 14 extension-block members are called like the receiver's own members
-                // (`ctx.UseWindow()`), so they are listed on it too (spec 067: WinUI's hooks
+                // (`ctx.UseWindow()`), so they are listed on it too (spec 901: WinUI's hooks
                 // on the core's RenderContext).
                 .Concat(extensionMembers.TryGetValue(t, out var ext) ? ext : []);
             Section(methods);

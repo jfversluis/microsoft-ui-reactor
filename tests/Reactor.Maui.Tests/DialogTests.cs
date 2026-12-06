@@ -818,7 +818,7 @@ public class DialogTests
         Assert.Equal(["Delete A?:True"], closed);
     }
 
-    // ── The dialog theory (spec 070 §4.16.2, group D) ───────────────────────
+    // ── The dialog theory (spec 904 §4.16.2, group D) ───────────────────────
 
     public enum DialogKind { Alert, ActionSheet, Prompt }
 

@@ -28,8 +28,27 @@ internal interface IChildList<TNative> where TNative : class
     }
 }
 
+internal static class ChildListExtensions
+{
+    /// <summary>
+    /// Puts <paramref name="newControl"/> in the slot <paramref name="oldControl"/> held at
+    /// <paramref name="index"/>, after <paramref name="oldControl"/> was unmounted. An unmount
+    /// can detach the control itself (Win2D's <c>RemoveFromVisualTree</c> does), and replacing
+    /// by index would then remove the next sibling, or throw when it was last, so this inserts
+    /// into the gap instead.
+    /// </summary>
+    internal static void ReplaceUnmounted<TNative>(this IChildList<TNative> children, int index, TNative oldControl, TNative newControl)
+        where TNative : class
+    {
+        if (index < children.Count && ReferenceEquals(children.Get(index), oldControl))
+            children.Replace(index, newControl);
+        else
+            children.Insert(index, newControl);
+    }
+}
+
 /// <summary>
-/// Everything the framework-neutral child reconciler (spec 067) needs from a renderer: mounting,
+/// Everything the framework-neutral child reconciler (spec 901) needs from a renderer: mounting,
 /// updating and unmounting children, and the renderer's skip, transition and animation policy.
 /// Implemented by a <c>struct</c> and passed through a generic constraint, so the JIT specializes
 /// the reconciler for each renderer and these calls are direct, not interface dispatch.
@@ -49,8 +68,10 @@ internal interface IChildReconcileHost<TElement, TNative> : IDirtyPathProbe<TNat
     /// Updates <paramref name="control"/> from <paramref name="oldElement"/> to
     /// <paramref name="newElement"/>. Returns a replacement control when the update had to remount,
     /// with <paramref name="unmountedByUpdate"/> telling whether the old control was already unmounted.
+    /// <paramref name="childIndex"/> is the child's index in the new child list (WinUI staggers an
+    /// update's implicit transitions by it).
     /// </summary>
-    TNative? UpdateChildTracked(TElement oldElement, TElement newElement, TNative control, Action requestRerender, out bool unmountedByUpdate);
+    TNative? UpdateChildTracked(TElement oldElement, TElement newElement, TNative control, Action requestRerender, out bool unmountedByUpdate, int childIndex);
 
     void UnmountChild(TNative control);
 

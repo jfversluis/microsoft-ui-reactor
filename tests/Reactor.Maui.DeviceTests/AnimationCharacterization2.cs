@@ -12,7 +12,7 @@ using MColors = Microsoft.Maui.Graphics.Colors;
 
 namespace Reactor.Maui.DeviceTests;
 
-// Spec 071 §3.1 (4d-2), continued: ghosts (C8), removals (C9), cells (C10), a theme switch mid-tween (C13) and geometry (C16).
+// Spec 905 §3.1 (4d-2), continued: ghosts (C8), removals (C9), cells (C10), a theme switch mid-tween (C13) and geometry (C16).
 public static partial class Fixtures
 {
     private static IEnumerable<Fixture> AnimationCharacterizationFixtures2() =>
@@ -118,7 +118,7 @@ public static partial class Fixtures
         if (variant != "native") c.Unmount();
     }
 
-    /// <summary>Whether assistive technology can reach a view, from the in-process proxies (spec 071 §3.1).</summary>
+    /// <summary>Whether assistive technology can reach a view, from the in-process proxies (spec 905 §3.1).</summary>
     private static string AnimExposed(IView view)
     {
 #if IOS || MACCATALYST
@@ -155,7 +155,7 @@ public static partial class Fixtures
 
     private static readonly PropertyInfo DirectInputTransparent = typeof(DirectView).GetProperty(nameof(DirectView.InputTransparent))!;
 
-    /// <summary>Makes a ghost input-transparent the way spec 071 §3.4.5 E9 proposes, for each kind of view.</summary>
+    /// <summary>Makes a ghost input-transparent the way spec 905 §3.4.5 E9 proposes, for each kind of view.</summary>
     private static string AnimIsolateInput(IView ghost)
     {
         switch (ghost)

@@ -4,7 +4,7 @@ using Microsoft.UI.Reactor.Navigation;
 namespace Microsoft.UI.Reactor.Core;
 
 /// <summary>
-/// The navigation lifecycle hook's state and registration, shared by every renderer (spec 069
+/// The navigation lifecycle hook's state and registration, shared by every renderer (spec 903
 /// §2.3). Each renderer exposes the public <c>UseNavigationLifecycle</c> hook over
 /// <see cref="Use"/>, and its navigation host finds the active page's callbacks with
 /// <c>GetNavigationLifecycleHook</c>.

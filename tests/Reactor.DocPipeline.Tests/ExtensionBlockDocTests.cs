@@ -4,7 +4,7 @@ using Xunit;
 namespace Microsoft.UI.Reactor.Cli.Docs.Tests;
 
 /// <summary>
-/// Spec 067 moved WinUI's hooks into C# 14 extension blocks on the core's RenderContext. The
+/// Spec 901 moved WinUI's hooks into C# 14 extension blocks on the core's RenderContext. The
 /// compiler documents those members on a generated grouping type; the reference pages must keep
 /// them at their RenderContext crefs.
 /// </summary>

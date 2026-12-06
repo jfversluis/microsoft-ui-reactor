@@ -16,7 +16,7 @@ public readonly record struct Rgba(double R, double G, double B, double A)
 }
 
 /// <summary>
-/// A view's rendered pixels (spec 070 §4.10): iOS and Mac Catalyst draw the view hierarchy into an
+/// A view's rendered pixels (spec 904 §4.10): iOS and Mac Catalyst draw the view hierarchy into an
 /// sRGB bitmap; Android draws the view into a bitmap. Samples are taken at normalized coordinates,
 /// so the same oracle works at every density.
 /// </summary>

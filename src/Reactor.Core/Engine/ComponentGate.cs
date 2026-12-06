@@ -23,7 +23,7 @@ internal readonly struct ComponentGateResult(bool gated, bool skip, ComponentGat
 }
 
 /// <summary>
-/// Decides whether a component re-renders when its parent does (spec 067 §11.2): class components
+/// Decides whether a component re-renders when its parent does (spec 901 §11.2): class components
 /// through <c>ShouldUpdate</c>, memo components through their dependencies, both declining the skip
 /// when a context value they read changed. Function components have no gate. The caller handles the
 /// bypasses (the component's own state change, a forced render).

@@ -1,6 +1,6 @@
 <Project>
   <!--
-    NuGet metadata shared by Microsoft.UI.Reactor.Core and Microsoft.UI.Reactor.Maui (spec 065).
+    NuGet metadata shared by Microsoft.UI.Reactor.Core and Microsoft.UI.Reactor.Maui (spec 900).
     Version is supplied by the release workflow (-p:Version=...); the default is for local packs.
   -->
   <PropertyGroup>

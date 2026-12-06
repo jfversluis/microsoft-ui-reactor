@@ -10,10 +10,10 @@ using UIModalPresentationStyle = Microsoft.Maui.Controls.PlatformConfiguration.i
 
 namespace Microsoft.UI.Reactor.Maui.Tests;
 
-/// <summary>4c-3c's census claims (spec 070 §4.16): pages, navigation, Shell, dialogs, collections and swipe.</summary>
+/// <summary>4c-3c's census claims (spec 904 §4.16): pages, navigation, Shell, dialogs, collections and swipe.</summary>
 public static partial class MatrixCases
 {
-    // ── Pages and navigation (spec 070 §4.16.2, group M) ────────────────────
+    // ── Pages and navigation (spec 904 §4.16.2, group M) ────────────────────
 
     private static PageElement APage() => Page("P", null);
 
@@ -30,7 +30,7 @@ public static partial class MatrixCases
             v => ((MauiPage)v).BackgroundColor, VisualElement.BackgroundColorProperty);
         yield return Case(APage, nameof(PageElement.Padding), static (p, v) => p with { Padding = v }, static () => new Thickness(4), static () => new Thickness(1, 2, 3, 4),
             v => ((MauiPage)v).Padding, MauiPage.PaddingProperty, expect: static v => v);
-        // Spec 071 §4.4.1 FD5: the page's direction.
+        // Spec 905 §4.4.1 FD5: the page's direction.
         yield return Case(APage, nameof(PageElement.FlowDirection), static (p, v) => p with { FlowDirection = v }, static () => FlowDirection.RightToLeft, static () => FlowDirection.LeftToRight,
             v => ((MauiPage)v).FlowDirection, VisualElement.FlowDirectionProperty, expect: static v => v);
         yield return Case(APage, nameof(PageElement.Icon), static (p, v) => p with { Icon = v }, static () => Glyph("A"), static () => Glyph("B"),
@@ -57,7 +57,7 @@ public static partial class MatrixCases
         yield return Case(APage(), nameof(PageElement.SearchHandler), p => p with { SearchHandler = searchA }, p => p with { SearchHandler = searchB }, null,
             v => MauiShell.GetSearchHandler((MauiPage)v), searchA, searchB, MauiShell.SearchHandlerProperty, ReferenceEquals);
 
-        // The handler replaces the whole behavior object (spec 070 §4.16.2): the writes counted are the
+        // The handler replaces the whole behavior object (spec 904 §4.16.2): the writes counted are the
         // replacements of the page's attached property, and each read is of the object current then.
         yield return Case(APage, nameof(PageElement.BackButtonBehavior), static (p, v) => p with { BackButtonBehavior = v },
             static () => new ShellBackButton(Text: "a"), static () => new ShellBackButton(IsEnabled: false),
@@ -98,7 +98,7 @@ public static partial class MatrixCases
             v => ((TabbedPage)v).UnselectedTabColor, TabbedPage.UnselectedTabColorProperty);
     }
 
-    // ── Shell (spec 070 §4.16.2, group M) ──────────────────────────────────
+    // ── Shell (spec 904 §4.16.2, group M) ──────────────────────────────────
 
     private static ShellElement AShell(Element? first = null, Element? second = null) =>
         Shell(null, null, first ?? FlyoutItem(null, ShellTab("a", null, Page("A", null))), second);
@@ -112,7 +112,7 @@ public static partial class MatrixCases
         // Through the presentation policy: no flyout presentation is declared, so nothing else is written.
         yield return Case(Root, nameof(ShellElement.FlyoutBehavior), static (s, v) => s with { FlyoutBehavior = v }, static () => FlyoutBehavior.Locked, static () => FlyoutBehavior.Disabled,
             v => ((MauiShell)v).FlyoutBehavior, MauiShell.FlyoutBehaviorProperty, expect: static v => v);
-        // Spec 071 §4.4.1 FD5: the Shell's direction (its chrome mirrors with it).
+        // Spec 905 §4.4.1 FD5: the Shell's direction (its chrome mirrors with it).
         yield return Case(Root, nameof(ShellElement.FlowDirection), static (s, v) => s with { FlowDirection = v }, static () => FlowDirection.RightToLeft, static () => FlowDirection.LeftToRight,
             v => ((MauiShell)v).FlowDirection, VisualElement.FlowDirectionProperty, expect: static v => v);
 
@@ -178,7 +178,7 @@ public static partial class MatrixCases
             with { ElementType = typeof(ShellMenuItemElement), Target = MenuItemOf, Fresh = static _ => new MenuItem(), Cleared = static () => "m" };
     }
 
-    // ── Swipe and collections (spec 070 §4.16.2, group M) ───────────────────
+    // ── Swipe and collections (spec 904 §4.16.2, group M) ───────────────────
 
     private static IEnumerable<PropertyCase> SwipeAndCollectionCases()
     {
@@ -208,7 +208,7 @@ public static partial class MatrixCases
             var other => other?.GetType().Name ?? "none",
         };
         // The layout values replace ItemsLayout (one write each) and are non-nullable: their clear is
-        // the element's default (spec 070 §4.15 deviation 2).
+        // the element's default (spec 904 §4.15 deviation 2).
         yield return Case(List, nameof(CollectionViewElement.Arrangement), static (c, v) => c with { Arrangement = v },
             static () => ItemsArrangement.HorizontalList, static () => ItemsArrangement.VerticalGrid, LayoutOf, StructuredItemsView.ItemsLayoutProperty,
             expect: static v => v == ItemsArrangement.HorizontalList ? "list Horizontal 0" : "grid Vertical 1 0", clears: false)
@@ -297,7 +297,7 @@ public static partial class MatrixCases
 
     private static IEnumerable<CoveredClaim> PageCovered()
     {
-        const string Spec = "(spec 070 §4.17)";
+        const string Spec = "(spec 904 §4.17)";
         static CoveredClaim C(Type type, string property, Type test, string method, string facets, string mutants) => new(type, property, test, method, facets, mutants);
 
         // Pages (A, E, S)
@@ -357,7 +357,7 @@ public static partial class MatrixCases
             "the current callback; nothing after unmount (the switch witnessed natively); both registries. Also UserSwitch_IsReportedOnce_FromNavigated_AndKeptWhenAccepted",
             $"the report from the mount-time element (K1): red {Spec}");
         yield return C(typeof(CollectionViewElement), nameof(CollectionViewElement.SelectedKey), typeof(CollectionSelectionTests), nameof(CollectionSelectionTests.TheSelection_FollowsTheMode_ReachesTheCurrentCallback_AndNothingAfterUnmount),
-            "with both keys declared, Single writes SelectedKey; a mode change back to Single writes it, unreported; both registries. Also ControlTests.Selection_IsControlledByKey and the verification tests (spec 070 §3.4)",
+            "with both keys declared, Single writes SelectedKey; a mode change back to Single writes it, unreported; both registries. Also ControlTests.Selection_IsControlledByKey and the verification tests (spec 904 §3.4)",
             $"the echo check dropped (K3): red {Spec}");
         yield return C(typeof(CollectionViewElement), nameof(CollectionViewElement.SelectedKeys), typeof(CollectionSelectionTests), nameof(CollectionSelectionTests.TheSelection_FollowsTheMode_ReachesTheCurrentCallback_AndNothingAfterUnmount),
             "Multiple writes SelectedKeys (a mode change with a selection, unreported); the user's change reported and, refused, restored; both registries. Also MultipleSelection_DeclaredInAnotherOrder_WritesNothing",

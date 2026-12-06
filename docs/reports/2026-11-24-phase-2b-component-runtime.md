@@ -1,10 +1,10 @@
-# Phase 2b gate: the component runtime in the shared core (spec 067)
+# Phase 2b gate: the component runtime in the shared core (spec 901)
 
 Phase 2b moves what makes a component a component into `Microsoft.UI.Reactor.Core`: the element
 contracts, the component node, the skip gate, the render kernel and the re-render re-entrancy
 bound. After this phase, WinUI renders, skips, retries and recovers class, function and memo
 components through core code that a MAUI renderer can call. Results are measured on PR #4 of the
-fork, against the phase 2a gate (`2026-11-24-phase-2a-foundations.md`). Design and steps: spec 067
+fork, against the phase 2a gate (`2026-11-24-phase-2a-foundations.md`). Design and steps: spec 901
 §11.
 
 ## Scope change

@@ -3,7 +3,7 @@ namespace Microsoft.UI.Reactor.Maui.Handlers;
 
 /// <summary>
 /// The UIKit collection view under a MAUI items view, and the barrier behind its pending batch updates;
-/// shared by the selection verifier (spec 070 §3.4) and the carousel port (§5.4).
+/// shared by the selection verifier (spec 904 §3.4) and the carousel port (§5.4).
 /// </summary>
 internal static class UIKitCollections
 {

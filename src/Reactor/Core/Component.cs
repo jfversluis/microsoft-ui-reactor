@@ -6,7 +6,7 @@ namespace Microsoft.UI.Reactor.Core;
 /// Base class for stateful components (like React class components, but using hooks).
 /// Components hold a RenderContext that tracks their hook state across re-renders. The shared
 /// hooks (<c>UseState</c>, <c>UseEffect</c>, …) come from <see cref="ReactorComponent"/>, the
-/// framework-neutral base (spec 067); this class adds WinUI's.
+/// framework-neutral base (spec 901); this class adds WinUI's.
 /// </summary>
 public abstract class Component : ReactorComponent
 {
@@ -17,7 +17,7 @@ public abstract class Component : ReactorComponent
     public abstract override Element Render();
 
     // ── WinUI hook convenience methods (delegate to Context) ───────
-    // The shared hooks (UseState, UseEffect, …) are declared on ReactorComponent (spec 067).
+    // The shared hooks (UseState, UseEffect, …) are declared on ReactorComponent (spec 901).
 
     protected (double Width, double Height) UseWindowSize(Microsoft.UI.Xaml.Window window)
         => Context.UseWindowSize(window);

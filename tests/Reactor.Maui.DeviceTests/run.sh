@@ -21,7 +21,7 @@
 # by host-gestures.py (XCUITest's source). When a fixture logged HOST-TREE lines, host-tree-check.py checks the dumps
 # after the run, and a failing check fails the run.
 # On Android, a fixture that logs REACTOR-KEY-BACK gets a real back key (adb shell input keyevent 4):
-# an app can't inject key events into itself. The desktop-interaction characterization (spec 072) also logs
+# an app can't inject key events into itself. The desktop-interaction characterization (spec 906) also logs
 # REACTOR-TAP, -HOLD, -KEY, -KEYCOMBO, -DND and -MOUSE, answered here with adb shell input (iOS: host-gestures.py).
 # The TAP report is written to artifacts/device-tests/<platform>.tap.
 set -euo pipefail
@@ -184,7 +184,7 @@ case "$platform" in
     appearance_re="${request}REACTOR-LOOK-TOGGLE-SYSTEM (dark|light)\$"
     to_front_re="${request}REACTOR-BRING-TO-FRONT\$"
     dump_re="${request}REACTOR-A11Y-DUMP ([0-9]{1,6})\$"
-    # Spec 072 (4e): keys, key combinations, drag and drop, mouse events, taps and holds from the shell (integers only).
+    # Spec 906 (4e): keys, key combinations, drag and drop, mouse events, taps and holds from the shell (integers only).
     tap_re="${request}REACTOR-TAP [0-9]{1,6} ([0-9]{1,5}) ([0-9]{1,5})\$"
     hold_re="${request}REACTOR-HOLD [0-9]{1,6} ([0-9]{1,5}) ([0-9]{1,5}) ([0-9]{1,5})\$"
     key_re="${request}REACTOR-KEY [0-9]{1,6} ([0-9]{1,3})\$"
@@ -296,7 +296,7 @@ case "$platform" in
 esac
 
 cat "$tap"
-# Host_Tree's dumps are checked here, on the host that wrote them (spec 071 §4.7).
+# Host_Tree's dumps are checked here, on the host that wrote them (spec 905 §4.7).
 host_tree_failed=""
 case "$platform" in
   ios|android)

@@ -415,7 +415,7 @@ public static partial class Fixtures
         await c.WaitFor(() => navigation.Navigation.NavigationStack.Count >= 2, "the first push");
         var depthAtUnmount = navigation.Navigation.NavigationStack.Count;
         // Keeps the navigation page in the window: replacing a window's page while a push is in
-        // flight crashes MAUI on Android ("NavigationManager cannot be null here"; spec 065 §7).
+        // flight crashes MAUI on Android ("NavigationManager cannot be null here"; spec 900 §7).
         c.Unmount(keepWindowPage: true);
         await c.Settle(3000);
         Console.WriteLine($"#   depth at unmount {depthAtUnmount}, after {navigation.Navigation.NavigationStack.Count}");

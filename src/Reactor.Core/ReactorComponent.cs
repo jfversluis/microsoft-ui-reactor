@@ -1,7 +1,7 @@
 namespace Microsoft.UI.Reactor.Core;
 
 /// <summary>
-/// The framework-neutral base of every stateful component (spec 067). A component holds a
+/// The framework-neutral base of every stateful component (spec 901). A component holds a
 /// <see cref="RenderContext"/> that tracks its hook state across re-renders. A renderer derives
 /// its own component base from it (WinUI's <c>Component</c>, whose <c>Render</c> returns its
 /// <c>Element</c>), adding that framework's hook shortcuts.

@@ -17,7 +17,7 @@ using MColors = Microsoft.Maui.Graphics.Colors;
 
 namespace Reactor.Maui.DeviceTests;
 
-// Spec 072 §2 (4e): characterizations of MAUI 11's desktop interaction (gesture recognizers on Controls and direct views,
+// Spec 906 §2 (4e): characterizations of MAUI 11's desktop interaction (gesture recognizers on Controls and direct views,
 // pointer, pinch, drag and drop, context menus, the menu bar, keyboard accelerators, tooltips, keyboard navigation, and
 // the data a pan carries), before 4e is designed. They log what they measure (I-rows) and assert only that each
 // instrument works. On demand: REACTOR_DEVICE_TEST_FILTER=Characterize_Desk. DesktopPlatform.cs holds the drivers.

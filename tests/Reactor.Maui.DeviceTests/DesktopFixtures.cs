@@ -12,7 +12,7 @@ using MElement = Microsoft.Maui.Controls.Element;
 
 namespace Reactor.Maui.DeviceTests;
 
-// Spec 072 §3.6 (4e-1), device: pointer, pinch, pan, drag and drop, owners and the lease through Reactor's modifiers, on
+// Spec 906 §3.6 (4e-1), device: pointer, pinch, pan, drag and drop, owners and the lease through Reactor's modifiers, on
 // both registries. Oracles come from the drivers' input (points, paths, factors) and the platform's frames, never from
 // the equations the renderer uses. Manual evidence (a Mac's real pointer, an iPad's hover) is printed PENDING-MANUAL and
 // never counts as a pass. Filter: REACTOR_DEVICE_TEST_FILTER=Interaction_.
@@ -229,7 +229,7 @@ public static partial class Fixtures
         {
             if (DeviceInfo.Platform == DevicePlatform.MacCatalyst)
             {
-                PendingManual("Interaction_Pinch_Values: a Mac trackpad pinch (spec 072 §6 question 3)");
+                PendingManual("Interaction_Pinch_Values: a Mac trackpad pinch (spec 906 §6 question 3)");
                 throw new SkipException("no pinch driver on Mac Catalyst");
             }
             if (!DesktopPlatform.HostInput) throw new SkipException("no host input driver (iOS: REACTOR_HOST_GESTURES=1)");

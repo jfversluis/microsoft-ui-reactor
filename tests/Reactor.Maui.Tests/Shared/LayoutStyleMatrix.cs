@@ -35,7 +35,7 @@ public sealed class MatrixSubFlexLayout : FlexLayout { }
 public sealed class MatrixSubAbsoluteLayout : AbsoluteLayout { }
 
 /// <summary>
-/// Spec 071 §2.1.12 (K1): the style matrix, 22 cases of MAUI's type-based style contracts on each of the five layout
+/// Spec 905 §2.1.12 (K1): the style matrix, 22 cases of MAUI's type-based style contracts on each of the five layout
 /// kinds Reactor creates. Stock MAUI layouts are the oracle; a candidate made through Reactor's registries must read the
 /// same in every case, and a plain subclass (the negative control) doesn't. Shared by the headless tests and the device
 /// fixture <c>Layouts_StyleMatrix</c>.

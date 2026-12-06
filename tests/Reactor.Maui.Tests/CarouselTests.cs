@@ -20,7 +20,7 @@ internal sealed class StubCarouselPort : ICarouselPort
     /// <summary>A ScrollTo lands at once (a jump), unless a test drives the motion itself.</summary>
     public bool AutoLand = true;
 
-    /// <summary>The platform says the port's last scroll is still on its way (spec 070 §5.4, M5).</summary>
+    /// <summary>The platform says the port's last scroll is still on its way (spec 904 §5.4, M5).</summary>
     public bool ScrollPending { get; set; }
 
     /// <summary>Scrolls through MAUI's <c>ItemsView.ScrollTo</c> as Android's port does, raising <c>ScrollToRequested</c>.</summary>
@@ -72,7 +72,7 @@ internal sealed class StubCarouselPort : ICarouselPort
     }
 }
 
-/// <summary>Spec 070 §5.4: the carousel's controlled position, with a stub platform.</summary>
+/// <summary>Spec 904 §5.4: the carousel's controlled position, with a stub platform.</summary>
 public class CarouselPositionTests
 {
     private sealed record AppProps(string[] Items, int Position, List<string> Log, bool Accept, Action<Harness> Expose);
@@ -713,7 +713,7 @@ public class CarouselPositionTests
         Assert.Equal("d", Cells.Text(cell));
     }
 
-    // ── Review of d7f8d28f: each probe a regression test (spec 070 §5.4's state machine) ──
+    // ── Review of d7f8d28f: each probe a regression test (spec 904 §5.4's state machine) ──
 
     private static string Keys(Harness h) => string.Join(",", h.View.Host.Items.Select(b => b.Key));
 
@@ -1447,7 +1447,7 @@ public class CarouselPositionTests
     }
 }
 
-/// <summary>Spec 070 §5.5: the indicator's controlled position is clamped to its count.</summary>
+/// <summary>Spec 904 §5.5: the indicator's controlled position is clamped to its count.</summary>
 public class IndicatorViewTests
 {
     [Fact]

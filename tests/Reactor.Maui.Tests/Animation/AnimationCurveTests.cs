@@ -3,7 +3,7 @@ using RAnim = Microsoft.UI.Reactor.Animation;
 
 namespace Microsoft.UI.Reactor.Maui.Tests.Animation;
 
-/// <summary>Spec 071 §3.7, headless: curves and springs (§3.4.9) against independent references.</summary>
+/// <summary>Spec 905 §3.7, headless: curves and springs (§3.4.9) against independent references.</summary>
 [Collection(nameof(AnimationState))]
 public sealed class AnimationCurveTests
 {

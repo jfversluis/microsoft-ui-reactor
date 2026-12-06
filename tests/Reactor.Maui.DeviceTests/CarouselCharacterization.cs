@@ -6,7 +6,7 @@ using MauiCarouselView = Microsoft.Maui.Controls.CarouselView;
 
 namespace Reactor.Maui.DeviceTests;
 
-// Spec 070 §5 (4c-4): characterizations of plain MAUI's CarouselView and IndicatorView before the
+// Spec 904 §5 (4c-4): characterizations of plain MAUI's CarouselView and IndicatorView before the
 // controlled-position design is fixed. They log what they measure and assert only that the measurement
 // ran. They are on demand (REACTOR_DEVICE_TEST_FILTER=Characterize_Carousel): long, and on the iPhone and
 // iPad simulators the drags are real XCUITest touches from host-gestures.py, which a run without it skips.
@@ -471,7 +471,7 @@ public static partial class CarouselPlatform
 #endif
 
     /// <summary>
-    /// Waits for a verified rest (spec 070 §5.9, review 8): two consecutive display frames with no motion
+    /// Waits for a verified rest (spec 904 §5.9, review 8): two consecutive display frames with no motion
     /// flag and an unchanged offset. Fails while the carousel still moves at the timeout.
     /// </summary>
     public static async Task WaitAtRest(MauiCarouselView carousel, int timeoutMs)

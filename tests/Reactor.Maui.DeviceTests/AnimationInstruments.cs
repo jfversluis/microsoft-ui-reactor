@@ -6,10 +6,10 @@ using Microsoft.UI.Reactor.Maui.Direct;
 
 namespace Reactor.Maui.DeviceTests;
 
-/// <summary>The four animation channels of spec 071 §3.4.1 rule D1 (translation is read on its X axis).</summary>
+/// <summary>The four animation channels of spec 905 §3.4.1 rule D1 (translation is read on its X axis).</summary>
 public enum AnimChannel { Opacity, TranslationX, Scale, Rotation }
 
-/// <summary>One display frame as the sampler saw it (spec 071 §3.1's frame sampler).</summary>
+/// <summary>One display frame as the sampler saw it (spec 905 §3.1's frame sampler).</summary>
 public readonly record struct AnimFrame(int Index, double TimestampMs, double WallMs, long Seq, double[] Values);
 
 /// <summary>One write by a driver: the ticker sequence it ran in, its linear time and the value written.</summary>
@@ -124,7 +124,7 @@ public static class AnimPlatform
 }
 
 /// <summary>
-/// Wraps MAUI's ticker callback (spec 071 §3.1's ticker probe and tick timer): counts fires, gives each a sequence
+/// Wraps MAUI's ticker callback (spec 905 §3.1's ticker probe and tick timer): counts fires, gives each a sequence
 /// number, times it, measures its allocations, and catches what escapes it (so C14 can record it without crashing).
 /// </summary>
 public sealed class TickerProbe : IDisposable
@@ -308,7 +308,7 @@ public sealed class AnimSampler : IDisposable
     }
 }
 
-/// <summary>An animatable that isn't a view: the token a driver animates a direct view under (spec 071 §3.4.1 D2).</summary>
+/// <summary>An animatable that isn't a view: the token a driver animates a direct view under (spec 905 §3.4.1 D2).</summary>
 public sealed class AnimToken : IAnimatable
 {
     public void BatchBegin() { }
@@ -316,7 +316,7 @@ public sealed class AnimToken : IAnimatable
 }
 
 /// <summary>
-/// The prototype driver of spec 071 §3.1: MAUI's Tweener with a linear easing, a guarded callback that evaluates its
+/// The prototype driver of spec 905 §3.1: MAUI's Tweener with a linear easing, a guarded callback that evaluates its
 /// own curve and writes the channel, counting its attempted writes.
 /// </summary>
 public sealed class ProtoDriver
@@ -422,7 +422,7 @@ public sealed class ProtoDriver
     }
 }
 
-/// <summary>A process-wide hook on the channel mappers of every view (spec 071 §3.1's mapper-invocation counter).</summary>
+/// <summary>A process-wide hook on the channel mappers of every view (spec 905 §3.1's mapper-invocation counter).</summary>
 public static class AnimMappers
 {
     private static bool s_hooked;
@@ -447,7 +447,7 @@ public static class AnimMappers
     }
 }
 
-/// <summary>A spring's step response r(t) for x'' + 2ζω₀x' + ω₀²x = ω₀² (spec 071 §3.4.9), for the device runs.</summary>
+/// <summary>A spring's step response r(t) for x'' + 2ζω₀x' + ω₀²x = ω₀² (spec 905 §3.4.9), for the device runs.</summary>
 public static class AnimSpring
 {
     public static double Response(double zeta, double period, double t)

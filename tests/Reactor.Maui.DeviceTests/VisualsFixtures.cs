@@ -7,7 +7,7 @@ using Shapes = Microsoft.Maui.Controls.Shapes;
 
 namespace Reactor.Maui.DeviceTests;
 
-// Spec 070 §4.10 (4c-3a): shapes, gradients, Border, ContentView and image sources on the platform.
+// Spec 904 §4.10 (4c-3a): shapes, gradients, Border, ContentView and image sources on the platform.
 public static partial class Fixtures
 {
     private static IEnumerable<Fixture> VisualsFixtures() =>

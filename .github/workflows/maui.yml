@@ -1,6 +1,6 @@
 name: MAUI
 
-# Reactor for .NET MAUI (spec 065). Separate from ci.yml because these projects need the maui
+# Reactor for .NET MAUI (spec 900). Separate from ci.yml because these projects need the maui
 # workload and build for Android, iOS and Mac Catalyst, which only macOS runners can do.
 
 on:
@@ -86,7 +86,7 @@ jobs:
       - name: Build (Release, all platforms)
         run: dotnet build Reactor.Maui.slnx --no-restore -c Release
 
-      - name: Navigation model under Native AOT (spec 069 §2.5)
+      - name: Navigation model under Native AOT (spec 903 §2.5)
         run: |
           dotnet publish tests/aot_trim_proof/Reactor.Navigation.AotSmoke -r osx-arm64 -c Release
           tests/aot_trim_proof/Reactor.Navigation.AotSmoke/bin/Release/net11.0/osx-arm64/publish/Reactor.Navigation.AotSmoke
@@ -96,7 +96,7 @@ jobs:
           dotnet pack src/Reactor.Core/Reactor.Core.csproj --no-restore -c Release -o artifacts/packages
           dotnet pack src/Reactor.Maui/Reactor.Maui.csproj --no-restore -c Release -o artifacts/packages
 
-      # The renderer binds Microsoft.UI.Reactor.Core's internals (spec 067 §13), so it must depend on
+      # The renderer binds Microsoft.UI.Reactor.Core's internals (spec 901 §13), so it must depend on
       # exactly its own core version; Reactor.Maui.csproj's _PinReactorCoreDependency writes the [V]
       # range. Checked here because only a packed nuspec shows it.
       - name: Check the renderer pins its core
@@ -111,7 +111,7 @@ jobs:
           done
           echo "Microsoft.UI.Reactor.Maui depends on Microsoft.UI.Reactor.Core [$version]."
 
-      # Spec 071 §2.14 premise 10, its cheap half: the packed packages consumed by a fresh net11.0 app outside the
+      # Spec 905 §2.14 premise 10, its cheap half: the packed packages consumed by a fresh net11.0 app outside the
       # repository (no repository props, central versions or feeds; Reactor only from the packed feed).
       - name: Shipping gate (packed packages, headless consumer)
         run: |

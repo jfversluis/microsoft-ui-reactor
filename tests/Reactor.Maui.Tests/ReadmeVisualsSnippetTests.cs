@@ -10,7 +10,7 @@ using MauiPolyline = Microsoft.Maui.Controls.Shapes.Polyline;
 
 namespace Microsoft.UI.Reactor.Maui.Tests;
 
-// The README's shapes, brushes and images snippets (spec 070 §4), compiled and rendered.
+// The README's shapes, brushes and images snippets (spec 904 §4), compiled and rendered.
 public class ReadmeVisualsSnippetTests
 {
     private sealed class AvatarStore

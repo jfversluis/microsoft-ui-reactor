@@ -150,7 +150,7 @@ public sealed class EffectCleanupAnalyzer : DiagnosticAnalyzer
 
     /// <summary>
     /// True when the resolved <c>UseEffect</c> is declared <b>exactly</b> on the Reactor
-    /// <c>ReactorComponent</c> (the protected wrappers; spec 067 moved them there from
+    /// <c>ReactorComponent</c> (the protected wrappers; spec 901 moved them there from
     /// <c>Component</c>, which still matches for older Reactor versions), <c>Component&lt;T&gt;</c>,
     /// or <c>RenderContext</c> (the instance methods) — the types that own the Action-vs-<c>Func&lt;Action&gt;</c> cleanup
     /// contract. A <c>UseEffect</c> a user declares on their own <c>Component</c> subclass shadows

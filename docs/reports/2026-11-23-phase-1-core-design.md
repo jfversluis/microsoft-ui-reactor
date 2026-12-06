@@ -1,7 +1,7 @@
-# Phase 1 gate: shared-core design and extraction spike (spec 067)
+# Phase 1 gate: shared-core design and extraction spike (spec 901)
 
 Phase 1 delivers the design for one Reactor core shared by the WinUI and MAUI renderers
-(spec 067), plus a spike that moves the first real slice of the WinUI engine into it. The slice is
+(spec 901), plus a spike that moves the first real slice of the WinUI engine into it. The slice is
 element identity (`ReactorElement.Key`) and the keyed child-reconciliation engine. Measured
 against the phase 0 baselines (`2026-11-23-phase-0-baselines.md`) on PR #2 of the fork.
 
@@ -12,7 +12,7 @@ against the phase 0 baselines (`2026-11-23-phase-0-baselines.md`) on PR #2 of th
   host is a struct type parameter, so the JIT specializes WinUI's instantiation.
 - **WinUI**: `Element : ReactorElement`; `ChildReconciler` is a façade over the engine with a
   `WinUIChildHost`. `Microsoft.UI.Reactor` depends on exactly its own core version (`[V]`).
-- **MAUI**: spec 065's core is renamed to a transitional `Microsoft.UI.Reactor.Maui.Core`, which
+- **MAUI**: spec 900's core is renamed to a transitional `Microsoft.UI.Reactor.Maui.Core`, which
   phase 3 retires by re-hosting MAUI on the shared core.
 - **Packaging and tooling**: release workflow, internal pipeline (build, sign, pack), `mur
   pack-local`/`clean-local`, build metrics, coverage, integration-test feed, the toolkit consumer
@@ -55,7 +55,7 @@ recorded as a timing flake to watch, not waived.
   record member). Nothing removed or changed.
 - **Whole solution** compiles unchanged: every sample, the selftest host, ToolkitCompatibility and
   docs snippets (CI's Release solution build and docs build).
-- **One visible edge** (open for this gate, spec 067 §9): `cref="Element.Key"` in a consumer's XML
+- **One visible edge** (open for this gate, spec 901 §9): `cref="Element.Key"` in a consumer's XML
   doc comment no longer resolves (CS1574, an error only with warnings as errors). 13 crefs in this
   repo moved to `ReactorElement.Key`. Documented in CHANGELOG.
 
@@ -76,7 +76,7 @@ Rule (phase 0): a timing regression only if flagged on two independent `/perf` r
 **The keyed-path finding.** Runs #1 and #2 agreed on about +1.7% on KeyedList, the leg that
 exercises the moved engine, and the keyed micro-benches were slower in all 8 measurements. Under
 the rule that counts as noise (flagged once, mean under 5%), but the direction was consistent,
-so it was traced instead of waived, using an oracle (spec 067 §4). The same engine source is
+so it was traced instead of waived, using an oracle (spec 901 §4). The same engine source is
 compiled non-generically and timed in the same process against the generic build, 500 unchanged
 keyed children on a fake host:
 
@@ -117,7 +117,7 @@ within noise. It doesn't touch the keyed engine. Recorded, not waived; the final
 `pr-review` ran 7 dimensions on the default model (Claude) plus a GPT-family cross-check
 (gpt-6.1-sol). It found 3 high, 8 medium and 11 low issues. All 3 highs were confirmed cross-family
 and fixed: the integration-test feed missing the core, and two stale docs snippets. Every medium
-was fixed, and all lows except two design suggestions, which are deferred to spec 067 step 4 and
+was fixed, and all lows except two design suggestions, which are deferred to spec 901 step 4 and
 recorded there: index the core assembly instead of lifting, and a shared IVT props file. The
 keyed-path fix had its own review, on the default model and cross-family (gpt-6.1-sol). Both found
 it correct; the cross-family reviewer's challenge to the mechanism led to the ablation above.
@@ -125,11 +125,11 @@ it correct; the cross-family reviewer's challenge to the mechanism led to the ab
 ## Decisions for the gate
 
 1. **Accept option B** (retained node tree, anchors optional) as the anchor strategy, to be
-   confirmed by the WinUI node-tree prototype that opens step 2 (spec 067 §5).
+   confirmed by the WinUI node-tree prototype that opens step 2 (spec 901 §5).
 2. **Accept the `cref="Element.Key"` edge**, or require a forwarding `Key` on `Element` (which
    duplicates `Key` in record `ToString()`).
 3. **Separate `Microsoft.UI.Reactor.Core` package** pinned at `[V]` (versus bundling into the
-   framework's `lib/`; spec 067 §9 records why).
+   framework's `lib/`; spec 901 §9 records why).
 4. **The residual generic-engine cost.** Either accept it: macro legs within noise, keyed
    micro-benches about +1–3% ns, measured again at every step 2 move. Or remove it entirely by
    compiling the engine per renderer from one source (concrete types, as the oracle does), at the

@@ -1,7 +1,7 @@
 namespace Microsoft.UI.Reactor.Hosting;
 
 /// <summary>
-/// The engine's side of an element ref (spec 070 §2.4): the native the ref names, the node that
+/// The engine's side of an element ref (spec 904 §2.4): the native the ref names, the node that
 /// bound it, and the type the ref expects. Each node records the cell it bound
 /// (<see cref="Node.BoundRef"/>) and releases it on unmount, so the binding never depends on the
 /// element the node holds at the time.

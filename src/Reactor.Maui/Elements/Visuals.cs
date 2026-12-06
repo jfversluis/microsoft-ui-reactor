@@ -3,7 +3,7 @@ using Microsoft.UI.Reactor.Core;
 
 namespace Microsoft.UI.Reactor.Maui;
 
-// ── Shapes (spec 070 §4.3) ──────────────────────────────────────────────────
+// ── Shapes (spec 904 §4.3) ──────────────────────────────────────────────────
 
 /// <summary>
 /// What every shape has: a fill, a stroke and its style, and how the geometry stretches into the

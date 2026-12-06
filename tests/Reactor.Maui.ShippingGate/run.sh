@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The shipping gate (spec 071 §2.14 premise 10): the packed packages, consumed by fresh apps outside the repository.
+# The shipping gate (spec 905 §2.14 premise 10): the packed packages, consumed by fresh apps outside the repository.
 #
 #   tests/Reactor.Maui.ShippingGate/run.sh pack                         pack Reactor.Core and Reactor.Maui into the feed
 #   tests/Reactor.Maui.ShippingGate/run.sh headless                     the net11.0 consumer (the unit-test path)

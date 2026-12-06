@@ -7,7 +7,7 @@ using static Reactor.Maui.DeviceTests.FixtureContext;
 
 namespace Reactor.Maui.DeviceTests;
 
-// Spec 070 §4.14 (4c-3b): the 🧪 rows on the platform.
+// Spec 904 §4.14 (4c-3b): the 🧪 rows on the platform.
 public static partial class Fixtures
 {
     private static IEnumerable<Fixture> AuditFixtures() =>
@@ -28,7 +28,7 @@ public static partial class Fixtures
         new("ProgressBar_APlainMauiBarKeepsMausBehavior", PlainProgressBar),
     ];
 
-    // ── Platform reads (the properties MAUI's mappers write; spec 070 §4.14.5) ──
+    // ── Platform reads (the properties MAUI's mappers write; spec 904 §4.14.5) ──
 
     private static string Read(Rgba? color) => color is { } c ? c.ToString() : "none";
 

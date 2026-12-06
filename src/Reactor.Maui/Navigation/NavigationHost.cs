@@ -23,7 +23,7 @@ internal static class ShellTabScope
 }
 
 /// <summary>
-/// What <c>NavigationHost</c> renders (spec 069 §2.4): a <see cref="NavigationStackElement"/> declaring
+/// What <c>NavigationHost</c> renders (spec 903 §2.4): a <see cref="NavigationStackElement"/> declaring
 /// the handle's back stack and current route, each mapped by the route map and keyed by its entry,
 /// with the handle provided to the pages. The non-generic <see cref="NavigationHostBinding"/> keeps
 /// the declaration and drives the lifecycle.
@@ -63,7 +63,7 @@ internal sealed class NavigationHostComponent<TRoute> : Component<NavigationHost
                 DiagnosticLog.Warning(LogCategory.Navigation, "NavigationHost.ShellTab",
                     "A NavigationHost in a ShellTab ignores its stack's Title, Icon and bar colors: the tab's title and icon come from ShellTab, the colors from the Shell's appearance.");
             }
-            // In a Shell tab the pages are the section's stack (spec 069 §4.2). A host nested in one
+            // In a Shell tab the pages are the section's stack (spec 903 §4.2). A host nested in one
             // of them renders its own stack again.
             return NavigationContext<TRoute>.Instance.Provide(Props.Navigation, ShellTabScope.Context.Provide(false, new ShellSectionStackElement(pages)
             {
@@ -106,7 +106,7 @@ internal sealed class HostDeclaration(NavigationHostBinding.Entry[] entries, boo
 
 /// <summary>
 /// Binds a <c>NavigationHost</c> to its handle and its <see cref="NavigationStackElement"/>, without
-/// the route type (spec 069 §2.3): it keeps the declared entries and their keys, runs the lifecycle
+/// the route type (spec 903 §2.3): it keeps the declared entries and their keys, runs the lifecycle
 /// guard over the active page, checks a destination's <c>onNavigatingTo</c>, turns a user's back
 /// navigation into one guarded navigation, and completes navigations when the navigator settles.
 /// </summary>
@@ -135,7 +135,7 @@ internal sealed class NavigationHostBinding
     private enum ProposalState { Pending, Accepted, Rejected }
 
     /// <summary>
-    /// A single-use approval of a user's back (spec 069 §4.2): the depth the user goes back to, the
+    /// A single-use approval of a user's back (spec 903 §4.2): the depth the user goes back to, the
     /// model's version the guards ran against, and the transition they approved.
     /// </summary>
     internal sealed class BackApproval
@@ -176,7 +176,7 @@ internal sealed class NavigationHostBinding
 
     private Proposal? _proposal;
 
-    // A user's back that Shell offered before moving a page (spec 069 §4.2): approved while the
+    // A user's back that Shell offered before moving a page (spec 903 §4.2): approved while the
     // platform runs it, then committed to the model, whose next declaration takes it as approved.
     private BackApproval? _approval;
     private BackApproval? _committing;
@@ -245,7 +245,7 @@ internal sealed class NavigationHostBinding
         Detach(page.Navigator);
     }
 
-    /// <summary>Attaches the native stack the host's element rendered (spec 069 §4.2).</summary>
+    /// <summary>Attaches the native stack the host's element rendered (spec 903 §4.2).</summary>
     public void Attach(Node stackNode, INativeStack surface)
     {
         _stackNode = stackNode;
@@ -463,7 +463,7 @@ internal sealed class NavigationHostBinding
     public bool ShowsModel => _handle is { } handle && handle.Version == _renderedVersion && _proposal is null && _approval is null;
 
     /// <summary>
-    /// A user's back that Shell offers before any page moves (spec 069 §4.2): runs the departing
+    /// A user's back that Shell offers before any page moves (spec 903 §4.2): runs the departing
     /// page's <c>onNavigatingFrom</c> (and the handle's guards) and the destination's
     /// <c>onNavigatingTo</c>, without changing the model. Returns the approval, or
     /// <see langword="null"/> when the back is refused or isn't one this host can approve now (the

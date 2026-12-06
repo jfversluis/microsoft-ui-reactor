@@ -2,7 +2,7 @@ using static Microsoft.UI.Reactor.Maui.Factories;
 
 namespace Microsoft.UI.Reactor.Maui.Tests;
 
-/// <summary>A page's toolbar items (spec 070 §4.14.4): order, rebuilds, the current callback, and identity.</summary>
+/// <summary>A page's toolbar items (spec 904 §4.14.4): order, rebuilds, the current callback, and identity.</summary>
 public class ToolbarTests
 {
     public static TheoryData<string> Registries() => ["controls", "direct"];

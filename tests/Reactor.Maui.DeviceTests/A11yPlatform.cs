@@ -4,7 +4,7 @@ using static Reactor.Maui.DeviceTests.FixtureContext;
 namespace Reactor.Maui.DeviceTests;
 
 /// <summary>
-/// Platform readback for spec 071 §4 (4d-3): flow direction, the native accessibility tree, transformed geometry and
+/// Platform readback for spec 905 §4 (4d-3): flow direction, the native accessibility tree, transformed geometry and
 /// gesture input. Every reader returns text for the log; the characterizations assert only that each instrument works.
 /// </summary>
 public static class A11yPlatform
@@ -166,7 +166,7 @@ public static class A11yPlatform
 
 #if IOS || MACCATALYST
     // The accessible name only; an element without one shows as <unnamed Type>, its identifier kept apart as a
-    // diagnostic (spec 071 §4 review R8: identity isn't a name).
+    // diagnostic (spec 905 §4 review R8: identity isn't a name).
     private static string Name(UIKit.UIView v) =>
         v.AccessibilityLabel is { Length: > 0 } label ? label
         : v is UIKit.UILabel { Text: { Length: > 0 } text } ? text
@@ -208,7 +208,7 @@ public static class A11yPlatform
     private static int? s_priorAutomation;
 
     /// <summary>
-    /// Loads UIKit's accessibility runtime, as UI test frameworks do (spec 070 §5's carousel fixtures). The switch is a
+    /// Loads UIKit's accessibility runtime, as UI test frameworks do (spec 904 §5's carousel fixtures). The switch is a
     /// persisted preference (<c>com.apple.Accessibility AutomationEnabled</c>; a simulator keeps it across launches,
     /// checked on the iPad: 1 after a run), so its prior value is saved here and put back when the run ends.
     /// </summary>
@@ -257,7 +257,7 @@ public static class A11yPlatform
     public static void RestoreAccessibilityRuntime() { }
 #endif
 
-    // ── Inclusion layers (spec 071 §4 review R1) ───────────────────────────
+    // ── Inclusion layers (spec 905 §4 review R1) ───────────────────────────
 
     /// <summary>The native inclusion flags: iOS IsAccessibilityElement and AccessibilityElementsHidden; Android the raw importance.</summary>
     public readonly record struct Flags(bool Element, bool Hidden, int Importance)

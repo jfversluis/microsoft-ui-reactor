@@ -3,11 +3,11 @@ using Microsoft.Maui.Graphics;
 
 namespace Microsoft.UI.Reactor.Maui.Handlers;
 
-/// <summary>A native pan sample: the pointer in the view, and its velocity in DIP per millisecond (spec 072 §3.3.3 PN3, PN5).</summary>
+/// <summary>A native pan sample: the pointer in the view, and its velocity in DIP per millisecond (spec 906 §3.3.3 PN3, PN5).</summary>
 internal readonly record struct PanSample(Point Position, Point Velocity);
 
 /// <summary>
-/// The platform side of interaction (spec 072 §3.3): the native pan and pinch recognizers' values, Android's pointer
+/// The platform side of interaction (spec 906 §3.3): the native pan and pinch recognizers' values, Android's pointer
 /// pairing and velocity, the Mac's leftover right-click interaction, drag cancellation and Android focusability.
 /// Headless tests replace it through <see cref="Override"/>.
 /// </summary>
@@ -60,7 +60,7 @@ internal class InteractionPort
     /// Observes the platform's own end of the drag a source started, a confirmation beside MAUI's <c>DropCompleted</c>
     /// (the primary terminal): Android, the window's <c>ACTION_DRAG_ENDED</c>. <see langword="null"/> on Apple: the drop
     /// side's end (the window observer's <c>sessionDidEnd</c>) comes before UIKit asks the drag interaction's delegate
-    /// <c>willEndWithOperation</c>, whose cancel path reads the source's handler, so it can't release a source (spec 072
+    /// <c>willEndWithOperation</c>, whose cancel path reads the source's handler, so it can't release a source (spec 906
     /// §3.8.10: releasing there crashed MAUI's delegate). <paramref name="ended"/> must defer its work.
     /// </summary>
     public virtual IDisposable? ObserveDragEnd(View source, object? nativeKey, Action ended) => null;
@@ -235,7 +235,7 @@ internal class InteractionPort
         }
 
         /// <summary>
-        /// The window's observing drop interaction (spec 072 §3.8.10, V4): MAUI's drag and drop delegate receives UIKit's
+        /// The window's observing drop interaction (spec 906 §3.8.10, V4): MAUI's drag and drop delegate receives UIKit's
         /// ends of a session and forwards nothing, and its interactions' delegates are readonly. An interaction on the
         /// window itself, an ancestor of every view in it, leaves MAUI's untouched (characterization I11) and is told the
         /// end of every session that entered it (I11). It accepts only a session's first ask, so it is entered (where the
@@ -512,7 +512,7 @@ internal class InteractionPort
 }
 
 /// <summary>
-/// A platform object's identity (spec 072 §3.8.11, S2): it holds the object itself, strongly, for as long as the identity
+/// A platform object's identity (spec 906 §3.8.11, S2): it holds the object itself, strongly, for as long as the identity
 /// is kept (a session's key until its terminal, a visit's until it ends, a registration until it runs), so the object
 /// can't be freed and its handle reused by another while anything compares with it. Identities are equal when they hold
 /// the same object; the handle is for diagnostics only and is never compared.
@@ -530,7 +530,7 @@ internal sealed class NativeIdentity(object native, nint handle)
 }
 
 /// <summary>
-/// The platform's own ends of drags, by native identity (spec 072 §3.8.10, V4): Apple's window observers report each
+/// The platform's own ends of drags, by native identity (spec 906 §3.8.10, V4): Apple's window observers report each
 /// drop session's end with the drag session it carries, and each registration (a source's session by its drag session,
 /// a target's visit by its drop session or the drag in it) runs once, for its own drag only. A registration must defer its
 /// work (the end runs inside UIKit's dispatch) and be idempotent: MAUI's own report may have ended it already.

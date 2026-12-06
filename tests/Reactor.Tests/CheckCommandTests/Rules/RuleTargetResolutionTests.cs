@@ -58,14 +58,14 @@ public class RuleTargetResolutionTests
     [global::System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("SingleFile", "IL3000", Justification = "Test-only: reads loaded assemblies' on-disk Location to build a live Reactor Roslyn compilation (MetadataReference.CreateFromFile). IL3000 only affects single-file publish (Location is empty there) — already handled by the surrounding try/catch + skip; this host is not single-file-published. Behaviour-neutral.")]
     internal static CSharpCompilation BuildLiveReactorCompilation()
     {
-        // Force Reactor.dll into the AppDomain BEFORE enumerating loaded
+        // Force Microsoft.UI.Reactor.dll into the AppDomain BEFORE enumerating loaded
         // assemblies — otherwise xunit's lazy assembly loading can leave
         // Reactor absent from the enumeration on a cold run, producing
         // false target-resolution failures. Any public type from Reactor's
         // main assembly works as the load anchor; AsyncValue is small,
         // dependency-free, and unlikely to be retired.
         _ = typeof(Microsoft.UI.Reactor.Core.AsyncValue<int>).Assembly;
-        // Element derives from the neutral core's ReactorElement (spec 067), so binding any
+        // Element derives from the neutral core's ReactorElement (spec 901), so binding any
         // element member needs that assembly too, and nothing above forces it to load.
         _ = typeof(Microsoft.UI.Reactor.Core.ReactorElement).Assembly;
 

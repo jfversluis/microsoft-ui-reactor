@@ -12,7 +12,7 @@ using MColors = Microsoft.Maui.Graphics.Colors;
 
 namespace Reactor.Maui.DeviceTests;
 
-// Spec 071 §4.1 (4d-3), the review of 33cbffce: rows A8–A16. On demand: REACTOR_DEVICE_TEST_FILTER=Characterize_A11y.
+// Spec 905 §4.1 (4d-3), the review of 33cbffce: rows A8–A16. On demand: REACTOR_DEVICE_TEST_FILTER=Characterize_A11y.
 public static partial class Fixtures
 {
     private static IEnumerable<Fixture> A11yReviewCharacterizationFixtures() =>
@@ -44,7 +44,7 @@ public static partial class Fixtures
             _ => VStack(Label("child one"), Label("child two")),
         };
         e = e.Semantics(description);
-        // Spec 072 §3.7 premise 6: the same readback with every 4e-1 recognizer on the subject.
+        // Spec 906 §3.7 premise 6: the same readback with every 4e-1 recognizer on the subject.
         if (A11yWithInteraction)
             e = e.OnPointerEntered((_, _) => { }).OnPan(_ => { }, minimumDistance: 4).OnPinch(_ => { })
                 .OnDragStart(() => 1).OnDrop(_ => { });
@@ -504,7 +504,7 @@ public static partial class Fixtures
 #if IOS || MACCATALYST
         void Visit(IVisualTreeElement node, UIKit.UISemanticContentAttribute inherited)
         {
-            // A bridge stands for its direct view (spec 071 §2.11.1 rule 12): the walk writes the direct view.
+            // A bridge stands for its direct view (spec 905 §2.11.1 rule 12): the walk writes the direct view.
             node = ReactorVisualTree.Resolve(node) as IVisualTreeElement ?? node;
             var next = inherited;
             if (s_walkTrace.Count < 40) s_walkTrace.Add($"{node.GetType().Name}{(node is IView iv && iv.AutomationId is { Length: > 0 } aid ? "#" + aid : "")}{(node is IView hv && A11yPlatform.Native(hv) is UIKit.UIView nv ? ":" + nv.SemanticContentAttribute : ":-")}");

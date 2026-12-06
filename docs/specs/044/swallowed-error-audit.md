@@ -276,7 +276,7 @@ file that exists, unless the heading carries a `(retired …)` marker.
 
 ### `src/Reactor.Core/RenderContext.cs` — Phase C.6 (commit `90d516b0`) + Phase C.9 narrowing
 
-Spec 067 moved `RenderContext` into the neutral core; its WinUI hooks, `UseCommand` among them, are in the next section.
+Spec 901 moved `RenderContext` into the neutral core; its WinUI hooks, `UseCommand` among them, are in the next section.
 
 | Site(s) | Sites | Verdict | Status | Notes |
 |---|---|---|---|---|
@@ -285,7 +285,7 @@ Spec 067 moved `RenderContext` into the neutral core; its WinUI hooks, `UseComma
 | `RunCleanups.effectCleanup` | 1 | `Keep` | shipped | **sibling-independence.** Same. |
 | `RunCleanups.persistedSave` | 1 | `Keep` | shipped | **sibling-independence** — persisted-slot independence. The try-catch wraps the user contact point (`IPersistedStateScope.Set`); the surrounding hook-iteration loop is outside. |
 
-### `src/Reactor/Core/RenderContext.WinUI.cs` — Phase C.9 narrowing (moved from `RenderContext.cs` by spec 067)
+### `src/Reactor/Core/RenderContext.WinUI.cs` — Phase C.9 narrowing (moved from `RenderContext.cs` by spec 901)
 
 | Site(s) | Sites | Verdict | Status | Notes |
 |---|---|---|---|---|

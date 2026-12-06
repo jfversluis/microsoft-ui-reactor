@@ -21,7 +21,7 @@ internal sealed class ManualTicker : ITicker
 }
 
 /// <summary>
-/// Spec 071 §3.7's manual manager: Add and Remove keep a list, and <see cref="Advance"/> ticks each animation as MAUI's
+/// Spec 905 §3.7's manual manager: Add and Remove keep a list, and <see cref="Advance"/> ticks each animation as MAUI's
 /// <c>AnimationManager.OnFire</c> does, so the production path (AnimationExtensions.Animate → Tweener → TweenerAnimation)
 /// runs deterministically.
 /// </summary>

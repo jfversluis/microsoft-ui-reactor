@@ -27,7 +27,7 @@ public sealed partial class ReactorRoot
     private readonly Action<object?> _setRootNative;
     private readonly EchoGuard _echo = new();
     private readonly RootRenderOwner _owner;
-    // The context values in effect for the node being rendered or gated (spec 067 §13): filled
+    // The context values in effect for the node being rendered or gated (spec 901 §13): filled
     // from its ancestor providers just for that call, so the core's UseContext and skip gate read them.
     private readonly ContextScope _contextScope = new();
     private readonly List<Node> _dirty = [];
@@ -46,7 +46,7 @@ public sealed partial class ReactorRoot
     private object? _rootNative;
     private bool _flushScheduled;
 
-    // The theme transaction (spec 071 §2.6), held by the top root for its whole tree, child roots included.
+    // The theme transaction (spec 905 §2.6), held by the top root for its whole tree, child roots included.
     private int _transactionDepth;
     private long _appliedGeneration;
     private long _pendingGeneration;
@@ -94,7 +94,7 @@ public sealed partial class ReactorRoot
         if (ContextParent is { Exiting: true }) return;
         _rethrown = null;
         SubscribeToTheme();
-        // A render inside AnimationScope.WithAnimation animates with the scope's curve (spec 071 §3.4.8).
+        // A render inside AnimationScope.WithAnimation animates with the scope's curve (spec 905 §3.4.8).
         CaptureAnimationScope();
         EnterTransaction();
         BeginAnimationCommit();
@@ -156,7 +156,7 @@ public sealed partial class ReactorRoot
             _themeSource = null;
             _themed.Clear();
         }
-        // Waiters this root captured settle: it unmounts before committing (spec 071 §3.4.8 B4).
+        // Waiters this root captured settle: it unmounts before committing (spec 905 §3.4.8 B4).
         SettleCaptured();
         if (_root is null) return;
         var root = _root;
@@ -259,7 +259,7 @@ public sealed partial class ReactorRoot
         }
     }
 
-    // The scope is captured on the calling thread, before posting (spec 071 §3.4.8 B2).
+    // The scope is captured on the calling thread, before posting (spec 905 §3.4.8 B2).
     internal void MarkDirty(Node node) => MarkDirty(node, CaptureAnimationScope(ready: _scheduler.CheckAccess()));
 
     private void MarkDirty(Node node, Microsoft.UI.Reactor.Animation.ScopeCapture? capture)
@@ -367,7 +367,7 @@ public sealed partial class ReactorRoot
             if (syncRoot) SyncRoot();
             RestoreControlledValues();
             ReleaseRemoved();
-            // Enters start once the natives are synchronized (spec 071 §3.4.2 S4), before effects run.
+            // Enters start once the natives are synchronized (spec 905 §3.4.2 S4), before effects run.
             if (_anim is { } animations) StartPendingEnters(animations);
         }
         catch (Exception ex)
@@ -573,7 +573,7 @@ public sealed partial class ReactorRoot
                 var previousApplied = node.Applied ?? previous;
                 var (wasEnabled, wasTransparent) = (node.EffectiveEnabled, node.EffectiveTransparent);
                 var nextApplied = Project(node, next);
-                // Channels are decided before the handler writes and started after it (spec 071 §3.4.2 S3, S9).
+                // Channels are decided before the handler writes and started after it (spec 905 §3.4.2 S3, S9).
                 var plan = PlanChannels(node, previousApplied, nextApplied, ChangeKind.Update);
                 node.Handler!.Update(node, _echo, previousApplied, nextApplied, node.Native!);
                 StartPlanned(plan);
@@ -686,7 +686,7 @@ public sealed partial class ReactorRoot
     }
 
     /// <summary>
-    /// Renders a component, function or memo node through the core's render kernel (spec 067 §13)
+    /// Renders a component, function or memo node through the core's render kernel (spec 901 §13)
     /// and reconciles what it rendered. Its effects run after the commit, deepest first.
     /// </summary>
     private void RenderNode(Node node, ComponentRenderMode mode = ComponentRenderMode.Update)
@@ -810,7 +810,7 @@ public sealed partial class ReactorRoot
 
     /// <summary>
     /// Matches new child elements to the parent's child nodes through the core's child diff
-    /// (spec 067 §13.6), the one WinUI uses: keyed children by key, with the minimal moves for a
+    /// (spec 901 §13.6), the one WinUI uses: keyed children by key, with the minimal moves for a
     /// reorder; unkeyed children by position. A match the identity rules accept is updated in place,
     /// keeping its state and native control; everything else is mounted or unmounted.
     /// </summary>
@@ -857,7 +857,7 @@ public sealed partial class ReactorRoot
     {
         public Node? Mount(Element element, Action requestRerender) => root.Mount(element, parent);
 
-        public Node? UpdateChildTracked(Element oldElement, Element newElement, Node control, Action requestRerender, out bool unmountedByUpdate)
+        public Node? UpdateChildTracked(Element oldElement, Element newElement, Node control, Action requestRerender, out bool unmountedByUpdate, int childIndex)
         {
             var replacement = root.Update(control, newElement);
             unmountedByUpdate = replacement is not null;
@@ -901,7 +901,7 @@ public sealed partial class ReactorRoot
 
         public bool IsOnDirtyAncestorPath(Node control) => control.Dirty;
 
-        // Exits (spec 071 §3.4.5): a removed node with an exit side stays in its parent's children as a ghost, which the
+        // Exits (spec 905 §3.4.5): a removed node with an exit side stays in its parent's children as a ghost, which the
         // diff steps past; it is never revived, matched by key or moved.
         public bool HasExitingControls => root._ghosts.Count > 0;
 
@@ -1032,7 +1032,7 @@ public sealed partial class ReactorRoot
     }
 
     /// <summary>
-    /// Binds the ref the host node's element declares, after a successful mount or update (spec 070
+    /// Binds the ref the host node's element declares, after a successful mount or update (spec 904
     /// §2.4). The cell the node bound before is released first, but only if it still names this node,
     /// so a ref moved to another element in the same render keeps its new binding whatever the order.
     /// </summary>
@@ -1195,7 +1195,7 @@ public sealed partial class ReactorRoot
         node.HookContext!.RenderThreadEnqueue = EnqueueHookWork;
     }
 
-    /// <summary>How many times a host's natives were synchronized; for tests (spec 071 §3.4.5 E4's one sync per parent).</summary>
+    /// <summary>How many times a host's natives were synchronized; for tests (spec 905 §3.4.5 E4's one sync per parent).</summary>
     internal int HostSyncs { get; private set; }
 
     private void SyncHost(Node host)
@@ -1248,7 +1248,7 @@ public sealed partial class ReactorRoot
     {
         if (node.Kind == NodeKind.Host)
         {
-            // A ghost's detached native left the native tree; its ledger releases it (spec 071 §3.4.5 E12).
+            // A ghost's detached native left the native tree; its ledger releases it (spec 905 §3.4.5 E12).
             if (!node.Detached) natives.Add(node.Native!);
             return;
         }
@@ -1333,7 +1333,7 @@ public sealed partial class ReactorRoot
         && (a is not ComponentElement ca || ca.ComponentType == ((ComponentElement)b).ComponentType)
         && (a is not ContextProviderElement pa || ReferenceEquals(pa.Context, ((ContextProviderElement)b).Context));
 
-    // ── Theme (spec 071 §2.5, §2.6) ─────────────────────────────────────────
+    // ── Theme (spec 905 §2.5, §2.6) ─────────────────────────────────────────
 
     private void SubscribeToTheme()
     {
@@ -1360,7 +1360,7 @@ public sealed partial class ReactorRoot
     // The source this tree subscribed to; the app's current one before the first render.
     private ThemeSource Theme => TopRoot._themeSource ?? ThemeSource.Current;
 
-    // The benchmark's test switch (spec 071 §2.14 premise 6): extra work and allocation in every projection, so the
+    // The benchmark's test switch (spec 905 §2.14 premise 6): extra work and allocation in every projection, so the
     // performance gate's power can be shown. Set only by the benchmark, through InternalsVisibleTo, before it renders;
     // zero in every app, and nothing an app's configuration or environment reaches.
     private static long s_injectedTicks;
@@ -1389,7 +1389,7 @@ public sealed partial class ReactorRoot
         while (System.Diagnostics.Stopwatch.GetTimestamp() < until) { }
     }
 
-    // A projection's values before any copy (spec 071 §2.14 premise 6 (ii)); one list per thread, reused.
+    // A projection's values before any copy (spec 905 §2.14 premise 6 (ii)); one list per thread, reused.
     [ThreadStatic] private static List<(LookProperty Property, object? Value)>? t_assignments;
 
     private static List<(LookProperty Property, object? Value)> Assignments => t_assignments ??= [];
@@ -1801,7 +1801,7 @@ public sealed partial class ReactorRoot
         var next = root.Project(node, node.Element, knownDisabled);
         var moved = wasEnabled != node.EffectiveEnabled || wasTransparent != node.EffectiveTransparent;
         if (skipUnchanged && !moved && ReferenceEquals(previous, next)) return false;
-        // A pass animates a channel only under the host's own .Animate, never the ambient curve (spec 071 §3.4.2 S6).
+        // A pass animates a channel only under the host's own .Animate, never the ambient curve (spec 905 §3.4.2 S6).
         var plan = root.PlanChannels(node, previous, next, ChangeKind.Pass);
         root._echo.WriteSuppressed(native, (previous, next), static (target, change) => Look.Patch(target, change.previous, change.next));
         root.StartPlanned(plan);
@@ -1870,7 +1870,7 @@ public sealed partial class ReactorRoot
     private void ExitTransaction()
     {
         var top = TopRoot;
-        // Inside a MAUI animation callback nothing is drained (spec 071 §3.4.3 R-1): a pass started there could install an
+        // Inside a MAUI animation callback nothing is drained (spec 905 §3.4.3 R-1): a pass started there could install an
         // animation MAUI's own bookkeeping then deletes (C17 (a)). The drain is posted, after the callback unwinds.
         if (Microsoft.UI.Reactor.Maui.Animation.AnimationDriver.InCallback)
         {
@@ -1911,7 +1911,7 @@ public sealed partial class ReactorRoot
         if (announced.Generation > _pendingGeneration) _pendingGeneration = announced.Generation;
         if (ThemeProbe is { } probe) ThemeDivergence.Schedule(probe, Theme, announced);
         if (_transactionDepth > 0) return;
-        // Not inside a MAUI animation callback (spec 071 §3.4.3 R-1): the pass waits until it unwinds.
+        // Not inside a MAUI animation callback (spec 905 §3.4.3 R-1): the pass waits until it unwinds.
         if (Microsoft.UI.Reactor.Maui.Animation.AnimationDriver.InCallback)
         {
             _scheduler.Post(WakeForTheme);
@@ -1969,7 +1969,7 @@ public sealed partial class ReactorRoot
     }
 
     /// <summary>
-    /// A scope rendered with different styles (spec 071 §2.7 rule 5): its table and its inner scopes' are recomputed,
+    /// A scope rendered with different styles (spec 905 §2.7 rule 5): its table and its inner scopes' are recomputed,
     /// and the members of each type whose entry changed are re-projected and patched, beneath skipped components too.
     /// No component renders.
     /// </summary>

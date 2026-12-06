@@ -87,7 +87,7 @@ public static class ViewElementExtensions
         Modify(element, m => m with { TranslationX = x, TranslationY = y });
 
     /// <summary>
-    /// Animates later changes of opacity, translation, scale and rotation (spec 071 §3.4.2): a mount writes at once, a
+    /// Animates later changes of opacity, translation, scale and rotation (spec 905 §3.4.2): a mount writes at once, a
     /// change tweens from what is shown. <see cref="Microsoft.UI.Reactor.Animation.AnimateProperty.Offset"/> is
     /// translation; <see cref="Microsoft.UI.Reactor.Animation.AnimateProperty.CenterPoint"/> has no MAUI channel.
     /// </summary>
@@ -100,7 +100,7 @@ public static class ViewElementExtensions
 
     /// <summary>
     /// Plays the transition's enter side when the view mounts, and its exit side when it leaves a layout that keeps a list
-    /// of children (spec 071 §3.4.5). The curve defaults to <c>Curve.Ease(300, Microsoft.UI.Reactor.Animation.Easing.Decelerate)</c>; an ambient
+    /// of children (spec 905 §3.4.5). The curve defaults to <c>Curve.Ease(300, Microsoft.UI.Reactor.Animation.Easing.Decelerate)</c>; an ambient
     /// <c>AnimationScope.WithAnimation</c> curve wins over it, as in WinUI.
     /// </summary>
     public static T Transition<T>(this T element, Microsoft.UI.Reactor.Animation.Transition transition, Microsoft.UI.Reactor.Animation.Curve? curve = null) where T : ViewElement
@@ -123,7 +123,7 @@ public static class ViewElementExtensions
 
     /// <summary>
     /// Lays the view and its subtree out left to right or right to left; <c>MatchParent</c> clears it, so the view
-    /// inherits again. Transforms, clips, shadows and gestures stay physical (spec 071 §4.4.1 FD9).
+    /// inherits again. Transforms, clips, shadows and gestures stay physical (spec 905 §4.4.1 FD9).
     /// </summary>
     public static T FlowDirection<T>(this T element, FlowDirection direction) where T : ViewElement =>
         Modify(element, m => m with { FlowDirection = direction == Microsoft.Maui.FlowDirection.MatchParent ? null : direction });
@@ -198,16 +198,16 @@ public static class ViewElementExtensions
 
     /// <summary>
     /// MAUI's pan: every <c>PanGestureRecognizer</c> update, as MAUI reports it. It takes precedence over WinUI's
-    /// <c>.OnPan(Action&lt;PanGesture&gt;, …)</c> for every call that binds to both (spec 072 §3.2, R1).
+    /// <c>.OnPan(Action&lt;PanGesture&gt;, …)</c> for every call that binds to both (spec 906 §3.2, R1).
     /// </summary>
     [System.Runtime.CompilerServices.OverloadResolutionPriority(1)]
     public static T OnPan<T>(this T element, Action<PanUpdatedEventArgs> onPan) where T : ViewElement =>
         Modify(element, m => m with { OnPan = onPan });
 
-    // ── Interaction under WinUI's names (spec 072 §3) ───────────────────────
+    // ── Interaction under WinUI's names (spec 906 §3) ───────────────────────
 
     /// <summary>
-    /// WinUI's pan (spec 072 §3.3.3): no callback until the translation reaches <paramref name="minimumDistance"/>,
+    /// WinUI's pan (spec 906 §3.3.3): no callback until the translation reaches <paramref name="minimumDistance"/>,
     /// then <paramref name="onBegan"/> once and <paramref name="onChanged"/>; <paramref name="onEnded"/> or
     /// <paramref name="onCancelled"/> once. Translation counts from where the platform's pan began, the position is
     /// the platform event's, the velocity is in device-independent units per millisecond. Shares MAUI's recognizer
@@ -235,7 +235,7 @@ public static class ViewElementExtensions
         });
 
     /// <summary>
-    /// WinUI's pinch (spec 072 §3.3.2): the cumulative scale since the pinch began, the change since the previous
+    /// WinUI's pinch (spec 906 §3.3.2): the cumulative scale since the pinch began, the change since the previous
     /// update and the centre in the view. <paramref name="onBegan"/> and <paramref name="onChanged"/> with the first
     /// update; <paramref name="onEnded"/> (scale 1) or <paramref name="onCancelled"/> once.
     /// </summary>
@@ -456,7 +456,7 @@ public static class ViewElementExtensions
     public static ContentViewElement Padding(this ContentViewElement element, double horizontal, double vertical) =>
         element with { Padding = new Thickness(horizontal, vertical) };
 
-    // ── Shapes (spec 070 §4.3) ──────────────────────────────────────────────
+    // ── Shapes (spec 904 §4.3) ──────────────────────────────────────────────
 
     /// <summary>Fills the shape with <paramref name="brush"/>, compared by value; <c>null</c> removes the fill.</summary>
     public static T Fill<T>(this T shape, Brush? brush) where T : ShapeElement =>

@@ -6,7 +6,7 @@ using Microsoft.UI.Reactor.Input;
 namespace Microsoft.UI.Reactor.Maui.Handlers;
 
 /// <summary>
-/// Who owns a view's input at a moment (spec 072 §3.3.5): the node, the rebinds of its roots, and the view's handler,
+/// Who owns a view's input at a moment (spec 906 §3.3.5): the node, the rebinds of its roots, and the view's handler,
 /// container and platform view. A sequence or a drag captures it when it starts; any change (a rebind, a new native,
 /// handler or container, an unmount or an exit start) makes the captured owner stale. <see langword="null"/> when
 /// the node takes no input (unmounted, exiting, or no longer rendering this view).
@@ -24,7 +24,7 @@ internal readonly record struct InteractionOwner(Node Node, long Rebinds, object
 }
 
 /// <summary>
-/// Who owns a drag session or a drop visit (spec 072 §3.3.5, review of #25): the node and the rebinds of its roots. A
+/// Who owns a drag session or a drop visit (spec 906 §3.3.5, review of #25): the node and the rebinds of its roots. A
 /// drag outlives a container or handler change of its view (a shadow added mid-drag), so a session's <c>onEnd</c> and a
 /// visit's callbacks follow the element, not the native; continuous pointer, pan and pinch sequences keep the full
 /// <see cref="InteractionOwner"/>. <see langword="null"/> once the node is unmounted or exiting.
@@ -41,7 +41,7 @@ internal readonly record struct SessionOwner(Node Node, long Rebinds)
 }
 
 /// <summary>
-/// Pointer, pinch, WinUI's pan, and drag and drop on a Controls view (spec 072 §3.3). Recognizers are added once and
+/// Pointer, pinch, WinUI's pan, and drag and drop on a Controls view (spec 906 §3.3). Recognizers are added once and
 /// removed when their modifiers clear; their events read the live element and the current owner.
 /// </summary>
 internal static class Interaction
@@ -120,7 +120,7 @@ internal static class Interaction
     }
 
     /// <summary>
-    /// A busy target's hold for a drag it refused (spec 072 §3.8.12, R1): no callbacks and no visit, only the native
+    /// A busy target's hold for a drag it refused (spec 906 §3.8.12, R1): no callbacks and no visit, only the native
     /// lifetime. UIKit still asks MAUI's delegate about the refused drag, which reads the target's handler on its exit,
     /// so the target stays leased until that drag's own exit, drop or end, whatever happens to the visit it refused it for.
     /// </summary>

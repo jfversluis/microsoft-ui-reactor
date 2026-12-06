@@ -1,6 +1,6 @@
 # Microsoft.UI.Reactor.Core
 
-The framework-neutral core of Reactor (spec 067), shared by the WinUI renderer
+The framework-neutral core of Reactor (spec 901), shared by the WinUI renderer
 (`Microsoft.UI.Reactor`) and the .NET MAUI renderer (`Microsoft.UI.Reactor.Maui`). It references no
 UI framework. It holds:
 
@@ -13,7 +13,7 @@ UI framework. It holds:
   the hot-reload hook-order retry, error boundaries versus the in-tree fallback);
 - the `Microsoft-UI-Reactor` ETW event source.
 
-Each renderer keeps its own tree walk (spec 067 §11.1); the handler protocol moves here as both
-renderers adopt it (spec 067 §12).
+Each renderer keeps its own tree walk (spec 901 §11.1); the handler protocol moves here as both
+renderers adopt it (spec 901 §12).
 
 You don't reference this package directly; a renderer brings it in.

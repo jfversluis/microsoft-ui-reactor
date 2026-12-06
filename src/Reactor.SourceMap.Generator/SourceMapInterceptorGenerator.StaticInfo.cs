@@ -300,7 +300,7 @@ public sealed partial class SourceMapInterceptorGenerator
     private static bool IsHook(IMethodSymbol method, INamedTypeSymbol renderContext, INamedTypeSymbol component)
     {
         if (!IsHookName(method.Name)) return false;
-        // A C# 14 extension-block member (WinUI's hooks on RenderContext, spec 067) has no receiver
+        // A C# 14 extension-block member (WinUI's hooks on RenderContext, spec 901) has no receiver
         // parameter, so the block's receiver counts as one; its other parameters still do below.
         if (method.ContainingType is { IsExtension: true } block
             && block.ExtensionParameter?.Type is INamedTypeSymbol receiver
@@ -323,7 +323,7 @@ public sealed partial class SourceMapInterceptorGenerator
 
     /// <summary>
     /// True for a base class of <c>Component</c> other than <c>object</c>: the framework-neutral
-    /// <c>ReactorComponent</c>, which declares the shared hooks' shortcuts (spec 067).
+    /// <c>ReactorComponent</c>, which declares the shared hooks' shortcuts (spec 901).
     /// </summary>
     private static bool IsComponentBase(INamedTypeSymbol type, INamedTypeSymbol component)
     {
@@ -498,7 +498,7 @@ public sealed partial class SourceMapInterceptorGenerator
             return true;
         if (owner.ToDisplayString() == ContextExtensionsMetadataName) return true;
         // Any other hook declared in Reactor itself: the neutral core (RenderContext's assembly)
-        // or the WinUI renderer (Component's), which spec 067 split apart. Decided by assembly,
+        // or the WinUI renderer (Component's), which spec 901 split apart. Decided by assembly,
         // not by "has no source": under `dotnet watch` a project-referenced Reactor arrives as a
         // compilation reference whose symbols DO carry (foreign) syntax. Only when Reactor is the
         // compilation being generated are its in-source hooks walked like any custom hook.

@@ -1,5 +1,6 @@
 using Microsoft.UI.Reactor.Core;
 using Microsoft.UI.Reactor.Markdown;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Automation.Provider;
 using Microsoft.UI.Xaml.Controls;
@@ -95,6 +96,167 @@ internal static partial class MarkdownSelectionFixtures
             && scopes.TrueForAll(scope => scope.IsLoaded && scope.Document.Entries.Count > 0));
         if (!loaded)
             throw new InvalidOperationException("A Markdown selection scope never loaded its document.");
+    }
+
+    // Harness.WaitFor drains the fixture's H.CreateHost() host before each poll of the scope's
+    // membership (Refresh walks the live visual tree).
+    private static async Task<bool> WaitForMembership(MarkdownSelectionHost scope, string expected)
+    {
+        return await Harness.WaitFor(() =>
+        {
+            scope.Refresh();
+            return scope.Document.Text == expected;
+        });
+    }
+
+    private static string MembershipState(MarkdownSelectionHost scope) =>
+        $"text={scope.Document.Text.Replace("\n", "\\n")}; loaded={scope.IsLoaded}; surfaces=" +
+        MarkdownSelectionHost.Descendants(scope).OfType<MarkdownSelectionMarker>()
+            .Count(marker => marker.Metadata.Role == SelectionRole.Surface);
+
+    internal class IdleLayoutCost(Harness h) : SelfTestFixtureBase(h)
+    {
+        public override async Task RunAsync()
+        {
+            var options = new MarkdownTextSelectionOptions();
+            var host = H.CreateHost();
+            Element Timeline(int revision) => VStack(
+                TextBox("composer").AutomationId("SelectionCostComposer"),
+                Border(null).Height(1).AutomationId("SelectionCostLayoutProbe"),
+                VStack(Enumerable.Range(0, 24).Select(i =>
+                    MarkdownTextSelection.Scope(new MarkdownTextSelectionOptions(),
+                        Md($"message {i}\n\n**second block{(i == 23 && revision > 0 ? $" revision {revision}" : "")}**",
+                            new MarkdownOptions { TextSelection = options })))
+                    .ToArray()));
+            host.Mount(_ => Timeline(0));
+            await Harness.Render();
+            await WaitForLoadedScopes(H);
+            var composer = H.FindControl<TextBox>(_ => true)!;
+            composer.Focus(Microsoft.UI.Xaml.FocusState.Programmatic);
+            await Harness.Render();
+            var scopes = H.FindAllControls<MarkdownSelectionHost>(_ => true);
+            var probe = H.FindControl<Border>(element =>
+                Microsoft.UI.Xaml.Automation.AutomationProperties.GetAutomationId(element) == "SelectionCostLayoutProbe")!;
+            int layouts = 0;
+            void OnLayout(object? sender, object args) => layouts++;
+            probe.LayoutUpdated += OnLayout;
+            (int Layouts, int Membership, int Segments, int Transforms) Work() =>
+                (scopes.Sum(s => s.LayoutPassCount), scopes.Sum(s => s.MembershipCheckCount),
+                 scopes.Sum(s => s.SegmentReadCount), scopes.Sum(s => s.TransformCount));
+            var before = Work();
+            try
+            {
+                for (int i = 0; i < 12; i++)
+                {
+                    probe.Height = i + 2;
+                    composer.Text = $"typing {i}";
+                    await Harness.Render();
+                }
+            }
+            finally { probe.LayoutUpdated -= OnLayout; }
+            var after = Work();
+            Console.WriteLine($"# MdSelection idle: hosts={scopes.Count}; unrelatedLayouts={layouts}; " +
+                $"hostLayouts={after.Layouts - before.Layouts}; membership={after.Membership - before.Membership}; " +
+                $"segments={after.Segments - before.Segments}; transforms={after.Transforms - before.Transforms}");
+            H.Check("MdSelection_IdleProbeActuallyLaidOut", scopes.Count == 24 && layouts >= 12);
+            H.Check("MdSelection_IdleLayoutDoesNoWork", after == before);
+
+            host.Mount(_ => Timeline(1));
+            await Harness.Render();
+            H.Check("MdSelection_IdleReconcileDoesNoNativeWork",
+                Work() == before && scopes.SequenceEqual(H.FindAllControls<MarkdownSelectionHost>(_ => true)));
+            var streamed = scopes[^1];
+            streamed.HandleKey(global::Windows.System.VirtualKey.A, false, true);
+            H.Check("MdSelection_IdleSelectAllUsesLatestText",
+                streamed.Document.SelectedText == "message 23\nsecond block revision 1");
+            string copied = "";
+            streamed.CopySelection(value => copied = value);
+            H.Check("MdSelection_IdleInputCopiesLatestText",
+                copied == "message 23\nsecond block revision 1");
+            streamed.Select(0, 0);
+            var provider = (ITextProvider)FrameworkElementAutomationPeer.CreatePeerForElement(streamed)
+                .GetPattern(PatternInterface.Text);
+            H.Check("MdSelection_IdleAutomationReadsLatestText",
+                provider.DocumentRange.GetText(-1) == "message 23\nsecond block revision 1");
+
+            var cachedScope = scopes[1];
+            cachedScope.Refresh();
+            int cachedBefore = cachedScope.CachedCharacterCount;
+            int transformsBefore = cachedScope.TransformCount;
+            for (int i = 0; i < 9; i++) _ = cachedScope.CharacterBounds(i);
+            H.Check("MdSelection_CharacterTransformsAreBatchedByOwner",
+                cachedScope.CachedCharacterCount >= cachedBefore + 9
+                && cachedScope.TransformCount - transformsBefore <= 1
+                && cachedScope.CharacterBounds(0).Height > 0);
+
+            var selected = scopes[0];
+            selected.Select(0, 7);
+            int activeBefore = selected.LayoutPassCount;
+            probe.Height++;
+            await Harness.Render();
+            H.Check("MdSelection_ActiveSelectionTracksLayout",
+                selected.LayoutPassCount > activeBefore && selected.Document.SelectedText == "message");
+            streamed.Select(0, 7);
+            host.Mount(_ => Timeline(2));
+            await Harness.Render();
+            H.Check("MdSelection_ActiveStreamingRemapsWithoutReadingProvider",
+                streamed.Document.Text == "message 23\nsecond block revision 2"
+                && streamed.Document.SelectedText == "message");
+            streamed.Select(7, 7);
+            selected.Select(7, 7);
+            await Harness.Render();
+            before = Work();
+            probe.Height++;
+            await Harness.Render();
+            H.Check("MdSelection_ClearedSelectionReturnsToIdle", Work() == before);
+
+            var native = MarkdownSelectionHost.Descendants(cachedScope).OfType<RichTextBlock>().First();
+            var oldBounds = cachedScope.CharacterBounds(0);
+            native.FontSize *= 2;
+            before = Work();
+            await Harness.Render();
+            H.Check("MdSelection_IdleNativeGeometryRemainsLazy", Work() == before);
+            cachedScope.HandleKey(global::Windows.System.VirtualKey.A, false, true);
+            H.Check("MdSelection_InteractionRefreshesIdleNativeGeometry",
+                cachedScope.CharacterBounds(0).Height > oldBounds.Height * 1.5);
+            cachedScope.Select(0, 0);
+
+            selected.Focus(Microsoft.UI.Xaml.FocusState.Programmatic);
+            await Harness.Render();
+            activeBefore = selected.LayoutPassCount;
+            probe.Height++;
+            await Harness.Render();
+            H.Check("MdSelection_FocusedCaretTracksLayout", selected.LayoutPassCount > activeBefore);
+            composer.Focus(Microsoft.UI.Xaml.FocusState.Programmatic);
+            await Harness.Render();
+            before = Work();
+            probe.Height++;
+            await Harness.Render();
+            H.Check("MdSelection_BlurredCaretReturnsToIdle", Work() == before);
+
+            var linkContent = Button("label").Width(200);
+            Element LinkMessage(bool isLink) => MarkdownTextSelection.Scope(options,
+                ((MarkdownSelectionElement)MarkdownTextSelection.Surface("label", linkContent))
+                    with { IsLink = isLink });
+            host.Mount(_ => LinkMessage(false));
+            await Harness.Render();
+            await WaitForLoadedScopes(H);
+            var linkScope = H.FindControl<MarkdownSelectionHost>(_ => true)!;
+            linkScope.Refresh();
+            bool cleanBeforeLink = !linkScope.IsDocumentDirty;
+            var beforeLink = linkScope.CharacterBounds(2);
+            host.Mount(_ => LinkMessage(true));
+            await Harness.Render();
+            bool dirtyAfterLink = linkScope.IsDocumentDirty;
+            linkScope.Refresh();
+            var linkButton = H.FindControl<Microsoft.UI.Xaml.Controls.Button>(_ => true)!;
+            var buttonBounds = linkScope.Bounds(linkButton);
+            var afterLink = linkScope.CharacterBounds(2);
+            H.Check("MdSelection_IsLinkChangeRefreshesGeometry",
+                cleanBeforeLink && dirtyAfterLink
+                && Math.Abs(afterLink.X - (buttonBounds.X + buttonBounds.Width * 2 / 5)) < 1
+                && Math.Abs(afterLink.X - beforeLink.X) > 1);
+        }
     }
 
     internal class SemanticMessage(Harness h) : SelfTestFixtureBase(h)
@@ -271,20 +433,26 @@ internal static partial class MarkdownSelectionFixtures
             await WaitForLoadedScopes(H);
             var membershipHost = H.FindControl<MarkdownSelectionHost>(_ => true)!;
             toggle(true);
-            await Harness.Render();
-            H.Check("MdSelection_ChildMountUpdatesMembership", membershipHost.Document.Text == "intro\ndetails");
+            H.Check("MdSelection_ChildMountUpdatesMembership",
+                await WaitForMembership(membershipHost, "intro\ndetails"),
+                MembershipState(membershipHost));
             toggle(false);
-            await Harness.Render();
-            H.Check("MdSelection_ChildUnmountUpdatesMembership", membershipHost.Document.Text == "intro");
+            H.Check("MdSelection_ChildUnmountUpdatesMembership",
+                await WaitForMembership(membershipHost, "intro"),
+                MembershipState(membershipHost));
             toggle(true);
-            await Harness.Render();
+            H.Check("MdSelection_ChildRemountRestoresMembership",
+                await WaitForMembership(membershipHost, "intro\ndetails"),
+                MembershipState(membershipHost));
             var ancestor = H.FindControl<Border>(border =>
                 Microsoft.UI.Xaml.Automation.AutomationProperties.GetAutomationId(border) == "MembershipAncestor")!;
             ancestor.Visibility = Microsoft.UI.Xaml.Visibility.Collapsed;
             await Harness.Render();
+            membershipHost.Refresh();
             H.Check("MdSelection_NativeCollapseUpdatesMembership", membershipHost.Document.Text == "intro");
             ancestor.Visibility = Microsoft.UI.Xaml.Visibility.Visible;
             await Harness.Render();
+            membershipHost.Refresh();
             H.Check("MdSelection_NativeVisibleRestoresMembership", membershipHost.Document.Text == "intro\ndetails");
 
             var equalOptions = new EqualOptionsProbe();
@@ -294,7 +462,11 @@ internal static partial class MarkdownSelectionFixtures
             int parentRenders = equalOptions.ParentRenders;
             int childRenders = equalOptions.ChildRenders;
             equalOptions.Update(1);
-            await Harness.Render();
+            await host.WaitForIdleAsync();
+            // Gate on the parent's re-render only: the child-skip half below is a negative
+            // assertion, and the child would re-render in that same pass if it were going to.
+            await Harness.WaitFor(() => equalOptions.ParentRenders > parentRenders
+                && H.FindTextContaining("parent revision 1") is not null);
             var equalScope = H.FindControl<MarkdownSelectionHost>(_ => true)!;
             H.Check("MdSelection_ValueEqualOptionsRetainSkippedChild",
                 childRenders > 0 && equalOptions.ChildRenders == childRenders
@@ -566,8 +738,86 @@ internal static partial class MarkdownSelectionFixtures
         }
     }
 
+    internal class ViewportEdgeAutoscroll(Harness h) : SelfTestFixtureBase(h)
+    {
+        public override async Task RunAsync()
+        {
+            var options = new MarkdownTextSelectionOptions();
+            var host = H.CreateHost();
+            foreach (bool modern in new[] { false, true })
+            {
+                string kind = modern ? "ScrollView" : "ScrollViewer";
+                Element content = VStack(
+                    TextBlock("earlier messages").Height(300),
+                    MarkdownTextSelection.Scope(options,
+                        Md("select this message", new MarkdownOptions { TextSelection = options })),
+                    TextBlock("later messages").Height(300));
+                Element scrollElement = modern ? ScrollView(content) : ScrollViewer(content);
+                host.Mount(_ => scrollElement.Height(240).Width(400));
+                await Harness.Render();
+                await WaitForLoadedScopes(H);
+                var selection = H.FindControl<MarkdownSelectionHost>(_ => true)!;
+                var scroller = modern
+                    ? (Microsoft.UI.Xaml.FrameworkElement)H.FindControl<ScrollView>(_ => true)!
+                    : H.FindControl<ScrollViewer>(_ => true)!;
+                double Offset() => scroller is ScrollView current ? current.VerticalOffset : ((ScrollViewer)scroller).VerticalOffset;
+                if (scroller is ScrollView view)
+                    view.ScrollTo(0, 200, new ScrollingScrollOptions(ScrollingAnimationMode.Disabled, ScrollingSnapPointsMode.Ignore));
+                else
+                    ((ScrollViewer)scroller).ChangeView(null, 200, null, true);
+                if (!await Harness.WaitFor(() => Math.Abs(Offset() - 200) < .5, perPassMs: 16))
+                    throw new InvalidOperationException($"{kind} did not reach the nonzero baseline: {Offset()}.");
+                selection.Refresh();
+                var viewport = selection.ScrollViewport();
+                var message = selection.Viewport();
+                H.Check($"MdSelection_{kind}_MessageIsInsideViewport",
+                    viewport.Top < -50 && viewport.Bottom > selection.ActualHeight + 50
+                    && Math.Abs(message.Top) < .5 && Math.Abs(message.Height - selection.ActualHeight) < .5,
+                    $"viewport={viewport}; message={message}; height={selection.ActualHeight}; offset={Offset()}");
+
+                double before = Offset();
+                selection.Select(7, 10);
+                selection.ScrollDrag(selection.RootPoint(new Point(30, -12)));
+                bool scrolledAboveMessage = await Harness.WaitFor(() => Math.Abs(Offset() - before) > .5,
+                    maxPasses: 6, perPassMs: 16);
+                H.Check($"MdSelection_{kind}_AboveMessageDoesNotScroll",
+                    !scrolledAboveMessage && selection.Document.SelectedText == "thi",
+                    $"before={before}; after={Offset()}; selected={selection.Document.SelectedText}");
+                before = Offset();
+                selection.ScrollDrag(selection.RootPoint(new Point(30, selection.ActualHeight + 12)));
+                bool scrolledBelowMessage = await Harness.WaitFor(() => Math.Abs(Offset() - before) > .5,
+                    maxPasses: 6, perPassMs: 16);
+                H.Check($"MdSelection_{kind}_BelowMessageDoesNotScroll", !scrolledBelowMessage,
+                    $"before={before}; after={Offset()}");
+
+                before = Offset();
+                selection.ScrollDrag(selection.RootPoint(new Point(30, viewport.Top - 12)));
+                bool scrolledUp = await Harness.WaitFor(() => Offset() < before - 1, perPassMs: 16);
+                H.Check($"MdSelection_{kind}_ViewportTopScrollsUp",
+                    scrolledUp,
+                    $"before={before}; after={Offset()}; caret={selection.Document.Caret}");
+                before = Offset();
+                selection.ScrollDrag(selection.RootPoint(new Point(30, selection.ScrollViewport().Bottom + 12)));
+                bool scrolledDown = await Harness.WaitFor(() => Offset() > before + 1, perPassMs: 16);
+                H.Check($"MdSelection_{kind}_ViewportBottomScrollsDown",
+                    scrolledDown,
+                    $"before={before}; after={Offset()}; caret={selection.Document.Caret}");
+                before = Offset();
+                for (int tick = 0; tick < 3; tick++)
+                {
+                    selection.ScrollDrag(selection.RootPoint(new Point(30, -12)));
+                    await Harness.Render();
+                }
+                H.Check($"MdSelection_{kind}_InteriorScrollDragCallsLeaveOffsetUnchanged", Math.Abs(Offset() - before) < .5,
+                    $"before={before}; after={Offset()}");
+            }
+        }
+    }
+
     internal class ItemsViewClippedNavigation(Harness h) : SelfTestFixtureBase(h)
     {
+        private enum NestedDrag { ZeroRange, AtBottom, FromTop, FullyVisible }
+
         public override async Task RunAsync()
         {
             var options = new MarkdownTextSelectionOptions();
@@ -786,6 +1036,106 @@ internal static partial class MarkdownSelectionFixtures
                 && unkeyed.Document.SelectedText == "",
                 $"ready={replacementReady}; sameScope={ReferenceEquals(unkeyed, replacementScope)}; " +
                 $"text={unkeyed.Document.Text}; anchor={unkeyed.Document.Anchor}; caret={unkeyed.Document.Caret}");
+
+            foreach (bool modernInner in new[] { false, true })
+            foreach (var layout in Enum.GetValues<NestedDrag>())
+            {
+                string kind = $"{(modernInner ? "ScrollView" : "ScrollViewer")}_{layout}";
+                Element message = MarkdownTextSelection.Scope(options, Md(longMessage,
+                    new MarkdownOptions { TextSelection = options })).Width(340);
+                Element nested = modernInner ? ScrollView(message) : ScrollViewer(message);
+                nested = nested.AutomationId("inner");
+                Element rowContent = layout switch
+                {
+                    NestedDrag.FullyVisible => VStack(TextBlock("before").Height(40), nested.Height(64), TextBlock("after").Height(400)),
+                    NestedDrag.ZeroRange => nested,
+                    _ => nested.Height(420),
+                };
+                host.Mount(_ => ItemsView(new[] { "message" }, row => row,
+                    (_, _) => ItemContainer(rowContent)).Height(180).Width(400).AutomationId(kind).WithKey(kind));
+                ScrollView? timeline = null;
+                Microsoft.UI.Xaml.FrameworkElement? inner = null;
+                MarkdownSelectionHost? dragScope = null;
+                bool ready = await Harness.WaitFor(() =>
+                {
+                    timeline = H.FindControl<ItemsView>(v => AutomationProperties.GetAutomationId(v) == kind)?.ScrollView;
+                    if (timeline is not { ScrollableHeight: > 100 }) return false;
+                    inner = MarkdownSelectionHost.Descendants(timeline).OfType<Microsoft.UI.Xaml.FrameworkElement>()
+                        .FirstOrDefault(v => AutomationProperties.GetAutomationId(v) == "inner");
+                    if (inner is null || (modernInner ? inner is not ScrollView _ : inner is not ScrollViewer _)) return false;
+                    dragScope = MarkdownSelectionHost.Descendants(inner).OfType<MarkdownSelectionHost>().SingleOrDefault();
+                    return dragScope is { IsLoaded: true, ActualHeight: > 420 } && dragScope.Document.Entries.Count == 35;
+                });
+                if (!ready || dragScope is null || inner is null || timeline is null)
+                    throw new InvalidOperationException($"{kind}: nested scroller and 35-paragraph scope never realized.");
+                double extent = inner is ScrollView view ? view.ScrollableHeight : ((ScrollViewer)inner).ScrollableHeight;
+                double Offset() => inner is ScrollView sv ? sv.VerticalOffset : ((ScrollViewer)inner).VerticalOffset;
+                bool startAtBottom = layout is NestedDrag.AtBottom or NestedDrag.FullyVisible;
+                if (startAtBottom)
+                {
+                    if (inner is ScrollView sv)
+                        sv.ScrollTo(0, extent, new ScrollingScrollOptions(ScrollingAnimationMode.Disabled, ScrollingSnapPointsMode.Ignore));
+                    else
+                        ((ScrollViewer)inner).ChangeView(null, extent, null, true);
+                }
+                bool positioned = await Harness.WaitFor(() => Math.Abs(Offset() - (startAtBottom ? extent : 0)) <= 0.5,
+                    perPassMs: 16);
+                H.Check($"MdSelection_{kind}_NestedDragBaseline",
+                    (layout == NestedDrag.ZeroRange ? extent == 0 : extent > 24) && positioned && timeline.VerticalOffset == 0,
+                    $"inner={Offset()}/{extent}; outer={timeline.VerticalOffset}/{timeline.ScrollableHeight}");
+                var viewport = dragScope.ScrollViewport();
+                var point = new Point(viewport.X + viewport.Width / 2, viewport.Bottom + 8);
+                var fixedRootPoint = dragScope.RootPoint(point);
+                dragScope.Select(0, 0);
+                if (layout == NestedDrag.FullyVisible)
+                {
+                    var innerBounds = dragScope.Bounds(inner);
+                    var outerBounds = dragScope.Bounds(timeline);
+                    H.Check($"MdSelection_{kind}_PointerBetweenViewportEdges",
+                        Math.Abs(viewport.Height - innerBounds.Height) <= 0.5 && innerBounds.Top > outerBounds.Top &&
+                        point.Y > innerBounds.Bottom && point.Y < outerBounds.Bottom,
+                        $"visible={viewport}; inner={innerBounds}; outer={outerBounds}; point={point}");
+                    for (int tick = 0; tick < 4; tick++)
+                    {
+                        dragScope.ScrollDrag(fixedRootPoint);
+                        await Harness.Render(40);
+                    }
+                    H.Check($"MdSelection_{kind}_OuterStaysPut", timeline.VerticalOffset == 0 && extent - Offset() <= 0.5,
+                        $"outer={timeline.VerticalOffset}; inner={Offset()}/{extent}");
+                    continue;
+                }
+                if (layout == NestedDrag.FromTop)
+                {
+                    // Observe each accepted native request settling before issuing the next tick.
+                    int ticks = 0;
+                    while (extent - Offset() > 0.5 && ticks < 64 && timeline.VerticalOffset == 0)
+                    {
+                        double before = Offset();
+                        dragScope.ScrollDrag(fixedRootPoint);
+                        ticks++;
+                        if (!await Harness.WaitFor(() => Offset() > before || timeline.VerticalOffset > 0, perPassMs: 16))
+                            break;
+                    }
+                    H.Check($"MdSelection_{kind}_InnerMovesFirst", ticks > 1 && extent - Offset() <= 0.5 && timeline.VerticalOffset == 0,
+                        $"ticks={ticks}; inner={Offset()}/{extent}; outer={timeline.VerticalOffset}");
+                }
+                int previousLength = dragScope.Document.SelectedText.Length;
+                for (int step = 1; step <= 3; step++)
+                {
+                    double before = timeline.VerticalOffset;
+                    // Offset changes are asynchronous, and one 24-DIP tick may stay on the same line.
+                    bool advanced = false;
+                    for (int tick = 0; tick < 8 && !advanced; tick++)
+                    {
+                        dragScope.ScrollDrag(fixedRootPoint);
+                        await Harness.Render(40);
+                        advanced = timeline.VerticalOffset > before && dragScope.Document.SelectedText.Length > previousLength;
+                    }
+                    H.Check($"MdSelection_{kind}_NestedDragAdvance{step}", advanced && Math.Abs(Offset() - extent) <= 0.5,
+                        $"outer={before}->{timeline.VerticalOffset}; selected={previousLength}->{dragScope.Document.SelectedText.Length}");
+                    previousLength = dragScope.Document.SelectedText.Length;
+                }
+            }
         }
     }
 }

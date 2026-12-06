@@ -6,7 +6,7 @@ using MColors = Microsoft.Maui.Graphics.Colors;
 
 namespace Reactor.Maui.DeviceTests;
 
-// Spec 071 §4 (4d-3), the confirmation round on 71ed0969: B1 (Android's delegate chain) and the Mac Catalyst image premise.
+// Spec 905 §4 (4d-3), the confirmation round on 71ed0969: B1 (Android's delegate chain) and the Mac Catalyst image premise.
 // On demand: REACTOR_DEVICE_TEST_FILTER=Characterize_A11y_B.
 public static partial class Fixtures
 {

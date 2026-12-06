@@ -18,7 +18,7 @@ public sealed class RenderContext
 
     /// <summary>
     /// Queues work on the thread that renders this context, for a renderer whose render thread
-    /// is per root rather than process-wide (MAUI, spec 067 §13). A setter called off that thread
+    /// is per root rather than process-wide (MAUI, spec 901 §13). A setter called off that thread
     /// marshals through it; when null (WinUI), through <see cref="RenderScheduler.TryEnqueueOnUIThread"/>.
     /// Read only off the render thread, so the render path never touches it.
     /// </summary>
@@ -1265,7 +1265,7 @@ public sealed class RenderContext
 
     /// <summary>
     /// Ends a render for a renderer that requires the same number of hooks on every render (MAUI,
-    /// spec 067 §13): throws <see cref="HookOrderException"/> when this render called a different
+    /// spec 901 §13): throws <see cref="HookOrderException"/> when this render called a different
     /// number of hooks than the last one that passed. A hook whose kind changes already throws
     /// where it is called. WinUI doesn't call it.
     /// </summary>

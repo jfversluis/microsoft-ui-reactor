@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <!--
-    The shipping gate's compiled-XAML consumer (spec 071 §2.14 premise 10). run.sh stages it outside the repository with
+    The shipping gate's compiled-XAML consumer (spec 905 §2.14 premise 10). run.sh stages it outside the repository with
     the packed Microsoft.UI.Reactor.Maui as its only Reactor reference ($(ReactorShipVersion), from the staged
     Directory.Build.props). ShipPublish=true leaves out the reflection-only checks for the trimmed and AOT publishes.
   -->

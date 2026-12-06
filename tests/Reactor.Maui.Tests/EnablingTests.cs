@@ -9,7 +9,7 @@ using MauiStack = Microsoft.Maui.Controls.VerticalStackLayout;
 
 namespace Microsoft.UI.Reactor.Maui.Tests;
 
-/// <summary>Spec 071 §2.8 and §2.11.2: own and effective enabling, Disabled variants, and input transparency.</summary>
+/// <summary>Spec 905 §2.8 and §2.11.2: own and effective enabling, Disabled variants, and input transparency.</summary>
 [Collection(nameof(GlobalLookState))]
 public sealed class EnablingTests : IDisposable
 {

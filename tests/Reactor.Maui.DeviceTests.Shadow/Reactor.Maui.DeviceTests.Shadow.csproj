@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <!--
-    Spec 071 §2.1.11, J1 candidate (c'): projected Controls layouts whose full type name equals the stock type's,
+    Spec 905 §2.1.11, J1 candidate (c'): projected Controls layouts whose full type name equals the stock type's,
     so MAUI's implicit-style lookup (keyed by Type.FullName) sees the stock key first. The Controls assembly is
     referenced only through an extern alias, so in this assembly Microsoft.Maui.Controls.X names the shadow.
     Characterization only; not product code.

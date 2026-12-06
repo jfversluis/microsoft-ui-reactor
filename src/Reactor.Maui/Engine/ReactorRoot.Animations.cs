@@ -7,7 +7,7 @@ using RTransition = Microsoft.UI.Reactor.Animation.Transition;
 
 namespace Microsoft.UI.Reactor.Hosting;
 
-// Spec 071 §3 (4d-2): implicit animation, enter and exit transitions, explicit scopes. One ownership machine per view and
+// Spec 905 §3 (4d-2): implicit animation, enter and exit transitions, explicit scopes. One ownership machine per view and
 // channel (§3.4.2): generations, a start barrier, operations sealed before they complete, settlement processed after
 // MAUI's callbacks unwind (R-1), and a watchdog for generations MAUI lost (R-3).
 public sealed partial class ReactorRoot
@@ -246,7 +246,7 @@ public sealed partial class ReactorRoot
         DrainAnimations();
     }
 
-    /// <summary>How many times this root was rebound to another item: part of an interaction's owner (spec 072 §3.3.5 OW1).</summary>
+    /// <summary>How many times this root was rebound to another item: part of an interaction's owner (spec 906 §3.3.5 OW1).</summary>
     internal long RebindGeneration { get; private set; }
 
     /// <summary>A cell's root renders another item on the same tree (§3.4.6): an ownership reset, then B applied at once.</summary>
@@ -1293,7 +1293,7 @@ public sealed partial class ReactorRoot
             }
         }
         if (native is VisualElement controls) AutomationProperties.SetExcludedWithChildren(controls, true);
-        // Exiting owns the ghost's direction and inclusion (spec 071 §4.4.1 FD11, §4.4.2 AX7).
+        // Exiting owns the ghost's direction and inclusion (spec 905 §4.4.1 FD11, §4.4.2 AX7).
         FlowRepair.Freeze(native);
         if (native is IView exiting) Inclusion.MarkExiting(exiting);
         GhostPlatform.HideFromAccessibility(native);

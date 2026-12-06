@@ -1,8 +1,8 @@
-# Phase 3c gate: echo (spec 067 §14)
+# Phase 3c gate: echo (spec 901 §14)
 
-Spec 067 §12.3 requires echo to be characterized before any echo code is shared between the renderers.
+Spec 901 §12.3 requires echo to be characterized before any echo code is shared between the renderers.
 Phase 3c does that on device for MAUI. The result is that echo code stays per renderer, and
-spec 067 §14 writes down the contract both renderers follow. The characterization also found a bug:
+spec 901 §14 writes down the contract both renderers follow. The characterization also found a bug:
 input a control raised after its element was unmounted still reached the unmounted component. This
 phase fixes it. PR #9, stacked on #8.
 
@@ -32,9 +32,9 @@ phase fixes it. PR #9, stacked on #8.
 - **Page lifecycle contract.** A page the app removes doesn't report `OnDisappearing`, because its
   component may already have run its cleanups. A covered page still does. This is documented on
   `PageElement.OnDisappearing`.
-- **Docs.** Spec 067 §14 covers what was characterized, what wasn't (`CarouselView.Position`,
+- **Docs.** Spec 901 §14 covers what was characterized, what wasn't (`CarouselView.Position`,
   `CollectionView` selection, `RefreshView`, tabs, flyout), and two §12.3 cases still without a
-  fixture. Spec 065 and the CHANGELOG are updated.
+  fixture. Spec 900 and the CHANGELOG are updated.
 - **WinUI:** unchanged.
 
 ## Tests
@@ -82,7 +82,7 @@ benchmark was not re-run. WinUI is unchanged.
 - **Medium, fixed:**
   - list cells bound after unmount started live trees;
   - `Current`'s doc still recommended it for events;
-  - §14 and spec 065 claimed "every MAUI control" when eleven were characterized;
+  - §14 and spec 900 claimed "every MAUI control" when eleven were characterized;
   - the §12.3 coverage gaps weren't stated;
   - the after-unmount fixture discarded callbacks raised during teardown and had no positive control;
   - `Live`-only events had no tests.
@@ -106,7 +106,7 @@ benchmark was not re-run. WinUI is unchanged.
 
 ## Decisions for the gate
 
-1. **Echo stays per renderer.** The shared part is the contract (spec 067 §14). The value-diff
+1. **Echo stays per renderer.** The shared part is the contract (spec 901 §14). The value-diff
    decision is extracted only if a MAUI control turns out to echo late. Recommendation: accept.
 2. **`HandlerContext.Live` is the way handlers invoke callbacks**, and `Current` stays for
    update-time reads. Recommendation: accept.

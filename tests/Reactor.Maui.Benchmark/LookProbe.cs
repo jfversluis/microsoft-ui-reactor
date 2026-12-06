@@ -9,7 +9,7 @@ using static Microsoft.UI.Reactor.Maui.Factories;
 namespace Reactor.Maui.Benchmark;
 
 /// <summary>
-/// REACTOR_BENCH_MODE=lookprobe, two diagnostics behind spec 071 §2.18.6 (direct registry, 1,000 rows):
+/// REACTOR_BENCH_MODE=lookprobe, two diagnostics behind spec 905 §2.18.6 (direct registry, 1,000 rows):
 /// <list type="bullet">
 /// <item>Where a collection lands (the look leg's no-GC region): the literal tree, the literal tree after an untimed
 /// 1.5 MB of garbage (<c>literal+g1500</c>), and the styled tree, each timed as the look leg timed them before the

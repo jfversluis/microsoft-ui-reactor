@@ -4,7 +4,7 @@ using Microsoft.UI.Reactor.Maui.Direct;
 namespace Microsoft.UI.Reactor.Maui.Animation;
 
 /// <summary>
-/// The seams between the animation engine and MAUI (spec 071 §3.4.1): which animation manager a view gets, the clock the
+/// The seams between the animation engine and MAUI (spec 905 §3.4.1): which animation manager a view gets, the clock the
 /// watchdog uses, whether a MAUI callback is on the stack (R-1), and reading and writing a channel on either registry.
 /// </summary>
 internal static class AnimationDriver

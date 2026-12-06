@@ -9,9 +9,9 @@
       own Element type, so a bare `Element` would be ambiguous. An alias outranks namespace imports.
     - a NavigationMode alias, for the same reason: Microsoft.Maui.ApplicationModel (also an implicit
       using) declares one, so a file importing Microsoft.UI.Reactor.Navigation would be ambiguous.
-    - PenLineCap, PenLineJoin and FillRule aliases for shapes' settings (spec 070 §4.3): they live in
+    - PenLineCap, PenLineJoin and FillRule aliases for shapes' settings (spec 904 §4.3): they live in
       Microsoft.Maui.Controls.Shapes, whose Path and Rectangle types a namespace import would bring in.
-    - Curve, Transition, Edge, AnimateProperty and AnimationScope aliases for animations (spec 071 §3.3). The
+    - Curve, Transition, Edge, AnimateProperty and AnimationScope aliases for animations (spec 905 §3.3). The
       namespace isn't imported: its Easing would clash with Microsoft.Maui.Easing (an implicit using), which
       Curve.Ease(ms, Easing.CubicOut) then takes (MauiCurves).
     Opt out with <ReactorImplicitUsings>false</ReactorImplicitUsings>.

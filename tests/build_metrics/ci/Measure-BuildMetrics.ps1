@@ -93,7 +93,7 @@ $targets = @(
         PackageId = 'Microsoft.UI.Reactor'
         ExtraArgs = @()
     }
-    # The neutral core (spec 067) holds engine code that used to live in Reactor.dll, so a
+    # The neutral core (spec 901) holds engine code that used to live in Microsoft.UI.Reactor.dll, so a
     # framework-size comparison is only honest with it tracked beside Reactor.
     [pscustomobject]@{
         PkgKey = 'Core'; PkgLabel = 'Microsoft.UI.Reactor.Core.nupkg'

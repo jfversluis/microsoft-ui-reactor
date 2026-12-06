@@ -5,7 +5,7 @@ namespace Microsoft.UI.Reactor.Tests.Core;
 
 /// <summary>
 /// The render-context seams a renderer with deferred effects and a per-root render thread needs
-/// (MAUI, spec 067 §13): effects scheduled more than once before a flush, the hook-count check,
+/// (MAUI, spec 901 §13): effects scheduled more than once before a flush, the hook-count check,
 /// and off-thread setters marshalled through the context's own render thread.
 /// </summary>
 public class NeutralRenderContextRendererSeamTests

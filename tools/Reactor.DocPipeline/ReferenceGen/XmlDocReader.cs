@@ -4,7 +4,7 @@ namespace Microsoft.UI.Reactor.Cli.Docs.ReferenceGen;
 
 /// <summary>
 /// One canonical member as extracted from an XML doc file. Spec 041 §7.1.2
-/// uses this shape to drive the <see cref="ReferenceWriter"/> templates.
+/// uses this shape to drive the reference pages.
 /// </summary>
 internal enum MemberKind
 {
@@ -20,7 +20,7 @@ internal sealed record ParamDoc(string Name, string Text);
 
 /// <summary>
 /// Author-facing model of one <c>&lt;member&gt;</c> element from
-/// <c>Reactor.xml</c>. Crefs use the canonical Roslyn form
+/// <c>Microsoft.UI.Reactor.xml</c>. Crefs use the canonical Roslyn form
 /// (<c>T:Namespace.Type</c>, <c>M:Namespace.Type.Method(System.String)</c>,
 /// <c>P:</c>, <c>F:</c>, <c>E:</c>).
 /// </summary>
@@ -42,14 +42,19 @@ internal sealed record MemberDoc(
     /// <c>T2</c>, … so overload headings stay readable either way.
     /// </summary>
     public IReadOnlyList<ParamDoc> TypeParams { get; init; } = Array.Empty<ParamDoc>();
+
+    /// <summary>
+    /// The original <c>&lt;member&gt;</c> element. <see cref="DocMarkdown"/> renders
+    /// from it so inline tags (lists, code, links) keep their structure.
+    /// </summary>
+    public XElement? Source { get; init; }
 }
 
 /// <summary>
-/// Parses <c>Reactor.xml</c> documentation files using
-/// <see cref="System.Xml.Linq"/>. The reader is lossy on element ordering
-/// (only the documented section list above) but preserves inline XML
-/// inside summaries / remarks so <see cref="CrefResolver"/> can rewrite
-/// <c>&lt;see cref="..."/&gt;</c> at render time.
+/// Parses <c>Microsoft.UI.Reactor.xml</c> documentation files using
+/// <see cref="System.Xml.Linq"/>. The string sections keep inline XML
+/// (for example <c>&lt;see cref="..."/&gt;</c>) as raw markup; the reference
+/// pages render from <see cref="MemberDoc.Source"/> instead.
 /// </summary>
 internal static class XmlDocReader
 {
@@ -58,7 +63,7 @@ internal static class XmlDocReader
     // the callable implementation `M:Holder.Name(Receiver,params)` only carries an
     // <inheritdoc cref="…<G>$hash.Name…"/>. A caller writes `receiver.Name(...)`, so the page
     // belongs to the receiver: rename `Holder.<G>$hash.` to `Receiver.` in member names and
-    // crefs, and drop the implementation stubs. This keeps WinUI's hooks, which spec 067 turned
+    // crefs, and drop the implementation stubs. This keeps WinUI's hooks, which spec 901 turned
     // into extension members of the core's RenderContext, at their RenderContext crefs.
     private static readonly System.Text.RegularExpressions.Regex ExtensionStub = new(
         @"^M:(?<holder>[^(]+)\.(?<name>[^.(]+)\((?<receiver>[^,)]+)[,)]",
@@ -119,13 +124,13 @@ internal static class XmlDocReader
 
     public static List<MemberDoc> Read(string xmlPath)
     {
-        var doc = XDocument.Load(xmlPath);
+        var doc = XDocument.Load(xmlPath, LoadOptions.PreserveWhitespace);
         return Parse(doc);
     }
 
     public static List<MemberDoc> ReadString(string xml)
     {
-        var doc = XDocument.Parse(xml);
+        var doc = XDocument.Parse(xml, LoadOptions.PreserveWhitespace);
         return Parse(doc);
     }
 
@@ -168,6 +173,7 @@ internal static class XmlDocReader
                         (string?)p.Attribute("name") ?? string.Empty,
                         GetInnerText(p)))
                     .ToList(),
+                Source = m,
             });
         }
         return members;

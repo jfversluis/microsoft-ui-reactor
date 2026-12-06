@@ -9,7 +9,7 @@ using static Microsoft.UI.Reactor.Maui.Factories;
 namespace Reactor.Maui.Benchmark;
 
 /// <summary>
-/// Spec 071 §4.8 premise 10, REACTOR_BENCH_MODE=flow: flow direction's costs, each against its own control in process.
+/// Spec 905 §4.8 premise 10, REACTOR_BENCH_MODE=flow: flow direction's costs, each against its own control in process.
 /// <list type="bullet">
 /// <item><c>rtl</c>: the same tree mounted LTR (twice: the control and its calibration) and under an explicit RTL, in
 /// rotated arms, both registries; render and forced layout time and allocations. Gate: RTL within T = max(3%, 2 s) of LTR,

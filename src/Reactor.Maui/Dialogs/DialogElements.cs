@@ -7,7 +7,7 @@ namespace Microsoft.UI.Reactor.Maui;
 internal sealed record DialogElementProps(DialogContent Content, bool IsOpen, Delegate? OnClosed);
 
 /// <summary>
-/// A declarative dialog (spec 069 §5.1): an element that renders nothing native. While
+/// A declarative dialog (spec 903 §5.1): an element that renders nothing native. While
 /// <see cref="IsOpen"/> is true the dialog is queued once, on the window's dialog queue that
 /// <c>UseDialogs()</c> uses; the answer goes to <c>OnClosed</c>, and the app sets <see cref="IsOpen"/>
 /// back to false. Setting it to false, re-opening or unmounting before the answer drops that answer

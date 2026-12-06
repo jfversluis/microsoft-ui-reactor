@@ -1,4 +1,4 @@
-# Phase 4c-3c gate: page, navigation, Shell, dialog and collection audit; Shell flyout presentation (spec 070 §4.16–§4.17)
+# Phase 4c-3c gate: page, navigation, Shell, dialog and collection audit; Shell flyout presentation (spec 904 §4.16–§4.17)
 
 This phase closes the census: every public element property except CarouselView's 8, which belong to 4c-4, now
 has executable evidence. It fixes the Shell flyout's presentation under each behaviour, and makes a long run of
@@ -31,7 +31,7 @@ device tests stable on every platform. PR #20, stacked on #19.
 - **The census:** pending 145 → 8.
   - **Evidence:** 57 property cases, 5 event cases and 2 controlled-value cases (4 keys) on both registries,
     plus 71 covered-by claims. Each claim names its test and its own mutant.
-  - **Behaviour pinned:** spec 069's dialog behaviour is pinned by a dialog theory, and native prompt fields
+  - **Behaviour pinned:** spec 903's dialog behaviour is pinned by a dialog theory, and native prompt fields
     (keyboard, maximum length through real validation) by device fixtures.
 - **Device-test stability.** Four flakes were found, each traced to its mechanism and fixed in test code:
   - **Entry selection (pre-existing):** the fixtures waited on a different main-thread queue than Reactor's
@@ -45,8 +45,8 @@ device tests stable on every platform. PR #20, stacked on #19.
   - **CI iOS `WebView_CommandsThroughARef`:** every new `WKWebView` waits for WebKit to start a page process,
     which can take more than 10 s on a loaded runner. This was reproduced by killing the spare process
     under load. Every new web view's first page now gets 60 s, and the fixture runs under a 150 s limit.
-- **Docs:** spec 070 §4.16 and §4.17 (characterization, rules, the mutant table, deviations), spec 068 rows
-  (only CarouselView pending), spec 065, the README (per-platform flyout behaviour, `AutomationId`, template
+- **Docs:** spec 904 §4.16 and §4.17 (characterization, rules, the mutant table, deviations), spec 902 rows
+  (only CarouselView pending), spec 900, the README (per-platform flyout behaviour, `AutomationId`, template
   errors) and the CHANGELOG (Fixed).
 
 ## Tests
@@ -106,7 +106,7 @@ design took one review round by both families before code.
    Recommendation: accept; documented per platform.
 2. **A changed `AutomationId` warns once and is otherwise ignored**, matching MAUI's set-once rule.
    Recommendation: accept.
-3. **Colours stay headless-only, and spec 069's dialog behaviour is pinned rather than changed.**
+3. **Colours stay headless-only, and spec 903's dialog behaviour is pinned rather than changed.**
    Recommendation: accept.
 
 ## Open issues and follow-ups

@@ -1,7 +1,7 @@
 namespace Microsoft.UI.Reactor.Core;
 
 /// <summary>
-/// The hot-reload pass flag the core's hook migration reads (spec 049, spec 067). The renderer's
+/// The hot-reload pass flag the core's hook migration reads (spec 049, spec 901). The renderer's
 /// hot-reload service opens and closes passes; see WinUI's <c>HotReloadService.BeginUpdatePass</c>.
 /// </summary>
 internal static class HotReloadState

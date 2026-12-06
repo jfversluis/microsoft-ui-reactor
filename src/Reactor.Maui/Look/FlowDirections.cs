@@ -14,7 +14,7 @@ internal enum NativeDirection : byte
 }
 
 /// <summary>
-/// The platform side of flow direction (spec 071 §4.4.1): reads and writes a view's native attribute where MAUI leaves it
+/// The platform side of flow direction (spec 905 §4.4.1): reads and writes a view's native attribute where MAUI leaves it
 /// wrong (Apple platforms), and reads the resolved direction a ghost freezes (every platform).
 /// </summary>
 internal interface IFlowPort
@@ -34,7 +34,7 @@ internal interface IFlowPort
 }
 
 /// <summary>
-/// Completes MAUI's Apple propagation (spec 071 §4.4.1): the walk after a declared change (FD4) with Shell's page restore
+/// Completes MAUI's Apple propagation (spec 905 §4.4.1): the walk after a declared change (FD4) with Shell's page restore
 /// (FD5), the anchored repair at a direct layout's arrange (FD7), late cells (FD4), and the ghost freeze (FD11).
 /// </summary>
 internal static class FlowRepair

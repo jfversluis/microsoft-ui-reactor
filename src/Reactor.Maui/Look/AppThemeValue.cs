@@ -3,7 +3,7 @@ using System.Collections;
 namespace Microsoft.UI.Reactor.Maui;
 
 /// <summary>
-/// A value per app theme, written by the renderer and rewritten at a theme change, without rendering (spec 071 §2.4).
+/// A value per app theme, written by the renderer and rewritten at a theme change, without rendering (spec 905 §2.4).
 /// MAUI's vocabulary (its <c>AppThemeBinding</c>); WinUI's <c>ThemeRef</c> is a resource key, a different abstraction.
 /// </summary>
 public readonly record struct AppThemeValue<T>(T Light, T Dark) : IAppThemeValue
@@ -27,7 +27,7 @@ internal interface IAppThemeValue
 }
 
 /// <summary>
-/// An element's theme bindings, keyed by descriptor (spec 071 §2.5): one binding per property, compared by descriptor
+/// An element's theme bindings, keyed by descriptor (spec 905 §2.5): one binding per property, compared by descriptor
 /// and value, so two renders that bind the same values are equal. Immutable; <see cref="With"/> returns a copy.
 /// </summary>
 internal sealed class LookBindings : IReadOnlyDictionary<LookProperty, object>, IEquatable<LookBindings>
@@ -35,7 +35,7 @@ internal sealed class LookBindings : IReadOnlyDictionary<LookProperty, object>, 
     private readonly KeyValuePair<LookProperty, object>[] _entries;
 
     // Each binding's two values, boxed once here (the element is built outside a render), so a projection that reads
-    // a value-type binding allocates nothing (spec 071 §2.14 premise 6 (ii)).
+    // a value-type binding allocates nothing (spec 905 §2.14 premise 6 (ii)).
     private readonly (object? Light, object? Dark)[] _values;
 
     private LookBindings(KeyValuePair<LookProperty, object>[] entries)

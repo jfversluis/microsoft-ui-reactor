@@ -5,7 +5,7 @@ using static Microsoft.UI.Reactor.Factories;
 namespace Microsoft.UI.Reactor.AppTests.Host.SelfTest.Fixtures;
 
 /// <summary>
-/// Spec 067 §13.6–13.7: renderer conformance. The scenarios and their expected results are
+/// Spec 901 §13.6–13.7: renderer conformance. The scenarios and their expected results are
 /// tests/_shared/RendererConformanceScenarios.cs, which MAUI's engine tests run too
 /// (RendererConformanceTests). These fixtures drive them through a real <see cref="ReactorHost"/>.
 /// </summary>

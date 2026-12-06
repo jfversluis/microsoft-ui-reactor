@@ -1,4 +1,4 @@
-# Phase 0 baselines (Reactor everywhere, spec 067)
+# Phase 0 baselines (Reactor everywhere, spec 901)
 
 Pinned upstream commit: **`14172dce`** (`microsoft/microsoft-ui-reactor` `main`, 2026-11-22). Every
 later phase compares against these numbers until the next upstream merge, which re-takes them.
@@ -70,7 +70,7 @@ All samples produced identical layout across the two legs.
   slower than Controls, against −27% on the device. The emulator is therefore used for functional runs
   only, and the Android perf baseline is still to be taken on the device.
 
-## Component anchor cost (spec 067 §5)
+## Component anchor cost (spec 901 §5)
 
 `REACTOR_BENCH_MODE=anchor`: both legs use the direct renderer, with rows as components; the second
 leg wraps each component in a single-child pass-through layout, as a native anchor would.
@@ -83,13 +83,13 @@ leg wraps each component in a single-child pass-through layout, as a native anch
 | Reverse | **+9%**, +13% | **+12%**, +18% |
 
 Layout was identical in every sample. A native anchor per component costs 9–18% on bulk work, which
-is above spec 067's 10% threshold for option A.
+is above spec 901's 10% threshold for option A.
 
 ## MAUI tiers
 
 | Tier | Result |
 |---|---|
-| Core headless (spec 065 core) | 44/44 |
+| Core headless (spec 900 core) | 44/44 |
 | Renderer headless | 34/34 |
 | Device tests | 25/25 on Mac Catalyst and the iOS simulator, locally and on the `xcode-27` CI runners; 25/25 on the Pixel 10 before it was detached |
 

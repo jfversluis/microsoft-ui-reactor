@@ -22,7 +22,7 @@ public sealed class Animated : Component
     }
 }
 
-/// <summary>Spec 071 §3.7, headless: the ownership machine (§3.4.2–§3.4.3) on MAUI's real Tweener.</summary>
+/// <summary>Spec 905 §3.7, headless: the ownership machine (§3.4.2–§3.4.3) on MAUI's real Tweener.</summary>
 [Collection(nameof(AnimationState))]
 public sealed class AnimationOwnershipTests
 {

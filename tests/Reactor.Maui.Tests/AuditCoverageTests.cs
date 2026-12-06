@@ -12,7 +12,7 @@ using MauiScrollView = Microsoft.Maui.Controls.ScrollView;
 namespace Microsoft.UI.Reactor.Maui.Tests;
 
 /// <summary>
-/// The census's covered-by claims of 4c-3b (spec 070 §4.14.2): structural values the property matrix
+/// The census's covered-by claims of 4c-3b (spec 904 §4.14.2): structural values the property matrix
 /// can't express, each test written to fail when its property's handling is removed.
 /// </summary>
 public class AuditCoverageTests
@@ -188,7 +188,7 @@ public class AuditCoverageTests
         Assert.Equal(nativeName, r[1].Current!.GroupName); // Reactor's own native name, for the button's life
         ((IRadioButton)r[1].Current!).IsChecked = true;
         host.Scheduler.Drain();
-        Assert.Equal(["c False", "b True"], log); // the peers report first (spec 070 §3.6)
+        Assert.Equal(["c False", "b True"], log); // the peers report first (spec 904 §3.6)
 
         // Unnamed: in the stack's unnamed scope, alone there, so checking it reports only itself.
         log.Clear();
@@ -202,7 +202,7 @@ public class AuditCoverageTests
 }
 
 /// <summary>
-/// A radio button's indicator (spec 070 §4.14.2). View content without a description warns, so this
+/// A radio button's indicator (spec 904 §4.14.2). View content without a description warns, so this
 /// shares the collection of the tests that listen for that warning.
 /// </summary>
 [Collection("RadioDescriptionWarnings")]

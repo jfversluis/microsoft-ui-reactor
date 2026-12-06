@@ -92,15 +92,80 @@ nonempty output, not pixel-perfect parity or physical keyboard navigation.
 OS high contrast and alternate OS text scaling require the real setting, not a
 font-size substitute. No shared desktop setting is changed.
 
+### Coverage aliases, not new native passes
+
+Four legacy `PendingOperations` labels duplicate finite assertions already in
+other scenarios. Their inventory keys and raw blocked results are retained for
+compatibility with pinned evidence. `Summarize-Matrix.ps1` adds
+`coveredByScenario` only to a `blocked/not-implemented` row whose exact counterpart
+passed in the **same control process, lane and run**, after complete TAP/JSONL,
+exit-code and capture-metadata validation. Missing, failed, blocked, inapplicable,
+duplicate/ambiguous or other-lane results cannot supply that annotation.
+
+| Recorded blocked label | Passing counterpart | Bounded assertions represented |
+|---|---|---|
+| `DockPanel/attached-dock-last-child-fill-geometry` | `DockPanel/update` | [Attached Left -> Top, LastChildFill true -> false, exact edge/last-child sizes and allocated width](Scenarios.cs#L296-L320). Not every dock edge or last-child reorder/removal. |
+| `UniformGrid/first-column-keyed-reorder` | `UniformGrid/update` | [FirstColumn=1 offset and cell geometry](Scenarios.cs#L283-L295), [retained keyed instances, inserted tile-6 and removed tile-5](Scenarios.cs#L378-L411). Not arbitrary FirstColumn values or row/column boundaries. |
+| `SwitchPresenter/actual-matching-default-case-collection` | `SwitchPresenter/sample-native-case-selection` | [Actual matching/default/no-default case collections, stable identities and fresh remount](SwitchPresenterSampleChecks.cs#L12-L118). Not dynamic case replacement/removal while mounted. |
+| `TabbedCommandBar/actual-tabs-command-invocation` | `TabbedCommandBar/sample-native-tabs-commands` | [Actual Home/View tabs, five commands twice, two-command burst, current callbacks and fresh remount](TabbedCommandBarSampleChecks.cs#L15-L100). Uses public UIA Invoke, not physical keyboard/pointer navigation. |
+
+The report lists these same-lane links separately. It never changes raw status,
+reason, detail, P/F/B/N totals, process/lane verdicts or the scenario inventory.
+An annotated blocked row is **not** a new pass. Read `coveredByScenario` as the
+fully qualified scenario key in that row's lane and report run, not as a
+cross-run or cross-consumer link. Additional desired edge cases need separately
+named scenarios; these four mappings must not clear unrelated compound labels.
+The pinned Segmented provider gap stays blocked, and OS text-scale coverage is
+unchanged.
+
+For historical archives, generate any new summary from a separate copy of the
+recorded metadata/TAP/JSONL and validated inventories, retaining the original
+reports and source revision. Never run the summarizer against frozen evidence
+in place; it writes its report files into `-EvidenceDirectory`.
+
+### Separate physical-input suite
+
+The following are **source links**, not proof of execution or acceptance in any
+compatibility lane. They live in the separate `Reactor.AppTests` E2E suite in
+[`ToolkitInputTests.cs`](../Reactor.AppTests/Tests/ToolkitInputTests.cs).
+Recorded execution evidence must identify that suite's revision, runtime and
+deployment independently. None supplies `coveredByScenario`.
+
+| Named family | Existing E2E source and scope | Not established by those tests |
+|---|---|---|
+| RangeSelector / `both-real-thumbs-parent-accept-reject-callback-routing` | [Accept and route each thumb callback](../Reactor.AppTests/Tests/ToolkitInputTests.cs#L18-L38), [reject and reassert both endpoints](../Reactor.AppTests/Tests/ToolkitInputTests.cs#L42-L58), [actual Tab/Shift+Tab focus](../Reactor.AppTests/Tests/ToolkitInputTests.cs#L173-L197) | No stale callback after remount; no claim that physical input ran in each compatibility lane. |
+| RichSuggestBox / `type-query-insert-delete-token` | [`RichSuggestBox_DownEnter_CommitsFullTokensAcrossRenders`](../Reactor.AppTests/Tests/ToolkitInputTests.cs#L62-L87) types/filters a query and commits two full tokens | Token deletion and request cancellation on removal remain separate. |
+| TokenizingTextBox / `type-suggest-add-remove-max-tokens` | [`TokenizingTextBox_TypesConvertsAndRemovesOnlyChosenToken`](../Reactor.AppTests/Tests/ToolkitInputTests.cs#L91-L109) types, filters, converts delimiter input and selectively removes tokens | Maximum-token boundary, physical suggestion choice and unsubscribe-on-removal remain separate. |
+| ContentSizer / `real-target-resize` | [`ContentSizer_Drag_ResizesAdvertisedTarget`](../Reactor.AppTests/Tests/ToolkitInputTests.cs#L113-L131) checks two drags against the target height, settled layout and unchanged width | Other orientations and physical input after target detach/remount. |
+| PropertySizer / `real-bound-target-resize-bounds` | [`PropertySizer_Drag_UpdatesTargetAndClampsBothBounds`](../Reactor.AppTests/Tests/ToolkitInputTests.cs#L135-L143) checks target/binding at both bounds | Callback release on removal and physical input after remount. |
+| GridSplitter / `real-grid-definition-resize` | [`GridSplitter_Drag_ResizesBothColumns`](../Reactor.AppTests/Tests/ToolkitInputTests.cs#L147-L169) checks adjacent columns/panes, preserved total and fixed sibling | Row orientation, keyboard resizing and physical input after remount. |
+
+The dependency-free `Test-ResultProtocol.ps1` regression checks these reporting
+rules using bounded synthetic runs, including passing and rejected counterpart
+cases. It does not launch the consumer, exercise native controls or establish
+new native coverage.
+
+### OS profile capture boundaries
+
+High-contrast capture and text-scale checks record the actual OS high-contrast
+flag, active scheme and text-scale factor before and after successful capture/checks.
+Any change invalidates that result. `high-contrast-render-capture` still measures
+capture completion, not readability. The separate
+`high-contrast-appearance-review` row stays `blocked/not-implemented`: this harness
+has no operator-owned actual-window evidence/review ingestion. PNG notes explicitly
+record `scope=subject-only`, premultiplied alpha and `appearance-review=pending`.
+The subject PNG omits ancestor/sibling backgrounds; a diagnostic matte is not
+evidence of the actual host surface, even when it reveals otherwise pale glyphs.
+
 ### Bounded OS text-scale check (#1602)
 
 `SettingsCard/os-text-scaling` now captures and checks the current core scenario's
 string header and `TextBlock` description when the observed real OS
 `UISettings.TextScaleFactor` is greater than 1. At 100% it remains
-`blocked/approval`; other controls remain `blocked/not-implemented` even on a
-scaled host. Rich headers, non-TextBlock descriptions and explicit clip geometries
-are also unimplemented, not native limitations or passes. High-contrast behavior
-is unchanged.
+`blocked/approval`. The additional initial-specimen selectors below use the same
+plain-text measurement and ancestor checks. They also require a real scale above
+100%. Rich headers, non-TextBlock descriptions and explicit clip geometries
+remain unimplemented, not native limitations or passes.
 
 The check requires exactly one realized header outside the content/icon/description
 slots, nonempty attached text with OS scaling enabled, and no native trimming.
@@ -120,11 +185,12 @@ theme, rasterization scale, and OS scale before/after. The PNG is captured befor
 the assertions so a failed fit can still be inspected.
 
 This does not prove scale-to-scale growth, pixel-perfect visibility, overlapping
-sibling behavior, arbitrary rich text, long-content stress, or other controls.
-The existing short core strings are the measured scope. Captures require human
-review. A build or headless geometry test is **not** WinUI/runtime acceptance.
+sibling behavior, arbitrary rich text or long-content stress. The existing short
+core strings and declared selectors are the measured scope. Captures require
+human review. A build or headless geometry/selector test is **not** WinUI/runtime
+acceptance.
 
-After the positive checks, the same bounded scenario runs three native negative
+After the positive checks, the SettingsCard scenario runs three native negative
 controls. It halves each text slot's height in turn, verifies a nonzero native
 size reduction, and requires a role-matched trimming, text-overflow or
 ancestor-overflow failure. Invalid measurements and unrelated exceptions do not
@@ -136,12 +202,77 @@ oracle. Both text slots are rechecked after all three rejections. The TAP log
 records the perturbations, observed reasons and restored baseline; the PNG is
 the unmodified positive capture, not a screenshot of the negative controls.
 
+#### Additional bounded plain-text targets
+
+These selectors check only the initial specimen restored before the appearance
+operations. They do not add control states or repeat the SettingsCard experiment.
+They require exact owned text matches, target counts and, for keyed panels,
+initial child keys/order. A missing or ambiguous target fails, rather than
+substituting a same-text sibling or passing an empty enumeration.
+
+| Control | Declared targets |
+|---|---|
+| SettingsExpander | String header excluding other slots; header of its one expanded child card |
+| Segmented | List, Grid and Details, each in its own realized item container |
+| HeaderedContentControl | String header excluding Content; the Content label |
+| HeaderedItemsControl | String header excluding Items; its one initial item label |
+| HeaderedTreeView | String header excluding realized nodes; the two initial node labels |
+| LayoutTransformControl | Its initial, unrotated child label only |
+| ConstrainedBox | The label in its native Content subtree |
+| UniformGrid, WrapPanel, StaggeredPanel | Each label inside the six individually keyed initial tiles |
+| DockPanel | Each label inside the edge, bottom and last child |
+
+DockPanel, WrapPanel and StaggeredPanel size their fixture slots from natural
+native text measurements of both phases' labels at the current OS scale, keeping
+the original geometry as a minimum. This happens before creating the specimen,
+not as a retry after a failed containment assertion. WrapPanel retains four-to-two
+tiles per row, allowing for each child's independent display-pixel rounding plus
+one physical pixel at the row boundary. Every tile's row/column position is checked
+using the realized uniform tile dimensions. StaggeredPanel retains four-to-two
+columns; geometry assertions still check the resulting positions and remaining dock space. The full-text and
+ancestor-containment oracles, including their tolerances, are unchanged.
+
+The TabbedCommandBar sample still requires different Light/Dark document
+backgrounds outside high contrast. At a stable real OS high-contrast profile it
+allows both themes to resolve to the same brush, while still checking actual
+theme activation, document visibility, commands and profile stability. This is
+not an assertion that the brush matches a system color or is readable.
+
+The [05bc20dcc operator run](https://github.com/microsoft/microsoft-ui-reactor/issues/1602#issuecomment-7146671543)
+observed 24 non-camera high-contrast captures and eight passing 150% text checks.
+It also exposed the fixed-slot overflows and the high-contrast background-inequality
+assumption corrected above. Those historical failures are retained, not relabeled
+as passing evidence for the fixes. The captures were reviewed on a black matte,
+not as actual-host/background contrast evidence. Native acceptance of the changed
+fixture sizing and theme check needs a new explicitly approved settings run.
+
+The plain-text path accepts no inline collection or one equivalent Run with the
+TextBlock's text and effective typography (including WinUI's implicit Run for a
+string). Other inline/rich typography stays `blocked/not-implemented`; it is not
+flattened into a misleading plain-text measurement. Editable text, composition
+labels, MetadataControl, SwitchPresenter cases and TabbedCommandBar are not
+implemented by this slice. Native selector realization has to be exercised on an
+approved host before any runtime acceptance is claimed.
+
+Text-only N/A is limited to a genuinely textless configured part, not its
+surrounding UI or the entire control's accessibility. The current GridSplitter,
+ContentSizer and PropertySizer subjects contain no authored text; GridSplitter's
+Left/Right pane labels and PropertySizer's Bound target label are **siblings**
+outside the subject capture. The current RangeSelector and ImageCropper cores
+also declare no persistent text, but native template labels/tooltips must not be
+assumed absent. These five `os-text-scaling` rows remain blocked, not automatically
+inapplicable or passed, until their actual text inventory/context has a bounded
+oracle. CameraPreview remains consent-blocked before construction because its
+mapped mount starts capture. No camera or surrounding text is silently excluded
+from an all-control acceptance claim.
+
 Headless regression tests compile the same measurement guards without WinUI,
-WinRT initialization, or the compatibility consumer. The project is included in
-solution builds and runs in the PR CI Unit Tests job:
+WinRT initialization, or the compatibility consumer, and exercise exact-match
+selection/exclusion, count/shape rejection and OS-profile validation. The project
+is included in solution builds and runs in the PR CI Unit Tests job:
 
 ```powershell
-dotnet test tests\ToolkitCompatibility.HeadlessTests --filter-class "*TextScalingMeasurementsTests*"
+dotnet test tests\ToolkitCompatibility.HeadlessTests
 ```
 
 Later, on an explicitly approved dedicated host/VM, run the SettingsCard lane at
@@ -309,7 +440,7 @@ reports; the current summarizer rejects missing metadata rather than inferring
 complete capture from TAP alone. It writes `scenario-matrix.json` and `summary.md`. Published binary,
 PRI and XBF hashes, effective build properties and restored dependency assets
 are retained per lane. Package-consumer runs validate the staged-source/package
-hashes and the exact resolved package version; untransformed JIT `Reactor.dll`
+hashes and the exact resolved package version; untransformed JIT `Microsoft.UI.Reactor.dll`
 must match the assembly inside the prepared nupkg.
 
 For coordinated input diagnostics, launch the same published executable with

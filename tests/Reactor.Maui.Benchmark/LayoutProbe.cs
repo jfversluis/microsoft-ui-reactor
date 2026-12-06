@@ -13,7 +13,7 @@ using ControlsElement = Microsoft.Maui.Controls.Element;
 namespace Reactor.Maui.Benchmark;
 
 /// <summary>
-/// REACTOR_BENCH_MODE=layoutprobe, a diagnostic behind spec 071 §2.18.6 (the look leg's Android layout misses): the look
+/// REACTOR_BENCH_MODE=layoutprobe, a diagnostic behind spec 905 §2.18.6 (the look leg's Android layout misses): the look
 /// leg's styled and literal trees (1,000 rows, both registries, Mount, UpdateAll and Reverse), each timed as the look
 /// leg times it, with what each arm does to the views counted: measure invalidations (Controls views'
 /// <c>MeasureInvalidated</c>, direct views' hook), property changes on Controls views by name, native views left with a

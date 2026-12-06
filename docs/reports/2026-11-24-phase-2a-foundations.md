@@ -1,10 +1,10 @@
-# Phase 2a gate: foundations, the hook table in the shared core (spec 067)
+# Phase 2a gate: foundations, the hook table in the shared core (spec 901)
 
 Phase 2a moves `RenderContext`, which holds the hook table, into `Microsoft.UI.Reactor.Core`, together
 with the hooks every renderer shares and the component base. After this phase, a MAUI component and
 a WinUI component run on the same hook implementation. Results are measured on PR #3 of the fork,
 against the phase 0 baselines and the phase 1 gate (`2026-11-23-phase-1-core-design.md`). Design and
-seams: spec 067 §10.
+seams: spec 901 §10.
 
 ## What changed
 

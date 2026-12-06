@@ -1,5 +1,5 @@
 # Reactor API — signatures index (generated)
-# Source of truth: Reactor.dll and Reactor.Advanced.dll public surfaces.
+# Source of truth: Microsoft.UI.Reactor.dll and Microsoft.UI.Reactor.Advanced.dll public surfaces.
 # Regenerate: `mur --regen-api`  (or build tools/Reactor.SignaturesGen — its
 #             AfterBuild target rewrites this file).
 # Format: one symbol per line. No prose. Alphabetized within each section.
@@ -737,6 +737,7 @@ T.ToolTip<T>(string tip) → T
 T.ToolTip<T>(string tip, PlacementMode placement) → T
 T.ToolTipPlacement<T>(PlacementMode placement) → T
 T.ToolTipPlacementTarget<T>(ElementRef target) → T
+T.TransformOrigin<T>(float x, float y) → T
 T.Transition<T>(Transition transition, Curve curve = null) → T
 T.Translation<T>(float x, float y, float z) → T
 T.TranslationTransition<T>(Vector3Transition transition = null) → T
@@ -1721,6 +1722,11 @@ Equals(object obj) → bool
 GetHashCode() → int
 ToString() → string
 
+### static class CommandBindings
+ControlDescriptor<TElement, TControl>.BindCommand<TElement, TControl>(Func<TElement, Command> getCommand, bool applyDescription = true) → ControlDescriptor<TElement, TControl>
+EffectiveCallback(Delegate userCallback, Command cmd) → Delegate
+Invoke(Command cmd) → void
+
 ### record CommandHostElement
 new(Command[] Commands, Element Child)
 Command[] Commands { get; init; }
@@ -2373,6 +2379,7 @@ Thickness? BorderInlineStart { get; init; }
 Thickness? BorderThickness { get; init; }
 Thickness? Margin { get; init; }
 Thickness? Padding { get; init; }
+Vector2? TransformOrigin { get; init; }
 Vector3? CenterPoint { get; init; }
 Vector3? Scale { get; init; }
 Vector3? Translation { get; init; }
@@ -3821,17 +3828,6 @@ string Key { get; init; }
 string Namespace { get; init; }
 Deconstruct(ref string Namespace, ref string Key) → void
 Equals(MessageKey other) → bool
-Equals(object obj) → bool
-GetHashCode() → int
-ToString() → string
-
-### record ModifiedElement
-new(Element Inner, ElementModifiers WrappedModifiers)
-Element Inner { get; init; }
-ElementModifiers WrappedModifiers { get; init; }
-Deconstruct(ref Element Inner, ref ElementModifiers WrappedModifiers) → void
-Equals(Element other) → bool
-Equals(ModifiedElement other) → bool
 Equals(object obj) → bool
 GetHashCode() → int
 ToString() → string
@@ -6432,6 +6428,7 @@ Brush BorderBrush { get; init; }
 Brush Foreground { get; init; }
 CornerRadius? CornerRadius { get; init; }
 Thickness? BorderThickness { get; init; }
+Vector2? TransformOrigin { get; init; }
 Vector3? CenterPoint { get; init; }
 Vector3? Scale { get; init; }
 Vector3? Translation { get; init; }

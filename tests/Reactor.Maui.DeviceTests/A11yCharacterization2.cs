@@ -9,7 +9,7 @@ using CLabel = Microsoft.Maui.Controls.Label;
 
 namespace Reactor.Maui.DeviceTests;
 
-// Spec 071 §4.1 (4d-3), A4 and A5: what each platform exposes for SemanticProperties and AutomationProperties, read back
+// Spec 905 §4.1 (4d-3), A4 and A5: what each platform exposes for SemanticProperties and AutomationProperties, read back
 // from the native accessibility tree (UIAccessibility; AccessibilityNodeInfo and addChildrenForAccessibility). On demand.
 public static partial class Fixtures
 {

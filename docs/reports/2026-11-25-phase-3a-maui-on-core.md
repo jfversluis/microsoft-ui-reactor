@@ -1,4 +1,4 @@
-# Phase 3a gate: MAUI on the shared core (spec 067 §13)
+# Phase 3a gate: MAUI on the shared core (spec 901 §13)
 
 Phase 3 starts by moving the MAUI renderer's components and hooks onto `Microsoft.UI.Reactor.Core`,
 the core extracted from WinUI in phase 2. MAUI's `Element` and `Component` now derive from the

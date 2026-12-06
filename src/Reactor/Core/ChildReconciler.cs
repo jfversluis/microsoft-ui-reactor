@@ -4,7 +4,7 @@ using Microsoft.UI.Reactor.Core.Internal;
 namespace Microsoft.UI.Reactor.Core;
 
 // AI-HINT: The keyed/positional child diff lives in the framework-neutral core
-//   (src/Reactor.Core/Engine/ChildReconciler.cs, spec 067), generic over the element type, the
+//   (src/Reactor.Core/Engine/ChildReconciler.cs, spec 901), generic over the element type, the
 //   native control type and a struct host. This file is WinUI's side: the façade the reconciler,
 //   handlers and tests call, and WinUIChildHost, which answers the engine's questions the way
 //   the WinUI reconciler always has (skip contract, exit transitions, ambient animation).
@@ -87,11 +87,10 @@ internal static class ChildReconciler
         try
         {
             var visual = Animation.AnimationHelper.GetElementVisual(ctrl);
-            var compositor = visual.Compositor;
-            var anim = Animation.AnimationHelper.CreateVector3ImplicitAnimation(compositor, "Offset", curve);
-            var coll = compositor.CreateImplicitAnimationCollection();
-            coll["Offset"] = anim;
-            visual.ImplicitAnimations = coll;
+            var anim = Animation.AnimationHelper.CreateVector3ImplicitAnimation(visual.Compositor, "Offset", curve);
+            // A declared layout, .Animate() or transition Offset key wins over the ambient move,
+            // and the element's other keys stay (spec 066 §6).
+            Animation.ImplicitAnimationSlots.Claim(ctrl, "Offset", Animation.ImplicitFeature.Move, 0, anim);
         }
         catch
         {
@@ -119,8 +118,8 @@ internal readonly struct WinUIChildHost : IChildReconcileHost<Element, UIElement
 
     public UIElement? Mount(Element element, Action requestRerender) => _reconciler.Mount(element, requestRerender);
 
-    public UIElement? UpdateChildTracked(Element oldElement, Element newElement, UIElement control, Action requestRerender, out bool unmountedByUpdate) =>
-        _reconciler.UpdateChildTracked(oldElement, newElement, control, requestRerender, out unmountedByUpdate);
+    public UIElement? UpdateChildTracked(Element oldElement, Element newElement, UIElement control, Action requestRerender, out bool unmountedByUpdate, int childIndex) =>
+        _reconciler.UpdateChildTracked(oldElement, newElement, control, requestRerender, out unmountedByUpdate, childIndex);
 
     public void UnmountChild(UIElement control) => _reconciler.UnmountChild(control);
 
@@ -147,9 +146,10 @@ internal readonly struct WinUIChildHost : IChildReconcileHost<Element, UIElement
     public bool NeedsRefreshOnSkip(Element oldElement, Element newElement) =>
         newElement.HasCallbacks
         || Reconciler.IsFlyoutDecorator(newElement)
-        || Reconciler.HasGestureOrDragSlots(newElement.Modifiers)
-        || Reconciler.HasGestureOrDragSlots(oldElement.Modifiers)
-        || Reconciler.CallSiteChangedOnSkip(oldElement, newElement);
+        || GestureDispatch.HasGestureOrDragSlots(newElement.Modifiers)
+        || GestureDispatch.HasGestureOrDragSlots(oldElement.Modifiers)
+        || Reconciler.CallSiteChangedOnSkip(oldElement, newElement)
+        || Reconciler.KeyframesRebuiltOnSkip(oldElement, newElement);
 
     public void RefreshSkippedChildState(UIElement control, Element oldElement, Element newElement)
     {
@@ -220,7 +220,7 @@ internal readonly struct WinUIChildHost : IChildReconcileHost<Element, UIElement
     {
         if (_ambientKind is not { } kind) return;
         if (element.ElementTransition is not null) return;
-        Reconciler.ApplyAmbientEnterAnimation(control, kind);
+        Reconciler.ApplyAmbientEnterAnimation(control, kind, _reconciler);
     }
 
     public void OnMovedUnderAmbient(UIElement control)

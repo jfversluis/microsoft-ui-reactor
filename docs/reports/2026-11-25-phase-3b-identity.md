@@ -1,6 +1,6 @@
-# Phase 3b gate: one child diff, and a renderer conformance suite (spec 067 §13.6–13.7)
+# Phase 3b gate: one child diff, and a renderer conformance suite (spec 901 §13.6–13.7)
 
-Phase 3b settles the identity contract of spec 067 §11.3 by sharing the algorithm. MAUI's engine
+Phase 3b settles the identity contract of spec 901 §11.3 by sharing the algorithm. MAUI's engine
 now reconciles children through the core's `ChildReconciler`, the diff WinUI uses. One table of
 conformance scenarios runs on both renderers. The contracts that stay renderer policy (recovery,
 effect timing, invalidation) are written down. PR #8, stacked on #7.
@@ -101,7 +101,7 @@ cover the new fixtures.
   - Node kinds are decided in one place (`KindOf`), used by mount, the root and the diff.
   - New tests for a dirty unchanged child, several failed cleanups, and a failing reorder under a
     boundary.
-- **Low, fixed:** spec and README wording, and the test count in spec 065.
+- **Low, fixed:** spec and README wording, and the test count in spec 900.
 - **Security: clean.**
 
 ## Decisions for the gate

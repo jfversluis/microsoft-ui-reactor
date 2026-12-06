@@ -6,7 +6,7 @@
 #   tests/Reactor.Maui.Benchmark/run.sh android [adb-serial]      (default: the only device)
 #
 # REACTOR_BENCH_MODE=anchor compares rows as components with and without a pass-through anchor
-# per component (spec 067 §5) instead of the two renderers; output then goes to <platform>-anchor.*.
+# per component (spec 901 §5) instead of the two renderers; output then goes to <platform>-anchor.*.
 #
 # REACTOR_BENCH_WARMUP, _MEASURED, _SHORT_REPEAT, _PREFIX, _INJECT_NS and _INJECT_BYTES reach the app (see BenchmarkPage).
 # REACTOR_BENCH_APP_ID builds and runs under another application id, so two builds (a baseline and a candidate)

@@ -1,4 +1,4 @@
-# Phase 4e-1 gate: pointer, pinch, WinUI's pan, drag and drop (spec 072 §3)
+# Phase 4e-1 gate: pointer, pinch, WinUI's pan, drag and drop (spec 906 §3)
 
 4e-1 is the first half of phase 4e (desktop interaction). It adds:
 
@@ -48,8 +48,8 @@ PR #25, stacked on #24. WinUI changes are limited to moving five neutral types i
   - nine `ViewModifiers` keys, held in one nested internal record;
   - `ReactorRoot.RebindGeneration`.
 - **Docs:**
-  - spec 072 §3.8, "as built";
-  - spec 068 rows 115–122 (the 4e-1 parts);
+  - spec 906 §3.8, "as built";
+  - spec 902 rows 115–122 (the 4e-1 parts);
   - the MAUI README's interaction section: the contract, the residuals, "in process only", and "same window on
     Android";
   - CHANGELOG `[Unreleased]`.
@@ -83,7 +83,7 @@ drop-target hold code and docs. Those were then covered by:
 - a full Android suite at `7984fb68`: 336 passed, 27 skipped, 0 failed;
 - `Interaction_Matrix` 10/10 on Android and 3/3 on the iPhone, with no retries.
 
-**Mutants** (spec 072 §3.8.5; each run in a separate worktree: apply the edit, build, run the named tests, restore):
+**Mutants** (spec 906 §3.8.5; each run in a separate worktree: apply the edit, build, run the named tests, restore):
 
 | Set | Count | Result |
 |---|--:|---|
@@ -215,7 +215,7 @@ Final verdict: both families approve `d9f7ef0d`.
 
 **CI run (head d9f7ef0d):** 42 checks pass, 3 skipped. This includes the WinUI unit tests, selftests, packaged selftests, E2E, AOT selftests and the trim proof, the Release solution build, docs, and the MAUI macOS build plus Mac Catalyst and iOS device tests. The iOS device job failed once on `Gate_CarouselView_RestDetection` (phase 4c-4; it saw one distinct offset during an animated scroll on a loaded runner; untouched by this PR; passed on the previous two runs of this branch) and passed on rerun. Recorded in the flake ledger. The raised device-test limit (2700 s) let all 363 iOS fixtures finish; the previous runs had stopped at the 1800 s limit after 338.
 
-## Design deviations (spec 072 §3.8.4 and the review rounds)
+## Design deviations (spec 906 §3.8.4 and the review rounds)
 
 1. Recognizer changes wait for the running gesture dispatch: MAUI raises its events while enumerating
    `GestureRecognizers`.
@@ -235,7 +235,7 @@ Final verdict: both families approve `d9f7ef0d`.
 13. `DragData` holds eager values and providers resolved once at the start. WinUI's URIs, HTML, RTF, files and bitmaps
     have no MAUI counterpart. Drags are in process only, and within one window on Android.
 
-## Residuals (spec 072 §3.8.10–§3.8.13, README)
+## Residuals (spec 906 §3.8.10–§3.8.13, README)
 
 - **On Apple, a source waits for MAUI's own completion.** If the platform never reports a drag's end, the source stays
   connected and refuses further drags. A Reactor source can't reach this in process: its empty item provider makes a
@@ -287,7 +287,7 @@ Final verdict: both families approve `d9f7ef0d`.
   - **Modifier record copy cost:** each chained modifier copies `ViewModifiers` (552 B); a row with three interaction
     modifiers pays about 2 KB over a hand-built row.
   - **Device-suite sharding:** the iOS CI suite is approaching its time limit even at 2700 s.
-- **4e-2** (spec 072 §4, §7: context menus, MenuBar, tooltips, accelerators, keyboard navigation): designed, reviewed
+- **4e-2** (spec 906 §4, §7: context menus, MenuBar, tooltips, accelerators, keyboard navigation): designed, reviewed
   before any code. Two items moved there: the pointer-with-context-flyout combination and the drag-versus-context-menu
   arbitration test.
 - **MAUI issues to file (pending approval):**

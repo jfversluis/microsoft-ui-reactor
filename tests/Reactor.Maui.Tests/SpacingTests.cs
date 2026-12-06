@@ -7,7 +7,7 @@ using MauiStack = Microsoft.Maui.Controls.VerticalStackLayout;
 
 namespace Microsoft.UI.Reactor.Maui.Tests;
 
-/// <summary>Spec 071 §2.4 and §2.12: the layout spacings' presence bits.</summary>
+/// <summary>Spec 905 §2.4 and §2.12: the layout spacings' presence bits.</summary>
 [Collection(nameof(GlobalLookState))]
 public sealed class SpacingTests
 {

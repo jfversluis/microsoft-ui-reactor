@@ -100,7 +100,7 @@ public sealed class LayoutBridge : Layout, IVisualTreeElement
     }
 }
 
-// Spec 071 §2.1, the sixth review round of 2da9d63c: implicit-style identity of the projected layouts (J1), a stable
+// Spec 905 §2.1, the sixth review round of 2da9d63c: implicit-style identity of the projected layouts (J1), a stable
 // factory policy (J2), input transparency through the bridge (J3). On demand.
 public static partial class Fixtures
 {

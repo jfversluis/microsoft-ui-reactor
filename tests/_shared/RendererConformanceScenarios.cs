@@ -1,4 +1,4 @@
-// Renderer conformance scenarios (spec 067 §13.6–13.7): one table, compiled into both renderers'
+// Renderer conformance scenarios (spec 901 §13.6–13.7): one table, compiled into both renderers'
 // suites (tests/Reactor.Maui.Engine.Tests and the WinUI selftest hosts), so "same scenarios, same
 // expected results" holds by construction. Each project supplies ConformanceDsl (Box, Text, Keyed,
 // Comp, Boundary) for its own elements and a runner that drives its own host.
@@ -107,7 +107,7 @@ public static class RendererConformanceScenarios
             [("a", 1), ("b", 2)], ["a=1", "b=2"], ["b=2", "a=1"]),
 
         // WinUI's rule: an unkeyed child among keyed ones is matched by its absolute position. Before
-        // spec 067 §13.6 MAUI matched it by position among the unkeyed children and kept its state.
+        // spec 901 §13.6 MAUI matched it by position among the unkeyed children and kept its state.
         new("AnUnkeyedChildMovedPastAKeyedOne_IsANewChild",
             (phase, p) => phase == 0 ? Box(T("u", p), K("k", p)) : Box(K("k", p), T("u", p)),
             [("u", 1), ("k", 2)], ["u=1", "k=2"], ["k=2", "u=0"]),

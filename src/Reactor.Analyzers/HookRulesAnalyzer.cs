@@ -338,7 +338,7 @@ public sealed class HookRulesAnalyzer : DiagnosticAnalyzer
             return true;
         }
 
-        // Method on Component<>/Component or, since spec 067, their base ReactorComponent (the
+        // Method on Component<>/Component or, since spec 901, their base ReactorComponent (the
         // protected helpers; the shared ones are declared on ReactorComponent).
         if (symbol is { ContainingType: INamedTypeSymbol container }
             && (IsOrDerivesFrom(container, "Microsoft.UI.Reactor.Core.Component")

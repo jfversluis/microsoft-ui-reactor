@@ -43,7 +43,7 @@ public class ReactorWindow : Window
     /// <summary>
     /// Unmounts the tree, running every effect cleanup. MAUI calls this after the <c>Destroying</c>
     /// event's handlers, so <c>UseWindowLifecycle</c>'s <c>onDestroying</c> runs while the tree is
-    /// still mounted (spec 069 §5.4). Errors those callbacks threw are reported after the teardown.
+    /// still mounted (spec 903 §5.4). Errors those callbacks threw are reported after the teardown.
     /// </summary>
     protected override void OnDestroying()
     {
@@ -120,7 +120,7 @@ public class ReactorPage : ContentPage
                 Content = native is null ? null : Props.AsView(native);
             });
         _root.ThemeProbe = new WindowThemeProbe(() => Window);
-        // A back handler above every view of this tree belongs to this page (spec 069 §5.2).
+        // A back handler above every view of this tree belongs to this page (spec 903 §5.2).
         _root.HostPage = this;
         Render(root);
     }

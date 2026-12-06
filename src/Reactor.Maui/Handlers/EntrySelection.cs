@@ -52,7 +52,7 @@ internal static class PlatformSelection
 }
 
 /// <summary>
-/// Reports an entry's selection changes once per burst against one baseline (spec 070 §2.8). The
+/// Reports an entry's selection changes once per burst against one baseline (spec 904 §2.8). The
 /// baseline is the selection Reactor last knew the platform to show: read when the platform view
 /// appears, set to a write's effective value, and to whatever each flush observes. A flush reads the
 /// platform and reports when that differs; an ambiguous change is reported rather than swallowed.
@@ -102,7 +102,7 @@ internal sealed class SelectionTracker
         && (!Equals(previous.Keyboard, next.Keyboard) || previous.IsPassword != next.IsPassword || previous.MaxLength != next.MaxLength);
 
     /// <summary>
-    /// Applies an entry element with its selection tracked (spec 070 §2.8), for both handlers.
+    /// Applies an entry element with its selection tracked (spec 904 §2.8), for both handlers.
     /// <paramref name="applyRest"/> applies everything but the selection exactly as it does without
     /// tracking (the text in its own echo scope, input-type and MaxLength outside one), so a text change
     /// the platform makes, such as a MaxLength truncation, still reaches <c>OnTextChanged</c>; it returns

@@ -36,7 +36,7 @@ public sealed record NavigationEventArgs<TRoute>(
 
 /// <summary>
 /// The non-generic view of a <see cref="NavigationHandle{TRoute}"/> that a <c>NavigationHost</c>
-/// drives (spec 069 §2.3): route changes, the lifecycle guard and the last change's details.
+/// drives (spec 903 §2.3): route changes, the lifecycle guard and the last change's details.
 /// </summary>
 internal interface INavigationHandle
 {
@@ -68,7 +68,7 @@ internal interface INavigationHandle
 
     /// <summary>
     /// A back navigation to depth <paramref name="depth"/>, where the user went back to: guarded, or,
-    /// when <paramref name="approved"/>, the commit of a pop whose guards already ran (spec 069 §4.2).
+    /// when <paramref name="approved"/>, the commit of a pop whose guards already ran (spec 903 §4.2).
     /// </summary>
     bool PopToDepth(int depth, bool approved = false);
 
@@ -107,7 +107,7 @@ public sealed class NavigationHandle<TRoute> : INavigationHandle where TRoute : 
     // thread, so this is the thread id used by the marshal gate.
     private readonly int _uiThreadId = global::System.Environment.CurrentManagedThreadId;
 
-    // The owning root's render-thread queue (MAUI's render thread is per root, spec 067 §13), or
+    // The owning root's render-thread queue (MAUI's render thread is per root, spec 901 §13), or
     // null to fall back to the process-wide dispatcher.
     private readonly Func<Action, bool>? _enqueue;
 

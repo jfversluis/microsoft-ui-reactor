@@ -10,7 +10,7 @@ public static class MauiProgram
         var builder = MauiApp.CreateBuilder()
             .UseMauiApp<App>()
             .UseReactorDirectViews()
-            // Spec 071 (4d-1): registered fonts, with the aliases the look fixtures use.
+            // Spec 905 (4d-1): registered fonts, with the aliases the look fixtures use.
             .ConfigureFonts(fonts =>
             {
                 fonts.AddFont("OpenSans-Regular.ttf", "OpenSansRegular");

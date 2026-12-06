@@ -4,7 +4,7 @@ using Xunit;
 namespace Microsoft.UI.Reactor.Tests.Core;
 
 /// <summary>
-/// Spec 067 §15: the handler lookup both renderers' registries share. WinUI's ControlRegistry keeps
+/// Spec 901 §15: the handler lookup both renderers' registries share. WinUI's ControlRegistry keeps
 /// the first registration (TryAdd); MAUI's ElementHandlerRegistry keeps the last (Set).
 /// </summary>
 public class NeutralHandlerTableTests

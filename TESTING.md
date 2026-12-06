@@ -102,7 +102,7 @@ Environment variables are not argv tokens, so `MSBUILDDISABLENODEREUSE=1` is saf
 host does inherit it — child processes inherit the environment — but it is never parsed as
 an MTP option, which is what the rejection above turns on.
 
-So when a build needs `-m:1 -nodereuse:false` (the `CS2012 …\intermediatexaml\Reactor.dll`
+So when a build needs `-m:1 -nodereuse:false` (the `CS2012 …\intermediatexaml\Microsoft.UI.Reactor.dll`
 race — see [`AGENTS.md`](AGENTS.md) field notes), split the command in two:
 
 ```bash
@@ -187,6 +187,14 @@ dotnet test tests/Reactor.Tests
 # Run a specific test class
 dotnet test tests/Reactor.Tests --filter-class "*ReconcilerMountUpdateTests*"
 ```
+
+### Checking XML documentation in `Reactor.Tests`
+
+`Reactor.Tests` generates XML documentation by default. Release builds,
+including the CI solution build, fail on malformed XML (`CS1570`) or unresolved
+`cref` references (`CS1574`). Fix `CS1570` first so the compiler can report the
+remaining documentation diagnostics. Missing member documentation (`CS1591`)
+is permitted. See [issue #1053](https://github.com/microsoft/microsoft-ui-reactor/issues/1053).
 
 ### Console-mutating tests need collection isolation
 
@@ -284,8 +292,10 @@ dotnet run --project tests/Reactor.AppTests.Host -- --self-test --shard 1/2
 
 ### Sharding the corpus across runners
 
-CI splits the selftest corpus in two for the Selftests, Packaged Selftests, AOT Selftests and
-Coverage jobs, one runner per half, with `--shard <k>/<n>`. The split lives in
+CI splits the selftest corpus across runners with `--shard <k>/<n>`: three for the Selftests and
+Packaged Selftests jobs, four for AOT Selftests (its per-shard NativeAOT publish is the longest
+fixed cost, so it needs the extra shard to finish with the others), and two for the Coverage
+lanes. The split lives in
 `tests/_shared/SelfTestShard.cs`, which both hosts and both wrappers compile.
 
 - **It is a partition by construction.** Non-pinned fixtures are dealt round-robin in registry
@@ -458,11 +468,11 @@ Selftests run against a real WinUI dispatcher: most user-visible work (template 
 
 | You want to… | Use | Why |
 |---|---|---|
-| Pump the dispatcher once because you only need an event queue drain (no realization, no layout) | `await Harness.Render()` | Drains the **shared harness host** (`ReactorApp.PrimaryWindow?.Host`) to idle, runs `UpdateLayout`, yields Low, re-layouts. Cheap when nothing is dirty, but only knows about the harness window. |
+| Pump the dispatcher once because you only need an event queue drain (no realization, no layout) | `await Harness.Render()` | Drains `ReactorApp.PrimaryWindow?.Host` and every live host the current fixture made with `H.CreateHost()` to idle, runs `UpdateLayout`, yields Low, re-layouts. Cheap when nothing is dirty. |
 | Wait until a probe predicate against the live visual tree holds | `await Harness.WaitFor(() => H.FindText("Foo") is not null)` | Re-queries the predicate each pass against the current tree. The contention-proof alternative to a one-shot snapshot. Pass `maxPasses`/`perPassMs` to tune. **The predicate must re-query** — capturing a value from before the loop defeats it. |
 | Wait for a timer's cleanup to finish | A completion callback awaited with `Task.WaitAsync(timeout)` | Register before triggering the operation, signal after cleanup, and assert the actual state afterward. Report a timeout through `H.Check` rather than letting it escape. |
 | Check survival through a hold period or a refreshed deadline | An injected scheduler with captured callbacks; see [timer lifetime tests](#timer-lifetime-tests) | Elapsed time is the stimulus. Advance controlled schedules instead of waiting on a predicate that is already true. |
-| Drain an **isolated** `ReactorHost` (one you constructed with `new ReactorHost(myWindow)`, not `H.CreateHost()`) | `await host.WaitForIdleAsync(); ((UIElement)window.Content).UpdateLayout();` | `Harness.Render()` only drives `ReactorApp.PrimaryWindow`'s host, **not** your isolated one. Drive the isolated host directly. Add a `Low`-priority `TryEnqueue` yield after `UpdateLayout` if you need to drain WinUI's deferred realization messages (TabView content-presenters, TitleBar template parts, etc.). |
+| Drain any other host: one you built with `new ReactorHost(myWindow)`, a `ReactorHostControl`, or a secondary window's host | `await host.WaitForIdleAsync(); ((UIElement)window.Content).UpdateLayout();` | `Harness.Render()` drains only the primary window's host and the hosts `H.CreateHost()` returned during the current fixture (#1679), so a state change inside any other host re-renders a host `Harness.Render()` never awaits. Drive that host directly, then poll the outcome with `Harness.WaitFor`. Add a `Low`-priority `TryEnqueue` yield after `UpdateLayout` if you need to drain WinUI's deferred realization messages (TabView content-presenters, TitleBar template parts, etc.). |
 
 **Anti-pattern — blind delays:**
 
@@ -470,7 +480,7 @@ Selftests run against a real WinUI dispatcher: most user-visible work (template 
 // ❌ Flaky: Task.Delay is a guess; it won't catch a slower runner.
 host.Mount(...);
 await Task.Delay(200);
-await Harness.Render();    // pumps the WRONG host if `host` is isolated
+await Harness.Render();    // pumps the WRONG host: `host` is `new ReactorHost(window)`, not H.CreateHost()
 var ctrl = FindFirst<MyControl>(window.Content);   // may be null on this pass
 ```
 
@@ -504,7 +514,7 @@ Rules of thumb:
 - **Converting a fixed delay to `WaitFor` is not a safe default — the remediation can itself be the vacuous one.** Because `WaitFor` establishes its predicate *at the moment it returns* and nothing more, the conversion is correct for an *eventual* assertion (false at t=0, converges) and silently vacuous for a *survival* assertion — "still visible", "still expanded" — which is true at t=0 and short-circuits at zero elapsed time. Before converting, ask: **if the predicate is true the instant `WaitFor` is called, does the next assertion still mean what I think it means?**
 - **Ask the same of a precondition `throw`.** Report-and-return when the fixture's other checks remain meaningful; throw loudly when the fixture is structurally invalid (a renamed reflection target) and they do not.
 - **Converting a gate can strip a settle a *later* assertion relied on.** If a following `H.Check` depended on the removed `Render(N)` rather than on its own wait, it will start failing. Give each check its own `WaitFor` instead of letting it inherit someone else's delay.
-- **`host.WaitForIdleAsync()` for isolated hosts.** If you constructed your own `ReactorHost`, neither `Harness.Render` nor `Harness.WaitFor` knows about it.
+- **`host.WaitForIdleAsync()` for every other host.** `Harness.Render` and `Harness.WaitFor` drain only the primary window's host and the hosts `H.CreateHost()` returned during the current fixture. A host built with `new ReactorHost(...)`, a `ReactorHostControl`, or a secondary window's host is unknown to both.
 - **Save and restore `ReactorApp.ActiveHostInternal`** when using an isolated host so subsequent fixtures see the shared host they expect (`var prev = ReactorApp.ActiveHostInternal; try { … } finally { if (prev is not null) ReactorApp.ActiveHostInternal = prev; }`).
 
 ### Timer lifetime tests
@@ -608,6 +618,9 @@ Fixtures with no result are reported **Skipped (`Assert.Inconclusive`)**, not pa
 | `REACTOR_SELFTEST_HANG_TIMEOUT_SECONDS` | 60 | Host off-dispatcher hang watchdog. **`0` or negative disables it entirely** (useful when attaching a debugger, which also auto-disables it); malformed values fall back to 60. |
 | `REACTOR_SELFTEST_VIZ_PACING` | unset | Set to `1` to restore the human-observable pacing in the docking visual-demo fixtures. |
 | `REACTOR_SELFTEST_SHARD` | unset | `<k>/<n>` runs one shard of the corpus (see [Sharding](#sharding-the-corpus-across-runners)). Read by both wrappers. Malformed values fail discovery rather than falling back. |
+| `REACTOR_SELFTEST_DIAG_DIR` | unset | Directory for the Host's one loopback stall dump (see the note below). Unset means no dump. CI sets it in the Coverage and Packaged lanes. |
+
+> **The loopback warm-up (issue #1718).** Before the first fixture, the Host starts one loopback `HttpListener`, sends it one request and closes it, off the UI thread. In the JIT lanes the first use of that path has stalled for tens of seconds, and before the warm-up it landed inside whichever network fixture (`Devtools_*`, `Hosting_PreviewCaptureServerEndpoints`) ran first. Every run prints `# Loopback warm-up: <ms> ms` with process counters (`cpu`, `jit`, `asm`, `gc`, `tp`), plus a per-step line when it took a second or more. A warm-up that fails or runs past 120 s is reported, and on GitHub Actions also emitted as a `::warning`, but never fails the run. Those network fixtures still start their servers off the UI thread within a 25 s budget (`SelfTest/LoopbackHttp.cs`), so a stall there is one `_CRASH`, not a shard abort. With `REACTOR_SELFTEST_DIAG_DIR` set, a warm-up still running after 10 s makes the Host ask its own runtime for a heap dump and print `# Loopback stall: ... dump written to <path>`. The "Print loopback stall stacks" steps in `ci.yml` and `coverage.yml` run `tests/Reactor.AppTests.Host/Show-LoopbackStallDumps.ps1`, which prints the managed (`dotnet-dump`) and native (`cdb`) stacks on the runner. As with the packaged host's crash dumps, the dump itself is never uploaded. The same script reads a dump locally: `pwsh tests/Reactor.AppTests.Host/Show-LoopbackStallDumps.ps1 -DumpDir <dir>`.
 
 **Keeping the margin.** The Host emits `# Suite elapsed: <seconds>` and `# Fixture time: <name> <ms>` as TAP comments (inert to `ParseTap` and to CI's `^not ok ` greps), and `SelfTestBatch.SuiteDuration_WithinBudget` reports elapsed / budget / % every run. Above `SuiteDurationWarnSeconds` it also reports Inconclusive — deliberately not a failure, since duration depends on runner speed and a hard gate here would itself be a flake. If you see that warning, trim suite time or raise the budget **deliberately**, rather than discovering the cap in an unrelated red PR.
 
@@ -761,7 +774,7 @@ lands as a stack of layers, and each one must change behaviour only on purpose. 
 spec 066 §12.1) records what every combination of transform modifiers, implicit transitions and
 compositor features actually does, and compares it with a ledger committed before the first layer.
 
-**The matrix.** Every *Transform × Transition × Feature* triple (7 × 6 × 9 = 378 cases), with the
+**The matrix.** Every *Transform × Transition × Feature* triple (8 × 6 × 9 = 432 cases, the eighth transform being `.TransformOrigin` from spec 066 layer 5), with the
 wrapper (direct, keyed `Memo`, `ModifiedElement`), flow direction, reduced motion, user code (a
 `.Set` facade write, a facade `Translation` drag) and a sub-variant assigned so that every pair of
 values across all eight dimensions occurs at least once. The generator is seeded, and a case id is
@@ -804,7 +817,9 @@ longer matches anything. Don't bend the model to fit `main`.
 Before recording or comparing, the fixture runs a positive and a negative control for every
 oracle (`TransformsMatrix_Instrument_*`) and stops if one fails. A pool soak (`@soak.short`,
 `@soak.full`) churns random elements and checks every plain renter for leftover facades, XAML
-transitions and a taken visual; its violation counts are in the ledger, so a layer that fixes a
+transitions and a taken visual, and every renter from the visual lane (`visualRented`, spec 066
+§7.2) for a non-identity visual, leftover implicit keys and running animations; its violation
+counts are in the ledger, so a layer that fixes a
 leak declares it. The full run also records platform probes (`@probe`) and, with an interactive
 desktop and system animations on, logs PrintWindow evidence for the XAML transition curve
 (`# TransformsMatrix screen:` lines), which is never recorded because it depends on the desktop.
@@ -1090,8 +1105,8 @@ once, with a real fixture to pin the contract against.
 
 ### Scope and knobs
 
-The whole corpus runs under identity, split across two CI runners (the test step took 2m35s-3m07s
-per shard on hosted runners in 2026-09).
+The whole corpus runs under identity, split across three CI runners. With two runners, the test
+step took 2m35s-3m07s per shard on hosted runners in 2026-09.
 
 | Environment variable | Effect |
 |---|---|
@@ -1414,10 +1429,10 @@ dotnet build tests/Reactor.AppTests.Host      -c Debug -p:Optimize=false -p:Debu
 # Step 2: Instrument the product DLLs statically
 #         (dynamic instrumentation skips referenced assemblies)
 dotnet-coverage instrument \
-  "tests/Reactor.AppTests.Host/bin/$(RuntimeIdentifier)/Debug/net10.0-windows10.0.22621.0/Reactor.dll" \
+  "tests/Reactor.AppTests.Host/bin/$(RuntimeIdentifier)/Debug/net10.0-windows10.0.22621.0/Microsoft.UI.Reactor.dll" \
   -s coverage.settings.xml
 dotnet-coverage instrument \
-  "tests/Reactor.AppTests.Host/bin/$(RuntimeIdentifier)/Debug/net10.0-windows10.0.22621.0/Reactor.Advanced.dll" \
+  "tests/Reactor.AppTests.Host/bin/$(RuntimeIdentifier)/Debug/net10.0-windows10.0.22621.0/Microsoft.UI.Reactor.Advanced.dll" \
   -s coverage.settings.xml
 
 # Step 3: Collect
@@ -1428,7 +1443,7 @@ dotnet-coverage collect -s coverage.settings.xml \
 # --- Merge ---
 # The exact union of covered lines. Not `dotnet-coverage merge`: it drops covered lines
 # from these reports (tests/coverage/ci/README.md explains why). It refuses reports that
-# do not list the same lines, such as a selftest report whose Reactor.Advanced.dll was
+# do not list the same lines, such as a selftest report whose Microsoft.UI.Reactor.Advanced.dll was
 # not instrumented in Step 2.
 pwsh tests/coverage/ci/Merge-Cobertura.ps1 -OutFile merged.cobertura.xml \
   unit.cobertura.xml selftest.cobertura.xml

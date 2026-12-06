@@ -25,7 +25,7 @@ public sealed class StructureProbe : Component<StructureProbeProps>
 }
 
 /// <summary>
-/// Spec 070 §4.16.2 group S: the structure keys' set, update in place, replace and clear, on both
+/// Spec 904 §4.16.2 group S: the structure keys' set, update in place, replace and clear, on both
 /// registries, for the facets the earlier tests didn't prove (each claim names its tests).
 /// </summary>
 [Collection("MauiShell")]

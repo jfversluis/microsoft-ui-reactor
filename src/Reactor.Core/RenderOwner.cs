@@ -2,7 +2,7 @@ namespace Microsoft.UI.Reactor.Core;
 
 /// <summary>
 /// The host that renders a <see cref="RenderContext"/>'s content, as the framework-neutral core
-/// sees it (spec 067). A renderer's owner type extends it with framework members (WinUI's
+/// sees it (spec 901). A renderer's owner type extends it with framework members (WinUI's
 /// <c>IContentOwner</c> adds the owning window); hooks that need those cast to the renderer's type.
 /// </summary>
 internal interface IRenderOwner
@@ -15,7 +15,7 @@ internal interface IRenderOwner
 }
 
 /// <summary>
-/// The renderer's UI thread, as the framework-neutral core sees it (spec 067): where a hook setter
+/// The renderer's UI thread, as the framework-neutral core sees it (spec 901): where a hook setter
 /// called off that thread is marshaled.
 /// </summary>
 internal static class RenderScheduler

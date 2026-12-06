@@ -3,7 +3,7 @@ using static Microsoft.UI.Reactor.Maui.Factories;
 
 namespace Microsoft.UI.Reactor.Maui.Tests;
 
-/// <summary>Spec 070 §4.16: a page's mount-only automation id and its lifecycle callbacks.</summary>
+/// <summary>Spec 904 §4.16: a page's mount-only automation id and its lifecycle callbacks.</summary>
 public class PageAuditTests
 {
     public static TheoryData<string> Registries() => ["controls", "direct"];

@@ -7,7 +7,7 @@ using static Microsoft.UI.Reactor.Maui.Factories;
 namespace Microsoft.UI.Reactor.Maui.Tests;
 
 /// <summary>
-/// Spec 071 §2.14 premise 6 (ii): a projection makes at most one element copy per styled or themed host per render,
+/// Spec 905 §2.14 premise 6 (ii): a projection makes at most one element copy per styled or themed host per render,
 /// none for a host nothing applies to, and none when nothing that decides it changed.
 /// </summary>
 [Collection(nameof(GlobalLookState))]

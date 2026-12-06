@@ -8,7 +8,7 @@ using MColors = Microsoft.Maui.Graphics.Colors;
 
 namespace Reactor.Maui.DeviceTests;
 
-// Spec 072 §3.8.10 (V4): Apple's window observer, the observing drop interaction on each window that tells Reactor UIKit's
+// Spec 906 §3.8.10 (V4): Apple's window observer, the observing drop interaction on each window that tells Reactor UIKit's
 // own end of a drag session. Every case runs without the observer, then with it, and must land the same (drops onto
 // Reactor targets, a native Entry and Editor, and empty space); the one outcome that may differ is the lease of a target
 // a plain-MAUI drop rejected, which only the observer releases (H3 on Apple). Filter: Interaction_.

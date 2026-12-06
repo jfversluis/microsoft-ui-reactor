@@ -1,7 +1,7 @@
 namespace Microsoft.UI.Reactor.Core;
 
 /// <summary>
-/// The state of a mounted component (spec 067 §11.2): its instance or render context, the element
+/// The state of a mounted component (spec 901 §11.2): its instance or render context, the element
 /// that created it, what it last rendered, and the baselines its skip gate compares against. Where
 /// a renderer keeps the node (WinUI: keyed by the component's anchor) is the renderer's business.
 /// </summary>

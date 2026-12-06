@@ -1,6 +1,6 @@
-# Phase 3e gate: descriptors, and removed views released (spec 067 §16)
+# Phase 3e gate: descriptors, and removed views released (spec 901 §16)
 
-This phase passes spec 067 §12.3's descriptor gate. MAUI gets a public `ControlDescriptor` with verbs
+This phase passes spec 901 §12.3's descriptor gate. MAUI gets a public `ControlDescriptor` with verbs
 modeled on WinUI's. The device gate found an Android crash: a theme change hit the released native
 views of a removed `SearchBar`. The engine now releases removed views. PR #11, stacked on #10.
 
@@ -26,7 +26,7 @@ views of a removed `SearchBar`. The engine now releases removed views. PR #11, s
     loaded, it waits for the `Unloaded` event first.
   - Pages, and so the content of a popped page, are left to MAUI's own disconnect after the pop.
   - `HandlerDisconnectPolicy.Manual` opts a view out.
-- **Docs:** spec 067 §16, spec 065, the README's custom-handler section, the CHANGELOG.
+- **Docs:** spec 901 §16, spec 900, the README's custom-handler section, the CHANGELOG.
 - **Device runner:** the filter accepts `a|b` and is quoted for the Android shell.
 
 ## The crash

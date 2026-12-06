@@ -6,7 +6,7 @@ using MauiShell = Microsoft.Maui.Controls.Shell;
 namespace Microsoft.UI.Reactor.Maui.Tests;
 
 /// <summary>
-/// What MAUI's flyout renderers do when told the effective behavior (spec 070 §4.16.1, C3): force the
+/// What MAUI's flyout renderers do when told the effective behavior (spec 904 §4.16.1, C3): force the
 /// presentation open under <c>Locked</c> and closed under <c>Disabled</c>, every time they are told,
 /// and on Android close the drawer leaving <c>Locked</c>. Registered after Reactor's own observer, as
 /// the platform's is.
@@ -64,7 +64,7 @@ internal sealed class ForcingFlyoutObserver : IFlyoutBehaviorObserver
     }
 }
 
-/// <summary>Spec 070 §4.16.4 item 1: the Shell's flyout presentation under each behavior.</summary>
+/// <summary>Spec 904 §4.16.4 item 1: the Shell's flyout presentation under each behavior.</summary>
 [Collection("MauiShell")]
 public class ShellFlyoutPresentationTests
 {
@@ -430,7 +430,7 @@ public class ShellFlyoutPresentationTests
         Assert.Equal("drawer probe failed", Assert.Single(errors).Message);
     }
 
-    // ── Staging the Shell's own commit (spec 070 §4.16.4 item 1) ────────────
+    // ── Staging the Shell's own commit (spec 904 §4.16.4 item 1) ────────────
 
     private static readonly Element FlyoutF = FlyoutItem("F", ShellTab("a", "A", Page("A", null)));
     private static readonly Element BarT = TabBar(ShellTab("t", "T", Page("T", null)));

@@ -1,4 +1,4 @@
-# Phase 4b-1 gate: typed navigation shared by WinUI and MAUI (spec 069)
+# Phase 4b-1 gate: typed navigation shared by WinUI and MAUI (spec 903)
 
 MAUI gets WinUI's typed navigation API: `UseNavigation<TRoute>`, `NavigationHandle<TRoute>`,
 `UseNavigationLifecycle` and `NavigationHost`. The navigation model moves to the shared core. Each
@@ -6,7 +6,7 @@ renderer keeps a thin public handle, so WinUI's public API is unchanged. PR #13,
 
 ## What changed
 
-- **Spec 069**, the design for 4b. Before any code was written, it went through two review rounds by
+- **Spec 903**, the design for 4b. Before any code was written, it went through two review rounds by
   each of two model families (Claude and gpt-6.1-sol).
   - The first round rejected moving the handle itself to the core. Replacing `Slide` with a static
     extension member breaks `using static`, `nameof`, `cref`s and fully-qualified calls; the compiler
@@ -38,7 +38,7 @@ renderer keeps a thin public handle, so WinUI's public API is unchanged. PR #13,
 - **AOT:** `tests/aot_trim_proof/Reactor.Navigation.AotSmoke`, a Native AOT console over the core.
   It resolves a deep link and round-trips a navigation snapshot through source-generated JSON. It
   runs in `maui.yml`.
-- **Docs:** spec 069 (including §2.6 "as built"), spec 065, spec 068 (rows for typed navigation and
+- **Docs:** spec 903 (including §2.6 "as built"), spec 900, spec 902 (rows for typed navigation and
   the Android back button), the MAUI README and the CHANGELOG.
 
 ## Tests
@@ -104,11 +104,11 @@ reconciliation, and two rounds checking the fixes.
   are listed in §2.6. Moving the policy into the core and having WinUI call it is a recorded
   follow-up. The cross-check agreed it is medium.
 - **Low, fixed:** duplicated marshal messages, `UseRouteStack`'s position in the docs, spec wording,
-  and spec 068 rows.
+  and spec 902 rows.
 - **Security and packaging:** clean. All 9 public types that moved are forwarded, the API index is
   unchanged, and the change is AOT-safe.
 
-## Differences from WinUI, by design (spec 069 §2.6)
+## Differences from WinUI, by design (spec 903 §2.6)
 
 - `NavigateOptions` has `Animated` instead of WinUI's transitions.
 - A throwing `onNavigatingFrom` or `onNavigatingTo` cancels the navigation and is reported to the
@@ -120,7 +120,7 @@ reconciliation, and two rounds checking the fixes.
 
 ## Decisions for the gate
 
-1. **A shared model with a handle per renderer** (spec 069 §2.1, §3). Recommendation: accept.
+1. **A shared model with a handle per renderer** (spec 903 §2.1, §3). Recommendation: accept.
 2. **The lifecycle policy is per renderer for now**, and converging it is a follow-up.
    Recommendation: accept.
 3. **The MAUI deviations listed above.** Recommendation: accept.

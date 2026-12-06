@@ -4,7 +4,7 @@ namespace Microsoft.UI.Reactor.Maui.Handlers;
 
 /// <summary>
 /// The scroll view the <c>ScrollView</c> element renders. It sees every <c>ScrollFinished</c>, which
-/// MAUI's <c>ScrollToAsync</c> tasks can't report reliably (spec 070 §2.6.1). An implicit style for
+/// MAUI's <c>ScrollToAsync</c> tasks can't report reliably (spec 904 §2.6.1). An implicit style for
 /// <c>ScrollView</c> needs <c>ApplyToDerivedTypes</c>, as for the CollectionView Reactor renders.
 /// </summary>
 internal sealed class ReactorScrollView : MauiScrollView, IScrollView
@@ -16,7 +16,7 @@ internal sealed class ReactorScrollView : MauiScrollView, IScrollView
 
     internal ScrollBridge Bridge { get; }
 
-    /// <summary>How many finishes MAUI reported; for the device characterization (spec 070 §2.15).</summary>
+    /// <summary>How many finishes MAUI reported; for the device characterization (spec 904 §2.15).</summary>
     internal int FinishCount { get; private set; }
 
     void IScrollView.ScrollFinished()
@@ -30,7 +30,7 @@ internal sealed class ReactorScrollView : MauiScrollView, IScrollView
 }
 
 /// <summary>
-/// The scroll bridge's completion protocol (spec 070 §2.6.1): one outstanding request per scroll view,
+/// The scroll bridge's completion protocol (spec 904 §2.6.1): one outstanding request per scroll view,
 /// confirmed only by a finish at its target. A <see cref="ReactorScrollView"/> reports every finish; on
 /// any other scroll view the bridge sees only the finish that completes MAUI's task for its own
 /// request (an earlier request's late finish completes it too), so it checks the position then. A
@@ -42,7 +42,7 @@ internal sealed class ScrollBridge
 
     /// <summary>
     /// A bound above the longest scroll the platform animates, after which a request whose finish never
-    /// came settles by position (spec 070 §2.15): MAUI's Android animator runs 1000 ms, scaled by the
+    /// came settles by position (spec 904 §2.15): MAUI's Android animator runs 1000 ms, scaled by the
     /// system's animator duration scale; UIKit's animated <c>setContentOffset</c> was measured at about
     /// 0.3 s. It isn't a guess at when the scroll ends: a request still settles at its own finish, and
     /// one settled by the bound is <c>true</c> only if the scroll view is at its target then.
@@ -101,7 +101,7 @@ internal sealed class ScrollBridge
 
     /// <summary>
     /// Whether overlapping animated requests each produce their own finish. Set from the per-platform
-    /// characterization (spec 070 §2.15): all three platforms produce one per request.
+    /// characterization (spec 904 §2.15): all three platforms produce one per request.
     /// </summary>
     internal static bool FinishesAccumulate { get; set; } = true;
 

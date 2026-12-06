@@ -4,7 +4,7 @@ using Microsoft.UI.Reactor.Maui.Handlers;
 
 namespace Microsoft.UI.Reactor.Maui;
 
-/// <summary>Scrolling to an element named by a ref (spec 070 §2.6.1).</summary>
+/// <summary>Scrolling to an element named by a ref (spec 904 §2.6.1).</summary>
 public static class ScrollViewExtensions
 {
     private static readonly Task<bool> NotRequested = Task.FromResult(false);

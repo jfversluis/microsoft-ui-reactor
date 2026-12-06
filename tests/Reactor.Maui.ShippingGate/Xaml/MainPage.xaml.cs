@@ -6,7 +6,7 @@ using MauiGrid = Microsoft.Maui.Controls.Grid;
 namespace ShipApp;
 
 /// <summary>
-/// The style matrix's representative cases against plain MAUI (spec 071 §2.14 premises 9 and 10): the same app-level
+/// The style matrix's representative cases against plain MAUI (spec 905 §2.14 premises 9 and 10): the same app-level
 /// implicit and class styles reach Reactor's stock layouts on both registries exactly as they reach the plain XAML
 /// views declared beside them, and never reach a bridge.
 /// </summary>

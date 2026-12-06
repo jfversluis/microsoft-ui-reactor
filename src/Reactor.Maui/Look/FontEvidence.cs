@@ -3,7 +3,7 @@ using Microsoft.UI.Reactor.Maui.Direct;
 
 namespace Microsoft.UI.Reactor.Maui;
 
-/// <summary>How a font family was found (spec 071 §2.10 rule 3).</summary>
+/// <summary>How a font family was found (spec 905 §2.10 rule 3).</summary>
 internal enum FontClass
 {
     Registered,
@@ -45,7 +45,7 @@ internal interface IFontPlatform
 }
 
 /// <summary>
-/// Font evidence and diagnostics (spec 071 §2.10): when a family first reaches a handler, Reactor classifies it from
+/// Font evidence and diagnostics (spec 905 §2.10): when a family first reaches a handler, Reactor classifies it from
 /// evidence that doesn't log, and reports a family that isn't registered or installed — definitely on iOS and Mac
 /// Catalyst, as a suspected fallback on Android 14+ — once per normalized family per app and font manager. Sizes and
 /// attributes don't repeat it. iOS and Mac Catalyst ignore Bold and Italic on a single-face family: reported once per

@@ -1,7 +1,7 @@
 namespace Microsoft.UI.Reactor.Core;
 
 /// <summary>
-/// What the component runtime needs from a renderer's class-component element (spec 067 §11.2):
+/// What the component runtime needs from a renderer's class-component element (spec 901 §11.2):
 /// the props its instance receives. The renderer's record implements it explicitly.
 /// </summary>
 internal interface IComponentElement

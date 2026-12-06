@@ -12,7 +12,7 @@ using MauiLabel = Microsoft.Maui.Controls.Label;
 
 namespace Reactor.Maui.Benchmark;
 
-/// <summary>Shared timing for the look and mixed-layout benchmarks (spec 071 §2.14 premises 6 and 7).</summary>
+/// <summary>Shared timing for the look and mixed-layout benchmarks (spec 905 §2.14 premises 6 and 7).</summary>
 internal static class BenchTiming
 {
     /// <summary>
@@ -69,7 +69,7 @@ internal static class BenchTiming
 
     /// <summary>
     /// Times a render and the forced layout after it. With <paramref name="noCollections"/> both run in a no-GC region
-    /// (the look leg, spec 071 §2.14): a collection is triggered by whatever allocated last, so on Android, where one costs
+    /// (the look leg, spec 905 §2.14): a collection is triggered by whatever allocated last, so on Android, where one costs
     /// about 150 ms with its Java bridge, an arm's few extra kilobytes moved one from the layout into the render; an
     /// untimed 1.5 MB of garbage before a literal tree's render did the same. Allocations are gated on their own. The
     /// region spans the settle before the timer (see <see cref="Quiesce(long)"/>) and must still hold when it starts.
@@ -94,7 +94,7 @@ internal static class BenchTiming
         var layoutStart = rendered;
         if (noCollections)
         {
-            // The layout's settle (spec 071 §2.18.6, REACTOR_BENCH_MODE=gapprobe), untimed and in every arm. On Android a
+            // The layout's settle (spec 905 §2.18.6, REACTOR_BENCH_MODE=gapprobe), untimed and in every arm. On Android a
             // collection's aftermath (its Java bridge work) runs on for up to about a second, and the region doesn't hold
             // there (minor collections still happen inside it), so whether the render collected, which differs between
             // arms through the collector's heuristics, set the layout's speed: 50 or 200 ms on the same tree. A
@@ -131,7 +131,7 @@ internal static class BenchTiming
 
     /// <summary>
     /// How many times each arm's measurement repeats within an iteration, keeping the fastest render and layout and the
-    /// smallest allocation (spec 071 §2.14: a single run lands on one of the platform's timing modes).
+    /// smallest allocation (spec 905 §2.14: a single run lands on one of the platform's timing modes).
     /// </summary>
     public static int Repeats => Iterations("REACTOR_BENCH_REPEAT", 3);
 
@@ -201,7 +201,7 @@ internal static class LookBench
     private static readonly AppThemeValue<Color> ButtonText = AppThemeValue.Of(Colors.White, Primary);
     private static readonly AppThemeValue<Color> ButtonBack = AppThemeValue.Of(Primary, Colors.White);
 
-    // A registered family (MauiProgram), so every styled text view also runs the font evidence check (spec 071 §2.10).
+    // A registered family (MauiProgram), so every styled text view also runs the font evidence check (spec 905 §2.10).
     private const string Font = "OpenSansRegular";
 
     private static readonly ElementStyles Styles = ElementStyles.Empty
@@ -246,7 +246,7 @@ internal static class LookBench
             foreach (var (registryName, registry) in new[] { ("controls", (Func<ElementHandlerRegistry>)MauiHandlers.CreateRegistry), ("direct", DirectHandlers.CreateRegistry) })
                 foreach (var scenario in scenarios)
                     // Three arms in a rotated order: the styled tree, the literal tree, and the literal tree again
-                    // (`literal2`, the calibration: the leg's baseline-vs-baseline control, spec 071 §2.14).
+                    // (`literal2`, the calibration: the leg's baseline-vs-baseline control, spec 905 §2.14).
                     foreach (var arm in Rotate(["styled", "literal", "literal2"], iteration))
                     {
                         var literal = arm != "styled";
@@ -315,7 +315,7 @@ internal static class LookBench
                 if (!switches.TryGetValue(arm, out var list)) switches[arm] = list = [];
                 list.Add((elapsed, arm == "maui" ? 0 : resolverMs));
             }
-        // The switch with and without the Android resolver's pass (spec 071 §2.14: Reactor's projection pass is bounded
+        // The switch with and without the Android resolver's pass (spec 905 §2.14: Reactor's projection pass is bounded
         // against MAUI's AppThemeBinding; the resolver, work MAUI doesn't do, is bounded per registered view).
         foreach (var (arm, values) in switches)
             emit($"REACTOR_BENCH_RESULT {JsonSerializer.Serialize(new Dictionary<string, object> { ["leg"] = "switch", ["key"] = arm, ["medianMs"] = BenchTiming.Median(values.Select(v => v.Total)), ["medianExcludingResolverMs"] = BenchTiming.Median(values.Select(v => v.Total - v.Resolver)), ["samples"] = values.Select(v => $"{v.Total:F2}-{v.Resolver:F2}").ToArray() })}");

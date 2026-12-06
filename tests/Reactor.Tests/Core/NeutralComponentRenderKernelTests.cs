@@ -4,7 +4,7 @@ using Xunit;
 namespace Microsoft.UI.Reactor.Tests.Core;
 
 /// <summary>
-/// Spec 067 §11.2: the component render kernel, driven through a fake renderer host with no WinUI
+/// Spec 901 §11.2: the component render kernel, driven through a fake renderer host with no WinUI
 /// types. Each test pins one arm: success, props installation per mode, the in-tree fallback for
 /// render and effect failures, rethrow under a boundary or for fatal errors, propagation, and the
 /// hot-reload hook-order retry (update only).

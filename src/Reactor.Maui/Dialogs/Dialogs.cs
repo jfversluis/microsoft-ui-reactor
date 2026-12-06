@@ -6,7 +6,7 @@ using Microsoft.UI.Reactor.Maui.Hosting;
 namespace Microsoft.UI.Reactor.Maui;
 
 /// <summary>
-/// MAUI's page dialogs for a component's window, from <c>UseDialogs()</c> (spec 069 §5.1). The object
+/// MAUI's page dialogs for a component's window, from <c>UseDialogs()</c> (spec 903 §5.1). The object
 /// is stable across renders, so event handlers and effects can capture it. Dialogs are shown one at a
 /// time per window, on the window's top modal or else its page, in the order they were requested, from
 /// any thread. The tasks never fault and are never cancelled, so they are safe to await in an

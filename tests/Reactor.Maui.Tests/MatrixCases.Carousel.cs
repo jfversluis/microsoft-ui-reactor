@@ -5,7 +5,7 @@ using MauiIndicatorView = Microsoft.Maui.Controls.IndicatorView;
 
 namespace Microsoft.UI.Reactor.Maui.Tests;
 
-// Spec 070 §5.7 (4c-4): the carousel's and the indicator's claims. The pending list is empty after them.
+// Spec 904 §5.7 (4c-4): the carousel's and the indicator's claims. The pending list is empty after them.
 public static partial class MatrixCases
 {
     private static readonly string[] CarouselItems = ["a", "b", "c"];
@@ -79,25 +79,25 @@ public static partial class MatrixCases
     ];
 }
 
-/// <summary>The mutation evidence of the carousel's covered-by claims (spec 070 §5.13).</summary>
+/// <summary>The mutation evidence of the carousel's covered-by claims (spec 904 §5.13).</summary>
 internal static class CarouselMutants
 {
     public const string Position =
         "Position written on every update (H1) and not at mount (H6), the answer projecting nothing (G38), a rest taken while "
         + "the own scroll is pending (G30), no scroll cap (G7) or give-up (G8, G16, G4), an off-center landing accepted (G39): red; "
-        + "on device the iOS readiness gate removed (DV1), MAUI's ScrollTo instead of the page offset (DV2): red (spec 070 §5.13)";
+        + "on device the iOS readiness gate removed (DV1), MAUI's ScrollTo instead of the page offset (DV2): red (spec 904 §5.13)";
     public const string OnPositionChanged =
         "an unrelated commit answering the report (G1), motion not input (G28), own motion input (G29), input not taking over an "
         + "own projection (G31), a ref ScrollTo not input (G33), an own request taken for one (G32), an unknown rest always or "
         + "never a move (G10, G11), a deferred move compared by index (G12), the report unmapped (H3): red; on device reports "
-        + "while moving (DV5): red (spec 070 §5.13)";
+        + "while moving (DV5): red (spec 904 §5.13)";
     public const string Items =
         "no transaction (H7), no publication while nothing is laid out (G2, G3), an obsolete completion acting (G20) or "
         + "never or always reissuing (G21, G22), window rests deciding (G5, G9), window input ignored (G24): red; on device the "
-        + "Android barrier ignoring the item animator (DV3): red (spec 070 §5.13)";
-    public const string ItemKey = "new boxes on every publish instead of keeping them by key (H4): red (spec 070 §5.13)";
-    public const string ItemTemplate = "IsCurrent from the previous declaration (H2): red (spec 070 §5.13)";
+        + "Android barrier ignoring the item animator (DV3): red (spec 904 §5.13)";
+    public const string ItemKey = "new boxes on every publish instead of keeping them by key (H4): red (spec 904 §5.13)";
+    public const string ItemTemplate = "IsCurrent from the previous declaration (H2): red (spec 904 §5.13)";
     public const string IsScrollAnimated =
         "no same-turn jump (G19), jumpNext outliving a rest that needed nothing (G17) or input (G37), a port change animating "
-        + "(G27), a retry animating by the flag (G36): red (spec 070 §5.13)";
+        + "(G27), a retry animating by the flag (G36): red (spec 904 §5.13)";
 }

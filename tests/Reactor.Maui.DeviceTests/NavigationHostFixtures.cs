@@ -9,7 +9,7 @@ using static Reactor.Maui.DeviceTests.FixtureContext;
 namespace Reactor.Maui.DeviceTests;
 
 /// <summary>
-/// NavigationHost on the platform (spec 069 §2.4): the handle's navigations reach MAUI's stack, the
+/// NavigationHost on the platform (spec 903 §2.4): the handle's navigations reach MAUI's stack, the
 /// user's back reaches the guard exactly once, and the lifecycle runs in WinUI's order.
 /// </summary>
 public static partial class Fixtures

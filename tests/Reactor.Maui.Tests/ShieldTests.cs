@@ -22,7 +22,7 @@ public static class StyleProbe
     public static int Of(BindableObject target) => Changes.TryGetValue(target, out var box) ? box.Value : 0;
 }
 
-/// <summary>Spec 071 §2.11.1 rule 11: the style shields of Reactor's own nodes, and who owns them (§2.1.12, §2.1.13).</summary>
+/// <summary>Spec 905 §2.11.1 rule 11: the style shields of Reactor's own nodes, and who owns them (§2.1.12, §2.1.13).</summary>
 [Collection(nameof(GlobalLookState))]
 public sealed class ShieldTests : IDisposable
 {

@@ -5,7 +5,7 @@ using Microsoft.UI.Reactor.Maui.Direct;
 
 namespace Microsoft.UI.Reactor.Maui.Animation;
 
-/// <summary>The four channels (spec 071 §3.4.1 rule D1); translation is the pair (X, Y).</summary>
+/// <summary>The four channels (spec 905 §3.4.1 rule D1); translation is the pair (X, Y).</summary>
 internal enum AnimChannel { Opacity, Translation, Scale, Rotation }
 
 /// <summary>Who owns a channel's running generation (§3.4.2).</summary>

@@ -232,7 +232,7 @@ internal static unsafe partial class ReactorPerfTrace
                 break;
             // ControlCodeCaptureState: nothing to rundown.
         }
-        // The framework-neutral core's hooks read these two gates (spec 067).
+        // The framework-neutral core's hooks read these two gates (spec 901).
         CorePerfHooks.Publish(StateEnabled, StateSetsEnabled, StateChange);
     }
 

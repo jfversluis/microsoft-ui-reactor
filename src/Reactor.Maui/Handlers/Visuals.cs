@@ -8,7 +8,7 @@ using MauiPath = Microsoft.Maui.Controls.Shapes.Path;
 namespace Microsoft.UI.Reactor.Maui.Handlers;
 
 /// <summary>
-/// Brush equality (spec 070 §4.4): solid brushes by color, linear and radial gradients by their points
+/// Brush equality (spec 904 §4.4): solid brushes by color, linear and radial gradients by their points
 /// and stops, all compared exactly (an equivalence, so the installed brush is always the last
 /// declaration's value); anything else by reference. <see cref="Brush.Default"/>, which MAUI converts a
 /// <c>null</c> <see cref="Color"/> to, counts as no brush.
@@ -141,7 +141,7 @@ internal sealed class SequenceComparer<T> : IEqualityComparer<IReadOnlyList<T>?>
     }
 }
 
-/// <summary>Descriptor entries the visual elements share (spec 070 §4.3).</summary>
+/// <summary>Descriptor entries the visual elements share (spec 904 §4.3).</summary>
 internal static class VisualEntries
 {
     /// <summary>A brush property: compared by value (<see cref="BrushComparer"/>); <c>null</c> and <see cref="Brush.Default"/> clear it.</summary>
@@ -187,7 +187,7 @@ internal static class VisualEntries
             });
 }
 
-/// <summary>The shapes and the content view, as descriptors (spec 070 §4.3, §4.5).</summary>
+/// <summary>The shapes and the content view, as descriptors (spec 904 §4.3, §4.5).</summary>
 internal static class VisualDescriptors
 {
     public static ControlDescriptor<RectangleElement, Rectangle> Rectangle() =>
@@ -237,7 +237,7 @@ internal static class VisualDescriptors
                 static e => e.Content, static (view, content) => view.Content = content is null ? null : Props.AsView(content)));
 }
 
-/// <summary>A path's data and transform, written as WinUI's <c>Path</c> writes them (spec 070 §4.3).</summary>
+/// <summary>A path's data and transform, written as WinUI's <c>Path</c> writes them (spec 904 §4.3).</summary>
 internal static class PathData
 {
     public static readonly IEqualityComparer<(string? Markup, Geometry? Data)> Comparer = new DataComparer();
@@ -280,7 +280,7 @@ internal static class PathData
     /// to none, by any route: the element, a style or class style removed or re-resolved (a parent's
     /// resources replaced), a visual state, a write through a ref. MAUI's iOS and Android path handlers
     /// update the drawn matrix only for a non-null transform, so a cleared one stays drawn (characterized
-    /// on all three platforms, spec 070 §4.13). MAUI's <c>Path</c> is sealed, so this is MAUI's own type,
+    /// on all three platforms, spec 904 §4.13). MAUI's <c>Path</c> is sealed, so this is MAUI's own type,
     /// watched.
     /// </summary>
     public static MauiPath Create()
@@ -307,7 +307,7 @@ internal static class PathData
     /// <summary>
     /// Clears the transform the platform drawable keeps. Not through the property: a write inside the
     /// notification that cleared it (an identity transform, then a clear) reached the property but not the
-    /// drawable on any of the three platforms (spec 070 §4.13).
+    /// drawable on any of the three platforms (spec 904 §4.13).
     /// </summary>
     private static void ResetDrawnTransform(MauiPath path)
     {
@@ -337,7 +337,7 @@ internal static class PathData
 }
 
 /// <summary>
-/// Image source equality (spec 070 §4.6): file, URI (with its caching settings) and font sources by
+/// Image source equality (spec 904 §4.6): file, URI (with its caching settings) and font sources by
 /// value; <c>StreamImage</c>s by key; anything else by reference.
 /// </summary>
 internal static class ImageSources

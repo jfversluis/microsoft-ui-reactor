@@ -6,7 +6,7 @@ using ControlsLayout = Microsoft.Maui.Controls.Layout;
 namespace Microsoft.UI.Reactor.Maui.Direct;
 
 /// <summary>
-/// The bridge for one direct view (spec 071 §2.11.1). A logical-only <see cref="ControlsLayout"/> with no handler,
+/// The bridge for one direct view (spec 905 §2.11.1). A logical-only <see cref="ControlsLayout"/> with no handler,
 /// no native view and no views of its own:
 /// <list type="bullet">
 /// <item>in a Controls layout's logical children it holds its direct view's slot, which keeps MAUI's
@@ -38,7 +38,7 @@ internal sealed class ReactorBridge : ControlsLayout, IVisualTreeElement
     }
 
     /// <summary>
-    /// Carries the presented view's own direction as the bridge's local value (spec 071 §4.4.1 FD6), so Controls' managed
+    /// Carries the presented view's own direction as the bridge's local value (spec 905 §4.4.1 FD6), so Controls' managed
     /// propagation gives anchored Controls views the right effective direction, and stops at an explicit one (FD11, B2).
     /// </summary>
     internal void WriteDirection(FlowDirection direction)
@@ -112,7 +112,7 @@ internal sealed class ReactorBridge : ControlsLayout, IVisualTreeElement
         {
             Interlocked.Increment(ref s_materializations);
             throw new InvalidOperationException(
-                "A Reactor bridge is a logical-only element and never gets a handler (spec 071 §2.11.1 rule 4).");
+                "A Reactor bridge is a logical-only element and never gets a handler (spec 905 §2.11.1 rule 4).");
         }
         base.OnHandlerChanging(args);
     }
@@ -137,7 +137,7 @@ internal sealed class ReactorBridge : ControlsLayout, IVisualTreeElement
         private static Size Refuse()
         {
             Interlocked.Increment(ref s_layoutCalls);
-            throw new InvalidOperationException("A Reactor bridge is never measured or arranged (spec 071 §2.11.1 rule 4).");
+            throw new InvalidOperationException("A Reactor bridge is never measured or arranged (spec 905 §2.11.1 rule 4).");
         }
     }
 }
@@ -164,7 +164,7 @@ internal static class LookReports
 }
 
 /// <summary>
-/// The style shields of Reactor's own nodes, <see cref="ReactorBridge"/> and <c>DirectViewHost</c> (spec 071 §2.11.1
+/// The style shields of Reactor's own nodes, <see cref="ReactorBridge"/> and <c>DirectViewHost</c> (spec 905 §2.11.1
 /// rule 11). MAUI resolves app-level implicit styles inside the base constructor, so the node type's key must
 /// already resolve to an empty style then: the constructor shield, which Reactor owns in
 /// <c>Application.Resources</c> under the reserved key (the node type's full name) and validates before every
@@ -199,8 +199,8 @@ internal static class StyleShields
             var cause = owned is not null && ReferenceEquals(found, owned) ? "modified" : "foreign";
             LookReports.Once($"shield:{key}:{cause}", "StyleShields.EnsureConstructorShield",
                 cause == "modified"
-                    ? $"Reactor's shield under the reserved resource key '{key}' was modified; Reactor replaced it. The key is reserved for Reactor (spec 071 §2.11.1)."
-                    : $"Application.Resources has an entry under the reserved resource key '{key}'; Reactor replaced it with its own shield. The key is reserved for Reactor (spec 071 §2.11.1).");
+                    ? $"Reactor's shield under the reserved resource key '{key}' was modified; Reactor replaced it. The key is reserved for Reactor (spec 905 §2.11.1)."
+                    : $"Application.Resources has an entry under the reserved resource key '{key}'; Reactor replaced it with its own shield. The key is reserved for Reactor (spec 905 §2.11.1).");
         }
         owned = new Style(nodeType);
         Owned[nodeType] = owned;
@@ -219,7 +219,7 @@ internal static class StyleShields
     internal static void ResetForTests() => Owned.Clear();
 }
 
-/// <summary>How MAUI's <c>Layout.Insert</c> places an <c>Element</c> among the logical children (spec 071 §2.11.1 rule 8).</summary>
+/// <summary>How MAUI's <c>Layout.Insert</c> places an <c>Element</c> among the logical children (spec 905 §2.11.1 rule 8).</summary>
 internal enum InsertSemantics
 {
     /// <summary>The logical index is the view index (MAUI 11).</summary>
@@ -233,7 +233,7 @@ internal enum InsertSemantics
 }
 
 /// <summary>
-/// Places bridges and keeps memberships consistent (spec 071 §2.11.1 rules 1, 2, 7, 8, 9): the views of a
+/// Places bridges and keeps memberships consistent (spec 905 §2.11.1 rules 1, 2, 7, 8, 9): the views of a
 /// Controls layout and its logical children are slot-aligned; a direct layout's Controls children and child
 /// bridges are its bridge's logical children; bridges retire when their view unmounts or loses its role.
 /// </summary>

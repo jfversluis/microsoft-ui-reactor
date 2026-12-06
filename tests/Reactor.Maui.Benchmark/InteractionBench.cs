@@ -9,7 +9,7 @@ using static Microsoft.UI.Reactor.Maui.Factories;
 namespace Reactor.Maui.Benchmark;
 
 /// <summary>
-/// Spec 072 §3.7 premise 8 (as decided in §3.8.7), REACTOR_BENCH_MODE=interaction: 200 rows, each with a pointer and a drag
+/// Spec 906 §3.7 premise 8 (as decided in §3.8.7), REACTOR_BENCH_MODE=interaction: 200 rows, each with a pointer and a drag
 /// source, mounted against the same rows with the same two MAUI recognizers added by hand (<c>maui</c>, through
 /// <c>.Set</c>), in rotated arms, both registries; render and forced layout time and allocations. Gate: within
 /// T = max(3%, 2 s) of the maui rows, s the noise of two identical tap arms. Attribution arms: <c>tap</c> (one recognizer:
@@ -87,7 +87,7 @@ internal static class InteractionBench
             foreach (var metric in new[] { "render", "layout", "bytes" })
             {
                 double Value(BenchTiming.Sample s) => metric switch { "render" => s.RenderMs, "layout" => s.LayoutMs, _ => s.AllocatedBytes };
-                // The gate (spec 072 §3.8.7): Reactor's rows against the same MAUI recognizers added by hand. Against the
+                // The gate (spec 906 §3.8.7): Reactor's rows against the same MAUI recognizers added by hand. Against the
                 // tap rows (ixOverTap) the difference is mostly MAUI's: two recognizers against one.
                 var ratios = Enumerable.Range(0, measured).Select(i => Value(samples["ix"][i]) / Value(samples["maui"][i]) - 1).ToList();
                 var noise = Enumerable.Range(0, measured).Select(i => Math.Abs(Value(samples["tap2"][i]) / Value(samples["tap"][i]) - 1)).ToList();

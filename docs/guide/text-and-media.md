@@ -1,4 +1,8 @@
-> **WinUI reference:** For the full property surface and design guidance, see [Text Controls](https://learn.microsoft.com/en-us/windows/apps/design/controls/text-controls).
+
+# Text and Media
+
+This page covers display text, inline rich text, rich-text editing, and
+media controls in Reactor.
 
 Text and media controls are the display, rich-text, and media half of the Microsoft.UI.Reactor (Reactor)
 catalog: surfaces that show content the user is reading, watching, or
@@ -17,12 +21,11 @@ toward composition: rich layouts come from many small text elements in a
 manually-tuned `Inline` records. Skim the modifier tables before the
 prose, then jump to the control you need.
 
-# Text and Media
-
-This page covers display text, inline rich text, rich-text editing, and media controls in
-Reactor. For single-line input controls (`TextBox`, `PasswordBox`),
-see [Forms](forms.md). For data-bound collections, see
+For single-line input controls (`TextBox`, `PasswordBox`), see
+[Forms](forms.md). For data-bound collections, see
 [Collections](collections.md).
+
+> **WinUI reference:** For the full property surface and design guidance, see [Text Controls](https://learn.microsoft.com/en-us/windows/apps/design/controls/text-controls).
 
 ## Text variants
 
@@ -175,6 +178,11 @@ Modifiers — `.MaxLines`, `.LineHeight`, `.TextAlignment`,
 `.TextTrimming`, `.CharacterSpacing` — match `TextBlock`. Inline runs do
 not get the fast-path renderer, so prefer plain `TextBlock` for static
 text.
+
+Use `RichTextBlock("Hello").Foreground(Theme.PrimaryText)` to set the block's
+default text brush. WinUI resolves the [theme token](theming-tokens.md) for the
+block's effective theme and updates the brush when that theme changes. An
+inline run can still supply its own foreground.
 
 > **Caveat:** Embedding live controls with `InlineUI(...)` and then mutating a `Run` in
 > the same paragraph used to scroll the surrounding `ScrollViewer`/`ScrollView`
@@ -375,10 +383,22 @@ The scope supports mouse drag (touch/pen remain available for native panning),
 Shift+arrow/PageUp/PageDown, Ctrl+A and
 Ctrl+C; keyboard navigation includes fully clipped blocks. Modern `ScrollView`
 (including the internal one in `ItemsView`) and legacy `ScrollViewer` provide
-clipping, bring-into-view and drag autoscroll. Offsets are UTF-16; horizontal
+clipping, bring-into-view and drag autoscroll. Drag autoscroll starts beyond the
+visible scroll viewport's top or bottom, not at an individual message boundary,
+and stops when the pointer returns inside the viewport or the drag ends.
+If a nested scroller reaches its limit or declines the request, an enclosing
+scroller takes over only if the pointer is past its own visible edge. Dragging
+past a short inner scroller while still inside the outer viewport does not scroll the page.
+Offsets are UTF-16; horizontal
 caret movement follows grapheme boundaries. Streaming updates preserve
 selection endpoints against surviving surface identities where possible.
 The scope exposes UIA TextPattern with range-scoped embedded-control children.
+
+Idle scopes do not poll window-wide layout updates. Text, membership and
+geometry refresh on selection input, copy or automation access; only an active
+selection, drag or focused caret tracks layout continuously. This keeps unrelated
+composer typing independent of the number of idle message scopes. Keep using one
+scope per message, including in an `ItemsView`; no shared controller is required.
 
 `OnCopyResult` is an optional `Action<string, bool>` **notification**, not a
 copy delegate. Reactor calls it after its single clipboard-write attempt.

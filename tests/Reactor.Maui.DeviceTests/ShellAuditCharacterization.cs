@@ -7,7 +7,7 @@ using MauiShell = Microsoft.Maui.Controls.Shell;
 
 namespace Reactor.Maui.DeviceTests;
 
-// Spec 070 §4.16 (4c-3c): what Shell does with FlyoutIsPresented under each FlyoutBehavior, on plain
+// Spec 904 §4.16 (4c-3c): what Shell does with FlyoutIsPresented under each FlyoutBehavior, on plain
 // MAUI and on today's Reactor, before the 4c-3c design relies on it. Logs; asserts only that it ran.
 public static partial class Fixtures
 {

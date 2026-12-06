@@ -5,7 +5,7 @@ using static Microsoft.UI.Reactor.CoreFactories;
 namespace Microsoft.UI.Reactor.Core.Tests;
 
 /// <summary>
-/// The navigation model the renderers share (spec 069 §2.2–§2.3), driven through the neutral harness:
+/// The navigation model the renderers share (spec 903 §2.2–§2.3), driven through the neutral harness:
 /// the core's stack and lifecycle hook state, and a handle over an injected scheduler.
 /// </summary>
 public class NavigationModelTests

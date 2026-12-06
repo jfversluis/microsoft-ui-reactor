@@ -5,7 +5,7 @@ using static Microsoft.UI.Reactor.Maui.Factories;
 namespace Microsoft.UI.Reactor.Maui.Tests;
 
 /// <summary>
-/// Spec 070 §4.16.2 group N: a navigation stack's pages and modals, declared and popped by the user,
+/// Spec 904 §4.16.2 group N: a navigation stack's pages and modals, declared and popped by the user,
 /// its animation, and its two callbacks (the current one; nothing after unmount). Both registries.
 /// </summary>
 public class NavigationStackAuditTests

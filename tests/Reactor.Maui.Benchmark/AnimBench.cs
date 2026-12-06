@@ -12,7 +12,7 @@ using MauiLabel = Microsoft.Maui.Controls.Label;
 namespace Reactor.Maui.Benchmark;
 
 /// <summary>
-/// Spec 071 §3.8 premise 8, REACTOR_BENCH_MODE=anim: the animation engine's costs, each against its own control in
+/// Spec 905 §3.8 premise 8, REACTOR_BENCH_MODE=anim: the animation engine's costs, each against its own control in
 /// process, in rotated arms. Three legs:
 /// <list type="bullet">
 /// <item><c>tick</c>: the ticker's fire with N opacity tweens (1, 10, 100, 300) through Reactor (both registries) against
@@ -244,7 +244,7 @@ internal static class AnimBench
     /// <summary>200 cells scrolled down and back over 3 s; long frames counted from the display's frame callbacks.</summary>
     /// <summary>
     /// One fling: long frames over all frames; the longest frame overall and the longest without a garbage collection in
-    /// it (the ceiling's measure, spec 071 §3.12.7); the frames a collection landed in; the bytes allocated meanwhile.
+    /// it (the ceiling's measure, spec 905 §3.12.7); the frames a collection landed in; the bytes allocated meanwhile.
     /// </summary>
     private sealed record FlingResult(int Long, double Max, double MaxNoGc, List<double> GcFrames, double AllocatedKb, double Nominal, int Frames);
 

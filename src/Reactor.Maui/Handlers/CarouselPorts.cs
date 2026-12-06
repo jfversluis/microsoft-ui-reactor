@@ -1,9 +1,9 @@
 namespace Microsoft.UI.Reactor.Maui.Handlers;
 
-/// <summary>The carousel's platform port (spec 070 §5.4): what each platform reads and how it waits.</summary>
+/// <summary>The carousel's platform port (spec 904 §5.4): what each platform reads and how it waits.</summary>
 internal static class CarouselPorts
 {
-    /// <summary>Whether this platform has a port; without one the carousel falls back to MAUI's own <c>Position</c> (spec 070 §5.13).</summary>
+    /// <summary>Whether this platform has a port; without one the carousel falls back to MAUI's own <c>Position</c> (spec 904 §5.13).</summary>
 #if IOS || MACCATALYST || ANDROID
     public const bool IsSupported = true;
 #else

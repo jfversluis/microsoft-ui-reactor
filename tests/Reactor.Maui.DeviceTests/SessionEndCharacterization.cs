@@ -8,7 +8,7 @@ using MColors = Microsoft.Maui.Graphics.Colors;
 
 namespace Reactor.Maui.DeviceTests;
 
-// Spec 072 §3.8.10 (verification round 1 of PR #25, V4): can Reactor observe UIKit's own end of a drag session beside
+// Spec 906 §3.8.10 (verification round 1 of PR #25, V4): can Reactor observe UIKit's own end of a drag session beside
 // MAUI's DragAndDropDelegate, which receives dropInteraction:sessionDidEnd: and dragInteraction:session:didEndWithOperation:
 // but forwards nothing? UIDragInteraction.delegate and UIDropInteraction.delegate are readonly (set by initWithDelegate:),
 // so a proxy can't be installed on MAUI's interactions. This measures the alternative that leaves MAUI's untouched: a second,

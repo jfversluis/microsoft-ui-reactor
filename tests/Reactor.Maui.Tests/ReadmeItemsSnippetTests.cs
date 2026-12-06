@@ -7,7 +7,7 @@ using MauiRadioButton = Microsoft.Maui.Controls.RadioButton;
 
 namespace Microsoft.UI.Reactor.Maui.Tests;
 
-// The README's list, carousel, swipe, radio, picker and formatted-text snippets (spec 070 §3, §5), compiled and rendered.
+// The README's list, carousel, swipe, radio, picker and formatted-text snippets (spec 904 §3, §5), compiled and rendered.
 
 public sealed record ReadmeProduct(string Id, string Name);
 

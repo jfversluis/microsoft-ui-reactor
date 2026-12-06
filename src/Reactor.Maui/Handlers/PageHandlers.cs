@@ -7,7 +7,7 @@ internal sealed class PageHandler : Reactor.Hosting.IElementHandler<PageElement,
     /// <summary>
     /// Whether <see cref="PageElement.ModalPresentationStyle"/> reaches MAUI. Not on Mac Catalyst: there
     /// MAUI's dismissal of a sheet-style modal never completes (Mac Catalyst 26.7), which blocks every
-    /// later modal of the window, so modals stay full screen (spec 069 §5.6).
+    /// later modal of the window, so modals stay full screen (spec 903 §5.6).
     /// </summary>
     internal static readonly bool WritesModalPresentationStyle = !OperatingSystem.IsMacCatalyst();
 
@@ -17,7 +17,7 @@ internal sealed class PageHandler : Reactor.Hosting.IElementHandler<PageElement,
         if (element.AutomationId is { } automationId) page.AutomationId = automationId;
         page.Appearing += (_, _) => context.Live?.OnAppearing?.Invoke();
         // A page the app removes is unmounted before the platform pops it, so its Disappearing
-        // isn't reported: its component may already have run its cleanups (spec 067 §14).
+        // isn't reported: its component may already have run its cleanups (spec 901 §14).
         page.Disappearing += (_, _) => context.Live?.OnDisappearing?.Invoke();
         Apply(context, page, null, element);
         return page;
@@ -80,7 +80,7 @@ internal sealed class PageHandler : Reactor.Hosting.IElementHandler<PageElement,
                 var action = next.ToolbarItems[i];
                 var item = new ToolbarItem { Text = action.Text, IconImageSource = action.Icon, Order = action.Order, Priority = action.Priority };
                 // Reads the current element, so a re-render that only swaps the callback keeps the item. An
-                // item a rebuild retired invokes nothing, though something may still hold it (spec 070 §4.14.4).
+                // item a rebuild retired invokes nothing, though something may still hold it (spec 904 §4.14.4).
                 item.Clicked += (_, _) =>
                 {
                     if (index >= page.ToolbarItems.Count || !ReferenceEquals(page.ToolbarItems[index], item)) return;
@@ -91,7 +91,7 @@ internal sealed class PageHandler : Reactor.Hosting.IElementHandler<PageElement,
         }
     }
 
-    // The record's own equality compares the icon by reference (spec 070 §4.6).
+    // The record's own equality compares the icon by reference (spec 904 §4.6).
     private static bool SameBackButton(ShellBackButton? a, ShellBackButton? b) =>
         a is null ? b is null
         : b is not null && a.Text == b.Text && a.IsVisible == b.IsVisible && a.IsEnabled == b.IsEnabled && Props.SameImage(a.Icon, b.Icon);
@@ -145,7 +145,7 @@ internal sealed class PageHandler : Reactor.Hosting.IElementHandler<PageElement,
 }
 
 /// <summary>
-/// The native stack a <c>NavigationHost</c> declares its pages to (spec 069 §4.2): a
+/// The native stack a <c>NavigationHost</c> declares its pages to (spec 903 §4.2): a
 /// <see cref="NavigationPage"/>'s <see cref="StackNavigator"/>, or a Shell section's
 /// <see cref="ShellSectionNavigator"/>. The host's binding talks to this surface only.
 /// </summary>
@@ -436,7 +436,7 @@ internal sealed class ReactorNavigationPage : NavigationPage
     /// <summary>
     /// The system back button (Android's back key). Under a <c>NavigationHost</c> it is one guarded
     /// back navigation, and the key is consumed whether that is accepted or refused, so MAUI never
-    /// pops the page as well; at the root it is passed on (spec 069 §2.4). A nested page that handles
+    /// pops the page as well; at the root it is passed on (spec 903 §2.4). A nested page that handles
     /// the key itself goes first, as in <see cref="NavigationPage"/>.
     /// </summary>
     protected override bool OnBackButtonPressed()
@@ -609,7 +609,7 @@ internal sealed class TabsHandler : Reactor.Hosting.IElementHandler<TabsElement,
 
 /// <summary>
 /// The flyout page Reactor renders. While split, and while the platform changes mode, <c>IsPresented</c>
-/// is the platform's (spec 070 §4.14.3).
+/// is the platform's (spec 904 §4.14.3).
 /// </summary>
 internal sealed class ReactorFlyoutPage : FlyoutPage
 {

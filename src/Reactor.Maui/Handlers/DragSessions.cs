@@ -6,7 +6,7 @@ using Microsoft.UI.Reactor.Input;
 namespace Microsoft.UI.Reactor.Maui.Handlers;
 
 /// <summary>
-/// One drag from a Reactor source (spec 072 §3.3.4 DD2): the payload pinned when it started, the source's allowed
+/// One drag from a Reactor source (spec 906 §3.3.4 DD2): the payload pinned when it started, the source's allowed
 /// operations, its owner, the operation a target committed, and the native lease on the source (DD5).
 /// </summary>
 internal sealed class DragSession
@@ -45,7 +45,7 @@ internal sealed class DragSession
     public object? NativeKey;
 }
 
-/// <summary>Drag sources and drop targets (spec 072 §3.3.4): sessions, negotiation, visits, the lease and the terminal.</summary>
+/// <summary>Drag sources and drop targets (spec 906 §3.3.4): sessions, negotiation, visits, the lease and the terminal.</summary>
 internal static class DragSessions
 {
     /// <summary>The <c>DataPackage.Properties</c> key a Reactor drag carries its session under.</summary>

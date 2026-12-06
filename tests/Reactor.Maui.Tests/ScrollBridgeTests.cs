@@ -70,7 +70,7 @@ public class ScrollBridgeTests
         var content = (Grid)scroll.Content!;
         var stack = (DirectStackLayout)content[0];
         var grid = (DirectGrid)stack[1];
-        // Its Controls parent is the grid's bridge (spec 071 §2.11.1), which represents the grid.
+        // Its Controls parent is the grid's bridge (spec 905 §2.11.1), which represents the grid.
         Assert.Same(grid, ReactorVisualTree.Resolve(Assert.IsType<Microsoft.UI.Reactor.Maui.Direct.ReactorBridge>(target.Current!.Parent)));
         var handler = Place(scroll, new Rect(0, 0, 300, 400));
         // Every origin differs and is nonzero, so a skipped or doubled level shows.

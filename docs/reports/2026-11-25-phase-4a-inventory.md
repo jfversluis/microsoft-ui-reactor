@@ -1,4 +1,4 @@
-# Phase 4a gate: MAUI feature inventory (spec 068), and the Android window-swap crash
+# Phase 4a gate: MAUI feature inventory (spec 902), and the Android window-swap crash
 
 Phase 4 starts with an inventory of every .NET MAUI 11 control and feature against Reactor's MAUI
 renderer. It sets the bar each item must meet, and the order the remaining work lands in. The review
@@ -7,7 +7,7 @@ from phase 3e, so 4a ships the workaround as well. PR #12, stacked on #11.
 
 ## What changed
 
-- **Spec 068** (new), the phase 4 inventory:
+- **Spec 902** (new), the phase 4 inventory:
   - The bar for "implemented" (§1). It now includes using WinUI's name and shape when WinUI already
     has the feature.
   - A status for every MAUI 11 control, page, layout and mechanism (§2). There is a new 🧪 status
@@ -29,14 +29,14 @@ from phase 3e, so 4a ships the workaround as well. PR #12, stacked on #11.
   - with the stack inside `Tabs`.
 - **Device runner:** teardown goes through the fixture's page setter, so a swap left waiting can't
   land on the next fixture.
-- **Docs:** spec 065 §6 and §7, the CHANGELOG.
+- **Docs:** spec 900 §6 and §7, the CHANGELOG.
 
 ## The crash
 
 | | |
 |---|---|
 | Symptom | `InvalidOperationException: NavigationManager cannot be null here`, in `NavigationViewFragment.OnCreateView`, on Android |
-| When | A `ReactorWindow` whose root switches away from a `NavigationStack` while a push is running. Plain MAUI reproduced the same crash before (spec 065 §7). |
+| When | A `ReactorWindow` whose root switches away from a `NavigationStack` while a push is running. Plain MAUI reproduced the same crash before (spec 900 §7). |
 | Reproduction | `Window_ReplacingThePageDuringRepeatedPushesAndPops_DoesNotCrash` swaps once MAUI's stack has changed, in alternating pops and pushes. It crashed in round 7 (the fourth push) in **5 of 10 runs** with the wait turned off. A single push, or swaps swept across one push animation (14 delays, 0–208 ms), never crashed: the crash needs the earlier interrupted navigations. |
 | After the fix | **0 of 18 runs** crashed (the three window fixtures, 10 runs, plus 8 earlier runs of the first two) |
 | Why the earlier attempt failed | In phase 3e the fixture swapped through a *new* root, which skipped the reconciler's unmount of the stack. It also swapped at one fixed moment. It never reproduced the crash, so a deferral couldn't be shown to work and wasn't shipped. |
@@ -96,13 +96,13 @@ reconciliation, then a review of the new product code and a check of the fixes.
   - the swap-timing oracle.
 - **Medium, documented instead:** a user-initiated back pop followed by a root switch. Treating
   platform pops as busy could wait forever, because nothing re-checks them while the navigator is
-  idle. It is recorded in spec 065 §7 and 068 §3.
-- **Low, fixed:** the CI wording in spec 065, the BlazorWebView acceptance case, and the 4d names.
+  idle. It is recorded in spec 900 §7 and 902 §3.
+- **Low, fixed:** the CI wording in spec 900, the BlazorWebView acceptance case, and the 4d names.
 - **Security and packaging:** clean.
 
 ## Decisions for the gate
 
-1. **The inventory and its exclusions (spec 068 §2).** Recommendation: accept the ⛔ rows.
-2. **The order 4b–4g (spec 068 §4)**, driven by the ports, with Shell first. Recommendation: accept.
+1. **The inventory and its exclusions (spec 902 §2).** Recommendation: accept the ⛔ rows.
+2. **The order 4b–4g (spec 902 §4)**, driven by the ports, with Shell first. Recommendation: accept.
 3. **The Android window-swap workaround.** It is an internal deferral, Android only, proven 0/18 vs
    5/10. Recommendation: accept, and file the plain-MAUI repro in dotnet/maui.

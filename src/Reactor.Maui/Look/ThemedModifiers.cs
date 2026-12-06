@@ -3,7 +3,7 @@ using Microsoft.Maui.Controls.Shapes;
 namespace Microsoft.UI.Reactor.Maui;
 
 /// <summary>
-/// Theme values on the existing modifiers (spec 071 §2.4, WinUI's shape): each binds its property's descriptor. A
+/// Theme values on the existing modifiers (spec 905 §2.4, WinUI's shape): each binds its property's descriptor. A
 /// literal of the same property, set before or after, wins; binding a property again replaces the earlier binding.
 /// </summary>
 public static class ThemedModifiers

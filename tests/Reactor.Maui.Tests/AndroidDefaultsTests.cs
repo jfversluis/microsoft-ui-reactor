@@ -9,7 +9,7 @@ using MauiStack = Microsoft.Maui.Controls.VerticalStackLayout;
 
 namespace Microsoft.UI.Reactor.Maui.Tests;
 
-/// <summary>Spec 071 §2.9: Android's theme-derived defaults, against a stub platform.</summary>
+/// <summary>Spec 905 §2.9: Android's theme-derived defaults, against a stub platform.</summary>
 [Collection(nameof(GlobalLookState))]
 public sealed class AndroidDefaultsTests : IDisposable
 {

@@ -3,7 +3,7 @@ using static Microsoft.UI.Reactor.CoreFactories;
 
 namespace Microsoft.UI.Reactor.Core.Tests;
 
-/// <summary>A fake element that carries a ref, as a MAUI view element does (spec 070 §2.4).</summary>
+/// <summary>A fake element that carries a ref, as a MAUI view element does (spec 904 §2.4).</summary>
 public sealed record RefTextElement(string Text, bool ThrowOnUpdate = false) : Element, IRefTarget
 {
     internal ElementRefCell? Cell { get; init; }

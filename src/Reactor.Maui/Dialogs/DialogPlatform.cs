@@ -74,7 +74,7 @@ internal interface IDialogPlatform
     void AfterAnswer(Window window, Action next);
 }
 
-/// <summary>MAUI's page dialogs, and the platform's view of what is on screen (spec 069 §5.1).</summary>
+/// <summary>MAUI's page dialogs, and the platform's view of what is on screen (spec 903 §5.1).</summary>
 internal sealed class MauiDialogPlatform : IDialogPlatform
 {
     public static readonly MauiDialogPlatform Instance = new();

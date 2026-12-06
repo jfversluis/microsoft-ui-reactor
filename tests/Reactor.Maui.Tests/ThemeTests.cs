@@ -24,7 +24,7 @@ public sealed class SwitchableScheduler : IRenderScheduler
     }
 }
 
-/// <summary>Spec 071 §2.5 and §2.6: theme values, the look patch, the theme authority and its transactions.</summary>
+/// <summary>Spec 905 §2.5 and §2.6: theme values, the look patch, the theme authority and its transactions.</summary>
 [Collection(nameof(GlobalLookState))]
 public sealed class ThemeTests : IDisposable
 {

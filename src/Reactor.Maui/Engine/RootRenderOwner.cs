@@ -3,7 +3,7 @@ using Microsoft.UI.Reactor.Core;
 namespace Microsoft.UI.Reactor.Hosting;
 
 /// <summary>
-/// A root as the shared core sees it (spec 067 §13): the owner its components render under, and the
+/// A root as the shared core sees it (spec 901 §13): the owner its components render under, and the
 /// render thread their off-thread state setters marshal to. MAUI's render thread is per root, so
 /// each root installs it on the contexts it renders rather than in the core's process-wide slot.
 /// </summary>

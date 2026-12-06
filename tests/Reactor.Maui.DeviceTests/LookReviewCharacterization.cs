@@ -11,7 +11,7 @@ using MauiLabel = Microsoft.Maui.Controls.Label;
 
 namespace Reactor.Maui.DeviceTests;
 
-/// <summary>Platform readback for the review characterizations of spec 071 §2.1 (D5, D7, D11, D12).</summary>
+/// <summary>Platform readback for the review characterizations of spec 905 §2.1 (D5, D7, D11, D12).</summary>
 public static class LookReviewPlatform
 {
     /// <summary>Whether the platform view takes input: UIControl.Enabled and user interaction; Android's View.Enabled.</summary>
@@ -100,7 +100,7 @@ public static class LookReviewPlatform
 #endif
 }
 
-// Spec 071 §2.1, the review round of bc46b5ea: re-entrant theme sets (D5), the Disabled state's precedence and
+// Spec 905 §2.1, the review round of bc46b5ea: re-entrant theme sets (D5), the Disabled state's precedence and
 // inherited IsEnabled (D7), Android's defaults after a theme change (D11), and forced and system themes (D12).
 // On demand, like the rest of the look characterizations.
 public static partial class Fixtures

@@ -5,7 +5,7 @@ using MauiLabel = Microsoft.Maui.Controls.Label;
 
 namespace Microsoft.UI.Reactor.Maui.Tests;
 
-/// <summary>The platform side of interaction, recorded (spec 072 §3.6): native values come from the test.</summary>
+/// <summary>The platform side of interaction, recorded (spec 906 §3.6): native values come from the test.</summary>
 internal sealed class RecordingInteractionPort : InteractionPort
 {
     public double? NativeScale;
@@ -36,7 +36,7 @@ internal sealed class RecordingInteractionPort : InteractionPort
     public int DragEndObserversDisposed;
 
     /// <summary>
-    /// Apple's shape (spec 072 §3.8.10): the window observer's ends by native identity, through the shared
+    /// Apple's shape (spec 906 §3.8.10): the window observer's ends by native identity, through the shared
     /// <see cref="NativeDragEnds"/>, for visits (by <see cref="VisitDropKey"/> and <see cref="VisitDragKey"/>); a
     /// source's session has no platform end (the drop side ends before the drag side's delegate is done with it).
     /// </summary>
@@ -117,7 +117,7 @@ internal sealed class DragAt(DataPackage package, Point position) : DragEventArg
     public override Point? GetPosition(Microsoft.Maui.Controls.Element? relativeTo) => position;
 }
 
-/// <summary>Spec 072 §3.6, headless: pointer, pinch, pan, drag and drop, owners and the lease.</summary>
+/// <summary>Spec 906 §3.6, headless: pointer, pinch, pan, drag and drop, owners and the lease.</summary>
 public sealed class InteractionTests : IDisposable
 {
     private readonly RecordingInteractionPort _port = new();
@@ -957,7 +957,7 @@ public sealed class InteractionTests : IDisposable
     [Fact]
     public void AModifierRecordCopy_CarriesTheNineInteractionFieldsAsOneReference_AndEqualityIsUnchanged()
     {
-        // Spec 072 §3.8.7: a ViewModifiers copy (one per modifier call, on every element) was 544 bytes at 4d-3; 4e-1's
+        // Spec 906 §3.8.7: a ViewModifiers copy (one per modifier call, on every element) was 544 bytes at 4d-3; 4e-1's
         // nine fields add one reference, not nine. A new field changes this number: update it deliberately.
         Action<object, PointerEventArgs> pressed = static (_, _) => { };
         var withInteraction = new ViewModifiers { Width = 1, OnPointerPressed = pressed };
@@ -1864,7 +1864,7 @@ public sealed class InteractionTests : IDisposable
     }
 }
 
-/// <summary>Spec 072 §3.3.6, headless: an exiting view takes no input, and a leased source that exits.</summary>
+/// <summary>Spec 906 §3.3.6, headless: an exiting view takes no input, and a leased source that exits.</summary>
 [Collection(nameof(Animation.AnimationState))]
 public sealed class InteractionGhostTests : IDisposable
 {

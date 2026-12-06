@@ -4,7 +4,7 @@ Reactor for .NET MAUI: declarative, component-based UI written in C#, with React
 and keyed reconciliation, rendered to native views on Android, iOS, Mac Catalyst and Windows.
 
 > **Status: preview.** The API can still change. Design notes, decisions and what has been verified
-> on which platform: [spec 065](https://github.com/microsoft/microsoft-ui-reactor/blob/main/docs/specs/065-maui-renderer.md).
+> on which platform: [spec 900](https://github.com/microsoft/microsoft-ui-reactor/blob/main/docs/specs/900-maui-renderer.md).
 
 ## Get started
 
@@ -74,7 +74,7 @@ Both renderers take the same components. They differ only in the registry you pa
 
 | Registry | What it creates | Use it when |
 |---|---|---|
-| `DirectHandlers.CreateRegistry()` (needs `UseReactorDirectViews()`) | Labels, buttons, entries, check boxes, switches, sliders, progress, images and the stack and grid layouts as lightweight views that MAUI's platform handlers render directly, skipping the Controls layer (no bindable properties, bindings or logical tree). Everything else is a regular MAUI control. | You want the fastest rendering. Mounting and full updates are 27–58% faster, with 59–87% fewer allocations (spec 065 §4.1). |
+| `DirectHandlers.CreateRegistry()` (needs `UseReactorDirectViews()`) | Labels, buttons, entries, check boxes, switches, sliders, progress, images and the stack and grid layouts as lightweight views that MAUI's platform handlers render directly, skipping the Controls layer (no bindable properties, bindings or logical tree). Everything else is a regular MAUI control. | You want the fastest rendering. Mounting and full updates are 27–58% faster, with 59–87% fewer allocations (spec 900 §4.1). |
 | `MauiHandlers.CreateRegistry()`, or no registry | Regular MAUI controls for everything. | You rely on implicit styles, `VisualStateManager`, effects or behaviors for every view. |
 
 To render an element with your own handler, or replace a built-in one, register it on the
@@ -998,7 +998,7 @@ changes land at once and exits finish at once, as MAUI's own animations do.
 **Not supported yet:** staggered and keyframe animations, interaction states, scroll-linked and layout animations,
 connected animations, animating colors, sizes or margins, anchors and `CenterPoint`, `RotationX`/`RotationY` and
 `ScaleX`/`ScaleY`, page transitions, keeping an animation's velocity when a change retargets it (it restarts from the
-shown value), and Windows (spec 071 §3.11).
+shown value), and Windows (spec 905 §3.11).
 
 ## Right to left and accessibility
 
@@ -1067,11 +1067,11 @@ or inclusion change, a style or binding that maps semantics, or a new handler).
 
 **Not supported yet:** WinUI's other automation properties (`LabeledBy`, `LiveRegion`, `PositionInSet`, …),
 `.AccessibilityView(…)`'s Content and Control views, BiDi-aware margins, leading and trailing slide edges, and Windows
-(spec 071 §4.11).
+(spec 905 §4.11).
 
 ## Pointer, pinch, pan, drag and drop
 
-WinUI's modifiers, over MAUI's gesture recognizers (spec 072 §3). Each renders a Controls view on the direct registry,
+WinUI's modifiers, over MAUI's gesture recognizers (spec 906 §3). Each renders a Controls view on the direct registry,
 as `.OnTap` does.
 
 ```csharp
@@ -1127,7 +1127,7 @@ Cart(order)
   Reactor drag source or drop target in it is set up, loaded, given a new handler, starts a drag or is visited: a
   plain-MAUI drag from a window that has none yet (a view moved there in one turn, keeping its loaded state and
   handler) installs it only when it reaches a Reactor target, and is heard ending only if it then crosses a plain area
-  (spec 072 §3.8.10–§3.8.12). On iOS, changing a hovered target's container mid-drag (adding or removing a background,
+  (spec 906 §3.8.10–§3.8.12). On iOS, changing a hovered target's container mid-drag (adding or removing a background,
   shadow or clip on it) crashes MAUI's drop delegate: change the look from state after the drop, not during the hover.
   A render your callback runs synchronously applies its gesture-recognizer changes after the platform's dispatch.
 - **Lists:** in a `CollectionView` with `ReuseItemTrees`, a gesture or drop that began on one item never reaches the

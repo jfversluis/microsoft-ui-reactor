@@ -2,7 +2,7 @@ using Microsoft.UI.Reactor.Core.Diagnostics;
 
 namespace Microsoft.UI.Reactor.Maui.Handlers;
 
-/// <summary>A list's native selection, as the verification reads and fixes it (spec 070 §3.4).</summary>
+/// <summary>A list's native selection, as the verification reads and fixes it (spec 904 §3.4).</summary>
 internal interface ISelectionPort
 {
     /// <summary>The native view the port reads, as an identity token; <see langword="null"/> without one.</summary>
@@ -18,7 +18,7 @@ internal interface ISelectionPort
 }
 
 /// <summary>
-/// Verifies a list's native selection against its declaration behind MAUI's pending batches (spec 070
+/// Verifies a list's native selection against its declaration behind MAUI's pending batches (spec 904
 /// §3.4). MAUI's iOS SelectItem defers its native selection to a batch completion while the list isn't
 /// loaded, and doesn't check there that the item is still the selected one, so an older deferred
 /// selection can overwrite a newer one. A commit that wrote the selection (or its mode), or any commit

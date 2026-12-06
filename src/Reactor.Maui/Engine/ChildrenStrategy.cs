@@ -55,7 +55,7 @@ public static class ChildrenStrategy
     /// <summary>
     /// Reorders <paramref name="actual"/> into <paramref name="desired"/> by reference,
     /// moving only what changed so retained native children are never recreated. A list that keeps more than its
-    /// children in step (a layout's logical children and bridges, spec 071 §2.11.1) passes a <paramref name="mover"/>
+    /// children in step (a layout's logical children and bridges, spec 905 §2.11.1) passes a <paramref name="mover"/>
     /// that removes and inserts for it, so it moves them with the same algorithm.
     /// </summary>
     // The mover is a stateless singleton, not a struct adapter: a struct generic over a reference type runs in shared
@@ -126,7 +126,7 @@ public static class ChildrenStrategy
     }
 }
 
-/// <summary>A children strategy that keeps a list of children (a layout), where exits play (spec 071 §3.4.5 E1).</summary>
+/// <summary>A children strategy that keeps a list of children (a layout), where exits play (spec 905 §3.4.5 E1).</summary>
 internal interface IKeepsChildList
 {
     bool KeepsList { get; }

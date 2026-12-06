@@ -8,7 +8,7 @@ using MauiStack = Microsoft.Maui.Controls.VerticalStackLayout;
 
 namespace Microsoft.UI.Reactor.Maui.Tests;
 
-/// <summary>Spec 071 §2.11.1: the bridge topology, insertion semantics, lifecycle and <see cref="ReactorVisualTree"/>.</summary>
+/// <summary>Spec 905 §2.11.1: the bridge topology, insertion semantics, lifecycle and <see cref="ReactorVisualTree"/>.</summary>
 [Collection(nameof(GlobalLookState))]
 public sealed class BridgeTests : IDisposable
 {

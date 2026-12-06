@@ -3,7 +3,7 @@ using Microsoft.UI.Reactor.Maui.Direct;
 namespace Microsoft.UI.Reactor.Maui;
 
 /// <summary>
-/// Implicit styles for Reactor elements, by exact element type (spec 071 §2.4, §2.7). Immutable: <see cref="Add"/> and
+/// Implicit styles for Reactor elements, by exact element type (spec 905 §2.4, §2.7). Immutable: <see cref="Add"/> and
 /// <see cref="Remove"/> return a new instance. Two instances are equal when they have entries for the same types whose
 /// styles and Disabled variants are equal records, so a <c>WithStyles</c> scope rendered with an equal instance (built
 /// again inside <c>Render</c>, say) does nothing; comparing costs a record comparison per entry, building one allocates
@@ -121,7 +121,7 @@ internal sealed class StyleEntry
 
     /// <summary>
     /// Each setter's value per theme, boxed once when the entry is made, and whether it is a binding (so the host is
-    /// themed): a projection reads them without allocating (spec 071 §2.14 premise 6 (ii)).
+    /// themed): a projection reads them without allocating (spec 905 §2.14 premise 6 (ii)).
     /// </summary>
     public (object? Light, object? Dark, bool Themed)[] SetterValues { get; }
     public (object? Light, object? Dark, bool Themed)[] DisabledValues { get; } = [];
@@ -143,7 +143,7 @@ internal sealed class StyleEntry
 public sealed record StylesElement(ElementStyles Styles, Element? Child) : Element;
 
 /// <summary>
-/// A <c>WithStyles</c> scope's state (spec 071 §2.7 rules 2–5): its entries resolved over the enclosing scope's, the
+/// A <c>WithStyles</c> scope's state (spec 905 §2.7 rules 2–5): its entries resolved over the enclosing scope's, the
 /// hosts below it by exact type (whether or not their type has an entry), and its inner scopes.
 /// </summary>
 internal sealed class StyleScope(StyleScope? outer)

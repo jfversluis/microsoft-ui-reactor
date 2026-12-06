@@ -5,7 +5,7 @@ using MauiLabel = Microsoft.Maui.Controls.Label;
 
 namespace Microsoft.UI.Reactor.Maui.Tests;
 
-/// <summary>Spec 071 §2.10: font normalization, evidence and reports, against a stub platform.</summary>
+/// <summary>Spec 905 §2.10: font normalization, evidence and reports, against a stub platform.</summary>
 [Collection(nameof(GlobalLookState))]
 public sealed class FontEvidenceTests : IDisposable
 {

@@ -22,13 +22,13 @@ namespace Reactor.Maui.Benchmark;
 public sealed class BenchmarkPage : ContentPage
 {
     private const int Rows = 1000;
-    // Paired runs (spec 071 §2.14) launch the app once per sample and set fewer iterations per launch.
+    // Paired runs (spec 905 §2.14) launch the app once per sample and set fewer iterations per launch.
     private static readonly int Warmup = int.TryParse(Environment.GetEnvironmentVariable("REACTOR_BENCH_WARMUP"), out var w) ? w : 2;
     private static readonly int Measured = int.TryParse(Environment.GetEnvironmentVariable("REACTOR_BENCH_MEASURED"), out var m) ? m : 7;
 
     // UpdateOne lasts about 10 ms, so a single run lands on whichever of the platform's timing modes is current (on Mac
     // Catalyst they differ by a third), and Android's longer scenarios have heavy tails (a 25 ms Mount layout at 40 to
-    // 75 ms in any arm). Paired runs (spec 071 §2.14) set REACTOR_BENCH_SHORT_REPEAT to run every scenario that many
+    // 75 ms in any arm). Paired runs (spec 905 §2.14) set REACTOR_BENCH_SHORT_REPEAT to run every scenario that many
     // times in a row and keep the fastest render and layout (and the smallest allocation).
     private static readonly int ShortRepeat = int.TryParse(Environment.GetEnvironmentVariable("REACTOR_BENCH_SHORT_REPEAT"), out var r) && r > 1 ? r : 1;
     private const int ChangedRow = Rows / 2;
@@ -110,7 +110,7 @@ public sealed class BenchmarkPage : ContentPage
     /// <summary>How rows are built. Default compares the two renderers; anchor mode compares component shapes.</summary>
     private enum Shape { PlainRows, ComponentRows, AnchoredComponentRows }
 
-    // REACTOR_BENCH_MODE=anchor measures what a native anchor per component (spec 067 §5) would
+    // REACTOR_BENCH_MODE=anchor measures what a native anchor per component (spec 901 §5) would
     // cost: both legs use the direct renderer and render each row as a component; the anchored leg
     // wraps each component's output in a single-child pass-through layout, as an anchor would.
     private static readonly bool AnchorMode = Environment.GetEnvironmentVariable("REACTOR_BENCH_MODE") == "anchor";
@@ -292,7 +292,7 @@ public sealed class BenchmarkPage : ContentPage
     }
 
     /// <summary>
-    /// REACTOR_BENCH_MODE=modeprobe (spec 071 §2.14): the paired protocol's two bimodal metrics on Android,
+    /// REACTOR_BENCH_MODE=modeprobe (spec 905 §2.14): the paired protocol's two bimodal metrics on Android,
     /// UpdateOne/direct and UpdateAll/controls, timed REACTOR_BENCH_MEASURED times (default 24) as the default
     /// benchmark times them, rotating plain timing (<c>plain</c>), a no-GC region started just before the timer
     /// (<c>nogc</c>, as the look leg first did) and one started before the GC settle (<c>nogc-early</c>), each sample

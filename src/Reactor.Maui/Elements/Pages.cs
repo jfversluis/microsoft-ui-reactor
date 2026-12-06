@@ -18,7 +18,7 @@ public sealed record PageElement(string? Title, Element? Content) : Element
 {
     public Color? BackgroundColor { get; init; }
 
-    /// <summary>The page's layout direction; null inherits (spec 071 §4.4.1 FD5).</summary>
+    /// <summary>The page's layout direction; null inherits (spec 905 §4.4.1 FD5).</summary>
     public FlowDirection? FlowDirection { get; init; }
     public Thickness? Padding { get; init; }
 
@@ -42,7 +42,7 @@ public sealed record PageElement(string? Title, Element? Content) : Element
     /// <summary>Automation id of the page, applied once at mount.</summary>
     public string? AutomationId { get; init; }
 
-    // ── In a Shell (spec 069 §4.1): Shell's attached properties, which nothing else reads ──
+    // ── In a Shell (spec 903 §4.1): Shell's attached properties, which nothing else reads ──
 
     /// <summary>Whether the navigation bar shows above this page in a Shell (live).</summary>
     public bool? NavBarIsVisible { get; init; }
@@ -87,7 +87,7 @@ public sealed record NavigationStackElement(Element?[] Pages) : Element
     /// </summary>
     public bool Animated { get; init; } = true;
 
-    // Set when a NavigationHost renders this stack (spec 069 §2.4).
+    // Set when a NavigationHost renders this stack (spec 903 §2.4).
     internal Microsoft.UI.Reactor.Navigation.NavigationHostBinding? HostBinding { get; init; }
     internal Microsoft.UI.Reactor.Navigation.HostDeclaration? HostDeclaration { get; init; }
 
@@ -120,7 +120,7 @@ public sealed record FlyoutElement(Element? Flyout, Element? Detail, bool IsPres
 }
 
 /// <summary>
-/// What a <c>NavigationHost</c> renders inside a <c>ShellTab</c> (spec 069 §4.2): its pages become the
+/// What a <c>NavigationHost</c> renders inside a <c>ShellTab</c> (spec 903 §4.2): its pages become the
 /// Shell section's stack (the root is the tab's content page), never a <see cref="NavigationPage"/>.
 /// </summary>
 internal sealed record ShellSectionStackElement(Element?[] Pages) : Element

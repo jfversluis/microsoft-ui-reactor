@@ -7,7 +7,7 @@ using Xunit;
 namespace Microsoft.UI.Reactor.Tests.Architecture;
 
 /// <summary>
-/// Spec 067: <c>Microsoft.UI.Reactor.Core</c> is the framework-neutral engine shared by the WinUI
+/// Spec 901: <c>Microsoft.UI.Reactor.Core</c> is the framework-neutral engine shared by the WinUI
 /// and MAUI renderers. These guard the two properties the split depends on.
 /// </summary>
 public class NeutralCoreBoundaryTests
@@ -36,13 +36,13 @@ public class NeutralCoreBoundaryTests
         Assert.NotEmpty(references);
         Assert.All(references, name => Assert.True(
             name.StartsWith("System.", global::System.StringComparison.Ordinal) || name == "netstandard",
-            $"Microsoft.UI.Reactor.Core references '{name}'; the neutral core may reference only System.* (spec 067)."));
+            $"Microsoft.UI.Reactor.Core references '{name}'; the neutral core may reference only System.* (spec 901)."));
     }
 
     /// <summary>
-    /// Every public type that moved from Reactor.dll to the core is type-forwarded, so a binary
-    /// compiled against an earlier Reactor.dll still finds it. Types created in the core never
-    /// lived in Reactor.dll and need no forward; anything else the core exports must be forwarded.
+    /// Every public type that moved from Microsoft.UI.Reactor.dll to the core is type-forwarded, so a binary
+    /// compiled against an earlier Microsoft.UI.Reactor.dll still finds it. Types created in the core never
+    /// lived in Microsoft.UI.Reactor.dll and need no forward; anything else the core exports must be forwarded.
     /// </summary>
     [Fact]
     [global::System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("Trimming", "IL2026", Justification = "Test-only: enumerates the two assemblies' exported and forwarded types by reflection. Standard `dotnet test` is JIT (never trimmed). Behaviour-neutral.")]
@@ -61,9 +61,9 @@ public class NeutralCoreBoundaryTests
         Assert.Contains(typeof(RenderContext), moved);
         Assert.Equal(moved, forwarded);
 
-        // A reference compiled before the move names Reactor.dll; the forward must resolve it.
-        Assert.Equal("Reactor", typeof(Element).Assembly.GetName().Name);
-        Assert.Same(typeof(RenderContext), global::System.Type.GetType("Microsoft.UI.Reactor.Core.RenderContext, Reactor"));
+        // A reference compiled before the move names the framework assembly; the forward must resolve it.
+        Assert.Equal("Microsoft.UI.Reactor", typeof(Element).Assembly.GetName().Name);
+        Assert.Same(typeof(RenderContext), global::System.Type.GetType("Microsoft.UI.Reactor.Core.RenderContext, Microsoft.UI.Reactor"));
     }
 
     /// <summary>
@@ -82,10 +82,10 @@ public class NeutralCoreBoundaryTests
     }
 
     /// <summary>
-    /// Engine internals used to live in Reactor.dll, so every assembly with access to Reactor's
+    /// Engine internals used to live in Microsoft.UI.Reactor.dll, so every assembly with access to Reactor's
     /// internals (tests, hosts, companions) relied on them. The core must grant each of those
     /// access too, or moving an internal type into it breaks them. Its only other grants are the
-    /// MAUI renderer and the assemblies that see its internals (spec 067 §11.2, §13).
+    /// MAUI renderer and the assemblies that see its internals (spec 901 §11.2, §13).
     /// </summary>
     [Fact]
     public void NeutralCore_GrantsInternalsToEveryAssemblyReactorDoes()
@@ -103,6 +103,6 @@ public class NeutralCoreBoundaryTests
         // Exactly Reactor's grants plus Reactor itself and the MAUI renderer's: a missing one breaks
         // an assembly that used engine internals, and an extra one widens the core's internals unreviewed.
         string[] maui = ["Microsoft.UI.Reactor.Maui", "Reactor.Maui.Tests", "Reactor.Maui.Engine.Tests", "Reactor.Maui.DeviceTests"];
-        Assert.Equal(reactor.Append("Reactor").Concat(maui).Order(global::System.StringComparer.Ordinal), core.Order(global::System.StringComparer.Ordinal));
+        Assert.Equal(reactor.Append("Microsoft.UI.Reactor").Concat(maui).Order(global::System.StringComparer.Ordinal), core.Order(global::System.StringComparer.Ordinal));
     }
 }

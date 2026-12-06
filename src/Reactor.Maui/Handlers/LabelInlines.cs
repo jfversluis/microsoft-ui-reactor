@@ -5,7 +5,7 @@ using MauiLabel = Microsoft.Maui.Controls.Label;
 namespace Microsoft.UI.Reactor.Maui.Handlers;
 
 /// <summary>
-/// A label's formatted text (spec 070 §3.9): one MAUI <see cref="Span"/> per inline, updated in place
+/// A label's formatted text (spec 904 §3.9): one MAUI <see cref="Span"/> per inline, updated in place
 /// while the number of inlines stays the same, rebuilt when it changes. A hyperlink's span carries a
 /// tap recognizer that invokes only while it is current.
 /// </summary>

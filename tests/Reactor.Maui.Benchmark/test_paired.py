@@ -98,7 +98,7 @@ def complete(records):
 
 
 class AnimBudgets(unittest.TestCase):
-    """Spec 071 §3.12.7's restated budgets: each one still fails the case it exists for (the positive control)."""
+    """Spec 905 §3.12.7's restated budgets: each one still fails the case it exists for (the positive control)."""
 
     @staticmethod
     def cell(p50, p95):

@@ -17,9 +17,9 @@ internal enum NodeKind
 
 /// <summary>
 /// One mounted element. The MAUI renderer keeps this tree itself instead of attaching state to
-/// native controls, and gives components no native anchor (spec 065, spec 067 §11.1). A component
+/// native controls, and gives components no native anchor (spec 900, spec 901 §11.1). A component
 /// node's state is the shared core's <see cref="ComponentNode"/>, so the core's skip gate and render
-/// kernel run on it (spec 067 §13).
+/// kernel run on it (spec 901 §13).
 /// </summary>
 internal sealed class Node : ComponentNode, ILiveElement
 {
@@ -37,12 +37,12 @@ internal sealed class Node : ComponentNode, ILiveElement
     }
 
     // The nearest provider or styles node above this node, fixed at creation. Both chains share the one link: most trees
-    // have neither, and a host is 8 B smaller (spec 071 §2.14 premise 6 (i)).
+    // have neither, and a host is 8 B smaller (spec 905 §2.14 premise 6 (i)).
     private readonly Node? _nearestContext;
 
     /// <summary>
     /// The nearest <c>WithStyles</c> scope above this node, fixed at creation like <see cref="NearestProvider"/>; a
-    /// child root continues its owner's scope (spec 071 §2.7 rules 3 and 6).
+    /// child root continues its owner's scope (spec 905 §2.7 rules 3 and 6).
     /// </summary>
     public Node? NearestScope
     {
@@ -98,7 +98,7 @@ internal sealed class Node : ComponentNode, ILiveElement
     public bool NativeIsDirect { get => Has(Flag.NativeIsDirect); private set => Set(Flag.NativeIsDirect, value); }
 
     /// <summary>
-    /// What the handler was last given (spec 071 §2.3): the declaration with its theme bindings resolved, or the
+    /// What the handler was last given (spec 905 §2.3): the declaration with its theme bindings resolved, or the
     /// declaration itself when nothing is projected. <see cref="Element"/> stays the declaration.
     /// </summary>
     public Element? Applied { get; set; }
@@ -113,7 +113,7 @@ internal sealed class Node : ComponentNode, ILiveElement
     /// <summary>Whether the node is in its top root's theme set (it has a binding a theme change can change).</summary>
     public bool ThemeEnrolled { get => Has(Flag.ThemeEnrolled); set => Set(Flag.ThemeEnrolled, value); }
 
-    // Enabling and input transparency (spec 071 §2.8, §2.11.2). Own: the applied element's value (declaration, binding,
+    // Enabling and input transparency (spec 905 §2.8, §2.11.2). Own: the applied element's value (declaration, binding,
     // style). Effective (direct hosts only): what Reactor writes to the direct view, the own value combined with the
     // parent's. ProjectedDisabled: the state the applied element's Disabled variant was resolved for.
     public bool OwnEnabled { get => !Has(Flag.OwnDisabled); set => Set(Flag.OwnDisabled, !value); }
@@ -158,13 +158,13 @@ internal sealed class Node : ComponentNode, ILiveElement
         set { if (value || _look is not null) Look.ProjectedDark = value; }
     }
 
-    /// <summary>For a host with a backend choice: whether it was mounted as a direct view (spec 071 §2.11).</summary>
+    /// <summary>For a host with a backend choice: whether it was mounted as a direct view (spec 905 §2.11).</summary>
     public bool DirectBackend { get => Has(Flag.DirectBackend); set => Set(Flag.DirectBackend, value); }
 
-    /// <summary>Whether the host's view is registered with Android's default resolver (spec 071 §2.9).</summary>
+    /// <summary>Whether the host's view is registered with Android's default resolver (spec 905 §2.9).</summary>
     public bool DefaultsRegistered { get => Has(Flag.DefaultsRegistered); set => Set(Flag.DefaultsRegistered, value); }
 
-    // Animations (spec 071 §3). Exiting: the node, or an ancestor, was removed and is playing its exit (§3.4.5 E2): no
+    // Animations (spec 905 §3). Exiting: the node, or an ancestor, was removed and is playing its exit (§3.4.5 E2): no
     // reconciliation, no input, no passes. Detached: an exiting host's native was taken out of the native tree (E2, E4),
     // so CollectNatives skips it. Anim: the node's channels and, for a ghost, its exit; null until the first animation.
     // A child root (a realized cell, a slot) under an exiting node is exiting too (G2): its owner's state is read through
@@ -223,7 +223,7 @@ internal sealed class Node : ComponentNode, ILiveElement
         public System.ComponentModel.PropertyChangedEventHandler? EnabledWatch;
     }
 
-    /// <summary>The ref cell this host node bound, released when it unmounts (spec 070 §2.4).</summary>
+    /// <summary>The ref cell this host node bound, released when it unmounts (spec 904 §2.4).</summary>
     public ElementRefCell? BoundRef { get; set; }
 
     // Component, function and memo nodes: the callback their hooks' setters call. Created once.

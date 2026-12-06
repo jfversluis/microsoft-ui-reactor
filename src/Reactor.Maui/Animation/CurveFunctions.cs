@@ -5,7 +5,7 @@ using Microsoft.UI.Reactor.Core.Diagnostics;
 namespace Microsoft.UI.Reactor.Maui.Animation;
 
 /// <summary>
-/// A curve turned into a time function for MAUI's Tweener (spec 071 §3.4.9): its length in whole milliseconds, and its
+/// A curve turned into a time function for MAUI's Tweener (spec 905 §3.4.9): its length in whole milliseconds, and its
 /// progress at a linear time t ∈ [0, 1]. <see cref="Immediate"/> means the curve failed validation: no tween, the target
 /// is written at once.
 /// </summary>
@@ -268,7 +268,7 @@ internal static class CurveFunctions
     }
 }
 
-/// <summary>Animation diagnostics, each reported once (spec 071 §3.4.7, §3.4.9).</summary>
+/// <summary>Animation diagnostics, each reported once (spec 905 §3.4.7, §3.4.9).</summary>
 internal static class AnimationReports
 {
     private static readonly ConcurrentDictionary<string, byte> Seen = new();

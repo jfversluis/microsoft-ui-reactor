@@ -9,7 +9,7 @@ using MauiStack = Microsoft.Maui.Controls.VerticalStackLayout;
 
 namespace Microsoft.UI.Reactor.Maui.Tests;
 
-/// <summary>Spec 071 §2.11: the eligibility envelope, routing and replacement with a fresh mount lifetime.</summary>
+/// <summary>Spec 905 §2.11: the eligibility envelope, routing and replacement with a fresh mount lifetime.</summary>
 [Collection(nameof(GlobalLookState))]
 public sealed class EligibilityTests : IDisposable
 {

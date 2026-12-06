@@ -4,7 +4,7 @@ namespace Microsoft.UI.Reactor.Maui.Handlers;
 
 /// <summary>
 /// Describes how an element renders to a Controls view, as a list of entries, and implements its
-/// handler (spec 067 §16). The verbs follow WinUI's <c>ControlDescriptor</c>: <see cref="Property"/>
+/// handler (spec 901 §16). The verbs follow WinUI's <c>ControlDescriptor</c>: <see cref="Property"/>
 /// and <see cref="OneWay"/> for values Reactor owns, <see cref="Initial"/> for values set once,
 /// <see cref="Controlled"/> for a value the user can change and the element declares, and
 /// <see cref="Event"/> for anything else the view reports. The element's shared modifiers

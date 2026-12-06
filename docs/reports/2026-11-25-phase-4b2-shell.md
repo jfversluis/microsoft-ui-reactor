@@ -1,12 +1,12 @@
-# Phase 4b-2 gate: declarative Shell (spec 069 §4)
+# Phase 4b-2 gate: declarative Shell (spec 903 §4)
 
 Reactor builds MAUI's Shell from elements. The selected tab is app state, and each tab's stack is a
 `NavigationHost` over a typed handle. A user's back is guarded before anything moves. Six of the
-seven port targets use Shell as their root (spec 068 §2). PR #14, stacked on #13.
+seven port targets use Shell as their root (spec 902 §2). PR #14, stacked on #13.
 
 ## What changed
 
-- **Design (spec 069 §4).** It was reviewed in four rounds by both model families before any code was
+- **Design (spec 903 §4).** It was reviewed in four rounds by both model families before any code was
   written, and was built on a source study of MAUI's Shell (`src/Controls/src/Core/Shell`). Those
   rounds settled:
   - the root sentinel;
@@ -45,7 +45,7 @@ seven port targets use Shell as their root (spec 068 §2). PR #14, stacked on #1
   - `WindowPageSetter` waits on a busy Shell.
   - Core, internal only: `NavigationStack.CanPopToIndex` and an approved `PopToIndex` that skips the
     guards for an approval already given.
-- **Docs:** spec 069 §4 and §4.7 ("as built"), spec 065, spec 068 (the Shell row), the README's
+- **Docs:** spec 903 §4 and §4.7 ("as built"), spec 900, spec 902 (the Shell row), the README's
   Shell section (its snippet is mirrored by a test), and the CHANGELOG.
 
 ## Tests
@@ -117,7 +117,7 @@ reconciliation, then four rounds of checking the fixes.
 - **Found while testing a fix:** mounting a Shell over a handle that already has history crashed.
   Fixed, with a headless test and a device fixture.
 
-## Not in 4b-2 (spec 069 §4.5, §4.7)
+## Not in 4b-2 (spec 903 §4.5, §4.7)
 
 - Top tabs with their own stacks. No port uses them.
 - A declarative search element. `SearchHandler` is passed through.

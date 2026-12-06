@@ -13,7 +13,7 @@ namespace Microsoft.UI.Reactor.Core;
 //   animation) goes through THost, a struct the JIT specializes the engine for.
 
 /// <summary>
-/// The framework-neutral child reconciler (spec 067): diffs a container's old and new child
+/// The framework-neutral child reconciler (spec 901): diffs a container's old and new child
 /// elements and edits its live native children to match, with keyed reconciliation by
 /// longest increasing subsequence (LIS).
 ///
@@ -314,12 +314,12 @@ internal static class ChildReconciler<TElement, TNative, THost>
         if (host.CanUpdate(oldEl, newEl))
         {
             existingControl ??= children.Get(i);
-            var replacement = host.UpdateChildTracked(oldEl, newEl, existingControl, requestRerender, out var unmountedByUpdate);
+            var replacement = host.UpdateChildTracked(oldEl, newEl, existingControl, requestRerender, out var unmountedByUpdate, childIndex: i);
             if (replacement is not null)
             {
                 // Child type changed at runtime — replace in place
                 if (!unmountedByUpdate) host.UnmountChild(existingControl);
-                children.Replace(i, replacement);
+                children.ReplaceUnmounted(i, existingControl, replacement);
             }
             return false;
         }
@@ -569,11 +569,11 @@ internal static class ChildReconciler<TElement, TNative, THost>
             if (panelIdx < childCount)
             {
                 existingControl ??= map.ControlAt(prefixLen);
-                var replacement = host.UpdateChildTracked(oldEl, newEl, existingControl, requestRerender, out var unmountedByUpdate);
+                var replacement = host.UpdateChildTracked(oldEl, newEl, existingControl, requestRerender, out var unmountedByUpdate, childIndex: prefixLen);
                 if (replacement is not null)
                 {
                     if (!unmountedByUpdate) host.UnmountChild(existingControl);
-                    children.Replace(panelIdx, replacement);
+                    children.ReplaceUnmounted(panelIdx, existingControl, replacement);
                 }
             }
             prefixLen++;
@@ -614,11 +614,11 @@ internal static class ChildReconciler<TElement, TNative, THost>
             if (panelIdx >= 0 && panelIdx < childCount)
             {
                 existingControl ??= map.ControlAt(oldIdx);
-                var replacement = host.UpdateChildTracked(oldEl, newEl, existingControl, requestRerender, out var unmountedByUpdate);
+                var replacement = host.UpdateChildTracked(oldEl, newEl, existingControl, requestRerender, out var unmountedByUpdate, childIndex: newIdx);
                 if (replacement is not null)
                 {
                     if (!unmountedByUpdate) host.UnmountChild(existingControl);
-                    children.Replace(panelIdx, replacement);
+                    children.ReplaceUnmounted(panelIdx, existingControl, replacement);
                 }
             }
             suffixLen++;
@@ -872,11 +872,12 @@ internal static class ChildReconciler<TElement, TNative, THost>
                 _newChildren[_newStart + newIdx],
                 existing,
                 _requestRerender,
-                out var unmountedByUpdate);
+                out var unmountedByUpdate,
+                childIndex: _newStart + newIdx);
             if (replacement is not null)
             {
                 if (!unmountedByUpdate) _host.UnmountChild(existing);
-                _children.Replace(panelIdx, replacement);
+                _children.ReplaceUnmounted(panelIdx, existing, replacement);
             }
         }
     }
@@ -927,7 +928,7 @@ internal static class ChildReconcilerShared
 {
     // The key helpers take ReactorElement rather than the engine's TElement on purpose. The engine's
     // body is shared code for reference-type instantiations, where calling a sibling generic method
-    // costs a generic-context argument and inlines less readily; these run per child (spec 067 §4).
+    // costs a generic-context argument and inlines less readily; these run per child (spec 901 §4).
     internal static bool HasAnyKeys(ReactorElement[] elements)
     {
         for (int i = 0; i < elements.Length; i++)

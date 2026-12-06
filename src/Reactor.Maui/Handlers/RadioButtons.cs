@@ -12,7 +12,7 @@ internal sealed class ReactorRadioButton : MauiRadioButton
 }
 
 /// <summary>
-/// Radio buttons with text or view content (spec 070 §3.6). Grouping is Reactor's, not MAUI's: each
+/// Radio buttons with text or view content (spec 904 §3.6). Grouping is Reactor's, not MAUI's: each
 /// native button gets a unique internal group name, so MAUI finds no peer, and peers come from
 /// <see cref="RadioGroups"/>.
 /// </summary>
@@ -80,7 +80,7 @@ internal sealed class RadioButtonHandler : ViewHandler<RadioButtonElement, React
 }
 
 /// <summary>
-/// The radio groups of one top-level root and the child roots it created (spec 070 §3.6). A named
+/// The radio groups of one top-level root and the child roots it created (spec 904 §3.6). A named
 /// group is scoped to its page; an unnamed one to the nearest host ancestor within the button's own
 /// root, a child root being a boundary. A user's check is one transaction that settles the native
 /// group before any callback; checks that arrive while a transaction dispatches are queued and run on

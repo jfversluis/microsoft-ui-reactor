@@ -7,7 +7,7 @@ using Microsoft.UI.Reactor.Maui.Handlers;
 namespace Microsoft.UI.Reactor.Maui.Tests;
 
 /// <summary>
-/// One element property, exercised by <see cref="PropertyMatrixTests"/> (spec 070 §4.8): set (A),
+/// One element property, exercised by <see cref="PropertyMatrixTests"/> (spec 904 §4.8): set (A),
 /// updated in place with one write (B), an equal render with no write, reapplied (A), and cleared back
 /// to a fresh view's value with no local value left.
 /// </summary>
@@ -63,7 +63,7 @@ public sealed record PropertyCase
 }
 
 /// <summary>
-/// A controlled value and its change callback (spec 067 §14), exercised by
+/// A controlled value and its change callback (spec 901 §14), exercised by
 /// <see cref="PropertyMatrixTests.ControlledValue_IsWrittenUnreported_InputReportedOnce_RefusedRestored"/>.
 /// </summary>
 public sealed class ControlledCase
@@ -103,7 +103,7 @@ public sealed class ControlledCase
     public override string ToString() => Key;
 }
 
-/// <summary>One callback of an element, exercised on its native view (spec 070 §4.8).</summary>
+/// <summary>One callback of an element, exercised on its native view (spec 904 §4.8).</summary>
 public sealed class EventCase
 {
     public required Type ElementType { get; init; }
@@ -125,7 +125,7 @@ public sealed class EventCase
 
 /// <summary>
 /// Evidence for a property the matrix can't express (a child slot, a controlled value): the test that
-/// covers it, the facets it covers and the mutation that turned it red (spec 070 §4.8).
+/// covers it, the facets it covers and the mutation that turned it red (spec 904 §4.8).
 /// </summary>
 public sealed record CoveredClaim(Type ElementType, string Property, Type TestClass, string TestMethod, string Facets, string MutationEvidence)
 {
@@ -326,7 +326,7 @@ public class PropertyMatrixTests
 }
 
 /// <summary>
-/// The element census (spec 070 §4.8): every public element property has exactly one claim, a matrix
+/// The element census (spec 904 §4.8): every public element property has exactly one claim, a matrix
 /// case, a covered-by claim naming a discovered test with its facets and mutation evidence, a pending
 /// entry of a later phase's frozen key list, or an exclusion with a reason.
 /// </summary>
@@ -441,7 +441,7 @@ public class ElementCensusTests
             System.Text.Encoding.UTF8.GetBytes(string.Join("\n", keys.Order(StringComparer.Ordinal)))));
 
     /// <summary>
-    /// What is wrong with a pending list (spec 070 §4.14.2): an entry outside the original baseline, a
+    /// What is wrong with a pending list (spec 904 §4.14.2): an entry outside the original baseline, a
     /// phase other than a later one, a key outside its phase's frozen list, or a repeat. Exact keys, not
     /// types: a 4c-3b property of a 4c-3c type (PageElement.ToolbarItems) can't stay pending.
     /// </summary>
@@ -486,7 +486,7 @@ public class ElementCensusTests
     [Fact]
     public void ThePendingCheck_RejectsA4c3bKeyHidingBehindA4c3cType()
     {
-        // PageElement is a 4c-3c type, but its ToolbarItems is 4c-3b's (spec 070 §4.14.4). Leaving it
+        // PageElement is a 4c-3c type, but its ToolbarItems is 4c-3b's (spec 904 §4.14.4). Leaving it
         // pending while another PageElement property is covered (removed from the list) must fail.
         var doctored = CensusBaseline.Pending.Where(p => p.Key != "PageElement.Title")
             .Append(("PageElement.ToolbarItems", "4c-3c")).ToList();

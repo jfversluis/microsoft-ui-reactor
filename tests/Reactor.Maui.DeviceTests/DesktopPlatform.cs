@@ -2,7 +2,7 @@ using System.Runtime.InteropServices;
 
 namespace Reactor.Maui.DeviceTests;
 
-// Spec 072 §2 (4e): the input drivers and readers of the desktop-interaction characterization.
+// Spec 906 §2 (4e): the input drivers and readers of the desktop-interaction characterization.
 //
 // Drivers, by platform, and what each one proves:
 // - Mac Catalyst: AppKit events built in process (+[NSEvent mouseEventWithType:…], +[NSEvent keyEventWithType:…]) and

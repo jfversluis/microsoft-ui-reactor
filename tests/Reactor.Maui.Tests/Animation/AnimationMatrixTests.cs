@@ -5,7 +5,7 @@ using static Microsoft.UI.Reactor.Maui.Factories;
 namespace Microsoft.UI.Reactor.Maui.Tests.Animation;
 
 /// <summary>
-/// Spec 071 §3.6's property matrix: for each of the four channels on both registries, an animated step set under
+/// Spec 905 §3.6's property matrix: for each of the four channels on both registries, an animated step set under
 /// <c>.Animate</c>, updated mid-tween, an equal render mid-tween, cleared mid-tween, and a themed change that animates
 /// under the host's own configuration only. Translation's one-axis cases are in <c>AnimationOwnershipTests</c> (D4).
 /// </summary>

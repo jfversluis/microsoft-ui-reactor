@@ -4,7 +4,7 @@ using MauiSwipeView = Microsoft.Maui.Controls.SwipeView;
 
 namespace Reactor.Maui.DeviceTests;
 
-/// <summary>Input and readback for the spec 070 §3 behavior fixtures.</summary>
+/// <summary>Input and readback for the spec 904 §3 behavior fixtures.</summary>
 public static partial class ItemsPlatform
 {
 #if ANDROID
