@@ -34,6 +34,7 @@ public static partial class Fixtures
         new("Interaction_Recycle", IxRecycle, 300),
         new("Interaction_Matrix", IxMatrix, 300),
         new("Interaction_DropTarget_Roots", IxDropTargetRoots, 120),
+        .. Desktop2Fixtures(),
     ];
 
     private static ElementHandlerRegistry IxRegistry(string r) => r == "direct" ? DirectHandlers.CreateRegistry() : MauiHandlers.CreateRegistry();

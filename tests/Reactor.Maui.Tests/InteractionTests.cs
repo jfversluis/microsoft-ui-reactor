@@ -174,7 +174,12 @@ internal sealed class RecordingInteractionPort : InteractionPort
     }
     public override bool Candidate(TabOrder.Entry entry) => ((FakeEndpoint)entry.Endpoint).CanFocus;
     public override bool IsCurrentPage(Page page) => PageCurrent;
-    public override void BecomeFirstResponder(object endpoint) => Focused.Add(((FakeEndpoint)endpoint).Name);
+    public Action<object>? OnBecome;
+    public override void BecomeFirstResponder(object endpoint)
+    {
+        Focused.Add(((FakeEndpoint)endpoint).Name);
+        OnBecome?.Invoke(endpoint);
+    }
     public override void PostFocusMove(Page page, Action move) => FocusMoves.Add(move);
 
     /// <summary>DL5: what the native session's location reads, per native key (missing: unread).</summary>

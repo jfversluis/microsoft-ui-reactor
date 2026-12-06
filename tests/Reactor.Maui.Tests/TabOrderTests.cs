@@ -239,9 +239,13 @@ public sealed class TabOrderTests : IDisposable
         Assert.False(TabOrder.ShouldUpdateFocus(page, FocusHeading.Next, N("ws"), N("ed")));
         Assert.False(TabOrder.ShouldUpdateFocus(page, FocusHeading.First, N("ws"), N("e1")));
         var move = Assert.Single(_port.FocusMoves);
+        // UIKit asks about Reactor's own becomeFirstResponder (the echo): it passes and posts nothing.
+        var echo = new List<bool>();
+        _port.OnBecome = endpoint => echo.Add(TabOrder.ShouldUpdateFocus(page, FocusHeading.Next, N("ws"), N("ed")));
         move();
         Assert.Equal(["e3"], _port.Focused);
-        // The move's own update is the echo: it passed (the move ran under echo, then cleared).
+        Assert.Equal([true], echo);
+        Assert.Single(_port.FocusMoves);
         Assert.False(TabOrder.OrderOf(page)!.Pending);
     }
 
@@ -254,12 +258,14 @@ public sealed class TabOrderTests : IDisposable
     public void ANonTabAsk_Passes_EvenWhereTheOrderWouldChooseOtherwise(int headingValue)
     {
         var heading = (FocusHeading)headingValue;
-        var (_, page) = ApplePage(E("a").TabIndex(2), E("b").TabIndex(1));
+        // The order b a c: from a, Next is c; UIKit proposes b.
+        var (_, page) = ApplePage(E("a").TabIndex(2), E("b").TabIndex(1), E("c").TabIndex(3));
         Assert.True(TabOrder.ShouldUpdateFocus(page, heading, Native(page, "a"), Native(page, "b")));
         Assert.True(TabOrder.ShouldUpdateFocus(page, heading, null, Native(page, "a")));
         Assert.Empty(_port.FocusMoves);
-        // Positive control: the same proposal under Next is refused (a's next in the order is b's... wraps to b).
-        Assert.False(TabOrder.ShouldUpdateFocus(page, FocusHeading.Next, Native(page, "b"), Native(page, "b")));
+        // Positive control: the same ask under Next is refused and moved.
+        Assert.False(TabOrder.ShouldUpdateFocus(page, FocusHeading.Next, Native(page, "a"), Native(page, "b")));
+        Assert.Single(_port.FocusMoves);
     }
 
     [Fact]

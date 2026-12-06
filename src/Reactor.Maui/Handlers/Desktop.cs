@@ -270,6 +270,15 @@ internal sealed record ContextMenuModel(IReadOnlyList<IReadOnlyList<ContextMenuE
 /// <summary>An item (with its bound action) or a sub-menu (with its own model).</summary>
 internal sealed record ContextMenuEntry(string Title, string? Icon, bool IsEnabled, Action? Invoke, ContextMenuModel? Sub);
 
+/// <summary>Test seams for the device fixtures (spec 906 §7.6): the last native menu a presentation built.</summary>
+internal static class ContextMenuSeams
+{
+    [ThreadStatic] private static object? t_last;
+
+    /// <summary>Apple: the last <c>UIMenu</c> built; Android: the last <c>PopupMenu</c> shown.</summary>
+    internal static object? LastMenu { get => t_last; set => t_last = value; }
+}
+
 /// <summary>A view's handler changes, for either registry (a Controls view's event, a direct view's).</summary>
 internal static class HandlerEvents
 {

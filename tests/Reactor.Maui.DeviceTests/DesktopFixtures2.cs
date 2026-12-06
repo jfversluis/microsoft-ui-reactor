@@ -1,0 +1,819 @@
+using Microsoft.UI.Reactor.Core;
+using Microsoft.UI.Reactor.Hosting;
+using Microsoft.UI.Reactor.Input;
+using Microsoft.UI.Reactor.Maui;
+using Microsoft.UI.Reactor.Maui.Direct;
+using Microsoft.UI.Reactor.Maui.Handlers;
+using static Microsoft.UI.Reactor.Maui.Factories;
+using static Reactor.Maui.DeviceTests.FixtureContext;
+using MColors = Microsoft.Maui.Graphics.Colors;
+
+namespace Reactor.Maui.DeviceTests;
+
+// Spec 906 §7.6 (4e-2), device: context menus, the lift that never becomes a drag (DL), the menu bar and accelerators,
+// tooltips and the keyboard order, through Reactor's modifiers. Every zero or no-match check is paired with a positive
+// control in the same fixture; no assertion retries. Manual evidence is printed PENDING-MANUAL and never counts as a pass.
+// Filter: REACTOR_DEVICE_TEST_FILTER=Desktop_.
+public static partial class Fixtures
+{
+    private static IEnumerable<Fixture> Desktop2Fixtures() =>
+    [
+        .. new[] { "controls", "direct" }.SelectMany(r => new Fixture[]
+        {
+            new($"Desktop_ContextMenu_Apple [{r}]", c => DkContextMenuApple(c, r), 300),
+            new($"Desktop_ToolTip_Readback [{r}]", c => DkToolTip(c, r), 90),
+        }),
+        new("Desktop_DragLift_Apple", DkDragLift, 420),
+        new("Desktop_ContextMenu_Android", DkContextMenuAndroid, 300),
+        new("Desktop_MenuBar_Lifecycles", DkMenuBar, 300),
+        new("Desktop_TabOrder_Apple", DkTabOrderApple, 300),
+        new("Desktop_TabOrder_iPad", DkTabOrderPad, 200),
+        new("Desktop_TabOrder_Android", DkTabOrderAndroid, 400),
+    ];
+
+    // ── Context menus on Apple (CX1–CX4, CX6) ──────────────────────────────
+
+    private static async Task DkContextMenuApple(FixtureContext c, string r)
+    {
+        var log = new List<string>();
+        try
+        {
+#if IOS || MACCATALYST
+            var mac = DeviceInfo.Platform == DevicePlatform.MacCatalyst;
+            if (!mac && !DesktopPlatform.HostIos) throw new SkipException("the iPhone and iPad need the host driver");
+            var runs = new List<string>();
+            var presses = new List<string>();
+            MenuFlyoutContentElement? flyout = MenuItems(MenuItem("Copy", () => runs.Add("Copy")), MenuSeparator(), MenuSubItem("File", MenuItem("42", () => runs.Add("42"))));
+            var show = true;
+            Element Tree() => VStack(20, show
+                ? Label("menu").AutomationId("cm").Width(220).Height(70).BackgroundColor(MColors.LightBlue).WithContextFlyout(flyout)
+                    .OnPointerPressed((_, e) => presses.Add($"{e.Button}"))
+                : null).Padding(30);
+            c.Show(Tree(), IxRegistry(r));
+            var view = await Loaded<IView>(c, "cm");
+            await c.Settle(600);
+            log.Add($"registry {r}: {view.GetType().Name}; interactions {DesktopPlatform.Attached(view)}");
+            Check(view is not DirectView || r == "direct", "the registry's own view");
+            var menuInteraction = () => ((UIKit.UIView)A11yPlatform.Outer(view)!).Interactions.OfType<UIKit.UIContextMenuInteraction>().FirstOrDefault();
+            Check(menuInteraction() is not null, "Reactor's interaction is on the anchor (positive control)");
+
+            async Task<string> Present()
+            {
+                if (mac)
+                {
+                    var menus = new List<string>();
+                    using (DesktopPlatform.MacWatchMenus(menus, null))
+                    {
+                        DesktopPlatform.MacMouse(c.Window, DesktopPlatform.RightDown, DeskCenter(view));
+                        await Task.Delay(80);
+                        DesktopPlatform.MacMouse(c.Window, DesktopPlatform.RightUp, DeskCenter(view));
+                        await c.Settle(1200);
+                    }
+                    return string.Join(" | ", menus);
+                }
+                DesktopPlatform.HostHold(view, DeskCenter(view), 1500);
+                await c.Settle(2500);
+                return DeskPresentedMenus(c.Window);
+            }
+            async Task<string> Perform(string title)
+            {
+                if (mac)
+                {
+                    var menus = new List<string>();
+                    using (DesktopPlatform.MacWatchMenus(menus, title))
+                    {
+                        DesktopPlatform.MacMouse(c.Window, DesktopPlatform.RightDown, DeskCenter(view));
+                        await Task.Delay(80);
+                        DesktopPlatform.MacMouse(c.Window, DesktopPlatform.RightUp, DeskCenter(view));
+                        await c.Settle(1500);
+                    }
+                    return string.Join(" | ", menus);
+                }
+                DesktopPlatform.HostHold(view, DeskCenter(view), 1500);
+                await c.Settle(2500);
+                if (PresentedMenuRow(title) is not { } row) return $"row '{title}' not found";
+                DesktopPlatform.HostTap(view, new Point(row.X + row.Width / 2, row.Y + row.Height / 2));
+                await c.Settle(1500);
+                return $"tapped '{title}'";
+            }
+            async Task Dismiss()
+            {
+                menuInteraction()?.DismissMenu();
+                await c.Settle(900);
+            }
+
+            var builds = ContextMenuHost.Presentations;
+            var shown = await Present();
+            log.Add($"present: {shown}; presentations +{ContextMenuHost.Presentations - builds}; presses [{string.Join(", ", presses)}]");
+            Check(ContextMenuHost.Presentations > builds, "a presentation was built from the records (positive control)");
+            Check(shown.Contains("Copy", StringComparison.Ordinal), "the menu shows Copy");
+            Check(shown.Contains("File", StringComparison.Ordinal), "a sub-menu titled File presents (I16a's crash on MAUI's path)");
+            if (mac) Check(presses.Contains("Secondary"), "the secondary press and the menu both happen, the press first (CX6)");
+            await Dismiss();
+
+            runs.Clear();
+            log.Add($"perform Copy: {await Perform("Copy")} → [{string.Join(", ", runs)}]");
+            Check(runs.SequenceEqual(["Copy"]), "the item performed ran its record's callback once");
+            await Dismiss();
+
+            // CX2: a rename shows at the next open.
+            flyout = MenuItems(MenuItem("Paste", () => runs.Add("Paste")));
+            c.Render(Tree());
+            await c.Settle(500);
+            shown = await Present();
+            log.Add($"renamed: {shown}");
+            Check(shown.Contains("Paste", StringComparison.Ordinal) && !shown.Contains("Copy", StringComparison.Ordinal), "the next presentation shows the new records");
+            await Dismiss();
+
+            // Cleared: nothing to show (after the shown positive control above).
+            flyout = MenuItems();
+            c.Render(Tree());
+            await c.Settle(500);
+            builds = ContextMenuHost.Presentations;
+            shown = await Present();
+            log.Add($"cleared: '{shown}'; presentations +{ContextMenuHost.Presentations - builds}");
+            Check(!shown.Contains("Paste", StringComparison.Ordinal), "an empty flyout shows nothing");
+            await Dismiss();
+
+            // CX4 (B6): a retained native action, performed after its view's removal with no menu shown, runs nothing.
+            flyout = MenuItems(MenuItem("Copy", () => runs.Add("retained Copy")));
+            c.Render(Tree());
+            await c.Settle(500);
+            await Present();
+            var retained = (ContextMenuSeams.LastMenu as UIKit.UIMenu)?.Children.OfType<UIKit.UIAction>().FirstOrDefault();
+            await Dismiss();
+            var sel = new ObjCRuntime.Selector("performWithSender:target:");
+            runs.Clear();
+            if (retained is not null) SendPerform(retained.Handle, sel.Handle, IntPtr.Zero, IntPtr.Zero);
+            await c.Settle(300);
+            log.Add($"retained action before the removal → [{string.Join(", ", runs)}] (positive control)");
+            Check(runs.SequenceEqual(["retained Copy"]), "a retained action of a current view runs (positive control)");
+            show = false;
+            c.Render(Tree());
+            await c.Settle(600);
+            runs.Clear();
+            if (retained is not null) SendPerform(retained.Handle, sel.Handle, IntPtr.Zero, IntPtr.Zero);
+            await c.Settle(300);
+            log.Add($"retained action after the removal → [{string.Join(", ", runs)}]; interaction left {(menuInteraction() is null ? "none" : "one")}");
+            Check(runs.Count == 0, "a retained action of a removed view runs nothing (CX4)");
+#else
+            throw new SkipException("Apple's context menus");
+#endif
+        }
+        finally
+        {
+            A11yDump($"ContextMenu_Apple [{r}]", log);
+        }
+    }
+
+    // ── DL: a lift that never becomes a drag (iPhone, iPad) ────────────────
+
+    private static async Task DkDragLift(FixtureContext c)
+    {
+        var log = new List<string>();
+        var events = new List<string>();
+        try
+        {
+#if IOS
+            if (!DesktopPlatform.HostIos) throw new SkipException("the host driver");
+            var token = new IxToken("t");
+            var withMenu = new Dictionary<string, bool> { ["dl0"] = false, ["dl1"] = true, ["dl2"] = true, ["dl3"] = true };
+            Element Source(string id) => Label(id).AutomationId(id).Width(110).Height(70).BackgroundColor(MColors.LightBlue)
+                .OnDragStart(() => { events.Add($"{id} start"); return token; }, onEnd: e => events.Add($"{id} onEnd {(e.WasCancelled ? "cancelled" : e.CompletedOperation.ToString())}"))
+                .WithContextFlyout(withMenu[id] ? MenuItems(MenuItem("Menu Copy", () => events.Add($"{id} menu Copy"))) : null);
+            Element Tree() => VStack(14,
+                HStack(10, Source("dl0"), Source("dl1")),
+                HStack(10, Source("dl2"), Source("dl3")),
+                Label("target").AutomationId("dlt").Width(340).Height(90).BackgroundColor(MColors.LightGreen).OnDrop(_ => events.Add("dropped")),
+                Label("plain").AutomationId("dlp").Width(340).Height(100)).Padding(20);
+            c.Show(Tree(), MauiHandlers.CreateRegistry());
+            var v = new Dictionary<string, IView>();
+            foreach (var id in new[] { "dl0", "dl1", "dl2", "dl3", "dlt", "dlp" }) v[id] = await Loaded<IView>(c, id);
+            await c.Settle(600);
+            DragLiftRules.UndecidedMenuLifts = 0;
+            string State(string id) => $"sessions {DragSessions.Active.Count(s => s.Source == (View)v[id])}, lease {(DragSessions.LeaseOf((View)v[id]) is null ? "none" : "held")}";
+            async Task Case(string name, Func<Task> act)
+            {
+                events.Clear();
+                await act();
+                await c.Settle(3000);
+                log.Add($"{name} → [{string.Join(", ", events)}]; undecided {DragLiftRules.UndecidedMenuLifts}");
+            }
+            UIKit.UIContextMenuInteraction? Menu(string id) => ((UIKit.UIView)A11yPlatform.Outer(v[id])!).Interactions.OfType<UIKit.UIContextMenuInteraction>().FirstOrDefault();
+
+            // 1. A hold released without movement (no menu): ends once, cancelled; the source drags again afterwards.
+            await Case("dl0: a hold released without movement", async () => { DesktopPlatform.HostHold(v["dl0"], DeskCenter(v["dl0"]), 1500); await c.Settle(2500); });
+            log.Add($"  dl0 after: {State("dl0")}");
+            Check(events.Count(e => e == "dl0 onEnd cancelled") == 1, "DL1: the lift ended once, cancelled");
+            Check(DragSessions.LeaseOf((View)v["dl0"]) is null, "DL1: the lease is released");
+            await Case("dl0: a later drag to the target", async () => { DesktopPlatform.HostLongDrag(v["dl0"], DeskCenter(v["dl0"]), DeskCenter(v["dlt"]), 700, 900); await c.Settle(2500); });
+            Check(events.Contains("dropped") && events.Contains("dl0 onEnd Move"), "the source drags again (S1's slot was freed)");
+
+            // 2. A menu takes the touch, dismissed: ends once (DL3), the lease released.
+            await Case("dl1: a hold, the menu shown, then dismissed", async () =>
+            {
+                DesktopPlatform.HostHold(v["dl1"], DeskCenter(v["dl1"]), 1500);
+                await c.Settle(2500);
+                Menu("dl1")?.DismissMenu();
+                await c.Settle(2000);
+            });
+            log.Add($"  dl1 after: {State("dl1")}");
+            Check(events.Count(e => e == "dl1 onEnd cancelled") == 1, "DL3: the lift the menu took ended once, cancelled");
+            Check(DragSessions.LeaseOf((View)v["dl1"]) is null, "DL3: the lease is released");
+
+            // 3. A menu takes the touch, its item chosen: ends once; the source drags again afterwards (menu removed: the
+            // iPhone's menu would take a later long press again).
+            await Case("dl2: a hold, the item chosen", async () =>
+            {
+                DesktopPlatform.HostHold(v["dl2"], DeskCenter(v["dl2"]), 1500);
+                await c.Settle(2500);
+                if (PresentedMenuRow("Menu Copy") is { } row) DesktopPlatform.HostTap(v["dl2"], new Point(row.X + row.Width / 2, row.Y + row.Height / 2));
+                await c.Settle(2000);
+            });
+            Check(events.Contains("dl2 menu Copy"), "the item ran (positive control)");
+            Check(events.Count(e => e == "dl2 onEnd cancelled") == 1, "DL3: ended once, cancelled");
+            withMenu["dl2"] = false;
+            c.Render(Tree());
+            await c.Settle(800);
+            await Case("dl2: a later drag to the target (its menu removed)", async () => { DesktopPlatform.HostLongDrag(v["dl2"], DeskCenter(v["dl2"]), DeskCenter(v["dlt"]), 700, 900); await c.Settle(2500); });
+            Check(events.Contains("dl2 onEnd Move"), "the source drags again");
+
+            // 4. A drag from the menu's preview that really drops (iPad: UIKit lets the preview drag; the iPhone's menu
+            // keeps the touch, I21e): completes normally, never released while active.
+            await Case("dl3: a long-press drag from the menu's preview to the target", async () =>
+            {
+                DesktopPlatform.HostLongDrag(v["dl3"], DeskCenter(v["dl3"]), DeskCenter(v["dlt"]), 1200, 900);
+                await c.Settle(3000);
+                Menu("dl3")?.DismissMenu();
+            });
+            var dropped = events.IndexOf("dropped");
+            var ended = events.FindIndex(e => e.StartsWith("dl3 onEnd", StringComparison.Ordinal));
+            if (DesktopPlatform.IsPad)
+            {
+                Check(dropped >= 0 && events.Contains("dl3 onEnd Move"), "the preview drag dropped and ended normally (iPad)");
+                Check(ended > dropped, "it was never ended before its drop (DL-a: released at the menu's end)");
+            }
+            else
+            {
+                log.Add($"  iPhone: the menu keeps the touch (I21e): {(dropped >= 0 ? "a drag dropped" : "no drag")}, logged not asserted");
+                Check(events.Count(e => e.StartsWith("dl3 onEnd", StringComparison.Ordinal)) <= 1, "at most one end");
+            }
+            log.Add($"undecided menu lifts (DL4): {DragLiftRules.UndecidedMenuLifts}");
+            Check(DragLiftRules.UndecidedMenuLifts == 0, "DL4: no disagreement between the asks and the (0, 0) reading (DL5's premise)");
+            log.Add("DL3's begun drag reading (0, 0): void on device (a drag can't be held at the window's exact origin while the menu ends); headless only");
+#else
+            throw new SkipException("the iPhone and iPad (Mac Catalyst has no drag driver; Android's drag ends at the release)");
+#endif
+        }
+        finally
+        {
+            A11yDump("DragLift_Apple", log);
+        }
+    }
+
+    // ── Context menus on Android (CX9) ─────────────────────────────────────
+
+    private static async Task DkContextMenuAndroid(FixtureContext c)
+    {
+        var log = new List<string>();
+        try
+        {
+#if ANDROID
+            var acks = System.IO.Path.Combine(Android.App.Application.Context.FilesDir!.AbsolutePath, "reactor-acks");
+            if (System.IO.File.Exists(acks)) System.IO.File.Delete(acks);
+            var events = new List<string>();
+            var downs = new List<long>();
+            string T() => downs.Count == 0 ? "-" : $"d{downs.Count}";
+            async Task<bool> Ack(string op, params int[] args) => await DesktopPlatform.AndroidAcked(op, 20000, args);
+            async Task<bool> HoldAt(IView v, int ms) { var (x, y) = DesktopPlatform.ScreenPoint(v, DesktopPlatform.Frame(v).Center); return await Ack("HOLD", x, y, ms); }
+            async Task<bool> TapAt(IView v) { var (x, y) = DesktopPlatform.ScreenPoint(v, DesktopPlatform.Frame(v).Center); return await Ack("TAP", x, y); }
+            var token = new IxToken("t");
+            c.Show(VStack(24,
+                Label("tap + menu").AutomationId("ca").Width(260).Height(70).BackgroundColor(MColors.LightBlue)
+                    .OnTap(() => events.Add($"a Tapped ({T()})"))
+                    .WithContextFlyout(MenuItems(MenuItem("A Copy", () => events.Add($"a item Copy ({T()})")), MenuItem("A Paste"))),
+                Label("drag + menu").AutomationId("cd").Width(260).Height(70).BackgroundColor(MColors.LightYellow)
+                    .OnDragStart(() => { events.Add($"d DragStarting ({T()})"); return token; }, onEnd: e => events.Add($"d onEnd ({T()})"))
+                    .WithContextFlyout(MenuItems(MenuItem("D Copy", () => events.Add($"d item Copy ({T()})"))))).Padding(20), DirectHandlers.CreateRegistry());
+            var a = (View)await Loaded<IView>(c, "ca");
+            var d = (View)await Loaded<IView>(c, "cd");
+            await c.Settle(800);
+            foreach (var v in new[] { a, d })
+                ((Android.Views.View)A11yPlatform.Outer(v)!).Touch += (_, e) => { if (e.Event?.Action == Android.Views.MotionEventActions.Down) downs.Add(e.Event.DownTime); e.Handled = false; };
+            log.Add($"a: {a.GetType().Name} (a direct registry: a Controls view, K-8) {DesktopPlatform.Attached(a)}");
+            async Task Case(string name, Func<Task<string>> act)
+            {
+                events.Clear();
+                var presentations = ContextMenuHost.Presentations;
+                var how = await act();
+                await c.Settle(900);
+                var shown = ContextMenuHost.Presentations - presentations;
+                (ContextMenuSeams.LastMenu as AndroidX.AppCompat.Widget.PopupMenu)?.Dismiss();
+                await c.Settle(400);
+                log.Add($"{name}: {how} → presentations +{shown}; [{string.Join(", ", events)}]");
+            }
+            await Case("a: a 1.5 s hold", async () => $"acked {await HoldAt(a, 1500)}");
+            Check(log[^1].Contains("presentations +1") && !log[^1].Contains("Tapped"), "a hold shows the popup and delivers no Tapped for that touch");
+            await Case("a: a later tap", async () => $"acked {await TapAt(a)}");
+            Check(log[^1].Contains("a Tapped") && log[^1].Contains("presentations +0"), "a later tap is delivered (positive control)");
+            await Case("a: a hold, then DPAD_DOWN DPAD_UP ENTER", async () =>
+            {
+                var h = await HoldAt(a, 1500);
+                await c.Settle(700);
+                return $"acked {h},{await Ack("KEY", 20)},{await Ack("KEY", 19)},{await Ack("KEY", 66)}";
+            });
+            Check(log[^1].Contains("a item Copy"), "an item chosen by keys runs its record");
+            await Case("a: performContextClick", async () =>
+            {
+                ((Android.Views.View)A11yPlatform.Outer(a)!).PerformContextClick();
+                await Task.CompletedTask;
+                return "performed";
+            });
+            Check(log[^1].Contains("presentations +1"), "the native context click shows the popup");
+            PendingManual("Android: a real mouse's secondary click opens the context menu (adb input has no secondary button)");
+            await Case("d: a 1.5 s hold (a drag source too)", async () => $"acked {await HoldAt(d, 1500)}");
+            Check(log[^1].Contains("d DragStarting") && log[^1].Contains("presentations +1"), "both fire: the drag and the popup (I20c)");
+            await c.Settle(1500);
+            log.Add($"d after: sessions {DragSessions.Active.Count}, lease {(DragSessions.LeaseOf(d) is null ? "none" : "held")}");
+            Check(DragSessions.LeaseOf(d) is null && DragSessions.Active.Count == 0, "the drag's terminal ran and its lease is released");
+#else
+            throw new SkipException("Android's context menus");
+#endif
+        }
+        finally
+        {
+            A11yDump("ContextMenu_Android", log);
+        }
+    }
+
+    // ── The menu bar and accelerators (MB2–MB8, AC) ────────────────────────
+
+    private static async Task DkMenuBar(FixtureContext c)
+    {
+        var log = new List<string>();
+        Action restoreActive = () => { };
+        try
+        {
+#if IOS || MACCATALYST
+            var mac = DeviceInfo.Platform == DevicePlatform.MacCatalyst;
+            if (!mac && !(DesktopPlatform.IsPad && DesktopPlatform.HostIos)) throw new SkipException("a menu bar exists on Mac Catalyst and the iPad only");
+            restoreActive = mac ? DesktopPlatform.MacActivate() : () => { };
+            await c.Settle(800);
+            bool Active() => UIKit.UIApplication.SharedApplication.ConnectedScenes.OfType<UIKit.UIWindowScene>().Any(s => s.TraitCollection.ActiveAppearance == UIKit.UIUserInterfaceActiveAppearance.Active);
+            if (mac && !Active())
+            {
+                PendingManual("Mac Catalyst: the menu bar's rows (MB2–MB8, accelerators) — the shared Mac's app never became active; the iPad's evidence stands in");
+                throw new SkipException("the app couldn't become active (the shared Mac's screen): PENDING-MANUAL");
+            }
+            var runs = new List<string>();
+            var generation = 1;
+            MenuBarItemData Menus(int g, bool disabled = false) => Menu($"Reactor {g}",
+                MenuItem($"Alpha {g}", () => runs.Add($"Alpha {g}")) with { KeyboardAccelerators = [Accelerator("K", KeyboardAcceleratorModifiers.Cmd)] },
+                MenuItem($"Beta {g}", () => runs.Add($"Beta {g}")) with { KeyboardAccelerators = [Accelerator("L", KeyboardAcceleratorModifiers.Cmd)], IsEnabled = !disabled },
+                MenuSubItem("More", MenuItem($"Gamma {g}", () => runs.Add($"Gamma {g}"))));
+            var disabled = false;
+            Element Tree() => Page("menu bar", VStack(Label("menu bar").AutomationId("mb"), Entry("field").AutomationId("mbf"))).MenuBar(Menus(generation, disabled));
+            c.Show(Tree());
+            await Loaded<IView>(c, "mb");
+            await c.Settle(1000);
+            async Task Rebuild(string why)
+            {
+                var before = DesktopPlatform.BuildMenuCount;
+                UIKit.UIMenuSystem.MainSystem.SetNeedsRebuild();
+                await c.Settle(800);
+                if (!mac) { DesktopPlatform.HostKey("j", 1 << 4); await c.Settle(1200); }
+                log.Add($"{why}: BuildMenu +{DesktopPlatform.BuildMenuCount - before}; {DesktopPlatform.LastBuiltMenu}");
+            }
+            async Task Key(char key)
+            {
+                if (mac) DesktopPlatform.MacKey(c.Window, DesktopPlatform.MacKeyCode(key), key.ToString(), DesktopPlatform.CommandFlag);
+                else DesktopPlatform.HostKey(key.ToString(), 1 << 4);
+                await c.Settle(1200);
+            }
+            async Task<bool> Send(UIKit.UICommand command)
+            {
+                var sent = UIKit.UIApplication.SharedApplication.SendAction(command.Action, null, command, null);
+                await c.Settle(500);
+                return sent;
+            }
+            await Rebuild("build 1");
+            var buildOne = DesktopPlatform.LastBuiltCommands.OfType<UIKit.UICommand>().Where(x => x.Title.StartsWith("Alpha", StringComparison.Ordinal) || x.Title.StartsWith("Beta", StringComparison.Ordinal)).ToList();
+            log.Add($"build 1's commands: {string.Join(", ", buildOne.Select(x => $"{x.Title} [{x.PropertyList}] {x.Action.Name}"))}");
+            Check(buildOne.Count == 2 && buildOne.All(x => x.Action.Name == ReactorMenuBarItemHandler.CommandSelector), "Reactor's own commands, with Reactor's selector (MB2)");
+
+            // Keys reach the current build, once each (AC; positive control).
+            runs.Clear();
+            await Key('k');
+            await Key('l');
+            log.Add($"⌘K, ⌘L → [{string.Join(", ", runs)}]");
+            Check(runs.SequenceEqual(["Alpha 1", "Beta 1"]), "every accelerator fires its live callback once");
+
+            // MB5: a disabled item's key does nothing, then enabled it fires (with a firing positive control after it).
+            disabled = true;
+            c.Render(Tree());
+            await c.Settle(600);
+            await Rebuild("build 2 (Beta disabled)");
+            var disabledBeta = DesktopPlatform.LastBuiltCommands.OfType<UIKit.UICommand>().FirstOrDefault(x => x.Title.StartsWith("Beta", StringComparison.Ordinal));
+            log.Add($"the disabled command: {disabledBeta?.Action.Name}, attributes {disabledBeta?.Attributes}");
+            runs.Clear();
+            await Key('l');
+            await Key('k');
+            log.Add($"⌘L (disabled), ⌘K → [{string.Join(", ", runs)}]");
+            Check(runs.SequenceEqual(["Alpha 1"]), "a disabled item's key is inert, the next key still fires (MB5)");
+            disabled = false;
+            c.Render(Tree());
+            await c.Settle(600);
+            await Rebuild("build 3 (Beta enabled)");
+            runs.Clear();
+            await Key('l');
+            Check(runs.SequenceEqual(["Beta 1"]), "re-enabled, its key fires");
+
+            // MB4 (B1's oracle): build 1's retained commands, executed natively after a replacement, run nothing.
+            generation = 2;
+            c.Render(Tree());
+            await c.Settle(600);
+            await Rebuild("build 4 (a replacement)");
+            var current = DesktopPlatform.LastBuiltCommands.OfType<UIKit.UICommand>().First(x => x.Title.StartsWith("Alpha", StringComparison.Ordinal));
+            var field = c.ById<IView>("mbf");
+            ((UIKit.UIView)A11yPlatform.Native(field)!).BecomeFirstResponder();
+            await c.Settle(500);
+            runs.Clear();
+            var sentRetained = await Send(buildOne[0]);
+            log.Add($"retained Alpha 1 sent ({sentRetained}) → [{string.Join(", ", runs)}]");
+            var retainedRan = runs.Count;
+            runs.Clear();
+            var sentCurrent = await Send(current);
+            log.Add($"current {current.Title} sent ({sentCurrent}) → [{string.Join(", ", runs)}]");
+            Check(sentCurrent && runs.SequenceEqual(["Alpha 2"]), "the current build's command runs (positive control)");
+            Check(sentRetained && retainedRan == 0, "a retained command of a replaced build runs nothing (MAUI's path ran the new item, I18a)");
+
+            // Navigation: a pushed page with menus of its own; the first page's commands run nothing meanwhile.
+            var pushed = new ContentPage { Content = new Microsoft.Maui.Controls.Label { Text = "pushed", AutomationId = "mbp" } };
+            await ((Page)c.Window.Page!).Navigation.PushModalAsync(pushed, false);
+            await c.Settle(1200);
+            runs.Clear();
+            await Send(current);
+            log.Add($"while a modal page covers it: {current.Title} → [{string.Join(", ", runs)}]");
+            Check(runs.Count == 0, "a covered page's command runs nothing");
+            await ((Page)c.Window.Page!).Navigation.PopModalAsync(false);
+            await c.Settle(1000);
+            ((UIKit.UIView)A11yPlatform.Native(field)!).BecomeFirstResponder();
+            await c.Settle(400);
+            runs.Clear();
+            await Send(current);
+            Check(runs.SequenceEqual(["Alpha 2"]), "back on the page, its command runs again");
+            log.Add($"install failures (C1): {MenuBars.InstallFailures}");
+            Check(MenuBars.InstallFailures == 0, "the host installed");
+            if (mac) PendingManual("Mac Catalyst: MB7's hold while a menu tracks, and the action/end order (a real menu-bar click)");
+            PendingManual("MB8: a menu present after a real reactivation (an inactive build drops it, I15f)");
+#else
+            throw new SkipException("Apple's menu bar");
+#endif
+        }
+        finally
+        {
+            restoreActive();
+            A11yDump("MenuBar_Lifecycles", log);
+        }
+    }
+
+    // ── Tooltips (TT1, TT2) ────────────────────────────────────────────────
+
+    private static async Task DkToolTip(FixtureContext c, string r)
+    {
+        var log = new List<string>();
+        try
+        {
+            string? tip = "first";
+            Element Tree() => VStack(Label("tip").AutomationId("tt").Width(200).Height(50).ToolTip(tip)).Padding(20);
+            c.Show(Tree(), IxRegistry(r));
+            var view = await Loaded<IView>(c, "tt");
+            await c.Settle(500);
+            string? Read() => DesktopPlatform.NativeToolTip(view);
+            var set = Read();
+            log.Add($"set: {set} ({view.GetType().Name})");
+            Check(set?.Contains("first", StringComparison.Ordinal) == true, "the tooltip is on the native (positive control)");
+            tip = "second";
+            c.Render(Tree());
+            await c.Settle(500);
+            var updated = Read();
+            log.Add($"updated: {updated}");
+            Check(updated?.Contains("second", StringComparison.Ordinal) == true && !updated.Contains("first", StringComparison.Ordinal), "an update reaches the native (stale-tip mutant)");
+            tip = null;
+            c.Render(Tree());
+            await c.Settle(500);
+            var cleared = Read();
+            log.Add($"cleared: '{cleared}'");
+            Check(cleared is null or "" or "''" || !cleared.Contains("second", StringComparison.Ordinal), "a clear leaves nothing on the native (no-clear mutant)");
+            Check(view is not DirectView || r == "direct", "a tooltip keeps a direct view direct");
+            PendingManual($"a tooltip shown by a hover (Mac, iPad pointer, Android mouse) [{r}]");
+        }
+        finally
+        {
+            A11yDump($"ToolTip_Readback [{r}]", log);
+        }
+    }
+
+    // ── The keyboard order on the Mac (KA) ─────────────────────────────────
+
+    private static async Task DkTabOrderApple(FixtureContext c)
+    {
+        var log = new List<string>();
+        try
+        {
+#if MACCATALYST
+            var restore = DesktopPlatform.MacActivate();
+            try
+            {
+                var rtl = false;
+                var showE2 = true;
+                var shadow = false;
+                Element E(string id, int? index = null, bool stop = true)
+                {
+                    var e = Entry(id).AutomationId(id).Width(150).WithKey(id);
+                    if (index is { } i) e = e.TabIndex(i);
+                    if (!stop) e = e.IsTabStop(false);
+                    if (shadow && id == "e3") e = e.Shadow(new Microsoft.Maui.Controls.Shadow { Radius = 4, Opacity = 0.5f, Brush = Brush.Black });
+                    return e;
+                }
+                // TabIndex reverses the reading order: e4 e3 e1 (e2 excluded); the editor keeps Tab.
+                Element Tree(bool declared = true) => Page("order", VStack(10,
+                    HStack(10, E("e1", declared ? 3 : null), showE2 ? E("e2", stop: !declared) : null),
+                    HStack(10, E("e3", declared ? 2 : null), E("e4", declared ? 1 : null)),
+                    Editor("editor").AutomationId("ed").Height(50)).Padding(20).FlowDirection(rtl ? FlowDirection.RightToLeft : FlowDirection.LeftToRight));
+                var named = new[] { "e1", "e2", "e3", "e4", "ed" };
+                c.Show(Tree());
+                await Loaded<IView>(c, "ed");
+                await c.Settle(800);
+                var page = (Page)c.Window.Page!;
+                log.Add($"page handler {page.Handler?.GetType().Name}; hosted {page.Handler is ReactorPageHandler}");
+                Check(page.Handler is ReactorPageHandler, "Reactor's page handler hosts the page (KA2)");
+                string Focused() => DesktopPlatform.Focused(c.Window, named.Where(n => c.TryFind<IView>(v => v.AutomationId == n) is not null).Select(n => (n, c.ById<IView>(n))));
+                async Task<string> Seq(string start, int tabs, int back)
+                {
+                    ((UIKit.UIView)A11yPlatform.Native(c.ById<IView>(start))!).BecomeFirstResponder();
+                    await c.Settle(500);
+                    var seq = new List<string> { Focused() };
+                    for (var i = 0; i < tabs + back; i++)
+                    {
+                        DesktopPlatform.MacKey(c.Window, DesktopPlatform.MacKeyCode('\t'), "\t", i >= tabs ? DesktopPlatform.ShiftFlag : 0);
+                        await c.Settle(400);
+                        seq.Add(Focused());
+                    }
+                    return string.Join(" ", seq);
+                }
+                var forward = await Seq("e4", 4, 0);
+                log.Add($"Tab ×4 from e4: {forward}");
+                Check(forward == "e4 e3 e1 e4 e3", "the declared order, the wrap included");
+                var backward = await Seq("e4", 0, 3);
+                log.Add($"⇧Tab ×3 from e4: {backward}");
+                Check(backward == "e4 e1 e3 e4", "the declared order backwards");
+                var fromExcluded = await Seq("e2", 1, 0);
+                log.Add($"Tab from e2 (excluded): {fromExcluded}");
+                Check(fromExcluded == "e2 e3" || fromExcluded == "e2 e4", "from an excluded view, the next candidate by tree position (KA6)");
+                var editor = await Seq("ed", 1, 0);
+                log.Add($"Tab in the editor: {editor}");
+                Check(editor == "ed ed", "the editor keeps Tab (KA7)");
+
+                // Programmatic focus and navigation pass through (B6: behaviour, not a decision mutant; C4).
+                ((UIKit.UIView)A11yPlatform.Native(c.ById<IView>("e1"))!).BecomeFirstResponder();
+                await c.Settle(400);
+                var programmatic = Focused();
+                c.ById<View>("e3").Focus();
+                await c.Settle(400);
+                var mauiFocus = Focused();
+                log.Add($"becomeFirstResponder e1 → {programmatic}; MAUI Focus e3 → {mauiFocus}");
+                Check(programmatic == "e1" && mauiFocus == "e3", "programmatic focus lands where it was asked");
+
+                // A wrapper added live (B5): the order follows the inner field.
+                shadow = true;
+                c.Render(Tree());
+                await c.Settle(800);
+                var wrapped = await Seq("e4", 2, 0);
+                log.Add($"e3 wrapped live, Tab ×2 from e4: {wrapped}; e3 {DesktopPlatform.Attached(c.ById<IView>("e3"))}");
+                Check(wrapped == "e4 e3 e1", "the order follows the endpoint inside the wrapper");
+
+                // RTL: the order stays logical (UIKit's own is physical, I13c).
+                shadow = false;
+                rtl = true;
+                c.Render(Tree());
+                await c.Settle(800);
+                var mirrored = await Seq("e4", 3, 0);
+                log.Add($"RTL, Tab ×3 from e4: {mirrored}");
+                Check(mirrored == "e4 e3 e1 e4", "logical under RTL");
+
+                // A page without declarations: exactly UIKit's order (positive control for "nothing installed").
+                rtl = false;
+                c.Render(Tree(declared: false));
+                await c.Settle(800);
+                var plain = await Seq("e1", 3, 0);
+                log.Add($"no declarations, Tab ×3 from e1: {plain}");
+                Check(plain.StartsWith("e1 e2", StringComparison.Ordinal), "without declarations, UIKit's own order");
+                PendingManual("Mac: Full Keyboard Access on (buttons in the order) and VoiceOver");
+            }
+            finally
+            {
+                restore();
+            }
+#else
+            throw new SkipException("Mac Catalyst (the iPad's is Desktop_TabOrder_iPad)");
+#endif
+        }
+        finally
+        {
+            A11yDump("TabOrder_Apple", log);
+        }
+    }
+
+    private static async Task DkTabOrderPad(FixtureContext c)
+    {
+        var log = new List<string>();
+        try
+        {
+#if IOS
+            if (!(DesktopPlatform.IsPad && DesktopPlatform.HostIos)) throw new SkipException("the iPad with the host driver");
+            var diagnostics = new List<string>();
+            TabOrder.Diagnostic = diagnostics.Add;
+            Element E(string id, int? index) => index is { } i ? Entry(id).AutomationId(id).Width(150).WithKey(id).TabIndex(i) : Entry(id).AutomationId(id).Width(150).WithKey(id);
+            Element Tree(bool declared) => Page("order", VStack(10, HStack(10, E("e1", declared ? 3 : null), E("e2", null)), HStack(10, E("e3", declared ? 2 : null), E("e4", declared ? 1 : null))).Padding(20));
+            var named = new[] { "e1", "e2", "e3", "e4" };
+            async Task<string> Seq(bool declared)
+            {
+                c.Show(Tree(declared));
+                await Loaded<IView>(c, "e4");
+                await c.Settle(800);
+                ((UIKit.UIView)A11yPlatform.Native(c.ById<IView>("e1"))!).BecomeFirstResponder();
+                await c.Settle(500);
+                DesktopPlatform.HostKey("TAB"); // warm-up (the iPad's first key can reach nothing)
+                await c.Settle(800);
+                ((UIKit.UIView)A11yPlatform.Native(c.ById<IView>("e1"))!).BecomeFirstResponder();
+                await c.Settle(500);
+                var seq = new List<string> { DesktopPlatform.Focused(c.Window, named.Select(n => (n, c.ById<IView>(n)))) };
+                for (var i = 0; i < 4; i++)
+                {
+                    DesktopPlatform.HostKey("TAB");
+                    await c.Settle(1000);
+                    seq.Add(DesktopPlatform.Focused(c.Window, named.Select(n => (n, c.ById<IView>(n)))));
+                }
+                return string.Join(" ", seq);
+            }
+            var window = (UIKit.UIWindow)c.Window.Handler!.PlatformView!;
+            var focusSystem = UIKit.UIFocusSystem.Create(window) is not null;
+            log.Add($"focus system: {focusSystem}");
+            var plain = await Seq(declared: false);
+            var declaredSeq = await Seq(declared: true);
+            log.Add($"no declarations: {plain}; declared (TabIndex reversing): {declaredSeq}; diagnostics [{string.Join(" | ", diagnostics)}]");
+            if (focusSystem)
+            {
+                log.Add("a focus system is present (Full Keyboard Access on?): KA engages; recorded, not the 🟡 case");
+            }
+            else
+            {
+                Check(diagnostics.Count == 1 && diagnostics[0].Contains("no focus system", StringComparison.Ordinal), "one diagnostic names the 🟡 (K-10)");
+                Check(declaredSeq == plain, "UIKit's order stands: the declared page moves as the plain one does");
+                Check(plain.Split(' ').Distinct().Count() > 1, "Tab moved at all (positive control)");
+            }
+            PendingManual("iPad: Full Keyboard Access on (a focus system: KA engages) and VoiceOver");
+#else
+            throw new SkipException("the iPad");
+#endif
+        }
+        finally
+        {
+            TabOrder.Diagnostic = null;
+            A11yDump("TabOrder_iPad", log);
+        }
+    }
+
+    // ── The keyboard order on Android (KO) ─────────────────────────────────
+
+    private static async Task DkTabOrderAndroid(FixtureContext c)
+    {
+        var log = new List<string>();
+        try
+        {
+#if ANDROID
+            var acks = System.IO.Path.Combine(Android.App.Application.Context.FilesDir!.AbsolutePath, "reactor-acks");
+            if (System.IO.File.Exists(acks)) System.IO.File.Delete(acks);
+            async Task<bool> Ack(string op, params int[] args) => await DesktopPlatform.AndroidAcked(op, 20000, args);
+            var tapOnExcluded = true;
+            var showGhost = true;
+            var declared = true;
+            var rtl = false;
+            var shadow = false;
+            Element E(string id, int? index = null, bool stop = true)
+            {
+                var e = Entry(id).AutomationId(id).Width(150).WithKey(id);
+                if (declared && index is { } i) e = e.TabIndex(i);
+                if (declared && !stop) e = e.IsTabStop(false);
+                if (id == "x" && tapOnExcluded) e = e.OnTap(() => { });
+                if (shadow && id == "e3") e = e.Shadow(new Microsoft.Maui.Controls.Shadow { Radius = 4, Opacity = 0.5f, Brush = Brush.Black });
+                return e;
+            }
+            Element Tree() => Page("order", VStack(10,
+                HStack(10, E("e1", 3), E("x", stop: false)),
+                HStack(10, E("e3", 2), E("e4", 1)),
+                showGhost ? ((EntryElement)E("g", 4)).Transition(Microsoft.UI.Reactor.Animation.Transition.Fade, Microsoft.UI.Reactor.Animation.Curve.Linear(1500)) : null).Padding(20)
+                .FlowDirection(rtl ? FlowDirection.RightToLeft : FlowDirection.LeftToRight));
+            var named = new[] { "e1", "x", "e3", "e4", "g" };
+            c.Show(Tree());
+            await Loaded<IView>(c, "e4");
+            await c.Settle(1000);
+            var page = (Page)c.Window.Page!;
+            Check(page.Handler is ReactorPageHandler, "Reactor's page handler hosts the page (KO2)");
+            Android.Views.View N(string id) => (Android.Views.View)A11yPlatform.Native(c.ById<IView>(id))!;
+            string Focused() => DesktopPlatform.Focused(c.Window, named.Where(n => c.TryFind<IView>(v => v.AutomationId == n) is not null).Select(n => (n, c.ById<IView>(n))));
+            var focusChanges = 0;
+            ((Android.App.Activity)c.Window.Handler!.PlatformView!).Window!.DecorView.ViewTreeObserver!.GlobalFocusChange += (_, _) => focusChanges++;
+            async Task<string> Seq(string start, int tabs, int back)
+            {
+                N(start).RequestFocus();
+                await c.Settle(500);
+                var seq = new List<string> { Focused() };
+                for (var i = 0; i < tabs + back; i++)
+                {
+                    focusChanges = 0;
+                    var acked = i >= tabs ? await Ack("COMBO", 59, 61) : await Ack("KEY", 61);
+                    await c.Settle(500);
+                    seq.Add($"{Focused()}{(focusChanges > 1 ? $"({focusChanges} changes)" : "")}{(acked ? "" : "(no ack)")}");
+                }
+                return string.Join(" ", seq);
+            }
+            var forward = await Seq("e4", 4, 0);
+            log.Add($"Tab ×4 from e4: {forward}");
+            Check(forward == "e4 e3 e1 g e4", "the declared order, wrapping (KO3)");
+            var backward = await Seq("e4", 0, 4);
+            log.Add($"⇧Tab ×4 from e4: {backward}");
+            Check(backward == "e4 g e1 e3 e4", "⇧Tab follows the cycle backwards");
+            // KO2: departure from the excluded view (MAUI's tap on it: its KeyPress), then MAUI re-subscribes it (a
+            // recognizer change): one focus change each (a view listener double-moves, I20e).
+            var tab = await Seq("x", 1, 0);
+            var shiftTab = await Seq("x", 0, 1);
+            tapOnExcluded = false;
+            c.Render(Tree());
+            await c.Settle(400);
+            tapOnExcluded = true;
+            c.Render(Tree());
+            await c.Settle(600);
+            var again = await Seq("x", 1, 0);
+            log.Add($"from x: Tab {tab}; ⇧Tab {shiftTab}; after MAUI re-subscribed: Tab {again}");
+            Check(tab == "x e3" && shiftTab == "x e1" && again == "x e3", "from an excluded view by tree position, one change each, before and after MAUI re-subscribes");
+
+            // KO4 (C3): an exiting ghost with a non-default link stays neutralized while attached.
+            var ghost = N("g");
+            var e1 = N("e1");
+            showGhost = false;
+            c.Render(Tree());
+            await c.Settle(300);
+            var whileAttached = $"g next {ghost.NextFocusForwardId} (NoId {Android.Views.View.NoId}); attached {ghost.IsAttachedToWindow}";
+            var duringExit = await Seq("e1", 0, 1);
+            log.Add($"g exiting: {whileAttached}; ⇧Tab from e1 while it is attached: {duringExit}");
+            Check(ghost.NextFocusForwardId == Android.Views.View.NoId || !ghost.IsAttachedToWindow, "a ghost is neutralized while attached");
+            Check(duringExit == "e1 e3", "⇧Tab from e1 follows the cycle (the ghost is no predecessor)");
+            await c.Settle(2000);
+
+            // A wrapper added live (B5): the chain on the inner native.
+            shadow = true;
+            c.Render(Tree());
+            await c.Settle(800);
+            var wrapped = await Seq("e4", 3, 0);
+            log.Add($"e3 wrapped live: {wrapped}; e3 {DesktopPlatform.Attached(c.ById<IView>("e3"))}");
+            Check(wrapped == "e4 e3 e1 e4", "the chain follows the inner endpoint");
+
+            // RTL: logical.
+            shadow = false;
+            rtl = true;
+            c.Render(Tree());
+            await c.Settle(800);
+            var mirrored = await Seq("e4", 3, 0);
+            log.Add($"RTL: {mirrored}");
+            Check(mirrored == "e4 e3 e1 e4", "logical under RTL (Android's own is mirrored, I14d)");
+
+            // A non-default original link, restored only on final release.
+            rtl = false;
+            declared = false;
+            c.Render(Tree());
+            await c.Settle(800);
+            var x = N("x");
+            log.Add($"declarations removed: x next {x.NextFocusForwardId}, e4 next {N("e4").NextFocusForwardId}");
+            Check(N("e4").NextFocusForwardId == Android.Views.View.NoId, "the final release restored the originals");
+
+            // The ANR repro must not hang: a focused view with no next and a second predecessor (I9), keys watched.
+            declared = true;
+            c.Render(Tree());
+            await c.Settle(800);
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            var hang = await Seq("x", 3, 3);
+            log.Add($"the ANR shape, 6 keys from x: {hang} in {sw.ElapsedMilliseconds} ms");
+            Check(sw.ElapsedMilliseconds < 6 * 5000, "no key hung (5 s each)");
+            PendingManual("Android: TalkBack with the order");
+#else
+            throw new SkipException("Android's keyboard order");
+#endif
+        }
+        finally
+        {
+            A11yDump("TabOrder_Android", log);
+        }
+    }
+}

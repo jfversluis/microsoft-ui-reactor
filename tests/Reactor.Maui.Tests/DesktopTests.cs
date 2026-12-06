@@ -40,6 +40,18 @@ public sealed class DesktopTests : IDisposable
         var host = Host("controls").Render(VStack(Label("a").ToolTip("one")));
         var label = (MauiLabel)First(host);
         Assert.Equal("one", ToolTipProperties.GetText(label));
+        // An equal render writes nothing (a new modifiers record, the same text).
+        var writes = new List<BindableProperty>();
+        Props.Written = (_, property) => writes.Add(property);
+        try
+        {
+            host.Render(VStack(Label("a").ToolTip("one")));
+        }
+        finally
+        {
+            Props.Written = null;
+        }
+        Assert.DoesNotContain(ToolTipProperties.TextProperty, writes);
         host.Render(VStack(Label("a").ToolTip("two")));
         Assert.Equal("two", ToolTipProperties.GetText(label));
         host.Render(VStack(Label("a").ToolTip(null)));

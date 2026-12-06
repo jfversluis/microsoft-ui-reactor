@@ -629,6 +629,7 @@ internal class InteractionPort
                 if (Host?.Present() is not { } model) return null;
                 _presentation = Host.PresentationBegan();
                 var menu = Materialize(model, string.Empty);
+                ContextMenuSeams.LastMenu = menu;
                 return UIKit.UIContextMenuConfiguration.Create(null, null, _ => menu);
             }
 
@@ -833,6 +834,7 @@ internal class InteractionPort
                 };
                 popup.DismissEvent += (_, _) => { if (ReferenceEquals(_popup, popup)) _popup = null; };
                 _popup = popup;
+                ContextMenuSeams.LastMenu = popup;
                 popup.Show();
                 return true;
             }
