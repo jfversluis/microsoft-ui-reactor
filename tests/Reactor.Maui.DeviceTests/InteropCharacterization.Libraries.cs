@@ -423,11 +423,6 @@ public static partial class Fixtures
         }
     }
 
-    private static async Task<bool> IopWaitQuietly(FixtureContext c, Func<bool> condition, int timeoutMs)
-    {
-        try { await c.WaitFor(condition, "condition", timeoutMs); return true; }
-        catch (CheckFailedException) { return false; }
-    }
 
     // ── W1: BlazorWebView (PointOfSale's signature page) ───────────────────
 

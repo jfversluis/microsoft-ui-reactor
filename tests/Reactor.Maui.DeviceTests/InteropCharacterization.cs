@@ -46,9 +46,17 @@ public static partial class Fixtures
         new("Characterize_Iop_B1b_BehaviorCells", IopBehaviorCells, 180, OnDemand: true),
         new("Characterize_Iop_L1_HotReload", IopHotReload, 60, OnDemand: true),
         .. InteropLibraryFixtures(),
+        .. InteropRev1Fixtures(),
     ];
 
     private static void IopDump(string title, List<string> log) => A11yDump(title, log);
+
+    /// <summary>Waits for <paramref name="condition"/>; false after <paramref name="timeoutMs"/> (for rows that log a timeout as a result).</summary>
+    private static async Task<bool> IopWaitQuietly(FixtureContext c, Func<bool> condition, int timeoutMs)
+    {
+        try { await c.WaitFor(condition, "condition", timeoutMs); return true; }
+        catch (CheckFailedException) { return false; }
+    }
 
     private static ElementHandlerRegistry IopRegistry(string variant)
     {

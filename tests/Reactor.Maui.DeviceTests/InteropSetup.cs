@@ -30,6 +30,7 @@ internal static class InteropServices
         services.AddSingleton<InteropSingleton>();
         services.AddScoped<InteropScoped>();
         services.AddTransient<InteropTransient>();
+        services.AddScoped<InteropScopedDisposable>();
     }
 }
 
@@ -37,3 +38,11 @@ internal sealed class InteropSingleton { public readonly int Id = System.Threadi
 internal sealed class InteropScoped { public readonly int Id = System.Threading.Interlocked.Increment(ref InteropIds.Next); }
 internal sealed class InteropTransient { public readonly int Id = System.Threading.Interlocked.Increment(ref InteropIds.Next); }
 internal static class InteropIds { public static int Next; }
+
+// S2: a scoped service that records its disposal, so a window scope's end can be ordered against Reactor's teardown.
+internal sealed class InteropScopedDisposable : IDisposable
+{
+    public static readonly List<string> Events = [];
+    public readonly int Id = System.Threading.Interlocked.Increment(ref InteropIds.Next);
+    public void Dispose() { lock (Events) Events.Add($"scope disposed (#{Id})"); }
+}

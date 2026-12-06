@@ -55,6 +55,9 @@
     <PackageReference Include="Syncfusion.Maui.Toolkit" />
     <MauiAsset Include="Interop\web\**" LogicalName="%(RecursiveDir)%(Filename)%(Extension)" />
   </ItemGroup>
+  <ItemGroup Condition="'$(ReactorInterop)' == 'true' And ($([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'ios' Or $([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'maccatalyst')">
+    <PartialAppManifest Include="Interop\MultiScene.plist" />
+  </ItemGroup>
   <!-- BlazorWebView's build targets convert static web assets (blazor.webview.js) to MAUI assets, which needs the static web
        assets SDK the Razor SDK brings. Imported only for the interop build, so the default project stays Microsoft.NET.Sdk. -->
   <Import Project="Sdk.props" Sdk="Microsoft.NET.Sdk.StaticWebAssets" Condition="'$(ReactorInterop)' == 'true'" />
