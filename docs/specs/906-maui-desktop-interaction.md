@@ -9,12 +9,13 @@ gated head is `cb43959d`.
 4e adds no look property and shares none of 071's machinery except its interaction rules (bridges, eligibility, ghosts,
 RTL, inclusion), which this spec cites. Its structure follows spec 905 §4.
 
-**Status: 4e-1 built and reviewed (§3.8, as built; PR #25's review fixed in §3.8.9); 4e-2 designed (§7, revision 2),
+**Status: 4e-1 built and reviewed (§3.8, as built; PR #25's review fixed in §3.8.9); 4e-2 designed (§7, revision 3),
 not built; one 4e-1 erratum found by 4e-2's characterization (§7.4.8, DL, decided), fixed in 4e-2's PR.**
 History: characterized on four devices (§2); revision 0 (`ec42a2ff`) reviewed by both families (Claude and gpt-6.1-sol,
 both "revise"), whose decisions R1–R11 are applied below; revision 1 confirmed and implemented (§3.8). 4e-2's open design
 (R7–R11) is the **§7 addendum**: revision 1 (`05058721`, characterization I13–I17) was reviewed by both families;
-**revision 2** answers its blockers B1–B7 with characterization I18–I21 (§7.0), for the confirmation round before any
+**revision 2** (`2b57e82d`, `300be83a`) answered its blockers B1–B7 with characterization I18–I21, and **revision 3**
+decides the confirmation round's C1–C4 (§7.0), for the final confirmation before any
 4e-2 code. 4e-1 depends on nothing in §4 or §7 except the erratum DL (§7.4.8).
 
 | Decision | Topic | Where |
@@ -1792,12 +1793,13 @@ Decisions 1–3, 6, 8 and 11 stood in the review of revision 0. The rest are dec
 4e-2's open questions (the menu bar after activation and under Shell, Android context menus, Tab order under RTL, the
 excluded views' departure) are closed or reopened in §7.9.
 
-## 7. 4e-2 design addendum (revision 2, for the confirmation round)
+## 7. 4e-2 design addendum (revision 3, for the final confirmation)
 
 Revision 0 of this addendum recorded R7–R11's **direction**; revision 1 (`05058721`) was the complete 4e-2 design, built
 on characterization rows I13–I17. Both families reviewed it: they accepted K-2, K-4, K-5 and Q-A to Q-D, and raised
-blockers B1–B7 and five non-blocking items. **This revision answers them** (§7.0), with new characterization rows
-I18–I21 (§7.1). It governs §4 wherever they differ. §4's API (§4.2) stands except where §7.3 says otherwise; §4.3's rules
+blockers B1–B7 and five non-blocking items. Revision 2 (`2b57e82d`, with E-1's decision in `300be83a`) answered them
+with new characterization rows I18–I21 (§7.1); its confirmation round resolved every revision-1 blocker and raised C1–C4,
+which **revision 3** decides (§7.0). It governs §4 wherever they differ. §4's API (§4.2) stands except where §7.3 says otherwise; §4.3's rules
 are replaced by §7.4's (the IDs are new: CX, MB, AC, TT, KA, KO). No 4e-2 code exists until the confirmation round
 approves this section.
 
@@ -1805,7 +1807,18 @@ approves this section.
 source that never becomes a drag (released without movement, or taken by a context menu) leaks the drag session and the
 source's lease, and S1 then refuses every later drag from that source ⟨I21⟩. It needs no 4e-2 feature to happen.
 
-### 7.0 Changelog (revision 1 → revision 2)
+### 7.0 Changelog
+
+**Revision 2 → revision 3** (the confirmation round on `2b57e82d`):
+
+| Item | Revision 3 | Sections |
+|---|---|---|
+| **C1** MenuBar fallback (P1) | **Fail closed**: if the selector can't be installed, Reactor's menu-bar items aren't installed at all, one diagnostic is logged and the failure counted; never MAUI's index dispatch | §7.4.2 MB3; K-9; §7.6 MB3 |
+| **C2** E-1's menu path (P1) | **Absence never authorizes release** by itself. Step 0 first measures whether the observer or a Reactor target is asked about **every** genuine in-window drag, menu-preview drags included, on the iPhone and iPad, with a positive control on every run. Reliable: a menu-path session is released only when the menu ended, the observer was never asked about it and (0, 0) agrees; any ask latches "began" for good; an active preview drag is never released (control); a begun drag reading (0, 0) is device-tested. Not reliable: **no menu-path release**; stop and bring the options. The no-menu path is unchanged | §7.4.8 DL2–DL5, DL0; §7.6; §7.7 |
+| **C3** Android exit ghosts (P1) | An attached exiting ghost stays **neutralized** (its link `NoId`; departure by the page dispatcher) until its native detaches, then its recorded original is restored to that native | §7.4.6 KO4; §7.6 |
+| **C4** "Act on every heading" (P2) | Moved to a **headless replay** of recorded and synthetic headings; no device mutant for it (the devices never ask a non-Tab `ShouldUpdateFocus` ⟨I19b⟩) | §7.6 KA3, `TabOrder_Apple`; §7.0 B6 |
+
+**Revision 1 → revision 2:**
 
 | Item | Revision 2 | Sections | Evidence |
 |---|---|---|---|
@@ -1814,7 +1827,7 @@ source's lease, and S1 then refuses every later drag from that source ⟨I21⟩.
 | **B3** Focus-heading provenance | The full transaction (KA3): an echo flag around Reactor's own `becomeFirstResponder`; a pending move refuses every non-echo ask (UIKit re-asks a refused `Next` up to three times, then retries with `First`/`Last`); First/Last acted on only as a Tab wrap from a page endpoint; a posted move is generation-bound, dropped when the page isn't current, recomputed when its target stopped being a candidate. Proven on a **real MAUI page host** (Reactor's `PageViewController` and `ContentView` subclasses). Programmatic focus, navigation and restoration ask nothing. RTL logical. KA ships on Mac Catalyst; **iPadOS (no focus system) is a 🟡 no-op** on positive evidence | §7.4.5 KA2–KA4; K-10 | **I19** |
 | **B4** KO3/KO4 conflict | No per-view key listeners: **one page-level key dispatcher** (Reactor's page host's `DispatchKeyEvent`) handles Tab/⇧Tab from excluded views, so MAUI's re-subscribed `KeyPress` (which sets `Handled = false`) is never composed with. Link ownership separated: while the page owns an order, every view's forward link is Reactor's (candidates in the cycle, excluded views neutralized to `NoId`), originals recorded and restored only on final release. Transitions defined | §7.4.6 KO2–KO4; K-11 | **I20** e–h |
 | **B5** Focus endpoint vs wrapper | Interaction anchors (outer native) and focus endpoints (the first-responder or focusable descendant) are distinct; endpoints are re-resolved at every decision and move, never cached across a handler or wrapper change | §7.4.5 KA4, §7.4.6 KO8, §7.4.7 | **I19** (a shadow added live: `WrapperView` > `MauiTextField`), **I20** h (`WrapperView` id −1, inner `EditText` keeps id and next) |
-| **B6** Unfalsifiable device mutants | CX3/CX4's device mutant invokes a **retained native `UIAction`** (`performWithSender:target:`) with no menu shown; KA's "act on every heading" mutant is caught by **real non-Tab focus changes** (MAUI `Focus`, `becomeFirstResponder`, push/pop) that must reach `did` unchanged | §7.6 | **I21** (the retained action runs its handler after the view's removal), **I19** (programmatic and navigation updates ask nothing) |
+| **B6** Unfalsifiable device mutants | CX3/CX4's device mutant invokes a **retained native `UIAction`** (`performWithSender:target:`) with no menu shown; KA's "act on every heading" mutant moves to a **headless replay** of recorded and synthetic headings (revision 3, C4: the devices never ask a non-Tab `ShouldUpdateFocus`, so a device oracle can't catch it); the device keeps programmatic and navigation focus as behaviour checks | §7.6 | **I21** (the retained action runs its handler after the view's removal), **I19** (programmatic and navigation updates ask nothing) |
 | **B7** Sub-item enabling | **Withdrawn**: WinUI's records have no `IsEnabled` on `MenuFlyoutSubItemData` or `MenuBarItemData` (`src/Reactor/Core/Element.cs`); §4.2's `MenuBarItemData.IsEnabled` is removed. Enabling is item-level | §7.3, §7.4.1 CX5, §7.4.2 MB5 | WinUI parity |
 | Context menu + drag | Terminal and lease asserted after every case; the result is DL (a 4e-1 erratum; E-1 decided: option (b) hardened, DL1–DL6) | §7.4.1 CX7, §7.4.8 | **I21** |
 | Perf | Measurement boundaries pinned; an independent in-process comparator for every gated number | §7.7 | — |
@@ -2091,9 +2104,12 @@ touch's tap.
   hierarchy responds to the selector already. It replaces and overrides nothing and touches no MAUI type (the app
   delegate's class is the app's, derived from MAUI's public `MauiUIApplicationDelegate`). The app delegate ends UIKit's
   responder chain, so it receives the command from a menu click and from a key, with or without a first responder
-  ⟨I18c: real ⌘L with nothing focused; sends from a focused field⟩. If the method can't be added (the selector exists,
-  or `class_addMethod` fails), Reactor's menu-bar items fall back to MAUI's own path (MAUI's handler, its index and its
-  aliasing ⟨I18a⟩) with one diagnostic naming the cause (K-9 lists the alternatives).
+  ⟨I18c: real ⌘L with nothing focused; sends from a focused field⟩. **It fails closed** (C1): if the method can't be
+  added (the selector already exists anywhere in the hierarchy, or `class_addMethod` fails), **Reactor's menu-bar items
+  aren't installed** — no page gets Reactor's `MenuBarItems`, so no command of Reactor's exists to dispatch — one
+  diagnostic names the cause and an internal counter (`MenuBarHost.InstallFailures`) records it. Reactor never falls back
+  to MAUI's index dispatch, whose aliasing ⟨I18a⟩ is what MB2 removes. Accelerators, which live on the menu-bar items,
+  are absent with them (documented with the diagnostic).
 - **MB4. Verification upstream of everything.** The host reads the sender's token and looks it up in the live table of
   the window the command came from; a token that isn't there (a retired build, a replaced or navigated-away page,
   another window's) **does nothing**; a live one runs its captured record's `OnClick`. Tokens never repeat, so a retained
@@ -2208,14 +2224,20 @@ As §4.3.4 (TT1–TT3). The tests change (R11): §7.6. Tooltips attach to the in
   - *included → excluded* (`IsTabStop(false)`, hidden, disabled): its link is neutralized (its original stays recorded);
     its predecessor is relinked to its successor; the dispatcher handles its departure.
   - *excluded → included*: linked into the cycle; its predecessor relinked to it.
-  - *unmount or exit's start*: the recorded original is written back to **the native recorded** (not re-read), the entry
-    dropped; its neighbours relinked.
+  - *unmount*: the recorded original is written back to **the native recorded** (not re-read), the entry dropped; its
+    neighbours relinked.
+  - *exit* (C3): at the exit's start the view leaves the order like an excluded one — its predecessor is relinked to its
+    successor and its own link is **neutralized** (`NoId`), original still recorded — and it **stays neutralized while
+    its ghost is attached** (spec 905 §3.4.5: the native stays in the tree while it animates out). A ghost that holds
+    focus is departed by the page dispatcher as an excluded view (KO2; no per-view listener is needed). When the ghost's
+    native **detaches**, its recorded original is written back to that native and the entry dropped; a ghost cancelled
+    back into the tree (re-entry) is re-linked as an *excluded → included* transition, its original still recorded.
   - *native or wrapper replacement* (B5): the old endpoint gets its original back; the new endpoint is recorded and
     linked (KO8).
   - *final release* (the page's last declaration removed, the page released): every recorded original is written back,
     once, to its recorded native; generated ids are left (an id on a view is inert).
-  Originals are never written back while the page still owns an order, so a non-default original (here e3 → e1) can't
-  add a second predecessor while the cycle is live ⟨I20f⟩.
+  Originals are never written back while the view is attached to a page that still owns an order — ghosts included —
+  so a non-default original (here e3 → e1) can't add a second predecessor while the cycle is live ⟨I20f⟩.
 - **KO5. Focusability** is never written by Reactor (MAUI writes it for its tap and long press, CX9).
 - **KO6. Minimal writes.** A change relinks only the views whose next changed (gate premise 7 of §4.7 kept).
 - **KO7. RTL.** Logical order (KN7); the dispatcher's tree-position search is logical; Android's own search, mirrored
@@ -2265,20 +2287,34 @@ written with the fix). The analysis that led to it follows the rules.
   cleanup deferred, through 4e-1's normal terminal (`Latch` → posted `RunTerminal`), so `onEnd` runs once, the lease and
   the S1 slot are released, and a later `DropCompleted` from MAUI is idempotent. Keyed by the session instance, never "the
   source's current session".
-- **DL2. Positive evidence that a drag began wins, always.** 4e-1's window observer records **every** `canHandleSession:`
-  ask it gets, by the native drag session it carries (`LocalDragSession`, held by object as S2's `NativeIdentity`),
-  **whether it accepts or declines**; any Reactor target's `DragOver`, `DragLeave` or `Drop` records the same identity.
-  The "seen" record of a session lives until its terminal. **A session seen by the observer or a Reactor target is never
-  treated as not-begun**, by DL1 or DL3: it waits for MAUI's end (or 4e-1's existing paths). This is the primary
-  discriminator wherever it applies. (I21g sampled only the observer's *accepted* set, which stayed empty; whether a drag
-  that begins from a menu preview is asked before the menu's end is implementation step 1's first measurement, and DL3
-  is safe either way: an unseen begun drag disagrees with the reading and is kept.)
-- **DL3. With a Reactor menu on the source** (the touch is cancelled whether or not a drag begins ⟨I21b–e⟩): when the
-  menu ends (posted from `willEnd`'s animation completion, so a begun drag has been routed), a live session of that
-  source that started during this presentation is released by DL1's terminal **only if both**: (i) DL2 never saw its
-  native session, and (ii) the corroborating reading agrees — its native drag session's `locationInView(window)` is
-  exactly (0, 0) ⟨I21g: (0, 0) after a cancelled lift; the drag's point after a begin⟩.
-- **DL4. Disagreement keeps the lease.** Unseen but not (0, 0), or (0, 0) but seen: nothing is released; one diagnostic
+- **DL2. Positive evidence that a drag began wins, always; absence never authorizes release by itself** (C2). 4e-1's
+  window observer records **every** `canHandleSession:` ask it gets, by the native drag session it carries
+  (`LocalDragSession`, held by object as S2's `NativeIdentity`), **whether it accepts or declines**; any Reactor target's
+  `DragOver`, `DragLeave` or `Drop` records the same identity. **Any ask latches "began" for that session, for good**
+  (until its terminal). A session seen is never treated as not-begun, by DL1 or DL3: it waits for MAUI's end (or 4e-1's
+  existing paths). The *absence* of an ask is evidence only if DL0 proves the asks reliable: I21g read the observer's
+  *accepted* set as empty even during genuine drags, so "not accepted" means nothing, and "not asked" is unmeasured.
+- **DL0. Step 0 measures the evidence first** (before any other 4e-2 implementation, DL included). On the iPhone and
+  iPad, with real touches, for every genuine in-window drag — a plain long-press drag, a drag from a Reactor menu's
+  preview, a drag that begins over a Reactor drop target, over a plain-MAUI drop target and over a native text field,
+  each dropped and each cancelled — record whether the observer or a Reactor target was asked about that native session,
+  and **when** relative to the menu's end. A positive control on every run (a plain drag over a plain area: asked) and
+  every case repeated (5×). The asks are **reliable** only if every genuine drag in every case was asked, and every
+  menu-preview drag was asked before its menu ended.
+  - **Reliable** → DL3 as written.
+  - **Not reliable** (any genuine drag unasked, or a preview drag asked only after the menu's end) → **no menu-path
+    release at all**: DL3 is not built, the menu case stays the bounded-retention residual, and implementation **stops**
+    and brings the options with the evidence to the orchestrator before anything else is built. DL1 (no menu) is
+    unaffected either way.
+- **DL3. With a Reactor menu on the source** (only if DL0 found the asks reliable; the touch is cancelled whether or not
+  a drag begins ⟨I21b–e⟩): when the menu ends (posted from `willEnd`'s animation completion, so a begun drag has been
+  routed), a live session of that source that started during this presentation is released by DL1's terminal **only if
+  all three hold**: (i) the menu ended, (ii) neither the observer nor a Reactor target was ever asked about its native
+  session (DL2), and (iii) the corroborating reading agrees — its native drag session's `locationInView(window)` is
+  exactly (0, 0) ⟨I21g: (0, 0) after a cancelled lift; the drag's point after a begin⟩. **An active preview drag is never
+  released by this rule** (its ask latched "began"), whatever its location reads — including a begun drag that reads
+  (0, 0), which is device-tested.
+- **DL4. Disagreement keeps the lease.** Unasked but not (0, 0), or (0, 0) but asked: nothing is released; one diagnostic
   per occurrence (`Reactor: drag session <id> ended its menu without evidence either way; kept`) and an internal counter
   (`DragSessions.UndecidedMenuLifts`) that the device fixtures read and log, so a disagreement surfaces in every device
   run. The session then waits for MAUI's end or 4e-1's inactivity diagnostic, as before DL.
@@ -2322,7 +2358,8 @@ written with the fix). The analysis that led to it follows the rules.
   pointer), and (b)'s touch rule covers the rest. A behaviour loss; listed for completeness.
 
 **Analysis before the decision** (kept for the record): (b) was recommended with (c) filed upstream; the decision
-hardened it (DL2's positive evidence first, DL3's two-condition release, DL4's kept lease on disagreement) and refused
+hardened it (DL2's positive evidence first, DL0's reliability measurement, DL3's three-condition release, DL4's kept
+lease on disagreement) and refused
 (a). Either way the terminal is posted (never run inside UIKit's dispatch), idempotent with MAUI's own `DropCompleted`,
 keyed by the session instance, and S1 is unchanged. This is 4e-1 product code (`DragSessions`, `InteractionPort`) in
 `src/Reactor.Maui`, not `src/Reactor` or `src/Reactor.Core`. The upstream issue (c) is in §5's list, pending approval.
@@ -2347,7 +2384,7 @@ positive control in the same test):
 | CX4 epochs | an action built before a rebind, a removal, an exit or a native replacement runs nothing; one built after runs the captured record (positive control); the captured record, not the live one | run the live record; drop the owner check |
 | CX9 Android | `LongPressed` and a context click show the popup built from the live records; the long press is MAUI's recognizer, added and removed through the posted path; the context click consumed only while a flyout is declared; items owner-bound; with a drag source, the session's terminal runs and the lease is released at `DropCompleted` | a native `LongClick` path; consume the context click with no flyout; read stale records; no owner check |
 | MB2 commands | every menu-bar item Reactor builds is created by Reactor's handler with `reactorMenuCommand:` and a fresh token; MAUI's index gains no entry (read through the port); tokens never repeat across 10 000 builds | call MAUI's base `CreatePlatformElement`; reuse tokens per build (index-like) |
-| MB3 host | `class_addMethod` attempted once, only if nothing responds; on failure the fallback path and one diagnostic (the port simulates "already responds" and "add failed") | add over an existing implementation; add on every start; no diagnostic |
+| MB3 host | `class_addMethod` attempted once, only if nothing responds; on failure (the port simulates "already responds" and "add failed") **no Reactor menu-bar item is installed** (the page's `MenuBarItems` untouched, no MAUI `MenuFlyoutItem` created), one diagnostic, `InstallFailures` incremented; on success the items install (positive control) | **fallback to MAUI's path** (items installed through MAUI's handler and index); add over an existing implementation; add on every start; no diagnostic; no count |
 | MB4 verification | a retained command of a replaced build, of a navigated-away page and of another window runs nothing; the current build's runs its captured record (positive control); a retired build's entries are removed synchronously at retirement and a new build's identical item gets a different token | look up by item position (index); keep a retired table; run the live record |
 | MB5 enabling | a disabled item's command has the unhandled selector and the attribute; the host refuses a disabled record's token; re-enabling is a replacement | attribute only; host check off; in-place enabling |
 | MB6 replacement | text, structure, accelerator and enabling changes replace with reference-new objects and retire the table; an equal render writes nothing (positive control: a text change does) | update in place; replace every render |
@@ -2356,14 +2393,16 @@ positive control in the same test):
 | AC1–AC2 | as §4.6; MB12's collision case if step 1 confirms it | as §4.6 |
 | TT1–TT2 (R11) | Controls: on `null` and `""` the property is **unset** (`IsSet(ToolTipProperties.TextProperty)` false), after a set that read back (positive control); direct: `IToolTipElement.ToolTip` follows with one remap | write `""` instead of clearing; force Controls |
 | KA order | WinUI's sort (as §4.6's "Tab order") | as §4.6 |
-| KA3 transaction | through a focus-update port with UIKit's recorded sequences replayed (I19a's re-asks and `First`/`Last` retries): only Tab headings from a page endpoint are acted on; an echo passes; while pending every ask is refused and nothing new posted; a superseded move does nothing; a move whose page isn't current is dropped; a move whose target stopped being a candidate recomputes; a proposal equal to the order's passes; no order: always pass | act on every heading; act on the echo; post a move per re-ask; skip the page check; move to the stale target |
+| KA3 transaction | through a focus-update port with UIKit's recorded sequences replayed (I19a's re-asks and `First`/`Last` retries, the `UIFocusItemWrapper` asks) **plus synthetic non-Tab asks** (headings `Up`, `Down`, `Left`, `Right`, none; a previous item off the page; no previous item), each with an order whose next differs from the proposal, so acting would refuse: only Tab headings from a page endpoint are acted on; an echo passes; while pending every ask is refused and nothing new posted; a superseded move does nothing; a move whose page isn't current is dropped; a move whose target stopped being a candidate recomputes; a proposal equal to the order's passes; no order: always pass | **act on every heading** (a synthetic non-Tab ask refused: C4's home for this mutant); act on the echo; post a move per re-ask; skip the page check; move to the stale target |
 | KA4 endpoints | a wrapper inserted between decisions: the decision and the move use the inner endpoint; mapping a focus item to its view walks up | cache the endpoint; map by the outer native |
 | KA2 platform gate | engaged only with a focus system; without one a single diagnostic and no host decisions | engage without a focus system |
 | KO2 dispatcher | only Tab/⇧Tab (no other modifiers) on an excluded focused endpoint are handled, down and up consumed, the target the next/previous candidate by tree position; everything else to `base`; no view key listener is ever added | handle on included views; consume other keys; add a view listener |
 | KO3–KO4 links | over random orders, exclusions and transitions (included↔excluded, unmount, exit, wrapper replacement, final release): each candidate one next and one predecessor; every excluded view `NoId`; originals restored only on final release or the view's own departure, to the recorded native; minimal relinks; `Focusable` never written | restore originals while owned (the second predecessor); restore to the current native; leave an excluded view's original link; relink all |
+| KO4 exit ghosts (C3) | a view with a **non-default original link** (to a candidate) exits: at the exit's start its link reads `NoId` and its predecessor names its successor; **⇧Tab and Tab while the ghost is attached** follow the cycle with one predecessor per candidate (the port's backward search over forward ids, I14b's rule); a focused ghost departs by the dispatcher; at its native's detachment the original is restored to that native (and only then); a re-entering ghost re-links | **restore at the exit's start** (⇧Tab misrouted through the ghost's original link while attached); restore to the current native; never restore |
 | DL1 no menu | a live session whose starting touch ended (not cancelled) runs its terminal once, posted, cancelled, `onEnd` once, lease and S1 slot released, then a new lift of the source starts (positive control); a cancelled touch releases nothing; MAUI's later `DropCompleted` is idempotent; the terminal targets the session instance (a second session of a re-created source untouched) | no touch rule (the leak); release on a cancelled touch; run inside the dispatch; end "the source's current session" |
-| DL2 evidence | a session the observer was asked about — accepted **or declined** — or a Reactor target saw is never released by DL1 or DL3, even with an ended touch or (0, 0); the record dies with the terminal (an ended identity can't mark a new session, S2's handle-reuse seam) | count only accepted asks; ignore target visits; release without observer evidence (**DL-a**) |
-| DL3 menu | at the menu's end: unseen and (0, 0) → released; seen and (0, 0) → kept; unseen and a real point → kept; only sessions that started during this presentation | (0, 0) as the sole criterion (**DL-b**: the seen case releases); release at `willEnd` before routing; release sessions from before the presentation |
+| DL2 evidence | a session the observer was asked about — accepted **or declined** — or a Reactor target saw is never released by DL1 or DL3, even with an ended touch or (0, 0); one ask latches "began" for good (later asks or their absence change nothing); the record dies with the terminal (an ended identity can't mark a new session, S2's handle-reuse seam) | count only accepted asks; ignore target visits; un-latch; **release without observer evidence (DL-a)**: with the DL0 switch off (asks unreliable), the menu path releases |
+| DL0 switch | with the asks marked unreliable, a menu-path session is never released, whatever the reading (positive control: reliable, unasked and (0, 0) releases) | release on the menu path while unreliable |
+| DL3 menu | at the menu's end, with DL0 reliable: unasked and (0, 0) → released; asked and (0, 0) → kept (the begun drag that reads (0, 0)); unasked and a real point → kept; a drag asked during the menu and still active at its end → kept; only sessions that started during this presentation | **(0, 0) as the sole criterion (DL-b)**: the asked case releases; release at `willEnd` before routing; release sessions from before the presentation |
 | DL4 disagreement | each disagreement logs one diagnostic and increments `UndecidedMenuLifts`; agreement increments nothing (positive control: a forced disagreement does) | silent disagreement; release on disagreement |
 | Census, names | as §4.6 | as §4.6 |
 
@@ -2374,20 +2413,20 @@ nothing" retried with its reason logged; Android input acknowledged and correlat
 | Fixture | Devices | Oracle | Device mutant (what must turn it red) |
 |---|---|---|---|
 | `ContextMenu_Apple` | Mac (secondary click), iPhone, iPad (long press) | I16b–d through Reactor: presented, an item performed runs its record, changes shown at the next open, clear shows nothing (after a shown positive control), `File` and `42` sub-items present and perform; I16e's press and menu both; **after every case the drag source's session ended and its lease released** (I21's cases: menu dismissed programmatically, by a tap outside, an item chosen, a drag from the preview where the platform allows one); **a retained native `UIAction` performed with `performWithSender:target:` after its view's removal, with no menu shown, runs nothing** (B6) | build once (stale menu); **no epoch check** (the retained action runs: I21h's oracle, independent of dismissal); DL off (the session and lease stay) |
-| `DragLift_Apple` (DL) | iPhone, iPad | Reactor drag sources, real touches: **a hold released without movement, then a later drag of the same source starts and drops** (`onEnd` once for each; lease released); **a Reactor menu takes the touch (dismissed; an item chosen), then a later drag of the same source works**; **a drag from the menu's preview that really drops completes and releases normally** (iPad; the iPhone's menu keeps the touch ⟨I21e⟩: logged, not asserted); `UndecidedMenuLifts` read and logged after each case, and 0 asserted where both signals were sampled (the premise); the (0, 0) premise logged with the sample | no DL (the later drag refused by S1); **DL-a** release without observer evidence (the preview drag's lease released mid-drag: its terminal runs before the drop); **DL-b** (0, 0) as the sole criterion |
+| `DragLift_Apple` (DL) | iPhone, iPad | Reactor drag sources, real touches: **a hold released without movement, then a later drag of the same source starts and drops** (`onEnd` once for each; lease released); **a Reactor menu takes the touch (dismissed; an item chosen), then a later drag of the same source works**; **a drag from the menu's preview that really drops completes and releases normally** (iPad; the iPhone's menu keeps the touch ⟨I21e⟩: logged, not asserted), and **is never released while active** (its lease held and no `onEnd` before the drop, sampled at the menu's end); **a begun preview drag held at the window's origin while the menu ends** (location (0, 0)): kept, `onEnd` only at its own end (if the driver can't place the touch at exactly (0, 0), the case is logged void with the reading, never counted as a pass); DL0's measurement repeated as the gate's premise (every genuine drag asked; the plain-area positive control asked); `UndecidedMenuLifts` read and logged after each case | no DL (the later drag refused by S1); **DL-a** release without observer evidence (the preview drag released at the menu's end, before its drop); **DL-b** (0, 0) as the sole criterion (the origin-held drag released) |
 | `ContextMenu_Android` | Android | I20a–c through Reactor, acknowledged: a hold shows the popup and runs no `Tapped` for that down-time; a later tap does (positive control); an item by keys runs its record; `performContextClick` shows it; with a drag source both fire and the session's terminal runs, lease released | a native `LongClick` path (nothing shows); Reactor-side tap suppression on (the later tap lost) |
 | `MenuBar_Lifecycles` | iPad; Mac if active (else PENDING-MANUAL) | I15a, b, e: unchanged rebuilds keep the menu, replacements show and fire, push/pop/Shell follow; **retained native commands of a replaced build, of a navigated-away page and (Mac) of a build replaced while a menu tracks, executed with `UIApplication.SendAction`, run nothing; the current build's command run the same way fires** (B1's oracle); a disabled item's key is inert, then enabled and firing; MB8 after a real reactivation; MB10's coalescing | look up by index (a retained command runs the new item: I18a's alias); no activation request |
 | `Accelerators` | iPad; Mac if active (else PENDING-MANUAL) | every accelerator fires its live callback once; a disabled one doesn't, with a firing positive control after it | attribute-only disabling (I18e: the key fires) |
 | `ToolTip_Readback` | all four | set, update (the new text read back), clear (nothing read back after a set positive control), both registries | **stale tip**; **no clear** |
-| `TabOrder_Apple` | Mac | the declared order with `TabIndex` reversing reading order, both directions, the wrap, from an excluded field, an RTL page in logical order, an editor keeping Tab, a non-candidate skipped, a wrapped entry (shadow) and a wrapper added live, the target removed before the move (recomputed), a page pushed before the move (dropped); **programmatic focus (`Focus`, `becomeFirstResponder`), push and pop: the focused view and the `did` sequence equal a control page without the host** (B6); a page without declarations exactly UIKit's order | **act on every heading** (caught by the programmatic and navigation cases, which must not move); post per re-ask; cache endpoints (the wrapper case strands) |
+| `TabOrder_Apple` | Mac | the declared order with `TabIndex` reversing reading order, both directions, the wrap, from an excluded field, an RTL page in logical order, an editor keeping Tab, a non-candidate skipped, a wrapped entry (shadow) and a wrapper added live, the target removed before the move (recomputed), a page pushed before the move (dropped); programmatic focus (`Focus`, `becomeFirstResponder`), push and pop: the focused view and the `did` sequence equal a control page without the host (a behaviour check; these updates ask nothing ⟨I19b⟩, so they catch no decision mutant); a page without declarations exactly UIKit's order | post per re-ask; cache endpoints (the wrapper case strands); skip the page check (the page-pushed case moves) — "act on every heading" is headless only (C4) |
 | `TabOrder_iPad` | iPad | the 🟡: no focus system, the diagnostic logged once, UIKit's order unchanged (the order equals a page without declarations: positive control the declared order on the Mac fixture) | engage without a focus system (the order differs from UIKit's on some keys) |
-| `TabOrder_Android` | Android | the order both directions; departure from an excluded view (focused by code) by Tab and ⇧Tab with **one focus change each**, MAUI's `KeyPress` subscribed on it and re-subscribed by a recognizer change in the fixture; a non-default original link restored only on final release; a wrapper added live; RTL logical; **the ANR repro must not hang** (each key's result logged before the next; a 5 s watchdog per key) | a view key listener instead of the dispatcher (two focus changes after MAUI re-subscribes: I20e); restore originals while owned |
+| `TabOrder_Android` | Android | the order both directions; departure from an excluded view (focused by code) by Tab and ⇧Tab with **one focus change each**, MAUI's `KeyPress` subscribed on it and re-subscribed by a recognizer change in the fixture; a non-default original link restored only on final release; **an exiting ghost with a non-default original link: ⇧Tab and Tab while it is attached follow the cycle, its link reads `NoId`, and after its detachment the original reads back**; a wrapper added live; RTL logical; **the ANR repro must not hang** (each key's result logged before the next; a 5 s watchdog per key) | a view key listener instead of the dispatcher (two focus changes after MAUI re-subscribes: I20e); restore originals while owned; restore a ghost's original at the exit's start |
 
 ### 7.7 Gate premises and performance
 
 1. **Context menus:** `ContextMenu_Apple` on the Mac, iPhone and iPad; `ContextMenu_Android` on Android;
-   `DragLift_Apple` on the iPhone and iPad with DL-a and DL-b killed, the (0, 0) premise holding on every run and
-   `UndecidedMenuLifts` logged; the Android context click by a real mouse PENDING-MANUAL.
+   `DragLift_Apple` on the iPhone and iPad with DL-a and DL-b killed, DL0's asks reliable on every run (else the menu
+   path isn't built and the residual is documented), the (0, 0) premise holding and `UndecidedMenuLifts` logged; the Android context click by a real mouse PENDING-MANUAL.
 2. **Menu bar:** `MenuBar_Lifecycles` on the iPad, and on the Mac if the shared Mac lets the app become active during
    implementation. If it still won't, the iPad's evidence (the same UIKit menu system) stands in, the Mac's menu-bar rows
    are **PENDING-MANUAL**, and the gate report doesn't claim them as passed (K-7); the step-1 measurements of MB5, MB7
@@ -2420,9 +2459,9 @@ nothing" retried with its reason logged; Android input acknowledged and correlat
    - **feature-path measurements kept** from revision 1 (the menu-bar build cost, I15h; the coalescing count).
 8. **WinUI unchanged:** nothing under `src/Reactor` or `src/Reactor.Core`.
 
-**Implementation order:** (0) DL (4e-1's erratum, its own commit and tests, and the 4e-1 gate report's addendum),
-starting with DL2's measurement (is a drag that begins from a menu preview asked by the observer before the menu
-ends?); (1) the measurements the design
+**Implementation order:** (0) DL0's measurement, before anything else; if the asks aren't reliable, stop and report
+the options with the evidence; then DL (4e-1's erratum: DL1, and DL3 only if reliable; its own commit and tests, and the
+4e-1 gate report's addendum); (1) the measurements the design
 leaves open: MB5's unhandled selector (disabled shown and inert), MB7's action/end order, MB8 with a real reactivation,
 MB12's collision, the Mac's I18 on an active Mac (else PENDING-MANUAL, gate premise 2), the iPad with FKA on (does a
 focus system appear); (2) CX on Apple,
@@ -2463,7 +2502,8 @@ Accepted in the review: K-2, K-4, K-5, Q-A to Q-D. Revised or new:
   `AppDelegate` must change, and an app that doesn't gets MAUI's aliasing); (ii) a host in the page's responder chain
   (Reactor's page view controller): asked only while focus is inside the page ⟨I18c⟩, so a click with nothing focused
   would do nothing; (iii) `UIAction`s: no key equivalent ⟨I18d⟩. The addition touches only the app's own class, adds a
-  selector nobody else uses, and falls back (MB3) rather than overriding anything.
+  selector nobody else uses, and fails closed (MB3, C1) rather than overriding anything or falling back to MAUI's
+  index.
 - **K-10. iPadOS keyboard navigation is a 🟡 no-op** on positive evidence: no focus system at any key, and UIKit skipped
   the ask on 3 of 9 and 1 of 10 Tabs ⟨I19a⟩. With FKA on (a focus system) KA engages; PENDING-MANUAL.
 - **K-11. Link ownership while owned** (KO3–KO4): excluded views neutralized, originals restored only at the view's own
@@ -2472,8 +2512,10 @@ Accepted in the review: K-2, K-4, K-5, Q-A to Q-D. Revised or new:
 
 **E-1 (decided 2026-12-06): DL, the 4e-1 erratum (§7.4.8).** Option (b), hardened: the source's ended touch without a
 menu (DL1); positive evidence that a drag began always wins, the observer's asks counted whether accepted or declined
-(DL2); with a Reactor menu, release only when unseen **and** the (0, 0) reading agrees (DL3); disagreement keeps the
-lease with a diagnostic and a counter (DL4); (0, 0) only corroborates (DL5); not (a) (DL6). Fixed in 4e-2's PR,
+(DL2), and their absence never authorizes release by itself; step 0 measures whether the asks are reliable (DL0); only
+if they are, a menu-path session is released when the menu ended, it was never asked about **and** the (0, 0) reading
+agrees (DL3), else no menu-path release and the options come back to the orchestrator; disagreement keeps the lease
+with a diagnostic and a counter (DL4); (0, 0) only corroborates (DL5); not (a) (DL6). Revision 3 (C2). Fixed in 4e-2's PR,
 recorded as an addendum to the 4e-1 gate report; the upstream issue added to §5's list, not filed.
 
 ### 7.9 Questions
