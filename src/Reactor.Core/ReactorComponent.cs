@@ -130,6 +130,15 @@ public abstract class ReactorComponent
     protected T UseContext<T>(Context<T> context)
         => Context.UseContext(context);
 
+    /// <summary>
+    /// Resolves a service from the scope this tree's host provides (spec 907 SV1), once per component and scope. Throws
+    /// when the host has no services and <see cref="ReactorServices.Default"/> isn't set, or the service isn't registered.
+    /// </summary>
+    protected T UseService<T>() where T : notnull => Context.UseService<T>();
+
+    /// <summary>As <see cref="UseService{T}"/>, but <c>default</c> when the service isn't registered.</summary>
+    protected T? UseOptionalService<T>() => Context.UseOptionalService<T>();
+
     protected (T Value, Action<T> Set) UsePersisted<T>(string key, T initialValue)
         => Context.UsePersisted(key, initialValue);
 

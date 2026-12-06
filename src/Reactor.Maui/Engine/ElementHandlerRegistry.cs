@@ -85,6 +85,26 @@ internal interface IHandlerAdapter
 
     /// <summary>Whether the host keeps a list of children, where a removed child can play its exit (spec 905 §3.4.5 E1).</summary>
     bool KeepsList { get; }
+
+    /// <summary>The handler's retained-view hooks (spec 907 OW3), or null for a handler whose views Reactor always owns.</summary>
+    IRetainingHandler? Retaining { get; }
+}
+
+/// <summary>
+/// A handler whose element can declare that the app owns the view it mounts (spec 907 XH3, OW3): Reactor detaches such a
+/// view at unmount and never releases it, and holds a claim on it while it hosts it, so MAUI's own disconnect walks (an
+/// ancestor's, a page's) skip it.
+/// </summary>
+internal interface IRetainingHandler
+{
+    /// <summary>Whether the app owns the view <paramref name="element"/> mounts.</summary>
+    bool Retains(Element element);
+
+    /// <summary>Takes the host's claim, once the view is in its native parent (spec 907 XH2 step 7).</summary>
+    void Claim(object native, Node node);
+
+    /// <summary>Ends the host's claim, at the node's unmount, after the view left its native parent.</summary>
+    void Unclaim(object native, Node node);
 }
 
 internal sealed class HandlerAdapter<TElement, TControl>(IElementHandler<TElement, TControl> handler) : IHandlerAdapter
@@ -122,6 +142,8 @@ internal sealed class HandlerAdapter<TElement, TControl>(IElementHandler<TElemen
     public bool IsSlotted => _children is ISlottedChildrenStrategy<TElement, TControl>;
 
     public bool KeepsList => _children is IKeepsChildList { KeepsList: true };
+
+    public IRetainingHandler? Retaining { get; } = handler as IRetainingHandler;
 
     public void SyncSlots(Element element, object control, IReadOnlyList<IReadOnlyList<object>> slots) =>
         ((ISlottedChildrenStrategy<TElement, TControl>)_children!).SyncSlots((TElement)element, (TControl)control, slots);

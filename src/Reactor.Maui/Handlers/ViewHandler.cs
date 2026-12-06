@@ -201,6 +201,8 @@ internal static class ViewApplier
         }
 
         n.Configure?.Invoke(view);
+        // Spec 907 OM1: once per native, after the modifiers (Configure included) and before a descriptor wires events.
+        if (mounting) n.OnMount?.Invoke(view);
     }
 
     private static bool SameClasses(string[]? a, string[]? b) =>

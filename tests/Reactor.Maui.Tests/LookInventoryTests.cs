@@ -110,6 +110,11 @@ public sealed class LookInventoryTests
         // Spec 905 §4.6: inclusion in the accessibility tree, beside the semantic modifiers (AX9).
         ("accessibility inclusion", [
             "Modifiers.IsInAccessibleTree", "Modifiers.ExcludedWithChildren",
+        ]),
+        // Spec 907 (4f-1): code run against the native view, and the hosted view's identity and ownership.
+        ("interop", [
+            "Modifiers.OnMount", "Modifiers.OnUnmount",
+            "XamlHostElement.Factory", "XamlHostElement.Instance", "XamlHostElement.Updater", "XamlHostElement.TypeKey", "XamlHostElement.Retain",
         ]));
 
     // Excluded: presence can't be told (non-nullable, or positional and non-nullable); the presence pattern can extend later.
@@ -152,6 +157,8 @@ public sealed class LookInventoryTests
         // Collections need a template the handler can call.
         if (type == typeof(CollectionViewElement)) return CollectionView(Array.Empty<string>(), static s => s, static (string s) => Label(s));
         if (type == typeof(CarouselViewElement)) return CarouselView(Array.Empty<string>(), static s => s, static (string s) => Label(s), 0);
+        // Its constructor is the factories' (spec 907 §3.1).
+        if (type == typeof(XamlHostElement)) return XamlHost(static () => new Microsoft.Maui.Controls.Label());
         var constructor = type.GetConstructors().Where(c => !(c.GetParameters() is [var only] && only.ParameterType == type))
             .OrderByDescending(c => c.GetParameters().Length).First();
         var args = constructor.GetParameters().Select(p => p.ParameterType switch

@@ -179,6 +179,8 @@ internal sealed class Node : ComponentNode, ILiveElement
     // natives, or of slot groups), so a move can take one object out of the native tree as it is.
     public bool MovedAway { get => Has(Flag.MovedAway); set => Set(Flag.MovedAway, value); }
     public bool AppOwned { get => Has(Flag.AppOwned); set => Set(Flag.AppOwned, value); }
+    /// <summary>An app-owned node's claim was taken (spec 907 OW6), so its unmount ends it.</summary>
+    public bool RetainClaimed { get => Has(Flag.RetainClaimed); set => Set(Flag.RetainClaimed, value); }
     public object? Synced { get; set; }
     public Maui.Animation.HostAnimation? Anim { get; set; }
 
@@ -221,6 +223,7 @@ internal sealed class Node : ComponentNode, ILiveElement
         Detached = 2048,
         MovedAway = 4096,
         AppOwned = 8192,
+        RetainClaimed = 16384,
     }
 
     private sealed class LookState

@@ -65,10 +65,13 @@ public sealed class ModifierCensusTests
         [nameof(ViewModifiers.ToolTip)] = $"{nameof(DesktopTests)}.{nameof(DesktopTests.AControlsToolTip_IsSetAndUpdated_AndNullOrEmpty_LeaveThePropertyUnset)}, {nameof(DesktopTests.ADirectToolTip_FollowsWithOneRemapPerChange_NoneOnAnEqualRender_AndTheViewStaysDirect)}",
         [nameof(ViewModifiers.TabIndex)] = $"{nameof(TabOrderTests)}.{nameof(TabOrderTests.TheOrder_IsWinUIs_SetBeforeUnsetAscending_TiesInTreeOrder_ExcludedHiddenAndDisabledLeftOut)}",
         [nameof(ViewModifiers.IsTabStop)] = $"{nameof(TabOrderTests)}.{nameof(TabOrderTests.EachCandidate_HasOneNextAndOnePredecessor_TheLastWraps_AndNoExcludedViewIsNamedOrGivenANext)}",
+        // Spec 907 OM (4f-1).
+        [nameof(ViewModifiers.OnMount)] = $"{nameof(XamlHostTests)}.{nameof(XamlHostTests.OM1_OnMountRunsOncePerNative_AcrossRendersAndARebind_AndOnUnmountOnceBeforeTheRelease)}",
+        [nameof(ViewModifiers.OnUnmount)] = $"{nameof(XamlHostTests)}.{nameof(XamlHostTests.OM3_AThrowingUnmountAction_IsReported_AndTheReleaseStillRuns)}",
     };
 
-    // The 45 keys before 4d-3, its three, 4e-1's nine and 4e-2's four.
-    private const int KeyFloor = 61;
+    // The 45 keys before 4d-3, its three, 4e-1's nine, 4e-2's four and 4f-1's two.
+    private const int KeyFloor = 63;
 
     private static IReadOnlyList<string> Keys() =>
         [.. typeof(ViewModifiers).GetProperties(BindingFlags.Public | BindingFlags.Instance)

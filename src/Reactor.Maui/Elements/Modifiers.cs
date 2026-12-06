@@ -8,7 +8,7 @@ namespace Microsoft.UI.Reactor.Maui;
 /// Fluent modifiers. Each returns a copy of the element with one setting changed; the generic
 /// ones keep the concrete element type, so they chain: <c>Label("hi").Bold().Margin(8)</c>.
 /// </summary>
-public static class ViewElementExtensions
+public static partial class ViewElementExtensions
 {
     private static T Modify<T>(T element, Func<ViewModifiers, ViewModifiers> change) where T : ViewElement =>
         (T)(((ViewElement)element) with { Modifiers = change(element.Modifiers ?? ViewModifiers.Empty) });

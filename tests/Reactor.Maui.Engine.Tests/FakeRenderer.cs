@@ -86,6 +86,9 @@ public sealed record StrictBoxElement(params Element?[] Children) : Element;
 /// <summary>Mounts the one view it is given, as a descriptor whose <c>create</c> returns a cached view does (spec 907 N7).</summary>
 public sealed record CachedElement(FakeView View) : Element;
 
+/// <summary>Mounts the view it is given and lets the app own it (a retained host, spec 907 OW3); records its claims.</summary>
+public sealed record RetainedElement(FakeView View) : Element;
+
 /// <summary>Hands out its handler's <c>ReportError</c>, as a control with its own async work would use it.</summary>
 public sealed record ReporterElement(Action<Action<Exception>> Expose) : Element;
 
@@ -102,7 +105,8 @@ public sealed class FakeRenderer
         .Register(new FrameHandler(this))
         .Register(new SlotsHandler(this))
         .Register(new StrictBoxHandler(this))
-        .Register(new CachedHandler());
+        .Register(new CachedHandler())
+        .Register(new RetainedHandler(this));
 
     private FakeView Create(string kind)
     {
@@ -133,6 +137,23 @@ public sealed class FakeRenderer
         public FakeView Mount(HandlerContext<CachedElement> context, CachedElement element) => element.View;
         public void Update(HandlerContext<CachedElement> context, CachedElement oldElement, CachedElement newElement, FakeView control) { }
         public bool CanUpdate(CachedElement oldElement, CachedElement newElement) => ReferenceEquals(oldElement.View, newElement.View);
+    }
+
+    /// <summary>The claims retained hosts hold, by view: what a MAUI view's disconnect policy would follow (OW6).</summary>
+    public Dictionary<FakeView, int> Claims { get; } = new(ReferenceEqualityComparer.Instance);
+
+    private sealed class RetainedHandler(FakeRenderer renderer) : IElementHandler<RetainedElement, FakeView>, IRetainingHandler
+    {
+        public FakeView Mount(HandlerContext<RetainedElement> context, RetainedElement element) => element.View;
+        public void Update(HandlerContext<RetainedElement> context, RetainedElement oldElement, RetainedElement newElement, FakeView control) { }
+        public bool CanUpdate(RetainedElement oldElement, RetainedElement newElement) => ReferenceEquals(oldElement.View, newElement.View);
+        public bool Retains(Element element) => true;
+        public void Claim(object native, Node node) => renderer.Claims[(FakeView)native] = renderer.Claims.GetValueOrDefault((FakeView)native) + 1;
+        public void Unclaim(object native, Node node)
+        {
+            var view = (FakeView)native;
+            if (--renderer.Claims[view] == 0) renderer.Claims.Remove(view);
+        }
     }
 
     private sealed class TextHandler(FakeRenderer renderer) : IElementHandler<TextElement, FakeView>

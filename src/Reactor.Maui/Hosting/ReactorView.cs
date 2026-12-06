@@ -1,0 +1,192 @@
+using System.Diagnostics.CodeAnalysis;
+using Microsoft.UI.Reactor.Core;
+using Microsoft.UI.Reactor.Hosting;
+using Microsoft.UI.Reactor.Maui.Handlers;
+
+namespace Microsoft.UI.Reactor.Maui.Hosting;
+
+/// <summary>
+/// Reactor inside a XAML page or layout (spec 907 RV; WinUI's <c>ReactorHostControl</c> under MAUI's view naming). It
+/// measures as a <see cref="ContentView"/> of its content and provides <see cref="MauiContexts.Window"/>,
+/// <see cref="MauiContexts.Page"/> and <see cref="ReactorServices.Scope"/> (its window's services, or those it was given).
+/// </summary>
+/// <remarks>
+/// From XAML, set <see cref="ComponentType"/> (or <see cref="ComponentFactory"/>, which wins) and <see cref="Props"/>: the
+/// view activates at its first handler connection, so every property XAML assigns is in place, and the component receives
+/// <see cref="Props"/> before its first render. <c>Unloaded</c> never unmounts the tree; MAUI's disconnect of the view does
+/// (unless its <c>HandlerDisconnectPolicy</c> is <c>Manual</c>), and a reconnect remounts it fresh. <see cref="Unmount"/>
+/// ends it until the next <see cref="Render"/> or <see cref="Mount(Component)"/>.
+/// </remarks>
+public class ReactorView : ContentView
+{
+    /// <summary>The component type to mount (from XAML: <c>ComponentType="{x:Type local:Counter}"</c>).</summary>
+    public static readonly BindableProperty ComponentTypeProperty =
+        BindableProperty.Create(nameof(ComponentType), typeof(Type), typeof(ReactorView), null, propertyChanged: static (b, _, _) => ((ReactorView)b).OnComponentChanged());
+
+    /// <summary>The props the component receives (WinUI's <c>Props</c>); a new value re-renders it with its state kept.</summary>
+    public static readonly BindableProperty PropsProperty =
+        BindableProperty.Create(nameof(Props), typeof(object), typeof(ReactorView), null, propertyChanged: static (b, _, _) => ((ReactorView)b).OnPropsChanged());
+
+    private readonly ReactorRoot _root;
+    private readonly HostedTree _tree;
+    private Func<Component>? _componentFactory;
+    private int _generation;
+    private Element? _element;
+    private bool _usesComponent;
+
+    /// <summary>For XAML: set <see cref="ComponentType"/> or <see cref="ComponentFactory"/>, and <see cref="Props"/>.</summary>
+    public ReactorView() : this(null, null, null, xaml: true) { }
+
+    /// <summary>Hosts <paramref name="root"/>: mounted now if <paramref name="services"/> (or <see cref="ReactorServices.Default"/>) is given, else at the first handler connection.</summary>
+    public ReactorView(Element root, ElementHandlerRegistry? registry = null, IServiceProvider? services = null)
+        : this(root ?? throw new ArgumentNullException(nameof(root)), registry, services, xaml: false) { }
+
+    private ReactorView(Element? root, ElementHandlerRegistry? registry, IServiceProvider? services, bool xaml, ReactorRoot? childRoot = null)
+    {
+        Registry = registry;
+        _root = childRoot ?? new ReactorRoot(registry ?? MauiHandlers.CreateRegistry(), new MauiRenderScheduler(Dispatcher), SetRootNative);
+        _root.ThemeProbe ??= new WindowThemeProbe(() => Window);
+        _tree = new HostedTree(this, _root, services, activateAtConnectionOnly: xaml, inherits: childRoot is not null)
+        {
+            Wrap = (element, window) => MauiContexts.Page.Provide(NearestPage(), MauiContexts.Window.Provide(window, element)),
+        };
+        if (root is not null)
+        {
+            _element = root;
+            _tree.Show(() => _element);
+        }
+    }
+
+    /// <summary>A view whose tree is a child root of <paramref name="owner"/> (spec 907 RV8): it inherits its contexts and boundaries.</summary>
+    internal static ReactorView CreateNested(Node owner, Element content)
+    {
+        ReactorView? view = null;
+        var child = owner.Root.CreateChildRoot(owner, native => view!.SetRootNative(native));
+        view = new ReactorView(null, null, null, xaml: false, child) { Nested = true };
+        view._element = content;
+        view._tree.Show(() => view._element);
+        return view;
+    }
+
+    /// <summary>Whether the tree is a child root of a hosted element (it inherits its services from there).</summary>
+    internal bool Nested { get; private init; }
+
+    /// <summary>Whether the tree is mounted now; for tests and diagnostics.</summary>
+    internal bool IsMounted => _tree.IsMounted;
+
+    /// <summary>The services the mounted tree was given; for tests.</summary>
+    internal ServiceScope? Scope => _tree.Scope;
+
+    /// <summary>The registry used for a tree this view creates; set it before the view activates.</summary>
+    public ElementHandlerRegistry? Registry { get; set; }
+
+    /// <summary>The component type to mount; <see cref="ComponentFactory"/> wins if both are set.</summary>
+    [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicParameterlessConstructor)]
+    [UnconditionalSuppressMessage("Trimming", "IL2073", Justification = "Only the annotated setter (and XAML's x:Type, which keeps the type) assigns it.")]
+    public Type? ComponentType
+    {
+        get => (Type?)GetValue(ComponentTypeProperty);
+        set => SetValue(ComponentTypeProperty, value);
+    }
+
+    /// <summary>The props the component receives, before its first render and on every change.</summary>
+    public object? Props
+    {
+        get => GetValue(PropsProperty);
+        set => SetValue(PropsProperty, value);
+    }
+
+    /// <summary>Creates the component to mount; wins over <see cref="ComponentType"/>. A new factory remounts.</summary>
+    public Func<Component>? ComponentFactory
+    {
+        get => _componentFactory;
+        set
+        {
+            if (ReferenceEquals(_componentFactory, value)) return;
+            _componentFactory = value;
+            OnComponentChanged();
+        }
+    }
+
+    /// <summary>Raised for errors no error boundary caught, after the tree has been unmounted.</summary>
+    public event Action<Exception>? UnhandledException
+    {
+        add => _root.UnhandledException += value;
+        remove => _root.UnhandledException -= value;
+    }
+
+    /// <summary>Renders <paramref name="root"/>, keeping the state of everything that still matches (RV2).</summary>
+    public void Render(Element root)
+    {
+        ArgumentNullException.ThrowIfNull(root);
+        _usesComponent = false;
+        _element = root;
+        _tree.Show(() => _element);
+    }
+
+    /// <summary>Mounts <paramref name="component"/> (this instance), replacing what was there.</summary>
+    public void Mount(Component component)
+    {
+        ArgumentNullException.ThrowIfNull(component);
+        _usesComponent = false;
+        // Each mount (a reconnect remounts, RV4) starts the instance with fresh hook state.
+        _element = new ComponentElement(component.GetType()) { Factory = () => Fresh(component), Key = $"reactor-view-{++_generation}" };
+        _tree.Show(() => _element);
+    }
+
+    /// <summary>Mounts an inline function component, replacing what was there.</summary>
+    public void Mount(Func<RenderContext, Element> render)
+    {
+        ArgumentNullException.ThrowIfNull(render);
+        _usesComponent = false;
+        _element = new FuncElement(render) { Key = $"reactor-view-{++_generation}" };
+        _tree.Show(() => _element);
+    }
+
+    /// <summary>Unmounts the tree, running every cleanup; it stays unmounted until the next render or mount (RV4).</summary>
+    public void Unmount() => _tree.Unmount();
+
+    private void OnComponentChanged()
+    {
+        _usesComponent = ComponentFactory is not null || ComponentType is not null;
+        if (!_usesComponent) return;
+        _generation++;
+        _element = null;
+        _tree.Show(ComponentElementNow);
+    }
+
+    private void OnPropsChanged()
+    {
+        if (_usesComponent) _tree.Refresh();
+    }
+
+    [UnconditionalSuppressMessage("Trimming", "IL2072", Justification = "ComponentType is annotated for its parameterless constructor.")]
+    private Element? ComponentElementNow()
+    {
+        if (_element is not null) return _element;
+        // A factory's type is known only once it runs: the element names the base type, and each mount calls the factory.
+        if (ComponentFactory is { } factory)
+            return new ComponentElement(typeof(Component), Props) { Factory = factory, Key = $"reactor-view-{_generation}" };
+        return ComponentType is { } type ? new ComponentElement(type, Props) { Key = $"reactor-view-{_generation}" } : null;
+    }
+
+    private static Component Fresh(Component component)
+    {
+        component.Context = new RenderContext();
+        return component;
+    }
+
+    private Page? NearestPage()
+    {
+        for (var parent = Parent; parent is not null; parent = parent.Parent)
+            if (parent is Page page) return page;
+        return null;
+    }
+
+    private void SetRootNative(object? native)
+    {
+        if (native is Page)
+            throw new InvalidOperationException("A ReactorView hosts a view. Use ReactorWindow to host pages and navigation.");
+        Content = native is null ? null : Microsoft.UI.Reactor.Maui.Handlers.Props.AsView(native);
+    }
+}

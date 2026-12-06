@@ -56,7 +56,9 @@ public static class MauiHandlers
         .Register(new ShellMenuItemHandler())
         .Register(new ShellTabHandler())
         .Register(new ShellContentHandler())
-        .Register(new ShellSectionStackHandler());
+        .Register(new ShellSectionStackHandler())
+        // Spec 907 XH1: one handler for every XamlHost element type, on both registries (the direct one builds on this).
+        .RegisterForDerivedTypes(new XamlHostHandler());
 
     /// <summary>
     /// Hosts any native view in a Controls slot typed as <see cref="View"/>; a view from another

@@ -348,7 +348,7 @@ public class SystemBackTests
     public void AReactorPage_InAMauiNavigationPage_IsAskedWhileOnTop()
     {
         var log = new BackLog();
-        var hosted = new ReactorPage(Probe("hosted", log));
+        var hosted = new ReactorPage(Probe("hosted", log), services: TestServices.Empty);
         var window = new Window { Parent = DialogTests.App };
         var navigation = new NavigationPage(hosted);
         window.Page = navigation;
@@ -367,7 +367,7 @@ public class SystemBackTests
     {
         var log = new BackLog();
         var shown = new Shown(Probe("outer-root", log, ProbePage("outer-page", log)));
-        var hosted = new ReactorPage(Probe("inner", log));
+        var hosted = new ReactorPage(Probe("inner", log), services: TestServices.Empty);
         _ = shown.Window.Navigation.PushModalAsync(hosted, false);
         Assert.False(SystemBack.HandleBackKey(shown.Window, () => false));
         // The modal tree's handler and the outer tree's root-level one, once each; the covered page's not.

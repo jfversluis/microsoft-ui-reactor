@@ -22,8 +22,12 @@ internal static class WindowTracking
     public static Action Watch(Window? window, Page? page, Action<Window> attach, Action<Window>? detach = null)
     {
         Window? attached = null;
+        var stopped = false;
         void Sync()
         {
+            // A Window change can reach this handler after the watch stopped: the event's invocation list was taken
+            // before a handler that ran first re-rendered the host (spec 907 RV7) and ran this watch's cleanup.
+            if (stopped) return;
             var target = Current(window, page);
             if (ReferenceEquals(target, attached)) return;
             if (attached is not null) detach?.Invoke(attached);
@@ -40,6 +44,7 @@ internal static class WindowTracking
         if (follows) page!.PropertyChanged += Changed;
         return () =>
         {
+            stopped = true;
             if (follows) page!.PropertyChanged -= Changed;
             if (attached is not null) detach?.Invoke(attached);
             attached = null;

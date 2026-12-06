@@ -37,6 +37,8 @@ public sealed partial class ReactorRoot
     // The top-most natives of the subtrees unmounted in this pass, released once their hosts have
     // been synchronized (see ReleaseRemoved).
     private List<Node>? _removed;
+    // Spec 907 XH2 step 7: app-owned hosts mounted in this pass, claimed once their natives are in the native tree.
+    private List<Node>? _pendingClaims;
     private Node? _root;
 
     // The error that escaped FailRoot (rethrown with no UnhandledException handler, or thrown by the handler) until the
@@ -366,6 +368,7 @@ public sealed partial class ReactorRoot
             SyncHosts(hostsToSync, ref syncRoot);
             if (syncRoot) SyncRoot();
             RestoreControlledValues();
+            ClaimRetained();
             ReleaseRemoved();
             // Enters start once the natives are synchronized (spec 905 §3.4.2 S4), before effects run.
             if (_anim is { } animations) StartPendingEnters(animations);
@@ -490,6 +493,11 @@ public sealed partial class ReactorRoot
                     node.Native = node.Handler.Mount(node, _echo, Project(node, element), backend);
                     // OW1: an object another live node mounts moves here; it leaves its old parent before this one's sync.
                     if (MountRecords.Claim(node) is { } previous) MoveFrom(previous);
+                    if (node.Handler.Retaining is { } retaining && retaining.Retains(element))
+                    {
+                        node.AppOwned = true;
+                        (_pendingClaims ??= []).Add(node);
+                    }
                     AfterApplied(node);
                     if (node.Applied is TextViewElement { FontFamily: { } family } text) FontEvidence.Check(family, text.FontAttributes ?? FontAttributes.None, node.Native);
                     if (AndroidDefaults.Current is { } defaults && AndroidDefaults.KeysFor(node.Native).Count > 0)
@@ -525,6 +533,12 @@ public sealed partial class ReactorRoot
         if (ReferenceEquals(previous, next) && !node.Dirty) return null;
         // Routing (F4): a declaration whose eligibility envelope no longer fits the mounted backend replaces the host.
         if (node.Kind == NodeKind.Host && node.Handler!.HasBackendChoice && EnvelopeDirect(node, next) != node.DirectBackend)
+            return Replace(node, next);
+        // Spec 907 SV5: another ServiceScope object for a subtree mounts it again under it, so nothing keeps an instance
+        // resolved from the old scope (in state or an effect). The same object re-provided changes nothing.
+        if (node.Kind == NodeKind.Provider && previous is ContextProviderElement { Context: var context } scopeBefore
+            && ReferenceEquals(context, ReactorServices.Scope) && next is ContextProviderElement scopeAfter
+            && ReferenceEquals(scopeAfter.Context, context) && !ReferenceEquals(scopeBefore.Value, scopeAfter.Value))
             return Replace(node, next);
         node.Element = next;
 
@@ -1024,6 +1038,18 @@ public sealed partial class ReactorRoot
         ReleaseRef(node);
         if (node.Kind == NodeKind.Host && node.Native is { } native)
         {
+            // Spec 907 OM1: once, when the native leaves Reactor (not when another node took it), before its release.
+            if (!node.MovedAway && node.Applied is Maui.ViewElement { Modifiers.OnUnmount: { } onUnmount } && native is View view)
+            {
+                try
+                {
+                    onUnmount(view);
+                }
+                catch (Exception ex)
+                {
+                    errors.Add(ex);
+                }
+            }
             try
             {
                 node.Handler!.Unmount(native);
@@ -1032,7 +1058,35 @@ public sealed partial class ReactorRoot
             {
                 errors.Add(ex);
             }
+            if (node.AppOwned) ReleaseRetained(node, native, errors);
             MountRecords.Retire(node);
+        }
+    }
+
+    /// <summary>
+    /// OW3: an app-owned view leaves its native parent now, by object, before any ancestor's release can reach it (MAUI's
+    /// walk would otherwise disconnect it through that ancestor); its claim ends after, so the app's policy comes back
+    /// once its last claim ends (OW6). It is never released.
+    /// </summary>
+    private static void ReleaseRetained(Node node, object native, List<Exception> errors)
+    {
+        try
+        {
+            if (!node.MovedAway) DetachFromNativeParent(node);
+        }
+        catch (Exception ex)
+        {
+            errors.Add(ex);
+        }
+        if (!node.RetainClaimed) return;
+        node.RetainClaimed = false;
+        try
+        {
+            node.Handler!.Retaining!.Unclaim(native, node);
+        }
+        catch (Exception ex)
+        {
+            errors.Add(ex);
         }
     }
 
@@ -1257,6 +1311,22 @@ public sealed partial class ReactorRoot
     {
         previous.MovedAway = true;
         DetachFromNativeParent(previous);
+        // OW5: a view moved out of an exit stops animating there, and that exit ends at once: its cleanups run, and its
+        // ledger no longer releases the view (another node owns it).
+        if (previous.Exiting) previous.Root.EndExitOf(previous);
+    }
+
+    /// <summary>XH2 step 7: each app-owned host mounted in this pass takes its claim, now that its native has a parent.</summary>
+    private void ClaimRetained()
+    {
+        if (_pendingClaims is not { } pending) return;
+        _pendingClaims = null;
+        foreach (var node in pending)
+        {
+            if (node.Unmounted || node.MovedAway || node.RetainClaimed) continue;
+            node.Handler!.Retaining!.Claim(node.Native!, node);
+            node.RetainClaimed = true;
+        }
     }
 
     /// <summary>

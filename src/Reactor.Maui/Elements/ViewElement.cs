@@ -203,6 +203,23 @@ public sealed record ViewModifiers
         init => _desktop = Normalize((_desktop ?? DesktopModifiers.Empty) with { IsTabStop = value });
     }
 
+    // Mount-only hooks under WinUI's names (spec 907 OM1–OM3), in one nested record like the interaction fields.
+    private MountHookModifiers? _mountHooks;
+
+    /// <summary>Runs once per native view, at its mount, after the modifiers (spec 907 OM1); forces a Controls view (OM2).</summary>
+    public Action<View>? OnMount
+    {
+        get => _mountHooks?.OnMount;
+        init => _mountHooks = MountHookModifiers.Normalize((_mountHooks ?? MountHookModifiers.Empty) with { OnMount = value });
+    }
+
+    /// <summary>Runs once when the native view leaves Reactor, before its release (spec 907 OM1); forces a Controls view (OM2).</summary>
+    public Action<View>? OnUnmount
+    {
+        get => _mountHooks?.OnUnmount;
+        init => _mountHooks = MountHookModifiers.Normalize((_mountHooks ?? MountHookModifiers.Empty) with { OnUnmount = value });
+    }
+
     /// <summary>Whether a desktop-interaction modifier is set (the nested record exists only then).</summary>
     internal bool HasDesktop => _desktop is not null;
 
@@ -230,7 +247,7 @@ public sealed record ViewModifiers
     internal bool NeedsControls =>
         Style is not null || StyleClass is not null || Shadow is not null || Clip is not null || Handlers.BrushComparer.Normalize(Background) is not null
         || OnTap is not null || OnSwipe is not null || OnPan is not null || Configure is not null
-        || HasInteraction
+        || HasInteraction || _mountHooks is not null
         || (ContextFlyout is not null && Handlers.DesktopRules.ContextFlyoutNeedsControls)
         || FlexGrow is not null || FlexShrink is not null || FlexBasis is not null || FlexAlignSelf is not null
         || AbsoluteBounds is not null || AbsoluteFlags is not null;
@@ -250,6 +267,17 @@ internal sealed record InteractionModifiers
     public Microsoft.UI.Reactor.Input.PanGestureConfig? Pan { get; init; }
     public Microsoft.UI.Reactor.Input.DragSourceConfig? DragSource { get; init; }
     public Microsoft.UI.Reactor.Input.DropTargetConfig? DropTarget { get; init; }
+}
+
+/// <summary>The mount-only hooks of <see cref="ViewModifiers"/> (spec 907 OM): stored apart, one reference per copy.</summary>
+internal sealed record MountHookModifiers
+{
+    public static readonly MountHookModifiers Empty = new();
+
+    public static MountHookModifiers? Normalize(MountHookModifiers value) => value == Empty ? null : value;
+
+    public Action<View>? OnMount { get; init; }
+    public Action<View>? OnUnmount { get; init; }
 }
 
 /// <summary>The four desktop-interaction fields of <see cref="ViewModifiers"/> (spec 906 §7): stored apart, one reference per copy.</summary>

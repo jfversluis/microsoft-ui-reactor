@@ -189,6 +189,19 @@ Conventions for contributors:
   UIKit's order, with a diagnostic). `UseReactorDirectViews()` registers the menu bar's item handler and the pages'
   keyboard-order host. A file with `using static Factories` that names MAUI's `MenuItem` type now needs it qualified
   (`Microsoft.Maui.Controls.MenuItem`), as for `Label`.
+  Interop under WinUI's names (spec 907 §3): `XamlHost(() => new MyView(), v => …)` hosts any MAUI view in a tree, on
+  both registries (the factory runs once per mount, the updater on every differing render); `XamlHost(view)` hosts the
+  app's own instance, and `.Retain()` makes a factory's view the app's: Reactor detaches it at unmount, never releases
+  it, and keeps MAUI's disconnect walks (an ancestor's, a popped page's) off it while it hosts it. The typed
+  `XamlHost(props, ctx => …, (view, props) => …)` gives native events the current owner's props (`ctx.Props`) and
+  epoch-bound tickets for deferred work (`ctx.Capture()`), so a recycled cell never delivers an old item's event to the
+  new one, and `ctx.CreateReactorView(…)` nests a tree that inherits the host's contexts and services.
+  `.OnMount(view => …)` and `.OnUnmount(view => …)` run once per native view (the place to add a behavior once).
+  `ReactorView` hosts a tree inside XAML (`ComponentType`, `ComponentFactory`, `Props`; it activates at its first
+  handler connection, so every XAML-assigned property is in place). `UseService<T>()` and `UseOptionalService<T>()`
+  (on the shared core's `ReactorComponent`, so WinUI components have them too) read the window's services: a host
+  provides a `ServiceScope` (`ReactorServices.Scope`), and `ReactorServices.Default` is an explicit process-wide
+  fallback; nothing falls back to the app's root provider silently.
   Built with `Reactor.Maui.slnx` and tested in `.github/workflows/maui.yml`, including a
   device tier that runs on the real platform controls. Apart from the animation and input types' moves to
   the shared core (below), it doesn't change the WinUI packages.
@@ -327,6 +340,16 @@ Conventions for contributors:
   described in `docs/_pipeline/ai-author-skill.md` (PR #1692).
 
 ### Changed
+
+- **MAUI renderer: `ReactorPage` and `ReactorWindow` mount when they have services (spec 907 RP1, SV2, SV3).** A
+  `ReactorPage` used to render in its constructor and unmount only on `Unmount()`, so a popped page's effects never
+  cleaned up. It now mounts once it has services (the new `services` argument or `ReactorServices.Default` at
+  construction, else its window's when MAUI connects it), unmounts when MAUI disconnects it (a pop, a replaced window
+  page; never when it is merely covered), remounts fresh if MAUI connects it again, and unmounts at its window's
+  `Destroying`. A page that must keep its tree across a pop sets `HandlerDisconnectPolicy.Manual`. `Unmount()` now ends
+  the tree until the next `Render`. `new ReactorWindow(root)` defers its first mount to MAUI's connection of the
+  window, right after `CreateWindow` returns; pass `CreateWindow`'s activation state
+  (`new ReactorWindow(root, activationState)`) to mount at once with MAUI's window scope.
 
 - **`GesturePhase`, `PanAxis`, `DragOperations`, `DragEndContext` and `DragOperationNegotiation` live in
   `Microsoft.UI.Reactor.Core` (spec 906 §3.1).** They moved from `Reactor.dll` to the shared core, same namespace
@@ -628,6 +651,17 @@ Conventions for contributors:
   package targets now follows the restored package instead of a hardcoded version.
 
 ### Fixed
+
+- **MAUI renderer (spec 907 OW1, OW2, N7).** A control a handler returned again (a `ControlDescriptor` whose `create`
+  returns a cached view) and moved between parents in one render was disconnected while it was still shown (on Apple
+  at the next cover, on Android at the move), and a later removal threw. Reactor now owns natives by object: a move
+  takes the view from its old parent first, whichever parent is synchronized first, and a release never reaches a
+  view another element mounts.
+
+- **MAUI renderer (spec 907 RP2, N8).** On iOS and iPadOS, a direct-registry tree whose page MAUI disconnected and
+  connected again (a replaced window page shown again) stayed off screen, and a later removal threw "MauiContext should
+  have been set on parent": MAUI's disconnect walk skipped the direct view a bridge stands for and disconnected only its
+  children. The bridged view is now disconnected with them.
 
 - **MAUI renderer (spec 906 §7.4.8).** On iOS and iPadOS, a long press on a drag source that never became a drag
   (released without movement, or taken by a context menu) left its drag open: the source stayed connected and refused

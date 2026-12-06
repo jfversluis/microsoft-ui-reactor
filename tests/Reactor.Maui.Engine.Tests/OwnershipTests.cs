@@ -92,4 +92,62 @@ public class OwnershipTests
         Assert.Empty(errors);
         Assert.Equal([view], released);
     }
+
+    [Theory]
+    [InlineData(true)]  // the new root renders first: its node takes the view from the old root's parent
+    [InlineData(false)] // the old root renders first: its unmount detaches the view (OW3), then the new root mounts it
+    public void OW1_ARetainedViewMovedBetweenTwoRoots_InEitherOrder_EndsUnderItsNewParent_NeverReleased(bool newRootFirst)
+    {
+        var view = new FakeView("retained");
+        var (one, released, errors) = Start();
+        var two = new TestHost();
+        two.Registry.ReleaseNative = released.Add;
+        two.Root.UnhandledException += errors.Add;
+        one.Render(new StrictBoxElement(new RetainedElement(view)));
+        two.Render(new StrictBoxElement());
+        Assert.Same(one.RootView, view.Parent);
+
+        if (newRootFirst)
+        {
+            two.Render(new StrictBoxElement(new RetainedElement(view)));
+            one.Render(new StrictBoxElement());
+        }
+        else
+        {
+            one.Render(new StrictBoxElement());
+            Assert.Null(view.Parent);
+            two.Render(new StrictBoxElement(new RetainedElement(view)));
+        }
+        Assert.Empty(errors);
+        Assert.Empty(released);
+        Assert.Same(two.RootView, view.Parent);
+        Assert.Equal([view], two.RootView!.StrictChildren);
+        Assert.Empty(one.RootView!.StrictChildren);
+        // One live claim: the new host's (the old one's ended).
+        Assert.Equal(1, one.Renderer.Claims.GetValueOrDefault(view) + two.Renderer.Claims.GetValueOrDefault(view));
+
+        // The positive control: its removal detaches it and ends the claim, and still releases nothing.
+        two.Render(new StrictBoxElement());
+        Assert.Null(view.Parent);
+        Assert.Empty(released);
+        Assert.Equal(0, one.Renderer.Claims.GetValueOrDefault(view) + two.Renderer.Claims.GetValueOrDefault(view));
+    }
+}
+
+/// <summary>Spec 907 SV7: the shared component reads its service through the core's hook on the MAUI engine.</summary>
+public class SharedServiceTests
+{
+    private sealed class Services : IServiceProvider
+    {
+        public object? GetService(Type serviceType) => serviceType == typeof(RendererConformanceKit.Greeting) ? new RendererConformanceKit.Greeting("hello") : null;
+    }
+
+    [Fact]
+    public void SV7_ASharedComponent_ResolvesItsServiceFromTheProvidedScope()
+    {
+        var host = new TestHost();
+        var scope = new ServiceScope(new Services());
+        host.Render(new ContextProviderElement(ReactorServices.Scope, scope, Microsoft.UI.Reactor.Maui.Factories.Component<RendererConformanceKit.ServiceReader, RendererConformanceKit.Probe>(new())));
+        Assert.Equal("hello", host.RootView!.Text);
+    }
 }
