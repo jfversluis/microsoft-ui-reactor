@@ -1167,8 +1167,9 @@ Button("Help", help).IsTabStop(false);
   click (a Controls view, since the long press is MAUI's recognizer, which also makes the view keyboard-focusable and
   opens the menu on Enter when it has no tap). The menu is built from the records each time it opens; an item runs the
   callback it was built with (WinUI runs the item's current one), and nothing once its view is removed or its cell
-  rebound. A view that is also a drag source shows the menu and lets UIKit lift a drag from it. Context menus show no
-  accelerators and no `IconSource` (an `Icon` file name only).
+  rebound. A view that is also a drag source shows the menu and lets UIKit lift a drag from it. On the Mac a view with
+  both `.OnPointerPressed` and a context flyout gets the secondary press and then the menu, once per click. Context menus
+  show no accelerators and no `IconSource` (an `Icon` file name only; an `IconSource` is ignored with one diagnostic).
 - **The menu bar** (`Page(...).MenuBar(Menu(...))`): Mac Catalyst and iPadOS; inert on the iPhone and Android. Any change
   rebuilds it from new objects (a change of callbacks only rebinds them); an item runs only while its build is current
   and its page shown, so a command UIKit kept from an older build does nothing. Items are Reactor's own commands,

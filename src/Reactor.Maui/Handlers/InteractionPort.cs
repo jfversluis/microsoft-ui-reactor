@@ -546,7 +546,12 @@ internal class InteractionPort
                 return false;
             }
             // K-10: without a focus system (iPadOS with Full Keyboard Access off) UIKit skips the ask for some Tabs (I19a).
-            if ((page.Handler.PlatformView as UIKit.UIView)?.Window is { } window && UIKit.UIFocusSystem.Create(window) is null)
+            if ((page.Handler.PlatformView as UIKit.UIView)?.Window is not { } window)
+            {
+                reason = "the page isn't in a window";
+                return false;
+            }
+            if (UIKit.UIFocusSystem.Create(window) is null)
             {
                 reason = "the window has no focus system (iPadOS without Full Keyboard Access)";
                 return false;

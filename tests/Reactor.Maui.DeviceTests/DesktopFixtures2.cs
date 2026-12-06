@@ -660,12 +660,17 @@ public static partial class Fixtures
                 ((UIKit.UIView)A11yPlatform.Native(c.ById<IView>("e1"))!).BecomeFirstResponder();
                 await c.Settle(500);
                 var seq = new List<string> { DesktopPlatform.Focused(c.Window, named.Select(n => (n, c.ById<IView>(n)))) };
+                var checks = TabOrder.HostChecks = [];
+                var systems = new List<bool>();
                 for (var i = 0; i < 4; i++)
                 {
                     DesktopPlatform.HostKey("TAB");
                     await c.Settle(1000);
                     seq.Add(DesktopPlatform.Focused(c.Window, named.Select(n => (n, c.ById<IView>(n)))));
+                    systems.Add(UIKit.UIFocusSystem.Create((UIKit.UIWindow)c.Window.Handler!.PlatformView!) is not null);
                 }
+                TabOrder.HostChecks = null;
+                log.Add($"  {(declared ? "declared" : "plain")}: asks [{string.Join(", ", checks)}]; focus system after each key [{string.Join(" ", systems)}]");
                 return string.Join(" ", seq);
             }
             var window = (UIKit.UIWindow)c.Window.Handler!.PlatformView!;

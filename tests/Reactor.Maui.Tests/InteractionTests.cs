@@ -147,13 +147,16 @@ internal sealed class RecordingInteractionPort : InteractionPort
 
     public override object? FocusEndpoint(IView view)
     {
-        if (Endpoints.TryGetValue(view, out var endpoint)) return endpoint;
+        if (Endpoints.TryGetValue(view, out var endpoint)) return NotEndpoints.Contains(endpoint.Name) ? null : endpoint;
         if (view is not (Microsoft.Maui.Controls.Entry or IEntry)) return null;
         var name = view is Microsoft.Maui.Controls.Entry entry ? entry.Text : (view as IText)?.Text ?? "?";
         // A view whose handler hasn't come yet (Android creates them after the commit) has no endpoint.
         if (Unmaterialized.Contains(name)) return null;
         return Endpoints[view] = new FakeEndpoint(name);
     }
+
+    /// <summary>Entries (by text) that currently aren't endpoints, though their native exists (Android: not focusable).</summary>
+    public HashSet<string> NotEndpoints { get; } = [];
 
     /// <summary>Entries (by text) without an endpoint yet.</summary>
     public HashSet<string> Unmaterialized { get; } = [];

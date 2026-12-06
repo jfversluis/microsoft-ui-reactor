@@ -217,6 +217,12 @@ public sealed class TabOrderTests : IDisposable
         Assert.Equal("c", port.Focused[^1]);
         Assert.True(TabOrder.DispatchTab(page, g, shift: true));
         Assert.Equal("a", port.Focused[^1]);
+        // Its isolation makes it no endpoint (Android: not focusable) while it stays attached: still neutralized.
+        _port.NotEndpoints.Add("g");
+        h.Render(Tree(false));
+        h.Drain();
+        Assert.Equal(TabOrder.NoId, g.Next);
+        Assert.Equal("a c a", Cycle("a", 2));
 
         // Detached (the exit finished): the original goes back to that native.
         h.Run(200);

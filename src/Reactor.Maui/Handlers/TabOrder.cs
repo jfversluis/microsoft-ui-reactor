@@ -31,9 +31,11 @@ internal static class TabOrder
     internal sealed record Entry(IView View, object Endpoint, int TreeIndex, bool Included, int? Index);
 
     /// <summary>KO3: a native's original forward link, recorded at Reactor's first write to that native.</summary>
-    internal sealed class LinkRecord(int original)
+    internal sealed class LinkRecord(int original, IView view)
     {
         public int Original { get; } = original;
+        /// <summary>The view the native belonged to when recorded (its departure or detachment restores it).</summary>
+        public IView View { get; } = view;
     }
 
     internal sealed class PageOrder(Page page)
@@ -75,6 +77,11 @@ internal static class TabOrder
     [ThreadStatic] private static bool t_reported;
 
     [ThreadStatic] private static int t_moves;
+
+    [ThreadStatic] private static List<string>? t_hostChecks;
+
+    /// <summary>Test seam: each Tab ask's hosting verdict on this thread ("hosted", or the reason it isn't).</summary>
+    internal static List<string>? HostChecks { get => t_hostChecks; set => t_hostChecks = value; }
 
     /// <summary>Test seam: KA3's moves posted on this thread (the iPad's 🟡 posts none).</summary>
     internal static int MovesPosted { get => t_moves; set => t_moves = value; }
@@ -165,10 +172,11 @@ internal static class TabOrder
         if (t_owned is not { Count: > 0 } owned) return;
         foreach (var order in owned)
         {
-            foreach (var entry in order.All)
+            // By the records (not the order's entries): a ghost that stopped being an endpoint is still recorded.
+            foreach (var (endpoint, record) in order.Links.ToArray())
             {
-                if (!ReferenceEquals(entry.View, view)) continue;
-                Restore(order, entry.Endpoint);
+                if (!ReferenceEquals(record.View, view)) continue;
+                Restore(order, endpoint);
                 order.Dirty = true;
             }
         }
@@ -253,23 +261,34 @@ internal static class TabOrder
 
     private static void WriteLinks(PageOrder order, InteractionPort port)
     {
-        var desired = new Dictionary<object, int>(ReferenceEqualityComparer.Instance);
+        var desired = new Dictionary<object, (int Next, IView View)>(ReferenceEqualityComparer.Instance);
         var candidates = order.Candidates;
         for (var i = 0; i < candidates.Count; i++)
-            desired[candidates[i].Endpoint] = port.EnsureFocusId(candidates[(i + 1) % candidates.Count].Endpoint);
+            desired[candidates[i].Endpoint] = (port.EnsureFocusId(candidates[(i + 1) % candidates.Count].Endpoint), candidates[i].View);
         // KO3: every excluded view is neutralized, so it is nobody's predecessor (its original stays recorded).
         foreach (var entry in order.All)
-            if (!entry.Included) desired[entry.Endpoint] = NoId;
-        foreach (var (endpoint, next) in desired)
+            if (!entry.Included) desired[entry.Endpoint] = (NoId, entry.View);
+        foreach (var (endpoint, (next, view)) in desired)
         {
-            if (!order.Links.ContainsKey(endpoint)) order.Links[endpoint] = new LinkRecord(port.ReadNextFocus(endpoint));
-            if (port.ReadNextFocus(endpoint) == next) continue;
-            port.WriteNextFocus(endpoint, next);
-            t_writes++;
+            if (!order.Links.ContainsKey(endpoint)) order.Links[endpoint] = new LinkRecord(port.ReadNextFocus(endpoint), view);
+            Write(endpoint, next, port);
         }
-        // A recorded native that left the page (detached, a ghost's native gone, a native replaced): its original goes back.
-        foreach (var endpoint in order.Links.Keys.ToArray())
-            if (!desired.ContainsKey(endpoint)) Restore(order, endpoint);
+        foreach (var (endpoint, record) in order.Links.ToArray())
+        {
+            if (desired.ContainsKey(endpoint)) continue;
+            // C3: an exiting ghost stays neutralized until its native's detachment (Released), even once its isolation has
+            // made it no endpoint (Android: not focusable); restored then, never while it is attached.
+            if (Ghosts.TryGetValue(record.View, out _)) Write(endpoint, NoId, port);
+            // A recorded native that left the page (detached, a native replaced): its original goes back.
+            else Restore(order, endpoint);
+        }
+    }
+
+    private static void Write(object endpoint, int next, InteractionPort port)
+    {
+        if (port.ReadNextFocus(endpoint) == next) return;
+        port.WriteNextFocus(endpoint, next);
+        t_writes++;
     }
 
     private static void Restore(PageOrder order, object endpoint)
@@ -360,7 +379,9 @@ internal static class TabOrder
         // 2. A pending move answers this keystroke: UIKit's re-asks and its First/Last retry are refused, nothing posted.
         if (order.Pending) return false;
         var port = InteractionPort.Current;
-        if (!port.TabOrderHosted(page, out _)) return true;
+        var hosted = port.TabOrderHosted(page, out var reason);
+        t_hostChecks?.Add(hosted ? "hosted" : reason);
+        if (!hosted) return true;
         if (order.Dirty) Recompute(order);
         // 3. A Tab from this page only: Next/Previous, or First/Last (UIKit's wrap); anything else passes.
         var direction = (heading & FocusHeading.Next) != 0 || (heading & FocusHeading.First) != 0 ? 1
