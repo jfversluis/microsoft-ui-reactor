@@ -44,10 +44,12 @@ public static partial class Fixtures
             _ => VStack(Label("child one"), Label("child two")),
         };
         e = e.Semantics(description);
-        // Spec 906 §3.7 premise 6: the same readback with every 4e-1 recognizer on the subject.
+        // Spec 906 §3.7 premise 6 and §7.7 premise 6: the same readback with every 4e-1 recognizer on the subject, and
+        // 4e-2's tooltip, context flyout and keyboard order.
         if (A11yWithInteraction)
             e = e.OnPointerEntered((_, _) => { }).OnPan(_ => { }, minimumDistance: 4).OnPinch(_ => { })
-                .OnDragStart(() => 1).OnDrop(_ => { });
+                .OnDragStart(() => 1).OnDrop(_ => { })
+                .ToolTip("tip").WithContextFlyout(MenuItems(MenuItem("Copy"))).TabIndex(1);
         return clip ? e.Clip(new RectangleGeometry(new Rect(0, 0, 400, 400))) : e;
     }
 

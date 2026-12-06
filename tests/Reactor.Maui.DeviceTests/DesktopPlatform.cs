@@ -102,6 +102,9 @@ public static class DesktopPlatform
         return Request($"REACTOR-KEYS {++s_requests} {appleModifiers} {key}");
     }
 
+    /// <summary>iOS host driver: the home button, then the app activated again after <paramref name="seconds"/>.</summary>
+    public static bool HostBackground(int seconds) => HostIos && Request($"REACTOR-BACKGROUND {++s_requests} {seconds}");
+
     /// <summary>A real mouse event from the host: Android `input mouse motionevent` (MOVE, DOWN, UP); iPad a W3C mouse move (tried).</summary>
     public static bool HostMouse(IView anyView, string action, Point at)
     {

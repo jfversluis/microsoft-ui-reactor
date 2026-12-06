@@ -475,8 +475,36 @@ public static partial class Fixtures
             Check(runs.SequenceEqual(["Alpha 2"]), "back on the page, its command runs again");
             log.Add($"install failures (C1): {MenuBars.InstallFailures}");
             Check(MenuBars.InstallFailures == 0, "the host installed");
-            if (mac) PendingManual("Mac Catalyst: MB7's hold while a menu tracks, and the action/end order (a real menu-bar click)");
-            PendingManual("MB8: a menu present after a real reactivation (an inactive build drops it, I15f)");
+            if (mac)
+            {
+                PendingManual("Mac Catalyst: MB7's hold while a menu tracks, and the action/end order (a real menu-bar click)");
+                PendingManual("MB8 on the Mac: a real deactivation and reactivation");
+            }
+            else
+            {
+                // MB8 (iPad): a real deactivation; a replacement rendered while inactive; after reactivation its accelerator fires.
+                static bool AppActive() => UIKit.UIApplication.SharedApplication.ApplicationState == UIKit.UIApplicationState.Active;
+                generation = 5;
+                var buildsBefore = DesktopPlatform.BuildMenuCount;
+                DesktopPlatform.HostBackground(6);
+                var waited = 0;
+                while (AppActive() && waited < 10000) { await Task.Delay(100); waited += 100; }
+                var wentInactive = !AppActive();
+                c.Render(Tree());
+                await Task.Delay(500);
+                var buildsWhileInactive = DesktopPlatform.BuildMenuCount - buildsBefore;
+                waited = 0;
+                while (!AppActive() && waited < 30000) { await Task.Delay(250); waited += 250; }
+                await c.Settle(2000);
+                var buildsAfter = DesktopPlatform.BuildMenuCount - buildsBefore;
+                ((UIKit.UIView)A11yPlatform.Native(field)!).BecomeFirstResponder();
+                await c.Settle(400);
+                runs.Clear();
+                await Key('k');
+                log.Add($"MB8: inactive {wentInactive}; BuildMenu while inactive +{buildsWhileInactive}, after reactivation +{buildsAfter}; {DesktopPlatform.LastBuiltMenu}; ⌘K → [{string.Join(", ", runs)}]");
+                Check(wentInactive && AppActive(), "the app went inactive and came back (positive control)");
+                Check(runs.SequenceEqual(["Alpha 5"]), "after a real reactivation the build made while inactive is the menu (MB8)");
+            }
 #else
             throw new SkipException("Apple's menu bar");
 #endif

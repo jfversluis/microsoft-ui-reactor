@@ -32,8 +32,9 @@ PATTERN = re.compile(r'REACTOR-GESTURE (\d{1,6}) (-?\d{1,5}) (-?\d{1,5}) (-?\d{1
 # Spec 906 (4e) requests, integers only except the key name (a letter, a digit or one of KEY_NAMES):
 # REACTOR-TAP <id> <x> <y>; REACTOR-HOLD <id> <x> <y> <ms>; REACTOR-LDRAG <id> <x> <y> <x2> <y2> <pressMs> <moveMs>;
 # REACTOR-PINCH <id> <scale%> <velocity%> (the element whose accessibility id is reactor-pinch-target);
-# REACTOR-KEYS <id> <XCUIKeyModifierFlags> <key> (iPad: `mobile: keys`); REACTOR-HOVER <id> <x> <y> (a W3C mouse move, tried).
-DESK = re.compile(r'REACTOR-(TAP|HOLD|LDRAG|PINCH|KEYS|HOVER) (\d{1,6})((?: -?\d{1,5}){1,6})(?: ([A-Za-z0-9]{1,6}))?$', re.MULTILINE)
+# REACTOR-KEYS <id> <XCUIKeyModifierFlags> <key> (iPad: `mobile: keys`); REACTOR-HOVER <id> <x> <y> (a W3C mouse move, tried);
+# REACTOR-BACKGROUND <id> <seconds> (the home button, then the device-test app activated again: a real deactivation).
+DESK = re.compile(r'REACTOR-(TAP|HOLD|LDRAG|PINCH|KEYS|HOVER|BACKGROUND) (\d{1,6})((?: -?\d{1,5}){1,6})(?: ([A-Za-z0-9]{1,6}))?$', re.MULTILINE)
 KEY_NAMES = {'TAB': '\t', 'RETURN': '\r', 'ESC': '\u001b', 'SPACE': ' '}
 
 
@@ -116,6 +117,10 @@ def follow(sid):
                 elif kind == 'KEYS':
                     key = KEY_NAMES.get(name, (name or '').lower())
                     call('POST', f'/session/{sid}/execute/sync', {'script': 'mobile: keys', 'args': [{'keys': [{'key': key, 'modifierFlags': nums[0]}]}]}, timeout=120)
+                elif kind == 'BACKGROUND':
+                    call('POST', f'/session/{sid}/execute/sync', {'script': 'mobile: pressButton', 'args': [{'name': 'home'}]}, timeout=120)
+                    time.sleep(nums[0])
+                    call('POST', f'/session/{sid}/execute/sync', {'script': 'mobile: activateApp', 'args': [{'bundleId': 'com.microsoft.reactor.maui.devicetests'}]}, timeout=120)
                 elif kind == 'HOVER':
                     actions = [{'type': 'pointer', 'id': 'mouse', 'parameters': {'pointerType': 'mouse'},
                                 'actions': [{'type': 'pointerMove', 'duration': 250, 'x': nums[0], 'y': nums[1]}]}]
