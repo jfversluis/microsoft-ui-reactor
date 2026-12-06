@@ -43,6 +43,8 @@ public static partial class Fixtures
             if (!mac && !DesktopPlatform.HostIos) throw new SkipException("the iPhone and iPad need the host driver");
             var runs = new List<string>();
             var presses = new List<string>();
+            var clicks = 0;
+            var forwarded = ContextMenuSeams.ForwardedPresses;
             MenuFlyoutContentElement? flyout = MenuItems(MenuItem("Copy", () => runs.Add("Copy")), MenuSeparator(), MenuSubItem("File", MenuItem("42", () => runs.Add("42"))));
             var show = true;
             Element Tree() => VStack(20, show
@@ -64,6 +66,7 @@ public static partial class Fixtures
                     var menus = new List<string>();
                     using (DesktopPlatform.MacWatchMenus(menus, null))
                     {
+                        clicks++;
                         DesktopPlatform.MacMouse(c.Window, DesktopPlatform.RightDown, DeskCenter(view));
                         await Task.Delay(80);
                         DesktopPlatform.MacMouse(c.Window, DesktopPlatform.RightUp, DeskCenter(view));
@@ -83,6 +86,7 @@ public static partial class Fixtures
                     var menus = new List<string>();
                     using (DesktopPlatform.MacWatchMenus(menus, title))
                     {
+                        clicks++;
                         DesktopPlatform.MacMouse(c.Window, DesktopPlatform.RightDown, DeskCenter(view));
                         await Task.Delay(80);
                         DesktopPlatform.MacMouse(c.Window, DesktopPlatform.RightUp, DeskCenter(view));
@@ -149,6 +153,12 @@ public static partial class Fixtures
             await c.Settle(300);
             log.Add($"retained action before the removal → [{string.Join(", ", runs)}] (positive control)");
             Check(runs.SequenceEqual(["retained Copy"]), "a retained action of a current view runs (positive control)");
+            if (mac)
+            {
+                // CX6 over every click: MAUI's interaction or Reactor's may be the one UIKit asks (I16e); exactly one press each.
+                log.Add($"right clicks {clicks}; secondary presses {presses.Count(p => p == "Secondary")}; of them asked by Reactor {ContextMenuSeams.ForwardedPresses - forwarded}");
+                Check(presses.Count(p => p == "Secondary") == clicks, "every right click delivers exactly one secondary press (CX6)");
+            }
             show = false;
             c.Render(Tree());
             await c.Settle(600);
@@ -701,7 +711,7 @@ public static partial class Fixtures
             async Task<bool> Ack(string op, params int[] args) => await DesktopPlatform.AndroidAcked(op, 20000, args);
             var tapOnExcluded = true;
             var showGhost = true;
-            var declared = true;
+            var declared = false;
             var rtl = false;
             var shadow = false;
             Element E(string id, int? index = null, bool stop = true)
@@ -725,6 +735,20 @@ public static partial class Fixtures
             var page = (Page)c.Window.Page!;
             Check(page.Handler is ReactorPageHandler, "Reactor's page handler hosts the page (KO2)");
             Android.Views.View N(string id) => (Android.Views.View)A11yPlatform.Native(c.ById<IView>(id))!;
+            int IdOf(string id)
+            {
+                var v = N(id);
+                if (v.Id == Android.Views.View.NoId) v.Id = Android.Views.View.GenerateViewId();
+                return v.Id;
+            }
+            // Non-default original links, set natively before any declaration: x (to be excluded) → e4, g (the ghost) → e1.
+            var xOriginal = IdOf("e4");
+            var gOriginal = IdOf("e1");
+            N("x").NextFocusForwardId = xOriginal;
+            N("g").NextFocusForwardId = gOriginal;
+            declared = true;
+            c.Render(Tree());
+            await c.Settle(1000);
             string Focused() => DesktopPlatform.Focused(c.Window, named.Where(n => c.TryFind<IView>(v => v.AutomationId == n) is not null).Select(n => (n, c.ById<IView>(n))));
             var focusChanges = 0;
             ((Android.App.Activity)c.Window.Handler!.PlatformView!).Window!.DecorView.ViewTreeObserver!.GlobalFocusChange += (_, _) => focusChanges++;
@@ -742,6 +766,10 @@ public static partial class Fixtures
                 }
                 return string.Join(" ", seq);
             }
+            string Links() => string.Join(", ", named.Select(n => $"{n}#{N(n).Id}→{N(n).NextFocusForwardId}"));
+            var order = TabOrder.OrderOf(page);
+            log.Add($"order owned {order?.Owned}; candidates [{string.Join(" ", order?.Candidates.Select(e => e.View.AutomationId) ?? [])}]; links {Links()}; originals x→{xOriginal}, g→{gOriginal}");
+            Check(N("x").NextFocusForwardId == Android.Views.View.NoId, "an excluded view with a non-default original is neutralized while owned (KO3)");
             var forward = await Seq("e4", 4, 0);
             log.Add($"Tab ×4 from e4: {forward}");
             Check(forward == "e4 e3 e1 g e4", "the declared order, wrapping (KO3)");
@@ -774,6 +802,8 @@ public static partial class Fixtures
             Check(ghost.NextFocusForwardId == Android.Views.View.NoId || !ghost.IsAttachedToWindow, "a ghost is neutralized while attached");
             Check(duringExit == "e1 e3", "⇧Tab from e1 follows the cycle (the ghost is no predecessor)");
             await c.Settle(2000);
+            log.Add($"g detached {!ghost.IsAttachedToWindow}: next {ghost.NextFocusForwardId} (original {gOriginal})");
+            Check(!ghost.IsAttachedToWindow && ghost.NextFocusForwardId == gOriginal, "the ghost's original link back on its native after its detachment");
 
             // A wrapper added live (B5): the chain on the inner native.
             shadow = true;
@@ -799,7 +829,7 @@ public static partial class Fixtures
             await c.Settle(800);
             var x = N("x");
             log.Add($"declarations removed: x next {x.NextFocusForwardId}, e4 next {N("e4").NextFocusForwardId}");
-            Check(N("e4").NextFocusForwardId == Android.Views.View.NoId, "the final release restored the originals");
+            Check(N("e4").NextFocusForwardId == Android.Views.View.NoId && x.NextFocusForwardId == xOriginal, "the final release restored the originals (x's non-default one included)");
 
             // The ANR repro must not hang: a focused view with no next and a second predecessor (I9), keys watched.
             declared = true;

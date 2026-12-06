@@ -153,6 +153,20 @@ public sealed class MenuBarTests : IDisposable
     }
 
     [Fact]
+    public void ASceneActivation_RequestsOneRebuild_OnlyWhileAReactorMenuBarIsLive()
+    {
+        var requests = 0;
+        MenuBars.SceneActivated(() => requests++);
+        Assert.Equal(0, requests);
+        var (host, _) = Show(Menu("File", MenuItem("Open")));
+        MenuBars.SceneActivated(() => requests++);
+        Assert.Equal(1, requests);
+        Render(host);
+        MenuBars.SceneActivated(() => requests++);
+        Assert.Equal(1, requests);
+    }
+
+    [Fact]
     public void Accelerators_PassThroughInOrder_WithMausLiteralModifiers()
     {
         var (_, page) = Show(Menu("File", MenuItem("Add") with

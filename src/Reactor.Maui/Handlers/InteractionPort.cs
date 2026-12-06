@@ -153,6 +153,9 @@ internal class InteractionPort
     /// <summary>KO3: the endpoint's id, generated when it has none.</summary>
     public virtual int EnsureFocusId(object endpoint) => TabOrder.NoId;
 
+    /// <summary>KO3: calls <paramref name="changed"/> when the view's handler (so its endpoint) changes, until disposed.</summary>
+    public virtual IDisposable WatchEndpoint(IView view, Action changed) => HandlerEvents.Subscribe(view, changed);
+
     public virtual int ReadNextFocus(object endpoint) => TabOrder.NoId;
 
     public virtual void WriteNextFocus(object endpoint, int id) { }
@@ -625,13 +628,39 @@ internal class InteractionPort
 
             public UIKit.UIContextMenuConfiguration? GetConfigurationForMenu(UIKit.UIContextMenuInteraction interaction, CoreGraphics.CGPoint location)
             {
-                // CX2: built from the live records at each presentation; nothing to show is no menu.
+                // CX2: built from the live records at each presentation; nothing to show is no menu (and UIKit may then
+                // offer the click to MAUI's pointer interaction itself).
                 if (Host?.Present() is not { } model) return null;
+#if MACCATALYST
+                ForwardSecondaryPress(interaction, location);
+#endif
                 _presentation = Host.PresentationBegan();
                 var menu = Materialize(model, string.Empty);
                 ContextMenuSeams.LastMenu = menu;
                 return UIKit.UIContextMenuConfiguration.Create(null, null, _ => menu);
             }
+
+#if MACCATALYST
+            /// <summary>
+            /// CX6: a right click is offered to one of the view's context-menu interactions. MAUI's
+            /// <c>FakeRightClickPointerInteraction</c> (a secondary-button pointer recognizer's) delivers the press only when
+            /// it is the one asked; when Reactor's is asked instead, it is asked here, first, so the press always happens
+            /// and before the menu. Not asked again if it already delivered this click's press.
+            /// </summary>
+            private void ForwardSecondaryPress(UIKit.UIContextMenuInteraction interaction, CoreGraphics.CGPoint location)
+            {
+                if (Host?.View is not View view || Interaction.SecondaryPressOpen(view) || interaction.View is not { } native) return;
+                foreach (var other in native.Interactions)
+                {
+                    if (other == interaction || other is not UIKit.UIContextMenuInteraction fake
+                        || other.GetType().Name != "FakeRightClickPointerInteraction"
+                        || fake.Delegate is not UIKit.UIContextMenuInteractionDelegate pointerDelegate) continue;
+                    pointerDelegate.GetConfigurationForMenu(fake, location);
+                    ContextMenuSeams.ForwardedPresses++;
+                    return;
+                }
+            }
+#endif
 
             [Foundation.Export("contextMenuInteraction:willEndForConfiguration:animator:")]
             public void WillEnd(UIKit.UIContextMenuInteraction interaction, UIKit.UIContextMenuConfiguration configuration, UIKit.IUIContextMenuInteractionAnimating? animator)

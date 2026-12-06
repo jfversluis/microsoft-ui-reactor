@@ -131,6 +131,21 @@ public sealed class DesktopTests : IDisposable
         Assert.False(menu.Retired);
     }
 
+    [Fact]
+    public void AContextMenuIconSource_IsIgnored_WithOneDiagnosticPerRun_AndAnIconFileIsShown()
+    {
+        var diagnostics = new List<string>();
+        ContextMenuModel.Diagnostic = diagnostics.Add;
+        var host = Host("controls").Render(VStack(Label("a").WithContextFlyout(MenuItems(MenuItem("Copy") with { Icon = "copy.png" }))));
+        var (_, menu) = Assert.Single(_port.Menus);
+        Assert.Equal("copy.png", menu.Present()!.Groups[0][0].Icon);
+        Assert.Empty(diagnostics); // positive control: an Icon file name says nothing
+        host.Render(VStack(Label("a").WithContextFlyout(MenuItems(MenuItem("Copy") with { IconSource = "copy.png" }))));
+        Assert.Null(menu.Present()!.Groups[0][0].Icon);
+        menu.Present();
+        Assert.Single(diagnostics);
+    }
+
     [Theory]
     [InlineData("controls")]
     [InlineData("direct")]

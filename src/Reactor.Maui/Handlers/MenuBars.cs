@@ -232,6 +232,12 @@ internal static class MenuBars
     /// <summary>MB8: whether any page has a live Reactor menu bar (an activation then requests one rebuild).</summary>
     internal static bool AnyLive => t_live is { Count: > 0 };
 
+    /// <summary>MB8: a scene became active; with a live Reactor menu bar, exactly one rebuild is requested (I15f).</summary>
+    internal static void SceneActivated(Action requestRebuild)
+    {
+        if (AnyLive) requestRebuild();
+    }
+
     /// <summary>Structural equality of two declarations (records hold arrays, which compare by reference).</summary>
     internal static bool Same(MenuBarItemData[]? a, MenuBarItemData[]? b)
     {

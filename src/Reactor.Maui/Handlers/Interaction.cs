@@ -55,6 +55,8 @@ internal static class Interaction
         public PinchGestureRecognizer? Pinch;
         public DragGestureRecognizer? Drag;
         public bool DragRemovalDeferred;
+        /// <summary>CX6: a secondary press delivered and not yet released (Mac Catalyst's right click).</summary>
+        public bool SecondaryPressOpen;
 
         /// <summary>DL's state (spec 906 §7.4.8), only on a drag source that has a touch watch or a context menu.</summary>
         public LiftState? Lift;
@@ -444,6 +446,9 @@ internal static class Interaction
         return state;
     }
 
+    /// <summary>CX6: whether this view's secondary press for the current click was already delivered.</summary>
+    internal static bool SecondaryPressOpen(View view) => StateOf(view) is { SecondaryPressOpen: true };
+
     private static ViewModifiers? LiveModifiers(State state, View view, out InteractionOwner? owner)
     {
         owner = InteractionOwner.Of(state.Node, view);
@@ -464,6 +469,7 @@ internal static class Interaction
         {
             case PointerKind.Pressed:
                 state.Press = owner;
+                state.SecondaryPressOpen = e.Button == ButtonsMask.Secondary;
                 break;
             case PointerKind.Entered:
                 state.Hover = owner;
@@ -474,6 +480,7 @@ internal static class Interaction
             case PointerKind.Released:
                 var press = state.Press;
                 state.Press = null;
+                state.SecondaryPressOpen = false;
                 if (press is { } started && started != owner) return;
                 break;
             case PointerKind.Exited:

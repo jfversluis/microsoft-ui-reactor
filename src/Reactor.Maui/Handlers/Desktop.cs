@@ -163,7 +163,11 @@ internal static class Desktop
     }
 
     // The tables are keyed by views, so tests on other threads never meet; only this thread's counters reset.
-    internal static void ResetForTests() => t_live = 0;
+    internal static void ResetForTests()
+    {
+        t_live = 0;
+        ContextMenuModel.ResetForTests();
+    }
 }
 
 /// <summary>
@@ -255,6 +259,7 @@ internal sealed record ContextMenuModel(IReadOnlyList<IReadOnlyList<ContextMenuE
                     current = [];
                     break;
                 case MenuFlyoutItemData data:
+                    if (data.IconSource is not null) IconSourceIgnored();
                     current.Add(new ContextMenuEntry(data.Text, data.Icon, data.IsEnabled, bind(data), null));
                     break;
                 case MenuFlyoutSubItemData sub:
@@ -264,6 +269,27 @@ internal sealed record ContextMenuModel(IReadOnlyList<IReadOnlyList<ContextMenuE
         }
         if (current.Count > 0) groups.Add(current);
         return new ContextMenuModel(groups);
+    }
+
+    [ThreadStatic] private static bool t_iconSourceReported;
+    [ThreadStatic] private static Action<string>? t_diagnostic;
+
+    internal static Action<string>? Diagnostic { get => t_diagnostic; set => t_diagnostic = value; }
+
+    internal static void ResetForTests()
+    {
+        t_iconSourceReported = false;
+        t_diagnostic = null;
+    }
+
+    /// <summary>K-5: a context menu shows <c>Icon</c> file names only; an <c>IconSource</c> is ignored, said once per app run.</summary>
+    private static void IconSourceIgnored()
+    {
+        if (t_iconSourceReported) return;
+        t_iconSourceReported = true;
+        const string message = "Reactor: a context-menu item's IconSource is ignored (menu bar only); use Icon with an image file name (spec 906 K-5).";
+        Trace.TraceWarning(message);
+        t_diagnostic?.Invoke(message);
     }
 }
 
@@ -277,6 +303,9 @@ internal static class ContextMenuSeams
 
     /// <summary>Apple: the last <c>UIMenu</c> built; Android: the last <c>PopupMenu</c> shown.</summary>
     internal static object? LastMenu { get => t_last; set => t_last = value; }
+
+    /// <summary>Mac Catalyst: the secondary presses CX6 delivered by asking MAUI's pointer interaction itself.</summary>
+    internal static int ForwardedPresses { get; set; }
 }
 
 /// <summary>A view's handler changes, for either registry (a Controls view's event, a direct view's).</summary>

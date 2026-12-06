@@ -149,6 +149,26 @@ public sealed class TabOrderTests : IDisposable
     }
 
     [Fact]
+    public void AnEndpointThatComesAfterTheRender_IsLinkedWhenItsHandlerComes_AndTheWatchesEndWithTheOrder()
+    {
+        // Android creates a page's handlers after the commit: the first recompute sees no endpoint for "b".
+        _port.Unmaterialized.Add("b");
+        var (host, page) = Show(E("a").TabIndex(2), E("b").TabIndex(1), E("c").TabIndex(3));
+        Assert.Equal(["a", "c"], Order(page));
+        Assert.Equal("a c a", Cycle("a", 2));
+        var b = page.GetVisualTreeDescendants().OfType<Microsoft.Maui.Controls.Entry>().Single(e => e.Text == "b");
+        _port.Unmaterialized.Remove("b");
+        _port.EndpointWatches[b]();
+        host.Scheduler.Drain();
+        Assert.Equal(["b", "a", "c"], Order(page));
+        Assert.Equal("b a c b", Cycle("b", 3));
+        // The last declaration goes: the order is released and nothing is watched any more.
+        Assert.NotEmpty(_port.EndpointWatches);
+        Render(host, E("a"), E("b"), E("c"));
+        Assert.Empty(_port.EndpointWatches);
+    }
+
+    [Fact]
     public void AChange_RelinksOnlyTheViewsWhoseNextChanged()
     {
         var names = Enumerable.Range(0, 20).Select(i => $"e{i:00}").ToArray();

@@ -116,10 +116,7 @@ internal static unsafe class MenuBarHost
         center.AddObserver(new Foundation.NSString("NSMenuDidEndTrackingNotification"), _ => MenuBars.TrackingEnded());
 #endif
         // MB8: a build without an active scene drops the page's menus and activation doesn't rebuild (I15f).
-        center.AddObserver(UIKit.UIScene.DidActivateNotification, _ =>
-        {
-            if (MenuBars.AnyLive) UIKit.UIMenuSystem.MainSystem.SetNeedsRebuild();
-        });
+        center.AddObserver(UIKit.UIScene.DidActivateNotification, _ => MenuBars.SceneActivated(static () => UIKit.UIMenuSystem.MainSystem.SetNeedsRebuild()));
     }
 }
 #endif

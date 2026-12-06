@@ -49,6 +49,13 @@ internal static class TabOrder
         public Dictionary<object, Entry> ByEndpoint = new(ReferenceEqualityComparer.Instance);
         /// <summary>KO3: Reactor's records of the natives whose link it owns, by native (never re-read).</summary>
         public Dictionary<object, LinkRecord> Links = new(ReferenceEqualityComparer.Instance);
+        /// <summary>The root that schedules this page's recomputes.</summary>
+        public ReactorRoot? Root;
+        /// <summary>
+        /// KO3: a view's endpoint appears or changes with its handler, which a render needn't accompany (Android creates
+        /// handlers after the commit): each possible endpoint's handler is watched while the page owns its order.
+        /// </summary>
+        public Dictionary<IView, IDisposable> Watches = new(ReferenceEqualityComparer.Instance);
         // KA3's transaction (Apple).
         public bool Echo;
         public long MoveGeneration;
@@ -61,7 +68,7 @@ internal static class TabOrder
     private static readonly ConditionalWeakTable<Page, PageOrder> Pages = new();
     private static readonly ConditionalWeakTable<IView, object> Ghosts = new();
     [ThreadStatic] private static List<PageOrder>? t_owned;
-    [ThreadStatic] private static List<IView>? t_pending;
+    [ThreadStatic] private static List<(IView View, ReactorRoot Root)>? t_pending;
     [ThreadStatic] private static bool t_scheduled;
     [ThreadStatic] private static int t_writes;
     [ThreadStatic] private static Action<string>? t_diagnostic;
@@ -96,7 +103,7 @@ internal static class TabOrder
     /// <summary>A view's declaration changed, or it became a ghost: its page is recomputed after the render.</summary>
     internal static void DeclarationChanged(Node node, IView view)
     {
-        (t_pending ??= []).Add(view);
+        (t_pending ??= []).Add((view, node.Root));
         Schedule(node.Root);
     }
 
@@ -107,7 +114,11 @@ internal static class TabOrder
     internal static void AfterCommit(ReactorRoot root)
     {
         if (t_owned is not { Count: > 0 } owned) return;
-        foreach (var order in owned) order.Dirty = true;
+        foreach (var order in owned)
+        {
+            order.Dirty = true;
+            order.Root ??= root;
+        }
         Schedule(root);
     }
 
@@ -125,10 +136,15 @@ internal static class TabOrder
         {
             var views = pending.ToArray();
             pending.Clear();
-            foreach (var view in views)
-                if (PageOf(view) is { } page) Pages.GetValue(page, static p => new PageOrder(p)).Dirty = true;
+            foreach (var (view, root) in views)
+                if (PageOf(view) is { } page)
+                {
+                    var order = Pages.GetValue(page, static p => new PageOrder(p));
+                    order.Dirty = true;
+                    order.Root ??= root;
+                }
             // Pages that just gained a declaration aren't in the owned list yet.
-            foreach (var view in views)
+            foreach (var (view, _) in views)
                 if (PageOf(view) is { } page && OrderOf(page) is { Dirty: true } order) Recompute(order);
         }
         if (t_owned is { Count: > 0 } owned)
@@ -165,14 +181,16 @@ internal static class TabOrder
         order.Dirty = false;
         var port = InteractionPort.Current;
         var all = new List<Entry>();
+        var watched = new List<IView>();
         var owned = false;
         var tree = 0;
-        Collect(order.Page, all, ref owned, ref tree, port, ghost: false);
+        Collect(order.Page, all, watched, ref owned, ref tree, port, ghost: false);
         if (!owned)
         {
             if (order.Owned) FinalRelease(order);
             return;
         }
+        Watch(order, watched, port);
         if (!order.Owned)
         {
             order.Owned = true;
@@ -195,20 +213,40 @@ internal static class TabOrder
         if (port.WritesForwardLinks) WriteLinks(order, port);
     }
 
-    private static void Collect(IVisualTreeElement element, List<Entry> all, ref bool owned, ref int tree, InteractionPort port, bool ghost)
+    private static void Collect(IVisualTreeElement element, List<Entry> all, List<IView> watched, ref bool owned, ref int tree, InteractionPort port, bool ghost)
     {
         if (element is IView view && element is not Page)
         {
             ghost |= Ghosts.TryGetValue(view, out _);
             var state = ghost ? null : Desktop.StateOf(view);
             if (state is { TabIndex: not null } or { IsTabStop: not null }) owned = true;
-            if (port.FocusEndpoint(view) is { } endpoint && !all.Exists(e => ReferenceEquals(e.Endpoint, endpoint)))
+            var endpoint = port.FocusEndpoint(view);
+            // A view without a handler yet may become an endpoint when it gets one.
+            if (endpoint is not null || view.Handler is null) watched.Add(view);
+            if (endpoint is not null && !all.Exists(e => ReferenceEquals(e.Endpoint, endpoint)))
             {
                 var included = !ghost && state?.IsTabStop != false && view.Visibility == Visibility.Visible && view.IsEnabled;
                 all.Add(new Entry(view, endpoint, tree++, included, state?.TabIndex));
             }
         }
-        foreach (var child in element.GetVisualChildren()) Collect(child, all, ref owned, ref tree, port, ghost);
+        foreach (var child in element.GetVisualChildren()) Collect(child, all, watched, ref owned, ref tree, port, ghost);
+    }
+
+    /// <summary>The page's possible endpoints are watched for a handler change (a new or replaced endpoint); others aren't.</summary>
+    private static void Watch(PageOrder order, List<IView> watched, InteractionPort port)
+    {
+        var keep = new HashSet<IView>(watched, ReferenceEqualityComparer.Instance);
+        foreach (var view in order.Watches.Keys.ToArray())
+            if (!keep.Contains(view) && order.Watches.Remove(view, out var stale)) stale.Dispose();
+        foreach (var view in watched)
+            if (!order.Watches.ContainsKey(view)) order.Watches[view] = port.WatchEndpoint(view, () => EndpointChanged(order));
+    }
+
+    private static void EndpointChanged(PageOrder order)
+    {
+        if (!order.Owned || order.Root is not { } root) return;
+        order.Dirty = true;
+        Schedule(root);
     }
 
     // ── Android: the cycle's links (KO3–KO6) ────────────────────────────────
@@ -248,6 +286,8 @@ internal static class TabOrder
     {
         order.Owned = false;
         t_owned?.Remove(order);
+        foreach (var watch in order.Watches.Values) watch.Dispose();
+        order.Watches.Clear();
         foreach (var endpoint in order.Links.Keys.ToArray()) Restore(order, endpoint);
         order.Candidates = [];
         order.All = [];

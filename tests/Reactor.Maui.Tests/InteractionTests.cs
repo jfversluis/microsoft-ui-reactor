@@ -150,7 +150,26 @@ internal sealed class RecordingInteractionPort : InteractionPort
         if (Endpoints.TryGetValue(view, out var endpoint)) return endpoint;
         if (view is not (Microsoft.Maui.Controls.Entry or IEntry)) return null;
         var name = view is Microsoft.Maui.Controls.Entry entry ? entry.Text : (view as IText)?.Text ?? "?";
+        // A view whose handler hasn't come yet (Android creates them after the commit) has no endpoint.
+        if (Unmaterialized.Contains(name)) return null;
         return Endpoints[view] = new FakeEndpoint(name);
+    }
+
+    /// <summary>Entries (by text) without an endpoint yet.</summary>
+    public HashSet<string> Unmaterialized { get; } = [];
+
+    /// <summary>KO3's endpoint watches, by view: invoking one is the view's handler changing.</summary>
+    public Dictionary<IView, Action> EndpointWatches { get; } = new(ReferenceEqualityComparer.Instance);
+
+    public override IDisposable WatchEndpoint(IView view, Action changed)
+    {
+        EndpointWatches[view] = changed;
+        return new Unwatch(() => EndpointWatches.Remove(view));
+    }
+
+    private sealed class Unwatch(Action dispose) : IDisposable
+    {
+        public void Dispose() => dispose();
     }
 
     public override bool WritesForwardLinks => Links;
