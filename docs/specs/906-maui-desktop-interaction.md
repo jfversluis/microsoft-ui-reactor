@@ -9,10 +9,13 @@ gated head is `cb43959d`.
 4e adds no look property and shares none of 071's machinery except its interaction rules (bridges, eligibility, ghosts,
 RTL, inclusion), which this spec cites. Its structure follows spec 905 §4.
 
-**Status: 4e-1 built and reviewed (§3.8, as built; PR #25's review fixed in §3.8.9); 4e-2 designed, not built.**
+**Status: 4e-1 built and reviewed (§3.8, as built; PR #25's review fixed in §3.8.9); 4e-2 designed (§7, revision 2),
+not built; one 4e-1 erratum found by 4e-2's characterization (§7.4.8, escalated).**
 History: characterized on four devices (§2); revision 0 (`ec42a2ff`) reviewed by both families (Claude and gpt-6.1-sol,
 both "revise"), whose decisions R1–R11 are applied below; revision 1 confirmed and implemented (§3.8). 4e-2's open design
-(R7–R11) is the **§7 addendum, revision 1** (characterization I13–I17 and the complete design), for the two-family design review before any 4e-2 code; 4e-1 depends on nothing in §4 or §7.
+(R7–R11) is the **§7 addendum**: revision 1 (`05058721`, characterization I13–I17) was reviewed by both families;
+**revision 2** answers its blockers B1–B7 with characterization I18–I21 (§7.0), for the confirmation round before any
+4e-2 code. 4e-1 depends on nothing in §4 or §7 except the erratum DL (§7.4.8).
 
 | Decision | Topic | Where |
 |---|---|---|
@@ -23,10 +26,10 @@ both "revise"), whose decisions R1–R11 are applied below; revision 1 confirmed
 | R5 (E) | Drag negotiation and terminal state: the default before callbacks, proposed versus committed, per-session identity, every terminal path clears | DD2–DD4, DD7; §3.6 |
 | R6 (F) | Pinch: the cumulative normalization kept; gates for a scale change mid-pinch, cancel and restart, handler replacement, nested scrolling | PI2–PI6; §3.7 |
 | — | 4e-1's integration matrix (native outcomes); the linked-source consumer per renderer; manual evidence labelled PENDING-MANUAL; the context-flyout combinations moved to 4e-2 | §3.3.7; §3.1; §3.7 |
-| R7 (G) | Apple Tab order: no priority Tab commands; characterize UIKit's focus system first, else a documented 🟡 no-op | §7.4.5 (KA), I13 |
-| R8 (H) | Android Tab order: no excluded-view edges into the cycle; direction-aware departure; deterministic ⇧Tab and no-hang gates | §7.4.6 (KO), I14 |
-| R9 (I) | MenuBar: materialization and invalidation for every native rebuild lifecycle; effective enabling; retired callbacks; a performance gate | §7.4.2 (MB), §7.7, I15 |
-| R10 (J) | iOS context menus: per-presentation rematerialization, a strongly held delegate, epoch-bound actions, reserved submenu titles | §7.4.1 (CX), I16, I17 |
+| R7 (G) | Apple Tab order: no priority Tab commands; characterize UIKit's focus system first, else a documented 🟡 no-op | §7.4.5 (KA: Mac Catalyst; iPadOS 🟡), I13, I19 |
+| R8 (H) | Android Tab order: no excluded-view edges into the cycle; direction-aware departure; deterministic ⇧Tab and no-hang gates | §7.4.6 (KO), I14, I20 |
+| R9 (I) | MenuBar: materialization and invalidation for every native rebuild lifecycle; effective enabling; retired callbacks; a performance gate | §7.4.2 (MB: Reactor's own commands, verified at dispatch), §7.7, I15, I18 |
+| R10 (J) | iOS context menus: per-presentation rematerialization, a strongly held delegate, epoch-bound actions, reserved submenu titles | §7.4.1 (CX), I16, I17, I20, I21 |
 | R11 (K) | The tooltip mutant: a stale tip, or `IsSet` checked headless | §7.6 |
 
 **How claims are marked.** A claim about device behaviour is marked **⟨In⟩**, the §2 row that settles it. Code is cited
@@ -1478,7 +1481,7 @@ no retry logged. Android full: 363, 336 passed, 27 skipped, 0 failed.
 ```csharp
 // Records under WinUI's full names (Element.cs 2945–2986, 6101; spec 901 §13.1), with MAUI's types. Slot values.
 namespace Microsoft.UI.Reactor.Core;
-public record MenuBarItemData(string Title, MenuFlyoutItemBase[] Items) { public bool IsEnabled { get; init; } = true; }
+public record MenuBarItemData(string Title, MenuFlyoutItemBase[] Items);              // no IsEnabled: WinUI's has none (§7.3, B7)
 public abstract record MenuFlyoutItemBase;
 public record MenuFlyoutItemData(string Text, Action? OnClick = null, string? Icon = null) : MenuFlyoutItemBase
 {
@@ -1785,23 +1788,47 @@ Decisions 1–3, 6, 8 and 11 stood in the review of revision 0. The rest are dec
 4e-2's open questions (the menu bar after activation and under Shell, Android context menus, Tab order under RTL, the
 excluded views' departure) are closed or reopened in §7.9.
 
-## 7. 4e-2 design addendum (revision 1, for the design review)
+## 7. 4e-2 design addendum (revision 2, for the confirmation round)
 
-Revision 0 of this addendum recorded R7–R11's **direction**. This revision is the complete 4e-2 design, built on new
-characterization rows I13–I17 (§7.1). It governs §4 wherever they differ. §4's API (§4.2) stands except where §7.3 says
-otherwise; §4.3's rules are replaced by §7.4's (the IDs are new: CX, MB, AC, TT, KO, KA). 4e-1 depends on none of it,
-and no 4e-2 code exists until the two-family review approves this section.
+Revision 0 of this addendum recorded R7–R11's **direction**; revision 1 (`05058721`) was the complete 4e-2 design, built
+on characterization rows I13–I17. Both families reviewed it: they accepted K-2, K-4, K-5 and Q-A to Q-D, and raised
+blockers B1–B7 and five non-blocking items. **This revision answers them** (§7.0), with new characterization rows
+I18–I21 (§7.1). It governs §4 wherever they differ. §4's API (§4.2) stands except where §7.3 says otherwise; §4.3's rules
+are replaced by §7.4's (the IDs are new: CX, MB, AC, TT, KA, KO). No 4e-2 code exists until the confirmation round
+approves this section.
 
-### 7.1 Characterization (I13–I17)
+**One finding reaches back into 4e-1 (§7.4.8, DL; escalation E-1 in §7.8).** On Apple, a long press on a Reactor drag
+source that never becomes a drag (released without movement, or taken by a context menu) leaks the drag session and the
+source's lease, and S1 then refuses every later drag from that source ⟨I21⟩. It needs no 4e-2 feature to happen.
 
-On-demand fixtures in `tests/Reactor.Maui.DeviceTests/DesktopCharacterization.Menus.cs`, run on Mac Catalyst 26.7
-(arm64), the iPad "Reactor iPad" 222A93E8 (iPadOS 27.2, `mobile: keys` through XCUITest), the iPhone 18 Pro FBB64EA5
-(iOS 27.0) and Android emulator-5560 (API 37, `adb` keys and taps). Prototypes are labelled; none is product code. Each
-fixture asserts only that its instrument works (a positive control) and logs what it measured; the runs' TAP is in
-`~/.cache/devruns/4e2/` (`*-c2*`, `*-c3*`).
+### 7.0 Changelog (revision 1 → revision 2)
 
-**Instruments, and where they failed.** Three first runs were confounded and redone with the fixture fixed; the
-confounds are worth knowing for 4e-2's gates:
+| Item | Revision 2 | Sections | Evidence |
+|---|---|---|---|
+| **B1** MenuBar command aliasing | Reactor's menu-bar items carry **Reactor's own native commands**: Reactor's selector, a never-reused token in the property list, created by Reactor's handler, so MAUI's index is never consulted. The selector is hosted on the app delegate's class (a method added at start-up, `class_addMethod`; nothing replaced) and verifies the token against the live build before it runs anything, upstream of MAUI. MB7 kept as UX only (an open menu over a replacement), with the action/tracking-end order designed for both orders | §7.4.2 MB2–MB7; K-9 | **I18**: MAUI's retained commands execute the new build's item at their index (iPad, after a replacement *and* after navigation); Reactor-owned tokens of a retired build identified on every host; MAUI's selector with a token is inert; a real ⌘-key with nothing focused reaches the added method |
+| **B2** Android tap vs long press | Driver input serialized and acknowledged (`REACTOR-SEQ`, an ack file per step), callbacks correlated by touch down-time. CX9 redesigned on **MAUI's `LongPressGestureRecognizer`**: MAUI's shared detector suppresses the same touch's tap natively; Reactor adds no tap suppression (rev 1's rule and Q-C withdrawn). Context click by the native `ContextClick` listener. A native `LongClick` subscription never fires (MAUI's detector takes the touch) | §7.4.1 CX9; K-8 | **I20** a, b, d |
+| **B3** Focus-heading provenance | The full transaction (KA3): an echo flag around Reactor's own `becomeFirstResponder`; a pending move refuses every non-echo ask (UIKit re-asks a refused `Next` up to three times, then retries with `First`/`Last`); First/Last acted on only as a Tab wrap from a page endpoint; a posted move is generation-bound, dropped when the page isn't current, recomputed when its target stopped being a candidate. Proven on a **real MAUI page host** (Reactor's `PageViewController` and `ContentView` subclasses). Programmatic focus, navigation and restoration ask nothing. RTL logical. KA ships on Mac Catalyst; **iPadOS (no focus system) is a 🟡 no-op** on positive evidence | §7.4.5 KA2–KA4; K-10 | **I19** |
+| **B4** KO3/KO4 conflict | No per-view key listeners: **one page-level key dispatcher** (Reactor's page host's `DispatchKeyEvent`) handles Tab/⇧Tab from excluded views, so MAUI's re-subscribed `KeyPress` (which sets `Handled = false`) is never composed with. Link ownership separated: while the page owns an order, every view's forward link is Reactor's (candidates in the cycle, excluded views neutralized to `NoId`), originals recorded and restored only on final release. Transitions defined | §7.4.6 KO2–KO4; K-11 | **I20** e–h |
+| **B5** Focus endpoint vs wrapper | Interaction anchors (outer native) and focus endpoints (the first-responder or focusable descendant) are distinct; endpoints are re-resolved at every decision and move, never cached across a handler or wrapper change | §7.4.5 KA4, §7.4.6 KO8, §7.4.7 | **I19** (a shadow added live: `WrapperView` > `MauiTextField`), **I20** h (`WrapperView` id −1, inner `EditText` keeps id and next) |
+| **B6** Unfalsifiable device mutants | CX3/CX4's device mutant invokes a **retained native `UIAction`** (`performWithSender:target:`) with no menu shown; KA's "act on every heading" mutant is caught by **real non-Tab focus changes** (MAUI `Focus`, `becomeFirstResponder`, push/pop) that must reach `did` unchanged | §7.6 | **I21** (the retained action runs its handler after the view's removal), **I19** (programmatic and navigation updates ask nothing) |
+| **B7** Sub-item enabling | **Withdrawn**: WinUI's records have no `IsEnabled` on `MenuFlyoutSubItemData` or `MenuBarItemData` (`src/Reactor/Core/Element.cs`); §4.2's `MenuBarItemData.IsEnabled` is removed. Enabling is item-level | §7.3, §7.4.1 CX5, §7.4.2 MB5 | WinUI parity |
+| Context menu + drag | Terminal and lease asserted after every case; the result is DL (a 4e-1 erratum, escalated) | §7.4.1 CX7, §7.4.8 | **I21** |
+| Perf | Measurement boundaries pinned; an independent in-process comparator for every gated number | §7.7 | — |
+| K-4 | The divergence from WinUI's live dispatch documented | §7.8 | — |
+| K-5 | Restated as a scope limitation | §7.8 | — |
+| K-7 | A "no-op" needs positive native evidence, never an inactive app or a failed instrument | §7.8 | — |
+
+### 7.1 Characterization (I13–I21)
+
+On-demand fixtures in `tests/Reactor.Maui.DeviceTests/DesktopCharacterization.Menus.cs` (I13–I17) and
+`DesktopCharacterization.Rev2.cs` (I18–I21; prototypes in `CharacterizationProbes.cs`), run on Mac Catalyst 26.7
+(arm64), the iPad "Reactor iPad" 222A93E8 (iPadOS 27.2, `mobile: keys` and touches through XCUITest), the iPhone 18 Pro
+FBB64EA5 (iOS 27.0) and Android emulator-5560 (API 37, `adb` keys and taps). Prototypes are labelled; none is product
+code. Each fixture asserts only that its instrument works (a positive control) and logs what it measured; the runs' TAP
+is in `~/.cache/devruns/4e2/` (`*-c2*` to `*-c8*`).
+
+**Instruments, and where they failed.** Several runs were confounded and redone with the fixture fixed; the confounds
+are worth knowing for 4e-2's gates:
 
 - A page whose flow direction was set back to inherit kept its descendants mirrored on Apple (spec 905 A1), which
   confounded every Apple focus case run after an RTL one: each section now mounts a fresh page.
@@ -1815,8 +1842,27 @@ confounds are worth knowing for 4e-2's gates:
   `simctl`) buttons and switches became focusable but no XCUITest key had any effect, not even an editor's Tab; on the
   Mac, the shared machine's system "keyboard navigation" setting wasn't changed, and the app-domain default had no
   effect. **FKA on is PENDING-MANUAL.** VoiceOver has no driver on the simulators: **PENDING-MANUAL**.
-- On the Mac the app must be active for keys and `BuildMenu`'s own path: one run (c3) never became active (the shared
-  machine's screen), and its key cases are void (they didn't fire even for the positive control).
+- On the Mac the app must be active for keys and `BuildMenu`'s own path. Runs c3 and c4–c8 never became active (the
+  shared machine's screen), so the Mac's I18 is **void** (skipped, not measured); I19's keys reach the Mac's window
+  directly and ran.
+- **Android input was asynchronous** in c2–c3 (`run.sh` started `adb input` and returned): `and-c3`'s `Tapped, Tapped,
+  LongClick` mixed two touches. From c4 every driver step is **serialized and acknowledged**: the app logs
+  `REACTOR-SEQ <id> <op> <args>`, `run.sh` runs the input synchronously and appends `<id>` to the app's
+  `files/reactor-acks`, which the app polls before it reads any callback; each callback is tagged with its touch's
+  down-time (`d1`, `d2`, …). ⇧Tab is an acknowledged `input keycombination 59 61`; c4's in-process ⇧Tab (a dispatched
+  `KeyEvent` with shift meta) moved nothing and is void.
+- A touch on an `Entry` that carries MAUI's tap recognizer doesn't focus it (MAUI takes the touch): I20's departure
+  cases focus the excluded view by code.
+- I19's first "between the refusal and the move" cases (c5) started where UIKit's proposal already matched the order, so
+  their hooks never ran and leaked into a later case; c6 starts them where UIKit is refused, and logs that the hook ran.
+- I18's `UIApplication.SendAction` with no first responder reaches nobody (`sent False`): sends are made from a focused
+  field; real keys are the oracle for "nothing focused".
+- c7's disabled probe item used ⌘U; that build's menu had **no Reactor menu at all** (⌘U is the system Underline
+  command) and the fixture stopped: c8 uses ⌘Y. See I18e.
+- Android c5 logged one `SIGABRT` at the app's exit, after the TAP plan completed; c6 (the same fixture) didn't. Not
+  attributed; watched in the gate's Android runs.
+
+**Revision 1's rows (I13–I17).**
 
 | Row | Measure | Mac Catalyst | iPad | iPhone | Android |
 |---|---|---|---|---|---|
@@ -1869,27 +1915,101 @@ confounds are worth knowing for 4e-2's gates:
    doesn't rebuild ⟨I15f⟩; a retired command **aliases** to the new item at its index ⟨I15c⟩; MAUI disables through the
    immediate parent only ⟨I15d⟩; rebuilds coalesce, and one costs ≈15 ms for 208 items ⟨I15h⟩.
 
+I17b and I17c measured revision 1's native-`LongClick` prototype with the asynchronous driver; I20 (acknowledged input)
+supersedes them: a native `LongClick` never fires beside MAUI's gestures, and MAUI's own long press suppresses the same
+touch's tap.
+
+**Revision 2's rows (I18–I21).**
+
+| Row | Measure | Mac Catalyst | iPad | iPhone | Android |
+|---|---|---|---|---|---|
+| **I18a** MAUI's own commands, retained and executed natively (B1's oracle) | build 1's `UICommand`s kept by the fixture; a replacement build 2, then navigation to a page with build 3; each retained command sent through the responder chain (`UIApplication.SendAction(cmd.Action, null, cmd, null)`) from a focused field | void (the app never became active, c4–c8) | **aliased**: `Maui A1` ran `Maui A2` after the replacement and `Maui A3` after navigation; `Maui B1` likewise (MAUI resolves the property list's index against its index, which restarts per build) | no menu bar | none |
+| **I18b** Reactor-owned identity on a prototype item | a `MenuFlyoutItem` subclass whose handler (a `MenuFlyoutItemHandler` subclass registered through the builder) creates the native command itself: a selector of the prototype's and the token `rx:<build>:<item>` in the property list; MAUI's base `CreatePlatformElement` isn't called | void | built into MAUI's menu like MAUI's own items; current tokens arrive with their build; **every retained build-1 token arrives as build 1's** after the replacement and after navigation, so a check against the live build rejects it, on every host below | — | — |
+| **I18c** Hosts for the prototype's selector | the app delegate (an `[Export]`, a stand-in a library can't add); a method added at run time to the app delegate's class (`class_addMethod`, an `UnmanagedCallersOnly` implementation); a view inside the page; MAUI's own selector with a token | void | from a focused field all three hosts receive; **with nothing focused, real ⌘J (the export) and ⌘L (the added method) arrive**; the page view is asked only while its descendant is first responder; MAUI's selector with a token runs **nothing** (MAUI's `Int32.TryParse` fails, `MenuFlyoutItemHandler.iOS.cs:51–56`) | — | — |
+| **I18d** A handler-based `UIAction` in the menu bar | the prototype item as a `UIAction` whose closure carries its token; a retired one and the current one performed natively (`performWithSender:target:`) | void | both run their own closure: the retired one's token is identified as retired; no key equivalent is possible on a `UIAction` | — | — |
+| **I18e** A command created disabled, nothing validating it | ⌘Y on a prototype command created with `UIMenuElementAttributes.Disabled` on the added-method host; then ⌘L again (positive control) | void | **the key still fired**: ⌘Y reached the host with the disabled command's token (and ⌘L after it): the attribute alone doesn't disable a command's key when its action has a target | — | — |
+| **I19a** Reactor's focus environment on a real MAUI page | `PageHandler.ViewController` set to a `PageViewController` subclass whose `CreatePlatformView` returns a `ContentView` subclass overriding `ShouldUpdateFocus`/`DidUpdateFocus`; the transaction of §7.4.5 KA3 as the prototype | the host is attached and **asked on every Tab** (`Next`/`Previous`; a wrap as `First`/`Last`); after a refusal UIKit **re-asks** the same `Next` up to 3 times, then retries with `First`/`Last` (also asked for an internal `UIFocusItemWrapper`) within the same key; the order e4 ws e3 e1 cycled both ways, the wrap included | the host attached; no focus system (`UIFocusSystem` null at every key); **most Tabs asked, not all**: c5 3 of 9 moves weren't asked (e3 → e4, e3 → e2, e1 → editor), c6 1 of 10 (⇧Tab e4 → e3); the unasked moves follow UIKit's order | no keyboard | §I20 |
+| **I19b** Programmatic focus, navigation, restoration | MAUI `Focus()`/`Unfocus()`, `becomeFirstResponder`, `resignFirstResponder`, a page pushed and popped | **nothing asked** (`did` only); after the pop nothing is focused (no restoration) | the same | — | — |
+| **I19c** The target removed between the refusal and the move | Tab from ws (UIKit proposes the editor; refused; the move targets e3), e3 removed before the posted move runs | the move recomputes from the same origin: **e1** | the same | — | — |
+| **I19d** A page change between them | a page pushed before the posted move runs | **dropped** (the page isn't current) | the same | — | — |
+| **I19e** A wrapper added live (B5) | a `Shadow` set on ws and e3 while the order is live | ws becomes `WrapperView` > `MauiTextField`; the endpoint (the field) keeps first responder; Tab ×5 cycles correctly over the inner fields | the same | — | — |
+| **I19f** RTL | a fresh RTL page with the same order | UIKit proposes the physical neighbour (e4 → e3), refused; the order is followed logically | the same | — | — |
+| **I20a** Tap + MAUI's `LongPressGestureRecognizer` (popup on `LongPressed`) | acknowledged hold (no keys), later tap, hold then `DPAD_DOWN ENTER`, `performContextClick`, an in-process secondary-button click | — | — | — | hold: `LongPressed` and the popup, **no `Tapped`** for that touch (d1); a later tap: `Tapped` only (d2); keys: item `A Copy` ran (d3); `performContextClick`: the native `ContextClick` listener fired; the in-process secondary click gave `Tapped ×2` (a synthetic event isn't a context click: instrument) |
+| **I20b** Tap + a native `LongClick` subscription (rev 1's CX9) | the same | — | — | — | hold: **`Tapped` only, no `LongClick`** (MAUI's detector consumes the touch); keys after the hold reached the other view |
+| **I20c** Drag source + MAUI's long press | the same | — | — | — | hold: **`DragStarting`, `LongPressed`, the popup, then `DropCompleted`** (both fire; the drag ends at the release); a later tap: nothing; keys ran `D Copy` |
+| **I20d** Reactor's page key dispatcher (prototype: a `ContentViewGroup` subclass overriding `DispatchKeyEvent`, from a `PageHandler` subclass) | attached; the cycle with the dispatcher installed | — | — | — | attached; the cycle e4 → e2 → e1 → w5 → e4 and ⇧Tab back, unaffected |
+| **I20e** Departure from an excluded view (e3, MAUI's tap on it), focused by code | no Reactor handling; a view key listener added after MAUI's; after MAUI re-subscribes its `KeyPress`; the page dispatcher | — | — | — | none: Tab → e4 (geometric); listener: Tab → e2, ⇧Tab → e4 (one change each); **after MAUI re-subscribed: Tab → e1 with two focus changes** (the listener moved to e2, MAUI's handler set `Handled = false`, the platform moved again); **dispatcher: Tab → e2, ⇧Tab → e4, one change each**, MAUI's `KeyPress` still subscribed; it consumed exactly `[Tab, ⇧Tab]` |
+| **I20f** A non-default original link (e3 → e1, inside the cycle) | ⇧Tab ×2 from w5 with e3's link as is, then neutralized; then restored | — | — | — | ⇧Tab w5 → e1 → e2 **in both** (here the extra predecessor didn't misroute); the restored link read back as e1 |
+| **I20g** A wrapper added live (B5) | a `Shadow` on w5 | — | — | — | the outer becomes `WrapperView` (id −1); the inner `EditText` keeps its id (#5) and its next; e1's next still names #5; Tab ×4 cycles over the inner natives; a touch focuses the inner |
+| **I21a** A hold without movement on a Reactor drag source, **no menu** (control) | `.OnDragStart` on a label; a 1.5 s hold, released; a test-only trace of the drag side (optional delegate selectors added to MAUI's delegate class for the trace only; its `willEnd`/`didEnd` wrapped to log then call MAUI's) | — | `DragStarting`, `willAnimateLift`, then the touch **ends**, the lift completes at **`Start`** (cancelled), **no `willEnd`, no `didEnd`**: the session stays, the lease held, 11 s later still | the same | §I20c |
+| **I21b–d** The same with a Reactor-style context menu (prototype `UIContextMenuInteraction`) | the menu dismissed programmatically; by a real tap outside; its item chosen | — | the menu shown, `DragStarting`, the touch **cancelled** (by the menu), the lift at `Start`, no end: session and lease leaked in all three | the same | — |
+| **I21e** A long-press drag with the menu shown first | press 1.2 s, move to a Reactor target | — | the touch cancelled, `sessionWillBegin`, the lift at **`End`**, the menu ended, **dropped**, `onEnd Move`, `willEnd`/`didEnd`; session and lease released | the menu took the touch (the release landed on its row: `Menu Copy` ran); no drag; leaked as I21b | — |
+| **I21f** The same without a menu (positive control) | — | — | the touch **cancelled**, `sessionWillBegin`, lift at `End`, dropped, `onEnd`, released | the same | — |
+| **I21g** Candidate "the drag never began" signals | at each moment: the 4e-1 window observer's accepted sessions (V4), the source's touch (a passive recognizer), the native drag session Reactor holds (4e-1's `NativeIdentity`): its items and `locationInView(window)` | — | the observer had accepted **nothing** at any moment, even after a real drag began (I21f): no begin evidence; the touch: **ended** only when no drag began and no menu took it (I21a), **cancelled** both when a drag began (I21e, f) and when the menu took it (I21b–d); the native session: 1 item throughout; its location is the touch's while the lift runs, **(0, 0) once a lift completed at `Start`** (I21a–d, at the menu's `willEnd` too) and **the drag's real position at the menu's `willEnd` when the drag began** (I21e: 256, 190) | — (c4–c7: the same touch and observer results; the location sampled on the iPad only, c8) | — |
+| **I21h** A retained `UIAction` invoked after its view's removal, no menu shown (B6) | `performWithSender:target:` on the presentation's action, the view removed and the epoch advanced | — | **the handler ran** (reported stale by the prototype's epoch check) | the same | — |
+
+**What they establish** (revision 1's 1–5, then revision 2's):
+
+1. **Apple's Tab order can be owned natively without consuming Tab** ⟨I13d, I19a⟩: an ancestor focus environment is
+   asked about Tabs and can redirect by `becomeFirstResponder`. UIKit's own knobs express no order ⟨I13b⟩; a text view
+   keeps Tab ⟨I13e⟩. A redirect to a view that can't take focus strands focus ⟨I13d iPad⟩.
+2. **The platforms disagree on RTL**: UIKit's own order is physical ⟨I13c, I19f⟩; Android's is mirrored ⟨I14d⟩.
+3. **Android's ⇧Tab follows forward next-focus ids backwards** ⟨I14b⟩; the hang needs a focused view with no next
+   ⟨I14e, §2 I9⟩.
+4. **MAUI has no context-menu path on iOS, iPadOS or Android** ⟨I16a, I17⟩, and its Mac path crashes on a submenu
+   titled like a built-in menu or a number ⟨I16a⟩. Reactor's own `UIContextMenuInteraction` works on all three Apple
+   platforms, rematerialized per presentation ⟨I16b–d⟩. **A presented or retained action outlives its view and runs**
+   ⟨I16g, I21h⟩: the epoch check is the safety, not dismissal.
+5. **The menu bar keeps unchanged objects across rebuilds** ⟨I15a⟩; fresh objects always rebuild ⟨I15b⟩; MAUI follows
+   navigation and Shell ⟨I15e⟩; an inactive build drops the menus ⟨I15f⟩; rebuilds coalesce ⟨I15h⟩.
+6. **MAUI's command identity is an index that restarts per build**, so any retained native command runs whatever item
+   now has its index, after a replacement **and after navigation** ⟨I15c, I18a⟩. **A command Reactor creates carries an
+   identity MAUI never reads**, which reaches a Reactor-owned host on every dispatch path, keys with nothing focused
+   included ⟨I18b, c⟩: the identity can be checked upstream of MAUI.
+7. **On a real MAUI page Reactor can host the focus environment** ⟨I19a⟩ through public, overridable MAUI types. Only Tab
+   and UIKit's own retries ask; programmatic focus, navigation and restoration never do ⟨I19b⟩. **On the iPad (no focus
+   system) the ask is skipped for some Tabs** ⟨I19a⟩: an order there would apply to some keys and not others.
+8. **On Android, MAUI's long press composes with its tap natively** (one detector; the same touch's tap is suppressed)
+   ⟨I20a⟩; a native `LongClick` never fires beside MAUI's gestures ⟨I20b⟩; a drag source and a long press both fire
+   ⟨I20c⟩.
+9. **A view-level key listener can't compose with MAUI's** `KeyPress` once MAUI re-subscribes it (a double move); a
+   page-level dispatcher sees the key first and composes with nothing ⟨I20e⟩.
+10. **Endpoints differ from anchors**: a wrapper (shadow, clip) is inserted around the control live; the focusable
+    native is the inner one on both platforms ⟨I19e, I20g⟩.
+11. **On Apple a lift that never becomes a drag reports no end** ⟨I21a–d⟩, menu or not; MAUI raises `DragStarting` at the
+    lift and only `willEnd` raises its completion, so 4e-1's session and lease leak (§7.4.8). The lift animator's
+    completion position separates "never began" from "began" in every case but is a delegate method of MAUI's delegate;
+    Reactor-owned reads separate them too: the touch **ended** without a menu, and with a Reactor menu the native
+    session's location at the menu's `willEnd` ⟨I21g⟩.
+
 ### 7.2 What changes from revision 0
 
-| Revision 0 (§4) | Revision 1 | Evidence |
+| Revision 0 (§4) | Revision 2 | Evidence |
 |---|---|---|
-| CM1, CM3: MAUI's `FlyoutBase.ContextFlyout` on the Mac; on iOS "MAUI's `UIMenu`" from the `MenuFlyout` handler | **Reactor builds every Apple context menu itself** (its own interaction, its own `UIMenu`), the Mac included; no `MenuFlyout` is created on Apple | I16a (no iOS handler; the Mac's crash), I16b–e |
-| CM3: Android not supported | **A `PopupMenu` on long click and context click** (decision K-1) | I17 |
+| CM1, CM3: MAUI's `FlyoutBase.ContextFlyout` on the Mac; on iOS "MAUI's `UIMenu`" from the `MenuFlyout` handler | **Reactor builds every Apple context menu itself** (its own interaction, its own `UIMenu`), the Mac included | I16a, I16b–e |
+| CM3: Android not supported | **A `PopupMenu` on MAUI's long press and the native context click** (K-1, K-8) | I17, I20a–c |
 | CM5: no secondary pointer mask beside a flyout | **Withdrawn**: with Reactor's interaction the secondary press and the menu both happen (WinUI's order) | I16e |
-| KN5 (withdrawn in §7.1 of revision 0) | **A focus environment of Reactor's own on the page** (KA1–KA7): native integration, no key commands, Tab never consumed | I13d |
-| KN3–KN4 (Android) | **The cycle over included views only; a key listener on excluded views** (KO1–KO7) | I14b, I14c, I14e |
-| MB2 "fresh objects on change", MB5 "no workaround" | the same replacement rule, plus **a rebuild requested on activation**, **effective enabling written to every item**, and **replacement deferred while a menu is tracking** (MB3, MB6, MB7) | I15a–f |
+| KN5 (withdrawn in §7.1 of revision 0) | **A focus environment of Reactor's own on the page** on Mac Catalyst (KA); iPadOS 🟡 | I13d, I19 |
+| KN3–KN4 (Android) | **The cycle over included views; excluded views neutralized; a page-level key dispatcher** (KO) | I14, I20d–g |
+| MB2 "fresh objects on change", MB5 "no workaround" | **Reactor's own native commands, verified at dispatch** (MB2–MB4); replacement for every change; activation rebuild; a hold while tracking (UX) | I15, I18 |
+| MB "enabled state in place", `MenuBarItemData.IsEnabled` | **Item-level enabling, baked into Reactor's command; a change replaces** (WinUI's records have no menu or sub-item enabling) | I18e, B7 |
 | TT tests: "write \"\"" mutant on device | stale-tip and no-clear device mutants; `IsSet` headless (R11) | — |
 
 ### 7.3 API
 
 §4.2 as written, with these changes:
 
+- **`MenuBarItemData` has no `IsEnabled`** (B7): §4.2's `{ public bool IsEnabled { get; init; } = true; }` is removed,
+  and `MenuFlyoutSubItemData` gets none. WinUI Reactor's records have neither (`src/Reactor/Core/Element.cs`,
+  `MenuBarItemData(string Title, MenuFlyoutItemBase[] Items)`, `MenuFlyoutSubItemData(Text, Items, Icon)`), so WinUI
+  source that disables a menu does it item by item, and so does the MAUI renderer. Adding them would add WinUI surface
+  (`src/Reactor`), which this phase doesn't touch.
 - `MenuFlyoutItemData.IconSource` (MAUI's `ImageSource`) is **menu-bar only**: a context menu shows `Icon` (an image
   file name, `UIImage.FromBundle` on Apple, a drawable on Android); an `IconSource` in a context menu is ignored with one
-  diagnostic per app run. MAUI's image services are asynchronous and MAUI's own context path is absent on iOS and
-  Android, so a synchronous presentation can't wait for them.
-- No new public members for the focus environment or the popup: both are internal.
+  diagnostic per app run (K-5).
+- No new public members for the focus environment, the key dispatcher, the menu-bar host or the popup: all internal.
+  Reactor's page handler, its `PageViewController`/`ContentView` subclasses (Apple) and `ContentViewGroup` subclass
+  (Android), and its `MenuFlyoutItem` subclass and handler are registered by Reactor's existing builder extension.
 - `KeyboardAcceleratorData` stays MAUI's literal modifiers (AC1).
 
 ### 7.4 Rules
@@ -1897,251 +2017,430 @@ confounds are worth knowing for 4e-2's gates:
 #### 7.4.1 Context menus (CX)
 
 - **CX1. One path per platform, Reactor's own.** Apple (Mac Catalyst, iOS, iPadOS): a `UIContextMenuInteraction` Reactor
-  creates and adds to the view's outer native (`ContainerView ?? PlatformView`), on both registries; MAUI's
-  `FlyoutBase.ContextFlyout` is never set on Apple. Android: a `PopupMenu` (CX9). Windows: 4g (MAUI's `MenuFlyout`).
-  `ContextFlyout` doesn't join `NeedsControls`.
+  creates and adds to the view's **interaction anchor** (its outer native, `ContainerView ?? PlatformView`, §7.4.7), on
+  both registries; MAUI's `FlyoutBase.ContextFlyout` is never set on Apple. Android: CX9. Windows: 4g.
 - **CX2. Per-presentation materialization.** The interaction's delegate builds a fresh `UIMenu` from the live element's
-  records at every `configurationForMenuAtLocation`: `UIAction`s for items, `UIMenu.Create(title, …, UIMenuIdentifier.None,
-  …)` for sub-items, an inline `UIMenu` group for separators. Nothing is updated in place, so an item change shows at the
-  next open ⟨I16c⟩. No records (or no `ContextFlyout`): a null configuration, no menu ⟨I16c⟩. Reactor never calls
-  MAUI's `ToPlatformMenu`, so a `File`, `Edit`, `None` or numeric title presents ⟨I16a, I16d⟩.
+  records at every `configurationForMenuAtLocation`: `UIAction`s for items, `UIMenu.Create(title, …,
+  UIMenuIdentifier.None, …)` for sub-items, an inline `UIMenu` group for separators. Nothing is updated in place, so an
+  item change shows at the next open ⟨I16c⟩. No records (or no `ContextFlyout`): a null configuration, no menu ⟨I16c⟩.
+  Reactor never calls MAUI's `ToPlatformMenu`, so a `File`, `Edit`, `None` or numeric title presents ⟨I16a, I16d⟩.
 - **CX3. Held strongly, retired exactly.** `UIContextMenuInteraction` holds its delegate weakly; Reactor's per-view
-  interaction state (4e-1's `Interaction.State`) holds both the interaction and its delegate. Clearing the flyout,
-  unmounting the view and an exit's start retire **that instance**: dismiss its menu (`DismissMenu`), remove the
-  interaction from the native it was added to (recorded at the add, not re-read), drop both references; a later
-  re-declaration creates a new instance. A recognizer or interaction change inside a gesture dispatch is posted, as
-  4e-1's `Interaction.Mutate`, and the posted work names the retired instance.
-- **CX4. Epoch-bound actions.** Each `UIAction` captures the record it was built from and the view's `InteractionOwner` at
-  the presentation (node, rebind generation, handler, native). Invoked, it runs the captured record's `OnClick` only if
-  the owner is still current; otherwise nothing (a rebound cell, a removed or exiting view, a replaced native) ⟨I16g:
-  the action ran after the removal⟩. The captured record, not the live one: the user chose what the menu showed.
-- **CX5. Enabled items** map to `UIMenuElementAttributes.Disabled` when `IsEnabled` is false, and a sub-item's
-  disabled state disables its children (WinUI's), computed by Reactor (KB4 below shares the helper).
+  interaction state (4e-1's `Interaction.State`) holds both. Clearing the flyout, unmounting the view and an exit's start
+  retire **that instance**: remove the interaction from the native it was added to (recorded at the add, not re-read),
+  dismiss its menu, drop both references; a later re-declaration creates a new instance. A change inside a gesture
+  dispatch is posted (4e-1's `Interaction.Mutate`), and the posted work names the retired instance. **Dismissal is
+  courtesy, not safety**: a presented or retained `UIAction` still runs after it ⟨I16g, I21h⟩, which CX4 handles.
+- **CX4. Epoch-bound actions.** Each `UIAction` captures the record it was built from and the view's `InteractionOwner`
+  at the presentation (node, rebind generation, handler, native). Invoked, it runs the captured record's `OnClick` only
+  if the owner is still current; otherwise nothing (a rebound cell, a removed or exiting view, a replaced native)
+  ⟨I16g, I21h⟩. The captured record, not the live one: the user chose what the menu showed (K-4).
+- **CX5. Enabled items.** `MenuFlyoutItemData.IsEnabled` false maps to `UIMenuElementAttributes.Disabled` (Android:
+  `MenuItem.SetEnabled(false)`). There is no sub-item or menu enabling (B7, §7.3).
 - **CX6. Pointer.** A secondary-button `OnPointerPressed` and a context flyout on one view both happen, the press first
-  ⟨I16e⟩ (WinUI's order). 4e-1's PT2 (the Mac's leftover `FakeRightClickPointerInteraction` removed with the recognizer)
-  is unchanged; Reactor's interaction is a different instance and is never removed by PT2.
-- **CX7. Drag beside a menu (Apple).** UIKit's own arbitration: a long press shows the menu and a drag lifts from its
-  preview ⟨I16f⟩; Reactor adds nothing. 4e-1's session, lease and terminal rules apply to such a drag unchanged.
+  ⟨I16e⟩ (WinUI's order). 4e-1's PT2 is unchanged; Reactor's interaction is never removed by PT2.
+- **CX7. Drag beside a menu (Apple).** UIKit's own arbitration: a long press shows the menu after `DragStarting`; a
+  drag begins only if the touch moves on the preview (iPad: it begins, the menu ends, the drop lands and the session
+  ends normally ⟨I21e⟩; iPhone: the menu kept the touch ⟨I21e⟩). Reactor adds no arbitration. **A menu presentation
+  that doesn't become a drag leaks 4e-1's session** ⟨I21b–d⟩: DL (§7.4.8) must ship before or with CX on Apple, and
+  `ContextMenu_Apple` asserts the terminal and the lease after every case.
 - **CX8. Accelerators in context menus** aren't shown or active (`UIAction`s carry no key; WinUI shows them). Documented.
-- **CX9. Android.** A `PopupMenu` anchored to the view's outer native, shown by its long click (`LongClick`, which makes
-  TalkBack offer "double-tap and hold") and by a context click (`ContextClick`, a mouse's secondary button, API 23),
-  built from the live records at each show (sub-items as `SubMenu`s, separators as group dividers), its items bound to
-  the owner as CX4. A shown popup is dismissed by CX3's retirement. **A tap whose touch opened the popup isn't delivered**
-  (WinUI: no `Tapped` after `Holding`): Reactor's tap trampoline drops a `Tapped` that follows a long click it handled in
-  the same touch ⟨I17b⟩. **A drag source on the same view wins** the long press ⟨I17c⟩ (documented; a context click
-  still opens the menu).
+- **CX9. Android.**
+  - **The long press is MAUI's `LongPressGestureRecognizer`**, added through 4e-1's recognizer path (`AddRecognizer`,
+    posted during a dispatch) and owned by `Interaction.State` like the tap; `LongPressed` shows a `PopupMenu` anchored
+    to the interaction anchor, built from the live records at each show (sub-items as `SubMenu`s, separators as group
+    dividers), its items bound to the owner as CX4. MAUI's one detector suppresses the same touch's tap natively
+    ⟨I20a: d1 `LongPressed` and the popup, no `Tapped`; d2 `Tapped`⟩, so Reactor adds **no** tap suppression (revision
+    1's trampoline rule is withdrawn, and Q-C with it).
+  - **The context click** (a mouse's secondary button, API 23) is the native `View.ContextClick` on the anchor, handled
+    (consumed) only while a flyout is declared ⟨I20a: `performContextClick` fired it⟩. A real mouse click isn't drivable
+    on the emulator (`adb input` has no secondary button; an in-process synthetic event is not a context click ⟨I20a⟩):
+    **PENDING-MANUAL** with a mouse, checked in the gate's manual list.
+  - **No native `LongClick`**: beside MAUI's gestures it never fires ⟨I20b⟩.
+  - **A drag source on the same view: both fire** — `DragStarting`, `LongPressed` and the popup; the drag completes at the
+    release (4e-1's terminal runs), the popup stays and its items run ⟨I20c⟩. Revision 1's "the drag wins" (I17c) was
+    the native-`LongClick` path. Documented; `ContextMenu_Android` asserts the session's terminal and the lease.
+  - **Registries**: the recognizer is MAUI's, so on Android a context flyout joins spec 905 GS1's `NeedsControls` (a
+    direct view is replaced by a Controls view, as for 4e-1's gestures); on Apple it doesn't (the interaction is
+    Reactor's own on the outer native) (K-8).
+  - **Keyboard and inclusion**: MAUI's long press makes the native `Focusable` and maps a confirm key to `LongPressed`
+    when the view has no tap recognizer (`GesturePlatformManager.Android.cs:244–250, 270–290`): a view with a context
+    flyout becomes keyboard-focusable and Enter opens its menu (with a tap, Enter taps). That is MAUI's behaviour and
+    the intended exposure (WinUI opens a context flyout from the keyboard too); KO treats the view as any focusable view.
+  - A shown popup is dismissed by CX3's retirement; its items still check CX4 (a click racing the dismissal).
 
 #### 7.4.2 The menu bar (MB)
 
 - **MB1. A page modifier** (§4.2): `PageElement.MenuBar` sets the native page's `MenuBarItems`. Mac Catalyst and iPadOS
   show it; the iPhone and Android keep it inert ⟨§2 I6⟩.
-- **MB2. Replacement, not mutation.** Any change other than enabling replaces the page's collection with **new** MAUI
-  objects (clear, then add) in one render; Reactor never changes a built MAUI item's text, accelerators or children in
-  place ⟨§2 I6, I15b⟩. An equal render writes nothing: an unchanged collection survives UIKit's rebuilds ⟨I15a⟩.
-- **MB3. Effective enabling, written.** Every MAUI item Reactor builds gets `IsEnabled = record.IsEnabled && every
-  ancestor's IsEnabled` (the top-level menu included); an enabling change writes only the affected items' `IsEnabled`, in
-  place (UIKit validates live, §2 I6), never a replacement. MAUI's immediate-parent check ⟨I15d⟩ then agrees at any depth.
-- **MB4. Clicks** go to the record captured at the build, guarded by the build's generation: an item of a replaced
-  build does nothing.
-- **MB5. Navigation and Shell** need nothing: MAUI rebuilds for the current page ⟨I15e⟩. The gate checks it.
-- **MB6. Activation.** When a window's scene becomes foreground-active and its current page declares a Reactor menu
-  bar, Reactor requests one rebuild (`UIMenuSystem.MainSystem.SetNeedsRebuild()`), coalesced with any other ⟨I15f: an
-  inactive build drops the menus and activation doesn't rebuild⟩. Implementation step 1 re-measures I15f with an app that
-  really reactivates (the c3 run's didn't), and the rule's mutant (no request) must fail on that measurement.
-- **MB7. No replacement under an open menu.** MAUI's command index restarts at every build, so a command of a retired
-  build executes the new item at its index ⟨I15c⟩. While a menu is tracking (Mac: AppKit's `NSMenuDidBeginTracking`
-  and `NSMenuDidEndTracking` notifications, observed through `NSNotificationCenter`), Reactor holds the newest pending
-  replacement and applies it when tracking ends (only the latest; an equal pending one is dropped). The iPad has no
-  persistent menu: nothing to hold. Implementation step 1 measures whether AppKit already defers a rebuild while
-  tracking; if it does, MB7 is a no-op recorded as such.
-- **MB8. Coalescing.** One render produces at most one replacement per page; UIKit coalesces MAUI's rebuild requests
-  into one `BuildMenu` ⟨I15h⟩.
-- **MB9. A second window** shows the first window's menus on the Mac ⟨I15g⟩: MAUI's, documented; Reactor adds nothing.
+- **MB2. Reactor's own native commands** (B1). Every item Reactor puts in a menu bar is Reactor's `MenuFlyoutItem`
+  subclass, whose handler (a subclass of MAUI's public `MenuFlyoutItemHandler`, registered by Reactor's builder
+  extension) overrides `CreatePlatformElement` and creates the native command itself, without calling MAUI's base: a
+  `UIKeyCommand` when the item has an accelerator, else a `UICommand`; the action is **Reactor's selector**
+  `reactorMenuCommand:`; the property list is a **token** (`NSString`, a process-wide counter that never repeats), the
+  key of an entry in the window's **live command table** (token → captured record and the build's generation). MAUI's
+  index (`MenuFlyoutItemHandler.menus`) never gets an entry for these, and MAUI's `ValidateCommand` and `Execute` ignore a
+  non-numeric property list ⟨I18c: MAUI's selector with a token runs nothing⟩. MAUI still builds the menu tree from the
+  handlers' platform elements, as for its own items ⟨I18b⟩. Sub-items and top-level menus stay MAUI's (`UIMenu`s carry
+  no action).
+- **MB3. The host.** At start-up Reactor adds `reactorMenuCommand:` to the **app delegate's class** with
+  `class_addMethod` (an `UnmanagedCallersOnly` implementation, types `v@:@`), once, only if no class in the delegate's
+  hierarchy responds to the selector already. It replaces and overrides nothing and touches no MAUI type (the app
+  delegate's class is the app's, derived from MAUI's public `MauiUIApplicationDelegate`). The app delegate ends UIKit's
+  responder chain, so it receives the command from a menu click and from a key, with or without a first responder
+  ⟨I18c: real ⌘L with nothing focused; sends from a focused field⟩. If the method can't be added (the selector exists,
+  or `class_addMethod` fails), Reactor's menu-bar items fall back to MAUI's own path (MAUI's handler, its index and its
+  aliasing ⟨I18a⟩) with one diagnostic naming the cause (K-9 lists the alternatives).
+- **MB4. Verification upstream of everything.** The host reads the sender's token and looks it up in the live table of
+  the window the command came from; a token that isn't there (a retired build, a replaced or navigated-away page,
+  another window's) **does nothing**; a live one runs its captured record's `OnClick`. Tokens never repeat, so a retained
+  command can't run another item on any path: a replacement, navigation, an inactive build, an open menu ⟨I18b⟩. A
+  build's table is retired when the build is replaced (MB6) or its page stops being the window's current page; retirement
+  removes that build's entries synchronously and nothing else is keyed by them.
+- **MB5. Enabling.** The `Disabled` attribute alone doesn't disable a command whose action has a target: ⌘Y still fired
+  ⟨I18e⟩ (MAUI's `ValidateCommand` falls to `UIResponder`'s for a non-numeric property list and nothing else validates).
+  So a disabled item (`MenuFlyoutItemData.IsEnabled` false) gets the `Disabled` attribute **and the selector
+  `reactorMenuCommandDisabled:`, which no responder implements**: UIKit finds no target, so it shows the item disabled
+  and its key does nothing (implementation step 1 confirms both on the Mac and iPad; if either fails, the item is left
+  out of the build's key path with one diagnostic). The host also refuses a token whose captured record is disabled
+  (defence in depth). **An enabling change is a replacement** (MB6). There is no menu or sub-item enabling (B7);
+  revision 1's effective-enabling rule and MAUI's immediate-parent check don't apply to Reactor's commands.
+- **MB6. Replacement, not mutation.** Any change to a page's menu-bar records replaces the page's collection with **new**
+  MAUI objects (clear, then add) in one render, and retires the previous build's table; Reactor never changes a built
+  item in place ⟨§2 I6, I15b⟩. An equal render writes nothing: an unchanged collection survives UIKit's rebuilds
+  ⟨I15a⟩.
+- **MB7. A hold while a menu is tracking (Mac; UX, not safety).** With MB4 a click on an item of a replaced build does
+  nothing; MB7 keeps an open menu's items working. While AppKit's main menu is tracking (`NSMenuDidBeginTracking` /
+  `NSMenuDidEndTracking` on the default `NSNotificationCenter`), Reactor holds the newest pending replacement (only the
+  latest; an equal one is dropped). At the end it **posts** the replacement to the next main-loop turn and keeps the
+  shown build's table live until then, so the clicked item's action runs whether AppKit delivers it before the end
+  notification or right after it (implementation step 1 records the order; if the action can come later than one turn,
+  the table is kept until the action or the next tracking begins, whichever is first). iPadOS has no tracking
+  notification: an open menu over a replacement runs nothing (MB4), documented.
+- **MB8. Activation.** When a window's scene becomes foreground-active and its current page declares a Reactor menu bar,
+  Reactor requests one rebuild (`UIMenuSystem.MainSystem.SetNeedsRebuild()`), coalesced with any other ⟨I15f⟩.
+  Conditional on implementation step 1 (K-7): it ships with its mutant failing on a real reactivation, or is recorded
+  as a no-op only with positive native evidence that activation already rebuilds.
+- **MB9. Navigation and Shell** need nothing: MAUI rebuilds for the current page ⟨I15e⟩; the old build's table is retired
+  (MB4).
+- **MB10. Coalescing.** One render produces at most one replacement per page; UIKit coalesces the rebuild requests into
+  one `BuildMenu` ⟨I15h⟩.
+- **MB11. A second window** shows the first window's menus on the Mac ⟨I15g⟩: MAUI's, documented.
+- **MB12. Accelerator collisions.** A key equivalent that the system's menus already use (c7: ⌘U, Underline) left the
+  build without the Reactor menu at all ⟨I18e, c7⟩. Implementation step 1 confirms the cause on the Mac and iPad; if
+  confirmed, Reactor drops a colliding accelerator (keeps the item) with one diagnostic naming it, and AC's tests add the
+  case.
 
 #### 7.4.3 Accelerators (AC)
 
-As §4.3.3 (AC1–AC4), with effective enabling (MB3) deciding whether an accelerator fires ⟨I15d⟩.
+As §4.3.3 (AC1–AC4): an accelerator is part of its item's Reactor command (MB2), so it fires through MB3–MB4 and a
+disabled item's accelerator is inert (MB5); collisions as MB12.
 
 #### 7.4.4 Tooltips (TT)
 
-As §4.3.4 (TT1–TT3). The tests change (R11): §7.6.
+As §4.3.4 (TT1–TT3). The tests change (R11): §7.6. Tooltips attach to the interaction anchor (§7.4.7).
 
 #### 7.4.5 Keyboard navigation on Apple (KA)
 
 - **KA1. The order** is KN1's (WinUI's): `TabIndex` ascending, unset after set, ties in tree order; `IsTabStop(false)`
   excluded; ghosts, invisible and disabled views skipped. A page with no declaration has no Reactor order (KN2) and
   Reactor does nothing on it.
-- **KA2. Reactor's focus environment.** Pages Reactor creates (`PageElement`'s `ContentPage`, `ReactorPage`,
-  `ReactorWindow`'s view host) get a page handler of Reactor's whose view controller is Reactor's subclass of MAUI's
-  public `PageViewController` (its `CreatePlatformView` is overridable): the controller, a focus environment itself, and
-  its content view (Reactor's subclass of MAUI's `ContentView`) are ancestors of every view on the page, which I13d's
-  prototype showed is asked about every Tab. `ShouldUpdateFocus` is overridden on one of them (step 1 picks which). A page Reactor didn't create (a XAML page in a Shell route)
-  gets no order: 🟡, one diagnostic per app run naming the first such declaration.
-- **KA3. It acts only on Tab.** It intervenes only when the page has an order, the update's heading includes `Next` or
-  `Previous`, or `First`/`Last` that isn't the echo of its own redirect (a Tab wrapping at UIKit's geometric ends,
-  ⟨I13d⟩), and the order's next (or previous) candidate differs from UIKit's proposal. Otherwise it returns true:
-  UIKit's own behaviour, untouched. It never adds key commands and never consumes a key.
-- **KA4. Redirect.** It returns false and posts the move: `becomeFirstResponder` on a text input ⟨I13d⟩; for another
-  focusable item (Full Keyboard Access on), `preferredFocusEnvironments` naming it and `updateFocusIfNeeded` ⟨I13d: the
-  same result on the Mac⟩. The posted move is bound to the update's generation: a later update supersedes it.
-- **KA5. Candidates can take focus now.** A view is a candidate only if its native can: a text input that can become
-  first responder (Full Keyboard Access off), or `canBecomeFocused` (on); an order with no candidate after the current
-  view lets UIKit proceed. A redirect never targets a view that can't take focus ⟨I13d iPad: stranded⟩.
+- **KA2. The host and where it runs.** Pages Reactor creates (`PageElement`'s `ContentPage`, `ReactorPage`,
+  `ReactorWindow`'s view host) get Reactor's page handler, which sets `PageHandler.ViewController` to Reactor's subclass
+  of MAUI's public `PageViewController`, whose `CreatePlatformView` returns Reactor's subclass of MAUI's `ContentView`
+  overriding `ShouldUpdateFocus` and `DidUpdateFocus` ⟨I19a⟩. It engages **only where the window has a focus system**
+  (`UIFocusSystem.Create(window)` non-null: Mac Catalyst; iPadOS with Full Keyboard Access on, PENDING-MANUAL). On
+  iPadOS without one, UIKit skips the ask for some Tabs ⟨I19a: 3 of 9, 1 of 10⟩, so an order would hold for some keys
+  and not others: there KA is a **🟡 no-op** with one diagnostic per app run, and UIKit's order stands (K-10). A page
+  Reactor didn't create gets no order: 🟡, one diagnostic (Q-A, accepted).
+- **KA3. The transaction.** Per host: `pending` (generation, origin view, direction, target, the page) or none, and
+  `echo`.
+  1. **Echo.** While Reactor's own `becomeFirstResponder` runs, every update passes.
+  2. **Pending.** While a move is pending, every non-echo ask is **refused and posts nothing**: UIKit re-asks a refused
+     `Next` up to three times and then retries with `First`/`Last` within the same key ⟨I19a⟩; all belong to the
+     keystroke the pending move answers.
+  3. **Act only on a Tab from this page.** With nothing pending, an ask is acted on only if the page has an order, the
+     previously focused item resolves to an endpoint of a view on this page (KA4), and the heading has `Next` or
+     `Previous`, or `First`/`Last` (UIKit's wrap at its geometric ends). Everything else passes. Programmatic focus,
+     navigation and restoration never ask ⟨I19b⟩, so they pass by construction; an ask with no previous item, an empty
+     heading or a previous item off the page passes too.
+  4. **Decide.** The target is the order's next (or previous) candidate from the origin (KA6 for an excluded origin). If
+     the target's endpoint is UIKit's proposal, pass. Otherwise refuse and post the move with a new generation.
+  5. **The posted move** (next main-loop turn): dropped if its generation is superseded, if the host is detached, or if
+     its page isn't the window's current page (`Window.Page`, a `NavigationPage`'s `CurrentPage`, Shell's current page,
+     the top modal) ⟨I19d⟩; if the target stopped being a candidate (removed, hidden, disabled, excluded, its endpoint
+     gone), **recomputed** from the same origin and direction ⟨I19c⟩, dropped if none; then `becomeFirstResponder` on
+     the target's endpoint under `echo`. A dropped move leaves focus where UIKit left it.
+  6. Never consumes a key, never adds key commands.
+- **KA4. Endpoints, not anchors** (B5). A view's **focus endpoint** is the first descendant of its outer native, in
+  depth-first order, that can become first responder now (a `UITextField` or `UITextView` inside MAUI's `WrapperView`), or
+  that is `canBecomeFocused` with FKA on. Endpoints are resolved at every decision and at the move, never cached across a
+  handler, native or wrapper change ⟨I19e: a shadow added live inserted `WrapperView`; the order followed the inner
+  fields⟩. Mapping a focus item back to its view walks up from the item to an endpoint of a view on the page.
+- **KA5. Candidates can take focus now.** A view is a candidate only if its endpoint exists, is in a window and can
+  become first responder (FKA off) or focused (on); a redirect never targets a non-candidate ⟨I13d iPad: stranded⟩.
 - **KA6. From an excluded view** (focused by a tap or code), Tab and ⇧Tab go to the next and previous candidates by tree
-  position ⟨I13d: t2 → the order's next⟩.
-- **KA7. Platform behaviour kept.** A text view keeps Tab (it never asks, ⟨I13e⟩; WinUI's multi-line `TextBox` doesn't,
-  documented). Full Keyboard Access's own keys (arrow keys, Space) and VoiceOver aren't Tab headings and pass through
-  (FKA on and VoiceOver: PENDING-MANUAL, §7.8). The order is logical under RTL (KN7), so a Reactor order fixes UIKit's
-  physical RTL order ⟨I13c⟩; a page without one keeps UIKit's.
+  position ⟨I13d, I19a⟩.
+- **KA7. Platform behaviour kept.** A text view keeps Tab (it never asks ⟨I13e, I19a⟩; WinUI's multi-line `TextBox`
+  doesn't, documented). FKA's own keys and VoiceOver aren't Tab headings and pass through (PENDING-MANUAL). The order is
+  logical under RTL ⟨I19f⟩; a page without one keeps UIKit's physical order ⟨I13c⟩.
 
 #### 7.4.6 Keyboard navigation on Android (KO)
 
 - **KO1. The order** is KA1's.
-- **KO2. A cycle over the included views only.** Reactor writes `NextFocusForwardId` on each candidate in the order to the
-  next, the last to the first (Android wraps ⟨I14a⟩), generating ids where a view has none. ⇧Tab needs nothing: Android
-  follows the forward ids backwards ⟨I14b⟩. Each candidate has exactly one predecessor; no excluded view's id is named by
-  anyone and **no excluded view gets a next** (revision 0's KN4 edge, withdrawn).
-- **KO3. Departure from an excluded view** (focused by a touch or code): Reactor's key listener on each focusable excluded
-  view handles Tab (forward) and ⇧Tab (backward) by `RequestFocus` on the next or previous candidate by tree position,
-  and consumes only that key ⟨I14c⟩. Without the listener the platform's geometric search would decide (and, with a
-  second predecessor and a focused view without a next, hang, §2 I9): the listener closes that shape, and the ANR repro is
-  a must-not-hang gate.
-- **KO4. Restoration.** The first write to a native records its prior `NextFocusForwardId` (and id, when generated);
-  leaving the order (a declaration removed, the view excluded, unmounted, exiting) writes the recorded value back and
-  removes the key listener (the exact listener instance added). A page whose last declaration goes is fully restored.
-- **KO5. Focusability** is never written (TalkBack and touch focus unchanged; revision 0's decision 14).
-- **KO6. Minimal writes.** A change re-links only the views whose next changed (gate premise 7 of §4.7 kept).
-- **KO7. RTL.** Logical order (KN7); Android's own search is mirrored ⟨I14d⟩, so an excluded view's platform departure
-  would be too, which KO3 replaces anyway.
+- **KO2. The page key dispatcher** (B4). Reactor's page handler creates Reactor's subclass of MAUI's `ContentViewGroup`,
+  whose `DispatchKeyEvent` sees every key before the focused view's own listeners and `KeyPress` (an ancestor dispatches
+  first) ⟨I20d⟩. It acts only when the page has an order, the key is Tab with no modifiers or with only Shift, and the
+  focused view's endpoint is an **excluded** view of this page: it moves focus to the next (Tab) or previous (⇧Tab)
+  candidate by tree position (`RequestFocus` on its endpoint) on the key-down, consumes that key's down and up, and
+  returns. Everything else goes to `base` unchanged. **No view-level key listener is used**: one added beside MAUI's
+  `KeyPress` double-moves once MAUI re-subscribes and sets `Handled = false` ⟨I20e⟩; the dispatcher composes with
+  nothing and leaves MAUI's `KeyPress` subscribed ⟨I20e⟩. A page Reactor didn't create: 🟡 (as KA2).
+- **KO3. Link ownership.** While a page owns an order, Reactor owns the `NextFocusForwardId` of every view on it that is
+  focusable: each candidate's names the next candidate (the last names the first; Android wraps ⟨I14a⟩), generating ids
+  where a view has none; **each excluded view's is neutralized to `View.NoId`**, so no excluded view is anyone's
+  predecessor or successor. ⇧Tab needs nothing: Android follows the forward ids backwards ⟨I14b⟩. The first write to a
+  native records its original link (and that its id was generated), keyed by that native object.
+- **KO4. Transitions.**
+  - *included → excluded* (`IsTabStop(false)`, hidden, disabled): its link is neutralized (its original stays recorded);
+    its predecessor is relinked to its successor; the dispatcher handles its departure.
+  - *excluded → included*: linked into the cycle; its predecessor relinked to it.
+  - *unmount or exit's start*: the recorded original is written back to **the native recorded** (not re-read), the entry
+    dropped; its neighbours relinked.
+  - *native or wrapper replacement* (B5): the old endpoint gets its original back; the new endpoint is recorded and
+    linked (KO8).
+  - *final release* (the page's last declaration removed, the page released): every recorded original is written back,
+    once, to its recorded native; generated ids are left (an id on a view is inert).
+  Originals are never written back while the page still owns an order, so a non-default original (here e3 → e1) can't
+  add a second predecessor while the cycle is live ⟨I20f⟩.
+- **KO5. Focusability** is never written by Reactor (MAUI writes it for its tap and long press, CX9).
+- **KO6. Minimal writes.** A change relinks only the views whose next changed (gate premise 7 of §4.7 kept).
+- **KO7. RTL.** Logical order (KN7); the dispatcher's tree-position search is logical; Android's own search, mirrored
+  ⟨I14d⟩, is never consulted for an excluded view.
+- **KO8. Endpoints** (B5): links, ids and the dispatcher's "focused view" are the endpoint's — the focusable descendant
+  inside MAUI's `WrapperView`, which keeps its id and link when the wrapper is inserted ⟨I20g⟩ — resolved at each write
+  and each key, never cached across a handler or wrapper change.
+- **The ANR's shape can't form**: every candidate has a next, every excluded view has none and is departed by the
+  dispatcher, and nobody names an excluded view.
 
-#### 7.4.7 Both registries, and spec 905's machinery
+#### 7.4.7 Both registries, anchors and endpoints, and spec 905's machinery
 
-- **Registries:** context flyouts, tooltips and the order attach to the outer native on both (`DirectView` implements
-  `IToolTipElement` for TT1); the menu bar is a page's.
-- **Ownership epochs** (4e-1 §3.3.5): context-menu actions (CX4), popup items (CX9), menu-bar clicks (MB4) and the
-  focus environment's posted moves (KA4) are bound to the owner or generation they were made under.
-- **Exits** (spec 905 §3.4.5): at an exit's start the context interaction or popup is retired (CX3), the tooltip
-  cleared and the view leaves the order (KA, KO4).
-- **Recycled cells:** the interaction and listener stay on the native across a rebind; the menu reads the rebound
+- **Anchors and endpoints** (B5): context interactions, popups, tooltips and recognizers attach to the **interaction
+  anchor** (`ContainerView ?? PlatformView`, as 4e-1); focus decisions use the **focus endpoint** (KA4, KO8). Both are
+  re-resolved after a handler, native or wrapper change.
+- **Registries:** context flyouts, tooltips and the order attach on both registries (`DirectView` implements
+  `IToolTipElement` for TT1; Android's context flyout replaces a direct view by GS1, K-8); the menu bar is a page's.
+- **Ownership epochs** (4e-1 §3.3.5): context-menu actions (CX4), popup items (CX9), menu-bar commands (MB4, by token)
+  and the focus environment's posted moves (KA3) are bound to the owner or generation they were made under.
+- **Deferred cleanup targets the retired instance** (4e-1's final round): CX3's interaction, MB4's build table and KO4's
+  recorded natives are retired by the instance recorded, never by "whatever is keyed there now".
+- **Exits** (spec 905 §3.4.5): at an exit's start the context interaction or popup is retired (CX3), the tooltip cleared
+  and the view leaves the order (KA, KO4).
+- **Recycled cells:** the interaction and recognizer stay on the native across a rebind; the menu reads the rebound
   element's records at the next presentation; an action from before the rebind does nothing (CX4).
-- **Inclusion** (spec 905 AX5): unchanged; Android's `LongClickable` for CX9 adds TalkBack's long-press action, which
-  is the intended exposure.
+- **Inclusion** (spec 905 AX5): unchanged; Android's long press adds MAUI's focusability and confirm-key action (CX9).
+
+#### 7.4.8 DL: a lift that never becomes a drag (4e-1 erratum, Apple; escalated, E-1)
+
+**The defect** ⟨I21a–d, iPhone and iPad⟩. MAUI raises `DragStarting` from `itemsForBeginningSession`, at the lift. When
+the lift is cancelled — the finger released without movement, or a context menu takes the touch — UIKit calls neither
+`dragInteraction:session:willEndWithOperation:` nor `didEndWithOperation:`, so MAUI never raises `DropCompleted`. 4e-1's
+session and the source's lease stay (the inactivity diagnostic reports it after 60 s and never releases), and **S1
+refuses every later lift of that source** (a long press on any Reactor drag source disables its dragging until the view
+is remounted). 4e-1's window observer (V4) never sees such a session ⟨I21g⟩. Android isn't affected (its drag ends at the
+release ⟨I20c⟩).
+
+**Signals measured** ⟨I21g⟩:
+
+| Signal | Lift cancelled, no menu | Menu took the touch | A drag began |
+|---|---|---|---|
+| the lift animator's completion position (`dragInteraction:willAnimateLiftWithAnimator:session:`, a delegate method MAUI doesn't implement) | `Start` | `Start` | `End` |
+| the source's touch (a passive Reactor recognizer) | ended | cancelled | cancelled |
+| 4e-1's window observer | nothing | nothing | nothing (at the begin) |
+| the native drag session's `locationInView(window)` (Reactor holds it, 4e-1's `NativeIdentity`) | the touch's point at the touch's end (the lift still running), (0, 0) after the lift completed | (0, 0) at the menu's `willEnd` | the drag's point at the menu's `willEnd` |
+
+**Options** (for the orchestrator; none built):
+
+- **(a) The lift completion, by adding the optional delegate method** to the class of MAUI's drag delegate
+  (`class_addMethod`, only if the class doesn't respond already; a new selector, no `isa` change, no override, MAUI's
+  methods and the object's identity untouched). Exact in every row. It touches MAUI's private class at run time, the
+  category §3.8.10 rejected in its `isa` form (c); UIKit may cache a delegate's responses when it is set, so the method
+  must be added before the first drag interaction exists. If MAUI ever implements the selector, `class_addMethod`
+  returns false and Reactor falls back to (b).
+- **(b) Reactor-owned reads only.**
+  - *Without a Reactor menu on the source*: a passive touch recognizer on every Apple drag source's anchor (cancels
+    nothing, delays nothing, recognizes alongside everything, never recognizes). A live session whose starting touch
+    **ended** — not cancelled — before MAUI reported an end never began: its terminal is posted (cancelled, `None`),
+    once, for that session's instance ⟨I21a; a drag that begins cancels the touch, I21f⟩.
+  - *With a Reactor menu on the source* (the touch is cancelled either way ⟨I21b–e⟩): at the menu's `willEnd` (the
+    work posted from it), a live session of that source that started during this presentation, whose native drag session's
+    location in its window is exactly (0, 0), never began: its terminal is posted the same way ⟨I21g: (0, 0) after a
+    cancelled lift, the drag's point after a begin⟩. The (0, 0) reading is UIKit behaviour, not documented API: a gate
+    premise on the iPhone and iPad (no drag driver on the Mac, 4e-1), with a mutant (§7.6, DL).
+  Reactor-owned, no runtime technique; the menu half rests on an undocumented reading.
+- **(c) An upstream MAUI fix**: MAUI's `DragAndDropDelegate` implements `willAnimateLiftWithAnimator:session:` and
+  raises `DropCompleted` (cancelled) for a lift completed at `Start`. Filed in any case; until it ships, (a) or (b).
+- **(d) Decline the ambiguity**: on a view that is both a Reactor drag source and has a Reactor context menu, Reactor's
+  menu returns no configuration for a long press (a secondary click still opens it on the Mac and on the iPad with a
+  pointer), and (b)'s touch rule covers the rest. A behaviour loss; listed for completeness.
+
+**Recommendation: (b)**, both halves, with (c) filed upstream; (a) only if the review distrusts (b)'s (0, 0) premise.
+Either way the terminal is posted (never run inside UIKit's dispatch), idempotent with MAUI's own `DropCompleted`, keyed
+by the session instance (never "the source's current session"), and S1 is unchanged. This is 4e-1 product code
+(`DragSessions`, `InteractionPort`) in `src/Reactor.Maui`, not `src/Reactor` or `src/Reactor.Core`.
 
 ### 7.5 Census and inventory
 
 As §4.5: four keys (`ContextFlyout` structure case, `ToolTip` matrix case, `TabIndex` and `IsTabStop` named with mutation
-evidence), floor 61; `PageElement.MenuBar` in the element census; spec 902's rows (context menus ✅ on Mac Catalyst, iOS,
+evidence), floor 61; `PageElement.MenuBar` in the element census; spec 902's rows: context menus ✅ Mac Catalyst, iOS,
 iPadOS, Android; MenuBar ✅ Mac Catalyst, iPadOS; tooltips ✅ all four; accelerators ✅ Mac Catalyst, iPadOS; keyboard
-navigation ✅ Android, ✅ Apple with Reactor's pages and text inputs, 🟡 elsewhere and FKA on PENDING-MANUAL).
+navigation ✅ Android, ✅ Mac Catalyst with Reactor's pages, 🟡 iPadOS (no focus system, KA2), 🟡 pages Reactor didn't
+create, FKA on and VoiceOver PENDING-MANUAL.
 
 ### 7.6 Tests, with the mutant each must catch
 
-**Headless** (`tests/Reactor.Maui.Tests`, through ports as 4e-1's `InteractionPort`):
+**Headless** (`tests/Reactor.Maui.Tests`, through ports as 4e-1's `InteractionPort`; every zero or no-match oracle has a
+positive control in the same test):
 
 | Test | Oracle | Mutants |
 |---|---|---|
-| CX2 materialization | the port's presentation builds a menu from the live records each time (counted); an empty or cleared flyout gives a null configuration; a `File`, `Edit`, `None` and `42` sub-item builds (titles passed through as plain titles) | build once and reuse; route titles through a MAUI-like identifier parse |
-| CX3 retirement | clear, unmount and exit retire the instance recorded at the add (removed from that native even after a handler change; dismissed); a re-declaration creates a new one; the port holds no reference after retirement; a change inside a dispatch is posted and names the retired instance | remove from the current native; keep the delegate weakly (the test's GC probe); retire by lookup |
+| CX2 materialization | the port's presentation builds a menu from the live records each time (counted); an empty or cleared flyout gives a null configuration (after a non-null positive control); `File`, `Edit`, `None` and `42` sub-items build as plain titles | build once and reuse; route titles through a MAUI-like identifier parse |
+| CX3 retirement | clear, unmount and exit retire the instance recorded at the add (removed from that native even after a handler change); a re-declaration creates a new one; no reference held after retirement (GC probe); a change inside a dispatch is posted and names the retired instance | remove from the current native; hold the delegate weakly; retire by lookup |
 | CX4 epochs | an action built before a rebind, a removal, an exit or a native replacement runs nothing; one built after runs the captured record (positive control); the captured record, not the live one | run the live record; drop the owner check |
-| CX9 Android | a long click and a context click show the popup built from live records; items owner-bound; a `Tapped` after a handled long click in the same touch isn't delivered, a plain tap is (positive control) | deliver the tap; read stale records |
-| MB2 replacement | text, structure and accelerator changes replace with reference-new objects; an equal render writes nothing (positive control: a text change does) | update in place; replace every render |
-| MB3 effective enabling | at depth 3 (a disabled top-level menu > an enabled submenu > an item) the item's `IsEnabled` is false; re-enabling the top writes the descendants only, no replacement | the item's own value only; replace on an enabling change |
-| MB4 retired clicks | a click delivered to an item of a replaced build runs nothing; the current build's runs (positive control) | drop the generation check |
-| MB6 activation | a scene activation with a Reactor menu bar requests exactly one rebuild; without one, none (positive control: with) | no request; a request without a menu |
-| MB7 tracking | a replacement during tracking is held and the latest applied once at the end; an equal pending one dropped | apply immediately; apply every pending one |
-| AC1–AC2 | as §4.6 | as §4.6 |
+| CX9 Android | `LongPressed` and a context click show the popup built from the live records; the long press is MAUI's recognizer, added and removed through the posted path; the context click consumed only while a flyout is declared; items owner-bound; with a drag source, the session's terminal runs and the lease is released at `DropCompleted` | a native `LongClick` path; consume the context click with no flyout; read stale records; no owner check |
+| MB2 commands | every menu-bar item Reactor builds is created by Reactor's handler with `reactorMenuCommand:` and a fresh token; MAUI's index gains no entry (read through the port); tokens never repeat across 10 000 builds | call MAUI's base `CreatePlatformElement`; reuse tokens per build (index-like) |
+| MB3 host | `class_addMethod` attempted once, only if nothing responds; on failure the fallback path and one diagnostic (the port simulates "already responds" and "add failed") | add over an existing implementation; add on every start; no diagnostic |
+| MB4 verification | a retained command of a replaced build, of a navigated-away page and of another window runs nothing; the current build's runs its captured record (positive control); a retired build's entries are removed synchronously at retirement and a new build's identical item gets a different token | look up by item position (index); keep a retired table; run the live record |
+| MB5 enabling | a disabled item's command has the unhandled selector and the attribute; the host refuses a disabled record's token; re-enabling is a replacement | attribute only; host check off; in-place enabling |
+| MB6 replacement | text, structure, accelerator and enabling changes replace with reference-new objects and retire the table; an equal render writes nothing (positive control: a text change does) | update in place; replace every render |
+| MB7 tracking | a replacement during tracking is held, the latest applied once, posted after the end; the shown table stays live until it applies; an action delivered before the end and one delivered right after it both run (positive control: one after the apply runs nothing) | apply immediately; apply synchronously at the end (the post-end click lost); apply every pending one |
+| MB8 activation | a scene activation with a Reactor menu bar requests exactly one rebuild; without one, none (positive control: with) | no request; a request without a menu |
+| AC1–AC2 | as §4.6; MB12's collision case if step 1 confirms it | as §4.6 |
 | TT1–TT2 (R11) | Controls: on `null` and `""` the property is **unset** (`IsSet(ToolTipProperties.TextProperty)` false), after a set that read back (positive control); direct: `IToolTipElement.ToolTip` follows with one remap | write `""` instead of clearing; force Controls |
 | KA order | WinUI's sort (as §4.6's "Tab order") | as §4.6 |
-| KA3–KA6 decisions | through a focus-update port: only `Next`/`Previous` (and a non-echo `First`/`Last`) are acted on; an echo of its own redirect isn't; a proposal equal to the order's passes; a non-candidate is skipped; from an excluded view the next by tree position; no order: always pass | act on every heading; act on the echo; target a non-candidate; consume when no candidate |
-| KO2–KO6 | over random orders and exclusions: each candidate one next and one predecessor; no excluded view named or given a next; the listener only on focusable excluded views; restoration of recorded values; minimal re-links; `Focusable` never written | an excluded view given a next; two predecessors; no restoration; restore the default instead of the recorded value; re-link all |
+| KA3 transaction | through a focus-update port with UIKit's recorded sequences replayed (I19a's re-asks and `First`/`Last` retries): only Tab headings from a page endpoint are acted on; an echo passes; while pending every ask is refused and nothing new posted; a superseded move does nothing; a move whose page isn't current is dropped; a move whose target stopped being a candidate recomputes; a proposal equal to the order's passes; no order: always pass | act on every heading; act on the echo; post a move per re-ask; skip the page check; move to the stale target |
+| KA4 endpoints | a wrapper inserted between decisions: the decision and the move use the inner endpoint; mapping a focus item to its view walks up | cache the endpoint; map by the outer native |
+| KA2 platform gate | engaged only with a focus system; without one a single diagnostic and no host decisions | engage without a focus system |
+| KO2 dispatcher | only Tab/⇧Tab (no other modifiers) on an excluded focused endpoint are handled, down and up consumed, the target the next/previous candidate by tree position; everything else to `base`; no view key listener is ever added | handle on included views; consume other keys; add a view listener |
+| KO3–KO4 links | over random orders, exclusions and transitions (included↔excluded, unmount, exit, wrapper replacement, final release): each candidate one next and one predecessor; every excluded view `NoId`; originals restored only on final release or the view's own departure, to the recorded native; minimal relinks; `Focusable` never written | restore originals while owned (the second predecessor); restore to the current native; leave an excluded view's original link; relink all |
+| DL (4e-1 erratum, if (b)) | a session whose starting touch ended before an end runs its terminal once, posted; one whose touch was cancelled doesn't (positive control: the ended one does); with a menu, at `willEnd` a (0, 0) session of this presentation ends, a non-zero one doesn't; MAUI's `DropCompleted` after either is idempotent; the terminal targets the session instance | no touch rule; end on a cancelled touch; end a non-zero session; run inside the dispatch; end "the source's current session" |
 | Census, names | as §4.6 | as §4.6 |
 
 **Device** (`DesktopFixtures`, both registries where a registry matters; real input where drivable; every zero or
 no-match check paired with a positive control in the same fixture; no assertion retries, only a driver's "reached
-nothing" retried with its reason logged, as 4e-1's final round):
+nothing" retried with its reason logged; Android input acknowledged and correlated by down-time, §7.1):
 
-| Fixture | Devices | Oracle | Device mutant |
+| Fixture | Devices | Oracle | Device mutant (what must turn it red) |
 |---|---|---|---|
-| `ContextMenu_Apple` | Mac (secondary click), iPhone, iPad (long press) | I16b–d through Reactor: presented, an item performed runs its record, rename/insert/replace shown at the next open, clear shows nothing (after a shown positive control), `File` and `42` sub-items present and perform; I16e's press and menu both; I16f's menu and drag without a crash; I16g: a row tapped after the view's removal runs nothing | build once (stale menu); no epoch check (the removed view's action runs) |
-| `ContextMenu_Android` | Android | I17 through Reactor: long press shows, an item runs, a tap after the long press isn't delivered, a drag source wins | deliver the tap |
-| `MenuBar_Lifecycles` | Mac (active), iPad | I15a, b, e: unchanged rebuilds keep the menu, replacements show and fire, push/pop/Shell follow; MB3 at depth 3 (key inert, then enabled and firing); MB6 after a real reactivation; MB7 with a menu tracking (Mac); I15h's coalescing (one build per render) | replace in place; no activation request |
-| `Accelerators` | Mac, iPad | every accelerator fires its live callback once; a disabled one (at any depth) doesn't, with a firing positive control after it | effective enabling off |
-| `ToolTip_Readback` | all four | set, update (the new text read back), clear (nothing read back after a set positive control), both registries | **stale tip** (an update not written); **no clear** (a clear left on the native) |
-| `TabOrder_Apple` | Mac, iPad (FKA off) | the declared order with `TabIndex` reversing reading order, both directions, the wrap, from an excluded field, an RTL page in logical order, an editor keeping Tab, a non-candidate skipped; a page without declarations exactly UIKit's order (positive control for "nothing installed") | act on every heading (the editor or the mirrored page breaks); target a non-candidate (stranded) |
-| `TabOrder_Android` | Android | the order both directions, departure from an excluded view by touch then Tab/⇧Tab, restoration of the prior ids, RTL logical; **the ANR repro must not hang** (each key's result logged before the next; a 5 s watchdog per key) | an excluded view given a next with a second predecessor (the hang's shape); no restoration |
+| `ContextMenu_Apple` | Mac (secondary click), iPhone, iPad (long press) | I16b–d through Reactor: presented, an item performed runs its record, changes shown at the next open, clear shows nothing (after a shown positive control), `File` and `42` sub-items present and perform; I16e's press and menu both; **after every case the drag source's session ended and its lease released** (I21's cases: menu dismissed programmatically, by a tap outside, an item chosen, a drag from the preview where the platform allows one); **a retained native `UIAction` performed with `performWithSender:target:` after its view's removal, with no menu shown, runs nothing** (B6) | build once (stale menu); **no epoch check** (the retained action runs: I21h's oracle, independent of dismissal); DL off (the session and lease stay) |
+| `ContextMenu_Android` | Android | I20a–c through Reactor, acknowledged: a hold shows the popup and runs no `Tapped` for that down-time; a later tap does (positive control); an item by keys runs its record; `performContextClick` shows it; with a drag source both fire and the session's terminal runs, lease released | a native `LongClick` path (nothing shows); Reactor-side tap suppression on (the later tap lost) |
+| `MenuBar_Lifecycles` | Mac (active), iPad | I15a, b, e: unchanged rebuilds keep the menu, replacements show and fire, push/pop/Shell follow; **retained native commands of a replaced build, of a navigated-away page and (Mac) of a build replaced while a menu tracks, executed with `UIApplication.SendAction`, run nothing; the current build's command run the same way fires** (B1's oracle); a disabled item's key is inert, then enabled and firing; MB8 after a real reactivation; MB10's coalescing | look up by index (a retained command runs the new item: I18a's alias); no activation request |
+| `Accelerators` | Mac, iPad | every accelerator fires its live callback once; a disabled one doesn't, with a firing positive control after it | attribute-only disabling (I18e: the key fires) |
+| `ToolTip_Readback` | all four | set, update (the new text read back), clear (nothing read back after a set positive control), both registries | **stale tip**; **no clear** |
+| `TabOrder_Apple` | Mac | the declared order with `TabIndex` reversing reading order, both directions, the wrap, from an excluded field, an RTL page in logical order, an editor keeping Tab, a non-candidate skipped, a wrapped entry (shadow) and a wrapper added live, the target removed before the move (recomputed), a page pushed before the move (dropped); **programmatic focus (`Focus`, `becomeFirstResponder`), push and pop: the focused view and the `did` sequence equal a control page without the host** (B6); a page without declarations exactly UIKit's order | **act on every heading** (caught by the programmatic and navigation cases, which must not move); post per re-ask; cache endpoints (the wrapper case strands) |
+| `TabOrder_iPad` | iPad | the 🟡: no focus system, the diagnostic logged once, UIKit's order unchanged (the order equals a page without declarations: positive control the declared order on the Mac fixture) | engage without a focus system (the order differs from UIKit's on some keys) |
+| `TabOrder_Android` | Android | the order both directions; departure from an excluded view (focused by code) by Tab and ⇧Tab with **one focus change each**, MAUI's `KeyPress` subscribed on it and re-subscribed by a recognizer change in the fixture; a non-default original link restored only on final release; a wrapper added live; RTL logical; **the ANR repro must not hang** (each key's result logged before the next; a 5 s watchdog per key) | a view key listener instead of the dispatcher (two focus changes after MAUI re-subscribes: I20e); restore originals while owned |
 
 ### 7.7 Gate premises and performance
 
-1. **Context menus:** `ContextMenu_Apple` on the Mac, iPhone and iPad; `ContextMenu_Android` on Android.
-2. **Menu bar:** `MenuBar_Lifecycles` on an active Mac and the iPad; the step-1 measurements of MB6 and MB7 recorded.
-3. **Accelerators:** every accelerator fires its live callback exactly once; disabled ones at any depth don't.
+1. **Context menus:** `ContextMenu_Apple` on the Mac, iPhone and iPad; `ContextMenu_Android` on Android; DL decided
+   (E-1) and its rows green; the Android context click by a real mouse PENDING-MANUAL.
+2. **Menu bar:** `MenuBar_Lifecycles` on an active Mac and the iPad (the Mac's I18 is void today: an active Mac run is a
+   premise, not optional); the step-1 measurements of MB5, MB7 (action order), MB8 and MB12 recorded.
+3. **Accelerators:** every accelerator fires its live callback exactly once; disabled ones don't.
 4. **Tooltips:** `ToolTip_Readback` on all four with both mutants failing; shown by a hover: PENDING-MANUAL (Mac, iPad).
-5. **Tab order:** `TabOrder_Apple` (Mac, iPad) and `TabOrder_Android`; FKA on and VoiceOver: PENDING-MANUAL, with the
-   checklist in the gate report (KA7's pass-through, a button in the order with FKA on).
+5. **Tab order:** `TabOrder_Apple` (Mac), `TabOrder_iPad` (the 🟡's evidence), `TabOrder_Android`; FKA on and
+   VoiceOver PENDING-MANUAL with the checklist in the gate report.
 6. **Inclusion unchanged:** spec 905's `Inclusion_Readback` with a tooltip, a context flyout and an order on its views.
-7. **Performance:**
-   - the unanimated tree within tolerance of the 4e-1 head (paired, rule 1);
-   - **menu bar:** a 208-item menu (I15h's shape) changed in one render: Reactor's replacement (diff and MAUI objects)
-     under 5 ms and under its measured bytes +10% on the Mac, at most one `BuildMenu` per render (MAUI's own build,
-     ≈15 ms, reported, not gated); an equal render allocates nothing in the menu code; an enabling change at depth 3
-     writes only the affected items;
-   - **Tab order:** a page whose 200 entries all declare `TabIndex`, re-ordered by a render: writes bounded by the views
-     whose neighbours changed (Android), and the focus environment's per-Tab work O(log n) after an O(n) sort per render
-     (headless timing, reported);
-   - **context menus:** the presentation's build for a 50-item menu under 2 ms (Mac, iPhone), reported per presentation.
+7. **Performance.** Every gated number has a pinned boundary and an independent comparator measured in the same process,
+   same build, interleaved (A, B, A, B, 5 pairs, median); allocations by `GC.GetAllocatedBytesForCurrentThread()`
+   around the boundary, on the main thread:
+   - **the unanimated tree** within tolerance of the 4e-1 head (paired, rule 1);
+   - **menu bar replacement** (I15h's shape: 8 menus × (15 items + a 10-item submenu), every item text changed in one
+     render). *Boundary*: from Reactor's menu-bar diff entry to the return of its last write to `MenuBarItems`, which
+     includes building the new MAUI objects and Reactor's handlers' commands; MAUI's `BuildMenu` excluded (measured
+     separately by the device-test app's `BuildMenu` override and reported). *Comparator*: the same replacement written
+     by hand in the fixture with plain MAUI (`Clear`, new `MenuBarItem`/`MenuFlyoutItem`s, `Add`), measured with the same
+     boundary. *Gate*: time ≤ comparator × 1.25 + 0.5 ms and bytes ≤ comparator × 1.25 (Reactor's handler builds the
+     native command MAUI's would; the margin covers diffing and the token table); at most one `BuildMenu` per render;
+   - **an equal render** allocates 0 bytes inside the menu-bar diff (boundary: the diff entry to its "no change"
+     return; comparator: an empty method measured the same way, for the counter's floor);
+   - **context-menu presentation** (50 items, 2 submenus). *Boundary*: `configurationForMenuAtLocation` entry to its
+     return, including the `UIMenu` tree. *Comparator*: the same 50 `UIAction`s and menus created directly in the
+     fixture. *Gate*: ≤ comparator + 1 ms (Mac, iPhone), reported per presentation;
+   - **Tab order** (200 entries all declaring `TabIndex`, reversed by a render): Android writes ≤ the views whose
+     neighbours changed (counted through the port); per-Tab decision time on the Mac (boundary: `ShouldUpdateFocus`
+     entry to return; comparator: the same override returning true without a decision) reported, and headless the
+     decision's operation count is O(log n) after an O(n) sort per render;
+   - **feature-path measurements kept** from revision 1 (the menu-bar build cost, I15h; the coalescing count).
 8. **WinUI unchanged:** nothing under `src/Reactor` or `src/Reactor.Core`.
 
-**Implementation order:** (1) the measurements the design leaves open: MB6 with a real reactivation, MB7 (does AppKit
-defer a rebuild while tracking), I15d's depth 3, and KA2's page-view subclass asked like I13d's prototype (a gate premise:
-if a MAUI page's content view can't host the environment, KA ships as 🟡 per R7's fallback); (2) CX on Apple, (3) CX9,
-(4) MB, (5) TT, (6) KO, (7) KA.
+**Implementation order:** (0) DL, after E-1 (4e-1's erratum, its own commit and tests); (1) the measurements the design
+leaves open: MB5's unhandled selector (disabled shown and inert), MB7's action/end order, MB8 with a real reactivation,
+MB12's collision, the Mac's I18 on an active Mac, the iPad with FKA on (does a focus system appear); (2) CX on Apple,
+(3) CX9, (4) MB, (5) TT, (6) KO, (7) KA.
 
-### 7.8 Decisions proposed for the review
+### 7.8 Decisions
 
-- **K-1. Android context menus ship** (a `PopupMenu` on long click and context click, CX9), answering §7.6 question 3 of
-  revision 0 with I17.
-- **K-2. Apple context menus are Reactor's own on all three platforms**, the Mac included (CX1); MAUI's `MenuFlyout`
-  path isn't used on Apple. It removes the reserved-title crash at the root (J), and Reactor's interaction is the one
-  path to test.
-- **K-3. Apple's Tab order is native integration** through a page focus environment (KA2–KA7), not a 🟡: R7's condition
-  ("if the native focus system can express it") is met for text inputs with FKA off on the Mac and iPad ⟨I13d⟩. FKA on
-  and VoiceOver are PENDING-MANUAL; if FKA-on redirects fail by hand, non-text items fall back to UIKit's order (KA5
-  makes them non-candidates), never a hijack.
-- **K-4. The capture rule:** context-menu and popup actions run the record captured at presentation (CX4), not the live
-  one.
-- **K-5. `IconSource` is menu-bar only** (§7.3); context menus take `Icon` file names.
-- **K-6. Android departure by key listener** (KO3), never by an excluded view's next-focus id.
-- **K-7. MB6 and MB7 are conditional** on implementation step 1's measurements (each either confirmed with its mutant
-  failing, or recorded as a no-op).
+Accepted in the review: K-2, K-4, K-5, Q-A to Q-D. Revised or new:
 
-### 7.9 Revision 0's open questions, closed
+- **K-1. Android context menus ship** (a `PopupMenu`, CX9) — now on MAUI's long press and the native context click (K-8).
+- **K-2. Apple context menus are Reactor's own on all three platforms** (accepted).
+- **K-3. Apple's Tab order is native integration on Mac Catalyst** (KA), through a page focus environment proven on a
+  real MAUI page host ⟨I19⟩; iPadOS is K-10.
+- **K-4. The capture rule** (accepted): context-menu and popup actions run the record captured at presentation, and a
+  menu-bar command the record captured at its build. **Divergence from WinUI, documented:** WinUI's `MenuFlyoutItem` is a
+  live control; a re-render updates it in place and a click raises whatever `Click` handler the item has at that moment,
+  so a click on an open WinUI menu runs the *current* callback (and, if the item was removed, nothing). Reactor runs the
+  callback the user saw when the menu was built: an item re-rendered with a new `OnClick` while its menu is open runs
+  the old one (context menus), or nothing once the build is replaced (menu bar, MB4; on the Mac MB7 keeps the shown build
+  live while it tracks). Never another item's.
+- **K-5. `IconSource` is menu-bar only** (accepted) — **a scope limitation of this phase, not a platform impossibility**:
+  MAUI's image services are asynchronous and a context menu is built synchronously per presentation; a later phase can
+  resolve `IconSource` ahead of the presentation (a cache filled at render) and lift it. Context menus take `Icon` file
+  names.
+- **K-6. Android departure by the page key dispatcher** (KO2), never by an excluded view's next-focus id and never by a
+  view key listener ⟨I20e⟩.
+- **K-7. Conditional rules need positive native evidence.** MB5's unhandled selector, MB7's ordering, MB8 and MB12 each
+  ship confirmed with their mutant failing, or are recorded as a no-op **only with positive native evidence** that the
+  platform already does it (for MB8: a menu present after a real reactivation without Reactor's request, with a
+  positive control that the inactive build dropped it). An inactive app, a skipped run or a failed instrument is never
+  evidence of a no-op (the Mac's void I18 is such a case: the Mac's MB rows wait for an active run).
+- **K-8. Android's context flyout rides MAUI's gestures.** The long press is MAUI's `LongPressGestureRecognizer` (its
+  detector already arbitrates with the tap ⟨I20a⟩), so the flyout joins GS1's `NeedsControls` on Android only;
+  consequences (focusable, Enter opens the menu) documented in CX9.
+- **K-9. The menu-bar host is a method added to the app delegate's class.** Alternatives: (i) an opt-in
+  `ReactorMauiApplicationDelegate` base class exporting the selector (no run-time addition, but every app's
+  `AppDelegate` must change, and an app that doesn't gets MAUI's aliasing); (ii) a host in the page's responder chain
+  (Reactor's page view controller): asked only while focus is inside the page ⟨I18c⟩, so a click with nothing focused
+  would do nothing; (iii) `UIAction`s: no key equivalent ⟨I18d⟩. The addition touches only the app's own class, adds a
+  selector nobody else uses, and falls back (MB3) rather than overriding anything.
+- **K-10. iPadOS keyboard navigation is a 🟡 no-op** on positive evidence: no focus system at any key, and UIKit skipped
+  the ask on 3 of 9 and 1 of 10 Tabs ⟨I19a⟩. With FKA on (a focus system) KA engages; PENDING-MANUAL.
+- **K-11. Link ownership while owned** (KO3–KO4): excluded views neutralized, originals restored only at the view's own
+  departure or the page's final release.
+- **K-12. No sub-item or menu enabling** (B7): WinUI's records have none.
 
-1. **The menu bar after activation** (MB5): a build without an active scene drops the page's menus and activation
-   doesn't rebuild ⟨I15f⟩ → MB6 (conditional, K-7).
-2. **The menu bar under Shell and `NavigationStack`:** MAUI follows the current page and rebuilds by itself, at once on
-   the Mac and at the next key on the iPad ⟨I15e⟩ → MB5, nothing to build.
-3. **Android context menus:** feasible with a `PopupMenu` ⟨I17a⟩; a tap after the long press and a drag source need
-   rules ⟨I17b, c⟩ → CX9, K-1.
-4. **Tab order under RTL:** UIKit's is physical left to right ⟨I13c⟩, Android's mirrored ⟨I14d⟩ → a Reactor order is
-   logical on both (KA7, KO7).
-5. **Can UIKit's focus system express an order and an exclusion?** Not through its knobs ⟨I13b⟩; through an ancestor
-   environment's `shouldUpdateFocus`, yes ⟨I13d⟩ → KA, K-3.
+**Escalation E-1 (for the orchestrator): DL, the 4e-1 erratum (§7.4.8).** A shipped 4e-1 defect reachable without any
+4e-2 feature: a long press without movement on any Reactor drag source on iOS or iPadOS leaks its session and lease and
+disables its dragging (S1). It needs a decision before CX can ship on Apple: option (b) (recommended, Reactor-owned, one
+undocumented reading gated on device), (a) (exact; a selector added to MAUI's private delegate class), (d) (a behaviour
+loss) or a documented residual. Its fix is `src/Reactor.Maui` only.
 
-**Still open (for the review):**
+### 7.9 Questions
 
-- **Q-A.** A page Reactor didn't create can't carry KA2's environment: is 🟡 there acceptable, or should Reactor wrap
-  such a page's content (a tree change) when it declares an order?
-- **Q-B.** FKA on (Apple) and VoiceOver: manual evidence only. Is PENDING-MANUAL acceptable for the gate, as 4e-1's
-  Mac pointer?
-- **Q-C.** CX9's tap suppression changes MAUI's tap semantics on a view that also declares a context flyout (WinUI's
-  rule). Accept, or keep MAUI's and document?
-- **Q-D.** MB7 holds a menu-bar change while the user browses a menu (Mac). Accept the delay, or prefer the aliasing
-  risk with documentation?
+Closed in revision 1 (with I13–I17): the menu bar after activation (MB8), under Shell and `NavigationStack` (MB9),
+Android context menus (K-1), Tab order under RTL (logical on both), whether UIKit's focus system can express an order
+(through an ancestor environment's `shouldUpdateFocus`). Accepted in the review: Q-A (🟡 for pages Reactor didn't
+create), Q-B (PENDING-MANUAL for FKA on and VoiceOver), Q-C (now moot: no Reactor tap suppression, CX9), Q-D (MB7's
+hold, now UX only).
+
+**Open:** E-1 (§7.8). Nothing else.
 
 ### 7.10 Out of scope
 
 As §8, plus: a context menu's preview (`previewProvider`), its accelerators (CX8), menu-bar parity across windows
-(MB9), Android's menu bar (none), and a tooltip actually shown (PENDING-MANUAL hover only).
+(MB11), Android's menu bar (none), a tooltip actually shown (PENDING-MANUAL hover only), `IconSource` in context menus
+(K-5), and menu or sub-item enabling (K-12).
 
 ## 8. Out of scope
 
