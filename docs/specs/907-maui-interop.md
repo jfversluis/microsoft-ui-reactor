@@ -9,7 +9,7 @@ controls, and the developer loop (hot reload, templates). It stacks on the local
 and lifecycles inside Reactor's tree, and Reactor's tree inside other code. It shares one piece of machinery with the
 earlier specs (the engine's release of removed views, spec 900 §5 and spec 901 §16), and §2 shows that piece has to change.
 
-**Status: revision 2, for the final confirmation round. Characterization only; no product code.** Revision 1
+**Status: revision 2, approved by both families for implementation (§8 closed); 4f-1 in progress (§3.8 as built).** Revision 1
 (`1f1d27c6`) was confirmed by both families except four blockers, decided by the orchestrator (R1–R4 below); revision 2
 applies them. Revision 0 (`2ab335a0`) was
 reviewed by both families, which converged: the orchestrator decided its eight questions (Q1–Q8 below), approved P3, P4,
@@ -990,7 +990,7 @@ every zero oracle has a positive control in the same test). The OW rows are comm
 | `ReactorView_Lifecycle`, `ReactorPage_Lifecycle` | all four | V2 through each host: cover keeps, pop unmounts (cleanup ran) and a re-push remounts fresh, removal from a layout keeps, `Manual` keeps, an explicit `Unmount` survives a reconnect | unmount at `Unloaded`; remount after an explicit `Unmount` |
 | `ReactorView_Sizing`, `ReactorView_Nested` | all four | V1; V3 through `CreateReactorView` (context, window and scope read) | standalone child root |
 | `Services_Scope` | all four | S1 through `UseService` in each host: the window's scope from the first render; no host mounts before it has a scope | fall back to the root provider |
-| `Services_TwoWindows` | Mac (and iPad if step 0 finds a way to open a second scene in the simulator, §2.2.10) | two windows, each host resolving its own window's scope; a `ReactorView` moved from one window to the other remounts under the second's scope; closing the second window runs its trees' cleanups **before** its scope's `Dispose` (a disposable scoped service records the order) | memoize across scopes; unmount after the disposal |
+| `Services_TwoWindows` | Mac; iPad PENDING-MANUAL (§8) | two windows, each host resolving its own window's scope; a `ReactorView` moved from one window to the other remounts under the second's scope; closing the second window runs its trees' cleanups **before** its scope's `Dispose` (a disposable scoped service records the order) | memoize across scopes; unmount after the disposal |
 
 ### 3.7 Gate premises
 
@@ -1288,16 +1288,14 @@ The orchestrator's decisions on revision 0's questions are Q1–Q8 (header table
   slots (§5.2), annotated controlled values ⟨X1⟩, deferred writes ⟨X2, X2b⟩ and a process-wide registration (Q4).
 - **D12. Templates wait for phase 9**; the hot-reload gap closes in 4f-2 (§6).
 
-## 8. Open questions for the orchestrator
+## 8. Questions, closed
 
-1. **Two windows on the iPad simulator** (S2): `OpenWindow` backgrounded the app. Is the Mac's measurement (step 0) enough
-   for `Services_TwoWindows`, with the iPad's row PENDING-MANUAL (a person opens the second window), or should step 0 try
-   the iPad again by driving the scene request from the host (simctl)?
-2. **`ReactorWindow(root)` defers its first mount to its connection** (SV3). MAUI connects it right after `CreateWindow`,
-   before anything shows, so apps see no difference; headless tests that construct a `ReactorWindow` and read its page at
-   once would. Acceptable with a CHANGELOG note, as `ReactorPage`'s (Q2)?
+Revision 1's two remaining questions were decided with the approval of revision 2:
+1. **Two windows:** the Mac's measurement (step 0) is the evidence for `Services_TwoWindows`; the iPad's row is
+   PENDING-MANUAL (on the simulator `OpenWindow` backgrounded the app, S2).
+2. **`ReactorWindow(root)` defers its first mount to its connection** (SV3), with a CHANGELOG note, as `ReactorPage`'s (Q2).
 
-(Revision 1's third question, `.Retain()` setting `Manual`, is answered by R1: the policy is a shared, counted claim.)
+(Revision 1's third question, `.Retain()` setting `Manual`, was answered by R1: the policy is a shared, counted claim.)
 
 ## 9. Pending approval (issues worth filing upstream)
 
