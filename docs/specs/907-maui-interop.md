@@ -1,7 +1,7 @@
 # Spec 907: MAUI interop and extensibility (phase 4f)
 
 Phase 4f lets a Reactor MAUI app use what the MAUI ecosystem already has: any MAUI view inside a Reactor tree
-(`Native<TView>`), Reactor inside an existing MAUI app (`ReactorView`), the app's dependency-injection container
+(`XamlHost`, WinUI's name), Reactor inside an existing MAUI app (`ReactorView`), the app's dependency-injection container
 (`UseService<T>()`), behaviors, HybridWebView, CommunityToolkit's Toast and Snackbar, a wrapper generator for third-party
 controls, and the developer loop (hot reload, templates). It stacks on the local 4e-2 head (`997d8369`, not yet gated).
 
@@ -9,24 +9,59 @@ controls, and the developer loop (hot reload, templates). It stacks on the local
 and lifecycles inside Reactor's tree, and Reactor's tree inside other code. It shares one piece of machinery with the
 earlier specs (the engine's release of removed views, spec 900 §5 and spec 901 §16), and §2 shows that piece has to change.
 
-**Status: revision 0, the design for review by both families. Characterization only; no product code.** The fixtures
-are committed (`69e0a940`, §2); this spec is the design. Nothing below is built.
+**Status: revision 1, for the confirmation round. Characterization only; no product code.** Revision 0 (`2ab335a0`) was
+reviewed by both families, which converged: the orchestrator decided its eight questions (Q1–Q8 below), approved P3, P4,
+P7's direction, P9 and P10, and raised blockers B1–B6 and five further fixes (F1–F5). Revision 1 answers them, with new
+characterization (§2.2.10: N9, N10, S2, B6, X2b, T2b). Mac Catalyst is characterized in 4f-1's step 0 (Q7).
 
-| Proposal | Topic | Where |
+| Item | Decision or fix | Where |
 |---|---|---|
-| P1 | `Native<TView>` with WinUI's `XamlHost` shape beside it; Reactor-owned and app-owned views; props-driven updates with a live context for events | §3.1, NV1–NV12 |
-| P2 | A removed native is released only if it is still the exact retired mount: identity by object, a mount token, deferred cleanup bound to that token (fixes N7 for every handler) | OW1–OW4 |
-| P3 | WinUI's `.OnMount`/`.OnUnmount` on the MAUI renderer: the mount-only hook `.Set` is not | OM1–OM3 |
-| P4 | `ReactorView`: WinUI `ReactorHostControl`'s lifecycle (Unloaded never unmounts), plus MAUI's own end-of-life signal (handler disconnected) | RV1–RV8 |
-| P5 | `UseService<T>()` in the shared core over a `Context<IServiceProvider?>` the hosts provide: the window's scope on MAUI | SV1–SV7 |
-| P6 | `.Behavior(...)`: attached once per native view, updated in place, detached at unmount | BH1–BH6 |
-| P7 | HybridWebView as a first-class element; Toast and Snackbar need no API; BlazorWebView through `Native` | §4 |
-| P8 | The MAUI wrapper generator as a MAUI mode of the existing generator, emitting `ControlDescriptor`s and a process-wide registration | §5, WG1–WG11 |
-| P9 | Dev loop: pass the updated types through MAUI's hot reload (spec 049's migration), verify IDE edits in 4g, templates in phase 9 | §6 |
-| P10 | Three PRs: 4f-1 (Native, OnMount, ReactorView, UseService), 4f-2 (behaviors, web views, alerts, dev loop), 4f-3 (generator) | §1.2 |
+| Q1 | N8: root-caused in step 0 and fixed in 4f-1; a MAUI cause gets a workaround and a §9 entry | RP2, §3.6 |
+| Q2 | `ReactorPage` unmounts at MAUI's disconnect and remounts on re-attach, like `ReactorView`; CHANGELOG | RP1 |
+| Q3 | One API: WinUI's `XamlHost` on both renderers, plus a typed overload (typed props, a live context); no `Native<TView>` | §3.1, XH1–XH12 |
+| Q4 | Process-wide registration for generated wrappers, as spec 058; root overrides win; a registration after a lookup is seen | WG4 |
+| Q5 | Android's Google Maps: PENDING-MANUAL; Apple's MapKit automated | §3.5 |
+| Q6 | Additive public core types; the API index regenerated, both copies byte-identical | SV7, §3.7 |
+| Q7 | Mac Catalyst characterized as 4f-1's step 0, a prerequisite | §3.6 |
+| Q8 | The N7 fix is 4f-1's first commit, failing-first, gated by an assertion-bearing releasing-descriptor device case | OW, `Release_CachedDescriptor` |
+| B1 | Recycling: deferred work is bound to the epoch it was raised in and delivered to neither item after a rebind | XH6, §3.6 |
+| B2 | An ancestor-safe lifetime for app-owned views, leaf removal separated from ancestor and page disconnection; measured on a non-releasing host | OW3, N9, N10 |
+| B3 | Service readiness: a scope with stable identity, hosts that mount only when ready, no silent root fallback, remount on a provider change, cleanups before disposal | SV1–SV8, RV5 |
+| B4 | The generator's target model: non-visual element records, getter-only collections, `IView` slots, the Controls-only slot contract | §5.2 |
+| B5 | Writes that need a parent: a clean first-parent write measured (X2b); ordering, latest value, epoch cancellation, subscriptions, failures | WG6, WG11 |
+| B6 | The N7 gate: a releasing cached descriptor, handler identity through cover, pop and removal, N8's recovery asserted, each release path mutated | §3.6, §3.7 |
+| F1 | Behaviors: keyed identity, BH8 narrowed to the evidence, late insertion measured (B6) | BH1, BH4, BH8 |
+| F2 | Snackbar: measured before expiry (T2b); the promise narrowed | TS3 |
+| F3 | Performance: both sides write and verify the same changing values | §3.7, §4.5 |
+| F4 | `XamlHost` parity: initialization order, `ReactorView.Props`, explicit versus disconnect-triggered unmount | XH2, RV1–RV4 |
+| F5 | Proposals that conflicted with Q3 (`Native`, `NativeContext`, `NativeElement`) removed | §3.1 |
 
 **How claims are marked.** A claim about device behaviour cites the §2 row that settles it as **⟨Nn⟩**. Code is cited at
 Reactor `997d8369` and MAUI 11.0.0 `4e6582f7397a5736bc85984228c549d09a85a1de` (paths under `dotnet/maui`).
+
+## 0. Changelog
+
+**Revision 1** (this one), against revision 0 (`2ab335a0`):
+- **API (Q3, F4, F5).** `Native<TView>`, `NativeElement`, `NativeContext` and `Native(view)` are gone. `XamlHost(factory,
+  updater, typeKey)` is WinUI's shape; the typed overload `XamlHost<TView, TProps>(props, factory, update, typeKey)` takes a
+  `XamlHostContext<TProps>`; the app-owned case is `.Retain()`. XH2 fixes the initialization order. `ReactorView` gains
+  WinUI's `Props` and a `services` parameter; explicit `Unmount()` and disconnect-triggered unmounts differ (RV4).
+- **Ownership (B2, B6, Q8).** OW1 detaches a moved view from its old parent first (N10: otherwise Android throws and iOS
+  loses the view). OW2 covers both release paths. OW3 is new: the ancestor-safe lifetime of retained views, from N9's
+  non-releasing host. The first commit and its device case are specified (§3.6).
+- **Recycling (B1).** XH6: tickets bound to the epoch; stale deferred work reaches neither item.
+- **Services (B3).** SV rewritten: `ServiceScope` with identity, readiness (hosts mount only with a scope), no silent root
+  fallback (`ReactorServices.Default` is explicit), remount on a provider change, cleanups before the scope's disposal
+  (`Window.cs` 572–593). `ReactorPage` and `ReactorView` take `services`; `ReactorWindow(root)` defers its first mount to its
+  connection.
+- **Hosts (Q1, Q2).** RP: `ReactorPage` takes `ReactorView`'s lifecycle; N8's root cause is step 0.
+- **Behaviors (F1).** Keys, BH8's narrowed collision rule, BH4's late insertion (B6).
+- **Alerts (F2).** TS3 narrowed: a Snackbar outlives its unmounted anchor until it expires (T2b).
+- **Generator (B4, B5, Q4).** §5.2's target model (`ObjectElement`, `ObjectDescriptor`, collection, `IView` and
+  Controls-only slots); WG4's late registration; WG6 and WG11 from X2b.
+- **Performance (F3).** Every comparison writes the same changing values on both sides and verifies them.
+- **Characterization.** New rows N9, N10, S2, B6, X2b, T2b on the iPhone, iPad and Android (§2.2.10); revision 0's T2
+  claim corrected (its wait covered the Snackbar's duration).
 
 ## 1. The phase
 
@@ -36,15 +71,15 @@ From spec 902's inventory (rows 63, 65, 68, 83, 133–136, 138) and its phase-4 
 
 | Item | Spec 902 row | WinUI counterpart | Sub-phase |
 |---|---|---|---|
-| `Native<TView>`: any MAUI view or XAML content in a Reactor tree | 135 (⬜ 4f) | `XamlHost(factory, updater, typeKey)` and `XamlPage(type, parameter)` (`src/Reactor/Hosting/XamlInterop.cs` 56–87, `Dsl.cs` 1158–1160). **Row 135 says WinUI has only `InlineUI`; that is wrong** (decision D1) | 4f-1 |
+| `XamlHost`: any MAUI view or XAML content in a Reactor tree | 135 (⬜ 4f) | `XamlHost(factory, updater, typeKey)` and `XamlPage(type, parameter)` (`src/Reactor/Hosting/XamlInterop.cs` 56–87, `Dsl.cs` 1158–1160). Row 135 said WinUI has only `InlineUI`; corrected in revision 0 (D1) | 4f-1 |
 | Mount-only hook | 133 ("needs a mount-only hook or a `.Behavior(...)` modifier") | `.OnMount`, `.OnMountAdd`, `.OnUnmount`, `.OnUnmountAdd` (`ElementExtensions.cs` 2949–2986) | 4f-1 |
-| `ReactorView`: Reactor inside XAML | 135 | `ReactorHostControl` (`ComponentType`, `ComponentFactory`, `Mount`, `Dispose`) | 4f-1 |
+| `ReactorView`: Reactor inside XAML; `ReactorPage`'s lifecycle aligned (Q2) | 135 | `ReactorHostControl` (`ComponentType`, `ComponentFactory`, `Props`, `Mount`, `Dispose`) | 4f-1 |
 | `UseService<T>()` | 134 (⬜ 4f) | none: WinUI Reactor has no DI hook (no `IServiceProvider` in `src/Reactor` or `src/Reactor.Core`) | 4f-1 (core and MAUI); WinUI hosts in 4g |
 | Behaviors | 133 (⬜ 4f) | none (WinUI has no behaviors; `.OnMount` is how WinUI attaches imperative helpers) | 4f-2 |
 | HybridWebView (MAUI 9+) | 63 (⬜ 4f) | `WebView2` element | 4f-2 |
 | Toast and Snackbar (CommunityToolkit) | 83 (⬜ 4f) | none | 4f-2 |
-| BlazorWebView | 68 (⛔, through `Native`; PointOfSale's signature page is 4f's acceptance case) | — | 4f-1 (the acceptance case), 4f-2 (docs) |
-| Map | 65 (⬜ 4f, through `Native` and the generator) | — | 4f-1 (through `Native`), 4f-3 (generated) |
+| BlazorWebView | 68 (⛔, through `XamlHost`; PointOfSale's signature page is 4f's acceptance case) | — | 4f-1 (the acceptance case), 4f-2 (docs) |
+| Map | 65 (⬜ 4f, through `XamlHost` and the generator) | — | 4f-1 (through `XamlHost`; Android PENDING-MANUAL, Q5), 4f-3 (generated) |
 | The MAUI wrapper generator | 136 (⬜ 4f) | spec 058, `src/Reactor.Wrappers.Generator` | 4f-3 |
 | Developer loop: hot reload, templates | 138 (🟡) and plan item 6 | `HotReloadService` with spec 049's migration; `dotnet new reactor` (the Windows App SDK template pack) | 4f-2 (hot reload's updated types); IDE edits on devices in 4g; templates in phase 9 (§6) |
 
@@ -62,16 +97,14 @@ From spec 902's inventory (rows 63, 65, 68, 83, 133–136, 138) and its phase-4 
 
 The scope is too large for one gated PR. Proposal P10:
 
-1. **4f-1: `Native<TView>`, `.OnMount`/`.OnUnmount`, `ReactorView`, `UseService<T>()`** (§3). The engine change (OW, the
-   exact-mount release) lands here, because `Native` with an app-held view is the first built-in way to mount a native
-   Reactor has mounted before. The shared core gains `UseService<T>()` and its context (§3.4); WinUI's hosts provide it
-   in 4g. Acceptance: PointOfSale's signature page through `Native` (W1), a Syncfusion control and a Map through
-   `Native` (X2, X4).
+1. **4f-1: `XamlHost`, the release of natives (OW), `.OnMount`/`.OnUnmount`, `ReactorView`, `ReactorPage`'s lifecycle,
+   `UseService<T>()`** (§3). Step 0: Mac Catalyst's characterization and N8's root cause (Q1, Q7). The first commit: OW,
+   failing-first (Q8). The shared core gains the service types (§3.4); WinUI's hosts provide a scope in 4g. Acceptance:
+   PointOfSale's signature page, a Syncfusion control and a Map through `XamlHost` (§3.5).
 2. **4f-2: behaviors, HybridWebView, Toast and Snackbar, BlazorWebView's docs, the hot-reload gap** (§4, §6). Depends on
-   4f-1: `.Behavior` is built on OM's mount and unmount and on OW's ownership; HybridWebView's ref and events on NV's
-   live context.
-3. **4f-3: the MAUI wrapper generator** (§5). Depends on 4f-1 only (the process-wide registration WG4, and `Native`'s
-   slot rules for generated content slots). Can be reviewed in parallel with 4f-2.
+   4f-1: `.Behavior` is built on OM's mount and unmount and OW's ownership; HybridWebView's events on XH6's epochs.
+3. **4f-3: the MAUI wrapper generator** (§5). Depends on 4f-1 only (OW, XH6's epochs, the engine contracts of §5.2 it
+   adds itself); independent of 4f-2 (approved, P10).
 
 ### 1.3 WinUI names
 
@@ -80,10 +113,10 @@ needs a reason here.
 
 | Feature | WinUI Reactor | MAUI renderer (proposed) | Why it differs |
 |---|---|---|---|
-| A framework view in the tree | `XamlHost(Func<FrameworkElement> factory, Action<FrameworkElement>? updater, string? typeKey)` | the same factory with `View` (`XamlHost(Func<View>, Action<View>?, string?)`), **and** `Native<TView>(…)` (§3.1) | `Native<TView>` adds a typed view, props-driven updates and a live context for events, which XamlHost's untyped updater can't give (decision D2); 4g proposes `Native<T>` for WinUI too |
-| A XAML page in the tree | `XamlPage(Type pageType, object? parameter)`: a `Frame` navigated to the page | none | MAUI pages aren't views; a MAUI app pushes a page through Reactor's navigation (spec 903) or hosts a `ContentView` with `Native` |
+| A framework view in the tree | `XamlHost(Func<FrameworkElement> factory, Action<FrameworkElement>? updater, string? typeKey)` | the same, with `View` (Q3); **plus** a typed overload `XamlHost<TView, TProps>(props, factory, update, typeKey)` and `.Retain()` (§3.1) | the typed overload gives typed props compared by value and a live context for events; 4g adds the same overload to WinUI (additive). MAUI releases a non-retained view at unmount (XH3) |
+| A XAML page in the tree | `XamlPage(Type pageType, object? parameter)`: a `Frame` navigated to the page | none | MAUI pages aren't views; a MAUI app pushes a page through Reactor's navigation (spec 903) or hosts a `ContentView` with `XamlHost` |
 | Mount-only setup | `.OnMount(Action<FrameworkElement>)`, `.OnMountAdd`, `.OnUnmount`, `.OnUnmountAdd` | the same four, with `Action<View>` | — |
-| Reactor inside XAML | `ReactorHostControl : ContentControl` (`ComponentType`, `ComponentFactory`, `Props`, `Mount(Component)`, `Mount(Func<RenderContext, Element>)`, `Dispose`) | `ReactorView : ContentView` with the same members, plus a constructor taking an element | MAUI's `*View` naming (902 row 135); the constructor matches `ReactorPage` |
+| Reactor inside XAML | `ReactorHostControl : ContentControl` (`ComponentType`, `ComponentFactory`, `Props`, `Mount(Component)`, `Mount(Func<RenderContext, Element>)`, `Dispose`) | `ReactorView : ContentView` with the same members (`Unmount` for `Dispose`), plus a constructor taking an element | MAUI's `*View` naming (902 row 135); the constructor matches `ReactorPage`. WinUI activates at `Loaded`; MAUI at readiness (RV1) |
 | Services | — | `UseService<T>()` in the shared core | WinUI has none; 4g gives WinUI's hosts a provider (§3.4) |
 
 ### 1.4 Principles
@@ -95,7 +128,7 @@ registries; a measurement names its driver.
 
 From 4e's lessons, each a rule below:
 - **Ownership epochs for recycled cells** (906 OW1–OW4): a native shown by a recycled cell belongs to the item the cell
-  shows now; a callback captured for the previous item never runs for the next (NV6).
+  shows now; work captured for the previous item never runs for either (XH6).
 - **Deferred cleanup of the exact retired instance** (906 DD6, CX3): a cleanup that waits for a platform signal names
   the instance it retires, and re-checks at that signal that the instance is still retired (OW2).
 - **Native identity held by object** (906 KA4): who owns a native is decided by the object, never by position, key or
@@ -119,11 +152,11 @@ From 4e's lessons, each a rule below:
   ReactorInterop=true RestoreIgnoreFailedSources=true REACTOR_DEVICE_TEST_FILTER=Characterize_Iop \
     tests/Reactor.Maui.DeviceTests/run.sh ios FBB64EA5-6625-489D-84CB-90A492AE66B1
   ```
-- **Prototypes.** Reactor has no `Native` or `ReactorView` yet. Two prototypes in the fixture assembly perform the step,
+- **Prototypes.** Reactor has no `XamlHost` or `ReactorView` on MAUI yet. Two prototypes in the fixture assembly perform the step,
   and the logs name them:
   - `ProtoNative(Func<View> Create, Action<View>? Update)`, a `ViewElement` rendered by a public `ControlDescriptor`
     over the factory, with one `OneWay` entry that runs `Update` (WinUI XamlHost's semantics). The descriptor applies the
-    element's modifiers, so it is what `Native<TView>` would be built on.
+    element's modifiers, so it is what `XamlHost` would be built on.
   - `ProtoReactorView : ContentView`, which owns a `ReactorRoot` created in its constructor with the view's dispatcher,
     renders at once, and unmounts only on `Unmount()`.
 - **Instruments.** `LifeProbe : ContentView` logs `Parent`, `HandlerChanging`, `HandlerChanged` (with handler and platform
@@ -134,44 +167,52 @@ From 4e's lessons, each a rule below:
   B-rows' typing drives the field the way spec 904's echo fixtures do.
 - **Logs.** `~/.cache/devruns/4f/runs/`: `iphone2.tap`, `ipad2.tap` and `android1.tap` (every row but Android's X4), with
   `iphone1.tap` and `ipad1.tap` from before N7, N8 and the grid-row N4 (their other rows match); targeted re-runs
-  `iphone-n8.tap`, `iphone-x2.tap`, `android-x2d.tap`; `android-x4.tap` is empty because the app crashed (X4).
+  `iphone-n8.tap`, `iphone-x2.tap`, `android-x2d.tap`; `android-x4.tap` is empty because the app crashed (X4). Revision 1's
+  rows (`InteropCharacterization.Rev1*.cs`, commit below): `iphone-r1.tap`, `ipad-r1.tap`, `android-r1.tap`;
+  `ipad-r1-stuck.log` and `ipad-s2.png` record S2's first iPad attempt.
 
 ### 2.1 Rows
 
 | Row | Measure | Predicted (cited) | Feeds |
 |---|---|---|---|
-| **N1 Lifecycle** | `ProtoNative` creating a `LifeProbe` in a stack, both registries: mount, an equal re-render, a keyed move in the stack, a move to another parent (a remount), removal | MAUI connects a handler when a view joins a connected parent; Reactor disconnects a removed top-most native (`ViewHandler.cs` 318–343) | NV1, NV2, OW |
-| **N2 Held instance** | One app-held `LifeProbe` and one `WebView` shown, removed and shown again; the probe moved between two Reactor parents in one render; a `WebView` with `HandlerDisconnectPolicy.Manual` removed and shown again | A disconnected view gets a new handler and a new platform view when it is added again (`ViewExtensions.cs` 31–65 empties the tree) | NV3, OW |
-| **N3 Measure** | (a) a hosted label whose text the app changes outside Reactor; (b) a `GraphicsView`, a `WebView` and an empty `ContentView` in a stack, a scroll view's stack and a star row | Reactor's direct layouts measure through MAUI's layout managers | NV8 |
-| **N4 Cells** | A `CollectionView` of 80 items in a 400-unit grid row, each item a `ProtoNative` label; scrolled to the end and back; with and without `ReuseItemTrees` | `ReactorCell` remounts per item unless trees are reused (`ItemsHandlers.cs` 253–330) | NV6 |
-| **N5 Logical tree** | A hosted label under a stack, a grid, a scroll view and a `ContentView`, both registries: its parents, `Window`, `IsLoaded`, an inherited `BindingContext`, a `DynamicResource` from the app's resources, an implicit style | Bridges are the logical parents of Controls views in direct layouts (spec 905 §2.11.1) | NV7 |
-| **N6 Modifiers** | `ProtoNative(...).Margin(30, 10).Semantics(description).AutomationId(…).Opacity(0.5)`, both registries | `ControlDescriptor` applies the modifiers (`ControlDescriptor.cs` 141–154) | NV7 |
-| **N7 Moved instance, covered** | N2's move, in a `ReactorPage` on a `NavigationPage`; then a page pushed over it and popped. Positive control: an unmoved probe beside it | — (the question the N2 move raised) | OW |
-| **N8 Window page replaced** | A page with a probe and a sibling (plain MAUI; a `ReactorPage` on either registry) replaced as the window's page and shown again; then a child removed | MAUI disconnects a replaced page's handlers once it unloads (`Window.cs` 761–768) | RV4, §8 |
-| **V1 ReactorView sizing** | `ProtoReactorView` in a MAUI grid's `Auto` row, its Reactor content growing from 1 to 5 rows and shrinking to 2 | a `ContentView` measures its content | RV5 |
-| **V2 ReactorView lifecycle** | `ProtoReactorView` on a pushed page: covered by a push, uncovered, popped; then removed from a plain layout and added back | MAUI disconnects a popped page (`NavigationPage.cs` 1048 for a removed page; the pop path likewise) | RV2–RV4 |
-| **V3 Nesting** | Reactor → `ProtoNative` → `ProtoReactorView` → Reactor: does the inner tree see the outer tree's context and window? | separate roots share nothing | RV7 |
-| **S1 Services** | A singleton, a scoped and a transient service resolved from `IPlatformApplication.Current.Services`, the application handler's, the window handler's and a view handler's `MauiContext.Services` | MAUI makes one scope per window (`MauiContextExtensions.cs` 47–60; `ApplicationExtensions.cs` (iOS) 113–131 passes it to `CreateWindow` in the activation state) | SV1–SV4 |
-| **B1 Behavior attach** | A behavior added in `.Set` and one added once (in `ProtoNative`'s factory): counts after three renders; what a plain `Behavior` and a `PlatformBehavior` see when Reactor removes the view; both registries | `.Set` runs after every mount and update (`Modifiers.cs` 404–409); a `Behavior` detaches only when removed from `Behaviors` (`Behavior.cs` 26–35); a `PlatformBehavior` attaches at `Loaded`, detaches at `Unloaded` (`PlatformBehavior.cs` 43–117) | BH1–BH4 |
-| **B1b Behaviors in cells** | B1's behaviors on `ProtoNative` labels in N4's list, both modes | — | BH5 |
-| **B2 IconTintColorBehavior** | On a Reactor `Image`, added once: the platform tint; after Reactor changes the source; after the behavior's color changes | — | BH3 |
-| **B3 TextValidationBehavior** | DeveloperBalance's `InvalidStyle` on a controlled Reactor `Entry`, with and without a declared `TextColor`; baseline: the same on a plain `Entry` | — | BH6 |
+| **N1 Lifecycle** | `ProtoNative` creating a `LifeProbe` in a stack, both registries: mount, an equal re-render, a keyed move in the stack, a move to another parent (a remount), removal | MAUI connects a handler when a view joins a connected parent; Reactor disconnects a removed top-most native (`ViewHandler.cs` 318–343) | XH1, XH3, OW |
+| **N2 Held instance** | One app-held `LifeProbe` and one `WebView` shown, removed and shown again; the probe moved between two Reactor parents in one render; a `WebView` with `HandlerDisconnectPolicy.Manual` removed and shown again | A disconnected view gets a new handler and a new platform view when it is added again (`ViewExtensions.cs` 31–65 empties the tree) | XH3, OW |
+| **N3 Measure** | (a) a hosted label whose text the app changes outside Reactor; (b) a `GraphicsView`, a `WebView` and an empty `ContentView` in a stack, a scroll view's stack and a star row | Reactor's direct layouts measure through MAUI's layout managers | XH9 |
+| **N4 Cells** | A `CollectionView` of 80 items in a 400-unit grid row, each item a `ProtoNative` label; scrolled to the end and back; with and without `ReuseItemTrees` | `ReactorCell` remounts per item unless trees are reused (`ItemsHandlers.cs` 253–330) | XH6, XH7 |
+| **N5 Logical tree** | A hosted label under a stack, a grid, a scroll view and a `ContentView`, both registries: its parents, `Window`, `IsLoaded`, an inherited `BindingContext`, a `DynamicResource` from the app's resources, an implicit style | Bridges are the logical parents of Controls views in direct layouts (spec 905 §2.11.1) | XH8, XH11 |
+| **N6 Modifiers** | `ProtoNative(...).Margin(30, 10).Semantics(description).AutomationId(…).Opacity(0.5)`, both registries | `ControlDescriptor` applies the modifiers (`ControlDescriptor.cs` 141–154) | XH1, XH11 |
+| **N7 Moved instance, covered** | N2's move, in a `ReactorPage` on a `NavigationPage`; then a page pushed over it and popped. Positive control: an unmoved probe beside it | — (the question the N2 move raised) | OW1, OW2 |
+| **N8 Window page replaced** | A page with a probe and a sibling (plain MAUI; a `ReactorPage` on either registry) replaced as the window's page and shown again; then a child removed | MAUI disconnects a replaced page's handlers once it unloads (`Window.cs` 761–768) | RV4, RP2 |
+| **V1 ReactorView sizing** | `ProtoReactorView` in a MAUI grid's `Auto` row, its Reactor content growing from 1 to 5 rows and shrinking to 2 | a `ContentView` measures its content | RV6 |
+| **V2 ReactorView lifecycle** | `ProtoReactorView` on a pushed page: covered by a push, uncovered, popped; then removed from a plain layout and added back | MAUI disconnects a popped page (`NavigationPage.cs` 1048 for a removed page; the pop path likewise) | RV3–RV5, RP1 |
+| **V3 Nesting** | Reactor → `ProtoNative` → `ProtoReactorView` → Reactor: does the inner tree see the outer tree's context and window? | separate roots share nothing | RV8 |
+| **S1 Services** | A singleton, a scoped and a transient service resolved from `IPlatformApplication.Current.Services`, the application handler's, the window handler's and a view handler's `MauiContext.Services` | MAUI makes one scope per window (`MauiContextExtensions.cs` 47–60; `ApplicationExtensions.cs` (iOS) 113–131 passes it to `CreateWindow` in the activation state) | SV1–SV3 |
+| **B1 Behavior attach** | A behavior added in `.Set` and one added once (in `ProtoNative`'s factory): counts after three renders; what a plain `Behavior` and a `PlatformBehavior` see when Reactor removes the view; both registries | `.Set` runs after every mount and update (`Modifiers.cs` 404–409); a `Behavior` detaches only when removed from `Behaviors` (`Behavior.cs` 26–35); a `PlatformBehavior` attaches at `Loaded`, detaches at `Unloaded` (`PlatformBehavior.cs` 43–117) | BH1, BH3, BH6, OM |
+| **B1b Behaviors in cells** | B1's behaviors on `ProtoNative` labels in N4's list, both modes | — | BH7 |
+| **B2 IconTintColorBehavior** | On a Reactor `Image`, added once: the platform tint; after Reactor changes the source; after the behavior's color changes | — | BH5 |
+| **B3 TextValidationBehavior** | DeveloperBalance's `InvalidStyle` on a controlled Reactor `Entry`, with and without a declared `TextColor`; baseline: the same on a plain `Entry` | — | BH8 |
 | **B4 EventToCommandBehavior** | `EventName = Clicked` on a Reactor button | — | BH, §4.1 |
 | **B5 StatusBarBehavior** | On the fixture's page: what it changes, what removing it restores | CA1416: iOS and Android only | §4.1 |
 | **T1 Toast**, **T2 Snackbar** | Presentation (the overlay views), duration, a render while it shows; a Snackbar anchored to a Reactor label (direct and Controls), its events, its anchor unmounted while it shows | — | TS1–TS3 |
 | **H1 HybridWebView** | Hosted by `ProtoNative`: the page's ready message, a .NET → JS → .NET echo, `EvaluateJavaScriptAsync`; removed, a send after removal, shown again | `HybridWebViewHandler.cs` 68 serves `_framework/hybridwebview.js` | HW1–HW5 |
 | **W0 Build**, **W1 BlazorWebView** | What a BlazorWebView app needs to build. PointOfSale's shape through `ProtoNative`: a root component injecting a scoped and a singleton service; which scope they come from; `Parameters` replaced after start; removal; shown again | — | §3.5, §4.3 |
 | **X1 Census** | By reflection: the controls the ports use, their base chain, content property, bindable properties by kind (declared below MAUI's base views), two-way defaults, `{P}`/`{P}Changed` pairs, events | — | WG |
-| **X2 Syncfusion** | `SfSegmentedControl` (`SelectedIndex` written from code; when `SelectionChanged` is raised), `SfTextInputLayout` with an `Entry` as its content and wrapped in a `ContentView`, `SfShimmer`, `SfCircularChart` (data replaced); both registries | — | WG6, WG7 |
-| **X3 SkiaSharp** | `SKCanvasView` with and without a height: `PaintSurface` at mount, on `InvalidateSurface`, after Reactor changes its height | — | NV8, WG |
+| **X2 Syncfusion** | `SfSegmentedControl` (`SelectedIndex` written from code; when `SelectionChanged` is raised), `SfTextInputLayout` with an `Entry` as its content and wrapped in a `ContentView`, `SfShimmer`, `SfCircularChart` (data replaced); both registries | — | WG6, WG7a, WG11 |
+| **X3 SkiaSharp** | `SKCanvasView` with and without a height: `PaintSurface` at mount, on `InvalidateSurface`, after Reactor changes its height | — | XH9, WG |
 | **X4 Maps** | A `Map` with a pin: handler, platform view, `MoveToRegion`, removal | Android needs a Google Maps key | §3.5 |
 | **L1 Hot reload** | `MetadataUpdater.IsSupported`, `DOTNET_MODIFIABLE_ASSEMBLIES`, Reactor.Maui's `MetadataUpdateHandler`, and a simulated edit (a static the render reads, then `HotReload.UpdateApplication`) | `ReactorRoot.RerenderAll` (`ReactorRoot.cs` 238–244) | §6 |
+| **N9 App-owned (rev 1)** | A **non-releasing** host (the prototype registry skips the release of app-owned objects, OW3's leaf rule): (a) the view's own removal, positive control a Reactor-owned sibling; (b) its Reactor ancestor removed, without and with `HandlerDisconnectPolicy.Manual`, then re-hosted in a new parent of the same root; (c) its `ReactorPage` popped, without and with `Manual`, then re-hosted in another root; both registries | MAUI's `DisconnectHandlers` recurses through `IVisualTreeElement` children and stops at a `Manual` view (`ViewExtensions.cs` 31–65) | OW3 |
+| **N10 Cross-root (rev 1)** | An app-owned view (non-releasing host) moved from the fixture's root to a nested root (a prototype `ReactorView` inside it), the new root rendered first, then the old; and the other order; both registries | — | OW1 |
+| **S2 Two windows (rev 1)** | A second window: each window's scope, the provider object's stability, a prototype `ReactorView` moved between windows, the second window closed (the order of `Destroying`, the view's handler and the scope's disposal) | `Window.cs` 572–593: `Destroying`, `OnDestroying`, the handler's disconnect, then `DisposeWindowScope` (not on Android) | SV5, SV6 |
+| **B6 Late behavior (rev 1)** | A plain and a platform behavior added to a hosted label that is already loaded, with and without another `Loaded` subscriber; then the label removed | MAUI raises a late `Loaded` subscriber at once (`VisualElement.cs` 2447–2471) | BH4 |
+| **X2b Clean write (rev 1)** | A fresh `SfSegmentedControl` with nothing set at creation: `ItemsSource` and `SelectedIndex = 2` in one turn at its first non-null `Parent`, at its first handler, and at the first `Parent` with the selection first | — | WG6, WG11 |
+| **T2b Snackbar anchor (rev 1)** | 10 s Snackbars anchored to a Reactor label: the anchor intact (the control), and the anchor unmounted at 1 s; both read at 2.5 s; both registries | — | TS3 |
 
 ### 2.2 Results
 
-§2.2.1–2.2.8 give the iPhone and iPad results; §2.2.9 gives Android's where they differ, and Mac Catalyst's.
+§2.2.1–2.2.8 give the iPhone and iPad results; §2.2.9 gives Android's where they differ, and Mac Catalyst's status; §2.2.10 revision 1's rows.
 
-#### 2.2.1 Native views under Reactor (N1–N6)
+#### 2.2.1 MAUI views under Reactor (N1–N6)
 
 **N1.** Identical on the iPhone and iPad, both registries:
 
@@ -232,7 +273,7 @@ pass (`ReactorRoot.ReleaseRemoved`, 1071–1092, whose comment states the invari
 node's native, so the release is final"). In the same pass the new node mounted the same object, so at release time it
 is loaded again, and `RemovedViews.Release` defers the disconnect to its next `Unloaded` (`ViewHandler.cs` 325–340). That
 `Unloaded` comes whenever the live view is next covered. The invariant is already breakable today: a public
-`ControlDescriptor` whose `create` returns a cached view does it. `Native` with an app-held view makes it routine. OW
+`ControlDescriptor` whose `create` returns a cached view does it. A retained `XamlHost` makes it routine. OW
 fixes it.
 
 **N8.** iPhone and iPad:
@@ -248,8 +289,8 @@ it, §2.2.9). This is a **pre-existing renderer bug**,
 not 4f's, found here because a `ReactorView` in a XAML app meets page replacement routinely. Its cause isn't
 established: MAUI's disconnect walk reaches the direct views (the tree's `DirectLabel` was disconnected too, a re-run
 of N8 that read it, `runs/iphone-n8.tap`), and on reconnect nothing below the page's `DirectViewHost` gets a handler
-again. §8 Q1 asks whether 4f-1 fixes it. RV4 makes it unreachable for
-Reactor's hosts either way: a host whose handler MAUI disconnects unmounts its tree, and remounts fresh if reconnected.
+again. Decision Q1: step 0 finds the cause and 4f-1 fixes it (RP2); RV4 and RP1 also keep Reactor's hosts off that path,
+since a host whose handler MAUI disconnects unmounts its tree and remounts fresh when reconnected.
 
 #### 2.2.3 Reactor inside MAUI (V1–V3)
 
@@ -338,6 +379,8 @@ and Android only.
 - **T2.** iPhone and iPad, both registries: a Snackbar anchored to a Reactor label (a Controls `Label` or a direct
   `DirectLabel`): `Shown`, then `Dismissed` after its 3 s; its overlay near the anchor (anchor at y 279, overlay at 214
   on the iPhone). The anchor unmounted while the Snackbar showed: `Dismissed`, no error, no unhandled exception.
+  **Corrected in revision 1:** that `Dismissed` was the expiry: the fixture waited 4.5 s on a 4 s Snackbar. T2b measures
+  before expiry: the Snackbar stays (§2.2.10).
 
 #### 2.2.7 Web views (H1, W0, W1)
 
@@ -424,41 +467,98 @@ Android except:
 | B2 | a `PorterDuffColorFilter` on the `ImageView` at each step (the color isn't readable through it) |
 | B5 | `Window.StatusBarColor` read 0 before and after: Android 15+'s edge-to-edge ignores it, so the behavior shows nothing there |
 | T1 | a system toast, outside the app's views (none found in the decor view); `Show` returned in 4 ms |
-| T2 | a Material `SnackbarLayout` in the decor view; the same events; the anchor unmounted while shown dismissed it without error |
+| T2 | a Material `SnackbarLayout` in the decor view; the same events; the anchor unmounted while shown: no error (and, as on Apple, the `Dismissed` was its expiry, T2b) |
 | H1, W1 | ready in 85 ms, rendered in 155 ms; otherwise identical (the web view's own scope 7, then 8) |
 | X2 | **`SfSegmentedControl.ItemsSource` set before the control has a parent throws `NullReferenceException`** (`SegmentViewHelper.GetEffectiveFlowDirection`, from `OnItemsSourceChanged`). The value is stored anyway and the control shows its segments once attached, but the exception escaped `ProtoNative`'s factory as a render error and **nothing in the tree mounted** (the first run's timeout). Set inside a `try`, the rest of X2 matched iOS (`SelectionChanged(2)` inside the write; the text layout and the wrapped `Entry` as on iOS) |
 | X4 | **the app crashed**: without a Google Maps API key the Maps fragment throws `RuntimeException: API key not found` on the main looper, where nothing can catch it. `UseMauiMaps` also logs it, caught, at startup |
 | L1 | the same; `DOTNET_MODIFIABLE_ASSEMBLIES=Debug` |
 
-**Mac Catalyst: not measured in this revision.** impl-4e's paired Mac Catalyst benchmarks held the Mac for the whole
-session (one run measures for about three hours), and a device-test app beside them would have disturbed their timings.
-The Mac rows are the first implementation step (§3.6, step 1); §8 Q7 asks whether the design may proceed without them.
+**Mac Catalyst: not measured in revisions 0 and 1.** impl-4e's paired Mac Catalyst benchmarks held the Mac (one run
+measures for about three hours), and a device-test app beside them would have disturbed their timings. Every row, with
+S2's two windows, is 4f-1's step 0 (decision Q7).
+
+#### 2.2.10 Revision 1's rows (N9, N10, S2, B6, X2b, T2b)
+
+iPhone, iPad and Android; both registries where the row has both. `runs/{iphone,ipad,android}-r1.tap`.
+
+**N9, a non-releasing host.** Identical on the three devices and both registries unless a cell says otherwise:
+
+| Case | Without `Manual` | With `Manual` |
+|---|---|---|
+| (a) the view's own removal | **kept** (the positive control, a Reactor-owned sibling, disconnected) | — |
+| (b) its Reactor ancestor removed | **disconnected** (`HandlerChanging(→null)`, `Unloaded`): the engine released the ancestor and MAUI's walk recursed into it | **kept**, `Unloaded`, its platform view detached |
+| (b) then re-hosted in a new parent, same root | connected again under **a new handler** (rebuilt) | **the same handler**, `Loaded`, in the window |
+| (c) its page popped | **disconnected** | **kept**; on the direct registry its platform view still under the detached page's `LayoutView`/`LayoutViewGroup` |
+| (c) then re-hosted in another root | a new handler | iOS: **the same handler**; Android: **a new handler** (`HandlerChanging(#15→#17)`: MAUI made one for the other root's context) |
+
+No case raised an error. So a host that skips its own release protects an app-owned view from its own removal only;
+MAUI's recursive teardown of an ancestor or a page reaches it unless it is `Manual`, and `Manual` is enough to keep it
+across both, re-hostable (OW3).
+
+**N10, a cross-root move.** Both registries:
+
+| Order | iPhone, iPad | Android |
+|---|---|---|
+| the old root rendered first, then the new | fine: `Parent` null, `Unloaded`, the new `Parent`, `Loaded`; the same handler, in the window | the same |
+| **the new root first**, then the old | no error, but **the view ends in no window**: added to the new parent, then removed by the old parent's sync (`Parent` null, `Unloaded`) | the new root's render threw **`IllegalStateException: The specified child already has a parent`** (reported by the nested root); the old root's later removal threw `InvalidOperationException: MauiContext should have been set on parent`; the view ends disconnected |
+
+The move is safe only when the old parent lets go first, which nothing in today's engine guarantees across roots or
+parents (OW1).
+
+**S2, two windows.** The iPhone shows one window (skipped). On the iPad simulator, `Application.OpenWindow` with multiple
+scenes enabled (the interop build merges `Interop/MultiScene.plist`) **sent the app to the background**: the springboard
+showed, and the run stalled at the row (`ipad-s2.png`, `ipad-r1-stuck.log`); the row now skips on the iPad unless
+`REACTOR_IOP_IPAD_WINDOWS=1`. Android opens no second window here. Two windows are measured on the Mac in step 0, against
+MAUI's order in `Window.cs` 572–593.
+
+**B6, a behavior added to a loaded view.** iPhone, iPad and Android, with and without another `Loaded` subscriber:
+the plain behavior's `OnAttachedTo` and **the platform behavior's `OnAttachedTo(view, platformView)` ran synchronously
+inside `Behaviors.Add`**; nothing more in the next 600 ms; Reactor's removal detached the platform behavior (`Unloaded`)
+and not the plain one.
+
+**X2b, a clean first-parent write.** All three devices, all three variants: **no exception**; `SelectedIndex` 2 with
+three segments, 46 high. The write at the first `Parent` ran before the handler connected (`handler null`), and the
+write at the first handler after the parent was set. The selection's change event differs: **Android raised
+`SelectionChanged(2)` inside the write; iOS raised it later, outside the write, after the control loaded** (`inWrite
+False phase loaded`), in every variant. The order (items first or selection first) made no difference.
+
+**T2b, a Snackbar before expiry.** Both registries, all three devices: with the anchor intact, at 2.5 s `IsShown` true,
+one `Shown`, no `Dismissed` (the control); with the anchor unmounted at 1 s, **the same**: `IsShown` true, no
+`Dismissed`, no error. On Apple the overlay was no longer beside the anchor (iPhone: y 765, against 214 beside an intact
+anchor; iPad: 1281 against 184); Android's `SnackbarLayout` stayed in the decor view.
 
 ### 2.3 What the measurements establish
 
 1. **Hosting a MAUI view works on both registries without bridging work** (N1, N5, N6, X2–X4): MAUI connects it,
-   resources, bindings, styles and the window reach it, Reactor's modifiers apply. `Native` is a small handler, not a
+   resources, bindings, styles and the window reach it, Reactor's modifiers apply. `XamlHost` is a small handler, not a
    bridge.
 2. **The release of removed natives is unsafe once a native can be mounted again** (N7). On Apple platforms a moved view
    is disconnected at its next cover; on Android during the move itself, and Reactor's next removal of it throws. Every
-   app-held `Native`, and any descriptor that returns a cached view, needs OW.
+   retained `XamlHost`, and any descriptor that returns a cached view, needs OW. A move across roots or parents also
+   needs the old parent to let go first (N10).
 3. **A disconnected view comes back rebuilt** (N2, H1, W1): its platform state (a page load, a web view's scripts, a
-   Blazor component) is lost. An app-held view that must keep its state needs `HandlerDisconnectPolicy.Manual` and an app
-   that disconnects it itself (NV3).
+   Blazor component) is lost. An app-owned view survives only under `HandlerDisconnectPolicy.Manual`: skipping
+   Reactor's own release isn't enough, because MAUI's teardown of an ancestor or a page recurses into it (N9, OW3).
 4. **Views without intrinsic size collapse in stacks** (N3, X3): a documented rule with a diagnostic, not a layout change.
 5. **Recycled cells call for updates, not remounts** (N4, B1b): reused trees create a hosted view once per platform cell.
 6. **`Unloaded` never means done; MAUI's disconnect does** (V2, N8), except for a view removed from a layout, which is
    only unloaded.
-7. **The window's scope is the right provider, and it isn't reachable at a host's first render** (S1).
+7. **The window's scope is the right provider, and it isn't reachable at a host's first render** (S1): hosts must wait
+   for it (SV3) and unmount before MAUI disposes it (SV6).
 8. **Behaviors need an owner that attaches once and detaches** (B1): `.Set` can't, and MAUI detaches only platform
    behaviors.
 9. **Third-party controls' shapes defeat name-based inference** (X1, X2): controlled values, content slots and
-   collections need annotations, and a control may raise its change event outside any write.
+   collections need annotations, and a control may raise its change event outside any write (X2b: for Reactor's own
+   write, on iOS).
 10. **Third-party code fails in ways Reactor must contain** (X2, X4 on Android): a setter that throws before the control
     has a parent takes the whole tree down unless the error stays with its element, and a platform exception thrown on
     the main looper (Maps without a key) can't be caught at all.
 
-## 3. 4f-1: `Native`, `.OnMount`, `ReactorView`, `UseService`
+## 3. 4f-1: `XamlHost`, the release of natives, `.OnMount`, `ReactorView`, `ReactorPage`, `UseService`
+
+**Order (decisions Q1, Q7, Q8).** Step 0 has two parts, before any product code: every §2 row on Mac Catalyst, and the
+root cause of N8. The first commit is OW (§3.2.2), failing-first: its device case (§3.6, `Release_CachedDescriptor`) and
+its headless tests are committed red against today's engine, then made green. The rest follows in the order of §3.2.
 
 ### 3.1 API
 
@@ -467,346 +567,447 @@ namespace Microsoft.UI.Reactor.Maui;
 
 public static partial class Factories
 {
-    // Reactor owns the view: created at mount, released at unmount (its handlers disconnected, NV2), never reused.
-    // `update` runs after creation and whenever this element differs from the last render's (WinUI XamlHost's rule, NV4).
-    public static NativeElement<TView> Native<TView>(Func<TView> create, Action<TView>? update = null) where TView : View;
+    // WinUI's shape and name (src/Reactor/Elements/Dsl.cs 1158–1160): the factory runs once per mount; the updater runs after
+    // creation and on every update of a differing element (XH4). typeKey: two hosts update in place only when they match.
+    public static XamlHostElement XamlHost(Func<View> factory, Action<View>? updater = null, string? typeKey = null);
 
-    // Props-driven: `apply` runs after creation and whenever `props` changes (EqualityComparer<TProps>.Default). The
-    // context gives event handlers the live props (null once unmounted) and nested Reactor content (NV5, RV7).
-    public static NativeElement<TView, TProps> Native<TView, TProps>(
-        TProps props, Func<NativeContext<TProps>, TView> create, Action<TView, TProps>? apply = null) where TView : View;
-
-    // The app owns the view: Reactor adds it to the tree and removes it, and never disconnects or reuses it (NV3).
-    public static NativeElement<TView> Native<TView>(TView view) where TView : View;
-
-    // WinUI's shape, for ported code: Native<View>(factory, updater) with a type key (NV9).
-    public static NativeElement<View> XamlHost(Func<View> factory, Action<View>? updater = null, string? typeKey = null);
+    // The typed overload (decision Q3): typed props compared by value, and a live context for events (XH5, XH6).
+    public static XamlHostElement<TView, TProps> XamlHost<TView, TProps>(
+        TProps props, Func<XamlHostContext<TProps>, TView> factory, Action<TView, TProps>? update = null, string? typeKey = null)
+        where TView : View;
 }
 
-public abstract record NativeElementBase : ViewElement      // the handler is registered for its derived types
+public abstract record XamlHostElementBase : ViewElement     // one handler, registered for the derived types (XH1)
 {
-    public string? TypeKey { get; init; }                     // a change remounts (NV9)
+    public string? TypeKey { get; init; }
+    public bool Retain { get; init; }                         // set by .Retain(): the app owns the view (XH3, OW3)
 }
-public sealed record NativeElement<TView> : NativeElementBase where TView : View { /* Create or View, Update */ }
-public sealed record NativeElement<TView, TProps> : NativeElementBase where TView : View { /* Props, Create, Apply */ }
+public sealed record XamlHostElement : XamlHostElementBase { /* Factory, Updater */ }
+public sealed record XamlHostElement<TView, TProps> : XamlHostElementBase where TView : View { /* Props, Factory, Update */ }
 
-public sealed class NativeContext<TProps>
+public sealed class XamlHostContext<TProps>
 {
-    public TProps? Props { get; }      // the live element's props: default once unmounted or exiting; after a rebind, the new item's (NV5, NV6)
+    public TProps? Props { get; }          // the current owner's props, for synchronous use in a native event handler (XH5)
     public bool IsMounted { get; }
-    public ReactorView CreateReactorView(Element content);   // a nested tree that inherits context, window and boundaries (RV7)
-    public void ReportError(Exception error);                // to the error boundaries above (HandlerContext.ReportError)
+    public XamlHostTicket<TProps> Capture();                  // for work that runs later: valid only in the epoch it was taken (XH6)
+    public ReactorView CreateReactorView(Element content);   // a nested tree inheriting context, window, services, boundaries (RV8)
+    public void ReportError(Exception error);
+}
+public readonly struct XamlHostTicket<TProps>
+{
+    public bool TryGetProps(out TProps props);                // false once the element was unmounted, exited, rebound or its native replaced
 }
 
 public static partial class ViewElementExtensions
 {
-    // WinUI's mount-only hooks (ElementExtensions.cs 2949–2986), on every view element (OM1–OM3).
+    public static T Retain<T>(this T element) where T : XamlHostElementBase;   // the factory returns a view the app keeps (XH3)
+
+    // WinUI's mount-only hooks (src/Reactor/Elements/ElementExtensions.cs 2949–2986), on every view element (OM).
     public static T OnMount<T>(this T element, Action<View> action) where T : ViewElement;
     public static T OnMountAdd<T>(this T element, Action<View> action) where T : ViewElement;
     public static T OnUnmount<T>(this T element, Action<View> action) where T : ViewElement;
     public static T OnUnmountAdd<T>(this T element, Action<View> action) where T : ViewElement;
 }
+```
 
+```csharp
 namespace Microsoft.UI.Reactor.Maui.Hosting;
 
-/// <summary>A ContentView whose content is a Reactor tree: Reactor inside a XAML page or layout (WinUI's ReactorHostControl).</summary>
+/// <summary>Reactor inside a XAML page or layout: WinUI's ReactorHostControl under MAUI's *View naming.</summary>
 public class ReactorView : ContentView
 {
-    public ReactorView();                                                     // for XAML: set ComponentType or ComponentFactory
-    public ReactorView(Element root, ElementHandlerRegistry? registry = null);
-    public static readonly BindableProperty ComponentTypeProperty;            // Type; read once, at the first render (RV1)
+    public ReactorView();                                                          // XAML: set ComponentType or ComponentFactory, and Props
+    public ReactorView(Element root, ElementHandlerRegistry? registry = null, IServiceProvider? services = null);
+    public static readonly BindableProperty ComponentTypeProperty;                 // Type
+    public static readonly BindableProperty PropsProperty;                         // object?; WinUI's Props (IPropsReceiver)
     public Type? ComponentType { get; set; }
-    public Func<Component>? ComponentFactory { get; set; }                    // wins over ComponentType
-    public ElementHandlerRegistry? Registry { get; set; }                     // before the first render
+    public object? Props { get; set; }
+    public Func<Component>? ComponentFactory { get; set; }                         // wins over ComponentType, as on WinUI
+    public ElementHandlerRegistry? Registry { get; set; }
     public void Render(Element root);
     public void Mount(Component component);
     public void Mount(Func<RenderContext, Element> render);
-    public void Unmount();                                                    // runs every cleanup; a later render mounts fresh
+    public void Unmount();                                                         // explicit: stays unmounted until Render or Mount (RV4)
     public event Action<Exception>? UnhandledException;
+}
+
+public class ReactorPage : ContentPage
+{
+    public ReactorPage(Element root, ElementHandlerRegistry? registry = null, IServiceProvider? services = null);   // services: new, optional
+    // unchanged members; lifecycle changed by RP1 (decision Q2)
+}
+
+public class ReactorWindow : Window
+{
+    public ReactorWindow(Element root, ElementHandlerRegistry? registry = null);                           // unchanged
+    public ReactorWindow(Element root, IActivationState? activationState, ElementHandlerRegistry? registry = null);   // new (SV2)
 }
 ```
 
 ```csharp
-// Shared core (Microsoft.UI.Reactor.Core.dll), namespace Microsoft.UI.Reactor.Core; WinUI gets it unchanged (§3.4).
+// Shared core (Microsoft.UI.Reactor.Core.dll), namespace Microsoft.UI.Reactor.Core: additive (decision Q6).
+public sealed class ServiceScope                                    // what a host provides: a provider with a stable identity (SV1)
+{
+    public ServiceScope(IServiceProvider provider, string? name = null);
+    public IServiceProvider Provider { get; }
+}
 public static class ReactorServices
 {
-    public static readonly Context<IServiceProvider?> Provider;   // what hosts provide (SV2)
-    public static IServiceProvider? Default { get; set; }          // the process fallback (SV3)
+    public static readonly Context<ServiceScope?> Scope;            // provided by hosts; null: no scope yet (SV3)
+    public static ServiceScope? Default { get; set; }               // an explicit process-wide fallback the app opts into (SV4)
 }
 public static class ServiceHooks
 {
-    public static T UseService<T>(this RenderContext context) where T : notnull;    // throws if not registered (SV1)
-    public static T? UseOptionalService<T>(this RenderContext context);
+    public static T UseService<T>(this RenderContext context) where T : notnull;    // throws if no scope or not registered (SV1, SV3)
+    public static T? UseOptionalService<T>(this RenderContext context);            // default if not registered; throws if no scope
 }
-// and on the core's ReactorComponent, beside UseState (ReactorComponent.cs's hook shortcuts), so WinUI's and MAUI's
-// component classes both get them: protected T UseService<T>(), protected T? UseOptionalService<T>().
+// On the core's ReactorComponent beside UseState, so WinUI's and MAUI's components both have them (SV7):
+//   protected T UseService<T>() where T : notnull;   protected T? UseOptionalService<T>();
 ```
-
-`ReactorWindow` gains `ReactorWindow(Element root, IActivationState? activationState, ElementHandlerRegistry? registry =
-null)` (SV2).
 
 **Ports, mapped:**
 
 | Port pattern | Reactor |
 |---|---|
-| PointOfSale's signature page (`SignaturePage.xaml` 22–26) | `Native(() => new BlazorWebView { HostPage = "wwwroot/index.html", RootComponents = { new RootComponent { Selector = "#app", ComponentType = typeof(Main) } } }).Grid(1, 0)` with `builder.Services.AddMauiBlazorWebView()`; the page's Clear and Done buttons talk to the component through a singleton both sides get (`UseService<SignatureService>()` and `[Inject]`), instead of `WeakReferenceMessenger` |
-| PointOfSale's `ChartView : SKCanvasView` | `Native(new { data }, ctx => new ChartView(), (v, p) => { v.Data = p.data; v.InvalidateSurface(); }).Height(200)` |
-| DeveloperBalance's `SfSegmentedControl` | `Native(new { index, onChange }, ctx => { var s = new SfSegmentedControl { ItemsSource = items }; s.SelectionChanged += (_, e) => ctx.Props?.onChange(e.NewIndex); return s; }, (s, p) => s.SelectedIndex = p.index)` in 4f-1; the generated wrapper in 4f-3 |
-| eShop's map | `Native(() => new Map(), m => SyncPins(m, pins)).Height(240)` |
+| PointOfSale's signature page (`SignaturePage.xaml` 22–26) | `XamlHost(() => new BlazorWebView { HostPage = "wwwroot/index.html", RootComponents = { new RootComponent { Selector = "#app", ComponentType = typeof(Main) } } }).Grid(1, 0)` with `builder.Services.AddMauiBlazorWebView()`; Clear and Done reach the component through a singleton both sides get (`UseService<SignatureService>()`, `[Inject]`) instead of `WeakReferenceMessenger` |
+| PointOfSale's `ChartView : SKCanvasView` | `XamlHost(new ChartProps(data), ctx => new ChartView(), (v, p) => { v.Data = p.Data; v.InvalidateSurface(); }).Height(200)` |
+| DeveloperBalance's `SfSegmentedControl` (4f-1, until 4f-3's wrapper) | `XamlHost(new SegmentProps(index, onChange), ctx => { var s = new SfSegmentedControl(); s.SelectionChanged += (_, e) => ctx.Props?.OnChange(e.NewIndex); return s; }, (s, p) => …)` with the items written once the control has a parent (X2b; §3.5) |
+| A view the app keeps (a `BlazorWebView` reused across pages) | `XamlHost(() => app.SignatureView).Retain()` |
 | A view model from the container | `var store = UseService<OrderStore>();` |
 
 ### 3.2 Rules
 
-#### 3.2.1 Native (NV)
+#### 3.2.1 XamlHost (XH)
 
-- **NV1. A Controls view, both registries.** A native element is a `ViewElement` rendered by one built-in handler,
-  registered with `RegisterForDerivedTypes<NativeElementBase, View>` on both registries; on the direct registry it is a
-  Controls view in a direct layout, bridged as any Controls view is ⟨N1, N5⟩. Every `ViewModifiers` member applies to the
-  hosted view ⟨N6⟩, after `update` or `apply` at mount and on each update (the descriptor's order: entries, then
-  modifiers, then events), so a declared modifier wins over the same property written by them.
-- **NV2. Reactor owns a created view.** `create` runs once per mount. At unmount the view is released through the engine's
-  release (its handlers disconnected, OW). It is never reused: a remount (key, type key or parent change) calls `create`
-  again ⟨N1⟩.
-- **NV3. The app owns a given view.** `Native(view)` mounts the object the app holds. Reactor adds and removes it and
-  applies the modifiers (clearing them at unmount, so the next host starts clean), and **never disconnects it**: the app
-  decides its handlers' lifetime. Shown again later, it comes back as MAUI rebuilds it (new handler and platform view,
-  its platform state lost ⟨N2, H1, W1⟩) unless the app set `HandlerDisconnectPolicy.Manual` ⟨N2⟩. The docs say so. A
-  different object in the same position remounts. One object shown in two places moves to the last one that mounts it
-  (OW1), so an app-held view doesn't belong in an item template; a Debug diagnostic reports an object two nodes that both
-  stay mounted claim (two cells, or two places in one render); a move whose old node unmounts in the same pass (N2) is fine.
-- **NV4. `update` and `apply`.** `update(view)` runs after creation and on every update where the element differs from
-  the last render's, which in practice is every render whose closures capture new values; an element with the same
-  closures compares equal and runs nothing ⟨N1⟩ (WinUI XamlHost's "every render" holds for the same reason).
-  `apply(view, props)` runs after creation and whenever `props` changes by `EqualityComparer<TProps>.Default`. Neither
-  runs for an equal render; neither runs during `create`.
-- **NV5. Events read the live element.** A handler wired in `create` reaches the element's current props through
-  `NativeContext.Props`, which is `default` once the element is unmounted or exiting (spec 900 §5's `context.Live`
-  rule). `create` never captures a render's callbacks directly; the docs show the pattern.
-- **NV6. Recycled cells.** In a reused cell tree the native stays and `update`/`apply` run with the new item's values
-  ⟨N4⟩. The node's ownership epoch (906 OW1: a rebind, a native change, retirement, unmount, exit start) increments, and
-  `NativeContext.Props` reads the element that owns the native now. An event raised during a rebind reaches the new
-  item's props, never the old one's callbacks.
-- **NV7. The logical tree is MAUI's.** The hosted view's `Parent`, `Window`, `BindingContext`, resources and implicit
-  styles come from MAUI's inheritance through Reactor's layouts and bridges ⟨N5⟩. Reactor sets no `BindingContext`.
-- **NV8. Size.** A view without an intrinsic size collapses in a stack ⟨N3, X3⟩. Reactor doesn't change MAUI's layout;
-  the docs say to give such a view a size or a filling slot, and a Debug-only diagnostic reports a visible native
-  element without a size request whose first layout arranged it 0 wide or 0 high (402 × 0 in N3), once per call site.
-- **NV9. WinUI's shape.** `XamlHost(factory, updater, typeKey)` is `Native<View>(factory, updater)` with `TypeKey`: two
-  hosts update in place only when their type keys match. A changed `TypeKey`, a different `TView`, a different props
-  type or an app-held view replaced by another object remounts; a changed `create` delegate doesn't (WinUI's factory runs
-  once).
-- **NV10. Accessibility.** The hosted view's own semantics are MAUI's; `.Semantics`, `.AutomationId` and the inclusion
-  modifiers apply to it like any Controls view ⟨N6⟩ (spec 905 §4).
-- **NV11. Refs.** `.Ref(ElementRef<TView>)` binds the hosted view as for any element (spec 904 §2.2); an app-held view's
-  ref is released at unmount even though the view lives on.
-- **NV12. Errors stay with the element.** An exception from `create`, `update`, `apply` or a hosted control's own setter
-  during them is that element's render error: it goes to the error boundaries above it, and without one to the root's
-  `UnhandledException`, as any handler's (spec 900 §5). Without a boundary one such throw left the whole Android tree
-  unmounted ⟨X2⟩, as any render error does; the docs put an `ErrorBoundary` around third-party content. A platform exception the control throws later on the main
-  looper (Maps without a key ⟨X4⟩) is outside Reactor's reach; the docs name it.
+- **XH1. A Controls view, both registries.** One built-in handler, registered with
+  `RegisterForDerivedTypes<XamlHostElementBase, View>` on both registries; on the direct registry the hosted view is a
+  Controls view in a direct layout, bridged like any Controls view ⟨N1, N5⟩.
+- **XH2. Initialization order**, at mount: (1) the factory; (2) the updater, or `update(view, props)`; (3) the element's
+  modifiers (so a declared modifier wins over a property the updater wrote); (4) `.OnMount` actions; (5) Reactor's event
+  wiring (`XamlHostContext` live); (6) the engine inserts the view into its parent; (7) a `.Retain()` view's policy is
+  set (OW3). On update: (2), then (3). This is `ControlDescriptor`'s order (entries, modifiers, events) with OM between,
+  and WinUI's (`OnMountAction` runs inside the modifiers' application, `Reconciler.Modifiers.cs` 843–856). A factory or
+  updater that needs the view to have a parent (X2) does that work in a handler of the view's own `ParentChanged`, through
+  a ticket (XH6); 4f-3's descriptors do it with WG11.
+- **XH3. Ownership.** Without `.Retain()`, Reactor owns the view: the factory runs once per mount, and at unmount the view
+  is released (its handlers disconnected) under OW. With `.Retain()`, the app owns it: Reactor never disconnects it, and
+  OW3 keeps MAUI's own teardown walks off it while Reactor hosts it. WinUI's `XamlHost` never releases its control (its
+  unmount only detaches Reactor's state, `XamlInterop.cs` 135–145): MAUI's default differs because a MAUI view keeps
+  platform resources and app-wide subscriptions until its handler is disconnected (spec 900 §5); `.Retain()` is WinUI's
+  behavior, opted into.
+- **XH4. The untyped updater** runs after creation and on every update where the element differs from the last render's.
+  An element holding the same closures compares equal and runs nothing ⟨N1⟩; in practice every render whose closures
+  capture new values runs it, which is WinUI's "every render". **The typed `update`** runs after creation and whenever
+  `props` changes by `EqualityComparer<TProps>.Default`. Neither runs for an equal element.
+- **XH5. Synchronous events read the current owner.** A native event handler wired in the factory reads
+  `XamlHostContext.Props` while it runs: the props of the element that owns the native at that moment, `default` once it
+  is unmounted or exiting (spec 900 §5's `context.Live`). The native shows the current owner's item, so a synchronous
+  event belongs to it.
+- **XH6. Deferred work is bound to its epoch** (blocker 1; spec 906 OW2). Work that runs after the event (a posted report,
+  an `await`, a timer) takes a `Capture()` ticket in the handler and calls `TryGetProps` when it runs. The ticket records
+  the node's ownership epoch (906 OW1: a rebind, a native change, retirement, unmount, exit start each increment it); if
+  the epoch moved, `TryGetProps` returns false and the work is discarded: **delivered to neither the old item nor the new
+  one**. Reactor's own deferred reports from hosted views (4f-2's HybridWebView events, 4f-3's generated events through
+  `PostReport`) use the same rule. A fresh event raised after the rebind reaches the new item (the positive control).
+- **XH7. Recycled cells.** In a reused cell tree the native stays and `update`/the updater run with the new item's values
+  ⟨N4⟩; the epoch increments (XH6). Without reused trees each item mounts its own view ⟨N4⟩.
+- **XH8. The logical tree is MAUI's** ⟨N5⟩: `Parent`, `Window`, `BindingContext`, resources and implicit styles reach the
+  hosted view through Reactor's layouts and bridges. Reactor sets no `BindingContext`.
+- **XH9. Size.** A view without an intrinsic size collapses in a stack ⟨N3, X3⟩; the docs say to size it or give it a
+  filling slot, and a Debug-only diagnostic reports a visible hosted view without a size request whose first layout gave
+  it 0 width or 0 height, once per call site.
+- **XH10. Identity and remounts.** A changed `TypeKey`, a different element type (`TView`, `TProps`), or a factory result
+  that is a different object from the one mounted (a `.Retain()` host given another view) remounts. A changed factory
+  delegate doesn't (the factory runs once per mount, as on WinUI).
+- **XH11. Accessibility and refs.** `.Semantics`, `.AutomationId` and the inclusion modifiers apply to the hosted view
+  ⟨N6⟩; `.Ref(ElementRef<TView>)` binds it (spec 904 §2.2), and a retained view's ref is released at unmount though the
+  view lives on.
+- **XH12. Errors stay with the element.** A throw from the factory, the updater, `update`, or a hosted control's setter
+  during them is that element's render error: it goes to the error boundaries above it, else to the root's
+  `UnhandledException` ⟨X2: without a boundary the whole Android tree stayed unmounted⟩. The docs put an `ErrorBoundary`
+  around third-party content. A platform exception the control throws later on the main looper (Maps without a key ⟨X4⟩)
+  is out of Reactor's reach; the docs name it.
 
-#### 3.2.2 Ownership of natives (OW, P2)
+#### 3.2.2 The release of natives (OW; the first commit, decision Q8)
 
-Spec 900 §5 says removed views are disconnected, and `ReleaseRemoved` assumes a removed native is never mounted again.
-N7 breaks the assumption.
+The engine releases a removed node's top-most native after the pass (`ReactorRoot.ReleaseRemoved`, 1071–1092), on the
+invariant "the engine never reuses an unmounted node's native". N7 shows the invariant is false whenever a handler returns
+an object it returned before (a public `ControlDescriptor` whose `create` returns a cached view, or `XamlHost(...).Retain()`).
+OW replaces the invariant with ownership by object, for every handler.
 
-- **OW1. Identity by object.** The engine keeps, per native object, the node that mounts it now (a
-  `ConditionalWeakTable<object, MountRecord>` shared by every root, so a native moving between two roots is the same
-  object). A mount of an object that another live node mounts is a **move**: the old node gives it up first (removed
-  from its parent's native children by object, not released), its epoch increments, and the new node owns it; the old
-  parent's later child sync no longer lists it, so it never removes the view from its new parent. That holds whichever
-  parent the pass reaches first (N2 reached the old one first; nothing guarantees it). Positions, keys and handlers
-  never decide ownership. If gate premise 6 finds the table's cost on every mount, the record moves onto the native
-  itself (an attached property on a Controls view, a field on a `DirectView`), keyed the same way.
-- **OW2. The exact retired mount.** A release captures the `MountRecord` it retires. It disconnects only if, when it runs,
-  that record is still the object's latest and is retired. The deferred path (a loaded view's `Unloaded`,
-  `ViewHandler.cs` 325–340) captures the same record and re-checks it at `Unloaded`; a re-mount in between cancels it
-  (the handler unsubscribes itself either way).
-- **OW3. App-owned natives are never released** (NV3); OW2's record says who owns it.
-- **OW4. `HandlerDisconnectPolicy.Manual` stays honored**, and the drag lease (906 DD5) is unchanged: it is a separate
-  claim on the same release.
-- **OW5. Ghosts.** An app-held view mounted again while its old node plays an exit transition (spec 905 §3.4.5) moves:
-  the exit ends at once (its cleanups run, without the release), then the new node mounts it. A Reactor-owned view is
-  never mounted twice, so its exits are unchanged.
+- **OW1. Identity by object.** The engine keeps, per native object, a `MountRecord` (the node that mounts it now and that
+  node's epoch), in a table shared by every root, so a native that moves between roots is the same object ⟨N10⟩. Mounting
+  an object that another live node mounts is a **move**: before the new node inserts it, the engine removes it from the
+  old node's parent's native children (by object) and retires the old record, whichever root or parent the pass reaches
+  first. Without this step, when the new parent is synchronized first, Android throws `IllegalStateException: The specified
+  child already has a parent` (and the view ends disconnected), and iOS ends with the view in no window: the old parent's
+  later sync removed it from under its new parent ⟨N10⟩. Synchronized in the other order, both platforms are fine.
+  Positions, keys and handlers never decide ownership. If the table's cost shows in gate premise 7, the record moves onto
+  the native (an attached property on a Controls view, a field on a `DirectView`), keyed the same way.
+- **OW2. The exact retired mount, on both release paths.** A release names the `MountRecord` it retires and disconnects
+  only if, when it runs, that record is still the object's latest and retired. This holds on the **immediate path** (the
+  view isn't loaded at release time: `RemovedViews.Release` disconnects at once, `ViewHandler.cs` 342) and on the
+  **deferred path** (the view is loaded: the disconnect waits for its next `Unloaded`, `ViewHandler.cs` 325–340), where the
+  record is captured at deferral and checked again at `Unloaded`; a re-mount in between cancels it and the handler
+  unsubscribes either way. ⟨N7: Apple reaches the deferred path at the next cover; Android during the move itself (its
+  `Unloaded`/`Loaded` flicker); a move into a root that isn't in a window reaches the immediate path, §3.6⟩
+- **OW3. Retained views: an ancestor-safe lifetime** (blocker 2). Reactor's release skipping a retained view protects it
+  from its own removal only. N9 measured a non-releasing host (the prototype skips the release of app-owned views):
 
-#### 3.2.3 Mount-only hooks (OM, P3)
+  | Teardown of a retained view | Without Manual | With `HandlerDisconnectPolicy.Manual` |
+  |---|---|---|
+  | its own removal (a leaf) | kept ⟨N9a⟩ | kept |
+  | its Reactor ancestor removed (the engine releases the ancestor; MAUI's `DisconnectHandlers` recurses, `ViewExtensions.cs` 31–65) | **disconnected** ⟨N9b⟩ | kept; re-hosted in the same root with the same handler ⟨N9b⟩ |
+  | its page popped (MAUI disconnects the page's tree) | **disconnected** ⟨N9c⟩ | kept; re-hosted in another root: the same handler on iOS, **a new handler on Android** (MAUI makes one for the other root's context) ⟨N9c⟩ |
 
-- **OM1. `.OnMount(action)`** runs once per native, after the modifiers are applied and before the element's events are
-  wired, on every element type. A recycled cell's rebind doesn't run it again (NV6). **`.OnUnmount(action)`** runs once,
-  when the native leaves Reactor (unmount, a remount's old native, a retired cell, an exit's end), before the release.
-  `OnMountAdd`/`OnUnmountAdd` compose, the existing action first (WinUI's order).
+  So the contract has two parts, kept apart in the rules and the tests:
+  - **Leaf removal, re-parenting, replacement and remount** are Reactor's: the node's unmount detaches the view from its
+    native parent (by object, before any ancestor's release) and never releases it; a move is OW1's; a replacement (the
+    factory returns another object, XH10) unmounts the old one under this rule and mounts the new one.
+  - **Ancestor and page or window disconnection** are MAUI's walks. While Reactor hosts a retained view it sets the view's
+    `HandlerDisconnectPolicy` to `Manual` (MAUI's walk then skips it and its subtree, `ViewExtensions.cs` 49–52), and at
+    unmount it restores the policy the view had before (4e-1's lease, spec 906 DD5, is the same mechanism and the same
+    restore). If the app set `Manual` itself, Reactor keeps it. A retained view whose ancestor Reactor removes is detached
+    from that ancestor before the ancestor's release, so the walk can't reach it either way. (Without that detach its
+    platform view can stay under the detached parent's, a `LayoutView` or `LayoutViewGroup` in N9c's direct case; the
+    re-host moved it without an error on both platforms ⟨N9⟩, but nothing promises that.)
+  - **Cross-context re-hosting** (another root under another navigation context) gave the view **a new handler on
+    Android** even with `Manual`, and kept it on iOS ⟨N9c⟩: MAUI's, documented; the platform state the old handler held is
+    rebuilt there.
+- **OW4. `HandlerDisconnectPolicy.Manual` stays honored** for Reactor-owned views (Reactor never releases them), and the
+  drag lease (906 DD5) is a separate claim on the same release.
+- **OW5. Ghosts.** A retained view mounted again while its old node plays an exit transition (spec 905 §3.4.5) moves: the
+  exit ends at once (its cleanups run, without a release), then the new node mounts it. Reactor-owned views are never
+  mounted twice, so their exits are unchanged.
+
+#### 3.2.3 Mount-only hooks (OM; approved, P3)
+
+- **OM1. Once per native.** `.OnMount(action)` runs once per native at XH2's step 4 (after the modifiers, before the
+  events are wired and before the view has a parent, as on WinUI), on every element type; a recycled cell's rebind doesn't
+  run it again. `.OnUnmount(action)` runs once when the native leaves Reactor (unmount, a remount's old native, a retired
+  cell, an exit's end), before the release. `OnMountAdd`/`OnUnmountAdd` compose, the existing action first (WinUI's order).
 - **OM2. Both registries.** The action takes a `View` (WinUI's takes a `FrameworkElement`), so on the direct registry
   either modifier makes the element a Controls view, the `NeedsControls` rule `.Set` already follows ⟨B1⟩. (An
-  `Action<IView>` overload beside it would make a lambda that uses only `IView` members ambiguous.) The docs point at `.Set` only for writes
-  that must follow every render.
-- **OM3. A throwing action** is reported to the error boundaries above (`ReportError`), never into MAUI's callback; an
-  unmount action's failure doesn't skip the release.
+  `Action<IView>` overload beside it would make a lambda that uses only `IView` members ambiguous.)
+- **OM3. Errors.** A throwing action is reported to the error boundaries above (`ReportError`), never into MAUI's
+  callback; an unmount action's failure doesn't skip the release.
 
-#### 3.2.4 ReactorView (RV, P4)
+#### 3.2.4 ReactorView (RV; approved, P4)
 
-- **RV1. Creation.** `new ReactorView(root)` renders at once, as `ReactorPage` does ⟨V1⟩. The XAML form renders when
-  `ComponentType` or `ComponentFactory` is first set and the view has a dispatcher (V1: in the constructor); setting either
-  again later re-mounts with the new component (WinUI reads them once at `Loaded`; MAUI's XAML sets properties right after
-  construction, so the earliest time is the setter).
-- **RV2. `Unloaded` never unmounts** (WinUI #344, ⟨V2⟩): a covered page or a view moved between layouts keeps its tree
-  and state, and `Loaded` resumes nothing because nothing stopped.
-- **RV3. Explicit end.** `Unmount()` runs every cleanup; a later `Render` or `Mount` mounts fresh.
-- **RV4. MAUI's end.** When MAUI disconnects the view's handler (a popped page ⟨V2⟩, a replaced window page ⟨N8⟩, an app's
-  `DisconnectHandlers`), the tree unmounts, unless the view's `HandlerDisconnectPolicy` is `Manual`. If MAUI connects it
-  again, the tree mounts fresh with the same root element: like every MAUI view that comes back, its state is rebuilt
-  ⟨N2⟩. This also keeps a hosted direct tree off N8's broken reconnect path.
-- **RV5. Size and dispatcher.** The view measures as a `ContentView` of its content ⟨V1⟩. Its scheduler is its own
-  dispatcher, as `ReactorPage`'s.
-- **RV6. Window and page.** It provides `MauiContexts.Window` (its `Window`, re-provided when that changes) and
-  `MauiContexts.Page` (the nearest page ancestor), so `UseWindowSize`, `UseDialogs` and `UseSystemBackButton` work inside
-  it; and `ReactorServices.Provider` (SV2). `ReactorPage` keeps its current behavior; §8 Q2 asks whether it adopts RV4.
-- **RV7. Nested in Reactor.** A `ReactorView` created through `NativeContext.CreateReactorView` is a child root of the
-  native's node (`HandlerContext.CreateChildRoot`, as list cells are): it inherits context, window, services and error
-  boundaries ⟨V3: a standalone root inherits none⟩. A standalone `ReactorView` found inside a Reactor tree (a XAML control
-  declared it) stays a separate root; the docs say so.
-- **RV8. Errors.** A render or effect error nothing catches raises `UnhandledException` (as `ReactorPage`).
+- **RV1. Activation.** A `ReactorView` mounts its tree when it is **ready** (SV3): at construction when given `services`
+  (or when `ReactorServices.Default` is set), otherwise at its first handler connection. The XAML form reads
+  `ComponentFactory` (which wins), else `ComponentType`, and `Props` at activation, in whatever order XAML set them;
+  `Props` reaches the component through `IPropsReceiver`, as WinUI's (`ReactorHostControl.cs` 747–748). Before
+  activation its content is empty.
+- **RV2. Changes after activation.** A new `ComponentFactory` or `ComponentType` remounts with the new component; a new
+  `Props` re-renders the same component with them (its state kept); `Render(root)` and `Mount(...)` replace the root as
+  `ReactorPage.Render` does.
+- **RV3. `Unloaded` never unmounts** (WinUI #344, ⟨V2⟩): a covered page or a view moved between layouts keeps its tree
+  and state.
+- **RV4. Two kinds of end.** **Disconnect-triggered:** when MAUI disconnects the view's handler (a popped page ⟨V2⟩, a
+  replaced window page ⟨N8⟩, an app's `DisconnectHandlers`), the tree unmounts unless the view's policy is `Manual`; if MAUI
+  connects it again, the tree **remounts fresh** with the same root (like any MAUI view that comes back, its state is
+  rebuilt ⟨N2⟩). **Explicit:** `Unmount()` runs every cleanup and the view **stays unmounted**, across reconnects, until a
+  later `Render` or `Mount`.
+- **RV5. Window teardown.** While connected, the view subscribes to its window's `Destroying` and unmounts there:
+  MAUI raises `Destroying` before it disconnects the window and disposes the window's scope (`Window.cs` 572–593), and a
+  tree's cleanups must run while its scope is alive (SV6).
+- **RV6. Size and dispatcher.** It measures as a `ContentView` of its content ⟨V1⟩ and schedules on its own dispatcher.
+- **RV7. Contexts.** It provides `MauiContexts.Window` (its window, re-provided when that changes), `MauiContexts.Page`
+  (the nearest page ancestor) and `ReactorServices.Scope` (SV2).
+- **RV8. Nested in Reactor.** A view made by `XamlHostContext.CreateReactorView` is a child root of the host's node
+  (`HandlerContext.CreateChildRoot`, as list cells are): it inherits context, window, scope and error boundaries ⟨V3: a
+  standalone root inherits none⟩. A standalone `ReactorView` that a XAML control declares inside a Reactor tree stays a
+  separate root; the docs say so.
+- **RV9. Errors** nothing catches raise `UnhandledException`.
+
+#### 3.2.5 ReactorPage (RP; decision Q2)
+
+- **RP1. The same lifecycle as RV**: activation when ready (RV1; with `services` or `ReactorServices.Default`, at
+  construction, which is how the headless tests construct it), disconnect-triggered unmount and remount (RV4), explicit
+  `Unmount()` permanent until `Render` (RV4), the window's `Destroying` (RV5). **Changed behavior**: today a `ReactorPage`
+  renders in its constructor and unmounts only on `Unmount()`, so a popped page's effects never cleaned up (V2's shape).
+  The CHANGELOG says so, and that a page that must keep its tree across a pop sets `HandlerDisconnectPolicy.Manual`.
+- **RP2. N8.** The direct-registry page that MAUI disconnects and reconnects (N8, iPhone and iPad) remounts fresh under
+  RP1. Step 0 still finds N8's root cause (decision Q1): if it is Reactor's (the bridges' reconnect path), 4f-1 fixes it,
+  so a direct tree under any host (including `ReactorWindow`'s own pages) reconnects; if it is MAUI's, 4f-1 keeps RP1's
+  remount as the workaround and the issue joins §9.
 
 ### 3.3 Both registries
 
-`Native` is a Controls view in every registry (NV1). `.OnMount`/`.OnUnmount` make an element a Controls view, as `.Set` does (OM2).
-`ReactorView` takes a registry like `ReactorPage`. Each device fixture in §3.6 runs on both.
+`XamlHost` is a Controls view in every registry (XH1). `.OnMount`/`.OnUnmount` make an element a Controls view, as `.Set`
+does (OM2). `ReactorView` and `ReactorPage` take a registry. Each device fixture in §3.6 runs on both.
 
-### 3.4 Services (SV, P5)
+### 3.4 Services (SV; blocker 3)
 
-- **SV1. One hook, both renderers.** `UseService<T>()` returns the provider's `T` or throws `InvalidOperationException`
-  naming the type and the provider in use; `UseOptionalService<T>()` returns `default`. Each resolves **once per component
-  instance and provider** (memoized in hook state): a transient isn't recreated per render, and a component sees the same
-  instance until the provider changes.
-- **SV2. MAUI's provider is the window's scope.** `ReactorWindow` provides `activationState.Context.Services` when given
-  the activation state (MAUI's window scope ⟨S1⟩; the overload is what the template and docs use), else its handler's
-  `MauiContext.Services` once connected. `ReactorPage` and `ReactorView` provide their handler's `MauiContext.Services`
-  once connected (the window's scope ⟨S1⟩). "Connected" is the host's own `HandlerChanged`, never a child's: on Android an
-  effect can run before a child view has a handler ⟨S1, §2.2.9⟩, and a view's provider there is a different object that
-  resolves the same scope, so hosts compare scopes by what they resolve, never by reference.
-- **SV3. Before a scope exists.** Until then a host provides `ReactorServices.Default ?? IPlatformApplication.Current.Services`.
-  When the window's scope arrives, the host re-provides it; `Context<T>` already re-renders its readers, and SV1's memo
-  re-resolves. A scoped service read in a host's first render therefore changes instance once, from the root's (which
-  MAUI resolves silently ⟨S1⟩) to the window's. The docs say to pass the activation state, or to read scoped services in
-  effects and callbacks; a Debug diagnostic reports a re-resolution that returned a different instance.
-- **SV4. Providers nest.** `ReactorServices.Provider.Provide(scope.ServiceProvider, subtree)` gives a subtree its own
-  scope; the app owns that scope's disposal.
-- **SV5. WinUI.** The hook and context are core types (`Microsoft.UI.Reactor.Core.dll`), so WinUI compiles them unchanged.
-  The component shortcuts live on the core's `ReactorComponent`, where `UseState` and the other shared shortcuts are, so
-  WinUI's `Component` has them without a change to `src/Reactor`. Until 4g gives `ReactorHostControl` and `ReactorWindow`
-  a `Services` property, a WinUI app sets `ReactorServices.Default`. A component library calls `UseService<T>()` on
-  either renderer from 4f-1 on.
-- **SV6. No Blazor bridge.** A BlazorWebView's components get services from its own scope ⟨W1⟩, so a scoped service is a
-  different instance on each side. State shared with Blazor is a singleton (or the app's own scope); the docs say so.
-- **SV7. Compatibility.** New public core types change the API index: both copies regenerate (`mur --regen-api`) and stay
-  byte-identical; no existing member changes, so WinUI stays binary compatible without forwards.
+- **SV1. A scope with identity.** Hosts provide a `ServiceScope`: a provider and a stable identity, the object itself.
+  `UseService<T>()` resolves once per component instance and memoizes the result with the `ServiceScope` it came from; it
+  never compares resolved services. On MAUI a host's `ServiceScope` wraps **its window's** `Window.Handler.MauiContext.Services`,
+  one object per window, never a view's (on Android a view's `MauiContext.Services` is a different object that resolves
+  the same scope ⟨S1, §2.2.9⟩). The host creates the `ServiceScope` once per window it is connected to.
+- **SV2. Where a scope comes from.**
+  - `ReactorWindow(root, activationState)`: `activationState.Context.Services`, MAUI's window scope, which MAUI creates
+    before `CreateWindow` and passes in (`ApplicationExtensions.cs` (iOS) 113–131; `MauiContextExtensions.cs` 47–60).
+  - `ReactorWindow(root)`: its own handler's `MauiContext.Services`, at connection (MAUI connects the window right after
+    `CreateWindow` returns, before anything shows).
+  - `ReactorPage` and `ReactorView`: the `services` given to the constructor, else their window's provider when they connect.
+- **SV3. Readiness.** A host with no scope yet is not ready and mounts nothing (RV1, RP1; `ReactorWindow(root)` defers its
+  first mount to its connection). So no component ever renders before its scope exists, and nothing can capture a
+  root-scoped instance in `UseState` or an effect. `UseService` in a tree that has no `ServiceScope` (a root created
+  directly, or a provider explicitly given `null`) throws `InvalidOperationException` naming the host and the two fixes
+  (pass the activation state or `services`, or set `ReactorServices.Default`). **There is no silent fallback** to
+  `IPlatformApplication.Current.Services`.
+- **SV4. An explicit fallback.** `ReactorServices.Default` is the app's choice of a process-wide scope (WinUI apps until 4g,
+  tests, an app with one window that accepts root lifetimes). Hosts use it only when set, and a Debug diagnostic names it
+  once per host.
+- **SV5. Provider changes remount.** A host moved to another window is disconnected and reconnected by MAUI (S2 measures
+  it on the Mac in step 0), so RV4 remounts its tree under the new window's scope. Within a tree,
+  `ReactorServices.Scope.Provide(scope, subtree)` with a **different** `ServiceScope` object keys the subtree by that
+  identity, so the subtree remounts instead of re-rendering with instances captured from the old scope. The same object
+  re-provided changes nothing.
+- **SV6. Disposal.** A tree's cleanups run before its scope is disposed: `ReactorWindow` unmounts in `OnDestroying`, and
+  `ReactorPage`/`ReactorView` at their window's `Destroying` (RV5), all before MAUI disposes the window scope
+  (`Window.cs` 586–593). On Android MAUI keeps the window scope across `Activity` recreation (the same lines); a scope the
+  app provides with `Provide` is the app's to dispose, after the subtree under it unmounts.
+- **SV7. WinUI and the core.** `ServiceScope`, `ReactorServices` and the hooks are additive core types (decision Q6); the
+  component shortcuts live on the core's `ReactorComponent` (where `UseState` is), so WinUI's `Component` has them without
+  a change to `src/Reactor`. Until 4g gives WinUI's hosts a `Services` property, a WinUI app sets
+  `ReactorServices.Default`. The API index is regenerated; both copies byte-identical.
+- **SV8. No Blazor bridge.** A BlazorWebView's components get services from the web view's own scope ⟨W1⟩; state shared
+  with them is a singleton or an app-owned scope.
 
 ### 3.5 The acceptance cases
 
-1. **PointOfSale's signature page** through `Native` (W1's shape, plus PointOfSale's `Ril.BlazorSignatureCanvas` and a
-   singleton shared with the Reactor page through `UseService`): the canvas draws, Clear clears it, Done reads its bytes,
-   on the iPhone, iPad, Mac and Android. W0's build requirement documented.
-2. **A Syncfusion control and a Map through `Native`** (X2's segmented control controlled through `apply` and
-   `NativeContext.Props`, its items set in `apply`, which runs before the control has a parent, so on Android inside the
-   app's `try` or after attachment until 4f-3's WG11 handles it, and the spurious initial `SelectionChanged` suppressed by
-   the app's own comparison until WG6 does; X4's map with pins, which on Android needs an API key in the manifest ⟨X4⟩).
+1. **PointOfSale's signature page** through `XamlHost` (W1's shape plus `Ril.BlazorSignatureCanvas`, and a singleton
+   shared with the Reactor page through `UseService`): the canvas draws, Clear clears it, Done reads its bytes, on all four
+   devices. W0's build requirement documented.
+2. **A Syncfusion control through `XamlHost`**: the segmented control's items and a non-zero selection written in one turn
+   at its first `ParentChanged` (X2b: clean on Android and iOS, `SelectionChanged` raised inside the write), its
+   `SelectionChanged` reaching the live props (XH5).
+3. **A Map through `XamlHost`** on the iPhone, iPad and Mac (MapKit). **Android: PENDING-MANUAL** (decision Q5): without
+   a Google Maps key the app crashes ⟨X4⟩; the Android map fixture skips without a key, and a person records it with one.
 
 ### 3.6 Tests, with the mutant each must catch
 
-**First implementation steps**, before product code; a failing one stops the work for a decision:
+**Step 0** (decisions Q1, Q7), recorded in the as-built section before product code: every §2 row on Mac Catalyst
+(with S2's two windows); N8's root cause. A Mac result that contradicts a rule stops the work for a revision.
 
-1. Every §2 row on Mac Catalyst (§2.2.9: not measured in revision 0), with N7, N8, X2 and X4 first.
-2. OW's probe on the current engine: N7 as a headless engine test against the fake renderer, red before OW.
-3. The SV3 sequence on a device: a `ReactorWindow` without the activation state reading a scoped service in its first
-   render, re-rendered once its window connects (the instance changes once; positive control: with the activation state
-   it doesn't).
+**Headless** (`tests/Reactor.Maui.Engine.Tests` with its fake renderer; `tests/Reactor.Maui.Tests` for Controls objects;
+every zero oracle has a positive control in the same test). The OW rows are committed first, red against today's engine.
 
-**Headless** (`tests/Reactor.Maui.Engine.Tests` for the engine with its fake renderer; `tests/Reactor.Maui.Tests` for
-Controls objects; every zero oracle has a positive control in the same test):
-
-| Test | Oracle | Mutants |
+| Test | Oracle | Mutants (each alone must turn it red) |
 |---|---|---|
-| OW1 move | the same object unmounted by node A and mounted by node B in one pass, **with A's parent synchronized before B's and after it**: released 0 times (positive control: removed without a re-mount, released once); afterwards the object is in B's parent's native children and not in A's; B owns it; A's epoch incremented; also across two roots | release every removed native (today's code); decide ownership by key; let A's parent sync remove it after B added it |
-| OW2 deferred | a release deferred to `Unloaded`, then the object re-mounted, then `Unloaded` raised: not disconnected; the handler unsubscribed; raised again after a real removal: disconnected once | re-check by "is loaded"; leave the handler subscribed |
-| OW3 app-owned | `Native(view)` unmounted: never disconnected (positive control: `Native(create)` disconnected) | release app-owned views |
-| OW5 ghost | an app-held view removed with an exit transition and mounted elsewhere before the exit ends: the exit's cleanups ran, no release, the view in the new parent only; a Reactor-owned view's exit unchanged (positive control) | keep the ghost's claim (the view in two parents); release at the exit's end |
-| NV2/NV9 remount | a key, type key, `TView`, props-type or object change creates again; a `create` delegate change doesn't | remount on a delegate change; update across type keys |
-| NV4 update | `update` once at mount; again for a differing element; not for an equal element (positive control: a closure over a changed value runs it); `apply` only when props change | run `update` unconditionally; compare props by reference |
-| NV5 live props | an event raised after unmount and during an exit reads `default`; after an update, the new props | capture props at `create` |
-| NV6 rebind | a reused cell's rebind keeps the native, runs `apply` with the new item's props, increments the epoch; an event raised before the rebind but delivered after it reads the new props | remount on rebind; read the captured element |
-| NV12 errors | a throwing `create`, `update` and `apply` inside an `ErrorBoundary`: the fallback shown, the siblings outside it mounted (positive control: without the throw, the native mounts) | swallow the error; report it outside the element's boundaries |
-| OM1–OM3 | `OnMount` once per native across three renders and a rebind; `OnUnmount` once before the release, also for a retired cell and an exit; `Add` order; a throwing action reported, release still runs | run per render (`.Set`); unmount after release |
-| RV1–RV4 | through a fake handler lifecycle: `Unloaded` changes nothing; handler `null` unmounts (cleanups run); a reconnect mounts fresh; `Manual` keeps the tree; `ComponentType` set twice re-mounts | unmount at `Unloaded`; ignore disconnect |
-| RV6, RV7 | the window, page and provider contexts provided; a child-root view reads the outer context (positive control: a standalone one reads the default) | provide nothing; a standalone root for `CreateReactorView` |
-| SV1 memo | one resolution per component per provider across 10 renders (a counting provider); a provider change re-resolves once | resolve per render |
-| SV2/SV3 | `ReactorWindow` with the activation state provides its scope at the first render; without it the root, then the window's scope after connection (readers re-render once) | never re-provide; provide the root forever |
-| SV5 compile | a linked-source component calling `UseService<T>()` compiles against `Reactor.Maui` and (Windows CI) `Reactor` | MAUI-only placement |
-| Census | the native element, `OnMount` and `OnUnmount` claimed in spec 904's census | drop a claim |
+| OW1 move | the same object unmounted by node A and mounted by node B in one pass, **with A's parent synchronized before B's and after it**, and across two roots in both orders: released 0 times; afterwards in B's parent's native children and not A's; B's record current, A's retired | release every removed native (today); decide by key; skip the detach-first step (the fake parent rejects a child that has a parent, as Android does) |
+| OW2 immediate | the object not loaded at release time, re-mounted by another node in the pass: not disconnected; positive control: removed for good, disconnected once | drop the record check on the immediate path only |
+| OW2 deferred | release deferred to `Unloaded`, the object re-mounted, `Unloaded` raised (once, and Android's twice): not disconnected, the handler unsubscribed; positive control: a real removal then `Unloaded`: disconnected once | drop the record check on the deferred path only |
+| OW3 leaf | a retained view unmounted: detached from its parent, never released, its policy restored; positive control: a Reactor-owned sibling released | release retained views |
+| OW3 ancestor | a retained view whose ancestor is removed: detached from the ancestor **before** the ancestor's release; the recorded `DisconnectHandlers` walk from the ancestor doesn't reach it; positive control: a Reactor-owned child of the same ancestor is disconnected | detach after the release; don't set `Manual` |
+| OW3 page | the recorded walk from the page (MAUI's pop) skips the retained view while hosted (`Manual`); after the host's unmount its policy is the app's again (`Automatic`, or `Manual` if the app had set it) | restore before the walk; overwrite the app's `Manual` |
+| OW5 ghost | a retained view removed with an exit transition and mounted elsewhere before the exit ends: the exit's cleanups ran, no release, the view in the new parent only; a Reactor-owned view's exit unchanged (positive control) | keep the ghost's claim; release at the exit's end |
+| XH2 order | the recorded order factory → update → modifiers → `OnMount` → events → insertion → policy, at mount; update → modifiers on update | modifiers before update; `OnMount` after insertion |
+| XH4 update | the updater once at mount; again for a differing element; not for an equal one (positive control: a closure over a changed value runs it); typed `update` only when props change | run unconditionally; compare props by reference |
+| XH5 sync | a native event raised after an update reads the new props; after unmount and during an exit, `default` | capture props at the factory |
+| **XH6 epochs** (blocker 1) | a ticket captured at epoch e; a rebind (e+1); the deferred work runs: `TryGetProps` false and **neither** the old item's nor the new item's callback runs; the same for unmount, exit start and a native change; **positive control:** an event raised after the rebind, its ticket captured at e+1, delivers to the new item | read the live element at delivery (delivers to the new item); read the element captured at raise (delivers to the old one) |
+| XH10 identity | a type key, `TView`, `TProps` or a different retained object remounts; a factory delegate change doesn't | remount on a delegate change; update across type keys |
+| XH12 errors | a throwing factory, updater and `update` inside an `ErrorBoundary`: the fallback shown, siblings outside mounted (positive control: no throw, the view mounts) | swallow; report outside the element's boundaries |
+| OM1–OM3 | `OnMount` once per native across three renders and a rebind; `OnUnmount` once before the release, for a retired cell and an exit too; `Add` order; a throwing action reported, the release still runs | run per render; unmount after the release |
+| RV1–RV2 | XAML order: `Props`, then `ComponentType` (and the reverse) set before connection: one activation at connection with both; `Props` changed later: one re-render, state kept; `ComponentType` changed later: a remount | activate at the first setter; remount on a `Props` change |
+| RV4 kinds | disconnect: unmounted (cleanups ran), reconnect remounts fresh; `Manual`: kept; explicit `Unmount()` then a reconnect: still unmounted; then `Render`: mounted | remount after an explicit `Unmount`; keep the tree across a disconnect |
+| RV5, SV6 | a fake window's `Destroying`, then its scope's disposal: the tree's cleanups recorded before the disposal (each host) | unmount at disconnect only (after the disposal) |
+| RP1 | as RV1–RV5 for `ReactorPage`; the existing headless `ReactorPage` tests pass with `services` given | keep the constructor render without a scope |
+| SV1 memo | one resolution per component per `ServiceScope` across 10 renders (a counting provider) | resolve per render |
+| SV3 readiness | a host without a scope mounts nothing; `UseService` under a root with no scope throws the named error; no resolution from the app's root provider ever happens (a provider that records every call: zero calls on it, with a positive control that the window's records the resolution) | fall back to the root provider |
+| SV5 change | `Provide` with a different `ServiceScope`: the subtree remounted (a fresh `UseState`); the same object again: no remount | re-render in place; compare resolved services |
+| SV7 compile | a linked-source component calling `UseService<T>()` compiles against `Reactor.Maui` and (Windows CI) `Reactor` | MAUI-only placement |
+| Census | `XamlHost`, `.Retain`, `OnMount`, `OnUnmount` claimed in spec 904's census | drop a claim |
 
-**Device** (`InteropFixtures.cs`, both registries; no assertion retries):
+**Device** (`InteropFixtures.cs`, both registries; no assertion retries; every zero check with its positive control):
 
 | Fixture | Devices | Oracle | Device mutant |
 |---|---|---|---|
-| `Native_Lifecycle` | all four | N1's sequence through `Native`: created once, updated per differing render, no events on an equal render or a keyed move, disconnected at removal (positive control for each zero) | release on every render |
-| `Native_MovedInstance` | all four | N7 through `Native(view)`: the moved instance stays connected through a cover and a pop; the unmoved control too | today's release (red, as N7) |
-| `Native_AppOwned` | all four | N2 through `Native(view)`: never disconnected by Reactor; with `Manual` the same platform view and no reload; without it, the documented rebuild | release app-owned views |
-| `Native_Cells` | all four | N4 through `Native` with props: reused trees create ≤ the platform's cell count, `apply` per item; an event during a rebind reaches the new item | remount on rebind |
-| `Native_Libraries` | all four | the acceptance cases (§3.5) | — |
+| **`Release_CachedDescriptor`** (decision Q8; red first) | all four | a public `ControlDescriptor` whose `create` returns one cached probe (the releasing shape that exists today): moved between parents in one render, then (Apple) its page covered and uncovered, then a later removal. Asserts **the moved handler is the same object** after the move, after the cover and after the pop (identity, not just non-null), Android's flicker included; the later removal raises no exception and disconnects it exactly once. A second case moves it into a nested root that isn't in a window (the immediate path) and back | today's engine (red: Apple at the cover, Android at the move); OW2's immediate-path check removed (the nested-root case red); OW2's deferred-path check removed (the cover case red) |
+| `N8_Recovery` | iPhone, iPad (the bug's platforms), Android and Mac as controls | N8 with a `ReactorPage` on the direct registry: after the page returns, **the sibling's platform view is in the window with a non-empty frame**, a later removal of a child raises nothing (`UnhandledErrors` empty and no exception from `Render`), and the removed child is disconnected once | without step 0's fix or RP1's remount (red as N8) |
+| `XamlHost_Lifecycle` | all four | N1's sequence: created once, updated per differing render, no events on an equal render or a keyed move, disconnected at removal | release on every render |
+| `XamlHost_Retained` | all four | N9 through `.Retain()`: a leaf removal, an ancestor removal and a page pop keep **the same handler**; re-hosted in the same root, the same handler and the platform view in the window; positive control a Reactor-owned sibling disconnected each time | don't set `Manual`; detach after the ancestor's release |
+| `XamlHost_CrossRoot` | all four | N10 through `.Retain()`, both orders: no exception, the view under its new parent in the window, the same handler | skip OW1's detach-first step (red on Android) |
+| `XamlHost_Cells` | all four | N4 with the typed overload: reused trees create ≤ the platform's cells; **a ticket captured before a rebind delivers nothing to either item; an event after it reaches the new item** | read the live element at delivery |
+| `XamlHost_Libraries` | all four (Android's map PENDING-MANUAL) | §3.5 | — |
 | `OnMount_Behaviors` | all four | B1 through `.OnMount`/`.OnUnmount`: one behavior after three renders; the plain behavior detached by `OnUnmount` | `.Set` semantics |
-| `ReactorView_Lifecycle` | all four | V2 through `ReactorView`: cover keeps, pop unmounts (cleanup ran), removal from a layout keeps, `Manual` keeps; N8 with a direct-registry `ReactorView`: re-shown, mounted fresh and on screen | unmount at `Unloaded`; ignore disconnect |
-| `ReactorView_Sizing`, `ReactorView_Nested` | all four | V1; V3 through `CreateReactorView` (context and window read) | standalone child root |
-| `Services_Scope` | all four | S1 through `UseService`: the window's scope in a `ReactorView`, a `ReactorPage` and a `ReactorWindow` with the activation state; first-render re-resolution once without it | provide the root |
+| `ReactorView_Lifecycle`, `ReactorPage_Lifecycle` | all four | V2 through each host: cover keeps, pop unmounts (cleanup ran) and a re-push remounts fresh, removal from a layout keeps, `Manual` keeps, an explicit `Unmount` survives a reconnect | unmount at `Unloaded`; remount after an explicit `Unmount` |
+| `ReactorView_Sizing`, `ReactorView_Nested` | all four | V1; V3 through `CreateReactorView` (context, window and scope read) | standalone child root |
+| `Services_Scope` | all four | S1 through `UseService` in each host: the window's scope from the first render; no host mounts before it has a scope | fall back to the root provider |
+| `Services_TwoWindows` | Mac (and iPad if step 0 finds a way to open a second scene in the simulator, §2.2.10) | two windows, each host resolving its own window's scope; a `ReactorView` moved from one window to the other remounts under the second's scope; closing the second window runs its trees' cleanups **before** its scope's `Dispose` (a disposable scoped service records the order) | memoize across scopes; unmount after the disposal |
 
 ### 3.7 Gate premises
 
-1. **OW**: `Native_MovedInstance` passes on all four with today's release red (N7), and no device fixture of the full
-   suite changes (the engine change touches every removal).
-2. **Native**: `Native_Lifecycle`, `Native_AppOwned`, `Native_Cells` on all four, both registries.
-3. **ReactorView**: its fixtures on all four, including the direct-registry page replacement (N8's path, through RV4).
-4. **Services**: `Services_Scope` on all four; the linked-source consumer compiles against both renderers (Windows CI).
-5. **Acceptance**: §3.5 on all four (Android's map: with a key, else PENDING-MANUAL with the reason).
-6. **Performance**, paired and interleaved as spec 906 §7.7 (5 pairs, median; allocations by
-   `GC.GetAllocatedBytesForCurrentThread()` on the main thread):
-   - **the unanimated tree** within tolerance of the 4e-2 head on every metric, both registries (OW adds a table lookup to
-     every mount and release);
-   - **200 rows of `Native(() => new Label())`** mount and update-all within 1.25× of 200 rows of Reactor's `Label` on the
-     Controls registry (the same native type; the margin covers the descriptor's closure);
-   - **`UseService` in 200 components** re-rendered: 0 bytes per render in the hook after the first (boundary: the hook's
-     entry to its return; comparator: an empty hook);
-   - **a `ReactorView` mount** of the benchmark tree within 1.1× of the same tree in a `ReactorPage`.
-7. **WinUI**: `src/Reactor` unchanged; `src/Reactor.Core` gains only §3.1's core types; the API index regenerated, both
-   copies identical; WinUI CI green.
+1. **OW**: `Release_CachedDescriptor` red on today's engine and green after the first commit, with each of its three mutants
+   red; the full device suite unchanged on all four (the change touches every removal).
+2. **N8**: `N8_Recovery` on all four (step 0's fix, or RP1's remount with the MAUI issue filed).
+3. **XamlHost**: its fixtures on all four, both registries.
+4. **Hosts**: the `ReactorView` and `ReactorPage` fixtures on all four; the headless `ReactorPage` tests pass.
+5. **Services**: `Services_Scope` on all four; `Services_TwoWindows` on the Mac; the linked-source consumer against both
+   renderers (Windows CI).
+6. **Acceptance**: §3.5 (Android's map PENDING-MANUAL).
+7. **Performance**, paired and interleaved as spec 906 §7.7 (5 pairs, median; allocations by
+   `GC.GetAllocatedBytesForCurrentThread()` on the main thread). **Both sides perform identical, verified, changing writes;
+   no comparison against a no-op**:
+   - **the unanimated tree** within tolerance of the 4e-2 head on every metric, both registries (OW adds a lookup to every
+     mount and release);
+   - **200 rows**, each a Controls `Label` whose text changes on every update: `XamlHost(() => new Label(), l => ((Label)l).Text = text)`
+     against Reactor's own `Label(text)` on the Controls registry. Mount and update-all each within 1.25×; **both sides
+     verified** after each sample by reading every platform label's text back (the samples whose texts don't all match are
+     discarded and counted, and the run fails if any are);
+   - **`UseService` in 200 components** re-rendered: 0 bytes in the hook per render after the first (boundary: the hook's
+     entry to its return; comparator: `UseState` read the same way, which also allocates nothing);
+   - **a `ReactorView` mount** of the benchmark tree within 1.1× of the same tree in a `ReactorPage`, both given the same
+     `services`, the trees' platform texts verified.
+8. **WinUI**: `src/Reactor` unchanged; `src/Reactor.Core` gains only §3.1's additive types; the API index regenerated, both
+   copies byte-identical; WinUI CI green.
 
 ## 4. 4f-2: behaviors, web views, alerts
 
-### 4.1 Behaviors (BH, P6)
+### 4.1 Behaviors (BH)
 
 ```csharp
-public static T Behavior<T, TBehavior>(this T element, Func<TBehavior> create, Action<TBehavior>? update = null)
+public static T Behavior<T, TBehavior>(this T element, Func<TBehavior> create, Action<TBehavior>? update = null, string? key = null)
     where T : ViewElement where TBehavior : Microsoft.Maui.Controls.Behavior;
-// and on PageElement, for StatusBarBehavior and page-level behaviors.
+// and on PageElement, for StatusBarBehavior and page behaviors.
 ```
 
-- **BH1. Once per native.** The behavior is created and added at mount (OM1's point), once per native view ⟨B1⟩; a
-  render never adds another. Several `.Behavior` calls on one element are distinct, identified by their position among
-  the element's behaviors and their type; a structural change (a call added or removed) adds or removes only that one.
-- **BH2. Detached at unmount.** `OnUnmount`'s point removes it from `Behaviors`, which runs `OnDetachingFrom` ⟨B1: MAUI
-  never does⟩, before the release. A `PlatformBehavior` also sees MAUI's `Unloaded` detach ⟨B1⟩; removal is idempotent
-  with it.
-- **BH3. Updated in place.** `update(behavior)` runs at mount and whenever the element differs (NV4's rule), writing the
-  behavior's bindable properties ⟨B2: a color change applies⟩. Never recreated by a render.
-- **BH4. Forces a Controls view** on the direct registry, as `.Set` does ⟨B1⟩: behaviors need a `BindableObject`.
-- **BH5. Recycled cells.** A reused cell's view keeps its behaviors across items ⟨B1b⟩; `update` runs with the new item's
-  values (NV6). On Android a `PlatformBehavior` still detaches and attaches again as RecyclerView detaches and attaches
-  the view ⟨B1b, §2.2.9⟩; that is MAUI's `Loaded`/`Unloaded` contract, documented, and Reactor neither adds nor removes
-  the behavior then.
-- **BH6. Look ownership.** A behavior that writes a property Reactor declares loses to Reactor's local value ⟨B3⟩; one
-  that writes `Style` keeps it until Reactor declares a style. The docs list the toolkit's validation behaviors and
-  recommend showing validity from state (`IsValid` read through `update`'s instance or an `.OnMount` subscription).
+- **BH1. Once per native, by key.** A behavior is created and added once per native view and never by a render ⟨B1:
+  `.Set` added one per render⟩. Its identity is its `key` when given; without one, its type and its occurrence among the
+  element's behaviors of that type (the first `IconTintColorBehavior`, the second, …). Between two renders Reactor keeps a
+  behavior whose identity is in both, removes one that is gone and adds one that is new. **Without keys only that guarantee
+  holds:** inserting a second behavior of a type before an existing one changes the existing one's occurrence, so it is
+  removed and the new one takes its place; the docs say to key behaviors whose position changes.
+- **BH2. Order in `Behaviors`.** New behaviors are inserted in declaration order relative to Reactor's other behaviors;
+  behaviors the app added itself (in `.OnMount`, or a control's own) are never touched.
+- **BH3. Detached at unmount.** `OnUnmount`'s point removes each Reactor behavior from `Behaviors`, which runs
+  `OnDetachingFrom` ⟨B1: MAUI never does⟩, before the release. A `PlatformBehavior` also detaches at MAUI's `Unloaded`
+  ⟨B1⟩; the removal is idempotent with it.
+- **BH4. Late insertion.** A behavior added to a view that is already loaded (a `.Behavior` call added by a later render)
+  attaches at once: MAUI invoked a `PlatformBehavior`'s `OnAttachedTo(view, platformView)` synchronously inside the add,
+  with and without another `Loaded` subscriber on the view, on iOS and Android ⟨B6⟩ (MAUI's `Loaded` accessor raises a
+  late subscriber at once, `VisualElement.cs` 2447–2471). A device fixture keeps it so; Mac in step 0.
+- **BH5. Updated in place.** `update(behavior)` runs at mount and whenever the element differs (XH4's rule), writing the
+  behavior's properties ⟨B2⟩; a render never recreates it.
+- **BH6. A Controls view.** `.Behavior` makes the element a Controls view on the direct registry, as `.Set` does ⟨B1⟩.
+- **BH7. Recycled cells.** A reused cell's view keeps its behaviors across items ⟨B1b⟩ and `update` runs with the new
+  item's values. On Android a `PlatformBehavior` still detaches and attaches again as RecyclerView detaches and attaches
+  the view ⟨B1b, §2.2.9⟩: MAUI's `Loaded`/`Unloaded` contract, documented.
+- **BH8. Collisions with Reactor's writes** (narrowed to the evidence). What B3 showed is precedence between a **local
+  value and a style's setter**: Reactor writes a declared property as a local value, so a behavior that changes the view's
+  `Style` (the toolkit's `InvalidStyle`) can't override it; the style's setters show only for properties Reactor leaves
+  undeclared ⟨B3⟩. For a behavior that writes **a local value** itself: Reactor writes a declared property only when its
+  declaration changes (an equal render writes nothing, spec 904 §4.14), so the behavior's value holds until the
+  declaration next changes and Reactor's replaces it; a behavior that writes `Style` keeps it until Reactor declares a
+  style. A property both write is a collision; the docs say to leave it undeclared or to show the state from Reactor
+  (`IsValid` read in `update` or subscribed in `.OnMount`). No claim beyond these is made.
 
 Ports: `EventToCommandBehavior` on pages (`Appearing`, `NavigatedTo`, `NavigatedFrom`) maps to Reactor's page lifecycle
-(spec 903's `UseNavigationLifecycle`), not to a behavior; on views it works as is ⟨B4⟩. `StatusBarBehavior` is a page
-behavior on iOS and Android; removing it restores nothing ⟨B5⟩, so a Reactor page that sets it keeps it for the page's
-life. `CursorBehavior` (PointOfSale) is a `PlatformBehavior` and works through `.Behavior` ⟨B1⟩.
+(spec 903's `UseNavigationLifecycle`); on views it works as is ⟨B4⟩. `StatusBarBehavior` is a page behavior on iOS and
+Android: removing it restores nothing ⟨B5⟩, and on Android 15+ edge-to-edge it shows nothing ⟨§2.2.9⟩. PointOfSale's
+`CursorBehavior` is a `PlatformBehavior` and works through `.Behavior`.
 
 ### 4.2 HybridWebView (HW)
 
@@ -817,115 +1018,165 @@ public static HybridWebViewElement HybridWebView(string hybridRoot = "wwwroot", 
 ```
 
 - **HW1.** A `ControlDescriptor` over MAUI's `HybridWebView`: `HybridRoot` and `DefaultFile` as `Initial` entries, with
-  `WithCanUpdate` remounting when either changes (MAUI loads the root once), `RawMessageReceived` as an event reaching the live element (NV5's rule), `.Ref` for
-  the methods (spec 904 §2's refs).
-- **HW2.** `SetInvokeJavaScriptTarget` through `.OnMount` (an app object; the docs show it).
-- **HW3.** A message the app sends after unmount is dropped by MAUI without error ⟨H1⟩; the ref is released at unmount
-  (spec 904), so `ref.Current` is null and the app sees that.
-- **HW4.** Shown again after removal, the page reloads ⟨H1⟩: documented, `Native(view)` with `Manual` for apps that must
-  keep it.
-- **HW5.** Both registries (a Controls view).
+  `WithCanUpdate` remounting when either changes (MAUI loads the root once); `RawMessageReceived` reported through
+  `PostReport` under XH6's epoch rule; `.Ref` for the methods (spec 904 §2).
+- **HW2.** `SetInvokeJavaScriptTarget` through `.OnMount`.
+- **HW3.** A message sent after unmount is dropped by MAUI without error ⟨H1⟩; the ref is released at unmount.
+- **HW4.** Shown again after removal, the page reloads ⟨H1⟩; `XamlHost(...).Retain()` keeps one across removals (OW3).
+- **HW5.** Both registries.
 
 ### 4.3 BlazorWebView
 
-Through `Native` (§3.5; spec 902 row 68's ⛔ stands). The docs cover W0 (a Razor SDK project, `HostPage` under `wwwroot`),
-W1's scopes (SV6), parameters fixed after start, disposal at removal, and `Native(view)` with `Manual` to keep a
-component's state across removals.
+Through `XamlHost` (§3.5; spec 902 row 68's ⛔ stands). The docs cover W0 (a Razor SDK project, `HostPage` under
+`wwwroot`), W1's scopes (SV8), parameters fixed after start, disposal at removal, and `.Retain()` to keep a component's
+state across removals.
 
 ### 4.4 Toast and Snackbar (TS)
 
-- **TS1. No API.** CommunityToolkit's `Toast.Make(…).Show()` and `Snackbar.Make(…).Show()` work from Reactor callbacks
-  and effects as they are ⟨T1, T2⟩; Reactor adds nothing.
+- **TS1. No API.** `Toast.Make(…).Show()` and `Snackbar.Make(…).Show()` work from Reactor callbacks and effects ⟨T1, T2⟩.
 - **TS2. Anchors are refs.** `Snackbar.Make(…, anchor: ref.Current)` with an `ElementRef<IView>` anchors to a direct or a
   Controls view ⟨T2⟩.
-- **TS3. An anchor unmounted while the Snackbar shows** dismisses it without error ⟨T2⟩; the docs say so. Device fixture
-  `Alerts_Toolkit` keeps it true on all four.
+- **TS3. An unmounted anchor** (narrowed, review). Revision 0 said the Snackbar was dismissed; its 4.5 s wait covered the
+  Snackbar's 4 s. Measured before expiry ⟨T2b⟩: with a 10 s Snackbar whose anchor Reactor unmounts at 1 s, at 2.5 s it is
+  **still shown** (`IsShown` true, no `Dismissed`) on the iPhone, iPad and Android, exactly as with the anchor intact (the
+  control), with no error or unhandled exception. On Apple it no longer sits by the anchor at 2.5 s (y 765 on the iPhone,
+  against 214 beside the intact anchor). So the promise is only: **no error, and it ends at its duration or the app's
+  `Dismiss()`**; the docs say to dismiss it when its anchor goes. Device fixture `Alerts_Toolkit` keeps that.
 
 ### 4.5 Tests and gate
 
-Headless: BH1–BH5 (counts across renders, structural changes, rebinds; `OnDetachingFrom` before release; the mutant
-`.Set`-style addition), HW1–HW3 (events through the live element; `Initial` entries remount). Device: `Behaviors_Toolkit`
-(B2–B5 through `.Behavior`; B3's declared-color case documented, not failed), `HybridWebView_Messages` (H1 through the
-element, both registries), `Alerts_Toolkit` (T1, T2), `Blazor_Signature` (§3.5's case kept green). Gate: all four
-devices; performance: 200 rows each with a `.Behavior` mount within 1.25× of the same rows with `.OnMount` adding the
-same behavior.
+Headless: BH1 (keyed and unkeyed identity across renders: an unkeyed insertion before an existing behavior of the same
+type replaces it, a keyed one doesn't; mutants: identify by position only, recreate per render), BH2–BH3 (app behaviors
+untouched; `OnDetachingFrom` before the release), BH5 (updated in place), HW1–HW3 (events under the epoch rule; `Initial`
+entries remount). Device: `Behaviors_Toolkit` (B2–B5 through `.Behavior`; B3's declared-color case documented as BH8),
+`Behavior_Late` (B6 through `.Behavior` added by a later render: attached once at the add, detached once at removal, with
+an already-attached control behavior untouched), `HybridWebView_Messages` (H1 through the element, both registries),
+`Alerts_Toolkit` (T1; T2b with the intact-anchor control), `Blazor_Signature` (§3.5).
 
-## 5. 4f-3: the MAUI wrapper generator (WG, P8)
+Performance: **200 rows each attaching one `IconTintColorBehavior` with a color that changes every update**, through
+`.Behavior(create, b => b.TintColor = color)` against the same rows written by hand (`.OnMount` adds the behavior, and
+`.Set` writes its `TintColor` from the same changing value on every update); mount and update-all within 1.25×, and
+**both sides verified**
+after each sample (every behavior's `TintColor` read back equal to the declared color; a mismatching sample fails the run).
+
+## 5. 4f-3: the MAUI wrapper generator (WG)
 
 ### 5.1 Decision: a MAUI mode of the existing generator
 
-Options:
-
 | Option | For | Against |
 |---|---|---|
-| A. Extend `Reactor.Wrappers.Generator` with a MAUI mode, selected by the wrapped type deriving from `Microsoft.Maui.Controls.View` | one attribute vocabulary (`Reactor.Wrappers.Abstractions` is framework-neutral, `net10.0`); one source-map interception; spec 058's resolved decisions (partial-fill records Q2, parameterized factories Q6, the static factory host Q1) apply as they are | the emitter is WinUI-shaped: 53 WinUI-type mentions in `WrapperGenerator.cs`, a `DependencyProperty`-based controlled state, `RoutedEventHandler` events; the MAUI emitter is a second emitter |
-| B. A separate MAUI generator assembly | independent | two attribute surfaces or a shared one anyway; duplicated source-map logic; drift |
+| A. Extend `Reactor.Wrappers.Generator` with a MAUI mode, chosen per target | one attribute vocabulary (`Reactor.Wrappers.Abstractions`, framework-neutral); one source-map interception; spec 058's resolved decisions (partial-fill records Q2, parameterized factories Q6, the static factory host Q1, process-wide registration) carry over | the emitter is WinUI-shaped (53 WinUI-type mentions in `WrapperGenerator.cs`): the MAUI emitter is a second emitter |
+| B. A separate MAUI generator assembly | independent | two attribute surfaces or one shared anyway; duplicated source-map logic; drift |
 
-**Proposal: A.** The model building (attributes, include and exclude, naming, factory parameters, slots, source map)
-is shared; emission splits in two files (`WrapperGenerator.Maui.cs` beside the WinUI emitter), chosen per target. The
-assembly stays `netstandard2.0`. A MAUI app references the generator through `Reactor.Maui`'s package (`analyzers/dotnet/cs`,
-as `Reactor.Analyzers` is today, `Reactor.Maui.csproj` 64–65), with `Reactor.Wrappers.Abstractions` as a dependency.
-The WinUI emitter is unchanged; its tests are the regression gate.
+**A.** Model building (attributes, include and exclude, naming, factory parameters, slots, source map) is shared; emission
+splits by target (`WrapperGenerator.Maui.cs`). The assembly stays `netstandard2.0`; `Reactor.Maui`'s package carries it in
+`analyzers/dotnet/cs` (as `Reactor.Analyzers`, `Reactor.Maui.csproj` 64–65). The WinUI emitter is unchanged; its output for
+its corpus stays byte-identical.
 
-### 5.2 What the MAUI mode emits
+### 5.2 The target model (blocker 4)
 
-For `[GenerateReactorWrapper(typeof(SfSegmentedControl))] public partial record SegmentedControlElement;`:
-- the record's init properties (one per included bindable property, and CLR-settable ones only when annotated, WG3),
-  deriving from `ViewElement`;
-- a `ControlDescriptor<SegmentedControlElement, SfSegmentedControl>`: `Property` entries for bindable properties,
-  `OneWay` for annotated CLR properties, `Controlled` for annotated controlled pairs, `Event` entries reaching the live
-  element, slots through a children strategy (WG7);
-- a static constructor registering the descriptor in the **process-wide registry** (WG4), and the parameterized factory
-  (`SegmentedControl(itemsSource: …, selectedIndex: …, onSelectedIndexChanged: …)`) and typed fluent modifiers, as on
-  WinUI.
+The validation set has two kinds of target ⟨X1⟩, and the MAUI mode handles both:
+
+| Kind | Examples ⟨X1⟩ | Element record | Handler |
+|---|---|---|---|
+| **Visual**: derives from `Microsoft.Maui.Controls.View` | `SfSegmentedControl`, `SfTextInputLayout`, `SfShimmer`, `SfCircularChart`, `SKCanvasView`, `Map`, `Expander` | derives from `ViewElement` (modifiers apply) | `ControlDescriptor<TElement, TView>` (exists; `TView : View`) |
+| **Non-visual**: a `BindableObject` that isn't a `View`, created by the app and placed in a parent control's collection | `DoughnutSeries` (`PieSeries` < `ChartSeries` < `Element`), `Pin` (`Element`), `SfSegmentItem` | derives from a new MAUI `ObjectElement` (no `ViewModifiers`, no visual tree) | a new **`ObjectDescriptor<TElement, TObject>`** (`TObject : BindableObject`): the same `Property`/`OneWay`/`Initial`/`Event` entries as `ControlDescriptor`, no modifiers, no release |
+
+**The engine contract for non-visual children.** An `ObjectElement` mounts a native that is not an `IView`. It may be the
+child only of a **collection slot** (below) of a visual parent; anywhere else the engine reports an error naming the
+element. Its native is never inserted into a layout, never bridged, never measured, and never released (it has no
+handler): its unmount only removes it from the collection. Ownership epochs, refs and keys work as for views.
+
+**Slots.** A target's members become slots by their declared type:
+
+- **WG7a. `View` slots** (`SfTextInputLayout.Content`, `LeadingView`, `TrailingView`; `SfShimmer.Content`, `CustomView`):
+  one child element, **always mounted as a Controls view** ⟨X2: SfTextInputLayout doesn't see an `Entry` wrapped in a
+  `ContentView`, which is what bridging a direct view into a `View`-typed slot makes⟩. The engine contract: a slotted
+  children strategy declares per slot `RequiresControls`; the engine then mounts that slot's child through the hybrid
+  handler's `MountAs(…, direct: false)` (spec 905 §2.11's backend choice), so a direct-capable element (an `Entry`) becomes
+  its Controls form; a component or group child resolves to its single host element, which is mounted the same way (a
+  slot with more than one host element is an error naming the slot); the backend choice is part of the slot, so it never
+  changes on update. Elements with no Controls form can't fill such a slot (an error naming both).
+- **WG7b. `IView` slots** (`Expander.Content`, `Expander.Header` ⟨X1⟩): one child element mounted on whatever backend it
+  chooses; a direct view goes in as itself, since an `IView` slot accepts any `IView`.
+- **WG7c. Collection slots** (`SfCircularChart.Series`, `SfCartesianChart.Series`, `Map.Pins`, a segmented control's items
+  when declared as children): `[WrapCollection(nameof(Series))]`, for a **getter-only** collection property ⟨X1:
+  `Series` is a `ChartSeriesCollection` with no setter⟩. Children are `ObjectElement`s (or views, for a collection of
+  views); the strategy never replaces the collection: it applies the keyed child diff as `Insert`, `RemoveAt` and `Move`
+  (or `RemoveAt` + `Insert` when the collection has no `Move`) on the existing instance, in the minimal steps the core's
+  keyed diff yields; unkeyed children reconcile by position.
+- **WG7d. Templates** (`DataTemplate` members) are excluded unless annotated; a `[WrapTemplate]` member takes a Reactor
+  render function through spec 904's item-template machinery.
 
 ### 5.3 Rules
 
-- **WG1. Targets.** A non-abstract class deriving from `Microsoft.Maui.Controls.View` with a public parameterless
-  constructor ⟨X1: all thirteen have one⟩; otherwise REACTORGEN001 (its message names both frameworks' bases).
+- **WG1. Targets.** A non-abstract class with a public parameterless constructor, deriving from `View` (visual) or from
+  `BindableObject` but not `View` (non-visual, emitted only when annotated `[GenerateReactorObject(typeof(T))]`); anything
+  else is REACTORGEN001, whose message names the three bases.
 - **WG2. Inheritance cutoff.** Bindable properties declared below `View`, `Layout`, `ContentView` and `TemplatedView`
-  (and below `SfView`/`SfContentView`-style vendor bases only when annotated); `ViewModifiers` covers MAUI's own.
-- **WG3. CLR-only members** (`BlazorWebView.HostPage`, `RootComponents` ⟨X1⟩) are excluded unless annotated
-  `[WrapOneWay]`/`[WrapInitial]`, which emit `OneWay`/`Initial` entries.
-- **WG4. Process-wide registration.** MAUI's registry is per root (spec 900 §5), so a generated element can't register
-  into every registry an app creates. `ElementHandlerRegistry` gains a process-wide layer consulted after a root's own
-  registrations (`ElementHandlerRegistry.RegisterShared`), which the generated static constructor calls. The lookup order
-  is the root's exact registration, the root's derived-type registration, then the shared layer's exact and derived ones,
-  so an app's per-root override still wins (spec 900's "last registration wins" per root).
+  (visual) or below `Element` (non-visual), and below a vendor base (`SfView`, `SfContentView`, `ChartSeries`) only when
+  annotated; `ViewModifiers` covers MAUI's own.
+- **WG3. CLR-only members** (`BlazorWebView.HostPage` ⟨X1⟩) are excluded unless annotated `[WrapOneWay]` or `[WrapInitial]`.
+- **WG4. Process-wide registration** (decision Q4, mirroring spec 058's Pattern A). `ElementHandlerRegistry` gains a
+  process-wide layer (`ElementHandlerRegistry.RegisterShared`) that the generated element's static constructor calls. The
+  lookup order is a root's exact registration, the root's derived-type registration, then the shared layer's exact and
+  derived ones, so a root's own override still wins. **A registration made after an earlier lookup is seen**: the core's
+  `HandlerTable` caches derived-type lookups with a generation (`HandlerTable.cs` 22–43); the shared layer has its own
+  generation, and a root's lookup that fell through to it records both, so a later shared registration invalidates it.
 - **WG5. Controlled values are annotated.** `[WrapControlled(nameof(SelectedIndex), Event = nameof(SelectionChanged),
-  Value = "NewIndex")]`. WinUI's `{P}`/`{P}Changed` pairing is kept as a fallback but finds nothing in the validation set
+  Value = "NewIndex")]`. WinUI's `{P}`/`{P}Changed` pairing stays as a fallback but finds nothing in the validation set
   ⟨X1⟩; a two-way default without an annotation is an info diagnostic, never inferred.
-- **WG6. Changes outside a write.** A controlled entry wires its event after mount, and a control that raises its change
-  event later with a value equal to the declared one (X2's initial `SelectionChanged(0)`) must not report: the entry
-  compares the reported value with the element's declared value and the view's current value before reporting (the
-  `Controlled` entry's `readBack` already exists; the generated entry reports only a value that differs from the
-  declaration). Device fixture `Generated_SegmentedEcho`.
-- **WG7. Slots.** A `View`-typed bindable property becomes an element slot. **A slot's child is mounted as a Controls view
-  on both registries** (no `DirectViewHost` wrapper), because a control may need the view itself ⟨X2: SfTextInputLayout
-  doesn't see an Entry wrapped in a ContentView⟩. A collection of non-view elements (`Series`) is a `[WrapCollection]` of
-  child element records (generated for `DoughnutSeries` and friends) applied by a keyed list diff; templates
-  (`DataTemplate`) take a Reactor render function through spec 904's template machinery, or are excluded.
+- **WG6. Change events outside a write.** A controlled entry reports a change event only when its value differs from the
+  element's declared value and from the value Reactor last wrote, whether or not it arrives inside a write scope. X2 and
+  X2b show why a write scope isn't enough: on iOS `SelectionChanged` for a write made before the control loads arrives
+  later, outside the write (`inWrite False`, after load ⟨X2b⟩), as does the event for a selection set at creation ⟨X2⟩;
+  on Android the same write raises it inside ⟨X2b⟩. Both are Reactor's own writes and must not report.
 - **WG8. Events.** `EventHandler` and `EventHandler<T>` events become `On{Event}` callbacks with the args' public
-  properties or the args themselves (WinUI's `WrapEvent` projections); invoked through the live element.
+  properties or the args (WinUI's `WrapEvent` projections), reported synchronously through the live element, or through
+  `PostReport` under XH6's epoch rule when the target raises them during layout or from a background thread.
 - **WG9. AOT.** No reflection in emitted code; the descriptor is the trim root (spec 058 §9).
-- **WG10. Diagnostics.** The WinUI analyzers that are framework-specific (`WrapEventAnalyzer`'s routed-event checks) skip
-  MAUI targets; MAUI-specific ones: a two-way default without `[WrapControlled]` (info), a `View` slot typed as an input
-  view's container (warning when the slot's documented content is an `InputView`, from an annotation).
-- **WG11. Writes after attachment.** `[WrapAfterParent(nameof(ItemsSource))]` defers an entry's mount-time write to the
-  view's first non-null `Parent` (then it behaves as any entry), for controls that throw when written unparented
-  ⟨X2: `SfSegmentedControl.ItemsSource` on Android⟩. The validation wrapper for `SfSegmentedControl` uses it; a device
-  fixture keeps the Android case green.
+- **WG10. Diagnostics.** WinUI-specific analyzers (`WrapEventAnalyzer`'s routed-event checks) skip MAUI targets;
+  MAUI-specific ones report a two-way default without `[WrapControlled]` (info), and a `WrapAfterParent` member whose
+  dependency isn't another `WrapAfterParent` member (warning).
+- **WG11. Writes that need a parent** (blocker 5). `[WrapAfterParent(nameof(ItemsSource))]` and
+  `[WrapAfterParent(nameof(SelectedIndex), After = nameof(ItemsSource))]` mark entries whose writes must wait for the
+  control's first non-null `Parent` ⟨X2: `ItemsSource` set unparented throws on Android⟩. X2b measured the shape such a
+  write takes: on a fresh `SfSegmentedControl`, `ItemsSource` and `SelectedIndex = 2` written in one turn at its first
+  `ParentChanged` (handler not yet connected) were **exception-free on iOS and Android, in both orders**, and left
+  `SelectedIndex` 2 with three segments ⟨X2b⟩. The rules:
+  - **Ordering.** Deferred entries are written in one turn at the first non-null `Parent`, dependencies first (`After`),
+    otherwise in declaration order; non-deferred entries are written at mount as today.
+  - **Latest value.** If the element updates before the parent arrives, only the latest declared value of each deferred
+    entry is written then (one write per entry, never a replay of the history).
+  - **Cancellation by epoch.** The pending writes belong to the mount that scheduled them: an unmount, a remount or a
+    native replacement before the parent arrives cancels them (the epoch check of XH6), and a later parent of a retired
+    native writes nothing.
+  - **Subscriptions.** The `ParentChanged` handler is added once per mount, removed after it fires and at unmount,
+    whichever comes first.
+  - **Failures.** A deferred write that throws is reported to the element's error boundaries (`ReportError`), never into
+    MAUI's `ParentChanged` callback; the entries after it in the same turn are skipped and the error names the member.
+  - **Echoes.** The change events those writes raise are Reactor's own and don't report (WG6), inside the write (Android)
+    or after load (iOS) ⟨X2b⟩.
 
 ### 5.4 Validation set and tests
 
-Generated wrappers, each with a device fixture on all four: `SfSegmentedControl` (controlled, WG6), `SfTextInputLayout`
-(slots, WG7), `SfShimmer` (two slots), `SfCircularChart` with `DoughnutSeries` (a collection, data replaced),
-`SKCanvasView` (`PaintSurface` as an event with a size rule from NV8), `Map` (pins as a collection), CommunityToolkit's
-`AvatarView` and `Expander` (`IsExpanded` with `ExpandedChanged`). Headless: generator snapshot tests per target (the
-emitted source), the WinUI generator's existing tests unchanged, a compile test of every generated wrapper against
-the real packages, and WG6's and WG11's entries against stub controls (a change event raised after mount with the
-declared value reports nothing, a differing one reports once; a deferred write lands at the first parent and not before;
-mutants: report every event, write at mount). Gate: all four devices; the WinUI generator's output byte-identical for its corpus.
+Generated wrappers, each with a device fixture on all four: `SfSegmentedControl` (controlled, WG6, WG11's deferred items
+and selection, Android included), `SfTextInputLayout` (`View` slots, WG7a: the layout's `Text` follows a direct-registry
+`Entry` child), `SfShimmer` (two `View` slots), `SfCircularChart` with generated `DoughnutSeries` children (WG7c: a series
+added, removed, moved and its data replaced), `SKCanvasView` (`PaintSurface`; XH9's size rule), `Map` with generated
+`Pin` children (WG7c; Android PENDING-MANUAL, decision Q5), CommunityToolkit's `AvatarView` and `Expander` (WG7b: a direct
+view as `Header`; `IsExpanded` with `ExpandedChanged`).
+
+Headless: snapshot tests per target (the emitted source); the WinUI generator's tests unchanged and its corpus's output
+byte-identical; a compile test of every generated wrapper against the real packages; the engine contracts against fakes:
+an `ObjectElement` outside a collection slot errors; a `RequiresControls` slot mounts a direct-capable child as Controls
+(mutant: let it choose); a collection slot's diff applies `Insert`/`RemoveAt`/`Move` on the same collection instance
+(mutant: replace the collection; the getter-only fake rejects a set); WG4's registration after a lookup is resolved
+(mutant: cache forever) and a root's own registration still wins; WG6 (an event after load with the declared value
+reports nothing, a user's differing value reports once; mutant: trust the write scope only); WG11 (deferred writes in
+dependency order at the first parent, the latest value only, cancelled by an unmount before the parent, the handler gone
+after it fires and after an unmount, a throwing write reported with the member named; mutants: write at mount, replay
+every value, keep the handler, throw into the callback).
 
 ## 6. The developer loop (L)
 
@@ -946,49 +1197,53 @@ a release decision. Until then the README's quick start and `samples/maui/Reacto
 
 ## 7. Decisions, with evidence
 
-- **D1. Spec 902 row 135 is corrected:** WinUI has `XamlHost` and `XamlPage` (`XamlInterop.cs` 56–87, documented in
-  `docs/guide/xaml-developers.md`), not only `InlineUI`. 4f takes WinUI's names where they exist.
-- **D2. `Native<TView>` and `XamlHost` both ship on MAUI.** `XamlHost` keeps ported code compiling; `Native<TView>` gives
-  a typed view, props-driven updates and live props for events (NV4, NV5), which WinUI's untyped updater can't. 4g
-  proposes `Native<T>` for WinUI (an additive overload over `XamlHostElement`).
-- **D3. OW changes the engine for every handler** ⟨N7⟩: the release invariant is broken by the public descriptor API today.
-- **D4. `.OnMount`/`.OnUnmount` are WinUI's**, not a new name.
-- **D5. ReactorView unmounts at MAUI's disconnect, not at `Unloaded`** ⟨V2, N8⟩.
-- **D6. `UseService` lives in the shared core** (SV5), resolves from the window's scope on MAUI ⟨S1⟩, and accepts a
-  one-time re-resolution before the scope exists (SV3) rather than delaying hosts' first renders.
-- **D7. Behaviors are a modifier, not `.Set`** ⟨B1⟩.
-- **D8. Toast and Snackbar need no API** ⟨T1, T2⟩; HybridWebView gets an element; BlazorWebView stays `Native` ⟨W1⟩.
-- **D9. The generator gets a MAUI mode** (§5.1) with annotated controlled values ⟨X1⟩, Controls slots ⟨X2⟩ and a
-  process-wide registration.
-- **D10. Templates wait for phase 9**; the hot-reload gap closes in 4f-2 (§6).
+The orchestrator's decisions on revision 0's questions are Q1–Q8 (header table). The design's own:
+
+- **D1. Spec 902 row 135 is corrected:** WinUI has `XamlHost` and `XamlPage` (`XamlInterop.cs` 56–87,
+  `docs/guide/xaml-developers.md`), not only `InlineUI`.
+- **D2. One API, WinUI's** (Q3): `XamlHost` with WinUI's shape on both renderers; the typed overload is additive on both
+  (WinUI's in 4g). MAUI's default releases the hosted view (XH3) because a MAUI view holds platform resources until its
+  handler is disconnected; `.Retain()` is WinUI's never-release behavior, opted into.
+- **D3. OW changes the engine for every handler** ⟨N7, N10⟩: the release invariant is false today through the public
+  descriptor API, and cross-parent moves need the old parent to let go first.
+- **D4. App-owned views are ancestor-safe through MAUI's own `Manual` policy** ⟨N9⟩, set while hosted and restored after,
+  the mechanism 4e-1's drag lease uses; skipping Reactor's release alone protects only a leaf.
+- **D5. Deferred native work is epoch-bound** (B1, spec 906 OW2): stale work reaches neither item.
+- **D6. `.OnMount`/`.OnUnmount` are WinUI's.**
+- **D7. Hosts end at MAUI's disconnect, never at `Unloaded`** ⟨V2, N8⟩, remount on reconnect, and stay unmounted after an
+  explicit `Unmount()`; `ReactorPage` included (Q2).
+- **D8. Services are ready before anything renders** (B3): hosts mount only with a `ServiceScope`, the window's on MAUI ⟨S1⟩;
+  no silent root fallback; a provider change remounts; cleanups run before the scope is disposed (`Window.cs` 572–593).
+- **D9. Behaviors are a keyed modifier**, not `.Set` ⟨B1⟩; late insertion attaches at once ⟨B6⟩.
+- **D10. Toast and Snackbar need no API** ⟨T1, T2, T2b⟩; HybridWebView gets an element; BlazorWebView stays `XamlHost` ⟨W1⟩.
+- **D11. The generator gets a MAUI mode** (§5.1) with visual and non-visual targets, collection, `IView` and Controls-only
+  slots (§5.2), annotated controlled values ⟨X1⟩, deferred writes ⟨X2, X2b⟩ and a process-wide registration (Q4).
+- **D12. Templates wait for phase 9**; the hot-reload gap closes in 4f-2 (§6).
 
 ## 8. Open questions for the orchestrator
 
-1. **N8** (a direct-registry tree not reconnected after MAUI disconnects its page) is a pre-existing bug. Fix it in 4f-1
-   (it touches the bridges, spec 905 §2.11), or file it and rely on RV4 for Reactor's hosts?
-2. Should `ReactorPage` adopt RV4 (unmount at MAUI's disconnect)? It fixes a popped `ReactorPage`'s leaked effects (V2's
-   shape), but changes a shipped behavior: today it unmounts only on `Unmount()`.
-3. `Native<TView>` and `XamlHost` both, or `XamlHost` only (WinUI's name) with a typed overload?
-4. WG4's process-wide registry: acceptable as a public MAUI API, or generated registration through an app call
-   (`builder.UseReactorWrappers()`)?
-5. Android's Map crashes the app without a Google Maps key ⟨X4⟩. Is a test key available for the device suite, or is
-   Android's map acceptance PENDING-MANUAL (and the Map fixture skipped on Android without a key)?
-6. Can the shared core gain public types in 4f-1 (SV7), with the API index regenerated where SignaturesGen runs?
-7. Mac Catalyst wasn't characterized (§2.2.9). May the reviews proceed on three devices, with the Mac rows as 4f-1's first
-   step and a revision if they differ, or should revision 0 wait for a Mac window?
-8. OW is an engine change found by 4f but present today (N7 through any descriptor that returns a cached view; on Android
-   an unhandled render error). Land it in 4f-1 as designed, or as a separate fix PR ahead of 4f-1?
+1. **Two windows on the iPad simulator** (S2): `OpenWindow` backgrounded the app. Is the Mac's measurement (step 0) enough
+   for `Services_TwoWindows`, with the iPad's row PENDING-MANUAL (a person opens the second window), or should step 0 try
+   the iPad again by driving the scene request from the host (simctl)?
+2. **`ReactorWindow(root)` defers its first mount to its connection** (SV3). MAUI connects it right after `CreateWindow`,
+   before anything shows, so apps see no difference; headless tests that construct a `ReactorWindow` and read its page at
+   once would. Acceptable with a CHANGELOG note, as `ReactorPage`'s (Q2)?
+3. **`.Retain()` sets `HandlerDisconnectPolicy.Manual` while hosted** (OW3), which an app can observe on its own view.
+   Acceptable, given the restore at unmount and that `Manual` is MAUI's documented opt-out, or should Reactor reach the same
+   result without touching the policy (it would have to intercept MAUI's walks, which only the policy does)?
 
 ## 9. Pending approval (issues worth filing upstream)
 
 - **dotnet/maui:** a removed-but-loaded view's deferred `DisconnectHandlers` (`Window.cs` 761–768 has the same pattern
   for pages) can hit a view re-added before its `Unloaded`; worth a note for MAUI's own window-page path. (Draft only;
   Reactor's case is fixed by OW.)
+- **dotnet/maui:** N8, if step 0 finds MAUI's cause (Q1).
 - **CommunityToolkit.Maui:** `TextValidationBehavior` keeps `InvalidStyle` once the text is valid when no `ValidStyle` is
   set ⟨B3 baseline⟩; `StatusBarBehavior` doesn't restore the status bar when removed ⟨B5⟩.
 - **Syncfusion.Maui.Toolkit:** `SfSegmentedControl` raises `SelectionChanged` for its initial `SelectedIndex` after load,
   outside any write ⟨X2⟩; on Android, setting `ItemsSource` before the control has a parent throws
-  `NullReferenceException` in `SegmentViewHelper.GetEffectiveFlowDirection` ⟨X2, §2.2.9⟩.
+  `NullReferenceException` in `SegmentViewHelper.GetEffectiveFlowDirection` ⟨X2, §2.2.9⟩ (a write at the first parent is
+  clean, X2b).
 - **dotnet/maui (Maps):** on Android a `Map` without an API key crashes the app from the main looper ⟨X4⟩; a managed
   error at handler creation would let apps contain it.
 - **dotnet/maui (BlazorWebView):** `Microsoft.AspNetCore.Components.WebView.Maui`'s targets fail with MSB4057 in a project
@@ -998,5 +1253,5 @@ a release decision. Until then the README's quick start and `samples/maui/Reacto
 
 - `XamlPage` on MAUI (pages go through spec 903's navigation).
 - A declarative Toast or Snackbar element.
-- Windows (4g): WinUI hosts' `Services`, `Native<T>` on WinUI, Windows' runs of every fixture.
+- Windows (4g): WinUI hosts' `Services`, the typed `XamlHost` overload on WinUI, Windows' runs of every fixture.
 - `dotnet new` templates (phase 9).
