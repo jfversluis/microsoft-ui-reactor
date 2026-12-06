@@ -58,8 +58,21 @@ internal static class Interaction
         /// <summary>CX6: a secondary press delivered and not yet released (Mac Catalyst's right click).</summary>
         public bool SecondaryPressOpen;
 
-        /// <summary>DL's state (spec 906 §7.4.8), only on a drag source that has a touch watch or a context menu.</summary>
-        public LiftState? Lift;
+        /// <summary>
+        /// DL's state (spec 906 §7.4.8), only on a drag source that has a touch watch or a context menu: kept beside the
+        /// state, not in it, so a row without one carries no field for it (4e-1's per-row allocation gate).
+        /// </summary>
+        public LiftState? Lift
+        {
+            get => Lifts.TryGetValue(this, out var lift) ? lift : null;
+            set
+            {
+                if (value is null) Lifts.Remove(this);
+                else Lifts.AddOrUpdate(this, value);
+            }
+        }
+
+        private static readonly ConditionalWeakTable<State, LiftState> Lifts = new();
         /// <summary>The source's open drags (more than one where the platform allows simultaneous drags).</summary>
         public List<DragSession>? DragSessions;
         public DropGestureRecognizer? Drop;

@@ -11,7 +11,16 @@ namespace Microsoft.UI.Reactor.Maui.Tests;
 /// <summary>Captures Reactor's DiagnosticLog warnings whose operation starts with a prefix.</summary>
 internal sealed class WarningListener(string operationPrefix) : EventListener
 {
-    public List<string> Warnings { get; } = [];
+    private readonly List<string> _warnings = [];
+
+    /// <summary>A snapshot: listeners receive events from every test thread, so enumerating the live list could race an add.</summary>
+    public List<string> Warnings
+    {
+        get
+        {
+            lock (_warnings) return [.. _warnings];
+        }
+    }
 
     protected override void OnEventSourceCreated(EventSource source)
     {
@@ -22,7 +31,7 @@ internal sealed class WarningListener(string operationPrefix) : EventListener
     {
         if (e.EventName != "Warning" || e.Payload is not { Count: >= 3 } payload) return;
         if (payload[1] is string operation && operation.StartsWith(operationPrefix, StringComparison.Ordinal))
-            lock (Warnings) Warnings.Add($"{operation}: {payload[2]}");
+            lock (_warnings) _warnings.Add($"{operation}: {payload[2]}");
     }
 }
 
