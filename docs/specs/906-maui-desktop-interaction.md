@@ -10,7 +10,7 @@ gated head is `cb43959d`.
 RTL, inclusion), which this spec cites. Its structure follows spec 905 §4.
 
 **Status: 4e-1 built and reviewed (§3.8, as built; PR #25's review fixed in §3.8.9); 4e-2 designed (§7, revision 2),
-not built; one 4e-1 erratum found by 4e-2's characterization (§7.4.8, escalated).**
+not built; one 4e-1 erratum found by 4e-2's characterization (§7.4.8, DL, decided), fixed in 4e-2's PR.**
 History: characterized on four devices (§2); revision 0 (`ec42a2ff`) reviewed by both families (Claude and gpt-6.1-sol,
 both "revise"), whose decisions R1–R11 are applied below; revision 1 confirmed and implemented (§3.8). 4e-2's open design
 (R7–R11) is the **§7 addendum**: revision 1 (`05058721`, characterization I13–I17) was reviewed by both families;
@@ -1766,6 +1766,10 @@ Decisions 1–3, 6, 8 and 11 stood in the review of revision 0. The rest are dec
    - removing a tap or long-press recognizer leaves an Android view focusable;
    - runtime changes to menu-bar items are ignored, and a rebuild with the same objects drops a custom top-level menu;
    - the menu bar is built only for an active scene;
+   - iOS: `DragStarting` is raised at the lift, but a lift cancelled before the drag begins (released without movement,
+     or a context menu takes the touch) reports no end, so `DropCompleted` never follows; `DragAndDropDelegate` could
+     implement `dragInteraction:willAnimateLiftWithAnimator:session:` and raise a cancelled `DropCompleted` for a lift
+     completed at `Start` (spec 906 §7.4.8, I21; 4e-2);
    - pinch updates are differences on iOS and ratios on Android, both scaled by the view's `Scale`; iOS doesn't reset
      its previous scale on cancel;
    - context-menu items drop their accelerators; one separator is drawn twice in menus;
@@ -1797,7 +1801,7 @@ I18–I21 (§7.1). It governs §4 wherever they differ. §4's API (§4.2) stands
 are replaced by §7.4's (the IDs are new: CX, MB, AC, TT, KA, KO). No 4e-2 code exists until the confirmation round
 approves this section.
 
-**One finding reaches back into 4e-1 (§7.4.8, DL; escalation E-1 in §7.8).** On Apple, a long press on a Reactor drag
+**One finding reaches back into 4e-1 (§7.4.8, DL; E-1 decided in §7.8).** On Apple, a long press on a Reactor drag
 source that never becomes a drag (released without movement, or taken by a context menu) leaks the drag session and the
 source's lease, and S1 then refuses every later drag from that source ⟨I21⟩. It needs no 4e-2 feature to happen.
 
@@ -1812,7 +1816,7 @@ source's lease, and S1 then refuses every later drag from that source ⟨I21⟩.
 | **B5** Focus endpoint vs wrapper | Interaction anchors (outer native) and focus endpoints (the first-responder or focusable descendant) are distinct; endpoints are re-resolved at every decision and move, never cached across a handler or wrapper change | §7.4.5 KA4, §7.4.6 KO8, §7.4.7 | **I19** (a shadow added live: `WrapperView` > `MauiTextField`), **I20** h (`WrapperView` id −1, inner `EditText` keeps id and next) |
 | **B6** Unfalsifiable device mutants | CX3/CX4's device mutant invokes a **retained native `UIAction`** (`performWithSender:target:`) with no menu shown; KA's "act on every heading" mutant is caught by **real non-Tab focus changes** (MAUI `Focus`, `becomeFirstResponder`, push/pop) that must reach `did` unchanged | §7.6 | **I21** (the retained action runs its handler after the view's removal), **I19** (programmatic and navigation updates ask nothing) |
 | **B7** Sub-item enabling | **Withdrawn**: WinUI's records have no `IsEnabled` on `MenuFlyoutSubItemData` or `MenuBarItemData` (`src/Reactor/Core/Element.cs`); §4.2's `MenuBarItemData.IsEnabled` is removed. Enabling is item-level | §7.3, §7.4.1 CX5, §7.4.2 MB5 | WinUI parity |
-| Context menu + drag | Terminal and lease asserted after every case; the result is DL (a 4e-1 erratum, escalated) | §7.4.1 CX7, §7.4.8 | **I21** |
+| Context menu + drag | Terminal and lease asserted after every case; the result is DL (a 4e-1 erratum; E-1 decided: option (b) hardened, DL1–DL6) | §7.4.1 CX7, §7.4.8 | **I21** |
 | Perf | Measurement boundaries pinned; an independent in-process comparator for every gated number | §7.7 | — |
 | K-4 | The divergence from WinUI's live dispatch documented | §7.8 | — |
 | K-5 | Restated as a scope limitation | §7.8 | — |
@@ -2239,7 +2243,7 @@ As §4.3.4 (TT1–TT3). The tests change (R11): §7.6. Tooltips attach to the in
   element's records at the next presentation; an action from before the rebind does nothing (CX4).
 - **Inclusion** (spec 905 AX5): unchanged; Android's long press adds MAUI's focusability and confirm-key action (CX9).
 
-#### 7.4.8 DL: a lift that never becomes a drag (4e-1 erratum, Apple; escalated, E-1)
+#### 7.4.8 DL: a lift that never becomes a drag (4e-1 erratum, Apple; decided, E-1)
 
 **The defect** ⟨I21a–d, iPhone and iPad⟩. MAUI raises `DragStarting` from `itemsForBeginningSession`, at the lift. When
 the lift is cancelled — the finger released without movement, or a context menu takes the touch — UIKit calls neither
@@ -2248,6 +2252,40 @@ session and the source's lease stay (the inactivity diagnostic reports it after 
 refuses every later lift of that source** (a long press on any Reactor drag source disables its dragging until the view
 is remounted). 4e-1's window observer (V4) never sees such a session ⟨I21g⟩. Android isn't affected (its drag ends at the
 release ⟨I20c⟩).
+
+**Decided (E-1, 2026-12-06): option (b), hardened as DL1–DL6 below; not (a).** It is a 4e-1 defect fixed in 4e-2's PR,
+in its own commit, and recorded as an addendum to the 4e-1 gate report (`docs/reports/2026-12-06-phase-4e1-interaction.md`,
+written with the fix). The analysis that led to it follows the rules.
+
+- **DL1. No menu: the source's own touch.** A passive recognizer of Reactor's on every Apple drag source's interaction
+  anchor (cancels nothing, delays nothing, recognizes alongside everything, never recognizes), owned by
+  `Interaction.State` with the drag source and retired with it (the exact instance). When the touch that started a live
+  session **ends** — not cancelled — before any end was reported, no drag began ⟨I21a; a drag that begins cancels the
+  touch, I21e–f⟩, unless DL2 says otherwise: the session is **latched as cancelled** (`None`, `WasCancelled`) and its
+  cleanup deferred, through 4e-1's normal terminal (`Latch` → posted `RunTerminal`), so `onEnd` runs once, the lease and
+  the S1 slot are released, and a later `DropCompleted` from MAUI is idempotent. Keyed by the session instance, never "the
+  source's current session".
+- **DL2. Positive evidence that a drag began wins, always.** 4e-1's window observer records **every** `canHandleSession:`
+  ask it gets, by the native drag session it carries (`LocalDragSession`, held by object as S2's `NativeIdentity`),
+  **whether it accepts or declines**; any Reactor target's `DragOver`, `DragLeave` or `Drop` records the same identity.
+  The "seen" record of a session lives until its terminal. **A session seen by the observer or a Reactor target is never
+  treated as not-begun**, by DL1 or DL3: it waits for MAUI's end (or 4e-1's existing paths). This is the primary
+  discriminator wherever it applies. (I21g sampled only the observer's *accepted* set, which stayed empty; whether a drag
+  that begins from a menu preview is asked before the menu's end is implementation step 1's first measurement, and DL3
+  is safe either way: an unseen begun drag disagrees with the reading and is kept.)
+- **DL3. With a Reactor menu on the source** (the touch is cancelled whether or not a drag begins ⟨I21b–e⟩): when the
+  menu ends (posted from `willEnd`'s animation completion, so a begun drag has been routed), a live session of that
+  source that started during this presentation is released by DL1's terminal **only if both**: (i) DL2 never saw its
+  native session, and (ii) the corroborating reading agrees — its native drag session's `locationInView(window)` is
+  exactly (0, 0) ⟨I21g: (0, 0) after a cancelled lift; the drag's point after a begin⟩.
+- **DL4. Disagreement keeps the lease.** Unseen but not (0, 0), or (0, 0) but seen: nothing is released; one diagnostic
+  per occurrence (`Reactor: drag session <id> ended its menu without evidence either way; kept`) and an internal counter
+  (`DragSessions.UndecidedMenuLifts`) that the device fixtures read and log, so a disagreement surfaces in every device
+  run. The session then waits for MAUI's end or 4e-1's inactivity diagnostic, as before DL.
+- **DL5. The (0, 0) reading only corroborates.** It is undocumented UIKit behaviour: a device-gated premise (iPhone and
+  iPad, every gate run) with its own mutant, and never the sole reason to release.
+- **DL6. No runtime technique on MAUI's types**: not (a); nothing is added to MAUI's private delegate class. Android is
+  unchanged (its drag ends at the release ⟨I20c⟩).
 
 **Signals measured** ⟨I21g⟩:
 
@@ -2283,10 +2321,11 @@ release ⟨I20c⟩).
   menu returns no configuration for a long press (a secondary click still opens it on the Mac and on the iPad with a
   pointer), and (b)'s touch rule covers the rest. A behaviour loss; listed for completeness.
 
-**Recommendation: (b)**, both halves, with (c) filed upstream; (a) only if the review distrusts (b)'s (0, 0) premise.
-Either way the terminal is posted (never run inside UIKit's dispatch), idempotent with MAUI's own `DropCompleted`, keyed
-by the session instance (never "the source's current session"), and S1 is unchanged. This is 4e-1 product code
-(`DragSessions`, `InteractionPort`) in `src/Reactor.Maui`, not `src/Reactor` or `src/Reactor.Core`.
+**Analysis before the decision** (kept for the record): (b) was recommended with (c) filed upstream; the decision
+hardened it (DL2's positive evidence first, DL3's two-condition release, DL4's kept lease on disagreement) and refused
+(a). Either way the terminal is posted (never run inside UIKit's dispatch), idempotent with MAUI's own `DropCompleted`,
+keyed by the session instance, and S1 is unchanged. This is 4e-1 product code (`DragSessions`, `InteractionPort`) in
+`src/Reactor.Maui`, not `src/Reactor` or `src/Reactor.Core`. The upstream issue (c) is in §5's list, pending approval.
 
 ### 7.5 Census and inventory
 
@@ -2322,7 +2361,10 @@ positive control in the same test):
 | KA2 platform gate | engaged only with a focus system; without one a single diagnostic and no host decisions | engage without a focus system |
 | KO2 dispatcher | only Tab/⇧Tab (no other modifiers) on an excluded focused endpoint are handled, down and up consumed, the target the next/previous candidate by tree position; everything else to `base`; no view key listener is ever added | handle on included views; consume other keys; add a view listener |
 | KO3–KO4 links | over random orders, exclusions and transitions (included↔excluded, unmount, exit, wrapper replacement, final release): each candidate one next and one predecessor; every excluded view `NoId`; originals restored only on final release or the view's own departure, to the recorded native; minimal relinks; `Focusable` never written | restore originals while owned (the second predecessor); restore to the current native; leave an excluded view's original link; relink all |
-| DL (4e-1 erratum, if (b)) | a session whose starting touch ended before an end runs its terminal once, posted; one whose touch was cancelled doesn't (positive control: the ended one does); with a menu, at `willEnd` a (0, 0) session of this presentation ends, a non-zero one doesn't; MAUI's `DropCompleted` after either is idempotent; the terminal targets the session instance | no touch rule; end on a cancelled touch; end a non-zero session; run inside the dispatch; end "the source's current session" |
+| DL1 no menu | a live session whose starting touch ended (not cancelled) runs its terminal once, posted, cancelled, `onEnd` once, lease and S1 slot released, then a new lift of the source starts (positive control); a cancelled touch releases nothing; MAUI's later `DropCompleted` is idempotent; the terminal targets the session instance (a second session of a re-created source untouched) | no touch rule (the leak); release on a cancelled touch; run inside the dispatch; end "the source's current session" |
+| DL2 evidence | a session the observer was asked about — accepted **or declined** — or a Reactor target saw is never released by DL1 or DL3, even with an ended touch or (0, 0); the record dies with the terminal (an ended identity can't mark a new session, S2's handle-reuse seam) | count only accepted asks; ignore target visits; release without observer evidence (**DL-a**) |
+| DL3 menu | at the menu's end: unseen and (0, 0) → released; seen and (0, 0) → kept; unseen and a real point → kept; only sessions that started during this presentation | (0, 0) as the sole criterion (**DL-b**: the seen case releases); release at `willEnd` before routing; release sessions from before the presentation |
+| DL4 disagreement | each disagreement logs one diagnostic and increments `UndecidedMenuLifts`; agreement increments nothing (positive control: a forced disagreement does) | silent disagreement; release on disagreement |
 | Census, names | as §4.6 | as §4.6 |
 
 **Device** (`DesktopFixtures`, both registries where a registry matters; real input where drivable; every zero or
@@ -2332,9 +2374,10 @@ nothing" retried with its reason logged; Android input acknowledged and correlat
 | Fixture | Devices | Oracle | Device mutant (what must turn it red) |
 |---|---|---|---|
 | `ContextMenu_Apple` | Mac (secondary click), iPhone, iPad (long press) | I16b–d through Reactor: presented, an item performed runs its record, changes shown at the next open, clear shows nothing (after a shown positive control), `File` and `42` sub-items present and perform; I16e's press and menu both; **after every case the drag source's session ended and its lease released** (I21's cases: menu dismissed programmatically, by a tap outside, an item chosen, a drag from the preview where the platform allows one); **a retained native `UIAction` performed with `performWithSender:target:` after its view's removal, with no menu shown, runs nothing** (B6) | build once (stale menu); **no epoch check** (the retained action runs: I21h's oracle, independent of dismissal); DL off (the session and lease stay) |
+| `DragLift_Apple` (DL) | iPhone, iPad | Reactor drag sources, real touches: **a hold released without movement, then a later drag of the same source starts and drops** (`onEnd` once for each; lease released); **a Reactor menu takes the touch (dismissed; an item chosen), then a later drag of the same source works**; **a drag from the menu's preview that really drops completes and releases normally** (iPad; the iPhone's menu keeps the touch ⟨I21e⟩: logged, not asserted); `UndecidedMenuLifts` read and logged after each case, and 0 asserted where both signals were sampled (the premise); the (0, 0) premise logged with the sample | no DL (the later drag refused by S1); **DL-a** release without observer evidence (the preview drag's lease released mid-drag: its terminal runs before the drop); **DL-b** (0, 0) as the sole criterion |
 | `ContextMenu_Android` | Android | I20a–c through Reactor, acknowledged: a hold shows the popup and runs no `Tapped` for that down-time; a later tap does (positive control); an item by keys runs its record; `performContextClick` shows it; with a drag source both fire and the session's terminal runs, lease released | a native `LongClick` path (nothing shows); Reactor-side tap suppression on (the later tap lost) |
-| `MenuBar_Lifecycles` | Mac (active), iPad | I15a, b, e: unchanged rebuilds keep the menu, replacements show and fire, push/pop/Shell follow; **retained native commands of a replaced build, of a navigated-away page and (Mac) of a build replaced while a menu tracks, executed with `UIApplication.SendAction`, run nothing; the current build's command run the same way fires** (B1's oracle); a disabled item's key is inert, then enabled and firing; MB8 after a real reactivation; MB10's coalescing | look up by index (a retained command runs the new item: I18a's alias); no activation request |
-| `Accelerators` | Mac, iPad | every accelerator fires its live callback once; a disabled one doesn't, with a firing positive control after it | attribute-only disabling (I18e: the key fires) |
+| `MenuBar_Lifecycles` | iPad; Mac if active (else PENDING-MANUAL) | I15a, b, e: unchanged rebuilds keep the menu, replacements show and fire, push/pop/Shell follow; **retained native commands of a replaced build, of a navigated-away page and (Mac) of a build replaced while a menu tracks, executed with `UIApplication.SendAction`, run nothing; the current build's command run the same way fires** (B1's oracle); a disabled item's key is inert, then enabled and firing; MB8 after a real reactivation; MB10's coalescing | look up by index (a retained command runs the new item: I18a's alias); no activation request |
+| `Accelerators` | iPad; Mac if active (else PENDING-MANUAL) | every accelerator fires its live callback once; a disabled one doesn't, with a firing positive control after it | attribute-only disabling (I18e: the key fires) |
 | `ToolTip_Readback` | all four | set, update (the new text read back), clear (nothing read back after a set positive control), both registries | **stale tip**; **no clear** |
 | `TabOrder_Apple` | Mac | the declared order with `TabIndex` reversing reading order, both directions, the wrap, from an excluded field, an RTL page in logical order, an editor keeping Tab, a non-candidate skipped, a wrapped entry (shadow) and a wrapper added live, the target removed before the move (recomputed), a page pushed before the move (dropped); **programmatic focus (`Focus`, `becomeFirstResponder`), push and pop: the focused view and the `did` sequence equal a control page without the host** (B6); a page without declarations exactly UIKit's order | **act on every heading** (caught by the programmatic and navigation cases, which must not move); post per re-ask; cache endpoints (the wrapper case strands) |
 | `TabOrder_iPad` | iPad | the 🟡: no focus system, the diagnostic logged once, UIKit's order unchanged (the order equals a page without declarations: positive control the declared order on the Mac fixture) | engage without a focus system (the order differs from UIKit's on some keys) |
@@ -2342,10 +2385,13 @@ nothing" retried with its reason logged; Android input acknowledged and correlat
 
 ### 7.7 Gate premises and performance
 
-1. **Context menus:** `ContextMenu_Apple` on the Mac, iPhone and iPad; `ContextMenu_Android` on Android; DL decided
-   (E-1) and its rows green; the Android context click by a real mouse PENDING-MANUAL.
-2. **Menu bar:** `MenuBar_Lifecycles` on an active Mac and the iPad (the Mac's I18 is void today: an active Mac run is a
-   premise, not optional); the step-1 measurements of MB5, MB7 (action order), MB8 and MB12 recorded.
+1. **Context menus:** `ContextMenu_Apple` on the Mac, iPhone and iPad; `ContextMenu_Android` on Android;
+   `DragLift_Apple` on the iPhone and iPad with DL-a and DL-b killed, the (0, 0) premise holding on every run and
+   `UndecidedMenuLifts` logged; the Android context click by a real mouse PENDING-MANUAL.
+2. **Menu bar:** `MenuBar_Lifecycles` on the iPad, and on the Mac if the shared Mac lets the app become active during
+   implementation. If it still won't, the iPad's evidence (the same UIKit menu system) stands in, the Mac's menu-bar rows
+   are **PENDING-MANUAL**, and the gate report doesn't claim them as passed (K-7); the step-1 measurements of MB5, MB7
+   (action order, Mac only, so PENDING-MANUAL with it), MB8 and MB12 recorded.
 3. **Accelerators:** every accelerator fires its live callback exactly once; disabled ones don't.
 4. **Tooltips:** `ToolTip_Readback` on all four with both mutants failing; shown by a hover: PENDING-MANUAL (Mac, iPad).
 5. **Tab order:** `TabOrder_Apple` (Mac), `TabOrder_iPad` (the 🟡's evidence), `TabOrder_Android`; FKA on and
@@ -2374,9 +2420,12 @@ nothing" retried with its reason logged; Android input acknowledged and correlat
    - **feature-path measurements kept** from revision 1 (the menu-bar build cost, I15h; the coalescing count).
 8. **WinUI unchanged:** nothing under `src/Reactor` or `src/Reactor.Core`.
 
-**Implementation order:** (0) DL, after E-1 (4e-1's erratum, its own commit and tests); (1) the measurements the design
+**Implementation order:** (0) DL (4e-1's erratum, its own commit and tests, and the 4e-1 gate report's addendum),
+starting with DL2's measurement (is a drag that begins from a menu preview asked by the observer before the menu
+ends?); (1) the measurements the design
 leaves open: MB5's unhandled selector (disabled shown and inert), MB7's action/end order, MB8 with a real reactivation,
-MB12's collision, the Mac's I18 on an active Mac, the iPad with FKA on (does a focus system appear); (2) CX on Apple,
+MB12's collision, the Mac's I18 on an active Mac (else PENDING-MANUAL, gate premise 2), the iPad with FKA on (does a
+focus system appear); (2) CX on Apple,
 (3) CX9, (4) MB, (5) TT, (6) KO, (7) KA.
 
 ### 7.8 Decisions
@@ -2404,7 +2453,8 @@ Accepted in the review: K-2, K-4, K-5, Q-A to Q-D. Revised or new:
   ship confirmed with their mutant failing, or are recorded as a no-op **only with positive native evidence** that the
   platform already does it (for MB8: a menu present after a real reactivation without Reactor's request, with a
   positive control that the inactive build dropped it). An inactive app, a skipped run or a failed instrument is never
-  evidence of a no-op (the Mac's void I18 is such a case: the Mac's MB rows wait for an active run).
+  evidence of a no-op (the Mac's void I18 is such a case: the Mac's MB rows wait for an active run, else stay PENDING-MANUAL with the
+  iPad's evidence standing in, gate premise 2).
 - **K-8. Android's context flyout rides MAUI's gestures.** The long press is MAUI's `LongPressGestureRecognizer` (its
   detector already arbitrates with the tap ⟨I20a⟩), so the flyout joins GS1's `NeedsControls` on Android only;
   consequences (focusable, Enter opens the menu) documented in CX9.
@@ -2420,11 +2470,11 @@ Accepted in the review: K-2, K-4, K-5, Q-A to Q-D. Revised or new:
   departure or the page's final release.
 - **K-12. No sub-item or menu enabling** (B7): WinUI's records have none.
 
-**Escalation E-1 (for the orchestrator): DL, the 4e-1 erratum (§7.4.8).** A shipped 4e-1 defect reachable without any
-4e-2 feature: a long press without movement on any Reactor drag source on iOS or iPadOS leaks its session and lease and
-disables its dragging (S1). It needs a decision before CX can ship on Apple: option (b) (recommended, Reactor-owned, one
-undocumented reading gated on device), (a) (exact; a selector added to MAUI's private delegate class), (d) (a behaviour
-loss) or a documented residual. Its fix is `src/Reactor.Maui` only.
+**E-1 (decided 2026-12-06): DL, the 4e-1 erratum (§7.4.8).** Option (b), hardened: the source's ended touch without a
+menu (DL1); positive evidence that a drag began always wins, the observer's asks counted whether accepted or declined
+(DL2); with a Reactor menu, release only when unseen **and** the (0, 0) reading agrees (DL3); disagreement keeps the
+lease with a diagnostic and a counter (DL4); (0, 0) only corroborates (DL5); not (a) (DL6). Fixed in 4e-2's PR,
+recorded as an addendum to the 4e-1 gate report; the upstream issue added to §5's list, not filed.
 
 ### 7.9 Questions
 
@@ -2434,7 +2484,7 @@ Android context menus (K-1), Tab order under RTL (logical on both), whether UIKi
 create), Q-B (PENDING-MANUAL for FKA on and VoiceOver), Q-C (now moot: no Reactor tap suppression, CX9), Q-D (MB7's
 hold, now UX only).
 
-**Open:** E-1 (§7.8). Nothing else.
+**Open:** none. E-1 is decided (§7.8).
 
 ### 7.10 Out of scope
 
