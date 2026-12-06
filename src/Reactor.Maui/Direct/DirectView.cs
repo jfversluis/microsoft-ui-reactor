@@ -11,8 +11,24 @@ namespace Microsoft.UI.Reactor.Maui.Direct;
 /// property is involved. Properties are plain fields: a write stores the value and asks the
 /// handler to re-map that one property.
 /// </summary>
-public abstract class DirectView : IView, IVisualTreeElement
+public abstract class DirectView : IView, IVisualTreeElement, IToolTipElement
 {
+    private ToolTip? _toolTip;
+
+    /// <summary>The tooltip MAUI's handler shows (spec 906 TT1); written by Reactor's tooltip modifier.</summary>
+    ToolTip? IToolTipElement.ToolTip => _toolTip;
+
+    internal string? ToolTipText => _toolTip?.Content as string;
+
+    /// <summary>TT1, TT2: the tooltip's text, or none; one remap per change.</summary>
+    internal void SetToolTip(string? text)
+    {
+        if (ToolTipText == text) return;
+        _toolTip = text is null ? null : new ToolTip { Content = text };
+        t_written?.Invoke(this, nameof(IToolTipElement.ToolTip));
+        Remap(nameof(IToolTipElement.ToolTip));
+    }
+
     private IViewHandler? _handler;
 
     public IElement? Parent { get; internal set; }

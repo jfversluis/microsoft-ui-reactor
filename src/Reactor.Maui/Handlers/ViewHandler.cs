@@ -196,6 +196,8 @@ internal static class ViewApplier
             if (!mounting && p.FlowDirection != n.FlowDirection) FlowRepair.AfterDeclaredChange(view);
 
             ApplyGestures(context, view, p, n);
+            // Tooltips, context menus and the keyboard order (spec 906 §7), on both registries.
+            Desktop.Apply(context.Node, view, p, n);
         }
 
         n.Configure?.Invoke(view);
@@ -317,6 +319,8 @@ internal static class RemovedViews
     {
         // A leased drag source inside is skipped by MAUI's walk and released by its session's terminal (spec 906 DD5).
         DragSessions.NoteRelease(native);
+        // Context menus retired, the keyboard order told, a page's menu-bar build retired (spec 906 CX3, KO4, MB4).
+        Desktop.Released(native);
         if (native is Page || native is not IView { Handler: not null } view) return;
         if (view is VisualElement { IsLoaded: true } loaded)
         {

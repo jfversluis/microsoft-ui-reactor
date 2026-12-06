@@ -45,6 +45,12 @@ public static class DirectHandlers
             handlers.AddHandler<DirectImage, Microsoft.Maui.Handlers.ImageHandler>();
             handlers.AddHandler<DirectStackLayout, LayoutHandler>();
             handlers.AddHandler<DirectGrid, LayoutHandler>();
+            // Desktop interaction (spec 906 §7): Reactor's menu-bar commands (MB2) and its page host (KA2, KO2).
+#if IOS || MACCATALYST
+            handlers.AddHandler<Handlers.ReactorMenuBarItem, Handlers.ReactorMenuBarItemHandler>();
+#endif
+            handlers.AddHandler<Handlers.ReactorContentPage, Handlers.ReactorPageHandler>();
+            handlers.AddHandler<Hosting.ReactorPage, Handlers.ReactorPageHandler>();
         });
 
     private static HybridHandler<TElement, TDirect, TControls> Hybrid<TElement, TDirect, TControls>(
@@ -68,6 +74,7 @@ public static class DirectHandlers
             Wire(context, view);
             Apply(context, view, null, element);
             view.ApplyModifiers(null, element.Modifiers, mounting: true);
+            Handlers.Desktop.Apply(context.Node, view, ViewModifiers.Empty, element.Modifiers ?? ViewModifiers.Empty);
             return view;
         }
 
@@ -75,6 +82,8 @@ public static class DirectHandlers
         {
             Apply(context, control, oldElement, newElement);
             control.ApplyModifiers(oldElement.Modifiers, newElement.Modifiers, mounting: false);
+            if (!ReferenceEquals(oldElement.Modifiers, newElement.Modifiers))
+                Handlers.Desktop.Apply(context.Node, control, oldElement.Modifiers ?? ViewModifiers.Empty, newElement.Modifiers ?? ViewModifiers.Empty);
         }
 
         public virtual IChildrenStrategy<TElement, TView>? Children => null;

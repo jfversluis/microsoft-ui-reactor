@@ -65,7 +65,9 @@ internal static class DragLiftRules
     /// iPhone and iPad (I22: every genuine drag asked, a menu-preview drag before its menu's end); off, the menu path
     /// releases nothing.
     /// </summary>
-    internal static bool MenuPathReliable = true;
+    internal static bool MenuPathReliable { get => !t_unreliable; set => t_unreliable = !value; }
+
+    [ThreadStatic] private static bool t_unreliable;
 
     [ThreadStatic] private static int t_undecided;
 

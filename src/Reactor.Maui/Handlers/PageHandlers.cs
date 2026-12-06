@@ -2,6 +2,12 @@ using Microsoft.UI.Reactor.Hosting;
 
 namespace Microsoft.UI.Reactor.Maui.Handlers;
 
+/// <summary>
+/// A page Reactor creates (a <c>PageElement</c>'s, a <c>ReactorWindow</c>'s view host): Reactor's page handler hosts the
+/// keyboard order on it (spec 906 KA2, KO2); a plain <see cref="ContentPage"/> otherwise.
+/// </summary>
+internal sealed class ReactorContentPage : ContentPage;
+
 internal sealed class PageHandler : Reactor.Hosting.IElementHandler<PageElement, ContentPage>
 {
     /// <summary>
@@ -13,7 +19,7 @@ internal sealed class PageHandler : Reactor.Hosting.IElementHandler<PageElement,
 
     public ContentPage Mount(HandlerContext<PageElement> context, PageElement element)
     {
-        var page = new ContentPage();
+        var page = new ReactorContentPage();
         if (element.AutomationId is { } automationId) page.AutomationId = automationId;
         page.Appearing += (_, _) => context.Live?.OnAppearing?.Invoke();
         // A page the app removes is unmounted before the platform pops it, so its Disappearing
@@ -70,6 +76,11 @@ internal sealed class PageHandler : Reactor.Hosting.IElementHandler<PageElement,
                 page.ClearValue(Shell.BackButtonBehaviorProperty);
             }
         }
+
+        // The menu bar (spec 906 §7.4.2): a structural change replaces it with new objects (MB6); a callback-only change
+        // rebinds the live build's entries (nothing native written).
+        if (!MenuBars.Same(previous?.MenuBar, next.MenuBar)) MenuBars.Apply(context.Node, page, next.MenuBar);
+        else if (next.MenuBar is { } menus && !ReferenceEquals(previous?.MenuBar, menus)) MenuBars.Rebind(page, menus);
 
         if (previous is null || !SameToolbar(previous.ToolbarItems, next.ToolbarItems))
         {

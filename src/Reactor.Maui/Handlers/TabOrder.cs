@@ -1,0 +1,369 @@
+using System.Diagnostics;
+using System.Runtime.CompilerServices;
+using Microsoft.UI.Reactor.Hosting;
+
+namespace Microsoft.UI.Reactor.Maui.Handlers;
+
+/// <summary>UIKit's focus headings, platform-neutral (KA3).</summary>
+[Flags]
+internal enum FocusHeading
+{
+    None = 0,
+    Up = 1 << 0,
+    Down = 1 << 1,
+    Left = 1 << 2,
+    Right = 1 << 3,
+    Next = 1 << 4,
+    Previous = 1 << 5,
+    First = 1 << 8,
+    Last = 1 << 9,
+}
+
+/// <summary>
+/// The keyboard order (spec 906 §7.4.5 KA, §7.4.6 KO): a page whose views declare <c>TabIndex</c> or <c>IsTabStop</c>
+/// owns an order (KA1/KN2), recomputed after each render that may change it. Android writes the cycle into the natives'
+/// forward links (KO3, KO4, KO6) and a page-level key dispatcher departs excluded views (KO2); Apple's page focus
+/// environment redirects Tab (KA3) where the window has a focus system (KA2).
+/// </summary>
+internal static class TabOrder
+{
+    /// <summary>A view with a focus endpoint on the page, in tree order.</summary>
+    internal sealed record Entry(IView View, object Endpoint, int TreeIndex, bool Included, int? Index);
+
+    /// <summary>KO3: a native's original forward link, recorded at Reactor's first write to that native.</summary>
+    internal sealed class LinkRecord(int original)
+    {
+        public int Original { get; } = original;
+    }
+
+    internal sealed class PageOrder(Page page)
+    {
+        public Page Page { get; } = page;
+        public bool Owned;
+        public bool Dirty = true;
+        public long Version;
+        /// <summary>The order: included views by <c>TabIndex</c>, then tree order.</summary>
+        public List<Entry> Candidates = [];
+        /// <summary>Every view with an endpoint, in tree order (candidates and excluded views).</summary>
+        public List<Entry> All = [];
+        public Dictionary<object, Entry> ByEndpoint = new(ReferenceEqualityComparer.Instance);
+        /// <summary>KO3: Reactor's records of the natives whose link it owns, by native (never re-read).</summary>
+        public Dictionary<object, LinkRecord> Links = new(ReferenceEqualityComparer.Instance);
+        // KA3's transaction (Apple).
+        public bool Echo;
+        public long MoveGeneration;
+        public bool Pending;
+    }
+
+    /// <summary>Android's "no link" (<c>View.NoId</c>).</summary>
+    internal const int NoId = -1;
+
+    private static readonly ConditionalWeakTable<Page, PageOrder> Pages = new();
+    private static readonly ConditionalWeakTable<IView, object> Ghosts = new();
+    [ThreadStatic] private static List<PageOrder>? t_owned;
+    [ThreadStatic] private static List<IView>? t_pending;
+    [ThreadStatic] private static bool t_scheduled;
+    [ThreadStatic] private static int t_writes;
+    [ThreadStatic] private static Action<string>? t_diagnostic;
+    [ThreadStatic] private static bool t_reported;
+
+    /// <summary>Test seam: forward-link writes on this thread (KO6's minimal writes).</summary>
+    internal static int Writes { get => t_writes; set => t_writes = value; }
+
+    internal static Action<string>? Diagnostic { get => t_diagnostic; set => t_diagnostic = value; }
+
+    internal static PageOrder? OrderOf(Page page) => Pages.TryGetValue(page, out var order) ? order : null;
+
+    internal static bool AnyOwned => t_owned is { Count: > 0 };
+
+    internal static void ResetForTests()
+    {
+        t_owned?.Clear();
+        t_pending?.Clear();
+        t_scheduled = false;
+        t_writes = 0;
+        t_diagnostic = null;
+        t_reported = false;
+    }
+
+    // ── Triggers ────────────────────────────────────────────────────────────
+
+    /// <summary>A view's declaration changed, or it became a ghost: its page is recomputed after the render.</summary>
+    internal static void DeclarationChanged(Node node, IView view)
+    {
+        (t_pending ??= []).Add(view);
+        Schedule(node.Root);
+    }
+
+    /// <summary>An exit's start (spec 905 §3.4.5): the ghost leaves the order and is neutralized while attached (C3).</summary>
+    internal static void MarkGhost(IView view) => Ghosts.AddOrUpdate(view, Ghosts);
+
+    /// <summary>Any render may insert, remove or move a view of a page that owns an order.</summary>
+    internal static void AfterCommit(ReactorRoot root)
+    {
+        if (t_owned is not { Count: > 0 } owned) return;
+        foreach (var order in owned) order.Dirty = true;
+        Schedule(root);
+    }
+
+    private static void Schedule(ReactorRoot root)
+    {
+        if (t_scheduled) return;
+        t_scheduled = true;
+        root.Post(Flush);
+    }
+
+    internal static void Flush()
+    {
+        t_scheduled = false;
+        if (t_pending is { Count: > 0 } pending)
+        {
+            var views = pending.ToArray();
+            pending.Clear();
+            foreach (var view in views)
+                if (PageOf(view) is { } page) Pages.GetValue(page, static p => new PageOrder(p)).Dirty = true;
+            // Pages that just gained a declaration aren't in the owned list yet.
+            foreach (var view in views)
+                if (PageOf(view) is { } page && OrderOf(page) is { Dirty: true } order) Recompute(order);
+        }
+        if (t_owned is { Count: > 0 } owned)
+            foreach (var order in owned.ToArray())
+                if (order.Dirty) Recompute(order);
+    }
+
+    internal static Page? PageOf(IView view)
+    {
+        for (IElement? element = view; element is not null; element = element.Parent)
+            if (element is Page page) return page;
+        return null;
+    }
+
+    /// <summary>A removed native (or a ghost's finalization): its records go back to their natives (KO4), the page relinks.</summary>
+    internal static void Released(IView view)
+    {
+        if (t_owned is not { Count: > 0 } owned) return;
+        foreach (var order in owned)
+        {
+            foreach (var entry in order.All)
+            {
+                if (!ReferenceEquals(entry.View, view)) continue;
+                Restore(order, entry.Endpoint);
+                order.Dirty = true;
+            }
+        }
+    }
+
+    // ── The order ───────────────────────────────────────────────────────────
+
+    internal static void Recompute(PageOrder order)
+    {
+        order.Dirty = false;
+        var port = InteractionPort.Current;
+        var all = new List<Entry>();
+        var owned = false;
+        var tree = 0;
+        Collect(order.Page, all, ref owned, ref tree, port, ghost: false);
+        if (!owned)
+        {
+            if (order.Owned) FinalRelease(order);
+            return;
+        }
+        if (!order.Owned)
+        {
+            order.Owned = true;
+            (t_owned ??= []).Add(order);
+            if (!port.TabOrderHosted(order.Page, out var reason) && !t_reported)
+            {
+                // KA2, K-10: a page the host can't serve keeps the platform's order (🟡), said once per app run.
+                t_reported = true;
+                var message = $"Reactor: a keyboard order is declared but {reason}; the platform's own order stands (spec 906 KA2).";
+                Trace.TraceWarning(message);
+                t_diagnostic?.Invoke(message);
+            }
+        }
+        order.All = all;
+        order.ByEndpoint = new(ReferenceEqualityComparer.Instance);
+        foreach (var entry in all) order.ByEndpoint[entry.Endpoint] = entry;
+        // KA1: TabIndex ascending, unset after every set one, ties in tree order (a stable sort).
+        order.Candidates = [.. all.Where(e => e.Included).OrderBy(e => e.Index ?? int.MaxValue).ThenBy(e => e.TreeIndex)];
+        order.Version++;
+        if (port.WritesForwardLinks) WriteLinks(order, port);
+    }
+
+    private static void Collect(IVisualTreeElement element, List<Entry> all, ref bool owned, ref int tree, InteractionPort port, bool ghost)
+    {
+        if (element is IView view && element is not Page)
+        {
+            ghost |= Ghosts.TryGetValue(view, out _);
+            var state = ghost ? null : Desktop.StateOf(view);
+            if (state is { TabIndex: not null } or { IsTabStop: not null }) owned = true;
+            if (port.FocusEndpoint(view) is { } endpoint && !all.Exists(e => ReferenceEquals(e.Endpoint, endpoint)))
+            {
+                var included = !ghost && state?.IsTabStop != false && view.Visibility == Visibility.Visible && view.IsEnabled;
+                all.Add(new Entry(view, endpoint, tree++, included, state?.TabIndex));
+            }
+        }
+        foreach (var child in element.GetVisualChildren()) Collect(child, all, ref owned, ref tree, port, ghost);
+    }
+
+    // ── Android: the cycle's links (KO3–KO6) ────────────────────────────────
+
+    private static void WriteLinks(PageOrder order, InteractionPort port)
+    {
+        var desired = new Dictionary<object, int>(ReferenceEqualityComparer.Instance);
+        var candidates = order.Candidates;
+        for (var i = 0; i < candidates.Count; i++)
+            desired[candidates[i].Endpoint] = port.EnsureFocusId(candidates[(i + 1) % candidates.Count].Endpoint);
+        // KO3: every excluded view is neutralized, so it is nobody's predecessor (its original stays recorded).
+        foreach (var entry in order.All)
+            if (!entry.Included) desired[entry.Endpoint] = NoId;
+        foreach (var (endpoint, next) in desired)
+        {
+            if (!order.Links.ContainsKey(endpoint)) order.Links[endpoint] = new LinkRecord(port.ReadNextFocus(endpoint));
+            if (port.ReadNextFocus(endpoint) == next) continue;
+            port.WriteNextFocus(endpoint, next);
+            t_writes++;
+        }
+        // A recorded native that left the page (detached, a ghost's native gone, a native replaced): its original goes back.
+        foreach (var endpoint in order.Links.Keys.ToArray())
+            if (!desired.ContainsKey(endpoint)) Restore(order, endpoint);
+    }
+
+    private static void Restore(PageOrder order, object endpoint)
+    {
+        if (!order.Links.Remove(endpoint, out var record)) return;
+        var port = InteractionPort.Current;
+        if (port.ReadNextFocus(endpoint) == record.Original) return;
+        port.WriteNextFocus(endpoint, record.Original);
+        t_writes++;
+    }
+
+    /// <summary>KO4: the page's last declaration went: every recorded original back to its recorded native, once.</summary>
+    private static void FinalRelease(PageOrder order)
+    {
+        order.Owned = false;
+        t_owned?.Remove(order);
+        foreach (var endpoint in order.Links.Keys.ToArray()) Restore(order, endpoint);
+        order.Candidates = [];
+        order.All = [];
+        order.ByEndpoint.Clear();
+        order.Version++;
+    }
+
+    /// <summary>
+    /// KO2: the page's key dispatcher. Tab or ⇧Tab (no other modifier) while an <b>excluded</b> view of an owned page has
+    /// focus moves to the next or previous candidate by tree position and is consumed; everything else isn't.
+    /// </summary>
+    internal static bool DispatchTab(Page page, object? focused, bool shift)
+    {
+        if (OrderOf(page) is not { Owned: true } order || focused is null) return false;
+        if (order.Dirty) Recompute(order);
+        if (!order.ByEndpoint.TryGetValue(focused, out var from) || from.Included) return false;
+        if (ByTree(order, from, shift ? -1 : 1) is not { } target) return false;
+        return InteractionPort.Current.RequestFocus(target.Endpoint);
+    }
+
+#if ANDROID
+    [ThreadStatic] private static bool t_consumingUp;
+
+    /// <summary>KO2 on the page's view group: a Tab's down moves (when DispatchTab acts) and its up is consumed with it.</summary>
+    internal static bool HandlesTab(global::Android.Views.View host, global::Android.Views.KeyEvent key)
+    {
+        if (key.Action == global::Android.Views.KeyEventActions.Up)
+        {
+            var consume = t_consumingUp;
+            t_consumingUp = false;
+            return consume;
+        }
+        if (key.Action != global::Android.Views.KeyEventActions.Down || (host as Microsoft.Maui.Platform.ContentViewGroup)?.CrossPlatformLayout is not Page page) return false;
+        var focused = host.FindFocus();
+        t_consumingUp = DispatchTab(page, focused, key.IsShiftPressed);
+        return t_consumingUp;
+    }
+#endif
+
+    /// <summary>KA6, KO2: from an excluded view, the next (or previous) candidate by tree position, wrapping.</summary>
+    internal static Entry? ByTree(PageOrder order, Entry from, int direction)
+    {
+        var byTree = order.Candidates.OrderBy(e => e.TreeIndex).ToList();
+        if (byTree.Count == 0) return null;
+        return direction > 0
+            ? byTree.FirstOrDefault(e => e.TreeIndex > from.TreeIndex) ?? byTree[0]
+            : byTree.LastOrDefault(e => e.TreeIndex < from.TreeIndex) ?? byTree[^1];
+    }
+
+    /// <summary>The order's next (or previous) candidate from an included view, wrapping.</summary>
+    internal static Entry? InOrder(PageOrder order, Entry from, int direction)
+    {
+        var i = order.Candidates.IndexOf(from);
+        if (i < 0 || order.Candidates.Count == 0) return null;
+        var n = order.Candidates.Count;
+        return order.Candidates[((i + direction) % n + n) % n];
+    }
+
+    // ── Apple: the focus environment's transaction (KA3) ────────────────────
+
+    /// <summary>
+    /// KA3: UIKit asks the page's focus environment about an update. Returns true to let UIKit proceed; false refuses and,
+    /// when the order's choice differs from UIKit's, posts the move (bound to a generation) that makes it first responder.
+    /// </summary>
+    internal static bool ShouldUpdateFocus(Page page, FocusHeading heading, object? previous, object? proposed)
+    {
+        if (OrderOf(page) is not { Owned: true } order) return true;
+        // 1. Echo: Reactor's own move passes.
+        if (order.Echo) return true;
+        // 2. A pending move answers this keystroke: UIKit's re-asks and its First/Last retry are refused, nothing posted.
+        if (order.Pending) return false;
+        var port = InteractionPort.Current;
+        if (!port.TabOrderHosted(page, out _)) return true;
+        if (order.Dirty) Recompute(order);
+        // 3. A Tab from this page only: Next/Previous, or First/Last (UIKit's wrap); anything else passes.
+        var direction = (heading & FocusHeading.Next) != 0 || (heading & FocusHeading.First) != 0 ? 1
+            : (heading & FocusHeading.Previous) != 0 || (heading & FocusHeading.Last) != 0 ? -1 : 0;
+        if ((heading & (FocusHeading.Up | FocusHeading.Down | FocusHeading.Left | FocusHeading.Right)) != 0) direction = 0;
+        if (direction == 0 || previous is null || port.EntryOf(order, previous) is not { } from) return true;
+        // 4. Decide: the order's choice; UIKit's own when they agree.
+        var target = Next(order, from, direction, port);
+        if (target is null) return true;
+        if (proposed is not null && port.EntryOf(order, proposed) is { } proposal && ReferenceEquals(proposal.Endpoint, target.Endpoint)) return true;
+        var generation = ++order.MoveGeneration;
+        order.Pending = true;
+        var origin = from;
+        var aim = target;
+        port.PostFocusMove(page, () =>
+        {
+            if (generation != order.MoveGeneration) return;
+            order.Pending = false;
+            // 5. Dropped when the page isn't current or the host detached; recomputed when the target stopped being one.
+            if (!port.IsCurrentPage(page)) return;
+            if (order.Dirty) Recompute(order);
+            var chosen = order.ByEndpoint.TryGetValue(aim.Endpoint, out var fresh) && fresh.Included && port.Candidate(fresh) ? fresh : null;
+            if (chosen is null && order.ByEndpoint.TryGetValue(origin.Endpoint, out var o)) chosen = Next(order, o, direction, port);
+            if (chosen is null) return;
+            order.Echo = true;
+            try
+            {
+                port.BecomeFirstResponder(chosen.Endpoint);
+            }
+            finally
+            {
+                order.Echo = false;
+            }
+        });
+        return false;
+    }
+
+    /// <summary>KA5: the next candidate in the direction that can take focus now.</summary>
+    private static Entry? Next(PageOrder order, Entry from, int direction, InteractionPort port)
+    {
+        var start = from;
+        for (var guard = 0; guard <= order.Candidates.Count; guard++)
+        {
+            var next = start.Included ? InOrder(order, start, direction) : ByTree(order, start, direction);
+            if (next is null || ReferenceEquals(next, from)) return null;
+            if (port.Candidate(next)) return next;
+            start = next;
+        }
+        return null;
+    }
+}

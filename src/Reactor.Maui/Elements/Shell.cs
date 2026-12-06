@@ -105,6 +105,10 @@ public static class ShellElementExtensions
     public static ShellElement FlowDirection(this ShellElement shell, FlowDirection direction) =>
         shell with { FlowDirection = direction == Microsoft.Maui.FlowDirection.MatchParent ? null : direction };
 
+    /// <summary>The page's menu bar (Mac Catalyst, iPadOS): <c>Page(...).MenuBar(Menu("File", MenuItem("Quit", quit)))</c>.</summary>
+    public static PageElement MenuBar(this PageElement page, params Microsoft.UI.Reactor.Core.MenuBarItemData[] menus) =>
+        page with { MenuBar = menus.Length == 0 ? null : menus };
+
     /// <summary>Lays the page out left to right or right to left; <c>MatchParent</c> clears it.</summary>
     public static PageElement FlowDirection(this PageElement page, FlowDirection direction) =>
         page with { FlowDirection = direction == Microsoft.Maui.FlowDirection.MatchParent ? null : direction };

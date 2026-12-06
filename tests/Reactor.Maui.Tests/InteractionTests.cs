@@ -112,6 +112,71 @@ internal sealed class RecordingInteractionPort : InteractionPort
         return new Disposer(() => TouchWatches.Remove(source));
     }
 
+    /// <summary>CX1: each context-menu instance installed (view, host), and how many were retired (disposed).</summary>
+    public List<(IView View, ContextMenuHost Host)> Menus { get; } = [];
+    public List<ContextMenuHost> MenusRetired { get; } = [];
+    public List<(View View, ContextMenuHost Host)> MenusShown { get; } = [];
+
+    public override IDisposable? InstallContextMenu(IView view, ContextMenuHost host)
+    {
+        Menus.Add((view, host));
+        return new Disposer(() => MenusRetired.Add(host));
+    }
+
+    public override void ShowContextMenu(View view, ContextMenuHost host) => MenusShown.Add((view, host));
+
+    // ── The keyboard order (KA, KO): fake natives with an id and a forward link (Android's shape) ──
+
+    internal sealed class FakeEndpoint(string name)
+    {
+        public string Name { get; } = name;
+        public int Id = TabOrder.NoId;
+        public int Next = TabOrder.NoId;
+        public bool CanFocus = true;
+        public override string ToString() => Name;
+    }
+
+    /// <summary>Endpoints by view, created for entries (and any view a test marks); Links: Android's shape.</summary>
+    public Dictionary<IView, FakeEndpoint> Endpoints { get; } = new(ReferenceEqualityComparer.Instance);
+    public bool Links;
+    public bool Hosted = true;
+    private int _ids = 100;
+    public List<string> Focused { get; } = [];
+    public List<Action> FocusMoves { get; } = [];
+    public bool PageCurrent = true;
+
+    public override object? FocusEndpoint(IView view)
+    {
+        if (Endpoints.TryGetValue(view, out var endpoint)) return endpoint;
+        if (view is not (Microsoft.Maui.Controls.Entry or IEntry)) return null;
+        var name = view is Microsoft.Maui.Controls.Entry entry ? entry.Text : (view as IText)?.Text ?? "?";
+        return Endpoints[view] = new FakeEndpoint(name);
+    }
+
+    public override bool WritesForwardLinks => Links;
+    public override int EnsureFocusId(object endpoint)
+    {
+        var e = (FakeEndpoint)endpoint;
+        if (e.Id == TabOrder.NoId) e.Id = ++_ids;
+        return e.Id;
+    }
+    public override int ReadNextFocus(object endpoint) => ((FakeEndpoint)endpoint).Next;
+    public override void WriteNextFocus(object endpoint, int id) => ((FakeEndpoint)endpoint).Next = id;
+    public override bool RequestFocus(object endpoint)
+    {
+        Focused.Add(((FakeEndpoint)endpoint).Name);
+        return true;
+    }
+    public override bool TabOrderHosted(Page page, out string reason)
+    {
+        reason = Hosted ? "" : "the test's host is off";
+        return Hosted;
+    }
+    public override bool Candidate(TabOrder.Entry entry) => ((FakeEndpoint)entry.Endpoint).CanFocus;
+    public override bool IsCurrentPage(Page page) => PageCurrent;
+    public override void BecomeFirstResponder(object endpoint) => Focused.Add(((FakeEndpoint)endpoint).Name);
+    public override void PostFocusMove(Page page, Action move) => FocusMoves.Add(move);
+
     /// <summary>DL5: what the native session's location reads, per native key (missing: unread).</summary>
     public Dictionary<object, bool> LocationIsZero { get; } = [];
     public override bool? DragLocationIsZero(View source, object? nativeKey) =>
@@ -980,7 +1045,8 @@ public sealed class InteractionTests : IDisposable
         var withInteraction = new ViewModifiers { Width = 1, OnPointerPressed = pressed };
         var before = GC.GetAllocatedBytesForCurrentThread();
         var copy = withInteraction with { Width = 2 };
-        Assert.Equal(552, GC.GetAllocatedBytesForCurrentThread() - before);
+        // 4e-2's four desktop fields add one more reference (spec 906 §7): 560.
+        Assert.Equal(560, GC.GetAllocatedBytesForCurrentThread() - before);
         Assert.Same(pressed, copy.OnPointerPressed);
 
         // Equality (and so the reconciler's skip) is the nine values', as it was with the fields inline.

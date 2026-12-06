@@ -168,6 +168,47 @@ public sealed record ViewModifiers
         init => _interaction = Normalize((_interaction ?? InteractionModifiers.Empty) with { DropTarget = value });
     }
 
+    // Desktop interaction under WinUI's names (spec 906 §7): four fields in one nested record, as the nine above. None forces a
+    // Controls view, except a context flyout on Android, whose long press is MAUI's recognizer (K-8).
+    private DesktopModifiers? _desktop;
+
+    private static DesktopModifiers? Normalize(DesktopModifiers value) =>
+        value == DesktopModifiers.Empty ? null : value;
+
+    /// <summary>The view's context menu, set by <c>.WithContextFlyout</c>: a right-click (pointer) or a long press shows it.</summary>
+    public Microsoft.UI.Reactor.Core.MenuFlyoutContentElement? ContextFlyout
+    {
+        get => _desktop?.ContextFlyout;
+        init => _desktop = Normalize((_desktop ?? DesktopModifiers.Empty) with { ContextFlyout = value });
+    }
+
+    /// <summary>The view's tooltip text, set by <c>.ToolTip</c>; null and "" clear it.</summary>
+    public string? ToolTip
+    {
+        get => _desktop?.ToolTip;
+        init => _desktop = Normalize((_desktop ?? DesktopModifiers.Empty) with { ToolTip = string.IsNullOrEmpty(value) ? null : value });
+    }
+
+    /// <summary>The view's place in its page's keyboard order (WinUI's: ascending; unset after every set one).</summary>
+    public int? TabIndex
+    {
+        get => _desktop?.TabIndex;
+        init => _desktop = Normalize((_desktop ?? DesktopModifiers.Empty) with { TabIndex = value });
+    }
+
+    /// <summary>False leaves the view out of its page's keyboard order; it stays focusable by touch and from code.</summary>
+    public bool? IsTabStop
+    {
+        get => _desktop?.IsTabStop;
+        init => _desktop = Normalize((_desktop ?? DesktopModifiers.Empty) with { IsTabStop = value });
+    }
+
+    /// <summary>Whether a desktop-interaction modifier is set (the nested record exists only then).</summary>
+    internal bool HasDesktop => _desktop is not null;
+
+    /// <summary>Whether a keyboard-order setting is declared (spec 906 KA1/KN2: a page owns an order only then).</summary>
+    internal bool DeclaresTabOrder => _desktop is { } d && (d.TabIndex is not null || d.IsTabStop is not null);
+
     /// <summary>Runs against the native MAUI view after every mount and update; the escape hatch for anything not modelled.</summary>
     public Action<object>? Configure { get; init; }
 
@@ -190,6 +231,7 @@ public sealed record ViewModifiers
         Style is not null || StyleClass is not null || Shadow is not null || Clip is not null || Handlers.BrushComparer.Normalize(Background) is not null
         || OnTap is not null || OnSwipe is not null || OnPan is not null || Configure is not null
         || HasInteraction
+        || (ContextFlyout is not null && Handlers.DesktopRules.ContextFlyoutNeedsControls)
         || FlexGrow is not null || FlexShrink is not null || FlexBasis is not null || FlexAlignSelf is not null
         || AbsoluteBounds is not null || AbsoluteFlags is not null;
 }
@@ -208,6 +250,17 @@ internal sealed record InteractionModifiers
     public Microsoft.UI.Reactor.Input.PanGestureConfig? Pan { get; init; }
     public Microsoft.UI.Reactor.Input.DragSourceConfig? DragSource { get; init; }
     public Microsoft.UI.Reactor.Input.DropTargetConfig? DropTarget { get; init; }
+}
+
+/// <summary>The four desktop-interaction fields of <see cref="ViewModifiers"/> (spec 906 §7): stored apart, one reference per copy.</summary>
+internal sealed record DesktopModifiers
+{
+    public static readonly DesktopModifiers Empty = new();
+
+    public Microsoft.UI.Reactor.Core.MenuFlyoutContentElement? ContextFlyout { get; init; }
+    public string? ToolTip { get; init; }
+    public int? TabIndex { get; init; }
+    public bool? IsTabStop { get; init; }
 }
 
 /// <summary>A row or column size for <c>Grid</c>: <c>Auto</c>, <c>*</c>, <c>2*</c> or an absolute number.</summary>

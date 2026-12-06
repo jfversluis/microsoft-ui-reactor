@@ -79,6 +79,8 @@ public sealed class LookInventoryTests
             "Modifiers.OnPan", "Modifiers.OnSwipe", "Modifiers.OnTap", "Modifiers.TapCount",
             "Modifiers.OnPointerPressed", "Modifiers.OnPointerMoved", "Modifiers.OnPointerReleased", "Modifiers.OnPointerEntered",
             "Modifiers.OnPointerExited", "Modifiers.Pinch", "Modifiers.Pan", "Modifiers.DragSource", "Modifiers.DropTarget",
+            // Spec 906 §7 (4e-2): desktop interaction.
+            "Modifiers.ContextFlyout", "Modifiers.ToolTip", "Modifiers.TabIndex", "Modifiers.IsTabStop", "PageElement.MenuBar",
         ]),
         ("behavior", [
             "CarouselViewElement.IsScrollAnimated", "CarouselViewElement.Loop", "CarouselViewElement.PeekAreaInsets",

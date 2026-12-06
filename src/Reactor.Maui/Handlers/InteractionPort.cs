@@ -3,6 +3,21 @@ using Microsoft.Maui.Graphics;
 
 namespace Microsoft.UI.Reactor.Maui.Handlers;
 
+/// <summary>Whether a page is the one its window shows (KA3's page-current check).</summary>
+internal static class PageVisibility
+{
+    public static bool Shows(Page? top, Page page) => top switch
+    {
+        null => false,
+        _ when ReferenceEquals(top, page) => true,
+        NavigationPage navigation => Shows(navigation.CurrentPage, page),
+        Shell shell => Shows(shell.CurrentPage, page),
+        TabbedPage tabs => Shows(tabs.CurrentPage, page),
+        FlyoutPage flyout => Shows(flyout.Detail, page) || (flyout.IsPresented && Shows(flyout.Flyout, page)),
+        _ => false,
+    };
+}
+
 /// <summary>A drag source's touch, as DL1 watches it (spec 906 §7.4.8).</summary>
 internal enum TouchPhase { Began, Ended, Cancelled }
 
@@ -106,6 +121,66 @@ internal class InteractionPort
     /// behaviour after a cancelled lift, used only to corroborate. <see langword="null"/> when it can't be read.
     /// </summary>
     public virtual bool? DragLocationIsZero(View source, object? nativeKey) => null;
+
+    /// <summary>
+    /// CX1: installs the platform's context-menu path for a view (Apple: a <c>UIContextMenuInteraction</c> of Reactor's on
+    /// its anchor; Android: the native context click), which asks <paramref name="host"/> for the menu at each
+    /// presentation. Disposing retires that instance (CX3).
+    /// </summary>
+    public virtual IDisposable? InstallContextMenu(IView view, ContextMenuHost host) => null;
+
+    /// <summary>
+    /// MB3: makes sure the menu-bar host exists (Apple: Reactor's selector added to the app delegate's class, and Reactor's
+    /// item handler registered); false, with the reason, fails closed (C1). Elsewhere there is nothing to host.
+    /// </summary>
+    public virtual bool EnsureMenuBarHost(Page page, out string reason)
+    {
+        reason = "";
+        return true;
+    }
+
+    /// <summary>CX9: shows the view's menu now (Android's long press and context click: a popup anchored to the view).</summary>
+    public virtual void ShowContextMenu(View view, ContextMenuHost host) { }
+
+    // ── The keyboard order (spec 906 KA, KO) ────────────────────────────────
+
+    /// <summary>KA4, KO8: the view's focus endpoint (its own native that takes focus, inside any wrapper), or none.</summary>
+    public virtual object? FocusEndpoint(IView view) => null;
+
+    /// <summary>KO3: whether the order is written into forward links (Android).</summary>
+    public virtual bool WritesForwardLinks => false;
+
+    /// <summary>KO3: the endpoint's id, generated when it has none.</summary>
+    public virtual int EnsureFocusId(object endpoint) => TabOrder.NoId;
+
+    public virtual int ReadNextFocus(object endpoint) => TabOrder.NoId;
+
+    public virtual void WriteNextFocus(object endpoint, int id) { }
+
+    /// <summary>KO2: moves focus to the endpoint.</summary>
+    public virtual bool RequestFocus(object endpoint) => false;
+
+    /// <summary>KA2: whether the page's host can serve an order (Reactor's page handler; Apple: a focus system), else why not.</summary>
+    public virtual bool TabOrderHosted(Page page, out string reason)
+    {
+        reason = "this platform has no keyboard order";
+        return false;
+    }
+
+    /// <summary>KA3: the page's entry a focus item belongs to (Apple walks up from the item to an endpoint).</summary>
+    public virtual TabOrder.Entry? EntryOf(TabOrder.PageOrder order, object item) =>
+        order.ByEndpoint.TryGetValue(item, out var entry) ? entry : null;
+
+    /// <summary>KA5: whether the entry's endpoint can take focus now.</summary>
+    public virtual bool Candidate(TabOrder.Entry entry) => true;
+
+    /// <summary>KA3: whether the page is the one its window shows now (not covered, not navigated away).</summary>
+    public virtual bool IsCurrentPage(Page page) => true;
+
+    public virtual void BecomeFirstResponder(object endpoint) { }
+
+    /// <summary>KA3: posts the move to the next main-loop turn.</summary>
+    public virtual void PostFocusMove(Page page, Action move) => page.Dispatcher.Dispatch(move);
 
     /// <summary>The platform's identity of a starting drag (Apple: the native drag session), or <see langword="null"/>.</summary>
     public virtual object? DragStartKey(DragStartingEventArgs e) => null;
@@ -433,6 +508,166 @@ internal class InteractionPort
             }
         }
 
+        // ── Context menus (spec 906 CX1–CX4) ────────────────────────────────
+
+        private static UIKit.UIView? AnchorOf(IView view) =>
+            view.Handler is IViewHandler handler ? (handler.ContainerView ?? handler.PlatformView) as UIKit.UIView : null;
+
+        public override IDisposable? InstallContextMenu(IView view, ContextMenuHost host) => new AppleContextMenu(view, host);
+
+        public override bool EnsureMenuBarHost(Page page, out string reason) => MenuBarHost.Ensure(page, out reason);
+
+        // ── The keyboard order (KA) ────────────────────────────────────────
+
+        public override object? FocusEndpoint(IView view)
+        {
+            if (view is Microsoft.Maui.ILayout or IContentView or IScrollView || view.Handler?.PlatformView is not UIKit.UIView platform) return null;
+            if (platform is UIKit.UITextField or UIKit.UITextView) return platform;
+            // A control whose text input is inside it (a search bar): its own descendant, never another view's.
+            var pending = new Stack<UIKit.UIView>(platform.Subviews);
+            while (pending.Count > 0)
+            {
+                var candidate = pending.Pop();
+                if (candidate is UIKit.UITextField or UIKit.UITextView) return candidate;
+                foreach (var child in candidate.Subviews) pending.Push(child);
+            }
+            return null;
+        }
+
+        public override bool TabOrderHosted(Page page, out string reason)
+        {
+            reason = "";
+            if (page.Handler is not ReactorPageHandler)
+            {
+                reason = "its page isn't one Reactor's page handler hosts (a page Reactor didn't create, or UseReactorDirectViews() not called)";
+                return false;
+            }
+            // K-10: without a focus system (iPadOS with Full Keyboard Access off) UIKit skips the ask for some Tabs (I19a).
+            if ((page.Handler.PlatformView as UIKit.UIView)?.Window is { } window && UIKit.UIFocusSystem.Create(window) is null)
+            {
+                reason = "the window has no focus system (iPadOS without Full Keyboard Access)";
+                return false;
+            }
+            return true;
+        }
+
+        public override TabOrder.Entry? EntryOf(TabOrder.PageOrder order, object item)
+        {
+            for (var view = item as UIKit.UIView; view is not null; view = view.Superview)
+                if (order.ByEndpoint.TryGetValue(view, out var entry)) return entry;
+            return null;
+        }
+
+        public override bool Candidate(TabOrder.Entry entry) =>
+            entry.Endpoint is UIKit.UIView { Window: not null, Hidden: false } view
+            && (view.CanBecomeFirstResponder || view.CanBecomeFocused);
+
+        public override bool IsCurrentPage(Page page)
+        {
+            if (page.Handler is null || page.Window is not { } window) return false;
+            var top = window.Navigation.ModalStack.LastOrDefault() ?? window.Page;
+            return PageVisibility.Shows(top, page);
+        }
+
+        public override void BecomeFirstResponder(object endpoint) => (endpoint as UIKit.UIResponder)?.BecomeFirstResponder();
+
+        public override void PostFocusMove(Page page, Action move) => UIKit.UIApplication.SharedApplication.BeginInvokeOnMainThread(move);
+
+        /// <summary>
+        /// CX1, CX3: one <c>UIContextMenuInteraction</c> of Reactor's on the view's anchor, its delegate held here (the
+        /// interaction holds it weakly); it follows the view to a new native, and its retirement removes it from the native
+        /// it was added to and dismisses its menu.
+        /// </summary>
+        private sealed class AppleContextMenu : IDisposable
+        {
+            private readonly IView _view;
+            private readonly ContextMenuDelegate _delegate;
+            private readonly UIKit.UIContextMenuInteraction _interaction;
+            private readonly IDisposable _handlerWatch;
+            private UIKit.UIView? _on;
+            private bool _disposed;
+
+            public AppleContextMenu(IView view, ContextMenuHost host)
+            {
+                _view = view;
+                _delegate = new ContextMenuDelegate(host);
+                _interaction = new UIKit.UIContextMenuInteraction(_delegate);
+                _handlerWatch = HandlerEvents.Subscribe(view, Install);
+                Install();
+            }
+
+            private void Install()
+            {
+                if (_disposed) return;
+                var anchor = AnchorOf(_view);
+                if (ReferenceEquals(anchor, _on)) return;
+                _on?.RemoveInteraction(_interaction);
+                _on = anchor;
+                _on?.AddInteraction(_interaction);
+            }
+
+            public void Dispose()
+            {
+                if (_disposed) return;
+                _disposed = true;
+                _handlerWatch.Dispose();
+                _interaction.DismissMenu();
+                _on?.RemoveInteraction(_interaction);
+                _on = null;
+                _delegate.Host = null;
+            }
+        }
+
+        private sealed class ContextMenuDelegate(ContextMenuHost host) : Foundation.NSObject, UIKit.IUIContextMenuInteractionDelegate
+        {
+            public ContextMenuHost? Host = host;
+            private long? _presentation;
+
+            public UIKit.UIContextMenuConfiguration? GetConfigurationForMenu(UIKit.UIContextMenuInteraction interaction, CoreGraphics.CGPoint location)
+            {
+                // CX2: built from the live records at each presentation; nothing to show is no menu.
+                if (Host?.Present() is not { } model) return null;
+                _presentation = Host.PresentationBegan();
+                var menu = Materialize(model, string.Empty);
+                return UIKit.UIContextMenuConfiguration.Create(null, null, _ => menu);
+            }
+
+            [Foundation.Export("contextMenuInteraction:willEndForConfiguration:animator:")]
+            public void WillEnd(UIKit.UIContextMenuInteraction interaction, UIKit.UIContextMenuConfiguration configuration, UIKit.IUIContextMenuInteractionAnimating? animator)
+            {
+                // DL3: decided after the end's animation (a drag that began from the preview has been routed by then, I22).
+                var host = Host;
+                var presentation = _presentation;
+                _presentation = null;
+                if (host is null) return;
+                if (animator is null) host.PresentationEnded(presentation);
+                else animator.AddCompletion(() => host.PresentationEnded(presentation));
+            }
+
+            private static UIKit.UIMenu Materialize(ContextMenuModel model, string title, UIKit.UIImage? image = null)
+            {
+                var children = new List<UIKit.UIMenuElement>();
+                foreach (var group in model.Groups)
+                {
+                    var entries = group.Select(Entry).ToArray();
+                    if (model.Groups.Count == 1) children.AddRange(entries);
+                    else children.Add(UIKit.UIMenu.Create(string.Empty, null, UIKit.UIMenuIdentifier.None, UIKit.UIMenuOptions.DisplayInline, entries));
+                }
+                // UIMenuIdentifier.None: a title is never parsed into a system menu (I16a).
+                return UIKit.UIMenu.Create(title, image, UIKit.UIMenuIdentifier.None, 0, children.ToArray());
+            }
+
+            private static UIKit.UIMenuElement Entry(ContextMenuEntry entry)
+            {
+                var image = entry.Icon is { Length: > 0 } icon ? UIKit.UIImage.FromBundle(icon) : null;
+                if (entry.Sub is { } sub) return Materialize(sub, entry.Title, image);
+                var invoke = entry.Invoke;
+                var action = UIKit.UIAction.Create(entry.Title, image, null, _ => invoke?.Invoke());
+                if (!entry.IsEnabled) action.Attributes = UIKit.UIMenuElementAttributes.Disabled;
+                return action;
+            }
+        }
+
         public override void PointerRecognizerRemoved(View view)
         {
 #if MACCATALYST
@@ -512,6 +747,127 @@ internal class InteractionPort
             }
             target.HandlerChanged += (_, _) => Hook();
             Hook();
+        }
+
+        // ── Context menus (spec 906 CX9) ────────────────────────────────────
+
+        private static global::Android.Views.View? AnchorOf(IView view) =>
+            view.Handler is IViewHandler handler ? (handler.ContainerView ?? handler.PlatformView) as global::Android.Views.View : null;
+
+        public override IDisposable? InstallContextMenu(IView view, ContextMenuHost host) => new AndroidContextMenu(view, host);
+
+        // ── The keyboard order (KO) ────────────────────────────────────────
+
+        public override object? FocusEndpoint(IView view) =>
+            view is Microsoft.Maui.ILayout or IContentView or IScrollView || view.Handler?.PlatformView is not global::Android.Views.View { Focusable: true } platform
+                ? null : platform;
+
+        public override bool WritesForwardLinks => true;
+
+        public override int EnsureFocusId(object endpoint)
+        {
+            var view = (global::Android.Views.View)endpoint;
+            if (view.Id == global::Android.Views.View.NoId) view.Id = global::Android.Views.View.GenerateViewId();
+            return view.Id;
+        }
+
+        public override int ReadNextFocus(object endpoint) => ((global::Android.Views.View)endpoint).NextFocusForwardId;
+
+        public override void WriteNextFocus(object endpoint, int id) => ((global::Android.Views.View)endpoint).NextFocusForwardId = id;
+
+        public override bool RequestFocus(object endpoint) => ((global::Android.Views.View)endpoint).RequestFocus();
+
+        public override bool TabOrderHosted(Page page, out string reason)
+        {
+            reason = page.Handler is ReactorPageHandler or null ? "" : "its page isn't one Reactor's page handler hosts (a page Reactor didn't create, or UseReactorDirectViews() not called)";
+            return reason.Length == 0;
+        }
+
+        public override void ShowContextMenu(View view, ContextMenuHost host) => (host.Native as AndroidContextMenu)?.Show();
+
+        /// <summary>
+        /// CX9: the native context click (a mouse's secondary button) on the view's anchor, following it to a new native, and
+        /// the popup the long press and the context click show, built from the live records at each show and dismissed by
+        /// the instance's retirement.
+        /// </summary>
+        private sealed class AndroidContextMenu : IDisposable
+        {
+            private readonly IView _view;
+            private readonly ContextMenuHost _host;
+            private readonly IDisposable _handlerWatch;
+            private global::Android.Views.View? _on;
+            private global::AndroidX.AppCompat.Widget.PopupMenu? _popup;
+            private bool _disposed;
+
+            public AndroidContextMenu(IView view, ContextMenuHost host)
+            {
+                _view = view;
+                _host = host;
+                _handlerWatch = HandlerEvents.Subscribe(view, Install);
+                Install();
+            }
+
+            private void Install()
+            {
+                if (_disposed) return;
+                var anchor = AnchorOf(_view);
+                if (ReferenceEquals(anchor, _on)) return;
+                if (_on is not null) _on.ContextClick -= OnContextClick;
+                _on = anchor;
+                if (_on is not null) _on.ContextClick += OnContextClick;
+            }
+
+            private void OnContextClick(object? sender, global::Android.Views.View.ContextClickEventArgs e) => e.Handled = Show();
+
+            public bool Show()
+            {
+                if (_disposed || _on is not { Context: { } context } anchor || _host.Present() is not { } model) return false;
+                _popup?.Dismiss();
+                var popup = new global::AndroidX.AppCompat.Widget.PopupMenu(context, anchor);
+                var actions = new List<Action?>();
+                Fill(popup.Menu, model, actions);
+                popup.MenuItemClick += (_, e) =>
+                {
+                    var id = e.Item?.ItemId ?? -1;
+                    if (id >= 0 && id < actions.Count) actions[id]?.Invoke();
+                };
+                popup.DismissEvent += (_, _) => { if (ReferenceEquals(_popup, popup)) _popup = null; };
+                _popup = popup;
+                popup.Show();
+                return true;
+            }
+
+            private static void Fill(global::Android.Views.IMenu menu, ContextMenuModel model, List<Action?> actions)
+            {
+                for (var g = 0; g < model.Groups.Count; g++)
+                {
+                    foreach (var entry in model.Groups[g])
+                    {
+                        var id = actions.Count;
+                        actions.Add(entry.Invoke);
+                        if (entry.Sub is { } sub)
+                        {
+                            var subMenu = menu.AddSubMenu(g, id, global::Android.Views.IMenu.None, new Java.Lang.String(entry.Title))!;
+                            Fill(subMenu, sub, actions);
+                            continue;
+                        }
+                        menu.Add(g, id, global::Android.Views.IMenu.None, new Java.Lang.String(entry.Title))!.SetEnabled(entry.IsEnabled);
+                    }
+                    // Separators are group dividers.
+                    if (OperatingSystem.IsAndroidVersionAtLeast(28)) menu.SetGroupDividerEnabled(true);
+                }
+            }
+
+            public void Dispose()
+            {
+                if (_disposed) return;
+                _disposed = true;
+                _handlerWatch.Dispose();
+                if (_on is not null) _on.ContextClick -= OnContextClick;
+                _on = null;
+                _popup?.Dismiss();
+                _popup = null;
+            }
         }
 
         public override IDisposable? ObserveVisitEnd(View target, DragEventArgs e, Action ended)

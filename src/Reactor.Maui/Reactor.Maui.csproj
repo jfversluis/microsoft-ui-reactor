@@ -13,6 +13,8 @@
     <SingleProject>true</SingleProject>
     <LangVersion>15</LangVersion>
     <Nullable>enable</Nullable>
+    <!-- The menu-bar host's UnmanagedCallersOnly implementation (spec 906 MB3): a function pointer. -->
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>Microsoft.UI.Reactor.Maui</AssemblyName>
     <RootNamespace>Microsoft.UI.Reactor.Maui</RootNamespace>

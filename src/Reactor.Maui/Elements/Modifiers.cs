@@ -276,6 +276,27 @@ public static class ViewElementExtensions
     public static T OnPointerExited<T>(this T element, Action<object, PointerEventArgs> handler) where T : ViewElement =>
         Modify(element, m => m with { OnPointerExited = handler });
 
+    // ── Desktop interaction (spec 906 §7) ──────────────────────────────────
+
+    /// <summary>
+    /// The view's context menu: a secondary click (Mac, an iPad pointer), a long press (iPhone, iPad, Android) or a mouse's
+    /// context click (Android) shows it. Its items run the callbacks they were built with when shown (spec 906 CX4).
+    /// </summary>
+    public static T WithContextFlyout<T>(this T element, Microsoft.UI.Reactor.Core.MenuFlyoutContentElement? menu) where T : ViewElement =>
+        Modify(element, m => m with { ContextFlyout = menu });
+
+    /// <summary>The view's tooltip, shown by a hovering pointer (and Android's long press); null or "" clears it.</summary>
+    public static T ToolTip<T>(this T element, string? tip) where T : ViewElement =>
+        Modify(element, m => m with { ToolTip = tip });
+
+    /// <summary>The view's place in its page's keyboard order: ascending, unset after every set one, ties in tree order.</summary>
+    public static T TabIndex<T>(this T element, int index) where T : ViewElement =>
+        Modify(element, m => m with { TabIndex = index });
+
+    /// <summary>False leaves the view out of its page's keyboard order (it stays focusable by touch and from code).</summary>
+    public static T IsTabStop<T>(this T element, bool isTabStop = true) where T : ViewElement =>
+        Modify(element, m => m with { IsTabStop = isTabStop });
+
     /// <summary>
     /// Makes the view a drag source of <paramref name="getPayload"/>'s value, called once when a drag starts. Every
     /// target of that drag reads the same value. <paramref name="onEnd"/> is called once when the drag ends, with
