@@ -1,4 +1,7 @@
 using Microsoft.Extensions.Logging;
+#if REACTOR_INTEROP
+using CommunityToolkit.Maui;
+#endif
 using Microsoft.UI.Reactor.Maui.Direct;
 
 namespace Reactor.Maui.DeviceTests;
@@ -9,6 +12,10 @@ public static class MauiProgram
     {
         var builder = MauiApp.CreateBuilder()
             .UseMauiApp<App>()
+#if REACTOR_INTEROP
+            // Spec 907 §2: CommunityToolkit's analyzer (MCT001) wants this chained to UseMauiApp.
+            .UseMauiCommunityToolkit()
+#endif
             .UseReactorDirectViews()
             // Spec 906 §7 revision 2: the characterizations' registered prototypes (test-only).
             .UseCharacterizationProbes()
@@ -18,6 +25,11 @@ public static class MauiProgram
                 fonts.AddFont("OpenSans-Regular.ttf", "OpenSansRegular");
                 fonts.AddFont("OpenSans-Semibold.ttf", "OpenSansSemibold");
             });
+        InteropServices.Register(builder.Services);
+#if REACTOR_INTEROP
+        // Spec 907 §2 (4f): the interop characterization's libraries, as the ports configure them.
+        InteropSetup.Configure(builder);
+#endif
         // What MAUI logs (a missing font, a binding failure), for the characterizations.
         builder.Logging.AddProvider(CapturedLogs.Instance);
         builder.Logging.AddFilter<CapturedLogs>(null, LogLevel.Debug);

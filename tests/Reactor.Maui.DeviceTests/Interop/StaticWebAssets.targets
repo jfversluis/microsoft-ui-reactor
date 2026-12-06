@@ -1,0 +1,4 @@
+<Project>
+  <!-- Spec 907 §2: the static web assets SDK's targets for the interop build (BlazorWebView's blazor.webview.js). -->
+  <Import Project="Sdk.targets" Sdk="Microsoft.NET.Sdk.StaticWebAssets" />
+</Project>
