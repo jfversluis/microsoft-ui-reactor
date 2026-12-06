@@ -41,6 +41,48 @@ public static partial class Fixtures
 #if IOS || MACCATALYST
             var mac = DeviceInfo.Platform == DevicePlatform.MacCatalyst;
             if (!mac && !DesktopPlatform.HostIos) throw new SkipException("the iPhone and iPad need the host driver");
+            if (r == "direct")
+            {
+                // CX1: a direct view with only a flyout stays direct and carries Reactor's interaction (the cases below add a
+                // pointer, which needs a Controls view).
+                c.Show(VStack(20, Label("pure").AutomationId("cmpure").Width(220).Height(50)
+                    .WithContextFlyout(MenuItems(MenuItem("Copy", static () => { })))).Padding(30), IxRegistry(r));
+                var pure = await Loaded<IView>(c, "cmpure");
+                await c.Settle(500);
+                var pureInteractions = (A11yPlatform.Outer(pure) as UIKit.UIView)?.Interactions.Select(i => i.GetType().Name).ToList() ?? [];
+                log.Add($"a direct view with only a flyout: {pure.GetType().Name}; interactions [{string.Join(", ", pureInteractions)}]; {DesktopPlatform.Attached(pure)}; handler {pure.Handler?.GetType().Name}, container {pure.Handler?.ContainerView?.GetType().Name}; state {StateLine()}");
+                string StateLine()
+                {
+                    if (Desktop.StateOf(pure) is not { } st) return "none";
+                    var on = st.Menu?.Native?.GetType().GetField("_on", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)?.GetValue(st.Menu.Native);
+                    return $"menu {st.Menu is not null}, native {st.Menu?.Native?.GetType().Name}, on {on?.GetType().Name ?? "null"}, retired {st.Menu?.Retired}";
+                }
+                Check(pure is DirectView && pureInteractions.Contains(nameof(UIKit.UIContextMenuInteraction)), "a direct view keeps its registry and carries Reactor's interaction (CX1)");
+                var before = ContextMenuHost.Presentations;
+                string shownPure;
+                if (mac)
+                {
+                    var menus = new List<string>();
+                    using (DesktopPlatform.MacWatchMenus(menus, null))
+                    {
+                        DesktopPlatform.MacMouse(c.Window, DesktopPlatform.RightDown, DeskCenter(pure));
+                        await Task.Delay(80);
+                        DesktopPlatform.MacMouse(c.Window, DesktopPlatform.RightUp, DeskCenter(pure));
+                        await c.Settle(1200);
+                    }
+                    shownPure = string.Join(" | ", menus);
+                }
+                else
+                {
+                    DesktopPlatform.HostHold(pure, DeskCenter(pure), 1500);
+                    await c.Settle(2500);
+                    shownPure = PresentedMenuRow("Copy") is not null ? "Copy" : "none";
+                }
+                log.Add($"  presented: {shownPure}; presentations +{ContextMenuHost.Presentations - before}");
+                Check(shownPure.Contains("Copy", StringComparison.Ordinal), "the direct view's menu presents");
+                (A11yPlatform.Outer(pure) as UIKit.UIView)?.Interactions.OfType<UIKit.UIContextMenuInteraction>().FirstOrDefault()?.DismissMenu();
+                await c.Settle(900);
+            }
             var runs = new List<string>();
             var presses = new List<string>();
             var clicks = 0;

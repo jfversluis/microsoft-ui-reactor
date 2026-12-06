@@ -1775,6 +1775,8 @@ Decisions 1–3, 6, 8 and 11 stood in the review of revision 0. The rest are dec
      whatever item holds that position now (I18a; spec 906 B1, 4e-2);
    - Mac Catalyst: a right click is offered to one context-menu interaction, so a secondary-button pointer recognizer
      beside another context menu misses most presses (spec 906 §7.11.4 deviation 1, 4e-2);
+   - Mac Catalyst: `MauiView.ValidateSafeArea` walked the superviews of a CollectionView `TemplatedCell2` whose managed
+     peer had been collected (no handle constructor), throwing inside a layout pass (spec 906 §7.11.4 deviation 15);
    - pinch updates are differences on iOS and ratios on Android, both scaled by the view's `Scale`; iOS doesn't reset
      its previous scale on cancel;
    - context-menu items drop their accelerators; one separator is drawn twice in menus;
@@ -2760,7 +2762,7 @@ What the fixtures showed, per rule:
   (Mac, iPad), TalkBack (Android) with an order. The fixtures print each as `PENDING-MANUAL`.
 - **Windows** (4g): the menu bar, context menus, tooltips and the order on WinUI-backed MAUI.
 - **The MAUI issues to file** (pending the user's approval) are in §5's list: the cancelled lift, the command index's
-  alias and the right click offered to one interaction.
+  alias, the right click offered to one interaction and the collected cell's peer.
 
 ## 8. Out of scope
 

@@ -602,15 +602,18 @@ internal class InteractionPort
         private sealed class AppleContextMenu : IDisposable
         {
             private readonly IView _view;
+            private readonly ContextMenuHost _host;
             private readonly ContextMenuDelegate _delegate;
             private readonly UIKit.UIContextMenuInteraction _interaction;
             private readonly IDisposable _handlerWatch;
             private UIKit.UIView? _on;
+            private object? _lookedAgainFor;
             private bool _disposed;
 
             public AppleContextMenu(IView view, ContextMenuHost host)
             {
                 _view = view;
+                _host = host;
                 _delegate = new ContextMenuDelegate(host);
                 _interaction = new UIKit.UIContextMenuInteraction(_delegate);
                 _handlerWatch = HandlerEvents.Subscribe(view, Install);
@@ -621,6 +624,14 @@ internal class InteractionPort
             {
                 if (_disposed) return;
                 var anchor = AnchorOf(_view);
+                // A direct view announces its handler before MAUI has given the handler its native (ToHandler sets the
+                // view's handler first): the native exists once that call returns, so look again after it.
+                if (anchor is null && _view.Handler is { } handler && !ReferenceEquals(_lookedAgainFor, handler))
+                {
+                    _lookedAgainFor = handler;
+                    _host.Node.Root.Post(Install);
+                    return;
+                }
                 if (ReferenceEquals(anchor, _on)) return;
                 _on?.RemoveInteraction(_interaction);
                 _on = anchor;

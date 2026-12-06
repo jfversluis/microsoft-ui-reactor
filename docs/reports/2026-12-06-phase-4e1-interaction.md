@@ -325,5 +325,10 @@ Final verdict: both families approve `d9f7ef0d`.
     presentation is released only if it was never asked about **and** its native session's location reads (0, 0)
     (DL5: undocumented, corroboration only); **DL4:** disagreement keeps the lease, logs and counts.
 - **Tests:** `DragLiftTests` (9, headless); mutants DL1-a…e, DL-a, DL-a2, DL-b, DL2-t, DL2-k, DL0, DL3-p and DL4, all
-  killed (spec 906 §7.11); the device fixture `DragLift_Apple` (iPhone, iPad) with 4e-2's context menus.
+  killed (spec 906 §7.11.5); the device fixture `Desktop_DragLift_Apple` (iPhone, iPad) with 4e-2's context menus passed
+  in every run, in the full suites and the final runs, `UndecidedMenuLifts` 0 throughout; its device mutant "no DL" is
+  killed. DL-a and DL-b can't be told apart from DL3 on a device (the iPad's preview drag never reads (0, 0) at the
+  menu's end), so they are killed headless only.
+- **Allocation:** DL's per-source state lives beside the row's interaction state (a conditional weak table), so a row
+  without a lift pays nothing for it: 4e-1's per-row gate is unchanged (spec 906 §7.11.4, deviation 9).
 - **Spec references** in this report already use the renumbered specs (902, 905, 906) after the upstream sync.
