@@ -128,7 +128,7 @@ The three equivalent survivors:
   - **Pins:** headless tests hold both: an update of views with recognizers allocates exactly what the same update
     without them does, and mounting costs at most 340 B a row over the hand-built arm (296 measured, the least of three
     pairs).
-- **TODO (`/perf`):** _CI `/perf` (WinUI) result to be filled in by the orchestrator._
+- **`/perf` (WinUI, CI, d9f7ef0d vs fork `main`, 12 interleaved paired runs):** all four headline metrics within noise. Renders/s 0.0% (95% CI −4.9…+4.9), Avg Reconcile +0.4% (−2.2…+3.0), Avg Diff +0.4% (−2.7…+3.6), Avg Memory −0.2% (−0.8…+0.4). The low-mutation skip-floor leg is also within noise. Merged coverage: line 88.70% → 88.76%, branch 45.68% → 46.20%. Build metrics: no assembly size change in the WinUI packages (the five type moves are size-neutral).
 
 ## Shipping gate
 
@@ -213,7 +213,7 @@ gpt-6.1-sol approved. Claude found one high:
 
 Final verdict: both families approve `d9f7ef0d`.
 
-**TODO (CI run):** _CI result on the pushed head to be filled in by the orchestrator._
+**CI run (head d9f7ef0d):** 42 checks pass, 3 skipped. This includes the WinUI unit tests, selftests, packaged selftests, E2E, AOT selftests and the trim proof, the Release solution build, docs, and the MAUI macOS build plus Mac Catalyst and iOS device tests. The iOS device job failed once on `Gate_CarouselView_RestDetection` (phase 4c-4; it saw one distinct offset during an animated scroll on a loaded runner; untouched by this PR; passed on the previous two runs of this branch) and passed on rerun. Recorded in the flake ledger. The raised device-test limit (2700 s) let all 363 iOS fixtures finish; the previous runs had stopped at the 1800 s limit after 338.
 
 ## Design deviations (spec 072 §3.8.4 and the review rounds)
 
