@@ -233,7 +233,7 @@ internal static class Checks
         var deskNodes = Ship.Walk((IVisualTreeElement)deskHolder[0]).Select(w => w.Node).ToList();
         var menuView = Ship.Find(deskNodes, "menu");
         var tipText = menuView is BindableObject tipped ? ToolTipProperties.GetText(tipped) as string : (menuView as IToolTipElement)?.ToolTip?.Content as string;
-        var menuNative = Platform.Recognizers(menuView as View);
+        var menuNative = Platform.Recognizers(menuView);
         var menuAttached = OperatingSystem.IsIOS() || OperatingSystem.IsMacCatalyst()
             ? menuNative.Contains("UIContextMenuInteraction", StringComparison.Ordinal)
             : menuView is View { GestureRecognizers: var gestures } && gestures.Any(g => g is LongPressGestureRecognizer);

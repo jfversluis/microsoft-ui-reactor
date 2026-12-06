@@ -2577,8 +2577,13 @@ modifier keys (57 → 61); `DirectView` implements MAUI's `IToolTipElement`.
   menu's end animation completed. Reliable, so DL3 was built. The iPhone's menu keeps the touch (no preview drag).
 - **MB5's unhandled selector** (the disabled item's key inert): confirmed on the iPad (`MenuBar_Lifecycles`).
 - **MB7's action/end order**: Mac only; the shared Mac's app never became active (PENDING-MANUAL, §7.11.8).
-- **MB8 with a real reactivation** (the iPad, the host driver's home button and reactivation): ⟪MB8⟫.
-- **MB12's collision** (⌘U on the iPad): ⟪MB12⟫.
+- **MB8 with a real reactivation** (the iPad: the host driver's home button, a replacement rendered while in the
+  background, the app activated again): UIKit built nothing while inactive or at the reactivation (`BuildMenu` +0, +0)
+  and built the current records lazily at the next key (⌘K ran `Alpha 5`), with or without Reactor's request (MB8-dev
+  survives): positive evidence that the iPad needs no request. I15f's drop is the Mac's (a foreground app that isn't
+  active), so MB8 ships for it (killed headless) and its device check is PENDING-MANUAL with the Mac's rows (K-7).
+- **MB12's collision** (⌘U on the iPad): **confirmed**, UIKit's build had no Reactor menu at all. Built (deviation
+  14): the item stays, its accelerator is left out, one diagnostic names the system's command (`Underline`).
 - **The iPad with FKA on**: PENDING-MANUAL (no driver toggles Full Keyboard Access).
 
 #### 7.11.4 Deviations
@@ -2624,11 +2629,19 @@ modifier keys (57 → 61); `DirectView` implements MAUI's `IToolTipElement`.
 12. **`Reactor.Maui` sets `AllowUnsafeBlocks`** for the host's `UnmanagedCallersOnly` method (MB3).
 13. **`ReactorContentPage`**: pages Reactor creates are a `ContentPage` subclass so `UseReactorDirectViews()` can map
     them to Reactor's page handler (KA2, KO2) without touching other pages.
+14. **MB12 reads the system's key equivalents from MAUI's builder.** Reactor's menu-bar item handler runs inside MAUI's
+    `BuildMenu`; it reads the builder MAUI holds there (`MauiUIApplicationDelegate.MenuBuilder`, internal, by
+    reflection with a constant name, trim-safe) and the key commands of the menus UIKit put in it, once per build. If
+    the property can't be read, nothing is left out (the collision then behaves as before).
+15. **The Mac's full suite hit a MAUI crash once** (not a Reactor defect, not reproduced): at fixture 350 MAUI's
+    `MauiView.ValidateSafeArea` walked the superviews of a CollectionView cell whose managed peer had been collected
+    (`TemplatedCell2` has no handle constructor), inside a layout pass; AppKit's `_crashOnException` then looped. The
+    rerun passed in full (§7.11.6). Added to §5's MAUI issues.
 
 #### 7.11.5 Tests
 
-**Headless** (`tests/Reactor.Maui.Tests`): 2,222 at `77c4575c` → **2,277** (55 new: `DragLiftTests` 9, `DesktopTests`
-15, `MenuBarTests` 9, `TabOrderTests` 22, `ReadmeDesktopSnippetTests` 1, minus none), all passing; the engine tier
+**Headless** (`tests/Reactor.Maui.Tests`): 2,222 at `77c4575c` → **2,278** (56 new: `DragLiftTests` 9, `DesktopTests`
+15, `MenuBarTests` 9, `TabOrderTests` 22, `ReadmeDesktopSnippetTests` 1), all passing; the engine tier
 (`tests/Reactor.Maui.Engine.Tests`) 80 → 80. Failing-first: each test was written against its rule, and every mutant
 below was run against the finished tests.
 
@@ -2637,14 +2650,14 @@ below was run against the finished tests.
 `Desktop_MenuBar_Lifecycles`, `Desktop_TabOrder_Apple`, `Desktop_TabOrder_iPad`, `Desktop_TabOrder_Android`; the
 characterization I22 (on demand); `Inclusion_Readback_Interaction` with 4e-2's modifiers (premise 6).
 
-**Mutants, headless** (`~/.cache/devruns/4e2/mut-4e2*.md`; 66 run, 65 killed, 1 equivalent):
+**Mutants, headless** (`~/.cache/devruns/4e2/mut-4e2*.md`; 73 run, 72 killed, 1 equivalent):
 
 | Area | Killed |
 |---|---|
 | DL | DL1-a (no touch rule), DL1-b (release on a cancelled touch), DL1-c (terminal inside the dispatch), DL1-d (the source's current session), DL1-e (watch not retired), DL-a and DL-a2 (no observer evidence), DL-b ((0, 0) alone, at `0ee22676`), DL2-t (targets' asks ignored), DL2-k (an ask marks any session), DL0 (menu path while unreliable), DL3-p (another presentation's sessions), DL4 (silent disagreement), DL-f (+40 bytes a row) |
 | CX | CX2-a (build once), CX3-a/b/c (clear, unmount, exit don't retire), CX4-a (the live record), CX4-b (no owner check), CX5 (a disabled item runs), CX9-a (no MAUI long press), K-8 (a direct view on Android), K5-a/b (the IconSource diagnostic silent, or every time) |
 | TT | TT-a (`""` instead of a clear), TT-b (a tooltip forces a Controls view), TT-c (written on every render) |
-| MB, AC | MB2 (tokens reused), MB3-a (fallback to MAUI's path), MB3-b (failure not counted), MB3-c (no diagnostic), MB4-a (a replaced build's tokens live), MB4-b (no page check), MB4-c (a retired table kept), MB5 (a disabled token runs), MB5-b (enabling in place), MB6-a (replace every render), MB6-b (update in place), MB7-a (apply while tracking), MB7-b (apply synchronously at the end), MB7-c (apply every pending one), MB8-a/b (no request; a request without a menu bar), AC1-a (modifiers dropped) |
+| MB, AC | MB12-a/b/c (the collision silent, said every time, not counted), MB2 (tokens reused), MB3-a (fallback to MAUI's path), MB3-b (failure not counted), MB3-c (no diagnostic), MB4-a (a replaced build's tokens live), MB4-b (no page check), MB4-c (a retired table kept), MB5 (a disabled token runs), MB5-b (enabling in place), MB6-a (replace every render), MB6-b (update in place), MB7-a (apply while tracking), MB7-b (apply synchronously at the end), MB7-c (apply every pending one), MB8-a/b (no request; a request without a menu bar), AC1-a (modifiers dropped) |
 | KA | KA1-a (unset first), KA1-b (ties reversed), KA2 (engage without a host), KA2-b (no diagnostic), KA2-c (iOS: the ask's verdict trusted), KA3-a (act on every heading: the headless replay, C4), KA3-b (act on the echo), KA3-c (a move per re-ask), KA3-d (no page check), KA3-e (the stale target), KA5 (a non-candidate targeted) |
 | KO | KO2-a (the dispatcher on included views), KO2-b (⇧Tab departs forward), KO3-a (an excluded view keeps a next), KO3-w, -w2, -w3 (no endpoint watch; watches kept; views without a handler unwatched), KO4-a (no restore of a native that left), KO4-b (no final release), KO4-c (a ghost restored at the exit's start), KO4-e (a non-endpoint ghost restored while attached), KO4-f (detachment by entries), KO6 (relink all) |
 | 4e-1's gate | RV-MT2 (a capturing pointer callback) |
@@ -2667,7 +2680,10 @@ anyway, so no observable outcome differs.
 | MB5-dev attribute only, host check off | iPad | `MenuBar_Lifecycles` | **survived**: in Reactor's build the disabled command's key wasn't delivered at all (unlike I18e's prototype); MB5 killed headless |
 | MB5-dev-sel attribute only | iPad | `MenuBar_Lifecycles` | survived (as above; the host check is the second layer) |
 | KA2-dev engage without a focus system | iPad | `TabOrder_iPad` | killed (no diagnostic) |
-| ⟪KA2-dev2, KA2-c-dev, MB8-dev⟫ | iPad | | |
+| KA2-dev2 engage without a focus system (the recompute's verdict) | iPad | `TabOrder_iPad` | killed (no diagnostic) |
+| KA2-c-dev the ask's own verdict trusted | iPad | `TabOrder_iPad` | killed (Reactor redirected Tabs) |
+| MB8-dev no rebuild request | iPad | `MenuBar_Lifecycles` | **survived**: the iPad builds lazily at the next key, so no request is needed there (§7.11.3); the Mac's case is PENDING-MANUAL; killed headless (MB8-a) |
+| MB12-dev no collision check | iPad | `MenuBar_Lifecycles` | killed (the Reactor menu absent from the build) |
 | CX9-dev-a no MAUI long press | Android | `ContextMenu_Android` | killed |
 | CX9-dev-b Reactor-side tap suppression | Android | `ContextMenu_Android` | killed (the later tap lost) |
 | TT-dev-a stale tip | Android | `ToolTip_Readback` | killed, both registries |
@@ -2678,7 +2694,53 @@ anyway, so no observable outcome differs.
 
 #### 7.11.6 Device results
 
-⟪DEVICE⟫
+Full suites (373 fixtures on each platform; 363 at 4e-1), each from a clean sync of the tree at the commit named:
+
+| Device | Commit | Passed | Skipped | Failed | Notes |
+|---|---|--:|--:|--:|---|
+| Mac Catalyst | `0fc9f4fc` | 324 | 49 | 0 | the first run (`6deef793`) hung at fixture 350 in MAUI's crash (deviation 15); 349 passed before it, the rerun passed in full |
+| iPhone FBB64EA5 (iOS 27.0) | `58b1ef2a` | 336 | 37 | 0 | the first run was void (the iPad's device mutants took its host driver's session) |
+| iPad 222A93E8 (iPadOS 27.2) | `6deef793` | 347 | 25 | 1 | `Desktop_TabOrder_iPad` (Reactor redirected Tabs: deviation 8); after `58b1ef2a` it passes (BASE-ipad2, the final run below) |
+| Android emulator-5560 (API 37) | `6deef793` | 340 | 33 | 0 | the run before (`746befa1`) failed `Desktop_TabOrder_Android` (deviation 7) |
+
+Later product commits were then covered by the fixtures they touch, at the commit named:
+
+| Run | Commit | Result |
+|---|---|---|
+| `Desktop_` and `Interaction_` (27 fixtures), iPad | `0fc9f4fc` | 23 passed, 4 skipped (Android's and the Mac's), 0 failed |
+| `Desktop_` and `Interaction_`, Android | `0fc9f4fc` | 20 passed, 7 skipped, 0 failed |
+| `Desktop_TabOrder_iPad`, `Desktop_MenuBar_Lifecycles`, `Inclusion_Readback_Interaction` ×2, iPad (BASE-ipad2) | `58b1ef2a`+ | 4 passed |
+| `Desktop_MenuBar_Lifecycles`, iPad (BASE-ipad3, MB12) | `447d4564` | passed |
+| `Inclusion_Readback_Interaction` ×2 and `Desktop_TabOrder_Apple`, Mac (BASE-mac2) | `58b1ef2a`+ | 3 passed |
+| `Inclusion_Readback_Interaction` ×2, Android (BASE-and2) | `58b1ef2a`+ | 2 passed |
+
+Repeated runs (no assertion retries; the only retries are the drivers' "reached nothing", logged):
+
+- `Desktop_ContextMenu_Apple` on the Mac with CX6's forward: 3 runs, both registries, every right click exactly one
+  press (30 of 30); before it, 2 of 8 clicks pressed.
+- `Desktop_TabOrder_Apple` on the Mac: 3 of 3 (the order both ways, the wrap, an excluded field, the editor, a wrapper
+  added live, RTL logical, programmatic focus, a page without declarations in UIKit's order).
+- `Desktop_TabOrder_Android` after deviations 2 and 7: 4 of 4 (`and-r2`–`r5`) and in the full suite; the ANR shape
+  (six keys from the excluded view) in about 4 s, no key hung.
+- `Interaction_DragDrop_WindowObserver` on the iPhone: 3 of 3 (`iph-r1`–`r3`) and in the full suite with 0 landings
+  retried.
+
+What the fixtures showed, per rule:
+
+- **Context menus:** presented by a secondary click (Mac) and a 1.5 s press (iPhone, iPad), `File` and `42` sub-items
+  present and performed, renames shown at the next open, an empty flyout shows nothing, a retained `UIAction` performed
+  natively after its view's removal runs nothing (and before it, runs: the positive control); Android: a hold shows the
+  popup without that touch's `Tapped`, a later tap fires, an item chosen by keys runs its record, `performContextClick`
+  shows it, and a drag source's lift ends (`onEnd`, lease released).
+- **DL** (iPhone and iPad): a hold released without movement ends the lift and a later drag of the same source drops;
+  a menu dismissed or an item chosen ends it and a later drag works; the iPad's preview drag drops and ends normally,
+  never released at the menu's end; `UndecidedMenuLifts` 0 in every run.
+- **Menu bar** (iPad): Reactor's commands with Reactor's selector and fresh tokens; ⌘K and ⌘L fire once each; a
+  disabled item's key is inert and the next key fires; re-enabled it fires; build 1's retained command sent natively
+  after a replacement runs nothing while the current build's runs; a modal page over it: nothing; back: it runs; MB8
+  and MB12 as §7.11.3; install failures 0.
+- **Tooltips:** set, updated and cleared on all four, both registries.
+- **Keyboard order:** the Mac's and Android's as above; the iPad keeps UIKit's order (0 moves, one diagnostic).
 
 #### 7.11.7 Performance and the shipping gate
 
