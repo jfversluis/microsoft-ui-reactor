@@ -569,6 +569,7 @@ public static partial class Fixtures
         try
         {
             SfSegmentedControl? seg = null;
+            var segSetup = "";
             var selectionEvents = new List<string>();
             SfTextInputLayout? direct = null, wrapped = null;
             CEntry? directEntry = null, wrappedEntry = null;
@@ -580,9 +581,33 @@ public static partial class Fixtures
                 Label("x2").AutomationId("x2-top"),
                 new ProtoNative(() =>
                 {
-                    seg = new SfSegmentedControl { ItemsSource = new List<SfSegmentItem> { new() { Text = "Light" }, new() { Text = "Dark" }, new() { Text = "System" } }, SelectedIndex = 0 };
-                    seg.SelectionChanged += (_, e) => selectionEvents.Add($"SelectionChanged({e.NewIndex}) inWrite {IopInWrite}");
-                    return seg;
+                    static List<SfSegmentItem> Items() => [new() { Text = "Light" }, new() { Text = "Dark" }, new() { Text = "System" }];
+                    var s = seg = new SfSegmentedControl();
+                    try
+                    {
+                        // As the ports' XAML does: the items and the selection set before the control has a parent.
+                        s.ItemsSource = Items();
+                        s.SelectedIndex = 0;
+                        segSetup = "set before parenting";
+                    }
+                    catch (Exception ex)
+                    {
+                        segSetup = $"setting ItemsSource before parenting threw {ex.GetType().Name} at {ex.StackTrace?.Split('\n').FirstOrDefault()?.Trim()}; ItemsSource now {(s.ItemsSource is null ? "null" : "set")}";
+                        try { s.ItemsSource = null; } catch (Exception clear) { segSetup += $"; clearing threw {clear.GetType().Name}"; }
+                        // Retried at the first of: a parent, a handler, Loaded; each logged.
+                        void Retry(string when)
+                        {
+                            if (s.ItemsSource is not null) return;
+                            try { s.ItemsSource = Items(); s.SelectedIndex = 0; segSetup += $"; at {when} (parent {(s.Parent is null ? "null" : "set")}, handler {(s.Handler is null ? "null" : "set")}): worked"; }
+                            catch (Exception again) { segSetup += $"; at {when} (parent {(s.Parent is null ? "null" : "set")}, handler {(s.Handler is null ? "null" : "set")}): threw {again.GetType().Name}"; try { s.ItemsSource = null; } catch { } }
+                        }
+                        s.ParentChanged += (_, _) => Retry("ParentChanged");
+                        s.HandlerChanged += (_, _) => Retry("HandlerChanged");
+                        s.Loaded += (_, _) => Retry("Loaded");
+                    }
+                    s.SelectionChanged += (_, e) => selectionEvents.Add($"SelectionChanged({e.NewIndex}) inWrite {IopInWrite} phase {IopPhase} handler {(s.Handler is null ? "null" : "set")} loaded {s.IsLoaded}");
+                    IopPhase = "created";
+                    return s;
                 }),
                 new ProtoNative(() => direct = new SfTextInputLayout { Hint = "direct", Content = directEntry = new CEntry() }),
                 new ProtoNative(() => wrapped = new SfTextInputLayout { Hint = "wrapped", Content = new CContentView { Content = wrappedEntry = new CEntry() } }),
@@ -593,8 +618,23 @@ public static partial class Fixtures
                     chart.Series.Add(series = new DoughnutSeries { ItemsSource = data, XBindingPath = nameof(IopSlice.Name), YBindingPath = nameof(IopSlice.Value) });
                     return chart;
                 })), IopRegistry(variant));
-            await Loaded<IView>(c, "x2-top");
+            IopPhase = "Show returned";
+            try
+            {
+                await c.WaitFor(() => c.TryFind<IView>(v => v.AutomationId == "x2-top") is { Handler.PlatformView: not null }, "'x2-top' to get a platform view", 15000);
+            }
+            catch (CheckFailedException)
+            {
+                var content = (c.Window.Page as ContentPage)?.Content;
+                log.Add($"not mounted after 15 s: page {c.Window.Page?.GetType().Name}, content {content?.GetType().Name} handler {(content?.Handler is null ? "null" : "set")}; " +
+                    $"tree [{IopTree(content as IVisualTreeElement, 0)}]; unhandled [{string.Join("; ", c.UnhandledErrors.Select(e => string.Join(" | ", e.ToString().Split('\n').Take(8).Select(l => l.Trim()))))}]; " +
+                    $"created: segmented {seg is not null}, layouts {direct is not null}/{wrapped is not null}, shimmer {shimmer is not null}, chart {chart is not null}; events [{string.Join(", ", selectionEvents)}]");
+                throw;
+            }
+            IopPhase = "loaded";
             await c.Settle(1200);
+            IopPhase = "settled";
+            log.Add($"segmented setup: {segSetup}");
             log.Add($"mounted: segmented {IopSize(seg)} handler {seg?.Handler?.GetType().Name}; layouts {IopSize(direct)} / {IopSize(wrapped)}; shimmer {IopSize(shimmer)}; chart {IopSize(chart)}; unhandled {c.UnhandledErrors.Count}");
             IopInWrite = true;
             seg!.SelectedIndex = 2;
@@ -617,7 +657,16 @@ public static partial class Fixtures
         }
     }
 
+    private static string IopTree(IVisualTreeElement? e, int depth)
+    {
+        if (e is null || depth > 4) return "";
+        var children = e.GetVisualChildren();
+        var self = $"{e.GetType().Name}{((e as IView)?.Handler is null ? "(no handler)" : "")}";
+        return children.Count == 0 ? self : $"{self}{{{string.Join(", ", children.Select(ch => IopTree(ch, depth + 1)))}}}";
+    }
+
     private static bool IopInWrite;
+    private static string IopPhase = "";
 
     internal sealed record IopSlice(string Name, double Value);
 

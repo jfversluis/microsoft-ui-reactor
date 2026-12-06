@@ -320,9 +320,13 @@ public static partial class Fixtures
             await c.WaitFor(() => probe.Handler is not null && sibling.Handler is not null, "the views to connect");
             await c.Settle(300);
             IopTake(events);
+            // The tree's own first label: a direct view on the direct registry. Is it disconnected with the page?
+            var top = c.Find<IView>(v => v.AutomationId == "n8-top");
+            var topHandler = top.Handler;
             c.Pages.Set(new ContentPage { Content = new CLabel { Text = "elsewhere" } });
             await c.Settle(1000);
-            log.Add($"replaced: events {IopTake(events)}; probe handler {LifeProbe.IdOf(probe.Handler)}, sibling handler {LifeProbe.IdOf(sibling.Handler)}, page handler {LifeProbe.IdOf(page.Handler)}");
+            log.Add($"replaced: events {IopTake(events)}; probe handler {LifeProbe.IdOf(probe.Handler)}, sibling handler {LifeProbe.IdOf(sibling.Handler)}, page handler {LifeProbe.IdOf(page.Handler)}; " +
+                $"the tree's label ({top.GetType().Name}) handler {(top.Handler is null ? "null" : ReferenceEquals(top.Handler, topHandler) ? "the same, still connected" : "another")}");
             c.Pages.Set(page);
             await c.Settle(1000);
             log.Add($"shown again: events {IopTake(events)}; probe handler {LifeProbe.IdOf(probe.Handler)}, sibling handler {LifeProbe.IdOf(sibling.Handler)}; sibling on screen {(sibling.Handler is null ? "no" : Platform.WindowFrame(sibling).ToString())}");
@@ -799,6 +803,12 @@ public static partial class Fixtures
             await Loaded<IView>(c, "s1-label");
             await c.Settle(300);
             log.Add(ServiceReader.Result);
+            // The view's provider read again here, after the view loaded (an effect may run before MAUI connects it).
+            var view = c.Find<IView>(v => v.AutomationId == "s1-label");
+            var sp = view.Handler?.MauiContext?.Services;
+            var windowSp = c.Window.Handler?.MauiContext?.Services;
+            log.Add($"after Loaded, the view's MauiContext {view.Handler?.MauiContext?.GetType().Name} Services ({sp?.GetType().Name}): scoped {sp?.GetService<InteropScoped>()?.Id}, " +
+                $"singleton {sp?.GetService<InteropSingleton>()?.Id}; same object as the window's {ReferenceEquals(sp, windowSp)}; the window's scoped {windowSp?.GetService<InteropScoped>()?.Id}");
             var unopened = new Window(new ContentPage());
             log.Add($"a Window before it is opened: Handler {(unopened.Handler is null ? "null" : "set")} (a root rendered in ReactorWindow's constructor has no MauiContext yet)");
             Check(ServiceReader.Result.Contains("singleton"), "the services instrument resolved");
