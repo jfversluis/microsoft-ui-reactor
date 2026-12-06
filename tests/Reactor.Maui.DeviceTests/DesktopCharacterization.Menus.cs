@@ -187,8 +187,8 @@ public static partial class Fixtures
                 await Run("prototype: each entry its own group, named in reverse order, Tab ×5", views, N(e1), 5, 0);
                 (views, e1, _, _) = await MauiPage(rtl: false);
                 foreach (var (_, v) in views.Take(4)) v.FocusGroupIdentifier = "reactor.one";
-                views[3].Item2.FocusGroupPriority = (nint)UIKit.UIFocusGroupPriority.CurrentlyFocused;
-                views[2].Item2.FocusGroupPriority = (nint)UIKit.UIFocusGroupPriority.Prioritized;
+                views[3].Item2.FocusGroupPriority = unchecked((nint)UIKit.UIFocusGroupPriority.CurrentlyFocused);
+                views[2].Item2.FocusGroupPriority = unchecked((nint)UIKit.UIFocusGroupPriority.Prioritized);
                 await Run("prototype: the entries one group, e4 then e3 prioritized, Tab ×5 from e1", views, N(e1), 5, 0);
             }
 

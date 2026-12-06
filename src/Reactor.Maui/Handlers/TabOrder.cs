@@ -67,6 +67,11 @@ internal static class TabOrder
     [ThreadStatic] private static Action<string>? t_diagnostic;
     [ThreadStatic] private static bool t_reported;
 
+    [ThreadStatic] private static int t_moves;
+
+    /// <summary>Test seam: KA3's moves posted on this thread (the iPad's 🟡 posts none).</summary>
+    internal static int MovesPosted { get => t_moves; set => t_moves = value; }
+
     /// <summary>Test seam: forward-link writes on this thread (KO6's minimal writes).</summary>
     internal static int Writes { get => t_writes; set => t_writes = value; }
 
@@ -328,6 +333,7 @@ internal static class TabOrder
         if (proposed is not null && port.EntryOf(order, proposed) is { } proposal && ReferenceEquals(proposal.Endpoint, target.Endpoint)) return true;
         var generation = ++order.MoveGeneration;
         order.Pending = true;
+        t_moves++;
         var origin = from;
         var aim = target;
         port.PostFocusMove(page, () =>

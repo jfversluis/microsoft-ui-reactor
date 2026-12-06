@@ -178,6 +178,16 @@ Conventions for contributors:
   dispatch (MAUI enumerates the recognizers while it raises the event). `PanGesture`, `PinchGesture`, `DragData`, `DragTargetArgs` and the configs share WinUI's full
   names: code using their common members compiles for either renderer, one renderer per compilation. These
   modifiers render a Controls view on the direct registry.
+  Context menus, the menu bar, tooltips, accelerators and the keyboard order under WinUI's names (spec 906 §7):
+  `.WithContextFlyout(MenuItems(MenuItem(…), MenuSeparator(), MenuSubItem(…)))` shows a context menu of Reactor's own
+  on Mac Catalyst, iOS and iPadOS (built from the records each time it opens, its items bound to the view that showed
+  them) and a popup on Android (MAUI's long press and a mouse's context click); `Page(…).MenuBar(Menu(…))` on Mac
+  Catalyst and iPadOS with item `KeyboardAccelerators` (MAUI's literal modifiers), Reactor's own native commands
+  verified at dispatch so a command kept from an older build runs nothing; `.ToolTip(text)` on both registries;
+  `.TabIndex(n)` and `.IsTabStop(false)` give a page WinUI's keyboard order on Android and Mac Catalyst (iPadOS keeps
+  UIKit's order, with a diagnostic). `UseReactorDirectViews()` registers the menu bar's item handler and the pages'
+  keyboard-order host. A file with `using static Factories` that names MAUI's `MenuItem` type now needs it qualified
+  (`Microsoft.Maui.Controls.MenuItem`), as for `Label`.
   Built with `Reactor.Maui.slnx` and tested in `.github/workflows/maui.yml`, including a
   device tier that runs on the real platform controls. Apart from the animation and input types' moves to
   the shared core (below), it doesn't change the WinUI packages.
@@ -617,6 +627,11 @@ Conventions for contributors:
   package targets now follows the restored package instead of a hardcoded version.
 
 ### Fixed
+
+- **MAUI renderer (spec 906 §7.4.8).** On iOS and iPadOS, a long press on a drag source that never became a drag
+  (released without movement, or taken by a context menu) left its drag open: the source stayed connected and refused
+  every later drag. Reactor now ends such a lift itself, from the source's own touch and, with a context menu, only when
+  UIKit was never asked about the drag and its location agrees.
 
 - `mur --create` also refuses the project name `Microsoft.UI.Reactor.Core`, the shared core's assembly, which
   would shadow it the same way as the other reserved names (issue #1664).

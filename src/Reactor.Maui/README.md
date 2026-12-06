@@ -1123,7 +1123,8 @@ Cart(order)
   on MAUI's leave and drop and its session's completion. On Apple a source waits for MAUI's own completion (UIKit is
   still using it when the window hears the end): if the platform never reports a drag's end, its source stays
   connected and refuses further drags, and a target whose visit's end is never reported stays held and refuses other
-  drags. A busy target stays held for a drag it refused until that drag's own end. A window gets its observer when a
+  drags (on iOS and iPadOS a long press that never becomes a drag — released without movement, or taken by a context
+  menu — is ended by Reactor itself, spec 906 §7.4.8). A busy target stays held for a drag it refused until that drag's own end. A window gets its observer when a
   Reactor drag source or drop target in it is set up, loaded, given a new handler, starts a drag or is visited: a
   plain-MAUI drag from a window that has none yet (a view moved there in one turn, keeping its loaded state and
   handler) installs it only when it reaches a Reactor target, and is heard ending only if it then crosses a plain area
@@ -1138,6 +1139,56 @@ their shared members compiles against either renderer; they are different types 
 that serves both renderers is built once for each (**one renderer per compilation**). WinUI's `Modifiers` and
 `UIOverride` on `DragTargetArgs`, and its other pointer events (`OnPointerCanceled`, `OnPointerCaptureLost`,
 `OnPointerWheelChanged`), have no MAUI counterpart.
+
+## Context menus, the menu bar, tooltips and the keyboard order
+
+WinUI's names (spec 906 §7):
+
+```csharp
+Page("Notes", content)
+    .MenuBar(
+        Menu("File",
+            MenuItem("New", newNote) with { KeyboardAccelerators = [Accelerator("N", KeyboardAcceleratorModifiers.Cmd)] },
+            MenuSeparator(),
+            MenuSubItem("Export", MenuItem("PDF", exportPdf), MenuItem("Text", exportText))),
+        Menu("Edit", MenuItem("Delete", delete) with { IsEnabled = selection is not null }));
+
+Card(note)
+    .WithContextFlyout(MenuItems(MenuItem("Duplicate", () => duplicate(note)), MenuItem("Delete", () => delete(note))))
+    .ToolTip(note.Title);
+
+Entry(title, setTitle).TabIndex(1);
+Entry(body, setBody).TabIndex(2);
+Button("Help", help).IsTabStop(false);
+```
+
+- **Context menus** (`.WithContextFlyout(MenuItems(...))`): on Mac Catalyst, iOS and iPadOS a context menu of Reactor's
+  own (a secondary click, or a long press), on both registries; on Android a popup on a long press and a mouse's context
+  click (a Controls view, since the long press is MAUI's recognizer, which also makes the view keyboard-focusable and
+  opens the menu on Enter when it has no tap). The menu is built from the records each time it opens; an item runs the
+  callback it was built with (WinUI runs the item's current one), and nothing once its view is removed or its cell
+  rebound. A view that is also a drag source shows the menu and lets UIKit lift a drag from it. Context menus show no
+  accelerators and no `IconSource` (an `Icon` file name only).
+- **The menu bar** (`Page(...).MenuBar(Menu(...))`): Mac Catalyst and iPadOS; inert on the iPhone and Android. Any change
+  rebuilds it from new objects (a change of callbacks only rebinds them); an item runs only while its build is current
+  and its page shown, so a command UIKit kept from an older build does nothing. Items are Reactor's own commands,
+  dispatched through a selector Reactor adds to the app delegate's class at start-up (nothing replaced); if it can't be
+  added, Reactor's menu-bar items aren't installed and a diagnostic says why. **Call `UseReactorDirectViews()`** on the
+  `MauiAppBuilder`: it registers the menu items' handler (and the pages' keyboard-order host). Enabling is per item
+  (WinUI's records have none for menus or sub-menus). On the Mac a change made while a menu is open waits until it
+  closes.
+- **Accelerators** (`KeyboardAccelerators`): MAUI's literal modifiers (`Ctrl` is ⌃ on Apple, `Cmd` ⌘); Apple platforms
+  use the first; a disabled item's accelerator does nothing. Avoid the system's own keys (⌘U is Underline): UIKit drops a
+  menu whose key it already uses.
+- **Tooltips** (`.ToolTip(text)`, `null` or `""` clears): shown by a hovering pointer and Android's long press; both
+  registries, no Controls view.
+- **The keyboard order** (`.TabIndex(n)`, `.IsTabStop(false)`): a page whose views declare either owns WinUI's order —
+  `TabIndex` ascending, unset after set, ties in tree order; excluded, hidden, disabled and exiting views left out — on
+  pages Reactor creates (`Page(...)`, `ReactorWindow`, `ReactorPage`). Android follows it with Tab and ⇧Tab (Reactor
+  writes the views' next-focus links while the page owns the order and restores them after); Mac Catalyst redirects
+  UIKit's Tab between text inputs, logically under RTL, and leaves a text view's own Tab alone. **iPadOS keeps UIKit's
+  order** (no focus system with Full Keyboard Access off, so UIKit doesn't ask about every Tab): a diagnostic says so.
+  Full Keyboard Access and VoiceOver haven't been verified.
 
 ## Hot reload
 

@@ -76,7 +76,7 @@ public sealed class ProbeMenuItemHandler : MenuFlyoutItemHandler
             if (accelerator.Modifiers.HasFlag(KeyboardAcceleratorModifiers.Ctrl)) flags |= UIKit.UIKeyModifierFlags.Control;
             if (accelerator.Modifiers.HasFlag(KeyboardAcceleratorModifiers.Shift)) flags |= UIKit.UIKeyModifierFlags.Shift;
             if (accelerator.Modifiers.HasFlag(KeyboardAcceleratorModifiers.Alt)) flags |= UIKit.UIKeyModifierFlags.Alternate;
-            command = UIKit.UIKeyCommand.Create(item.Text, null, selector, accelerator.Key.ToLowerInvariant(), flags, token);
+            command = UIKit.UIKeyCommand.Create(item.Text, null, selector, (accelerator.Key ?? "").ToLowerInvariant(), flags, token);
         }
         else command = UIKit.UICommand.Create(item.Text, null, selector, token);
         if (item.Disabled) command.Attributes = UIKit.UIMenuElementAttributes.Disabled;

@@ -11,9 +11,9 @@ public sealed class MenuBarTests : IDisposable
     {
         public string? Failure;
         public int Asks;
-        public bool Current = true;
+        public bool PageShown = true;
 
-        public override bool IsCurrentPage(Page page) => Current;
+        public override bool IsCurrentPage(Page page) => PageShown;
 
         public override bool EnsureMenuBarHost(Page page, out string reason)
         {
@@ -79,10 +79,10 @@ public sealed class MenuBarTests : IDisposable
         MenuBars.Dispatch(Item(page, 0, 0).Token);
         Assert.Equal(["A1", "A2"], runs);
         // Navigated away (the page retained, not current): nothing runs; back again, it does.
-        _port.Current = false;
+        _port.PageShown = false;
         MenuBars.Dispatch(Item(page, 0, 0).Token);
         Assert.Equal(["A1", "A2"], runs);
-        _port.Current = true;
+        _port.PageShown = true;
         // The page released (navigated away, unmounted): its build's tokens are gone synchronously.
         var current = Item(page, 0, 1).Token;
         host.Render(Label("gone"));

@@ -54,7 +54,7 @@ public static partial class Fixtures
             await c.Settle(600);
             log.Add($"registry {r}: {view.GetType().Name}; interactions {DesktopPlatform.Attached(view)}");
             Check(view is not DirectView || r == "direct", "the registry's own view");
-            var menuInteraction = () => ((UIKit.UIView)A11yPlatform.Outer(view)!).Interactions.OfType<UIKit.UIContextMenuInteraction>().FirstOrDefault();
+            var menuInteraction = () => (A11yPlatform.Outer(view) as UIKit.UIView)?.Interactions.OfType<UIKit.UIContextMenuInteraction>().FirstOrDefault();
             Check(menuInteraction() is not null, "Reactor's interaction is on the anchor (positive control)");
 
             async Task<string> Present()
@@ -73,7 +73,8 @@ public static partial class Fixtures
                 }
                 DesktopPlatform.HostHold(view, DeskCenter(view), 1500);
                 await c.Settle(2500);
-                return DeskPresentedMenus(c.Window);
+                // iOS 27's menu views have no telling class name: the rows are found by their labels (I16).
+                return string.Join(" | ", new[] { "Copy", "File", "Paste", "42" }.Where(t => PresentedMenuRow(t) is not null));
             }
             async Task<string> Perform(string title)
             {
@@ -536,11 +537,11 @@ public static partial class Fixtures
                     if (shadow && id == "e3") e = e.Shadow(new Microsoft.Maui.Controls.Shadow { Radius = 4, Opacity = 0.5f, Brush = Brush.Black });
                     return e;
                 }
-                // TabIndex reverses the reading order: e4 e3 e1 (e2 excluded); the editor keeps Tab.
+                // TabIndex reverses the reading order: e4 e3 e1 (e2 and the editor excluded, so the wrap is seen); the editor keeps Tab.
                 Element Tree(bool declared = true) => Page("order", VStack(10,
                     HStack(10, E("e1", declared ? 3 : null), showE2 ? E("e2", stop: !declared) : null),
                     HStack(10, E("e3", declared ? 2 : null), E("e4", declared ? 1 : null)),
-                    Editor("editor").AutomationId("ed").Height(50)).Padding(20).FlowDirection(rtl ? FlowDirection.RightToLeft : FlowDirection.LeftToRight));
+                    Editor("editor").AutomationId("ed").Height(50).IsTabStop(false)).Padding(20).FlowDirection(rtl ? FlowDirection.RightToLeft : FlowDirection.LeftToRight));
                 var named = new[] { "e1", "e2", "e3", "e4", "ed" };
                 c.Show(Tree());
                 await Loaded<IView>(c, "ed");
@@ -661,8 +662,9 @@ public static partial class Fixtures
             var focusSystem = UIKit.UIFocusSystem.Create(window) is not null;
             log.Add($"focus system: {focusSystem}");
             var plain = await Seq(declared: false);
+            TabOrder.MovesPosted = 0;
             var declaredSeq = await Seq(declared: true);
-            log.Add($"no declarations: {plain}; declared (TabIndex reversing): {declaredSeq}; diagnostics [{string.Join(" | ", diagnostics)}]");
+            log.Add($"no declarations: {plain}; declared (TabIndex reversing): {declaredSeq}; moves posted {TabOrder.MovesPosted}; diagnostics [{string.Join(" | ", diagnostics)}]");
             if (focusSystem)
             {
                 log.Add("a focus system is present (Full Keyboard Access on?): KA engages; recorded, not the 🟡 case");
@@ -670,8 +672,9 @@ public static partial class Fixtures
             else
             {
                 Check(diagnostics.Count == 1 && diagnostics[0].Contains("no focus system", StringComparison.Ordinal), "one diagnostic names the 🟡 (K-10)");
-                Check(declaredSeq == plain, "UIKit's order stands: the declared page moves as the plain one does");
-                Check(plain.Split(' ').Distinct().Count() > 1, "Tab moved at all (positive control)");
+                // The iPad's own Tab is inconsistent between runs (I19a): the oracle is Reactor's decisions, not the sequence.
+                Check(TabOrder.MovesPosted == 0, "Reactor made no redirect: UIKit's order stands");
+                Check(declaredSeq.Split(' ').Distinct().Count() > 1, "Tab moved at all (positive control)");
             }
             PendingManual("iPad: Full Keyboard Access on (a focus system: KA engages) and VoiceOver");
 #else
