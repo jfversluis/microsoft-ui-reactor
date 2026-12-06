@@ -1,14 +1,14 @@
 # Upstream sync 1 — microsoft/microsoft-ui-reactor `main` into the MAUI stack
 
-Date: 2026-12-05. Branch `maui/sync-upstream-01`, on top of the 4e-1 head `ef3440377`.
+Date: 2026-12-05 (final merge 2026-12-06). Branch `maui/sync-upstream-01`: upstream merged onto the 4e-1 head `ef3440377`, then the final 4e-1 head `d9f7ef0d3` merged in (§7.1).
 
 ## 1. Range and result
 
 | | |
 | --- | --- |
 | Upstream range | `14172dce0..7d7284f94` (2026-11-22 → 2026-12-04), 123 commits (118 first-parent) |
-| Fork side | `ef3440377` (the pushed `maui/phase-04e-desktop` head at the start) |
-| Commits on this branch | `fdb838ae3` merge · `99b64a8ef` reserve the core's assembly name · `8decf516d` core tests for the ported fixes · `48cf26d60` spec renumbering · `9735b4360` API reference for the core's bases · `c203ba874` CHANGELOG · this report |
+| Fork side | `ef3440377` (the pushed `maui/phase-04e-desktop` head at the start); the final 4e-1 head `d9f7ef0d3` merged in `2ed3fc46b` |
+| Commits on this branch | `fdb838ae3` merge · `99b64a8ef` reserve the core's assembly name · `8decf516d` core tests for the ported fixes · `48cf26d60` spec renumbering 067–072 · `9735b4360` API reference for the core's bases · `c203ba874` CHANGELOG · `4cf64a5e4` report · `a8e5a783f` spec 065 → 900 · `2158f3868` reference review fix · `87024f45e` gallery-lint references · `8bebf020f` reviewer manifest · `2ed3fc46b` final 4e-1 merge · this update |
 | Textual conflicts | 16 files (as the trial merge predicted) |
 | Semantic conflicts | 5: the assembly rename (core InternalsVisibleTo), upstream's reference generator vs. the extracted surface, the shipped-name reservation, upstream's gallery-lint reference set and reviewer-manifest coverage (both found by Windows CI) |
 | Upstream changes lost | none found (§3) |
@@ -307,6 +307,30 @@ are covered by the 4e-1 gates, which the sync doesn't touch: the sync's only MAU
 | `REACTOR_SHIP_PUBLISH=1` csharp android (trimmed) | 16 / 0, 0 IL warnings | 16 / 0, 0 IL warnings |
 
 
+### 7.1 After the final 4e-1 merge (`2ed3fc46b`)
+
+`d9f7ef0d3` (PR #25 approved; DragSessions, Interaction, InteractionPort, the Apple window drop observer, the core's
+`DragOperations`/`GestureTypes`, `maui.yml`'s 2700 s device timeout and 75 min job) merged with two conflicts,
+`docs/specs/906-maui-desktop-interaction.md` and `src/Reactor.Maui/Handlers/Interaction.cs`. This branch had changed
+both only by renumbering, so the 4e side was taken and its incoming references renumbered by origin
+("spec 068–072" → 902–906, "spec 065" → 900). No old fork number remains outside this report and 901's note, and no
+upstream line was touched. `maui.yml` keeps 4e's timeouts.
+
+| Check | impl-4e at `d9f7ef0d3` | This branch at `2ed3fc46b` |
+| --- | --- | --- |
+| `dotnet build Reactor.Maui.slnx --no-restore -c Release` | 0 / 0 | 0 warnings, 0 errors |
+| Engine / headless / neutral core tests | 80 / 2222 / — | 80/80 / 2222/2222 / 36/36 |
+| Shipping gate: pack, headless | ok, 8 checks | ok, 8 checks, 0 failures |
+| Shipping gate: `REACTOR_SHIP_PUBLISH=1` csharp maccatalyst (NativeAOT) | — | 16 checks, 0 failures, 0 IL warnings |
+| `Interaction_` Mac Catalyst | 5 / 12 / 0 | 5 passed / 12 skipped / 0 failed |
+| `Interaction_` Android | 15 / 1 / 1 → Matrix 10/10 after its oracle fix | 16 / 1 / 0 |
+| `Interaction_` iPad (host gesture driver) | 16 / 1 / 0 | 16 / 1 / 0 |
+| `Interaction_` iPhone (host gesture driver) | 16 / 1 / 0 | 16 / 1 / 0 |
+| Full Android suite | 336 / 27 / 0 | 336 / 27 / 0 |
+
+Each device run was started only after `pgrep -fl run.sh` showed the device free. The iOS host gesture driver ran
+against an Appium server started for these runs and stopped after them.
+
 ## 8. Deferred to Windows CI (fork CI on push)
 
 - The full `Reactor.slnx` Release build. On the Mac, only type-checks ran (XAML pages stubbed), and these projects could not
@@ -322,15 +346,8 @@ are covered by the 4e-1 gates, which the sync doesn't touch: the sync's only MAU
 
 ## 9. Open risks and decisions
 
-1. **The final 4e-1 head is not in this sync yet.**
-   - On instruction, this branch is not merged with the final 4e-1 head while impl-4e's last fix round is still
-     running. The pushed `fork/maui/phase-04e-desktop` was `2255ce33b` (13 commits past `ef3440377`) when last checked.
-   - A trial merge of `2255ce33b` was done and aborted. It conflicts only in `docs/specs/906-maui-desktop-interaction.md`
-     and `src/Reactor.Maui/Handlers/Interaction.cs`. This branch changed those two files only by renumbering, so the
-     resolution is: take the 4e side, then renumber the 4e lines by origin. That rewrote 51 "spec 072" lines, and no
-     old fork number remained.
-   - To do after the final merge: the MAUI Release build, headless, engine and shipping-gate runs, and any device suite
-     whose MAUI code changed.
+1. **The final 4e-1 head is merged** (`2ed3fc46b`, §7.1). The 4e-1 device and shipping results above are this branch's
+   own runs at that head. Windows CI covers the rest on the next push.
 2. **Spec 065** was renumbered to 900 on the orchestrator's decision (§4), so no fork spec number can collide with
    upstream's sequence.
 3. **Reference generator change** (`9735b4360`). This is fork code in upstream's tool. It holds as long as upstream's
@@ -350,7 +367,7 @@ are covered by the 4e-1 gates, which the sync doesn't touch: the sync's only MAU
   the next free 9xx number.
 - **Renumbering a later merge of fork branches.** Fork branches cut before this sync still say "spec 065" and
   "spec 067–072". After merging one, rewrite the lines that came from the fork side, by origin, against upstream
-  `main`, and keep the 901 note. One case is still pending: the final 4e-1 merge (§9).
+  `main`, and keep the 901 note. The final 4e-1 merge (§7.1) used this procedure.
 - **NuGet without api.nuget.org.** During this session api.nuget.org refused connections, while www.nuget.org worked.
   The workaround:
   - Fetch the missing `.nupkg` files from `https://www.nuget.org/api/v2/package/<id>/<version>` into a local folder
