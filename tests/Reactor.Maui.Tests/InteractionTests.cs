@@ -1685,6 +1685,73 @@ public sealed class InteractionTests : IDisposable
     }
 
     [Fact]
+    public void ARefusedDragReEnteringBeforeItsHoldsCleanup_GetsAFreshHold_ThatLastsUntilItsNextExit()
+    {
+        // Final review: Over(A), Over(B), Leave(B), Over(B) before the queued cleanup runs. The exit retires that hold
+        // now; the cleanup releases that instance only, so B's re-entry holds the target again.
+        var show = true;
+        Element Tree() => VStack(Label("a").OnDragStart(() => new Card("A")), Label("b").OnDragStart(() => new Card("B")),
+            show ? Label("t").OnDrop(_ => { }) : null);
+        var host = Controls().Render(Tree());
+        var stack = (VerticalStackLayout)host.RootView!;
+        var (a, b, target) = ((MauiLabel)stack[0], (MauiLabel)stack[1], (MauiLabel)stack[2]);
+        var handler = new StubViewHandler();
+        target.Handler = handler;
+        var startA = Start(a);
+        var startB = Start(b);
+        var drop = One<DropGestureRecognizer>(target);
+        drop.SendDragOver(new DragEventArgs(startA.Data));
+        drop.SendDragOver(new DragEventArgs(startB.Data));
+        drop.SendDragLeave(new DragEventArgs(startB.Data));
+        drop.SendDragOver(new DragEventArgs(startB.Data)); // back over before the cleanup ran
+        host.Scheduler.Drain();
+        Assert.Equal(2, DragSessions.LeaseOf(target)?.Count); // A's visit and B's fresh hold
+        Assert.Single(Interaction.StateOf(target)!.Holds!);
+
+        drop.SendDragLeave(new DragEventArgs(startA.Data));
+        host.Scheduler.Drain();
+        show = false;
+        host.Render(Tree());
+        host.Scheduler.Drain();
+        Assert.Same(target, handler.VirtualView); // B hovers again: still held
+        Assert.Equal(HandlerDisconnectPolicy.Manual, HandlerProperties.GetDisconnectPolicy(target));
+        drop.SendDragLeave(new DragEventArgs(startB.Data));
+        host.Scheduler.Drain();
+        Assert.Null(handler.VirtualView);
+        Assert.Null(DragSessions.LeaseOf(target));
+    }
+
+    [Fact]
+    public void AVisitReEnteringBeforeItsReleaseRuns_IsHeldAgain_UntilItsNextExit()
+    {
+        // The same pattern for a visit: Leave(A), Over(A) before the deferred release; the release lets go of the ended
+        // visit's own hold, not the new visit's.
+        var show = true;
+        Element Tree() => VStack(Label("a").OnDragStart(() => new Card("A")), show ? Label("t").OnDrop(_ => { }) : null);
+        var host = Controls().Render(Tree());
+        var stack = (VerticalStackLayout)host.RootView!;
+        var (a, target) = ((MauiLabel)stack[0], (MauiLabel)stack[1]);
+        var handler = new StubViewHandler();
+        target.Handler = handler;
+        var startA = Start(a);
+        var drop = One<DropGestureRecognizer>(target);
+        drop.SendDragOver(new DragEventArgs(startA.Data));
+        drop.SendDragLeave(new DragEventArgs(startA.Data));
+        drop.SendDragOver(new DragEventArgs(startA.Data));
+        host.Scheduler.Drain();
+        Assert.NotNull(Interaction.StateOf(target)!.Visit);
+        Assert.Equal(1, DragSessions.LeaseOf(target)?.Count);
+        show = false;
+        host.Render(Tree());
+        host.Scheduler.Drain();
+        Assert.Same(target, handler.VirtualView);
+        drop.SendDragLeave(new DragEventArgs(startA.Data));
+        host.Scheduler.Drain();
+        Assert.Null(handler.VirtualView);
+        Assert.Null(DragSessions.LeaseOf(target));
+    }
+
+    [Fact]
     public void ANativeIdentity_MatchesOnlyItsOwnObject_NotAnotherAtTheSameHandle_AndIsDroppedAtTheTerminal()
     {
         // S2: identities hold the native object and compare by it, never by the handle (which the platform reuses once

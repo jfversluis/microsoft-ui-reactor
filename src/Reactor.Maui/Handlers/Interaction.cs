@@ -131,6 +131,8 @@ internal static class Interaction
         public required View Target;
         public object? NativeKey;
         public IDisposable? EndObserver;
+        /// <summary>This hold's lease was let go (once, whichever end came first).</summary>
+        public bool Released;
     }
 
     internal sealed class DropVisit

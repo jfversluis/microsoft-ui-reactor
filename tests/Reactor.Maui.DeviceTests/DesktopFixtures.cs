@@ -1104,6 +1104,17 @@ public static partial class Fixtures
                 else DesktopPlatform.HostTap(view, at);
                 await c.Settle(1200);
             }
+            // A tap that must land (a positive control): one that reached nothing is the driver's (a late or lost
+            // touch), retried with its reason logged, never an assertion retried.
+            async Task TapUntil(IView view, Func<Point> at, Func<bool> landed, string what)
+            {
+                for (var attempt = 1; ; attempt++)
+                {
+                    await Tap(view, at());
+                    if (landed() || attempt == 3) return;
+                    log.Add($"RETRY {what}: the host's tap {attempt} reached nothing (the driver's)");
+                }
+            }
 
             // 1. Inherited disabled through a mixed bridge: a disabled direct layout, a Controls child with pointer, pan and a drag source.
             var enabled = false;
@@ -1134,7 +1145,7 @@ public static partial class Fixtures
             c.Render(Disabled());
             await c.Drain();
             await c.Settle(500);
-            await Tap(child, DesktopPlatform.Frame(child).Center);
+            await TapUntil(child, () => DesktopPlatform.Frame(child).Center, () => events.Contains("child pressed"), "re-enabled");
             log.Add($"re-enabled: a tap → [{string.Join(", ", events)}]");
             Check(events.Contains("child pressed"), "re-enabled, the same input works (positive control)");
             if (!mac)
@@ -1205,22 +1216,37 @@ public static partial class Fixtures
             Check(again is View { GestureRecognizers.Count: > 0 } && !ReferenceEquals(again, direct), "the new Controls native has the pointer recognizer");
             Check(events.Contains("swap pressed"), "real input on the new native reaches the element");
 
-            // 4. Animated transforms: a real tap at the presented centre mid-tween reports the view-local centre.
+            // 4. Animated transforms: a real tap mid-tween reports the view-local point under it. The oracle is the tap's
+            // window point mapped through the presented frame sampled in the handler, at the instant the press is
+            // delivered, so the tween's progress between the driver reading the frame and the touch landing doesn't
+            // matter; the element is a 200 × 100 view, so the frame's size is its scale.
             events.Clear();
             Point? at = null;
+            Rect? delivered = null;
+            var transform = "";
             c.Unmount(keepWindowPage: true);
             c.Show(VStack(Label("tween").AutomationId("ixtween").Width(200).Height(100).BackgroundColor(MColors.LightBlue)
-                .OnPointerPressed((s, e) => { at = IxAt(e, s); events.Add("tween pressed"); })).Padding(40), MauiHandlers.CreateRegistry());
+                .OnPointerPressed((s, e) =>
+                {
+                    at = IxAt(e, s);
+                    var v = (View)s!;
+                    delivered = DesktopPlatform.Frame(v);
+                    transform = $"translation {v.TranslationX:0.#},{v.TranslationY:0.#} scale {v.Scale:0.###}";
+                    events.Add("tween pressed");
+                })).Padding(40), MauiHandlers.CreateRegistry());
             var tween = (View)await Loaded<IView>(c, "ixtween");
             await c.Settle(400);
-            // Slow enough that the driver's latency between reading the presented frame and its tap landing (about 0.2 s
-            // under load) moves the view by well under the tolerance.
             var animation = Task.WhenAll(tween.TranslateToAsync(80, 40, 7500), tween.ScaleToAsync(1.5, 7500));
             await Task.Delay(2700);
-            await Tap(tween, DesktopPlatform.Frame(tween).Center);
+            var tapAt = default(Point);
+            await TapUntil(tween, () => tapAt = DesktopPlatform.Frame(tween).Center, () => events.Contains("tween pressed"), "mid-tween");
             await animation;
-            log.Add($"mid-tween tap at the presented centre → {(at is { } a ? IxP(a) : "none")}");
-            IxNear(new Point(100, 50), at, "the view-local centre of a translated and scaled view", 3);
+            Check(delivered is { } d0 && d0.Width > 200 * 1.05, $"the press was delivered on a transformed view, so the oracle discriminates ({transform})");
+            var f = delivered!.Value;
+            var expected = new Point((tapAt.X - f.X) * 200 / f.Width, (tapAt.Y - f.Y) * 100 / f.Height);
+            log.Add($"mid-tween tap at {IxP(tapAt)}: delivered on {transform}, presented {IxP(f.Location)} {f.Width:0.#}×{f.Height:0.#}; "
+                + $"reported {(at is { } a ? IxP(a) : "none")}, the point under the tap {IxP(expected)}");
+            IxNear(expected, at, "the view-local point under a tap on a translated and scaled view", 3);
 
             // 5. Ghosts: input on an exiting view's presented frame raises nothing.
             events.Clear();

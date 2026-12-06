@@ -511,19 +511,24 @@ internal static class DragSessions
         hold.EndObserver = port.ObserveVisitEnd(view, e, () => ReleaseHold(state, h => ReferenceEquals(h, hold)));
     }
 
-    /// <summary>Releases the matching holds after the running dispatch (the platform is still calling MAUI's delegate).</summary>
+    /// <summary>
+    /// Ends the matching holds: retired now (out of the target's lookup, so the same drag re-entering before the cleanup
+    /// runs gets a fresh hold), their leases let go after the running dispatch (the platform is still calling MAUI's
+    /// delegate). The cleanup names the retired instances, never whatever the lookup holds by then.
+    /// </summary>
     private static void ReleaseHold(Interaction.State state, Func<Interaction.DropHold, bool> match)
     {
-        if (state.Holds is not { Count: > 0 } holds) return;
-        var any = false;
-        foreach (var hold in holds) any |= match(hold);
-        if (any) state.Node.Root.Post(() => ReleaseHoldNow(state, match));
+        var retired = Retire(state, match);
+        if (retired is not null) state.Node.Root.Post(() => Cleanup(retired));
     }
 
-    /// <summary>Removes the matching holds and lets go of their leases; a hold already released matches nothing.</summary>
-    private static void ReleaseHoldNow(Interaction.State state, Func<Interaction.DropHold, bool> match)
+    /// <summary>The terminal's release (already posted past the dispatch): retired and let go now.</summary>
+    private static void ReleaseHoldNow(Interaction.State state, Func<Interaction.DropHold, bool> match) => Cleanup(Retire(state, match));
+
+    private static List<Interaction.DropHold>? Retire(Interaction.State state, Func<Interaction.DropHold, bool> match)
     {
-        if (state.Holds is not { } holds) return;
+        if (state.Holds is not { Count: > 0 } holds) return null;
+        List<Interaction.DropHold>? retired = null;
         for (var i = holds.Count - 1; i >= 0; i--)
         {
             var hold = holds[i];
@@ -531,6 +536,19 @@ internal static class DragSessions
             holds.RemoveAt(i);
             hold.EndObserver?.Dispose();
             hold.Session?.HeldAt.Remove(state);
+            (retired ??= []).Add(hold);
+        }
+        return retired;
+    }
+
+    /// <summary>Lets go of each retired hold's lease, once per hold.</summary>
+    private static void Cleanup(List<Interaction.DropHold>? retired)
+    {
+        if (retired is null) return;
+        foreach (var hold in retired)
+        {
+            if (hold.Released) continue;
+            hold.Released = true;
             ReleaseLease(hold.Target);
         }
     }
