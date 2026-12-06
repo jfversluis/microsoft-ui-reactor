@@ -43,6 +43,8 @@ internal static class TabOrder
         public Page Page { get; } = page;
         public bool Owned;
         public bool Dirty = true;
+        /// <summary>KA2: the host's verdict at the last recompute (outside any focus update).</summary>
+        public bool Hosted;
         public long Version;
         /// <summary>The order: included views by <c>TabIndex</c>, then tree order.</summary>
         public List<Entry> Candidates = [];
@@ -199,11 +201,12 @@ internal static class TabOrder
             return;
         }
         Watch(order, watched, port);
+        order.Hosted = port.TabOrderHosted(order.Page, out var reason);
         if (!order.Owned)
         {
             order.Owned = true;
             (t_owned ??= []).Add(order);
-            if (!port.TabOrderHosted(order.Page, out var reason) && !t_reported)
+            if (!order.Hosted && reason.Length > 0 && !t_reported)
             {
                 // KA2, K-10: a page the host can't serve keeps the platform's order (🟡), said once per app run.
                 t_reported = true;
@@ -379,10 +382,12 @@ internal static class TabOrder
         // 2. A pending move answers this keystroke: UIKit's re-asks and its First/Last retry are refused, nothing posted.
         if (order.Pending) return false;
         var port = InteractionPort.Current;
-        var hosted = port.TabOrderHosted(page, out var reason);
-        t_hostChecks?.Add(hosted ? "hosted" : reason);
-        if (!hosted) return true;
         if (order.Dirty) Recompute(order);
+        // K-10: where the ask's own verdict can't be trusted (iOS: the Tab's transient focus system), the recompute's
+        // decides too, so an iPad without Full Keyboard Access keeps UIKit's order.
+        var hosted = port.TabOrderHosted(page, out var reason) && (port.HostVerdictReliableInAsk || order.Hosted);
+        t_hostChecks?.Add(hosted ? "hosted" : reason.Length > 0 ? reason : "not hosted at the last recompute");
+        if (!hosted) return true;
         // 3. A Tab from this page only: Next/Previous, or First/Last (UIKit's wrap); anything else passes.
         var direction = (heading & FocusHeading.Next) != 0 || (heading & FocusHeading.First) != 0 ? 1
             : (heading & FocusHeading.Previous) != 0 || (heading & FocusHeading.Last) != 0 ? -1 : 0;

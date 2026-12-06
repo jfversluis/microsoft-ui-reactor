@@ -357,6 +357,26 @@ public sealed class TabOrderTests : IDisposable
     }
 
     [Fact]
+    public void OniOS_AHostThatOnlyAppearsDuringTheAsk_DecidesNothing_WhileOneThatWasThereAtTheRecomputeDoes()
+    {
+        // The iPad without Full Keyboard Access: no focus system at the recompute, a transient one during the Tab's update.
+        _port.AskReliable = false;
+        _port.Hosted = false;
+        var diagnostics = new List<string>();
+        TabOrder.Diagnostic = diagnostics.Add;
+        var (host, page) = ApplePage(E("a").TabIndex(2), E("b").TabIndex(1), E("c").TabIndex(3));
+        _port.Hosted = true;
+        Assert.True(TabOrder.ShouldUpdateFocus(page, FocusHeading.Next, Native(page, "b"), Native(page, "c")));
+        Assert.Empty(_port.FocusMoves);
+        Assert.Single(diagnostics);
+        // Positive control: hosted at a recompute too (Full Keyboard Access on), the same ask is decided (refused, moved).
+        host.Render(Page("p", VStack(E("a").TabIndex(2), E("b").TabIndex(1), E("c").TabIndex(4))));
+        host.Scheduler.Drain();
+        Assert.False(TabOrder.ShouldUpdateFocus(page, FocusHeading.Next, Native(page, "b"), Native(page, "c")));
+        Assert.Single(_port.FocusMoves);
+    }
+
+    [Fact]
     public void WithoutAHost_ThePlatformsOrderStands_AndOneDiagnosticSaysSo()
     {
         _port.Hosted = false;

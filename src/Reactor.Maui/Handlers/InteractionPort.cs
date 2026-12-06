@@ -163,12 +163,21 @@ internal class InteractionPort
     /// <summary>KO2: moves focus to the endpoint.</summary>
     public virtual bool RequestFocus(object endpoint) => false;
 
-    /// <summary>KA2: whether the page's host can serve an order (Reactor's page handler; Apple: a focus system), else why not.</summary>
+    /// <summary>
+    /// KA2: whether the page's host can serve an order (Reactor's page handler; Apple: a focus system), else why not (an
+    /// empty reason: not yet known, nothing to report).
+    /// </summary>
     public virtual bool TabOrderHosted(Page page, out string reason)
     {
         reason = "this platform has no keyboard order";
         return false;
     }
+
+    /// <summary>
+    /// KA2: whether <see cref="TabOrderHosted"/> can be trusted inside a focus update. iOS and iPadOS: no; a Tab creates a
+    /// transient focus system for its own update, so a window without one outside the ask still reads as having one.
+    /// </summary>
+    public virtual bool HostVerdictReliableInAsk => true;
 
     /// <summary>KA3: the page's entry a focus item belongs to (Apple walks up from the item to an endpoint).</summary>
     public virtual TabOrder.Entry? EntryOf(TabOrder.PageOrder order, object item) =>
@@ -548,7 +557,7 @@ internal class InteractionPort
             // K-10: without a focus system (iPadOS with Full Keyboard Access off) UIKit skips the ask for some Tabs (I19a).
             if ((page.Handler.PlatformView as UIKit.UIView)?.Window is not { } window)
             {
-                reason = "the page isn't in a window";
+                reason = ""; // not yet in a window: unknown, decided at a later recompute
                 return false;
             }
             if (UIKit.UIFocusSystem.Create(window) is null)
@@ -559,6 +568,10 @@ internal class InteractionPort
             return true;
         }
 
+#if !MACCATALYST
+        public override bool HostVerdictReliableInAsk => false;
+
+#endif
         public override TabOrder.Entry? EntryOf(TabOrder.PageOrder order, object item)
         {
             for (var view = item as UIKit.UIView; view is not null; view = view.Superview)
