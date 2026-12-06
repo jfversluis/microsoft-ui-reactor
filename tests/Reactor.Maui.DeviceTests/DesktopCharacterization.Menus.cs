@@ -664,14 +664,15 @@ public static partial class Fixtures
         public List<string> Shown = [];
         public string? Name;
         public Func<string>? OnWillEnd;
+        public Func<string>? Stamp;
 
         [Foundation.Export("contextMenuInteraction:willDisplayMenuForConfiguration:animator:")]
         public void WillDisplay(UIKit.UIContextMenuInteraction interaction, UIKit.UIContextMenuConfiguration configuration, UIKit.IUIContextMenuInteractionAnimating? animator)
-            { Shown.Add("shown"); if (Name is not null) events.Add($"{Name} menu willDisplay"); }
+            { Shown.Add("shown"); if (Name is not null) events.Add($"{Name} menu willDisplay{Stamp?.Invoke()}"); }
 
         [Foundation.Export("contextMenuInteraction:willEndForConfiguration:animator:")]
         public void WillEnd(UIKit.UIContextMenuInteraction interaction, UIKit.UIContextMenuConfiguration configuration, UIKit.IUIContextMenuInteractionAnimating? animator)
-            { Shown.Add("ended"); if (Name is not null) events.Add($"{Name} menu willEnd{OnWillEnd?.Invoke()}"); animator?.AddCompletion(() => { if (Name is not null) events.Add($"{Name} menu ended (animation done)"); }); }
+            { Shown.Add("ended"); if (Name is not null) events.Add($"{Name} menu willEnd{OnWillEnd?.Invoke()}{Stamp?.Invoke()}"); animator?.AddCompletion(() => { if (Name is not null) events.Add($"{Name} menu ended (animation done){Stamp?.Invoke()}"); }); }
 
         public List<(string Title, string[]? Sub)> Records = [];
         public UIKit.UIMenu? LastMenu;
@@ -681,7 +682,7 @@ public static partial class Fixtures
         public UIKit.UIContextMenuConfiguration? GetConfigurationForMenu(UIKit.UIContextMenuInteraction interaction, CoreGraphics.CGPoint location)
         {
             Builds++;
-            if (Name is not null) events.Add($"{Name} menu configuration asked");
+            if (Name is not null) events.Add($"{Name} menu configuration asked{Stamp?.Invoke()}");
             var built = Epoch;
             UIKit.UIMenuElement Action(string title) => UIKit.UIAction.Create(title, null, null, _ => events.Add(built == Epoch ? $"action {title}" : $"stale action {title} (epoch {built}, now {Epoch})"));
             var children = Records.Select(r => r.Sub is { } sub

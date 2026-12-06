@@ -100,6 +100,23 @@ internal sealed class RecordingInteractionPort : InteractionPort
     public DataPackage? ForeignPackage;
     public override bool IsForeignDrag(DragEventArgs e) => e.Data is null || ReferenceEquals(e.Data, ForeignPackage);
 
+    /// <summary>DL1: each drag source's touch watch (Apple's), by view; disposed ones are removed.</summary>
+    public Dictionary<View, Action<TouchPhase>> TouchWatches { get; } = new(ReferenceEqualityComparer.Instance);
+    public bool WatchesTouches;
+    public override bool WatchesSourceTouches => WatchesTouches;
+
+    public override IDisposable? WatchSourceTouches(View source, Action<TouchPhase> phase)
+    {
+        if (!WatchesTouches) return null;
+        TouchWatches[source] = phase;
+        return new Disposer(() => TouchWatches.Remove(source));
+    }
+
+    /// <summary>DL5: what the native session's location reads, per native key (missing: unread).</summary>
+    public Dictionary<object, bool> LocationIsZero { get; } = [];
+    public override bool? DragLocationIsZero(View source, object? nativeKey) =>
+        nativeKey is not null && LocationIsZero.TryGetValue(nativeKey, out var zero) ? zero : null;
+
     public List<(View Target, Action Ended, bool Disposed)> VisitEnds { get; } = [];
 
     public override IDisposable? ObserveVisitEnd(View target, DragEventArgs e, Action ended)

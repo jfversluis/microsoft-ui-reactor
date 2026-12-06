@@ -298,3 +298,32 @@ Final verdict: both families approve `d9f7ef0d`.
   - Android's `ACTION_DRAG_ENDED` reaching only attached views;
   - a public pinch scale that is the fingers' own.
 - **Next:** 4e-2.
+
+## Addendum (4e-2): a lift that never becomes a drag (spec 906 §7.4.8, DL)
+
+**Found after the gate**, by 4e-2's characterization (spec 906 §7.1, I21) and fixed in 4e-2's PR.
+
+- **The defect (iOS and iPadOS).** MAUI raises `DragStarting` at the lift (`itemsForBeginningSession`). When the lift is
+  cancelled — the finger released without movement, or a context menu takes the touch — UIKit calls neither
+  `willEndWithOperation` nor `didEndWithOperation`, so MAUI never raises `DropCompleted`. 4e-1's session and the source's
+  lease stayed (the inactivity diagnostic reported it and released nothing), and S1 then refused every later drag of that
+  source: a long press on any Reactor drag source disabled its dragging. Android was unaffected (its drag ends at the
+  release). The window observer (V4) never saw such a session.
+- **The decision (E-1, option (b) hardened; not a runtime technique on MAUI's delegate).**
+  - **DL1:** a passive recognizer of Reactor's on each Apple drag source (cancels and delays nothing) reports its touches;
+    a live session whose starting touch **ended** (not cancelled) before any end never began, and is latched as
+    cancelled through the normal, posted terminal.
+  - **DL2:** positive evidence wins: the window observer's every `canHandleSession:` ask (accepted or declined) and every
+    Reactor target's callback latch "began" for that native session, for good; a session seen begun is never released
+    by DL1 or DL3.
+  - **DL0 (step 0), measured first:** I22 on the iPad and iPhone dragged plain, menu-preview and nested sources to a
+    Reactor target, a plain-MAUI target, an Entry and a plain area, five times each: every genuine drag was asked about
+    (iPad 40 of 40; iPhone every drag that began), and every menu-preview drag 10–17 ms after the menu's `willEnd` and
+    ≈940 ms before its end animation finished (iPad 10 of 10; the iPhone's menu keeps the touch, so no preview drag
+    begins there). The asks are reliable, so DL3 is built.
+  - **DL3:** with a Reactor context menu on the source, at the menu's end animation a session that started during that
+    presentation is released only if it was never asked about **and** its native session's location reads (0, 0)
+    (DL5: undocumented, corroboration only); **DL4:** disagreement keeps the lease, logs and counts.
+- **Tests:** `DragLiftTests` (9, headless); mutants DL1-a…e, DL-a, DL-a2, DL-b, DL2-t, DL2-k, DL0, DL3-p and DL4, all
+  killed (spec 906 §7.11); the device fixture `DragLift_Apple` (iPhone, iPad) with 4e-2's context menus.
+- **Spec references** in this report already use the renumbered specs (902, 905, 906) after the upstream sync.

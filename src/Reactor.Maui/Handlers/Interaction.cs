@@ -13,7 +13,7 @@ namespace Microsoft.UI.Reactor.Maui.Handlers;
 /// </summary>
 internal readonly record struct InteractionOwner(Node Node, long Rebinds, object? Handler, object? Container, object? Platform)
 {
-    public static InteractionOwner? Of(Node node, View view)
+    public static InteractionOwner? Of(Node node, IView view)
     {
         if (node.Unmounted || node.Exiting || !ReferenceEquals(node.Native, view)) return null;
         long rebinds = 0;
@@ -55,6 +55,9 @@ internal static class Interaction
         public PinchGestureRecognizer? Pinch;
         public DragGestureRecognizer? Drag;
         public bool DragRemovalDeferred;
+
+        /// <summary>DL's state (spec 906 §7.4.8), only on a drag source that has a touch watch or a context menu.</summary>
+        public LiftState? Lift;
         /// <summary>The source's open drags (more than one where the platform allows simultaneous drags).</summary>
         public List<DragSession>? DragSessions;
         public DropGestureRecognizer? Drop;
@@ -86,6 +89,20 @@ internal static class Interaction
         /// <summary>The tap the record belongs to: a tap replaced in one render hands it on, and only its own removal restores.</summary>
         public TapGestureRecognizer? FocusableFor;
         public IDisposable? FocusableWatch;
+    }
+
+    /// <summary>
+    /// DL1: the drag source's own touches, watched passively on Apple (a session whose starting touch ended, not cancelled,
+    /// before any end never began); the watch is the drag source's, retired with its recognizer. DL3: the source's Reactor
+    /// context menu while presenting (from its configuration to its end's animation).
+    /// </summary>
+    internal sealed class LiftState
+    {
+        public IDisposable? TouchWatch;
+        public bool TouchDown;
+        public long TouchGeneration;
+        public bool MenuPresenting;
+        public long MenuPresentation;
     }
 
     internal sealed class PinchSession
@@ -278,6 +295,7 @@ internal static class Interaction
                 drag.DropCompleted += static (s, e) => DragSessions.OnDropCompleted(ViewOf(s), e);
                 state.Drag = drag;
                 AddRecognizer(node, view, drag);
+                if (port.WatchesSourceTouches && state.Lift?.TouchWatch is null) WatchTouches(port, view, state);
             }
         }
         else if (state.Drag is not null)
@@ -287,6 +305,7 @@ internal static class Interaction
             {
                 RemoveRecognizer(node, view, state.Drag);
                 state.Drag = null;
+                RetireTouchWatch(state);
             }
         }
 
@@ -317,6 +336,23 @@ internal static class Interaction
     /// MAUI no longer raises them: <see langword="null"/>).
     /// </summary>
     internal static View? ViewOf(object? sender) => sender as View;
+
+    // Apart from Apply: its closure over the state is allocated only for a source that gets a watch.
+    private static void WatchTouches(InteractionPort port, View view, State state)
+    {
+        if (port.WatchSourceTouches(view, phase => DragSessions.OnSourceTouch(state, phase)) is { } watch)
+            (state.Lift ??= new LiftState()).TouchWatch = watch;
+    }
+
+    /// <summary>DL1: the drag source's touch watch goes with its recognizer (the exact instance, once).</summary>
+    internal static void RetireTouchWatch(State state)
+    {
+        if (state.Lift is not { } lift) return;
+        var watch = lift.TouchWatch;
+        lift.TouchWatch = null;
+        lift.TouchDown = false;
+        watch?.Dispose();
+    }
 
     /// <summary>Adds a recognizer now, or after the running gesture dispatch (see <see cref="Dispatching"/>).</summary>
     internal static void AddRecognizer(Node node, View view, IGestureRecognizer recognizer)

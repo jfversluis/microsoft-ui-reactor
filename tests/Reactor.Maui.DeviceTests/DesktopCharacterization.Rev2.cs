@@ -34,6 +34,7 @@ public static partial class Fixtures
         new("Characterize_Desk_I19_AppleFocusHost", DeskAppleFocusHost, 600, OnDemand: true),
         new("Characterize_Desk_I20_AndroidKeysAndPress", DeskAndroidKeysAndPress, 600, OnDemand: true),
         new("Characterize_Desk_I21_MenuAndDrag", DeskMenuAndDrag, 420, OnDemand: true),
+        new("Characterize_Desk_I22_DragAsks", DeskDragAsks, 900, OnDemand: true),
     ];
 
     // ── I18: the menu bar's command identity ───────────────────────────────

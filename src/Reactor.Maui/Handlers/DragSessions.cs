@@ -43,6 +43,34 @@ internal sealed class DragSession
     /// <see langword="null"/> where the platform names none (Android, one drag at a time).
     /// </summary>
     public object? NativeKey;
+
+    /// <summary>
+    /// DL2 (spec 906 §7.4.8): positive evidence that the platform began this drag — the window observer or a Reactor
+    /// target was asked about it, accepted or declined. Latched for good: a session seen is never treated as not-begun.
+    /// </summary>
+    public bool SeenBegun;
+
+    /// <summary>DL1: the source's touch this session started under (its generation), or -1 when none was down.</summary>
+    public long StartTouch = -1;
+
+    /// <summary>DL3: the source's context-menu presentation this session started during, if any.</summary>
+    public long? MenuPresentation;
+}
+
+/// <summary>Spec 906 §7.4.8 (DL0, DL4): the menu path's switch and its disagreement counter.</summary>
+internal static class DragLiftRules
+{
+    /// <summary>
+    /// DL0: whether the window observer's and Reactor targets' asks are reliable evidence of a begun drag. Measured on the
+    /// iPhone and iPad (I22: every genuine drag asked, a menu-preview drag before its menu's end); off, the menu path
+    /// releases nothing.
+    /// </summary>
+    internal static bool MenuPathReliable = true;
+
+    [ThreadStatic] private static int t_undecided;
+
+    /// <summary>DL4: menu ends whose evidence disagreed (kept, a diagnostic logged); read by the device fixtures.</summary>
+    internal static int UndecidedMenuLifts { get => t_undecided; set => t_undecided = value; }
 }
 
 /// <summary>Drag sources and drop targets (spec 906 §3.3.4): sessions, negotiation, visits, the lease and the terminal.</summary>
@@ -132,6 +160,31 @@ internal static class DragSessions
     /// <summary>The sessions whose terminal hasn't run (UI thread).</summary>
     internal static List<DragSession> Active => t_active ??= [];
 
+    [ThreadStatic] private static Action<DragSession, string>? t_askSeam;
+
+    /// <summary>Test seam (DL0): each session's first evidence that its drag began, and who gave it.</summary>
+    internal static Action<DragSession, string>? AskSeam { get => t_askSeam; set => t_askSeam = value; }
+
+    /// <summary>DL2: latches that the platform began <paramref name="session"/>'s drag (an ask about it reached Reactor).</summary>
+    internal static void NoteBegun(DragSession session, string by)
+    {
+        if (session.Terminated || session.SeenBegun) return;
+        session.SeenBegun = true;
+        t_askSeam?.Invoke(session, by);
+    }
+
+    /// <summary>DL2: an ask about the native drag <paramref name="dragKey"/> (Apple's window observer, accepted or declined).</summary>
+    internal static void NoteAsked(object? dragKey, string by)
+    {
+        if (dragKey is null || t_active is not { Count: > 0 } active) return;
+        foreach (var session in active)
+            if (session.NativeKey is not null && Equals(session.NativeKey, dragKey))
+            {
+                NoteBegun(session, by);
+                return;
+            }
+    }
+
     /// <summary>Test seam: each diagnostic the sessions log.</summary>
     internal static Action<string>? Diagnostic { get => t_diagnostic; set => t_diagnostic = value; }
 
@@ -196,6 +249,8 @@ internal static class DragSessions
         port.EnsureDragObserver(view);
         var session = new DragSession
         {
+            StartTouch = state.Lift is { TouchDown: true } touching ? touching.TouchGeneration : -1,
+            MenuPresentation = state.Lift is { MenuPresenting: true } presenting ? presenting.MenuPresentation : null,
             Source = view,
             OwnerNode = node,
             Owner = owner,
@@ -264,6 +319,72 @@ internal static class DragSessions
         }
     }
 
+    // ── DL: a lift that never becomes a drag (Apple; spec 906 §7.4.8) ───────
+
+    /// <summary>
+    /// DL1: the source's own touch. A live session whose starting touch <b>ended</b> (not cancelled) before any end was
+    /// reported never began (a drag that begins cancels the touch, I21): latched as cancelled, through the normal terminal
+    /// (posted). DL2 first: a session seen begun is never treated as not-begun.
+    /// </summary>
+    internal static void OnSourceTouch(Interaction.State state, TouchPhase phase)
+    {
+        var lift = state.Lift ??= new Interaction.LiftState();
+        switch (phase)
+        {
+            case TouchPhase.Began:
+                lift.TouchGeneration++;
+                lift.TouchDown = true;
+                return;
+            case TouchPhase.Cancelled:
+                lift.TouchDown = false;
+                return;
+        }
+        var touch = lift.TouchGeneration;
+        lift.TouchDown = false;
+        if (state.DragSessions is not { Count: > 0 } sessions) return;
+        foreach (var session in sessions.ToArray())
+            if (!session.Terminated && !session.SeenBegun && session.StartTouch == touch) Latch(session);
+    }
+
+    /// <summary>DL3: the source's Reactor context menu asked for its configuration (a presentation starts).</summary>
+    internal static void MenuPresentationBegan(View source)
+    {
+        if (Interaction.StateOf(source) is not { } state) return;
+        var lift = state.Lift ??= new Interaction.LiftState();
+        lift.MenuPresentation++;
+        lift.MenuPresenting = true;
+    }
+
+    /// <summary>
+    /// DL3, posted from the menu's end animation (a begun drag has been routed by then, I22): a live session that started
+    /// during this presentation is released only if the asks are reliable (DL0), neither the observer nor a Reactor target
+    /// was asked about it (DL2) and the native session's location reads (0, 0) (DL5, corroboration only). Disagreement
+    /// keeps the lease, logs and counts (DL4).
+    /// </summary>
+    internal static void OnMenuEnded(View source, long presentation)
+    {
+        if (Interaction.StateOf(source) is not { Lift: { } lift } state) return;
+        if (lift.MenuPresentation == presentation) lift.MenuPresenting = false;
+        if (!DragLiftRules.MenuPathReliable || state.DragSessions is not { Count: > 0 } sessions) return;
+        var port = InteractionPort.Current;
+        foreach (var session in sessions.ToArray())
+        {
+            if (session.Terminated || session.MenuPresentation != presentation) continue;
+            var zero = port.DragLocationIsZero(source, session.NativeKey);
+            if (!session.SeenBegun && zero == true)
+            {
+                Latch(session);
+                continue;
+            }
+            if (session.SeenBegun && zero == false) continue; // both say it began
+            DragLiftRules.UndecidedMenuLifts++;
+            var message = $"Reactor: drag session {session.Id} ended its menu without evidence either way (asked {session.SeenBegun}, " +
+                $"location (0, 0) {zero?.ToString() ?? "unread"}); kept.";
+            Trace.TraceWarning(message);
+            t_diagnostic?.Invoke(message);
+        }
+    }
+
     /// <summary>Latches a confirmed termination, once, and posts the terminal.</summary>
     internal static void Latch(DragSession session)
     {
@@ -292,6 +413,7 @@ internal static class DragSessions
                 view.GestureRecognizers.Remove(drag);
                 state.Drag = null;
                 state.DragRemovalDeferred = false;
+                Interaction.RetireTouchWatch(state);
             }
         });
         Try(errors, () => ReleaseLease(view));
@@ -424,7 +546,11 @@ internal static class DragSessions
             e.AcceptedOperation = DataPackageOperation.None;
             return;
         }
-        if (session is not null) session.LastActivity = port.Now;
+        if (session is not null)
+        {
+            session.LastActivity = port.Now;
+            NoteBegun(session, "target"); // DL2: a Reactor target was asked about this drag
+        }
         var owner = SessionOwner.Of(state.Node);
         var key = KeyOf(session, e);
         var entering = false;
@@ -567,6 +693,7 @@ internal static class DragSessions
         if (view is null || Interaction.StateOf(view) is not { } state) return;
         var session = e.Data is { } package ? SessionOf(package.Properties) : null;
         var key = KeyOf(session, e);
+        if (session is not null) NoteBegun(session, "target");
         ReleaseHold(state, h => Equals(h.Key, key)); // R1: a refused drag's own exit
         if (state.Visit is not { } visit || !Equals(visit.Key, key)) return;
         EndVisit(state);
@@ -586,6 +713,7 @@ internal static class DragSessions
         if (view is null || Interaction.StateOf(view) is not { } state) return;
         var session = e.Data is { } package ? SessionOf(package.Properties) : null;
         var dropKey = InteractionPort.Current.PlatformDropKey(e);
+        if (session is not null) NoteBegun(session, "target");
         // R1: a refused drag's own drop (UIKit doesn't perform a refused drop; a hold ends here if it does).
         ReleaseHold(state, h => h.Session == session && (h.NativeKey is null || dropKey is null || Equals(h.NativeKey, dropKey)));
         var visit = state.Visit;

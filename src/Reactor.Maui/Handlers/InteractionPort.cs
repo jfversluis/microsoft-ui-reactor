@@ -3,6 +3,9 @@ using Microsoft.Maui.Graphics;
 
 namespace Microsoft.UI.Reactor.Maui.Handlers;
 
+/// <summary>A drag source's touch, as DL1 watches it (spec 906 §7.4.8).</summary>
+internal enum TouchPhase { Began, Ended, Cancelled }
+
 /// <summary>A native pan sample: the pointer in the view, and its velocity in DIP per millisecond (spec 906 §3.3.3 PN3, PN5).</summary>
 internal readonly record struct PanSample(Point Position, Point Velocity);
 
@@ -88,6 +91,21 @@ internal class InteractionPort
     /// again while it runs).
     /// </summary>
     public virtual void RefuseDrag(DragStartingEventArgs e) => e.Cancel = true;
+
+    /// <summary>
+    /// DL1: watches the touches on a drag source's anchor passively (cancels and delays nothing), following the view to a
+    /// new native; Apple only. Disposing removes it from the native it is on.
+    /// </summary>
+    public virtual IDisposable? WatchSourceTouches(View source, Action<TouchPhase> phase) => null;
+
+    /// <summary>Whether <see cref="WatchSourceTouches"/> installs anything (Apple): elsewhere a drag source allocates nothing for it.</summary>
+    public virtual bool WatchesSourceTouches => false;
+
+    /// <summary>
+    /// DL5: whether the native drag session's location in the source's window reads exactly (0, 0) — undocumented UIKit
+    /// behaviour after a cancelled lift, used only to corroborate. <see langword="null"/> when it can't be read.
+    /// </summary>
+    public virtual bool? DragLocationIsZero(View source, object? nativeKey) => null;
 
     /// <summary>The platform's identity of a starting drag (Apple: the native drag session), or <see langword="null"/>.</summary>
     public virtual object? DragStartKey(DragStartingEventArgs e) => null;
@@ -188,6 +206,95 @@ internal class InteractionPort
                 && ObjCRuntime.Runtime.GetNSObject(handle) is { } peer ? new NativeIdentity(peer, (nint)handle) : null;
 
         public override object? DragStartKey(DragStartingEventArgs e) => Identity(e.PlatformArgs?.DragSession);
+
+        public override IDisposable? WatchSourceTouches(View source, Action<TouchPhase> phase) => new SourceTouchWatch(source, phase);
+
+        public override bool WatchesSourceTouches => true;
+
+        public override bool? DragLocationIsZero(View source, object? nativeKey)
+        {
+            if (nativeKey is not NativeIdentity { Native: Foundation.NSObject peer }
+                || ObjCRuntime.Runtime.GetINativeObject<UIKit.IUIDragSession>(peer.Handle, false) is not { } session) return null;
+            var window = Outer(source)?.Window;
+            if (window is null) return null;
+            var location = session.LocationInView(window);
+            return location.X == 0 && location.Y == 0;
+        }
+
+        /// <summary>
+        /// DL1's watch: a recognizer of Reactor's on the source's anchor that never recognizes, cancels and delays nothing
+        /// and recognizes alongside every other; it reports its touches and moves with the view to a new native.
+        /// </summary>
+        private sealed class SourceTouchWatch : IDisposable
+        {
+            private readonly View _view;
+            private readonly Watcher _watcher;
+            private UIKit.UIView? _on;
+            private bool _disposed;
+
+            public SourceTouchWatch(View view, Action<TouchPhase> phase)
+            {
+                _view = view;
+                _watcher = new Watcher(phase);
+                view.HandlerChanged += OnHandlerChanged;
+                Install();
+            }
+
+            private void OnHandlerChanged(object? sender, EventArgs e) => Install();
+
+            private void Install()
+            {
+                if (_disposed) return;
+                var outer = Outer(_view);
+                if (ReferenceEquals(outer, _on)) return;
+                _on?.RemoveGestureRecognizer(_watcher);
+                _on = outer;
+                _on?.AddGestureRecognizer(_watcher);
+            }
+
+            public void Dispose()
+            {
+                if (_disposed) return;
+                _disposed = true;
+                _view.HandlerChanged -= OnHandlerChanged;
+                _on?.RemoveGestureRecognizer(_watcher);
+                _on = null;
+            }
+
+            private sealed class Watcher : UIKit.UIGestureRecognizer
+            {
+                private readonly Action<TouchPhase> _phase;
+
+                public Watcher(Action<TouchPhase> phase)
+                {
+                    _phase = phase;
+                    CancelsTouchesInView = false;
+                    DelaysTouchesBegan = false;
+                    DelaysTouchesEnded = false;
+                    ShouldRecognizeSimultaneously = static (_, _) => true;
+                }
+
+                public override void TouchesBegan(Foundation.NSSet touches, UIKit.UIEvent evt)
+                {
+                    base.TouchesBegan(touches, evt);
+                    _phase(TouchPhase.Began);
+                }
+
+                public override void TouchesEnded(Foundation.NSSet touches, UIKit.UIEvent evt)
+                {
+                    base.TouchesEnded(touches, evt);
+                    State = UIKit.UIGestureRecognizerState.Failed;
+                    _phase(TouchPhase.Ended);
+                }
+
+                public override void TouchesCancelled(Foundation.NSSet touches, UIKit.UIEvent evt)
+                {
+                    base.TouchesCancelled(touches, evt);
+                    State = UIKit.UIGestureRecognizerState.Failed;
+                    _phase(TouchPhase.Cancelled);
+                }
+            }
+        }
 
         public override void RefuseDrag(DragStartingEventArgs e)
         {
@@ -291,6 +398,8 @@ internal class InteractionPort
 
             public override bool CanHandleSession(UIKit.UIDropInteraction interaction, UIKit.IUIDropSession session)
             {
+                // DL2: every ask is evidence the drag began, whether this observer accepts it or declines.
+                DragSessions.NoteAsked(Identity(session.LocalDragSession), "observer");
                 if (Identity(session) is not { } identity || _accepted.Contains(identity)) return false;
                 if (interaction.View is not UIKit.UIView window || !PlainAt(window, session.LocationInView(window), interaction)) return false;
                 return _accepted.Add(identity);
