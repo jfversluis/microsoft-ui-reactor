@@ -378,8 +378,9 @@ public static partial class Fixtures
             }
             var runs = new List<string>();
             var generation = 1;
+            var alphaKey = "K";
             MenuBarItemData Menus(int g, bool disabled = false) => Menu($"Reactor {g}",
-                MenuItem($"Alpha {g}", () => runs.Add($"Alpha {g}")) with { KeyboardAccelerators = [Accelerator("K", KeyboardAcceleratorModifiers.Cmd)] },
+                MenuItem($"Alpha {g}", () => runs.Add($"Alpha {g}")) with { KeyboardAccelerators = [Accelerator(alphaKey, KeyboardAcceleratorModifiers.Cmd)] },
                 MenuItem($"Beta {g}", () => runs.Add($"Beta {g}")) with { KeyboardAccelerators = [Accelerator("L", KeyboardAcceleratorModifiers.Cmd)], IsEnabled = !disabled },
                 MenuSubItem("More", MenuItem($"Gamma {g}", () => runs.Add($"Gamma {g}"))));
             var disabled = false;
@@ -504,6 +505,21 @@ public static partial class Fixtures
                 log.Add($"MB8: inactive {wentInactive}; BuildMenu while inactive +{buildsWhileInactive}, after reactivation +{buildsAfter}; {DesktopPlatform.LastBuiltMenu}; ⌘K → [{string.Join(", ", runs)}]");
                 Check(wentInactive && AppActive(), "the app went inactive and came back (positive control)");
                 Check(runs.SequenceEqual(["Alpha 5"]), "after a real reactivation the build made while inactive is the menu (MB8)");
+
+                // MB12, a measurement (step 1): an accelerator the system's menus already use (⌘U, Underline).
+                generation = 6;
+                alphaKey = "U";
+                c.Render(Tree());
+                await c.Settle(600);
+                await Rebuild("build 6 (Alpha on ⌘U)");
+                var withCollision = DesktopPlatform.LastBuiltMenu;
+                log.Add($"MB12: the Reactor menu {(withCollision.Contains("Reactor 6", StringComparison.Ordinal) ? "present" : "ABSENT")} with ⌘U");
+                alphaKey = "K";
+                generation = 7;
+                c.Render(Tree());
+                await c.Settle(600);
+                await Rebuild("build 7 (back on ⌘K)");
+                Check(DesktopPlatform.LastBuiltMenu.Contains("Reactor 7", StringComparison.Ordinal), "the menu back after the collision measurement (positive control)");
             }
 #else
             throw new SkipException("Apple's menu bar");
