@@ -29,6 +29,9 @@ internal sealed class DragSession
     public bool ReleasedWhileLeased => Source is { } source && DragSessions.LeaseOf(source) is { Released: true };
     public readonly List<Interaction.State> Visited = [];
 
+    /// <summary>The busy targets that hold their native for this drag, which they refused (R1), released at its terminal.</summary>
+    public readonly List<Interaction.State> HeldAt = [];
+
     /// <summary>The platform's own end-of-drag observer (Android), disposed by the terminal.</summary>
     public IDisposable? EndObserver;
     public TimeSpan LastActivity;
@@ -294,6 +297,9 @@ internal static class DragSessions
         Try(errors, () => ReleaseLease(view));
         foreach (var target in session.Visited.ToArray())
             if (target.Visit?.Session == session) Try(errors, () => EndVisit(target));
+        foreach (var target in session.HeldAt.ToArray())
+            Try(errors, () => ReleaseHoldNow(target, h => h.Session == session));
+        session.HeldAt.Clear();
         Active.Remove(session);
 
         // Session-level: the element, not its native's container (a shadow added mid-drag keeps the end).
@@ -425,7 +431,8 @@ internal static class DragSessions
         if (state.Visit is { } busy && !Equals(busy.Key, key))
         {
             // S1: one live visit per target. Another drag over it meanwhile (UIKit's multi-touch) is refused, with no
-            // callback, and the live visit is left alone.
+            // callback, and the live visit is left alone; R1: but the target stays held for it natively.
+            Hold(view, state, key, session, e, port);
             e.AcceptedOperation = DataPackageOperation.None;
             return;
         }
@@ -488,6 +495,46 @@ internal static class DragSessions
         e.AcceptedOperation = result == DragOperations.None ? DataPackageOperation.None : DataPackageOperation.Copy;
     }
 
+    /// <summary>
+    /// R1: holds a busy target natively for a drag it refused, once per drag: leased until that drag's own exit, drop,
+    /// platform end or (a Reactor session's) terminal, each releasing it once, after the running dispatch.
+    /// </summary>
+    private static void Hold(View view, Interaction.State state, object key, DragSession? session, DragEventArgs e, InteractionPort port)
+    {
+        if (state.Holds is { } holds)
+            foreach (var existing in holds)
+                if (Equals(existing.Key, key)) return;
+        var hold = new Interaction.DropHold { Key = key, Session = session, Target = view, NativeKey = port.PlatformDragKey(e) };
+        Acquire(view, state.Node);
+        (state.Holds ??= []).Add(hold);
+        session?.HeldAt.Add(state);
+        hold.EndObserver = port.ObserveVisitEnd(view, e, () => ReleaseHold(state, h => ReferenceEquals(h, hold)));
+    }
+
+    /// <summary>Releases the matching holds after the running dispatch (the platform is still calling MAUI's delegate).</summary>
+    private static void ReleaseHold(Interaction.State state, Func<Interaction.DropHold, bool> match)
+    {
+        if (state.Holds is not { Count: > 0 } holds) return;
+        var any = false;
+        foreach (var hold in holds) any |= match(hold);
+        if (any) state.Node.Root.Post(() => ReleaseHoldNow(state, match));
+    }
+
+    /// <summary>Removes the matching holds and lets go of their leases; a hold already released matches nothing.</summary>
+    private static void ReleaseHoldNow(Interaction.State state, Func<Interaction.DropHold, bool> match)
+    {
+        if (state.Holds is not { } holds) return;
+        for (var i = holds.Count - 1; i >= 0; i--)
+        {
+            var hold = holds[i];
+            if (!match(hold)) continue;
+            holds.RemoveAt(i);
+            hold.EndObserver?.Dispose();
+            hold.Session?.HeldAt.Remove(state);
+            ReleaseLease(hold.Target);
+        }
+    }
+
     /// <summary>The platform's own end of the drag reached a visit (the window's observer).</summary>
     private static void EndVisitIfCurrent(Interaction.State state, Interaction.DropVisit visit) =>
         // Deferred: the platform is still dispatching its end of the drag.
@@ -499,9 +546,11 @@ internal static class DragSessions
     public static void OnDragLeave(View? view, DragEventArgs e)
     {
         using var dispatch = Interaction.Dispatch();
-        if (view is null || Interaction.StateOf(view) is not { Visit: { } visit } state) return;
+        if (view is null || Interaction.StateOf(view) is not { } state) return;
         var session = e.Data is { } package ? SessionOf(package.Properties) : null;
-        if (!Equals(visit.Key, KeyOf(session, e))) return;
+        var key = KeyOf(session, e);
+        ReleaseHold(state, h => Equals(h.Key, key)); // R1: a refused drag's own exit
+        if (state.Visit is not { } visit || !Equals(visit.Key, key)) return;
         EndVisit(state);
         if (session is not null) session.LastActivity = InteractionPort.Current.Now;
         if (visit.Foreign) return;
@@ -518,11 +567,14 @@ internal static class DragSessions
         e.Handled = true;
         if (view is null || Interaction.StateOf(view) is not { } state) return;
         var session = e.Data is { } package ? SessionOf(package.Properties) : null;
+        var dropKey = InteractionPort.Current.PlatformDropKey(e);
+        // R1: a refused drag's own drop (UIKit doesn't perform a refused drop; a hold ends here if it does).
+        ReleaseHold(state, h => h.Session == session && (h.NativeKey is null || dropKey is null || Equals(h.NativeKey, dropKey)));
         var visit = state.Visit;
         // S1: a drop ends only its own drag's visit (its Reactor session, and on Apple its native drop session): another
         // drag's drop leaves the live visit alone.
         if (visit is null || visit.Session != session
-            || (visit.NativeKey is { } visitKey && InteractionPort.Current.PlatformDropKey(e) is { } dropKey && !Equals(visitKey, dropKey))) return;
+            || (visit.NativeKey is { } visitKey && dropKey is not null && !Equals(visitKey, dropKey))) return;
         EndVisit(state);
         if (visit.Foreign) return;
         if (session is not null) session.LastActivity = InteractionPort.Current.Now;

@@ -59,6 +59,8 @@ internal static class Interaction
         public List<DragSession>? DragSessions;
         public DropGestureRecognizer? Drop;
         public DropVisit? Visit;
+        /// <summary>Native-only holds of this target for drags it refused while busy (R1), one per refused drag.</summary>
+        public List<DropHold>? Holds;
 
         // Sequences (§3.3.1 PT5, §3.3.2, §3.3.3): each holds the owner it started under.
         public InteractionOwner? Press;
@@ -115,6 +117,20 @@ internal static class Interaction
         public GesturePhase Kind { get; } = kind;
         public Point Translation { get; } = translation;
         public Point Delta { get; } = delta;
+    }
+
+    /// <summary>
+    /// A busy target's hold for a drag it refused (spec 072 §3.8.12, R1): no callbacks and no visit, only the native
+    /// lifetime. UIKit still asks MAUI's delegate about the refused drag, which reads the target's handler on its exit,
+    /// so the target stays leased until that drag's own exit, drop or end, whatever happens to the visit it refused it for.
+    /// </summary>
+    internal sealed class DropHold
+    {
+        public required object Key;
+        public required DragSession? Session;
+        public required View Target;
+        public object? NativeKey;
+        public IDisposable? EndObserver;
     }
 
     internal sealed class DropVisit

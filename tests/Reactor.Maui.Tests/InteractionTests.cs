@@ -1621,6 +1621,69 @@ public sealed class InteractionTests : IDisposable
 
     private sealed class FakeNative;
 
+    [Theory]
+    [InlineData("its exit")]
+    [InlineData("the window's end")]
+    [InlineData("its terminal")]
+    public void ABusyTargetHoldsItsNative_ForADragItRefused_UntilThatDragsOwnEnd_AfterItsVisitEndedAndItWasUnmounted(string end)
+    {
+        // R1: A's visit is the one with callbacks; B, refused meanwhile, gets no visit but UIKit still calls MAUI's delegate
+        // for it, which reads the target's handler on B's exit. The target stays leased for B until B's own end.
+        _port.NativeEnds = true;
+        var show = true;
+        var calls = new List<string>();
+        Element Tree() => VStack(Label("a").OnDragStart(() => new Card("A")), Label("b").OnDragStart(() => new Card("B")),
+            show ? Label("t").OnDragOver(_ => calls.Add("over")).OnDrop(_ => calls.Add("drop")) : null);
+        var host = Controls().Render(Tree());
+        var stack = (VerticalStackLayout)host.RootView!;
+        var (a, b, target) = ((MauiLabel)stack[0], (MauiLabel)stack[1], (MauiLabel)stack[2]);
+        var handler = new StubViewHandler();
+        target.Handler = handler;
+        var startA = Start(a);
+        var startB = Start(b);
+        var drop = One<DropGestureRecognizer>(target);
+        var keyA = new NativeIdentity(new FakeNative(), 1);
+        var keyB = new NativeIdentity(new FakeNative(), 2);
+        (_port.VisitDropKey, _port.VisitDragKey) = (keyA, null);
+        drop.SendDragOver(new DragEventArgs(startA.Data));
+        (_port.VisitDropKey, _port.VisitDragKey) = (keyB, null);
+        var overB = new DragEventArgs(startB.Data);
+        drop.SendDragOver(overB);
+        drop.SendDragOver(new DragEventArgs(startB.Data)); // B again: one hold, however many updates
+        Assert.Equal(DataPackageOperation.None, overB.AcceptedOperation);
+        Assert.Equal(["over"], calls);
+        Assert.Equal(2, DragSessions.LeaseOf(target)?.Count);
+
+        drop.SendDragLeave(new DragEventArgs(startA.Data)); // A's visit ends
+        host.Scheduler.Drain();
+        Assert.Null(Interaction.StateOf(target)!.Visit);
+        show = false;
+        host.Render(Tree()); // the target unmounted while UIKit still has B over it
+        host.Scheduler.Drain();
+        Assert.Same(target, handler.VirtualView);
+        Assert.Equal(HandlerDisconnectPolicy.Manual, HandlerProperties.GetDisconnectPolicy(target));
+
+        switch (end)
+        {
+            case "its exit": drop.SendDragLeave(new DragEventArgs(startB.Data)); break;
+            case "the window's end": NativeDragEnds.End(keyB, null); break;
+            default: _port.EndKey = null; Complete(b); break;
+        }
+        Assert.Same(target, handler.VirtualView); // after the platform's dispatch
+        host.Scheduler.Drain();
+        Assert.Null(handler.VirtualView);
+        Assert.False(target.IsSet(HandlerProperties.DisconnectPolicyProperty));
+        Assert.Null(DragSessions.LeaseOf(target));
+        Assert.Empty(Interaction.StateOf(target)!.Holds ?? []);
+
+        // Idempotent: B's other ends after the release change nothing.
+        drop.SendDragLeave(new DragEventArgs(startB.Data));
+        NativeDragEnds.End(keyB, null);
+        host.Scheduler.Drain();
+        Assert.Null(DragSessions.LeaseOf(target));
+        Assert.Equal(["over"], calls);
+    }
+
     [Fact]
     public void ANativeIdentity_MatchesOnlyItsOwnObject_NotAnotherAtTheSameHandle_AndIsDroppedAtTheTerminal()
     {

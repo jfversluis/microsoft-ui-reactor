@@ -1123,7 +1123,11 @@ Cart(order)
   on MAUI's leave and drop and its session's completion. On Apple a source waits for MAUI's own completion (UIKit is
   still using it when the window hears the end): if the platform never reports a drag's end, its source stays
   connected and refuses further drags, and a target whose visit's end is never reported stays held and refuses other
-  drags (spec 072 §3.8.10, §3.8.11). On iOS, changing a hovered target's container mid-drag (adding or removing a background,
+  drags. A busy target stays held for a drag it refused until that drag's own end. A window gets its observer when a
+  Reactor drag source or drop target in it is set up, loaded, given a new handler, starts a drag or is visited: a
+  plain-MAUI drag from a window that has none yet (a view moved there in one turn, keeping its loaded state and
+  handler) installs it only when it reaches a Reactor target, and is heard ending only if it then crosses a plain area
+  (spec 072 §3.8.10–§3.8.12). On iOS, changing a hovered target's container mid-drag (adding or removing a background,
   shadow or clip on it) crashes MAUI's drop delegate: change the look from state after the drop, not during the hover.
   A render your callback runs synchronously applies its gesture-recognizer changes after the platform's dispatch.
 - **Lists:** in a `CollectionView` with `ReuseItemTrees`, a gesture or drop that began on one item never reaches the
