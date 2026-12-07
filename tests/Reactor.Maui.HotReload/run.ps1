@@ -29,6 +29,9 @@ if ($edited -eq $original) { throw 'the probe literal to edit was not found' }
 # goes in as MSBuild's environment property. (The sample is self-contained on Windows in its project: a clean runner
 # has no Windows App Runtime installed.)
 $env:Platform = 'x64'
+# The self-contained app builds for win-x64; the same runtime identifier for watch's own design-time build, so its
+# baseline is the running app's build (without it watch reported "No managed code changes to apply" for a real edit).
+$env:RuntimeIdentifier = 'win-x64'
 $watch = Start-Process dotnet -PassThru -NoNewWindow -RedirectStandardOutput $watchLog -RedirectStandardError "$watchLog.err" `
     -ArgumentList @('watch', '--non-interactive', '--verbose', '--project', $project, '--framework', 'net11.0-windows10.0.19041.0')
 
