@@ -45,6 +45,8 @@ internal class InteractionPort
         return new ApplePort();
 #elif ANDROID
         return new AndroidPort();
+#elif WINDOWS
+        return new WindowsPort();
 #else
         return new InteractionPort();
 #endif
@@ -781,6 +783,45 @@ internal class InteractionPort
             foreach (var interaction in platform.Interactions)
                 if (interaction.GetType().Name == "FakeRightClickPointerInteraction") platform.RemoveInteraction(interaction);
 #endif
+        }
+    }
+#endif
+
+#if WINDOWS
+    /// <summary>
+    /// Spec 908 WMB6–WMB7: the menu bar's dispatch guards on Windows. WinUI keeps a covered page's and an inactive
+    /// window's menu items alive and invocable (W17.3, W17.7), so the base port's <see langword="true"/> would run them.
+    /// </summary>
+    private sealed class WindowsPort : InteractionPort
+    {
+        private static bool _ambiguousSaid;
+
+        /// <summary>WMB6: as Apple's, through the system back's walk (Shell, navigation, flyout, tabs, modals).</summary>
+        public override bool IsCurrentPage(Page page)
+        {
+            if (page.Handler is null || page.Window is not { } window) return false;
+            var top = window.Navigation.ModalStack.LastOrDefault() ?? window.Page;
+            return PageVisibility.Shows(top, page);
+        }
+
+        /// <summary>WMB7: the page's window is the one window WinUI last activated and hasn't deactivated.</summary>
+        public override bool InKeyWindow(Page page)
+        {
+            if (page.Window?.Handler?.PlatformView is not Microsoft.UI.Xaml.Window native) return false;
+            var natives = new List<object>();
+            foreach (var window in Application.Current?.Windows ?? [])
+                if (window.Handler?.PlatformView is Microsoft.UI.Xaml.Window n)
+                {
+                    WindowsActivation.Track(n);
+                    natives.Add(n);
+                }
+            var owner = WindowsActivation.Log.Owner(natives);
+            if (owner is null && natives.Count > 1 && !_ambiguousSaid)
+            {
+                _ambiguousSaid = true;
+                Trace.TraceWarning("Reactor: a menu-bar command ran nothing: no single window is active (spec 908 WMB7).");
+            }
+            return ReferenceEquals(owner, native);
         }
     }
 #endif

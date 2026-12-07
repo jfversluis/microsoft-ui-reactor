@@ -1,3 +1,6 @@
+#if WINDOWS
+using Microsoft.Maui.LifecycleEvents;
+#endif
 using Microsoft.Maui.Handlers;
 using Microsoft.Maui.Hosting;
 using Microsoft.UI.Reactor.Core;
@@ -35,7 +38,7 @@ public static class DirectHandlers
     /// platforms, its menu-bar items' handler (MB2). <see cref="UseReactorDirectViews"/> calls it.
     /// </summary>
     public static MauiAppBuilder UseReactor(this MauiAppBuilder builder) =>
-        builder.ConfigureMauiHandlers(static handlers =>
+        builder.ConfigureReactorLifecycle().ConfigureMauiHandlers(static handlers =>
         {
             // Desktop interaction (spec 906 §7): Reactor's menu-bar commands (MB2) and its page host (KA2, KO2).
 #if IOS || MACCATALYST
@@ -44,6 +47,16 @@ public static class DirectHandlers
             handlers.AddHandler<Handlers.ReactorContentPage, Handlers.ReactorPageHandler>();
             handlers.AddHandler<Hosting.ReactorPage, Handlers.ReactorPageHandler>();
         });
+
+    // Spec 908 WMB7: every window's activation is followed from its creation (the menu bar's active-window guard).
+    private static MauiAppBuilder ConfigureReactorLifecycle(this MauiAppBuilder builder)
+    {
+#if WINDOWS
+        builder.ConfigureLifecycleEvents(static events =>
+            events.AddWindows(static windows => windows.OnWindowCreated(static window => Handlers.WindowsActivation.Track(window))));
+#endif
+        return builder;
+    }
 
     /// <summary>
     /// Registers MAUI's stock handlers for the direct view types (<see cref="CreateRegistry"/>), and everything
@@ -149,6 +162,12 @@ public static class DirectHandlers
                 applyRest: () =>
                 {
                     view.Apply(next);
+                    // WE4: text the platform holds but hasn't reported (Windows) is reported first.
+                    if (Handlers.InputInFlight.EntryText(view, view.Text) is { } typed)
+                    {
+                        Handlers.InputInFlight.Report(context, view, () => view.SetText(typed), current => current.OnTextChanged?.Invoke(typed));
+                        return true;
+                    }
                     if (view.Text == next.Text) return false;
                     context.WriteSuppressed(view, () => view.SetText(next.Text));
                     return true;

@@ -472,6 +472,8 @@ internal sealed class CollectionViewHandler : ViewHandler<CollectionViewElement,
         }
 
         var wroteSelection = false;
+        // WSel2: a native selection the platform hasn't reported yet is reported before the declared one is written.
+        var pending = ReferenceEquals(previous, next) || next.Groups is not null ? null : InputInFlight.Selection(view);
         context.WriteSuppressed(view, () =>
         {
             // MAUI raises SelectionChanged when a mode change changes the effective selection.
@@ -486,8 +488,14 @@ internal sealed class CollectionViewHandler : ViewHandler<CollectionViewElement,
                 if (next.Groups is { } groups) host.SyncGroups(groups, next.ItemKey);
                 else host.Sync(next.Items, next.ItemKey);
             }
-            wroteSelection |= ApplySelection(view, next);
+            if (pending is null) wroteSelection |= ApplySelection(view, next);
+            else AdoptSelection(view, pending);
         });
+        if (pending is not null)
+        {
+            var chosen = pending;
+            context.PostReport(() => context.Live?.OnSelectionChanged?.Invoke(chosen), restore: true);
+        }
 
         view.HeaderSlot.Render(next.Header);
         view.FooterSlot.Render(next.Footer);
@@ -505,6 +513,14 @@ internal sealed class CollectionViewHandler : ViewHandler<CollectionViewElement,
         control.HeaderSlot.Unmount();
         control.FooterSlot.Unmount();
         control.EmptySlot.Unmount();
+    }
+
+    /// <summary>WSel2: MAUI's selection set to the native one (in the write scope, so its late event is an echo).</summary>
+    private static void AdoptSelection(ReactorCollectionView view, string[] keys)
+    {
+        var boxes = keys.Select(k => view.Host.Items.FirstOrDefault(b => b.Key == k)).OfType<ItemBox>().ToList();
+        if (view.SelectionMode == SelectionMode.Multiple) view.SelectedItems = [.. boxes];
+        else view.SelectedItem = boxes.FirstOrDefault();
     }
 
     /// <summary>Writes the declared selection; returns whether anything was written.</summary>
@@ -561,6 +577,15 @@ internal sealed class ReactorCarouselView : MauiCarouselView
     /// </summary>
     internal bool Portless { get; set; }
 
+    /// <summary>
+    /// Spec 908 WCar2: the fallback reports MAUI's <c>Position</c> changes only once the native list has loaded and laid
+    /// out; before that a change is MAUI's own load-time reset (Windows resets a declared position to 0, W11.1), not input.
+    /// </summary>
+    internal bool FallbackSettled { get; set; }
+
+    /// <summary>Settles the fallback now (the load sequence's last step; headless tests call it directly).</summary>
+    internal Action SettleFallback = static () => { };
+
     /// <summary>The element whose items and layout MAUI has (spec 904 §5.4 rule 3: published only at rest).</summary>
     public CarouselViewElement? Published;
 }
@@ -606,9 +631,19 @@ internal sealed class CarouselViewHandler : ViewHandler<CarouselViewElement, Rea
         // MAUI's events are signals to look at the platform, never the reported value (rule 4).
         view.PositionChanged += (_, _) =>
         {
-            if (Fallback(view)) ReportFallback(live, view);
-            else view.Controller.OnTrigger();
+            if (!Fallback(view)) view.Controller.OnTrigger();
+            else if (view.FallbackSettled) ReportFallback(live, view);
         };
+        // WCar2: once loaded and laid out (a turn after the first sized layout, past MAUI's load-time reset), the
+        // fallback settles: the declared position is written back if MAUI moved off it, and changes report from then on.
+        view.SettleFallback = () => SettleFallback(live, view);
+        EventHandler settle = (_, _) =>
+        {
+            if (!Fallback(view) || view.FallbackSettled || !view.IsLoaded || view.Width <= 0) return;
+            view.Dispatcher.Dispatch(view.SettleFallback);
+        };
+        view.Loaded += settle;
+        view.SizeChanged += settle;
         view.CurrentItemChanged += (_, _) => view.Controller.OnTrigger();
         view.Scrolled += (_, _) => view.Controller.OnTrigger();
         view.ScrollToRequested += (_, _) => view.Controller.OnScrollToRequested();
@@ -636,6 +671,14 @@ internal sealed class CarouselViewHandler : ViewHandler<CarouselViewElement, Rea
             var index = IndexOfKey(current, key);
             if (index >= 0) current.OnPositionChanged?.Invoke(index);
         }, restore: true);
+    }
+
+    private static void SettleFallback(HandlerContext<CarouselViewElement> context, ReactorCarouselView view)
+    {
+        if (view.FallbackSettled || !Fallback(view)) return;
+        view.FallbackSettled = true;
+        if (context.Live is { } current && Clamp(current.Position, current.Items.Count) is { } position && view.Position != position)
+            context.WriteSuppressed(view, () => view.Position = position);
     }
 
     private static bool s_fallbackLogged;
