@@ -39,7 +39,7 @@ on:
       timeout:
         description: "Seconds for the whole device run (REACTOR_DEVICE_TEST_TIMEOUT)"
         required: false
-        default: '2700'
+        default: '4800'
       build:
         description: "Run the Release build and headless tests too"
         type: boolean
@@ -108,8 +108,9 @@ jobs:
   device-tests:
     name: Device tests (Windows, ${{ matrix.suite }})
     runs-on: windows-latest
-    # Above the device run's limit plus the workload install and build.
-    timeout-minutes: 90
+    # Above the device run's limit (80 min: the suite runs slower here than on the Mac runner) plus the workload
+    # install and build.
+    timeout-minutes: 110
     strategy:
       fail-fast: false
       matrix:
@@ -157,7 +158,7 @@ jobs:
         run: tests/Reactor.Maui.DeviceTests/run.ps1 -Filter "$env:FILTER" -TimeoutSeconds ([int]$env:TIMEOUT)
         env:
           FILTER: ${{ matrix.suite == 'characterization' && 'Characterize_Win|Characterize_Desk_I1|Characterize_Desk_I5|Characterize_Desk_I6|Characterize_Desk_I8|Characterize_Desk_I9' || matrix.suite == 'selected' && inputs.filter || '' }}
-          TIMEOUT: ${{ inputs.timeout || '2700' }}
+          TIMEOUT: ${{ inputs.timeout || '4800' }}
 
       - name: Upload TAP report and logs
         if: always()

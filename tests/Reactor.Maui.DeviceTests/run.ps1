@@ -8,7 +8,7 @@ starts as a plain process. Its report reaches this script two ways: the app's st
 artifacts/device-tests/windows.<segment>.log, and REACTOR_DEVICE_TEST_TAP_FILE, which the runner appends each
 TAP line to as it is emitted. A crash (a stowed WinRT exception ends the process) is reported against the fixture
 REACTOR_DEVICE_TEST_CURRENT_FILE names, and the app is started again at the next one (REACTOR_DEVICE_TEST_FROM),
-so one crash doesn't hide the rest of the suite. The merged report is artifacts/device-tests/windows.tap.
+so one crash doesn't hide the rest of the suite. A hang (no new fixture for -StallSeconds) is handled the same way. The merged report is artifacts/device-tests/windows.tap.
 
 A WinUI window needs an interactive desktop. Run from a user's session, the app starts here. Run from session 0
 (a Dev Box task or a service, running as SYSTEM), the script hands the launch to a scheduled task that runs as
@@ -29,6 +29,9 @@ param(
     [string]$Configuration = 'Debug',
     # A crash is reported against the fixture that was running and the app restarted after it, this many times.
     [int]$MaxCrashes = 25,
+    # A hang (no fixture started for this long) is reported against the fixture that was running, the app ended, and
+    # the run resumed after it, like a crash. Above the longest fixture's limit plus its teardown.
+    [int]$StallSeconds = 420,
     # Internal: the scheduled task's half, which only launches the app and waits for it.
     [string]$LaunchOnly
 )
@@ -55,14 +58,26 @@ if ($LaunchOnly) {
     # Holding the handle keeps the exit code readable after the process ends.
     $null = $p.Handle
     Set-Content -Path $state.Pid -Value $p.Id
-    if (-not $p.WaitForExit($state.TimeoutSeconds * 1000)) {
-        Add-Content -Path $state.Log -Value "# run.ps1: stopped after the $($state.TimeoutSeconds) s limit"
-        Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
-        Set-Content -Path $state.Exit -Value 'timeout'
+    # Waits for the exit, watching the fixture the runner names: unchanged for StallSeconds is a hang (a blocked UI
+    # thread stops the app's own fixture timeout too).
+    $deadline = (Get-Date).AddSeconds($state.TimeoutSeconds)
+    $seen = $null; $since = Get-Date
+    while (-not $p.WaitForExit(5000)) {
+        $now = if (Test-Path $state.Current) { Get-Content $state.Current -Raw } else { $null }
+        if ($now -ne $seen) { $seen = $now; $since = Get-Date }
+        if ((Get-Date) -gt $deadline) {
+            Add-Content -Path $state.Log -Value "# run.ps1: stopped after the $($state.TimeoutSeconds) s limit"
+            Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+            Set-Content -Path $state.Exit -Value 'timeout'
+            return
+        }
+        if ($seen -and ((Get-Date) - $since).TotalSeconds -gt $state.StallSeconds) {
+            Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+            Set-Content -Path $state.Exit -Value 'hang'
+            return
+        }
     }
-    else {
-        Set-Content -Path $state.Exit -Value $p.ExitCode
-    }
+    Set-Content -Path $state.Exit -Value $p.ExitCode
     return
 }
 
@@ -80,7 +95,7 @@ Remove-Item (Join-Path $out 'windows*') -Force -ErrorAction SilentlyContinue
 # Launches the app once, from fixture $From on, and waits for it; returns its exit code ('timeout' or 'none').
 function Invoke-Segment([int]$From, [int]$Segment, [int]$Seconds) {
     $state = [ordered]@{
-        App = $app; Filter = $Filter; From = $From; TimeoutSeconds = $Seconds
+        App = $app; Filter = $Filter; From = $From; TimeoutSeconds = $Seconds; StallSeconds = $StallSeconds
         TapStream = (Join-Path $out "windows.$Segment.stream.tap"); Current = (Join-Path $out "windows.$Segment.current")
         Log = (Join-Path $out "windows.$Segment.log"); ErrorLog = (Join-Path $out "windows.$Segment.stderr.log")
         Exit = (Join-Path $out "windows.$Segment.exit"); Pid = (Join-Path $out "windows.$Segment.pid")
@@ -145,9 +160,14 @@ while ($true) {
     $current = Join-Path $out "windows.$segment.current"
     if ($exit -eq 'timeout' -or -not (Test-Path $current)) { break }
     $number, $name = (Get-Content $current -Raw).Trim() -split "`t", 2
-    $code = if ($exit -match '^-?\d+$') { '0x{0:X8}' -f [int]$exit } else { $exit }
     $merged.Add("not ok $number - $name")
-    $merged.Add("#   the app exited ($code) while this fixture ran: a crash; the run resumes at the next fixture")
+    if ($exit -eq 'hang') {
+        $merged.Add("#   no fixture finished for $StallSeconds s while this one ran: a hang (the app was ended); the run resumes at the next fixture")
+    }
+    else {
+        $code = if ($exit -match '^-?\d+$') { '0x{0:X8}' -f [int]$exit } else { $exit }
+        $merged.Add("#   the app exited ($code) while this fixture ran: a crash; the run resumes at the next fixture")
+    }
     $crashes++
     if ($crashes -gt $MaxCrashes) { $merged.Add("# run.ps1: more than $MaxCrashes crashes; stopped"); break }
     $from = [int]$number + 1; $segment++
@@ -156,7 +176,7 @@ while ($true) {
 $passed = @($merged | Where-Object { $_ -match '^ok \d+' -and $_ -notmatch '# SKIP' }).Count
 $skipped = @($merged | Where-Object { $_ -match '^ok \d+ .*# SKIP' }).Count
 $failed = @($merged | Where-Object { $_ -match '^not ok \d+' }).Count
-$merged.Add("# passed $passed, skipped $skipped, failed $failed, crashes $crashes")
+$merged.Add("# passed $passed, skipped $skipped, failed $failed, crashes and hangs $crashes")
 if ($finished) { $merged.Add("$doneMarker exit=$(if ($failed -eq 0) { 0 } else { 1 })") }
 $merged | Set-Content -Path $tap
 Get-Content $tap
