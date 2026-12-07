@@ -114,3 +114,99 @@ public static partial class CarouselPlatform
         throw new SkipException("Windows: the indicator's pointer path isn't ported (spec 908)");
 }
 #endif
+
+#if WINDOWS
+/// <summary>Win32 probes for the Windows characterization (spec 908 W1, W2): session, desktop, input injection.</summary>
+internal static partial class WinNative
+{
+    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+    internal struct POINT { public int X; public int Y; }
+
+    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+    internal struct MOUSEINPUT { public int dx; public int dy; public uint mouseData; public uint dwFlags; public uint time; public nint dwExtraInfo; }
+
+    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+    internal struct KEYBDINPUT { public ushort wVk; public ushort wScan; public uint dwFlags; public uint time; public nint dwExtraInfo; }
+
+    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Explicit)]
+    internal struct InputUnion { [System.Runtime.InteropServices.FieldOffset(0)] public MOUSEINPUT mi; [System.Runtime.InteropServices.FieldOffset(0)] public KEYBDINPUT ki; }
+
+    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+    internal struct INPUT { public uint type; public InputUnion u; }
+
+    internal const uint INPUT_MOUSE = 0, INPUT_KEYBOARD = 1;
+    internal const uint MOUSEEVENTF_MOVE = 0x1, MOUSEEVENTF_LEFTDOWN = 0x2, MOUSEEVENTF_LEFTUP = 0x4, MOUSEEVENTF_ABSOLUTE = 0x8000, MOUSEEVENTF_VIRTUALDESK = 0x4000;
+    internal const uint KEYEVENTF_KEYUP = 0x2;
+
+    [System.Runtime.InteropServices.DllImport("user32.dll", SetLastError = true)]
+    internal static extern uint SendInput(uint count, INPUT[] inputs, int size);
+
+    [System.Runtime.InteropServices.DllImport("user32.dll", SetLastError = true)]
+    internal static extern bool GetCursorPos(out POINT point);
+
+    [System.Runtime.InteropServices.DllImport("user32.dll", SetLastError = true)]
+    internal static extern bool SetCursorPos(int x, int y);
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    internal static extern nint GetForegroundWindow();
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    internal static extern bool SetForegroundWindow(nint hwnd);
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    internal static extern bool ClientToScreen(nint hwnd, ref POINT point);
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    internal static extern int GetSystemMetrics(int index);
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    internal static extern uint GetDpiForWindow(nint hwnd);
+
+    [System.Runtime.InteropServices.DllImport("user32.dll", SetLastError = true)]
+    internal static extern nint OpenInputDesktop(uint flags, bool inherit, uint access);
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    internal static extern bool CloseDesktop(nint desktop);
+
+    [System.Runtime.InteropServices.DllImport("wtsapi32.dll", SetLastError = true)]
+    internal static extern bool WTSQuerySessionInformationW(nint server, int session, int infoClass, out nint buffer, out int bytes);
+
+    [System.Runtime.InteropServices.DllImport("wtsapi32.dll")]
+    internal static extern void WTSFreeMemory(nint memory);
+
+    /// <summary>The session's connect state (WTS_CONNECTSTATE_CLASS): Active, Disconnected, …</summary>
+    internal static string SessionState()
+    {
+        string[] names = ["Active", "Connected", "ConnectQuery", "Shadow", "Disconnected", "Idle", "Listen", "Reset", "Down", "Init"];
+        if (!WTSQuerySessionInformationW(0, -1, 8, out var buffer, out _)) return $"unknown (error {System.Runtime.InteropServices.Marshal.GetLastWin32Error()})";
+        try
+        {
+            var state = System.Runtime.InteropServices.Marshal.ReadInt32(buffer);
+            return state >= 0 && state < names.Length ? names[state] : state.ToString();
+        }
+        finally
+        {
+            WTSFreeMemory(buffer);
+        }
+    }
+
+    internal static INPUT Mouse(uint flags, int dx = 0, int dy = 0) => new() { type = INPUT_MOUSE, u = new() { mi = new() { dx = dx, dy = dy, dwFlags = flags } } };
+
+    internal static INPUT Key(ushort vk, bool up) => new() { type = INPUT_KEYBOARD, u = new() { ki = new() { wVk = vk, dwFlags = up ? KEYEVENTF_KEYUP : 0 } } };
+
+    /// <summary>Sends <paramref name="inputs"/>; returns how many were inserted and the last error.</summary>
+    internal static (uint Sent, int Error) Send(params INPUT[] inputs)
+    {
+        var sent = SendInput((uint)inputs.Length, inputs, System.Runtime.InteropServices.Marshal.SizeOf<INPUT>());
+        return (sent, System.Runtime.InteropServices.Marshal.GetLastWin32Error());
+    }
+
+    /// <summary>An absolute move to a screen pixel, in SendInput's normalized virtual-desktop coordinates.</summary>
+    internal static INPUT MoveTo(int x, int y)
+    {
+        int left = GetSystemMetrics(76), top = GetSystemMetrics(77), width = GetSystemMetrics(78), height = GetSystemMetrics(79);
+        return Mouse(MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK,
+            (int)Math.Round((x - left) * 65535.0 / Math.Max(1, width - 1)), (int)Math.Round((y - top) * 65535.0 / Math.Max(1, height - 1)));
+    }
+}
+#endif

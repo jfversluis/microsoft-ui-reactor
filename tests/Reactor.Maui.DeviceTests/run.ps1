@@ -128,8 +128,12 @@ while ($true) {
     $remaining = [int]($runDeadline - (Get-Date)).TotalSeconds
     if ($remaining -le 30) { $exit = 'timeout'; break }
     $exit = Invoke-Segment -From $from -Segment $segment -Seconds $remaining
+    # The console log has the fixtures' notes too; the streamed file only the runner's lines, but survives a lost console.
     $stream = Join-Path $out "windows.$segment.stream.tap"
-    $lines = @(if (Test-Path $stream) { Get-Content $stream } else { Get-Content (Join-Path $out "windows.$segment.log") -ErrorAction SilentlyContinue })
+    $console = Join-Path $out "windows.$segment.log"
+    $results = { param($f) @(Get-Content $f -ErrorAction SilentlyContinue | Where-Object { $_ -match '^(not )?ok \d+' }).Count }
+    $source = if ((Test-Path $console) -and (& $results $console) -ge (& $results $stream)) { $console } else { $stream }
+    $lines = @(Get-Content $source -ErrorAction SilentlyContinue)
     foreach ($line in $lines) {
         if ($line -notmatch $tapPattern) { continue }
         # One plan and one header; each segment's own summary and done line are recomputed below.
