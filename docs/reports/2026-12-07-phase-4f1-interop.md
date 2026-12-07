@@ -82,7 +82,9 @@ device (the release-time check sees a same-pass re-mount first) and is killed he
 
 - **The unanimated tree** (`paired.py`, 9 quadruplets after 2 warm-ups, rule 1):
   - **Against 4e-2's final head (`861ebb59`), on the merged tree:** Mac Catalyst **passes outright** (candidate, the
-    baseline-against-baseline control and the injection's power). Android: ANDROID_FINAL.
+    baseline-against-baseline control and the injection's power). Android
+    **passes under rule 1**: in run 1 the candidate passed every metric and the control missed Reverse/direct (noise up
+    to 47%); the one rerun passed outright.
   - **Against 4f-1's base (`997d8369`), before the merge:** both platforms pass under rule 1. The candidate passed every
     metric in all four runs; each run's control missed somewhere, and no miss repeated.
   - UpdateOne and UpdateAll render, Mac: UpdateAll +2.6% controls (T 3%) and +0.5% direct; UpdateOne −4.9% and −1.4%

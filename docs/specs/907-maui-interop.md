@@ -1274,7 +1274,10 @@ verified every platform text (0 failures) and resolved each service once per com
     −1.4%; every allocation metric +0.0%. UpdateAll/controls/render reads +0.8% to +2.6% in all three Mac runs, a small,
     consistent cost within tolerance; the likely source (not measured separately) is the children sync recording what
     each host was given (`Node.Synced`, OW1's detach-first).
-  - **Android**: PERF_PAIRED_ANDROID
+  - **Android: passes under rule 1.** Run 1: the candidate passed every metric; the control missed Reverse/direct
+    layout and render (noise up to 47%). Run 2 (the one rerun): **the gate passes outright**. UpdateOne/UpdateAll render,
+    run 1 / run 2: UpdateAll controls +6.3% / −28.4%, direct −3.7% / −1.6%; UpdateOne controls +11.9% / −3.5%, direct
+    +14.8% / +5.9% (T 30–111%: the emulator shares this machine); every allocation metric +0.0%.
 
 **Shipping gate**, all 14 legs, before the merge and again on the merged tree (`486d72db`, the C# consumer with
 4e-2's final checks: 25 on the iPhone, 24 on the Mac and Android, 22–23 published): pack; headless 12/12; C# 23/23 and XAML 14/14 on Mac Catalyst,
