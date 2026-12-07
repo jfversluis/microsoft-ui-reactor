@@ -192,6 +192,65 @@ public sealed class TabOrderTests : IDisposable
     }
 
     [Fact]
+    public void V2_APageHandlerLostWithoutARender_RestoresTheOriginals()
+    {
+        _port.Hosted = false;
+        var (host, page) = Show(E("a").TabIndex(2), E("b").TabIndex(1), E("c"));
+        var a = Native(page, "a");
+        a.Next = 77;
+        _port.Hosted = true;
+        Render(host, E("a").TabIndex(2), E("b").TabIndex(1), E("c"));
+        Assert.NotEqual(77, a.Next); // positive control: the order is written
+        // The page's handler is swapped for one Reactor doesn't serve; no render follows.
+        _port.Hosted = false;
+        Assert.True(_port.EndpointWatches.ContainsKey(page), "the page's own handler is watched");
+        _port.EndpointWatches[page]();
+        host.Scheduler.Drain();
+        Assert.Equal(77, a.Next);
+    }
+
+    /// <summary>Android's ⇧Tab: the endpoint whose forward link names this one's id (exactly one, or it is ambiguous).</summary>
+    private string Back(string from, int steps)
+    {
+        var at = _port.Endpoints.Values.Last(e => e.Name == from);
+        var path = new List<string> { at.Name };
+        for (var i = 0; i < steps; i++)
+        {
+            var id = at.Id;
+            var before = _port.Endpoints.Values.Where(e => e.Next == id && id != TabOrder.NoId).ToList();
+            if (before.Count != 1) { path.Add($"({before.Count} predecessors)"); break; }
+            path.Add((at = before[0]).Name);
+        }
+        return string.Join(" ", path);
+    }
+
+    [Fact]
+    public void V1_TwoSearchEditorsSharingAnId_GetUniqueIdsWhileTheOrderIsOwned_AndTheirOriginalsBack()
+    {
+        var (host, page) = Show(E("s1").TabIndex(1), E("x").TabIndex(2), E("s2").TabIndex(3), E("y"));
+        var s1 = Native(page, "s1");
+        var s2 = Native(page, "s2");
+        var y = Native(page, "y");
+        // AppCompat's search editors: one fixed id each (search_src_text); y has the same one too, excluded below.
+        const int searchSrcText = 4242;
+        s1.Id = s2.Id = y.Id = searchSrcText;
+        TabOrder.Renames = 0;
+        Render(host, E("s1").TabIndex(1), E("x").TabIndex(2), E("s2").TabIndex(3), E("y").IsTabStop(false));
+        var ids = TabOrder.OrderOf(page)!.Candidates.Select(e => ((FakeEndpoint)e.Endpoint).Id).ToList();
+        Assert.Equal(ids.Count, ids.Distinct().Count());
+        Assert.Equal(2, TabOrder.Renames); // s1, s2 (y, excluded, is no link's target and keeps its id)
+        Assert.Equal(searchSrcText, y.Id);
+        Assert.Equal("s1 x s2 s1 x", Cycle("s1", 4));
+        Assert.Equal("s2 x s1 s2", Back("s2", 3));
+        // A later recompute renames nothing again.
+        Render(host, E("s1").TabIndex(1), E("x").TabIndex(2), E("s2").TabIndex(4), E("y").IsTabStop(false));
+        Assert.Equal(2, TabOrder.Renames);
+        // The last declaration goes: the originals come back (KO4).
+        Render(host, E("s1"), E("x"), E("s2"), E("y"));
+        Assert.Equal([searchSrcText, searchSrcText, searchSrcText], new[] { s1.Id, s2.Id, y.Id });
+    }
+
+    [Fact]
     public void AViewUnderAHiddenAncestor_IsNoCandidate()
     {
         var (_, page) = Show(E("a").TabIndex(1), VStack(E("b").TabIndex(2)).IsVisible(false), E("c").TabIndex(3));

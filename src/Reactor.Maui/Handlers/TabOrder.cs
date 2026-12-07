@@ -36,6 +36,8 @@ internal static class TabOrder
         public int Original { get; } = original;
         /// <summary>The view the native belonged to when recorded (its departure or detachment restores it).</summary>
         public IView View { get; } = view;
+        /// <summary>V1: the native's own id, when Reactor gave it a unique one (restored with the link).</summary>
+        public int? OriginalId;
     }
 
     internal sealed class PageOrder(Page page)
@@ -63,6 +65,8 @@ internal static class TabOrder
         /// handlers after the commit): each possible endpoint's handler is watched while the page owns its order.
         /// </summary>
         public Dictionary<IView, IDisposable> Watches = new(ReferenceEqualityComparer.Instance);
+        /// <summary>V2: the page's own handler, watched while it owns an order (a host lost without a render restores).</summary>
+        public IDisposable? PageWatch;
         // KA3's transaction (Apple).
         public bool Echo;
         public long MoveGeneration;
@@ -94,6 +98,10 @@ internal static class TabOrder
     /// <summary>Test seam: forward-link writes on this thread (KO6's minimal writes).</summary>
     internal static int Writes { get => t_writes; set => t_writes = value; }
 
+    [ThreadStatic] private static int t_renames;
+    /// <summary>V1's seam: the ids made unique.</summary>
+    internal static int Renames { get => t_renames; set => t_renames = value; }
+
     internal static Action<string>? Diagnostic { get => t_diagnostic; set => t_diagnostic = value; }
 
     internal static PageOrder? OrderOf(Page page) => Pages.TryGetValue(page, out var order) ? order : null;
@@ -106,6 +114,7 @@ internal static class TabOrder
         t_pending?.Clear();
         t_scheduled = false;
         t_writes = 0;
+        t_renames = 0;
         t_diagnostic = null;
         t_reported = false;
     }
@@ -204,6 +213,7 @@ internal static class TabOrder
             return;
         }
         Watch(order, watched, port);
+        order.PageWatch ??= port.WatchEndpoint(order.Page, () => EndpointChanged(order));
         order.Hosted = port.TabOrderHosted(order.Page, out var reason);
         if (!order.Owned)
         {
@@ -279,6 +289,7 @@ internal static class TabOrder
 
     private static void WriteLinks(PageOrder order, InteractionPort port)
     {
+        UniqueIds(order, port);
         var desired = new Dictionary<object, (int Next, IView View)>(ReferenceEqualityComparer.Instance);
         var candidates = order.Candidates;
         for (var i = 0; i < candidates.Count; i++)
@@ -302,6 +313,36 @@ internal static class TabOrder
         }
     }
 
+    /// <summary>
+    /// V1: Android resolves a link by id, searching outwards from the view, so a candidate whose id another endpoint of the
+    /// page shares (AppCompat's search editors all carry <c>search_src_text</c>) makes both directions ambiguous: while the
+    /// page owns its order, that candidate gets a unique id, its original recorded with its link and restored with it (KO4).
+    /// </summary>
+    private static void UniqueIds(PageOrder order, InteractionPort port)
+    {
+        var counts = new Dictionary<int, int>();
+        var shared = false;
+        foreach (var entry in order.All)
+        {
+            var id = port.ReadFocusId(entry.Endpoint);
+            if (id == NoId) continue;
+            var n = counts[id] = counts.GetValueOrDefault(id) + 1;
+            shared |= n > 1;
+        }
+        if (!shared) return;
+        foreach (var entry in order.Candidates)
+        {
+            var id = port.ReadFocusId(entry.Endpoint);
+            if (id == NoId || counts[id] < 2) continue;
+            if (!order.Links.TryGetValue(entry.Endpoint, out var record))
+                order.Links[entry.Endpoint] = record = new LinkRecord(port.ReadNextFocus(entry.Endpoint), entry.View);
+            record.OriginalId ??= id;
+            port.WriteFocusId(entry.Endpoint, port.NewFocusId());
+            counts[id]--;
+            t_renames++;
+        }
+    }
+
     private static void Write(object endpoint, int next, InteractionPort port)
     {
         if (port.ReadNextFocus(endpoint) == next) return;
@@ -313,6 +354,7 @@ internal static class TabOrder
     {
         if (!order.Links.Remove(endpoint, out var record)) return;
         var port = InteractionPort.Current;
+        if (record.OriginalId is { } id && port.ReadFocusId(endpoint) != id) port.WriteFocusId(endpoint, id);
         if (port.ReadNextFocus(endpoint) == record.Original) return;
         port.WriteNextFocus(endpoint, record.Original);
         t_writes++;
@@ -325,6 +367,8 @@ internal static class TabOrder
         t_owned?.Remove(order);
         foreach (var watch in order.Watches.Values) watch.Dispose();
         order.Watches.Clear();
+        order.PageWatch?.Dispose();
+        order.PageWatch = null;
         foreach (var endpoint in order.Links.Keys.ToArray()) Restore(order, endpoint);
         order.Candidates = [];
         order.CandidatesByTree = [];

@@ -202,12 +202,41 @@ internal static class Checks
             var selector = new ObjCRuntime.Selector("reactorMenuCommand:");
             var appDelegate = UIKit.UIApplication.SharedApplication.Delegate as Foundation.NSObject;
             var responds = appDelegate?.RespondsToSelector(selector) == true;
+            // Attached: the page is shown (a modal over the gate's page), so MAUI builds its menu bar through Reactor's
+            // host where the platform has one (the iPad, the Mac).
+            var builds = AppDelegate.BuildMenuCount;
+            await page.Navigation.PushModalAsync(menuPage!, false);
+            UIKit.UICommand? command = null;
+            for (var i = 0; i < 50 && command is null; i++)
+            {
+                await Task.Delay(100);
+                command = AppDelegate.LastCommands.FirstOrDefault(c => c.Title == "Run");
+            }
+            var token = (command?.PropertyList as Foundation.NSString)?.ToString();
+            if (command is not null && responds)
+                appDelegate!.PerformSelector(selector, command, 0);
+            await Ship.Settle();
+            var ranValid = ran;
             if (responds)
                 appDelegate!.PerformSelector(selector, UIKit.UICommand.Create("unknown", null, selector, new Foundation.NSString("rx:unknown")), 0);
             await Ship.Settle();
-            Ship.Check(items == 1 && responds && ran == 0 && failures.Messages.Count == 0,
-                "menu bar: installed with Reactor's host on the app delegate, no failure reported, an unknown token runs nothing",
-                $"{items} menus; responds {responds}; ran {ran}; [{string.Join(" | ", failures.Messages)}]");
+            var detail = $"{items} menus; builds +{AppDelegate.BuildMenuCount - builds}; command {(command is null ? "none" : $"{command.Action?.Name} [{token}] {(command as UIKit.UIKeyCommand)?.ModifierFlags} '{(command as UIKit.UIKeyCommand)?.Input}'")}; responds {responds}; the valid command ran {ranValid}, after the unknown {ran}; [{string.Join(" | ", failures.Messages)}]";
+            Ship.Check(items == 1 && responds && failures.Messages.Count == 0 && ran == ranValid,
+                "menu bar: installed with Reactor's host on the app delegate, no failure reported, an unknown token runs nothing", detail);
+            var phone = UIKit.UIDevice.CurrentDevice.UserInterfaceIdiom == UIKit.UIUserInterfaceIdiom.Phone;
+            var active = UIKit.UIApplication.SharedApplication.ConnectedScenes.OfType<UIKit.UIWindowScene>()
+                .Any(s => s.ActivationState == UIKit.UISceneActivationState.ForegroundActive);
+            if (command is not null)
+                Ship.Check(command.Action?.Name == "reactorMenuCommand:" && token?.StartsWith("rx:", StringComparison.Ordinal) == true
+                        && command is UIKit.UIKeyCommand { Input: "k" or "K" } && ranValid == 1,
+                    "menu bar: Reactor's item is a native command on Reactor's selector with its token and accelerator, and dispatching it runs its callback (the positive control)", detail);
+            else if (phone)
+                Ship.Check(ranValid == 0, "menu bar: an iPhone has no menu bar (no Reactor command built), nothing ran", detail);
+            else if (!active)
+                Ship.Skip("menu bar: Reactor's native command and its dispatch", $"PENDING-MANUAL: the app couldn't become active (no foreground-active scene, so no menu build); {detail}");
+            else
+                Ship.Check(false, "menu bar: Reactor's item is a native command on Reactor's selector with its token and accelerator, and dispatching it runs its callback (the positive control)", detail);
+            await page.Navigation.PopModalAsync(false);
 #else
             Ship.Check(items == 1 && failures.Messages.Count == 0, "menu bar: a page declares one (inert on this platform), no failure reported",
                 $"{items} menus; [{string.Join(" | ", failures.Messages)}]");

@@ -182,6 +182,9 @@ internal sealed class RecordingInteractionPort : InteractionPort
         if (e.Id == TabOrder.NoId) e.Id = ++_ids;
         return e.Id;
     }
+    public override int ReadFocusId(object endpoint) => ((FakeEndpoint)endpoint).Id;
+    public override void WriteFocusId(object endpoint, int id) => ((FakeEndpoint)endpoint).Id = id;
+    public override int NewFocusId() => ++_ids;
     public override int ReadNextFocus(object endpoint) => ((FakeEndpoint)endpoint).Next;
     public override void WriteNextFocus(object endpoint, int id) => ((FakeEndpoint)endpoint).Next = id;
     public override bool RequestFocus(object endpoint)

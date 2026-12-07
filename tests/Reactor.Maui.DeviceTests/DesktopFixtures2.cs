@@ -1081,6 +1081,74 @@ public static partial class Fixtures
             var backFromSearch = await SearchSeq("ss", 0, 1);
             log.Add($"search bar excluded: Tab from its query {fromSearch}; ⇧Tab {backFromSearch}");
             Check(fromSearch == "ss sb" && backFromSearch == "ss sa", "an excluded search bar's focused query departs by tree position");
+
+            // V1: two search bars. AppCompat gives every query editor one id (search_src_text), which makes Android's links
+            // ambiguous; while the page owns its order each editor gets a unique id, the cycle runs both ways, and the
+            // search views still work with the new ids (typing, the query's submission, the clear button).
+            var twoOwned = true;
+            var twoText = "";
+            var typed = new List<string>();
+            var submitted = new List<string>();
+            Element TwoBar(string id, int index) => twoOwned
+                ? SearchBar(id == "t2" ? twoText : "", id == "t2" ? t => { typed.Add(t); twoText = t; } : null).AutomationId(id).Width(220).WithKey(id).TabIndex(index) with { OnSearch = id == "t2" ? q => submitted.Add(q) : null }
+                : SearchBar("").AutomationId(id).Width(220).WithKey(id);
+            Element TwoTree() => Page("two", VStack(10,
+                TwoBar("t1", 1),
+                twoOwned ? Entry("m").AutomationId("tm").Width(150).WithKey("tm").TabIndex(2) : Entry("m").AutomationId("tm").Width(150).WithKey("tm"),
+                TwoBar("t2", 3)).Padding(20));
+            c.Show(TwoTree());
+            await Loaded<IView>(c, "t2");
+            await c.Settle(1000);
+            var twoNamed = new[] { "t1", "tm", "t2" };
+            var searchSrcText = N("t1").Context!.Resources!.GetIdentifier("search_src_text", "id", N("t1").Context!.PackageName);
+            string Ids() => $"t1 {QueryEditor(N("t1"))?.Id}, t2 {QueryEditor(N("t2"))?.Id} (search_src_text {searchSrcText})";
+            async Task<string> TwoSeq(string start, int tabs, int back)
+            {
+                QueryEditor(N(start))!.RequestFocus();
+                await c.Settle(500);
+                var seq = new List<string> { DesktopPlatform.Focused(c.Window, twoNamed.Select(n => (n, c.ById<IView>(n)))) };
+                for (var i = 0; i < tabs + back; i++)
+                {
+                    var acked = i >= tabs ? await Ack("COMBO", 59, 61) : await Ack("KEY", 61);
+                    await c.Settle(500);
+                    seq.Add($"{DesktopPlatform.Focused(c.Window, twoNamed.Select(n => (n, c.ById<IView>(n))))}{(acked ? "" : "(no ack)")}");
+                }
+                return string.Join(" ", seq);
+            }
+            var ownedIds = Ids();
+            var twoForward = await TwoSeq("t1", 3, 0);
+            var twoBack = await TwoSeq("t2", 0, 3);
+            log.Add($"two search bars: ids {ownedIds}; Tab ×3 from t1: {twoForward}; ⇧Tab ×3 from t2: {twoBack}");
+            Check(searchSrcText > 0 && QueryEditor(N("t1"))?.Id != QueryEditor(N("t2"))?.Id && QueryEditor(N("t1"))?.Id is not null,
+                "two search bars' query editors have distinct ids while the page owns its order (V1)");
+            Check(twoForward == "t1 tm t2 t1" && twoBack == "t2 tm t1 t2", "the cycle runs through both search bars, both ways (V1)");
+            // The renamed search view still works: real keys typed into t2's editor, Enter submits, its clear button clears.
+            var editor2 = (Android.Widget.EditText)QueryEditor(N("t2"))!;
+            editor2.RequestFocus();
+            await c.Settle(400);
+            await Ack("KEY", 29); // a
+            await Ack("KEY", 30); // b
+            await c.Settle(500);
+            c.Render(TwoTree());
+            await c.Settle(300);
+            await Ack("KEY", 66); // Enter
+            await c.Settle(600);
+            var closeId = N("t2").Context!.Resources!.GetIdentifier("search_close_btn", "id", N("t2").Context!.PackageName);
+            var close = N("t2").FindViewById(closeId);
+            var at = new int[2];
+            close?.GetLocationOnScreen(at);
+            var tapped = close is { Visibility: Android.Views.ViewStates.Visible } && await Ack("TAP", at[0] + close.Width / 2, at[1] + close.Height / 2);
+            await c.Settle(800);
+            log.Add($"t2 with its new id ({editor2.Id}): typed [{string.Join(", ", typed)}]; submitted [{string.Join(", ", submitted)}]; clear button {(close is null ? "missing" : close.Visibility.ToString())}, tapped {tapped}; text '{editor2.Text}'");
+            Check(typed.Contains("ab") && submitted.SequenceEqual(["ab"]) && tapped && typed.LastOrDefault() == "" && editor2.Text == "",
+                "a search view with its editor renamed still types, submits and clears (V1's characterization)");
+            // The order released: each editor gets search_src_text back (KO4).
+            twoOwned = false;
+            c.Render(TwoTree());
+            await c.Settle(800);
+            var releasedIds = Ids();
+            log.Add($"declarations removed: ids {releasedIds}");
+            Check(QueryEditor(N("t1"))?.Id == searchSrcText && QueryEditor(N("t2"))?.Id == searchSrcText, "the editors' own ids come back with the release (V1)");
             // H4: views declaring an order on a page Reactor's handler doesn't host keep their own links (nothing written).
             var stockDeclared = false;
             Element StockTree() => VStack(10,

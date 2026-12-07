@@ -17,7 +17,12 @@ public sealed class MenuBarTests : IDisposable
 
         public Microsoft.Maui.Controls.Window? KeyWindow;
 
-        public override bool InKeyWindow(Page page) => KeyWindow is null || ReferenceEquals(page.Window, KeyWindow);
+        /// <summary>V3: the app's scenes, by their key window (Apple's port reads these natively).</summary>
+        public List<KeyWindow.Candidate>? Scenes;
+
+        public override bool InKeyWindow(Page page) => Scenes is { } scenes
+            ? ReferenceEquals(Handlers.KeyWindow.Owner(scenes), page.Window)
+            : KeyWindow is null || ReferenceEquals(page.Window, KeyWindow);
 
         public override bool EnsureMenuBarHost(Page page, out string reason)
         {
@@ -329,6 +334,45 @@ public sealed class MenuBarTests : IDisposable
         Assert.Empty(runs);
         MenuBars.Dispatch(Item(first, 0, 0).Token);
         Assert.Equal(["one"], runs);
+    }
+
+    [Fact]
+    public void V3_WithSeveralActiveScenes_OnlyTheWindowThatOwnsTheKeyboardRuns_AndAnAmbiguousOneRunsNothing()
+    {
+        var runs = new List<string>();
+        var (_, first) = Show(Menu("File", MenuItem("One", () => runs.Add("one"))));
+        var (_, second) = Show(Menu("File", MenuItem("Two", () => runs.Add("two"))));
+        var w1 = new Microsoft.Maui.Controls.Window(first);
+        var w2 = new Microsoft.Maui.Controls.Window(second);
+        void Both()
+        {
+            MenuBars.Dispatch(Item(first, 0, 0).Token);
+            MenuBars.Dispatch(Item(second, 0, 0).Token);
+        }
+        // Two foreground-active scenes, each with its key window; the second is drawn inactive (a Mac's other window).
+        _port.Scenes = [new(w1, true, true, true), new(w2, true, true, false)];
+        Both();
+        Assert.Equal(["one"], runs);
+        // The appearance tells them apart where it is set: the active one, whichever its scene's order.
+        runs.Clear();
+        _port.Scenes = [new(w1, true, true, null), new(w2, true, true, true)];
+        Both();
+        Assert.Equal(["two"], runs);
+        // One foreground-active scene, the other in the background (an iPad's other app beside it): the active one.
+        runs.Clear();
+        _port.Scenes = [new(w1, false, true, null), new(w2, true, true, null)];
+        Both();
+        Assert.Equal(["two"], runs);
+        // Ambiguous: two windows drawn active, or two the appearance doesn't tell apart: nothing runs (fail closed).
+        runs.Clear();
+        _port.Scenes = [new(w1, true, true, true), new(w2, true, true, true)];
+        Both();
+        _port.Scenes = [new(w1, true, true, null), new(w2, true, true, null)];
+        Both();
+        // A key window that isn't the app's: not the owner.
+        _port.Scenes = [new(w1, true, false, null), new(w2, true, false, null)];
+        Both();
+        Assert.Empty(runs);
     }
 
     [Fact]
