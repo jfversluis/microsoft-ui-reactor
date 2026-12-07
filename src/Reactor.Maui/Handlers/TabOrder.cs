@@ -67,6 +67,8 @@ internal static class TabOrder
         public Dictionary<IView, IDisposable> Watches = new(ReferenceEqualityComparer.Instance);
         /// <summary>V2: the page's own handler, watched while it owns an order (a host lost without a render restores).</summary>
         public IDisposable? PageWatch;
+        /// <summary>V2: the page has had a handler at a recompute (a null one after that is a lost host, not a late one).</summary>
+        public bool Materialized;
         // KA3's transaction (Apple).
         public bool Echo;
         public long MoveGeneration;
@@ -215,6 +217,9 @@ internal static class TabOrder
         Watch(order, watched, port);
         order.PageWatch ??= port.WatchEndpoint(order.Page, () => EndpointChanged(order));
         order.Hosted = port.TabOrderHosted(order.Page, out var reason);
+        // A page without a handler yet counts as hosted (it gets one later); one whose handler went (detached) lost its host.
+        if (order.Page.Handler is not null) order.Materialized = true;
+        else if (order.Materialized) order.Hosted = false;
         if (!order.Owned)
         {
             order.Owned = true;

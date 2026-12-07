@@ -166,6 +166,8 @@ internal sealed class RecordingInteractionPort : InteractionPort
 
     public override IDisposable WatchEndpoint(IView view, Action changed)
     {
+        // The page's own handler: MAUI's real event (V2), through the shared subscription.
+        if (view is Page) return base.WatchEndpoint(view, changed);
         EndpointWatches[view] = changed;
         return new Unwatch(() => EndpointWatches.Remove(view));
     }

@@ -326,14 +326,14 @@ internal static class ContextMenuSeams
     internal static int ForwardedPresses { get; set; }
 }
 
-/// <summary>A view's handler changes, for either registry (a Controls view's event, a direct view's).</summary>
+/// <summary>A view's handler changes, for either registry (a Controls element's event, a page's too; a direct view's).</summary>
 internal static class HandlerEvents
 {
     public static IDisposable Subscribe(IView view, Action changed)
     {
         switch (view)
         {
-            case View controls:
+            case VisualElement controls:
                 void OnChanged(object? sender, EventArgs e) => changed();
                 controls.HandlerChanged += OnChanged;
                 return new Unsubscriber(() => controls.HandlerChanged -= OnChanged);

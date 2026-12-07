@@ -192,19 +192,40 @@ public sealed class TabOrderTests : IDisposable
     }
 
     [Fact]
-    public void V2_APageHandlerLostWithoutARender_RestoresTheOriginals()
+    public void V2_APageHandlerSwappedWithoutARender_RestoresTheOriginals_ThroughMauisOwnEvent()
     {
         _port.Hosted = false;
         var (host, page) = Show(E("a").TabIndex(2), E("b").TabIndex(1), E("c"));
         var a = Native(page, "a");
         a.Next = 77;
         _port.Hosted = true;
-        Render(host, E("a").TabIndex(2), E("b").TabIndex(1), E("c"));
-        Assert.NotEqual(77, a.Next); // positive control: the order is written
-        // The page's handler is swapped for one Reactor doesn't serve; no render follows.
+        page.Handler = new StubViewHandler();
+        host.Scheduler.Drain();
+        Assert.NotEqual(77, a.Next); // positive control: hosted, the order is written
+        // The page's handler is swapped for one Reactor doesn't serve; MAUI raises HandlerChanged; no render follows.
         _port.Hosted = false;
-        Assert.True(_port.EndpointWatches.ContainsKey(page), "the page's own handler is watched");
-        _port.EndpointWatches[page]();
+        page.Handler = new StubViewHandler();
+        host.Scheduler.Drain();
+        Assert.Equal(77, a.Next);
+    }
+
+    [Fact]
+    public void V2_AHostedPageWhoseHandlerGoes_LostItsHost_ButOneNotYetMaterializedIsPending()
+    {
+        // Not yet materialized (no handler from the start, as on Android before its handlers): hosted, written.
+        _port.Hosted = false;
+        var (host, page) = Show(E("a").TabIndex(2), E("b").TabIndex(1), E("c"));
+        var a = Native(page, "a");
+        a.Next = 77;
+        _port.Hosted = true;
+        Render(host, E("a").TabIndex(2), E("b").TabIndex(1), E("c"));
+        Assert.Null(page.Handler);
+        Assert.NotEqual(77, a.Next);
+        // Materialized, then detached (the port still answers "hosted" for a null handler, as Android's does): lost.
+        page.Handler = new StubViewHandler();
+        host.Scheduler.Drain();
+        Assert.NotEqual(77, a.Next);
+        page.Handler = null;
         host.Scheduler.Drain();
         Assert.Equal(77, a.Next);
     }
