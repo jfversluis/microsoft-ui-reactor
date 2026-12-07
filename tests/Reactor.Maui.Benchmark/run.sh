@@ -102,7 +102,7 @@ case "$platform" in
     # Spec 908 §7.3: the unpackaged Release app on the runner's desktop (Git Bash). Each worktree has its own build, so
     # the application id isn't needed to keep a baseline and a candidate apart.
     tfm=net11.0-windows10.0.19041.0
-    [[ -n "$no_build" ]] || dotnet build "$project" -f "$tfm" -c Release -p:Platform=x64 -p:WindowsAppSDKSelfContained=true
+    [[ -n "$no_build" ]] || dotnet build "$project" -f "$tfm" -c Release -p:Platform=x64
     exe="$(ls "$here"/bin/x64/Release/"$tfm"/*/Reactor.Maui.Benchmark.exe "$here"/bin/x64/Release/"$tfm"/Reactor.Maui.Benchmark.exe "$here"/bin/Release/"$tfm"/*/Reactor.Maui.Benchmark.exe 2>/dev/null | head -1)"
     [[ -n "$exe" ]] || { echo "No benchmark executable under $here/bin." >&2; exit 2; }
     with_timeout "$exe" > "$log" 2>&1 &
