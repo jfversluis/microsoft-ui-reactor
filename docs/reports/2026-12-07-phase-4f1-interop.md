@@ -80,7 +80,24 @@ device (the release-time check sees a same-pass re-mount first) and is killed he
 
 ## Performance
 
-PERF_PLACEHOLDER
+- **The unanimated tree** (`paired.py`, 9 quadruplets after 2 warm-ups, rule 1):
+  - **Against 4e-2's final head (`861ebb59`), on the merged tree:** Mac Catalyst **passes outright** (candidate, the
+    baseline-against-baseline control and the injection's power). Android: ANDROID_FINAL.
+  - **Against 4f-1's base (`997d8369`), before the merge:** both platforms pass under rule 1. The candidate passed every
+    metric in all four runs; each run's control missed somewhere, and no miss repeated.
+  - UpdateOne and UpdateAll render, Mac: UpdateAll +2.6% controls (T 3%) and +0.5% direct; UpdateOne −4.9% and −1.4%
+    (against `861ebb59`). UpdateAll/controls/render reads +0.8% to +2.6% in all three Mac runs: small, consistent, within
+    tolerance. Every allocation metric is +0.0% on both platforms in every run.
+  - Android's first run against `997d8369` lost one launch to another agent's `am force-stop`. It was the X arm of
+    warm-up quadruplet 0, which `paired.py` relaunched and never counts.
+- **The interop bench** (spec 907 premise 7; 3 runs of 25 iterations per platform; both sides perform the same
+  verified, changing writes):
+  - 200 `XamlHost` rows against Reactor's `Label` rows: mount 0.88–1.12 and update-all 0.82–1.19 against a 1.25 bound,
+    with fewer bytes than the `Label` rows on every platform;
+  - a `ReactorView` mount against a `ReactorPage` mount: 0.90–1.03 against 1.10, except one run each on the iPhone
+    (1.116) and the Mac (1.165), which didn't repeat; the bytes are equal;
+  - `UseService` in 200 components: 0 bytes in the hook per render after the first, on every platform. A known 24-byte
+    allocation read the same way is the positive control.
 
 ## Shipping gate
 
@@ -94,9 +111,9 @@ PERF_PLACEHOLDER
 - **Headless**: the typed form and mount hooks, `UseService` through an explicit `ServiceScope`, and the named error
   for a tree without a scope.
 
-**Full gate, all 14 legs**, on the final product code: pack; headless 12/12; C# 23/23 and XAML 14/14 on Mac Catalyst,
-iPhone and Android; with `REACTOR_SHIP_PUBLISH=1`, NativeAOT on Mac Catalyst and iPhone and trimmed Android (C# 21/21,
-XAML 14/14). Every leg exited 0 with `failures=0` and **0 IL warnings**. The IL detector's positive control is this
+**Full gate, all 14 legs, on the merged tree (`486d72db`)**: pack; headless 12/12; C# (25 on the iPhone, 24 on the Mac
+and Android) and XAML 14/14; with `REACTOR_SHIP_PUBLISH=1`, NativeAOT on Mac Catalyst and iPhone and trimmed Android
+(C# 22–23, XAML 14/14). It also passed before the merge (C# 23, published 21). Every leg exited 0 with `failures=0` and **0 IL warnings**. The IL detector's positive control is this
 phase's own history: the first runs of the new XAML check counted `IL2104` on all three publish legs (`IL2111`/`IL2072`,
 then `IL2114`, then `IL2078`, each shown with `TrimmerSingleWarn=false`) and failed the legs, and the NativeAOT XAML app
 failed its check with `MissingMethodException` before `ComponentType` became a plain property.

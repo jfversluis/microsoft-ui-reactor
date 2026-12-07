@@ -1268,7 +1268,13 @@ verified every platform text (0 failures) and resolved each service once per com
 
   Android's first run lost one launch to another agent's `am force-stop` (07:40:17); it was the X arm of warm-up
   quadruplet 0, which `paired.py` relaunched and never counts.
-- **Against 4e-2's final head (`861ebb59`), on the merged tree**: PERF_PAIRED_FINAL
+- **Against 4e-2's final head (`861ebb59`), on the merged tree (`486d72db`)**:
+  - **Mac Catalyst: the gate passes outright** (candidate, baseline against baseline, and the injection's power on
+    every reachable metric). UpdateAll render +2.6% (controls, T 3%) and +0.5% (direct); UpdateOne render −4.9% and
+    −1.4%; every allocation metric +0.0%. UpdateAll/controls/render reads +0.8% to +2.6% in all three Mac runs, a small,
+    consistent cost within tolerance; the likely source (not measured separately) is the children sync recording what
+    each host was given (`Node.Synced`, OW1's detach-first).
+  - **Android**: PERF_PAIRED_ANDROID
 
 **Shipping gate**, all 14 legs, before the merge and again on the merged tree (`486d72db`, the C# consumer with
 4e-2's final checks: 25 on the iPhone, 24 on the Mac and Android, 22–23 published): pack; headless 12/12; C# 23/23 and XAML 14/14 on Mac Catalyst,
