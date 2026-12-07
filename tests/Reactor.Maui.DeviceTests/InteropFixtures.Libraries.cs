@@ -91,12 +91,22 @@ public static partial class Fixtures
         });
         var page = new ReactorPage(Tree());
         c.Pages.Set(page);
+        // On Apple, disconnecting a BlazorWebView mid-navigation crashes the app from WebKit's navigation delegate (§9),
+        // which would hide this fixture's failure: print it first.
+        try { await XlSignatureBody(c, page, () => service); }
+        catch (Exception ex) { Console.WriteLine($"# XamlHost_Libraries_Signature failed: {ex.Message.Replace('\n', '|')}"); throw; }
+    }
+
+    private static async Task XlSignatureBody(FixtureContext c, ReactorPage page, Func<SignatureService?> current)
+    {
         await Loaded<IView>(c, "xl-sig");
+        var service = current();
         Check(service is not null, "the page resolved the shared service");
         var appService = IPlatformApplication.Current!.Services.GetService<SignatureService>();
         Check(ReferenceEquals(service, appService), "the singleton both sides get");
         var blazorView = c.Find<BlazorWebView>();
-        Check(Platform.Size(blazorView) is { Width: > 0, Height: > 0 }, $"the web view fills its row ({Platform.Size(blazorView)})");
+        // The label row lays out first; the web view's native frame follows in a later layout pass on Apple.
+        await c.WaitFor(() => Platform.Size(blazorView) is { Width: > 0, Height: > 0 }, "the web view to fill its row");
 
         // The component subscribes once it initializes (the web view's own schedule): Draw until it answers.
         await c.WaitFor(() => { service!.Draw(); return service.Strokes > 0; }, "the canvas to draw", 20000);

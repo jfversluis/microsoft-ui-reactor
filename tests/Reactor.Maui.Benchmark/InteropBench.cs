@@ -75,6 +75,7 @@ internal static class InteropBench
             ServiceCounter.HookBytes = 0;
             ServiceCounter.StateBytes = 0;
             ServiceCounter.Renders = 0;
+            ServiceCounter.Measured = 0;
             var services = new BenchServices();
             var scope = new ServiceScope(services);
             var holder = new ContentView();
@@ -87,10 +88,12 @@ internal static class InteropBench
             emit(Line("services", "hook-bytes", new
             {
                 renders = ServiceCounter.Renders,
+                measured = ServiceCounter.Measured,
                 hookBytesAfterFirst = ServiceCounter.HookBytes,
                 useStateBytesAfterFirst = ServiceCounter.StateBytes,
                 resolutions = services.Resolutions,
-                pass = ServiceCounter.HookBytes == 0 && services.Resolutions == Rows && ServiceCounter.Renders == Rows * 10,
+                pass = ServiceCounter.HookBytes == 0 && services.Resolutions == Rows && ServiceCounter.Renders == Rows * 10
+                    && ServiceCounter.Measured == Rows * 9,
             }));
             root.Unmount();
         }
@@ -214,20 +217,24 @@ internal static class InteropBench
         public static long HookBytes;
         public static long StateBytes;
         public static int Renders;
+        public static int Measured;
+        private bool _rendered;
 
         public override Element Render()
         {
             var before = GC.GetAllocatedBytesForCurrentThread();
             var greeting = UseService<Greeting>();
             var middle = GC.GetAllocatedBytesForCurrentThread();
-            var (first, setFirst) = UseState(true);
+            UseState(true);
             var after = GC.GetAllocatedBytesForCurrentThread();
-            if (!first)
+            // A field, not state: a state flip would schedule an extra render per component.
+            if (_rendered)
             {
                 HookBytes += middle - before;
                 StateBytes += after - middle;
+                Measured++;
             }
-            else setFirst(false);
+            _rendered = true;
             Renders++;
             return Label($"{greeting.Id} {Props}");
         }
