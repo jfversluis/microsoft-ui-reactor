@@ -76,6 +76,7 @@ internal static class InteropBench
             ServiceCounter.StateBytes = 0;
             ServiceCounter.Renders = 0;
             ServiceCounter.Measured = 0;
+            ServiceCounter.ControlBytes = 0;
             var services = new BenchServices();
             var scope = new ServiceScope(services);
             var holder = new ContentView();
@@ -91,9 +92,10 @@ internal static class InteropBench
                 measured = ServiceCounter.Measured,
                 hookBytesAfterFirst = ServiceCounter.HookBytes,
                 useStateBytesAfterFirst = ServiceCounter.StateBytes,
+                controlBytesPerRender = ServiceCounter.Measured == 0 ? 0 : ServiceCounter.ControlBytes / ServiceCounter.Measured,
                 resolutions = services.Resolutions,
                 pass = ServiceCounter.HookBytes == 0 && services.Resolutions == Rows && ServiceCounter.Renders == Rows * 10
-                    && ServiceCounter.Measured == Rows * 9,
+                    && ServiceCounter.Measured == Rows * 9 && ServiceCounter.ControlBytes >= ServiceCounter.Measured * 16L,
             }));
             root.Unmount();
         }
@@ -218,6 +220,7 @@ internal static class InteropBench
         public static long StateBytes;
         public static int Renders;
         public static int Measured;
+        public static long ControlBytes;
         private bool _rendered;
 
         public override Element Render()
@@ -227,11 +230,16 @@ internal static class InteropBench
             var middle = GC.GetAllocatedBytesForCurrentThread();
             UseState(true);
             var after = GC.GetAllocatedBytesForCurrentThread();
+            // The zero reads' positive control: the same instrument around a known 24-byte allocation.
+            var control = new object();
+            var controlAfter = GC.GetAllocatedBytesForCurrentThread();
+            GC.KeepAlive(control);
             // A field, not state: a state flip would schedule an extra render per component.
             if (_rendered)
             {
                 HookBytes += middle - before;
                 StateBytes += after - middle;
+                ControlBytes += controlAfter - after;
                 Measured++;
             }
             _rendered = true;

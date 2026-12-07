@@ -1179,11 +1179,41 @@ the new members. 4e-1's lease and interaction tests pass unchanged (74/74).
 | OW7 no release of bridged direct views (4e-2's behavior) | killed | `OW7_*` (both) |
 | OW7 released at once even under a page | killed | `OW7_APoppedPagesDirectContent_IsDisconnectedWithThePage_NotBefore` |
 
-Device mutants (the release-time OW2 check, the deferred check, today's engine): DEVICE_MUTANTS_PLACEHOLDER
+Device mutants (the release-time OW2 check, the deferred check, today's engine): `Release_CachedDescriptor` was red on
+the 4e-2 engine on the iPhone and Android (4/4 cases, `~/.cache/wt-4f-red`) and is green; `N8_Recovery [direct]` was red
+on the iPhone before commit 2; `XamlHost_Retained [direct]` was red on the iPhone and Android before OW7. OW2's deferred
+re-check can't be told apart on a device (the release-time check sees a same-pass re-mount first): it is killed
+headless only (`OW2_Deferred_…`).
 
 #### 3.8.4 Devices, benchmarks, shipping gate
 
-DEVICE_RESULTS_PLACEHOLDER
+**Device suites** (full, at `90f58966`, the tree with OW7):
+
+| Device | Passed | Skipped | Failed |
+|---|--:|--:|--:|
+| Mac Catalyst | 348 | 51 | 0 |
+| iPhone FBB64EA5 (iOS 27.0, XCUITest gestures) | 361 | 38 | 0 |
+| iPad 222A93E8 (iPadOS 27.2) | 373 | 26 | 0 |
+| Android emulator-5560 (API 37) | 365 | 34 | 0 |
+
+Later commits change the library fixtures (a layout wait for the signature's web view on Apple), the interop bench's
+oracle, the shipping consumers and `ReactorView.ComponentType` (item 16). Covered by:
+- **the acceptance** (`ReactorInterop=true`, `XamlHost_Libraries|Services_TwoWindows`): Mac 5/5; iPhone 4 + 1 skipped;
+  iPad 4 + 1 skipped (`Services_TwoWindows`, PENDING-MANUAL); Android 3 + 2 skipped (no second window; the map,
+  PENDING-MANUAL);
+- **a rerun of every host, service and `XamlHost` fixture** on the iPhone after item 16: 22 passed, 1 skipped, 0 failed.
+
+**Interop bench** (premise 7; 5 pairs, medians, both sides verified):
+
+PERF_INTEROP_PLACEHOLDER
+
+**Paired bench** (the unanimated tree against 4e-2's head, rule 1): PERF_PAIRED_PLACEHOLDER
+
+**Shipping gate**, all 14 legs on the final product code: pack; headless 12/12; C# 23/23 and XAML 14/14 on Mac Catalyst,
+iPhone and Android; NativeAOT on Mac Catalyst and iPhone and trimmed Android (C# 21/21, XAML 14/14); every leg 0 IL
+warnings. The consumers gained 4f-1's checks (`XamlHost`'s typed and instance forms, the mount hooks, `UseService`
+through the window's services and an explicit scope, the no-scope error, a `ReactorView` declared in XAML). The first
+runs of the XAML check found item 16.
 
 #### 3.8.5 PENDING-MANUAL
 
