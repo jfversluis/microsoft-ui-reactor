@@ -2564,7 +2564,7 @@ core surface changed, so the API index wasn't regenerated.
 | `d29dba91`, `699b6fa1` | The shipping gate's consumers: 4e-2's menus, tooltip and keyboard order |
 | `7d2fbb09` | README and CHANGELOG for MB12 |
 | `a303b4e5` | Deviation 16 (CX1 on a direct view, found by the shipping gate) |
-| this commit | This section; spec 902; the 4e-1 report's addendum |
+| `997d8369`, `df332168` | This section; spec 902; the 4e-1 report's addendum |
 
 #### 7.11.2 The API as built
 
