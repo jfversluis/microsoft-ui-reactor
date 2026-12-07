@@ -479,6 +479,41 @@ public class NavigationHostTests
         Assert.Equal("detail:navigatingFrom:Pop", h.TakeLog());
     }
 
+    /// <summary>
+    /// Spec 908 WN2 (B30): MAUI disconnects a popped page's handlers when it unloads, and on Windows the popped page
+    /// unloads after a refusal pushed it back. The push back waits for the unload (a turn after it), then runs.
+    /// </summary>
+    [Fact]
+    public void AUserBackTheGuardRefuses_PushesThePageBackOnlyOnceItHasUnloaded_OnWindows()
+    {
+        var h = new Harness();
+        var navigator = h.Page.Navigator;
+        var loaded = new HashSet<Page>();
+        Action? unloaded = null;
+        navigator.WaitsForPoppedPageUnload = true;
+        navigator.IsStillLoaded = loaded.Contains;
+        navigator.WhenUnloaded = (_, then) => unloaded = then;
+        h.Nav.Navigate("detail");
+        h.Settle();
+        var detail = h.Stack[1];
+        loaded.Add(detail);
+        h.Log.RefuseFrom.Add("detail");
+
+        h.UserBack();
+
+        // The popped page is still loaded: no push yet.
+        Assert.Equal("home", h.Titles);
+        Assert.Same(detail, navigator.AwaitingUnload);
+        Assert.NotNull(unloaded);
+
+        loaded.Remove(detail);
+        unloaded!();
+        h.Settle();
+        Assert.Equal("home,detail", h.Titles);
+        Assert.Same(detail, h.Stack[1]);
+        Assert.Null(navigator.AwaitingUnload);
+    }
+
     [Fact]
     public void TheBackKey_RunsTheGuardOnce_AndIsConsumed_UnlessAtTheRoot()
     {

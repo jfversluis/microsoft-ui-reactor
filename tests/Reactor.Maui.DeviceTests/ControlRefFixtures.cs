@@ -79,7 +79,7 @@ public static partial class Fixtures
         }
         catch (CheckFailedException)
         {
-            Note($"Focus() results [{string.Join(",", props.Results)}]; focused: {RefPlatform.FocusedDescription(controls)}");
+            Note($"Focus() results [{string.Join(",", props.Results)}]; focused: {RefPlatform.FocusedDescription(controls)}; {RefPlatform.FocusDiagnosis(controls)}");
             throw;
         }
         Platform.Tap(c.ById<IButton>("focus-any"));

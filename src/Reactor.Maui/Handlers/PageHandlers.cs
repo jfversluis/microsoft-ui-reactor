@@ -220,6 +220,54 @@ internal sealed class StackNavigator(NavigationPage navigationPage) : INativeSta
     private readonly List<(Page Page, long At)> _modalPopsInFlight = [];
     private bool _recheckScheduled;
 
+    // Spec 908 WN2 (B30): MAUI disconnects a popped page's handlers when the page unloads (Page.SendNavigatedFrom:
+    // OnUnloaded(DisconnectHandlers)). On Windows the popped page unloads after a refusal has already pushed it back, so
+    // the disconnect landed on the page shown again: no handler, nothing displayed. A page to push back that MAUI's stack
+    // no longer lists but that is still loaded waits for its unload (a turn after it, so MAUI's own handler has run), held
+    // by object, with the platform timeout as the bound.
+    private (Page Page, long At)? _awaitingUnload;
+
+    /// <summary>Whether a popped page is pushed back only after it unloads (Windows); tests set it.</summary>
+    internal bool WaitsForPoppedPageUnload { get; set; } = OperatingSystem.IsWindows();
+
+    /// <summary>Whether a page is still loaded; tests replace it (headless pages never load).</summary>
+    internal Func<Page, bool> IsStillLoaded { get; set; } = static page => page.IsLoaded;
+
+    /// <summary>Runs its action a turn after the page unloads; tests replace it.</summary>
+    internal Action<Page, Action> WhenUnloaded { get; set; } = static (page, unloaded) =>
+    {
+        void OnUnloaded(object? sender, EventArgs e)
+        {
+            page.Unloaded -= OnUnloaded;
+            page.Dispatcher.Dispatch(unloaded);
+        }
+        page.Unloaded += OnUnloaded;
+    };
+
+    /// <summary>The page a push back waits on to unload (WN2); for tests.</summary>
+    internal Page? AwaitingUnload => _awaitingUnload?.Page;
+
+    // A push of a page MAUI popped and hasn't unloaded yet waits for the unload (WN2); null when the push can run now.
+    private bool MustAwaitUnload(Page page, IReadOnlyList<Page> actual)
+    {
+        if (!WaitsForPoppedPageUnload || actual.Contains(page) || !IsStillLoaded(page)) return false;
+        var now = Environment.TickCount64;
+        if (_awaitingUnload is { } waiting && ReferenceEquals(waiting.Page, page))
+        {
+            if (now - waiting.At > PlatformPopTimeoutMs) return false;
+            ScheduleRecheck();
+            return true;
+        }
+        _awaitingUnload = (page, now);
+        WhenUnloaded(page, () =>
+        {
+            if (_awaitingUnload is { } current && ReferenceEquals(current.Page, page)) _awaitingUnload = null;
+            Run();
+        });
+        ScheduleRecheck();
+        return true;
+    }
+
     /// <summary>Receives failures of the asynchronous navigation work.</summary>
     public Action<Exception>? OnError { get; set; }
 
@@ -406,13 +454,14 @@ internal sealed class StackNavigator(NavigationPage navigationPage) : INativeSta
             // Pages below the top go without animation; the top one pops, or is replaced by a push.
             if (common < actual.Count - 1) return Sync(() => navigation.RemovePage(actual[common]));
             var animated = _animated;
-            return common == desired.Count
-                ? () => navigationPage.PopAsync(Started(animated))
-                : () => navigationPage.PushAsync(desired[common], Started(animated));
+            if (common == desired.Count) return () => navigationPage.PopAsync(Started(animated));
+            if (MustAwaitUnload(desired[common], actual)) return null;
+            return () => navigationPage.PushAsync(desired[common], Started(animated));
         }
         if (common < desired.Count)
         {
             var animated = _animated;
+            if (MustAwaitUnload(desired[common], actual)) return null;
             return () => navigationPage.PushAsync(desired[common], Started(animated));
         }
 

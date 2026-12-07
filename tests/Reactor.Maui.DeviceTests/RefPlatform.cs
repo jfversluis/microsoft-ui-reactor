@@ -41,6 +41,25 @@ public static class RefPlatform
         null => "no native",
     };
 
+    /// <summary>Why a native might refuse focus (for failure notes): its state, and a direct programmatic Focus.</summary>
+    public static string FocusDiagnosis(IView view)
+    {
+#if WINDOWS
+        if (Native(view) is not Microsoft.UI.Xaml.Controls.Control control) return "no control";
+        var root = control.XamlRoot;
+        var window = (Microsoft.Maui.Controls.Application.Current?.Windows.FirstOrDefault()?.Handler?.PlatformView as Microsoft.UI.Xaml.Window);
+        var hitTest = true;
+        for (Microsoft.UI.Xaml.DependencyObject? d = control; d is not null; d = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(d))
+            if (d is Microsoft.UI.Xaml.UIElement { IsHitTestVisible: false }) hitTest = false;
+        var direct = control.Focus(Microsoft.UI.Xaml.FocusState.Programmatic);
+        return $"loaded {control.IsLoaded}, enabled {control.IsEnabled}, tab stop {control.IsTabStop}, visible {control.Visibility}, hit-testable chain {hitTest}, " +
+            $"window root {(window?.Content?.XamlRoot is { } wr && ReferenceEquals(wr, root))}, foreground {WinNative.GetForegroundWindow() == (window is null ? 0 : WinRT.Interop.WindowNative.GetWindowHandle(window))}, " +
+            $"a direct Focus(Programmatic) {direct}, then {FocusedDescription(view)}";
+#else
+        return "n/a";
+#endif
+    }
+
     public static bool IsFocused(IView view) => Native(view) switch
     {
 #if IOS || MACCATALYST

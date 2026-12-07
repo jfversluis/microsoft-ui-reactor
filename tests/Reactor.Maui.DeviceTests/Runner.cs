@@ -265,15 +265,6 @@ public static class Runner
                     WinNative.SetForegroundWindow(hwnd);
                     Emit($"# teardown after {fixture.Name}: the test window brought back to the foreground ({(WinNative.GetForegroundWindow() == hwnd ? "now in front" : "still behind")})");
                 }
-                // In front but with no focused element (focus left with a closed dialog or a minimize), WinUI refuses
-                // programmatic focus (Focus() returns false): the window is activated again, logged.
-                if (window.Handler?.PlatformView is Microsoft.UI.Xaml.Window { Content.XamlRoot: { } xamlRoot } winuiWindow
-                    && Microsoft.UI.Xaml.Input.FocusManager.GetFocusedElement(xamlRoot) is null)
-                {
-                    winuiWindow.Activate();
-                    await Task.Delay(100);
-                    Emit($"# teardown after {fixture.Name}: the test window had no focused element; activated ({(Microsoft.UI.Xaml.Input.FocusManager.GetFocusedElement(xamlRoot) is null ? "still none" : "focus back")})");
-                }
 #endif
                 // An iPad left rotated (or with a rotation still on its way) would lay out the next
                 // fixture in the wrong orientation.

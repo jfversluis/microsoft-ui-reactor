@@ -581,7 +581,7 @@ public static partial class Fixtures
             log.Add($"arrange mid-tween: presented translation per frame around it [{string.Join(" ", around.Select(v => v.ToString("0.#")))}]; regressions {regressions}; end {AnimPlatform.Read(m, AnimChannel.TranslationX):0.#}");
             Check(around.Count >= 3, "positive control: frames were sampled around the arrange");
             Check(regressions <= (DeviceInfo.Platform == DevicePlatform.iOS && variant == "direct" ? 1 : 0), $"the arrange reset the presented translation in {regressions} frames");
-            Close(100, AnimPlatform.Read(m, AnimChannel.TranslationX), "the tween ends at its target", 1);
+            Close(100, await AnimEnd(m, AnimChannel.TranslationX, 100, 1), "the tween ends at its target", 1);
         }
         finally
         {
@@ -637,6 +637,18 @@ public static partial class Fixtures
     }
 
     private sealed record TornDown(WeakReference Native, int WritesAfter);
+
+    /// <summary>
+    /// A tween's end value, read once it has had its time: MAUI's ticker doesn't catch up a stall (C2), so on a loaded
+    /// runner the end lands later than the duration says. Waits up to 2 s more for the target, then reads (a tween stuck
+    /// short of it still fails).
+    /// </summary>
+    private static async Task<double> AnimEnd(IView view, AnimChannel channel, double target, double tolerance)
+    {
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        while (Math.Abs(AnimPlatform.Read(view, channel) - target) > tolerance && clock.ElapsedMilliseconds < 2000) await Task.Delay(50);
+        return AnimPlatform.Read(view, channel);
+    }
 
     private static async Task<bool> ReactorViewCollected(FixtureContext c, string variant)
     {
@@ -996,7 +1008,7 @@ public static partial class Fixtures
             Check(after != default, "positive control: the sampler ran across the switch");
             Equal(0, writesInSwitch, "Reactor writes to the tweening subject inside the theme switch");
             Check(double.IsNaN(advanced) || (advanced >= -2 && advanced <= gap + 20), $"the tween's progress moved {advanced:0} ms across a {gap:0} ms frame gap");
-            Close(0, AnimPlatform.Read(subject, AnimChannel.Opacity), "the tween ends at its target", 0.01);
+            Close(0, await AnimEnd(subject, AnimChannel.Opacity, 0, 0.01), "the tween ends at its target", 0.01);
             Check(themedMid >= 3, $"the themed opacity didn't animate under its host's configuration ({themedMid} mid-way frames)");
             Close(0.4, AnimPlatform.Read(themedOpacity, AnimChannel.Opacity), "the themed opacity ends at the dark value", 0.01);
             Check(color is { } col && col.Distance(Rgba.Of(blue)) < 0.05, $"the themed labels switched: {LookPlatform.Describe(color)}");
