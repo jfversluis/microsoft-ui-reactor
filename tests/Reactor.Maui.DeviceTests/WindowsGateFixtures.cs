@@ -48,7 +48,7 @@ public static partial class Fixtures
         var clicks = new List<string>();
         RouteStack<string>? stack = null;
         c.Show(Component<WinRetainedMenus, WinRetainedProps>(new(clicks, s => stack = s)), registry);
-        await c.WaitFor(() => c.TryFind<ILabel>(l => l.Text == "W17 a") is VisualElement { IsLoaded: true }, "page a to load");
+        await c.WaitFor(() => c.TryFind<ILabel>(l => l.Text == "W17 a") is { Handler.PlatformView: W.FrameworkElement { IsLoaded: true } }, "page a to load");
         await c.Settle(400);
         var first = Hwnd(c.Window);
         WinNative.SetForegroundWindow(first);
@@ -59,11 +59,13 @@ public static partial class Fixtures
         Equal("a Copy", await Invoked(c, itemA, clicks), "page a current, its item (positive control)");
 
         stack!.Push("b");
-        await c.WaitFor(() => c.TryFind<ILabel>(l => l.Text == "W17 b") is VisualElement { IsLoaded: true }, "page b to load");
+        await c.WaitFor(() => c.TryFind<ILabel>(l => l.Text == "W17 b") is { Handler.PlatformView: W.FrameworkElement { IsLoaded: true } }, "page b to load");
         await c.Settle(600);
         Equal("", await Invoked(c, itemA, clicks), "b pushed over a: a's retained item runs nothing (WMB6)");
         Equal("b Copy", await Invoked(c, WinMenuItem(c.Window, "Copy b"), clicks), "b pushed over a: b's item (positive control)");
-        Check((await WinCtrl(c, 0x4A, clicks)).EndsWith("clicks [b Copy]", StringComparison.Ordinal), "b's accelerator by SendInput fires once");
+        var bKey = await WinCtrl(c, 0x4A, clicks);
+        Console.WriteLine($"#   b pushed over a: {bKey}");
+        Check(bKey.EndsWith("clicks [b Copy]", StringComparison.Ordinal), $"b's accelerator by SendInput fires once: {bKey}");
 
         stack.PopToRoot();
         await c.WaitFor(() => c.TryFind<ILabel>(l => l.Text == "W17 b") is null, "page b to go");
@@ -90,7 +92,9 @@ public static partial class Fixtures
             await c.WaitFor(() => WinNative.GetForegroundWindow() == first, "the first window back in the foreground");
             await c.Settle(600);
             Equal("a Copy", await Invoked(c, itemA2, clicks), "the first window reactivated: its item (positive control)");
-            Check((await WinCtrl(c, 0x4B, clicks)).EndsWith("clicks [a Copy]", StringComparison.Ordinal), "a's accelerator by SendInput fires once");
+            var aKey = await WinCtrl(c, 0x4B, clicks);
+            Console.WriteLine($"#   the first window reactivated: {aKey}");
+            Check(aKey.EndsWith("clicks [a Copy]", StringComparison.Ordinal), $"a's accelerator by SendInput fires once: {aKey}");
 
             app.CloseWindow(second);
             await c.WaitFor(() => !app.Windows.Contains(second), "the second window to close", 10000);

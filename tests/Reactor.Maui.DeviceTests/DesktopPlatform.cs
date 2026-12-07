@@ -342,6 +342,21 @@ public static class DesktopPlatform
 #elif ANDROID
         if (A11yPlatform.Outer(view) is not Android.Views.View v || !OperatingSystem.IsAndroidVersionAtLeast(26)) return "-";
         return v.TooltipText?.ToString();
+#elif WINDOWS
+        // MAUI's Windows tooltip: ToolTipService on the platform view (or its wrapper), W8.
+        foreach (var element in new[] { A11yPlatform.Outer(view), A11yPlatform.Native(view) }.OfType<Microsoft.UI.Xaml.DependencyObject>().Distinct())
+        {
+            switch (Microsoft.UI.Xaml.Controls.ToolTipService.GetToolTip(element))
+            {
+                case string text:
+                    return text;
+                case Microsoft.UI.Xaml.Controls.ToolTip tip:
+                    return tip.Content?.ToString();
+                case { } other:
+                    return other.ToString();
+            }
+        }
+        return null;
 #else
         return "-";
 #endif

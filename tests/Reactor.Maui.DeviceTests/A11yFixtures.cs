@@ -924,7 +924,7 @@ public static partial class Fixtures
                 {
                     var p = A11yPlatform.Presented(c.ById<IView>(id));
                     var f = A11yFraction(c.ById<IView>(host), p.Center.X, p.Center.Y);
-                    return (await Snapshot.CaptureAsync(c.ById<IView>(host))).At(f.X, f.Y);
+                    return (await Snapshot.CaptureScreenAsync(c.ById<IView>(host))).At(f.X, f.Y);
                 }
                 static bool IsRed(Rgba px) => px.R > 0.8 && px.G < 0.3 && px.B < 0.3;
                 static bool IsBlue(Rgba px) => px.B > 0.8 && px.R < 0.3 && px.G < 0.3;
@@ -948,12 +948,12 @@ public static partial class Fixtures
                 var o = c.ById<IView>("o");
                 var op = A11yPlatform.Presented(o);
                 var of = A11yFraction(c.ById<IView>("og"), op.Center.X, op.Center.Y);
-                var opx = (await Snapshot.CaptureAsync(c.ById<IView>("og"))).At(of.X, of.Y);
+                var opx = (await Snapshot.CaptureScreenAsync(c.ById<IView>("og"))).At(of.X, of.Y);
                 log.Add($"{dir}: opacity pixel {A11yPx(opx)}");
                 Check(opx.R > 0.9 && Math.Abs(opx.G - 0.5) < 0.12 && Math.Abs(opx.B - 0.5) < 0.12, $"{dir}: opacity 0.5 over white reads (1, .5, .5): {A11yPx(opx)}");
 
                 var cp = A11yPlatform.Presented(c.ById<IView>("c"));
-                var cshot = (await Snapshot.CaptureAsync(c.ById<IView>("cg")));
+                var cshot = (await Snapshot.CaptureScreenAsync(c.ById<IView>("cg")));
                 var lf = A11yFraction(c.ById<IView>("cg"), cp.X + 25, cp.Center.Y);
                 var rf = A11yFraction(c.ById<IView>("cg"), cp.X + 75, cp.Center.Y);
                 var (left, right) = (cshot.At(lf.X, lf.Y), cshot.At(rf.X, rf.Y));
@@ -961,7 +961,7 @@ public static partial class Fixtures
                 Check(left.R > 0.8 && left.G < 0.3 && right.G > 0.8, $"{dir}: the clip keeps the left half (physical): left {A11yPx(left)}, right {A11yPx(right)}");
 
                 var sp = A11yPlatform.Presented(c.ById<IView>("sh"));
-                var sshot = (await Snapshot.CaptureAsync(c.ById<IView>("sg")));
+                var sshot = (await Snapshot.CaptureScreenAsync(c.ById<IView>("sg")));
                 Rgba S(double x, double y) { var f = A11yFraction(c.ById<IView>("sg"), x, y); return sshot.At(f.X, f.Y); }
                 var (br, bl) = (S(sp.Right + 6, sp.Bottom + 6), S(sp.X - 6, sp.Bottom + 6));
                 log.Add($"{dir}: shadow below-right {A11yPx(br)}, below-left {A11yPx(bl)}");

@@ -129,6 +129,9 @@ public static partial class Fixtures
         c.Show(Component<UppercaseEntry>(), registry);
         var entry = await Loaded<IEntry>(c, "entry");
         var state = c.ById<ILabel>("state");
+        // Typed once the field has settled, as a user can: Windows' text box raises no TextChanged for a text written in
+        // the turn it loads (spec 908 W25.1, B2: the instrument, not the renderer).
+        await c.Settle(500);
 
         Platform.Type(entry, "hello world");
         await c.WaitFor(() => Platform.Text(state) == "State: HELLO", "the state to take the corrected value");

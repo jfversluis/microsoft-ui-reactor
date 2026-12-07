@@ -901,6 +901,13 @@ public static partial class Fixtures
                 Note($"{renderer} focused={focused} {name}: selection {after}, calls [{string.Join("; ", props.Log.Calls)}]");
                 // What each platform does is recorded (§2.15); the reports must follow what it shows.
                 if (after == (12, 2)) Equal("", string.Join("; ", reported), $"focused={focused} {name}: an unchanged selection reports nothing");
+                else if (DeviceInfo.Platform == DevicePlatform.WinUI)
+                {
+                    // Windows moves the caret in steps (MaxLength: to 0, then to the end of the new text, each a native
+                    // SelectionChanged; spec 908): each step is reported as shown, the last being what it shows now.
+                    Check(reported.Count > 0 && reported[^1] == $"selection {after.Item1},{after.Item2}",
+                        $"focused={focused} {name}: the moved selection is reported, the last report as it is: [{string.Join("; ", reported)}] vs {after}");
+                }
                 else Equal($"selection {after.Item1},{after.Item2}", string.Join("; ", reported), $"focused={focused} {name}: the moved selection is reported once, as it is");
                 // A text the platform changed (MaxLength truncating it) reaches OnTextChanged, selection tracking or not.
                 var shown = Platform.Text(entry);
@@ -925,7 +932,11 @@ public static partial class Fixtures
             // Recorded (§2.15): UIKit puts the caret at the new end, Android at the start; reported once.
             var expectedFinal = DeviceInfo.Platform == DevicePlatform.Android ? (0, 0) : (3, 0);
             Equal(expectedFinal, final, $"focused={focused} text shrinks: the platform selection");
-            Equal($"text abc; selection {expectedFinal.Item1},{expectedFinal.Item2}", string.Join("; ", props.Log.Calls), $"focused={focused} text shrinks: the sequence");
+            // Windows: the text is reported before the declared write (WE4, its TextChanged comes a turn later), so the
+            // caret at 3 is the declared (14, 0) clamped by the platform, a programmatic write's effective value, not
+            // reported (as "past the end" above); elsewhere the platform's own move after the user's text is.
+            Equal(DeviceInfo.Platform == DevicePlatform.WinUI ? "text abc" : $"text abc; selection {expectedFinal.Item1},{expectedFinal.Item2}",
+                string.Join("; ", props.Log.Calls), $"focused={focused} text shrinks: the sequence");
             c.Unmount();
             await c.Settle(100);
         }
@@ -954,8 +965,10 @@ public static partial class Fixtures
         RefPlatform.TypeAtCaret(entry, "X");
         await Settled(c);
         Note($"{renderer} typing: [{string.Join("; ", props.Log.Calls)}]");
-        // Recorded the same on every platform (§2.15).
-        Equal("text 0123456789X; selection 11,0", string.Join("; ", props.Log.Calls), "typing: the text, then the caret");
+        // Recorded (§2.15): the text, then the caret, except on Windows, whose text box raises SelectionChanged at once and
+        // TextChanged a turn later (spec 908 WE1: the platform's order).
+        Equal(DeviceInfo.Platform == DevicePlatform.WinUI ? "selection 11,0; text 0123456789X" : "text 0123456789X; selection 11,0",
+            string.Join("; ", props.Log.Calls), "typing: the text and the caret, in the platform's order");
         Equal((11, 0), RefPlatform.Selection(entry), "typing: the platform selection");
         props.Log.Calls.Clear();
         await Settled(c);
@@ -977,7 +990,16 @@ public static partial class Fixtures
         // Recorded (§2.15): UIKit reports the typed caret, then the restored one; Android restores the
         // caret without a report. Either way the last report, if any, is the final selection.
         Equal((10, 0), RefPlatform.Selection(entry), "refused typing: the platform selection");
-        Equal(DeviceInfo.Platform == DevicePlatform.Android ? "text 0123456789X" : "text 0123456789X; selection 11,0; selection 10,0",
+        if (DeviceInfo.Platform == DevicePlatform.WinUI)
+        {
+            // Windows (spec 908 WE1): the typed text once; the selection reports, in the platform's order, end with the
+            // restored caret if there are any.
+            var calls = refusing.Log.Calls;
+            Equal(1, calls.Count(x => x == "text 0123456789X"), $"refused typing: the text reported once: [{string.Join("; ", calls)}]");
+            var selections = calls.Where(x => x.StartsWith("selection", StringComparison.Ordinal)).ToList();
+            Check(selections.Count == 0 || selections[^1] == "selection 10,0", $"refused typing: the last selection report is the restored caret: [{string.Join("; ", calls)}]");
+        }
+        else Equal(DeviceInfo.Platform == DevicePlatform.Android ? "text 0123456789X" : "text 0123456789X; selection 11,0; selection 10,0",
             string.Join("; ", refusing.Log.Calls), "refused typing: the sequence");
         refusing.Log.Calls.Clear();
         await Settled(c);

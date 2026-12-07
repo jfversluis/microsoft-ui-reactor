@@ -600,7 +600,11 @@ public static partial class Fixtures
                 var weak = await AnimTornDownStart(c, what, () => { if (what == "tween") opacity = 0; else show = false; c.Render(Tree()); });
                 var (writesAfter, errors) = (weak.WritesAfter, c.UnhandledErrors.Count);
                 var collected = false;
-                for (var i = 0; i < 6 && !collected; i++)
+                // WinUI releases a removed element's native object (and so its managed wrapper) only after XAML's own
+                // passes let go of it, frames later: Windows waits longer for the same outcome (spec 908).
+                var rounds = OperatingSystem.IsWindows() ? 25 : 6;
+                var round = 0;
+                for (; round < rounds && !collected; round++)
                 {
                     await Task.Delay(200);
                     GC.Collect();
@@ -608,7 +612,7 @@ public static partial class Fixtures
                     GC.Collect();
                     collected = !weak.Native.IsAlive;
                 }
-                log.Add($"{what} torn down by the root's unmount at 250 ms: writes after {writesAfter}, errors {errors}, collected {collected}");
+                log.Add($"{what} torn down by the root's unmount at 250 ms: writes after {writesAfter}, errors {errors}, collected {collected} (after {round} rounds)");
                 Equal(0, errors, $"{what}: errors after the unmount");
                 Equal(0, writesAfter, $"{what}: Reactor writes after the unmount");
                 Check(collected, $"{what}: the native wasn't collected after the unmount");

@@ -164,4 +164,45 @@ public sealed class Snapshot
         return Capture(view);
 #endif
     }
+
+    /// <summary>
+    /// What the screen shows over the view's presented bounds. On Windows, <c>RenderTargetBitmap</c> renders XAML's tree
+    /// but not what MAUI sets on the element's composition visual (its clip, its shadow), so a fixture about those reads
+    /// the desktop's composed pixels (GDI from the screen, the window in front; spec 908). Elsewhere, <see cref="CaptureAsync"/>.
+    /// </summary>
+    public static async Task<Snapshot> CaptureScreenAsync(IView view)
+    {
+#if WINDOWS
+        var native = view.Handler?.PlatformView as Microsoft.UI.Xaml.FrameworkElement ?? throw new CheckFailedException($"{view.GetType().Name} has no platform view");
+        var hwnd = WinInput.WindowOf(native);
+        if (WinNative.GetForegroundWindow() != hwnd) WinNative.SetForegroundWindow(hwnd);
+        // Two frames and the compositor's next present, so what MAUI last wrote is on screen.
+        for (var frames = 0; frames < 2; frames++)
+        {
+            var frame = new TaskCompletionSource();
+            void OnRendering(object? sender, object e) { Microsoft.UI.Xaml.Media.CompositionTarget.Rendering -= OnRendering; frame.TrySetResult(); }
+            Microsoft.UI.Xaml.Media.CompositionTarget.Rendering += OnRendering;
+            await frame.Task;
+        }
+        await Task.Delay(50);
+        var scale = native.XamlRoot!.RasterizationScale;
+        var bounds = native.TransformToVisual(null).TransformBounds(new global::Windows.Foundation.Rect(0, 0, native.ActualWidth, native.ActualHeight));
+        var origin = new WinNative.POINT { X = (int)Math.Round(bounds.X * scale), Y = (int)Math.Round(bounds.Y * scale) };
+        WinNative.ClientToScreen(hwnd, ref origin);
+        int width = Math.Max(1, (int)Math.Round(bounds.Width * scale)), height = Math.Max(1, (int)Math.Round(bounds.Height * scale));
+        var bgra = WinNative.CaptureScreen(origin.X, origin.Y, width, height);
+        var rgba = new byte[width * height * 4];
+        for (var i = 0; i < width * height; i++)
+        {
+            // GDI leaves alpha 0: the screen is opaque.
+            rgba[i * 4] = bgra[i * 4 + 2];
+            rgba[i * 4 + 1] = bgra[i * 4 + 1];
+            rgba[i * 4 + 2] = bgra[i * 4];
+            rgba[i * 4 + 3] = 255;
+        }
+        return new Snapshot(rgba, width, height, $"the screen over the element's presented bounds ({width}x{height} px)");
+#else
+        return await CaptureAsync(view);
+#endif
+    }
 }

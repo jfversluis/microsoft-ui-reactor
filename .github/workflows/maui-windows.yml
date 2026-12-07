@@ -316,7 +316,7 @@ jobs:
         # locale-pass in the main pass), gated the same way. Only with the default suite.
         if: success() && steps.mode.outputs.filter == ''
         shell: pwsh
-        run: tests/Reactor.Maui.DeviceTests/run.ps1 -Filter 'Flow_Locale' -Name 'windows-ar' -AppLocale ar -NoBuild -TimeoutSeconds 900 -SkipInventory tests/Reactor.Maui.DeviceTests/windows-skips-locale.tsv -Gate:($env:GATE -eq 'true')
+        run: tests/Reactor.Maui.DeviceTests/run.ps1 -Filter 'Flow_Locale' -ReportName 'windows-ar' -AppLocale ar -NoBuild -TimeoutSeconds 900 -SkipInventory tests/Reactor.Maui.DeviceTests/windows-skips-locale.tsv -Gate:($env:GATE -eq 'true')
         env:
           GATE: ${{ steps.mode.outputs.gate != 'false' && 'true' || 'false' }}
 

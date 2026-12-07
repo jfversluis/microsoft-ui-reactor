@@ -198,6 +198,52 @@ internal static partial class WinNative
         SetAppsUseLightTheme(original != 0);
     }
 
+    [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern nint GetDC(nint hwnd);
+    [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern int ReleaseDC(nint hwnd, nint dc);
+    [System.Runtime.InteropServices.DllImport("gdi32.dll")] private static extern nint CreateCompatibleDC(nint dc);
+    [System.Runtime.InteropServices.DllImport("gdi32.dll")] private static extern nint CreateCompatibleBitmap(nint dc, int width, int height);
+    [System.Runtime.InteropServices.DllImport("gdi32.dll")] private static extern nint SelectObject(nint dc, nint obj);
+    [System.Runtime.InteropServices.DllImport("gdi32.dll")] private static extern bool BitBlt(nint dest, int x, int y, int width, int height, nint source, int sx, int sy, uint rop);
+    [System.Runtime.InteropServices.DllImport("gdi32.dll")] private static extern bool DeleteObject(nint obj);
+    [System.Runtime.InteropServices.DllImport("gdi32.dll")] private static extern bool DeleteDC(nint dc);
+    [System.Runtime.InteropServices.DllImport("gdi32.dll")] private static extern int GetDIBits(nint dc, nint bitmap, uint start, uint lines, byte[] bits, ref BITMAPINFOHEADER info, uint usage);
+
+    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+    private struct BITMAPINFOHEADER
+    {
+        public uint biSize; public int biWidth; public int biHeight; public ushort biPlanes; public ushort biBitCount;
+        public uint biCompression; public uint biSizeImage; public int biXPelsPerMeter; public int biYPelsPerMeter;
+        public uint biClrUsed; public uint biClrImportant;
+    }
+
+    /// <summary>The desktop's composed pixels (BGRA, top-down) of a screen rectangle: BitBlt from the screen DC.</summary>
+    internal static byte[] CaptureScreen(int x, int y, int width, int height)
+    {
+        var screen = GetDC(0);
+        var memory = CreateCompatibleDC(screen);
+        var bitmap = CreateCompatibleBitmap(screen, width, height);
+        var old = SelectObject(memory, bitmap);
+        try
+        {
+            if (!BitBlt(memory, 0, 0, width, height, screen, x, y, 0x00CC0020 | 0x40000000)) throw new CheckFailedException("BitBlt from the screen failed");
+            SelectObject(memory, old);
+            var info = new BITMAPINFOHEADER
+            {
+                biSize = (uint)System.Runtime.InteropServices.Marshal.SizeOf<BITMAPINFOHEADER>(),
+                biWidth = width, biHeight = -height, biPlanes = 1, biBitCount = 32,
+            };
+            var bits = new byte[width * height * 4];
+            if (GetDIBits(memory, bitmap, 0, (uint)height, bits, ref info, 0) == 0) throw new CheckFailedException("GetDIBits failed");
+            return bits;
+        }
+        finally
+        {
+            DeleteObject(bitmap);
+            DeleteDC(memory);
+            ReleaseDC(0, screen);
+        }
+    }
+
     /// <summary>The user's "Animation effects" (SPI_SETCLIENTAREAANIMATION), updated and broadcast.</summary>
     internal static bool SetClientAreaAnimation(bool on) => SystemParametersInfo(0x1043, 0, on ? 1 : 0, 0x1 | 0x2);
 

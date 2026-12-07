@@ -23,8 +23,11 @@ $original = [IO.File]::ReadAllText($source)
 $edited = $original.Replace('"probe v1 count', '"probe v2 count')
 if ($edited -eq $original) { throw 'the probe literal to edit was not found' }
 
+# The WinUI app builds for x64 (an AnyCPU WinUI app doesn't); dotnet watch takes -p for its project, so the platform
+# goes in as MSBuild's environment property.
+$env:Platform = 'x64'
 $watch = Start-Process dotnet -PassThru -NoNewWindow -RedirectStandardOutput $watchLog -RedirectStandardError "$watchLog.err" `
-    -ArgumentList @('watch', '--non-interactive', '--project', $project, 'run', '-f', 'net11.0-windows10.0.19041.0', '-p:Platform=x64')
+    -ArgumentList @('watch', '--non-interactive', '--project', $project, 'run', '-f', 'net11.0-windows10.0.19041.0')
 
 function Wait-Log([string]$text, [int]$seconds) {
     $deadline = (Get-Date).AddSeconds($seconds)
@@ -56,6 +59,7 @@ finally {
     if (Test-Path $log) { Get-Content $log }
     '--- dotnet watch (tail)'
     if (Test-Path $watchLog) { Get-Content $watchLog -Tail 60 }
+    if (Test-Path "$watchLog.err") { Get-Content "$watchLog.err" -Tail 30 }
     "WH1 $verdict"
 }
 if ($verdict -ne 'PASS') { exit 1 }

@@ -257,6 +257,15 @@ public static class Runner
                 {
                     failure ??= "teardown: isolating the next fixture failed: " + ex.Message;
                 }
+#if WINDOWS
+                // A fixture that minimized the window, opened another or showed a dialog can leave the test window
+                // inactive, and WinUI then gives programmatic focus to nothing: the next fixture starts in front, logged.
+                if (WinNative.GetForegroundWindow() != hwnd)
+                {
+                    WinNative.SetForegroundWindow(hwnd);
+                    Emit($"# teardown after {fixture.Name}: the test window brought back to the foreground ({(WinNative.GetForegroundWindow() == hwnd ? "now in front" : "still behind")})");
+                }
+#endif
                 // An iPad left rotated (or with a rotation still on its way) would lay out the next
                 // fixture in the wrong orientation.
                 try

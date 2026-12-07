@@ -1109,6 +1109,17 @@ public static partial class Fixtures
         await c.WaitFor(() => WinNative.GetForegroundWindow() == hwnd, "the window in the foreground");
         await c.Settle();
         log.Clear();
+        // MAUI's own order on Windows, read from the window's events beside Reactor's hook: minimizing raises Stopped
+        // before Deactivated (B: the platform's order, not Reactor's); the hook reports what MAUI raises, in its order.
+        var maui = new List<string>();
+        void OnStopped(object? s, EventArgs e) => maui.Add("stopped");
+        void OnDeactivated(object? s, EventArgs e) => maui.Add("deactivated");
+        void OnResumed(object? s, EventArgs e) => maui.Add("resumed");
+        void OnActivated(object? s, EventArgs e) => maui.Add("activated");
+        c.Window.Stopped += OnStopped;
+        c.Window.Deactivated += OnDeactivated;
+        c.Window.Resumed += OnResumed;
+        c.Window.Activated += OnActivated;
         var presenter = (Microsoft.UI.Windowing.OverlappedPresenter)native.AppWindow.Presenter;
         presenter.Minimize();
         try
@@ -1118,10 +1129,17 @@ public static partial class Fixtures
         finally
         {
             presenter.Restore(activateWindow: true);
+            WinNative.SetForegroundWindow(hwnd);
         }
         await c.WaitFor(() => log.Contains("resumed") && log.LastIndexOf("activated") > log.IndexOf("stopped"), "the window to come back", 10000);
         await c.Settle();
-        Equal("deactivated,stopped,resumed,activated", string.Join(",", log), "the lifecycle");
+        c.Window.Stopped -= OnStopped;
+        c.Window.Deactivated -= OnDeactivated;
+        c.Window.Resumed -= OnResumed;
+        c.Window.Activated -= OnActivated;
+        Console.WriteLine($"#   MAUI's window events: {string.Join(",", maui)}; Reactor's hook: {string.Join(",", log)}");
+        Equal("activated,deactivated,resumed,stopped", string.Join(",", log.Order(StringComparer.Ordinal)), "each lifecycle event once");
+        Equal(string.Join(",", maui), string.Join(",", log), "the hook reports MAUI's events in MAUI's order");
 #else
         await Task.CompletedTask;
         throw new SkipException("iOS and Mac Catalyst apps can't background themselves in process");

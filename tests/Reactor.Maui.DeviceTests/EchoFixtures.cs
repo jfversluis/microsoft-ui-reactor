@@ -195,8 +195,14 @@ public static partial class Fixtures
         var slider = c.ById<ISlider>("slider");
         await c.Settle(300);
 
-        // Positive control: the same input, while mounted, is reported.
+        // Positive control: the same input, while mounted, is reported. On Windows typed into the native box, where input
+        // comes from: a write to the direct entry's virtual text alone leaves the native box behind it, which WE4 then
+        // rightly reads as text in flight (spec 908).
+#if WINDOWS
+        Platform.Type(entry, "before");
+#else
         entry.Text = "before";
+#endif
         await c.Settle(300);
         Equal("entry before", string.Join(", ", log.Calls), "input while mounted");
         log.Calls.Clear();

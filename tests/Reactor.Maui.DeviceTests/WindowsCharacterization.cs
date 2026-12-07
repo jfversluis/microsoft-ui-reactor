@@ -27,7 +27,7 @@ public static partial class Fixtures
     private static IEnumerable<Fixture> WindowsCharacterizationFixtures() =>
     [
         new("Characterize_Win_W1_Environment", WinEnvironment, 60, OnDemand: true),
-        new("Characterize_Win_W2_InputInjection", WinInput, 90, OnDemand: true),
+        new("Characterize_Win_W2_InputInjection", WinInputInjection, 90, OnDemand: true),
         new("Characterize_Win_W3_WindowProperties", WinWindowProperties, 120, OnDemand: true),
         new("Characterize_Win_W4_TitleBar", WinTitleBar, 90, OnDemand: true),
         new("Characterize_Win_W5_MultiWindow", WinMultiWindow, 120, OnDemand: true),
@@ -60,7 +60,7 @@ public static partial class Fixtures
 #if !WINDOWS
     private static Task WinOnly() => throw new SkipException("Windows only (spec 908)");
     private static Task WinEnvironment(FixtureContext c) => WinOnly();
-    private static Task WinInput(FixtureContext c) => WinOnly();
+    private static Task WinInputInjection(FixtureContext c) => WinOnly();
     private static Task WinWindowProperties(FixtureContext c) => WinOnly();
     private static Task WinTitleBar(FixtureContext c) => WinOnly();
     private static Task WinMultiWindow(FixtureContext c) => WinOnly();
@@ -122,7 +122,7 @@ public static partial class Fixtures
 
     // ── W2: can the app inject input into itself? ──────────────────────────────
 
-    private static async Task WinInput(FixtureContext c)
+    private static async Task WinInputInjection(FixtureContext c)
     {
         var moves = 0;
         var keys = new List<string>();

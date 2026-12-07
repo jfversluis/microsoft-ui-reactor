@@ -221,7 +221,9 @@ public static partial class Fixtures
         for (var i = 1; i < ys.Length; i++) Check(ys[i] > ys[i - 1], $"{order[i]} follows {order[i - 1]}");
 
         c.Render(List([new("x", ["a"]), new("y", ["b", "c"])]).Height(500));
-        await c.WaitFor(() => Platform.WindowFrame(c.ById<IView>("cell-b")).Y > Platform.WindowFrame(c.ById<IView>("h-y")).Y, "b to move into group y");
+        // Polled with TryFind: Windows' list realizes the regrouped rows a frame later, so a cell can be briefly absent.
+        await c.WaitFor(() => c.TryFind<IView>(v => v.AutomationId == "cell-b") is { } b && c.TryFind<IView>(v => v.AutomationId == "h-y") is { } h
+            && Platform.WindowFrame(b).Y > Platform.WindowFrame(h).Y, "b to move into group y");
         await c.Settle(300);
         var hy = Platform.WindowFrame(c.ById<IView>("h-y")).Y;
         var fy = Platform.WindowFrame(c.ById<IView>("f-y")).Y;

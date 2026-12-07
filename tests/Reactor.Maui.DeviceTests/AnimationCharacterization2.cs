@@ -232,6 +232,18 @@ public static partial class Fixtures
         await c.Settle(300);
         var got = clicks.Where(kv => kv.Value > before.GetValueOrDefault(kv.Key)).Select(kv => kv.Key).ToList();
         return got.Count == 0 ? "nothing clickable" : string.Join("+", got);
+#elif WINDOWS
+        // A real click (SendInput, spec 908 WI1) at the presented centre: the target's centre through its render
+        // transform, in the window content's coordinates.
+        if (AnimPlatform.Native(target) is not Microsoft.UI.Xaml.FrameworkElement native || native.XamlRoot?.Content is not Microsoft.UI.Xaml.FrameworkElement root)
+            return "no native";
+        var centre = native.TransformToVisual(null).TransformPoint(new global::Windows.Foundation.Point(native.ActualWidth / 2, native.ActualHeight / 2));
+        var at = windowPoint is { } wp ? new Point(wp.X, wp.Y) : new Point(centre.X, centre.Y);
+        var before = new Dictionary<string, int>(clicks);
+        await Reactor.Maui.DeviceTests.WinInput.Click(root, at);
+        await c.Settle(300);
+        var got = clicks.Where(kv => kv.Value > before.GetValueOrDefault(kv.Key)).Select(kv => kv.Key).ToList();
+        return got.Count == 0 ? "nothing clickable" : string.Join("+", got);
 #else
         await Task.CompletedTask;
         return "n/a";

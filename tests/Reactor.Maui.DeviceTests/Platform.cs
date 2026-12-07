@@ -43,10 +43,9 @@ public static class Platform
                 edit.Text = text;
                 break;
 #elif WINDOWS
-            // The text box raises TextChanged, the path a keystroke's edit takes to the handler. Focused first, as a user's
-            // typing is (spec 908 WE3, W25): a text written to an unfocused box just after load raises no TextChanged.
+            // The text box raises TextChanged, the path a keystroke's edit takes to the handler. (Not in the turn the
+            // box loads: WinUI raises nothing for a text written then, W25.1; fixtures settle first, as a user can.)
             case Microsoft.UI.Xaml.Controls.TextBox box:
-                if (box.FocusState == Microsoft.UI.Xaml.FocusState.Unfocused) box.Focus(Microsoft.UI.Xaml.FocusState.Programmatic);
                 box.Text = text;
                 break;
 #endif
@@ -286,11 +285,13 @@ public static class Platform
         // MAUI removes the bottom navigation view to hide it.
         return Find<Google.Android.Material.BottomNavigation.BottomNavigationView>(Root()) is { IsShown: true, Height: > 0 };
 #elif WINDOWS
-        // MAUI's Windows Shell shows a TabBar's tabs as the shell item's NavigationView pane.
+        // MAUI's Windows Shell shows a TabBar's tabs as the shell item's NavigationView pane at the top, and hides them by
+        // switching the pane to LeftMinimal (ShellItemHandler.Windows UpdateTabBarVisibility).
         Microsoft.Maui.Controls.Element? item = page;
         while (item is not null and not ShellItem) item = item.Parent;
         if (item is ShellItem { Handler.PlatformView: Microsoft.UI.Xaml.Controls.NavigationView navigation })
-            return navigation.IsPaneVisible && navigation.MenuItems.Count + (navigation.MenuItemsSource is System.Collections.ICollection items ? items.Count : 0) > 0;
+            return navigation.IsPaneVisible && navigation.PaneDisplayMode == Microsoft.UI.Xaml.Controls.NavigationViewPaneDisplayMode.Top
+                && navigation.MenuItems.Count + (navigation.MenuItemsSource is System.Collections.ICollection items ? items.Count : 0) > 0;
         return null;
 #else
         return null;
