@@ -86,7 +86,7 @@ public static class NativeDialogs
 #elif WINDOWS
     /// <summary>The text field of the prompt on screen, if one is (MAUI's PromptDialog's password-capable text box).</summary>
     public static Microsoft.UI.Xaml.Controls.TextBox? PromptField(Window window) =>
-        DialogPopups(window).LastOrDefault()?.Child is ContentDialog d ? CarouselPlatform.Walk(d).OfType<Microsoft.UI.Xaml.Controls.TextBox>().FirstOrDefault() : null;
+        DialogPopups(window).LastOrDefault()?.Child is ContentDialog d ? WinUITree.Walk(d).OfType<Microsoft.UI.Xaml.Controls.TextBox>().FirstOrDefault() : null;
 #endif
 
     /// <summary>
@@ -411,15 +411,15 @@ public static class NativeDialogs
             : [];
 
     private static IEnumerable<Microsoft.UI.Xaml.Controls.Button> Buttons(Microsoft.UI.Xaml.DependencyObject? root) =>
-        root is null ? [] : CarouselPlatform.Walk(root).OfType<Microsoft.UI.Xaml.Controls.Button>()
+        root is null ? [] : WinUITree.Walk(root).OfType<Microsoft.UI.Xaml.Controls.Button>()
             .Where(b => b.Visibility == Microsoft.UI.Xaml.Visibility.Visible && ButtonText(b).Length > 0);
 
     private static string ButtonText(Microsoft.UI.Xaml.Controls.Button b) =>
         b.Content as string ?? (b.Content is Microsoft.UI.Xaml.DependencyObject content
-            ? string.Join(" ", CarouselPlatform.Walk(content).OfType<Microsoft.UI.Xaml.Controls.TextBlock>().Select(t => t.Text)) : "");
+            ? string.Join(" ", WinUITree.Walk(content).OfType<Microsoft.UI.Xaml.Controls.TextBlock>().Select(t => t.Text)) : "");
 
     private static List<string> Texts(Microsoft.UI.Xaml.DependencyObject? root) =>
-        root is null ? [] : CarouselPlatform.Walk(root).OfType<Microsoft.UI.Xaml.Controls.TextBlock>().Select(t => t.Text).Where(t => t.Length > 0).ToList();
+        root is null ? [] : WinUITree.Walk(root).OfType<Microsoft.UI.Xaml.Controls.TextBlock>().Select(t => t.Text).Where(t => t.Length > 0).ToList();
 
     private static async Task Gone(Window window, Microsoft.UI.Xaml.Controls.Primitives.Popup popup, string what)
     {

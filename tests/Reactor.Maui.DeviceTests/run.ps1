@@ -47,6 +47,8 @@ if ($LaunchOnly) {
     $env:REACTOR_DEVICE_TEST_FILTER = $state.Filter
     $env:REACTOR_DEVICE_TEST_TAP_FILE = $state.TapStream
     $p = Start-Process -FilePath $state.App -PassThru -RedirectStandardOutput $state.Log -RedirectStandardError $state.ErrorLog
+    # Holding the handle keeps the exit code readable after the process ends.
+    $null = $p.Handle
     Set-Content -Path $state.Pid -Value $p.Id
     if (-not $p.WaitForExit($state.TimeoutSeconds * 1000)) {
         Add-Content -Path $state.Log -Value "# run.ps1: stopped after the $($state.TimeoutSeconds) s limit"
@@ -118,7 +120,7 @@ $source = if (Test-Path $tapStream) { $tapStream } else { $log }
 $lines = if (Test-Path $source) { Get-Content $source } else { @() }
 $lines | Where-Object { $_ -match '^((not )?ok \d+|#|1\.\.\d+)' } | Set-Content -Path $tap
 Get-Content $tap
-$exit = if (Test-Path $exitFile) { (Get-Content $exitFile -Raw).Trim() } else { 'none' }
+$exit = if (Test-Path $exitFile) { "$(Get-Content $exitFile -Raw)".Trim() } else { 'none' }
 $done = @(Get-Content $tap | Where-Object { $_.StartsWith($doneMarker) })
 if ($exit -eq 'timeout') { Write-Error "Device tests on Windows were stopped after the $TimeoutSeconds s limit (REACTOR_DEVICE_TEST_TIMEOUT), before they finished." -ErrorAction Continue }
 # Exactly one run's report, and it passed.

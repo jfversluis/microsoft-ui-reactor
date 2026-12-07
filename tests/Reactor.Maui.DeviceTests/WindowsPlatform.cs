@@ -8,6 +8,23 @@ using WTextBlock = Microsoft.UI.Xaml.Controls.TextBlock;
 
 namespace Reactor.Maui.DeviceTests;
 
+/// <summary>The WinUI visual tree below an element, breadth first (spec 908, 4g).</summary>
+internal static class WinUITree
+{
+    internal static IEnumerable<WDependencyObject> Walk(WDependencyObject root)
+    {
+        var pending = new Queue<WDependencyObject>();
+        pending.Enqueue(root);
+        while (pending.Count > 0)
+        {
+            var next = pending.Dequeue();
+            yield return next;
+            var count = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetChildrenCount(next);
+            for (var i = 0; i < count; i++) pending.Enqueue(Microsoft.UI.Xaml.Media.VisualTreeHelper.GetChild(next, i));
+        }
+    }
+}
+
 /// <summary>
 /// Spec 908 (4g): the carousel fixtures' Windows readback, through the WinUI ScrollViewer MAUI's Windows
 /// handler pages the items with. In-process pointer input isn't ported yet: the drags skip, saying so.
@@ -26,24 +43,11 @@ public static partial class CarouselPlatform
 
     private static readonly ConditionalWeakTable<WScrollViewer, Motion> s_motion = new();
 
-    internal static IEnumerable<WDependencyObject> Walk(WDependencyObject root)
-    {
-        var pending = new Queue<WDependencyObject>();
-        pending.Enqueue(root);
-        while (pending.Count > 0)
-        {
-            var next = pending.Dequeue();
-            yield return next;
-            var count = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetChildrenCount(next);
-            for (var i = 0; i < count; i++) pending.Enqueue(Microsoft.UI.Xaml.Media.VisualTreeHelper.GetChild(next, i));
-        }
-    }
-
     /// <summary>The scroll viewer that pages the items, tracked so <see cref="Moving"/> can tell a manipulation.</summary>
     public static WScrollViewer Scroller(IView carousel)
     {
         var root = carousel.Handler?.PlatformView as WDependencyObject ?? throw new CheckFailedException("no platform view");
-        var scroller = Walk(root).OfType<WScrollViewer>().FirstOrDefault()
+        var scroller = WinUITree.Walk(root).OfType<WScrollViewer>().FirstOrDefault()
             ?? throw new CheckFailedException($"no ScrollViewer under {root.GetType().FullName}");
         s_motion.GetValue(scroller, Track);
         return scroller;
@@ -79,7 +83,7 @@ public static partial class CarouselPlatform
     {
         var s = Scroller(carousel);
         var center = s.ViewportWidth / 2;
-        return Walk(s).OfType<WTextBlock>()
+        return WinUITree.Walk(s).OfType<WTextBlock>()
             .Where(t => t.ActualWidth > 0)
             .Select(t => (Text: t.Text, Mid: t.TransformToVisual(s).TransformPoint(default).X + t.ActualWidth / 2))
             .OrderBy(x => Math.Abs(x.Mid - center))
@@ -91,7 +95,7 @@ public static partial class CarouselPlatform
     {
         var root = carousel.Handler?.PlatformView as WDependencyObject;
         if (root is null) return "no platform view";
-        return root.GetType().FullName + ": " + string.Join("; ", Walk(root).OfType<WScrollViewer>().Select(s =>
+        return root.GetType().FullName + ": " + string.Join("; ", WinUITree.Walk(root).OfType<WScrollViewer>().Select(s =>
             $"{s.GetType().Name} viewport {s.ViewportWidth:0}x{s.ViewportHeight:0} extent {s.ExtentWidth:0} snap {s.HorizontalSnapPointsType}"));
     }
 
