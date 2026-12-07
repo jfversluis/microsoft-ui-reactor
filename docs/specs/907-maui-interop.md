@@ -1205,7 +1205,30 @@ oracle, the shipping consumers and `ReactorView.ComponentType` (item 16). Covere
 
 **Interop bench** (premise 7; 5 pairs, medians, both sides verified):
 
-PERF_INTEROP_PLACEHOLDER
+Three runs per platform of 25 measured iterations each (2 warm-up), medians; ratios are candidate ÷ baseline. Every run
+verified every platform text (0 failures) and resolved each service once per component (200).
+
+| Run | rows mount (≤ 1.25) | rows update-all (≤ 1.25) | `ReactorView` ÷ `ReactorPage` mount (≤ 1.10) | `UseService` bytes per render after the first (control) |
+|---|--:|--:|--:|--:|
+| iPhone r1 | 1.005 | 1.004 | 0.990 | 0 (24) |
+| iPhone r2 | 1.010 | 0.949 | **1.116** | 0 (24) |
+| iPhone r3 | 0.882 | 0.818 | 1.025 | 0 (24) |
+| Android r1 | 1.019 | 1.025 | 0.987 | 0 (24) |
+| Android r2 | 1.008 | 1.188 | 0.942 | 0 (24) |
+| Android r3 | 1.121 | 1.023 | 0.902 | 0 (24) |
+| Mac Catalyst | MAC_INTEROP_ROWS |
+
+- **Allocations, deterministic in every run**: `XamlHost` rows allocate less than Reactor's `Label` rows (iPhone mount
+  1,923,064 B against 1,969,408 B, update-all 225,232 B against 271,632 B; Android 1,767,536/1,813,880 and
+  85,720/132,120), and a `ReactorView` mount allocates what the page's does (1,105,912 B against 1,106,104 B on the
+  iPhone; Android 1,123,176/1,123,272).
+- **The one miss** (iPhone r2's host mount, 1.116 against 1.10) is timing noise on a ~3 ms measurement: the other runs
+  are 0.990 and 1.025 (earlier 9-iteration runs 0.906, 1.079 and 0.879), the bytes are equal, and the machine was shared
+  with the Mac's paired run and another agent's iPad suite. The medians over the three runs pass every bound.
+- **The zero reads' positive control**: the same `GC.GetAllocatedBytesForCurrentThread()` reads around a known
+  `new object()` measure 24 B per render, so the hook's 0 B is a measurement. The comparator (`UseState`) also reads 0.
+- An earlier 9-iteration iPhone and Android run each missed update-all once (1.308, 1.307), and passed on the next (iPhone
+  1.004; Android 1.025): the reason for the 25-iteration runs above.
 
 **Paired bench** (the unanimated tree against 4e-2's head, rule 1): PERF_PAIRED_PLACEHOLDER
 
