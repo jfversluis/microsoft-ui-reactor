@@ -501,7 +501,12 @@ public static partial class Fixtures
     private static async Task FlyoutSplit(FixtureContext c, ElementHandlerRegistry registry)
     {
         if (DeviceInfo.Idiom == DeviceIdiom.Phone) throw new SkipException("phones never split (FlyoutPage_IsPresented)");
-        foreach (var behavior in new[] { FlyoutLayoutBehavior.Split, FlyoutLayoutBehavior.SplitOnPortrait })
+        // MAUI's orientation-scoped split follows the window's shape (Window.GetOrientation: width against height), so the
+        // second behavior is the one that splits in the window's current shape: a Mac Catalyst or tablet test window
+        // stands portrait, a Windows desktop window is landscape.
+        var orientationSplit = c.Window.Width > c.Window.Height ? FlyoutLayoutBehavior.SplitOnLandscape : FlyoutLayoutBehavior.SplitOnPortrait;
+        Console.WriteLine($"# window {c.Window.Width}x{c.Window.Height}: the orientation-scoped split is {orientationSplit}");
+        foreach (var behavior in new[] { FlyoutLayoutBehavior.Split, orientationSplit })
         {
             var reports = new List<bool>();
             var context = new FixtureContext(c.Window);

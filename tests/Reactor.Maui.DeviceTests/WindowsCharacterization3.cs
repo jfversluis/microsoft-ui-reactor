@@ -26,6 +26,7 @@ public static partial class Fixtures
         new("Characterize_Win_W32_RecognizerInput", WinRecognizerInput, 180, OnDemand: true),
         new("Characterize_Win_W33_SwipeView", WinSwipeView, 180, OnDemand: true),
         new("Characterize_Win_W34_ListSelectionTrace", WinListSelectionTrace, 180, OnDemand: true),
+        new("Characterize_Win_W35_FlyoutBehaviorPresentation", WinFlyoutBehaviorPresentation, 120, OnDemand: true),
     ];
 
     private sealed record WinGroup(string Name, string[] Items);
@@ -39,6 +40,7 @@ public static partial class Fixtures
     private static Task WinRecognizerInput(FixtureContext c) => WinOnly();
     private static Task WinSwipeView(FixtureContext c) => WinOnly();
     private static Task WinListSelectionTrace(FixtureContext c) => WinOnly();
+    private static Task WinFlyoutBehaviorPresentation(FixtureContext c) => WinOnly();
 #else
     private static string WinTexts(object? platform) => platform is W.DependencyObject root
         ? string.Join(",", WinUITree.Walk(root).OfType<WC.TextBlock>().Select(t => t.Text).Where(t => t.Length > 0).Take(30))
@@ -518,6 +520,62 @@ public static partial class Fixtures
             detached.Root.Unmount();
             c.ShowNative(new CLabel { Text = "between" });
             await c.Settle(200);
+        }
+        Check(true, "logged");
+    }
+
+    // Shell_FlyoutBehaviors_DeclaredOpen (Locked → Flyout, declared open): plain MAUI's FlyoutIsPresented writes after each
+    // behavior change, with the time since the change, the writing MAUI frames, and the native NavigationView's pane events
+    // and display mode, to place the platform's write (synchronous in the mapper, a later pane event, or a layout pass).
+    private static async Task WinFlyoutBehaviorPresentation(FixtureContext c)
+    {
+        var header = new CLabel { Text = "header" };
+        var shell = new Microsoft.Maui.Controls.Shell
+        {
+            FlyoutHeader = header,
+            FlyoutBehavior = FlyoutBehavior.Flyout,
+            Items = { new FlyoutItem { Title = "one", Items = { new ShellContent { Content = new ContentPage { Content = new CLabel { Text = "one" } } } } } },
+        };
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        var events = new List<string>();
+        static string Frames() => string.Join(" < ", new System.Diagnostics.StackTrace().GetFrames()
+            .Select(f => f.GetMethod()).Where(m => m?.DeclaringType?.Namespace?.StartsWith("Microsoft.Maui", StringComparison.Ordinal) == true)
+            .Take(6).Select(m => $"{m!.DeclaringType!.Name}.{m.Name}"));
+        shell.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == Microsoft.Maui.Controls.Shell.FlyoutIsPresentedProperty.PropertyName)
+                events.Add($"+{clock.ElapsedMilliseconds}ms presented {shell.FlyoutIsPresented} [{Frames()}]");
+        };
+        c.Pages.Set(shell);
+        await c.WaitFor(() => shell.CurrentPage is { IsLoaded: true }, "the shell");
+        await c.Settle(400);
+        var nav = WinUITree.Walk((W.DependencyObject)shell.Handler!.PlatformView!).OfType<WC.NavigationView>().FirstOrDefault();
+        if (nav is not null)
+        {
+            nav.PaneOpened += (_, _) => events.Add($"+{clock.ElapsedMilliseconds}ms native PaneOpened");
+            nav.PaneClosed += (_, _) => events.Add($"+{clock.ElapsedMilliseconds}ms native PaneClosed [{Frames()}]");
+            nav.PaneClosing += (_, _) => events.Add($"+{clock.ElapsedMilliseconds}ms native PaneClosing");
+            nav.RegisterPropertyChangedCallback(WC.NavigationView.PaneDisplayModeProperty, (_, _) => events.Add($"+{clock.ElapsedMilliseconds}ms native mode {nav.PaneDisplayMode}"));
+            nav.RegisterPropertyChangedCallback(WC.NavigationView.IsPaneOpenProperty, (_, _) => events.Add($"+{clock.ElapsedMilliseconds}ms native IsPaneOpen {nav.IsPaneOpen} [{Frames()}]"));
+            nav.LayoutUpdated += (_, _) => { if (events.Count < 200 && events.LastOrDefault()?.Contains("layout") != true) events.Add($"+{clock.ElapsedMilliseconds}ms layout"); };
+        }
+        WNote("W35.0", $"native {(nav is null ? "none" : $"{nav.GetType().Name} mode {nav.PaneDisplayMode} open {nav.IsPaneOpen}")}");
+        (FlyoutBehavior Behavior, bool? Presented)[] steps =
+        [
+            (FlyoutBehavior.Locked, null), (FlyoutBehavior.Flyout, true), (FlyoutBehavior.Disabled, null), (FlyoutBehavior.Flyout, true),
+            (FlyoutBehavior.Locked, null), (FlyoutBehavior.Flyout, null),
+        ];
+        foreach (var (behavior, presented) in steps)
+        {
+            events.Clear();
+            clock.Restart();
+            var before = $"presented {shell.FlyoutIsPresented}";
+            shell.FlyoutBehavior = behavior;
+            // Declared open written in the same turn as the change, as Reactor's policy does at the end of its render.
+            if (presented is { } p) shell.FlyoutIsPresented = p;
+            events.Add($"+{clock.ElapsedMilliseconds}ms change returned (presented {shell.FlyoutIsPresented})");
+            await c.Settle(900);
+            WNote("W35.1", $"{before} → {behavior}{(presented is { } q ? $" + presented {q}" : "")}: now presented {shell.FlyoutIsPresented}, shown {ShellFlyoutShown(shell, header)}, native {(nav is null ? "-" : $"{nav.PaneDisplayMode}/{nav.IsPaneOpen}")}; [{string.Join("; ", events)}]");
         }
         Check(true, "logged");
     }
