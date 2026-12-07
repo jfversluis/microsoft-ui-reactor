@@ -225,17 +225,17 @@ internal static class Checks
             var detail = $"{items} menus; builds +{AppDelegate.BuildMenuCount - builds}; command {(command is null ? "none" : $"{command.Action?.Name} [{token}] {(command as UIKit.UIKeyCommand)?.ModifierFlags} '{(command as UIKit.UIKeyCommand)?.Input}'")}; responds {responds}; the valid command ran {ranValid}, after the unknown {ran}; [{string.Join(" | ", failures.Messages)}]";
             Ship.Check(items == 1 && responds && failures.Messages.Count == 0 && ran == ranValid,
                 "menu bar: installed with Reactor's host on the app delegate, no failure reported, an unknown token runs nothing", detail);
-            var phone = UIKit.UIDevice.CurrentDevice.UserInterfaceIdiom == UIKit.UIUserInterfaceIdiom.Phone;
+            var pad = UIKit.UIDevice.CurrentDevice.UserInterfaceIdiom == UIKit.UIUserInterfaceIdiom.Pad;
             var active = UIKit.UIApplication.SharedApplication.ConnectedScenes.OfType<UIKit.UIWindowScene>()
                 .Any(s => s.ActivationState == UIKit.UISceneActivationState.ForegroundActive);
             if (command is not null)
                 Ship.Check(command.Action?.Name == "reactorMenuCommand:" && token?.StartsWith("rx:", StringComparison.Ordinal) == true
                         && (command as UIKit.UIKeyCommand)?.Input?.ToString() is "k" or "K" && ranValid == 1,
                     "menu bar: Reactor's item is a native command on Reactor's selector with its token and accelerator, and dispatching it runs its callback (the positive control)", detail);
-            else if (phone)
-                Ship.Check(ranValid == 0, "menu bar: an iPhone has no menu bar (no Reactor command built), nothing ran", detail);
             else if (!active)
                 Ship.Skip("menu bar: Reactor's native command and its dispatch", $"PENDING-MANUAL: the app couldn't become active (no foreground-active scene, so no menu build); {detail}");
+            else if (pad)
+                Ship.Skip("menu bar: Reactor's native command and its dispatch", $"iPadOS builds its main menu at the first hardware-keyboard event and this gate has no input driver (the iPad's device fixture Desktop_MenuBar_Lifecycles drives one); {detail}");
             else
                 Ship.Check(false, "menu bar: Reactor's item is a native command on Reactor's selector with its token and accelerator, and dispatching it runs its callback (the positive control)", detail);
             window.Page = page;
