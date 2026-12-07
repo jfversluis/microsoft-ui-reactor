@@ -283,6 +283,23 @@ public static partial class Fixtures
             Equal(false, await second.WaitAsync(TimeSpan.FromSeconds(5)), "the second answer");
         });
         Equal("0,0", string.Join(",", onScreenAtPresentation), "native dialogs on screen at each presentation");
+#elif WINDOWS
+        // Spec 908 WD1: WinUI completes the answer as the dialog closes; the second is presented only once no
+        // ContentDialog is open, so nothing is on screen at either presentation.
+        var dialogs = await ShowDialogs(c);
+        var onScreenAtPresentation = new List<int>();
+        await Recording(c, _ => onScreenAtPresentation.Add(NativeDialogs.Count(c.Window)), async () =>
+        {
+            var first = dialogs.Alert("First", null, "Yes", "No");
+            var second = dialogs.Alert("Second", null, "Yes", "No");
+            await c.WaitFor(() => NativeDialogs.IsReady(c.Window, "First"), "the first dialog", NativeDialogs.Timeout);
+            await NativeDialogs.Answer(c.Window, "Yes");
+            Equal(true, await first.WaitAsync(TimeSpan.FromSeconds(5)), "the first answer");
+            await c.WaitFor(() => NativeDialogs.IsReady(c.Window, "Second"), "the second dialog", NativeDialogs.Timeout);
+            await NativeDialogs.Answer(c.Window, "No");
+            Equal(false, await second.WaitAsync(TimeSpan.FromSeconds(5)), "the second answer");
+        });
+        Equal("0,0", string.Join(",", onScreenAtPresentation), "native dialogs on screen at each presentation");
 #else
         await Task.CompletedTask;
         throw new SkipException("Android's barrier is the posted turn, checked by Dialogs_TwoQueued_AreNeverShownAtOnce");
@@ -306,6 +323,22 @@ public static partial class Fixtures
         await Task.Delay(300);
         Equal(1, NativeDialogs.Count(c.Window), $"the next dialog is held: {NativeDialogs.Describe(c.Window)}");
         await NativeDialogs.Dismiss(c.Window, "Own");
+        await c.WaitFor(() => NativeDialogs.IsReady(c.Window, "Next"), "the next dialog once the first has gone", NativeDialogs.Timeout);
+        await NativeDialogs.Answer(c.Window, "No");
+        Equal(false, await second.WaitAsync(TimeSpan.FromSeconds(5)), "the next answer");
+#elif WINDOWS
+        // Spec 908 WD1/WD4: the barrier reads the open ContentDialogs each check, so a collection can't lose the queue's
+        // own (WinUI has no answer that leaves the dialog shown: the held state is checked before the answer).
+        var dialogs = await ShowDialogs(c);
+        var first = dialogs.Alert("Own", null, "Yes", "No");
+        var second = dialogs.Alert("Next", null, "Yes", "No");
+        await c.WaitFor(() => NativeDialogs.IsReady(c.Window, "Own"), "the queue's dialog", NativeDialogs.Timeout);
+        await Collected(c);
+        Check(MauiDialogPlatform.Instance.IsDialogShown(c.Window), "the barrier still sees the queue's own alert after a collection");
+        await Task.Delay(300);
+        Check(NativeDialogs.Count(c.Window) == 1 && NativeDialogs.IsReady(c.Window, "Own"), $"the next dialog is held: {NativeDialogs.Describe(c.Window)}");
+        await NativeDialogs.Answer(c.Window, "Yes");
+        Equal(true, await first.WaitAsync(TimeSpan.FromSeconds(5)), "the first answer");
         await c.WaitFor(() => NativeDialogs.IsReady(c.Window, "Next"), "the next dialog once the first has gone", NativeDialogs.Timeout);
         await NativeDialogs.Answer(c.Window, "No");
         Equal(false, await second.WaitAsync(TimeSpan.FromSeconds(5)), "the next answer");
@@ -373,6 +406,26 @@ public static partial class Fixtures
         await NativeDialogs.Answer(c.Window, "No");
         Equal(false, await third.WaitAsync(TimeSpan.FromSeconds(5)), "the third answer");
         Check(await NativeDialogs.CloseAll(c.Window), $"the foreign alert closed: {NativeDialogs.Describe(c.Window)}");
+#elif WINDOWS
+        // Spec 908 WD1: on Windows the alert OnClosed opens holds Reactor's next dialog (one ContentDialog at a time)
+        // until it closes; then Reactor's are shown one after the other.
+        Dialogs? dialogs = null;
+        c.Show(Component<ForeignOnClosedPage, ForeignOnClosedProps>(new(d => dialogs = d, () => NativeDialogs.PresentForeign(c.Window, "Foreign"))));
+        await LoadedPage<ContentPage>(c);
+        await c.WaitFor(() => NativeDialogs.IsReady(c.Window, "Declared"), "the declared alert", NativeDialogs.Timeout);
+        var next = dialogs!.Alert("Next", null, "Yes", "No");
+        var third = dialogs.Alert("Third", null, "Yes", "No");
+        await NativeDialogs.Answer(c.Window, "OK");
+        await c.WaitFor(() => NativeDialogs.IsReady(c.Window, "Foreign"), "the alert OnClosed opened", NativeDialogs.Timeout);
+        await Task.Delay(300);
+        Check(NativeDialogs.Count(c.Window) == 1 && !next.IsCompleted, $"the foreign alert holds Reactor's next: {NativeDialogs.Describe(c.Window)}");
+        await NativeDialogs.Answer(c.Window, "Dismiss");
+        await c.WaitFor(() => NativeDialogs.IsReady(c.Window, "Next"), "Reactor's next dialog once the foreign one has gone", NativeDialogs.Timeout);
+        await NativeDialogs.Answer(c.Window, "Yes");
+        Equal(true, await next.WaitAsync(TimeSpan.FromSeconds(5)), "the next answer");
+        await c.WaitFor(() => NativeDialogs.IsReady(c.Window, "Third"), "the third dialog", NativeDialogs.Timeout);
+        await NativeDialogs.Answer(c.Window, "No");
+        Equal(false, await third.WaitAsync(TimeSpan.FromSeconds(5)), "the third answer");
 #else
         await Task.CompletedTask;
         throw new SkipException("Android's barrier is the posted turn: no alert is tracked as the queue's own");
@@ -429,6 +482,9 @@ public static partial class Fixtures
         {
             queue.Platform = MauiDialogPlatform.Instance;
         }
+#elif WINDOWS
+        await Task.CompletedTask;
+        throw new SkipException("WinUI shows one ContentDialog at a time, so no foreign alert opens over the queue's (W15.3); identity by object is Dialogs_AForeignDialog_HoldsReactorsQueue_Windows' 'titled the same'");
 #else
         await Task.CompletedTask;
         throw new SkipException("Android's barrier is the posted turn: no alert is tracked as the queue's own");
@@ -439,6 +495,20 @@ public static partial class Fixtures
     // system) never holds Reactor's dialogs back: they show above it.
     private static async Task DialogOverAForeignAlert(FixtureContext c)
     {
+#if WINDOWS
+        // Spec 908 WD1 (B66): WinUI shows one ContentDialog per XAML root, so on Windows a foreign dialog holds Reactor's
+        // (where MAUI's own path crashed the process); WD5's fixture covers the same turn and its variants.
+        var held = await ShowDialogs(c);
+        NativeDialogs.PresentForeign(c.Window, "Foreign");
+        await c.WaitFor(() => NativeDialogs.IsReady(c.Window, "Foreign"), "the foreign alert", NativeDialogs.Timeout);
+        var heldAnswer = held.Alert("Reactor's", null, "Yes", "No");
+        await Task.Delay(300);
+        Check(NativeDialogs.Count(c.Window) == 1 && !heldAnswer.IsCompleted, $"the foreign alert holds Reactor's: {NativeDialogs.Describe(c.Window)}");
+        await NativeDialogs.Answer(c.Window, "Dismiss");
+        await c.WaitFor(() => NativeDialogs.IsReady(c.Window, "Reactor's"), "Reactor's dialog once the foreign one has gone", NativeDialogs.Timeout);
+        await NativeDialogs.Answer(c.Window, "Yes");
+        Equal(true, await heldAnswer.WaitAsync(TimeSpan.FromSeconds(5)), "Reactor's answer");
+#else
         var dialogs = await ShowDialogs(c);
         NativeDialogs.PresentForeign(c.Window, "Foreign");
         await c.WaitFor(() => NativeDialogs.IsReady(c.Window, "Foreign"), "the foreign alert", NativeDialogs.Timeout);
@@ -449,6 +519,7 @@ public static partial class Fixtures
         Equal(true, await answer.WaitAsync(TimeSpan.FromSeconds(5)), "Reactor's answer");
         Equal(1, NativeDialogs.Count(c.Window), "the foreign alert still shown");
         Check(await NativeDialogs.CloseAll(c.Window), $"the foreign alert closed: {NativeDialogs.Describe(c.Window)}");
+#endif
     }
 
     private static async Task DialogFromABackgroundThread(FixtureContext c)
@@ -581,7 +652,13 @@ public static partial class Fixtures
         await c.Settle();
     }
 
+#if WINDOWS
+    // Spec 908 §5.7: MAUI's Windows back (the title bar's back button, IWindow.BackButtonClicked) reaching Reactor's
+    // handlers is a 4g-2 window-chrome port.
+    private const string NoBackKey = "Windows' title-bar back reaches UseSystemBackButton in 4g-2";
+#else
     private const string NoBackKey = "iOS and Mac Catalyst have no back key";
+#endif
 
 #if ANDROID
     private static AndroidX.Activity.ComponentActivity Activity =>
@@ -1019,6 +1096,31 @@ public static partial class Fixtures
         await c.WaitFor(() => log.Contains("stopped"), "the window to stop", 10000);
         CoverActivity.Current?.Finish();
         await c.WaitFor(() => log.Contains("activated") && log.IndexOf("activated") > log.IndexOf("stopped"), "the window to come back", 10000);
+        Equal("deactivated,stopped,resumed,activated", string.Join(",", log), "the lifecycle");
+#elif WINDOWS
+        // Spec 908: on Windows the background is the minimized window (its AppWindow's presenter), which MAUI reports
+        // through the native window's visibility and activation.
+        var log = new List<string>();
+        c.Show(Component<LifecyclePage, List<string>>(log));
+        await LoadedPage<ContentPage>(c);
+        var native = (Microsoft.UI.Xaml.Window)c.Window.Handler!.PlatformView!;
+        var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(native);
+        WinNative.SetForegroundWindow(hwnd);
+        await c.WaitFor(() => WinNative.GetForegroundWindow() == hwnd, "the window in the foreground");
+        await c.Settle();
+        log.Clear();
+        var presenter = (Microsoft.UI.Windowing.OverlappedPresenter)native.AppWindow.Presenter;
+        presenter.Minimize();
+        try
+        {
+            await c.WaitFor(() => log.Contains("stopped"), "the window to stop", 10000);
+        }
+        finally
+        {
+            presenter.Restore(activateWindow: true);
+        }
+        await c.WaitFor(() => log.Contains("resumed") && log.LastIndexOf("activated") > log.IndexOf("stopped"), "the window to come back", 10000);
+        await c.Settle();
         Equal("deactivated,stopped,resumed,activated", string.Join(",", log), "the lifecycle");
 #else
         await Task.CompletedTask;

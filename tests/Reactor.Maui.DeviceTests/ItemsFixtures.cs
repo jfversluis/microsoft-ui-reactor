@@ -64,15 +64,27 @@ public static partial class Fixtures
             await c.Settle(200);
             var (fa, fb, fc) = (Platform.WindowFrame(a), Platform.WindowFrame(b), Platform.WindowFrame(cc));
             Note($"{arrangement}: a {fa}, b {fb}, c {fc}");
+            c.Unmount();
+            // Spec 908 WM2' (B113): WinUI's item container adds its own chrome around each item, so on Windows the gap
+            // between two items' content is plain MAUI's for the same layout, measured through the same instrument.
+            var expected = 10.0;
+#if WINDOWS
+            if (arrangement != ItemsArrangement.VerticalGrid)
+            {
+                expected = await PlainItemGap(c, arrangement);
+                Note($"{arrangement}: plain MAUI's gap {expected:0.##}");
+                Check(expected >= 10 - 1, $"plain MAUI's gap includes the declared spacing: {expected:0.##}");
+            }
+#endif
             switch (arrangement)
             {
                 case ItemsArrangement.VerticalList:
                     Close(fa.X, fb.X, "a vertical list stacks the cells");
-                    Close(10, fb.Y - fa.Bottom, "the item spacing between rows");
+                    Close(expected, fb.Y - fa.Bottom, "the item spacing between rows");
                     break;
                 case ItemsArrangement.HorizontalList:
                     Close(fa.Y, fb.Y, "a horizontal list keeps the cells on one row");
-                    Close(10, fb.X - fa.Right, "the item spacing between columns");
+                    Close(expected, fb.X - fa.Right, "the item spacing between columns");
                     break;
                 default:
                     Close(fa.Y, fb.Y, "cells 0 and 1 share a grid row");
@@ -80,9 +92,30 @@ public static partial class Fixtures
                     Check(fc.Y >= fa.Bottom + 9, $"cell 2 starts the next row, after the spacing: {fc.Y:0.#} vs {fa.Bottom:0.#}");
                     break;
             }
-            c.Unmount();
         }
     }
+
+#if WINDOWS
+    /// <summary>The gap between the first two items' 80×40 labels in a plain MAUI list with ItemSpacing 10.</summary>
+    private static async Task<double> PlainItemGap(FixtureContext c, ItemsArrangement arrangement)
+    {
+        var horizontal = arrangement == ItemsArrangement.HorizontalList;
+        var list = new MauiCollectionView
+        {
+            ItemsSource = Letters,
+            ItemsLayout = new LinearItemsLayout(horizontal ? ItemsLayoutOrientation.Horizontal : ItemsLayoutOrientation.Vertical) { ItemSpacing = 10 },
+            ItemTemplate = new DataTemplate(() => new MauiLabel { WidthRequest = 80, HeightRequest = 40 }.Apply(l => l.SetBinding(MauiLabel.TextProperty, "."))),
+            HeightRequest = 400,
+        };
+        c.ShowNative(list);
+        MauiLabel? Cell(string text) => list.GetVisualTreeDescendants().OfType<MauiLabel>().FirstOrDefault(l => l.Text == text);
+        await c.WaitFor(() => Cell("b") is { } b && Platform.Size(b).Height > 0, "plain MAUI's cells to be laid out");
+        await c.Settle(200);
+        var (fa, fb) = (Platform.WindowFrame(Cell("a")!), Platform.WindowFrame(Cell("b")!));
+        Note($"plain MAUI {arrangement}: a {fa}, b {fb}");
+        return horizontal ? fb.X - fa.Right : fb.Y - fa.Bottom;
+    }
+#endif
 
     private static async Task ListSizing(FixtureContext c, ElementHandlerRegistry registry)
     {

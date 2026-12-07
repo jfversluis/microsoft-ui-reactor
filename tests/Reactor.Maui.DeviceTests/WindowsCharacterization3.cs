@@ -21,6 +21,7 @@ public static partial class Fixtures
         new("Characterize_Win_W29_ModalDismissal", WinModalDismissal, 90, OnDemand: true),
         new("Characterize_Win_W30_ShellPending", WinShellPending, 90, OnDemand: true),
         new("Characterize_Win_W31_ShellRestoreSignals", WinShellRestoreSignals, 120, OnDemand: true),
+        new("Characterize_Win_W32_RecognizerInput", WinRecognizerInput, 180, OnDemand: true),
     ];
 
     private sealed record WinGroup(string Name, string[] Items);
@@ -31,6 +32,7 @@ public static partial class Fixtures
     private static Task WinModalDismissal(FixtureContext c) => WinOnly();
     private static Task WinShellPending(FixtureContext c) => WinOnly();
     private static Task WinShellRestoreSignals(FixtureContext c) => WinOnly();
+    private static Task WinRecognizerInput(FixtureContext c) => WinOnly();
 #else
     private static string WinTexts(object? platform) => platform is W.DependencyObject root
         ? string.Join(",", WinUITree.Walk(root).OfType<WC.TextBlock>().Select(t => t.Text).Where(t => t.Length > 0).Take(30))
@@ -284,6 +286,78 @@ public static partial class Fixtures
         await Case("W31.4", "loaded");
         await Case("W31.5", "navigatedto");
         await Case("W31.6", "shellnavigated");
+        Check(true, "logged");
+    }
+
+    // WI3 step 0: which of the injected inputs (SendInput mouse, InputInjector touch) reach plain MAUI's recognizers on
+    // Windows: pointer (hover, press, release, secondary), pan (mouse drag, one touch contact), pinch (two contacts) and
+    // drag and drop (a mouse drag from a DragGestureRecognizer to a DropGestureRecognizer: WinUI's OLE loop).
+    private static async Task WinRecognizerInput(FixtureContext c)
+    {
+        var events = new List<string>();
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        void Log(string e) => events.Add($"{clock.ElapsedMilliseconds}ms {e}");
+        CLabel Box(string text, Color color) => new() { Text = text, WidthRequest = 220, HeightRequest = 110, BackgroundColor = color };
+        var pointerBox = Box("pointer", Colors.LightBlue);
+        var pointer = new PointerGestureRecognizer();
+        pointer.PointerEntered += (_, e) => Log($"pointer Entered @{e.GetPosition(pointerBox)}");
+        pointer.PointerMoved += (_, e) => { if (!events.LastOrDefault("").Contains("Moved", StringComparison.Ordinal)) Log($"pointer Moved @{e.GetPosition(pointerBox)}"); };
+        pointer.PointerExited += (_, e) => Log("pointer Exited");
+        pointer.PointerPressed += (_, e) => Log($"pointer Pressed {e.Button} @{e.GetPosition(pointerBox)}");
+        pointer.PointerReleased += (_, e) => Log($"pointer Released {e.Button}");
+        pointerBox.GestureRecognizers.Add(pointer);
+        var panBox = Box("pan", Colors.LightGreen);
+        var pan = new PanGestureRecognizer();
+        pan.PanUpdated += (_, e) => { if (e.StatusType != GestureStatus.Running || !events.LastOrDefault("").Contains("pan Running", StringComparison.Ordinal)) Log($"pan {e.StatusType} {e.TotalX:0.#},{e.TotalY:0.#}"); };
+        panBox.GestureRecognizers.Add(pan);
+        var pinchBox = Box("pinch", Colors.Yellow);
+        var pinch = new PinchGestureRecognizer();
+        pinch.PinchUpdated += (_, e) => { if (e.Status != GestureStatus.Running || !events.LastOrDefault("").Contains("pinch Running", StringComparison.Ordinal)) Log($"pinch {e.Status} {e.Scale:0.###}"); };
+        pinchBox.GestureRecognizers.Add(pinch);
+        var source = Box("drag", Colors.Pink);
+        var drag = new DragGestureRecognizer();
+        drag.DragStarting += (_, e) => { Log("drag DragStarting"); e.Data.Properties["token"] = "x"; };
+        drag.DropCompleted += (_, e) => Log("drag DropCompleted");
+        source.GestureRecognizers.Add(drag);
+        var target = Box("drop", Colors.Orange);
+        var drop = new DropGestureRecognizer { AllowDrop = true };
+        drop.DragOver += (_, e) => { if (!events.LastOrDefault("").Contains("DragOver", StringComparison.Ordinal)) Log("drop DragOver"); };
+        drop.DragLeave += (_, e) => Log("drop DragLeave");
+        drop.Drop += (_, e) => Log($"drop Drop {(e.Data.Properties.TryGetValue("token", out var t) ? t : "-")}");
+        target.GestureRecognizers.Add(drop);
+        var layout = new VerticalStackLayout { Padding = 20, Spacing = 12, Children = { pointerBox, panBox, pinchBox, new HorizontalStackLayout { Spacing = 20, Children = { source, target } } } };
+        c.ShowNative(layout);
+        await c.WaitFor(() => target.IsLoaded && Platform.Size(target).Height > 0, "the boxes to load");
+        await c.Settle(500);
+        var root = (W.FrameworkElement)NativeWindow(c.Window).Content;
+        Point Center(View v) { var f = A11yPlatform.Presented(v); return new Point(f.Center.X, f.Center.Y); }
+        async Task Step(string row, string what, Func<Task> act, int settle = 600)
+        {
+            events.Clear();
+            clock.Restart();
+            string error = "";
+            try { await act(); } catch (Exception ex) { error = $" (threw {ex.GetType().Name}: {ex.Message.Split('\n')[0]})"; }
+            await c.Settle(settle);
+            WNote(row, $"{what}{error}: [{string.Join("; ", events)}]");
+        }
+        var p = Center(pointerBox);
+        WNote("W32.0", $"foreground {(WinNative.GetForegroundWindow() == Hwnd(c.Window) ? "this window" : "another")}; pointer box at {p}");
+        await Step("W32.1", "SendInput hover across the pointer box", async () =>
+        {
+            for (var x = p.X - 160; x <= p.X + 160; x += 40) await Reactor.Maui.DeviceTests.WinInput.MoveTo(root, new Point(x, p.Y));
+        });
+        await Step("W32.2", "SendInput left click on the pointer box", () => Reactor.Maui.DeviceTests.WinInput.Click(root, p));
+        await Step("W32.3", "SendInput right click on the pointer box", () => Reactor.Maui.DeviceTests.WinInput.Click(root, p, right: true));
+        var q = Center(panBox);
+        await Step("W32.4", "SendInput mouse drag 150 on the pan box", () => Reactor.Maui.DeviceTests.WinInput.Drag(root, q, new Point(q.X + 150, q.Y), 10, 16));
+        await Step("W32.5", "InputInjector one-contact drag 150 on the pan box", () => WinTouch.Drag(root, [q], [new Point(q.X + 150, q.Y)], 10, 16));
+        var r = Center(pinchBox);
+        await Step("W32.6", "InputInjector two contacts 60 → 120 apart on the pinch box", () => WinTouch.Drag(root,
+            [new Point(r.X - 30, r.Y), new Point(r.X + 30, r.Y)], [new Point(r.X - 60, r.Y), new Point(r.X + 60, r.Y)], 20, 16));
+        var from = Center(source);
+        var to = Center(target);
+        await Step("W32.7", "SendInput mouse drag from the drag source to the drop target (slow)", () => Reactor.Maui.DeviceTests.WinInput.Drag(root, from, to, 30, 30, holdBeforeUpMs: 300), 1500);
+        await Step("W32.8", "InputInjector touch drag from the source to the target, held first", () => WinTouch.Drag(root, [from], [to], 30, 30, holdBeforeUpMs: 300), 1500);
         Check(true, "logged");
     }
 #endif

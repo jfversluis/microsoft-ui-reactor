@@ -2,17 +2,13 @@
 # the fixture must give. Classes: not-applicable (the feature or premise doesn't exist on Windows), deferred-4g-2,
 # deferred-4g-3 (a product port the split assigns later), pending-4g-1 (a Windows instrument, driver or premise 4g-1
 # owes; a gate run refuses these, so the 4g-1 gate can't pass while one is left). Any other skip fails a gate run.
-Dialogs_AnAnswerArrivingBeforeTheAlertHasGone_HoldsTheNextDialog	pending-4g-1	Android's barrier is the posted turn
-Dialogs_TheQueuesOwnAlert_HoldsTheNextDialog_AfterACollection	pending-4g-1	Android's barrier is the posted turn
-Dialogs_AnAlertOnClosedOpens_IsNotTakenForTheQueuesOwn	pending-4g-1	Android's barrier is the posted turn
-Dialogs_AForeignAlertTitledTheSame_IsNotTakenForTheQueuesOwn	pending-4g-1	Android's barrier is the posted turn
-SystemBack_HandlerRunsBeforeTheNavigationHost	pending-4g-1	have no back key
-SystemBack_AtTheRoot_AHandlerKeepsTheApp_AndWithoutOneTheDefaultRuns	pending-4g-1	have no back key
-SystemBack_HandleOverload_ConsumesABackTheGuardRefuses	pending-4g-1	have no back key
-SystemBack_PageAndTabsRoots_TheCallbackIsEnabledOnlyWithAHandler	pending-4g-1	have no back key
-SystemBack_RealKeyOnAModal_AsksTheModalThenTheRoot_AndPopsWhenUnhandled	pending-4g-1	have no back key
-SystemBack_RealKeyInAShell_AsksTheHandlerOnce_BeforeShellsGuardedBack	pending-4g-1	have no back key
-WindowLifecycle_StoppedAndResumed_WhenTheAppIsBackgrounded	pending-4g-1	can't background themselves
+Dialogs_AForeignAlertTitledTheSame_IsNotTakenForTheQueuesOwn	not-applicable	WinUI shows one ContentDialog at a time
+SystemBack_HandlerRunsBeforeTheNavigationHost	deferred-4g-2	Windows' title-bar back reaches UseSystemBackButton in 4g-2
+SystemBack_AtTheRoot_AHandlerKeepsTheApp_AndWithoutOneTheDefaultRuns	deferred-4g-2	Windows' title-bar back reaches UseSystemBackButton in 4g-2
+SystemBack_HandleOverload_ConsumesABackTheGuardRefuses	deferred-4g-2	Windows' title-bar back reaches UseSystemBackButton in 4g-2
+SystemBack_PageAndTabsRoots_TheCallbackIsEnabledOnlyWithAHandler	deferred-4g-2	Windows' title-bar back reaches UseSystemBackButton in 4g-2
+SystemBack_RealKeyOnAModal_AsksTheModalThenTheRoot_AndPopsWhenUnhandled	deferred-4g-2	Windows' title-bar back reaches UseSystemBackButton in 4g-2
+SystemBack_RealKeyInAShell_AsksTheHandlerOnce_BeforeShellsGuardedBack	deferred-4g-2	Windows' title-bar back reaches UseSystemBackButton in 4g-2
 RefreshView_UserRefresh_IsReported_AndRefusalStopsTheSpinner [controls]	pending-4g-1	offers no pull-to-refresh
 RefreshView_UserRefresh_IsReported_AndRefusalStopsTheSpinner [direct]	pending-4g-1	offers no pull-to-refresh
 Gate_CollectionView_BatchCompletionOrder	not-applicable	UIKit batch updates only
@@ -29,7 +25,6 @@ Shapes_Aspect [direct]	pending-4g-1	no pixel capture on this platform
 Shapes_UpdateInPlace [direct]	pending-4g-1	no pixel capture on this platform
 Gradients_Render [direct]	pending-4g-1	no pixel capture on this platform
 Border_Geometry [direct]	pending-4g-1	no pixel capture on this platform
-Characterize_FlyoutPage_WindowShape	pending-4g-1	only Mac Catalyst windows can be resized
 Characterize_FlyoutPage_Rotation_SplitOnLandscape	not-applicable	rotation is characterized on
 Characterize_FlyoutPage_Rotation_Default	not-applicable	rotation is characterized on
 Characterize_FlyoutPage_Rotation_SplitOnPortrait	not-applicable	rotation is characterized on

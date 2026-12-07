@@ -240,7 +240,8 @@ public static partial class Fixtures
     /// <summary>Mac Catalyst: the window resized to portrait and back, with Default and SplitOnLandscape.</summary>
     private static async Task FlyoutWindowShape(FixtureContext c)
     {
-        if (DeviceInfo.Platform != DevicePlatform.MacCatalyst) throw new SkipException("only Mac Catalyst windows can be resized from code");
+        if (DeviceInfo.Platform != DevicePlatform.MacCatalyst && DeviceInfo.Platform != DevicePlatform.WinUI)
+            throw new SkipException("only Mac Catalyst and Windows windows can be resized from code");
         var window = c.Window;
         var (width, height) = (window.Width, window.Height);
         try

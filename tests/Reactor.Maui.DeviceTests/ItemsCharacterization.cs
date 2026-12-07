@@ -140,6 +140,8 @@ public static partial class Fixtures
 
     private static T Apply<T>(this T value, Action<T> configure) { configure(value); return value; }
 
+    private sealed class NestedWriteLoopException() : Exception("the nested radio-button writes did not settle");
+
     private static string Virtual(MauiCollectionView list) => list.SelectionMode == SelectionMode.Multiple
         ? string.Join("+", list.SelectedItems.Cast<object>())
         : list.SelectedItem?.ToString() ?? "-";
@@ -363,8 +365,16 @@ public static partial class Fixtures
         await c.Settle(200);
 
         // B's handler unchecks A; A's handler checks C; C's handler unchecks B, whose setter is active.
+        // Spec 908 B112: on Windows the nested writes never settled (the UI thread never returned). Each handler stops the
+        // cascade by throwing once it has run far more often than the sequence needs, so a loop ends the fixture instead
+        // of the process; the throw unwinds through MAUI's setters to the outer write.
+        void Bound()
+        {
+            if (events.Count > 200) throw new NestedWriteLoopException();
+        }
         b.CheckedChanged += (_, e) =>
         {
+            Bound();
             depth++;
             events.Add($"b {e.Value} (depth {depth})");
             if (e.Value) a.IsChecked = false;
@@ -373,6 +383,7 @@ public static partial class Fixtures
         };
         a.CheckedChanged += (_, e) =>
         {
+            Bound();
             depth++;
             events.Add($"a {e.Value} (depth {depth})");
             if (!e.Value) cRadio.IsChecked = true;
@@ -380,6 +391,7 @@ public static partial class Fixtures
         };
         cRadio.CheckedChanged += (_, e) =>
         {
+            Bound();
             depth++;
             events.Add($"c {e.Value} (depth {depth})");
             if (e.Value)
@@ -390,10 +402,25 @@ public static partial class Fixtures
             depth--;
         };
 
-        b.IsChecked = true;
+        var looped = false;
+        try
+        {
+            b.IsChecked = true;
+        }
+        catch (NestedWriteLoopException)
+        {
+            looped = true;
+        }
         events.Add("outer write returned");
         await c.Settle();
-        Note(string.Join(" | ", events));
+        Note(string.Join(" | ", events.Take(40)) + (events.Count > 40 ? $" | … {events.Count} events" : ""));
+        if (looped)
+        {
+            // Plain MAUI's, not Reactor's path (spec 908 WM2'): reported only where it was measured.
+            Check(OperatingSystem.IsWindows(), $"the nested writes settle on this platform: they looped ({events.Count} events)");
+            Console.WriteLine("#   B112: MAUI's Windows radio buttons re-raise the nested writes without end (plain MAUI, filed upstream)");
+            return;
+        }
         var falseAt = events.IndexOf("b False (depth 1)");
         var returnsAt = events.FindIndex(e => e.StartsWith("b True handler returns", StringComparison.Ordinal));
         var outerAt = events.IndexOf("outer write returned");
