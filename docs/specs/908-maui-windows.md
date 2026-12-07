@@ -15,12 +15,12 @@ queue is blocked behind a `runAs: User` task, its earlier queued runs persist, a
 **⟨Bn⟩** the baseline run, **⟨Wn⟩** characterization, **⟨An⟩** analyzers. Code is cited at Reactor `861ebb59` and MAUI
 11.0.0 (`dotnet/maui` paths).
 
-| Decision (proposed) | Topic | Where |
+| Decision | Topic | Where |
 |---|---|---|
 | G-1 (**landed**, `49cd9c11`) | Fix the Windows compile break by qualifying `System` (`global::`) and the 33 `CsWinRT1032` warnings, and make CI build the Windows TFM in Release so neither can return | §4.1 WC1–WC2 |
 | G-2 (decided) | Windows evidence and gates on GitHub's `windows-latest` with `run.ps1` (`maui-windows.yml`); the Dev Box is parked | §4.2 WR1–WR5 |
 | G-3 | On Windows the dialog queue holds while **any** `ContentDialog` is open in the window's XAML root, the queue's own or not: WinUI allows one, and MAUI's `DisplayAlert` then crashes the process | §4.3 WD1–WD4 |
-| G-4 | Split 4g in two (three if the carousel port is wanted now): 4g-1 Windows baseline, 4g-2 desktop window features | §8 |
+| G-4 (decided) | Split 4g in three: 4g-1 Windows baseline, 4g-2 desktop window features, 4g-3 the carousel's Windows port | §8 |
 | G-5 | `TitleBar(...)` keeps WinUI's name and its placement anywhere in the tree; it mounts into the window's `TitleBar` slot through a window portal | §5.2 WT1–WT6 |
 | G-6 | Window properties take WinUI's `WindowSpec` names on a MAUI-side record; declared values are owned, cleared to MAUI's defaults when undeclared, and the user's moves and resizes are reported, never fought | §5.1 WW1–WW7 |
 | G-7 (decided) | Input in Windows tests from CI: `SendInput`/`InputInjector` into the app's own window (both work there, ⟨W2⟩), UI Automation in process where a pattern exists; never `tscon` | §4.6 WI1–WI3 |
@@ -97,7 +97,7 @@ driven only through the Dev Box task API as SYSTEM.
 | **E7** The queue | tasks queued after 13:57Z | **blocked** behind a `runAs: User` probe waiting for an active RDP session; the API has no cancel and a restart didn't clear it. **The Dev Box is stopped and parked until a user signs in once**; its queued runs (`301f9816`, `1d6c2659`) persist and will run then. Nothing below depends on them |
 | **E9** GitHub Actions `windows-latest` | the device job's first step, and W1 | the job runs as `runneradmin` in **session 2, Active**, with `explorer.exe` and a 1024×768 display; the input desktop is open, the app's window is the foreground window, 96 DPI (rasterization scale 1), XAML renders (31 frames in 500 ms). `run.ps1` launches the app directly (session ≠ 0). nuget.org works |
 | **E10** Animation effects on the runner | `SPI_GETCLIENTAREAANIMATION` and W1.6 | **off** on the hosted image, so `UISettings.AnimationsEnabled` is false and MAUI's ticker reports `SystemEnabled` false: every tween lands at once (W12: `FadeToAsync` done in 7 ms, no samples). The workflow turns them on (`SPI_SETCLIENTAREAANIMATION`); after it both read true (W1.6) and a 600 ms fade samples 10 interpolated values (W12). Positive control both ways |
-| **E11** Suite duration | the first full run | 111 of 373 fixtures in 2583 s, of which ~35 min was one hung fixture (B112); the device job now has 80 minutes and `run.ps1` ends a hang after 420 s without a new fixture |
+| **E11** Suite duration | runs 1 and 3 | run 1: 111 of 373 fixtures in 2583 s, ~35 min of it one hung fixture (B112). Run 3, with hang isolation (420 s without a new fixture ends the app): all 373 in 36 minutes, 3 crashes and 1 hang isolated. The device job has 80 minutes |
 | **E8** Local compile check | the Windows TFM on macOS | possible for C#: a scratch copy (outside the repo) with the Windows TFM forced, `EnableWindowsTargeting`, `AppxGeneratePriEnabled=false` and a stub entry point instead of `App.xaml` (MakePri and the XAML compiler are Windows executables); a planted error was caught (positive control). Not a gate: the CI build (WC2) is |
 
 ### 2.2 `run.ps1` (built: `tests/Reactor.Maui.DeviceTests/run.ps1`)
@@ -155,8 +155,9 @@ The project already targeted `net11.0-windows10.0.19041.0` on Windows but had ne
 
 `run.ps1` with the default suite on `windows-latest` (both registries: each core fixture runs `[controls]` and
 `[direct]`), 373 fixtures. **Run 1** (`47852908082`, at `c6394cbb`, animation effects off) reached fixture 111, then
-fixture 112 hung the UI thread until the limit; **run 3** (at `3e273a91`, animation effects on, hang isolation, 80
-minutes) is ⟨pending⟩ for B113–B373. Triage classes: **R** a Windows renderer bug, **M** MAUI-on-Windows behaviour
+fixture 112 hung the UI thread until the limit. **Run 3** (`47863525810`, at `3e273a91`, animation effects on, crash
+and hang isolation) ran all 373 in 36 minutes: **124 pass, 82 skip, 167 fail, of which 3 crashes and 1 hang**. Rows
+B1–B112 hold for both runs except B30 and B65 (intermittent, below). Triage classes: **R** a Windows renderer bug, **M** MAUI-on-Windows behaviour
 Reactor must design for, **T** a test that assumes Apple or Android (fixed in the test, or a Windows premise), **I** a
 missing Windows readback or driver in the test platform (fix first, then read the row).
 
@@ -170,7 +171,8 @@ missing Windows readback or driver in the test platform (fix first, then read th
 | **B6** | `Shell_TabTap_IsReported_AndARefusalRestoresTheTab` | fail: `InvalidOperationException: Pending Navigations still processing` from `ShellSection.IStackNavigation.RequestNavigation` ← `ShellSectionHandler.SyncNavigationStack` ← `MapCurrentItem`, under the fixture's `ProposeSection` | **R/M** | MAUI's Windows Shell refuses a section change while that section's navigation is pending; a tab switch right after Reactor's restore reaches it (WS1; a characterization row is 4g-1's step 0) |
 | **B7** | `Shell_NavBarAndTabBarVisibility_UpdateLive` | fail: "the native navigation bar can be read" | **I** | `Platform.NavBarShown` has no Windows readback |
 | **B8** | `Dialogs_ActionSheet_*`; `Dialogs_TwoQueued_*` | fail: the dialog read as `[FlyoutPresenter]:` with no texts | **I** | W15.1: the action sheet is `ActionSheetContent` in the flyout (title `TextBlock 'Share'`, the options in a `ListView`, a `Cancel` button); the helper's walk is fixed from that tree |
-| **B9** | `Dialogs_RequestedFromABackgroundThread_IsShownOnce` | **pass on CI**; failed on the Dev Box's disconnected session ("native dialogs on screen at once: expected <1>, got <0>") | **I** | the dialog sampler (an 8 ms poll) missed the alert where frames don't render; watched, not changed |
+| **B9** | `Dialogs_RequestedFromABackgroundThread_IsShownOnce` | **intermittent**: passed in run 1, failed in run 3 and on the Dev Box ("native dialogs on screen at once: expected <1>, got <0>"; the answer itself passed) | **I** | the dialog sampler (an 8 ms poll) misses a short-lived alert; the sampler moves to the popup's `Opened` event |
+| **B30** | `NavigationHost_PlatformBackTheGuardRefuses_PushesThePageBack` | **intermittent**: passed in run 1, failed in run 3 ("timed out after 10000 ms waiting for the page pushed back (home,detail)") | **R?** | the refused platform back's re-push didn't land once in two runs; with Windows' 3–4 ms navigations (W14) a race in the navigator's restore is the suspect; step 0 repeats it (a loop of 20) before deciding |
 | **B66** | `Dialogs_AnAlertOutsideTheQueue_DoesNotHoldReactorsDialogsBack` | **the process crashed**: `0xC000027B` (a stowed exception) in `Microsoft.UI.Xaml.dll`, on the Dev Box (WinAppRuntime 2.7) and on CI (self-contained WinUI 3.2.3) alike; `run.ps1` reported it and resumed | **M → R** (G-3) | a foreign `ContentDialog` is open when Reactor's queue shows an alert; MAUI's `OnAlertRequested` is `async void` around `ContentDialog.ShowAsync()`, and a second open `ContentDialog` throws (W15.3: `COMException: An async operation was not properly started`), which escapes `async void` and ends the process. On Apple and Android the queue rightly ignores a foreign alert; on Windows it must wait (WD1) |
 | **B67–B70** | `Dialogs_AnAnswerArrivingBeforeTheAlertHasGone_*`, `…TheQueuesOwnAlert_…`, `…AnAlertOnClosedOpens_…`, `…AForeignAlertTitledTheSame_…` | skip: "Android's barrier is the posted turn" | **T** | the `#else` branch is Android's wording; on Windows the queue's barrier is WD1's, and these rows are rewritten for it |
 | **B71–B76** | `SystemBack_*` | skip: "iOS and Mac Catalyst have no back key" | **T** | Windows has a back button (MAUI's title-bar back on a navigation page); whether the system back reaches Reactor's handlers on Windows is 4g-1's step 0, and the skip reason names Windows either way |
@@ -183,12 +185,21 @@ missing Windows readback or driver in the test platform (fix first, then read th
 | **B110** | `Gate_CollectionView_BatchCompletionOrder` | skip: UIKit only | — | |
 | **B111** | `Gate_RadioButton_CheckedChanged_InsideTheWrite` | **pass** | — | |
 | **B112** | `Gate_RadioButton_NestedWrite_IsDelayed` | **hang**: the UI thread never returned (the app's own 30 s fixture timeout never fired); 35 minutes until the job's limit | **M** | plain MAUI templated radio buttons whose `CheckedChanged` handlers write each other's `IsChecked` (no Reactor): on Windows the nested writes never settle, as Android's native radio button did (the fixture's own comment). Spec 904's radio-button nested-write delay is re-checked on Windows, and the fixture gets a Windows premise or a bounded form |
-| **B113–B373** | the rest of the default suite | ⟨pending: run 3⟩ | | |
+| **B300, B301** | `Layouts_StyleMatrix` [controls], [direct] | **the process crashed** on both registries (`0xC000027B`) | **R?** | spec 905's style matrix (implicit styles over projected layouts) ends the process on Windows; a stowed WinRT exception, so a native layout or style write MAUI's Windows handler rejects. Step 0 bisects the matrix's cases (the fixture's own log names the case it reached) |
+| **B365** | `NavigationStack_ModalIsShown_AndDismissalIsReported` | fail: "timed out waiting for the modal stack to empty" | **R?** | a modal's dismissal on Windows never empties MAUI's modal stack in this fixture; step 0: the dismissal path the fixture uses (`Platform.NativeBack`'s Windows fallback) against MAUI's Windows modal navigation |
+| **B117, B135** | `CollectionView_Grouping` [controls], [direct] | fail: "no IView found on screen" | **R?** | a grouped `CollectionView` shows no item view on Windows (MAUI's Windows grouping is a `CollectionViewSource`); step 0 reads the native tree |
+| **B113, B131** | `CollectionView_Layouts_Geometry` | fail: "the item spacing between rows: expected 10 ± 1, got 31.38" | **M** | WinUI's `ListViewItem` adds its own minimum height and padding around each item; Reactor shows MAUI's layout, so the expectation is per platform, or the item container's chrome is a Windows design question (step 0 measures the container) |
+| **B126, B144** | `RadioButton_Content` | fail: "a content-only radio button is as wide as its content: expected 72 ± 2, got 120" | **M** | WinUI's `RadioButton` has `MinWidth` 120 by default |
+| **B153, B161, B168** | `Characterize_StreamImage_LoadCount`, `Image_EqualSourceDoesNotReload` | fail: "timed out waiting for the decoded image" | **M?** | a `StreamImageSource` never reports decoded on Windows in these fixtures; MAUI's Windows image loading or the instrument's decode readback, step 0 |
+| **I-rows, 113–373** (111 fixtures, both registries) | `CollectionView_*` selection and taps; `SwipeView_*`; `RadioButton_Groups`/`_Accessibility`; `Picker_ItemDisplay` (a `ComboBox`); `Label_Spans_Platform`; `ActivityIndicator_Platform`, `ProgressBar_Platform`, `DirectToggleColors` ("unsupported platform"); `FlyoutPage_*` and `Shell_FlyoutBehaviors_*` ("unknown platform"); `ToolbarItems_Platform`; `CarouselView_*` and `Gate_CarouselView_*` (18: "waiting for the carousel's cells to be laid out"); `Animate_Channels`, `Animate_RenderMidTween`, `Transition_EnterExit`, `Animation_ThemeMidTween`, `Animation_Ports` (the animation readers return NaN on Windows); `Ghost_Isolation`, `Geometry_Presented`, `Input_Transparency`, `Gestures_Real`, `Bridges_LeafPrimitives` (hit-testing and taps: no driver); `Bridges_Topology`; `Layout_MixedInsert`, `Layouts_FirstDirectChild` (focus readback); `Theme_SameFrame`, `Theme_LiteralWins`, `Theme_Divergence`, `Theme_Eligibility`, `Styles_*` (native color readers return null); `Fonts_*` (no native text measurement); `Desktop_ToolTip_Readback` (`DesktopPlatform`); `Flow_*`, `Lifecycle_RTL`, `Semantics_Readback`, `Inclusion_Readback` (flow-direction and accessibility readers) | fail with "unsupported platform", "unknown platform", "n/a", NaN, "no platform view", or a positive control that can't see | **I** | the device tests' platform helpers (`Platform`, `RefPlatform`, `DesktopPlatform`, `AnimationInstruments`, `A11yPlatform`, `Pixels`, the look readers) have no Windows branch; each family's positive control failed rather than passing vacuously, which is the instruments working as designed. These are 4g-1's test-platform port, family by family, before their rows can be read |
+| **Passing families, 113–373** | `NavigationHost_*` (10 of 12), `NavigationStack_*` (9 of 10), `Shell_*` (15 of 21), `WebView_*`, `Removal_*`, `Replacement_*`, `Disabled_*`, `Enabling_*`, `Spacing_*`, `FlexLayout_*`, `AbsoluteLayout_*`, `ContentView_*`, `Grid_*`, `Keyed_*`, `Counter_*`, `ErrorBoundary_*`, `Effects_*`, `Hooks_*`, `Tabs_*`, `Page_*`, `Inclusion_*` (4), `Theme_*` (4), `Animation_*` (4) and `Transition_*` (2), `Bridges_*` (3), `Interaction_*` (2), `Dialogs_*` (5), 15 characterizations | **124 pass in all** | — | |
+| **Skips, 82** | no pixel capture on Windows (18: `Shapes_*`, `Gradients_*`, look rows); no host input driver (13); rotation (10, a phone or tablet's); `SystemBack_*` (6, "no back key", B71–B76); the dialog barrier rows (4, B67–B70); one platform's own rows (Android's theme defaults and repair hook, Apple's and Android's context menus, menu bar and keyboard order, window observers: 13); host-driven motion, appearance, locale and tree dumps (8); the indicator's pointer path and the prompt's typing (3, this revision's Windows skips); pull-to-refresh (2); others (5) | — | **T** where the reason names another platform (WR5), **I** where a Windows driver or capture is missing | the pixel capture (`RenderTargetBitmap`) and the input driver (W2) unlock 31 of them |
 
-**Triage so far** (fixtures 1–112, run 1): **56 pass, 14 skip, 41 fail (one a crash), 1 hang.** By fixture: renderer
-suspects or bugs 4 (B2 ×2 R?, B6 R/M, B66 M→R), MAUI-on-Windows behaviours 6 (B3 ×2, B4 ×2, B109, B112), test
-premises 6 (B5 ×5, B78), missing Windows readbacks 26 (B7, B8 ×2, B79–B103's 23); the 14 skips are 11 mislabelled
-"Apple/Android" reasons to rewrite for Windows (B67–B77) and 3 correct (B83, B94, B110).
+**Triage** (run 3, 373 fixtures): **124 pass, 82 skip, 167 fail.** The 167 by class: **renderer suspects or bugs
+10** (B2 ×2, B6, B30, B66's crash, B117/B135, B300/B301's crash, B365), **MAUI-on-Windows behaviours 13** (B3 ×2,
+B4 ×2, B109, B112's hang, B113/B131, B126/B144, B153/B161/B168), **test premises 6** (B5 ×5, B78), **missing Windows
+instruments 138** (27 in B7–B103, 111 in 113–373). No family that has its Windows instruments fails for an unexplained
+reason.
 
 ### 3.3 Characterization (W-rows, `WindowsCharacterization.cs`, on demand: `Characterize_Win`)
 
@@ -230,10 +241,12 @@ three MAUI components: a hook in an `if`, a hook in a `for` and an `async` effec
 
 ### 3.5 What the evidence establishes
 
-1. **The renderer works on Windows** once it compiles: 56 of the first 111 fixtures pass on both registries, with no
-   change to Reactor's engine, and every failure has a named cause. They cluster in five places: Windows'
-   asynchronous text events (B2–B4), no observable in-flight push (B5), Shell's pending-navigation refusal (B6), WinUI's
-   single `ContentDialog` (B66) and the test platform's missing Windows readbacks (26 fixtures).
+1. **The renderer works on Windows** once it compiles: 124 of 373 fixtures pass on both registries with no change to
+   Reactor's engine, and every failure has a named class. 138 of the 167 failures are the test platform's missing
+   Windows instruments (each caught by its own positive control), 6 are test premises; the 23 that remain cluster in
+   Windows' asynchronous text events (B2–B4), Shell's pending navigation and a navigation guard's timing (B6, B30), WinUI's single `ContentDialog`
+   (B66), two crashes in the style matrix (B300/B301), grouping and modal dismissal (B117, B365), WinUI's own control
+   metrics (B113, B126) and plain-MAUI behaviours (B109, B112, B153).
 2. **WinUI's single-dialog rule turns a design choice into a crash** (B66, W15.3). Apple's and Android's queue
    deliberately ignores foreign alerts; on Windows that path ends the process inside MAUI. It needs a renderer rule
    before anything ships on Windows (WD1).
@@ -345,9 +358,12 @@ three MAUI components: a hook in an `if`, a hook in a `for` and an `async` effec
 - **WP1. The path transform reset on Windows** (spec 904 §4.13): `ResetDrawnTransform` gets the `WINDOWS` branch — the
   path's platform view `W2DGraphicsView { Drawable: ShapeDrawable }` → `drawable.UpdateRenderTransform(null)`,
   `view.Invalidate()`. *Mutant:* no branch → `Shapes_UpdateInPlace` ("clearing the transform draws the path
-  untransformed") fails on Windows — **if** the fixture's pixel snapshot works on Windows (`Pixels.cs` has no Windows
-  capture yet; `RenderTargetBitmap` of the view is the candidate, ⟨B: Shapes_UpdateInPlace pending⟩, and W1.7 tells
-  whether a disconnected session renders at all).
+  untransformed") fails on Windows. It skips today ("no pixel capture on this platform", with 17 other pixel rows):
+  `Pixels.cs` gets a Windows capture first (`RenderTargetBitmap` of the view; the runner renders, W1.7).
+- **WX. The remaining renderer suspects** (B30, B117/B135, B300/B301, B365) are 4g-1's step 0: each characterized
+  (B300/B301's crash bisected to its case) and then fixed with a mutant, or reclassified with evidence.
+- **WM2'. Plain-MAUI behaviours** (B109, B113, B126, B153): each gets a Windows expectation in its fixture with the
+  measured value, and B112's nested write is checked against Reactor's own radio-button delay (Q-3).
 - **WPB1. The progress bar's color** (spec 904 §4.15, G-9): MAUI's Windows handler leaves a cleared `ProgressColor`
   drawn (W10.3: red stays, a local value), and so does Reactor's removal (W10.5: green stays). `ProgressColorClear`
   gains a Windows branch: when the color goes to `null`, `ClearValue(Control.ForegroundProperty)` on the native
@@ -357,8 +373,10 @@ three MAUI components: a hook in an `if`, a hook in a `for` and an `async` effec
   platform-neutral, and they animate on Windows (W12: 10 interpolated opacities over 600 ms). Reduced motion follows
   MAUI's ticker, whose Windows source is `UISettings.AnimationsEnabled` (W1.6, both ways), so Reactor's existing
   `SystemEnabled` path covers Windows; the device-test sampler and the benchmark's frame timer got Windows branches
-  (`CompositionTarget.Rendering`). What remains is the animation fixtures passing in the full run (⟨B pending⟩); row
-  101's "Windows (4g)" then leaves the unsupported list, or the specific gaps replace it.
+  (`CompositionTarget.Rendering`). In run 3, 4 `Animation_*` and 2 `Transition_*` fixtures pass; the rest fail because
+  the animation readers (`AnimationInstruments`' native value reads) return NaN on Windows (I-rows), each caught by its
+  positive control. Once the readers exist, row 101's "Windows (4g)" leaves the unsupported list, or the specific gaps
+  replace it.
 - **WCar. The carousel on Windows** stays on MAUI's `Position` fallback (spec 904 §5.13) until 4g-3 (decided, after
   4g-2). W11 sets its premises: the pager is a `ListViewBase` with a `ScrollViewer` and a looping extent; MAUI reports
   a programmatic move **synchronously, before the scroll**, and **nothing** for a platform scroll that isn't a
@@ -614,8 +632,8 @@ public API (`WindowSpec`, `TitleBar`, `ReactorApp.OpenWindow`) and so gets the A
 | `733cd3ca`, `ba9af8e5` | the test apps warning-clean in Release on Windows (C2a); Windows frame samplers for the animation fixtures and the benchmark |
 
 CI runs read: `47852908082` (run 1: build, characterization with animation effects off, default suite 1–112),
-`47852996752` (W1, W10–W15), `47855300109` (characterization, 21/21), `47859347560` (the green build), and run 3 at
-`3e273a91` (⟨pending⟩). Box-only and never committed: the feed-proxy `nuget.config` (E2) and `TEMP` (E3).
+`47852996752` (W1, W10–W15), `47855300109` (characterization, 21/21), `47859347560` (the green build), `47863525810`
+(run 3: the full baseline, 373 fixtures in 36 minutes; its build and characterization green too). Box-only and never committed: the feed-proxy `nuget.config` (E2) and `TEMP` (E3).
 
 ### 9.2 Decisions (with evidence)
 
