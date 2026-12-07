@@ -2893,6 +2893,34 @@ kept after a retirement) was an invalid mutant: the state drops the host either 
   the app delegate responds to `reactorMenuCommand:`, no install failure is reported and an unknown token runs
   nothing; on Android the declaration is inert and reports no failure.
 
+**Verification round 1** (on `73613b3e`): both families confirmed H1, H2, H4 and the mediums, and raised:
+
+| ID | Finding | Fix | Test (mutant) |
+|---|---|---|---|
+| V1 (high) | Android: H3 resolves a search bar's query editor, but AppCompat gives every one the same id (`search_src_text`), and Android finds a link's target by id searching outwards from the view, so two search bars' links were ambiguous both ways | While the page owns its order, a candidate whose id another endpoint of the page shares gets a unique id (`View.GenerateViewId`), its original recorded with its link and restored with it (KO4: the release, a detachment, a lost host); an excluded endpoint is no link's target and keeps its id. Characterized first: the renamed search view types, submits and clears exactly as the one keeping AppCompat's id (MAUI finds the editor by type, AppCompat holds it in a field), so no dispatcher fallback was needed | `V1_TwoSearchEditorsSharingAnId_…`: distinct ids, Tab and ⇧Tab through both (⇧Tab: exactly one predecessor each), no rename again, the originals back (V1-a, V1-b, V1-c killed; V1-d equivalent: a renamed id is unique, so it is never renamed again and its original is assigned once either way); device `Desktop_TabOrder_Android`: two search bars, real Tab ×3 and ⇧Tab ×3, the differential characterization, the ids back (V1-dev) |
+| V2 | A page handler swapped away with no render left Reactor's links | The page's own handler is watched while it owns an order: a change recomputes, and a lost host restores the originals | `V2_APageHandlerLostWithoutARender_…` (V2-a killed) |
+| V3 | MB4 with several foreground-active scenes: each has a key window | `KeyWindow.Owner`: among each scene's key window, the one that is foreground-active, the app's key window and not drawn inactive; where the active appearance tells them apart, the one drawn active; none or several: nothing runs, with one diagnostic | `V3_WithSeveralActiveScenes_…` through the port seam (V3-a, V3-b, V3-c killed); device: the iPad's and the shipping gate's dispatches (one scene) still run |
+| V4 | The shipping gate's menu page was never shown | The C# consumer shows it as the window's page (MAUI's menu bar follows the window's page, not a modal), reads the commands UIKit's builder holds, and dispatches Reactor's real command (its callback runs: the positive control) beside an unknown token (nothing runs) | shipping gate: the Mac and the iPhone, NativeAOT included. The iPhone builds the commands too (it shows no menu bar): README and 902 corrected. The iPad builds its main menu only at the first hardware-keyboard event, which the gate can't send, so an iPad leg skips (its device fixture drives one) |
+
+**Round 1 results** (product at `5a3a860b`; `0d62fd5c` changes only the Android fixture's characterization):
+
+- **Headless:** 2,297 passing (2,294 before: V1, V2, V3). Release build of `Reactor.Maui.slnx`: 0 warnings.
+- **Mutants, headless** (`mut-v1*.md`): 8 run, 7 killed (V1-a, V1-b, V1-c, V2-a, V3-a, V3-b, V3-c; V3-a and V3-c first
+  survived, and the test gained the inactive-only and the app's-key-window cases that kill them); V1-d equivalent.
+  **Device** (`dmut-v1.md`): V1-dev killed; under it the two search bars cycle `t1 tm t1 tm` on Tab and stay on `t2` on
+  ⇧Tab, the ambiguity V1 removes.
+- **Device:** Android full suite 372 ok (33 skip), 1 not ok at `5a3a860b`: `Desktop_TabOrder_Android`'s first
+  characterization used a controlled search bar without declaring its changes back (the text reverted) and exercised the
+  editor that kept AppCompat's id; corrected at `0d62fd5c` to the differential below, the fixture passes. `Desktop_` and
+  `Interaction_` at `5a3a860b`: Mac Catalyst 27 ok (16 skip), iPad 27 ok (4 skip), iPhone 27 ok (6 skip), 0 not ok.
+- **V1's characterization** (real keys on the emulator): the renamed editor and the one keeping `search_src_text` behave
+  identically: typed `a`, `ab`; submitted `ab` twice for one hardware Enter (AppCompat submits from its key listener and
+  from the editor's action: both editors, so not the rename); the clear button empties both. The ids come back with the
+  release.
+- **Shipping gate** (at `5a3a860b`, publish legs included): all nine legs green, 0 IL warnings; the menu-bar positive
+  control passes on the Mac and the iPhone, NativeAOT included (`reactorMenuCommand:`, token `rx:1:1`, ⇧⌘K, the callback
+  ran once, the unknown token ran nothing).
+
 ## 8. Out of scope
 
 - WinUI's `OnRotate`, `OnLongPress`, `OnTapped`, `OnDoubleTapped`, `OnRightTapped`, `OnHolding`, `OnPointerCanceled`,
