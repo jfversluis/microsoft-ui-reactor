@@ -81,6 +81,8 @@ public static partial class CarouselPlatform
     /// <summary>The text of the text block nearest the viewport's center.</summary>
     public static string Centered(MauiCarouselView carousel)
     {
+        // Before MAUI's list applies its template there is no scroll viewer yet: nothing is centered.
+        if (carousel.Handler?.PlatformView is not WDependencyObject root || !WinUITree.Walk(root).OfType<WScrollViewer>().Any()) return "-";
         var s = Scroller(carousel);
         var center = s.ViewportWidth / 2;
         return WinUITree.Walk(s).OfType<WTextBlock>()

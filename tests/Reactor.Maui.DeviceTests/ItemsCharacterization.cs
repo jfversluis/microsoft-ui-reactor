@@ -70,10 +70,16 @@ public static partial class ItemsPlatform
         }
         return string.Join(",", selected.Order());
 #elif WINDOWS
-        // MAUI's Windows list is a ListViewBase (spec 908 §3.2: the instrument B109 and B149 lacked).
+        // MAUI 11's Windows CollectionView is WinUI's ItemsView (MauiItemsView, W23.0); older handlers a ListViewBase.
         var platform = (view as IView)?.Handler?.PlatformView as Microsoft.UI.Xaml.DependencyObject;
-        var list = platform as Microsoft.UI.Xaml.Controls.ListViewBase
-            ?? (platform is null ? null : WinUITree.Walk(platform).OfType<Microsoft.UI.Xaml.Controls.ListViewBase>().FirstOrDefault());
+        if (platform is null) return "<no native view>";
+        var items = platform as Microsoft.UI.Xaml.Controls.ItemsView ?? WinUITree.Walk(platform).OfType<Microsoft.UI.Xaml.Controls.ItemsView>().FirstOrDefault();
+        if (items is not null)
+        {
+            if (items.ItemsSource is not global::System.Collections.IList source) return $"<unreadable source {items.ItemsSource?.GetType().Name}>";
+            return string.Join(",", items.SelectedItems.Select(i => $"0:{source.IndexOf(i)}").Order());
+        }
+        var list = platform as Microsoft.UI.Xaml.Controls.ListViewBase ?? WinUITree.Walk(platform).OfType<Microsoft.UI.Xaml.Controls.ListViewBase>().FirstOrDefault();
         if (list is null) return "<no native view>";
         return string.Join(",", list.SelectedItems.Select(i => $"0:{list.Items.IndexOf(i)}").Order());
 #else

@@ -32,6 +32,7 @@ public static partial class Fixtures
     private static Task WinEntryTrace(FixtureContext c) => WinOnly();
     private static Task WinSelectionLateEcho(FixtureContext c) => WinOnly();
     private static Task WinRestoration(FixtureContext c) => WinOnly();
+    private static Task WinEntryDrivers(FixtureContext c) => WinOnly();
 #else
     private static string FirstLine(Exception ex) => $"{ex.GetType().Name} 0x{ex.HResult:X8}: {ex.Message.Split('\n')[0].Trim()}";
 
@@ -501,15 +502,16 @@ public static partial class Fixtures
 
     // ── W23: Reactor's declared selection against the late echo (B109) ──────────
 
-    private sealed record WinSelectionProps(List<string> Reports, Action<Action<string?>> Expose);
+    private sealed record WinSelectionProps(List<string> Reports, Action<Action<string?>, Action<string[]>> Expose);
 
     private sealed class WinSelectionApp : Component<WinSelectionProps>
     {
         public override Element Render()
         {
             var (key, setKey) = UseState<string?>(null);
-            Props.Expose(k => setKey(k));
-            return (CollectionView(Letters, k => k, (k, s) => Label(s.IsSelected ? $"{k} selected" : k).AutomationId($"w23-{k}").Height(44)) with
+            var (items, setItems) = UseState(Letters);
+            Props.Expose(k => setKey(k), i => setItems(i));
+            return (CollectionView(items, k => k, (k, s) => Label(s.IsSelected ? $"{k} selected" : k).AutomationId($"w23-{k}").Height(44)) with
             {
                 SelectionMode = SelectionMode.Single,
                 SelectedKey = key,
@@ -526,41 +528,105 @@ public static partial class Fixtures
     {
         var reports = new List<string>();
         Action<string?>? set = null;
-        c.Show(Component<WinSelectionApp, WinSelectionProps>(new(reports, s => set = s)));
+        Action<string[]>? setItems = null;
+        c.Show(Component<WinSelectionApp, WinSelectionProps>(new(reports, (s, i) => { set = s; setItems = i; })));
         await Loaded<IView>(c, "w23-c");
         await c.Settle(300);
         var list = c.Find<Microsoft.Maui.Controls.CollectionView>();
-        var native = Native(list) as WC.ListViewBase ?? WinUITree.Walk(Native(list)).OfType<WC.ListViewBase>().FirstOrDefault();
-        var nativeEvents = new List<string>();
-        if (native is not null) native.SelectionChanged += (_, e) => nativeEvents.Add($"+{e.AddedItems.Count}-{e.RemovedItems.Count}");
-        string Read() => $"reports [{string.Join(";", reports)}], virtual {(list.SelectedItem as ItemBox)?.Key ?? "-"}, native [{ItemsPlatform.NativeSelection(list)}], native events [{string.Join(" ", nativeEvents)}]";
+        var root = (W.DependencyObject)list.Handler!.PlatformView!;
+        var native = root as WC.ItemsView ?? WinUITree.Walk(root).OfType<WC.ItemsView>().FirstOrDefault();
+        var nativeEvents = 0;
+        if (native is not null) native.SelectionChanged += (_, _) => nativeEvents++;
+        var mauiEvents = new List<string>();
+        list.SelectionChanged += (_, e) => mauiEvents.Add(string.Join("+", e.CurrentSelection.OfType<ItemBox>().Select(b => b.Key)));
+        string Read() => $"reports [{string.Join(";", reports)}], virtual {(list.SelectedItem as ItemBox)?.Key ?? "-"}, native [{ItemsPlatform.NativeSelection(list)}], native events {nativeEvents}, MAUI SelectionChanged [{string.Join(";", mauiEvents)}]";
         async Task Step(string row, string what, Func<Task> act)
         {
             reports.Clear();
-            nativeEvents.Clear();
+            mauiEvents.Clear();
+            nativeEvents = 0;
             await act();
+            var sameTurn = $"same turn: MAUI [{string.Join(";", mauiEvents)}], native events {nativeEvents}";
             await c.Settle(800);
-            WNote(row, $"{what}: {Read()}");
+            WNote(row, $"{what}: {sameTurn}; settled: {Read()}");
         }
-        WNote("W23.0", $"native list {native?.GetType().FullName ?? $"none ({Native(list).GetType().Name})"}");
+        WNote("W23.0", $"native {root.GetType().FullName}, ItemsView {(native is null ? "not found" : native.GetType().FullName)}");
         await Step("W23.1", "declared b", () => { set!("b"); return Task.CompletedTask; });
         await Step("W23.2", "declared c, then d a frame later", async () => { set!("c"); await c.Drain(1); set!("d"); });
         await Step("W23.3", "declared e and f in one turn", () => { set!("e"); set!("f"); return Task.CompletedTask; });
         await Step("W23.4", "declared none", () => { set!(null); return Task.CompletedTask; });
-        var user = "";
-        await Step("W23.5", "a native selection outside Reactor's write (index 4, positive control)", () =>
+        await Step("W23.5", "declared b, settled; then b removed from the items and the selection cleared in one render (B109's case)", async () =>
         {
-            if (native is not null) native.SelectedIndex = 4;
+            set!("b");
+            await c.Settle(500);
+            reports.Clear();
+            mauiEvents.Clear();
+            nativeEvents = 0;
+            setItems!(["a", "c", "d", "e", "f"]);
+            set!(null);
+        });
+        await Step("W23.6", "items restored, declared c, then c removed while still declared", async () =>
+        {
+            setItems!(Letters);
+            set!("c");
+            await c.Settle(500);
+            reports.Clear();
+            mauiEvents.Clear();
+            nativeEvents = 0;
+            setItems!(["a", "b", "d", "e", "f"]);
+        });
+        setItems!(Letters);
+        set!(null);
+        await c.Settle(500);
+        var user = "";
+        await Step("W23.7", "a native selection outside Reactor's write (ItemsView.Select(4), positive control)", () =>
+        {
+            native?.Select(4);
             return Task.CompletedTask;
         });
         user = string.Join(";", reports);
-        await Step("W23.6", "declared a, then a native selection of b before the echo settles", () =>
+        await Step("W23.8", "declared a, then a native selection of b in the same turn (input before the echo)", () =>
         {
             set!("a");
-            if (native is not null) native.SelectedIndex = 1;
+            native?.Select(1);
             return Task.CompletedTask;
         });
-        Check(user.Contains('e'), $"a selection outside Reactor's write is reported (positive control): [{user}]");
+        Check(user.Contains('e'), $"a native selection outside Reactor's write is reported (positive control): [{user}]");
+    }
+
+    // ── W25: B2's driver: which typing path reaches the controlled entry ─────────
+
+    private static async Task WinEntryDrivers(FixtureContext c)
+    {
+        var reached = false;
+        foreach (var (name, create) in Renderers)
+        {
+            foreach (var driver in new[] { "TextBox.Text at load", "TextBox.Text after focus", "TextBox.Text after a settle", "SendInput keys" })
+            {
+                c.Show(Component<UppercaseEntry>(), create());
+                var entry = await Loaded<IEntry>(c, "entry");
+                var box = (WC.TextBox)Native(entry);
+                var changes = 0;
+                box.TextChanged += (_, _) => changes++;
+                if (driver.Contains("focus") || driver.StartsWith("SendInput", StringComparison.Ordinal))
+                {
+                    WinNative.SetForegroundWindow(Hwnd(c.Window));
+                    box.Focus(W.FocusState.Programmatic);
+                    await c.Drain();
+                }
+                if (driver.Contains("settle")) await c.Settle(500);
+                if (driver.StartsWith("SendInput", StringComparison.Ordinal))
+                    WinNative.Send([.. "HELLOW".SelectMany(ch => new[] { WinNative.Key(ch, false), WinNative.Key(ch, true) })]);
+                else
+                    box.Text = "hello world";
+                await c.Settle(1500);
+                var state = Platform.Text(c.ById<ILabel>("state"));
+                reached |= state == "State: HELLO";
+                WNote("W25.1", $"[{name}] {driver}: native TextChanged {changes}, TextBox '{box.Text}', IEntry '{entry.Text}', {state}");
+                c.Unmount();
+            }
+        }
+        Check(reached, "some driver reaches the controlled entry (positive control)");
     }
 
     // ── W24: restoring a native value Reactor wrote (WCX2, WK2, G-9) ─────────────
