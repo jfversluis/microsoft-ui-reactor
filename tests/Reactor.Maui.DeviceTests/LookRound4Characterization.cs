@@ -47,6 +47,16 @@ public static partial class Fixtures
             case Android.Views.ViewGroup native:
                 for (var i = 0; i < native.ChildCount; i++) names.Add(Describe(native.GetChildAt(i)!));
                 break;
+#elif WINDOWS
+            case Microsoft.UI.Xaml.Controls.Panel native:
+                foreach (var child in native.Children)
+                    names.Add(child switch
+                    {
+                        Microsoft.UI.Xaml.Controls.TextBlock t => t.Text,
+                        Microsoft.UI.Xaml.Controls.TextBox t => $"entry({t.Text})",
+                        _ => WinUITree.Walk(child).OfType<Microsoft.UI.Xaml.Controls.TextBlock>().Select(t => t.Text).FirstOrDefault() ?? child.GetType().Name,
+                    });
+                break;
 #endif
         }
         return string.Join(" | ", names);

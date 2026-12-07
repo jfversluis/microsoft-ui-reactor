@@ -274,11 +274,35 @@ public sealed class AnimSampler : IDisposable
         {
         }
     }
+#elif WINDOWS
+    // Spec 908 (4g): XAML's per-frame event, with the frame's own rendering time.
+    private readonly EventHandler<object> _rendering;
+
+    public AnimSampler(Func<double[]> read, Func<long> seq, float? preferredFps = null)
+    {
+        _read = read;
+        _seq = seq;
+        _rendering = (_, e) =>
+        {
+            if (_stopped) return;
+            var ts = e is Microsoft.UI.Xaml.Media.RenderingEventArgs r ? r.RenderingTime.TotalMilliseconds : AnimClock.Ms;
+            FrameTimes.Add(ts);
+            if (Recording) Frames.Add(new AnimFrame(FrameTimes.Count, ts, AnimClock.Ms, _seq(), _read()));
+        };
+        Microsoft.UI.Xaml.Media.CompositionTarget.Rendering += _rendering;
+    }
+
+    public void Dispose()
+    {
+        _stopped = true;
+        Microsoft.UI.Xaml.Media.CompositionTarget.Rendering -= _rendering;
+    }
 #else
     public AnimSampler(Func<double[]> read, Func<long> seq, float? preferredFps = null)
     {
         _read = read;
         _seq = seq;
+        _ = _stopped;
     }
 
     public void Dispose() => _stopped = true;

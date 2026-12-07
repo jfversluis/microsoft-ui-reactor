@@ -188,7 +188,7 @@ public static partial class Fixtures
         Equal("abc", field.Text, "the initial value");
         Equal("name", field.PlaceholderText, "the placeholder");
         Note($"the prompt's input scope: {string.Join(",", field.InputScope?.Names.Select(n => n.NameValue) ?? [])}");
-        throw new SkipException("Windows: typing past the maximum length needs keyboard input, which isn't ported (spec 908 open question W-Q1)");
+        if (OperatingSystem.IsWindows()) throw new SkipException("Windows: typing past the maximum length needs keyboard input, which isn't ported (spec 908 open question W-Q1)");
 #endif
         await NativeDialogs.Answer(c.Window, "Save");
         Equal("abc12", await closed.Task.WaitAsync(TimeSpan.FromSeconds(5)), "OnClosed's text");

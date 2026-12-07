@@ -953,11 +953,12 @@ public static class DesktopPlatform
     public static string DragRestriction(DragStartingEventArgs e)
     {
         if (e.PlatformArgs is not { } args) return "no platform args";
-        const System.Reflection.BindingFlags any = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public;
 #if ANDROID
+        const System.Reflection.BindingFlags any = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public;
         var flags = args.GetType().GetProperty("DragFlags", any)?.GetValue(args);
         return flags is null ? "flags unset (MAUI's default: global)" : $"flags {(int)(Android.Views.DragFlags)flags}";
 #elif IOS || MACCATALYST
+        const System.Reflection.BindingFlags any = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public;
         return args.GetType().GetProperty("ItemProvider", any)?.GetValue(args) is Foundation.NSItemProvider provider
             ? $"provider [{string.Join(",", provider.RegisteredTypeIdentifiers ?? [])}]"
             : "no provider (MAUI's default: text or a snapshot)";

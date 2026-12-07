@@ -122,8 +122,8 @@ internal static class BenchTiming
             Collections: renderCollections + GC.CollectionCount(0) - layoutCollectionsBefore)
         {
             LayoutCollections = GC.CollectionCount(0) - layoutCollectionsBefore,
-            LayoutRepeats = [layoutMs],
-            RenderCollectionRepeats = [renderCollections],
+            LayoutRepeats = (double[])[layoutMs],
+            RenderCollectionRepeats = (int[])[renderCollections],
         };
         if (region && System.Runtime.GCSettings.LatencyMode == System.Runtime.GCLatencyMode.NoGCRegion) GC.EndNoGCRegion();
         return sample;
@@ -143,8 +143,8 @@ internal static class BenchTiming
         RenderAllocatedBytes = Math.Min(best.RenderAllocatedBytes, next.RenderAllocatedBytes),
         Collections = Math.Max(best.Collections, next.Collections),
         LayoutCollections = Math.Max(best.LayoutCollections, next.LayoutCollections),
-        LayoutRepeats = [.. best.LayoutRepeats, .. next.LayoutRepeats],
-        RenderCollectionRepeats = [.. best.RenderCollectionRepeats, .. next.RenderCollectionRepeats],
+        LayoutRepeats = (double[])[.. best.LayoutRepeats, .. next.LayoutRepeats],
+        RenderCollectionRepeats = (int[])[.. best.RenderCollectionRepeats, .. next.RenderCollectionRepeats],
     };
 
     public static double Median(IEnumerable<double> values)
@@ -557,7 +557,7 @@ internal static class ProbeBench
             var directInsert = Bytes(() => layout.Insert(0, direct));
             var bridge = Bytes(() => ReactorBridge.Create(new DirectLabel()));
             var direct2 = new DirectLabel();
-            var sync = Bytes(() => BridgeTopology.SyncLayout(layout, [direct2, .. layout.Cast<object>()]));
+            var sync = Bytes(() => BridgeTopology.SyncLayout(layout, (object[])[direct2, .. layout.Cast<object>()]));
             var natives = layout.Cast<object>().ToList();
             var resync = Bytes(() => BridgeTopology.SyncLayout(layout, natives));
             // Attaching a built layout (handler creation for the whole tree): all Controls, and one direct view first.

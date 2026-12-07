@@ -10,7 +10,7 @@ public sealed record Demo(string Route, string Title, string Summary);
 public static class Demos
 {
     public static readonly IReadOnlyList<Demo> All =
-    [
+    (Demo[])[
         new("counter", "Counter", "UseState and a click handler"),
         new("clock", "Effect", "UseEffect with cleanup, state set from a background timer"),
         new("todos", "Todos", "A controlled Entry, keyed rows and stable callbacks"),

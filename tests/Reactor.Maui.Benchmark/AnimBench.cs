@@ -416,6 +416,24 @@ internal static class AnimBench
         }
 
         public void Dispose() => _stopped = true;
+#elif WINDOWS
+        // Spec 908 (4g): XAML's per-frame event, with the frame's rendering time.
+        private readonly EventHandler<object> _rendering;
+
+        public FrameTimes()
+        {
+            _rendering = (_, e) =>
+            {
+                if (!_stopped && e is Microsoft.UI.Xaml.Media.RenderingEventArgs r) Add(r.RenderingTime.TotalMilliseconds);
+            };
+            Microsoft.UI.Xaml.Media.CompositionTarget.Rendering += _rendering;
+        }
+
+        public void Dispose()
+        {
+            _stopped = true;
+            Microsoft.UI.Xaml.Media.CompositionTarget.Rendering -= _rendering;
+        }
 #else
         public void Dispose() => _stopped = true;
 #endif
