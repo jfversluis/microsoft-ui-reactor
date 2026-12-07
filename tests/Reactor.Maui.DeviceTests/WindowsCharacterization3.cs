@@ -1,8 +1,10 @@
 using Microsoft.UI.Reactor.Core;
 using Microsoft.UI.Reactor.Maui;
+using Microsoft.UI.Reactor.Maui.Handlers;
 using static Microsoft.UI.Reactor.Maui.Factories;
 using static Reactor.Maui.DeviceTests.FixtureContext;
 using CLabel = Microsoft.Maui.Controls.Label;
+using MauiCollectionView = Microsoft.Maui.Controls.CollectionView;
 #if WINDOWS
 using W = Microsoft.UI.Xaml;
 using WC = Microsoft.UI.Xaml.Controls;
@@ -22,6 +24,8 @@ public static partial class Fixtures
         new("Characterize_Win_W30_ShellPending", WinShellPending, 90, OnDemand: true),
         new("Characterize_Win_W31_ShellRestoreSignals", WinShellRestoreSignals, 120, OnDemand: true),
         new("Characterize_Win_W32_RecognizerInput", WinRecognizerInput, 180, OnDemand: true),
+        new("Characterize_Win_W33_SwipeView", WinSwipeView, 180, OnDemand: true),
+        new("Characterize_Win_W34_ListSelectionTrace", WinListSelectionTrace, 180, OnDemand: true),
     ];
 
     private sealed record WinGroup(string Name, string[] Items);
@@ -33,6 +37,8 @@ public static partial class Fixtures
     private static Task WinShellPending(FixtureContext c) => WinOnly();
     private static Task WinShellRestoreSignals(FixtureContext c) => WinOnly();
     private static Task WinRecognizerInput(FixtureContext c) => WinOnly();
+    private static Task WinSwipeView(FixtureContext c) => WinOnly();
+    private static Task WinListSelectionTrace(FixtureContext c) => WinOnly();
 #else
     private static string WinTexts(object? platform) => platform is W.DependencyObject root
         ? string.Join(",", WinUITree.Walk(root).OfType<WC.TextBlock>().Select(t => t.Text).Where(t => t.Length > 0).Take(30))
@@ -387,6 +393,132 @@ public static partial class Fixtures
         var to = Center(target);
         await Step("W32.7", "SendInput mouse drag from the drag source to the drop target (slow)", () => Reactor.Maui.DeviceTests.WinInput.Drag(root, from, to, 30, 30, holdBeforeUpMs: 300), 1500);
         await Step("W32.8", "InputInjector touch drag from the source to the target, held first", () => WinTouch.Drag(root, [from], [to], 30, 30, holdBeforeUpMs: 300), 1500);
+        Check(true, "logged");
+    }
+
+    // The SwipeView fixtures' premises on Windows: MAUI's programmatic Open (documented as unsupported on WinUI's
+    // SwipeControl), the touch swipe distances that reveal a side and that execute an Execute side, plain MAUI.
+    private static async Task WinSwipeView(FixtureContext c)
+    {
+        var invoked = new List<string>();
+        Microsoft.Maui.Controls.SwipeView Make()
+        {
+            var done = new SwipeItem { Text = "Done", BackgroundColor = Colors.Green };
+            done.Invoked += (_, _) => invoked.Add("done");
+            var archive = new SwipeItem { Text = "Archive", BackgroundColor = Colors.Orange };
+            archive.Invoked += (_, _) => invoked.Add("archive");
+            return new Microsoft.Maui.Controls.SwipeView
+            {
+                LeftItems = new SwipeItems { done } ,
+                RightItems = new SwipeItems { archive },
+                Threshold = 100,
+                Content = new CLabel { Text = "row", HeightRequest = 80, BackgroundColor = Colors.LightGray },
+                WidthRequest = 360,
+            };
+        }
+        var swipe = Make();
+        swipe.LeftItems.Mode = SwipeMode.Execute;
+        c.ShowNative(new VerticalStackLayout { swipe });
+        await c.WaitFor(() => swipe.IsLoaded && swipe.Width > 0, "the swipe view");
+        await c.Settle(300);
+        swipe.Open(OpenSwipeItem.RightItems, animated: false);
+        await c.Settle(500);
+        WNote("W33.1", $"Open(RightItems): content offset {ItemsPlatform.ContentOffsetX(swipe):0.#}");
+        swipe.Close(animated: false);
+        await c.Settle(300);
+        foreach (var dx in new[] { -60.0, -120, -200, -300 })
+        {
+            await ItemsPlatform.Swipe(swipe, dx);
+            await c.Settle(600);
+            WNote("W33.2", $"reveal side, touch swipe {dx}: offset {ItemsPlatform.ContentOffsetX(swipe):0.#}, invoked [{string.Join(",", invoked)}]");
+            swipe.Close(animated: false);
+            await c.Settle(400);
+        }
+        foreach (var dx in new[] { 60.0, 120, 160, 200, 260, 320 })
+        {
+            invoked.Clear();
+            await ItemsPlatform.Swipe(swipe, dx);
+            await c.Settle(800);
+            WNote("W33.3", $"execute side, touch swipe +{dx}: offset {ItemsPlatform.ContentOffsetX(swipe):0.#}, invoked [{string.Join(",", invoked)}]");
+            swipe.Close(animated: false);
+            await c.Settle(400);
+        }
+        Check(true, "logged");
+    }
+
+    // B118-B120's sequences traced through Reactor (both registries): the overlapping off-window writes, a user's tap after
+    // them, and entering SelectionMode None; each MAUI SelectionChanged and native ItemsView event with its time, whether
+    // it came inside Reactor's write (the log's own in-write flag is the app callback's turn), and Reactor's reports.
+    private static async Task WinListSelectionTrace(FixtureContext c)
+    {
+        foreach (var (name, create) in Renderers)
+        {
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            var events = new List<string>();
+            var log = new ListSelectionLog([]);
+            void Trace(MauiCollectionView list)
+            {
+                list.SelectionChanged += (_, e) => events.Add($"{clock.ElapsedMilliseconds}ms MAUI SelectionChanged [{string.Join("+", e.CurrentSelection.OfType<ItemBox>().Select(b => b.Key))}] prev [{string.Join("+", e.PreviousSelection.OfType<ItemBox>().Select(b => b.Key))}]");
+                list.HandlerChanged += (_, _) =>
+                {
+                    if (list.Handler?.PlatformView is W.DependencyObject root
+                        && (root as WC.ItemsView ?? WinUITree.Walk(root).OfType<WC.ItemsView>().FirstOrDefault()) is { } native)
+                        native.SelectionChanged += (_, _) => events.Add($"{clock.ElapsedMilliseconds}ms native SelectionChanged [{ItemsPlatform.NativeSelection(list)}]");
+                };
+            }
+            string Reports() => string.Join(";", log.Reports.Select(r => $"'{r}'"));
+
+            // 1. Off-window a, then b once in the window (OverlappingSelection_Programmatic).
+            var detached = OffWindow(c, create());
+            detached.Root.Render(SelectableList(Letters, SelectionMode.Single, "a", log, null));
+            var list = detached.List()!;
+            Trace(list);
+            events.Add($"{clock.ElapsedMilliseconds}ms rendered a off-window (handler {(list.Handler is null ? "none" : "set")})");
+            c.ShowNative(detached.Holder);
+            detached.Root.Render(SelectableList(Letters, SelectionMode.Single, "b", log, null));
+            events.Add($"{clock.ElapsedMilliseconds}ms rendered b in the window");
+            await c.WaitFor(() => list.IsLoaded, "the list to load");
+            await c.Settle(800);
+            WNote("W34.1", $"[{name}] off-window a, then b: reports [{Reports()}], native [{ItemsPlatform.NativeSelection(list)}]; [{string.Join("; ", events)}]");
+            detached.Root.Unmount();
+
+            // 2. The user's tap on b after an off-window a (OverlappingSelection_User).
+            events.Clear();
+            log.Reports.Clear();
+            clock.Restart();
+            detached = OffWindow(c, create());
+            string? selected = "a";
+            void Render() => detached.Root.Render(SelectableList(Letters, SelectionMode.Single, selected, log, k => { selected = k; Render(); }));
+            Render();
+            list = detached.List()!;
+            Trace(list);
+            c.ShowNative(detached.Holder);
+            await c.WaitFor(() => list.Handler?.PlatformView is not null, "the list's platform view");
+            await c.WaitFor(() => ItemsPlatform.TapItem(list, 1), "the cell to be realized for the tap");
+            events.Add($"{clock.ElapsedMilliseconds}ms tapped b");
+            await c.Settle(800);
+            WNote("W34.2", $"[{name}] user tap b after off-window a: reports [{Reports()}], native [{ItemsPlatform.NativeSelection(list)}]; [{string.Join("; ", events)}]");
+            detached.Root.Unmount();
+
+            // 3. b selected and loaded, then SelectionMode None (CollectionView_EnterNone).
+            events.Clear();
+            log.Reports.Clear();
+            clock.Restart();
+            detached = OffWindow(c, create());
+            detached.Root.Render(SelectableList(Letters, SelectionMode.Single, "b", log, null));
+            list = detached.List()!;
+            Trace(list);
+            c.ShowNative(detached.Holder);
+            await c.WaitFor(() => list.IsLoaded && ItemsPlatform.NativeSelection(list) == "0:1", "b on the platform");
+            await c.Settle(300);
+            events.Add($"{clock.ElapsedMilliseconds}ms rendering None");
+            detached.Root.Render(SelectableList(Letters, SelectionMode.None, "b", log, null));
+            await c.Settle(800);
+            WNote("W34.3", $"[{name}] Single b to None: reports [{Reports()}], native [{ItemsPlatform.NativeSelection(list)}]; [{string.Join("; ", events)}]");
+            detached.Root.Unmount();
+            c.ShowNative(new CLabel { Text = "between" });
+            await c.Settle(200);
+        }
         Check(true, "logged");
     }
 #endif

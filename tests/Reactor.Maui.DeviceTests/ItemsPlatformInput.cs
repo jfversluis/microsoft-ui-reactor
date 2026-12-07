@@ -88,10 +88,24 @@ public static partial class ItemsPlatform
         // WinUI's ItemContainer draws its selection with a template part; "shown" when it is selected and that part is drawn.
         if (WinContainer(list, index) is not { } container) return "no cell";
         if (!container.IsSelected) return "none";
+        // MAUI's Windows list suppresses the selection visuals by making the container's selected brushes transparent
+        // (CollectionViewHandler2.Windows UpdateVisualStates), not by hiding the parts: the selection parts and the common
+        // visual (which fills a selected container's background) are drawn when they show and a brush has any opacity.
         var parts = WinUITree.Walk(container).OfType<Microsoft.UI.Xaml.FrameworkElement>()
-            .Where(e => e.Name.Contains("Selection", StringComparison.OrdinalIgnoreCase)).ToList();
+            .Where(e => e.Name.Contains("Selection", StringComparison.OrdinalIgnoreCase) || e.Name == "PART_CommonVisual").ToList();
         if (parts.Count == 0) return "unknown (no selection part)";
-        return parts.Any(e => e.Visibility == Microsoft.UI.Xaml.Visibility.Visible && e.Opacity > 0 && e.ActualWidth > 0) ? "shown" : "none";
+        static bool Opaque(Microsoft.UI.Xaml.Media.Brush? brush) => brush is Microsoft.UI.Xaml.Media.SolidColorBrush { Color.A: > 0 } solid && solid.Opacity > 0
+            || brush is not null and not Microsoft.UI.Xaml.Media.SolidColorBrush;
+        static IEnumerable<Microsoft.UI.Xaml.Media.Brush?> Brushes(Microsoft.UI.Xaml.FrameworkElement e) => e switch
+        {
+            Microsoft.UI.Xaml.Controls.Border b => [b.Background, b.BorderBrush],
+            Microsoft.UI.Xaml.Shapes.Shape shape => [shape.Fill, shape.Stroke],
+            Microsoft.UI.Xaml.Controls.Panel panel => [panel.Background],
+            Microsoft.UI.Xaml.Controls.Control control => [control.Background, control.BorderBrush],
+            _ => [],
+        };
+        return parts.Any(e => e.Visibility == Microsoft.UI.Xaml.Visibility.Visible && e.Opacity > 0 && e.ActualWidth > 0 && Brushes(e).Any(Opaque))
+            ? "shown" : "none";
 #else
         return "unsupported";
 #endif
