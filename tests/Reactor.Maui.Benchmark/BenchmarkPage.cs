@@ -95,6 +95,9 @@ public sealed class BenchmarkPage : ContentPage
                     case "interaction":
                         await InteractionBench.RunAsync(_host, _status, Emit);
                         break;
+                    case "interop":
+                        await InteropBench.RunAsync(_host, _status, Emit);
+                        break;
                     default:
                         await RunAsync();
                         break;

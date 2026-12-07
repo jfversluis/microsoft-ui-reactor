@@ -1,0 +1,235 @@
+using System.Diagnostics;
+using System.Text.Json;
+using Microsoft.UI.Reactor.Core;
+using Microsoft.UI.Reactor.Hosting;
+using Microsoft.UI.Reactor.Maui;
+using Microsoft.UI.Reactor.Maui.Handlers;
+using Microsoft.UI.Reactor.Maui.Hosting;
+using static Microsoft.UI.Reactor.Maui.Factories;
+
+namespace Reactor.Maui.Benchmark;
+
+/// <summary>
+/// Spec 907 §3.7 premise 7, REACTOR_BENCH_MODE=interop: rotated arms in one process, the median of the measured
+/// iterations, allocations by <c>GC.GetAllocatedBytesForCurrentThread()</c> on the main thread. Both sides of every
+/// comparison perform identical, verified, changing writes; no comparison against a no-op.
+/// <list type="bullet">
+/// <item>200 rows, each a Controls <c>Label</c> whose text changes on every update: <c>XamlHost(() =&gt; new Label(), …)</c>
+/// against Reactor's own <c>Label(text)</c> on the Controls registry. Mount and update-all each within 1.25×; after each
+/// sample every platform label's text is read back on both sides, and a sample whose texts don't all match fails the run;</item>
+/// <item><c>UseService</c> in 200 components re-rendered: the hook's bytes per render after the first (boundary: the hook's
+/// entry to its return; comparator: <c>UseState</c> read the same way): 0;</item>
+/// <item>a <c>ReactorView</c> mount of a 200-label tree within 1.1× of the same tree in a <c>ReactorPage</c>, both given the
+/// same services, the trees' platform texts verified.</item>
+/// </list>
+/// </summary>
+internal static class InteropBench
+{
+    private const int Rows = 200;
+
+    public static async Task RunAsync(Grid host, Label status, Action<string> emit)
+    {
+        await Task.Delay(500);
+        var warmup = BenchTiming.Iterations("REACTOR_BENCH_WARMUP", 2);
+        var measured = BenchTiming.Iterations("REACTOR_BENCH_MEASURED", 9);
+        emit($"REACTOR_BENCH_ENV {JsonSerializer.Serialize(new Dictionary<string, object> { ["mode"] = "interop", ["platform"] = DeviceInfo.Platform.ToString(), ["model"] = DeviceInfo.Model, ["version"] = DeviceInfo.VersionString })}");
+        var failures = new List<string>();
+
+        // ── 200 rows: XamlHost against Reactor's Label ──────────────────────
+        static Element Tree(string arm, int generation) => VStack([.. Enumerable.Range(0, Rows).Select(i =>
+        {
+            var text = $"row {i} g{generation}";
+            return arm == "xamlhost"
+                ? (Element)XamlHost(static () => new Label(), l => ((Label)l).Text = text).WithKey($"{i}")
+                : Label(text).WithKey($"{i}");
+        })]);
+        var mount = new Dictionary<string, List<(double Ms, long Bytes)>> { ["xamlhost"] = [], ["label"] = [] };
+        var update = new Dictionary<string, List<(double Ms, long Bytes)>> { ["xamlhost"] = [], ["label"] = [] };
+        for (var iteration = 0; iteration < warmup + measured; iteration++)
+        {
+            status.Text = $"interop rows {iteration + 1}/{warmup + measured}";
+            foreach (var arm in Rotate(["xamlhost", "label"], iteration))
+            {
+                var holder = new ContentView();
+                host.Clear();
+                host.Add(holder);
+                var root = new ReactorRoot(MauiHandlers.CreateRegistry(), new MauiRenderScheduler(host.Dispatcher), native => holder.Content = (View?)native);
+                await BenchTiming.Quiesce();
+                var (ms, bytes) = Measure(() => root.Render(Tree(arm, 0)));
+                await Task.Delay(50);
+                Verify(holder, 0, arm, "mount", failures);
+                if (iteration >= warmup) mount[arm].Add((ms, bytes));
+                await BenchTiming.Quiesce();
+                (ms, bytes) = Measure(() => root.Render(Tree(arm, 1)));
+                await Task.Delay(50);
+                Verify(holder, 1, arm, "update", failures);
+                if (iteration >= warmup) update[arm].Add((ms, bytes));
+                root.Unmount();
+            }
+        }
+        emit(Line("rows", "mount", Compare(mount, 1.25)));
+        emit(Line("rows", "update-all", Compare(update, 1.25)));
+
+        // ── UseService in 200 components ────────────────────────────────────
+        {
+            ServiceCounter.HookBytes = 0;
+            ServiceCounter.StateBytes = 0;
+            ServiceCounter.Renders = 0;
+            var services = new BenchServices();
+            var scope = new ServiceScope(services);
+            var holder = new ContentView();
+            host.Clear();
+            host.Add(holder);
+            var root = new ReactorRoot(MauiHandlers.CreateRegistry(), new MauiRenderScheduler(host.Dispatcher), native => holder.Content = (View?)native);
+            Element Services(int generation) => ReactorServices.Scope.Provide(scope,
+                VStack([.. Enumerable.Range(0, Rows).Select(i => Component<ServiceCounter, int>(generation).WithKey($"{i}"))]));
+            for (var generation = 0; generation < 10; generation++) root.Render(Services(generation));
+            emit(Line("services", "hook-bytes", new
+            {
+                renders = ServiceCounter.Renders,
+                hookBytesAfterFirst = ServiceCounter.HookBytes,
+                useStateBytesAfterFirst = ServiceCounter.StateBytes,
+                resolutions = services.Resolutions,
+                pass = ServiceCounter.HookBytes == 0 && services.Resolutions == Rows && ServiceCounter.Renders == Rows * 10,
+            }));
+            root.Unmount();
+        }
+
+        // ── ReactorView against ReactorPage ─────────────────────────────────
+        {
+            var services = new BenchServices();
+            static Element Labels(string arm) => VStack([.. Enumerable.Range(0, Rows).Select(i => Label($"{arm} {i}").WithKey($"{i}"))]);
+            var hosts = new Dictionary<string, List<(double Ms, long Bytes)>> { ["view"] = [], ["page"] = [] };
+            for (var iteration = 0; iteration < warmup + measured; iteration++)
+            {
+                status.Text = $"interop hosts {iteration + 1}/{warmup + measured}";
+                foreach (var arm in Rotate(["view", "page"], iteration))
+                {
+                    await BenchTiming.Quiesce();
+                    View? content = null;
+                    var (ms, bytes) = Measure(() =>
+                    {
+                        content = arm == "view"
+                            ? new ReactorView(Labels(arm), services: services)
+                            : (View?)new ReactorPage(Labels(arm), services: services).Content;
+                    });
+                    if (iteration >= warmup) hosts[arm].Add((ms, bytes));
+                    // Verified once laid out: the page's content (not the page) goes in the window, as the view does.
+                    if (arm == "page" && content is not null && content.Parent is ContentPage owner) owner.Content = null;
+                    host.Clear();
+                    host.Add(content!);
+                    await Task.Delay(80);
+                    var stack = arm == "view" ? ((ReactorView)content!).Content : content;
+                    VerifyTexts(stack, i => $"{arm} {i}", arm, "host mount", failures);
+                }
+            }
+            emit(Line("hosts", "mount", Compare(new() { ["xamlhost"] = hosts["view"], ["label"] = hosts["page"] }, 1.10)));
+        }
+
+        emit(Line("verify", "texts", new { failures = failures.Count, first = failures.Take(5).ToArray(), pass = failures.Count == 0 }));
+        emit("REACTOR_BENCH_DONE");
+    }
+
+    private static (double Ms, long Bytes) Measure(Action work)
+    {
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        var clock = Stopwatch.StartNew();
+        work();
+        clock.Stop();
+        return (clock.Elapsed.TotalMilliseconds, GC.GetAllocatedBytesForCurrentThread() - before);
+    }
+
+    private static object Compare(Dictionary<string, List<(double Ms, long Bytes)>> samples, double bound)
+    {
+        var candidateMs = Median(samples["xamlhost"].Select(s => s.Ms));
+        var baselineMs = Median(samples["label"].Select(s => s.Ms));
+        return new
+        {
+            candidateMs, baselineMs, ratio = candidateMs / baselineMs, bound,
+            candidateBytes = Median(samples["xamlhost"].Select(s => (double)s.Bytes)),
+            baselineBytes = Median(samples["label"].Select(s => (double)s.Bytes)),
+            pass = candidateMs <= baselineMs * bound,
+        };
+    }
+
+    private static void Verify(ContentView holder, int generation, string arm, string phase, List<string> failures) =>
+        VerifyTexts(holder.Content, i => $"row {i} g{generation}", arm, phase, failures);
+
+    private static void VerifyTexts(object? stack, Func<int, string> expected, string arm, string phase, List<string> failures)
+    {
+        if (stack is not Layout layout || layout.Count != Rows)
+        {
+            failures.Add($"{arm} {phase}: {Rows} rows expected, found {(stack as Layout)?.Count.ToString() ?? stack?.GetType().Name ?? "null"}");
+            return;
+        }
+        for (var i = 0; i < Rows; i++)
+        {
+            var text = PlatformText(layout[i]);
+            if (text != expected(i))
+            {
+                failures.Add($"{arm} {phase}: row {i} shows '{text}', expected '{expected(i)}'");
+                return;
+            }
+        }
+    }
+
+    private static string? PlatformText(IView view) => view.Handler?.PlatformView switch
+    {
+#if IOS || MACCATALYST
+        UIKit.UILabel label => label.Text,
+#elif ANDROID
+        Android.Widget.TextView text => text.Text,
+#endif
+        _ => null,
+    };
+
+    private static string Line(string leg, string key, object summary) =>
+        $"REACTOR_BENCH_RESULT {JsonSerializer.Serialize(new Dictionary<string, object> { ["leg"] = leg, ["key"] = key, ["summary"] = summary })}";
+
+    private static string[] Rotate(string[] arms, int by) => [.. arms.Skip(by % arms.Length), .. arms.Take(by % arms.Length)];
+
+    private static double Median(IEnumerable<double> values)
+    {
+        var list = values.Order().ToList();
+        return list.Count == 0 ? double.NaN : list[list.Count / 2];
+    }
+
+    internal sealed record Greeting(int Id);
+
+    private sealed class BenchServices : IServiceProvider
+    {
+        public int Resolutions;
+        private readonly Greeting _greeting = new(1);
+
+        public object? GetService(Type serviceType)
+        {
+            if (serviceType != typeof(Greeting)) return null;
+            Resolutions++;
+            return _greeting;
+        }
+    }
+
+    private sealed class ServiceCounter : Component<int>
+    {
+        public static long HookBytes;
+        public static long StateBytes;
+        public static int Renders;
+
+        public override Element Render()
+        {
+            var before = GC.GetAllocatedBytesForCurrentThread();
+            var greeting = UseService<Greeting>();
+            var middle = GC.GetAllocatedBytesForCurrentThread();
+            var (first, setFirst) = UseState(true);
+            var after = GC.GetAllocatedBytesForCurrentThread();
+            if (!first)
+            {
+                HookBytes += middle - before;
+                StateBytes += after - middle;
+            }
+            else setFirst(false);
+            Renders++;
+            return Label($"{greeting.Id} {Props}");
+        }
+    }
+}

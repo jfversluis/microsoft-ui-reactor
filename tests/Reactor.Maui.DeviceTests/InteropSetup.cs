@@ -18,6 +18,8 @@ internal static class InteropSetup
             .ConfigureSyncfusionToolkit()
             .UseMauiMaps();
         builder.Services.AddMauiBlazorWebView();
+        // Spec 907 §3.5 (1): what the signature page and its Blazor component share.
+        builder.Services.AddSingleton<Fixtures.SignatureService>();
     }
 }
 #endif
