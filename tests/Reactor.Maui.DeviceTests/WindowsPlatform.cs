@@ -31,7 +31,7 @@ internal static class WinUITree
 /// </summary>
 public static partial class CarouselPlatform
 {
-    public const string Input = "none on Windows yet: pointer injection is spec 908's open question";
+    public const string Input = "none on Windows yet: in-process pointer injection is 4g-1's (spec 908 WI1)";
 
     public static readonly string[] AccessibilityActions = [];
 
@@ -100,7 +100,7 @@ public static partial class CarouselPlatform
     }
 
     public static Task Drag(MauiCarouselView carousel, Fixtures.Drag drag, Action<string> mark, Func<Task>? duringHold, bool allowSimulated = false) =>
-        throw new SkipException("Windows: in-process pointer input isn't ported (spec 908 open question W-Q1)");
+        throw new SkipException("Windows: in-process pointer input, which 4g-1 ports (spec 908 WI1)");
 
     public static Task EnableAccessibilityRuntime() => Task.CompletedTask;
 

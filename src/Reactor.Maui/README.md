@@ -1205,6 +1205,24 @@ Button("Help", help).IsTabStop(false);
   order** (no focus system with Full Keyboard Access off, so UIKit doesn't ask about every Tab): a diagnostic says so.
   Full Keyboard Access and VoiceOver haven't been verified.
 
+## Windows
+
+Windows (WinUI-backed MAUI) is phase 4g's (spec 908): the renderer builds and runs there, on both registries, and CI
+runs the device suite on it (`.github/workflows/maui-windows.yml`). Until 4g lands, know that:
+
+- **A dialog while another `ContentDialog` is open crashes the app**: WinUI allows one open `ContentDialog` per window,
+  and MAUI's alert doesn't catch the failure. Don't show your own `ContentDialog` while Reactor's dialogs may show.
+- **The menu bar** shows only on a page inside a `NavigationStack` (or Shell): MAUI's Windows menu bar lives in the
+  navigation toolbar, so a bare `Page(...).MenuBar(...)` shows nothing.
+- **Context menus and the keyboard order** (`.WithContextFlyout`, `.TabIndex`, `.IsTabStop`) have no effect on Windows
+  yet; tooltips work.
+- **A cleared `ProgressColor`** stays drawn on Windows.
+- **Carousels** fall back to MAUI's `Position` (see Carousels).
+- **The title bar** (4g-2) will take WinUI's `TitleBar(...)` with `Subtitle`, `Icon`, `Content`, `LeftHeader` and
+  `RightHeader`. WinUI's back button, pane toggle, height option, drag-region refresh and theme
+  (`IsBackButtonVisible`, `OnBackRequested`, `IsPaneToggleButtonVisible`, `OnPaneToggleRequested`, `HeightOption`,
+  `AutoRefreshDragRegions`, `PreferredTheme`) won't be there: MAUI's `TitleBar` has none of them.
+
 ## Hot reload
 
 Reactor registers a .NET Hot Reload handler: after an edit is applied, every live Reactor tree

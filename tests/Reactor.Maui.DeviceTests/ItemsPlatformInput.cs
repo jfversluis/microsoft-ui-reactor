@@ -259,7 +259,7 @@ public static partial class ItemsPlatform
             root.DispatchTouchEvent(e);
 #elif WINDOWS
         await Task.CompletedTask;
-        throw new SkipException("Windows: span taps need pointer input, which isn't ported (spec 908 open question W-Q1)");
+        throw new SkipException("Windows: span taps need pointer input, which 4g-1 ports (spec 908 WI1)");
 #else
         // MAUI's own tap dispatch, over every recognizer its gesture manager installed on the label (the
         // label's own and the spans' child recognizers), as a UITapGestureRecognizer firing at the point
