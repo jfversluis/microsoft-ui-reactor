@@ -62,4 +62,72 @@ internal static class ProgressColorClear
         });
     }
 }
+#elif WINDOWS
+using System.Runtime.CompilerServices;
+using Microsoft.Maui.Handlers;
+using WControl = Microsoft.UI.Xaml.Controls.Control;
+using WDependencyProperty = Microsoft.UI.Xaml.DependencyProperty;
+
+namespace Microsoft.UI.Reactor.Maui.Handlers;
+
+/// <summary>
+/// Completes MAUI's clear of a progress bar's color on Windows (spec 908 WPB1, G-9). MAUI 11's Windows handler writes
+/// a color as the native bar's local <c>Foreground</c> and leaves it when the color is cleared (W10.3). Only Reactor's
+/// bars (marked at creation, and <c>DirectProgressBar</c>) are completed: before the first color is written, the native
+/// bar's prior local value is recorded (none on a default bar, W24.9); at the clear, while the local value is still the
+/// brush MAUI wrote for Reactor (no newer owner), it is restored: <c>ClearValue</c> when there was none, so the theme
+/// resource comes back and follows theme changes (W24.10), else the recorded value. Other bars keep MAUI's behavior.
+/// </summary>
+internal static class ProgressColorClear
+{
+    private sealed class Record(object prior)
+    {
+        public readonly object Prior = prior;
+        public object? Written;
+    }
+
+    // Keyed by the exact native: a handler change gets a new native and a new record (the old one is left as it is).
+    private static readonly ConditionalWeakTable<Microsoft.UI.Xaml.Controls.ProgressBar, Record> Records = new();
+    private static readonly ConditionalWeakTable<Microsoft.Maui.Controls.ProgressBar, object> Owned = new();
+    private static readonly object Marker = new();
+    private static int _registered;
+
+    public static void Own(Microsoft.Maui.Controls.ProgressBar bar)
+    {
+        Register();
+        Owned.AddOrUpdate(bar, Marker);
+    }
+
+    public static void Register()
+    {
+        if (Interlocked.Exchange(ref _registered, 1) == 1) return;
+        ProgressBarHandler.Mapper.ModifyMapping<IProgress, IProgressBarHandler>(nameof(IProgress.ProgressColor), static (handler, view, previous) =>
+        {
+            if (!(view is Direct.DirectProgressBar || view is Microsoft.Maui.Controls.ProgressBar controls && Owned.TryGetValue(controls, out _))
+                || handler.PlatformView is not Microsoft.UI.Xaml.Controls.ProgressBar bar)
+            {
+                previous?.Invoke(handler, view);
+                return;
+            }
+            if (view.ProgressColor is not null)
+            {
+                if (!Records.TryGetValue(bar, out var record))
+                {
+                    record = new Record(bar.ReadLocalValue(WControl.ForegroundProperty));
+                    Records.Add(bar, record);
+                }
+                previous?.Invoke(handler, view);
+                record.Written = bar.ReadLocalValue(WControl.ForegroundProperty);
+                return;
+            }
+            previous?.Invoke(handler, view);
+            if (!Records.TryGetValue(bar, out var cleared)) return;
+            Records.Remove(bar);
+            // A newer owner wrote the foreground since (an app style, other code): theirs stays.
+            if (!ReferenceEquals(bar.ReadLocalValue(WControl.ForegroundProperty), cleared.Written)) return;
+            if (cleared.Prior == WDependencyProperty.UnsetValue) bar.ClearValue(WControl.ForegroundProperty);
+            else bar.SetValue(WControl.ForegroundProperty, cleared.Prior);
+        });
+    }
+}
 #endif

@@ -367,7 +367,7 @@ public sealed class DirectSlider : DirectControl, ISlider
 
 public sealed class DirectProgressBar : DirectControl, IProgress
 {
-#if ANDROID
+#if ANDROID || WINDOWS
     static DirectProgressBar() => Handlers.ProgressColorClear.Register();
 #endif
 

@@ -101,9 +101,15 @@ internal sealed class ScrollBridge
 
     /// <summary>
     /// Whether overlapping animated requests each produce their own finish. Set from the per-platform
-    /// characterization (spec 904 §2.15): all three platforms produce one per request.
+    /// characterization: Apple and Android produce one per request (spec 904 §2.15); WinUI one for the whole overlap,
+    /// in every shape measured (spec 908 W20, WSB1).
     /// </summary>
-    internal static bool FinishesAccumulate { get; set; } = true;
+    internal static bool FinishesAccumulate { get; set; } =
+#if WINDOWS
+        false;
+#else
+        true;
+#endif
 
     /// <summary>How many finishes are still expected from requests MAUI dispatched; for tests.</summary>
     internal int ExpectedFinishes => _expectedFinishes;

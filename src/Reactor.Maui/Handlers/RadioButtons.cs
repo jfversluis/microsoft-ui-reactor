@@ -63,6 +63,13 @@ internal sealed class RadioButtonHandler : ViewHandler<RadioButtonElement, React
     protected override void AfterModifiers(HandlerContext<RadioButtonElement> context, ReactorRadioButton view, RadioButtonElement element)
     {
         if (element.ContentElement is null) return;
+#if WINDOWS
+        // Spec 908 WRB1: WinUI's RadioButton style has a MinWidth of 120, so a content-only radio button would be wider
+        // than its content (spec 904's contract). MAUI maps MinimumWidthRequest to the native MinWidth; Reactor writes 0
+        // for the template it owns unless the app declared a minimum (a cleared declaration brings Reactor's 0 back).
+        if (!element.IsIndicatorVisible && !view.IsSet(VisualElement.MinimumWidthRequestProperty))
+            view.MinimumWidthRequest = 0;
+#endif
         var effective = element.Modifiers?.SemanticDescription ?? (string.IsNullOrEmpty(element.Content) ? null : element.Content);
         if (SemanticProperties.GetDescription(view) != effective) SemanticProperties.SetDescription(view, effective);
     }
