@@ -349,7 +349,17 @@ public static partial class Fixtures
         var button = await Sized(c, "button");
         await c.WaitFor(() => VisualsPlatform.PlatformImageSize(stream) == (24, 12) && VisualsPlatform.PlatformImageSize(button) == (24, 12),
             "both stream images to decode");
-        await c.WaitFor(() => VisualsPlatform.PlatformImage(font) is not null, "the font image");
+        try
+        {
+            await c.WaitFor(() => VisualsPlatform.PlatformImage(font) is not null, "the font image");
+        }
+        catch (CheckFailedException)
+        {
+            var native = font.Handler?.PlatformView;
+            Console.WriteLine($"#   the font image at the timeout: platform {native?.GetType().FullName ?? "none"}, readback {VisualsPlatform.PlatformImage(font)?.GetType().FullName ?? "null"}, " +
+                $"descendants [{(native is null ? "" : VisualsPlatform.DescribeNative(native))}], loading {(font as Microsoft.Maui.Controls.Image)?.IsLoading}");
+            throw;
+        }
         await c.Settle();
         var atMount = Volatile.Read(ref opens);
         var (streamImage, fontImage, buttonImage) = (VisualsPlatform.PlatformImage(stream), VisualsPlatform.PlatformImage(font), VisualsPlatform.PlatformImage(button));

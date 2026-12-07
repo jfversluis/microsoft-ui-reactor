@@ -24,6 +24,16 @@ public static class VisualsPlatform
         _ => null,
     };
 
+    /// <summary>The native's type and, on Windows, its visual descendants' types and image sources (for failure notes).</summary>
+    public static string DescribeNative(object native)
+    {
+#if WINDOWS
+        if (native is Microsoft.UI.Xaml.DependencyObject root)
+            return string.Join(", ", WinUITree.Walk(root).Take(12).Select(d => d is Microsoft.UI.Xaml.Controls.Image i ? $"Image({i.Source?.GetType().Name ?? "no source"})" : d.GetType().Name));
+#endif
+        return native.GetType().Name;
+    }
+
     /// <summary>The decoded image's size in pixels (iOS: points times scale; Windows: the bitmap's pixels), or (0, 0).</summary>
     public static (int Width, int Height) PlatformImageSize(IView view) => PlatformImage(view) switch
     {

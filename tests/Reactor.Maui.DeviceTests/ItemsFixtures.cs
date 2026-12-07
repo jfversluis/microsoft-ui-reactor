@@ -307,6 +307,9 @@ public static partial class Fixtures
         var deferred = Deferred(list);
         c.ShowNative(detached.Holder);
         await c.WaitFor(() => list.Handler?.PlatformView is not null, "the list to get its platform view");
+        // Windows: MAUI's list takes its selection once loaded, and a native selection made before that is overwritten by
+        // MAUI's own load-time apply (plain MAUI too, W38), so the user's tap comes once A shows natively.
+        if (OperatingSystem.IsWindows()) await c.WaitFor(() => ItemsPlatform.NativeSelection(list) == "0:0", "MAUI's A to reach the native list (Windows, W38)");
         // The user selects B while MAUI's deferred A may still be pending.
         await c.WaitFor(() => ItemsPlatform.TapItem(list, 1), "the cell to be realized for the tap");
         await c.Settle(600);

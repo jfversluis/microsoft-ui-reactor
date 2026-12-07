@@ -29,6 +29,7 @@ public static partial class Fixtures
         new("Characterize_Win_W35_FlyoutBehaviorPresentation", WinFlyoutBehaviorPresentation, 120, OnDemand: true),
         new("Characterize_Win_W36_SystemToggles", WinSystemToggles, 120, OnDemand: true),
         new("Characterize_Win_W37_Clip", WinClip, 120, OnDemand: true),
+        new("Characterize_Win_W38_ListSelectionBeforeLoad", WinListSelectionBeforeLoad, 120, OnDemand: true),
     ];
 
     private sealed record WinGroup(string Name, string[] Items);
@@ -45,6 +46,7 @@ public static partial class Fixtures
     private static Task WinFlyoutBehaviorPresentation(FixtureContext c) => WinOnly();
     private static Task WinSystemToggles(FixtureContext c) => WinOnly();
     private static Task WinClip(FixtureContext c) => WinOnly();
+    private static Task WinListSelectionBeforeLoad(FixtureContext c) => WinOnly();
 #else
     private static string WinTexts(object? platform) => platform is W.DependencyObject root
         ? string.Join(",", WinUITree.Walk(root).OfType<WC.TextBlock>().Select(t => t.Text).Where(t => t.Length > 0).Take(30))
@@ -660,6 +662,35 @@ public static partial class Fixtures
             var outer = (handler.ContainerView ?? handler.PlatformView) as W.UIElement;
             var visual = outer is null ? null : Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.GetElementVisual(outer);
             WNote("W37.1", $"clip {(atMount ? "at mount" : "after mount")}: x25 {shot.At(25 / 200.0, 30 / 80.0)}, x75 {shot.At(75 / 200.0, 30 / 80.0)}; container {handler.ContainerView?.GetType().Name ?? "none"}, outer visual clip {visual?.Clip?.GetType().Name ?? "none"}");
+        }
+        Check(true, "logged");
+    }
+
+    // CollectionView_OverlappingSelection_User on Windows lost the user's B (native back to A, nothing reported). Plain
+    // MAUI, the same order: a list given SelectedItem A before it is in the window, shown, and B selected natively as soon
+    // as its cell is realized; then the same with B selected once A shows natively. MAUI's events and the end state.
+    private static async Task WinListSelectionBeforeLoad(FixtureContext c)
+    {
+        foreach (var waitForA in new[] { false, true })
+        {
+            var items = new List<string> { "a", "b", "c" };
+            var list = new MauiCollectionView { ItemsSource = items, SelectionMode = SelectionMode.Single, HeightRequest = 300,
+                ItemTemplate = new DataTemplate(() => { var l = new CLabel(); l.SetBinding(CLabel.TextProperty, "."); return l; }) };
+            var holder = new ContentView { HeightRequest = 400 };
+            _ = Microsoft.Maui.Platform.ElementExtensions.ToPlatform(holder, c.Window.Handler!.MauiContext!);
+            holder.Content = list;
+            list.SelectedItem = "a";
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            var events = new List<string>();
+            list.SelectionChanged += (_, e) => events.Add($"+{clock.ElapsedMilliseconds}ms MAUI [{string.Join("+", e.CurrentSelection)}] prev [{string.Join("+", e.PreviousSelection)}]");
+            c.ShowNative(holder);
+            await c.WaitFor(() => list.Handler?.PlatformView is not null, "the platform view");
+            if (waitForA) await c.WaitFor(() => ItemsPlatform.NativeSelection(list) == "0:0", "A natively");
+            var nativeAtTap = ItemsPlatform.NativeSelection(list);
+            await c.WaitFor(() => ItemsPlatform.TapItem(list, 1), "the cell for the tap");
+            events.Add($"+{clock.ElapsedMilliseconds}ms tapped b (native before [{nativeAtTap}], loaded {list.IsLoaded})");
+            await c.Settle(800);
+            WNote("W38.1", $"{(waitForA ? "after A showed" : "at once")}: virtual {list.SelectedItem ?? "-"}, native [{ItemsPlatform.NativeSelection(list)}]; [{string.Join("; ", events)}]");
         }
         Check(true, "logged");
     }

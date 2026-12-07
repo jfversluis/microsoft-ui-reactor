@@ -417,6 +417,20 @@ internal sealed class ReactorCollectionView : MauiCollectionView
     /// <summary>WSel2: the native list changed its selection since MAUI last reported one (Windows).</summary>
     internal bool NativeChangedUnreported;
 
+    /// <summary>WSel3: the native selection a Reactor write produced, which MAUI reports a turn later (Windows).</summary>
+    internal string[]? NativeEcho;
+
+    /// <summary>Whether Reactor's write is in progress (the handler's echo scope).</summary>
+    internal Func<bool>? Writing;
+
+    /// <summary>WSel3: whether MAUI's report carries the native selection Reactor's write produced; consumes the record.</summary>
+    internal bool TakeNativeEcho(string[] keys)
+    {
+        var echo = NativeEcho is { } expected && new HashSet<string>(expected, StringComparer.Ordinal).SetEquals(keys);
+        NativeEcho = null;
+        return echo;
+    }
+
 #if WINDOWS
     protected override void OnHandlerChanged()
     {
@@ -443,6 +457,7 @@ internal sealed class CollectionViewHandler : ViewHandler<CollectionViewElement,
         var liveContext = context;
         view.Verifier = new NativeSelectionVerifier(view, () => liveContext.Live, write => liveContext.WriteSuppressed(view, write));
 
+        view.Writing = () => liveContext.IsEchoing(view);
         view.SelectionChanged += (_, e) =>
         {
             view.NativeChangedUnreported = false;
@@ -450,6 +465,8 @@ internal sealed class CollectionViewHandler : ViewHandler<CollectionViewElement,
             // Captured from the notification's arguments, never read back later (spec 904 §3.4). User
             // input makes any pending native correction stale.
             var keys = e.CurrentSelection.OfType<ItemBox>().Select(static b => b.Key).ToArray();
+            // WSel3: MAUI's late report of the native selection Reactor's own write produced (Windows) isn't input.
+            if (view.TakeNativeEcho(keys)) return;
             view.Verifier.Invalidate();
             context.Live?.OnSelectionChanged?.Invoke(keys);
             context.RestoreAfterEvent();

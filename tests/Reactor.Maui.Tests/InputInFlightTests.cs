@@ -127,4 +127,34 @@ public sealed class InputInFlightTests : IDisposable
         Assert.Empty(changes);
         Assert.Equal("QQ", text());
     }
+
+    /// <summary>
+    /// Spec 908 WSel3: on Windows a native change inside Reactor's write (MAUI mapping it, a mode change clearing it) is
+    /// forwarded by MAUI a turn later, outside the write. That report, carrying the selection the write produced, is the
+    /// write's echo; a different selection afterwards is input.
+    /// </summary>
+    [Fact]
+    public void WSel3_MausLateReportOfTheWritesNativeSelection_IsAnEcho_AndLaterInputIsReported()
+    {
+        var reports = new List<string>();
+        Action<string?>? declare = null;
+        var host = new TestHost(MauiHandlers.CreateRegistry()).Render(Component<ListApp, ListProps>(new(reports, d => declare = d)));
+        host.Scheduler.Drain();
+        var list = host.View<ReactorCollectionView>();
+        declare!("b");
+        host.Scheduler.Drain();
+        // What the Windows native hook records when the native list changed inside the write.
+        list.NativeEcho = ["a"];
+
+        // MAUI's late forward of that native selection: not reported.
+        list.SelectedItem = list.Host.Items.Single(b => b.Key == "a");
+        host.Scheduler.Drain();
+        Assert.Empty(reports);
+        Assert.Null(list.NativeEcho);
+
+        // Positive control: a selection MAUI raises with no record is the user's.
+        list.SelectedItem = list.Host.Items.Single(b => b.Key == "c");
+        host.Scheduler.Drain();
+        Assert.Equal(["c"], reports);
+    }
 }

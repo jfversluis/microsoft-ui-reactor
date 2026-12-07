@@ -48,7 +48,7 @@ internal static class InputInFlight
         else
         {
 #if WINDOWS
-            native = view.NativeChangedUnreported ? NativeSelection(view) : null;
+            native = view.NativeChangedUnreported && view.SelectionMode != SelectionMode.None ? NativeSelection(view) : null;
 #else
             native = null;
 #endif
@@ -61,23 +61,37 @@ internal static class InputInFlight
     }
 
 #if WINDOWS
-    /// <summary>WSel2: marks the list's native selection changes, until MAUI's next SelectionChanged reports.</summary>
+    /// <summary>
+    /// WSel2: marks the list's native selection changes, until MAUI's next SelectionChanged reports. A native change
+    /// inside Reactor's write (MAUI mapping the declaration, or a mode change clearing it) is the write's: MAUI forwards
+    /// it a turn later (W23.8), and that report is recorded as the write's echo (WSel3) instead of marking input.
+    /// </summary>
     public static void ObserveNativeSelection(ReactorCollectionView view)
     {
+        void Changed()
+        {
+            if (view.Writing?.Invoke() == true) view.NativeEcho = NativeSelection(view) ?? [];
+            else
+            {
+                view.NativeChangedUnreported = true;
+                view.NativeEcho = null;
+            }
+        }
         switch (view.Handler?.PlatformView)
         {
             case Microsoft.UI.Xaml.Controls.ItemsView list:
-                list.SelectionChanged += (_, _) => view.NativeChangedUnreported = true;
+                list.SelectionChanged += (_, _) => Changed();
                 break;
             case Microsoft.UI.Xaml.Controls.ListViewBase list:
-                list.SelectionChanged += (_, _) => view.NativeChangedUnreported = true;
+                list.SelectionChanged += (_, _) => Changed();
                 break;
         }
     }
 
     private static string[]? NativeSelection(ReactorCollectionView view)
     {
-        if (view.IsGrouped || view.SelectionMode == SelectionMode.None) return null;
+        if (view.IsGrouped) return null;
+        if (view.SelectionMode == SelectionMode.None) return [];
         var items = view.Host.Items;
         IEnumerable<int> indexes;
         switch (view.Handler?.PlatformView)
