@@ -1,6 +1,10 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
+    <NoWarn>$(NoWarn);REACTOR_THEME_004;REACTOR_A11Y_002;REACTOR_HOOKS_013;REACTOR_LIFECYCLE_002</NoWarn>
+  </PropertyGroup>
+
+  <PropertyGroup>
     <TargetFrameworks>net11.0-android</TargetFrameworks>
     <TargetFrameworks Condition="!$([MSBuild]::IsOSPlatform('linux'))">$(TargetFrameworks);net11.0-ios;net11.0-maccatalyst</TargetFrameworks>
     <TargetFrameworks Condition="$([MSBuild]::IsOSPlatform('windows'))">$(TargetFrameworks);net11.0-windows10.0.19041.0</TargetFrameworks>
@@ -56,6 +60,11 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\Reactor.Maui\Reactor.Maui.csproj" />
+    <!-- Spec 908 WAN1: Reactor's analyzers run on this MAUI project, as the package's analyzers do for a consumer. The
+         fixtures deliberately use literal colors (THEME_004: the oracles), unnamed images (A11Y_002), allocated initial
+         state (HOOKS_013) and effects bound to the fixture's lifetime (LIFECYCLE_002); those four stay off here. The
+         hook-order rules (HOOKS_001, HOOKS_003) stay on. -->
+    <ProjectReference Include="..\..\src\Reactor.Analyzers\Reactor.Analyzers.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
     <!-- Spec 905 J1 candidate (c'): shadow-named projected layouts, characterization only. -->
     <ProjectReference Include="..\Reactor.Maui.DeviceTests.Shadow\Reactor.Maui.DeviceTests.Shadow.csproj" />
   </ItemGroup>

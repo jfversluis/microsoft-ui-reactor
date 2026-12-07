@@ -41,6 +41,8 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\Reactor.Maui\Reactor.Maui.csproj" />
+    <!-- Spec 908 WAN1: Reactor's analyzers run on this MAUI project, as the package's analyzers do for a consumer. -->
+    <ProjectReference Include="..\..\src\Reactor.Analyzers\Reactor.Analyzers.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
   </ItemGroup>
 
   <!-- The shipped global usings (the package's buildTransitive props), so drift in that file is compiled here. -->

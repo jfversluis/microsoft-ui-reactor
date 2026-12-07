@@ -520,7 +520,10 @@ public static partial class Fixtures
         {
             var nav = UseNavigation("home");
             Props.Report(nav);
+            // A prop fixed for the component's whole life: the hook's order is stable per mount.
+#pragma warning disable REACTOR_HOOKS_001
             if (Props.HandleOverload) UseSystemBackButton(nav);
+#pragma warning restore REACTOR_HOOKS_001
             var log = Props.Log;
             return NavigationHost(nav, route => Component<BackPage, BackPageProps>(new(route, log)));
         }
