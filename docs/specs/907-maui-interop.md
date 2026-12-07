@@ -1019,6 +1019,170 @@ every zero oracle has a positive control in the same test). The OW rows are comm
 8. **WinUI**: `src/Reactor` unchanged; `src/Reactor.Core` gains only §3.1's additive types; the API index regenerated, both
    copies byte-identical; WinUI CI green.
 
+### 3.8 As built (4f-1)
+
+#### 3.8.1 Step 0
+
+- **N8's root cause is Reactor's** (decision Q1). MAUI's `DisconnectHandlers` (`ViewExtensions.cs` 31–65) walks
+  `Element.GetVisualChildren`, which for a Controls layout is its logical children (`Element.cs` 616–617). In a
+  Controls layout a direct view is represented by its `ReactorBridge` (spec 905 §2.11.1 rule 3): the walk met the bridge
+  (no handler) and then the bridge's visual children, which are **the presented direct view's children, not the view**.
+  So the bridged direct layout kept its handler while its children lost theirs. When the page came back with the same
+  `MauiContext`, `ToHandler` reused the bridged layout's stale handler without `SetVirtualView` (`ElementExtensions.cs`
+  60–100), so none of its children got a handler again; a later removal reached `LayoutHandler.Remove`, whose
+  `child.ToPlatform()` threw "MauiContext should have been set on parent" (`ElementExtensions.cs` 111). Android gets a
+  new context on reconnect (§2.2.9), so it re-created everything. **Fix** (commit 2): the bridge watches its parent's
+  `HandlerChanging`; when the parent is disconnected (old handler → none) it disconnects its presented view's tree with
+  the same walk (`HandlerDisconnectPolicy.Manual` honored). Headless `BridgedDisconnectTests` was red (the bridged
+  layout disconnected 0 times) and is green; device `N8_Recovery [direct]` was red on the iPhone (the sibling never
+  got a platform view again) and is green on the iPhone, iPad and Android. RP1's remount stays (it is RV4's contract),
+  not a workaround: N8 is fixed below it. No MAUI issue joins §9 for N8.
+- **Mac Catalyst** (decision Q7): every §2 row ran on this Mac in a `ReactorInterop=true` build, 55/55
+  (`runs/step0-mac.full.log`, the tree at `55b5625d1`, so N7 and N8 were measured on the fixed engine). No row
+  contradicts a rule:
+
+  | Row | Mac Catalyst |
+  |---|---|
+  | N1–N6 | as iPhone and iPad: a hosted view joins a connected parent and gets a handler; collapsed sizes without a size request (`GraphicsView` 0 high in a stack, 684 in a star row); the logical tree's `Parent`, `Window`, `BindingContext`, resources and implicit styles reach it through Reactor's layouts and bridges; the modifiers apply |
+  | N4 | fresh trees: 110 creations, every retired cell disconnected; reused trees: 47 creations for 80 items, none disconnected until the unmount (47) |
+  | N7 | the moved probe keeps its handler through the move, the cover and the uncover (OW1/OW2's fix) |
+  | N8 | all three hosts reconnect, the sibling is on screen, the later removal raises nothing (commit 2's fix) |
+  | N9 | as iOS: a leaf removal keeps an app-owned view's handler; an ancestor removal and a page pop disconnect it unless `Manual`; with `Manual` it is re-hosted with the same handler, also in another root |
+  | N10 | both orders clean, the same handler, in the window |
+  | V1–V3 | as iOS: sizes with its content; `Unloaded` at a cover and at a removal from a layout (handler kept), the handler gone at a pop; a standalone nested root inherits no context |
+  | S1 | the window's provider is not the root's and is one object per window; a view's `MauiContext.Services` is the window's object (as on iOS, unlike Android) |
+  | **S2** | the two windows' scopes differ (scoped #5, #11). **A `ReactorView` moved to the other window gets a new handler without a disconnect** (its log: `Unloaded`, `Handler set`, `Loaded`; no `Handler null`), so SV5's remount comes from the window change (`HostedTree` follows `Window` and provides the new window's `ServiceScope`, which replaces the subtree), not from RV4. Closing the second window: `Destroying`, then the scope's disposal (`scope disposed (#10)`), the order SV6 relies on |
+  | B1–B6 | as iOS (B5: no status bar on the Mac; B6: a late `PlatformBehavior` attaches synchronously) |
+  | T1, T2, T2b | as iOS: a Snackbar outlives its unmounted anchor until it expires |
+  | H1, W1 | as iOS |
+  | X1–X3, X2b | as iOS: `SelectionChanged` for Reactor's own write arrives after load, outside the write; the first-parent write is clean |
+  | X4 | MapKit: the map mounts (2245×240), `MoveToRegion` moves it, removal disconnects it |
+
+
+#### 3.8.2 Deviations from §3.1–§3.7, with the reason
+
+1. **The mount record is the host node itself** (OW1). `MountRecords` maps a native to the live node that mounts it: a
+   field on a `DirectView` (`MountOwner`), a `ConditionalWeakTable` for any other object, so an abandoned tree stays
+   collectable (a strong per-thread dictionary, tried first, kept two trees alive: `ARootNotUnmounted_IsStillCollectable`
+   and `APendingRequestForAViewThatNeverJoinsAWindow_DoesntKeepItsTreeAlive` went red). An entry exists only while its
+   node is live; a move marks the old node `MovedAway` (it no longer places the native, `CollectNatives` skips it). A
+   release asks `MayRelease(native, node)`: no node mounts the native now (or only the node being released, for an exit's
+   ledger), and the node isn't app-owned.
+2. **Detach-first by each host's last synchronization** (OW1). Every host keeps what its children strategy was last
+   given (`Node.Synced`: the natives, or a slotted host's element and groups); a move re-synchronizes the old host with
+   that list minus the object, which is the native tree as it is whatever the logical tree is doing mid-pass. It also
+   reaches a host that is already unmounted (its native still holds the object), which is OW3's ancestor case.
+3. **OW2's two checks**: the engine checks at release time (the immediate path, and the same-pass move); `RemovedViews`
+   re-checks at `Unloaded` (the deferred path). On a device, a same-pass move is caught by the release-time check before
+   any deferral, so the device cover case does not distinguish the deferred check: its mutant is caught headless
+   (`OW2_Deferred`, the release deferred through a seam and the view mounted again in a later pass before `Unloaded`).
+   The release-time check's mutant is red headless and on the device's off-window case.
+4. **A releasing (Reactor-owned) view moved across roots with the old root rendered first is released once** (OW1's
+   "both orders" oracle): when the old root's pass ends nothing mounts it, and Reactor can't know a later root will. The
+   "released 0 times" oracle holds for every same-pass move and for retained views across roots in both orders (tested).
+5. **OW6's held-back release** is `MayRelease(view, claimed node)`: a release that reached a still-mounted view through
+   its page or an ancestor (4e-1's "page" case) is carried out at the last claim's end, unless another node mounts the
+   view now or it is app-owned. A separate app-owned guard on the claims record was an equivalent mutant (it survived:
+   the mounting node already says so) and was removed; mutating `MayRelease`'s app-owned check turns OW6's both orders red.
+6. **XH2's step 5**: `XamlHost` wires no events of its own beyond the modifiers' recognizers (step 3). The recorded
+   order is factory → update → modifiers → `OnMount` → insertion → claim. `XamlHostContext` is live from creation.
+7. **OM3**: an unmount action's failure is reported like an effect cleanup's (the root's `UnhandledException` after the
+   teardown): the boundaries above are unmounting too. A mount action's failure is the element's render error.
+8. **OW5**: an exit decided after the move skips the moved native (exit candidates skip `MovedAway` hosts); an exit
+   already playing has the moved native's tweens torn down at once and ends at the old root's next drain (its
+   cleanups run, its ledger skips the native).
+9. **SV5 is the MAUI engine's**: a `ReactorServices.Scope` provider whose value changes identity replaces its subtree.
+   WinUI's engine is unchanged in 4f (WinUI apps use `ReactorServices.Default` until 4g).
+10. **`ReactorView.ComponentFactory`**: the element names `Component` as its type (the factory's type is known only once
+    it runs) and each mount calls the factory; `Mount(Component)` gives the instance fresh hook state at each mount.
+11. **Hosts always provide `MauiContexts.Window`** (null until known), so the tree's shape never depends on the value
+    (a window arriving re-renders, never remounts); `WindowTracking`'s watch no longer re-attaches after its cleanup
+    when a host's re-render ran first in the same `PropertyChanged` dispatch.
+12. **The API index was regenerated with the repository's generator on macOS** (as sync-01 did,
+    `docs/reports/2026-12-05-upstream-sync-01.md` §5): `tools/Reactor.SignaturesGen` built for ARM64 with XAML pages
+    skipped, its DLL run on the tree. Its output against the committed index: the two additions below, plus the
+    removal of the members the WinUI XAML compiler generates, which only exist on Windows
+    (`ReactorApplication.Connect`/`GetBindingConnector`/`InitializeComponent`, `XamlMetaDataProvider`); those were kept.
+    Added: `ServiceScope` and `ReactorServices.Default`. `ReactorServices.Scope` is a field (the generator lists none),
+    and `ServiceHooks`' methods are core `RenderContext` extensions (the generator's Hooks section reads
+    `Microsoft.UI.Reactor.dll` only), so neither appears. Both copies are byte-identical; Windows CI's generator check is
+    the authority.
+13. **`ReactorPage(root, registry, services)` replaces the two-parameter constructor** (source-compatible, a binary
+    change in a preview package); `ReactorWindow` gains the activation-state overload beside the old one.
+14. **The signature acceptance's canvas** is a stand-in component (`Ril.BlazorSignatureCanvas` isn't in the offline
+    feed): the page's hosting, DI and messaging shape (a singleton both sides get through `UseService` and `[Inject]`;
+    Draw, Clear and Done) is PointOfSale's.
+
+15. **A new rule, OW7, found by a device fixture's positive control.** `XamlHost_Retained [direct]`'s Reactor-owned
+    sibling on a popped page was never disconnected (iPhone and Android). The cause was in 4e-2 already: a direct view in
+    a Controls view is represented in MAUI's walk by its bridge, and the bridge retires at the view's unmount (spec 905
+    §2.11.1 rule 7), so a walk from the removed top-most native (Reactor's release of a Controls ancestor, or MAUI's
+    disconnect of a page it pops) no longer reached the direct view or the Controls views it hosts. **OW7**: such direct
+    views are released with their top-most native, at once, or when MAUI disconnects the page they were on (never while
+    it animates out). Headless `BridgedReleaseTests` (both cases) were red on the 4e-2 engine; the same scenario reproduced
+    on the base worktree.
+
+#### 3.8.3 Tests and mutants
+
+Headless, before → after (Release): `Reactor.Maui.Engine.Tests` 80 → 88, `Reactor.Maui.Tests` 2278 → 2329, all green.
+Changed existing tests: the hosts' headless tests pass `services` (RP1) or an activation state (SV2); the
+`ViewModifiers` copy size gate 560 → 568 bytes (the mount hooks' one reference); the census and look inventory claim
+the new members. 4e-1's lease and interaction tests pass unchanged (74/74).
+
+| Mutant | Result | Test that turns red |
+|---|---|---|
+| release every removed native (no OW2 check) | killed | Engine `OW1_*` (3 tests) |
+| skip the detach-first step | killed | Engine `OW1_AMoveBetweenParents(new parent first)`, `OW1_AMoveOutOfARemovedAncestor`, cross-root |
+| OW2's deferred re-check removed | killed | `OW2_Deferred_AViewMountedAgainBeforeItUnloads_IsNotDisconnected_AndARealRemovalIs` |
+| decide by key | not applicable | no key enters the ownership code (by object only) |
+| OW3 release retained views | killed | `OW3_Leaf`, `XH10_TheInstanceForm`, `OW6_*` |
+| OW3 detach after the release (no detach) | killed | `OW3_Ancestor` (equivalent for a leaf and across roots: the host's own sync detaches) |
+| OW3 don't set Manual | killed | `OW3_Page`, `OW6_*`, `XH2` |
+| OW3 overwrite the app's Manual | killed | `OW3_Page(appManual)` |
+| OW5 no early end of the exit | killed | `OW5_ARetainedViewMountedElsewhereMidExit` |
+| OW5 exit animates a moved native | killed | `OW5_…(newParentFirst)` |
+| OW5 keep the ghost's claim | killed | `OW5_*` |
+| OW5 release at the exit's end | killed | `OW5_ARetainedViewTheExitDetachedIntoItsLedger` |
+| OW6 restore at the first claim's end | killed | `OW6_ARetainedDragSource(both orders)` |
+| OW6 snapshot per claim | killed | `OW6_ARetainedDragSource` |
+| OW6 release at the last end regardless of owner | killed (in `MayRelease`); equivalent on the claims record | `OW6_ARetainedDragSource(both orders)` |
+| XH2 modifiers before update; `OnMount` before modifiers | killed | `XH2_*` |
+| XH4 run unconditionally; compare props by reference | killed | `XH4_*` |
+| XH5 capture props at the factory | killed | `XH5_*` |
+| XH6 read the live element at delivery | killed | `XH6_*` |
+| XH6 read the element captured at raise | killed | `XH6_*` |
+| XH10 remount on a delegate change; call the factory again | killed | `XH10_TheFactoryForm` |
+| XH10 a `CanUpdate` that ignores the type key | killed | `XH10_TheFactoryForm`, `XH6_*` |
+| XH10 compare instances by `Equals` | equivalent | MAUI's `View` doesn't override `Equals` (reference equality); kept `ReferenceEquals` for intent |
+| XH10 keep the old instance's claim | killed | `XH10_TheInstanceForm`, `OW3_*` |
+| XH12 swallow | killed | `XH12_*` |
+| OM run per render; unmount after the release | killed | `OM1_*` |
+| RV1 activate at construction when `Default` is set | killed | `RV1_TheXamlForm(both orders)` |
+| RV2 remount on a `Props` change | killed | `RV2_*` |
+| RV4 remount after an explicit `Unmount`; keep the tree across a disconnect | killed | `RV4_*`, `RP1_*` |
+| RV5 unmount at disconnect only | killed | `RV5_*(view, page)` |
+| RP1/SV3 mount without a scope (a silent fallback) | killed | `RP1_*`, `RV1_TheElementForm` |
+| SV1 resolve per render | killed | `SV1_*` |
+| SV3 fall back silently | killed | `SV3_*` |
+| SV5 re-render in place | killed | `SV5_*` |
+| RV8 standalone child root | killed | `RV8_*` |
+| OW7 no release of bridged direct views (4e-2's behavior) | killed | `OW7_*` (both) |
+| OW7 released at once even under a page | killed | `OW7_APoppedPagesDirectContent_IsDisconnectedWithThePage_NotBefore` |
+
+Device mutants (the release-time OW2 check, the deferred check, today's engine): DEVICE_MUTANTS_PLACEHOLDER
+
+#### 3.8.4 Devices, benchmarks, shipping gate
+
+DEVICE_RESULTS_PLACEHOLDER
+
+#### 3.8.5 PENDING-MANUAL
+
+- `Services_TwoWindows` on the iPad (the simulator backgrounds the app on `OpenWindow`; decided in §8).
+- `XamlHost_Libraries_Map` on Android (needs a Google Maps API key, X4; decision Q5).
+- `Retained_DragClaims` on Mac Catalyst (no drag driver, spec 906 §2).
+- The WinUI side of SV7 (the linked-source `ServiceReader` compiling against `Reactor`) and the API index's generator
+  check: Windows CI.
+
 ## 4. 4f-2: behaviors, web views, alerts
 
 ### 4.1 Behaviors (BH)

@@ -658,6 +658,11 @@ Conventions for contributors:
   takes the view from its old parent first, whichever parent is synchronized first, and a release never reaches a
   view another element mounts.
 
+- **MAUI renderer (spec 907 OW7).** On the direct registry, a Controls view inside a direct layout (and the direct view
+  itself) kept its handler when its page was popped or a Controls ancestor was removed: the bridge MAUI's disconnect walk
+  goes through retires when the direct view unmounts. Reactor now releases those views with the removed page (when MAUI
+  disconnects it) or ancestor.
+
 - **MAUI renderer (spec 907 RP2, N8).** On iOS and iPadOS, a direct-registry tree whose page MAUI disconnected and
   connected again (a replaced window page shown again) stayed off screen, and a later removal threw "MauiContext should
   have been set on parent": MAUI's disconnect walk skipped the direct view a bridge stands for and disconnected only its
