@@ -1,0 +1,154 @@
+name: MAUI (Windows)
+
+# Reactor for .NET MAUI on WinUI-backed Windows (spec 908, phase 4g). Separate from maui.yml, whose jobs run on macOS:
+# the Windows TFM is added only on Windows, so nothing else compiles it. Builds the MAUI projects for
+# net11.0-windows10.0.19041.0 in Release (warnings are errors there), runs the headless MAUI tests on Windows, and runs
+# the device suite through tests/Reactor.Maui.DeviceTests/run.ps1 in the runner's interactive session. A dispatch can
+# pick fixtures with `filter` (run.ps1's -Filter, e.g. Characterize_Win for the on-demand characterization).
+
+on:
+  pull_request:
+    paths: &maui-windows-paths
+      - 'src/Reactor.Core/**'
+      - 'src/Reactor.Maui/**'
+      - 'src/Reactor.Analyzers/**'
+      - 'src/Reactor.Maui.Packaging.props'
+      - 'tests/Reactor.Maui.Engine.Tests/**'
+      - 'tests/Reactor.Maui.Tests/**'
+      - 'tests/Reactor.Maui.Benchmark/**'
+      - 'tests/Reactor.Maui.DeviceTests/**'
+      - 'tests/Reactor.Maui.DeviceTests.Shadow/**'
+      - 'samples/maui/**'
+      - 'Reactor.Maui.slnx'
+      - 'Directory.Build.props'
+      - 'Directory.Build.targets'
+      - 'Directory.Packages.props'
+      - 'global.json'
+      - '.github/workflows/maui-windows.yml'
+  push:
+    # 4g's branches too: a dispatch needs the workflow on the default branch, so until it lands there a push to a 4g
+    # branch runs both the default suite and the characterization (the matrix below).
+    branches: [main, 'maui/phase-04g*']
+    paths: *maui-windows-paths
+  workflow_dispatch:
+    inputs:
+      filter:
+        description: "Fixture filter (substrings joined by |); empty runs the default suite"
+        required: false
+        default: ''
+      timeout:
+        description: "Seconds for the whole device run (REACTOR_DEVICE_TEST_TIMEOUT)"
+        required: false
+        default: '2700'
+      build:
+        description: "Run the Release build and headless tests too"
+        type: boolean
+        required: false
+        default: true
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+  DOTNET_NOLOGO: '1'
+  NuGetAudit: 'false'
+
+jobs:
+  build:
+    name: Build (Windows, Release) and headless tests
+    if: github.event_name != 'workflow_dispatch' || inputs.build
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          # .NET 11 SDK builds (global.json); the .NET 10 runtime runs the net10.0 shared core's consumers.
+          dotnet-version: |
+            10.0.x
+            11.0.x
+
+      - name: Install the maui-windows workload
+        run: dotnet workload install maui-windows
+
+      - name: Build for Windows (Release)
+        # One project at a time with -f: a solution build would also build the Android target, and a global
+        # TargetFrameworks would leak into the net10.0 core. Release treats warnings as errors (Directory.Build.props),
+        # so the Windows-only diagnostics (spec 908 C1, C1a) fail here.
+        shell: pwsh
+        run: |
+          $projects = @(
+            'src/Reactor.Maui/Reactor.Maui.csproj',
+            'tests/Reactor.Maui.DeviceTests.Shadow/Reactor.Maui.DeviceTests.Shadow.csproj',
+            'tests/Reactor.Maui.DeviceTests/Reactor.Maui.DeviceTests.csproj',
+            'tests/Reactor.Maui.Benchmark/Reactor.Maui.Benchmark.csproj',
+            'samples/maui/Reactor.Maui.Sample/Reactor.Maui.Sample.csproj')
+          foreach ($p in $projects) {
+            Write-Host "::group::$p"
+            dotnet build $p -c Release -f net11.0-windows10.0.19041.0
+            $code = $LASTEXITCODE
+            Write-Host "::endgroup::"
+            if ($code -ne 0) { throw "$p failed to build for Windows ($code)." }
+          }
+
+      - name: Headless tests (Reactor.Maui.Tests)
+        run: dotnet test tests/Reactor.Maui.Tests/Reactor.Maui.Tests.csproj -c Release
+
+      - name: Headless tests (Reactor.Maui.Engine.Tests)
+        if: ${{ !cancelled() }}
+        run: dotnet test tests/Reactor.Maui.Engine.Tests/Reactor.Maui.Engine.Tests.csproj -c Release
+
+  device-tests:
+    name: Device tests (Windows, ${{ matrix.suite }})
+    runs-on: windows-latest
+    # Above the device run's limit plus the workload install and build.
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        # default: the default suite; characterization: spec 908's W-rows and 4e's in-process I-rows; selected: the
+        # dispatch's filter (empty: the default suite).
+        suite: ${{ fromJSON(github.event_name == 'push' && startsWith(github.ref_name, 'maui/phase-04g') && '["default","characterization"]' || '["selected"]') }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: |
+            10.0.x
+            11.0.x
+
+      - name: Install the maui-windows workload
+        run: dotnet workload install maui-windows
+
+      - name: The session the app will run in
+        # run.ps1 launches in the current session; from session 0 it needs a logged-on user. Logged for the evidence
+        # (spec 908 E-rows): the session, its desktop and the display.
+        shell: pwsh
+        run: |
+          "session $((Get-Process -Id $PID).SessionId); user $env:USERNAME; explorer $(@(Get-Process explorer -ErrorAction SilentlyContinue).Count)"
+          Add-Type -AssemblyName System.Windows.Forms
+          [System.Windows.Forms.Screen]::AllScreens | ForEach-Object { "screen $($_.Bounds) primary $($_.Primary)" }
+
+      - name: Run device tests
+        shell: pwsh
+        run: tests/Reactor.Maui.DeviceTests/run.ps1 -Filter "$env:FILTER" -TimeoutSeconds ([int]$env:TIMEOUT)
+        env:
+          FILTER: ${{ matrix.suite == 'characterization' && 'Characterize_Win|Characterize_Desk_I1|Characterize_Desk_I5|Characterize_Desk_I6|Characterize_Desk_I8|Characterize_Desk_I9' || matrix.suite == 'selected' && inputs.filter || '' }}
+          TIMEOUT: ${{ inputs.timeout || '2700' }}
+
+      - name: Upload TAP report and logs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: device-tests-windows-${{ matrix.suite }}
+          path: artifacts/device-tests/
+          if-no-files-found: warn
