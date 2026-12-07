@@ -490,15 +490,29 @@ public static partial class Fixtures
         await c.WaitFor(() => navigator.IsIdle, "the root to settle");
         await c.Settle();
 
+        DialogSampler? sampler = null;
+        Task<bool>? answer = null;
+        void Request()
+        {
+            sampler = new DialogSampler(c, () => NativeDialogs.Count(c.Window) > 0 && !navigator.IsIdle ? "a dialog was shown during the push" : null);
+            answer = dialogs!.Alert("During", "Requested while pushing.", "Yes", "No");
+        }
+#if WINDOWS
+        // Spec 908 WN1: the request is made from inside the push (at the root's Disappearing), event-driven.
+        var at = await SwapInFlight(c, navigation, () => navigator.IsIdle, () => stack!.Push("detail"), Request);
+        Console.WriteLine($"#   the request at the root's Disappearing: {at}");
+        Check(at.Running, $"the push is still running at the request ({at})");
+        Equal(0, NativeDialogs.Count(c.Window), "native dialogs right after the request");
+#else
         stack!.Push("detail");
         await c.WaitFor(() => !navigator.IsIdle, "the push to start");
-        var sampler = new DialogSampler(c, () => NativeDialogs.Count(c.Window) > 0 && !navigator.IsIdle ? "a dialog was shown during the push" : null);
-        var answer = dialogs!.Alert("During", "Requested while pushing.", "Yes", "No");
+        Request();
         // Positive control: the request did arrive during the push, and nothing is shown yet.
         Check(!navigator.IsIdle, "the push is still running after the request");
         Equal(0, NativeDialogs.Count(c.Window), "native dialogs right after the request");
-        Equal(true, await AnswerNatively(c, answer, "Yes", expect: "During"), "the answer");
-        sampler.Stop();
+#endif
+        Equal(true, await AnswerNatively(c, answer!, "Yes", expect: "During"), "the answer");
+        sampler!.Stop();
         Equal(0, sampler.Violations.Count, "dialogs shown while the push ran");
         Equal("detail", navigation.CurrentPage?.Title, "the page the push showed");
     }
@@ -1018,8 +1032,15 @@ public static partial class Fixtures
     {
         var sheet = Page("sheet", Label("sheet")) with { ModalPresentationStyle = UIModalPresentationStyle.PageSheet };
         c.Show(NavigationStack([Page("root", Label("root"))]) with { Modals = [sheet] });
+#if WINDOWS
+        // MAUI's Windows window shows a modal in place of its page's content (spec 908 B78), so a stack mounted with its
+        // modal open never loads underneath it; the modal loading is the readiness.
+        await c.WaitFor(() => c.Window.Page is NavigationPage, "the NavigationPage to be the window's page");
+#else
         await LoadedPage<NavigationPage>(c);
+#endif
         await c.WaitFor(() => c.Window.Navigation.ModalStack.Count == 1 && c.Window.Navigation.ModalStack[0].IsLoaded, "the modal to be shown");
+        Console.WriteLine($"#   the stack underneath loaded: {c.Window.Page?.IsLoaded}");
         await c.Settle();
 #if IOS || MACCATALYST
         var presented = (c.Window.Handler?.PlatformView as UIKit.UIWindow)?.RootViewController?.PresentedViewController

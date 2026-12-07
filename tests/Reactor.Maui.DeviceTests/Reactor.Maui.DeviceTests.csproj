@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <NoWarn>$(NoWarn);REACTOR_THEME_004;REACTOR_A11Y_002;REACTOR_HOOKS_013;REACTOR_LIFECYCLE_002</NoWarn>
+    <NoWarn>$(NoWarn);REACTOR_THEME_004;REACTOR_A11Y_002;REACTOR_HOOKS_013;REACTOR_LIFECYCLE_002;REACTOR_DIALOG_001</NoWarn>
   </PropertyGroup>
 
   <PropertyGroup>

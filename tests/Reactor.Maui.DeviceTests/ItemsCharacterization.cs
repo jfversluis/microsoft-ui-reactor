@@ -145,7 +145,7 @@ public static partial class Fixtures
         : list.SelectedItem?.ToString() ?? "-";
 
     private static async Task<string> SelectionCase(FixtureContext c, string name, SelectionMode mode,
-        Func<MauiCollectionView, ObservableCollection<string>, WriteLog, Task> run, string? expectedEvents = null)
+        Func<MauiCollectionView, ObservableCollection<string>, WriteLog, Task> run, string? expectedEvents = null, string? windowsLate = null)
     {
         var items = new ObservableCollection<string>(["a", "b", "c", "d", "e"]);
         var log = new WriteLog();
@@ -155,6 +155,16 @@ public static partial class Fixtures
         await Task.Yield();
         var row = $"{name}: events [{string.Join("; ", log.Events)}], virtual {Virtual(list)}, native {ItemsPlatform.NativeSelection(list)}";
         Note(row);
+#if WINDOWS
+        // Spec 908 B109/WSel1: on Windows MAUI clears a removed item's selection a turn after the removal. That case is
+        // plain MAUI's ordering (Reactor's declared path is gated by CollectionView_DeclaredSelection_LateEcho_Windows);
+        // its events are asserted exactly, so the late one must be the one expected.
+        if (windowsLate is not null)
+        {
+            Equal(windowsLate, string.Join("; ", log.Events), $"the events on Windows ({name})");
+            return row;
+        }
+#endif
         Check(log.Late == 0, $"a SelectionChanged caused by a write arrived after the write returned: {row}");
         // Positive witness: the writes did raise the events the gate is about, inside the writes.
         if (expectedEvents is not null) Equal(expectedEvents, string.Join("; ", log.Events), $"the events ({name})");
@@ -231,7 +241,7 @@ public static partial class Fixtures
             log.Write(() => list.SelectedItem = "b");
             await c.Settle(200);
             log.Write(() => items.Remove("b"));
-        });
+        }, windowsLate: "in selection b; LATE selection ");
     }
 
     /// <summary>

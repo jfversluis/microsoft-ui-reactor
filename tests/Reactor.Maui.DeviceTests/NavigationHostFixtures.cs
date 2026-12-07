@@ -234,11 +234,20 @@ public static partial class Fixtures
     {
         var (nav, page, log) = await ShowHost(c);
         await c.Settle();
+#if WINDOWS
+        // Spec 908 WN1: the key arrives from inside the push (at home's Disappearing), not after a wait it would miss.
+        var consumed = false;
+        var at = await SwapInFlight(c, page, () => Probe(page).Idle, () => nav.Navigate("detail"), () => consumed = page.SendBackButtonPressed());
+        Console.WriteLine($"#   the key at home's Disappearing: {at}");
+        Check(at.Running, $"the push is still running when the key arrives ({at})");
+        Check(consumed, "the back key is consumed");
+#else
         nav.Navigate("detail");
         await c.WaitFor(() => page.Navigation.NavigationStack.Count == 2, "the push to start");
         var busy = !Probe(page).Idle;
         Check(busy, "the push is still running when the key arrives");
         Check(page.SendBackButtonPressed(), "the back key is consumed");
+#endif
 
         await Settled(c, page, "home", "the back after the push");
         await c.Settle(800);

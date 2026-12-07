@@ -66,6 +66,8 @@ public static partial class Fixtures
         .. WindowsCharacterization3Fixtures(),
         .. SessionEndCharacterizationFixtures(),
         .. WindowObserverFixtures(),
+        .. InputInFlightFixtures(),
+        .. WindowsGateFixtures(),
         .. A11yFixtures(),
         new("NavigationStack_PushReachesThePlatform_AndBackIsReported", NavigationBack),
         new("NavigationStack_BackDuringThePushAnimation_IsReported", NavigationBackDuringPush),

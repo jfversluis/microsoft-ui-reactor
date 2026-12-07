@@ -43,8 +43,10 @@ public static class Platform
                 edit.Text = text;
                 break;
 #elif WINDOWS
-            // The text box raises TextChanged, the path a keystroke's edit takes to the handler.
+            // The text box raises TextChanged, the path a keystroke's edit takes to the handler. Focused first, as a user's
+            // typing is (spec 908 WE3, W25): a text written to an unfocused box just after load raises no TextChanged.
             case Microsoft.UI.Xaml.Controls.TextBox box:
+                if (box.FocusState == Microsoft.UI.Xaml.FocusState.Unfocused) box.Focus(Microsoft.UI.Xaml.FocusState.Programmatic);
                 box.Text = text;
                 break;
 #endif
