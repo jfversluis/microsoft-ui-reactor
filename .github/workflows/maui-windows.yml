@@ -45,6 +45,11 @@ on:
         type: boolean
         required: false
         default: true
+      docs:
+        description: "Only regenerate docs/guide on Windows (DocPipeline compile) and upload the diff as a patch (spec 908 §6.1)"
+        type: boolean
+        required: false
+        default: false
       gate:
         description: "Gate mode: exit codes, done marker and TAP cardinality must agree, animations and an input desktop must be effective, and every skip must be in windows-skips.tsv with an accepted class"
         type: boolean
@@ -64,9 +69,41 @@ env:
   NuGetAudit: 'false'
 
 jobs:
+  docs:
+    # Spec 908 §6.1: the WinUI doc fix's generated pages are compiled on Windows (the pipeline builds the WinUI library);
+    # the patch is applied to the branch by hand.
+    name: Docs compile (Windows)
+    if: github.event_name == 'workflow_dispatch' && inputs.docs
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Setup .NET
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: |
+            10.0.x
+            11.0.x
+      - name: Compile docs
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          dotnet run --project tools/Reactor.DocPipeline -- compile --no-screenshots --ci 2>&1 | Tee-Object -FilePath docs-compile.log
+          if ($LASTEXITCODE -ne 0) { Write-Error "docs compile failed (exit $LASTEXITCODE)."; exit 1 }
+          git --no-pager diff --stat
+          git diff --binary > docs.patch
+          "patch bytes: $((Get-Item docs.patch).Length)"
+      - name: Upload the patch
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: docs-patch
+          path: |
+            docs.patch
+            docs-compile.log
+
   build:
     name: Build (Windows, Release) and headless tests
-    if: github.event_name != 'workflow_dispatch' || inputs.build
+    if: github.event_name != 'workflow_dispatch' || (inputs.build && !inputs.docs)
     runs-on: windows-latest
     timeout-minutes: 60
     steps:
@@ -117,6 +154,7 @@ jobs:
 
   device-tests:
     name: Device tests (Windows, ${{ matrix.suite }})
+    if: github.event_name != 'workflow_dispatch' || !inputs.docs
     runs-on: windows-latest
     # Above the device run's limit (80 min: the suite runs slower here than on the Mac runner) plus the workload
     # install and build.

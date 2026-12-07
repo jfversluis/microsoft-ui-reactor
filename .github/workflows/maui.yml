@@ -180,10 +180,16 @@ jobs:
         # effects"), so MAUI's ticker reports animations disabled and every tween lands at once; the animation fixtures
         # then skip. The hosted runner is ephemeral, so the setting isn't restored. (The iOS simulator has its own
         # setting, off by default.)
+        # Spec 908 §6.2: the universalaccess key alone doesn't reach what UIKit reports at run time. The accessibility
+        # domain UIKit reads is written too and its change notification posted, so a running preferences daemon
+        # re-reads it; the app logs the effective value (the skip reason names it), and the step logs both keys.
         run: |
           defaults write com.apple.universalaccess reduceMotion -bool false \
             || echo "::warning::couldn't turn Reduce Motion off; the animation fixtures will skip"
-          echo "reduceMotion: $(defaults read com.apple.universalaccess reduceMotion 2>&1)"
+          defaults write com.apple.Accessibility ReduceMotionEnabled -bool false || true
+          notifyutil -p com.apple.accessibility.reduce.motion.status || true
+          echo "universalaccess reduceMotion: $(defaults read com.apple.universalaccess reduceMotion 2>&1)"
+          echo "Accessibility ReduceMotionEnabled: $(defaults read com.apple.Accessibility ReduceMotionEnabled 2>&1)"
 
       - name: Run device tests
         run: tests/Reactor.Maui.DeviceTests/run.sh ${{ matrix.platform }}
