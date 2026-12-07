@@ -49,6 +49,42 @@ public static partial class Fixtures
     /// </summary>
     private static async Task HostTree(FixtureContext c, ElementHandlerRegistry registry, string name)
     {
+#if WINDOWS
+        // Windows (spec 908): the tree UI Automation clients read is the window's automation peers, walked in process in
+        // UIA's control view; the same assertions host-tree-check.py makes on the other platforms.
+        Element WinTree(string? automationName) => VStack(8,
+            Label("ht plain text").AutomationId("ht-plain"),
+            Label("ht hidden text").AccessibilityHidden().AutomationId("ht-hidden"),
+            VStack(Label("ht excluded child")).ExcludedWithChildren().AutomationId("ht-excluded"),
+            Label("ht cleared text").AutomationName(automationName).AutomationId("ht-cleared"),
+            Image(A11yImageSource()).Size(24, 24).AutomationId("ht-image")).Padding(20).AutomationId("ht-root");
+        try
+        {
+            c.Show(WinTree("ht described name"), registry);
+            await Loaded<IView>(c, "ht-cleared");
+            await c.Settle(300);
+            var set = WinControlView(c.Window);
+            Console.WriteLine($"#   {name} set: [{string.Join(" | ", set)}]");
+            c.Render(WinTree(null));
+            await c.Drain();
+            await c.Settle(300);
+            var cleared = WinControlView(c.Window);
+            Console.WriteLine($"#   {name} cleared: [{string.Join(" | ", cleared)}]");
+            bool Has(List<string> tree, string text) => tree.Any(e => e.StartsWith(text + " ⟨", StringComparison.Ordinal));
+            Check(Has(set, "ht plain text"), "the plain text is in the tree (positive control)");
+            Check(!set.Any(e => e.Contains("ht hidden text", StringComparison.Ordinal)), "the hidden text is not");
+            Check(!set.Any(e => e.Contains("ht excluded child", StringComparison.Ordinal)), "the excluded child is not");
+            Check(Has(set, "ht described name"), "the automation name is announced while set");
+            Check(!cleared.Any(e => e.Contains("ht described name", StringComparison.Ordinal)) && Has(cleared, "ht cleared text"), "after the clear the label's own text is announced");
+            Check(!set.Concat(cleared).Any(e => e.StartsWith("ht-image ⟨", StringComparison.Ordinal)), "the image's AutomationId is never its announced name (AX3)");
+        }
+        finally
+        {
+            c.Unmount();
+        }
+        return;
+#endif
+#pragma warning disable CS0162 // the Windows branch above returns
         var hosted = OperatingSystem.IsAndroid() ? Environment.GetEnvironmentVariable("REACTOR_HOST_A11Y_DUMP") == "1" : A11yPlatform.HostGestures;
         if (!hosted)
             throw new SkipException("needs the host's tree: REACTOR_HOST_A11Y_DUMP=1 on Android, or host-gestures.py with REACTOR_HOST_GESTURES=1 on an iOS simulator");
@@ -77,7 +113,24 @@ public static partial class Fixtures
         {
             c.Unmount();
         }
+#pragma warning restore CS0162
     }
+
+#if WINDOWS
+    /// <summary>The window's automation peers in UIA's control view: "name ⟨automation id, control type⟩", depth first.</summary>
+    private static List<string> WinControlView(Window window)
+    {
+        var entries = new List<string>();
+        var content = (window.Handler?.PlatformView as Microsoft.UI.Xaml.Window)?.Content ?? throw new CheckFailedException("no window content");
+        void Walk(Microsoft.UI.Xaml.Automation.Peers.AutomationPeer peer)
+        {
+            if (peer.IsControlElement()) entries.Add($"{peer.GetName()} ⟨{peer.GetAutomationId()}, {peer.GetAutomationControlType()}⟩");
+            foreach (var child in peer.GetChildren() ?? []) Walk(child);
+        }
+        if (Microsoft.UI.Xaml.Automation.Peers.FrameworkElementAutomationPeer.CreatePeerForElement(content) is { } root) Walk(root);
+        return entries;
+    }
+#endif
 
     // ── Flow direction ─────────────────────────────────────────────────────
 

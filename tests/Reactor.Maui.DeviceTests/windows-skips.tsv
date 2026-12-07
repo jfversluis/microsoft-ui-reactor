@@ -9,8 +9,6 @@ SystemBack_HandleOverload_ConsumesABackTheGuardRefuses	deferred-4g-2	Windows' ti
 SystemBack_PageAndTabsRoots_TheCallbackIsEnabledOnlyWithAHandler	deferred-4g-2	Windows' title-bar back reaches UseSystemBackButton in 4g-2
 SystemBack_RealKeyOnAModal_AsksTheModalThenTheRoot_AndPopsWhenUnhandled	deferred-4g-2	Windows' title-bar back reaches UseSystemBackButton in 4g-2
 SystemBack_RealKeyInAShell_AsksTheHandlerOnce_BeforeShellsGuardedBack	deferred-4g-2	Windows' title-bar back reaches UseSystemBackButton in 4g-2
-RefreshView_UserRefresh_IsReported_AndRefusalStopsTheSpinner [controls]	pending-4g-1	offers no pull-to-refresh
-RefreshView_UserRefresh_IsReported_AndRefusalStopsTheSpinner [direct]	pending-4g-1	offers no pull-to-refresh
 Gate_CollectionView_BatchCompletionOrder	not-applicable	UIKit batch updates only
 Gate_Pixels_Sampler	pending-4g-1	no pixel capture on this platform
 Characterize_Path_RenderTransformClear	pending-4g-1	no pixel capture on this platform
@@ -37,31 +35,23 @@ GraphicsView_Redraw [controls]	pending-4g-1	no pixel capture on this platform
 FlyoutPage_SplitRotated [controls]	not-applicable	rotation is characterized on
 GraphicsView_Redraw [direct]	pending-4g-1	no pixel capture on this platform
 FlyoutPage_SplitRotated [direct]	not-applicable	rotation is characterized on
-ProgressBar_APlainMauiBarKeepsMausBehavior	pending-4g-1	the clear Reactor completes is Android's
-Dialog_PromptFields_ReachThePlatformsTextField	pending-4g-1	typing past the maximum length
-IndicatorView_Controlled [controls]	pending-4g-1	indicator's pointer path
-IndicatorView_Controlled [direct]	pending-4g-1	indicator's pointer path
-Animation_ReducedMotion [controls]	pending-4g-1	no host-driven motion toggle
-Animation_ReducedMotion [direct]	pending-4g-1	no host-driven motion toggle
 Android_Defaults [controls]	not-applicable	Android's theme-derived defaults
 Android_Defaults [direct]	not-applicable	Android's theme-derived defaults
 Android_RepairHook [controls]	not-applicable	Android's repair hook
 Android_RepairHook [direct]	not-applicable	Android's repair hook
-Theme_SystemAppearance	pending-4g-1	no host flipped the system appearance
-Theme_ForcedTheme	pending-4g-1	no host flipped the system appearance
-Interaction_Pointer_Events [controls]	pending-4g-1	no host input driver
-Interaction_Pinch_Values [controls]	pending-4g-1	no host input driver
-Interaction_Pan_Values [controls]	pending-4g-1	no host input driver
-Interaction_DragDrop_Reactor [controls]	pending-4g-1	no host input driver
-Interaction_Pointer_Events [direct]	pending-4g-1	no host input driver
-Interaction_Pinch_Values [direct]	pending-4g-1	no host input driver
-Interaction_Pan_Values [direct]	pending-4g-1	no host input driver
-Interaction_DragDrop_Reactor [direct]	pending-4g-1	no host input driver
-Interaction_Pinch_Dynamic	pending-4g-1	no host input driver
-Interaction_DragDrop_Negotiation	pending-4g-1	no host input driver
-Interaction_DragDrop_Lease	pending-4g-1	no host input driver
-Interaction_Recycle	pending-4g-1	no host input driver
-Interaction_Matrix	pending-4g-1	no host input driver
+Interaction_Pointer_Events [controls]	deferred-4g-2	Windows' pointer, pan, pinch and drag drivers are 4g-2's
+Interaction_Pinch_Values [controls]	deferred-4g-2	Windows' pointer, pan, pinch and drag drivers are 4g-2's
+Interaction_Pan_Values [controls]	deferred-4g-2	Windows' pointer, pan, pinch and drag drivers are 4g-2's
+Interaction_DragDrop_Reactor [controls]	deferred-4g-2	Windows' pointer, pan, pinch and drag drivers are 4g-2's
+Interaction_Pointer_Events [direct]	deferred-4g-2	Windows' pointer, pan, pinch and drag drivers are 4g-2's
+Interaction_Pinch_Values [direct]	deferred-4g-2	Windows' pointer, pan, pinch and drag drivers are 4g-2's
+Interaction_Pan_Values [direct]	deferred-4g-2	Windows' pointer, pan, pinch and drag drivers are 4g-2's
+Interaction_DragDrop_Reactor [direct]	deferred-4g-2	Windows' pointer, pan, pinch and drag drivers are 4g-2's
+Interaction_Pinch_Dynamic	deferred-4g-2	Windows' pointer, pan, pinch and drag drivers are 4g-2's
+Interaction_DragDrop_Negotiation	deferred-4g-2	Windows' pointer, pan, pinch and drag drivers are 4g-2's
+Interaction_DragDrop_Lease	deferred-4g-2	Windows' pointer, pan, pinch and drag drivers are 4g-2's
+Interaction_Recycle	deferred-4g-2	Windows' pointer, pan, pinch and drag drivers are 4g-2's
+Interaction_Matrix	deferred-4g-2	Windows' pointer, pan, pinch and drag drivers are 4g-2's
 Interaction_DropTarget_Roots	not-applicable	Android's window-root end-of-drag
 Desktop_ContextMenu_Apple [controls]	not-applicable	Apple's context menus
 Desktop_ContextMenu_Apple [direct]	not-applicable	Apple's context menus
@@ -77,8 +67,6 @@ Flow_Locale [direct]	pending-4g-1	isn't right to left
 Geometry_Modifiers [controls]	pending-4g-1	no pixel capture on this platform
 Geometry_Modifiers [direct]	pending-4g-1	no pixel capture on this platform
 ZIndex_Bridged	pending-4g-1	no pixel capture on this platform
-Host_Tree [controls]	pending-4g-1	needs the host's tree
-Host_Tree [direct]	pending-4g-1	needs the host's tree
 Gate_CarouselView_ItemsBarrier	deferred-4g-3	deferred to 4g-3
 Gate_CarouselView_RestDetection	deferred-4g-3	deferred to 4g-3
 Gate_CarouselView_ShownGeometry	deferred-4g-3	deferred to 4g-3

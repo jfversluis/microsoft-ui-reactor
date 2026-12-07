@@ -769,8 +769,9 @@ public static partial class Fixtures
     private static async Task AnimationReducedMotion(FixtureContext c, string variant)
     {
         // run.sh answers REACTOR-ANIM-MOTION on Android and the iOS simulator when the run opted in (REACTOR_HOST_MOTION=1).
-        var hostDriven = DeviceInfo.Platform is var platform && (platform == DevicePlatform.Android || platform == DevicePlatform.iOS)
-            && Environment.GetEnvironmentVariable("REACTOR_HOST_MOTION") == "1";
+        // Windows toggles in process (AnimHostMotion), so always.
+        var hostDriven = DeviceInfo.Platform == DevicePlatform.WinUI || (DeviceInfo.Platform is var platform && (platform == DevicePlatform.Android || platform == DevicePlatform.iOS)
+            && Environment.GetEnvironmentVariable("REACTOR_HOST_MOTION") == "1");
         if (!hostDriven) throw new SkipException("no host-driven motion toggle here (the iOS simulator and Android need REACTOR_HOST_MOTION=1; Mac Catalyst has none)");
         var log = new List<string>();
         var opacity = 1.0;

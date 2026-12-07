@@ -235,11 +235,12 @@ public static partial class Fixtures
 
     /// <summary>
     /// Reactor completes the color clear on its own bars only: a plain MAUI bar in the same app keeps
-    /// MAUI's behavior (on Android the cleared color stays drawn; the positive control for the scoping).
+    /// MAUI's behavior (on Android and Windows the cleared color stays drawn, W10.3; the positive control for the
+    /// scoping, spec 908 WPB1).
     /// </summary>
     private static async Task PlainProgressBar(FixtureContext c)
     {
-        if (!OperatingSystem.IsAndroid()) throw new SkipException("the clear Reactor completes is Android's");
+        if (!OperatingSystem.IsAndroid() && !OperatingSystem.IsWindows()) throw new SkipException("the clear Reactor completes is Android's and Windows'");
         var bar = new Microsoft.Maui.Controls.ProgressBar { Progress = 0.7, ProgressColor = Colors.Red, WidthRequest = 200, HorizontalOptions = LayoutOptions.Start };
         c.ShowNative(new VerticalStackLayout { Padding = new Thickness(16, 120, 16, 16), Children = { bar } });
         await c.WaitFor(() => bar.Handler?.PlatformView is not null && bar.Width > 0, "the plain bar to be laid out");

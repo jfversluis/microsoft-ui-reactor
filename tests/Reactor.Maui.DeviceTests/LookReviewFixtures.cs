@@ -92,10 +92,24 @@ public static partial class Fixtures
     /// </summary>
     private static async Task<bool> SystemAppearance(string target, Func<bool> observed, int timeoutMs = 12000)
     {
+#if WINDOWS
+        // Windows: the app sets the user's app theme itself (spec 908), as Settings does: the Personalize key, then the
+        // broadcast MAUI's window listens to. RestoreSystemAppearance puts the run's original back.
+        WinNative.SetAppsUseLightTheme(target == "light");
+#else
         Console.WriteLine($"REACTOR-LOOK-TOGGLE-SYSTEM {target}");
+#endif
         var clock = Stopwatch.StartNew();
         while (!observed() && clock.ElapsedMilliseconds < timeoutMs) await Task.Delay(16);
         return observed();
+    }
+
+    /// <summary>Windows: the user's app theme as the run found it (SystemAppearance changes it); elsewhere nothing.</summary>
+    private static void RestoreSystemAppearance()
+    {
+#if WINDOWS
+        WinNative.RestoreAppsUseLightTheme();
+#endif
     }
 
     /// <summary>
@@ -165,6 +179,7 @@ public static partial class Fixtures
         {
             LookReports.Observer = null;
             app.UserAppTheme = original;
+            RestoreSystemAppearance();
             c.Unmount();
             await c.Settle(300);
         }
@@ -232,6 +247,7 @@ public static partial class Fixtures
         {
             LookReports.Observer = null;
             app.UserAppTheme = original;
+            RestoreSystemAppearance();
             c.Unmount();
             await c.Settle(300);
         }

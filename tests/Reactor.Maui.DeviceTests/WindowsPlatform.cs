@@ -112,8 +112,29 @@ public static partial class CarouselPlatform
     public static string IndicatorState(IndicatorView indicator) =>
         indicator.Handler?.PlatformView?.GetType().FullName ?? "no platform view";
 
-    public static string TapIndicator(IndicatorView indicator, int page) =>
-        throw new SkipException("Windows: the indicator's pointer path isn't ported (spec 908)");
+    /// <summary>
+    /// A real click (SendInput, spec 908 WI1) on MAUI's Windows indicator dot for <paramref name="page"/>: the dot's
+    /// PointerPressed sets the position. Started here and finished within the caller's settle (about 90 ms).
+    /// </summary>
+    public static string TapIndicator(IndicatorView indicator, int page)
+    {
+        var root = indicator.Handler?.PlatformView as WDependencyObject ?? throw new CheckFailedException("the indicator has no platform view");
+        var dot = WinUITree.Walk(root).OfType<Microsoft.UI.Xaml.Shapes.Shape>().FirstOrDefault(s => s.Tag is int tag && tag == page)
+            ?? throw new CheckFailedException($"no indicator dot tagged {page}: {string.Join(",", WinUITree.Walk(root).OfType<Microsoft.UI.Xaml.Shapes.Shape>().Select(s => s.Tag))}");
+        async void Click()
+        {
+            try
+            {
+                await WinInput.Click(dot);
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"#   the indicator click failed: {ex.GetType().Name}: {ex.Message}");
+            }
+        }
+        Click();
+        return "windows SendInput click on the dot";
+    }
 }
 #endif
 
@@ -151,6 +172,34 @@ internal static partial class WinNative
 
     [System.Runtime.InteropServices.DllImport("user32.dll")]
     internal static extern nint GetForegroundWindow();
+
+    [System.Runtime.InteropServices.DllImport("user32.dll", SetLastError = true)]
+    private static extern bool SystemParametersInfo(uint action, uint param, nint value, uint winIni);
+
+    private const string Personalize = @"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize";
+    private static int? s_originalLightTheme;
+
+    [System.Runtime.InteropServices.DllImport("user32.dll", SetLastError = true, CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+    private static extern nint SendMessageTimeout(nint hwnd, uint msg, nint wParam, string lParam, uint flags, uint timeout, out nint result);
+
+    /// <summary>The user's app theme (AppsUseLightTheme), then WM_SETTINGCHANGE "ImmersiveColorSet", as Settings sends it.</summary>
+    internal static void SetAppsUseLightTheme(bool light)
+    {
+        using var key = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(Personalize);
+        s_originalLightTheme ??= key.GetValue("AppsUseLightTheme") is int value ? value : 1;
+        key.SetValue("AppsUseLightTheme", light ? 1 : 0, Microsoft.Win32.RegistryValueKind.DWord);
+        SendMessageTimeout(0xFFFF, 0x001A, 0, "ImmersiveColorSet", 0x2, 2000, out _);
+    }
+
+    /// <summary>Puts back the app theme the run found, if a fixture changed it.</summary>
+    internal static void RestoreAppsUseLightTheme()
+    {
+        if (s_originalLightTheme is not { } original) return;
+        SetAppsUseLightTheme(original != 0);
+    }
+
+    /// <summary>The user's "Animation effects" (SPI_SETCLIENTAREAANIMATION), updated and broadcast.</summary>
+    internal static bool SetClientAreaAnimation(bool on) => SystemParametersInfo(0x1043, 0, on ? 1 : 0, 0x1 | 0x2);
 
     [System.Runtime.InteropServices.DllImport("user32.dll")]
     internal static extern bool SetForegroundWindow(nint hwnd);
@@ -266,13 +315,14 @@ internal static class WinInput
     }
 
     /// <summary>A left-button drag from <paramref name="from"/> to <paramref name="to"/> (DIPs in the element), in steps.</summary>
-    internal static async Task Drag(Microsoft.UI.Xaml.UIElement element, Point from, Point to, int steps = 12, int stepMs = 16, int holdBeforeUpMs = 0)
+    internal static async Task Drag(Microsoft.UI.Xaml.UIElement element, Point from, Point to, int steps = 12, int stepMs = 16, int holdBeforeUpMs = 0, int holdBeforeMoveMs = 0)
     {
         Foreground(element);
         var a = ScreenPoint(element, from);
         Sent(WinNative.Send(WinNative.MoveTo(a.X, a.Y)), 1, "a move");
         await Task.Delay(30);
         Sent(WinNative.Send(WinNative.Mouse(WinNative.MOUSEEVENTF_LEFTDOWN)), 1, "a button down");
+        if (holdBeforeMoveMs > 0) await Task.Delay(holdBeforeMoveMs);
         for (var i = 1; i <= steps; i++)
         {
             await Task.Delay(stepMs);
@@ -283,6 +333,24 @@ internal static class WinInput
         Sent(WinNative.Send(WinNative.Mouse(WinNative.MOUSEEVENTF_LEFTUP)), 1, "a button up");
         await Task.Delay(30);
     }
+
+    /// <summary>A left press held for <paramref name="ms"/> at <paramref name="local"/>, then released.</summary>
+    internal static async Task Hold(Microsoft.UI.Xaml.UIElement element, Point local, int ms)
+    {
+        await Press(element, local);
+        await Task.Delay(ms);
+        Release();
+        await Task.Delay(30);
+    }
+
+    /// <summary>A move to <paramref name="local"/> and the left button down there (left down until <see cref="Release"/>).</summary>
+    internal static async Task Press(Microsoft.UI.Xaml.UIElement element, Point local)
+    {
+        await MoveTo(element, local);
+        Sent(WinNative.Send(WinNative.Mouse(WinNative.MOUSEEVENTF_LEFTDOWN)), 1, "a button down");
+    }
+
+    internal static void Release() => Sent(WinNative.Send(WinNative.Mouse(WinNative.MOUSEEVENTF_LEFTUP)), 1, "a button up");
 
     /// <summary>A pointer move onto <paramref name="local"/> with no button (hover).</summary>
     internal static async Task MoveTo(Microsoft.UI.Xaml.UIElement element, Point local)
@@ -367,6 +435,17 @@ internal static class WinTouch
         {
             injector.UninitializeTouchInjection();
         }
+    }
+}
+
+/// <summary>Spec 908 WI1: a two-contact pinch about a centre, the contacts on one axis.</summary>
+internal static class WinPinch
+{
+    /// <summary>Contacts <paramref name="startSpan"/> apart moving to <paramref name="endSpan"/> (DIPs), along X or Y.</summary>
+    internal static Task Run(Microsoft.UI.Xaml.UIElement element, Point center, double startSpan, double endSpan, int steps = 20, int stepMs = 16, bool vertical = false)
+    {
+        Point At(double span, int sign) => vertical ? new Point(center.X, center.Y + sign * span / 2) : new Point(center.X + sign * span / 2, center.Y);
+        return WinTouch.Drag(element, [At(startSpan, -1), At(startSpan, 1)], [At(endSpan, -1), At(endSpan, 1)], steps, stepMs);
     }
 }
 
