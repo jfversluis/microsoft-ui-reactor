@@ -28,7 +28,20 @@ public static partial class Fixtures
     private static async Task<IView> Sized(FixtureContext c, string id)
     {
         var view = await Loaded<IView>(c, id);
-        await c.WaitFor(() => view.Frame.Width > 0 && view.Frame.Height > 0, $"'{id}' to be laid out");
+        try
+        {
+            await c.WaitFor(() => view.Frame.Width > 0 && view.Frame.Height > 0, $"'{id}' to be laid out");
+        }
+        catch (CheckFailedException)
+        {
+#if WINDOWS
+            var native = view.Handler?.PlatformView as Microsoft.UI.Xaml.FrameworkElement;
+            Console.WriteLine($"#   '{id}' at the timeout: {view.GetType().Name} frame {view.Frame}, desired {view.DesiredSize}; native {native?.GetType().Name} desired {native?.DesiredSize}, actual {native?.ActualWidth}x{native?.ActualHeight}, min height {native?.MinHeight}, loaded {native?.IsLoaded}");
+#else
+            Console.WriteLine($"#   '{id}' at the timeout: {view.GetType().Name} frame {view.Frame}, desired {view.DesiredSize}");
+#endif
+            throw;
+        }
         await c.Settle(250);
         return view;
     }

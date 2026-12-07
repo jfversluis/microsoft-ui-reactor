@@ -76,4 +76,27 @@ public sealed class CoercedEchoTests
         host.Scheduler.Drain();
         Assert.Equal(["ab"], changes);
     }
+
+    [Fact]
+    public void ADirectEntrysTruncatedReport_IsMappedBackToThePlatform_AsAControlsEntrysIs()
+    {
+        var (host, _, platform, declare, _) = Mount("direct");
+        var view = host.View<DirectEntry>();
+        var handler = new StubViewHandler();
+        var mapped = new List<string>();
+        handler.OnUpdateValue = mapped.Add;
+        view.Handler = handler;
+        declare("abcdef");
+        host.Scheduler.Drain();
+        mapped.Clear();
+
+        // MAUI's truncated report: the platform still holds "abcdef", so the view's text is mapped back.
+        platform("abc");
+        Assert.Equal([nameof(ITextInput.Text)], mapped);
+
+        // A report below the limit can't be a truncation: nothing is mapped.
+        mapped.Clear();
+        platform("ab");
+        Assert.Empty(mapped);
+    }
 }

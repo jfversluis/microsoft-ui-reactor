@@ -27,6 +27,8 @@ public static partial class Fixtures
         new("Characterize_Win_W33_SwipeView", WinSwipeView, 180, OnDemand: true),
         new("Characterize_Win_W34_ListSelectionTrace", WinListSelectionTrace, 180, OnDemand: true),
         new("Characterize_Win_W35_FlyoutBehaviorPresentation", WinFlyoutBehaviorPresentation, 120, OnDemand: true),
+        new("Characterize_Win_W36_SystemToggles", WinSystemToggles, 120, OnDemand: true),
+        new("Characterize_Win_W37_Clip", WinClip, 120, OnDemand: true),
     ];
 
     private sealed record WinGroup(string Name, string[] Items);
@@ -41,6 +43,8 @@ public static partial class Fixtures
     private static Task WinSwipeView(FixtureContext c) => WinOnly();
     private static Task WinListSelectionTrace(FixtureContext c) => WinOnly();
     private static Task WinFlyoutBehaviorPresentation(FixtureContext c) => WinOnly();
+    private static Task WinSystemToggles(FixtureContext c) => WinOnly();
+    private static Task WinClip(FixtureContext c) => WinOnly();
 #else
     private static string WinTexts(object? platform) => platform is W.DependencyObject root
         ? string.Join(",", WinUITree.Walk(root).OfType<WC.TextBlock>().Select(t => t.Text).Where(t => t.Length > 0).Take(30))
@@ -576,6 +580,86 @@ public static partial class Fixtures
             events.Add($"+{clock.ElapsedMilliseconds}ms change returned (presented {shell.FlyoutIsPresented})");
             await c.Settle(900);
             WNote("W35.1", $"{before} → {behavior}{(presented is { } q ? $" + presented {q}" : "")}: now presented {shell.FlyoutIsPresented}, shown {ShellFlyoutShown(shell, header)}, native {(nav is null ? "-" : $"{nav.PaneDisplayMode}/{nav.IsPaneOpen}")}; [{string.Join("; ", events)}]");
+        }
+        Check(true, "logged");
+    }
+
+    // Animation_ReducedMotion and Theme_SystemAppearance skipped on CI: the in-process toggles (SPI_SETCLIENTAREAANIMATION;
+    // AppsUseLightTheme with the ImmersiveColorSet broadcast) weren't seen. Each layer after each toggle, for 3 s: what the
+    // system holds, a fresh UISettings, a UISettings event subscribed here, and what MAUI reads (its ticker's SystemEnabled;
+    // Application.RequestedTheme, the window content's ActualTheme).
+    private static async Task WinSystemToggles(FixtureContext c)
+    {
+        var label = await AnimNativeSubject(c);
+        using var probe = AnimProbe(c, label);
+        var app = Application.Current!;
+        var content = (c.Window.Handler!.PlatformView as W.Window)?.Content as W.FrameworkElement;
+        var settings = new global::Windows.UI.ViewManagement.UISettings();
+        var events = new List<string>();
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        if (OperatingSystem.IsWindowsVersionAtLeast(10, 0, 19041))
+            settings.AnimationsEnabledChanged += (_, _) => events.Add($"+{clock.ElapsedMilliseconds}ms AnimationsEnabledChanged");
+        settings.ColorValuesChanged += (_, _) => events.Add($"+{clock.ElapsedMilliseconds}ms ColorValuesChanged");
+        app.RequestedThemeChanged += (_, e) => events.Add($"+{clock.ElapsedMilliseconds}ms MAUI RequestedThemeChanged {e.RequestedTheme}");
+        string Motion() => $"SPI {WinNative.ClientAreaAnimation()}, UISettings {(new global::Windows.UI.ViewManagement.UISettings().AnimationsEnabled)}, MAUI ticker {probe.Ticker.SystemEnabled}";
+        string Theme() => $"registry {WinNative.AppsUseLightTheme()}, UISettings background {(new global::Windows.UI.ViewManagement.UISettings().GetColorValue(global::Windows.UI.ViewManagement.UIColorType.Background))}, MAUI {app.RequestedTheme}, WinUI app {W.Application.Current.RequestedTheme}, content {content?.ActualTheme}";
+        async Task Watch(string id, string what, Func<string> read)
+        {
+            events.Clear();
+            clock.Restart();
+            var samples = new List<string> { $"+0ms {read()}" };
+            for (var i = 0; i < 6; i++)
+            {
+                await Task.Delay(500);
+                samples.Add($"+{clock.ElapsedMilliseconds}ms {read()}");
+            }
+            WNote(id, $"{what}: [{string.Join("; ", samples)}]; events [{string.Join("; ", events)}]");
+        }
+        try
+        {
+            WNote("W36.0", $"start: motion {Motion()}; theme {Theme()}");
+            WNote("W36.1a", $"SPI off returned {WinNative.SetClientAreaAnimation(false)}");
+            await Watch("W36.1", "motion off", Motion);
+            WNote("W36.2a", $"SPI on returned {WinNative.SetClientAreaAnimation(true)}");
+            await Watch("W36.2", "motion on", Motion);
+            var light = WinNative.AppsUseLightTheme() != 0;
+            app.UserAppTheme = AppTheme.Unspecified;
+            WinNative.SetAppsUseLightTheme(!light);
+            await Watch("W36.3", $"apps theme to {(light ? "dark" : "light")}", Theme);
+            WinNative.RestoreAppsUseLightTheme();
+            await Watch("W36.4", "apps theme restored", Theme);
+        }
+        finally
+        {
+            WinNative.SetClientAreaAnimation(true);
+            WinNative.RestoreAppsUseLightTheme();
+        }
+        Check(true, "logged");
+    }
+
+    // Geometry_Modifiers' clip (left half kept) read red on both halves through Reactor. Plain MAUI, the same label in a
+    // white 200x80 grid with a RectangleGeometry(0, 0, 50, 60) clip: at mount and set after mount; the screen's pixels at
+    // x 25 and 75, and what MAUI built (the container view, the visual's clip).
+    private static async Task WinClip(FixtureContext c)
+    {
+        foreach (var atMount in new[] { true, false })
+        {
+            var label = new CLabel { Text = "c", BackgroundColor = Colors.Red, WidthRequest = 100, HeightRequest = 60, HorizontalOptions = LayoutOptions.Start };
+            if (atMount) label.Clip = new Microsoft.Maui.Controls.Shapes.RectangleGeometry(new Rect(0, 0, 50, 60));
+            var grid = new Grid { WidthRequest = 200, HeightRequest = 80, BackgroundColor = Colors.White, HorizontalOptions = LayoutOptions.Start, Children = { label } };
+            c.ShowNative(new VerticalStackLayout { Padding = new Thickness(20), BackgroundColor = Colors.White, Children = { grid } });
+            await c.WaitFor(() => label.Handler?.PlatformView is not null && label.Width > 0, "the label");
+            await c.Settle(400);
+            if (!atMount)
+            {
+                label.Clip = new Microsoft.Maui.Controls.Shapes.RectangleGeometry(new Rect(0, 0, 50, 60));
+                await c.Settle(400);
+            }
+            var shot = await Snapshot.CaptureScreenAsync(grid);
+            var handler = (IViewHandler)label.Handler!;
+            var outer = (handler.ContainerView ?? handler.PlatformView) as W.UIElement;
+            var visual = outer is null ? null : Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.GetElementVisual(outer);
+            WNote("W37.1", $"clip {(atMount ? "at mount" : "after mount")}: x25 {shot.At(25 / 200.0, 30 / 80.0)}, x75 {shot.At(75 / 200.0, 30 / 80.0)}; container {handler.ContainerView?.GetType().Name ?? "none"}, outer visual clip {visual?.Clip?.GetType().Name ?? "none"}");
         }
         Check(true, "logged");
     }

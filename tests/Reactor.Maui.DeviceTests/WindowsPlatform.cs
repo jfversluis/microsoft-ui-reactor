@@ -247,6 +247,29 @@ internal static partial class WinNative
     /// <summary>The user's "Animation effects" (SPI_SETCLIENTAREAANIMATION), updated and broadcast.</summary>
     internal static bool SetClientAreaAnimation(bool on) => SystemParametersInfo(0x1043, 0, on ? 1 : 0, 0x1 | 0x2);
 
+    /// <summary>SPI_GETCLIENTAREAANIMATION: the user's "Animation effects" as the system holds it.</summary>
+    internal static bool? ClientAreaAnimation()
+    {
+        var value = System.Runtime.InteropServices.Marshal.AllocHGlobal(4);
+        try
+        {
+            System.Runtime.InteropServices.Marshal.WriteInt32(value, -1);
+            if (!SystemParametersInfo(0x1042, 0, value, 0)) return null;
+            return System.Runtime.InteropServices.Marshal.ReadInt32(value) != 0;
+        }
+        finally
+        {
+            System.Runtime.InteropServices.Marshal.FreeHGlobal(value);
+        }
+    }
+
+    /// <summary>The Personalize key's AppsUseLightTheme as the registry holds it.</summary>
+    internal static int? AppsUseLightTheme()
+    {
+        using var key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(Personalize);
+        return key?.GetValue("AppsUseLightTheme") as int?;
+    }
+
     [System.Runtime.InteropServices.DllImport("user32.dll")]
     internal static extern bool SetForegroundWindow(nint hwnd);
 

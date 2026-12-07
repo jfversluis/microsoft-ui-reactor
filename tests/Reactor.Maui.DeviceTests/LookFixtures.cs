@@ -278,9 +278,11 @@ public static partial class Fixtures
             await c.Settle(400);
             Application.Current!.UserAppTheme = AppTheme.Light;
             await c.Settle(400);
+            await c.WaitFor(() => c.TryFind<IView>(v => v.AutomationId == "elig-themed") is not null, "'elig-themed' on screen after the switches", 3000);
             Check(ReferenceEquals(themed, c.ById<IView>("elig-themed")), "identity across switches");
             c.Render(Tree(ElementStyles.Empty.Add(Button("").Background(gradient))));
             await c.Settle(300);
+            await c.WaitFor(() => c.TryFind<IView>(v => v.AutomationId == "elig-late") is not null, "'elig-late' on screen after the late style", 3000);
             var replaced = c.ById<IView>("elig-late");
             Check(replaced is MauiButton && !ReferenceEquals(replaced, late), "a late style needing Controls replaced the button");
         }
@@ -1048,7 +1050,9 @@ public static partial class Fixtures
             Note($"alias {LookPlatform.Font(alias)} ({LookPlatform.TextWidth(alias, "Registered alias"):0.0}), file name {LookPlatform.Font(fileName)}, default {LookPlatform.Font(plainDefault)} ({LookPlatform.TextWidth(plainDefault, "Registered alias"):0.0}); reports [{string.Join(" | ", reports)}]; MAUI font warnings: plain {plainWarnings}, Reactor {reactorWarnings}");
             // The face, by name (Open Sans and the system face measure almost alike on some strings: 102.3 vs 102.2 on iOS).
             Check(LookPlatform.Font(alias) != LookPlatform.Font(plainDefault), "the registered alias renders its face");
-            Check(Math.Abs(LookPlatform.TextWidth(alias, "WWWW iiii") - LookPlatform.TextWidth(plainDefault, "WWWW iiii")) > 0.5, "and measures as its face");
+            var (aliasWide, defaultWide) = (LookPlatform.RenderedTextWidth(alias, "WWWW iiii"), LookPlatform.RenderedTextWidth(plainDefault, "WWWW iiii"));
+            Note($"'WWWW iiii' renders {aliasWide:0.0} in the alias, {defaultWide:0.0} in the default face");
+            Check(Math.Abs(aliasWide - defaultWide) > 0.5, "and measures as its face");
             Equal(LookPlatform.Font(alias), LookPlatform.Font(fileName), "the file name renders the alias's face");
             Check(!reports.Any(r => r.Contains("sans-serif", StringComparison.Ordinal)), "the system aliases, weight-suffixed included, aren't reported");
             Check(!reports.Any(r => r.Contains("OpenSans", StringComparison.Ordinal)), "registered spellings aren't reported");

@@ -216,8 +216,13 @@ public static partial class Fixtures
             Equal(0, reports.Count, "the normal changes: no report");
 
             // The system goes light while the app forces Light: MAUI announces nothing, so wait for the host's flip.
+#if WINDOWS
+            WinNative.SetAppsUseLightTheme(true);
+            await c.Settle(1500);
+#else
             Console.WriteLine("REACTOR-LOOK-TOGGLE-SYSTEM light");
             await c.Settle(5000);
+#endif
             var events = new List<AppTheme>();
             void OnChanged(object? sender, AppThemeChangedEventArgs e) => events.Add(e.RequestedTheme);
             app.RequestedThemeChanged += OnChanged;
@@ -238,7 +243,9 @@ public static partial class Fixtures
             Equal(1, reports.Count, "the stale platform theme is reported once");
             Check(reports[0].Contains("platform appearance is Light", StringComparison.Ordinal), "as the platform's appearance");
 #else
-            Equal(0, events.Count, "Android announces nothing (RequestedTheme was already Light)");
+            // The flip's positive control: unforced, MAUI reads the system's Light.
+            Equal(AppTheme.Light, app.RequestedTheme, "the system went light (the flip's positive control)");
+            Equal(0, events.Count, "Android and Windows announce nothing (RequestedTheme was already Light)");
             Check(shown!.Value.Distance(Rgba.Of(LightRed)) < 0.05, "Reactor's view shows Light");
             Equal(0, reports.Count, "nothing to report");
 #endif

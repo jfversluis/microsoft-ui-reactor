@@ -127,7 +127,20 @@ public static partial class Fixtures
             if (peer.IsControlElement()) entries.Add($"{peer.GetName()} ⟨{peer.GetAutomationId()}, {peer.GetAutomationControlType()}⟩");
             foreach (var child in peer.GetChildren() ?? []) Walk(child);
         }
-        if (Microsoft.UI.Xaml.Automation.Peers.FrameworkElementAutomationPeer.CreatePeerForElement(content) is { } root) Walk(root);
+        // Panels have no peer of their own (CreatePeerForElement returns null): their peerless parts are descended by the
+        // visual tree, and each element with a peer contributes its peer subtree, as UIA's tree is built.
+        void Visual(Microsoft.UI.Xaml.DependencyObject node)
+        {
+            if (node is Microsoft.UI.Xaml.UIElement element
+                && Microsoft.UI.Xaml.Automation.Peers.FrameworkElementAutomationPeer.CreatePeerForElement(element) is { } peer)
+            {
+                Walk(peer);
+                return;
+            }
+            for (var i = 0; i < Microsoft.UI.Xaml.Media.VisualTreeHelper.GetChildrenCount(node); i++)
+                Visual(Microsoft.UI.Xaml.Media.VisualTreeHelper.GetChild(node, i));
+        }
+        Visual(content);
         return entries;
     }
 #endif

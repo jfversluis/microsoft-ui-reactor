@@ -11,19 +11,6 @@ SystemBack_PageAndTabsRoots_TheCallbackIsEnabledOnlyWithAHandler	deferred-4g-2	W
 SystemBack_RealKeyOnAModal_AsksTheModalThenTheRoot_AndPopsWhenUnhandled	deferred-4g-2	Windows' title-bar back reaches UseSystemBackButton in 4g-2
 SystemBack_RealKeyInAShell_AsksTheHandlerOnce_BeforeShellsGuardedBack	deferred-4g-2	Windows' title-bar back reaches UseSystemBackButton in 4g-2
 Gate_CollectionView_BatchCompletionOrder	not-applicable	UIKit batch updates only
-Gate_Pixels_Sampler	pending-4g-1	no pixel capture on this platform
-Characterize_Path_RenderTransformClear	pending-4g-1	no pixel capture on this platform
-Characterize_Border_ContentInset	pending-4g-1	no pixel capture on this platform
-Shapes_Render [controls]	pending-4g-1	no pixel capture on this platform
-Shapes_Aspect [controls]	pending-4g-1	no pixel capture on this platform
-Shapes_UpdateInPlace [controls]	pending-4g-1	no pixel capture on this platform
-Gradients_Render [controls]	pending-4g-1	no pixel capture on this platform
-Border_Geometry [controls]	pending-4g-1	no pixel capture on this platform
-Shapes_Render [direct]	pending-4g-1	no pixel capture on this platform
-Shapes_Aspect [direct]	pending-4g-1	no pixel capture on this platform
-Shapes_UpdateInPlace [direct]	pending-4g-1	no pixel capture on this platform
-Gradients_Render [direct]	pending-4g-1	no pixel capture on this platform
-Border_Geometry [direct]	pending-4g-1	no pixel capture on this platform
 Characterize_FlyoutPage_Rotation_SplitOnLandscape	not-applicable	rotation is characterized on
 Characterize_FlyoutPage_Rotation_Default	not-applicable	rotation is characterized on
 Characterize_FlyoutPage_Rotation_SplitOnPortrait	not-applicable	rotation is characterized on
@@ -32,9 +19,7 @@ Characterize_FlyoutPage_Rotation_Popover	not-applicable	rotation is characterize
 Characterize_FlyoutElement_Rotation_SplitOnLandscape	not-applicable	rotation is characterized on
 Characterize_FlyoutElement_Rotation_Default	not-applicable	rotation is characterized on
 Characterize_Orientation_DeviceKvc	not-applicable	rotation is characterized on
-GraphicsView_Redraw [controls]	pending-4g-1	no pixel capture on this platform
 FlyoutPage_SplitRotated [controls]	not-applicable	rotation is characterized on
-GraphicsView_Redraw [direct]	pending-4g-1	no pixel capture on this platform
 FlyoutPage_SplitRotated [direct]	not-applicable	rotation is characterized on
 Android_Defaults [controls]	not-applicable	Android's theme-derived defaults
 Android_Defaults [direct]	not-applicable	Android's theme-derived defaults
@@ -65,9 +50,6 @@ Desktop_TabOrder_Android	not-applicable	Android's keyboard order
 Interaction_DragDrop_WindowObserver	not-applicable	Apple's window observer only
 Flow_Locale [controls]	locale-pass	isn't right to left
 Flow_Locale [direct]	locale-pass	isn't right to left
-Geometry_Modifiers [controls]	pending-4g-1	no pixel capture on this platform
-Geometry_Modifiers [direct]	pending-4g-1	no pixel capture on this platform
-ZIndex_Bridged	pending-4g-1	no pixel capture on this platform
 Gate_CarouselView_ItemsBarrier	deferred-4g-3	deferred to 4g-3
 Gate_CarouselView_RestDetection	deferred-4g-3	deferred to 4g-3
 Gate_CarouselView_ShownGeometry	deferred-4g-3	deferred to 4g-3

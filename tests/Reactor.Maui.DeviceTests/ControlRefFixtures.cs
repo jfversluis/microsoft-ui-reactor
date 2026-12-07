@@ -73,7 +73,15 @@ public static partial class Fixtures
             $"an ElementRef<IView> keeps the registry's own view ({props.Any.Current?.GetType().Name})");
 
         Platform.Tap(c.ById<IButton>("focus-controls"));
-        await c.WaitFor(() => RefPlatform.IsFocused(controls), "the Controls entry to have platform focus");
+        try
+        {
+            await c.WaitFor(() => RefPlatform.IsFocused(controls), "the Controls entry to have platform focus");
+        }
+        catch (CheckFailedException)
+        {
+            Note($"Focus() results [{string.Join(",", props.Results)}]; focused: {RefPlatform.FocusedDescription(controls)}");
+            throw;
+        }
         Platform.Tap(c.ById<IButton>("focus-any"));
         await c.WaitFor(() => RefPlatform.IsFocused(any), "the IView entry to have platform focus");
         Equal("True,True", string.Join(",", props.Results), "Focus() results");

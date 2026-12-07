@@ -35,6 +35,20 @@ public partial class App : MauiWinUIApplication
 			}
 		}
 		this.InitializeComponent();
+		// A crash (0xC000027B, a stowed exception) otherwise leaves only its exit code: the exception goes to the TAP stream
+		// first, as a note under the fixture that was running.
+		UnhandledException += (_, e) => CrashNote("WinUI unhandled exception", e.Exception);
+		System.AppDomain.CurrentDomain.UnhandledException += (_, e) => CrashNote("unhandled exception", e.ExceptionObject as System.Exception);
+	}
+
+	private static void CrashNote(string kind, System.Exception? exception)
+	{
+		var text = $"# {kind}: {exception}".Replace("\r", "").Replace("\n", "\n#   ");
+		System.Console.WriteLine(text);
+		if (System.Environment.GetEnvironmentVariable("REACTOR_DEVICE_TEST_TAP_FILE") is { Length: > 0 } stream)
+		{
+			try { System.IO.File.AppendAllText(stream, text + System.Environment.NewLine); } catch (System.IO.IOException) { }
+		}
 	}
 
 	protected override MauiApp CreateMauiApp() => MauiProgram.CreateMauiApp();

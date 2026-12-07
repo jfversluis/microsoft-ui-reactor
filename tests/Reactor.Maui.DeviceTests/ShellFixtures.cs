@@ -144,6 +144,45 @@ public static partial class Fixtures
         return ((IShellItemController)section.Parent).ProposeSection(section);
     }
 
+    /// <summary>
+    /// A second rapid tap. On Windows MAUI's section handler leaves a section's navigation pending for good if another
+    /// section is selected before the first has arrived (its page loaded, then a turn: W28.2, W30, W31), and plain MAUI
+    /// throws "Pending Navigations still processing" on the next tap; a real second tap is a later input message, so it
+    /// is sent at the turn after the tapped page loads, ahead of any restore Reactor holds for the arrival (WS1). Elsewhere
+    /// the taps run in one turn.
+    /// </summary>
+    private static async Task UserTapsNext(FixtureContext c, ReactorShell shell, string key)
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            UserTaps(shell, key);
+            return;
+        }
+        var page = shell.CurrentPage;
+        var sent = new TaskCompletionSource();
+        void Send() => page.Dispatcher.Dispatch(() =>
+        {
+            try
+            {
+                UserTaps(shell, key);
+                sent.TrySetResult();
+            }
+            catch (Exception ex)
+            {
+                sent.TrySetException(ex);
+            }
+        });
+        void OnLoaded(object? sender, EventArgs e)
+        {
+            page.Loaded -= OnLoaded;
+            Send();
+        }
+        if (page.IsLoaded) Send();
+        else page.Loaded += OnLoaded;
+        if (await Task.WhenAny(sent.Task, Task.Delay(5000)) != sent.Task) throw new CheckFailedException($"the tapped page never loaded for the tap on {key}");
+        await sent.Task;
+    }
+
     // ── Selection ───────────────────────────────────────────────────────────
 
     private static async Task ShellTabTap(FixtureContext c)
@@ -157,7 +196,7 @@ public static partial class Fixtures
 
         // Rapid refused taps: each is reported, and the declared tab is shown again.
         UserTaps(shell, "b");
-        UserTaps(shell, "c");
+        await UserTapsNext(c, shell, "c");
         await c.WaitFor(() => lab.Selected.Count == 3, "both taps to be reported");
         Equal("b,b,c", string.Join(",", lab.Selected), "the reported keys");
         await ShellShows(c, shell, "a", "a0", "rapid refused taps undone");
@@ -166,7 +205,7 @@ public static partial class Fixtures
         // Rapid taps: the restore goes to the latest declaration, here the one the app accepts last.
         lab.Accept = true;
         UserTaps(shell, "b");
-        UserTaps(shell, "c");
+        await UserTapsNext(c, shell, "c");
         await c.WaitFor(() => lab.Tab == "c", "the last tap to be accepted");
         await c.WaitFor(() => shell.ShownKey() == "c" && Platform.IsDisplayed(TopOf(SectionOf(shell, "c"))), "tab c to be displayed");
         await c.Settle(500);

@@ -107,7 +107,15 @@ public static partial class Fixtures
 
     private static async Task Settled(FixtureContext c, NavigationPage page, string titles, string what)
     {
-        await c.WaitFor(() => Titles(page) == titles && Probe(page).Idle && page.CurrentPage.IsLoaded, $"{what} ({titles})", 10_000);
+        try
+        {
+            await c.WaitFor(() => Titles(page) == titles && Probe(page).Idle && page.CurrentPage.IsLoaded, $"{what} ({titles})", 10_000);
+        }
+        catch (CheckFailedException)
+        {
+            Note($"{what}: at the timeout titles {Titles(page)}, idle {Probe(page).Idle}, current '{page.CurrentPage?.Title}' loaded {page.CurrentPage?.IsLoaded}, platform depth {Platform.NavigationDepth(page)?.ToString() ?? "?"}");
+            throw;
+        }
         await c.Settle(300);
         Equal(titles, Titles(page), what);
         if (Platform.NavigationDepth(page) is { } depth) Equal(page.Navigation.NavigationStack.Count, depth, $"platform depth after {what}");

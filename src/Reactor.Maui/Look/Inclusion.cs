@@ -528,8 +528,11 @@ internal sealed class PlatformInclusionPort : IInclusionPort
 
     public void UnwindSemanticDelegate(object native) { }
 
-    // MAUI's own values: Content for in the tree, Raw for out. WinUI has no subtree hide, so ExcludedWithChildren hides the
-    // element itself (MAUI's Windows mapping ignores it altogether); its children keep their own views (spec 908).
+    // MAUI's own values: Content for in the tree, Raw for out. WinUI has no subtree hide (a Raw element's children are lifted
+    // into the nearest included ancestor's view) and MAUI's Windows mapping ignores ExcludedWithChildren, so Reactor's
+    // declared exclusion hides the subtree itself: every descendant goes Raw, descendants added later too (each layout pass
+    // of the excluded element hides what it doesn't yet), and lifting the exclusion restores each descendant's prior local
+    // value where the Raw is still Reactor's (spec 908 WX1).
     public void ApplyDeclared(object native, bool? inTree, bool? excluded)
     {
         if (native is not Microsoft.UI.Xaml.UIElement e) return;
@@ -537,6 +540,68 @@ internal sealed class PlatformInclusionPort : IInclusionPort
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetAccessibilityView(e, Microsoft.UI.Xaml.Automation.Peers.AccessibilityView.Raw);
         else if (inTree == true)
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetAccessibilityView(e, Microsoft.UI.Xaml.Automation.Peers.AccessibilityView.Content);
+        if (excluded == true) ExcludeSubtree(e);
+        else LiftSubtree(e);
+    }
+
+    private sealed class ExcludedSubtree
+    {
+        public EventHandler<object>? OnLayout;
+        public readonly List<(WeakReference<Microsoft.UI.Xaml.UIElement> Element, object Prior)> Hidden = [];
+    }
+
+    private static readonly ConditionalWeakTable<Microsoft.UI.Xaml.UIElement, ExcludedSubtree> s_excluded = new();
+
+    private static void ExcludeSubtree(Microsoft.UI.Xaml.UIElement root)
+    {
+        if (!s_excluded.TryGetValue(root, out var subtree))
+        {
+            subtree = new ExcludedSubtree();
+            s_excluded.AddOrUpdate(root, subtree);
+            if (root is Microsoft.UI.Xaml.FrameworkElement fe)
+            {
+                var weakRoot = new WeakReference<Microsoft.UI.Xaml.UIElement>(root);
+                subtree.OnLayout = (_, _) =>
+                {
+                    if (weakRoot.TryGetTarget(out var r) && s_excluded.TryGetValue(r, out var current) && ReferenceEquals(current, subtree))
+                        HideDescendants(r, subtree);
+                };
+                fe.LayoutUpdated += subtree.OnLayout;
+            }
+        }
+        HideDescendants(root, subtree);
+    }
+
+    private static void HideDescendants(Microsoft.UI.Xaml.UIElement root, ExcludedSubtree subtree)
+    {
+        var pending = new Stack<Microsoft.UI.Xaml.DependencyObject>();
+        for (var i = 0; i < Microsoft.UI.Xaml.Media.VisualTreeHelper.GetChildrenCount(root); i++) pending.Push(Microsoft.UI.Xaml.Media.VisualTreeHelper.GetChild(root, i));
+        while (pending.Count > 0)
+        {
+            var node = pending.Pop();
+            if (node is Microsoft.UI.Xaml.UIElement d
+                && Microsoft.UI.Xaml.Automation.AutomationProperties.GetAccessibilityView(d) != Microsoft.UI.Xaml.Automation.Peers.AccessibilityView.Raw)
+            {
+                subtree.Hidden.Add((new WeakReference<Microsoft.UI.Xaml.UIElement>(d), d.ReadLocalValue(ViewProperty)));
+                Microsoft.UI.Xaml.Automation.AutomationProperties.SetAccessibilityView(d, Microsoft.UI.Xaml.Automation.Peers.AccessibilityView.Raw);
+            }
+            for (var i = 0; i < Microsoft.UI.Xaml.Media.VisualTreeHelper.GetChildrenCount(node); i++) pending.Push(Microsoft.UI.Xaml.Media.VisualTreeHelper.GetChild(node, i));
+        }
+    }
+
+    private static void LiftSubtree(Microsoft.UI.Xaml.UIElement root)
+    {
+        if (!s_excluded.TryGetValue(root, out var subtree)) return;
+        s_excluded.Remove(root);
+        if (subtree.OnLayout is { } onLayout && root is Microsoft.UI.Xaml.FrameworkElement fe) fe.LayoutUpdated -= onLayout;
+        foreach (var (weak, prior) in subtree.Hidden)
+        {
+            // Only a Raw still Reactor's: a later local write (the descendant's own declaration) is kept.
+            if (!weak.TryGetTarget(out var d)
+                || Microsoft.UI.Xaml.Automation.AutomationProperties.GetAccessibilityView(d) != Microsoft.UI.Xaml.Automation.Peers.AccessibilityView.Raw) continue;
+            if (prior == Microsoft.UI.Xaml.DependencyProperty.UnsetValue) d.ClearValue(ViewProperty);
+            else d.SetValue(ViewProperty, prior);
+        }
     }
 
     // A ghost leaves the tree for good: its whole subtree goes Raw, since WinUI would otherwise lift its children into the

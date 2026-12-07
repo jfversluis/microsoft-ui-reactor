@@ -188,8 +188,7 @@ public static class A11yPlatform
 #elif ANDROID
         if (Outer(root) is Android.Views.View v) WalkAndroid(v, result, top: true);
 #elif WINDOWS
-        if (Outer(root) is Microsoft.UI.Xaml.UIElement v && Microsoft.UI.Xaml.Automation.Peers.FrameworkElementAutomationPeer.CreatePeerForElement(v) is { } peer)
-            WalkWindows(peer, result);
+        if (Outer(root) is Microsoft.UI.Xaml.UIElement v) WalkWindowsVisual(v, result);
 #endif
         return result;
     }
@@ -197,6 +196,23 @@ public static class A11yPlatform
 #if WINDOWS
     // UI Automation's content view, as a screen reader walks it: a content element is read (its name), and its children
     // are walked too only when it has no name of its own (a named container is one stop).
+    // A panel has no peer of its own (CreatePeerForElement returns null): its visual children are walked, each element with
+    // a peer contributing its peer subtree, as UI Automation builds its tree.
+    private static void WalkWindowsVisual(Microsoft.UI.Xaml.DependencyObject node, List<string> result)
+    {
+        if (node is Microsoft.UI.Xaml.UIElement element)
+        {
+            if (element.Visibility != Microsoft.UI.Xaml.Visibility.Visible) return;
+            if (Microsoft.UI.Xaml.Automation.Peers.FrameworkElementAutomationPeer.CreatePeerForElement(element) is { } peer)
+            {
+                WalkWindows(peer, result);
+                return;
+            }
+        }
+        for (var i = 0; i < Microsoft.UI.Xaml.Media.VisualTreeHelper.GetChildrenCount(node); i++)
+            WalkWindowsVisual(Microsoft.UI.Xaml.Media.VisualTreeHelper.GetChild(node, i), result);
+    }
+
     private static void WalkWindows(Microsoft.UI.Xaml.Automation.Peers.AutomationPeer peer, List<string> result)
     {
         if (peer.IsOffscreen()) return;

@@ -149,6 +149,11 @@ public sealed class DirectEntry : DirectControl, IEntry
             if (_text == value) return;
             _text = value;
             OnTextChanged?.Invoke(value);
+            // Spec 908 WE2: MAUI truncates a reported text to MaxLength (ITextInputExtensions.UpdateText) and a Controls
+            // entry then maps the truncated text back to the platform; the platform's text is mapped here the same way,
+            // so a longer text written before the report (Windows reports a turn later, B3) shows as MAUI's entry shows it.
+            // Only a text at the limit can be a truncation; mapping an equal text is a no-op in MAUI's mappers.
+            if (_maxLength >= 0 && value.Length == _maxLength) Remap(nameof(ITextInput.Text));
         }
     }
 

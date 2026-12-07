@@ -26,6 +26,21 @@ public static class RefPlatform
     }
 #endif
 
+    /// <summary>What has platform focus in the view's window (for failure notes).</summary>
+    public static string FocusedDescription(IView view) => Native(view) switch
+    {
+#if WINDOWS
+        Microsoft.UI.Xaml.UIElement { XamlRoot: { } root } => Microsoft.UI.Xaml.Input.FocusManager.GetFocusedElement(root) switch
+        {
+            Microsoft.UI.Xaml.FrameworkElement fe => $"{fe.GetType().Name} '{fe.Name}' ({(fe as Microsoft.UI.Xaml.Controls.Control)?.FocusState})",
+            { } other => other.GetType().Name,
+            null => "nothing",
+        },
+#endif
+        { } native => native.GetType().Name,
+        null => "no native",
+    };
+
     public static bool IsFocused(IView view) => Native(view) switch
     {
 #if IOS || MACCATALYST

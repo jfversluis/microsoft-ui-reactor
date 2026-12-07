@@ -141,6 +141,9 @@ public static class Platform
             case Microsoft.UI.Xaml.FrameworkElement native when native.XamlRoot?.Content is { } content:
                 var bounds = native.TransformToVisual(content).TransformBounds(new global::Windows.Foundation.Rect(0, 0, native.ActualWidth, native.ActualHeight));
                 return new Rect(bounds.X, bounds.Y, bounds.Width, bounds.Height);
+            // Not in a window yet (its first load hasn't run): nothing laid out, as a detached view reads elsewhere.
+            case Microsoft.UI.Xaml.FrameworkElement:
+                return Rect.Zero;
 #endif
             default:
                 throw new CheckFailedException($"{view.GetType().Name} has no platform view");

@@ -130,6 +130,27 @@ public sealed class Snapshot
             bytes[i * 4 + 3] = (byte)a;
         }
         return new Snapshot(bytes, width, height, "View.Draw into an ARGB_8888 bitmap");
+#elif WINDOWS
+        // Synchronous readers (the ink side of a text) read the desktop's composed pixels over the element: GDI from the
+        // screen, the window in front. The asynchronous captures are CaptureAsync and CaptureScreenAsync.
+        if (native is not Microsoft.UI.Xaml.FrameworkElement { XamlRoot: { } root } element) throw new CheckFailedException($"{view.GetType().Name} isn't in a window");
+        var hwnd = WinInput.WindowOf(element);
+        if (WinNative.GetForegroundWindow() != hwnd) WinNative.SetForegroundWindow(hwnd);
+        var scale = root.RasterizationScale;
+        var bounds = element.TransformToVisual(null).TransformBounds(new global::Windows.Foundation.Rect(0, 0, element.ActualWidth, element.ActualHeight));
+        var origin = new WinNative.POINT { X = (int)Math.Round(bounds.X * scale), Y = (int)Math.Round(bounds.Y * scale) };
+        WinNative.ClientToScreen(hwnd, ref origin);
+        int width = Math.Max(1, (int)Math.Round(bounds.Width * scale)), height = Math.Max(1, (int)Math.Round(bounds.Height * scale));
+        var bgra = WinNative.CaptureScreen(origin.X, origin.Y, width, height);
+        var bytes = new byte[width * height * 4];
+        for (var i = 0; i < width * height; i++)
+        {
+            bytes[i * 4] = bgra[i * 4 + 2];
+            bytes[i * 4 + 1] = bgra[i * 4 + 1];
+            bytes[i * 4 + 2] = bgra[i * 4];
+            bytes[i * 4 + 3] = 255;
+        }
+        return new Snapshot(bytes, width, height, $"the screen over the element (GDI, {width}x{height} px)");
 #else
         throw new SkipException("no pixel capture on this platform");
 #endif

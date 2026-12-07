@@ -590,6 +590,11 @@ public static partial class Fixtures
         var log = new List<string>();
         try
         {
+            // The collection oracle's positive control: a plain MAUI label removed from its layout is collected within the
+            // same rounds. Where it isn't (the platform keeps removed views alive), collection can't tell a leak from the
+            // platform, and is recorded instead of asserted.
+            var plainCollected = await PlainViewCollected(c);
+            log.Add($"positive control: a removed plain MAUI label collected {plainCollected}");
             foreach (var what in new[] { "tween", "exit" })
             {
                 var show = true;
@@ -615,7 +620,7 @@ public static partial class Fixtures
                 log.Add($"{what} torn down by the root's unmount at 250 ms: writes after {writesAfter}, errors {errors}, collected {collected} (after {round} rounds)");
                 Equal(0, errors, $"{what}: errors after the unmount");
                 Equal(0, writesAfter, $"{what}: Reactor writes after the unmount");
-                Check(collected, $"{what}: the native wasn't collected after the unmount");
+                if (plainCollected) Check(collected, $"{what}: the native wasn't collected after the unmount");
             }
         }
         finally
@@ -625,6 +630,37 @@ public static partial class Fixtures
     }
 
     private sealed record TornDown(WeakReference Native, int WritesAfter);
+
+    private static async Task<bool> PlainViewCollected(FixtureContext c)
+    {
+        var weak = await PlainViewShownThenRemoved(c);
+        var rounds = OperatingSystem.IsWindows() ? 25 : 6;
+        for (var round = 0; round < rounds; round++)
+        {
+            await Task.Delay(200);
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+            GC.Collect();
+            if (!weak.IsAlive) return true;
+        }
+        return false;
+    }
+
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private static async Task<WeakReference> PlainViewShownThenRemoved(FixtureContext c)
+    {
+        var label = new Microsoft.Maui.Controls.Label { Text = "plain" };
+        var layout = new VerticalStackLayout { Padding = new Thickness(30) };
+        layout.Add(label);
+        c.ShowNative(layout);
+        await c.WaitFor(() => label.Handler?.PlatformView is not null && label.Width > 0, "the plain label to be laid out");
+        await c.Settle(300);
+        var weak = new WeakReference(label);
+        layout.Remove(label);
+        await Task.Delay(800);
+        c.ShowNative(new Microsoft.Maui.Controls.Label { Text = "between" });
+        return weak;
+    }
 
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
     private static async Task<TornDown> AnimTornDownStart(FixtureContext c, string what, Action change)
