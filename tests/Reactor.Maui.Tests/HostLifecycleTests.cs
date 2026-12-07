@@ -499,9 +499,14 @@ public sealed class HostLifecycleTests : IDisposable
         ReactorServices.Default = new ServiceScope(TestServices.Empty, "default");
         var view = new ReactorView(Component<HostProbe, HostProbeProps>(new(log, "a")));
         Assert.Equal(["render a props a"], log);
-        var window = new Window(new ContentPage { Content = view }) { Parent = DialogTests.App };
+        // The window has its services before the view joins it, so the join could switch scopes.
+        var page = new ContentPage();
+        var window = new Window(page) { Parent = DialogTests.App };
         window.Handler = new ServicesHandler(new TestServices());
+        Assert.NotNull(WindowScopes.Of(window));
+        page.Content = view;
         Connect(view);
+        Assert.Same(window, view.Window);
         Assert.DoesNotContain("cleanup", log); // re-rendered for its window, never remounted
         Assert.Same(ReactorServices.Default, view.Scope);
 

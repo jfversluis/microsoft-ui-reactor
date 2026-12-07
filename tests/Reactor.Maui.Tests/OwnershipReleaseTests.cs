@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using Microsoft.Maui;
 using Microsoft.Maui.Controls;
 using Microsoft.Maui.Graphics;
@@ -12,6 +13,11 @@ public sealed record CachedViewElement(View View) : ViewElement;
 
 internal sealed class CachedViewHandler : Microsoft.UI.Reactor.Hosting.IElementHandler<CachedViewElement, View>
 {
+    /// <summary>The handler's own unmounts, by view (a descriptor's WithUnmount stands here).</summary>
+    public static readonly System.Runtime.CompilerServices.ConditionalWeakTable<View, StrongBox<int>> Unmounts = new();
+
+    public void Unmount(View control) => Unmounts.GetOrCreateValue(control).Value++;
+
     public View Mount(HandlerContext<CachedViewElement> context, CachedViewElement element) => element.View;
     public void Update(HandlerContext<CachedViewElement> context, CachedViewElement oldElement, CachedViewElement newElement, View control) { }
     public bool CanUpdate(CachedViewElement oldElement, CachedViewElement newElement) => ReferenceEquals(oldElement.View, newElement.View);
@@ -96,6 +102,24 @@ public class OwnershipReleaseTests
             actions.Clear();
             return action;
         }
+    }
+}
+
+public class MovedAwayUnmountTests
+{
+    [Fact]
+    public void H3_AMovedAwayNode_RunsNoHandlerUnmount_ARemovalForGoodRunsOne()
+    {
+        var label = new Label();
+        var registry = MauiHandlers.CreateRegistry().Register(new CachedViewHandler());
+        var host = new TestHost(registry);
+        // The new parent is reconciled first: the old node is live when the view moves, and becomes moved-away.
+        Element Tree(int at) => VStack(VStack(at == 1 ? new CachedViewElement(label) : null), VStack(at == 0 ? new CachedViewElement(label) : null));
+        host.Render(Tree(0));
+        host.Render(Tree(1));
+        Assert.Equal(0, CachedViewHandler.Unmounts.GetOrCreateValue(label).Value);
+        host.Render(Tree(-1)); // the positive control
+        Assert.Equal(1, CachedViewHandler.Unmounts.GetOrCreateValue(label).Value);
     }
 }
 

@@ -445,6 +445,26 @@ public sealed class XamlHostTests : IDisposable
     }
 
     [Fact]
+    public void H6_ARetainedViewMovedBetweenHostsInOnePass_TakesTheNewNodesTapAndMenu_AndTheOldMenuIsRetired()
+    {
+        var view = new MauiLabel();
+        var log = new List<string>();
+        Element Hosted(string tag) => XamlHost(view).OnTap(() => log.Add($"{tag} tap")).WithContextFlyout(MenuItems(MenuItem(tag, () => log.Add($"{tag} menu"))));
+        // The new host is reconciled first, so the old node is live when the view moves (no Leave in between).
+        Element Tree(bool moved) => VStack(VStack(moved ? Hosted("new") : null), VStack(moved ? null : Hosted("old")));
+        var host = Host().Render(Tree(false));
+        var oldMenu = Desktop.StateOf(view)!.Menu!;
+
+        host.Render(Tree(true));
+        Assert.Contains(oldMenu, _port.MenusRetired);
+        var menu = Desktop.StateOf(view)!.Menu!;
+        Assert.NotSame(oldMenu, menu);
+        Assert.Equal("new", menu.Present()!.Groups.SelectMany(g => g).Single().Title);
+        Assert.Single(view.GestureRecognizers.OfType<TapGestureRecognizer>()).SendTapped(view);
+        Assert.Equal(["new tap"], log);
+    }
+
+    [Fact]
     public void OM1_ARetiredCell_RunsOnUnmountOnce()
     {
         var unmounts = 0;

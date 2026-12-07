@@ -152,8 +152,10 @@ public class BridgedReleaseTests
         handler.SetVirtualView(direct);
         if (scenario == "manual") HandlerProperties.SetDisconnectPolicy(pushed, HandlerDisconnectPolicy.Manual);
 
-        host.Render(Stack(false, scenario == "remounted"));
+        host.Render(Stack(false, false));
         Assert.Equal(0, handler.Disconnects);
+        // Mounted again in a later pass, while the popped page still animates out (its release is pending).
+        if (scenario == "remounted") host.Render(Stack(false, true));
         pushed.DisconnectHandlers();
         Assert.Equal(scenario == "control" ? 1 : 0, handler.Disconnects);
         if (scenario == "remounted") Assert.NotNull(direct.MountOwner);
