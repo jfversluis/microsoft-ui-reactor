@@ -223,8 +223,9 @@ sealed class Search : Component
   `IEntry`) keeps the direct view, which can still be focused. A ref of the wrong type for its element
   is an error that names both types. A component can't take `.Ref` itself; pass the ref as a prop to
   the view it means. To make a ref outside a render (a test, a field), use `TypedElementRef.Create<T>()`.
-- **A ref holds its view.** One kept outside its tree keeps the view alive until the tree unmounts;
-  call `ReactorPage.Unmount()` for a page you discard.
+- **A ref holds its view.** One kept outside its tree keeps the view alive until the tree unmounts.
+  A page MAUI pops or replaces unmounts on its own; call `ReactorPage.Unmount()` only for a page you discard
+  without MAUI disconnecting it (one never shown, or one with `HandlerDisconnectPolicy.Manual`).
 - **The UI thread.** Read `Current` and call the view on the UI thread.
 - **Focus when a view appears.** Android can't focus a view in the first effect of a newly shown
   tree. `UseElementFocus()` returns a ref and a `RequestFocus` that focuses as soon as the view is on

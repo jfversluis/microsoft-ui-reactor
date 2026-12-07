@@ -34,6 +34,7 @@ internal static class InteropBench
         var measured = BenchTiming.Iterations("REACTOR_BENCH_MEASURED", 9);
         emit($"REACTOR_BENCH_ENV {JsonSerializer.Serialize(new Dictionary<string, object> { ["mode"] = "interop", ["platform"] = DeviceInfo.Platform.ToString(), ["model"] = DeviceInfo.Model, ["version"] = DeviceInfo.VersionString })}");
         var failures = new List<string>();
+        var failed = new List<string>();
 
         // ── 200 rows: XamlHost against Reactor's Label ──────────────────────
         static Element Tree(string arm, int generation) => VStack([.. Enumerable.Range(0, Rows).Select(i =>
@@ -57,18 +58,17 @@ internal static class InteropBench
                 await BenchTiming.Quiesce();
                 var (ms, bytes) = Measure(() => root.Render(Tree(arm, 0)));
                 await Task.Delay(50);
-                Verify(holder, 0, arm, "mount", failures);
-                if (iteration >= warmup) mount[arm].Add((ms, bytes));
+                // A sample counts only if both sides showed what they were given (premise 7); a discarded one fails the run.
+                if (Verify(holder, 0, arm, "mount", failures) && iteration >= warmup) mount[arm].Add((ms, bytes));
                 await BenchTiming.Quiesce();
                 (ms, bytes) = Measure(() => root.Render(Tree(arm, 1)));
                 await Task.Delay(50);
-                Verify(holder, 1, arm, "update", failures);
-                if (iteration >= warmup) update[arm].Add((ms, bytes));
+                if (Verify(holder, 1, arm, "update", failures) && iteration >= warmup) update[arm].Add((ms, bytes));
                 root.Unmount();
             }
         }
-        emit(Line("rows", "mount", Compare(mount, 1.25)));
-        emit(Line("rows", "update-all", Compare(update, 1.25)));
+        Result("rows", "mount", Compare(mount, 1.25, out var pass), pass);
+        Result("rows", "update-all", Compare(update, 1.25, out pass), pass);
 
         // ── UseService in 200 components ────────────────────────────────────
         {
@@ -86,7 +86,9 @@ internal static class InteropBench
             Element Services(int generation) => ReactorServices.Scope.Provide(scope,
                 VStack([.. Enumerable.Range(0, Rows).Select(i => Component<ServiceCounter, int>(generation).WithKey($"{i}"))]));
             for (var generation = 0; generation < 10; generation++) root.Render(Services(generation));
-            emit(Line("services", "hook-bytes", new
+            var hookPass = ServiceCounter.HookBytes == 0 && services.Resolutions == Rows && ServiceCounter.Renders == Rows * 10
+                && ServiceCounter.Measured == Rows * 9 && ServiceCounter.ControlBytes >= ServiceCounter.Measured * 16L;
+            Result("services", "hook-bytes", new
             {
                 renders = ServiceCounter.Renders,
                 measured = ServiceCounter.Measured,
@@ -94,14 +96,16 @@ internal static class InteropBench
                 useStateBytesAfterFirst = ServiceCounter.StateBytes,
                 controlBytesPerRender = ServiceCounter.Measured == 0 ? 0 : ServiceCounter.ControlBytes / ServiceCounter.Measured,
                 resolutions = services.Resolutions,
-                pass = ServiceCounter.HookBytes == 0 && services.Resolutions == Rows && ServiceCounter.Renders == Rows * 10
-                    && ServiceCounter.Measured == Rows * 9 && ServiceCounter.ControlBytes >= ServiceCounter.Measured * 16L,
-            }));
+                pass = hookPass,
+            }, hookPass);
             root.Unmount();
         }
 
         // ── ReactorView against ReactorPage ─────────────────────────────────
+        // HostsPerSample mounts per sample, so one sample is tens of milliseconds and the 1.10 bound is above the timer's
+        // and the scheduler's noise (a single ~3 ms mount missed it by chance, PR #28's review).
         {
+            const int HostsPerSample = 10;
             var services = new BenchServices();
             static Element Labels(string arm) => VStack([.. Enumerable.Range(0, Rows).Select(i => Label($"{arm} {i}").WithKey($"{i}"))]);
             var hosts = new Dictionary<string, List<(double Ms, long Bytes)>> { ["view"] = [], ["page"] = [] };
@@ -111,28 +115,44 @@ internal static class InteropBench
                 foreach (var arm in Rotate(["view", "page"], iteration))
                 {
                     await BenchTiming.Quiesce();
-                    View? content = null;
+                    var contents = new View[HostsPerSample];
                     var (ms, bytes) = Measure(() =>
                     {
-                        content = arm == "view"
-                            ? new ReactorView(Labels(arm), services: services)
-                            : (View?)new ReactorPage(Labels(arm), services: services).Content;
+                        for (var n = 0; n < HostsPerSample; n++)
+                            contents[n] = arm == "view"
+                                ? new ReactorView(Labels(arm), services: services)
+                                : new ReactorPage(Labels(arm), services: services).Content;
                     });
-                    if (iteration >= warmup) hosts[arm].Add((ms, bytes));
                     // Verified once laid out: the page's content (not the page) goes in the window, as the view does.
-                    if (arm == "page" && content is not null && content.Parent is ContentPage owner) owner.Content = null;
+                    var shown = new VerticalStackLayout();
+                    foreach (var content in contents)
+                    {
+                        if (arm == "page" && content.Parent is ContentPage owner) owner.Content = null;
+                        shown.Add(content);
+                    }
                     host.Clear();
-                    host.Add(content!);
-                    await Task.Delay(80);
-                    var stack = arm == "view" ? ((ReactorView)content!).Content : content;
-                    VerifyTexts(stack, i => $"{arm} {i}", arm, "host mount", failures);
+                    host.Add(new ScrollView { Content = shown });
+                    await Task.Delay(120);
+                    var verified = true;
+                    foreach (var content in contents)
+                        verified &= VerifyTexts(arm == "view" ? ((ReactorView)content).Content : content, i => $"{arm} {i}", arm, "host mount", failures);
+                    if (verified && iteration >= warmup) hosts[arm].Add((ms / HostsPerSample, bytes / HostsPerSample));
+                    host.Clear();
                 }
             }
-            emit(Line("hosts", "mount", Compare(new() { ["xamlhost"] = hosts["view"], ["label"] = hosts["page"] }, 1.10)));
+            Result("hosts", "mount", Compare(new() { ["xamlhost"] = hosts["view"], ["label"] = hosts["page"] }, 1.10, out var hostsPass), hostsPass);
         }
 
-        emit(Line("verify", "texts", new { failures = failures.Count, first = failures.Take(5).ToArray(), pass = failures.Count == 0 }));
+        Result("verify", "texts", new { failures = failures.Count, first = failures.Take(5).ToArray(), pass = failures.Count == 0 }, failures.Count == 0);
+        // run.sh exits non-zero on an error line: any premise that failed fails the run.
+        if (failed.Count > 0) emit($"REACTOR_BENCH_ERROR interop premises failed: {string.Join(", ", failed)}");
         emit("REACTOR_BENCH_DONE");
+
+        void Result(string leg, string key, object summary, bool passed)
+        {
+            emit(Line(leg, key, summary));
+            if (!passed) failed.Add($"{leg}/{key}");
+        }
     }
 
     private static (double Ms, long Bytes) Measure(Action work)
@@ -144,28 +164,31 @@ internal static class InteropBench
         return (clock.Elapsed.TotalMilliseconds, GC.GetAllocatedBytesForCurrentThread() - before);
     }
 
-    private static object Compare(Dictionary<string, List<(double Ms, long Bytes)>> samples, double bound)
+    private static object Compare(Dictionary<string, List<(double Ms, long Bytes)>> samples, double bound, out bool pass)
     {
         var candidateMs = Median(samples["xamlhost"].Select(s => s.Ms));
         var baselineMs = Median(samples["label"].Select(s => s.Ms));
+        // Every measured iteration verified on both sides, or the comparison is not a measurement.
+        pass = samples["xamlhost"].Count > 0 && samples["xamlhost"].Count == samples["label"].Count && candidateMs <= baselineMs * bound;
         return new
         {
             candidateMs, baselineMs, ratio = candidateMs / baselineMs, bound,
+            samples = samples["xamlhost"].Count,
             candidateBytes = Median(samples["xamlhost"].Select(s => (double)s.Bytes)),
             baselineBytes = Median(samples["label"].Select(s => (double)s.Bytes)),
-            pass = candidateMs <= baselineMs * bound,
+            pass,
         };
     }
 
-    private static void Verify(ContentView holder, int generation, string arm, string phase, List<string> failures) =>
+    private static bool Verify(ContentView holder, int generation, string arm, string phase, List<string> failures) =>
         VerifyTexts(holder.Content, i => $"row {i} g{generation}", arm, phase, failures);
 
-    private static void VerifyTexts(object? stack, Func<int, string> expected, string arm, string phase, List<string> failures)
+    private static bool VerifyTexts(object? stack, Func<int, string> expected, string arm, string phase, List<string> failures)
     {
         if (stack is not Layout layout || layout.Count != Rows)
         {
             failures.Add($"{arm} {phase}: {Rows} rows expected, found {(stack as Layout)?.Count.ToString() ?? stack?.GetType().Name ?? "null"}");
-            return;
+            return false;
         }
         for (var i = 0; i < Rows; i++)
         {
@@ -173,9 +196,10 @@ internal static class InteropBench
             if (text != expected(i))
             {
                 failures.Add($"{arm} {phase}: row {i} shows '{text}', expected '{expected(i)}'");
-                return;
+                return false;
             }
         }
+        return true;
     }
 
     private static string? PlatformText(IView view) => view.Handler?.PlatformView switch
