@@ -4,10 +4,11 @@ Runs the Reactor MAUI device tests on Windows (WinUI-backed MAUI) and exits non-
 
 .DESCRIPTION
 The Windows counterpart of run.sh (spec 908, phase 4g). The app is unpackaged (WindowsPackageType None), so it
-starts as a plain process. Its TAP report reaches this script two ways: the app's stdout, redirected to
-artifacts/device-tests/windows.log, and REACTOR_DEVICE_TEST_TAP_FILE, which the runner appends each line to
-as it is emitted, so a crash keeps the report so far. The TAP lines are written to
-artifacts/device-tests/windows.tap.
+starts as a plain process. Its report reaches this script two ways: the app's stdout, redirected to
+artifacts/device-tests/windows.<segment>.log, and REACTOR_DEVICE_TEST_TAP_FILE, which the runner appends each
+TAP line to as it is emitted. A crash (a stowed WinRT exception ends the process) is reported against the fixture
+REACTOR_DEVICE_TEST_CURRENT_FILE names, and the app is started again at the next one (REACTOR_DEVICE_TEST_FROM),
+so one crash doesn't hide the rest of the suite. The merged report is artifacts/device-tests/windows.tap.
 
 A WinUI window needs an interactive desktop. Run from a user's session, the app starts here. Run from session 0
 (a Dev Box task or a service, running as SYSTEM), the script hands the launch to a scheduled task that runs as
@@ -26,6 +27,8 @@ param(
     [int]$TimeoutSeconds = $(if ($env:REACTOR_DEVICE_TEST_TIMEOUT) { [int]$env:REACTOR_DEVICE_TEST_TIMEOUT } else { 2700 }),
     [switch]$NoBuild,
     [string]$Configuration = 'Debug',
+    # A crash is reported against the fixture that was running and the app restarted after it, this many times.
+    [int]$MaxCrashes = 25,
     # Internal: the scheduled task's half, which only launches the app and waits for it.
     [string]$LaunchOnly
 )
@@ -46,6 +49,8 @@ if ($LaunchOnly) {
     $state = Get-Content $LaunchOnly -Raw | ConvertFrom-Json
     $env:REACTOR_DEVICE_TEST_FILTER = $state.Filter
     $env:REACTOR_DEVICE_TEST_TAP_FILE = $state.TapStream
+    $env:REACTOR_DEVICE_TEST_FROM = "$($state.From)"
+    $env:REACTOR_DEVICE_TEST_CURRENT_FILE = $state.Current
     $p = Start-Process -FilePath $state.App -PassThru -RedirectStandardOutput $state.Log -RedirectStandardError $state.ErrorLog
     # Holding the handle keeps the exit code readable after the process ends.
     $null = $p.Handle
@@ -69,63 +74,92 @@ if (-not $NoBuild) {
 $app = Find-App
 if (-not $app) { throw "No Reactor.Maui.DeviceTests.exe under bin\$Configuration\$tfm; build first." }
 
-$log = Join-Path $out 'windows.log'
-$errorLog = Join-Path $out 'windows.stderr.log'
-$tapStream = Join-Path $out 'windows.stream.tap'
 $tap = Join-Path $out 'windows.tap'
-$exitFile = Join-Path $out 'windows.exit'
-$pidFile = Join-Path $out 'windows.pid'
-# A stale report must not count.
-Remove-Item $log, $errorLog, $tapStream, $tap, $exitFile, $pidFile -Force -ErrorAction SilentlyContinue
+Remove-Item (Join-Path $out 'windows*') -Force -ErrorAction SilentlyContinue
 
-$state = [ordered]@{
-    App = $app; Filter = $Filter; TapStream = $tapStream; Log = $log; ErrorLog = $errorLog
-    Exit = $exitFile; Pid = $pidFile; TimeoutSeconds = $TimeoutSeconds
-}
-$statePath = Join-Path $out 'windows.launch.json'
-$state | ConvertTo-Json | Set-Content -Path $statePath
-
-$session = (Get-Process -Id $PID).SessionId
-if ($session -ne 0) {
-    & $PSCommandPath -LaunchOnly $statePath
-}
-else {
-    # Session 0 has no desktop: launch through a scheduled task in the logged-on user's session.
-    $owner = Get-Process explorer -IncludeUserName -ErrorAction SilentlyContinue | Select-Object -First 1
-    if (-not $owner) { throw 'No user is logged on (no explorer.exe): a WinUI window has no desktop to run in. Sign in once (RDP) and run again.' }
-    # The user writes the reports; the folder may have been created by SYSTEM.
-    & icacls $out /grant "$($owner.UserName):(OI)(CI)M" | Out-Null
-    $taskName = 'ReactorMauiDeviceTests'
-    Unregister-ScheduledTask -TaskName $taskName -Confirm:$false -ErrorAction SilentlyContinue
-    $action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument "-NoProfile -ExecutionPolicy Bypass -File `"$PSCommandPath`" -LaunchOnly `"$statePath`""
-    $principal = New-ScheduledTaskPrincipal -UserId $owner.UserName -LogonType Interactive -RunLevel Limited
-    $settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -Seconds ($TimeoutSeconds + 300)) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
-    Register-ScheduledTask -TaskName $taskName -Action $action -Principal $principal -Settings $settings -Force | Out-Null
-    try {
-        Start-ScheduledTask -TaskName $taskName
-        $deadline = (Get-Date).AddSeconds($TimeoutSeconds + 120)
-        while (-not (Test-Path $exitFile)) {
-            if ((Get-Date) -gt $deadline) { Write-Warning 'The launch task never reported an exit.'; break }
-            Start-Sleep -Seconds 2
+# Launches the app once, from fixture $From on, and waits for it; returns its exit code ('timeout' or 'none').
+function Invoke-Segment([int]$From, [int]$Segment, [int]$Seconds) {
+    $state = [ordered]@{
+        App = $app; Filter = $Filter; From = $From; TimeoutSeconds = $Seconds
+        TapStream = (Join-Path $out "windows.$Segment.stream.tap"); Current = (Join-Path $out "windows.$Segment.current")
+        Log = (Join-Path $out "windows.$Segment.log"); ErrorLog = (Join-Path $out "windows.$Segment.stderr.log")
+        Exit = (Join-Path $out "windows.$Segment.exit"); Pid = (Join-Path $out "windows.$Segment.pid")
+    }
+    $statePath = Join-Path $out "windows.$Segment.launch.json"
+    $state | ConvertTo-Json | Set-Content -Path $statePath
+    if ((Get-Process -Id $PID).SessionId -ne 0) {
+        & $PSCommandPath -LaunchOnly $statePath
+    }
+    else {
+        # Session 0 has no desktop: launch through a scheduled task in the logged-on user's session.
+        $owner = Get-Process explorer -IncludeUserName -ErrorAction SilentlyContinue | Select-Object -First 1
+        if (-not $owner) { throw 'No user is logged on (no explorer.exe): a WinUI window has no desktop to run in. Sign in once (RDP) and run again.' }
+        # The user writes the reports; the folder may have been created by SYSTEM.
+        & icacls $out /grant "$($owner.UserName):(OI)(CI)M" | Out-Null
+        $taskName = 'ReactorMauiDeviceTests'
+        Unregister-ScheduledTask -TaskName $taskName -Confirm:$false -ErrorAction SilentlyContinue
+        $action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument "-NoProfile -ExecutionPolicy Bypass -File `"$PSCommandPath`" -LaunchOnly `"$statePath`""
+        $principal = New-ScheduledTaskPrincipal -UserId $owner.UserName -LogonType Interactive -RunLevel Limited
+        $settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -Seconds ($Seconds + 300)) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
+        Register-ScheduledTask -TaskName $taskName -Action $action -Principal $principal -Settings $settings -Force | Out-Null
+        try {
+            Start-ScheduledTask -TaskName $taskName
+            $deadline = (Get-Date).AddSeconds($Seconds + 120)
+            while (-not (Test-Path $state.Exit)) {
+                if ((Get-Date) -gt $deadline) { Write-Warning 'The launch task never reported an exit.'; break }
+                Start-Sleep -Seconds 2
+            }
+        }
+        finally {
+            if (Test-Path $state.Pid) { Stop-Process -Id ([int](Get-Content $state.Pid)) -Force -ErrorAction SilentlyContinue }
+            Unregister-ScheduledTask -TaskName $taskName -Confirm:$false -ErrorAction SilentlyContinue
         }
     }
-    finally {
-        if (Test-Path $pidFile) { Stop-Process -Id ([int](Get-Content $pidFile)) -Force -ErrorAction SilentlyContinue }
-        Unregister-ScheduledTask -TaskName $taskName -Confirm:$false -ErrorAction SilentlyContinue
-    }
+    if (Test-Path $state.Exit) { "$(Get-Content $state.Exit -Raw)".Trim() } else { 'none' }
 }
 
-# The TAP lines: the streamed file when the app wrote one, else the console log.
-$source = if (Test-Path $tapStream) { $tapStream } else { $log }
-$lines = if (Test-Path $source) { Get-Content $source } else { @() }
-$lines | Where-Object { $_ -match '^((not )?ok \d+|#|1\.\.\d+)' } | Set-Content -Path $tap
+# A crash ends the app, not the run: the fixture that was running is reported as failed with the exit code,
+# and the app is started again at the next one (at most -MaxCrashes times).
+$tapPattern = '^((not )?ok \d+|#|1\.\.\d+)'
+$merged = [System.Collections.Generic.List[string]]::new()
+$from = 1; $segment = 0; $crashes = 0; $exit = 'none'; $finished = $false
+$runDeadline = (Get-Date).AddSeconds($TimeoutSeconds)
+while ($true) {
+    $remaining = [int]($runDeadline - (Get-Date)).TotalSeconds
+    if ($remaining -le 30) { $exit = 'timeout'; break }
+    $exit = Invoke-Segment -From $from -Segment $segment -Seconds $remaining
+    $stream = Join-Path $out "windows.$segment.stream.tap"
+    $lines = @(if (Test-Path $stream) { Get-Content $stream } else { Get-Content (Join-Path $out "windows.$segment.log") -ErrorAction SilentlyContinue })
+    foreach ($line in $lines) {
+        if ($line -notmatch $tapPattern) { continue }
+        # One plan and one header; each segment's own summary and done line are recomputed below.
+        if ($segment -gt 0 -and ($line -match '^1\.\.\d+' -or $line -like '# Reactor MAUI device tests on*')) { continue }
+        if ($line -like '# passed *' -or $line.StartsWith($doneMarker)) { continue }
+        $merged.Add($line)
+    }
+    if (@($lines | Where-Object { $_.StartsWith($doneMarker) }).Count -eq 1) { $finished = $true; break }
+    $current = Join-Path $out "windows.$segment.current"
+    if ($exit -eq 'timeout' -or -not (Test-Path $current)) { break }
+    $number, $name = (Get-Content $current -Raw).Trim() -split "`t", 2
+    $code = if ($exit -match '^-?\d+$') { '0x{0:X8}' -f [int]$exit } else { $exit }
+    $merged.Add("not ok $number - $name")
+    $merged.Add("#   the app exited ($code) while this fixture ran: a crash; the run resumes at the next fixture")
+    $crashes++
+    if ($crashes -gt $MaxCrashes) { $merged.Add("# run.ps1: more than $MaxCrashes crashes; stopped"); break }
+    $from = [int]$number + 1; $segment++
+}
+
+$passed = @($merged | Where-Object { $_ -match '^ok \d+' -and $_ -notmatch '# SKIP' }).Count
+$skipped = @($merged | Where-Object { $_ -match '^ok \d+ .*# SKIP' }).Count
+$failed = @($merged | Where-Object { $_ -match '^not ok \d+' }).Count
+$merged.Add("# passed $passed, skipped $skipped, failed $failed, crashes $crashes")
+if ($finished) { $merged.Add("$doneMarker exit=$(if ($failed -eq 0) { 0 } else { 1 })") }
+$merged | Set-Content -Path $tap
 Get-Content $tap
-$exit = if (Test-Path $exitFile) { "$(Get-Content $exitFile -Raw)".Trim() } else { 'none' }
-$done = @(Get-Content $tap | Where-Object { $_.StartsWith($doneMarker) })
 if ($exit -eq 'timeout') { Write-Error "Device tests on Windows were stopped after the $TimeoutSeconds s limit (REACTOR_DEVICE_TEST_TIMEOUT), before they finished." -ErrorAction Continue }
-# Exactly one run's report, and it passed.
-if ($done.Count -ne 1 -or $done[0] -ne "$doneMarker exit=0") {
-    Write-Error "Device tests failed or did not finish on Windows (app exit: $exit)." -ErrorAction Continue
+# Exactly one run's report, finished, and it passed.
+if (-not $finished -or $failed -ne 0) {
+    Write-Error "Device tests failed or did not finish on Windows (last app exit: $exit)." -ErrorAction Continue
     exit 1
 }
 exit 0

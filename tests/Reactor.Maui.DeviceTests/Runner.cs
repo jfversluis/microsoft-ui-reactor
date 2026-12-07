@@ -171,9 +171,14 @@ public static class Runner
         Emit($"1..{fixtures.Count}");
         var failures = 0;
         var skips = 0;
-        for (var i = 0; i < fixtures.Count; i++)
+        // Spec 908 (4g): a host that restarts the app after a crash names the fixture to resume at (1-based, same
+        // filter, so the numbers match) and a file that holds the fixture now running, so the crash is attributed.
+        var from = int.TryParse(Environment.GetEnvironmentVariable("REACTOR_DEVICE_TEST_FROM"), out var start) ? start : 1;
+        var current = Environment.GetEnvironmentVariable("REACTOR_DEVICE_TEST_CURRENT_FILE");
+        for (var i = Math.Max(0, from - 1); i < fixtures.Count; i++)
         {
             var fixture = fixtures[i];
+            if (!string.IsNullOrEmpty(current)) File.WriteAllText(current, $"{i + 1}\t{fixture.Name}");
             var context = new FixtureContext(window);
             var clock = Stopwatch.StartNew();
             string? failure = null;
@@ -274,7 +279,7 @@ public static class Runner
 
         // The accessibility runtime's automation switch is a persisted preference (the simulators keep it): put it back.
         A11yPlatform.RestoreAccessibilityRuntime();
-        Emit($"# passed {fixtures.Count - failures - skips}, skipped {skips}, failed {failures}");
+        Emit($"# passed {fixtures.Count - (from - 1) - failures - skips}, skipped {skips}, failed {failures}");
         Emit($"{DoneMarker} exit={(failures == 0 ? 0 : 1)}");
         try
         {
