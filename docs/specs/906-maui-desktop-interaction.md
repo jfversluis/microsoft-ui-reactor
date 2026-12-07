@@ -2659,7 +2659,8 @@ modifier keys (57 → 61); `DirectView` implements MAUI's `IToolTipElement`.
 
 #### 7.11.5 Tests
 
-**Headless** (`tests/Reactor.Maui.Tests`): 2,222 at `77c4575c` → **2,278** (56 new: `DragLiftTests` 9, `DesktopTests`
+**Headless** (`tests/Reactor.Maui.Tests`): 2,222 at `77c4575c` → **2,278** at `4de07b17` → **2,294** after the PR #27
+review (16 new, §7.11.9) (the first 56: `DragLiftTests` 9, `DesktopTests`
 15, `MenuBarTests` 9, `TabOrderTests` 22, `ReadmeDesktopSnippetTests` 1), all passing; the engine tier
 (`tests/Reactor.Maui.Engine.Tests`) 80 → 80. Failing-first: each test was written against its rule, and every mutant
 below was run against the finished tests.
@@ -2842,6 +2843,8 @@ Seven Claude dimensions and a gpt-6.1-sol cross-check. Each finding, its fix and
 | M (tests) | DragLift_Apple trusted I22 | `AskSeam` hooked: every genuine drag asked, a hold without movement never, a drag over a plain area asked by the observer (positive control) | device |
 | M (tests) | DragLiftTests gaps | Asked with a real point (kept, not counted); an unread location (kept, counted once); a repeated menu end decides nothing again | `DL3_AskedWithARealPoint_…` (DL3-o) |
 | M (tests) | Context-menu sub-menus | Sub-menus `File` and `42`, an item inside each performed natively from the presented menu | device |
+| M (found by the device runs) | Android: a search view is focusable itself, so the first device run kept the `SearchView` as the endpoint | The descent also applies to a search view (the H3 row) | `Desktop_TabOrder_Android` (H3-dev) |
+| M (found by the bench) | Apple's hidden-superview walk ran to the window: a Tab's decision 54 µs → 106–165 µs on the Mac | The walk stops at the page's own view: 68 µs | the desktop leg |
 | M (tests) | `TabOrder_Apple`'s removed target and pushed page | **Headless only** (`AMoveWhoseTargetStoppedBeingACandidate_…`, `ASupersededMove_…`): a device fixture can't act between UIKit's ask and the posted move | — |
 | M (tests) | CX3 | Device: a wrapper added live, then the flyout cleared: the interaction leaves the anchor it was added to (CX3-dev); headless: a retired host is collectable (`ARetiredMenuHost_CanBeCollected_…`, GC-b) | device, headless |
 | M (tests) | The menu-bar host | Device: a forced failure leaves the menu bar out and the host back installs it; the selector added once (`MenuBarHost.AddAttempts`) | device |
@@ -2859,7 +2862,36 @@ render either replaces or holds. H2-a (the post without the declaration check) �
 (dropping the held entry, so the post finds none) or holds again (and only another end applies it). GC-a (the state
 kept after a retirement) was an invalid mutant: the state drops the host either way; GC-b replaces it.
 
-**Results:** ⟪PR27⟫
+**Results** (product at `6674cac7`; `9a5d3037` adds only the host driver's port):
+
+- **Headless:** 2,294 passing (2,278 before). Release build of `Reactor.Maui.slnx`: 0 warnings, 0 errors.
+- **Mutants, headless** (`mut-pr27.md`, `mut-pr27b.md`): 21 run; 17 killed (H1-a, H2-b, H2-c, MB4-w, MR-a, IC-a, IC-b,
+  SI-a, RB-a, H4-a, H4-b, HA-a, TS-a, TS-b, CA-a, GC-b, DL3-o); H1-b and H2-a equivalent (above); GC-a invalid
+  (replaced by GC-b); BT-a survived because its branch was dead, and the branch was removed.
+- **Mutants, device** (`dmut-pr-and.md`, `dmut-pr-apple.md`): 3 run, 3 killed. H3-dev (no descendant search: the
+  search bar's endpoint stays the `SearchView`) and H4-dev (links written on an unhosted page) on Android; CX3-dev (the
+  retirement removes the interaction from the current outer native instead of its anchor) on the iPhone. The unmutated
+  Android baseline passed in the same run.
+- **Device, full suites** (373 fixtures each):
+
+  | Platform | Result | Notes |
+  |---|---|---|
+  | Mac Catalyst | 373 ok (49 skip), 0 not ok at `e2ef98ab` | The first run at `0946a09a` had 3 not ok: the CX3 case (a shadow turns a direct label into a Controls view, so the case moved to the Controls registry), `CarouselView_RefScrollTo [direct]` (load; passed on rerun) and `TabOrder_Apple`'s wrapped case (passed 5 of 5 targeted reruns and the next full run; the fixture now logs e3's entry and superviews before the Tabs, so a recurrence shows its state) |
+  | iPad | 373 ok (25 skip), 0 not ok at `6674cac7` | Two earlier runs lost all 31 host-driven fixtures: another device's WebDriverAgent held port 8100 and answered the iPad's session ("Session does not exist"); `REACTOR_WDA_PORT` gives each run its own port |
+  | iPhone | 373 ok (37 skip), 0 not ok at `6674cac7` | |
+  | Android | 372 ok (33 skip), 1 not ok at `e2ef98ab` | `Interaction_Pan_Values [direct]` (4e-1's fixture, untouched code): the loaded emulator coalesced the injected moves into 3 deliveries; it passed on both registries on rerun. The first run's `TabOrder_Android` failure (the search view) is the H3 row above |
+
+- **Desktop bench leg** (at `e2ef98ab`, the Mac's order row at `6674cac7`): menu-bar replacement Mac 3.88 ms against the
+  comparator's 2.97 ms (bound 4.21), Android 2.13 ms against 1.65 ms (bound 2.57), bytes within ×1.25 on both:
+  **pass**; an equal render (now `Same` and `Rebind`) 40 B against the counter's floor of 40 B on both: **pass**;
+  context-menu presentation 3.17 ms against the direct `UIMenu`'s 3.04 ms (bound 4.04): **pass**; keyboard order of
+  200 reversed: Mac 0 writes, recompute 0.73 ms, a Tab's decision 68 µs; Android 200 writes (bound 200), recompute
+  1.43 ms: **pass**.
+- **Shipping gate** (at `9a5d3037`, `REACTOR_SHIP_PUBLISH=1` legs included): pack, headless 9/9, C# Mac 20/20, XAML
+  Mac 12/12, C# iOS 20/20, C# Android 20/20, NativeAOT Mac 18/18, NativeAOT iOS 18/18, trimmed Android 18/18; 0 IL
+  warnings on every published leg. The menu-bar check ran on every C# leg: on Mac and iOS (both NativeAOT legs too)
+  the app delegate responds to `reactorMenuCommand:`, no install failure is reported and an unknown token runs
+  nothing; on Android the declaration is inert and reports no failure.
 
 ## 8. Out of scope
 
