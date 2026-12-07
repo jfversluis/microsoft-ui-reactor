@@ -288,7 +288,7 @@ public static class GridLengths
     }
 
     private static double ParseNumber(string number, string original) =>
-        double.TryParse(number, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var value) && value >= 0
+        double.TryParse(number, global::System.Globalization.NumberStyles.Float, global::System.Globalization.CultureInfo.InvariantCulture, out var value) && value >= 0
             ? value
             : throw new FormatException($"'{original}' is not a grid length. Use Auto, *, 2* or a number.");
 }

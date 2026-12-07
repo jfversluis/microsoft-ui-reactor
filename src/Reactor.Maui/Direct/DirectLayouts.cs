@@ -70,7 +70,7 @@ public abstract class DirectLayout : DirectView, Microsoft.Maui.ILayout, IList<I
     public int Count => _children.Count;
     public bool IsReadOnly => false;
 
-    private protected override IReadOnlyList<IVisualTreeElement> VisualChildren => [.. _children.OfType<IVisualTreeElement>()];
+    private protected override IReadOnlyList<IVisualTreeElement> VisualChildren => (IVisualTreeElement[])[.. _children.OfType<IVisualTreeElement>()];
 
     public void Add(IView item) => Insert(_children.Count, item);
 
@@ -113,7 +113,7 @@ public abstract class DirectLayout : DirectView, Microsoft.Maui.ILayout, IList<I
 
     // A Controls child's Parent is this layout's bridge (styles, resources, enabling); its visual parent, which
     // scrolling to it needs (spec 904 §2.6.1), is recorded here.
-    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<IView, DirectLayout> VisualParents = new();
+    private static readonly global::System.Runtime.CompilerServices.ConditionalWeakTable<IView, DirectLayout> VisualParents = new();
 
     /// <summary>The direct layout a Controls view was attached to, or <see langword="null"/>.</summary>
     internal static DirectLayout? VisualParentOf(IView child) => VisualParents.TryGetValue(child, out var layout) ? layout : null;
@@ -197,13 +197,13 @@ public sealed class DirectGrid : DirectLayout, IGridLayout
         if (_rows != element.Rows)
         {
             _rows = element.Rows;
-            _rowDefinitions = [.. GridLengths.Parse(element.Rows).Select(static l => new Definition(l))];
+            _rowDefinitions = (IGridRowDefinition[])[.. GridLengths.Parse(element.Rows).Select(static l => new Definition(l))];
             changed = true;
         }
         if (_columns != element.Columns)
         {
             _columns = element.Columns;
-            _columnDefinitions = [.. GridLengths.Parse(element.Columns).Select(static l => new Definition(l))];
+            _columnDefinitions = (IGridColumnDefinition[])[.. GridLengths.Parse(element.Columns).Select(static l => new Definition(l))];
             changed = true;
         }
         if (_rowSpacing != element.RowSpacing || _columnSpacing != element.ColumnSpacing)

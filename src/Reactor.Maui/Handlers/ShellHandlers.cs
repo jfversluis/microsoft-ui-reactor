@@ -424,7 +424,7 @@ internal sealed class ReactorShell : Shell, IFlyoutBehaviorObserver
 
         var wanted = new HashSet<T>(desired, ReferenceEqualityComparer.Instance);
         var removing = actual.Where(a => !wanted.Contains(a)).ToList();
-        if (removing.Count > 0 || shell is not null) shell?.ApplySelection(removing.Count == 0 ? null : [.. removing.Cast<object>()]);
+        if (removing.Count > 0 || shell is not null) shell?.ApplySelection(removing.Count == 0 ? null : (object[])[.. removing.Cast<object>()]);
         foreach (var item in removing) actual.Remove(item);
 
         // Sections that just joined the Shell can now be navigated.
@@ -543,7 +543,7 @@ internal sealed class ShellHandler : Reactor.Hosting.IElementHandler<ShellElemen
     private sealed class ShellChildren : ISlottedChildrenStrategy<ShellElement, ReactorShell>
     {
         public IReadOnlyList<Element?> GetChildren(ShellElement element) =>
-            [.. element.Items, element.FlyoutHeader, element.FlyoutFooter, element.FlyoutContent];
+            (Element?[])[.. element.Items, element.FlyoutHeader, element.FlyoutFooter, element.FlyoutContent];
 
         public void SyncSlots(ShellElement element, ReactorShell shell, IReadOnlyList<IReadOnlyList<object>> slots)
         {
@@ -712,7 +712,7 @@ internal sealed class ShellTabHandler : Reactor.Hosting.IElementHandler<ShellTab
     {
         // A single content is told it is a Shell tab's, so a NavigationHost renders the section's stack.
         public IReadOnlyList<Element?> GetChildren(ShellTabElement element) =>
-            element.Contents.Length > 0 ? element.Contents : [Navigation.ShellTabScope.Context.Provide(true, element.Content)];
+            element.Contents.Length > 0 ? element.Contents : (Element?[])[Navigation.ShellTabScope.Context.Provide(true, element.Content)];
 
         public void SyncSlots(ShellTabElement element, Tab tab, IReadOnlyList<IReadOnlyList<object>> slots)
         {
@@ -748,7 +748,7 @@ internal sealed class ShellTabHandler : Reactor.Hosting.IElementHandler<ShellTab
                     // the one it replaces doesn't pop, and finishes any operation before the new one starts.
                     var predecessor = ReferenceEquals(navigator, stack) ? null : navigator;
                     predecessor?.DetachSection(tab, popToRoot: false);
-                    ReactorShell.Stage(tab.Items, [owned], shell, () => tab.CurrentItem);
+                    ReactorShell.Stage(tab.Items, (ShellContent[])[owned], shell, () => tab.CurrentItem);
                     stack.Attach(tab, owned, predecessor);
                     break;
                 case null or Page:
@@ -757,7 +757,7 @@ internal sealed class ShellTabHandler : Reactor.Hosting.IElementHandler<ShellTab
                         throw new InvalidOperationException(
                             $"A ShellTab holds a page or a NavigationHost, but its content rendered a {page.GetType().Name}, which Shell can't host.");
                     if (!ReferenceEquals(owned.Content, native)) owned.Content = native;
-                    ReactorShell.Stage(tab.Items, [owned], shell, () => tab.CurrentItem);
+                    ReactorShell.Stage(tab.Items, (ShellContent[])[owned], shell, () => tab.CurrentItem);
                     break;
                 default:
                     throw new InvalidOperationException(
@@ -845,7 +845,7 @@ internal sealed class ShellSectionStackHandler : Reactor.Hosting.IElementHandler
 
     private sealed class StackChildren : ISlottedChildrenStrategy<ShellSectionStackElement, ShellSectionNavigator>
     {
-        public IReadOnlyList<Element?> GetChildren(ShellSectionStackElement element) => [.. element.Pages, .. element.Modals];
+        public IReadOnlyList<Element?> GetChildren(ShellSectionStackElement element) => (Element?[])[.. element.Pages, .. element.Modals];
 
         public void SyncSlots(ShellSectionStackElement element, ShellSectionNavigator control, IReadOnlyList<IReadOnlyList<object>> slots)
         {

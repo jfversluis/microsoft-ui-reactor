@@ -730,7 +730,7 @@ public sealed partial class ReactorRoot
                 }
                 catch (Exception ex)
                 {
-                    System.Diagnostics.Trace.TraceError($"Reactor: aborting a failed animation failed: {ex}");
+                    global::System.Diagnostics.Trace.TraceError($"Reactor: aborting a failed animation failed: {ex}");
                 }
             }
         });
@@ -864,11 +864,11 @@ public sealed partial class ReactorRoot
                 }
                 catch (Exception ex)
                 {
-                    System.Diagnostics.Trace.TraceError($"Reactor: an animation's settlement failed: {ex}");
+                    global::System.Diagnostics.Trace.TraceError($"Reactor: an animation's settlement failed: {ex}");
                     if (UnhandledException is { } handler)
                     {
                         try { handler(ex); }
-                        catch (Exception escaped) { System.Diagnostics.Trace.TraceError($"Reactor: reporting it failed: {escaped}"); }
+                        catch (Exception escaped) { global::System.Diagnostics.Trace.TraceError($"Reactor: reporting it failed: {escaped}"); }
                     }
                 }
                 // Detachments queued so far sync once per parent host before a finalization in the same drain runs.
@@ -894,7 +894,7 @@ public sealed partial class ReactorRoot
             for (var left = _animQueue.Count; left > 0 && _animQueue.TryDequeue(out var work); left--)
             {
                 try { work(); }
-                catch (Exception ex) { System.Diagnostics.Trace.TraceError($"Reactor: an animation's settlement failed: {ex}"); }
+                catch (Exception ex) { global::System.Diagnostics.Trace.TraceError($"Reactor: an animation's settlement failed: {ex}"); }
             }
             if (_animQueue.Count > 0) PostDrain();
             return;
@@ -914,12 +914,12 @@ public sealed partial class ReactorRoot
             while (live.Unmounted && live.Parent is { } parent) live = parent;
             if (!live.Unmounted) HandleChildError(live == origin ? origin : live, error, live);
             else if (UnhandledException is { } handler) handler(error);
-            else System.Diagnostics.Trace.TraceError($"Reactor: an animation failed after its tree was unmounted: {error}");
+            else global::System.Diagnostics.Trace.TraceError($"Reactor: an animation failed after its tree was unmounted: {error}");
         }
         catch (Exception escaped)
         {
             // Reporting that itself throws is traced: nothing propagates into the platform's frame callback.
-            System.Diagnostics.Trace.TraceError($"Reactor: reporting an animation failure failed: {escaped}");
+            global::System.Diagnostics.Trace.TraceError($"Reactor: reporting an animation failure failed: {escaped}");
         }
     });
 
@@ -940,7 +940,7 @@ public sealed partial class ReactorRoot
             }
             catch (Exception ex)
             {
-                System.Diagnostics.Trace.TraceError($"Reactor: aborting an animation at teardown failed: {ex}");
+                global::System.Diagnostics.Trace.TraceError($"Reactor: aborting an animation at teardown failed: {ex}");
             }
             node.Root.Settle(tween, SettleReason.Teardown);
         }
@@ -1391,9 +1391,9 @@ public sealed partial class ReactorRoot
             else if (UnhandledException is { } handler)
             {
                 try { handler(error); }
-                catch (Exception escaped) { System.Diagnostics.Trace.TraceError($"Reactor: reporting it failed: {escaped}"); }
+                catch (Exception escaped) { global::System.Diagnostics.Trace.TraceError($"Reactor: reporting it failed: {escaped}"); }
             }
-            else System.Diagnostics.Trace.TraceError($"Reactor: finalizing an exit transition failed: {error}");
+            else global::System.Diagnostics.Trace.TraceError($"Reactor: finalizing an exit transition failed: {error}");
         }
     }
 

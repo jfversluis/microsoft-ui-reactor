@@ -423,7 +423,7 @@ internal sealed class ShellSectionNavigator : INativeStack
             if (section.Stack.Count == back.Depth && !section.Stack.Contains(back.Departing) && !_stopped && !_detached)
             {
                 // The declaration follows the platform at once, so nothing pushes the page back.
-                _pages = [.. _pages.Take(back.Depth)];
+                _pages = (Page[])[.. _pages.Take(back.Depth)];
                 Binding?.CommitBack(back.Approval);
             }
             else
@@ -686,7 +686,7 @@ internal sealed class ShellSectionNavigator : INativeStack
         {
             // The declaration follows the platform at once, so nothing pushes the page back before the
             // model's next render.
-            _pages = [.. _pages.Take(back.Depth)];
+            _pages = (Page[])[.. _pages.Take(back.Depth)];
             Binding?.CommitBack(back.Approval);
         }
         else

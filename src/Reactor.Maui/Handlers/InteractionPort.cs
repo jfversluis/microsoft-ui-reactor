@@ -417,7 +417,7 @@ internal class InteractionPort
 
         public override void EnsureDragObserver(View view) => WindowDropObserver.Ensure(Outer(view)?.Window);
 
-        private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<View, object> Prepared = new();
+        private static readonly global::System.Runtime.CompilerServices.ConditionalWeakTable<View, object> Prepared = new();
 
         public override void PrepareDragAndDrop(View view)
         {
@@ -456,7 +456,7 @@ internal class InteractionPort
         /// </summary>
         private sealed class WindowDropObserver : UIKit.UIDropInteractionDelegate
         {
-            private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<UIKit.UIWindow, Installed> Windows = new();
+            private static readonly global::System.Runtime.CompilerServices.ConditionalWeakTable<UIKit.UIWindow, Installed> Windows = new();
             private static readonly List<WeakReference<UIKit.UIWindow>> s_installed = [];
 
             internal static bool Enabled = true;
@@ -788,7 +788,7 @@ internal class InteractionPort
 #if ANDROID
     private sealed class AndroidPort : InteractionPort
     {
-        private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<View, global::Android.Views.VelocityTracker> Trackers = new();
+        private static readonly global::System.Runtime.CompilerServices.ConditionalWeakTable<View, global::Android.Views.VelocityTracker> Trackers = new();
 
         private static global::Android.Views.View? Outer(IView view) =>
             view.Handler is IViewHandler handler ? (handler.ContainerView ?? handler.PlatformView) as global::Android.Views.View : null;
@@ -827,7 +827,7 @@ internal class InteractionPort
 
         public override void EnsureDragObserver(View view) => RootDragTracker.For(WindowRoot(Outer(view)));
 
-        private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<View, object> Prepared = new();
+        private static readonly global::System.Runtime.CompilerServices.ConditionalWeakTable<View, object> Prepared = new();
 
         public override void PrepareDragAndDrop(View target)
         {
@@ -1037,7 +1037,7 @@ internal class InteractionPort
         /// </summary>
         private sealed class RootDragTracker : Java.Lang.Object, global::Android.Views.View.IOnDragListener
         {
-            private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<global::Android.Views.View, RootDragTracker> Roots = new();
+            private static readonly global::System.Runtime.CompilerServices.ConditionalWeakTable<global::Android.Views.View, RootDragTracker> Roots = new();
             private readonly List<Action> _ended = [];
 
             public static bool Has(global::Android.Views.View root) => Roots.TryGetValue(root, out _);
@@ -1118,7 +1118,7 @@ internal sealed class NativeIdentity(object native, nint handle)
 
     public override bool Equals(object? obj) => obj is NativeIdentity other && ReferenceEquals(Native, other.Native);
 
-    public override int GetHashCode() => System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(Native);
+    public override int GetHashCode() => global::System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(Native);
 
     public override string ToString() => $"native 0x{Handle:x}";
 }

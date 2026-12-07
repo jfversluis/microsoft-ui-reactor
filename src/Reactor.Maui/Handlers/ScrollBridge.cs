@@ -38,7 +38,7 @@ internal sealed class ReactorScrollView : MauiScrollView, IScrollView
 /// </summary>
 internal sealed class ScrollBridge
 {
-    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<MauiScrollView, ScrollBridge> Foreign = new();
+    private static readonly global::System.Runtime.CompilerServices.ConditionalWeakTable<MauiScrollView, ScrollBridge> Foreign = new();
 
     /// <summary>
     /// A bound above the longest scroll the platform animates, after which a request whose finish never
@@ -133,7 +133,7 @@ internal sealed class ScrollBridge
             _expectedFinishes = Math.Min(_expectedFinishes, expectedBefore);
             if (ReferenceEquals(_request, request)) _request = null;
             request.TrySetResult(false);
-            System.Diagnostics.Trace.TraceError($"Reactor: a ScrollToAsync request failed: {ex}");
+            global::System.Diagnostics.Trace.TraceError($"Reactor: a ScrollToAsync request failed: {ex}");
             return request.Task;
         }
         finally

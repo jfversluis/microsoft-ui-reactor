@@ -52,8 +52,8 @@ internal sealed class ReactorMenuBarItemHandler : Microsoft.Maui.Handlers.MenuFl
 /// </summary>
 internal static class SystemKeys
 {
-    private static readonly System.Reflection.PropertyInfo? BuilderProperty =
-        typeof(Microsoft.Maui.MauiUIApplicationDelegate).GetProperty("MenuBuilder", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+    private static readonly global::System.Reflection.PropertyInfo? BuilderProperty =
+        typeof(Microsoft.Maui.MauiUIApplicationDelegate).GetProperty("MenuBuilder", global::System.Reflection.BindingFlags.Instance | global::System.Reflection.BindingFlags.NonPublic);
 
     private static IntPtr s_builder;
     private static Dictionary<(string Input, UIKit.UIKeyModifierFlags Flags), string>? s_keys;

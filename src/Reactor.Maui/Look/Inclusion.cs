@@ -99,7 +99,7 @@ internal sealed class ConnectProbe(Func<IElementHandler?, bool> accessor)
     // What a binding throws when its target isn't there (CoreCLR resolves the type and its assembly at the first call:
     // TypeLoadException, FileNotFoundException), or can't be loaded or bound on this runtime.
     internal static bool IsBindFailure(Exception error) =>
-        error is MissingMemberException or TypeLoadException or System.IO.FileNotFoundException or System.IO.FileLoadException
+        error is MissingMemberException or TypeLoadException or global::System.IO.FileNotFoundException or global::System.IO.FileLoadException
             or NotSupportedException or BadImageFormatException;
 }
 
@@ -162,13 +162,13 @@ internal static class Inclusion
     /// </summary>
     internal static void Install(IEnumerable<IPropertyMapper> mappers)
     {
-        var list = mappers as IReadOnlyCollection<IPropertyMapper> ?? [.. mappers];
+        var list = mappers as IReadOnlyCollection<IPropertyMapper> ?? (IPropertyMapper[])[.. mappers];
         MapperWraps.Install(list, nameof(IView.Semantics), Seam);
         InstallAutomation(list);
     }
 
     internal static IEnumerable<IPropertyMapper> Mappers() =>
-    [
+    (IPropertyMapper[])[
         ViewHandler.ViewMapper,
         LabelHandler.Mapper, ButtonHandler.Mapper, EntryHandler.Mapper, EditorHandler.Mapper, ImageHandler.Mapper,
         ImageButtonHandler.Mapper, CheckBoxHandler.Mapper, SwitchHandler.Mapper, SliderHandler.Mapper, StepperHandler.Mapper,

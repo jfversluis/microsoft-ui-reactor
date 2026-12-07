@@ -203,7 +203,7 @@ public sealed partial class ReactorRoot
         // nearest mounted ancestor is a candidate when it is a boundary.
         if (!mounted.Unmounted) HandleChildError(owner, error, mounted);
         else if (UnhandledException is { } handler) handler(error);
-        else System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(error).Throw();
+        else global::System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(error).Throw();
     });
 
     // Posted, like child-root errors, so it never runs inside the handler code that reported it.
@@ -457,7 +457,7 @@ public sealed partial class ReactorRoot
                     break;
 
                 case NodeKind.Provider:
-                    ReconcileChildren(node, [((ContextProviderElement)element).Child]);
+                    ReconcileChildren(node, (Element?[])[((ContextProviderElement)element).Child]);
                     break;
 
                 case NodeKind.Boundary:
@@ -465,7 +465,7 @@ public sealed partial class ReactorRoot
                     break;
 
                 case NodeKind.Styles:
-                    ReconcileChildren(node, [((StylesElement)element).Child]);
+                    ReconcileChildren(node, (Element?[])[((StylesElement)element).Child]);
                     break;
 
                 case NodeKind.Component:
@@ -547,7 +547,7 @@ public sealed partial class ReactorRoot
                 // Styles equal by value (built again inside a render) restyle nothing (§2.7 rule 3).
                 if (!((StylesElement)previous).Styles.Equals(((StylesElement)next).Styles))
                     Restyle(node.Scope!, ((StylesElement)next).Styles);
-                ReconcileChildren(node, [((StylesElement)next).Child]);
+                ReconcileChildren(node, (Element?[])[((StylesElement)next).Child]);
                 break;
 
             case NodeKind.Component:
@@ -606,7 +606,7 @@ public sealed partial class ReactorRoot
         foreach (var reader in readers)
             if (reader.Root == this && !reader.Unmounted && !reader.Exiting) reader.Dirty = true;
 
-        ReconcileChildren(node, [next.Child]);
+        ReconcileChildren(node, (Element?[])[next.Child]);
 
         // Readers below a component that skipped re-rendering were not reached by the descent. They
         // render in the commit that is already running, with the rest of the batch, so host
@@ -629,13 +629,13 @@ public sealed partial class ReactorRoot
         var element = (ErrorBoundaryElement)boundary.Element;
         if (boundary.Error is { } error)
         {
-            ReconcileChildren(boundary, [element.Fallback(error)]);
+            ReconcileChildren(boundary, (Element?[])[element.Fallback(error)]);
             return;
         }
 
         try
         {
-            ReconcileChildren(boundary, [element.Child]);
+            ReconcileChildren(boundary, (Element?[])[element.Child]);
         }
         catch (Exception ex)
         {
@@ -658,7 +658,7 @@ public sealed partial class ReactorRoot
         }
         ReportSecondary(errors, error);
         // A throwing fallback propagates to the next boundary up.
-        ReconcileChildren(boundary, [((ErrorBoundaryElement)boundary.Element).Fallback(error)]);
+        ReconcileChildren(boundary, (Element?[])[((ErrorBoundaryElement)boundary.Element).Fallback(error)]);
     }
 
     /// <summary>
@@ -683,7 +683,7 @@ public sealed partial class ReactorRoot
                 origin = ancestor;
             }
         }
-        System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(error).Throw();
+        global::System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(error).Throw();
         return null!;
     }
 
@@ -729,7 +729,7 @@ public sealed partial class ReactorRoot
 
         if (node.Element is MemoElement memo) node.MemoDependencies = memo.Dependencies;
         node.RenderedElement = rendered;
-        ReconcileChildren(node, [(Element?)rendered]);
+        ReconcileChildren(node, (Element?[])[(Element?)rendered]);
         if (context.HasPendingEffects) _effectQueue.Add(node);
     }
 
@@ -1086,7 +1086,7 @@ public sealed partial class ReactorRoot
             catch (Exception ex)
             {
                 if (UnhandledException is { } handler) handler(ex);
-                else System.Diagnostics.Trace.TraceError($"Reactor: releasing a removed control failed: {ex}");
+                else global::System.Diagnostics.Trace.TraceError($"Reactor: releasing a removed control failed: {ex}");
             }
         }
     }
@@ -1104,7 +1104,7 @@ public sealed partial class ReactorRoot
         if (errors.Count == 0) return;
         var error = errors.Count == 1 ? errors[0] : new AggregateException("Several effect cleanups or handlers failed while unmounting.", errors);
         if (UnhandledException is { } handler) handler(error);
-        else System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(error).Throw();
+        else global::System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(error).Throw();
     }
 
     /// <summary>
@@ -1117,7 +1117,7 @@ public sealed partial class ReactorRoot
         foreach (var error in errors)
         {
             if (UnhandledException is { } handler) handler(error);
-            else System.Diagnostics.Trace.TraceError($"Reactor: cleanup failed while handling '{primary.Message}': {error}");
+            else global::System.Diagnostics.Trace.TraceError($"Reactor: cleanup failed while handling '{primary.Message}': {error}");
         }
     }
 
@@ -1134,7 +1134,7 @@ public sealed partial class ReactorRoot
     internal void ReportUnhandled(Exception error)
     {
         if (UnhandledException is { } handler) handler(error);
-        else System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(error).Throw();
+        else global::System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(error).Throw();
     }
 
     /// <summary>The root native control this tree last handed to its host (a window's page, for example).</summary>
@@ -1150,7 +1150,7 @@ public sealed partial class ReactorRoot
     private void FailRoot(Exception error)
     {
         // Already escaped this root (rethrown, or thrown by its handler): let it go on, not fail the root again.
-        if (Rethrown(error)) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(error).Throw();
+        if (Rethrown(error)) global::System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(error).Throw();
         _dirty.Clear();
         _effectQueue.Clear();
         _restoreQueue.Clear();
@@ -1187,7 +1187,7 @@ public sealed partial class ReactorRoot
         else
         {
             _rethrown = reported;
-            System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(reported).Throw();
+            global::System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(reported).Throw();
         }
     }
 
@@ -1376,7 +1376,7 @@ public sealed partial class ReactorRoot
     internal static void InjectProjectionCost(long nanoseconds, int bytes)
     {
         nanoseconds = Math.Clamp(nanoseconds, 0, MaxInjectedNanoseconds);
-        s_injectedTicks = checked(nanoseconds * System.Diagnostics.Stopwatch.Frequency / 1_000_000_000);
+        s_injectedTicks = checked(nanoseconds * global::System.Diagnostics.Stopwatch.Frequency / 1_000_000_000);
         s_injectedBytes = Math.Clamp(bytes, 0, MaxInjectedBytes);
         s_injected = s_injectedTicks != 0 || s_injectedBytes != 0;
     }
@@ -1387,8 +1387,8 @@ public sealed partial class ReactorRoot
     private static void SpinInjected()
     {
         if (s_injectedBytes > 0) GC.KeepAlive(new byte[s_injectedBytes]);
-        var until = System.Diagnostics.Stopwatch.GetTimestamp() + s_injectedTicks;
-        while (System.Diagnostics.Stopwatch.GetTimestamp() < until) { }
+        var until = global::System.Diagnostics.Stopwatch.GetTimestamp() + s_injectedTicks;
+        while (global::System.Diagnostics.Stopwatch.GetTimestamp() < until) { }
     }
 
     // A projection's values before any copy (spec 905 §2.14 premise 6 (ii)); one list per thread, reused.
@@ -1696,7 +1696,7 @@ public sealed partial class ReactorRoot
     /// transaction settles.
     /// </summary>
     // Created apart from AfterApplied: a lambda there capturing the node would allocate its closure on every call.
-    private static System.ComponentModel.PropertyChangedEventHandler EnabledWatchHandler(Node node) =>
+    private static global::System.ComponentModel.PropertyChangedEventHandler EnabledWatchHandler(Node node) =>
         (_, e) => { if (e.PropertyName == VisualElement.IsEnabledProperty.PropertyName) node.Root.OnInputChanged(node); };
 
     private void AfterApplied(Node node)
@@ -2013,7 +2013,7 @@ public sealed partial class ReactorRoot
         ThemePassCount++;
         if (AndroidDefaults.Current is { } defaults)
         {
-            var start = System.Diagnostics.Stopwatch.GetTimestamp();
+            var start = global::System.Diagnostics.Stopwatch.GetTimestamp();
             var hosts = _defaultHosts;
             _defaultHosts = new List<Node>(hosts.Count);
             _releasedDefaultHosts = 0;
@@ -2030,7 +2030,7 @@ public sealed partial class ReactorRoot
                     node.Root.HandleChildError(node, ex);
                 }
             }
-            defaults.AddPassTicks(System.Diagnostics.Stopwatch.GetTimestamp() - start);
+            defaults.AddPassTicks(global::System.Diagnostics.Stopwatch.GetTimestamp() - start);
         }
         foreach (var node in _themed.ToArray())
         {

@@ -545,5 +545,5 @@ internal sealed class ItemsAdapter<T>(IReadOnlyList<T> items) : IReadOnlyList<ob
     public object? this[int index] => items[index];
     public int Count => items.Count;
     public IEnumerator<object?> GetEnumerator() { foreach (var item in items) yield return item; }
-    System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => GetEnumerator();
+    global::System.Collections.IEnumerator global::System.Collections.IEnumerable.GetEnumerator() => GetEnumerator();
 }

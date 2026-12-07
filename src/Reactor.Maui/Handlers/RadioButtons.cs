@@ -101,7 +101,7 @@ internal sealed class RadioGroups
 
     private sealed record Entry(ReactorRadioButton View, HandlerContext<RadioButtonElement> Context, Group Group);
 
-    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<ReactorRoot, RadioGroups> Tables = new();
+    private static readonly global::System.Runtime.CompilerServices.ConditionalWeakTable<ReactorRoot, RadioGroups> Tables = new();
 
     private readonly ReactorRoot _root;
     private readonly Dictionary<ReactorRadioButton, Entry> _entries = new(ReferenceEqualityComparer.Instance);

@@ -41,7 +41,7 @@ public sealed class DragData
     public static string TypedFormatId<T>() => "reactor/typed/" + typeof(T).FullName;
 
     /// <summary>The format ids this payload holds.</summary>
-    public IReadOnlyCollection<string> AvailableFormats => [.. _formats.Keys];
+    public IReadOnlyCollection<string> AvailableFormats => (string[])[.. _formats.Keys];
 
     /// <summary>Whether the payload holds <paramref name="formatId"/>.</summary>
     public bool HasFormat(string formatId) => _formats.ContainsKey(formatId);

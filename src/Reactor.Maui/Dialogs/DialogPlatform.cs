@@ -233,7 +233,7 @@ internal sealed class MauiDialogPlatform : IDialogPlatform
         }
     }
 
-    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Window, AlertTracking> Tracking = new();
+    private static readonly global::System.Runtime.CompilerServices.ConditionalWeakTable<Window, AlertTracking> Tracking = new();
 
     private static IEnumerable<UIKit.UIAlertController> AlertsIn(Window window)
     {

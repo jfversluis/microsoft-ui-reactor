@@ -358,7 +358,7 @@ internal sealed class HybridHandler<TElement, TDirect, TControls> : Reactor.Host
 /// </summary>
 internal static class XamlStyleGap
 {
-    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Application, HashSet<Type>> Reported = [];
+    private static readonly global::System.Runtime.CompilerServices.ConditionalWeakTable<Application, HashSet<Type>> Reported = [];
 
     public static void Check(Type controlsType)
     {

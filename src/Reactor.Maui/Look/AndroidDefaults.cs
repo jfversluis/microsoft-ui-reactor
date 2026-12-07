@@ -279,11 +279,11 @@ internal sealed class AndroidDefaults(IDefaultsPlatform platform, Func<long> gen
     {
         if (node.Unmounted || !platform.IsConnected(handler, view) || !Owned(node, view, key)) return;
         if (platform.ContextOf(handler) is not { } context) return;
-        var start = timed ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
+        var start = timed ? global::System.Diagnostics.Stopwatch.GetTimestamp() : 0;
         var list = Snapshot(key, context);
         platform.Write(handler, key, list);
         Writes++;
-        if (timed) ElapsedTicks += System.Diagnostics.Stopwatch.GetTimestamp() - start;
+        if (timed) ElapsedTicks += global::System.Diagnostics.Stopwatch.GetTimestamp() - start;
     }
 
     /// <summary>Adds a theme pass's time in the resolver (its whole loop over the registered hosts).</summary>

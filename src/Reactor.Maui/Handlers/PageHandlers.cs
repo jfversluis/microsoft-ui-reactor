@@ -124,7 +124,7 @@ internal sealed class PageHandler : Reactor.Hosting.IElementHandler<PageElement,
     private sealed class PageChildren : ISlottedChildrenStrategy<PageElement, ContentPage>
     {
         public IReadOnlyList<Element?> GetChildren(PageElement element) =>
-            element.TitleView is null ? [element.Content] : [element.Content, element.TitleView];
+            element.TitleView is null ? (Element?[])[element.Content] : (Element?[])[element.Content, element.TitleView];
 
         public void SyncSlots(PageElement element, ContentPage page, IReadOnlyList<IReadOnlyList<object>> slots)
         {
@@ -527,7 +527,7 @@ internal sealed class NavigationStackHandler : Reactor.Hosting.IElementHandler<N
 
     private sealed class StackChildren : ISlottedChildrenStrategy<NavigationStackElement, ReactorNavigationPage>
     {
-        public IReadOnlyList<Element?> GetChildren(NavigationStackElement element) => [.. element.Pages, .. element.Modals];
+        public IReadOnlyList<Element?> GetChildren(NavigationStackElement element) => (Element?[])[.. element.Pages, .. element.Modals];
 
         public void SyncSlots(NavigationStackElement element, ReactorNavigationPage control, IReadOnlyList<IReadOnlyList<object>> slots)
         {
@@ -607,7 +607,7 @@ internal sealed class TabsHandler : Reactor.Hosting.IElementHandler<TabsElement,
             control.Syncing = true;
             try
             {
-                ChildrenStrategy.SyncList(control.Children, [.. slots.SelectMany(static s => s).Select(NavigationStackHandler.AsPage)]);
+                ChildrenStrategy.SyncList(control.Children, (object[])[.. slots.SelectMany(static s => s).Select(NavigationStackHandler.AsPage)]);
             }
             finally
             {
@@ -726,7 +726,7 @@ internal sealed class FlyoutHandler : Reactor.Hosting.IElementHandler<FlyoutElem
 
     private sealed class FlyoutChildren : ISlottedChildrenStrategy<FlyoutElement, ReactorFlyoutPage>
     {
-        public IReadOnlyList<Element?> GetChildren(FlyoutElement element) => [element.Flyout, element.Detail];
+        public IReadOnlyList<Element?> GetChildren(FlyoutElement element) => (Element?[])[element.Flyout, element.Detail];
 
         public void SyncSlots(FlyoutElement element, ReactorFlyoutPage control, IReadOnlyList<IReadOnlyList<object>> slots)
         {
