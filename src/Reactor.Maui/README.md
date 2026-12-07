@@ -1175,12 +1175,14 @@ Button("Help", help).IsTabStop(false);
   both `.OnPointerPressed` and a context flyout gets the secondary press and then the menu, once per click. Context menus
   show no accelerators (left out, with one diagnostic) and no `IconSource` (an `Icon` file name only; an `IconSource` is
   ignored with one diagnostic); Android's popup shows no icons at all.
-- **The menu bar** (`Page(...).MenuBar(Menu(...))`): Mac Catalyst and iPadOS; inert on the iPhone and Android. Any change
+- **The menu bar** (`Page(...).MenuBar(Menu(...))`): Mac Catalyst and iPadOS; inert on Android. The iPhone shows no
+  menu bar, though UIKit still builds its commands there (the shipping gate dispatches one). Any change
   rebuilds it from new objects (a change of callbacks only rebinds them); an item runs only while its build is current
   and its page shown, so a command UIKit kept from an older build does nothing. Items are Reactor's own commands,
   dispatched through a selector Reactor adds to the app delegate's class the first time a page declares a menu bar
   (nothing replaced); if it can't be added, Reactor's menu-bar items aren't installed and a diagnostic says why. An item
-  runs only in the window that has the keyboard. **Call `UseReactor()`** (or
+  runs only in the window that has the keyboard (among several windows, the one that is the app's key window and drawn
+  active; when that can't be told apart, nothing runs). **Call `UseReactor()`** (or
   `UseReactorDirectViews()`, which includes it) on the `MauiAppBuilder`, whichever registry you use: it registers the
   menu items' handler (and the pages' keyboard-order host). Enabling is per item
   (WinUI's records have none for menus or sub-menus). Images: an item's `Icon` or a file `IconSource`
@@ -1197,7 +1199,8 @@ Button("Help", help).IsTabStop(false);
   `TabIndex` ascending, unset after set, ties in tree order; excluded, hidden (or under a hidden ancestor), disabled and
   exiting views left out — on pages Reactor creates (`Page(...)`, `ReactorWindow`, `ReactorPage`); views on other pages
   keep the platform's order and links. Android follows it with Tab and ⇧Tab (Reactor
-  writes the views' next-focus links while the page owns the order and restores them after); Mac Catalyst redirects
+  writes the views' next-focus links while the page owns the order and restores them after; a view whose id another
+  view on the page shares, as every `SearchBar`'s query editor does, gets a unique id meanwhile); Mac Catalyst redirects
   UIKit's Tab between text inputs, logically under RTL, and leaves a text view's own Tab alone. **iPadOS keeps UIKit's
   order** (no focus system with Full Keyboard Access off, so UIKit doesn't ask about every Tab): a diagnostic says so.
   Full Keyboard Access and VoiceOver haven't been verified.

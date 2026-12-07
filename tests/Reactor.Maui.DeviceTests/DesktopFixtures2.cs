@@ -1086,11 +1086,13 @@ public static partial class Fixtures
             // ambiguous; while the page owns its order each editor gets a unique id, the cycle runs both ways, and the
             // search views still work with the new ids (typing, the query's submission, the clear button).
             var twoOwned = true;
-            var twoText = "";
-            var typed = new List<string>();
-            var submitted = new List<string>();
+            var texts = new Dictionary<string, string> { ["t1"] = "", ["t2"] = "" };
+            var typed = new Dictionary<string, List<string>> { ["t1"] = [], ["t2"] = [] };
+            var submitted = new Dictionary<string, List<string>> { ["t1"] = [], ["t2"] = [] };
+            // Controlled, as a component would be: each change is declared back by a render.
             Element TwoBar(string id, int index) => twoOwned
-                ? SearchBar(id == "t2" ? twoText : "", id == "t2" ? t => { typed.Add(t); twoText = t; } : null).AutomationId(id).Width(220).WithKey(id).TabIndex(index) with { OnSearch = id == "t2" ? q => submitted.Add(q) : null }
+                ? SearchBar(texts[id], t => { typed[id].Add(t); texts[id] = t; c.Window.Dispatcher.Dispatch(() => c.Render(TwoTree())); })
+                    .AutomationId(id).Width(220).WithKey(id).TabIndex(index) with { OnSearch = q => submitted[id].Add(q) }
                 : SearchBar("").AutomationId(id).Width(220).WithKey(id);
             Element TwoTree() => Page("two", VStack(10,
                 TwoBar("t1", 1),
@@ -1122,26 +1124,37 @@ public static partial class Fixtures
             Check(searchSrcText > 0 && QueryEditor(N("t1"))?.Id != QueryEditor(N("t2"))?.Id && QueryEditor(N("t1"))?.Id is not null,
                 "two search bars' query editors have distinct ids while the page owns its order (V1)");
             Check(twoForward == "t1 tm t2 t1" && twoBack == "t2 tm t1 t2", "the cycle runs through both search bars, both ways (V1)");
-            // The renamed search view still works: real keys typed into t2's editor, Enter submits, its clear button clears.
-            var editor2 = (Android.Widget.EditText)QueryEditor(N("t2"))!;
-            editor2.RequestFocus();
-            await c.Settle(400);
-            await Ack("KEY", 29); // a
-            await Ack("KEY", 30); // b
-            await c.Settle(500);
-            c.Render(TwoTree());
-            await c.Settle(300);
-            await Ack("KEY", 66); // Enter
-            await c.Settle(600);
-            var closeId = N("t2").Context!.Resources!.GetIdentifier("search_close_btn", "id", N("t2").Context!.PackageName);
-            var close = N("t2").FindViewById(closeId);
-            var at = new int[2];
-            close?.GetLocationOnScreen(at);
-            var tapped = close is { Visibility: Android.Views.ViewStates.Visible } && await Ack("TAP", at[0] + close.Width / 2, at[1] + close.Height / 2);
-            await c.Settle(800);
-            log.Add($"t2 with its new id ({editor2.Id}): typed [{string.Join(", ", typed)}]; submitted [{string.Join(", ", submitted)}]; clear button {(close is null ? "missing" : close.Visibility.ToString())}, tapped {tapped}; text '{editor2.Text}'");
-            Check(typed.Contains("ab") && submitted.SequenceEqual(["ab"]) && tapped && typed.LastOrDefault() == "" && editor2.Text == "",
-                "a search view with its editor renamed still types, submits and clears (V1's characterization)");
+            // The renamed search view still works as the other one does (the differential: one editor renamed, the other
+            // keeping search_src_text): real keys typed into its editor, Enter submits, its clear button clears.
+            async Task<string> Exercise(string id)
+            {
+                var editor = (Android.Widget.EditText)QueryEditor(N(id))!;
+                editor.RequestFocus();
+                await c.Settle(400);
+                await Ack("KEY", 29); // a
+                await c.Settle(300);
+                await Ack("KEY", 30); // b
+                await c.Settle(500);
+                await Ack("KEY", 66); // Enter
+                await c.Settle(600);
+                var closeId = N(id).Context!.Resources!.GetIdentifier("search_close_btn", "id", N(id).Context!.PackageName);
+                var close = N(id).FindViewById(closeId);
+                var at = new int[2];
+                close?.GetLocationOnScreen(at);
+                var tapped = close is { Visibility: Android.Views.ViewStates.Visible } && await Ack("TAP", at[0] + close.Width / 2, at[1] + close.Height / 2);
+                await c.Settle(800);
+                return $"typed [{string.Join(", ", typed[id])}]; submitted [{string.Join(", ", submitted[id])}]; clear {(tapped ? "tapped" : "not tapped")}; text '{editor.Text}'";
+            }
+            var renamed = QueryEditor(N("t1"))!.Id != searchSrcText ? "t1" : "t2";
+            var original = renamed == "t1" ? "t2" : "t1";
+            var renamedRun = await Exercise(renamed);
+            var originalRun = await Exercise(original);
+            log.Add($"{renamed} (renamed, id {QueryEditor(N(renamed))!.Id}): {renamedRun}");
+            log.Add($"{original} (search_src_text): {originalRun}");
+            Check(QueryEditor(N(renamed))!.Id != searchSrcText && typed[renamed].Contains("ab") && submitted[renamed].Count > 0
+                    && submitted[renamed].All(q => q == "ab") && typed[renamed].LastOrDefault() == "" && renamedRun.EndsWith("text ''", StringComparison.Ordinal),
+                "a search view with its editor renamed types, submits and clears (V1's characterization)");
+            Check(renamedRun == originalRun, "the renamed search view behaves as the one keeping AppCompat's id (the differential)");
             // The order released: each editor gets search_src_text back (KO4).
             twoOwned = false;
             c.Render(TwoTree());
