@@ -66,7 +66,7 @@ public static partial class Fixtures
         }
         catch (Exception e)
         {
-            return "ink: " + e.GetType().Name;
+            return "ink: " + e.GetType().Name + ": " + e.Message;
         }
     }
 
@@ -74,10 +74,11 @@ public static partial class Fixtures
     private static string A11ySide(IView view)
     {
         var ink = A11yInk(view);
-        if (!ink.StartsWith("ink ", StringComparison.Ordinal) || ink.Split('–') is not [var a, var b]) return "?";
+        // The reading is kept with an unknown or mixed side, so a failure shows what the instrument saw.
+        if (!ink.StartsWith("ink ", StringComparison.Ordinal) || ink.Split('–') is not [var a, var b]) return $"?({ink})";
         var first = double.Parse(a[4..], System.Globalization.CultureInfo.InvariantCulture);
         var last = double.Parse(b, System.Globalization.CultureInfo.InvariantCulture);
-        return first > 0.5 ? "right" : last < 0.5 ? "left" : "mixed";
+        return first > 0.5 ? "right" : last < 0.5 ? "left" : $"mixed({ink})";
     }
 
     /// <summary>Each child's left edge relative to its container's, in window units.</summary>

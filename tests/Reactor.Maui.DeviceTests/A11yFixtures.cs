@@ -811,7 +811,7 @@ public static partial class Fixtures
                 .Select(v => ((ILabel)v).Text!).ToList();
             var evenExposed = shown.Where(t => int.Parse(t[5..], System.Globalization.CultureInfo.InvariantCulture) % 2 == 0 && cellsExposed.Any(n => n == t)).ToList();
             var oddExposed = shown.Where(t => int.Parse(t[5..], System.Globalization.CultureInfo.InvariantCulture) % 2 == 1 && cellsExposed.Any(n => n == "described " + t)).ToList();
-            log.Add($"ReuseItemTrees, rebound across kinds: {shown.Count} shown; hidden ones exposed [{string.Join(", ", evenExposed)}]; described ones exposed {oddExposed.Count}");
+            log.Add($"ReuseItemTrees, rebound across kinds: {shown.Count} shown; hidden ones exposed [{string.Join(", ", evenExposed)}]; described ones exposed {oddExposed.Count}; the walk read [{string.Join(" | ", cellsExposed.Take(12))}]");
             Check(shown.Any(t => int.Parse(t[5..], System.Globalization.CultureInfo.InvariantCulture) >= 100), $"the read is of rebound cells (positive control): [{string.Join(", ", shown)}]");
             Check(oddExposed.Count > 0, "the described cells are exposed by their description (positive control)");
             Check(evenExposed.Count == 0, $"no hidden cell is exposed after a rebind: [{string.Join(", ", evenExposed)}]");

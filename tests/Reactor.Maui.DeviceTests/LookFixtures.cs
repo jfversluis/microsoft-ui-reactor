@@ -278,7 +278,15 @@ public static partial class Fixtures
             await c.Settle(400);
             Application.Current!.UserAppTheme = AppTheme.Light;
             await c.Settle(400);
-            await c.WaitFor(() => c.TryFind<IView>(v => v.AutomationId == "elig-themed") is not null, "'elig-themed' on screen after the switches", 3000);
+            try
+            {
+                await c.WaitFor(() => c.TryFind<IView>(v => v.AutomationId == "elig-themed") is not null, "'elig-themed' on screen after the switches", 3000);
+            }
+            catch (CheckFailedException)
+            {
+                Note($"after the switches: the mounted view {themed.GetType().Name} (handler {themed.Handler is not null}, parent {(themed as Microsoft.Maui.Controls.Element)?.Parent?.GetType().Name ?? "none"}, id '{themed.AutomationId}'); on screen [{string.Join(", ", c.FindAll<IView>(_ => true).Select(v => $"{v.GetType().Name}:{v.AutomationId}"))}]");
+                throw;
+            }
             Check(ReferenceEquals(themed, c.ById<IView>("elig-themed")), "identity across switches");
             c.Render(Tree(ElementStyles.Empty.Add(Button("").Background(gradient))));
             await c.Settle(300);
@@ -1025,11 +1033,18 @@ public static partial class Fixtures
             // missing family is spelled apart from Reactor's.
             var plain = new MauiStack { Spacing = 4 };
             foreach (var family in families) plain.Add(new MauiLabel { Text = family, FontFamily = family == "NoSuchFont4d" ? "NoSuchFont4dPlain" : family });
+            // The face's positive control: plain MAUI's alias and default labels, measured as they render.
+            var plainAlias = new MauiLabel { Text = "Registered alias", FontFamily = "OpenSansRegular" };
+            var plainDefaultFace = new MauiLabel { Text = "Registered alias" };
+            plain.Add(plainAlias);
+            plain.Add(plainDefaultFace);
             CapturedLogs.Clear();
             c.ShowNative(plain);
             await NativeLoaded(c, (View)plain[^1]);
             await c.Settle(300);
             var plainWarnings = FontWarnings();
+            var (plainAliasWide, plainDefaultWide) = (LookPlatform.RenderedTextWidth(plainAlias, "WWWW iiii"), LookPlatform.RenderedTextWidth(plainDefaultFace, "WWWW iiii"));
+            Note($"plain MAUI: 'WWWW iiii' renders {plainAliasWide:0.0} in the alias ({LookPlatform.Font(plainAlias)}), {plainDefaultWide:0.0} in the default face");
             c.Unmount();
             await c.Settle(200);
 

@@ -595,6 +595,8 @@ public static partial class Fixtures
             // platform, and is recorded instead of asserted.
             var plainCollected = await PlainViewCollected(c);
             log.Add($"positive control: a removed plain MAUI label collected {plainCollected}");
+            // Which part holds a view where an animated one isn't collected: the same subject through Reactor, not animated.
+            log.Add($"a Reactor view unmounted without animation collected {await ReactorViewCollected(c, variant)}");
             foreach (var what in new[] { "tween", "exit" })
             {
                 var show = true;
@@ -630,6 +632,32 @@ public static partial class Fixtures
     }
 
     private sealed record TornDown(WeakReference Native, int WritesAfter);
+
+    private static async Task<bool> ReactorViewCollected(FixtureContext c, string variant)
+    {
+        c.Show(VStack(AnimSubject(), Label("anchor").AutomationId("anim-anchor")).Padding(30), AnimRegistry(variant));
+        var weak = await ReactorViewUnmounted(c);
+        for (var round = 0; round < (OperatingSystem.IsWindows() ? 25 : 6); round++)
+        {
+            await Task.Delay(200);
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+            GC.Collect();
+            if (!weak.IsAlive) return true;
+        }
+        return false;
+    }
+
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private static async Task<WeakReference> ReactorViewUnmounted(FixtureContext c)
+    {
+        var subject = await Loaded<IView>(c, "anim-subject");
+        await c.Settle(300);
+        var weak = new WeakReference(subject);
+        c.Unmount();
+        await Task.Delay(800);
+        return weak;
+    }
 
     private static async Task<bool> PlainViewCollected(FixtureContext c)
     {
