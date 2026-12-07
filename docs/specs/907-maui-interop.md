@@ -1216,15 +1216,19 @@ verified every platform text (0 failures) and resolved each service once per com
 | Android r1 | 1.019 | 1.025 | 0.987 | 0 (24) |
 | Android r2 | 1.008 | 1.188 | 0.942 | 0 (24) |
 | Android r3 | 1.121 | 1.023 | 0.902 | 0 (24) |
-| Mac Catalyst | MAC_INTEROP_ROWS |
+| Mac Catalyst r1 | 1.001 | 0.996 | **1.165** | 0 (24) |
+| Mac Catalyst r2 | 0.992 | 1.011 | 0.992 | 0 (24) |
+| Mac Catalyst r3 | 1.000 | 1.004 | 0.896 | 0 (24) |
 
 - **Allocations, deterministic in every run**: `XamlHost` rows allocate less than Reactor's `Label` rows (iPhone mount
   1,923,064 B against 1,969,408 B, update-all 225,232 B against 271,632 B; Android 1,767,536/1,813,880 and
   85,720/132,120), and a `ReactorView` mount allocates what the page's does (1,105,912 B against 1,106,104 B on the
-  iPhone; Android 1,123,176/1,123,272).
-- **The one miss** (iPhone r2's host mount, 1.116 against 1.10) is timing noise on a ~3 ms measurement: the other runs
-  are 0.990 and 1.025 (earlier 9-iteration runs 0.906, 1.079 and 0.879), the bytes are equal, and the machine was shared
-  with the Mac's paired run and another agent's iPad suite. The medians over the three runs pass every bound.
+  iPhone; Android 1,123,176/1,123,272; Mac 1,111,576/1,111,760; the Mac's rows 2,406,960/2,453,304 and
+  499,856/546,256).
+- **The two misses** (the host mount on iPhone r2, 1.116, and Mac r1, 1.165, against 1.10) are timing noise on a
+  ~3 ms measurement: each platform's other runs are 0.990/1.025 and 0.992/0.896 (earlier 9-iteration runs 0.906, 1.079,
+  0.879, 0.980, 1.015), the bytes are equal, and the machine was shared with paired runs and another agent's suites. No
+  miss repeats (rule 1), and the medians over the three runs pass every bound.
 - **The zero reads' positive control**: the same `GC.GetAllocatedBytesForCurrentThread()` reads around a known
   `new object()` measure 24 B per render, so the hook's 0 B is a measurement. The comparator (`UseState`) also reads 0.
 - An earlier 9-iteration iPhone and Android run each missed update-all once (1.308, 1.307), and passed on the next (iPhone
