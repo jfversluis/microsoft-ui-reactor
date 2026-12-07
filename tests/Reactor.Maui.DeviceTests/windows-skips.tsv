@@ -78,3 +78,5 @@ Animation_ReducedMotion [controls]	not-applicable	MAUI's Windows ticker never se
 Animation_ReducedMotion [direct]	not-applicable	MAUI's Windows ticker never sees a motion change made while the app runs
 Theme_SystemAppearance	not-applicable	MAUI's Windows app announces no system theme change made while it runs
 Theme_ForcedTheme	not-applicable	MAUI's Windows app announces no system theme change made while it runs
+SwipeView_ContentItems [controls]	not-applicable	MAUI's Windows SwipeView maps only menu items
+SwipeView_ContentItems [direct]	not-applicable	MAUI's Windows SwipeView maps only menu items

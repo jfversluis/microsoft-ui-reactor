@@ -146,7 +146,12 @@ public static partial class Fixtures
                         if (w == default || Math.Abs(w.Value - f.V) > tol) mismatch[d]++;
                     }
                 }
+                // The end is read once the tween has had its time: on a loaded runner (Windows CI) the 800 ms window can close
+                // before a stalled frame lands, so the read waits up to 2 s more for the target (a tween stuck short fails).
+                var endWait = System.Diagnostics.Stopwatch.StartNew();
+                while (Math.Abs(AnimPlatform.Read(subject, channel) - target) > tol && endWait.ElapsedMilliseconds < 2000) await Task.Delay(50);
                 var end = AnimPlatform.Read(subject, channel);
+                if (endWait.ElapsedMilliseconds >= 50) log.Add($"{channel}: the end read waited {endWait.ElapsedMilliseconds} ms past the window");
                 var changes = frames.Zip(frames.Skip(1)).Count(p => Math.Abs(p.First.V - p.Second.V) > 1e-6);
                 log.Add($"{channel}: start turn: ticker {(tickerWasRunning ? "running" : "idle")}, fires {turnFires}, TickCount64 +{turnTicks} ms, writes [{string.Join(", ", turnWrites.Select(v => v.ToString("0.####")))}]");
                 log.Add($"{channel}: motion {(probe.Ticker.SystemEnabled ? "on" : "OFF")}; model at the end of the turn {model:0.###} (from {rest}); first moving frame {firstMove} value {frames[firstMove].V:0.###}; " +

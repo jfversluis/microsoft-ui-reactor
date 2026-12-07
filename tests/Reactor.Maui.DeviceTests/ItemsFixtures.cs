@@ -502,7 +502,15 @@ public static partial class Fixtures
         await OpenSwipe(view, OpenSwipeItem.RightItems);
         await c.WaitFor(() => ItemsPlatform.ContentOffsetX(view) < -20, "the right items to open");
         await c.Settle(300);
+        // At rest: WinUI's swipe settles its reveal after the touch ends, so the offset is read once it holds still.
         var open = ItemsPlatform.ContentOffsetX(view);
+        for (var i = 0; i < 20; i++)
+        {
+            await c.Settle(100);
+            var now = ItemsPlatform.ContentOffsetX(view);
+            if (Math.Abs(now - open) < 0.5) break;
+            open = now;
+        }
         c.Render(VStack(Swipe("row, re-rendered").Ref(swipe)));
         await c.Settle(300);
         Close(open, ItemsPlatform.ContentOffsetX(view), "a re-render with new content keeps it open");
@@ -530,6 +538,8 @@ public static partial class Fixtures
 
     private static async Task SwipeContentItems(FixtureContext c, ElementHandlerRegistry registry)
     {
+        if (OperatingSystem.IsWindows())
+            throw new SkipException("MAUI's Windows SwipeView maps only menu items: a content swipe item (SwipeItemView) has no WinUI counterpart and isn't shown (SwipeViewHandler.Windows)");
         var swipe = TypedElementRef.Create<MauiSwipeView>();
         var calls = new List<string>();
         SwipeViewElement Swipe(string generation) => SwipeView(Label("row").AutomationId("row").Height(80).BackgroundColor(Colors.LightGray)) with
