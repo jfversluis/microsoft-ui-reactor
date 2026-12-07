@@ -184,6 +184,11 @@ public static partial class Fixtures
             ?? throw new CheckFailedException("the field has no input connection");
         foreach (var ch in new[] { "1", "2", "3" }) input.CommitText(new Java.Lang.String(ch), 1);
         Equal("abc12", field.Text, "typed past the maximum length");
+#elif WINDOWS
+        Equal("abc", field.Text, "the initial value");
+        Equal("name", field.PlaceholderText, "the placeholder");
+        Note($"the prompt's input scope: {string.Join(",", field.InputScope?.Names.Select(n => n.NameValue) ?? [])}");
+        throw new SkipException("Windows: typing past the maximum length needs keyboard input, which isn't ported (spec 908 open question W-Q1)");
 #endif
         await NativeDialogs.Answer(c.Window, "Save");
         Equal("abc12", await closed.Task.WaitAsync(TimeSpan.FromSeconds(5)), "OnClosed's text");

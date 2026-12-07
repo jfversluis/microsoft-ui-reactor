@@ -157,10 +157,14 @@ public static class Runner
                 : filter.Split('|').Any(part => part.Length > 0 && f.Name.Contains(part, StringComparison.OrdinalIgnoreCase)))
             .ToList();
         var report = new List<string>();
+        // Spec 908 (4g): a host that can't read the app's console (a WinUI app launched into another session)
+        // names a file that each line is appended to as it is emitted, so a crash keeps the report so far.
+        var stream = Environment.GetEnvironmentVariable("REACTOR_DEVICE_TEST_TAP_FILE");
         void Emit(string line)
         {
             report.Add(line);
             Console.WriteLine(line);
+            if (!string.IsNullOrEmpty(stream)) File.AppendAllText(stream, line + Environment.NewLine);
         }
 
         Emit($"# Reactor MAUI device tests on {DeviceInfo.Platform} {DeviceInfo.VersionString} ({DeviceInfo.Idiom}, {DeviceInfo.DeviceType})");

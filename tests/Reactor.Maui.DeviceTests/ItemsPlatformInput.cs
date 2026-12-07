@@ -257,6 +257,9 @@ public static partial class ItemsPlatform
         await Task.Delay(30);
         using (var e = Android.Views.MotionEvent.Obtain(down, Android.OS.SystemClock.UptimeMillis(), Android.Views.MotionEventActions.Up, x, y, 0)!)
             root.DispatchTouchEvent(e);
+#elif WINDOWS
+        await Task.CompletedTask;
+        throw new SkipException("Windows: span taps need pointer input, which isn't ported (spec 908 open question W-Q1)");
 #else
         // MAUI's own tap dispatch, over every recognizer its gesture manager installed on the label (the
         // label's own and the spans' child recognizers), as a UITapGestureRecognizer firing at the point

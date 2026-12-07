@@ -1,6 +1,9 @@
 #if IOS || MACCATALYST
 using Foundation;
 using UIKit;
+#elif WINDOWS
+using ContentDialog = Microsoft.UI.Xaml.Controls.ContentDialog;
+using FlyoutPresenter = Microsoft.UI.Xaml.Controls.FlyoutPresenter;
 #endif
 
 namespace Reactor.Maui.DeviceTests;
@@ -25,6 +28,8 @@ public static class NativeDialogs
         return Alerts(window).Count();
 #elif ANDROID
         return DialogRoots().Count();
+#elif WINDOWS
+        return DialogPopups(window).Count();
 #else
         return 0;
 #endif
@@ -40,6 +45,10 @@ public static class NativeDialogs
         return Alerts(window).Any(a => !a.IsBeingPresented && !a.IsBeingDismissed && a.View?.Window is not null && (title is null || a.Title == title));
 #elif ANDROID
         return DialogRoots().Any(r => r.HasWindowFocus && (title is null || Texts(r).Contains(title)));
+#elif WINDOWS
+        return DialogPopups(window).Any(p => p.Child is not ContentDialog d
+            ? title is null || Texts(p.Child).Contains(title)
+            : (title is null || d.Title as string == title) && Buttons(d).Any(b => b.ActualWidth > 0));
 #else
         return false;
 #endif
@@ -53,6 +62,10 @@ public static class NativeDialogs
             $"{a.Title} [{a.PreferredStyle}{(a.IsBeingPresented ? ", presenting" : "")}{(a.IsBeingDismissed ? ", dismissing" : "")}]: {string.Join(",", a.Actions.Select(x => x.Title))}"));
 #elif ANDROID
         return string.Join(" | ", DialogRoots().Select(r => string.Join(",", Texts(r))));
+#elif WINDOWS
+        return string.Join(" | ", DialogPopups(window).Select(p => p.Child is ContentDialog d
+            ? $"{d.Title} [{d.GetType().Name}]: {string.Join(",", Buttons(d).Select(ButtonText))}"
+            : $"[{p.Child?.GetType().Name}]: {string.Join(",", Texts(p.Child))}"));
 #else
         return "";
 #endif
@@ -70,6 +83,10 @@ public static class NativeDialogs
     /// <summary>The text field of the prompt on screen, if one is.</summary>
     public static Android.Widget.EditText? PromptField(Window window) =>
         DialogRoots().LastOrDefault() is { } root ? Find<Android.Widget.EditText>(root) : null;
+#elif WINDOWS
+    /// <summary>The text field of the prompt on screen, if one is (MAUI's PromptDialog's password-capable text box).</summary>
+    public static Microsoft.UI.Xaml.Controls.TextBox? PromptField(Window window) =>
+        DialogPopups(window).LastOrDefault()?.Child is ContentDialog d ? CarouselPlatform.Walk(d).OfType<Microsoft.UI.Xaml.Controls.TextBox>().FirstOrDefault() : null;
 #endif
 
     /// <summary>
@@ -108,6 +125,19 @@ public static class NativeDialogs
         }
         if (!Click(root, button)) throw new CheckFailedException($"the dialog has no '{button}' button: {Describe(window)}");
         await Gone(window, root, $"the dialog answered with '{button}'");
+#elif WINDOWS
+        var popup = DialogPopups(window).LastOrDefault() ?? throw new CheckFailedException("no dialog popup on screen");
+        // A prompt's text, set through PromptDialog's public Input (its text box), as typing leaves it.
+        if (text is not null)
+        {
+            if (popup.Child is not Microsoft.Maui.Controls.Platform.PromptDialog prompt) throw new CheckFailedException($"the dialog is no prompt: {Describe(window)}");
+            prompt.Input = text;
+        }
+        var target = Buttons(popup.Child).FirstOrDefault(b => ButtonText(b) == button)
+            ?? throw new CheckFailedException($"the dialog has no '{button}' button: {Describe(window)}");
+        // UI Automation's invoke, as an assistive client or a user's click raises it.
+        new Microsoft.UI.Xaml.Automation.Peers.ButtonAutomationPeer(target).Invoke();
+        await Gone(window, popup, $"the dialog answered with '{button}'");
 #else
         await Task.CompletedTask;
         throw new CheckFailedException("native dialogs are not driven on this platform");
@@ -151,6 +181,27 @@ public static class NativeDialogs
     public static void PresentForeign(Window window, string title) =>
         new AndroidX.AppCompat.App.AlertDialog.Builder(Microsoft.Maui.ApplicationModel.Platform.CurrentActivity!)
             .SetTitle(title)!.SetMessage("Not Reactor's")!.SetNegativeButton("Dismiss", (_, _) => { })!.Create()!.Show();
+#elif WINDOWS
+    /// <summary>
+    /// Shows a ContentDialog outside Reactor's queue, as the app would. WinUI allows one open ContentDialog per
+    /// XAML root: a second ShowAsync fails, which is logged (spec 908 characterizes it).
+    /// </summary>
+    public static void PresentForeign(Window window, string title)
+    {
+        var dialog = new ContentDialog { Title = title, Content = "Not Reactor's", CloseButtonText = "Dismiss", XamlRoot = Root(window) };
+        _ = Show();
+        async Task Show()
+        {
+            try
+            {
+                await dialog.ShowAsync();
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"#   the foreign ContentDialog '{title}' failed to show: {ex.GetType().Name}: {ex.Message.Split('\n')[0]}");
+            }
+        }
+    }
 #endif
 
     /// <summary>
@@ -184,6 +235,20 @@ public static class NativeDialogs
             try
             {
                 await Gone(window, root, "a dialog left on screen");
+            }
+            catch (CheckFailedException)
+            {
+            }
+        }
+        return Count(window) == 0;
+#elif WINDOWS
+        for (var round = 0; round < 4 && DialogPopups(window).LastOrDefault() is { } popup; round++)
+        {
+            if (popup.Child is ContentDialog d) d.Hide();
+            else popup.IsOpen = false;
+            try
+            {
+                await Gone(window, popup, "a dialog left on screen");
             }
             catch (CheckFailedException)
             {
@@ -329,6 +394,41 @@ public static class NativeDialogs
                 if (Find(group.GetChildAt(i), predicate) is { } found) return found;
         }
         return null;
+    }
+#endif
+
+#if WINDOWS
+    private static Microsoft.UI.Xaml.XamlRoot? Root(Window window) =>
+        (window.Handler?.PlatformView as Microsoft.UI.Xaml.Window)?.Content?.XamlRoot;
+
+    /// <summary>
+    /// MAUI's dialogs on Windows: alerts and prompts are ContentDialogs (accept the primary button, cancel the
+    /// secondary), action sheets a Flyout of ActionSheetContent; each is an open popup of the window's XAML root.
+    /// </summary>
+    private static IEnumerable<Microsoft.UI.Xaml.Controls.Primitives.Popup> DialogPopups(Window window) =>
+        Root(window) is { } root
+            ? Microsoft.UI.Xaml.Media.VisualTreeHelper.GetOpenPopupsForXamlRoot(root).Where(p => p.Child is ContentDialog or FlyoutPresenter)
+            : [];
+
+    private static IEnumerable<Microsoft.UI.Xaml.Controls.Button> Buttons(Microsoft.UI.Xaml.DependencyObject? root) =>
+        root is null ? [] : CarouselPlatform.Walk(root).OfType<Microsoft.UI.Xaml.Controls.Button>()
+            .Where(b => b.Visibility == Microsoft.UI.Xaml.Visibility.Visible && ButtonText(b).Length > 0);
+
+    private static string ButtonText(Microsoft.UI.Xaml.Controls.Button b) =>
+        b.Content as string ?? (b.Content is Microsoft.UI.Xaml.DependencyObject content
+            ? string.Join(" ", CarouselPlatform.Walk(content).OfType<Microsoft.UI.Xaml.Controls.TextBlock>().Select(t => t.Text)) : "");
+
+    private static List<string> Texts(Microsoft.UI.Xaml.DependencyObject? root) =>
+        root is null ? [] : CarouselPlatform.Walk(root).OfType<Microsoft.UI.Xaml.Controls.TextBlock>().Select(t => t.Text).Where(t => t.Length > 0).ToList();
+
+    private static async Task Gone(Window window, Microsoft.UI.Xaml.Controls.Primitives.Popup popup, string what)
+    {
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        while (popup.IsOpen && DialogPopups(window).Contains(popup))
+        {
+            if (clock.ElapsedMilliseconds > Timeout) throw new CheckFailedException($"{what}: still on screen after {Timeout} ms: {Describe(window)}");
+            await Task.Delay(16);
+        }
     }
 #endif
 }
