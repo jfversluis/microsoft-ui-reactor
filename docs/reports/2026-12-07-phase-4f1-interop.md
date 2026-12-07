@@ -16,7 +16,8 @@
   node mounts it; app-owned views are never released; `HandlerDisconnectPolicy` claims are counted and shared with
   4e-1's drag lease.
 
-Stacked on 4e-2 (`997d8369`). WinUI's `src/Reactor` is unchanged; `src/Reactor.Core` gains `ServiceScope`,
+Stacked on 4e-2: built on `997d8369`, then merged with 4e-2's final head (`861ebb59`) as `486d72db` (a clean merge;
+4e-2's `DragSessions` change, one menu-presentation reset, composes with the shared claims). WinUI's `src/Reactor` is unchanged; `src/Reactor.Core` gains `ServiceScope`,
 `ReactorServices` and `ServiceHooks` (additive).
 
 ## What changed
@@ -50,21 +51,19 @@ Stacked on 4e-2 (`997d8369`). WinUI's `src/Reactor` is unchanged; `src/Reactor.C
 
 ## Tests
 
-| Tier | Before (4e-2, `997d8369`) | 4f-1 | Notes |
+| Tier | Before (4e-2 final, `861ebb59`) | 4f-1 merged (`486d72db`) | Notes |
 |---|--:|--:|---|
 | MAUI engine (headless) | 80 | 88 | OW1–OW3, OW5–OW7 |
-| MAUI renderer (headless) | 2,278 | 2,329 | XamlHost (XH*), hosts (RV*, RP*), services (SV*), mount hooks (OM*), claims (OW6), bridged disconnect and release |
-| Device, Mac Catalyst | — | 348 + 51 skipped, 0 failed | full suite (`full3`); libraries 5/5 |
-| Device, iPhone FBB64EA5 (iOS 27.0) | — | 361 + 38 skipped, 0 failed | full suite with XCUITest gestures; libraries 4 + 1 skipped |
-| Device, iPad 222A93E8 (iPadOS 27.2) | — | 373 + 26 skipped, 0 failed | full suite; libraries 4 + 1 skipped |
-| Device, Android 5560 (API 37) | — | 365 + 34 skipped, 0 failed | full suite; libraries 3 + 2 skipped |
+| MAUI renderer (headless) | 2,298 | 2,349 | XamlHost (XH*), hosts (RV*, RP*), services (SV*), mount hooks (OM*), claims (OW6), bridged disconnect and release |
+| Device, Mac Catalyst (interop build) | | 353 + 50 skipped, 0 failed | full suite with the library acceptance |
+| Device, iPhone FBB64EA5 (iOS 27.0, interop build) | | 365 + 38 skipped, 0 failed | full suite, XCUITest gestures, WDA port 8113 |
+| Device, iPad 222A93E8 (iPadOS 27.2) | | 373 + 26 skipped, 0 failed; acceptance 4 + 1 skipped | WDA port 8112; the acceptance in its own interop build (rotation) |
+| Device, Android 5560 (API 37, interop build) | | 368 + 35 skipped, 0 failed | |
 | Release build (`Reactor.Maui.slnx`, split restore and build) | 0 warnings | 0 warnings, 0 errors | |
-| Shipping gate | pass | pass, 14 legs | see below |
+| Shipping gate | pass | pass, 14 legs, 0 IL warnings | see below |
 
-The full device suites ran on the tree with OW7 (`90f58966`). Later commits change the library fixtures (a layout wait),
-the interop bench's oracle, the shipping consumers and `ReactorView.ComponentType`; those were covered by the library
-runs on all four devices and a rerun of every host, service and `XamlHost` fixture on the iPhone after the
-`ComponentType` change (22 passed, 1 skipped, 0 failed).
+Before the merge, the same suites passed at `90f58966` (Mac 348/51/0, iPhone 361/38/0, iPad 373/26/0, Android 365/34/0),
+with the acceptance run separately on all four.
 
 The **library acceptance** (`ReactorInterop=true`, `XamlHost_Libraries|Services_TwoWindows`): PointOfSale's
 BlazorWebView signature page (a singleton both sides get, Draw/Clear/Done reaching the component and the bytes coming

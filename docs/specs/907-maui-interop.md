@@ -1187,7 +1187,23 @@ headless only (`OW2_Deferred_…`).
 
 #### 3.8.4 Devices, benchmarks, shipping gate
 
-**Device suites** (full, at `90f58966`, the tree with OW7):
+**Device suites on the merged tree** (`486d72db`, 4e-2's final head `861ebb59` merged; full suites, so every
+`Interaction_`, `Desktop_` and interop fixture; Mac, iPhone and Android in a `ReactorInterop=true` build, which adds the
+library acceptance):
+
+| Device | Passed | Skipped | Failed |
+|---|--:|--:|--:|
+| Mac Catalyst (interop build) | 353 | 50 | 0 |
+| iPhone FBB64EA5 (interop build, XCUITest gestures, WDA port 8113) | 365 | 38 | 0 |
+| iPad 222A93E8 (plain build, WDA port 8112) | 373 | 26 | 0 |
+| iPad, the acceptance (interop build) | 4 | 1 | 0 |
+| Android emulator-5560 (interop build) | 368 | 35 | 0 |
+
+The iPad runs the acceptance separately: in an interop build (`UIApplicationSupportsMultipleScenes`, for
+`Services_TwoWindows`) UIKit refuses programmatic rotation ("the current windowing mode does not allow for programmatic
+changes to interface orientation"), which seven rotation fixtures need; the first merged iPad run showed it.
+
+**Device suites before the merge** (full, at `90f58966`, the tree with OW7):
 
 | Device | Passed | Skipped | Failed |
 |---|--:|--:|--:|
@@ -1234,9 +1250,28 @@ verified every platform text (0 failures) and resolved each service once per com
 - An earlier 9-iteration iPhone and Android run each missed update-all once (1.308, 1.307), and passed on the next (iPhone
   1.004; Android 1.025): the reason for the 25-iteration runs above.
 
-**Paired bench** (the unanimated tree against 4e-2's head, rule 1): PERF_PAIRED_PLACEHOLDER
+**Paired bench** (the unanimated tree, `paired.py`, 9 quadruplets after 2 warm-ups, rule 1):
 
-**Shipping gate**, all 14 legs on the final product code: pack; headless 12/12; C# 23/23 and XAML 14/14 on Mac Catalyst,
+- **Against 4f-1's base (`997d8369`), before the merge of 4e-2's final head**: the candidate passes every metric in
+  all four runs. Each run's baseline-against-baseline control missed somewhere (Mac run 1 UpdateAll/controls/render, run 2
+  UpdateAll/direct/render; Android run 1 Mount/direct/layout, Reverse/controls and direct render, UpdateOne/direct/render,
+  run 2 UpdateOne/controls/layout); no miss repeats, so both platforms **pass under rule 1** (`--combine`). The injected
+  overhead fails the gate adequately on every reachable metric in every run. UpdateOne and UpdateAll, run 1 / run 2:
+
+  | Metric | Mac Catalyst | Android |
+  |---|--:|--:|
+  | UpdateAll/controls/render | +2.5% / +0.8% | +3.8% / −0.7% |
+  | UpdateAll/direct/render | −0.7% / −0.0% | −14.8% / −7.4% |
+  | UpdateOne/controls/render | +4.8% / −4.0% | +21.4% / −17.4% (run 1: noise 53%, T 107%) |
+  | UpdateOne/direct/render | −2.3% / +9.2% | +24.3% / −10.7% |
+  | every alloc metric | +0.0% | +0.0% |
+
+  Android's first run lost one launch to another agent's `am force-stop` (07:40:17); it was the X arm of warm-up
+  quadruplet 0, which `paired.py` relaunched and never counts.
+- **Against 4e-2's final head (`861ebb59`), on the merged tree**: PERF_PAIRED_FINAL
+
+**Shipping gate**, all 14 legs, before the merge and again on the merged tree (`486d72db`, the C# consumer with
+4e-2's final checks: 25 on the iPhone, 24 on the Mac and Android, 22–23 published): pack; headless 12/12; C# 23/23 and XAML 14/14 on Mac Catalyst,
 iPhone and Android; NativeAOT on Mac Catalyst and iPhone and trimmed Android (C# 21/21, XAML 14/14); every leg 0 IL
 warnings. The consumers gained 4f-1's checks (`XamlHost`'s typed and instance forms, the mount hooks, `UseService`
 through the window's services and an explicit scope, the no-scope error, a `ReactorView` declared in XAML). The first
