@@ -188,6 +188,7 @@ public static partial class Fixtures
     private sealed class RecordingPlatform(Action<Page> presenting) : IDialogPlatform
     {
         private readonly IDialogPlatform _inner = MauiDialogPlatform.Instance;
+        public bool IsBusy(Exception error) => _inner.IsBusy(error);
 
         public Task<object?> Present(Page presenter, DialogContent content)
         {
@@ -383,6 +384,7 @@ public static partial class Fixtures
     private sealed class ForeignDuringPresentation(Window window, string title) : IDialogPlatform
     {
         private readonly IDialogPlatform _inner = MauiDialogPlatform.Instance;
+        public bool IsBusy(Exception error) => _inner.IsBusy(error);
         private bool _opened;
 
         public Task<object?> Present(Page presenter, DialogContent content)
