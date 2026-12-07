@@ -5,18 +5,24 @@ namespace Microsoft.UI.Reactor.Core
     /// <summary>A menu's item: an item, a separator or a sub-menu (WinUI's records, MAUI's types; spec 906 §4.2, §7.3).</summary>
     public abstract record MenuFlyoutItemBase;
 
-    /// <summary>A menu item: its text, its click and its icon (an image file name).</summary>
+    /// <summary>
+    /// A menu item: its text, its click and its icon (an image file name; shown by the menu bar and Apple's context menus,
+    /// not by Android's popup).
+    /// </summary>
     public record MenuFlyoutItemData(string Text, Action? OnClick = null, string? Icon = null) : MenuFlyoutItemBase
     {
         /// <summary>Whether the item can be chosen; a disabled item's accelerator does nothing.</summary>
         public bool IsEnabled { get; init; } = true;
 
-        /// <summary>MAUI's image, for a menu-bar item only (a context menu shows <see cref="MenuFlyoutItemData.Icon"/>; spec 906 K-5).</summary>
+        /// <summary>
+        /// MAUI's image, for a menu-bar item only, and only a file (<see cref="FileImageSource"/>): another kind is left out
+        /// with one diagnostic per app run. A context menu shows <see cref="MenuFlyoutItemData.Icon"/> (spec 906 K-5).
+        /// </summary>
         public ImageSource? IconSource { get; init; }
 
         /// <summary>
         /// The item's key equivalents, in order, with MAUI's literal modifiers (<c>Ctrl</c> is ⌃ on Apple; spec 906 AC1).
-        /// Apple platforms use the first.
+        /// Apple platforms use the first. Menu-bar items only: a context menu leaves them out (with one diagnostic).
         /// </summary>
         public KeyboardAcceleratorData[]? KeyboardAccelerators { get; init; }
     }
@@ -24,7 +30,10 @@ namespace Microsoft.UI.Reactor.Core
     /// <summary>A separator between menu items.</summary>
     public record MenuFlyoutSeparatorData() : MenuFlyoutItemBase;
 
-    /// <summary>A sub-menu. WinUI's record has no enabling: a sub-menu's items are enabled one by one (spec 906 §7.3).</summary>
+    /// <summary>
+    /// A sub-menu, its icon an image file name (the menu bar and Apple's context menus). WinUI's record has no enabling: a
+    /// sub-menu's items are enabled one by one (spec 906 §7.3).
+    /// </summary>
     public record MenuFlyoutSubItemData(string Text, MenuFlyoutItemBase[] Items, string? Icon = null) : MenuFlyoutItemBase;
 
     /// <summary>A key equivalent: a key and MAUI's modifiers.</summary>

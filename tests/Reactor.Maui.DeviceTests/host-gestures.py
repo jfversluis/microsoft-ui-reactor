@@ -55,6 +55,10 @@ def session(udid, version):
         'appium:platformVersion': version, 'appium:noReset': True, 'appium:isHeadless': True,
         'appium:wdaLaunchTimeout': 600000, 'appium:wdaConnectionTimeout': 600000, 'appium:newCommandTimeout': 7200,
     }
+    # A shared machine may keep another device's WebDriverAgent on the default port, which would answer this session's
+    # requests ("Session does not exist"): REACTOR_WDA_PORT gives this run its own.
+    if os.environ.get('REACTOR_WDA_PORT'):
+        caps['appium:wdaLocalPort'] = int(os.environ['REACTOR_WDA_PORT'])
     sid = call('POST', '/session', {'capabilities': {'alwaysMatch': caps}})['value']['sessionId']
     # XCUITest waits for the app to be idle before each action; an app that's always animating (a
     # fixture waiting in a loop) would delay the first drag past the fixture's patience.

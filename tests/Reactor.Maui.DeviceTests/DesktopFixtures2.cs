@@ -41,12 +41,19 @@ public static partial class Fixtures
 #if IOS || MACCATALYST
             var mac = DeviceInfo.Platform == DevicePlatform.MacCatalyst;
             if (!mac && !DesktopPlatform.HostIos) throw new SkipException("the iPhone and iPad need the host driver");
-            if (r == "direct")
             {
-                // CX1: a direct view with only a flyout stays direct and carries Reactor's interaction (the cases below add a
-                // pointer, which needs a Controls view).
-                c.Show(VStack(20, Label("pure").AutomationId("cmpure").Width(220).Height(50)
-                    .WithContextFlyout(MenuItems(MenuItem("Copy", static () => { })))).Padding(30), IxRegistry(r));
+                // CX1: a view with only a flyout carries Reactor's interaction; a direct one stays direct (the cases below add
+                // a pointer, which needs a Controls view).
+                var pureShadow = false;
+                var pureFlyout = true;
+                Element PureTree()
+                {
+                    var label = Label("pure").AutomationId("cmpure").Width(220).Height(50)
+                        .WithContextFlyout(pureFlyout ? MenuItems(MenuItem("Copy", static () => { })) : null);
+                    if (pureShadow) label = label.Shadow(new Microsoft.Maui.Controls.Shadow { Radius = 4, Opacity = 0.5f, Brush = Brush.Black });
+                    return VStack(20, label).Padding(30);
+                }
+                c.Show(PureTree(), IxRegistry(r));
                 var pure = await Loaded<IView>(c, "cmpure");
                 await c.Settle(500);
                 var pureInteractions = (A11yPlatform.Outer(pure) as UIKit.UIView)?.Interactions.Select(i => i.GetType().Name).ToList() ?? [];
@@ -57,7 +64,7 @@ public static partial class Fixtures
                     var on = st.Menu?.Native?.GetType().GetField("_on", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)?.GetValue(st.Menu.Native);
                     return $"menu {st.Menu is not null}, native {st.Menu?.Native?.GetType().Name}, on {on?.GetType().Name ?? "null"}, retired {st.Menu?.Retired}";
                 }
-                Check(pure is DirectView && pureInteractions.Contains(nameof(UIKit.UIContextMenuInteraction)), "a direct view keeps its registry and carries Reactor's interaction (CX1)");
+                Check((pure is DirectView) == (r == "direct") && pureInteractions.Contains(nameof(UIKit.UIContextMenuInteraction)), "the registry's own view carries Reactor's interaction (CX1)");
                 var before = ContextMenuHost.Presentations;
                 string shownPure;
                 if (mac)
@@ -82,12 +89,33 @@ public static partial class Fixtures
                 Check(shownPure.Contains("Copy", StringComparison.Ordinal), "the direct view's menu presents");
                 (A11yPlatform.Outer(pure) as UIKit.UIView)?.Interactions.OfType<UIKit.UIContextMenuInteraction>().FirstOrDefault()?.DismissMenu();
                 await c.Settle(900);
+
+                // CX3 (the Controls registry: a shadow there keeps the view and adds a wrapper; a direct view becomes a
+                // Controls one): a wrapper added live, then the flyout cleared: the interaction leaves the anchor it was added to.
+                if (r == "controls")
+                {
+                var anchor = A11yPlatform.Outer(pure) as UIKit.UIView;
+                pureShadow = true;
+                c.Render(PureTree());
+                await c.Settle(600);
+                var wrapper = A11yPlatform.Outer(pure) as UIKit.UIView;
+                var beforeClear = anchor?.Interactions.OfType<UIKit.UIContextMenuInteraction>().Count() ?? -1;
+                pureFlyout = false;
+                c.Render(PureTree());
+                await c.Settle(600);
+                var anchorAfter = anchor?.Interactions.OfType<UIKit.UIContextMenuInteraction>().Count() ?? -1;
+                var wrapperAfter = wrapper?.Interactions.OfType<UIKit.UIContextMenuInteraction>().Count() ?? -1;
+                log.Add($"  wrapped live ({wrapper?.GetType().Name} over {anchor?.GetType().Name}): on the anchor {beforeClear} → {anchorAfter} after the clear; on the wrapper {wrapperAfter}");
+                Check(!ReferenceEquals(anchor, wrapper) && beforeClear == 1, "the wrapper came, the interaction still on its anchor (positive control)");
+                Check(anchorAfter == 0 && wrapperAfter == 0, "the clear removed the interaction from the anchor it was added to (CX3)");
+                }
             }
             var runs = new List<string>();
             var presses = new List<string>();
             var clicks = 0;
             var forwarded = ContextMenuSeams.ForwardedPresses;
-            MenuFlyoutContentElement? flyout = MenuItems(MenuItem("Copy", () => runs.Add("Copy")), MenuSeparator(), MenuSubItem("File", MenuItem("42", () => runs.Add("42"))));
+            MenuFlyoutContentElement? flyout = MenuItems(MenuItem("Copy", () => runs.Add("Copy")), MenuSeparator(),
+                MenuSubItem("File", MenuItem("Open", () => runs.Add("Open"))), MenuSubItem("42", MenuItem("Answer", () => runs.Add("Answer"))));
             var show = true;
             Element Tree() => VStack(20, show
                 ? Label("menu").AutomationId("cm").Width(220).Height(70).BackgroundColor(MColors.LightBlue).WithContextFlyout(flyout)
@@ -119,7 +147,7 @@ public static partial class Fixtures
                 DesktopPlatform.HostHold(view, DeskCenter(view), 1500);
                 await c.Settle(2500);
                 // iOS 27's menu views have no telling class name: the rows are found by their labels (I16).
-                return string.Join(" | ", new[] { "Copy", "File", "Paste", "42" }.Where(t => PresentedMenuRow(t) is not null));
+                return string.Join(" | ", new[] { "Copy", "File", "Paste", "42", "Open", "Answer" }.Where(t => PresentedMenuRow(t) is not null));
             }
             async Task<string> Perform(string title)
             {
@@ -154,8 +182,28 @@ public static partial class Fixtures
             log.Add($"present: {shown}; presentations +{ContextMenuHost.Presentations - builds}; presses [{string.Join(", ", presses)}]");
             Check(ContextMenuHost.Presentations > builds, "a presentation was built from the records (positive control)");
             Check(shown.Contains("Copy", StringComparison.Ordinal), "the menu shows Copy");
-            Check(shown.Contains("File", StringComparison.Ordinal), "a sub-menu titled File presents (I16a's crash on MAUI's path)");
+            Check(shown.Contains("File", StringComparison.Ordinal) && shown.Contains("42", StringComparison.Ordinal),
+                "sub-menus titled File and 42 present (I16a's crash and identifier parse on MAUI's path)");
             if (mac) Check(presses.Contains("Secondary"), "the secondary press and the menu both happen, the press first (CX6)");
+            // An item inside each sub-menu, performed natively from the presented menu (its own action, bound to its record).
+            var presented = ContextMenuSeams.LastMenu as UIKit.UIMenu;
+            UIKit.UIAction? Inside(string sub) => presented is null ? null : Flatten(presented).OfType<UIKit.UIMenu>()
+                .FirstOrDefault(m => m.Title == sub)?.Children.OfType<UIKit.UIAction>().FirstOrDefault();
+            static IEnumerable<UIKit.UIMenuElement> Flatten(UIKit.UIMenu menu)
+            {
+                foreach (var child in menu.Children)
+                {
+                    yield return child;
+                    if (child is UIKit.UIMenu nested) foreach (var inner in Flatten(nested)) yield return inner;
+                }
+            }
+            var performSelector = new ObjCRuntime.Selector("performWithSender:target:");
+            runs.Clear();
+            foreach (var sub in new[] { "File", "42" })
+                if (Inside(sub) is { } action) SendPerform(action.Handle, performSelector.Handle, IntPtr.Zero, IntPtr.Zero);
+            await c.Settle(300);
+            log.Add($"inside File and 42 → [{string.Join(", ", runs)}]");
+            Check(runs.SequenceEqual(["Open", "Answer"]), "an item inside each sub-menu runs its record");
             await Dismiss();
 
             runs.Clear();
@@ -244,6 +292,9 @@ public static partial class Fixtures
             foreach (var id in new[] { "dl0", "dl1", "dl2", "dl3", "dlt", "dlp" }) v[id] = await Loaded<IView>(c, id);
             await c.Settle(600);
             DragLiftRules.UndecidedMenuLifts = 0;
+            // DL2's evidence on every genuine drag (I22's premise, in the gate): each ask that reaches Reactor is logged.
+            DragSessions.AskSeam = (session, by) => events.Add($"{(session.Source as View)?.AutomationId} asked by {by}");
+            bool Asked(string id) => events.Any(e => e.StartsWith($"{id} asked", StringComparison.Ordinal));
             string State(string id) => $"sessions {DragSessions.Active.Count(s => s.Source == (View)v[id])}, lease {(DragSessions.LeaseOf((View)v[id]) is null ? "none" : "held")}";
             async Task Case(string name, Func<Task> act)
             {
@@ -258,9 +309,14 @@ public static partial class Fixtures
             await Case("dl0: a hold released without movement", async () => { DesktopPlatform.HostHold(v["dl0"], DeskCenter(v["dl0"]), 1500); await c.Settle(2500); });
             log.Add($"  dl0 after: {State("dl0")}");
             Check(events.Count(e => e == "dl0 onEnd cancelled") == 1, "DL1: the lift ended once, cancelled");
+            Check(!Asked("dl0"), "a hold without movement was never asked about (no drag began)");
             Check(DragSessions.LeaseOf((View)v["dl0"]) is null, "DL1: the lease is released");
             await Case("dl0: a later drag to the target", async () => { DesktopPlatform.HostLongDrag(v["dl0"], DeskCenter(v["dl0"]), DeskCenter(v["dlt"]), 700, 900); await c.Settle(2500); });
             Check(events.Contains("dropped") && events.Contains("dl0 onEnd Move"), "the source drags again (S1's slot was freed)");
+            Check(Asked("dl0"), "the genuine drag was asked about (DL2's evidence)");
+            // Beside it, over no drop target (the row's other source has no drop interaction): only the observer is asked.
+            await Case("dl0: a drag to a plain area (the observer's ask, positive control)", async () => { DesktopPlatform.HostLongDrag(v["dl0"], DeskCenter(v["dl0"]), DeskCenter(v["dl1"]), 700, 900); await c.Settle(2500); });
+            Check(events.Contains("dl0 asked by observer"), "a drag over a plain area is asked about by the window observer");
 
             // 2. A menu takes the touch, dismissed: ends once (DL3), the lease released.
             await Case("dl1: a hold, the menu shown, then dismissed", async () =>
@@ -290,6 +346,7 @@ public static partial class Fixtures
             await c.Settle(800);
             await Case("dl2: a later drag to the target (its menu removed)", async () => { DesktopPlatform.HostLongDrag(v["dl2"], DeskCenter(v["dl2"]), DeskCenter(v["dlt"]), 700, 900); await c.Settle(2500); });
             Check(events.Contains("dl2 onEnd Move"), "the source drags again");
+            Check(Asked("dl2"), "the genuine drag was asked about");
 
             // 4. A drag from the menu's preview that really drops (iPad: UIKit lets the preview drag; the iPhone's menu
             // keeps the touch, I21e): completes normally, never released while active.
@@ -305,6 +362,7 @@ public static partial class Fixtures
             {
                 Check(dropped >= 0 && events.Contains("dl3 onEnd Move"), "the preview drag dropped and ended normally (iPad)");
                 Check(ended > dropped, "it was never ended before its drop (DL-a: released at the menu's end)");
+                Check(Asked("dl3"), "the preview drag was asked about");
             }
             else
             {
@@ -320,6 +378,9 @@ public static partial class Fixtures
         }
         finally
         {
+#if IOS
+            DragSessions.AskSeam = null;
+#endif
             A11yDump("DragLift_Apple", log);
         }
     }
@@ -516,8 +577,27 @@ public static partial class Fixtures
             runs.Clear();
             await Send(current);
             Check(runs.SequenceEqual(["Alpha 2"]), "back on the page, its command runs again");
-            log.Add($"install failures (C1): {MenuBars.InstallFailures}");
+            log.Add($"install failures (C1): {MenuBars.InstallFailures}; the selector added {MenuBarHost.AddAttempts} time(s)");
             Check(MenuBars.InstallFailures == 0, "the host installed");
+            Check(MenuBarHost.AddAttempts == 1, "the selector was added once for every build (MB3)");
+
+            // C1 on the device: a host that can't install leaves Reactor's menus out, with nothing of MAUI's index in their place.
+            var failures = MenuBars.InstallFailures;
+            MenuBarHost.ForcedFailure = "forced by the fixture";
+            generation = 3;
+            c.Render(Tree());
+            await c.Settle(600);
+            var failedItems = ((Page)c.Window.Page!).MenuBarItems.Count;
+            MenuBarHost.ForcedFailure = null;
+            log.Add($"forced failure: install failures +{MenuBars.InstallFailures - failures}; the page's menu-bar items {failedItems}");
+            Check(MenuBars.InstallFailures == failures + 1 && failedItems == 0, "a host that can't install leaves Reactor's menu bar out (C1)");
+            generation = 4;
+            c.Render(Tree());
+            await c.Settle(600);
+            Check(((Page)c.Window.Page!).MenuBarItems.Count == 1, "the host back, the menu bar installs (positive control)");
+            generation = 2;
+            c.Render(Tree());
+            await c.Settle(600);
             if (mac)
             {
                 PendingManual("Mac Catalyst: MB7's hold while a menu tracks, and the action/end order (a real menu-bar click)");
@@ -694,8 +774,19 @@ public static partial class Fixtures
                 shadow = true;
                 c.Render(Tree());
                 await c.Settle(800);
+                string E3State()
+                {
+                    var order = TabOrder.OrderOf((Page)c.Window.Page!);
+                    var entry = order?.Candidates.FirstOrDefault(e => e.View.AutomationId == "e3");
+                    var chain = new List<string>();
+                    for (var sv = entry?.Endpoint as UIKit.UIView; sv is not null; sv = sv.Superview)
+                        chain.Add($"{sv.GetType().Name}{(sv.Hidden ? "(hidden)" : "")}");
+                    return $"entry {(entry is null ? "none" : $"included {entry.Included}, candidate {InteractionPort.Current.Candidate(order!, entry)}, dirty {order!.Dirty}")}; {string.Join(" > ", chain)}";
+                }
+                log.Add($"  e3 before the Tabs: {E3State()}");
                 var wrapped = await Seq("e4", 2, 0);
                 log.Add($"e3 wrapped live, Tab ×2 from e4: {wrapped}; e3 {DesktopPlatform.Attached(c.ById<IView>("e3"))}");
+                log.Add($"  e3 after: {E3State()}");
                 Check(wrapped == "e4 e3 e1", "the order follows the endpoint inside the wrapper");
 
                 // RTL: the order stays logical (UIKit's own is physical, I13c).
@@ -739,6 +830,7 @@ public static partial class Fixtures
             if (!(DesktopPlatform.IsPad && DesktopPlatform.HostIos)) throw new SkipException("the iPad with the host driver");
             var diagnostics = new List<string>();
             TabOrder.Diagnostic = diagnostics.Add;
+            var declaredAsks = 0;
             Element E(string id, int? index) => index is { } i ? Entry(id).AutomationId(id).Width(150).WithKey(id).TabIndex(i) : Entry(id).AutomationId(id).Width(150).WithKey(id);
             Element Tree(bool declared) => Page("order", VStack(10, HStack(10, E("e1", declared ? 3 : null), E("e2", null)), HStack(10, E("e3", declared ? 2 : null), E("e4", declared ? 1 : null))).Padding(20));
             var named = new[] { "e1", "e2", "e3", "e4" };
@@ -764,27 +856,27 @@ public static partial class Fixtures
                     systems.Add(UIKit.UIFocusSystem.Create((UIKit.UIWindow)c.Window.Handler!.PlatformView!) is not null);
                 }
                 TabOrder.HostChecks = null;
+                if (declared) declaredAsks = checks.Count;
                 log.Add($"  {(declared ? "declared" : "plain")}: asks [{string.Join(", ", checks)}]; focus system after each key [{string.Join(" ", systems)}]");
                 return string.Join(" ", seq);
             }
             var window = (UIKit.UIWindow)c.Window.Handler!.PlatformView!;
             var focusSystem = UIKit.UIFocusSystem.Create(window) is not null;
             log.Add($"focus system: {focusSystem}");
+            if (focusSystem)
+            {
+                PendingManual("iPad: a focus system is present (Full Keyboard Access on): KA engages; not the 🟡 case this fixture checks");
+                throw new SkipException("a focus system is present (Full Keyboard Access on)");
+            }
             var plain = await Seq(declared: false);
             TabOrder.MovesPosted = 0;
             var declaredSeq = await Seq(declared: true);
             log.Add($"no declarations: {plain}; declared (TabIndex reversing): {declaredSeq}; moves posted {TabOrder.MovesPosted}; diagnostics [{string.Join(" | ", diagnostics)}]");
-            if (focusSystem)
-            {
-                log.Add("a focus system is present (Full Keyboard Access on?): KA engages; recorded, not the 🟡 case");
-            }
-            else
-            {
-                Check(diagnostics.Count == 1 && diagnostics[0].Contains("no focus system", StringComparison.Ordinal), "one diagnostic names the 🟡 (K-10)");
-                // The iPad's own Tab is inconsistent between runs (I19a): the oracle is Reactor's decisions, not the sequence.
-                Check(TabOrder.MovesPosted == 0, "Reactor made no redirect: UIKit's order stands");
-                Check(declaredSeq.Split(' ').Distinct().Count() > 1, "Tab moved at all (positive control)");
-            }
+            Check(diagnostics.Count == 1 && diagnostics[0].Contains("no focus system", StringComparison.Ordinal), "one diagnostic names the 🟡 (K-10)");
+            // The iPad's own Tab is inconsistent between runs (I19a): the oracle is Reactor's decisions, not the sequence.
+            Check(declaredAsks > 0, "UIKit asked Reactor's host about the Tabs (positive control: the decision was reached)");
+            Check(TabOrder.MovesPosted == 0, "Reactor made no redirect: UIKit's order stands");
+            Check(declaredSeq.Split(' ').Distinct().Count() > 1, "Tab moved at all (positive control)");
             PendingManual("iPad: Full Keyboard Access on (a focus system: KA engages) and VoiceOver");
 #else
             throw new SkipException("the iPad");
@@ -895,10 +987,13 @@ public static partial class Fixtures
             showGhost = false;
             c.Render(Tree());
             await c.Settle(300);
-            var whileAttached = $"g next {ghost.NextFocusForwardId} (NoId {Android.Views.View.NoId}); attached {ghost.IsAttachedToWindow}";
+            var ghostAttached = ghost.IsAttachedToWindow;
+            var ghostNext = ghost.NextFocusForwardId;
+            var whileAttached = $"g next {ghostNext} (NoId {Android.Views.View.NoId}); attached {ghostAttached}";
             var duringExit = await Seq("e1", 0, 1);
             log.Add($"g exiting: {whileAttached}; ⇧Tab from e1 while it is attached: {duringExit}");
-            Check(ghost.NextFocusForwardId == Android.Views.View.NoId || !ghost.IsAttachedToWindow, "a ghost is neutralized while attached");
+            Check(ghostAttached, "the ghost is still attached during its exit (positive control)");
+            Check(ghostNext == Android.Views.View.NoId, "a ghost is neutralized while attached");
             Check(duringExit == "e1 e3", "⇧Tab from e1 follows the cycle (the ghost is no predecessor)");
             await c.Settle(2000);
             log.Add($"g detached {!ghost.IsAttachedToWindow}: next {ghost.NextFocusForwardId} (original {gOriginal})");
@@ -938,6 +1033,154 @@ public static partial class Fixtures
             var hang = await Seq("x", 3, 3);
             log.Add($"the ANR shape, 6 keys from x: {hang} in {sw.ElapsedMilliseconds} ms");
             Check(sw.ElapsedMilliseconds < 6 * 5000, "no key hung (5 s each)");
+
+            // H3: a search bar's endpoint is its query editor (the search view is focusable but hands focus to it).
+            var searchExcluded = false;
+            Element SearchTree() => Page("search", VStack(10,
+                Entry("a").AutomationId("sa").Width(150).WithKey("sa").TabIndex(2),
+                searchExcluded
+                    ? SearchBar("").AutomationId("ss").Width(220).WithKey("ss").IsTabStop(false)
+                    : SearchBar("").AutomationId("ss").Width(220).WithKey("ss").TabIndex(1),
+                Entry("b").AutomationId("sb").Width(150).WithKey("sb").TabIndex(3)).Padding(20));
+            c.Show(SearchTree());
+            await Loaded<IView>(c, "sb");
+            await c.Settle(1000);
+            var searchNamed = new[] { "sa", "ss", "sb" };
+            Android.Views.View? QueryEditor(Android.Views.View v)
+            {
+                if (v is Android.Widget.EditText) return v;
+                if (v is Android.Views.ViewGroup g)
+                    for (var i = 0; i < g.ChildCount; i++)
+                        if (g.GetChildAt(i) is { } child && QueryEditor(child) is { } found) return found;
+                return null;
+            }
+            async Task<string> SearchSeq(string start, int tabs, int back)
+            {
+                var native = N(start);
+                (QueryEditor(native) ?? native).RequestFocus();
+                await c.Settle(500);
+                var seq = new List<string> { DesktopPlatform.Focused(c.Window, searchNamed.Select(n => (n, c.ById<IView>(n)))) };
+                for (var i = 0; i < tabs + back; i++)
+                {
+                    focusChanges = 0;
+                    var acked = i >= tabs ? await Ack("COMBO", 59, 61) : await Ack("KEY", 61);
+                    await c.Settle(500);
+                    seq.Add($"{DesktopPlatform.Focused(c.Window, searchNamed.Select(n => (n, c.ById<IView>(n))))}{(focusChanges > 1 ? $"({focusChanges} changes)" : "")}{(acked ? "" : "(no ack)")}");
+                }
+                return string.Join(" ", seq);
+            }
+            var searchOrder = TabOrder.OrderOf((Page)c.Window.Page!);
+            var searchCycle = await SearchSeq("ss", 3, 0);
+            log.Add($"search bar: candidates [{string.Join(" ", searchOrder?.Candidates.Select(e => $"{e.View.AutomationId}:{e.Endpoint.GetType().Name}") ?? [])}]; Tab ×3 from its query: {searchCycle}");
+            Check(searchOrder?.Candidates.Any(e => e.View.AutomationId == "ss" && e.Endpoint is Android.Widget.EditText) == true, "a search bar's endpoint is its query editor (H3)");
+            Check(searchCycle == "ss sa sb ss", "the declared order through the search bar");
+            searchExcluded = true;
+            c.Render(SearchTree());
+            await c.Settle(800);
+            var fromSearch = await SearchSeq("ss", 1, 0);
+            var backFromSearch = await SearchSeq("ss", 0, 1);
+            log.Add($"search bar excluded: Tab from its query {fromSearch}; ⇧Tab {backFromSearch}");
+            Check(fromSearch == "ss sb" && backFromSearch == "ss sa", "an excluded search bar's focused query departs by tree position");
+
+            // V1: two search bars. AppCompat gives every query editor one id (search_src_text), which makes Android's links
+            // ambiguous; while the page owns its order each editor gets a unique id, the cycle runs both ways, and the
+            // search views still work with the new ids (typing, the query's submission, the clear button).
+            var twoOwned = true;
+            var texts = new Dictionary<string, string> { ["t1"] = "", ["t2"] = "" };
+            var typed = new Dictionary<string, List<string>> { ["t1"] = [], ["t2"] = [] };
+            var submitted = new Dictionary<string, List<string>> { ["t1"] = [], ["t2"] = [] };
+            // Controlled, as a component would be: each change is declared back by a render.
+            Element TwoBar(string id, int index) => twoOwned
+                ? SearchBar(texts[id], t => { typed[id].Add(t); texts[id] = t; c.Window.Dispatcher.Dispatch(() => c.Render(TwoTree())); })
+                    .AutomationId(id).Width(220).WithKey(id).TabIndex(index) with { OnSearch = q => submitted[id].Add(q) }
+                : SearchBar("").AutomationId(id).Width(220).WithKey(id);
+            Element TwoTree() => Page("two", VStack(10,
+                TwoBar("t1", 1),
+                twoOwned ? Entry("m").AutomationId("tm").Width(150).WithKey("tm").TabIndex(2) : Entry("m").AutomationId("tm").Width(150).WithKey("tm"),
+                TwoBar("t2", 3)).Padding(20));
+            c.Show(TwoTree());
+            await Loaded<IView>(c, "t2");
+            await c.Settle(1000);
+            var twoNamed = new[] { "t1", "tm", "t2" };
+            var searchSrcText = N("t1").Context!.Resources!.GetIdentifier("search_src_text", "id", N("t1").Context!.PackageName);
+            string Ids() => $"t1 {QueryEditor(N("t1"))?.Id}, t2 {QueryEditor(N("t2"))?.Id} (search_src_text {searchSrcText})";
+            async Task<string> TwoSeq(string start, int tabs, int back)
+            {
+                QueryEditor(N(start))!.RequestFocus();
+                await c.Settle(500);
+                var seq = new List<string> { DesktopPlatform.Focused(c.Window, twoNamed.Select(n => (n, c.ById<IView>(n)))) };
+                for (var i = 0; i < tabs + back; i++)
+                {
+                    var acked = i >= tabs ? await Ack("COMBO", 59, 61) : await Ack("KEY", 61);
+                    await c.Settle(500);
+                    seq.Add($"{DesktopPlatform.Focused(c.Window, twoNamed.Select(n => (n, c.ById<IView>(n))))}{(acked ? "" : "(no ack)")}");
+                }
+                return string.Join(" ", seq);
+            }
+            var ownedIds = Ids();
+            var twoForward = await TwoSeq("t1", 3, 0);
+            var twoBack = await TwoSeq("t2", 0, 3);
+            log.Add($"two search bars: ids {ownedIds}; Tab ×3 from t1: {twoForward}; ⇧Tab ×3 from t2: {twoBack}");
+            Check(searchSrcText > 0 && QueryEditor(N("t1"))?.Id != QueryEditor(N("t2"))?.Id && QueryEditor(N("t1"))?.Id is not null,
+                "two search bars' query editors have distinct ids while the page owns its order (V1)");
+            Check(twoForward == "t1 tm t2 t1" && twoBack == "t2 tm t1 t2", "the cycle runs through both search bars, both ways (V1)");
+            // The renamed search view still works as the other one does (the differential: one editor renamed, the other
+            // keeping search_src_text): real keys typed into its editor, Enter submits, its clear button clears.
+            async Task<string> Exercise(string id)
+            {
+                var editor = (Android.Widget.EditText)QueryEditor(N(id))!;
+                editor.RequestFocus();
+                await c.Settle(400);
+                await Ack("KEY", 29); // a
+                await c.Settle(300);
+                await Ack("KEY", 30); // b
+                await c.Settle(500);
+                await Ack("KEY", 66); // Enter
+                await c.Settle(600);
+                var closeId = N(id).Context!.Resources!.GetIdentifier("search_close_btn", "id", N(id).Context!.PackageName);
+                var close = N(id).FindViewById(closeId);
+                var at = new int[2];
+                close?.GetLocationOnScreen(at);
+                var tapped = close is { Visibility: Android.Views.ViewStates.Visible } && await Ack("TAP", at[0] + close.Width / 2, at[1] + close.Height / 2);
+                await c.Settle(800);
+                return $"typed [{string.Join(", ", typed[id])}]; submitted [{string.Join(", ", submitted[id])}]; clear {(tapped ? "tapped" : "not tapped")}; text '{editor.Text}'";
+            }
+            var renamed = QueryEditor(N("t1"))!.Id != searchSrcText ? "t1" : "t2";
+            var original = renamed == "t1" ? "t2" : "t1";
+            var renamedRun = await Exercise(renamed);
+            var originalRun = await Exercise(original);
+            log.Add($"{renamed} (renamed, id {QueryEditor(N(renamed))!.Id}): {renamedRun}");
+            log.Add($"{original} (search_src_text): {originalRun}");
+            Check(QueryEditor(N(renamed))!.Id != searchSrcText && typed[renamed].Contains("ab") && submitted[renamed].Count > 0
+                    && submitted[renamed].All(q => q == "ab") && typed[renamed].LastOrDefault() == "" && renamedRun.EndsWith("text ''", StringComparison.Ordinal),
+                "a search view with its editor renamed types, submits and clears (V1's characterization)");
+            Check(renamedRun == originalRun, "the renamed search view behaves as the one keeping AppCompat's id (the differential)");
+            // The order released: each editor gets search_src_text back (KO4).
+            twoOwned = false;
+            c.Render(TwoTree());
+            await c.Settle(800);
+            var releasedIds = Ids();
+            log.Add($"declarations removed: ids {releasedIds}");
+            Check(QueryEditor(N("t1"))?.Id == searchSrcText && QueryEditor(N("t2"))?.Id == searchSrcText, "the editors' own ids come back with the release (V1)");
+            // H4: views declaring an order on a page Reactor's handler doesn't host keep their own links (nothing written).
+            var stockDeclared = false;
+            Element StockTree() => VStack(10,
+                stockDeclared ? Entry("p").AutomationId("hp").Width(150).WithKey("hp").TabIndex(2) : Entry("p").AutomationId("hp").Width(150).WithKey("hp"),
+                stockDeclared ? Entry("q").AutomationId("hq").Width(150).WithKey("hq").TabIndex(1) : Entry("q").AutomationId("hq").Width(150).WithKey("hq")).Padding(20);
+            c.Show(StockTree());
+            await Loaded<IView>(c, "hq");
+            await c.Settle(800);
+            var stockPage = TabOrder.PageOf(c.ById<IView>("hp"));
+            var hp = N("hp");
+            var hqId = IdOf("hq");
+            hp.NextFocusForwardId = hqId;
+            TabOrder.Writes = 0;
+            stockDeclared = true;
+            c.Render(StockTree());
+            await c.Settle(1000);
+            log.Add($"a stock page ({stockPage?.Handler?.GetType().Name}): writes {TabOrder.Writes}; hp next {hp.NextFocusForwardId} (its own {hqId}); owned {(stockPage is null ? "-" : TabOrder.OrderOf(stockPage)?.Owned.ToString())}");
+            Check(stockPage is { Handler: not ReactorPageHandler and not null }, "the views are on a page Reactor's handler doesn't host (positive control)");
+            Check(TabOrder.Writes == 0 && hp.NextFocusForwardId == hqId, "an unhosted page keeps its own links: nothing written (H4)");
             PendingManual("Android: TalkBack with the order");
 #else
             throw new SkipException("Android's keyboard order");

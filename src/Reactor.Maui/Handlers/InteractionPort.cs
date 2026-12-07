@@ -6,16 +6,15 @@ namespace Microsoft.UI.Reactor.Maui.Handlers;
 /// <summary>Whether a page is the one its window shows (KA3's page-current check).</summary>
 internal static class PageVisibility
 {
-    public static bool Shows(Page? top, Page page) => top switch
+    /// <summary>Whether <paramref name="page"/> is shown through <paramref name="top"/> (system back's own walk: Shell, navigation, flyout, tabs).</summary>
+    public static bool Shows(Page? top, Page page)
     {
-        null => false,
-        _ when ReferenceEquals(top, page) => true,
-        NavigationPage navigation => Shows(navigation.CurrentPage, page),
-        Shell shell => Shows(shell.CurrentPage, page),
-        TabbedPage tabs => Shows(tabs.CurrentPage, page),
-        FlyoutPage flyout => Shows(flyout.Detail, page) || (flyout.IsPresented && Shows(flyout.Flyout, page)),
-        _ => false,
-    };
+        if (top is null) return false;
+        if (ReferenceEquals(top, page)) return true;
+        var visible = new HashSet<object>(ReferenceEqualityComparer.Instance);
+        Microsoft.UI.Reactor.Maui.Hosting.SystemBack.AddVisible(top, visible);
+        return visible.Contains(page);
+    }
 }
 
 /// <summary>A drag source's touch, as DL1 watches it (spec 906 §7.4.8).</summary>
@@ -153,6 +152,15 @@ internal class InteractionPort
     /// <summary>KO3: the endpoint's id, generated when it has none.</summary>
     public virtual int EnsureFocusId(object endpoint) => TabOrder.NoId;
 
+    /// <summary>V1: the endpoint's id as it stands (<see cref="TabOrder.NoId"/> when it has none).</summary>
+    public virtual int ReadFocusId(object endpoint) => TabOrder.NoId;
+
+    /// <summary>V1: sets the endpoint's id (a generated unique one, or its recorded original back).</summary>
+    public virtual void WriteFocusId(object endpoint, int id) { }
+
+    /// <summary>V1: a new id no view has.</summary>
+    public virtual int NewFocusId() => TabOrder.NoId;
+
     /// <summary>KO3: calls <paramref name="changed"/> when the view's handler (so its endpoint) changes, until disposed.</summary>
     public virtual IDisposable WatchEndpoint(IView view, Action changed) => HandlerEvents.Subscribe(view, changed);
 
@@ -184,10 +192,13 @@ internal class InteractionPort
         order.ByEndpoint.TryGetValue(item, out var entry) ? entry : null;
 
     /// <summary>KA5: whether the entry's endpoint can take focus now.</summary>
-    public virtual bool Candidate(TabOrder.Entry entry) => true;
+    public virtual bool Candidate(TabOrder.PageOrder order, TabOrder.Entry entry) => true;
 
     /// <summary>KA3: whether the page is the one its window shows now (not covered, not navigated away).</summary>
     public virtual bool IsCurrentPage(Page page) => true;
+
+    /// <summary>MB4: whether the page is in the window that has the keyboard (Apple: the foreground-active scene's key window).</summary>
+    public virtual bool InKeyWindow(Page page) => true;
 
     public virtual void BecomeFirstResponder(object endpoint) { }
 
@@ -251,7 +262,7 @@ internal class InteractionPort
 #if IOS || MACCATALYST
     private sealed class ApplePort : InteractionPort
     {
-        private static UIKit.UIView? Outer(View view) =>
+        private static UIKit.UIView? Outer(IView view) =>
             view.Handler is IViewHandler handler ? (handler.ContainerView ?? handler.PlatformView) as UIKit.UIView : null;
 
         private static T? Find<T>(View view, string className) where T : UIKit.UIGestureRecognizer
@@ -522,8 +533,6 @@ internal class InteractionPort
 
         // ── Context menus (spec 906 CX1–CX4) ────────────────────────────────
 
-        private static UIKit.UIView? AnchorOf(IView view) =>
-            view.Handler is IViewHandler handler ? (handler.ContainerView ?? handler.PlatformView) as UIKit.UIView : null;
 
         public override IDisposable? InstallContextMenu(IView view, ContextMenuHost host) => new AppleContextMenu(view, host);
 
@@ -579,9 +588,20 @@ internal class InteractionPort
             return null;
         }
 
-        public override bool Candidate(TabOrder.Entry entry) =>
-            entry.Endpoint is UIKit.UIView { Window: not null, Hidden: false } view
-            && (view.CanBecomeFirstResponder || view.CanBecomeFocused);
+        public override bool Candidate(TabOrder.PageOrder order, TabOrder.Entry entry)
+        {
+            if (entry.Endpoint is not UIKit.UIView { Window: not null } view || !(view.CanBecomeFirstResponder || view.CanBecomeFocused)) return false;
+            // Hidden itself or under any hidden superview up to the page's own view: not focusable now (the page's
+            // ancestors are the window's, and a page that isn't shown takes no Tab; each level is a native call, so the
+            // walk stops there: a Tab's decision stays at its cost without the walk, §7.11.9).
+            var pageView = order.Page.Handler?.PlatformView as UIKit.UIView;
+            for (UIKit.UIView? v = view; v is not null; v = v.Superview)
+            {
+                if (v.Hidden) return false;
+                if (ReferenceEquals(v, pageView)) break;
+            }
+            return true;
+        }
 
         public override bool IsCurrentPage(Page page)
         {
@@ -589,6 +609,30 @@ internal class InteractionPort
             var top = window.Navigation.ModalStack.LastOrDefault() ?? window.Page;
             return PageVisibility.Shows(top, page);
         }
+
+        public override bool InKeyWindow(Page page)
+        {
+            if (page.Window?.Handler?.PlatformView is not UIKit.UIWindow window) return false;
+            var windows = new List<KeyWindow.Candidate>();
+            foreach (var scene in UIKit.UIApplication.SharedApplication.ConnectedScenes)
+                if (scene is UIKit.UIWindowScene windowScene && windowScene.KeyWindow is { } key)
+                    windows.Add(new(key, windowScene.ActivationState == UIKit.UISceneActivationState.ForegroundActive, key.IsKeyWindow,
+                        key.TraitCollection.ActiveAppearance switch
+                        {
+                            UIKit.UIUserInterfaceActiveAppearance.Active => true,
+                            UIKit.UIUserInterfaceActiveAppearance.Inactive => false,
+                            _ => null,
+                        }));
+            var owner = KeyWindow.Owner(windows);
+            if (owner is null && windows.Count > 1 && !_ambiguousSaid)
+            {
+                _ambiguousSaid = true;
+                Trace.TraceWarning("Reactor: a menu-bar command ran nothing: no single window owns the keyboard among the app's scenes (spec 906 MB4).");
+            }
+            return ReferenceEquals(owner, window);
+        }
+
+        private static bool _ambiguousSaid;
 
         public override void BecomeFirstResponder(object endpoint) => (endpoint as UIKit.UIResponder)?.BecomeFirstResponder();
 
@@ -623,7 +667,7 @@ internal class InteractionPort
             private void Install()
             {
                 if (_disposed) return;
-                var anchor = AnchorOf(_view);
+                var anchor = Outer(_view);
                 // A direct view announces its handler before MAUI has given the handler its native (ToHandler sets the
                 // view's handler first): the native exists once that call returns, so look again after it.
                 if (anchor is null && _view.Handler is { } handler && !ReferenceEquals(_lookedAgainFor, handler))
@@ -746,7 +790,7 @@ internal class InteractionPort
     {
         private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<View, global::Android.Views.VelocityTracker> Trackers = new();
 
-        private static global::Android.Views.View? Outer(View view) =>
+        private static global::Android.Views.View? Outer(IView view) =>
             view.Handler is IViewHandler handler ? (handler.ContainerView ?? handler.PlatformView) as global::Android.Views.View : null;
 
         public override bool PairsPanWithPointer => true;
@@ -810,16 +854,35 @@ internal class InteractionPort
 
         // ── Context menus (spec 906 CX9) ────────────────────────────────────
 
-        private static global::Android.Views.View? AnchorOf(IView view) =>
-            view.Handler is IViewHandler handler ? (handler.ContainerView ?? handler.PlatformView) as global::Android.Views.View : null;
 
         public override IDisposable? InstallContextMenu(IView view, ContextMenuHost host) => new AndroidContextMenu(view, host);
 
         // ── The keyboard order (KO) ────────────────────────────────────────
 
-        public override object? FocusEndpoint(IView view) =>
-            view is Microsoft.Maui.ILayout or IContentView or IScrollView || view.Handler?.PlatformView is not global::Android.Views.View { Focusable: true } platform
-                ? null : platform;
+        public override object? FocusEndpoint(IView view)
+        {
+            if (view is Microsoft.Maui.ILayout or IContentView or IScrollView || view.Handler?.PlatformView is not global::Android.Views.View platform) return null;
+            // H3: a control whose input is inside it: its first focusable descendant, depth first, never inside another
+            // view's content (a MAUI layout or content host below it). A search view is focusable itself but hands focus
+            // to its query editor, which is the view that holds focus; any other focusable control (a collection's
+            // recycler, say) is its own endpoint.
+            if ((!platform.Focusable || platform is AndroidX.AppCompat.Widget.SearchView or global::Android.Widget.SearchView)
+                && FirstFocusable(platform) is { } inner) return inner;
+            return platform.Focusable ? platform : null;
+
+            static global::Android.Views.View? FirstFocusable(global::Android.Views.View parent)
+            {
+                if (parent is not global::Android.Views.ViewGroup group) return null;
+                for (var i = 0; i < group.ChildCount; i++)
+                {
+                    if (group.GetChildAt(i) is not { Visibility: global::Android.Views.ViewStates.Visible } child
+                        || child is Microsoft.Maui.Platform.LayoutViewGroup or Microsoft.Maui.Platform.ContentViewGroup) continue;
+                    if (child.Focusable) return child;
+                    if (FirstFocusable(child) is { } nested) return nested;
+                }
+                return null;
+            }
+        }
 
         public override bool WritesForwardLinks => true;
 
@@ -829,6 +892,12 @@ internal class InteractionPort
             if (view.Id == global::Android.Views.View.NoId) view.Id = global::Android.Views.View.GenerateViewId();
             return view.Id;
         }
+
+        public override int ReadFocusId(object endpoint) => ((global::Android.Views.View)endpoint).Id;
+
+        public override void WriteFocusId(object endpoint, int id) => ((global::Android.Views.View)endpoint).Id = id;
+
+        public override int NewFocusId() => global::Android.Views.View.GenerateViewId();
 
         public override int ReadNextFocus(object endpoint) => ((global::Android.Views.View)endpoint).NextFocusForwardId;
 
@@ -869,7 +938,7 @@ internal class InteractionPort
             private void Install()
             {
                 if (_disposed) return;
-                var anchor = AnchorOf(_view);
+                var anchor = Outer(_view);
                 if (ReferenceEquals(anchor, _on)) return;
                 if (_on is not null) _on.ContextClick -= OnContextClick;
                 _on = anchor;
@@ -1103,5 +1172,39 @@ internal static class NativeDragEnds
             }
         if (ended is null) return;
         for (var i = ended.Count - 1; i >= 0; i--) ended[i].Ended();
+    }
+}
+
+/// <summary>
+/// MB4 (V3): the window that owns the keyboard, among each connected scene's key window. With several foreground-active
+/// scenes (an iPad's split view, a Mac's windows) each has a key window: the owner is the one that is foreground-active,
+/// the app's key window and not drawn inactive; where the active appearance tells the windows apart, the one drawn
+/// active. None, or more than one: <see langword="null"/>, and a menu command runs nothing (fail closed).
+/// </summary>
+internal static class KeyWindow
+{
+    /// <param name="Window">The scene's key window.</param>
+    /// <param name="ForegroundActive">Its scene's activation state is foreground-active.</param>
+    /// <param name="IsKey">The window reports itself the key window.</param>
+    /// <param name="Active">Its trait collection's active appearance: drawn active, inactive, or unspecified.</param>
+    internal readonly record struct Candidate(object Window, bool ForegroundActive, bool IsKey, bool? Active);
+
+    internal static object? Owner(IReadOnlyList<Candidate> windows)
+    {
+        object? only = null, activeOnly = null;
+        int count = 0, active = 0;
+        foreach (var w in windows)
+        {
+            if (!w.ForegroundActive || !w.IsKey || w.Active == false) continue;
+            count++;
+            only = w.Window;
+            if (w.Active == true)
+            {
+                active++;
+                activeOnly = w.Window;
+            }
+        }
+        if (active > 0) return active == 1 ? activeOnly : null;
+        return count == 1 ? only : null;
     }
 }

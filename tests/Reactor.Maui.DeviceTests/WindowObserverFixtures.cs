@@ -88,6 +88,9 @@ public static partial class Fixtures
                 throw new SkipException(DeviceInfo.Platform == DevicePlatform.MacCatalyst ? "no drag driver on Mac Catalyst (I4b)" : "no host input driver (iOS: REACTOR_HOST_GESTURES=1)");
             }
             var retries = 0;
+            var observerOn = false;
+            var retriesOn = 0;
+            var retriesOff = 0;
             async Task<string> Run(string name, IView from, string to, bool reactor, string? lands = null)
             {
                 for (var attempt = 1; ; attempt++)
@@ -109,6 +112,8 @@ public static partial class Fixtures
                         return outcome;
                     }
                     retries++;
+                    if (observerOn) retriesOn++;
+                    else retriesOff++;
                     log.Add($"  {name}: reached no target (attempt {attempt}: {outcome}); the driver's landing, retried");
                 }
             }
@@ -145,6 +150,7 @@ public static partial class Fixtures
                 await c.Settle(300);
                 rejecting = (View)c.ById<IView>("ixwrej");
                 port.SetWindowObservers((View)source, on);
+                observerOn = on;
                 log.Add($"observer {(on ? "on" : "off")}: installed {port.HasRootDragTracker((View)source)}");
                 foreach (var (name, from, to, reactor, lands) in cases)
                 {
@@ -177,7 +183,9 @@ public static partial class Fixtures
                     Check(DragSessions.LeaseOf(rejecting) is null, "a drag lifted over a drop interaction is still observed once it crosses a plain area");
                 }
             }
-            log.Add($"driver landings retried: {retries}");
+            log.Add($"driver landings retried: {retries} (observer on {retriesOn}, off {retriesOff})");
+            // A retry is the driver's only if the observer adds none: one that steals some drops would retry more when on.
+            Check(retriesOn <= retriesOff, "the observer on retries no more landings than off");
             foreach (var (name, list) in outcomes)
             {
                 var distinct = list.Select(o => o.Outcome).Distinct().ToList();

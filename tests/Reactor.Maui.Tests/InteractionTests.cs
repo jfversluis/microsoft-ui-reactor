@@ -148,8 +148,8 @@ internal sealed class RecordingInteractionPort : InteractionPort
     public override object? FocusEndpoint(IView view)
     {
         if (Endpoints.TryGetValue(view, out var endpoint)) return NotEndpoints.Contains(endpoint.Name) ? null : endpoint;
-        if (view is not (Microsoft.Maui.Controls.Entry or IEntry)) return null;
-        var name = view is Microsoft.Maui.Controls.Entry entry ? entry.Text : (view as IText)?.Text ?? "?";
+        if (view is not (Microsoft.Maui.Controls.Entry or IEntry or Microsoft.Maui.Controls.Button)) return null;
+        var name = view is Microsoft.Maui.Controls.Entry entry ? entry.Text : view is Microsoft.Maui.Controls.Button button ? button.Text : (view as IText)?.Text ?? "?";
         // A view whose handler hasn't come yet (Android creates them after the commit) has no endpoint.
         if (Unmaterialized.Contains(name)) return null;
         return Endpoints[view] = new FakeEndpoint(name);
@@ -166,6 +166,8 @@ internal sealed class RecordingInteractionPort : InteractionPort
 
     public override IDisposable WatchEndpoint(IView view, Action changed)
     {
+        // The page's own handler: MAUI's real event (V2), through the shared subscription.
+        if (view is Page) return base.WatchEndpoint(view, changed);
         EndpointWatches[view] = changed;
         return new Unwatch(() => EndpointWatches.Remove(view));
     }
@@ -182,6 +184,9 @@ internal sealed class RecordingInteractionPort : InteractionPort
         if (e.Id == TabOrder.NoId) e.Id = ++_ids;
         return e.Id;
     }
+    public override int ReadFocusId(object endpoint) => ((FakeEndpoint)endpoint).Id;
+    public override void WriteFocusId(object endpoint, int id) => ((FakeEndpoint)endpoint).Id = id;
+    public override int NewFocusId() => ++_ids;
     public override int ReadNextFocus(object endpoint) => ((FakeEndpoint)endpoint).Next;
     public override void WriteNextFocus(object endpoint, int id) => ((FakeEndpoint)endpoint).Next = id;
     public override bool RequestFocus(object endpoint)
@@ -196,8 +201,9 @@ internal sealed class RecordingInteractionPort : InteractionPort
     }
     public bool AskReliable = true;
     public override bool HostVerdictReliableInAsk => AskReliable;
-    public override bool Candidate(TabOrder.Entry entry) => ((FakeEndpoint)entry.Endpoint).CanFocus;
+    public override bool Candidate(TabOrder.PageOrder order, TabOrder.Entry entry) => ((FakeEndpoint)entry.Endpoint).CanFocus;
     public override bool IsCurrentPage(Page page) => PageCurrent;
+
     public Action<object>? OnBecome;
     public override void BecomeFirstResponder(object endpoint)
     {

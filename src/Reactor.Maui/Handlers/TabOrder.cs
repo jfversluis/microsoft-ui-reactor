@@ -36,6 +36,8 @@ internal static class TabOrder
         public int Original { get; } = original;
         /// <summary>The view the native belonged to when recorded (its departure or detachment restores it).</summary>
         public IView View { get; } = view;
+        /// <summary>V1: the native's own id, when Reactor gave it a unique one (restored with the link).</summary>
+        public int? OriginalId;
     }
 
     internal sealed class PageOrder(Page page)
@@ -48,6 +50,9 @@ internal static class TabOrder
         public long Version;
         /// <summary>The order: included views by <c>TabIndex</c>, then tree order.</summary>
         public List<Entry> Candidates = [];
+        /// <summary>The candidates in tree order, and each one's place in <see cref="Candidates"/> (per recompute).</summary>
+        public List<Entry> CandidatesByTree = [];
+        public Dictionary<Entry, int> Rank = [];
         /// <summary>Every view with an endpoint, in tree order (candidates and excluded views).</summary>
         public List<Entry> All = [];
         public Dictionary<object, Entry> ByEndpoint = new(ReferenceEqualityComparer.Instance);
@@ -60,6 +65,10 @@ internal static class TabOrder
         /// handlers after the commit): each possible endpoint's handler is watched while the page owns its order.
         /// </summary>
         public Dictionary<IView, IDisposable> Watches = new(ReferenceEqualityComparer.Instance);
+        /// <summary>V2: the page's own handler, watched while it owns an order (a host lost without a render restores).</summary>
+        public IDisposable? PageWatch;
+        /// <summary>V2: the page has had a handler at a recompute (a null one after that is a lost host, not a late one).</summary>
+        public bool Materialized;
         // KA3's transaction (Apple).
         public bool Echo;
         public long MoveGeneration;
@@ -91,6 +100,10 @@ internal static class TabOrder
     /// <summary>Test seam: forward-link writes on this thread (KO6's minimal writes).</summary>
     internal static int Writes { get => t_writes; set => t_writes = value; }
 
+    [ThreadStatic] private static int t_renames;
+    /// <summary>V1's seam: the ids made unique.</summary>
+    internal static int Renames { get => t_renames; set => t_renames = value; }
+
     internal static Action<string>? Diagnostic { get => t_diagnostic; set => t_diagnostic = value; }
 
     internal static PageOrder? OrderOf(Page page) => Pages.TryGetValue(page, out var order) ? order : null;
@@ -103,6 +116,7 @@ internal static class TabOrder
         t_pending?.Clear();
         t_scheduled = false;
         t_writes = 0;
+        t_renames = 0;
         t_diagnostic = null;
         t_reported = false;
     }
@@ -194,14 +208,18 @@ internal static class TabOrder
         var watched = new List<IView>();
         var owned = false;
         var tree = 0;
-        Collect(order.Page, all, watched, ref owned, ref tree, port, ghost: false);
+        Collect(order.Page, all, new HashSet<object>(ReferenceEqualityComparer.Instance), watched, ref owned, ref tree, port, ghost: false);
         if (!owned)
         {
             if (order.Owned) FinalRelease(order);
             return;
         }
         Watch(order, watched, port);
+        order.PageWatch ??= port.WatchEndpoint(order.Page, () => EndpointChanged(order));
         order.Hosted = port.TabOrderHosted(order.Page, out var reason);
+        // A page without a handler yet counts as hosted (it gets one later); one whose handler went (detached) lost its host.
+        if (order.Page.Handler is not null) order.Materialized = true;
+        else if (order.Materialized) order.Hosted = false;
         if (!order.Owned)
         {
             order.Owned = true;
@@ -220,27 +238,39 @@ internal static class TabOrder
         foreach (var entry in all) order.ByEndpoint[entry.Endpoint] = entry;
         // KA1: TabIndex ascending, unset after every set one, ties in tree order (a stable sort).
         order.Candidates = [.. all.Where(e => e.Included).OrderBy(e => e.Index ?? int.MaxValue).ThenBy(e => e.TreeIndex)];
+        order.CandidatesByTree = [.. order.Candidates.OrderBy(e => e.TreeIndex)];
+        order.Rank = [];
+        for (var i = 0; i < order.Candidates.Count; i++) order.Rank[order.Candidates[i]] = i;
         order.Version++;
-        if (port.WritesForwardLinks) WriteLinks(order, port);
+        // H4: links are written only on a page the host serves (Reactor's page handler, or one not yet materialized); one
+        // that isn't keeps its own links, and a page that stopped being served gets its originals back.
+        if (port.WritesForwardLinks)
+        {
+            if (order.Hosted) WriteLinks(order, port);
+            else foreach (var endpoint in order.Links.Keys.ToArray()) Restore(order, endpoint);
+        }
     }
 
-    private static void Collect(IVisualTreeElement element, List<Entry> all, List<IView> watched, ref bool owned, ref int tree, InteractionPort port, bool ghost)
+    private static void Collect(IVisualTreeElement element, List<Entry> all, HashSet<object> seen, List<IView> watched, ref bool owned, ref int tree, InteractionPort port, bool ghost, bool hidden = false)
     {
         if (element is IView view && element is not Page)
         {
             ghost |= Ghosts.TryGetValue(view, out _);
+            // A view under a collapsed or hidden ancestor can't take focus: it is no candidate.
+            hidden |= view.Visibility != Visibility.Visible;
             var state = ghost ? null : Desktop.StateOf(view);
-            if (state is { TabIndex: not null } or { IsTabStop: not null }) owned = true;
+            // A set TabIndex or IsTabStop(false) opts the page in; IsTabStop(true) alone is the default and doesn't.
+            if (state is { TabIndex: not null } or { IsTabStop: false }) owned = true;
             var endpoint = port.FocusEndpoint(view);
             // A view without a handler yet may become an endpoint when it gets one.
             if (endpoint is not null || view.Handler is null) watched.Add(view);
-            if (endpoint is not null && !all.Exists(e => ReferenceEquals(e.Endpoint, endpoint)))
+            if (endpoint is not null && seen.Add(endpoint))
             {
-                var included = !ghost && state?.IsTabStop != false && view.Visibility == Visibility.Visible && view.IsEnabled;
+                var included = !ghost && !hidden && state?.IsTabStop != false && view.IsEnabled;
                 all.Add(new Entry(view, endpoint, tree++, included, state?.TabIndex));
             }
         }
-        foreach (var child in element.GetVisualChildren()) Collect(child, all, watched, ref owned, ref tree, port, ghost);
+        foreach (var child in element.GetVisualChildren()) Collect(child, all, seen, watched, ref owned, ref tree, port, ghost, hidden);
     }
 
     /// <summary>The page's possible endpoints are watched for a handler change (a new or replaced endpoint); others aren't.</summary>
@@ -264,6 +294,7 @@ internal static class TabOrder
 
     private static void WriteLinks(PageOrder order, InteractionPort port)
     {
+        UniqueIds(order, port);
         var desired = new Dictionary<object, (int Next, IView View)>(ReferenceEqualityComparer.Instance);
         var candidates = order.Candidates;
         for (var i = 0; i < candidates.Count; i++)
@@ -287,6 +318,36 @@ internal static class TabOrder
         }
     }
 
+    /// <summary>
+    /// V1: Android resolves a link by id, searching outwards from the view, so a candidate whose id another endpoint of the
+    /// page shares (AppCompat's search editors all carry <c>search_src_text</c>) makes both directions ambiguous: while the
+    /// page owns its order, that candidate gets a unique id, its original recorded with its link and restored with it (KO4).
+    /// </summary>
+    private static void UniqueIds(PageOrder order, InteractionPort port)
+    {
+        var counts = new Dictionary<int, int>();
+        var shared = false;
+        foreach (var entry in order.All)
+        {
+            var id = port.ReadFocusId(entry.Endpoint);
+            if (id == NoId) continue;
+            var n = counts[id] = counts.GetValueOrDefault(id) + 1;
+            shared |= n > 1;
+        }
+        if (!shared) return;
+        foreach (var entry in order.Candidates)
+        {
+            var id = port.ReadFocusId(entry.Endpoint);
+            if (id == NoId || counts[id] < 2) continue;
+            if (!order.Links.TryGetValue(entry.Endpoint, out var record))
+                order.Links[entry.Endpoint] = record = new LinkRecord(port.ReadNextFocus(entry.Endpoint), entry.View);
+            record.OriginalId ??= id;
+            port.WriteFocusId(entry.Endpoint, port.NewFocusId());
+            counts[id]--;
+            t_renames++;
+        }
+    }
+
     private static void Write(object endpoint, int next, InteractionPort port)
     {
         if (port.ReadNextFocus(endpoint) == next) return;
@@ -298,6 +359,7 @@ internal static class TabOrder
     {
         if (!order.Links.Remove(endpoint, out var record)) return;
         var port = InteractionPort.Current;
+        if (record.OriginalId is { } id && port.ReadFocusId(endpoint) != id) port.WriteFocusId(endpoint, id);
         if (port.ReadNextFocus(endpoint) == record.Original) return;
         port.WriteNextFocus(endpoint, record.Original);
         t_writes++;
@@ -310,8 +372,12 @@ internal static class TabOrder
         t_owned?.Remove(order);
         foreach (var watch in order.Watches.Values) watch.Dispose();
         order.Watches.Clear();
+        order.PageWatch?.Dispose();
+        order.PageWatch = null;
         foreach (var endpoint in order.Links.Keys.ToArray()) Restore(order, endpoint);
         order.Candidates = [];
+        order.CandidatesByTree = [];
+        order.Rank.Clear();
         order.All = [];
         order.ByEndpoint.Clear();
         order.Version++;
@@ -352,18 +418,26 @@ internal static class TabOrder
     /// <summary>KA6, KO2: from an excluded view, the next (or previous) candidate by tree position, wrapping.</summary>
     internal static Entry? ByTree(PageOrder order, Entry from, int direction)
     {
-        var byTree = order.Candidates.OrderBy(e => e.TreeIndex).ToList();
+        var byTree = order.CandidatesByTree;
         if (byTree.Count == 0) return null;
-        return direction > 0
-            ? byTree.FirstOrDefault(e => e.TreeIndex > from.TreeIndex) ?? byTree[0]
-            : byTree.LastOrDefault(e => e.TreeIndex < from.TreeIndex) ?? byTree[^1];
+        // The first candidate after `from` in tree order (a binary search over the tree positions).
+        int lo = 0, hi = byTree.Count;
+        while (lo < hi)
+        {
+            var mid = (lo + hi) / 2;
+            if (byTree[mid].TreeIndex <= from.TreeIndex) lo = mid + 1;
+            else hi = mid;
+        }
+        if (direction > 0) return lo < byTree.Count ? byTree[lo] : byTree[0];
+        // `from` is excluded (the dispatcher's departure), so it is never in the list: the one before is the previous.
+        var before = lo - 1;
+        return before >= 0 ? byTree[before] : byTree[^1];
     }
 
     /// <summary>The order's next (or previous) candidate from an included view, wrapping.</summary>
     internal static Entry? InOrder(PageOrder order, Entry from, int direction)
     {
-        var i = order.Candidates.IndexOf(from);
-        if (i < 0 || order.Candidates.Count == 0) return null;
+        if (!order.Rank.TryGetValue(from, out var i) || order.Candidates.Count == 0) return null;
         var n = order.Candidates.Count;
         return order.Candidates[((i + direction) % n + n) % n];
     }
@@ -409,7 +483,7 @@ internal static class TabOrder
             // 5. Dropped when the page isn't current or the host detached; recomputed when the target stopped being one.
             if (!port.IsCurrentPage(page)) return;
             if (order.Dirty) Recompute(order);
-            var chosen = order.ByEndpoint.TryGetValue(aim.Endpoint, out var fresh) && fresh.Included && port.Candidate(fresh) ? fresh : null;
+            var chosen = order.ByEndpoint.TryGetValue(aim.Endpoint, out var fresh) && fresh.Included && port.Candidate(order, fresh) ? fresh : null;
             if (chosen is null && order.ByEndpoint.TryGetValue(origin.Endpoint, out var o)) chosen = Next(order, o, direction, port);
             if (chosen is null) return;
             order.Echo = true;
@@ -433,7 +507,7 @@ internal static class TabOrder
         {
             var next = start.Included ? InOrder(order, start, direction) : ByTree(order, start, direction);
             if (next is null || ReferenceEquals(next, from)) return null;
-            if (port.Candidate(next)) return next;
+            if (port.Candidate(order, next)) return next;
             start = next;
         }
         return null;

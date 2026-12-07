@@ -21,7 +21,6 @@ internal static class Desktop
         public LongPressGestureRecognizer? LongPress;
         public int? TabIndex;
         public bool? IsTabStop;
-        public bool Ghost;
     }
 
     private static readonly ConditionalWeakTable<IView, State> States = new();
@@ -128,14 +127,13 @@ internal static class Desktop
     {
         foreach (var view in views)
         {
-            // KO4 (C3): every ghost view leaves the order and stays neutralized while attached.
-            if (TabOrder.AnyOwned) TabOrder.MarkGhost(view);
             if (view is VisualElement element && element.IsSet(ToolTipProperties.TextProperty)) WriteToolTip(view, null);
             else if (view is DirectView { ToolTipText: not null }) WriteToolTip(view, null);
-            if (StateOf(view) is not { } state) continue;
+            var state = StateOf(view);
+            // KO4 (C3): every ghost view leaves the order and stays neutralized while attached (marked once).
+            if (TabOrder.AnyOwned || state is not null) TabOrder.MarkGhost(view);
+            if (state is null) continue;
             if (state.Menu is not null) RetireMenu(state.Node, view, state);
-            state.Ghost = true;
-            TabOrder.MarkGhost(view);
             TabOrder.DeclarationChanged(state.Node, view);
         }
     }
@@ -143,9 +141,16 @@ internal static class Desktop
     /// <summary>A removed native and its subtree (a removal, or a ghost's finalization): menus retired, the order told.</summary>
     internal static void Released(object native)
     {
-        if (native is Page page) MenuBars.Retire(page);
+        // Every page under the released native (a navigation or tab page's children too) retires its menu bar.
+        if (MenuBars.AnyState && native is IVisualTreeElement released) RetirePages(released);
         if ((!AnyLive && !TabOrder.AnyOwned) || native is not IView root) return;
         Walk(root);
+
+        static void RetirePages(IVisualTreeElement element)
+        {
+            if (element is Page page) MenuBars.Retire(page);
+            foreach (var child in element.GetVisualChildren()) RetirePages(child);
+        }
 
         static void Walk(IView view)
         {
@@ -260,6 +265,7 @@ internal sealed record ContextMenuModel(IReadOnlyList<IReadOnlyList<ContextMenuE
                     break;
                 case MenuFlyoutItemData data:
                     if (data.IconSource is not null) IconSourceIgnored();
+                    if (data.KeyboardAccelerators is { Length: > 0 }) AcceleratorsIgnored();
                     current.Add(new ContextMenuEntry(data.Text, data.Icon, data.IsEnabled, bind(data), null));
                     break;
                 case MenuFlyoutSubItemData sub:
@@ -272,6 +278,7 @@ internal sealed record ContextMenuModel(IReadOnlyList<IReadOnlyList<ContextMenuE
     }
 
     [ThreadStatic] private static bool t_iconSourceReported;
+    [ThreadStatic] private static bool t_acceleratorsReported;
     [ThreadStatic] private static Action<string>? t_diagnostic;
 
     internal static Action<string>? Diagnostic { get => t_diagnostic; set => t_diagnostic = value; }
@@ -279,7 +286,18 @@ internal sealed record ContextMenuModel(IReadOnlyList<IReadOnlyList<ContextMenuE
     internal static void ResetForTests()
     {
         t_iconSourceReported = false;
+        t_acceleratorsReported = false;
         t_diagnostic = null;
+    }
+
+    /// <summary>CX8: a context menu's items carry no accelerators (a <c>UIAction</c> has none); left out, said once per app run.</summary>
+    private static void AcceleratorsIgnored()
+    {
+        if (t_acceleratorsReported) return;
+        t_acceleratorsReported = true;
+        const string message = "Reactor: a context-menu item's KeyboardAccelerators are left out (context menus show and run none; use the menu bar) (spec 906 CX8).";
+        Trace.TraceWarning(message);
+        t_diagnostic?.Invoke(message);
     }
 
     /// <summary>K-5: a context menu shows <c>Icon</c> file names only; an <c>IconSource</c> is ignored, said once per app run.</summary>
@@ -308,14 +326,14 @@ internal static class ContextMenuSeams
     internal static int ForwardedPresses { get; set; }
 }
 
-/// <summary>A view's handler changes, for either registry (a Controls view's event, a direct view's).</summary>
+/// <summary>A view's handler changes, for either registry (a Controls element's event, a page's too; a direct view's).</summary>
 internal static class HandlerEvents
 {
     public static IDisposable Subscribe(IView view, Action changed)
     {
         switch (view)
         {
-            case View controls:
+            case VisualElement controls:
                 void OnChanged(object? sender, EventArgs e) => changed();
                 controls.HandlerChanged += OnChanged;
                 return new Unsubscriber(() => controls.HandlerChanged -= OnChanged);

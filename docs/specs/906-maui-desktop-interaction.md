@@ -9,8 +9,8 @@ gated head is `cb43959d`.
 4e adds no look property and shares none of 071's machinery except its interaction rules (bridges, eligibility, ghosts,
 RTL, inclusion), which this spec cites. Its structure follows spec 905 §4.
 
-**Status: 4e-1 built and reviewed (§3.8, as built; PR #25's review fixed in §3.8.9); 4e-2 designed (§7, revision 3),
-not built; one 4e-1 erratum found by 4e-2's characterization (§7.4.8, DL, decided), fixed in 4e-2's PR.**
+**Status: 4e-1 built and reviewed (§3.8, as built; PR #25's review fixed in §3.8.9); 4e-2 built (§7, revision 3; §7.11,
+as built; PR #27's review fixed in §7.11.9), with the 4e-1 erratum its characterization found (§7.4.8, DL) fixed in it.**
 History: characterized on four devices (§2); revision 0 (`ec42a2ff`) reviewed by both families (Claude and gpt-6.1-sol,
 both "revise"), whose decisions R1–R11 are applied below; revision 1 confirmed and implemented (§3.8). 4e-2's open design
 (R7–R11) is the **§7 addendum**: revision 1 (`05058721`, characterization I13–I17) was reviewed by both families;
@@ -1539,7 +1539,7 @@ take `VirtualKey`), nor do toggle and radio items.
 | Port pattern | Reactor |
 |---|---|
 | WeatherTwentyOne's menus (`HomePage.xaml` 16–27) | `Page("Home", content).MenuBar(Menu("File", MenuItem("Quit", quit)), Menu("Locations", …), Menu("View", …))` |
-| PointOfSale's "Add Product" with two accelerators and a font icon (`HomePage.xaml` 11–19) | `MenuItem("Add Product", add) with { KeyboardAccelerators = [Accelerator("A", Cmd \| Shift), Accelerator("A", Ctrl)], IconSource = new FontImageSource { … } }` (Apple uses the first, AC2) |
+| PointOfSale's "Add Product" with two accelerators and a font icon (`HomePage.xaml` 11–19) | `MenuItem("Add Product", add) with { KeyboardAccelerators = [Accelerator("A", Cmd \| Shift), Accelerator("A", Ctrl)], IconSource = new FontImageSource { … } }` (Apple uses the first, AC2); as built, menu-bar images are files: a `FontImageSource` is left out with one diagnostic (§7.11.9), so the port names an image file |
 | PointOfSale's card context flyout (`HomePage.xaml` 58–63) | `.WithContextFlyout(MenuItems(MenuItem("Edit Details", edit), MenuItem("Remove", remove)))` |
 | PointOfSale's tooltips on the Shell's radio buttons (`AppShell.xaml` 90–117) | `RadioButton(…).ToolTip("Home")` |
 
@@ -1799,7 +1799,7 @@ Decisions 1–3, 6, 8 and 11 stood in the review of revision 0. The rest are dec
 4e-2's open questions (the menu bar after activation and under Shell, Android context menus, Tab order under RTL, the
 excluded views' departure) are closed or reopened in §7.9.
 
-## 7. 4e-2 design addendum (revision 3, for the final confirmation)
+## 7. 4e-2 design addendum (revision 3; built, §7.11)
 
 Revision 0 of this addendum recorded R7–R11's **direction**; revision 1 (`05058721`) was the complete 4e-2 design, built
 on characterization rows I13–I17. Both families reviewed it: they accepted K-2, K-4, K-5 and Q-A to Q-D, and raised
@@ -1828,7 +1828,7 @@ source's lease, and S1 then refuses every later drag from that source ⟨I21⟩.
 
 | Item | Revision 2 | Sections | Evidence |
 |---|---|---|---|
-| **B1** MenuBar command aliasing | Reactor's menu-bar items carry **Reactor's own native commands**: Reactor's selector, a never-reused token in the property list, created by Reactor's handler, so MAUI's index is never consulted. The selector is hosted on the app delegate's class (a method added at start-up, `class_addMethod`; nothing replaced) and verifies the token against the live build before it runs anything, upstream of MAUI. MB7 kept as UX only (an open menu over a replacement), with the action/tracking-end order designed for both orders | §7.4.2 MB2–MB7; K-9 | **I18**: MAUI's retained commands execute the new build's item at their index (iPad, after a replacement *and* after navigation); Reactor-owned tokens of a retired build identified on every host; MAUI's selector with a token is inert; a real ⌘-key with nothing focused reaches the added method |
+| **B1** MenuBar command aliasing | Reactor's menu-bar items carry **Reactor's own native commands**: Reactor's selector, a never-reused token in the property list, created by Reactor's handler, so MAUI's index is never consulted. The selector is hosted on the app delegate's class (a method added the first time a page declares a menu bar, `class_addMethod`; nothing replaced) and verifies the token against the live build before it runs anything, upstream of MAUI. MB7 kept as UX only (an open menu over a replacement), with the action/tracking-end order designed for both orders | §7.4.2 MB2–MB7; K-9 | **I18**: MAUI's retained commands execute the new build's item at their index (iPad, after a replacement *and* after navigation); Reactor-owned tokens of a retired build identified on every host; MAUI's selector with a token is inert; a real ⌘-key with nothing focused reaches the added method |
 | **B2** Android tap vs long press | Driver input serialized and acknowledged (`REACTOR-SEQ`, an ack file per step), callbacks correlated by touch down-time. CX9 redesigned on **MAUI's `LongPressGestureRecognizer`**: MAUI's shared detector suppresses the same touch's tap natively; Reactor adds no tap suppression (rev 1's rule and Q-C withdrawn). Context click by the native `ContextClick` listener. A native `LongClick` subscription never fires (MAUI's detector takes the touch) | §7.4.1 CX9; K-8 | **I20** a, b, d |
 | **B3** Focus-heading provenance | The full transaction (KA3): an echo flag around Reactor's own `becomeFirstResponder`; a pending move refuses every non-echo ask (UIKit re-asks a refused `Next` up to three times, then retries with `First`/`Last`); First/Last acted on only as a Tab wrap from a page endpoint; a posted move is generation-bound, dropped when the page isn't current, recomputed when its target stopped being a candidate. Proven on a **real MAUI page host** (Reactor's `PageViewController` and `ContentView` subclasses). Programmatic focus, navigation and restoration ask nothing. RTL logical. KA ships on Mac Catalyst; **iPadOS (no focus system) is a 🟡 no-op** on positive evidence | §7.4.5 KA2–KA4; K-10 | **I19** |
 | **B4** KO3/KO4 conflict | No per-view key listeners: **one page-level key dispatcher** (Reactor's page host's `DispatchKeyEvent`) handles Tab/⇧Tab from excluded views, so MAUI's re-subscribed `KeyPress` (which sets `Handled = false`) is never composed with. Link ownership separated: while the page owns an order, every view's forward link is Reactor's (candidates in the cycle, excluded views neutralized to `NoId`), originals recorded and restored only on final release. Transitions defined | §7.4.6 KO2–KO4; K-11 | **I20** e–h |
@@ -2028,7 +2028,8 @@ touch's tap.
   source that disables a menu does it item by item, and so does the MAUI renderer. Adding them would add WinUI surface
   (`src/Reactor`), which this phase doesn't touch.
 - `MenuFlyoutItemData.IconSource` (MAUI's `ImageSource`) is **menu-bar only**: a context menu shows `Icon` (an image
-  file name, `UIImage.FromBundle` on Apple, a drawable on Android); an `IconSource` in a context menu is ignored with one
+  file name, `UIImage.FromBundle` on Apple; as built, Android's popup shows no icons, §7.11.9); an `IconSource` in a
+  context menu is ignored with one
   diagnostic per app run (K-5).
 - No new public members for the focus environment, the key dispatcher, the menu-bar host or the popup: all internal.
   Reactor's page handler, its `PageViewController`/`ContentView` subclasses (Apple) and `ContentViewGroup` subclass
@@ -2105,7 +2106,8 @@ touch's tap.
   non-numeric property list ⟨I18c: MAUI's selector with a token runs nothing⟩. MAUI still builds the menu tree from the
   handlers' platform elements, as for its own items ⟨I18b⟩. Sub-items and top-level menus stay MAUI's (`UIMenu`s carry
   no action).
-- **MB3. The host.** At start-up Reactor adds `reactorMenuCommand:` to the **app delegate's class** with
+- **MB3. The host.** The first time a page declares a menu bar, Reactor adds `reactorMenuCommand:` to the **app
+  delegate's class** with
   `class_addMethod` (an `UnmanagedCallersOnly` implementation, types `v@:@`), once, only if no class in the delegate's
   hierarchy responds to the selector already. It replaces and overrides nothing and touches no MAUI type (the app
   delegate's class is the app's, derived from MAUI's public `MauiUIApplicationDelegate`). The app delegate ends UIKit's
@@ -2493,7 +2495,11 @@ Accepted in the review: K-2, K-4, K-5, Q-A to Q-D. Revised or new:
   resolve `IconSource` ahead of the presentation (a cache filled at render) and lift it. Context menus take `Icon` file
   names.
 - **K-6. Android departure by the page key dispatcher** (KO2), never by an excluded view's next-focus id and never by a
-  view key listener ⟨I20e⟩.
+  view key listener ⟨I20e⟩. Reactor writes the candidates' forward links rather than overriding `FocusSearch` on its
+  page view group: Android's Tab and ⇧Tab already follow `NextFocusForwardId` both ways ⟨I14b⟩ (so one link per candidate
+  is all the order needs, and focus search stays the platform's for everything else), while an override would answer
+  for every focus search in the page, arrows and the platform's own restoration included. Not characterized further
+  (PR #27's review: keep, record why).
 - **K-7. Conditional rules need positive native evidence.** MB5's unhandled selector, MB7's ordering, MB8 and MB12 each
   ship confirmed with their mutant failing, or are recorded as a no-op **only with positive native evidence** that the
   platform already does it (for MB8: a menu present after a real reactivation without Reactor's request, with a
@@ -2564,7 +2570,7 @@ core surface changed, so the API index wasn't regenerated.
 | `d29dba91`, `699b6fa1` | The shipping gate's consumers: 4e-2's menus, tooltip and keyboard order |
 | `7d2fbb09` | README and CHANGELOG for MB12 |
 | `a303b4e5` | Deviation 16 (CX1 on a direct view, found by the shipping gate) |
-| this commit | This section; spec 902; the 4e-1 report's addendum |
+| `997d8369`, `df332168` | This section; spec 902; the 4e-1 report's addendum |
 
 #### 7.11.2 The API as built
 
@@ -2653,7 +2659,8 @@ modifier keys (57 → 61); `DirectView` implements MAUI's `IToolTipElement`.
 
 #### 7.11.5 Tests
 
-**Headless** (`tests/Reactor.Maui.Tests`): 2,222 at `77c4575c` → **2,278** (56 new: `DragLiftTests` 9, `DesktopTests`
+**Headless** (`tests/Reactor.Maui.Tests`): 2,222 at `77c4575c` → **2,278** at `4de07b17` → **2,294** after the PR #27
+review (16 new, §7.11.9) (the first 56: `DragLiftTests` 9, `DesktopTests`
 15, `MenuBarTests` 9, `TabOrderTests` 22, `ReadmeDesktopSnippetTests` 1), all passing; the engine tier
 (`tests/Reactor.Maui.Engine.Tests`) 80 → 80. Failing-first: each test was written against its rule, and every mutant
 below was run against the finished tests.
@@ -2761,7 +2768,31 @@ What the fixtures showed, per rule:
 
 #### 7.11.7 Performance and the shipping gate
 
-⟪PERF⟫
+**The desktop leg** (`REACTOR_BENCH_MODE=desktop`, §7.7 premise 7, at `a303b4e5`; each arm's median of 9 after 2
+warm-ups, rotated):
+
+| Leg | Mac Catalyst | Android | Gate |
+|---|---|---|---|
+| Menu bar replacement (8 × (15 + a 10-item submenu), every text changed) | 3.34 ms, 824,000 B against the hand-built MAUI comparator's 2.69 ms, 750,696 B | 2.17 ms, 814,400 B against 2.00 ms, 735,528 B | ≤ ×1.25 + 0.5 ms (3.86, 3.00) and ≤ ×1.25 bytes (938,370, 919,410): **pass** both |
+| An equal render (the menu-bar diff) | 40 B, the counter's floor 40 B | 40 B, floor 40 B | 0 above the floor: **pass** |
+| Context-menu presentation (50 items, 2 submenus) | 2.29 ms against the direct `UIMenu`'s 2.45 ms (58,664 B, 52,512 B) | — | ≤ comparator + 1 ms: **pass** |
+| Keyboard order, 200 entries reversed | owned and hosted, 200 candidates; 0 writes (Apple writes no links); recompute 0.85 ms; a Tab's decision 57 µs against a pass-through's 0.02 µs (reported) | 200 candidates; 200 writes (every neighbour changed; bound 200); recompute 1.42 ms | writes ≤ the views whose neighbours changed: **pass** |
+
+**The unanimated tree, paired against the sync head** (`paired.py` against `~/.cache/wt-4e2-base` at `77c4575c`, rule 1,
+two runs each, the candidate at `997d8369`'s tree, which `a303b4e5`'s product code equals):
+
+- **Android: passes.** The candidate passes all 24 metrics in both runs; UpdateOne and UpdateAll allocations +0.0% on
+  both registries, their render and layout within T. The baseline-against-baseline control missed Mount/direct/render,
+  UpdateAll/direct/render and UpdateOne/direct/render in run 1 and UpdateOne/controls/layout in run 2, never the same
+  metric twice; the injected positive control failed adequately on every reachable metric in both.
+- **Mac Catalyst: passes.** Run 2 passes the whole gate: all 24 metrics, B against B everywhere, X adequate on every
+  reachable metric; UpdateOne/direct/layout +2.5% (T 8.1%), UpdateOne and UpdateAll allocations +0.0% on both
+  registries, their render +4.9% to +6.8% within T (9.2%–23.0%). Run 1: 23 of 24; UpdateOne/direct/layout +4.3%
+  (T 3.0%, s 1.4%), from three slow launches of C (38.99, 39.91 and 40.57 ms against 32.2–35.1) while X, the
+  candidate's own build with the injection (which can't reach layout), read 32.5–33.9 ms on every launch (X against B2
+  −1.9%), and the Android legs were running on the same machine; B against B passed every metric and X failed
+  adequately on every reachable one. UpdateOne and UpdateAll allocations +0.0%, render within T. Rule 1: the one miss
+  didn't repeat.
 
 **The shipping gate** (`tests/Reactor.Maui.ShippingGate/run.sh`, all legs, at `a303b4e5`): pack; headless 9 of 9; C#
 Mac Catalyst, iOS and Android 17 to 19 checks each, 0 failures; XAML Mac Catalyst; with `REACTOR_SHIP_PUBLISH=1`, Mac
@@ -2785,6 +2816,119 @@ the consumers had it, passed every leg.
 - **Windows** (4g): the menu bar, context menus, tooltips and the order on WinUI-backed MAUI.
 - **The MAUI issues to file** (pending the user's approval) are in §5's list: the cancelled lift, the command index's
   alias, the right click offered to one interaction and the collected cell's peer.
+
+#### 7.11.9 The review of PR #27 (`4de07b17`)
+
+Seven Claude dimensions and a gpt-6.1-sol cross-check. Each finding, its fix and what now tests it (headless mutants in
+`mut-pr27*.md`, device mutants in `dmut-pr-*.md`):
+
+| ID | Finding | Fix | Test (mutant) |
+|---|---|---|---|
+| H1 | While a replacement was held (MB7), a callback-only render rebound the new records onto the shown build by index: a click ran another item | Per-page state: each build keeps its own records; while a replacement is held, an equal render updates the held records; a build is rebound only from its own structure | `H1_ACallbackOnlyChangeOfAHeldReplacement_…`: every shown token runs its own record, the held one applies with the newest (H1-a killed; H1-b equivalent, below) |
+| H2 | The posted apply after tracking wasn't revalidated | The held entry carries the page's declaration count; the post applies only if it is still the newest, the node mounted and the page not released; a direct replacement and a release drop the held entry | `H2_…NewerRenderReplacesFirst_…` (no orphan tokens, no held left, the shown build rebinds after), `H2_…PageIsReleasedFirst_…` (H2-b, H2-c killed; H2-a equivalent) |
+| H3 | Android: a search bar's query editor never resolved as its endpoint | A control whose platform view isn't focusable, or a search view (focusable itself, but it hands focus to its query editor; the first device run showed the SearchView as the endpoint), takes its first visible focusable descendant, depth first, never inside a MAUI layout or content host; any other focusable control (a collection's recycler) stays its own endpoint | device `Desktop_TabOrder_Android`: a search bar in the order and excluded, departure from its focused query (H3-dev) |
+| H4 | Android wrote links on pages Reactor's handler doesn't host | Links only while the page is hosted; losing the host restores the originals; a page not yet materialized counts as hosted (late handlers) | `H4_APageTheHostDoesntServe_…` (H4-a, H4-b killed); device: an unhosted page's non-default link kept, 0 writes (H4-dev) |
+| M | `Desktop.Released` retired only a top-level page | Every page under the released native | `ANestedPagesBuild_IsRetiredWhenItsAncestorIsReleased` (MR-a) |
+| M | Hidden ancestors ignored by inclusion | Collect carries "under a hidden ancestor"; Apple's candidate rejects any hidden superview | `AViewUnderAHiddenAncestor_IsNoCandidate` (HA-a) |
+| M | `IconSource` compared by reference | `Props.SameImage` | `AnEqualIconSource_IsNoChange_…` (IC-a) |
+| M (security) | MB4 across windows | `Dispatch` requires the page to be in the foreground-active scene's key window (`InKeyWindow`, through the port) | `MB4_OnlyThePageInTheKeyWindowRuns_…` (MB4-w) |
+| M (packaging) | The NativeAOT consumer never built a menu bar | The C# consumer declares one with an accelerator: no install failure reported, the app delegate responds to `reactorMenuCommand:`, an unknown token's command runs nothing | shipping gate, all legs (§7.11.7) |
+| M (API) | A non-file `IconSource`; a sub-item's `Icon`; a context menu's accelerators | Said once per run (left out); passed through as the sub-menu's image; said once per run (left out); XML docs and README | `AnEqualIconSource_…` (IC-b), `ASubItemsIcon_IsItsNativeImage` (SI-a), `AContextMenuItemsAccelerators_…` (CA-a) |
+| M (API) | `IsTabStop(true)` alone opted a page in | Only a set `TabIndex` or `IsTabStop(false)` declares an order (`TabOrder` and `DeclaresTabOrder`) | `IsTabStopTrueAlone_…`, `IsTabStopTrue_OnAViewThatHasStateForAnotherReason_…` (TS-a, TS-b) |
+| M (API) | `UseReactorDirectViews()` needed on both registries | `UseReactor()` registers the page host and menu items; `UseReactorDirectViews()` calls it; README's table | — |
+| M (docs) | Android's context-menu icons; the spec's status; "at start-up"; 902's row; the README snippet | Documented as not shown (README, §7.3, 902); status and §7 heading; MB3 and B1 say "the first time a page declares a menu bar"; the context-menu row 🟡 "✅ once recorded"; the snippet's `deleteNote` | `ReadmeDesktopSnippetTests` asserts the menu as presented and the order's exclusion by name |
+| M (tests) | `TabOrder_iPad`'s positive control; a focus system present | `declaredAsks > 0`; a focus system present skips (PENDING-MANUAL) | device |
+| M (tests) | WindowObserver's retry could mask an observer | Retries counted per observer state; observer-on may retry no more than off | device |
+| M (tests) | KO4 ghost's disjunct | The ghost's attachment and link read at one moment: attached (positive control), then `NoId` | device |
+| M (tests) | DragLift_Apple trusted I22 | `AskSeam` hooked: every genuine drag asked, a hold without movement never, a drag over a plain area asked by the observer (positive control) | device |
+| M (tests) | DragLiftTests gaps | Asked with a real point (kept, not counted); an unread location (kept, counted once); a repeated menu end decides nothing again | `DL3_AskedWithARealPoint_…` (DL3-o) |
+| M (tests) | Context-menu sub-menus | Sub-menus `File` and `42`, an item inside each performed natively from the presented menu | device |
+| M (found by the device runs) | Android: a search view is focusable itself, so the first device run kept the `SearchView` as the endpoint | The descent also applies to a search view (the H3 row) | `Desktop_TabOrder_Android` (H3-dev) |
+| M (found by the bench) | Apple's hidden-superview walk ran to the window: a Tab's decision 54 µs → 106–165 µs on the Mac | The walk stops at the page's own view: 68 µs | the desktop leg |
+| M (tests) | `TabOrder_Apple`'s removed target and pushed page | **Headless only** (`AMoveWhoseTargetStoppedBeingACandidate_…`, `ASupersededMove_…`): a device fixture can't act between UIKit's ask and the posted move | — |
+| M (tests) | CX3 | Device: a wrapper added live, then the flyout cleared: the interaction leaves the anchor it was added to (CX3-dev); headless: a retired host is collectable (`ARetiredMenuHost_CanBeCollected_…`, GC-b) | device, headless |
+| M (tests) | The menu-bar host | Device: a forced failure leaves the menu bar out and the host back installs it; the selector added once (`MenuBarHost.AddAttempts`) | device |
+| M (tests) | The desktop bench's "equal" measured only `Same` | It measures `Same` and `Rebind` (the real path); the rebind updates entries in place, so it allocates nothing (`AnEqualRender_AllocatesNothing…`, RB-a) | bench, headless |
+| M (tests) | Callback-only rebind through separators and sub-menus | `ACallbackOnlyChange_RebindsEveryItem…`: every token dispatched | headless |
+| L | Tab order's per-key cost | Candidates in tree order and their ranks precomputed per recompute; `Collect` dedupes through a set; `ByTree` a binary search (its dead "same position" branch removed: the origin is never a candidate there, BT-a) | the order tests |
+| L | `Desktop.State.Ghost`, a double `MarkGhost` | Removed; marked once | the ghost tests |
+| L | `IsCurrentPage` vs system back | `PageVisibility.Shows` uses `SystemBack.AddVisible` (tabs of any `MultiPage`) | MB4's tests |
+| L | `AnchorOf` beside `Outer` | `Outer(IView)` on both ports | — |
+| L | Android `FocusSearch` | K-6 records why links were kept | — |
+
+**Equivalent mutants (guards kept as defense in depth):** H1-b (a rebind without the build's own structure check) — no
+path leaves the shown build and the page's last declaration structurally different without a held entry: a structural
+render either replaces or holds. H2-a (the post without the declaration check) — any newer declaration either replaces
+(dropping the held entry, so the post finds none) or holds again (and only another end applies it). GC-a (the state
+kept after a retirement) was an invalid mutant: the state drops the host either way; GC-b replaces it.
+
+**Results** (product at `6674cac7`; `9a5d3037` adds only the host driver's port):
+
+- **Headless:** 2,294 passing (2,278 before). Release build of `Reactor.Maui.slnx`: 0 warnings, 0 errors.
+- **Mutants, headless** (`mut-pr27.md`, `mut-pr27b.md`): 21 run; 17 killed (H1-a, H2-b, H2-c, MB4-w, MR-a, IC-a, IC-b,
+  SI-a, RB-a, H4-a, H4-b, HA-a, TS-a, TS-b, CA-a, GC-b, DL3-o); H1-b and H2-a equivalent (above); GC-a invalid
+  (replaced by GC-b); BT-a survived because its branch was dead, and the branch was removed.
+- **Mutants, device** (`dmut-pr-and.md`, `dmut-pr-apple.md`): 3 run, 3 killed. H3-dev (no descendant search: the
+  search bar's endpoint stays the `SearchView`) and H4-dev (links written on an unhosted page) on Android; CX3-dev (the
+  retirement removes the interaction from the current outer native instead of its anchor) on the iPhone. The unmutated
+  Android baseline passed in the same run.
+- **Device, full suites** (373 fixtures each):
+
+  | Platform | Result | Notes |
+  |---|---|---|
+  | Mac Catalyst | 373 ok (49 skip), 0 not ok at `e2ef98ab` | The first run at `0946a09a` had 3 not ok: the CX3 case (a shadow turns a direct label into a Controls view, so the case moved to the Controls registry), `CarouselView_RefScrollTo [direct]` (load; passed on rerun) and `TabOrder_Apple`'s wrapped case (passed 5 of 5 targeted reruns and the next full run; the fixture now logs e3's entry and superviews before the Tabs, so a recurrence shows its state) |
+  | iPad | 373 ok (25 skip), 0 not ok at `6674cac7` | Two earlier runs lost all 31 host-driven fixtures: another device's WebDriverAgent held port 8100 and answered the iPad's session ("Session does not exist"); `REACTOR_WDA_PORT` gives each run its own port |
+  | iPhone | 373 ok (37 skip), 0 not ok at `6674cac7` | |
+  | Android | 372 ok (33 skip), 1 not ok at `e2ef98ab` | `Interaction_Pan_Values [direct]` (4e-1's fixture, untouched code): the loaded emulator coalesced the injected moves into 3 deliveries; it passed on both registries on rerun. The first run's `TabOrder_Android` failure (the search view) is the H3 row above |
+
+- **Desktop bench leg** (at `e2ef98ab`, the Mac's order row at `6674cac7`): menu-bar replacement Mac 3.88 ms against the
+  comparator's 2.97 ms (bound 4.21), Android 2.13 ms against 1.65 ms (bound 2.57), bytes within ×1.25 on both:
+  **pass**; an equal render (now `Same` and `Rebind`) 40 B against the counter's floor of 40 B on both: **pass**;
+  context-menu presentation 3.17 ms against the direct `UIMenu`'s 3.04 ms (bound 4.04): **pass**; keyboard order of
+  200 reversed: Mac 0 writes, recompute 0.73 ms, a Tab's decision 68 µs; Android 200 writes (bound 200), recompute
+  1.43 ms: **pass**.
+- **Shipping gate** (at `9a5d3037`, `REACTOR_SHIP_PUBLISH=1` legs included): pack, headless 9/9, C# Mac 20/20, XAML
+  Mac 12/12, C# iOS 20/20, C# Android 20/20, NativeAOT Mac 18/18, NativeAOT iOS 18/18, trimmed Android 18/18; 0 IL
+  warnings on every published leg. The menu-bar check ran on every C# leg: on Mac and iOS (both NativeAOT legs too)
+  the app delegate responds to `reactorMenuCommand:`, no install failure is reported and an unknown token runs
+  nothing; on Android the declaration is inert and reports no failure.
+
+**Verification round 1** (on `73613b3e`): both families confirmed H1, H2, H4 and the mediums, and raised:
+
+| ID | Finding | Fix | Test (mutant) |
+|---|---|---|---|
+| V1 (high) | Android: H3 resolves a search bar's query editor, but AppCompat gives every one the same id (`search_src_text`), and Android finds a link's target by id searching outwards from the view, so two search bars' links were ambiguous both ways | While the page owns its order, a candidate whose id another endpoint of the page shares gets a unique id (`View.GenerateViewId`), its original recorded with its link and restored with it (KO4: the release, a detachment, a lost host); an excluded endpoint is no link's target and keeps its id. Characterized first: the renamed search view types, submits and clears exactly as the one keeping AppCompat's id (MAUI finds the editor by type, AppCompat holds it in a field), so no dispatcher fallback was needed | `V1_TwoSearchEditorsSharingAnId_…`: distinct ids, Tab and ⇧Tab through both (⇧Tab: exactly one predecessor each), no rename again, the originals back (V1-a, V1-b, V1-c killed; V1-d equivalent: a renamed id is unique, so it is never renamed again and its original is assigned once either way); device `Desktop_TabOrder_Android`: two search bars, real Tab ×3 and ⇧Tab ×3, the differential characterization, the ids back (V1-dev) |
+| V2 | A page handler swapped away with no render left Reactor's links | The page's own handler is watched while it owns an order: a change recomputes, and a lost host restores the originals | `V2_APageHandlerLostWithoutARender_…` (V2-a killed) |
+| V3 | MB4 with several foreground-active scenes: each has a key window | `KeyWindow.Owner`: among each scene's key window, the one that is foreground-active, the app's key window and not drawn inactive; where the active appearance tells them apart, the one drawn active; none or several: nothing runs, with one diagnostic | `V3_WithSeveralActiveScenes_…` through the port seam (V3-a, V3-b, V3-c killed); device: the iPad's and the shipping gate's dispatches (one scene) still run |
+| V4 | The shipping gate's menu page was never shown | The C# consumer shows it as the window's page (MAUI's menu bar follows the window's page, not a modal), reads the commands UIKit's builder holds, and dispatches Reactor's real command (its callback runs: the positive control) beside an unknown token (nothing runs) | shipping gate: the Mac and the iPhone, NativeAOT included. The iPhone builds the commands too (it shows no menu bar): README and 902 corrected. The iPad builds its main menu only at the first hardware-keyboard event, which the gate can't send, so an iPad leg skips (its device fixture drives one) |
+
+**Round 1 results** (product at `5a3a860b`; `0d62fd5c` changes only the Android fixture's characterization):
+
+- **Headless:** 2,297 passing (2,294 before: V1, V2, V3). Release build of `Reactor.Maui.slnx`: 0 warnings.
+- **Mutants, headless** (`mut-v1*.md`): 8 run, 7 killed (V1-a, V1-b, V1-c, V2-a, V3-a, V3-b, V3-c; V3-a and V3-c first
+  survived, and the test gained the inactive-only and the app's-key-window cases that kill them); V1-d equivalent.
+  **Device** (`dmut-v1.md`): V1-dev killed; under it the two search bars cycle `t1 tm t1 tm` on Tab and stay on `t2` on
+  ⇧Tab, the ambiguity V1 removes.
+- **Device:** Android full suite 372 ok (33 skip), 1 not ok at `5a3a860b`: `Desktop_TabOrder_Android`'s first
+  characterization used a controlled search bar without declaring its changes back (the text reverted) and exercised the
+  editor that kept AppCompat's id; corrected at `0d62fd5c` to the differential below, the fixture passes. `Desktop_` and
+  `Interaction_` at `5a3a860b`: Mac Catalyst 27 ok (16 skip), iPad 27 ok (4 skip), iPhone 27 ok (6 skip), 0 not ok.
+- **V1's characterization** (real keys on the emulator): the renamed editor and the one keeping `search_src_text` behave
+  identically: typed `a`, `ab`; submitted `ab` twice for one hardware Enter (AppCompat submits from its key listener and
+  from the editor's action: both editors, so not the rename); the clear button empties both. The ids come back with the
+  release.
+- **Shipping gate** (at `5a3a860b`, publish legs included): all nine legs green, 0 IL warnings; the menu-bar positive
+  control passes on the Mac and the iPhone, NativeAOT included (`reactorMenuCommand:`, token `rx:1:1`, ⇧⌘K, the callback
+  ran once, the unknown token ran nothing).
+
+**Final confirmation** (on `108baccc`): V1, V3 and V4 confirmed. V2's page watch was a no-op: the shared
+`HandlerEvents.Subscribe` handled a Controls `View` and a direct view only, and a page is neither (a `VisualElement`), so
+the fake port's watcher hid it. Fixed: it subscribes any `VisualElement`'s own `HandlerChanged` (only pages are new to
+it; a direct view isn't one). And a hosted page whose handler went null now counts as a lost host, while a page without a
+handler from the start stays pending (`PageOrder.Materialized`). Tests: `V2_APageHandlerSwappedWithoutARender_…` sets a
+real `Page.Handler` (a stub handler, then another; no render) and `V2_AHostedPageWhoseHandlerGoes_…` (none at first:
+written; materialized, then null: restored). Mutants: V2-a (no page watch), V2-b (the no-op subscription), V2-c (a null
+handler as a late one) killed. Results at `30cccf13`: headless 2,298 passing; Release build 0 warnings; Android `Desktop_TabOrder` and `Interaction_`: 20 ok (3 skip, the Apple-only order fixtures), 0 not ok. No full suite: the subscription changed only for pages.
 
 ## 8. Out of scope
 

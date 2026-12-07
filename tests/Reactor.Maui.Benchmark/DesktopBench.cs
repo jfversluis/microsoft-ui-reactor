@@ -16,7 +16,8 @@ namespace Reactor.Maui.Benchmark;
 /// <item>menu bar: 8 menus × (15 items + a 10-item submenu), every text changed by a render. Boundary: Reactor's diff
 /// (<c>MenuBars.Same</c>) and its replacement (<c>MenuBars.Apply</c>), MAUI's <c>BuildMenu</c> excluded. Comparator: the
 /// same replacement written with plain MAUI objects. Gate: time ≤ comparator × 1.25 + 0.5 ms, bytes ≤ comparator × 1.25;</item>
-/// <item>an equal render: the diff allocates 0 bytes (the comparator: an empty measurement, the counter's floor);</item>
+/// <item>an equal render: the diff and the callback-only rebind allocate 0 bytes (the comparator: an empty measurement, the
+/// counter's floor);</item>
 /// <item>a context-menu presentation (Apple): 50 items and 2 submenus, the delegate's configuration call (the UIMenu
 /// built) against the same UIActions and menus created directly. Gate: ≤ comparator + 1 ms;</item>
 /// <item>the keyboard order: 200 entries declaring TabIndex, reversed by a render: Android's link writes (≤ the views whose
@@ -57,11 +58,13 @@ internal static class DesktopBench
         var menus = new[] { Menus(0), Menus(1) };
         var samples = new Dictionary<string, List<(double Ms, long Bytes)>> { ["reactor"] = [], ["maui"] = [], ["equal"] = [], ["empty"] = [] };
         MenuBars.Apply(nodeOf, reactorPage, menus[1]);
+        var liveG = 1;
         for (var iteration = 0; iteration < warmup + measured; iteration++)
         {
             status.Text = $"desktop menu bar {iteration + 1}/{warmup + measured}";
             var g = iteration % 2;
-            var equalCopy = Menus(g);
+            // The live build's structure with new callbacks (built outside the measurement).
+            var equalCopies = new[] { Menus(0), Menus(1) };
             foreach (var arm in Rotate(["reactor", "maui", "equal", "empty"], iteration))
             {
                 await BenchTiming.Quiesce();
@@ -71,12 +74,14 @@ internal static class DesktopBench
                 {
                     case "reactor":
                         if (!MenuBars.Same(menus[1 - g], menus[g])) MenuBars.Apply(nodeOf, reactorPage, menus[g]);
+                        liveG = g;
                         break;
                     case "maui":
                         ByHand(mauiPage, g);
                         break;
                     case "equal":
-                        _ = MenuBars.Same(menus[g], equalCopy);
+                        // The real path of an equal render (PageHandlers): the diff, then the callback-only rebind.
+                        if (MenuBars.Same(menus[liveG], equalCopies[liveG])) MenuBars.Rebind(reactorPage, equalCopies[liveG]);
                         break;
                 }
                 clock.Stop();

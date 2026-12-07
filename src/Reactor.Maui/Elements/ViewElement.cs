@@ -224,7 +224,7 @@ public sealed record ViewModifiers
     internal bool HasDesktop => _desktop is not null;
 
     /// <summary>Whether a keyboard-order setting is declared (spec 906 KA1/KN2: a page owns an order only then).</summary>
-    internal bool DeclaresTabOrder => _desktop is { } d && (d.TabIndex is not null || d.IsTabStop is not null);
+    internal bool DeclaresTabOrder => _desktop is { } d && (d.TabIndex is not null || d.IsTabStop == false);
 
     /// <summary>Runs against the native MAUI view after every mount and update; the escape hatch for anything not modelled.</summary>
     public Action<object>? Configure { get; init; }

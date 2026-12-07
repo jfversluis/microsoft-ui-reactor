@@ -132,6 +132,49 @@ public sealed class DesktopTests : IDisposable
     }
 
     [Fact]
+    public void ARetiredMenuHost_CanBeCollected_ADeclaredOneIsKept()
+    {
+        var host = Host("controls").Render(VStack(Label("a").WithContextFlyout(MenuItems(MenuItem("Copy")))));
+        var weak = WeakHost();
+        Collect();
+        Assert.True(IsAlive(weak)); // positive control: declared, the view's state holds it
+        host.Render(VStack(Label("a")));
+        _port.Menus.Clear(); // the test port's own records
+        _port.MenusRetired.Clear();
+        Collect();
+        Assert.False(IsAlive(weak));
+
+        static void Collect()
+        {
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+            GC.Collect();
+        }
+    }
+
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private WeakReference<ContextMenuHost> WeakHost() => new(_port.Menus.Single().Host);
+
+    // Not inlined: a Debug build keeps an inlined out-variable's target alive to the method's end.
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private static bool IsAlive(WeakReference<ContextMenuHost> weak) => weak.TryGetTarget(out _);
+
+    [Fact]
+    public void AContextMenuItemsAccelerators_AreLeftOut_WithOneDiagnosticPerRun()
+    {
+        var diagnostics = new List<string>();
+        ContextMenuModel.Diagnostic = diagnostics.Add;
+        var host = Host("controls").Render(VStack(Label("a").WithContextFlyout(MenuItems(MenuItem("Copy")))));
+        var (_, menu) = Assert.Single(_port.Menus);
+        menu.Present();
+        Assert.Empty(diagnostics); // positive control: no accelerator, nothing said
+        host.Render(VStack(Label("a").WithContextFlyout(MenuItems(MenuItem("Copy") with { KeyboardAccelerators = [Accelerator("C", KeyboardAcceleratorModifiers.Cmd)] }))));
+        menu.Present();
+        menu.Present();
+        Assert.Single(diagnostics, d => d.Contains("KeyboardAccelerators", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public void AContextMenuIconSource_IsIgnored_WithOneDiagnosticPerRun_AndAnIconFileIsShown()
     {
         var diagnostics = new List<string>();
