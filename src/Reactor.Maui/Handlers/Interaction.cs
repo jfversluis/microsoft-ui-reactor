@@ -462,6 +462,10 @@ internal static class Interaction
     /// <summary>CX6: whether this view's secondary press for the current click was already delivered.</summary>
     internal static bool SecondaryPressOpen(View view) => StateOf(view) is { SecondaryPressOpen: true };
 
+    /// <summary>The modifiers of the live element that mounts <paramref name="view"/> now, or null (unmounted, exiting, moved).</summary>
+    internal static ViewModifiers? LiveModifiersOf(View? view) =>
+        view is not null && StateOf(view) is { } state ? LiveModifiers(state, view, out _) : null;
+
     private static ViewModifiers? LiveModifiers(State state, View view, out InteractionOwner? owner)
     {
         owner = InteractionOwner.Of(state.Node, view);

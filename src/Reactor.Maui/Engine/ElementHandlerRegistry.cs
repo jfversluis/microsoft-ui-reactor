@@ -105,6 +105,12 @@ internal interface IRetainingHandler
 
     /// <summary>Ends the host's claim, at the node's unmount, after the view left its native parent.</summary>
     void Unclaim(object native, Node node);
+
+    /// <summary>
+    /// The view leaves Reactor for good (no other node mounts it): what Reactor wrote and subscribed (its modifiers'
+    /// properties, recognizers, tooltip, menu, keyboard order) is taken back, as a release does for a Reactor-owned view.
+    /// </summary>
+    void Leave(object native, Node node);
 }
 
 internal sealed class HandlerAdapter<TElement, TControl>(IElementHandler<TElement, TControl> handler) : IHandlerAdapter

@@ -22,8 +22,8 @@ internal sealed class XamlHostHandler : Reactor.Hosting.IElementHandler<XamlHost
         ViewApplier.Apply(context, control, oldElement.Modifiers, newElement.Modifiers, mounting: false);
     }
 
-    // RV8: the nested trees a hosted view's context created end with it.
-    public void Unmount(View control) => XamlHostNested.Unmount(control);
+    // RV8: a typed context's nested trees end with its mount (Node.MountCleanup), not here: the view may be another node's.
+    public void Unmount(View control) { }
 
     public bool CanUpdate(XamlHostElementBase oldElement, XamlHostElementBase newElement) => newElement.CanUpdate(oldElement);
 
@@ -32,4 +32,12 @@ internal sealed class XamlHostHandler : Reactor.Hosting.IElementHandler<XamlHost
     public void Claim(object native, Node node) => DisconnectClaims.Take((View)native, ClaimKind.Retained, node);
 
     public void Unclaim(object native, Node node) => DisconnectClaims.End((View)native, ClaimKind.Retained);
+
+    // PR #28 H6 and the stale-modifier finding: the app's view goes back as it came, and its menus and keyboard order end.
+    public void Leave(object native, Node node)
+    {
+        var view = (View)native;
+        ViewApplier.Clear(node, view, (node.Applied as XamlHostElementBase)?.Modifiers);
+        Desktop.Released(view);
+    }
 }

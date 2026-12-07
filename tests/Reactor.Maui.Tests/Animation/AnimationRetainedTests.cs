@@ -73,4 +73,48 @@ public sealed class AnimationRetainedTests
         Assert.Contains(kept, (IList<IView>)((IList<IView>)h.Host.RootView!)[1]);
         Assert.Equal(1, DisconnectClaims.Of(kept)!.Count);
     }
+
+    [Fact]
+    public void OM1_AnExitTransition_RunsOnUnmountOnce_AtTheExitsEnd()
+    {
+        using var h = new AnimationHarness();
+        var unmounts = 0;
+        Element Tree(bool shown) => VStack(shown ? Label("x").Transition(Transition.Fade, Curve.Linear(400)).OnUnmount(_ => unmounts++) : null);
+        h.Render(Tree(true));
+        h.Run(500);
+        h.Render(Tree(false));
+        h.Drain();
+        h.Run(200);
+        Assert.Equal(0, unmounts); // still on screen, exiting
+        Assert.Equal(1, h.Host.Root.GhostCount);
+        h.Run(500);
+        Assert.Equal(0, h.Host.Root.GhostCount); // the positive control: the exit ended
+        Assert.Equal(1, unmounts);
+    }
+
+    public sealed record ShownProps(string Text);
+
+    [Fact]
+    public void XH5_XH6_DuringAnExit_TheContextReadsNoProps_AndATicketTakenBeforeIsStale()
+    {
+        using var h = new AnimationHarness();
+        Microsoft.UI.Reactor.Maui.XamlHostContext<ShownProps>? ctx = null;
+        Element Tree(bool shown) => VStack(shown
+            ? XamlHost(new ShownProps("a"), c => { ctx = c; return new MauiLabel(); }).Transition(Transition.Fade, Curve.Linear(400))
+            : null);
+        h.Render(Tree(true));
+        h.Run(500);
+        var ticket = ctx!.Capture();
+        Assert.True(ticket.TryGetProps(out var before)); // the positive control
+        Assert.Equal("a", before.Text);
+        Assert.Equal("a", ctx.Props!.Text);
+
+        h.Render(Tree(false));
+        h.Drain();
+        Assert.Equal(1, h.Host.Root.GhostCount); // exiting, still on screen
+        Assert.Null(ctx.Props);
+        Assert.False(ctx.IsMounted);
+        Assert.False(ticket.TryGetProps(out _));
+        Assert.False(ctx.Capture().TryGetProps(out _));
+    }
 }

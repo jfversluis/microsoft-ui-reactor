@@ -27,6 +27,29 @@ internal static class WindowScopes
         s_scopes.AddOrUpdate(window, scope);
         return scope;
     }
+
+    /// <summary>
+    /// The one readiness rule every host uses (SV2–SV4): the services it was given, else its window's, else
+    /// <see cref="ReactorServices.Default"/> (named once per host by a diagnostic), else none: not ready.
+    /// </summary>
+    public static ServiceScope? Resolve(ServiceScope? given, Window? window, Microsoft.Maui.Controls.Element host, ref bool defaultReported, out bool fromWindow)
+    {
+        fromWindow = false;
+        if (given is not null) return given;
+        if (Of(window) is { } scope)
+        {
+            fromWindow = true;
+            return scope;
+        }
+        if (ReactorServices.Default is not { } fallback) return null;
+        if (!defaultReported)
+        {
+            defaultReported = true;
+            DiagnosticLog.Warning(LogCategory.Reactor, "ReactorServices",
+                $"{host.GetType().Name} uses ReactorServices.Default ({fallback}): it has no services of its own (spec 907 SV4).");
+        }
+        return fallback;
+    }
 }
 
 /// <summary>
@@ -38,7 +61,8 @@ internal static class WindowScopes
 internal sealed class HostedTree
 {
     private readonly VisualElement _host;
-    private readonly ReactorRoot _root;
+    private readonly Func<ReactorRoot> _createRoot;
+    private ReactorRoot? _root;
     private readonly ServiceScope? _given;
     private readonly bool _activateAtConnectionOnly;
     private readonly bool _inherits;
@@ -49,19 +73,20 @@ internal sealed class HostedTree
     private Window? _window;
     private ServiceScope? _scope;
     private bool _defaultReported;
+    private bool _scopeFromWindow;
 
     /// <param name="host">The view or page that hosts the tree.</param>
-    /// <param name="root">Its root.</param>
+    /// <param name="root">Its root, created at the first mount (so a XAML-set registry is in place, PR #28 H2).</param>
     /// <param name="services">Services given at construction; null to use the window's.</param>
     /// <param name="activateAtConnectionOnly">The parameterless XAML form (RV1): never mounts before its first connection.</param>
     /// <param name="inherits">
     /// A child root of a hosted element (RV8): it inherits its contexts and services from its owner, mounts at once, and
     /// unmounts with its owner, not at a disconnect.
     /// </param>
-    public HostedTree(VisualElement host, ReactorRoot root, IServiceProvider? services, bool activateAtConnectionOnly, bool inherits = false)
+    public HostedTree(VisualElement host, Func<ReactorRoot> root, IServiceProvider? services, bool activateAtConnectionOnly, bool inherits = false)
     {
         _host = host;
-        _root = root;
+        _createRoot = root;
         _given = services is null ? null : new ServiceScope(services, host.GetType().Name);
         _activateAtConnectionOnly = activateAtConnectionOnly;
         _inherits = inherits;
@@ -72,6 +97,11 @@ internal sealed class HostedTree
 
     /// <summary>Whether the tree is mounted now.</summary>
     public bool IsMounted => _mounted;
+
+    /// <summary>The root, once the first mount created it.</summary>
+    public ReactorRoot? RootIfCreated => _root;
+
+    private ReactorRoot Root => _root ??= _createRoot();
 
     /// <summary>The scope the mounted tree was given; null while unmounted.</summary>
     public ServiceScope? Scope => _mounted ? _scope : null;
@@ -121,16 +151,10 @@ internal sealed class HostedTree
             return;
         }
         if (_activateAtConnectionOnly && !_connectedOnce) return;
-        var scope = _given ?? WindowScopes.Of(_host.Window) ?? ReactorServices.Default;
         // SV3: a host with no scope isn't ready; it mounts at its connection, or once its window is known.
-        if (scope is null) return;
-        if (ReferenceEquals(scope, ReactorServices.Default) && !_defaultReported)
-        {
-            _defaultReported = true;
-            DiagnosticLog.Warning(LogCategory.Reactor, "ReactorServices",
-                $"{_host.GetType().Name} uses ReactorServices.Default ({scope}): it has no services of its own (spec 907 SV4).");
-        }
+        if (WindowScopes.Resolve(_given, _host.Window, _host, ref _defaultReported, out var fromWindow) is not { } scope) return;
         _scope = scope;
+        _scopeFromWindow = fromWindow;
         _mounted = true;
         RenderNow();
     }
@@ -140,10 +164,10 @@ internal sealed class HostedTree
         var content = _content?.Invoke() ?? EmptyElement.Instance;
         if (_inherits)
         {
-            _root.Render(content);
+            Root.Render(content);
             return;
         }
-        _root.Render(ReactorServices.Scope.Provide(_scope, Wrap(content, _host.Window)));
+        Root.Render(ReactorServices.Scope.Provide(_scope, Wrap(content, _host.Window)));
     }
 
     private void End()
@@ -151,7 +175,8 @@ internal sealed class HostedTree
         if (!_mounted) return;
         _mounted = false;
         _scope = null;
-        _root.Unmount();
+        _scopeFromWindow = false;
+        _root?.Unmount();
     }
 
     private void OnHandlerChanged(object? sender, EventArgs e)
@@ -175,9 +200,10 @@ internal sealed class HostedTree
         Watch(_host.Window);
         if (_mounted)
         {
-            // RV7: the window context follows the host; another window's services remount the tree (SV5).
-            var scope = _given ?? WindowScopes.Of(_host.Window) ?? _scope;
-            if (scope is not null && !ReferenceEquals(scope, _scope)) _scope = scope;
+            // RV7: the window context follows the host. Only a move from one window's scope to another's switches the
+            // services (SV5 remounts the subtree): a tree mounted with given services or with Default keeps them when it
+            // first joins a window (SV4), so it mounts once (PR #28's review).
+            if (_scopeFromWindow && WindowScopes.Of(_host.Window) is { } scope && !ReferenceEquals(scope, _scope)) _scope = scope;
             RenderNow();
         }
         else if (_host.Handler is not null) TryMount();

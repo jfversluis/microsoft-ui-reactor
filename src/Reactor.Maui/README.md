@@ -658,7 +658,7 @@ public sealed class Orders : Component
 ### MAUI views inside a tree
 
 `XamlHost` hosts any MAUI view, on both registries (WinUI's name and shape). The factory runs once per mount; the
-updater after creation and on every render whose element differs.
+updater after creation and on every render, as on WinUI. The typed form's update runs only when its props change.
 
 ```csharp
 XamlHost(() => new GraphicsView { Drawable = chart }, v => ((GraphicsView)v).Invalidate()).Height(200)
@@ -679,7 +679,8 @@ event (an `await`, a timer), take `ctx.Capture()` in the handler and call `TryGe
 once a recycled cell shows another item, so the old item's event reaches neither item.
 
 `.OnMount(view => …)` runs once per native view, after the modifiers (the place to add a behavior once; `.Set`
-runs after every render), and `.OnUnmount(view => …)` once when the view leaves Reactor.
+runs after every render), and `.OnUnmount(view => …)` once when the view leaves Reactor. Like `.Set`, they make an
+element a Controls view on the direct registry.
 
 ## Lists
 

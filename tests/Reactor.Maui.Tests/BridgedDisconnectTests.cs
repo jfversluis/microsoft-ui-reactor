@@ -84,6 +84,82 @@ public class BridgedReleaseTests
     }
 
     [Fact]
+    public void OW7_AlternatingBackendsOnAPoppedPage_EveryCrossingIsReleased_EachHandlerOnce()
+    {
+        // Page (Controls) → VStack (direct, bridged) → ScrollView (Controls) → VStack (direct, bridged) → XamlHost (Controls).
+        var owned = new Microsoft.Maui.Controls.Label();
+        Element Stack(bool pushed) => NavigationStack(pushed
+            ? [Page("root", Label("root")), Page("pushed", VStack(Label("outer"), ScrollView(VStack(Label("inner"), XamlHost(() => owned)))))]
+            : [Page("root", Label("root"))]);
+        var host = new TestHost(Microsoft.UI.Reactor.Maui.Direct.DirectHandlers.CreateRegistry());
+        host.Render(Stack(true));
+        var pushed = (ContentPage)((NavigationPage)host.RootView!).Navigation.NavigationStack.Last();
+        var outer = Unwrap(pushed.Content);
+        var scroll = (Microsoft.Maui.Controls.ScrollView)((IList<IView>)outer)[1];
+        var inner = Unwrap(scroll.Content);
+        Assert.IsAssignableFrom<Microsoft.UI.Reactor.Maui.Direct.DirectView>(outer);
+        Assert.IsAssignableFrom<Microsoft.UI.Reactor.Maui.Direct.DirectView>(inner);
+        var handlers = new[] { (IView)pushed, outer, scroll, inner, owned }.Select(v =>
+        {
+            var h = new CountingViewHandler();
+            v.Handler = h;
+            h.SetVirtualView(v);
+            return h;
+        }).ToArray();
+
+        host.Render(Stack(false));
+        Assert.All(handlers, h => Assert.Equal(0, h.Disconnects)); // the page animates out: nothing goes before MAUI disconnects it
+
+        pushed.DisconnectHandlers();
+        Assert.Equal([1, 1, 1, 1, 1], handlers.Select(h => h.Disconnects));
+
+        // A Controls page slot holds a host grid or a bridge; either presents the direct view.
+        static IView Unwrap(object? view) => view switch
+        {
+            Microsoft.UI.Reactor.Maui.Direct.ReactorBridge bridge => (IView)bridge.Presented!,
+            Microsoft.Maui.Controls.Grid { Count: 1 } grid when grid.GetType().Name == "DirectViewHost" => Unwrap(grid[0]),
+            IView other => other,
+            _ => throw new InvalidOperationException($"unexpected {view?.GetType().Name}"),
+        };
+    }
+
+    public sealed record CachedDirectElement(Microsoft.UI.Reactor.Maui.Direct.DirectLabel View) : ViewElement;
+
+    private sealed class CachedDirectHandler : Microsoft.UI.Reactor.Hosting.IElementHandler<CachedDirectElement, Microsoft.UI.Reactor.Maui.Direct.DirectLabel>
+    {
+        public Microsoft.UI.Reactor.Maui.Direct.DirectLabel Mount(Microsoft.UI.Reactor.Hosting.HandlerContext<CachedDirectElement> context, CachedDirectElement element) => element.View;
+        public void Update(Microsoft.UI.Reactor.Hosting.HandlerContext<CachedDirectElement> context, CachedDirectElement oldElement, CachedDirectElement newElement, Microsoft.UI.Reactor.Maui.Direct.DirectLabel control) { }
+        public bool CanUpdate(CachedDirectElement oldElement, CachedDirectElement newElement) => ReferenceEquals(oldElement.View, newElement.View);
+    }
+
+    [Theory]
+    [InlineData("remounted")] // mounted again on the root page before the popped page disconnects: never released
+    [InlineData("manual")]    // the popped page is Manual: MAUI's walk skips it, so it never disconnects, nor does its content
+    [InlineData("control")]   // the positive control: released when the page disconnects
+    public void OW7_TheDeferredPageRelease_AsksAgainWhenThePageGoes(string scenario)
+    {
+        var direct = new Microsoft.UI.Reactor.Maui.Direct.DirectLabel();
+        var registry = Microsoft.UI.Reactor.Maui.Direct.DirectHandlers.CreateRegistry().Register(new CachedDirectHandler());
+        var host = new TestHost(registry);
+        Element Stack(bool pushed, bool onRoot) => NavigationStack(pushed
+            ? [Page("root", VStack(Label("root"))), Page("pushed", new CachedDirectElement(direct))]
+            : [Page("root", VStack(Label("root"), onRoot ? new CachedDirectElement(direct) : null))]);
+        host.Render(Stack(true, false));
+        var pushed = (ContentPage)((NavigationPage)host.RootView!).Navigation.NavigationStack.Last();
+        pushed.Handler = new CountingViewHandler();
+        var handler = new CountingViewHandler();
+        ((IView)direct).Handler = handler;
+        handler.SetVirtualView(direct);
+        if (scenario == "manual") HandlerProperties.SetDisconnectPolicy(pushed, HandlerDisconnectPolicy.Manual);
+
+        host.Render(Stack(false, scenario == "remounted"));
+        Assert.Equal(0, handler.Disconnects);
+        pushed.DisconnectHandlers();
+        Assert.Equal(scenario == "control" ? 1 : 0, handler.Disconnects);
+        if (scenario == "remounted") Assert.NotNull(direct.MountOwner);
+    }
+
+    [Fact]
     public void OW7_ADirectViewUnderARemovedControlsAncestor_IsReleasedWithIt()
     {
         var owned = new Microsoft.Maui.Controls.Label();

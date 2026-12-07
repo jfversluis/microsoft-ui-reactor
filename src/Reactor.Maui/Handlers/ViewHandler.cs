@@ -133,8 +133,25 @@ internal static class ViewApplier
     public static void Apply<TElement>(HandlerContext<TElement> context, View view, ViewModifiers? previous, ViewModifiers? next, bool mounting)
         where TElement : ViewElement
     {
-        var p = previous ?? ViewModifiers.Empty;
         var n = next ?? ViewModifiers.Empty;
+        ApplyModifiers(context.Node, view, previous ?? ViewModifiers.Empty, n, mounting);
+        n.Configure?.Invoke(view);
+        // Spec 907 OM1: once per native, after the modifiers (Configure included) and before a descriptor wires events.
+        if (mounting) n.OnMount?.Invoke(view);
+    }
+
+    /// <summary>
+    /// Takes back everything <paramref name="previous"/> wrote (a retained view leaving Reactor, PR #28's review): the
+    /// properties it set are cleared, its recognizers removed, and its tooltip, menu and keyboard-order declarations end.
+    /// </summary>
+    public static void Clear(Node node, View view, ViewModifiers? previous)
+    {
+        if (previous is null) return;
+        ApplyModifiers(node, view, previous, ViewModifiers.Empty, mounting: false);
+    }
+
+    private static void ApplyModifiers(Node node, View view, ViewModifiers p, ViewModifiers n, bool mounting)
+    {
         if (!ReferenceEquals(p, n))
         {
             if (mounting) { if (n.AutomationId is { } automationId) view.AutomationId = automationId; }
@@ -195,14 +212,10 @@ internal static class ViewApplier
             Props.Set(view, VisualElement.FlowDirectionProperty, p.FlowDirection, n.FlowDirection);
             if (!mounting && p.FlowDirection != n.FlowDirection) FlowRepair.AfterDeclaredChange(view);
 
-            ApplyGestures(context, view, p, n);
+            ApplyGestures(node, view, p, n);
             // Tooltips, context menus and the keyboard order (spec 906 §7), on both registries.
-            Desktop.Apply(context.Node, view, p, n);
+            Desktop.Apply(node, view, p, n);
         }
-
-        n.Configure?.Invoke(view);
-        // Spec 907 OM1: once per native, after the modifiers (Configure included) and before a descriptor wires events.
-        if (mounting) n.OnMount?.Invoke(view);
     }
 
     private static bool SameClasses(string[]? a, string[]? b) =>
@@ -210,27 +223,24 @@ internal static class ViewApplier
 
     // Recognizers are added once and read the current element when they fire, so a re-render
     // that only swaps the callback does not touch the view.
-    private static void ApplyGestures<TElement>(HandlerContext<TElement> context, View view, ViewModifiers p, ViewModifiers n)
-        where TElement : ViewElement
+    private static void ApplyGestures(Node node, View view, ViewModifiers p, ViewModifiers n)
     {
         if (p.OnTap is null && n.OnTap is null && p.OnSwipe is null && n.OnSwipe is null
             && !Interaction.Has(p) && !Interaction.Has(n) && Interaction.StateOf(view) is null)
             return;
-        UpdateGestures(context, view, p, n);
+        UpdateGestures(node, view, p, n);
     }
 
     // Apart from ApplyGestures so that a view without gestures allocates nothing: the recognizers' callbacks capture
     // the parameters, and a closure over parameters is allocated on entry to the method that declares them.
-    private static void UpdateGestures<TElement>(HandlerContext<TElement> context, View view, ViewModifiers p, ViewModifiers n)
-        where TElement : ViewElement
+    private static void UpdateGestures(Node node, View view, ViewModifiers p, ViewModifiers n)
     {
-        var node = context.Node;
         var port = InteractionPort.Current;
         var state = Interaction.Track(node, view);
 
         if (n.OnTap is not null && state.Tap is null)
         {
-            state.Tap = NewTap(context);
+            state.Tap = NewTap();
             Interaction.AddTap(node, view, state, state.Tap, port);
         }
         else if (n.OnTap is null && state.Tap is not null)
@@ -245,7 +255,7 @@ internal static class ViewApplier
 
         if (n.OnSwipe is not null && state.Swipes is null)
         {
-            state.Swipes = NewSwipes(context);
+            state.Swipes = NewSwipes();
             foreach (var swipe in state.Swipes) Interaction.AddRecognizer(node, view, swipe);
         }
         else if (n.OnSwipe is null && state.Swipes is not null)
@@ -258,30 +268,31 @@ internal static class ViewApplier
         Interaction.Apply(node, view, p, n);
     }
 
-    // The tap's and swipes' callbacks read the live element through the handler's context; they are built here so that
-    // only a view gaining one allocates their closure.
-    private static TapGestureRecognizer NewTap<TElement>(HandlerContext<TElement> context) where TElement : ViewElement
+    // The tap's and swipes' callbacks are static: they read the element of the node that mounts the sender now (the
+    // view's interaction state), so a view another node re-hosts (a retained view, PR #28 H6) runs that node's callbacks.
+    private static TapGestureRecognizer NewTap()
     {
         var tap = new TapGestureRecognizer();
-        tap.Tapped += (_, _) =>
+        tap.Tapped += static (sender, _) =>
         {
             using var dispatch = Interaction.Dispatch();
-            context.Live?.Modifiers?.OnTap?.Invoke();
+            Interaction.LiveModifiersOf(sender as View)?.OnTap?.Invoke();
         };
         return tap;
     }
 
-    private static SwipeGestureRecognizer[] NewSwipes<TElement>(HandlerContext<TElement> context) where TElement : ViewElement
+    private static readonly SwipeDirection[] s_swipeDirections = [SwipeDirection.Left, SwipeDirection.Right, SwipeDirection.Up, SwipeDirection.Down];
+
+    private static SwipeGestureRecognizer[] NewSwipes()
     {
         var swipes = new SwipeGestureRecognizer[4];
-        var directions = new[] { SwipeDirection.Left, SwipeDirection.Right, SwipeDirection.Up, SwipeDirection.Down };
         for (var i = 0; i < swipes.Length; i++)
         {
-            var swipe = new SwipeGestureRecognizer { Direction = directions[i] };
-            swipe.Swiped += (_, e) =>
+            var swipe = new SwipeGestureRecognizer { Direction = s_swipeDirections[i] };
+            swipe.Swiped += static (sender, e) =>
             {
                 using var dispatch = Interaction.Dispatch();
-                context.Live?.Modifiers?.OnSwipe?.Invoke(e.Direction);
+                Interaction.LiveModifiersOf(sender as View)?.OnSwipe?.Invoke(e.Direction);
             };
             swipes[i] = swipe;
         }

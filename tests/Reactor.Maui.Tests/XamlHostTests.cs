@@ -68,21 +68,41 @@ public sealed class XamlHostTests : IDisposable
     // ── XH4: the updaters ───────────────────────────────────────────────────
 
     [Fact]
-    public void XH4_TheUntypedUpdater_RunsAtMount_AndForADifferingElement_NotForAnEqualOne()
+    public void XH4_TheUntypedUpdater_RunsAtMount_AndOnEveryRender_EvenForAnEqualElement()
     {
         var updates = 0;
         Func<View> factory = () => new MauiLabel();
         Action<View> updater = _ => updates++;
         var host = Host().Render(VStack(XamlHost(factory, updater)));
         Assert.Equal(1, updates);
-        // The same closures: an equal element runs nothing, though it is a new record.
+        // The same closures, so an equal element: WinUI's semantics run it anyway (the updater can read anything).
         host.Render(VStack(XamlHost(factory, updater)));
-        Assert.Equal(1, updates);
-        // The positive control: a closure over a changed value differs, and runs.
+        Assert.Equal(2, updates);
         var text = "b";
         host.Render(VStack(XamlHost(factory, v => { updates++; ((MauiLabel)v).Text = text; })));
-        Assert.Equal(2, updates);
+        Assert.Equal(3, updates);
         Assert.Equal("b", ((MauiLabel)Stack(host)[0]).Text);
+    }
+
+    public sealed record ShownProps(string Text);
+
+    /// <summary>An updater that reads the component's props through <c>this</c>: its delegate compares equal every render.</summary>
+    public sealed class PropsReader : Component<ShownProps>
+    {
+        private static readonly Func<View> Make = static () => new MauiLabel();
+
+        public override Element Render() => VStack(XamlHost(Make, Show));
+
+        private void Show(View view) => ((MauiLabel)view).Text = Props.Text;
+    }
+
+    [Fact]
+    public void XH4_AComponentsUpdaterReadingPropsThroughThis_ShowsEveryNewProps()
+    {
+        var host = Host().Render(Component<PropsReader, ShownProps>(new("a")));
+        host.Render(Component<PropsReader, ShownProps>(new("b")));
+        var label = (MauiLabel)((IList<IView>)host.RootView!)[0];
+        Assert.Equal("b", label.Text);
     }
 
     [Fact]
@@ -343,6 +363,99 @@ public sealed class XamlHostTests : IDisposable
         host.Render(VStack());
         Assert.Equal(["mount", "unmount released=False"], log);
         Assert.Single(released);
+    }
+
+    [Theory]
+    [InlineData(true)]  // the new host is reconciled first: the old node is live when the view moves (MovedAway)
+    [InlineData(false)] // the old host first: the old node unmounted earlier in the pass (H5's retired mount)
+    public void H3_ATypedRetainedViewMovedBetweenHostsInOnePass_KeepsTheNewOwnersNestedTree_AndEndsTheOldOnes(bool newFirst)
+    {
+        var shared = new ContentView();
+        var nested = new Dictionary<string, Hosting.ReactorView>();
+        var unmounts = 0;
+        Element Hosted(string tag) => XamlHost(tag, ctx =>
+        {
+            nested[tag] = ctx.CreateReactorView(Label(tag));
+            return shared;
+        }).Retain().OnUnmount(_ => unmounts++);
+        Element Tree(bool moved)
+        {
+            var oldHost = VStack(moved ? null : Hosted("a")).WithKey("old");
+            var newHost = VStack(moved ? Hosted("b") : null).WithKey("new");
+            return newFirst ? VStack(newHost, oldHost) : VStack(oldHost, newHost);
+        }
+        var released = new List<object>();
+        var host = Host(released: released).Render(Tree(false));
+        Assert.True(nested["a"].IsMounted);
+
+        host.Render(Tree(true));
+        Assert.True(nested["b"].IsMounted);   // the new owner's nested tree is live
+        Assert.False(nested["a"].IsMounted);  // the old context's ended with its mount
+        var newStack = (Layout)Stack(host)[newFirst ? 0 : 1];
+        Assert.Same(newStack, shared.Parent);
+        Assert.DoesNotContain(shared, released); // the old nested tree's own label was released with it
+        Assert.Equal(0, unmounts); // the view never left Reactor
+
+        host.Render(VStack());   // the positive control: it leaves now
+        Assert.Equal(1, unmounts);
+        Assert.False(nested["b"].IsMounted);
+    }
+
+    [Fact]
+    public void H6_ARetainedViewReHostedWithOtherCallbacks_RunsOnlyTheNewOnes_HasTheNewMenuAndOrder_AndLostTheOldModifiers()
+    {
+        var view = new MauiLabel();
+        var log = new List<string>();
+        var host = Host().Render(VStack(XamlHost(view)
+            .OnTap(() => log.Add("old tap"))
+            .WithContextFlyout(MenuItems(MenuItem("Old", () => log.Add("old menu"))))
+            .TabIndex(1)
+            .Margin(7)
+            .Grid(2, 1)));
+        Assert.Equal(new Thickness(7), view.Margin); // the positive controls: Reactor wrote them
+        Assert.Equal(2, Microsoft.Maui.Controls.Grid.GetRow(view));
+        Assert.Single(_port.Menus);
+
+        // It leaves Reactor: what Reactor wrote and subscribed goes, as for a released view.
+        host.Render(VStack());
+        Assert.Null(view.Parent);
+        Assert.False(view.IsSet(View.MarginProperty));
+        Assert.False(view.IsSet(Microsoft.Maui.Controls.Grid.RowProperty));
+        Assert.False(view.IsSet(Microsoft.Maui.Controls.Grid.ColumnProperty));
+        Assert.Empty(view.GestureRecognizers);
+        Assert.Null(Desktop.StateOf(view));
+        Assert.Equal([_port.Menus[0].Host], _port.MenusRetired);
+
+        // Re-hosted by another node with other callbacks.
+        host.Render(VStack(XamlHost(view)
+            .OnTap(() => log.Add("new tap"))
+            .WithContextFlyout(MenuItems(MenuItem("New", () => log.Add("new menu"))))
+            .TabIndex(3)));
+        var tap = Assert.Single(view.GestureRecognizers.OfType<TapGestureRecognizer>());
+        tap.SendTapped(view);
+        Assert.Equal(["new tap"], log);
+        var menu = Desktop.StateOf(view)!.Menu!;
+        Assert.Same(_port.Menus[^1].Host, menu);
+        var item = menu.Present()!.Groups.SelectMany(g => g).Single();
+        Assert.Equal("New", item.Title);
+        item.Invoke!();
+        Assert.Equal(["new tap", "new menu"], log);
+        Assert.Equal(3, Desktop.StateOf(view)!.TabIndex);
+        Assert.False(view.IsSet(View.MarginProperty));
+    }
+
+    [Fact]
+    public void OM1_ARetiredCell_RunsOnUnmountOnce()
+    {
+        var unmounts = 0;
+        var host = Host().Render(CollectionView(new[] { "a" }, k => k, k => Label(k).OnUnmount(_ => unmounts++)));
+        var view = (CollectionView)host.RootView!;
+        var cell = Cells.Realize(view, 0);
+        Assert.Equal(0, unmounts);
+        cell.BindingContext = null; // the platform retires the cell
+        Assert.Equal(1, unmounts);
+        cell.BindingContext = null;
+        Assert.Equal(1, unmounts);
     }
 
     [Fact]

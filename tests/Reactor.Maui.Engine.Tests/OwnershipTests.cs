@@ -132,6 +132,70 @@ public class OwnershipTests
         Assert.Empty(released);
         Assert.Equal(0, one.Renderer.Claims.GetValueOrDefault(view) + two.Renderer.Claims.GetValueOrDefault(view));
     }
+
+    // ── PR #28 H5: a same-pass move whose old node unmounted before the new one mounted ──────────────────────────────
+
+    private static void AssertMovedOnce(TestHost host, FakeView view, List<object> released, List<Exception> errors, Func<FakeView> parent)
+    {
+        Assert.Empty(errors);
+        var newParent = parent();
+        Assert.DoesNotContain(view, released);
+        Assert.Same(newParent, view.Parent);
+        Assert.Equal(1, newParent.StrictChildren.Count(c => ReferenceEquals(c, view)));
+    }
+
+    [Fact]
+    public void H5_KeyedMiddle_TheOldKeyRemoved_TheObjectMountedUnderASurvivingSiblingsSubtree()
+    {
+        var (host, released, errors) = Start();
+        var view = new FakeView("cached");
+        host.Render(new BoxElement(
+            new StrictBoxElement(new CachedElement(view)).WithKey("old"),
+            new StrictBoxElement().WithKey("mid")));
+        host.Render(new BoxElement(new StrictBoxElement(new StrictBoxElement(new CachedElement(view))).WithKey("mid")));
+        AssertMovedOnce(host, view, released, errors, () => host.RootView!.Children[0].StrictChildren[0]);
+    }
+
+    [Fact]
+    public void H5_ARootReplace_MovesTheObjectIntoTheNewRootTree()
+    {
+        var (host, released, errors) = Start();
+        var view = new FakeView("cached");
+        host.Render(new StrictBoxElement(new CachedElement(view)));
+        host.Render(new BoxElement(new StrictBoxElement(new CachedElement(view))));
+        AssertMovedOnce(host, view, released, errors, () => host.RootView!.Children[0]);
+    }
+
+    [Fact]
+    public void H5_AnotherScopeObject_ReplacesTheSubtree_AndTheObjectMovesIntoTheNewOne()
+    {
+        var (host, released, errors) = Start();
+        var view = new FakeView("cached");
+        Element Tree(ServiceScope scope) => new BoxElement(ReactorServices.Scope.Provide(scope, new StrictBoxElement(new CachedElement(view))));
+        host.Render(Tree(new ServiceScope(new EmptyServices(), "one")));
+        var first = host.RootView!.Children[0];
+        host.Render(Tree(new ServiceScope(new EmptyServices(), "two")));
+        AssertMovedOnce(host, view, released, errors, () => host.RootView!.Children[0]);
+        Assert.NotSame(first, host.RootView!.Children[0]); // the positive control: the subtree was replaced
+    }
+
+    [Fact]
+    public void H5_AKeyedAncestorWithACachedDescriptor_ReplacedByAnotherKey_MovesTheObject()
+    {
+        var (host, released, errors) = Start();
+        var view = new FakeView("cached");
+        host.Render(new BoxElement(new StrictBoxElement(new CachedElement(view)).WithKey("a")));
+        var first = host.RootView!.Children[0];
+        host.Render(new BoxElement(new StrictBoxElement(new CachedElement(view)).WithKey("b")));
+        AssertMovedOnce(host, view, released, errors, () => host.RootView!.Children[0]);
+        Assert.NotSame(first, host.RootView!.Children[0]);
+        Assert.DoesNotContain(view, first.StrictChildren);
+    }
+
+    private sealed class EmptyServices : IServiceProvider
+    {
+        public object? GetService(Type serviceType) => null;
+    }
 }
 
 /// <summary>Spec 907 SV7: the shared component reads its service through the core's hook on the MAUI engine.</summary>

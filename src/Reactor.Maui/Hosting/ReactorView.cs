@@ -30,7 +30,9 @@ public class ReactorView : ContentView
         PropsProperty = BindableProperty.Create(nameof(Props), typeof(object), typeof(ReactorView), null,
             propertyChanged: static (b, _, _) => ((ReactorView)b).OnPropsChanged());
 
-    private readonly ReactorRoot _root;
+    private readonly ReactorRoot? _childRoot;
+    private ElementHandlerRegistry? _registry;
+    private Action<Exception>? _unhandled;
     private readonly HostedTree _tree;
     private Func<Component>? _componentFactory;
     private int _generation;
@@ -46,10 +48,9 @@ public class ReactorView : ContentView
 
     private ReactorView(Element? root, ElementHandlerRegistry? registry, IServiceProvider? services, bool xaml, ReactorRoot? childRoot = null)
     {
-        Registry = registry;
-        _root = childRoot ?? new ReactorRoot(registry ?? MauiHandlers.CreateRegistry(), new MauiRenderScheduler(Dispatcher), SetRootNative);
-        _root.ThemeProbe ??= new WindowThemeProbe(() => Window);
-        _tree = new HostedTree(this, _root, services, activateAtConnectionOnly: xaml, inherits: childRoot is not null)
+        _registry = registry;
+        _childRoot = childRoot;
+        _tree = new HostedTree(this, CreateRoot, services, activateAtConnectionOnly: xaml, inherits: childRoot is not null)
         {
             Wrap = (element, window) => MauiContexts.Page.Provide(NearestPage(), MauiContexts.Window.Provide(window, element)),
         };
@@ -80,8 +81,30 @@ public class ReactorView : ContentView
     /// <summary>The services the mounted tree was given; for tests.</summary>
     internal ServiceScope? Scope => _tree.Scope;
 
-    /// <summary>The registry used for a tree this view creates; set it before the view activates.</summary>
-    public ElementHandlerRegistry? Registry { get; set; }
+    /// <summary>
+    /// The registry the tree is built with (the Controls registry when null). The root is created when the view first
+    /// mounts, so XAML and object initializers can set it; setting another registry afterwards throws.
+    /// </summary>
+    public ElementHandlerRegistry? Registry
+    {
+        get => _registry;
+        set
+        {
+            if (ReferenceEquals(_registry, value)) return;
+            if (_tree.RootIfCreated is not null && _childRoot is null)
+                throw new InvalidOperationException("ReactorView.Registry is read when the view first mounts; set it before then.");
+            _registry = value;
+        }
+    }
+
+    private ReactorRoot CreateRoot()
+    {
+        var root = _childRoot ?? new ReactorRoot(_registry ?? MauiHandlers.CreateRegistry(), new MauiRenderScheduler(Dispatcher), SetRootNative);
+        root.ThemeProbe ??= new WindowThemeProbe(() => Window);
+        // Subscribers added before the root existed (an object initializer, XAML) move to it.
+        if (_unhandled is { } subscribed) root.UnhandledException += subscribed;
+        return root;
+    }
 
     /// <summary>
     /// The component type to mount (from XAML: <c>ComponentType="{x:Type local:Counter}"</c>); <see cref="ComponentFactory"/>
@@ -96,9 +119,22 @@ public class ReactorView : ContentView
         set
         {
             if (_componentType == value) return;
+            if (value is not null) ValidateComponentType(value);
             _componentType = value;
             OnComponentChanged();
         }
+    }
+
+    // WinUI's ReactorHostControl.ValidateComponentType: rejected before any constructor runs.
+    private static void ValidateComponentType(Type type)
+    {
+        if (!typeof(Component).IsAssignableFrom(type))
+            throw new ArgumentException(
+                $"ReactorView.ComponentType must derive from {typeof(Component).FullName}; '{type.FullName}' does not.", nameof(ComponentType));
+        if (type.IsAbstract || type.ContainsGenericParameters)
+            throw new ArgumentException(
+                $"ReactorView.ComponentType must be a concrete, closed component type; '{type.FullName}' is {(type.IsAbstract ? "abstract" : "an open generic")}.",
+                nameof(ComponentType));
     }
 
     // Unannotated: a base type's type-level annotation reflects on this type's fields (IL2114 on an annotated field).
@@ -126,8 +162,16 @@ public class ReactorView : ContentView
     /// <summary>Raised for errors no error boundary caught, after the tree has been unmounted.</summary>
     public event Action<Exception>? UnhandledException
     {
-        add => _root.UnhandledException += value;
-        remove => _root.UnhandledException -= value;
+        add
+        {
+            if (_tree.RootIfCreated is { } root) root.UnhandledException += value;
+            else _unhandled += value;
+        }
+        remove
+        {
+            if (_tree.RootIfCreated is { } root) root.UnhandledException -= value;
+            _unhandled -= value;
+        }
     }
 
     /// <summary>Renders <paramref name="root"/>, keeping the state of everything that still matches (RV2).</summary>

@@ -166,18 +166,8 @@ public sealed class HostLifecycleTests : IDisposable
         Assert.Equal(["cleanup", "render b props b"], log);
     }
 
-    [Fact]
-    public void RV3_UnloadedNeverUnmounts_ACoveredOrMovedViewKeepsItsTree()
-    {
-        var log = new List<string>();
-        var view = new ReactorView(Component<HostProbe, HostProbeProps>(new(log, "a")), services: TestServices.Empty);
-        var first = new Grid { view };
-        first.Remove(view);
-        var second = new Grid { view };
-        Assert.Equal(["render a props a"], log);
-        Assert.True(view.IsMounted);
-        Assert.Same(second, view.Parent);
-    }
+    // RV3 (Unloaded never unmounts) has no headless form: MAUI raises Unloaded from the platform only. The device fixtures
+    // ReactorView_Lifecycle and ReactorPage_Lifecycle cover it (a cover and a move between layouts keep the tree).
 
     // ── RV5, SV6: the window's Destroying ───────────────────────────────────
 
@@ -239,16 +229,39 @@ public sealed class HostLifecycleTests : IDisposable
         Assert.Equal(0, ServiceProbe.HookBytes);
     }
 
+    private sealed class RecordingApp(TestServices services) : IPlatformApplication
+    {
+        public IServiceProvider Services => services;
+        public IApplication Application => DialogTests.App;
+    }
+
     [Fact]
     public void SV3_UseServiceWithoutAScope_ThrowsTheNamedError_AndNoProviderIsAsked()
     {
-        var errors = new List<Exception>();
-        var host = new TestHost(MauiHandlers.CreateRegistry());
-        host.Root.UnhandledException += errors.Add;
-        host.Render(Component<ServiceProbe, ServiceProbeProps>(new([])));
-        var error = Assert.IsType<InvalidOperationException>(Assert.Single(errors));
-        Assert.Contains("found no services", error.Message);
-        Assert.Contains("ReactorServices.Default", error.Message);
+        // The app's root provider is there to be asked, and records every request: SV3 says nothing falls back to it.
+        var appServices = new TestServices();
+        appServices.Factories[typeof(Counter)] = () => new Counter(99);
+        var previous = IPlatformApplication.Current;
+        IPlatformApplication.Current = new RecordingApp(appServices);
+        try
+        {
+            var errors = new List<Exception>();
+            var host = new TestHost(MauiHandlers.CreateRegistry());
+            host.Root.UnhandledException += errors.Add;
+            host.Render(Component<ServiceProbe, ServiceProbeProps>(new([])));
+            var error = Assert.IsType<InvalidOperationException>(Assert.Single(errors));
+            Assert.Contains("found no services", error.Message);
+            Assert.Contains("ReactorServices.Default", error.Message);
+            Assert.Contains("ReactorServices.Scope.Provide", error.Message);
+            Assert.Empty(appServices.Requests);
+            // The recorder's positive control: a request through the platform application is recorded.
+            _ = IPlatformApplication.Current!.Services.GetService(typeof(Counter));
+            Assert.Equal([typeof(Counter)], appServices.Requests);
+        }
+        finally
+        {
+            IPlatformApplication.Current = previous;
+        }
 
         // The positive control: a host given services resolves from them.
         var services = new TestServices();
@@ -311,6 +324,205 @@ public sealed class HostLifecycleTests : IDisposable
         var waiting = new ReactorWindow(Component<HostProbe, HostProbeProps>(new(log, "b"))) { Parent = DialogTests.App };
         Assert.Empty(log);
         Assert.Null(waiting.Scope);
+    }
+
+    // ── PR #28's review ──────────────────────────────────────────────────────
+
+    private sealed class ServicesHandler(IServiceProvider services) : IElementHandler
+    {
+        public object? PlatformView => null;
+        public IElement? VirtualView { get; private set; }
+        public IMauiContext? MauiContext { get; private set; } = new MauiContext(services);
+        public void SetMauiContext(IMauiContext mauiContext) => MauiContext = mauiContext;
+        public void SetVirtualView(IElement view) => VirtualView = view;
+        public void UpdateValue(string property) { }
+        public void Invoke(string command, object? args = null) { }
+        public void DisconnectHandler() => VirtualView = null;
+    }
+
+    [Fact]
+    public void H2_ARegistrySetAfterTheParameterlessConstructor_BuildsTheTree_AndACustomHandlerRenders()
+    {
+        ReactorServices.Default = new ServiceScope(TestServices.Empty);
+        var registry = Direct.DirectHandlers.CreateRegistry();
+        registry.Register(new FlakyHandler());
+        var view = new ReactorView { Registry = registry };
+        view.Mount(_ => VStack(Label("direct"), new FlakyElement(new ThrowingProps(false, false))));
+        Connect(view);
+        Assert.True(view.IsMounted);
+        Assert.Equal("DirectViewHost", view.Content.GetType().Name); // a direct stack, hosted
+        var resolved = ((IVisualTreeElement)view.Content).GetVisualTreeDescendants().Select(ReactorVisualTree.Resolve).ToList();
+        Assert.Contains(resolved, v => v is Direct.DirectView);
+        Assert.Contains(resolved, v => v?.GetType() == typeof(Grid)); // the custom-only handler's Grid
+        // Read at the first mount: another registry afterwards is an error, not silently ignored.
+        Assert.Throws<InvalidOperationException>(() => view.Registry = MauiHandlers.CreateRegistry());
+    }
+
+    [Fact]
+    public void H7_AReactorWindowWithoutAnActivationState_MountsOnceAtItsConnection_WithItsHandlersServices()
+    {
+        var log = new List<string>();
+        var services = new TestServices();
+        var window = new ReactorWindow(Component<HostProbe, HostProbeProps>(new(log, "w"))) { Parent = DialogTests.App };
+        Assert.Empty(log);
+        Assert.Null(window.Scope);
+
+        window.Handler = new ServicesHandler(services);
+        Assert.Equal(["render w props w"], log);
+        Assert.Equal("window", window.Scope!.Name);
+        _ = window.Scope.Provider.GetService(typeof(Counter)); // MAUI's context wraps the handler's services
+        Assert.Equal([typeof(Counter)], services.Requests);
+
+        window.Handler = new ServicesHandler(new TestServices()); // another handler change: no second mount
+        Assert.Equal(["render w props w"], log);
+    }
+
+    public sealed class OptionalProbe : Component<ServiceProbeProps>
+    {
+        public override Element Render()
+        {
+            var counter = UseOptionalService<Counter>();
+            Props.Log.Add(counter is null ? "none" : $"service {counter.Id}");
+            return Label("");
+        }
+    }
+
+    [Fact]
+    public void H8_UseOptionalService_UnregisteredIsDefault_Memoized_RegisteredOnce_AndNoScopeIsTheNamedError()
+    {
+        var log = new List<string>();
+        var missing = new TestServices();
+        var page = new ReactorPage(Component<OptionalProbe, ServiceProbeProps>(new(log)), services: missing);
+        for (var i = 1; i <= 3; i++) page.Render(Component<OptionalProbe, ServiceProbeProps>(new(log, i)));
+        Assert.Equal(["none", "none", "none", "none"], log);
+        Assert.Equal(1, missing.Requests.Count(t => t == typeof(Counter))); // the miss is cached too
+
+        log.Clear();
+        var present = new TestServices();
+        var made = 0;
+        present.Factories[typeof(Counter)] = () => new Counter(++made);
+        var other = new ReactorPage(Component<OptionalProbe, ServiceProbeProps>(new(log)), services: present);
+        other.Render(Component<OptionalProbe, ServiceProbeProps>(new(log, 1)));
+        Assert.Equal(["service 1", "service 1"], log);
+        Assert.Equal(1, made);
+
+        var errors = new List<Exception>();
+        var host = new TestHost(MauiHandlers.CreateRegistry());
+        host.Root.UnhandledException += errors.Add;
+        host.Render(Component<OptionalProbe, ServiceProbeProps>(new([])));
+        Assert.Contains("found no services", Assert.IsType<InvalidOperationException>(Assert.Single(errors)).Message);
+    }
+
+    public sealed class RefCounter : Component
+    {
+        public static List<string> Log = [];
+
+        public override Element Render()
+        {
+            var renders = UseRef(0);
+            renders.Current++;
+            Log.Add($"render {renders.Current}");
+            return Label("counter");
+        }
+    }
+
+    [Fact]
+    public void H9_ComponentFactory_WinsOverComponentType_AndANewFactoryRemounts()
+    {
+        ReactorServices.Default = new ServiceScope(TestServices.Empty);
+        var log = new List<string>();
+        var view = new ReactorView { ComponentType = typeof(HostProbe), Props = new HostProbeProps(log, "p") };
+        view.ComponentFactory = () => new OtherProbe();
+        Connect(view);
+        Assert.Equal(["other"], log); // the factory won
+
+        log.Clear();
+        view.ComponentFactory = () => new HostProbe();
+        Assert.Equal(["render p props p"], log); // a new factory remounts with the new component
+        log.Clear();
+        view.ComponentFactory = () => new HostProbe();
+        Assert.Equal(["cleanup", "render p props p"], log);
+    }
+
+    [Fact]
+    public void H9_MountComponent_StartsFreshHookStateOnEachReconnect_MountRenderReplaces_AndBothRecoverFromAnExplicitUnmount()
+    {
+        ReactorServices.Default = new ServiceScope(TestServices.Empty);
+        RefCounter.Log = [];
+        var instance = new RefCounter();
+        var view = new ReactorView();
+        view.Mount(instance);
+        Connect(view);
+        Assert.Equal(["render 1"], RefCounter.Log);
+        Disconnect(view);
+        Connect(view);
+        Assert.Equal(["render 1", "render 1"], RefCounter.Log); // the same instance, fresh hooks
+
+        view.Mount(_ => Label("one"));
+        Assert.Equal("one", ((MauiLabel)view.Content).Text);
+        view.Mount(_ => Label("two"));
+        Assert.Equal("two", ((MauiLabel)view.Content).Text);
+
+        view.Unmount();
+        Assert.False(view.IsMounted);
+        view.Mount(_ => Label("three"));
+        Assert.True(view.IsMounted);
+        Assert.Equal("three", ((MauiLabel)view.Content).Text);
+        view.Unmount();
+        view.Mount(instance);
+        Assert.Equal(["render 1", "render 1", "render 1"], RefCounter.Log);
+    }
+
+    public abstract class AbstractProbe : Component;
+
+    public sealed class GenericProbe<T> : Component
+    {
+        public override Element Render() => Label(typeof(T).Name);
+    }
+
+    [Fact]
+    public void ComponentType_RejectsANonComponentAnAbstractAndAnOpenGenericType_BeforeAnyConstructorRuns()
+    {
+        var view = new ReactorView();
+        Assert.Throws<ArgumentException>(() => view.ComponentType = typeof(string));
+        Assert.Throws<ArgumentException>(() => view.ComponentType = typeof(AbstractProbe));
+        Assert.Throws<ArgumentException>(() => view.ComponentType = typeof(GenericProbe<>));
+        Assert.Null(view.ComponentType);
+        view.ComponentType = typeof(GenericProbe<int>); // the positive control: a closed generic is fine
+        Assert.Equal(typeof(GenericProbe<int>), view.ComponentType);
+    }
+
+    [Fact]
+    public void SV4_AViewMountedWithDefault_KeepsItWhenItJoinsAWindow_MountingOnce_AndAWindowToWindowMoveSwitches()
+    {
+        var log = new List<string>();
+        ReactorServices.Default = new ServiceScope(TestServices.Empty, "default");
+        var view = new ReactorView(Component<HostProbe, HostProbeProps>(new(log, "a")));
+        Assert.Equal(["render a props a"], log);
+        var window = new Window(new ContentPage { Content = view }) { Parent = DialogTests.App };
+        window.Handler = new ServicesHandler(new TestServices());
+        Connect(view);
+        Assert.DoesNotContain("cleanup", log); // re-rendered for its window, never remounted
+        Assert.Same(ReactorServices.Default, view.Scope);
+
+        // The positive control: a tree mounted with a window's scope switches when it moves to another window (SV5).
+        ReactorServices.Default = null;
+        log.Clear();
+        var one = new ContentPage();
+        var two = new ContentPage();
+        var first = new Window(one) { Parent = DialogTests.App };
+        var second = new Window(two) { Parent = DialogTests.App };
+        first.Handler = new ServicesHandler(new TestServices());
+        second.Handler = new ServicesHandler(new TestServices());
+        var moving = new ReactorView(Component<HostProbe, HostProbeProps>(new(log, "m")));
+        one.Content = moving;
+        Connect(moving);
+        Assert.Equal(["render m props m"], log);
+        Assert.Same(WindowScopes.Of(first), moving.Scope);
+        one.Content = null;
+        two.Content = moving;
+        Assert.Contains("cleanup", log);
+        Assert.Same(WindowScopes.Of(second), moving.Scope);
     }
 }
 

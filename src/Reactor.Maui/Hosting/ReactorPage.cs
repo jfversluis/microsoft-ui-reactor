@@ -32,6 +32,7 @@ public class ReactorWindow : Window
     private List<Exception>? _destroyingErrors;
     private Element _declared;
     private ServiceScope? _scope;
+    private bool _defaultReported;
 
     /// <summary>A window whose tree mounts when MAUI connects it (or at once with <see cref="ReactorServices.Default"/>).</summary>
     public ReactorWindow(Element root, ElementHandlerRegistry? registry = null) : this(root, null, registry) { }
@@ -114,10 +115,10 @@ public class ReactorWindow : Window
         else Activate();
     }
 
-    // SV3: no tree renders before its scope exists.
+    // SV3: no tree renders before its scope exists; the hosts' one readiness rule (SV2–SV4).
     private void Activate()
     {
-        if (_scope is not null || (WindowScopes.Of(this) ?? ReactorServices.Default) is not { } scope) return;
+        if (_scope is not null || WindowScopes.Resolve(null, this, this, ref _defaultReported, out _) is not { } scope) return;
         _scope = scope;
         RenderNow();
     }
@@ -168,7 +169,7 @@ public class ReactorPage : ContentPage
         _root.ThemeProbe = new WindowThemeProbe(() => Window);
         // A back handler above every view of this tree belongs to this page (spec 903 §5.2).
         _root.HostPage = this;
-        _tree = new HostedTree(this, _root, services, activateAtConnectionOnly: false)
+        _tree = new HostedTree(this, () => _root, services, activateAtConnectionOnly: false)
         {
             Wrap = (element, window) => MauiContexts.Page.Provide(this, MauiContexts.Window.Provide(window, element)),
         };

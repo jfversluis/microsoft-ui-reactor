@@ -1041,25 +1041,35 @@ public sealed partial class ReactorRoot
         ReleaseRef(node);
         if (node.Kind == NodeKind.Host && node.Native is { } native)
         {
-            // Spec 907 OM1: once, when the native leaves Reactor (not when another node took it), before its release.
+            // Spec 907 OM1: once, when the native leaves Reactor, before its release. Decided when the pass ends, so a native
+            // another node mounts in the same pass (a move, in either order) runs nothing (PR #28's review).
             if (!node.MovedAway && node.Applied is Maui.ViewElement { Modifiers.OnUnmount: { } onUnmount } && native is View view)
+                (node.Root._unmountHooks ??= []).Add((node, view, onUnmount));
+            // The handler's unmount (a descriptor's WithUnmount) is the native's, so it doesn't run for a node another one took
+            // the native from (PR #28 H3).
+            if (!node.MovedAway)
             {
                 try
                 {
-                    onUnmount(view);
+                    node.Handler!.Unmount(native);
                 }
                 catch (Exception ex)
                 {
                     errors.Add(ex);
                 }
             }
-            try
+            // What this mount set up (its context's nested trees) ends with this node, whoever holds the native now.
+            if (node.MountCleanup is { } cleanup)
             {
-                node.Handler!.Unmount(native);
-            }
-            catch (Exception ex)
-            {
-                errors.Add(ex);
+                node.MountCleanup = null;
+                try
+                {
+                    cleanup();
+                }
+                catch (Exception ex)
+                {
+                    errors.Add(ex);
+                }
             }
             if (node.AppOwned) ReleaseRetained(node, native, errors);
             MountRecords.Retire(node);
@@ -1075,7 +1085,12 @@ public sealed partial class ReactorRoot
     {
         try
         {
-            if (!node.MovedAway) DetachFromNativeParent(node);
+            if (!node.MovedAway)
+            {
+                DetachFromNativeParent(node);
+                // It leaves Reactor (another node didn't take it): what Reactor wrote and subscribed is taken back.
+                node.Handler!.Retaining!.Leave(native, node);
+            }
         }
         catch (Exception ex)
         {
@@ -1142,11 +1157,8 @@ public sealed partial class ReactorRoot
         if (node.Kind == NodeKind.Host)
         {
             if (node.Detached || node.MovedAway || node.Native is not { } native) return;
-            if (native is Maui.Direct.DirectView && parentNative is not Maui.Direct.DirectView)
-            {
-                (bridged ??= []).Add((node, page));
-                return;
-            }
+            // Every crossing, not just the first: a deeper one's bridge has retired too (H1 of PR #28's review).
+            if (native is Maui.Direct.DirectView && parentNative is not Maui.Direct.DirectView) (bridged ??= []).Add((node, page));
             if (native is Page nested) page = nested;
             parentNative = native;
         }
@@ -1170,8 +1182,39 @@ public sealed partial class ReactorRoot
     /// that the app owns is not released (OW2). A failing release is reported like a teardown error and doesn't stop the
     /// others.
     /// </summary>
+    /// <summary>The mounts that ended in this root's current pass (<see cref="MountRecords.Retire"/>), forgotten at its end.</summary>
+    internal List<Node>? RetiredThisPass;
+
+    private List<(Node Node, View View, Action<View> Action)>? _unmountHooks;
+
+    /// <summary>Runs the <c>.OnUnmount</c> actions of the natives that left Reactor in this pass (no live node mounts them now).</summary>
+    private void RunUnmountHooks()
+    {
+        if (_unmountHooks is not { } hooks) return;
+        _unmountHooks = null;
+        foreach (var (node, view, action) in hooks)
+        {
+            if (MountRecords.Owner(view) is { } owner && !ReferenceEquals(owner, node)) continue;
+            try
+            {
+                action(view);
+            }
+            catch (Exception ex)
+            {
+                if (UnhandledException is { } handler) handler(ex);
+                else System.Diagnostics.Trace.TraceError($"Reactor: an OnUnmount action failed: {ex}");
+            }
+        }
+    }
+
     private void ReleaseRemoved()
     {
+        RunUnmountHooks();
+        if (RetiredThisPass is { } retired)
+        {
+            RetiredThisPass = null;
+            MountRecords.EndPass(retired);
+        }
         if (_bridged is { } bridged && _registry.ReleaseNative is { } releaseBridged)
         {
             _bridged = null;
@@ -1179,7 +1222,11 @@ public sealed partial class ReactorRoot
             {
                 if (node.Native is not { } native || !MountRecords.MayRelease(native, node)) continue;
                 if (page is null) ReleaseOne(releaseBridged, native);
-                else Maui.Handlers.RemovedViews.AtPageDisconnect(page, () => ReleaseOne(releaseBridged, native));
+                // Asked again when the page goes: a node may have mounted the view since (PR #28's review).
+                else Maui.Handlers.RemovedViews.AtPageDisconnect(page, () =>
+                {
+                    if (MountRecords.MayRelease(native, node)) ReleaseOne(releaseBridged, native);
+                });
             }
         }
         if (_removed is not { Count: > 0 } removed || _registry.ReleaseNative is not { } release) return;

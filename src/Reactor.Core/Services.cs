@@ -30,7 +30,8 @@ public static class ReactorServices
 {
     /// <summary>
     /// The scope a host provides to its tree; null where no host provided one yet. Provide another <see cref="ServiceScope"/>
-    /// object to a subtree to give it other services: the subtree is mounted again under it (SV5).
+    /// object to a subtree to give it other services. The MAUI renderer mounts the subtree again under a different scope
+    /// object (spec 907 SV5); other renderers re-render it, and <c>UseService</c> resolves again from the new scope.
     /// </summary>
     public static readonly Context<ServiceScope?> Scope = new(null);
 
@@ -70,9 +71,9 @@ public static class ServiceHooks
         var provided = context.UseContext(ReactorServices.Scope);
         var memo = context.UseRef<Slot<T>?>(null);
         var scope = provided ?? ReactorServices.Default ?? throw new InvalidOperationException(
-            $"UseService<{typeof(T).Name}>() found no services: this tree's host has no ServiceScope. Give the host its services " +
-            "(ReactorWindow(root, activationState), or the services argument of ReactorPage and ReactorView), or set " +
-            "ReactorServices.Default.");
+            $"UseService<{typeof(T).Name}>() found no services: no ServiceScope is provided above this component. Provide one " +
+            "(ReactorServices.Scope.Provide(new ServiceScope(provider), tree), which hosts that have services do for you), " +
+            "or set ReactorServices.Default.");
         if (memo.Current is { } slot && ReferenceEquals(slot.Scope, scope)) return slot;
         var service = scope.Provider.GetService(typeof(T));
         if (service is null && required)

@@ -18,7 +18,15 @@ internal static class MountRecords
     public static Node? Owner(object native) =>
         native is DirectView direct ? direct.MountOwner : s_owners.TryGetValue(native, out var node) ? node : null;
 
-    /// <summary>Records <paramref name="node"/> as its native's live mount; returns another node that mounted it, if live.</summary>
+    // Mounts that ended in the current pass of their root, until it ends (PR #28 H5): a node unmounted before another node
+    // mounts the same object in that pass (a removal reconciled first, a replace, SV5's remount) still places it in its
+    // old parent until that parent's synchronization, so the new mount must detach it from there first.
+    private static readonly ConditionalWeakTable<object, Node> s_retired = new();
+
+    /// <summary>
+    /// Records <paramref name="node"/> as its native's live mount. Returns the node that placed it before, if any: a live
+    /// node, or one that unmounted earlier in its root's current pass. Either still places it in its old native parent.
+    /// </summary>
     public static Node? Claim(Node node)
     {
         var native = node.Native!;
@@ -33,18 +41,35 @@ internal static class MountRecords
             s_owners.TryGetValue(native, out previous);
             s_owners.AddOrUpdate(native, node);
         }
+        if (previous is null && s_retired.TryGetValue(native, out var retired))
+        {
+            s_retired.Remove(native);
+            previous = retired;
+        }
         return previous is null || ReferenceEquals(previous, node) ? null : previous;
     }
 
-    /// <summary>Ends <paramref name="node"/>'s mount, if it is still its native's live one.</summary>
+    /// <summary>Ends <paramref name="node"/>'s mount, if it is still its native's live one; it is remembered until its root's pass ends.</summary>
     public static void Retire(Node node)
     {
         if (node.Native is not { } native) return;
         if (native is DirectView direct)
         {
-            if (ReferenceEquals(direct.MountOwner, node)) direct.MountOwner = null;
+            if (!ReferenceEquals(direct.MountOwner, node)) return;
+            direct.MountOwner = null;
         }
         else if (s_owners.TryGetValue(native, out var owner) && ReferenceEquals(owner, node)) s_owners.Remove(native);
+        else return;
+        s_retired.AddOrUpdate(native, node);
+        (node.Root.RetiredThisPass ??= []).Add(node);
+    }
+
+    /// <summary>Forgets the mounts that ended in a root's pass, once the pass (and every synchronization in it) is over.</summary>
+    public static void EndPass(List<Node>? retired)
+    {
+        if (retired is null) return;
+        foreach (var node in retired)
+            if (node.Native is { } native && s_retired.TryGetValue(native, out var held) && ReferenceEquals(held, node)) s_retired.Remove(native);
     }
 
     /// <summary>

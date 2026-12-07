@@ -49,6 +49,16 @@ internal static class Desktop
             state = States.GetValue(view, static _ => new State());
             t_live++;
         }
+        // A view another node mounts now (a re-hosted retained view, PR #28 H6): the old node's menu goes, this one's
+        // is built, and the keyboard order hears this node's declarations.
+        if (state.Node is { } previous && !ReferenceEquals(previous, node))
+        {
+            if (state.Menu is not null) RetireMenu(previous, view, state);
+            TabOrder.Released(view);
+            state.TabIndex = null;
+            state.IsTabStop = null;
+            p = ViewModifiers.Empty;
+        }
         state.Node = node;
         state.View = view;
 

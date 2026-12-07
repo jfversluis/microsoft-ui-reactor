@@ -154,7 +154,11 @@ public sealed class FakeRenderer
             var view = (FakeView)native;
             if (--renderer.Claims[view] == 0) renderer.Claims.Remove(view);
         }
+        public void Leave(object native, Node node) => renderer.Left.Add((FakeView)native);
     }
+
+    /// <summary>The retained views that left Reactor for good (IRetainingHandler.Leave), in order.</summary>
+    public List<FakeView> Left { get; } = [];
 
     private sealed class TextHandler(FakeRenderer renderer) : IElementHandler<TextElement, FakeView>
     {

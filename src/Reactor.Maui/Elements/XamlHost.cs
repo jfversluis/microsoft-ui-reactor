@@ -32,7 +32,7 @@ public abstract record XamlHostElementBase : ViewElement
 
 /// <summary>
 /// An untyped <c>XamlHost</c>: a view a factory makes (once per mount), or the app's own instance, with an optional
-/// updater that runs after creation and on every render whose element differs from the last (spec 907 XH4).
+/// updater that runs after creation and on every render (spec 907 XH4, WinUI's semantics).
 /// </summary>
 public sealed record XamlHostElement : XamlHostElementBase
 {
@@ -49,7 +49,7 @@ public sealed record XamlHostElement : XamlHostElementBase
     /// <summary>The app's own view (the instance form, compared by reference); null for the factory form.</summary>
     public View? Instance { get; init; }
 
-    /// <summary>Runs after creation and on every update whose element differs from the last render's.</summary>
+    /// <summary>Runs after creation and on every render: it can read anything, so nothing tells an equal one apart.</summary>
     public Action<View>? Updater { get; init; }
 
     internal override View Create(HandlerContext<XamlHostElementBase> context)
@@ -59,10 +59,9 @@ public sealed record XamlHostElement : XamlHostElementBase
         return view;
     }
 
-    internal override void Update(XamlHostElementBase previous, View view)
-    {
-        if (!Equals(previous)) Updater?.Invoke(view);
-    }
+    // WinUI's semantics (XH4): every render. A closure over `this` (a component's Props) compares equal from render to
+    // render while what it reads changes, so equality can't decide (PR #28 H4).
+    internal override void Update(XamlHostElementBase previous, View view) => Updater?.Invoke(view);
 
     internal override bool CanUpdate(XamlHostElementBase previous) =>
         base.CanUpdate(previous) && previous is XamlHostElement other && ReferenceEquals(Instance, other.Instance);
@@ -94,7 +93,8 @@ public sealed record XamlHostElement<TView, TProps> : XamlHostElementBase, IXaml
     {
         var hostContext = new XamlHostContext<TProps>(context.Node);
         var view = Factory(hostContext) ?? throw new InvalidOperationException("A XamlHost factory returned null.");
-        XamlHostNested.Register(view, hostContext.UnmountNested);
+        // RV8: the nested trees this context creates end with this mount, not with the view (another node may hold it).
+        context.Node.MountCleanup = hostContext.UnmountNested;
         UpdateView?.Invoke(view, Props);
         return view;
     }
@@ -214,20 +214,5 @@ internal readonly record struct XamlHostOwner(Node Node, long Rebinds, object? N
         long rebinds = 0;
         for (var root = node.Root; root is not null; root = root.ContextParent?.Root) rebinds += root.RebindGeneration;
         return new XamlHostOwner(node, rebinds, node.Native);
-    }
-}
-
-/// <summary>The nested trees of each hosted view (spec 907 RV8), unmounted when the view leaves Reactor.</summary>
-internal static class XamlHostNested
-{
-    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<View, Action> s_unmount = new();
-
-    public static void Register(View view, Action unmount) => s_unmount.AddOrUpdate(view, unmount);
-
-    public static void Unmount(View view)
-    {
-        if (!s_unmount.TryGetValue(view, out var unmount)) return;
-        s_unmount.Remove(view);
-        unmount();
     }
 }

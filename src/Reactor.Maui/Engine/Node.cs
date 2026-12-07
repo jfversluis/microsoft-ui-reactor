@@ -182,6 +182,8 @@ internal sealed class Node : ComponentNode, ILiveElement
     /// <summary>An app-owned node's claim was taken (spec 907 OW6), so its unmount ends it.</summary>
     public bool RetainClaimed { get => Has(Flag.RetainClaimed); set => Set(Flag.RetainClaimed, value); }
     public object? Synced { get; set; }
+    /// <summary>Cleanup bound to this mount (a typed XamlHost's nested trees, spec 907 RV8): runs at its unmount, once.</summary>
+    public Action? MountCleanup { get; set; }
     public Maui.Animation.HostAnimation? Anim { get; set; }
 
     /// <summary>A Controls host's watch of its MAUI <c>IsEnabled</c>, while its style has a Disabled variant.</summary>

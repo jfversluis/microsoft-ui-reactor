@@ -6,7 +6,7 @@ public static partial class Factories
 {
     /// <summary>
     /// Hosts a MAUI view in the tree (spec 907 §3.1; WinUI's <c>XamlHost</c>). <paramref name="factory"/> runs once per
-    /// mount; <paramref name="updater"/> runs after creation and on every render whose element differs from the last.
+    /// mount; <paramref name="updater"/> runs after creation and on every render (WinUI's semantics).
     /// Reactor owns the view and releases it at unmount; <c>.Retain()</c> makes it the app's. Two hosts update in place
     /// only when their <paramref name="typeKey"/>s match.
     /// </summary>
