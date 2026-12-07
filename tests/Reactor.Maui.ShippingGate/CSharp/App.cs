@@ -124,7 +124,6 @@ internal static class Checks
         await AnimationsAsync(page, host);
         await FlowAndAccessibilityAsync(page, host);
         await InteractionAsync(page, host);
-        await MenuBarAsync(page);
 
 #if SHIP_PUBLISH
         Ship.Skip("hot reload", "a trimmed or AOT publish has no Hot Reload");
@@ -143,6 +142,8 @@ internal static class Checks
             "hot reload: the edit pass keeps the bridges unique, the same instances, and their memberships",
             $"{handlers} handler(s), {afterBridges.Count} bridges, text {(Ship.Find(after.Select(w => w.Node), "direct") as ILabel)?.Text}");
 #endif
+        // Last: it shows its page in the gate's window for a moment.
+        await MenuBarAsync(page);
         root.Unmount();
     }
 
@@ -202,10 +203,11 @@ internal static class Checks
             var selector = new ObjCRuntime.Selector("reactorMenuCommand:");
             var appDelegate = UIKit.UIApplication.SharedApplication.Delegate as Foundation.NSObject;
             var responds = appDelegate?.RespondsToSelector(selector) == true;
-            // Attached: the page is shown (a modal over the gate's page), so MAUI builds its menu bar through Reactor's
-            // host where the platform has one (the iPad, the Mac).
+            // Attached: the window shows the page (MAUI's menu bar follows the window's page, not a modal), so MAUI builds
+            // its menu bar through Reactor's host where the platform has one (the iPad, the Mac).
             var builds = AppDelegate.BuildMenuCount;
-            await page.Navigation.PushModalAsync(menuPage!, false);
+            var window = page.Window!;
+            window.Page = menuPage;
             UIKit.UICommand? command = null;
             for (var i = 0; i < 50 && command is null; i++)
             {
@@ -236,7 +238,8 @@ internal static class Checks
                 Ship.Skip("menu bar: Reactor's native command and its dispatch", $"PENDING-MANUAL: the app couldn't become active (no foreground-active scene, so no menu build); {detail}");
             else
                 Ship.Check(false, "menu bar: Reactor's item is a native command on Reactor's selector with its token and accelerator, and dispatching it runs its callback (the positive control)", detail);
-            await page.Navigation.PopModalAsync(false);
+            window.Page = page;
+            await Ship.Settle();
 #else
             Ship.Check(items == 1 && failures.Messages.Count == 0, "menu bar: a page declares one (inert on this platform), no failure reported",
                 $"{items} menus; [{string.Join(" | ", failures.Messages)}]");
