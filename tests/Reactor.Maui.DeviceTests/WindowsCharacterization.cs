@@ -41,6 +41,16 @@ public static partial class Fixtures
         new("Characterize_Win_W13_EntryText", WinEntryText, 60, OnDemand: true),
         new("Characterize_Win_W14_NavigationTiming", WinNavigationTiming, 90, OnDemand: true),
         new("Characterize_Win_W15_Dialogs", WinDialogs, 90, OnDemand: true),
+        // Rev 1 (the review of spec 908 rev 0): the evidence each blocker's design needs.
+        new("Characterize_Win_W16_DialogOccupancy", WinDialogOccupancy, 90, OnDemand: true),
+        new("Characterize_Win_W17_MenuBarRetainedTokens", WinMenuBarRetained, 150, OnDemand: true),
+        new("Characterize_Win_W18_TitleBarRegions", WinTitleBarRegions, 90, OnDemand: true),
+        new("Characterize_Win_W19_RadioContentWidth", WinRadioWidth, 60, OnDemand: true),
+        new("Characterize_Win_W20_ScrollFinishes", WinScrollFinishes, 120, OnDemand: true),
+        new("Characterize_Win_W21_NavigationInterposition", WinNavigationInterposition, 150, OnDemand: true),
+        new("Characterize_Win_W22_ControlledEntryTrace", WinEntryTrace, 120, OnDemand: true),
+        new("Characterize_Win_W23_SelectionLateEcho", WinSelectionLateEcho, 90, OnDemand: true),
+        new("Characterize_Win_W24_Restoration", WinRestoration, 90, OnDemand: true),
     ];
 
     private static void WNote(string row, string line) => Console.WriteLine($"#   {row} {line}");

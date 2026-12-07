@@ -69,6 +69,13 @@ public static partial class ItemsPlatform
             if (child.Activated) selected.Add($"0:{recycler.GetChildAdapterPosition(child)}");
         }
         return string.Join(",", selected.Order());
+#elif WINDOWS
+        // MAUI's Windows list is a ListViewBase (spec 908 §3.2: the instrument B109 and B149 lacked).
+        var platform = (view as IView)?.Handler?.PlatformView as Microsoft.UI.Xaml.DependencyObject;
+        var list = platform as Microsoft.UI.Xaml.Controls.ListViewBase
+            ?? (platform is null ? null : WinUITree.Walk(platform).OfType<Microsoft.UI.Xaml.Controls.ListViewBase>().FirstOrDefault());
+        if (list is null) return "<no native view>";
+        return string.Join(",", list.SelectedItems.Select(i => $"0:{list.Items.IndexOf(i)}").Order());
 #else
         return "<unsupported>";
 #endif
