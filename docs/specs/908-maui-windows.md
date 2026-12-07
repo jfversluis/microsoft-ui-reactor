@@ -5,7 +5,10 @@ iPadOS and Android only, and its WinUI-backed MAUI target has never been compile
 what Windows breaks, and adds the desktop window features spec 902 assigns to it: the title bar, window properties,
 a second window, and the menu bar on Windows. It stacks on 4e-2's gated head (`861ebb59`).
 
-**Status: revision 2, for the final confirmation.** Revision 0 was reviewed by two model families, who approved G-1 to
+**Status: revision 3, for the last check.** Revision 3 changes only WT2's attribution (§0.3); everything else is
+revision 2's, which the final confirmation closed except that item.
+
+**Revision 2 status, kept for the record.** Revision 0 was reviewed by two model families, who approved G-1 to
 G-9 in direction and the 4g-1 → 4g-2 → 4g-3 split, and raised six blockers and nine further items; revision 1 resolved
 them (confirmed), WD2 was accepted and WE4/WSel2 stay in 4g-1 on every platform they apply to. Revision 2 fixes the
 confirmation round's four remaining blockers (§0.2). §0 lists what changed and the evidence (W16–W26, the gate's own
@@ -68,8 +71,14 @@ changes product code (the rules are 4g's to implement).
 |---|---|---|---|---|
 | C1 | Automatic runs bypassed the gate: PR and `main` pushes ran `suite=selected`, and with `inputs.gate` unset both `GATE` expressions gave `false` | Automatic runs take the **default** suite (`selected` only on dispatch), and **one** tested function, `Get-RunMode` in `RunGate.ps1`, decides gate mode and the filter for every step: every automatic event is a gate unless it runs the characterization, a dispatch only when asked, an unknown event a gate; a missing step output reads as a gate | §4.2 WR2 (7) | `RunGate.Tests.ps1`: PR (default, and the old `selected`), push to `main` (both), push characterization, dispatch with and without `gate`, an unknown event; the old expression as a mutant fails three. On CI the push run `47885557525` logs `mode: event push, suite default, gate True, filter ''` and ran the whole default suite in gate mode (375: 131 pass, 103 skip all inventoried, 141 fail, 4 crashes and hangs; refused, as it must be), and its characterization `gate False`. A PR run isn't shown live: opening PRs is outside this phase's permissions, so the PR combination is proven by the same function's tests, which CI's build job runs (29 cases, green on Windows) |
 | C2 | Matching non-zero exits passed (`RunGate.ps1` 64–67) | success needs **both** the marker's and the app's exit to be 0, in gate mode and outside it | §4.2 WR2 (2) | the new case (marker and app both 1, a complete passing TAP) fails; with the check removed it passes (the mutant) |
-| C3 | Title-bar region ownership: the baseline lost across replacements, foreign writes adopted by layout sampling, the slot repair unchecked | WT2 rewritten: one record per window whose baseline survives replacements (B inherits the original, A's delayed cleanup writes nothing); writes **attributed** through `RegionsChanged` (synchronous inside `SetRegionRects`), never sampled on layout; Reactor only ever removes the stale rects it recorded or writes the baseline; one ownership check before every write, slot repair included; the two regressions specified | §5.2 WT2, §7.1 | **W26**: MAUI rewrites the whole set on every layout (unrelated, title, resize) and overwrites other writers; keeps a removed slot's stale rect; nobody writes after whole removal; `RegionsChanged` attributable ("during our write") |
+| C3 | Title-bar region ownership: the baseline lost across replacements, foreign writes adopted by layout sampling, the slot repair unchecked | (attribution superseded by revision 3, F1) WT2 rewritten: one record per window whose baseline survives replacements (B inherits the original, A's delayed cleanup writes nothing); writes **attributed** through `RegionsChanged` (synchronous inside `SetRegionRects`), never sampled on layout; Reactor only ever removes the stale rects it recorded or writes the baseline; one ownership check before every write, slot repair included; the two regressions specified | §5.2 WT2, §7.1 | **W26**: MAUI rewrites the whole set on every layout (unrelated, title, resize) and overwrites other writers; keeps a removed slot's stale rect; nobody writes after whole removal; `RegionsChanged` attributable ("during our write") |
 | C4 | Perf: zero is legitimate for `longFrames` and equal-render allocations | validity per metric (only impossible values rejected: negative, `NaN`, ±∞, a zero frame count over a non-zero duration, a zero duration of real work); absolute tolerances wherever the baseline can be zero; per-form injections; the repo's paired harness reused | §7.3 PF3–PF5 | — |
+
+### 0.3 Revision 3 (the final confirmation's one blocker)
+
+| # | Item | Change | Where | Evidence |
+|---|---|---|---|---|
+| F1 | WT2 attribution: `RegionsChanged` separates Reactor's writes from outside ones, not MAUI's from foreign code's; containment would take a foreign rect inside the bar (W26.7's `100,2,10×10`) for MAUI's and restore the baseline over it | an ownership contract **by subtraction**: every outside write is unknown (no geometric attribution); removals subtract only the rects Reactor proved from its own bar's layout, by exact value, leaving every other rect; the baseline is written only over the exact set of Reactor's last own write with no outside write since; residuals documented (a foreign rect identical to a stale bar rect is removed) | §5.2 WT2, WT5; §7.1 | W26 (MAUI rewrites on every layout, so the baseline restore is rare); new regressions: a foreign rect inside the bar then an immediate slot or whole removal (preserved, no baseline write), plus A → B → none and foreign-then-layout; mutants: containment attribution, restore over an unknown write |
 
 ## 1. The phase
 
@@ -675,51 +684,67 @@ reservation, so the barrier is the presentation itself.
     removed nobody writes (W26.11). `RegionsChanged` is raised **synchronously inside** `SetRegionRects` (W26.1,
     W26.3: "during our write"), so every write is attributable to whoever was writing.
 
-  The rule:
+  The rule (revision 3: an ownership contract by **subtraction**, not restoration; revision 2's bounds-based
+  attribution is dropped, because `RegionsChanged` separates Reactor's scoped writes from outside ones but not MAUI's
+  from foreign code's: a foreign rect inside the bar, like W26.7's `100,2,10×10`, would have been taken for MAUI's):
   1. **One record per window, carried across replacements.** A record keyed by the MAUI `Window` object (a
      `ConditionalWeakTable`, dropped at the window's `Destroying`, WM4) holds: the **baseline** (the window's set
      captured when a Reactor bar is assigned to a window that has **no** record), the **owner** (the bar instance
-     Reactor assigned, with an epoch), the owner's captured handler, the **last writer** (Reactor, the owner's MAUI
-     handler, or foreign) and the stale rects (below). When bar B is assigned while A still owns the record (A
-     replaced before A's deferred cleanup ran), the record and its baseline are kept: **B inherits the original
-     baseline**, never A's regions; A is retired (owner B, epoch + 1, A's stale rects dropped). A's cleanup, whenever
-     it runs, finds it isn't the owner and only disconnects A's own captured handler.
-  2. **Writes are attributed, never sampled.** Reactor reads the set only in its `RegionsChanged` handler and at its
-     own write points, never on `LayoutUpdated`: an unrelated layout that changes no region changes nothing in the
-     record. A change inside Reactor's write scope is Reactor's; outside it, the change is the **owner's MAUI handler's**
-     when every non-zero rect lies inside the owner bar's native bounds (its platform view's bounds, by
-     `TransformToVisual` and the rasterization scale, rounded outward 1 px), else **foreign**. Reactor never adopts a
-     rect: the only rects it ever removes are the stale rects it recorded itself, and at whole removal it writes the
-     baseline.
-  3. **Ownership, checked before every Reactor write** (the slot repair and the whole removal alike): the last writer
-     isn't foreign, and the set re-read now equals the set of the last attributed change (no unobserved writer).
-     Otherwise Reactor writes nothing.
-  4. **Content-slot removal.** When Reactor removes a slot (`LeftHeader`, `Content`, `RightHeader`), it records that
-     slot's interactive rects (its native bounds just before removal, the same computation) as **stale**. On each
-     later write by the owner's MAUI handler that still contains a stale rect, and only if rule 3 holds, Reactor writes
-     that set minus the stale rects — once per such MAUI write, so it never fights a writer it doesn't own. Filling the
-     slot again (MAUI recomputes, W26.10) clears the stale list.
-  5. **Whole-bar removal.** Reactor assigns `Window.TitleBar = null` only if the slot still holds its owner instance (a
-     newer bar is never cleared), disconnects the owner's **captured** handler, and then, if rule 3 holds, writes the
-     **baseline** exactly; the record is dropped either way.
-  6. **A foreign writer wins until the owner's MAUI handler writes again.** While the last writer is foreign, Reactor
-     writes nothing (no repair, no restore); MAUI itself overwrites a foreign set at its next layout (W26.8), which makes
-     the owner's handler the last writer again, and Reactor resumes from there without having touched the foreign set.
+     Reactor assigned, with an epoch), the owner's captured handler, the **stale rects** (below), and **`Written`**:
+     the exact set of Reactor's last own write for this owner, valid only while no outside write has happened since.
+     When bar B is assigned while A still owns the record (A replaced before its deferred cleanup ran), the record and
+     its baseline are kept: **B inherits the original baseline**, never A's regions; A is retired (owner B, epoch + 1,
+     A's stale rects and `Written` dropped). A's cleanup, whenever it runs, finds it isn't the owner and only
+     disconnects A's own captured handler: it writes no region.
+  2. **Every outside write is unknown.** `RegionsChanged` raised inside Reactor's write scope is Reactor's; every
+     other change — MAUI's handler, foreign code, anything — is **unknown** and invalidates `Written`. Reactor never
+     classifies an outside write by its geometry and never adopts a rect from the window's set. It reads the set only
+     at its own write points.
+  3. **Proven rects.** A rect is Reactor's to remove only if Reactor computed it from **its own element's layout**: the
+     native bounds of the owner bar's interactive content (a removed slot's view, or every slot's view at whole
+     removal), taken **just before** Reactor removes that content, by `TransformToVisual` to the window content and the
+     rasterization scale, in the integer form MAUI writes. A slot's rects computed at its removal are kept as
+     **stale** until a slot is filled again (MAUI recomputes then, W26.10).
+  4. **Subtract, don't restore.** On a slot removal and on whole-bar removal Reactor writes **the current set minus
+     the proven rects** (each removed once per match, by exact value) and leaves every other rect in the current set
+     untouched: MAUI's zero-area rects, foreign rects, anything unknown. If no proven rect is present, it writes
+     nothing. While a stale rect remains, each later read at a Reactor write point subtracts it again by the same rule.
+  5. **The baseline only over a known set.** At whole-bar removal Reactor writes the **baseline** only when the current
+     set equals `Written` exactly and `Written` is still valid (Reactor's last own write for this owner, no outside
+     write since); otherwise it only subtracts (rule 4). Because MAUI rewrites on every layout (W26), the baseline is
+     usually not restored: regions MAUI's install dropped (W18.2) stay dropped unless nothing wrote after Reactor.
+  6. **Whole-bar removal, in order:** assign `Window.TitleBar = null` only if the slot still holds the owner instance
+     (a newer bar is never cleared); compute the proven rects from the bar's content first; disconnect the owner's
+     **captured** handler; then rule 5 or rule 4; drop the record.
 
-  *Regressions* (headless through a region port that records writes, raises `RegionsChanged` synchronously and can
-  raise a layout with no region change; and on the device with W18/W26's APIs):
-  - **A → B → none, A's cleanup delayed**, A's and B's rects distinct from each other and from the baseline: after B's
-    removal the window holds the **original baseline**; A's delayed cleanup wrote nothing; B's removal wrote once.
-  - **A foreign write, then an unrelated layout, then slot removal, then whole-bar removal**: the foreign set is
-    **preserved** bit for bit after each step and Reactor wrote nothing (headless: the layout changes no region; device:
-    Reactor's write count stays 0 until MAUI's own next write, and Reactor never writes while the foreign set stands).
-  - **Positive controls**: without the foreign write, slot removal removes exactly the stale rect and keeps the rest
-    (W26.9's `570,0,32×32` gone), and whole removal restores the baseline (a foreign region set before the first bar
-    is back).
-  *Mutants:* the baseline captured per bar (B's removal restores A's regions); A's delayed cleanup restoring while B
-  owns; sampling on `LayoutUpdated` (the foreign rect adopted, then removed or restored over); the slot repair without
-  the ownership check (the foreign set lost at slot removal); the whole restore without it; clear the slot
-  unconditionally; leave the captured handler connected; match bars by value.
+  *Residuals (documented, here and in the README):* a foreign rect **identical by value** to a proven stale rect is
+  removed with it; MAUI's zero-area rects are left (not provably the bar's); baseline regions dropped by MAUI's install
+  aren't restored when an unknown write intervened; if Reactor's computed rect doesn't equal MAUI's written rect
+  exactly (rounding at a non-integer scale), nothing is subtracted and the stale rect stays (a trace warning; the device
+  fixture's positive control checks the equality on the runner, and Q-2's scaled run checks it above 100%).
+
+  *Regressions* (headless through a region port that records Reactor's writes, raises `RegionsChanged` synchronously
+  for every writer and can raise a layout with no region change; and on the device with W18/W26's APIs, where the
+  assertions are on Reactor's own writes, logged through a test seam):
+  - **A foreign rect inside the bar, then an immediate removal**, with no write between: the bar installed, a foreign
+    write adding `100,2,10×10` inside the bar's bounds, then (a) the trailing slot removed, and separately (b) the whole
+    bar removed. Reactor's only write is the current set minus the slot's (a) or the bar's (b) proven rects: **the
+    foreign rect is preserved** and **no baseline write** happens (the foreign write invalidated `Written`).
+  - **A → B → none, A's cleanup delayed**, A's and B's rects distinct from each other and from the baseline: A's
+    delayed cleanup writes nothing; B's removal removes exactly B's proven rects and never writes A's regions as a
+    baseline; with no outside write after Reactor's last own write for B (headless), B's removal writes the
+    **original** baseline; with one (headless and device), it subtracts only.
+  - **A foreign write, then an unrelated layout, then slot removal, then whole-bar removal**: the foreign rects are
+    untouched by every Reactor write (the layout changes no region; Reactor's writes are exact subtractions), and no
+    baseline is written.
+  - **Positive controls**: with no foreign write, slot removal removes exactly the stale rect and keeps the rest
+    (W26.9's `570,0,32×32` gone; the device checks Reactor's computed rect equals MAUI's written one), and with
+    Reactor's own write the last one before whole removal, the baseline (a region set before the first bar) is back.
+  *Mutants:* **containment attribution** (a foreign rect inside the bar taken for MAUI's: the first regression's
+  foreign rect is restored over); **restore over an unknown write** (the baseline written when `Written` is invalid:
+  the first and third regressions fail); the baseline captured per bar (B's removal writes A's regions); A's delayed
+  cleanup writing while B owns; sampling on `LayoutUpdated`; subtracting by containment instead of exact value (a
+  foreign rect inside the removed slot lost); clear the slot unconditionally; leave the captured handler connected.
 - **WT3. Window change.** A title bar whose element moves to another window's tree (a re-parented subtree) is removed
   from the first window by WT2's rule before it is assigned to the second.
 - **WT4. Properties** (`Subtitle`, `Icon`, `Content`, `LeftHeader` → `LeadingContent`, `RightHeader` →
@@ -727,7 +752,7 @@ reservation, so the barrier is the presentation itself.
   live updates and a removed slot).
 - **WT5. Interactive content** stays interactive: MAUI computes the passthrough regions from the title bar's content
   (W4.1, W18.2: the trailing button's rect is there); Reactor never adds a rect while a bar is installed (it only
-  removes the stale rects it recorded, WT2.4). *Mutant:* a button in `RightHeader` not in the passthrough rects.
+  subtracts the rects it proved from its own bar's layout, WT2.3–WT2.4). *Mutant:* a button in `RightHeader` not in the passthrough rects.
 - **WT6. WinUI-only properties are left off** (decided): `IsBackButtonVisible`, `IsBackButtonEnabled`,
   `OnBackRequested`, `IsPaneToggleButtonVisible`, `OnPaneToggleRequested`, `HeightOption`, `AutoRefreshDragRegions`,
   `PreferredTheme` aren't on the MAUI `TitleBarElement`, because MAUI's `TitleBar` has none of them; a WinUI app that
@@ -904,7 +929,7 @@ WinUI reads the setting live (W1.6, W12).
 | WSB1 finishes | the bridge with `FinishesAccumulate = false`: two overlapping requests and one finish resolve the second by the finish (not the settle bound), the first `false`; with `true` the same sequence waits for the bound (positive control that the knob matters) | `true` on Windows |
 | WE4 input before render | a fake Windows entry port whose native text differs from the last reconciled text at a declared write: `onChanged` once with the native text before the write, nothing for its later event; positive control: equal texts write without a report | write without the check; report twice |
 | WT1–WT3 portal | one live title bar per window by identity; a second mount ignored with one diagnostic; unmount clears only its own instance (a newer one survives); a move between windows clears the first | clear unconditionally; last mount wins silently; clear by type |
-| WT2 regions (a region port: recorded writes, synchronous `RegionsChanged`, layouts with no region change) | A → B → none with A's cleanup delayed and distinct rects: the original baseline, A's cleanup wrote nothing, B's removal one write; a foreign write, an unrelated layout, slot removal, whole removal: the foreign set preserved, zero Reactor writes; positive controls: the stale rect removed exactly, the baseline restored | the baseline per bar; restore by a retired owner; layout sampling; either repair without the ownership check |
+| WT2 regions (a region port: recorded writes, synchronous `RegionsChanged` for every writer, layouts with no region change) | a foreign rect inside the bar then an immediate slot removal, and separately an immediate whole removal: the foreign rect preserved, no baseline write; A → B → none with A's cleanup delayed and distinct rects: A's cleanup writes nothing, B's rects removed exactly, the original baseline only with no outside write after Reactor's last; a foreign write, an unrelated layout, slot removal, whole removal: foreign rects untouched, no baseline write; positive controls: the stale rect removed exactly, the baseline restored over a known set | containment attribution; restore over an unknown write; the baseline per bar; a retired owner writing; layout sampling; subtraction by containment |
 | WW1–WW3, WW7 | declared → written once; undeclared → cleared (not written as a default); a platform change reported, not re-asserted; equal render writes nothing (positive control: a changed title writes) | write defaults; re-assert on render; write every render |
 | WM3–WM5 | close unmounts once; a token, a dialog and a title-bar slot of a destroyed window run nothing; two windows' tokens never cross | unmount twice; key by index |
 | WMB2 | a disabled record's item has `IsEnabled = false` (positive control: an enabled one true) | the Apple-only `Disabled` |
@@ -919,7 +944,7 @@ assertion retries):
 | `Dialogs_ForeignShownInTheSameTurn_Windows` (WD5) | `foreign.ShowAsync()` and Reactor's alert in one turn: ≥ 5 counted checks with one dialog open and the request unanswered, one busy exception at most; then shown once, answered, process alive; variants: earlier turn, a prompt, foreign hidden in the same turn | WD3's mutants |
 | `Dialogs_Parity_Windows` (WD6) | Reactor's and MAUI's alert compared field by field | a missing field (theme, flow direction) |
 | `MenuBar_RetainedTokens_Windows` (WMB6–7) | W17's sequence as assertions, both registries | the guards' mutants |
-| `TitleBar_Regions_Windows` (WT2) | the positive controls (a baseline region back after whole-bar removal; the removed slot's stale rect gone and the rest kept); A → B → none with A's cleanup delayed (the original baseline, A's cleanup wrote nothing); a foreign write, an unrelated layout, slot removal, whole removal (Reactor wrote nothing while the foreign set stood); the captured handler disconnected | WT2's mutants |
+| `TitleBar_Regions_Windows` (WT2) | Reactor's own writes, logged by a test seam: the positive controls (the removed slot's stale rect gone and the rest kept; Reactor's computed rect equals MAUI's written one); a foreign rect inside the bar then an immediate slot or whole removal (Reactor's write keeps it; no baseline write); A → B → none with A's cleanup delayed (A writes nothing, B's rects subtracted); a foreign write, an unrelated layout, slot removal, whole removal (no Reactor write removes a foreign rect; no baseline write); the captured handler disconnected | WT2's mutants |
 | `Entry_InputBeforeRender_Windows` (WE4) | the typed text reported once and answered, both drivers, both registries | WE4's mutant |
 | `CollectionView_DeclaredSelection_LateEcho_Windows` (WSel1–WSel2) | W23.1–W23.8 as assertions, both registries: declared changes report nothing; a native selection reports once; a native selection before a pending declared write is reported once and answered | the scope-only echo match; WSel2's mutant |
 | `CarouselView_Fallback_NoPort` (WCar) | the fallback's declared, MAUI and refused changes | the echo scope off; no restore |

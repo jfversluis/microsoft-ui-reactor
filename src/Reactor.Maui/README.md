@@ -1221,7 +1221,10 @@ runs the device suite on it (`.github/workflows/maui-windows.yml`). Until 4g lan
 - **The title bar** (4g-2) will take WinUI's `TitleBar(...)` with `Subtitle`, `Icon`, `Content`, `LeftHeader` and
   `RightHeader`. WinUI's back button, pane toggle, height option, drag-region refresh and theme
   (`IsBackButtonVisible`, `OnBackRequested`, `IsPaneToggleButtonVisible`, `OnPaneToggleRequested`, `HeightOption`,
-  `AutoRefreshDragRegions`, `PreferredTheme`) won't be there: MAUI's `TitleBar` has none of them.
+  `AutoRefreshDragRegions`, `PreferredTheme`) won't be there: MAUI's `TitleBar` has none of them. When a slot or the
+  bar is removed, Reactor removes only the caption pass-through regions it computed from its own bar's layout and
+  leaves every other region; so a region another library set with exactly the same rectangle goes too, and regions
+  MAUI's title bar dropped when it was installed come back only if nothing else wrote after Reactor (spec 908 WT2).
 
 ## Hot reload
 
