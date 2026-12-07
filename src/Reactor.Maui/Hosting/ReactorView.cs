@@ -19,13 +19,16 @@ namespace Microsoft.UI.Reactor.Maui.Hosting;
 /// </remarks>
 public class ReactorView : ContentView
 {
-    /// <summary>The component type to mount (from XAML: <c>ComponentType="{x:Type local:Counter}"</c>).</summary>
-    public static readonly BindableProperty ComponentTypeProperty =
-        BindableProperty.Create(nameof(ComponentType), typeof(Type), typeof(ReactorView), null, propertyChanged: static (b, _, _) => ((ReactorView)b).OnComponentChanged());
-
     /// <summary>The props the component receives (WinUI's <c>Props</c>); a new value re-renders it with its state kept.</summary>
-    public static readonly BindableProperty PropsProperty =
-        BindableProperty.Create(nameof(Props), typeof(object), typeof(ReactorView), null, propertyChanged: static (b, _, _) => ((ReactorView)b).OnPropsChanged());
+    public static readonly BindableProperty PropsProperty;
+
+    // IL2111 (a trimmed or AOT consumer of ReactorView): BindableProperty.Create's declaring-type annotation marks this
+    // type's public properties as reflected on, ComponentType's annotated setter among them. ComponentType isn't bindable,
+    // so MAUI never sets it by reflection: compiled XAML and code call the setter, whose annotation keeps the constructor.
+    [UnconditionalSuppressMessage("Trimming", "IL2111", Justification = "ComponentType isn't a bindable property; compiled XAML and code call its annotated setter.")]
+    static ReactorView() =>
+        PropsProperty = BindableProperty.Create(nameof(Props), typeof(object), typeof(ReactorView), null,
+            propertyChanged: static (b, _, _) => ((ReactorView)b).OnPropsChanged());
 
     private readonly ReactorRoot _root;
     private readonly HostedTree _tree;
@@ -80,14 +83,25 @@ public class ReactorView : ContentView
     /// <summary>The registry used for a tree this view creates; set it before the view activates.</summary>
     public ElementHandlerRegistry? Registry { get; set; }
 
-    /// <summary>The component type to mount; <see cref="ComponentFactory"/> wins if both are set.</summary>
+    /// <summary>
+    /// The component type to mount (from XAML: <c>ComponentType="{x:Type local:Counter}"</c>); <see cref="ComponentFactory"/>
+    /// wins if both are set. A plain property, as WinUI's: compiled XAML calls its setter, whose annotation keeps the type's
+    /// constructor in a trimmed app (a bindable property's <c>SetValue</c> would carry no annotation).
+    /// </summary>
     [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicParameterlessConstructor)]
-    [UnconditionalSuppressMessage("Trimming", "IL2073", Justification = "Only the annotated setter (and XAML's x:Type, which keeps the type) assigns it.")]
     public Type? ComponentType
     {
-        get => (Type?)GetValue(ComponentTypeProperty);
-        set => SetValue(ComponentTypeProperty, value);
+        get => _componentType;
+        set
+        {
+            if (_componentType == value) return;
+            _componentType = value;
+            OnComponentChanged();
+        }
     }
+
+    [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicParameterlessConstructor)]
+    private Type? _componentType;
 
     /// <summary>The props the component receives, before its first render and on every change.</summary>
     public object? Props
@@ -125,6 +139,7 @@ public class ReactorView : ContentView
     }
 
     /// <summary>Mounts <paramref name="component"/> (this instance), replacing what was there.</summary>
+    [UnconditionalSuppressMessage("Trimming", "IL2072", Justification = "The element carries a Factory, so the engine never constructs the type; it only names the instance.")]
     public void Mount(Component component)
     {
         ArgumentNullException.ThrowIfNull(component);
@@ -160,7 +175,6 @@ public class ReactorView : ContentView
         if (_usesComponent) _tree.Refresh();
     }
 
-    [UnconditionalSuppressMessage("Trimming", "IL2072", Justification = "ComponentType is annotated for its parameterless constructor.")]
     private Element? ComponentElementNow()
     {
         if (_element is not null) return _element;

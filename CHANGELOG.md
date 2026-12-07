@@ -198,7 +198,8 @@ Conventions for contributors:
   new one, and `ctx.CreateReactorView(…)` nests a tree that inherits the host's contexts and services.
   `.OnMount(view => …)` and `.OnUnmount(view => …)` run once per native view (the place to add a behavior once).
   `ReactorView` hosts a tree inside XAML (`ComponentType`, `ComponentFactory`, `Props`; it activates at its first
-  handler connection, so every XAML-assigned property is in place). `UseService<T>()` and `UseOptionalService<T>()`
+  handler connection, so every XAML-assigned property is in place; `Props` is bindable, and `ComponentType` is a plain
+  property, as on WinUI, so a component named only in XAML survives trimming and NativeAOT). `UseService<T>()` and `UseOptionalService<T>()`
   (on the shared core's `ReactorComponent`, so WinUI components have them too) read the window's services: a host
   provides a `ServiceScope` (`ReactorServices.Scope`), and `ReactorServices.Default` is an explicit process-wide
   fallback; nothing falls back to the app's root provider silently.

@@ -642,9 +642,8 @@ public class ReactorView : ContentView
 {
     public ReactorView();                                                          // XAML: set ComponentType or ComponentFactory, and Props
     public ReactorView(Element root, ElementHandlerRegistry? registry = null, IServiceProvider? services = null);
-    public static readonly BindableProperty ComponentTypeProperty;                 // Type
     public static readonly BindableProperty PropsProperty;                         // object?; WinUI's Props (IPropsReceiver)
-    public Type? ComponentType { get; set; }
+    public Type? ComponentType { get; set; }                                       // plain (as WinUI's), annotated: see §3.8.2 item 16
     public object? Props { get; set; }
     public Func<Component>? ComponentFactory { get; set; }                         // wins over ComponentType, as on WinUI
     public ElementHandlerRegistry? Registry { get; set; }
@@ -1122,6 +1121,15 @@ every zero oracle has a positive control in the same test). The OW rows are comm
     it animates out). Headless `BridgedReleaseTests` (both cases) were red on the 4e-2 engine; the same scenario reproduced
     on the base worktree.
 
+16. **`ComponentType` is a plain property, not a bindable one** (found by the shipping gate's NativeAOT XAML consumer).
+    XamlC assigns a bindable property with `SetValue(ComponentTypeProperty, typeof(T))`, which carries no
+    trimming annotation, so NativeAOT dropped the XAML-named component's constructor (`MissingMethodException:
+    No parameterless constructor defined for type 'ShipApp.Greeter'`, iPhone). As a plain property (WinUI's shape), XamlC
+    calls the annotated setter and the trimmer keeps the constructor. `Props` stays bindable. Two suppressions, each with
+    its reason: IL2111 in `ReactorView`'s static constructor (`BindableProperty.Create`'s declaring-type annotation marks
+    the public properties; `ComponentType` isn't bindable, so MAUI never sets it by reflection) and IL2072 in
+    `Mount(Component)` (the element carries a factory; the engine never constructs the type).
+
 #### 3.8.3 Tests and mutants
 
 Headless, before → after (Release): `Reactor.Maui.Engine.Tests` 80 → 88, `Reactor.Maui.Tests` 2278 → 2329, all green.
@@ -1466,7 +1474,17 @@ Revision 1's two remaining questions were decided with the approval of revision 
 - **dotnet/maui:** a removed-but-loaded view's deferred `DisconnectHandlers` (`Window.cs` 761–768 has the same pattern
   for pages) can hit a view re-added before its `Unloaded`; worth a note for MAUI's own window-page path. (Draft only;
   Reactor's case is fixed by OW.)
-- **dotnet/maui:** N8, if step 0 finds MAUI's cause (Q1).
+- ~~**dotnet/maui:** N8, if step 0 finds MAUI's cause (Q1).~~ Step 0 found Reactor's cause (§3.8.1); nothing to file.
+- **dotnet/maui (BlazorWebView), found in 4f-1:** on iOS and Mac Catalyst, a `BlazorWebView` disconnected while its first
+  navigation is in flight crashes the app: WebKit still calls the handler's `WebViewNavigationDelegate.DecidePolicy`,
+  which calls `BlazorWebViewHandler.UrlLoading` → `VirtualView` ("VirtualView cannot be null here",
+  `IOSWebViewManager.cs` 281–303, `BlazorWebViewHandler.cs` 92–93; `DisconnectHandler` only calls `StopLoading`). Seen
+  when `XamlHost_Libraries_Signature` failed early and the runner replaced the page (iPhone and Mac,
+  `runs/lib-iphone.tap`, `runs/lib-mac.log`). A null-checked `UrlLoading` (cancel the navigation) would fix it. Not yet reproduced
+  without Reactor: a plain-MAUI repro (replace the window's page right after showing a `BlazorWebView`) is the filing's
+  first step. Reactor's
+  release is the same disconnect MAUI performs at a pop, so there is nothing for Reactor to work around; the fixture
+  prints its failure before the teardown so the crash can't hide it.
 - **CommunityToolkit.Maui:** `TextValidationBehavior` keeps `InvalidStyle` once the text is valid when no `ValidStyle` is
   set ⟨B3 baseline⟩; `StatusBarBehavior` doesn't restore the status bar when removed ⟨B5⟩.
 - **Syncfusion.Maui.Toolkit:** `SfSegmentedControl` raises `SelectionChanged` for its initial `SelectedIndex` after load,

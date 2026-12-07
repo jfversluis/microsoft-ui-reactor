@@ -623,7 +623,8 @@ It isn't applied on Mac Catalyst, where MAUI can't dismiss a sheet; modals stay 
   Set `HandlerDisconnectPolicy.Manual` on a page that must keep its tree across a pop.
 - `ReactorView`: Reactor inside a XAML page or layout, a `ContentView` with the same lifecycle. From XAML, set
   `ComponentType` and `Props`; it activates at its first handler connection, and the component gets `Props` before
-  its first render.
+  its first render. `Props` is bindable; `ComponentType` is a plain property (as on WinUI), so a component named only in
+  XAML keeps its constructor in a trimmed or NativeAOT app.
 
 ```xml
 <reactor:ReactorView ComponentType="{x:Type local:Counter}" Props="{Binding CounterProps}" />
