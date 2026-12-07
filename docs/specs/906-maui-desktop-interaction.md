@@ -2495,7 +2495,11 @@ Accepted in the review: K-2, K-4, K-5, Q-A to Q-D. Revised or new:
   resolve `IconSource` ahead of the presentation (a cache filled at render) and lift it. Context menus take `Icon` file
   names.
 - **K-6. Android departure by the page key dispatcher** (KO2), never by an excluded view's next-focus id and never by a
-  view key listener ⟨I20e⟩.
+  view key listener ⟨I20e⟩. Reactor writes the candidates' forward links rather than overriding `FocusSearch` on its
+  page view group: Android's Tab and ⇧Tab already follow `NextFocusForwardId` both ways ⟨I14b⟩ (so one link per candidate
+  is all the order needs, and focus search stays the platform's for everything else), while an override would answer
+  for every focus search in the page, arrows and the platform's own restoration included. Not characterized further
+  (PR #27's review: keep, record why).
 - **K-7. Conditional rules need positive native evidence.** MB5's unhandled selector, MB7's ordering, MB8 and MB12 each
   ship confirmed with their mutant failing, or are recorded as a no-op **only with positive native evidence** that the
   platform already does it (for MB8: a menu present after a real reactivation without Reactor's request, with a
@@ -2811,6 +2815,51 @@ the consumers had it, passed every leg.
 - **Windows** (4g): the menu bar, context menus, tooltips and the order on WinUI-backed MAUI.
 - **The MAUI issues to file** (pending the user's approval) are in §5's list: the cancelled lift, the command index's
   alias, the right click offered to one interaction and the collected cell's peer.
+
+#### 7.11.9 The review of PR #27 (`4de07b17`)
+
+Seven Claude dimensions and a gpt-6.1-sol cross-check. Each finding, its fix and what now tests it (headless mutants in
+`mut-pr27*.md`, device mutants in `dmut-pr-*.md`):
+
+| ID | Finding | Fix | Test (mutant) |
+|---|---|---|---|
+| H1 | While a replacement was held (MB7), a callback-only render rebound the new records onto the shown build by index: a click ran another item | Per-page state: each build keeps its own records; while a replacement is held, an equal render updates the held records; a build is rebound only from its own structure | `H1_ACallbackOnlyChangeOfAHeldReplacement_…`: every shown token runs its own record, the held one applies with the newest (H1-a killed; H1-b equivalent, below) |
+| H2 | The posted apply after tracking wasn't revalidated | The held entry carries the page's declaration count; the post applies only if it is still the newest, the node mounted and the page not released; a direct replacement and a release drop the held entry | `H2_…NewerRenderReplacesFirst_…` (no orphan tokens, no held left, the shown build rebinds after), `H2_…PageIsReleasedFirst_…` (H2-b, H2-c killed; H2-a equivalent) |
+| H3 | Android: a search bar's query editor never resolved as its endpoint | A control whose platform view isn't focusable takes its first visible focusable descendant, depth first, never inside a MAUI layout or content host | device `Desktop_TabOrder_Android`: a search bar in the order and excluded, departure from its focused query (H3-dev) |
+| H4 | Android wrote links on pages Reactor's handler doesn't host | Links only while the page is hosted; losing the host restores the originals; a page not yet materialized counts as hosted (late handlers) | `H4_APageTheHostDoesntServe_…` (H4-a, H4-b killed); device: an unhosted page's non-default link kept, 0 writes (H4-dev) |
+| M | `Desktop.Released` retired only a top-level page | Every page under the released native | `ANestedPagesBuild_IsRetiredWhenItsAncestorIsReleased` (MR-a) |
+| M | Hidden ancestors ignored by inclusion | Collect carries "under a hidden ancestor"; Apple's candidate rejects any hidden superview | `AViewUnderAHiddenAncestor_IsNoCandidate` (HA-a) |
+| M | `IconSource` compared by reference | `Props.SameImage` | `AnEqualIconSource_IsNoChange_…` (IC-a) |
+| M (security) | MB4 across windows | `Dispatch` requires the page to be in the foreground-active scene's key window (`InKeyWindow`, through the port) | `MB4_OnlyThePageInTheKeyWindowRuns_…` (MB4-w) |
+| M (packaging) | The NativeAOT consumer never built a menu bar | The C# consumer declares one with an accelerator: no install failure reported, the app delegate responds to `reactorMenuCommand:`, an unknown token's command runs nothing | shipping gate, all legs (§7.11.7) |
+| M (API) | A non-file `IconSource`; a sub-item's `Icon`; a context menu's accelerators | Said once per run (left out); passed through as the sub-menu's image; said once per run (left out); XML docs and README | `AnEqualIconSource_…` (IC-b), `ASubItemsIcon_IsItsNativeImage` (SI-a), `AContextMenuItemsAccelerators_…` (CA-a) |
+| M (API) | `IsTabStop(true)` alone opted a page in | Only a set `TabIndex` or `IsTabStop(false)` declares an order (`TabOrder` and `DeclaresTabOrder`) | `IsTabStopTrueAlone_…`, `IsTabStopTrue_OnAViewThatHasStateForAnotherReason_…` (TS-a, TS-b) |
+| M (API) | `UseReactorDirectViews()` needed on both registries | `UseReactor()` registers the page host and menu items; `UseReactorDirectViews()` calls it; README's table | — |
+| M (docs) | Android's context-menu icons; the spec's status; "at start-up"; 902's row; the README snippet | Documented as not shown (README, §7.3, 902); status and §7 heading; MB3 and B1 say "the first time a page declares a menu bar"; the context-menu row 🟡 "✅ once recorded"; the snippet's `deleteNote` | `ReadmeDesktopSnippetTests` asserts the menu as presented and the order's exclusion by name |
+| M (tests) | `TabOrder_iPad`'s positive control; a focus system present | `declaredAsks > 0`; a focus system present skips (PENDING-MANUAL) | device |
+| M (tests) | WindowObserver's retry could mask an observer | Retries counted per observer state; observer-on may retry no more than off | device |
+| M (tests) | KO4 ghost's disjunct | The ghost's attachment and link read at one moment: attached (positive control), then `NoId` | device |
+| M (tests) | DragLift_Apple trusted I22 | `AskSeam` hooked: every genuine drag asked, a hold without movement never, a drag over a plain area asked by the observer (positive control) | device |
+| M (tests) | DragLiftTests gaps | Asked with a real point (kept, not counted); an unread location (kept, counted once); a repeated menu end decides nothing again | `DL3_AskedWithARealPoint_…` (DL3-o) |
+| M (tests) | Context-menu sub-menus | Sub-menus `File` and `42`, an item inside each performed natively from the presented menu | device |
+| M (tests) | `TabOrder_Apple`'s removed target and pushed page | **Headless only** (`AMoveWhoseTargetStoppedBeingACandidate_…`, `ASupersededMove_…`): a device fixture can't act between UIKit's ask and the posted move | — |
+| M (tests) | CX3 | Device: a wrapper added live, then the flyout cleared: the interaction leaves the anchor it was added to (CX3-dev); headless: a retired host is collectable (`ARetiredMenuHost_CanBeCollected_…`, GC-b) | device, headless |
+| M (tests) | The menu-bar host | Device: a forced failure leaves the menu bar out and the host back installs it; the selector added once (`MenuBarHost.AddAttempts`) | device |
+| M (tests) | The desktop bench's "equal" measured only `Same` | It measures `Same` and `Rebind` (the real path); the rebind updates entries in place, so it allocates nothing (`AnEqualRender_AllocatesNothing…`, RB-a) | bench, headless |
+| M (tests) | Callback-only rebind through separators and sub-menus | `ACallbackOnlyChange_RebindsEveryItem…`: every token dispatched | headless |
+| L | Tab order's per-key cost | Candidates in tree order and their ranks precomputed per recompute; `Collect` dedupes through a set; `ByTree` a binary search (its dead "same position" branch removed: the origin is never a candidate there, BT-a) | the order tests |
+| L | `Desktop.State.Ghost`, a double `MarkGhost` | Removed; marked once | the ghost tests |
+| L | `IsCurrentPage` vs system back | `PageVisibility.Shows` uses `SystemBack.AddVisible` (tabs of any `MultiPage`) | MB4's tests |
+| L | `AnchorOf` beside `Outer` | `Outer(IView)` on both ports | — |
+| L | Android `FocusSearch` | K-6 records why links were kept | — |
+
+**Equivalent mutants (guards kept as defense in depth):** H1-b (a rebind without the build's own structure check) — no
+path leaves the shown build and the page's last declaration structurally different without a held entry: a structural
+render either replaces or holds. H2-a (the post without the declaration check) — any newer declaration either replaces
+(dropping the held entry, so the post finds none) or holds again (and only another end applies it). GC-a (the state
+kept after a retirement) was an invalid mutant: the state drops the host either way; GC-b replaces it.
+
+**Results:** ⟪PR27⟫
 
 ## 8. Out of scope
 

@@ -198,9 +198,7 @@ internal sealed class RecordingInteractionPort : InteractionPort
     public override bool HostVerdictReliableInAsk => AskReliable;
     public override bool Candidate(TabOrder.Entry entry) => ((FakeEndpoint)entry.Endpoint).CanFocus;
     public override bool IsCurrentPage(Page page) => PageCurrent;
-    /// <summary>MB4: the window with the keyboard (null: every page's).</summary>
-    public Microsoft.Maui.Controls.Window? KeyWindow;
-    public override bool InKeyWindow(Page page) => KeyWindow is null || ReferenceEquals(page.Window, KeyWindow);
+
     public Action<object>? OnBecome;
     public override void BecomeFirstResponder(object endpoint)
     {

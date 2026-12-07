@@ -207,6 +207,18 @@ public sealed class TabOrderTests : IDisposable
         Assert.All(_port.Endpoints.Values, e => Assert.Equal(TabOrder.NoId, e.Next));
         Render(host, E("a").IsTabStop(false), E("b"));
         Assert.True(TabOrder.OrderOf(page) is { Owned: true });
+        // IsTabStop(true) alone keeps no state either (it declares nothing).
+        Render(host, E("a").IsTabStop(true), E("b"));
+        Assert.Null(Desktop.StateOf(_port.Endpoints.Single(p => p.Value.Name == "a").Key));
+    }
+
+    [Fact]
+    public void IsTabStopTrue_OnAViewThatHasStateForAnotherReason_StillDoesntOptThePageIn()
+    {
+        var (_, page) = Show(E("a").IsTabStop(true).WithContextFlyout(MenuItems(MenuItem("Copy"))), E("b"));
+        Prime(page);
+        Assert.NotNull(Desktop.StateOf(_port.Endpoints.Single(p => p.Value.Name == "a").Key)); // the flyout's state (positive control)
+        Assert.False(TabOrder.OrderOf(page) is { Owned: true });
     }
 
     [Fact]

@@ -286,6 +286,11 @@ public sealed class MenuBarTests : IDisposable
         Assert.Equal(replacements, MenuBars.Replacements); // the stale held apply did nothing
         Assert.Equal("C3", Item(page, 0, 0).Text);
         Assert.Equal([Item(page, 0, 0).Token], MenuBars.LiveTokens);
+        Assert.False(MenuBars.HasHeld(page));
+        // The shown build takes a later callback-only change (no stale hold in the way).
+        Render(host, Menu("File", MenuItem("C3", () => runs.Add("C3 again"))));
+        MenuBars.Dispatch(Item(page, 0, 0).Token);
+        Assert.Equal(["C3 again"], runs);
     }
 
     [Fact]

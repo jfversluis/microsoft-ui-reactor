@@ -380,8 +380,8 @@ internal static class TabOrder
             else hi = mid;
         }
         if (direction > 0) return lo < byTree.Count ? byTree[lo] : byTree[0];
+        // `from` is excluded (the dispatcher's departure), so it is never in the list: the one before is the previous.
         var before = lo - 1;
-        if (before >= 0 && byTree[before].TreeIndex == from.TreeIndex) before--;
         return before >= 0 ? byTree[before] : byTree[^1];
     }
 
