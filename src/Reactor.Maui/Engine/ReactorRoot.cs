@@ -37,6 +37,9 @@ public sealed partial class ReactorRoot
     // The top-most natives of the subtrees unmounted in this pass, released once their hosts have
     // been synchronized (see ReleaseRemoved).
     private List<Node>? _removed;
+    // The direct views below a removed top-most native that MAUI's walk from it can't reach (their bridges retired at
+    // unmount, spec 905 §2.11.1 rule 7), each with the page MAUI disconnects them with, if any (spec 907 OW7).
+    private List<(Node Node, Page? Page)>? _bridged;
     // Spec 907 XH2 step 7: app-owned hosts mounted in this pass, claimed once their natives are in the native tree.
     private List<Node>? _pendingClaims;
     private Node? _root;
@@ -1121,7 +1124,33 @@ public sealed partial class ReactorRoot
     private void NoteRemoved(Node node)
     {
         if (_registry.ReleaseNative is null || node.Unmounted) return;
-        CollectRemovedHosts(node, _removed ??= []);
+        var removed = _removed ??= [];
+        var first = removed.Count;
+        CollectRemovedHosts(node, removed);
+        for (var i = first; i < removed.Count; i++)
+            foreach (var child in removed[i].Children) CollectBridged(child, removed[i].Native, removed[i].Native as Page, ref _bridged);
+    }
+
+    /// <summary>
+    /// Spec 907 OW7: a direct view in a Controls view is represented in MAUI's walk by its bridge, which retires when the
+    /// view unmounts, so a walk from the removed top-most native (Reactor's release, or MAUI's disconnect of a page it
+    /// pops) never reaches it or what it hosts. Such direct views are released with their top-most native: at once, or
+    /// when MAUI disconnects the page they were on.
+    /// </summary>
+    private static void CollectBridged(Node node, object? parentNative, Page? page, ref List<(Node, Page?)>? bridged)
+    {
+        if (node.Kind == NodeKind.Host)
+        {
+            if (node.Detached || node.MovedAway || node.Native is not { } native) return;
+            if (native is Maui.Direct.DirectView && parentNative is not Maui.Direct.DirectView)
+            {
+                (bridged ??= []).Add((node, page));
+                return;
+            }
+            if (native is Page nested) page = nested;
+            parentNative = native;
+        }
+        foreach (var child in node.Children) CollectBridged(child, parentNative, page, ref bridged);
     }
 
     /// <summary>The top-most host nodes of a subtree that place a native (<see cref="CollectNatives"/>'s, as nodes).</summary>
@@ -1143,6 +1172,16 @@ public sealed partial class ReactorRoot
     /// </summary>
     private void ReleaseRemoved()
     {
+        if (_bridged is { } bridged && _registry.ReleaseNative is { } releaseBridged)
+        {
+            _bridged = null;
+            foreach (var (node, page) in bridged)
+            {
+                if (node.Native is not { } native || !MountRecords.MayRelease(native, node)) continue;
+                if (page is null) ReleaseOne(releaseBridged, native);
+                else Maui.Handlers.RemovedViews.AtPageDisconnect(page, () => ReleaseOne(releaseBridged, native));
+            }
+        }
         if (_removed is not { Count: > 0 } removed || _registry.ReleaseNative is not { } release) return;
         _removed = null;
         foreach (var node in removed)
@@ -1150,15 +1189,20 @@ public sealed partial class ReactorRoot
             // A host whose mount threw has no native.
             if (node.Native is not { } native) continue;
             if (!MountRecords.MayRelease(native, node)) continue;
-            try
-            {
-                release(native);
-            }
-            catch (Exception ex)
-            {
-                if (UnhandledException is { } handler) handler(ex);
-                else System.Diagnostics.Trace.TraceError($"Reactor: releasing a removed control failed: {ex}");
-            }
+            ReleaseOne(release, native);
+        }
+    }
+
+    private void ReleaseOne(Action<object> release, object native)
+    {
+        try
+        {
+            release(native);
+        }
+        catch (Exception ex)
+        {
+            if (UnhandledException is { } handler) handler(ex);
+            else System.Diagnostics.Trace.TraceError($"Reactor: releasing a removed control failed: {ex}");
         }
     }
 

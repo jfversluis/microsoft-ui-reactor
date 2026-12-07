@@ -345,6 +345,26 @@ internal static class RemovedViews
         view.DisconnectHandlers();
     }
 
+    /// <summary>
+    /// Runs <paramref name="release"/> once MAUI has disconnected <paramref name="page"/> (at once if it already has): a
+    /// removed page is MAUI's to disconnect after its pop, and what its walk can't reach goes with it (spec 907 OW7).
+    /// </summary>
+    public static void AtPageDisconnect(Page page, Action release)
+    {
+        if (page.Handler is null)
+        {
+            release();
+            return;
+        }
+        void OnHandlerChanged(object? sender, EventArgs e)
+        {
+            if (page.Handler is not null) return;
+            page.HandlerChanged -= OnHandlerChanged;
+            release();
+        }
+        page.HandlerChanged += OnHandlerChanged;
+    }
+
     /// <summary>Whether a removed view is still loaded, so its disconnect waits for its <c>Unloaded</c>. Tests replace it.</summary>
     internal static Func<VisualElement, bool> IsLoaded { get; set; } = static view => view.IsLoaded;
 

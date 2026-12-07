@@ -113,6 +113,9 @@ internal sealed class ReactorBridge : ControlsLayout, IVisualTreeElement
     // presented view's tree is disconnected with it, by the same walk (HandlerDisconnectPolicy.Manual still honored).
     private ControlsElement? _watchedParent;
 
+    /// <summary>The last failure of a bridged view's disconnect; for diagnostics and tests.</summary>
+    internal static Exception? LastDisconnectError;
+
     protected override void OnParentSet()
     {
         base.OnParentSet();
@@ -125,7 +128,16 @@ internal sealed class ReactorBridge : ControlsLayout, IVisualTreeElement
     private void OnParentHandlerChanging(object? sender, HandlerChangingEventArgs e)
     {
         if (e.OldHandler is null || e.NewHandler is not null || Presented is not { Handler: not null } presented) return;
-        presented.DisconnectHandlers();
+        try
+        {
+            presented.DisconnectHandlers();
+        }
+        catch (Exception ex)
+        {
+            // Never into MAUI's own walk, which would stop disconnecting the rest of the tree.
+            LastDisconnectError = ex;
+            System.Diagnostics.Trace.TraceError($"Reactor: disconnecting a bridged direct view failed: {ex}");
+        }
     }
 
     protected override void OnHandlerChanging(HandlerChangingEventArgs args)
