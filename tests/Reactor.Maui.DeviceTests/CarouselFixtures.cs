@@ -58,7 +58,14 @@ public static partial class Fixtures
         var view = (ReactorCarouselView)await Loaded<IView>(c, "carousel");
         Check(view.Controller.Port is null, "no port on this platform (the fallback's premise)");
         // Positive control for the readback: the declared item is found at the center, marked current.
-        await c.WaitFor(() => CarouselPlatform.Centered(view) == "p1 *", "the declared position shown natively", 10000);
+        try
+        {
+            await c.WaitFor(() => CarouselPlatform.Centered(view) == "p1 *", "the declared position shown natively", 10000);
+        }
+        finally
+        {
+            Note($"at mount: centered '{CarouselPlatform.Centered(view)}', MAUI Position {view.Position}, reports [{string.Join(",", state.Reports)}], {CarouselPlatform.Describe(view)}");
+        }
         await c.Settle(500);
         Equal("", string.Join(",", state.Reports), "nothing reported at mount");
         state.SetPosition(3);

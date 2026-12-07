@@ -76,8 +76,10 @@ public static partial class ItemsPlatform
         var items = platform as Microsoft.UI.Xaml.Controls.ItemsView ?? WinUITree.Walk(platform).OfType<Microsoft.UI.Xaml.Controls.ItemsView>().FirstOrDefault();
         if (items is not null)
         {
-            if (items.ItemsSource is not global::System.Collections.IList source) return $"<unreadable source {items.ItemsSource?.GetType().Name}>";
-            return string.Join(",", items.SelectedItems.Select(i => $"0:{source.IndexOf(i)}").Order());
+            // MAUI's Items2 source is a WinUI ICollectionView, an IList<object> in the projection (W23.1).
+            if (items.ItemsSource is IList<object> source) return string.Join(",", items.SelectedItems.Select(i => $"0:{source.IndexOf(i)}").Order());
+            if (items.ItemsSource is global::System.Collections.IList plain) return string.Join(",", items.SelectedItems.Select(i => $"0:{plain.IndexOf(i)}").Order());
+            return $"<unreadable source {items.ItemsSource?.GetType().Name}>";
         }
         var list = platform as Microsoft.UI.Xaml.Controls.ListViewBase ?? WinUITree.Walk(platform).OfType<Microsoft.UI.Xaml.Controls.ListViewBase>().FirstOrDefault();
         if (list is null) return "<no native view>";
