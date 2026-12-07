@@ -75,7 +75,7 @@ public static partial class Fixtures
         c.ShowNative(grid);
         await NativeLoaded(c, grid);
 
-        var shot = Snapshot.Capture(grid);
+        var shot = (await Snapshot.CaptureAsync(grid));
         Console.WriteLine($"# frames: grid {Platform.WindowFrame(grid)} top {Platform.WindowFrame(top)} bottom {Platform.WindowFrame(bottom)} native {(grid.Handler?.PlatformView)?.GetType().Name}");
         Console.WriteLine($"# pixels: {shot.Describe()}; top {shot.At(0.5, 0.3)}, bottom {shot.At(0.5, 0.7)}, margin {shot.At(0.05, 0.05)}");
         shot.Expect(0.5, 0.3, Colors.Red, "top half");
@@ -85,7 +85,7 @@ public static partial class Fixtures
 
         top.Color = Colors.Lime;
         await c.Settle(200);
-        var after = Snapshot.Capture(grid);
+        var after = (await Snapshot.CaptureAsync(grid));
         after.Expect(0.5, 0.3, Colors.Lime, "top half after its color changed");
         after.Expect(0.5, 0.7, Colors.Blue, "bottom half, unchanged");
     }
@@ -117,23 +117,23 @@ public static partial class Fixtures
         host.Add(path);
         c.ShowNative(host);
         await NativeLoaded(c, path);
-        var original = Pattern(Snapshot.Capture(host));
+        var original = Pattern((await Snapshot.CaptureAsync(host)));
         Console.WriteLine($"# path frames: host {Platform.WindowFrame(host)} path {Platform.WindowFrame(path)}");
 
         path.RenderTransform = new RotateTransform(90, 50, 50);
         await c.Settle(200);
-        var rotated = Pattern(Snapshot.Capture(host));
+        var rotated = Pattern((await Snapshot.CaptureAsync(host)));
 
         path.ClearValue(MauiPath.RenderTransformProperty);
         await c.Settle(200);
-        var plainClear = Pattern(Snapshot.Capture(host));
+        var plainClear = Pattern((await Snapshot.CaptureAsync(host)));
 
         path.RenderTransform = new RotateTransform(90, 50, 50);
         await c.Settle(200);
         path.RenderTransform = new MatrixTransform();
         path.ClearValue(MauiPath.RenderTransformProperty);
         await c.Settle(200);
-        var identityThenClear = Pattern(Snapshot.Capture(host));
+        var identityThenClear = Pattern((await Snapshot.CaptureAsync(host)));
 
         Console.WriteLine($"# path transform: original [{original}], rotated [{rotated}], plain clear [{plainClear}], identity then clear [{identityThenClear}]");
         Check(original != rotated, $"the rotation changes the drawing (positive control): {original} vs {rotated}");
@@ -190,7 +190,7 @@ public static partial class Fixtures
         var outer = Platform.WindowFrame(border);
         var inner = Platform.WindowFrame(content);
         Console.WriteLine($"# border: frame {outer}, content {inner}; inset left {inner.X - outer.X:0.##}, top {inner.Y - outer.Y:0.##}, right {outer.Right - inner.Right:0.##}, bottom {outer.Bottom - inner.Bottom:0.##}");
-        var shot = Snapshot.Capture(border);
+        var shot = (await Snapshot.CaptureAsync(border));
         Console.WriteLine($"# border: stroke sample {shot.At(0.5, 0.01)}, padding sample {shot.At(0.5, 0.09)}, content {shot.At(0.5, 0.5)}");
         Check(inner.X > outer.X && inner.Width < outer.Width, "the content is inset");
     }

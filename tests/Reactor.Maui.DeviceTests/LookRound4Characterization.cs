@@ -372,7 +372,7 @@ public static partial class Fixtures
             log.Phase = "C adapter";
             var events = 0;
             adapted.PropertyChanged += (_, e) => { if (e.PropertyName == nameof(VisualElement.IsEnabled)) events++; };
-            log.Add($"mounted through the adapter: {State(adapted)}; parent {adapted.Parent?.GetType().Name}; implicit style text {LookPlatform.Describe(LookPlatform.TextColor(adapted))}; background px {LookPlatform.Describe(Snapshot.Capture(adapted).At(0.1, 0.5))}");
+            log.Add($"mounted through the adapter: {State(adapted)}; parent {adapted.Parent?.GetType().Name}; implicit style text {LookPlatform.Describe(LookPlatform.TextColor(adapted))}; background px {LookPlatform.Describe((await Snapshot.CaptureAsync(adapted)).At(0.1, 0.5))}");
             adapter.IsEnabled = false;
             parentOnly.IsEnabled = false;
             await c.Settle(200);
@@ -386,7 +386,7 @@ public static partial class Fixtures
             log.Add($"the app clears its value: {State(adapted)}, IsEnabled events {events}");
             app.UserAppTheme = Other(app.RequestedTheme);
             await c.Settle(400);
-            log.Add($"a theme change through the adapter: background px {LookPlatform.Describe(Snapshot.Capture(adapted).At(0.1, 0.5))}, theme {app.RequestedTheme}");
+            log.Add($"a theme change through the adapter: background px {LookPlatform.Describe((await Snapshot.CaptureAsync(adapted)).At(0.1, 0.5))}, theme {app.RequestedTheme}");
             Check(true, "measured");
         }
         finally

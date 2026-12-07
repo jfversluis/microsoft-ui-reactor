@@ -46,8 +46,9 @@ public static class NativeDialogs
 #elif ANDROID
         return DialogRoots().Any(r => r.HasWindowFocus && (title is null || Texts(r).Contains(title)));
 #elif WINDOWS
+        // An action sheet's flyout is ready once its content has text (its template applied, its options realized).
         return DialogPopups(window).Any(p => p.Child is not ContentDialog d
-            ? title is null || Texts(p.Child).Contains(title)
+            ? Texts(p.Child) is { Count: > 0 } texts && (title is null || texts.Contains(title))
             : (title is null || d.Title as string == title) && Buttons(d).Any(b => b.ActualWidth > 0));
 #else
         return false;
@@ -133,10 +134,22 @@ public static class NativeDialogs
             if (popup.Child is not Microsoft.Maui.Controls.Platform.PromptDialog prompt) throw new CheckFailedException($"the dialog is no prompt: {Describe(window)}");
             prompt.Input = text;
         }
-        var target = Buttons(popup.Child).FirstOrDefault(b => ButtonText(b) == button)
-            ?? throw new CheckFailedException($"the dialog has no '{button}' button: {Describe(window)}");
-        // UI Automation's invoke, as an assistive client or a user's click raises it.
-        new Microsoft.UI.Xaml.Automation.Peers.ButtonAutomationPeer(target).Invoke();
+        if (Buttons(popup.Child).FirstOrDefault(b => ButtonText(b) == button) is { } target)
+        {
+            // UI Automation's invoke, as an assistive client or a user's click raises it.
+            new Microsoft.UI.Xaml.Automation.Peers.ButtonAutomationPeer(target).Invoke();
+        }
+        else
+        {
+            // An action sheet's options are a list's items: the item's automation peer, as a click on it raises.
+            var item = popup.Child is null ? null : WinUITree.Walk(popup.Child).OfType<Microsoft.UI.Xaml.Controls.ListViewItem>()
+                .FirstOrDefault(i => Texts(i).Contains(button))
+                ?? throw new CheckFailedException($"the dialog has no '{button}' button or option: {Describe(window)}");
+            var peer = Microsoft.UI.Xaml.Automation.Peers.FrameworkElementAutomationPeer.CreatePeerForElement(item);
+            if (peer?.GetPattern(Microsoft.UI.Xaml.Automation.Peers.PatternInterface.Invoke) is Microsoft.UI.Xaml.Automation.Provider.IInvokeProvider invoke) invoke.Invoke();
+            else if (peer?.GetPattern(Microsoft.UI.Xaml.Automation.Peers.PatternInterface.SelectionItem) is Microsoft.UI.Xaml.Automation.Provider.ISelectionItemProvider select) select.Select();
+            else throw new CheckFailedException($"the option '{button}' offers no invoke or selection pattern ({peer?.GetType().Name})");
+        }
         await Gone(window, popup, $"the dialog answered with '{button}'");
 #else
         await Task.CompletedTask;

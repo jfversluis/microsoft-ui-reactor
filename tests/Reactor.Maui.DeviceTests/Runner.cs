@@ -90,6 +90,17 @@ public sealed class FixtureContext(Window window)
     }
 
     /// <summary>Waits, letting the UI thread run, until <paramref name="condition"/> holds.</summary>
+    /// <summary><see cref="WaitFor"/> for a condition that needs an asynchronous read (Windows' pixel capture).</summary>
+    public async Task WaitForAsync(Func<Task<bool>> condition, string what, int timeoutMs = 5000)
+    {
+        var clock = global::System.Diagnostics.Stopwatch.StartNew();
+        while (!await condition())
+        {
+            if (clock.ElapsedMilliseconds > timeoutMs) throw new CheckFailedException($"timed out after {timeoutMs} ms waiting for {what}");
+            await Task.Delay(16);
+        }
+    }
+
     public async Task WaitFor(Func<bool> condition, string what, int timeoutMs = 5000)
     {
         var clock = Stopwatch.StartNew();

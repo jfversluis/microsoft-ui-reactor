@@ -11,9 +11,10 @@ namespace Microsoft.UI.Reactor.Maui.Handlers;
 /// </summary>
 internal static class InputInFlight
 {
-    /// <summary>The native text if it differs from <paramref name="reconciled"/> (the last text MAUI holds), else null.</summary>
     /// <summary>Headless tests' platform: the native value of a view, as Windows' text box would hold it.</summary>
     [ThreadStatic] internal static Func<IView, string?>? NativeOverride;
+
+    /// <summary>The native text if it differs from <paramref name="reconciled"/> (the last text MAUI holds), else null.</summary>
 
     public static string? EntryText(IView view, string reconciled)
     {
@@ -51,8 +52,8 @@ internal static class InputInFlight
 #endif
         }
         if (native is null) return null;
-        var held = view.SelectionMode == SelectionMode.Multiple
-            ? (view.SelectedItems?.OfType<ItemBox>().Select(static b => b.Key) ?? [])
+        string[] held = view.SelectionMode == SelectionMode.Multiple
+            ? [.. view.SelectedItems?.OfType<ItemBox>().Select(static b => b.Key) ?? []]
             : view.SelectedItem is ItemBox box ? [box.Key] : [];
         return new HashSet<string>(held, StringComparer.Ordinal).SetEquals(native) ? null : native;
     }

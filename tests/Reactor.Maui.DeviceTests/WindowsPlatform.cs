@@ -211,4 +211,202 @@ internal static partial class WinNative
             (int)Math.Round((x - left) * 65535.0 / Math.Max(1, width - 1)), (int)Math.Round((y - top) * 65535.0 / Math.Max(1, height - 1)));
     }
 }
+
+/// <summary>
+/// Real input into the app's own window on Windows (spec 908 WI1, G-7): SendInput moves, clicks, drags, wheels and keys,
+/// at points given in an element's DIPs. The window is brought to the foreground first; an input that isn't inserted
+/// fails the check, never passes silently.
+/// </summary>
+internal static class WinInput
+{
+    internal const uint MOUSEEVENTF_RIGHTDOWN = 0x8, MOUSEEVENTF_RIGHTUP = 0x10, MOUSEEVENTF_WHEEL = 0x800;
+
+    /// <summary>The screen pixel of <paramref name="local"/> (DIPs in <paramref name="element"/>).</summary>
+    internal static WinNative.POINT ScreenPoint(Microsoft.UI.Xaml.UIElement element, Point local)
+    {
+        var root = element.XamlRoot ?? throw new CheckFailedException("the element isn't in a XAML root");
+        var window = WindowOf(element);
+        var at = element.TransformToVisual(null).TransformPoint(new global::Windows.Foundation.Point(local.X, local.Y));
+        var point = new WinNative.POINT { X = (int)Math.Round(at.X * root.RasterizationScale), Y = (int)Math.Round(at.Y * root.RasterizationScale) };
+        WinNative.ClientToScreen(window, ref point);
+        return point;
+    }
+
+    internal static nint WindowOf(Microsoft.UI.Xaml.UIElement element)
+    {
+        foreach (var w in Application.Current?.Windows ?? [])
+            if (w.Handler?.PlatformView is Microsoft.UI.Xaml.Window native && ReferenceEquals(native.Content?.XamlRoot, element.XamlRoot))
+                return WinRT.Interop.WindowNative.GetWindowHandle(native);
+        throw new CheckFailedException("no window holds the element");
+    }
+
+    private static void Foreground(Microsoft.UI.Xaml.UIElement element)
+    {
+        var hwnd = WindowOf(element);
+        if (WinNative.GetForegroundWindow() != hwnd) WinNative.SetForegroundWindow(hwnd);
+    }
+
+    private static void Sent((uint Sent, int Error) result, int expected, string what)
+    {
+        if (result.Sent != expected) throw new CheckFailedException($"SendInput inserted {result.Sent} of {expected} for {what} (error {result.Error})");
+    }
+
+    /// <summary>A left click at <paramref name="local"/> (default: the element's center).</summary>
+    internal static async Task Click(Microsoft.UI.Xaml.FrameworkElement element, Point? local = null, bool right = false)
+    {
+        Foreground(element);
+        var p = ScreenPoint(element, local ?? new Point(element.ActualWidth / 2, element.ActualHeight / 2));
+        Sent(WinNative.Send(WinNative.MoveTo(p.X, p.Y)), 1, "a move");
+        await Task.Delay(30);
+        var (down, up) = right ? (MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP) : (WinNative.MOUSEEVENTF_LEFTDOWN, WinNative.MOUSEEVENTF_LEFTUP);
+        Sent(WinNative.Send(WinNative.Mouse(down)), 1, "a button down");
+        await Task.Delay(30);
+        Sent(WinNative.Send(WinNative.Mouse(up)), 1, "a button up");
+        await Task.Delay(30);
+    }
+
+    /// <summary>A left-button drag from <paramref name="from"/> to <paramref name="to"/> (DIPs in the element), in steps.</summary>
+    internal static async Task Drag(Microsoft.UI.Xaml.UIElement element, Point from, Point to, int steps = 12, int stepMs = 16, int holdBeforeUpMs = 0)
+    {
+        Foreground(element);
+        var a = ScreenPoint(element, from);
+        Sent(WinNative.Send(WinNative.MoveTo(a.X, a.Y)), 1, "a move");
+        await Task.Delay(30);
+        Sent(WinNative.Send(WinNative.Mouse(WinNative.MOUSEEVENTF_LEFTDOWN)), 1, "a button down");
+        for (var i = 1; i <= steps; i++)
+        {
+            await Task.Delay(stepMs);
+            var p = ScreenPoint(element, new Point(from.X + (to.X - from.X) * i / steps, from.Y + (to.Y - from.Y) * i / steps));
+            Sent(WinNative.Send(WinNative.MoveTo(p.X, p.Y)), 1, "a drag move");
+        }
+        if (holdBeforeUpMs > 0) await Task.Delay(holdBeforeUpMs);
+        Sent(WinNative.Send(WinNative.Mouse(WinNative.MOUSEEVENTF_LEFTUP)), 1, "a button up");
+        await Task.Delay(30);
+    }
+
+    /// <summary>A pointer move onto <paramref name="local"/> with no button (hover).</summary>
+    internal static async Task MoveTo(Microsoft.UI.Xaml.UIElement element, Point local)
+    {
+        Foreground(element);
+        var p = ScreenPoint(element, local);
+        Sent(WinNative.Send(WinNative.MoveTo(p.X, p.Y)), 1, "a move");
+        await Task.Delay(30);
+    }
+
+    /// <summary>A mouse wheel turn over the element's center; positive scrolls up.</summary>
+    internal static async Task Wheel(Microsoft.UI.Xaml.FrameworkElement element, int delta)
+    {
+        await MoveTo(element, new Point(element.ActualWidth / 2, element.ActualHeight / 2));
+        Sent(WinNative.Send(WinNative.Mouse(MOUSEEVENTF_WHEEL, 0, 0) with { u = new() { mi = new() { mouseData = unchecked((uint)delta), dwFlags = MOUSEEVENTF_WHEEL } } }), 1, "a wheel");
+        await Task.Delay(30);
+    }
+
+    /// <summary>Keys pressed and released in order; modifiers held around <paramref name="vk"/>.</summary>
+    internal static async Task Key(ushort vk, params ushort[] modifiers)
+    {
+        var inputs = new List<WinNative.INPUT>();
+        foreach (var m in modifiers) inputs.Add(WinNative.Key(m, false));
+        inputs.Add(WinNative.Key(vk, false));
+        inputs.Add(WinNative.Key(vk, true));
+        foreach (var m in modifiers.Reverse()) inputs.Add(WinNative.Key(m, true));
+        Sent(WinNative.Send([.. inputs]), inputs.Count, $"key 0x{vk:X2}");
+        await Task.Delay(30);
+    }
+}
+
+/// <summary>
+/// Touch into the app's own window (spec 908 WI1): <c>InputInjector</c>'s touch injection, which an unpackaged app may
+/// use (W2.5). For what WinUI handles for touch only: a swipe control's swipe, a pinch, a pull to refresh.
+/// </summary>
+internal static class WinTouch
+{
+    private static Windows.UI.Input.Preview.Injection.InjectedInputTouchInfo Info(uint id, WinNative.POINT p, Windows.UI.Input.Preview.Injection.InjectedInputPointerOptions options) => new()
+    {
+        Contact = new Windows.UI.Input.Preview.Injection.InjectedInputRectangle { Left = 2, Right = 2, Top = 2, Bottom = 2 },
+        PointerInfo = new Windows.UI.Input.Preview.Injection.InjectedInputPointerInfo
+        {
+            PointerId = id,
+            PointerOptions = options,
+            PixelLocation = new Windows.UI.Input.Preview.Injection.InjectedInputPoint { PositionX = p.X, PositionY = p.Y },
+        },
+        Pressure = 1.0,
+        TouchParameters = Windows.UI.Input.Preview.Injection.InjectedInputTouchParameters.Pressure | Windows.UI.Input.Preview.Injection.InjectedInputTouchParameters.Contact,
+    };
+
+    /// <summary>One or more contacts moving together from <paramref name="from"/> to <paramref name="to"/> (DIPs in the element).</summary>
+    internal static async Task Drag(Microsoft.UI.Xaml.UIElement element, Point[] from, Point[] to, int steps = 12, int stepMs = 16, int holdBeforeUpMs = 0)
+    {
+        var injector = Windows.UI.Input.Preview.Injection.InputInjector.TryCreate() ?? throw new CheckFailedException("InputInjector.TryCreate returned null");
+        var hwnd = WinInput.WindowOf(element);
+        if (WinNative.GetForegroundWindow() != hwnd) WinNative.SetForegroundWindow(hwnd);
+        injector.InitializeTouchInjection(Windows.UI.Input.Preview.Injection.InjectedInputVisualizationMode.None);
+        try
+        {
+            const Windows.UI.Input.Preview.Injection.InjectedInputPointerOptions Contact =
+                Windows.UI.Input.Preview.Injection.InjectedInputPointerOptions.InRange | Windows.UI.Input.Preview.Injection.InjectedInputPointerOptions.InContact;
+            WinNative.POINT At(int i, double t) => WinInput.ScreenPoint(element, new Point(from[i].X + (to[i].X - from[i].X) * t, from[i].Y + (to[i].Y - from[i].Y) * t));
+            injector.InjectTouchInput([.. from.Select((_, i) => Info((uint)i + 1, At(i, 0), Windows.UI.Input.Preview.Injection.InjectedInputPointerOptions.PointerDown | Contact | Windows.UI.Input.Preview.Injection.InjectedInputPointerOptions.New))]);
+            for (var step = 1; step <= steps; step++)
+            {
+                await Task.Delay(stepMs);
+                injector.InjectTouchInput([.. from.Select((_, i) => Info((uint)i + 1, At(i, (double)step / steps), Windows.UI.Input.Preview.Injection.InjectedInputPointerOptions.Update | Contact))]);
+            }
+            if (holdBeforeUpMs > 0)
+            {
+                // Held still: repeated updates at the end, so the release carries no velocity.
+                for (var held = 0; held < holdBeforeUpMs; held += stepMs)
+                {
+                    await Task.Delay(stepMs);
+                    injector.InjectTouchInput([.. from.Select((_, i) => Info((uint)i + 1, At(i, 1), Windows.UI.Input.Preview.Injection.InjectedInputPointerOptions.Update | Contact))]);
+                }
+            }
+            injector.InjectTouchInput([.. from.Select((_, i) => Info((uint)i + 1, At(i, 1), Windows.UI.Input.Preview.Injection.InjectedInputPointerOptions.PointerUp))]);
+            await Task.Delay(30);
+        }
+        finally
+        {
+            injector.UninitializeTouchInjection();
+        }
+    }
+}
+
+/// <summary>Windows hit testing (spec 908 WI1's readbacks): what the window's top hit-testable element is at a point.</summary>
+internal static class WinHit
+{
+    private static Microsoft.UI.Xaml.UIElement? Root(Microsoft.UI.Xaml.UIElement element)
+    {
+        foreach (var w in Application.Current?.Windows ?? [])
+            if (w.Handler?.PlatformView is Microsoft.UI.Xaml.Window native && ReferenceEquals(native.Content?.XamlRoot, element.XamlRoot))
+                return native.Content;
+        return element.XamlRoot?.Content;
+    }
+
+    internal static bool IsWithin(Microsoft.UI.Xaml.DependencyObject? node, Microsoft.UI.Xaml.DependencyObject root)
+    {
+        for (; node is not null; node = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(node))
+            if (ReferenceEquals(node, root)) return true;
+        return false;
+    }
+
+    /// <summary>The topmost hit-testable element at <paramref name="local"/> (DIPs in <paramref name="element"/>), searched from the window's content.</summary>
+    internal static Microsoft.UI.Xaml.UIElement? Top(Microsoft.UI.Xaml.UIElement element, Point local)
+    {
+        if (Root(element) is not { } root) return null;
+        var at = element.TransformToVisual(root).TransformPoint(new global::Windows.Foundation.Point(local.X, local.Y));
+        var scale = element.XamlRoot?.RasterizationScale ?? 1;
+        // Host coordinates are the root's, in DIPs scaled by the rasterization scale for the window.
+        return Microsoft.UI.Xaml.Media.VisualTreeHelper.FindElementsInHostCoordinates(
+            new global::Windows.Foundation.Point(at.X * scale, at.Y * scale), root, includeAllElements: false).FirstOrDefault()
+            ?? Microsoft.UI.Xaml.Media.VisualTreeHelper.FindElementsInHostCoordinates(at, root, includeAllElements: false).FirstOrDefault();
+    }
+
+    /// <summary>"yes at x …" when the window's top element at the element's center is inside it, else why not.</summary>
+    internal static string Shown(Microsoft.UI.Xaml.FrameworkElement element, double x)
+    {
+        if (element.XamlRoot is null || !element.IsLoaded) return $"no (detached, x {x:0})";
+        var hit = Top(element, new Point(element.ActualWidth / 2, element.ActualHeight / 2));
+        if (hit is not null && (IsWithin(hit, element) || IsWithin(element, hit) && hit is not Microsoft.UI.Xaml.Controls.Panel)) return $"yes at x {x:0}";
+        return $"no (x {x:0}, hit {hit?.GetType().Name ?? "nothing"})";
+    }
+}
 #endif

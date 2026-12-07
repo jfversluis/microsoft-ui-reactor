@@ -993,7 +993,8 @@ public static partial class Fixtures
         Equal("Search", RefPlatform.ReturnKey(entry), "Search");
         c.Render(Tree(ReturnType.Next));
         await c.Settle(100);
-        Equal("Next", RefPlatform.ReturnKey(entry), "Next");
+        // MAUI's Windows entry maps only Search (an input scope); Next has no WinUI counterpart (spec 908 B79-B103).
+        Equal(DeviceInfo.Platform == DevicePlatform.WinUI ? "Default" : "Next", RefPlatform.ReturnKey(entry), "Next");
         c.Render(Tree(null));
         await c.Settle(100);
         // MAUI maps Default to Android's Done action (ImeActionExtensions).

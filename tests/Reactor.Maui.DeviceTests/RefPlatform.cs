@@ -10,6 +10,20 @@ public static class RefPlatform
 
 #if ANDROID
     private static double Density(Android.Views.View view) => view.Context?.Resources?.DisplayMetrics?.Density ?? 1;
+#elif WINDOWS
+    private static Microsoft.UI.Xaml.Controls.ScrollViewer? Scroller(object? native) => native switch
+    {
+        Microsoft.UI.Xaml.Controls.ScrollViewer viewer => viewer,
+        Microsoft.UI.Xaml.DependencyObject root => WinUITree.Walk(root).OfType<Microsoft.UI.Xaml.Controls.ScrollViewer>().FirstOrDefault(),
+        _ => null,
+    };
+
+    private static bool IsWithin(Microsoft.UI.Xaml.DependencyObject? node, Microsoft.UI.Xaml.DependencyObject root)
+    {
+        for (; node is not null; node = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(node))
+            if (ReferenceEquals(node, root)) return true;
+        return false;
+    }
 #endif
 
     public static bool IsFocused(IView view) => Native(view) switch
@@ -18,6 +32,10 @@ public static class RefPlatform
         UIKit.UIView native => native.IsFirstResponder,
 #elif ANDROID
         Android.Views.View native => native.IsFocused,
+#elif WINDOWS
+        // The focused element is the native or inside it (a text box's inner parts).
+        Microsoft.UI.Xaml.UIElement { XamlRoot: { } root } native =>
+            IsWithin(Microsoft.UI.Xaml.Input.FocusManager.GetFocusedElement(root) as Microsoft.UI.Xaml.DependencyObject, native),
 #endif
         _ => false,
     };
@@ -35,6 +53,9 @@ public static class RefPlatform
                 var horizontal = FindHorizontal(native);
                 var density = Density(native);
                 return new Point((horizontal?.ScrollX ?? native.ScrollX) / density, native.ScrollY / density);
+#elif WINDOWS
+            case object native when Scroller(native) is { } viewer:
+                return new Point(viewer.HorizontalOffset, viewer.VerticalOffset);
 #endif
             default:
                 throw new CheckFailedException("no platform scroll view");
@@ -48,6 +69,8 @@ public static class RefPlatform
         UIKit.UIScrollView native => native.ContentOffset.Y,
 #elif ANDROID
         Android.Views.View native => native.ScrollY / Density(native),
+#elif WINDOWS
+        object native when Scroller(native) is { } viewer => viewer.VerticalOffset,
 #endif
         _ => throw new CheckFailedException("no platform scroll view"),
     };
@@ -58,6 +81,9 @@ public static class RefPlatform
         UIKit.UIScrollView native => native.ShowsVerticalScrollIndicator,
 #elif ANDROID
         Android.Views.View native => native.VerticalScrollBarEnabled,
+#elif WINDOWS
+        object native when Scroller(native) is { } viewer => viewer.VerticalScrollBarVisibility is not
+            (Microsoft.UI.Xaml.Controls.ScrollBarVisibility.Hidden or Microsoft.UI.Xaml.Controls.ScrollBarVisibility.Disabled),
 #endif
         _ => throw new CheckFailedException("no platform scroll view"),
     };
@@ -77,6 +103,10 @@ public static class RefPlatform
                 view.GetLocationInWindow(a);
                 contentView.GetLocationInWindow(b);
                 return (a[1] - b[1]) / Density(view) + contentView.Top / Density(view);
+#elif WINDOWS
+            // In the content's coordinates: its position under the viewport plus the offset scrolled.
+            case (Microsoft.UI.Xaml.UIElement view, _) when Scroller(Native(scroll)) is { } viewer:
+                return view.TransformToVisual(viewer).TransformPoint(default).Y + viewer.VerticalOffset;
 #endif
             default:
                 throw new CheckFailedException("no platform target");
@@ -129,6 +159,10 @@ public static class RefPlatform
             case Android.Widget.EditText edit:
                 edit.SetSelection(start, start + length);
                 break;
+#elif WINDOWS
+            case Microsoft.UI.Xaml.Controls.TextBox box:
+                box.Select(start, length);
+                break;
 #endif
             default:
                 throw new CheckFailedException("cannot select");
@@ -148,6 +182,13 @@ public static class RefPlatform
             case Android.Widget.EditText edit:
                 edit.EditableText?.Insert(Math.Max(0, edit.SelectionStart), new Java.Lang.String(text));
                 break;
+#elif WINDOWS
+            // What a keystroke does to a WinUI text box: the selection replaced, the caret after the inserted text.
+            case Microsoft.UI.Xaml.Controls.TextBox box:
+                var at = Math.Max(0, box.SelectionStart);
+                box.Text = box.Text.Remove(at, box.SelectionLength).Insert(at, text);
+                box.SelectionStart = at + text.Length;
+                break;
 #endif
             default:
                 throw new CheckFailedException("cannot type");
@@ -163,6 +204,9 @@ public static class RefPlatform
         UIKit.UITextField field => field.ReturnKeyType.ToString(),
 #elif ANDROID
         Android.Widget.EditText edit => (edit.ImeOptions & Android.Views.InputMethods.ImeAction.ImeMaskAction).ToString(),
+#elif WINDOWS
+        // MAUI's Windows entry maps only Search, as an input scope name (TextBoxExtensions.UpdateInputScope).
+        Microsoft.UI.Xaml.Controls.TextBox box => box.InputScope?.Names.Any(n => n.NameValue == Microsoft.UI.Xaml.Input.InputScopeNameValue.Search) == true ? "Search" : "Default",
 #endif
         _ => throw new CheckFailedException("no platform entry"),
     };
@@ -190,6 +234,8 @@ public static class RefPlatform
         Microsoft.Maui.Platform.MauiRefreshView native => native.RefreshControl.Refreshing,
 #elif ANDROID
         AndroidX.SwipeRefreshLayout.Widget.SwipeRefreshLayout native => native.Refreshing,
+#elif WINDOWS
+        Microsoft.UI.Xaml.Controls.RefreshContainer native => native.Visualizer?.State is Microsoft.UI.Xaml.Controls.RefreshVisualizerState.Refreshing,
 #endif
         _ => null,
     };
@@ -231,6 +277,11 @@ public static class RefPlatform
                 }
                 Send(Android.Views.MotionEventActions.Up, 550, time + 13 * 16);
                 return "a dispatched touch drag, held before the lift";
+#elif WINDOWS
+            case object native when Scroller(native) is { } viewer:
+                viewer.ChangeView(null, viewer.VerticalOffset, null, disableAnimation: true);
+                await Task.Yield();
+                return "an unanimated ChangeView at the current offset";
 #endif
             default:
                 throw new CheckFailedException("no platform scroll view");
@@ -266,6 +317,11 @@ public static class RefPlatform
                 Send(Android.Views.MotionEventActions.Up, 820, time + 21 * 16);
                 await Task.Yield();
                 return "a pull gesture on the SwipeRefreshLayout";
+#elif WINDOWS
+            case Microsoft.UI.Xaml.Controls.RefreshContainer native:
+                native.RequestRefresh();
+                await Task.Yield();
+                return "RefreshContainer.RequestRefresh (what its pull invokes)";
 #endif
             default:
                 await Task.Yield();

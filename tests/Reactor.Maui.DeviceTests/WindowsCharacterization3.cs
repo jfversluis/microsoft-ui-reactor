@@ -19,6 +19,7 @@ public static partial class Fixtures
         new("Characterize_Win_W27_Grouping", WinGrouping, 90, OnDemand: true),
         new("Characterize_Win_W28_ShellRapidTaps", WinShellRapidTaps, 90, OnDemand: true),
         new("Characterize_Win_W29_ModalDismissal", WinModalDismissal, 90, OnDemand: true),
+        new("Characterize_Win_W30_ShellPending", WinShellPending, 90, OnDemand: true),
     ];
 
     private sealed record WinGroup(string Name, string[] Items);
@@ -27,6 +28,7 @@ public static partial class Fixtures
     private static Task WinGrouping(FixtureContext c) => WinOnly();
     private static Task WinShellRapidTaps(FixtureContext c) => WinOnly();
     private static Task WinModalDismissal(FixtureContext c) => WinOnly();
+    private static Task WinShellPending(FixtureContext c) => WinOnly();
 #else
     private static string WinTexts(object? platform) => platform is W.DependencyObject root
         ? string.Join(",", WinUITree.Walk(root).OfType<WC.TextBlock>().Select(t => t.Text).Where(t => t.Length > 0).Take(30))
@@ -108,8 +110,9 @@ public static partial class Fixtures
     {
         var events = new List<string>();
         var clock = System.Diagnostics.Stopwatch.StartNew();
-        void Pushed(object? s, ModalPushedEventArgs e) => events.Add($"{clock.ElapsedMilliseconds}ms ModalPushed {e.Modal.Title}");
-        void Popped(object? s, ModalPoppedEventArgs e) => events.Add($"{clock.ElapsedMilliseconds}ms ModalPopped {e.Modal.Title}");
+        static string Id(object o) => $"#{System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(o) % 10000:0000}";
+        void Pushed(object? s, ModalPushedEventArgs e) => events.Add($"{clock.ElapsedMilliseconds}ms ModalPushed {e.Modal.Title}{Id(e.Modal)} (window modals {c.Window.Navigation.ModalStack.Count})\n{Environment.StackTrace.Split('\n').Skip(2).Take(14).Aggregate("", (a, l) => a + "      " + l.Trim() + "\n")}");
+        void Popped(object? s, ModalPoppedEventArgs e) => events.Add($"{clock.ElapsedMilliseconds}ms ModalPopped {e.Modal.Title}{Id(e.Modal)} (window modals {c.Window.Navigation.ModalStack.Count})");
         Application.Current!.ModalPushed += Pushed;
         Application.Current!.ModalPopped += Popped;
         try
@@ -141,13 +144,73 @@ public static partial class Fixtures
                 await c.Settle(200);
                 events.Add($"{clock.ElapsedMilliseconds}ms stack {navigation.Navigation.ModalStack.Count} [{string.Join(",", navigation.Navigation.ModalStack.Select(p => p.Title))}] window modals {c.Window.Navigation.ModalStack.Count}");
             }
-            WNote("W29.2", $"Reactor: [{string.Join(", ", events)}]; open {open}");
+            foreach (var e in events) Console.WriteLine($"#   W29.2 {e.TrimEnd()}");
+            WNote("W29.2", $"Reactor: open {open}");
         }
         finally
         {
             Application.Current!.ModalPushed -= Pushed;
             Application.Current!.ModalPopped -= Popped;
         }
+        Check(true, "logged");
+    }
+
+    // B6: what keeps a Shell section's navigation pending after a refused tab tap through Reactor (W28 shows plain MAUI
+    // recovers within 50 ms). Reads MAUI's private pending state by reflection: a diagnostic only.
+    private static string WinSectionPending(ShellSection section)
+    {
+        var fields = typeof(ShellSection).GetFields(System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)
+            .Where(f => f.Name.Contains("Navigat", StringComparison.OrdinalIgnoreCase) || f.Name.Contains("Pending", StringComparison.OrdinalIgnoreCase));
+        return string.Join(" ", fields.Select(f => $"{f.Name}={Describe(f.GetValue(section))}"));
+        static string Describe(object? v) => v switch
+        {
+            null => "null",
+            System.Threading.Tasks.Task t => $"Task({t.Status})",
+            System.Collections.ICollection col => $"{v.GetType().Name}[{col.Count}]",
+            _ => v.GetType().Name,
+        };
+    }
+
+    private static async Task WinShellPending(FixtureContext c)
+    {
+        // Plain MAUI with a navigation in flight on b when the app switches back to a (what Reactor's section navigator does?).
+        ShellSection Section(string title) => new() { Title = title, Items = { new ShellContent { Content = new ContentPage { Title = title, Content = new CLabel { Text = title } } } } };
+        var a = Section("a");
+        var b = Section("b");
+        var shell = new Shell { Items = { new TabBar { Items = { a, b } } } };
+        c.Pages.Set(shell);
+        await c.WaitFor(() => shell.CurrentPage is { IsLoaded: true }, "the shell");
+        await c.Settle(400);
+        WNote("W30.0", $"idle: b {WinSectionPending(b)}");
+        ((IShellItemController)b.Parent).ProposeSection(b);
+        WNote("W30.1", $"b proposed: b {WinSectionPending(b)}");
+        _ = b.Navigation.PushAsync(new ContentPage { Title = "b1" }, false);
+        shell.CurrentItem.CurrentItem = a;
+        WNote("W30.2", $"push on b in flight, a selected: b {WinSectionPending(b)}");
+        for (var i = 0; i < 6; i++)
+        {
+            await c.Settle(200);
+            WNote("W30.3", $"+{(i + 1) * 200} ms: b {WinSectionPending(b)}");
+        }
+        string tap;
+        try { tap = $"{((IShellItemController)b.Parent).ProposeSection(b)}"; } catch (Exception ex) { tap = $"threw {ex.GetType().Name}: {ex.Message}"; }
+        WNote("W30.4", $"b proposed again: {tap}");
+        await c.Settle(400);
+        // Reactor's Shell lab, as Shell_TabTap: a refused tap on b, undone.
+        var (lab, rshell) = await ShowShell(c, l => l.Accept = false);
+        var rb = SectionOf(rshell, "b");
+        WNote("W30.5", $"Reactor idle: b {WinSectionPending(rb)}");
+        UserTaps(rshell, "b");
+        WNote("W30.6", $"Reactor, b proposed: b {WinSectionPending(rb)}");
+        await c.WaitFor(() => lab.Selected.Count == 1, "the tap reported");
+        await ShellShows(c, rshell, "a", "a0", "the refused tap undone");
+        for (var i = 0; i < 6; i++)
+        {
+            WNote("W30.7", $"after the undo +{i * 200} ms: b {WinSectionPending(rb)}; b stack {rb.Stack.Count}, navigator idle {SectionIdle(rb)}");
+            await c.Settle(200);
+        }
+        try { tap = $"{UserTaps(rshell, "b")}"; } catch (Exception ex) { tap = $"threw {ex.GetType().Name}: {ex.Message}"; }
+        WNote("W30.8", $"Reactor, b again: {tap}");
         Check(true, "logged");
     }
 #endif

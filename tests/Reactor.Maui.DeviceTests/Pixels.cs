@@ -134,4 +134,34 @@ public sealed class Snapshot
         throw new SkipException("no pixel capture on this platform");
 #endif
     }
+
+    /// <summary>
+    /// The view's pixels on every platform: Windows renders the element alone with <c>RenderTargetBitmap</c>, which is
+    /// asynchronous (spec 908, the pixel instrument); elsewhere <see cref="Capture"/>.
+    /// </summary>
+    public static async Task<Snapshot> CaptureAsync(IView view)
+    {
+#if WINDOWS
+        var native = view.Handler?.PlatformView as Microsoft.UI.Xaml.UIElement ?? throw new CheckFailedException($"{view.GetType().Name} has no platform view");
+        var bitmap = new Microsoft.UI.Xaml.Media.Imaging.RenderTargetBitmap();
+        await bitmap.RenderAsync(native);
+        var buffer = await bitmap.GetPixelsAsync();
+        var bgra = System.Runtime.InteropServices.WindowsRuntime.WindowsRuntimeBufferExtensions.ToArray(buffer);
+        int width = bitmap.PixelWidth, height = bitmap.PixelHeight;
+        if (width == 0 || height == 0) throw new CheckFailedException($"RenderTargetBitmap rendered nothing for {view.GetType().Name}");
+        var rgba = new byte[width * height * 4];
+        for (var i = 0; i < width * height; i++)
+        {
+            // Premultiplied BGRA8 to premultiplied RGBA, as the other platforms' captures are.
+            rgba[i * 4] = bgra[i * 4 + 2];
+            rgba[i * 4 + 1] = bgra[i * 4 + 1];
+            rgba[i * 4 + 2] = bgra[i * 4];
+            rgba[i * 4 + 3] = bgra[i * 4 + 3];
+        }
+        return new Snapshot(rgba, width, height, $"RenderTargetBitmap of the element ({width}x{height} px)");
+#else
+        await Task.Yield();
+        return Capture(view);
+#endif
+    }
 }

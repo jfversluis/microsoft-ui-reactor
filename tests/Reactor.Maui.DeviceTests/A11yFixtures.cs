@@ -865,11 +865,11 @@ public static partial class Fixtures
                     await c.Drain();
                     await c.Settle(400);
                 }
-                Rgba Centre(string host, string id)
+                async Task<Rgba> Centre(string host, string id)
                 {
                     var p = A11yPlatform.Presented(c.ById<IView>(id));
                     var f = A11yFraction(c.ById<IView>(host), p.Center.X, p.Center.Y);
-                    return Snapshot.Capture(c.ById<IView>(host)).At(f.X, f.Y);
+                    return (await Snapshot.CaptureAsync(c.ById<IView>(host))).At(f.X, f.Y);
                 }
                 static bool IsRed(Rgba px) => px.R > 0.8 && px.G < 0.3 && px.B < 0.3;
                 static bool IsBlue(Rgba px) => px.B > 0.8 && px.R < 0.3 && px.G < 0.3;
@@ -881,7 +881,7 @@ public static partial class Fixtures
                 if (rtl) Check(A11yPlatform.IsRtl(c.ById<IView>("t")) == true, $"the RTL targets are right to left ({A11yPlatform.Direction(c.ById<IView>("t"))})");
                 var t0 = A11yPlatform.Presented(c.ById<IView>("t"));
                 var s0 = A11yPlatform.Presented(c.ById<IView>("s"));
-                var (o0, z0) = (Centre("og", "o"), Centre("zg", "zb"));
+                var (o0, z0) = (await Centre("og", "o"), await Centre("zg", "zb"));
                 Check(IsRed(o0) && IsBlue(z0), $"{dir}: fresh reads (positive controls): opacity {A11yPx(o0)}, z-order {A11yPx(z0)}");
                 await Step(1);
                 var t1 = A11yPlatform.Presented(c.ById<IView>("t"));
@@ -893,12 +893,12 @@ public static partial class Fixtures
                 var o = c.ById<IView>("o");
                 var op = A11yPlatform.Presented(o);
                 var of = A11yFraction(c.ById<IView>("og"), op.Center.X, op.Center.Y);
-                var opx = Snapshot.Capture(c.ById<IView>("og")).At(of.X, of.Y);
+                var opx = (await Snapshot.CaptureAsync(c.ById<IView>("og"))).At(of.X, of.Y);
                 log.Add($"{dir}: opacity pixel {A11yPx(opx)}");
                 Check(opx.R > 0.9 && Math.Abs(opx.G - 0.5) < 0.12 && Math.Abs(opx.B - 0.5) < 0.12, $"{dir}: opacity 0.5 over white reads (1, .5, .5): {A11yPx(opx)}");
 
                 var cp = A11yPlatform.Presented(c.ById<IView>("c"));
-                var cshot = Snapshot.Capture(c.ById<IView>("cg"));
+                var cshot = (await Snapshot.CaptureAsync(c.ById<IView>("cg")));
                 var lf = A11yFraction(c.ById<IView>("cg"), cp.X + 25, cp.Center.Y);
                 var rf = A11yFraction(c.ById<IView>("cg"), cp.X + 75, cp.Center.Y);
                 var (left, right) = (cshot.At(lf.X, lf.Y), cshot.At(rf.X, rf.Y));
@@ -906,13 +906,13 @@ public static partial class Fixtures
                 Check(left.R > 0.8 && left.G < 0.3 && right.G > 0.8, $"{dir}: the clip keeps the left half (physical): left {A11yPx(left)}, right {A11yPx(right)}");
 
                 var sp = A11yPlatform.Presented(c.ById<IView>("sh"));
-                var sshot = Snapshot.Capture(c.ById<IView>("sg"));
+                var sshot = (await Snapshot.CaptureAsync(c.ById<IView>("sg")));
                 Rgba S(double x, double y) { var f = A11yFraction(c.ById<IView>("sg"), x, y); return sshot.At(f.X, f.Y); }
                 var (br, bl) = (S(sp.Right + 6, sp.Bottom + 6), S(sp.X - 6, sp.Bottom + 6));
                 log.Add($"{dir}: shadow below-right {A11yPx(br)}, below-left {A11yPx(bl)}");
                 Check(br.R < 0.5 && bl.R > 0.8, $"{dir}: a (10, 10) shadow falls below-right (physical): below-right {A11yPx(br)}, below-left {A11yPx(bl)}");
 
-                var z1 = Centre("zg", "zb");
+                var z1 = await Centre("zg", "zb");
                 Check(IsRed(z1), $"{dir}: a raised z-index puts za on top: {A11yPx(z1)}");
 
                 // A clip doesn't clip hit testing (MAUI's): the clipped-away half still takes the tap; the kept half is
@@ -925,14 +925,14 @@ public static partial class Fixtures
                 Check(keptTap == "c" && clippedTap == "c", $"{dir}: both halves of the clipped view take the tap: kept {keptTap}, clipped away {clippedTap}");
 
                 await Step(2);
-                var z2 = Centre("zg", "zb");
+                var z2 = await Centre("zg", "zb");
                 log.Add($"{dir}: z-index lowered back to 0: {A11yPx(z2)}");
                 Check(IsBlue(z2), $"{dir}: a z-index lowered back to 0 puts zb on top again: {A11yPx(z2)}");
 
                 await Step(3);
                 var t3 = A11yPlatform.Presented(c.ById<IView>("t"));
                 var s3 = A11yPlatform.Presented(c.ById<IView>("s"));
-                var (o3, z3) = (Centre("og", "o"), Centre("zg", "zb"));
+                var (o3, z3) = (await Centre("og", "o"), await Centre("zg", "zb"));
                 log.Add($"{dir}: cleared: translation centre {t3.Center.X:0}, scale {s3.Width:0}x{s3.Height:0}, opacity {A11yPx(o3)}, z-order {A11yPx(z3)}");
                 Check(Math.Abs(t3.Center.X - t0.Center.X) < 2 && Math.Abs(s3.Width - s0.Width) < 2 && Math.Abs(s3.Center.X - s0.Center.X) < 2,
                     $"{dir}: a cleared translation and scale read as fresh: {t3.Center.X:0} vs {t0.Center.X:0}, {s3.Width:0} vs {s0.Width:0}");
@@ -958,8 +958,8 @@ public static partial class Fixtures
                     await Loaded<IView>(c, "rot-host");
                     await c.Settle(400);
                     var host = c.ById<IView>("rot-host");
-                    Check(A11yRedCentroid(host) is not null, "the marker is found unrotated");
-                    var p0 = A11yRedCentroid(host)!.Value;
+                    Check(await A11yRedCentroid(host) is not null, "the marker is found unrotated");
+                    var p0 = (await A11yRedCentroid(host))!.Value;
                     angle = degrees;
                     c.Render(Tree());
                     await c.Drain();
@@ -967,12 +967,12 @@ public static partial class Fixtures
                     var rad = degrees * Math.PI / 180;
                     var (dx, dy) = (p0.X - 100, p0.Y - 100);
                     var expected = new Point(100 + dx * Math.Cos(rad) - dy * Math.Sin(rad), 100 + dx * Math.Sin(rad) + dy * Math.Cos(rad));
-                    var got = A11yRedCentroid(host)!.Value;
+                    var got = (await A11yRedCentroid(host))!.Value;
                     angle = -degrees;
                     c.Render(Tree());
                     await c.Drain();
                     await c.Settle(300);
-                    var mutant = A11yRedCentroid(host)!.Value;
+                    var mutant = (await A11yRedCentroid(host))!.Value;
                     var err = got.Distance(expected);
                     var mutErr = mutant.Distance(expected);
                     log.Add($"{(rtl ? "RTL" : "LTR")} {degrees}°: marker {p0.X:0.#},{p0.Y:0.#}; expected {expected.X:0.#},{expected.Y:0.#}; got {got.X:0.#},{got.Y:0.#} (error {err:0.#}); −θ {mutErr:0.#}");
@@ -1026,7 +1026,7 @@ public static partial class Fixtures
                     async Task<(bool Red, string Tap, string Text)> Read()
                     {
                         var zg = c.ById<IView>("zg");
-                        var px = Snapshot.Capture(zg).At(0.06, 0.12);
+                        var px = (await Snapshot.CaptureAsync(zg)).At(0.06, 0.12);
                         var center = A11yPlatform.Presented(zg).Center;
                         var tap = await AnimTap(c, zg, new Dictionary<string, IView> { ["a"] = c.ById<IView>("a"), ["b"] = c.ById<IView>("b") }, clicks, (center.X, center.Y));
                         var red = px.R > 0.8 && px.B < 0.3;

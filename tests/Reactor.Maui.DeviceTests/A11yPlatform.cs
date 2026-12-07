@@ -31,6 +31,11 @@ public static class A11yPlatform
 #elif ANDROID
         if (Native(view) is not Android.Views.View v) return "-";
         return v.LayoutDirection == Android.Views.LayoutDirection.Rtl ? "RTL" : "LTR";
+#elif WINDOWS
+        // WinUI's FlowDirection is inherited: the value is the effective direction; a local value marks an explicit one.
+        if (Native(view) is not Microsoft.UI.Xaml.FrameworkElement v) return "-";
+        var local = v.ReadLocalValue(Microsoft.UI.Xaml.FrameworkElement.FlowDirectionProperty) != Microsoft.UI.Xaml.DependencyProperty.UnsetValue;
+        return $"{(local ? "local" : "inherited")}/{(v.FlowDirection == Microsoft.UI.Xaml.FlowDirection.RightToLeft ? "RTL" : "LTR")}";
 #else
         return "n/a";
 #endif
@@ -43,6 +48,8 @@ public static class A11yPlatform
         return Native(view) is UIKit.UIView v ? v.EffectiveUserInterfaceLayoutDirection == UIKit.UIUserInterfaceLayoutDirection.RightToLeft : null;
 #elif ANDROID
         return Native(view) is Android.Views.View v ? v.LayoutDirection == Android.Views.LayoutDirection.Rtl : null;
+#elif WINDOWS
+        return Native(view) is Microsoft.UI.Xaml.FrameworkElement v ? v.FlowDirection == Microsoft.UI.Xaml.FlowDirection.RightToLeft : null;
 #else
         return null;
 #endif
@@ -67,6 +74,14 @@ public static class A11yPlatform
         };
 #elif ANDROID
         return Native(view) is Android.Widget.TextView t ? $"gravity {t.Gravity & Android.Views.GravityFlags.HorizontalGravityMask}, textAlignment {t.TextAlignment}, textDirection {t.TextDirection}" : "-";
+#elif WINDOWS
+        return Native(view) switch
+        {
+            Microsoft.UI.Xaml.Controls.TextBlock t => t.TextAlignment.ToString(),
+            Microsoft.UI.Xaml.Controls.TextBox t => t.TextAlignment.ToString(),
+            Microsoft.UI.Xaml.Controls.Control c => c.HorizontalContentAlignment.ToString(),
+            _ => "-",
+        };
 #else
         return "-";
 #endif
@@ -123,6 +138,10 @@ public static class A11yPlatform
             FlowDirection.LeftToRight => Android.Views.LayoutDirection.Ltr,
             _ => Android.Views.LayoutDirection.Inherit,
         };
+#elif WINDOWS
+        if (Native(view) is not Microsoft.UI.Xaml.FrameworkElement v) return;
+        if (direction == FlowDirection.MatchParent) v.ClearValue(Microsoft.UI.Xaml.FrameworkElement.FlowDirectionProperty);
+        else v.FlowDirection = direction == FlowDirection.RightToLeft ? Microsoft.UI.Xaml.FlowDirection.RightToLeft : Microsoft.UI.Xaml.FlowDirection.LeftToRight;
 #endif
         view.InvalidateMeasure();
     }
@@ -143,6 +162,14 @@ public static class A11yPlatform
         var heading = OperatingSystem.IsAndroidVersionAtLeast(28) && info.Heading;
         var hint = OperatingSystem.IsAndroidVersionAtLeast(26) ? info.HintText : null;
         return $"desc={info.ContentDescription?.ToString() ?? "null"} text={info.Text?.ToString() ?? "null"} hint={hint?.ToString() ?? "null"} heading={heading} viewId={info.ViewIdResourceName ?? "null"} raw-desc={v.ContentDescription ?? "null"} important={v.ImportantForAccessibility} isImportant={v.IsImportantForAccessibility}";
+#elif WINDOWS
+        // UI Automation's view of the element, through its automation peer (what Narrator reads).
+        if (Native(view) is not Microsoft.UI.Xaml.UIElement v) return "<no view>";
+        var peer = Microsoft.UI.Xaml.Automation.Peers.FrameworkElementAutomationPeer.CreatePeerForElement(v);
+        if (peer is null) return "<no peer>";
+        string Text(string? value) => string.IsNullOrEmpty(value) ? "null" : value;
+        return $"name={Text(peer.GetName())} help={Text(peer.GetHelpText())} heading={peer.GetHeadingLevel()} id={Text(peer.GetAutomationId())} " +
+            $"control={peer.IsControlElement()} content={peer.IsContentElement()} view={Microsoft.UI.Xaml.Automation.AutomationProperties.GetAccessibilityView(v)}";
 #else
         return "n/a";
 #endif
@@ -160,9 +187,28 @@ public static class A11yPlatform
         if (Outer(root) is UIKit.UIView v) WalkApple(v, result);
 #elif ANDROID
         if (Outer(root) is Android.Views.View v) WalkAndroid(v, result, top: true);
+#elif WINDOWS
+        if (Outer(root) is Microsoft.UI.Xaml.UIElement v && Microsoft.UI.Xaml.Automation.Peers.FrameworkElementAutomationPeer.CreatePeerForElement(v) is { } peer)
+            WalkWindows(peer, result);
 #endif
         return result;
     }
+
+#if WINDOWS
+    // UI Automation's content view, as a screen reader walks it: a content element is read (its name), and its children
+    // are walked too only when it has no name of its own (a named container is one stop).
+    private static void WalkWindows(Microsoft.UI.Xaml.Automation.Peers.AutomationPeer peer, List<string> result)
+    {
+        if (peer.IsOffscreen()) return;
+        var named = peer.GetName() is { Length: > 0 };
+        if (peer.IsContentElement() && named)
+        {
+            result.Add(peer.GetName());
+            return;
+        }
+        foreach (var child in peer.GetChildren() ?? []) WalkWindows(child, result);
+    }
+#endif
 
 #if IOS || MACCATALYST
     // The accessible name only; an element without one shows as <unnamed Type>, its identifier kept apart as a
@@ -273,6 +319,13 @@ public static class A11yPlatform
         return Native(view) is UIKit.UIView v ? new(v.IsAccessibilityElement, v.AccessibilityElementsHidden, 0) : default;
 #elif ANDROID
         return Native(view) is Android.Views.View v ? new(false, false, (int)v.ImportantForAccessibility) : default;
+#elif WINDOWS
+        // WinUI's inclusion is the element's accessibility view: Content (read), Control, or Raw (not exposed).
+        return Native(view) is Microsoft.UI.Xaml.UIElement v
+            ? new(Microsoft.UI.Xaml.Automation.AutomationProperties.GetAccessibilityView(v) == Microsoft.UI.Xaml.Automation.Peers.AccessibilityView.Content,
+                Microsoft.UI.Xaml.Automation.AutomationProperties.GetAccessibilityView(v) == Microsoft.UI.Xaml.Automation.Peers.AccessibilityView.Raw,
+                (int)Microsoft.UI.Xaml.Automation.AutomationProperties.GetAccessibilityView(v))
+            : default;
 #else
         return default;
 #endif
@@ -286,6 +339,9 @@ public static class A11yPlatform
         v.AccessibilityElementsHidden = flags.Hidden;
 #elif ANDROID
         if (Native(view) is Android.Views.View v) v.ImportantForAccessibility = (Android.Views.ImportantForAccessibility)flags.Importance;
+#elif WINDOWS
+        if (Native(view) is Microsoft.UI.Xaml.UIElement v)
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetAccessibilityView(v, (Microsoft.UI.Xaml.Automation.Peers.AccessibilityView)flags.Importance);
 #endif
     }
 
@@ -420,6 +476,11 @@ public static class A11yPlatform
         var at = new int[2];
         parent.GetLocationInWindow(at);
         return new Rect((at[0] + v.Left + r.Left) / d, (at[1] + v.Top + r.Top) / d, r.Width() / d, r.Height() / d);
+#elif WINDOWS
+        // The element's bounds through its render transform, in the window's content coordinates (DIPs).
+        if (Outer(view) is not Microsoft.UI.Xaml.FrameworkElement v || v.XamlRoot is null) return Rect.Zero;
+        var b = v.TransformToVisual(null).TransformBounds(new global::Windows.Foundation.Rect(0, 0, v.ActualWidth, v.ActualHeight));
+        return new Rect(b.X, b.Y, b.Width, b.Height);
 #else
         return Rect.Zero;
 #endif
@@ -438,6 +499,9 @@ public static class A11yPlatform
 #elif ANDROID
         if (Outer(view) is not Android.Views.View v || v.Parent is not Android.Views.ViewGroup g) return "-";
         return $"index {g.IndexOfChild(v)}/{g.ChildCount} z {v.GetZ()}";
+#elif WINDOWS
+        if (Outer(view) is not Microsoft.UI.Xaml.UIElement v || Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(v) is not Microsoft.UI.Xaml.Controls.Panel p) return "-";
+        return $"index {p.Children.IndexOf(v)}/{p.Children.Count} zIndex {Microsoft.UI.Xaml.Controls.Canvas.GetZIndex(v)}";
 #else
         return "-";
 #endif
@@ -546,6 +610,15 @@ public static class A11yPlatform
             driven.Add("pan");
         }
         return driven.Count == 0 ? $"no recognizer on {v.GetType().Name} ({recognizers.Length} attached)" : "states: " + string.Join(", ", driven);
+#elif WINDOWS
+        // A real mouse drag from the presented centre (spec 908 WI1): MAUI's Windows pan and swipe recognizers read pointer
+        // input, so the same path a user's drag takes.
+        if (Outer(view) is not Microsoft.UI.Xaml.FrameworkElement v) return "no native";
+        var p = Presented(view).Center;
+        var origin = v.TransformToVisual(null).TransformPoint(default);
+        var from = new Point(p.X - origin.X, p.Y - origin.Y);
+        await WinInput.Drag(v, from, new Point(from.X + dx, from.Y + dy), steps, stepMs);
+        return "windows SendInput drag";
 #else
         await Task.CompletedTask;
         return "n/a";
@@ -561,6 +634,8 @@ public static class A11yPlatform
         return string.Join(",", all.Select(r => r is UIKit.UISwipeGestureRecognizer s ? $"swipe:{s.Direction}" : r.GetType().Name));
 #elif ANDROID
         return Native(view) is Android.Views.View ? "touch listener (MAUI's GesturePlatformManager)" : "-";
+#elif WINDOWS
+        return Native(view) is Microsoft.UI.Xaml.UIElement ? "pointer and manipulation handlers (MAUI's GesturePlatformManager)" : "-";
 #else
         return "-";
 #endif

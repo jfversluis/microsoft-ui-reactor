@@ -154,7 +154,7 @@ internal sealed class MauiDialogPlatform : IDialogPlatform
 #if WINDOWS
         // Spec 908 WD1: WinUI allows one ContentDialog per XAML root, the queue's own or anyone's.
         return WindowsDialogs.AnyShown(window);
-#endif
+#else
 #if IOS || MACCATALYST
         // The queue's own last alert, until UIKit has finished dismissing it (it is in the window's
         // presentation chain until then). An alert the app or the system shows outside the queue never
@@ -162,6 +162,7 @@ internal sealed class MauiDialogPlatform : IDialogPlatform
         if (Tracking.TryGetValue(window, out var tracking)) return tracking.IsOwnShown();
 #endif
         return false;
+#endif
     }
 
 #if IOS || MACCATALYST

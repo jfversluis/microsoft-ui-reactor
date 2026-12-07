@@ -16,7 +16,10 @@ public static class Platform
         Android.Widget.TextView textView => textView.Text,
 #elif WINDOWS
         Microsoft.UI.Xaml.Controls.TextBlock block => block.Text,
+        Microsoft.Maui.Platform.MauiPasswordTextBox { IsPassword: true } password => password.Password,
         Microsoft.UI.Xaml.Controls.TextBox box => box.Text,
+        // A picker shows its selected item's display text (MAUI's ComboBox items are the display strings).
+        Microsoft.UI.Xaml.Controls.ComboBox combo => combo.SelectedItem?.ToString() ?? "",
         // A button's text is a text block in its content.
         Microsoft.UI.Xaml.Controls.Button button => button.Content as string
             ?? WinUITree.Walk(button).OfType<Microsoft.UI.Xaml.Controls.TextBlock>().Select(t => t.Text).FirstOrDefault(t => t.Length > 0),
@@ -263,6 +266,10 @@ public static class Platform
 #elif ANDROID
         // MAUI hides the toolbar by collapsing its app bar to no height.
         if (Find<AndroidX.AppCompat.Widget.Toolbar>(Root()) is { } toolbar) return toolbar is { IsShown: true, Height: > 0 };
+#elif WINDOWS
+        // MAUI's Windows Shell shows its navigation bar as a MauiToolbar, collapsed to hide it.
+        if (WinContent(page) is { } root && WinUITree.Walk(root).OfType<Microsoft.Maui.Platform.MauiToolbar>().FirstOrDefault() is { } bar)
+            return bar.Visibility == Microsoft.UI.Xaml.Visibility.Visible && bar.ActualHeight > 0;
 #endif
         return null;
     }
@@ -276,10 +283,22 @@ public static class Platform
 #elif ANDROID
         // MAUI removes the bottom navigation view to hide it.
         return Find<Google.Android.Material.BottomNavigation.BottomNavigationView>(Root()) is { IsShown: true, Height: > 0 };
+#elif WINDOWS
+        // MAUI's Windows Shell shows a TabBar's tabs as the shell item's NavigationView pane.
+        Microsoft.Maui.Controls.Element? item = page;
+        while (item is not null and not ShellItem) item = item.Parent;
+        if (item is ShellItem { Handler.PlatformView: Microsoft.UI.Xaml.Controls.NavigationView navigation })
+            return navigation.IsPaneVisible && navigation.MenuItems.Count + (navigation.MenuItemsSource is System.Collections.ICollection items ? items.Count : 0) > 0;
+        return null;
 #else
         return null;
 #endif
     }
+
+#if WINDOWS
+    private static Microsoft.UI.Xaml.UIElement? WinContent(Page page) =>
+        (page.Window?.Handler?.PlatformView as Microsoft.UI.Xaml.Window)?.Content;
+#endif
 
     /// <summary>The bars the platform has, for a failure message.</summary>
     public static string Describe()
