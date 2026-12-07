@@ -781,7 +781,7 @@ public static partial class Fixtures
                     var chain = new List<string>();
                     for (var sv = entry?.Endpoint as UIKit.UIView; sv is not null; sv = sv.Superview)
                         chain.Add($"{sv.GetType().Name}{(sv.Hidden ? "(hidden)" : "")}");
-                    return $"entry {(entry is null ? "none" : $"included {entry.Included}, candidate {InteractionPort.Current.Candidate(entry)}, dirty {order!.Dirty}")}; {string.Join(" > ", chain)}";
+                    return $"entry {(entry is null ? "none" : $"included {entry.Included}, candidate {InteractionPort.Current.Candidate(order!, entry)}, dirty {order!.Dirty}")}; {string.Join(" > ", chain)}";
                 }
                 log.Add($"  e3 before the Tabs: {E3State()}");
                 var wrapped = await Seq("e4", 2, 0);

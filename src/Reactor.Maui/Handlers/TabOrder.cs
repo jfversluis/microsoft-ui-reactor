@@ -434,7 +434,7 @@ internal static class TabOrder
             // 5. Dropped when the page isn't current or the host detached; recomputed when the target stopped being one.
             if (!port.IsCurrentPage(page)) return;
             if (order.Dirty) Recompute(order);
-            var chosen = order.ByEndpoint.TryGetValue(aim.Endpoint, out var fresh) && fresh.Included && port.Candidate(fresh) ? fresh : null;
+            var chosen = order.ByEndpoint.TryGetValue(aim.Endpoint, out var fresh) && fresh.Included && port.Candidate(order, fresh) ? fresh : null;
             if (chosen is null && order.ByEndpoint.TryGetValue(origin.Endpoint, out var o)) chosen = Next(order, o, direction, port);
             if (chosen is null) return;
             order.Echo = true;
@@ -458,7 +458,7 @@ internal static class TabOrder
         {
             var next = start.Included ? InOrder(order, start, direction) : ByTree(order, start, direction);
             if (next is null || ReferenceEquals(next, from)) return null;
-            if (port.Candidate(next)) return next;
+            if (port.Candidate(order, next)) return next;
             start = next;
         }
         return null;

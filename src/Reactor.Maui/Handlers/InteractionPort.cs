@@ -183,7 +183,7 @@ internal class InteractionPort
         order.ByEndpoint.TryGetValue(item, out var entry) ? entry : null;
 
     /// <summary>KA5: whether the entry's endpoint can take focus now.</summary>
-    public virtual bool Candidate(TabOrder.Entry entry) => true;
+    public virtual bool Candidate(TabOrder.PageOrder order, TabOrder.Entry entry) => true;
 
     /// <summary>KA3: whether the page is the one its window shows now (not covered, not navigated away).</summary>
     public virtual bool IsCurrentPage(Page page) => true;
@@ -579,12 +579,18 @@ internal class InteractionPort
             return null;
         }
 
-        public override bool Candidate(TabOrder.Entry entry)
+        public override bool Candidate(TabOrder.PageOrder order, TabOrder.Entry entry)
         {
             if (entry.Endpoint is not UIKit.UIView { Window: not null } view || !(view.CanBecomeFirstResponder || view.CanBecomeFocused)) return false;
-            // Hidden itself or under any hidden superview: not focusable now.
+            // Hidden itself or under any hidden superview up to the page's own view: not focusable now (the page's
+            // ancestors are the window's, and a page that isn't shown takes no Tab; each level is a native call, so the
+            // walk stops there: a Tab's decision stays at its cost without the walk, §7.11.9).
+            var pageView = order.Page.Handler?.PlatformView as UIKit.UIView;
             for (UIKit.UIView? v = view; v is not null; v = v.Superview)
+            {
                 if (v.Hidden) return false;
+                if (ReferenceEquals(v, pageView)) break;
+            }
             return true;
         }
 

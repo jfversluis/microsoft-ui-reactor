@@ -196,7 +196,7 @@ internal sealed class RecordingInteractionPort : InteractionPort
     }
     public bool AskReliable = true;
     public override bool HostVerdictReliableInAsk => AskReliable;
-    public override bool Candidate(TabOrder.Entry entry) => ((FakeEndpoint)entry.Endpoint).CanFocus;
+    public override bool Candidate(TabOrder.PageOrder order, TabOrder.Entry entry) => ((FakeEndpoint)entry.Endpoint).CanFocus;
     public override bool IsCurrentPage(Page page) => PageCurrent;
 
     public Action<object>? OnBecome;
