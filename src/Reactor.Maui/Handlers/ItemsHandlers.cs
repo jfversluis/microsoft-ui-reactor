@@ -9,10 +9,10 @@ namespace Microsoft.UI.Reactor.Maui.Handlers;
 /// <summary>One entry of the native items list: the item and the key it is matched by.</summary>
 internal sealed record ItemBox(string Key, object? Item)
 {
-    // Spec 908 WIB1: WinUI names an item container after its data item's text for UI Automation, so a record's printout
-    // ("ItemBox { Key = … }") was what Narrator read for every cell, a hidden one's included. A box has no text of its own:
-    // the container stays unnamed and the cell's content speaks (or stays hidden), as declared.
-    public override string ToString() => string.Empty;
+    // Spec 908 WIB1: WinUI names an item container after its data item's text for UI Automation (MAUI's ElementWrapper
+    // passes the item's text through, else its own type name), so a record's printout ("ItemBox { Key = … }") was what
+    // Narrator read for every cell. A box reads as the item it carries, as plain MAUI's list over the same items does.
+    public override string ToString() => Item?.ToString() ?? string.Empty;
 }
 
 /// <summary>One group of a grouped list: an observable list of item boxes, as MAUI's grouped sources expect.</summary>

@@ -809,8 +809,20 @@ public static partial class Fixtures
             var cellsExposed = A11yPlatform.Exposed(listRoot).ToList();
             var shown = c.FindAll<IView>(v => v is ILabel l && l.Text?.StartsWith("cell ", StringComparison.Ordinal) == true && v.Handler is not null && OnScreen(v))
                 .Select(v => ((ILabel)v).Text!).ToList();
+#if WINDOWS
+            // Windows: MAUI's list names each item container after its item's text (plain MAUI's too, WIB1), so a walk can't
+            // tell a hidden cell's text from its container's name. The cells are read themselves: a hidden cell's label is
+            // out of UI Automation's tree (Raw), a described one's peer reads its description.
+            var labels = c.FindAll<IView>(v => v is ILabel l && l.Text?.StartsWith("cell ", StringComparison.Ordinal) == true && v.Handler is not null && OnScreen(v)).ToList();
+            string? PeerName(IView v) => A11yPlatform.Native(v) is Microsoft.UI.Xaml.UIElement e
+                && Microsoft.UI.Xaml.Automation.AutomationProperties.GetAccessibilityView(e) != Microsoft.UI.Xaml.Automation.Peers.AccessibilityView.Raw
+                ? Microsoft.UI.Xaml.Automation.Peers.FrameworkElementAutomationPeer.CreatePeerForElement(e)?.GetName() : null;
+            var evenExposed = labels.Where(v => int.Parse(((ILabel)v).Text![5..], System.Globalization.CultureInfo.InvariantCulture) % 2 == 0 && PeerName(v) is not null).Select(v => ((ILabel)v).Text!).ToList();
+            var oddExposed = labels.Where(v => int.Parse(((ILabel)v).Text![5..], System.Globalization.CultureInfo.InvariantCulture) % 2 == 1 && PeerName(v) == "described " + ((ILabel)v).Text).Select(v => ((ILabel)v).Text!).ToList();
+#else
             var evenExposed = shown.Where(t => int.Parse(t[5..], System.Globalization.CultureInfo.InvariantCulture) % 2 == 0 && cellsExposed.Any(n => n == t)).ToList();
             var oddExposed = shown.Where(t => int.Parse(t[5..], System.Globalization.CultureInfo.InvariantCulture) % 2 == 1 && cellsExposed.Any(n => n == "described " + t)).ToList();
+#endif
             log.Add($"ReuseItemTrees, rebound across kinds: {shown.Count} shown; hidden ones exposed [{string.Join(", ", evenExposed)}]; described ones exposed {oddExposed.Count}; the walk read [{string.Join(" | ", cellsExposed.Take(12))}]");
             Check(shown.Any(t => int.Parse(t[5..], System.Globalization.CultureInfo.InvariantCulture) >= 100), $"the read is of rebound cells (positive control): [{string.Join(", ", shown)}]");
             Check(oddExposed.Count > 0, "the described cells are exposed by their description (positive control)");
