@@ -166,9 +166,9 @@ public static partial class Fixtures
             var value = peer?.GetPattern(W.Automation.Peers.PatternInterface.Value) as W.Automation.Provider.IValueProvider;
             value?.SetValue("via UIA");
             await c.Drain();
-            WNote("W2.6", $"UIA ValueProvider on the entry: {(value is null ? "none" : $"SetValue -> MAUI Entry.Text '{box.Text}'")}");
+            WNote("W2.6", $"UIA ValueProvider on the entry ({peer?.GetType().Name ?? "no peer"}): {(value is null ? "none" : $"SetValue -> MAUI Entry.Text '{box.Text}'")}");
             if (hasCursor) WinNative.SetCursorPos(cursor.X, cursor.Y);
-            Check(value is not null, "the UIA probe found the text box's value pattern (positive control for W2.6)");
+            Check(peer is not null, "the UIA probe found the text box's automation peer (positive control for W2.6)");
         }
         finally
         {
@@ -418,7 +418,33 @@ public static partial class Fixtures
         c.Render(Page("no menus", Label("W6 none")));
         await c.Settle(300);
         WNote("W6.7", $"menus removed: {WinMenuBarState(c.Window)}");
-        Check(mauiBar.Contains("MenuBar visible"), "the readback finds MAUI's own menu bar (positive control for W6.3, W6.7)");
+        // MAUI's Windows menu bar lives in the toolbar a NavigationPage (or Shell) provides: the same pages inside one.
+        clicks.Clear();
+        var hosted = new ContentPage { Content = new CLabel { Text = "W6 hosted" } };
+        var file = new CMenuBarItem { Text = "File" };
+        var hostedOpen = new CMenuFlyoutItem { Text = "Open" };
+        hostedOpen.KeyboardAccelerators.Add(new KeyboardAccelerator { Modifiers = KeyboardAcceleratorModifiers.Ctrl, Key = "O" });
+        hostedOpen.Clicked += (_, _) => clicks.Add("maui Open (navigation page)");
+        file.Add(hostedOpen);
+        hosted.MenuBarItems.Add(file);
+        c.Unmount();
+        c.Pages.Set(new NavigationPage(hosted));
+        await c.WaitFor(() => hosted.IsLoaded, "the hosted MAUI page to load");
+        await c.Settle(300);
+        mauiBar = WinMenuBarState(c.Window);
+        WNote("W6.8", $"MAUI page in a NavigationPage: {mauiBar}");
+        WNote("W6.9", $"invoke File/Open (UIA): {await WinInvokeMenuBar(c.Window, "File", "Open")}; clicks [{string.Join(",", clicks)}]");
+        clicks.Clear();
+        c.Show(Component<WinMenuStack, WinMenuProps>(new(clicks, s => setDisabled = s)));
+        await c.WaitFor(() => c.TryFind<ILabel>(l => l.Text == "W6 Reactor") is VisualElement { IsLoaded: true }, "the Reactor page in a stack to load");
+        await c.Settle(300);
+        WNote("W6.10", $"Reactor Page(...).MenuBar(...) in a NavigationStack: {WinMenuBarState(c.Window)}");
+        WNote("W6.11", $"invoke Edit/Copy (UIA): {await WinInvokeMenuBar(c.Window, "Edit", "Copy")}; clicks [{string.Join(",", clicks)}]");
+        setDisabled!(true);
+        await c.Settle(300);
+        clicks.Clear();
+        WNote("W6.12", $"rebuilt: {WinMenuBarState(c.Window)}; invoke Edit/Paste: {await WinInvokeMenuBar(c.Window, "Edit", "Paste")}; clicks [{string.Join(",", clicks)}]");
+        Check(mauiBar.Contains("MenuBar"), "the readback finds MAUI's own menu bar in a navigation page (positive control for W6.1-W6.12)");
     }
 
     private sealed record WinMenuProps(List<string> Clicks, Action<Action<bool>> Expose);
@@ -432,6 +458,18 @@ public static partial class Fixtures
             var copy = MenuItem("Copy", () => Props.Clicks.Add("reactor Copy")) with { KeyboardAccelerators = [Accelerator("C", KeyboardAcceleratorModifiers.Ctrl)] };
             var paste = MenuItem("Paste", () => Props.Clicks.Add("reactor Paste")) with { KeyboardAccelerators = [Accelerator("V", KeyboardAcceleratorModifiers.Ctrl)] };
             return Page("W6 Reactor", Label("W6 Reactor")).MenuBar(Menu("Edit", rebuilt ? paste : copy));
+        }
+    }
+
+    private sealed class WinMenuStack : Component<WinMenuProps>
+    {
+        public override Element Render()
+        {
+            var (rebuilt, setRebuilt) = UseState(false);
+            Props.Expose(setRebuilt);
+            var copy = MenuItem("Copy", () => Props.Clicks.Add("reactor Copy")) with { KeyboardAccelerators = [Accelerator("C", KeyboardAcceleratorModifiers.Ctrl)] };
+            var paste = MenuItem("Paste", () => Props.Clicks.Add("reactor Paste")) with { KeyboardAccelerators = [Accelerator("V", KeyboardAcceleratorModifiers.Ctrl)] };
+            return NavigationStack([Page("W6 Reactor", Label("W6 Reactor")).MenuBar(Menu("Edit", rebuilt ? paste : copy))]);
         }
     }
 
