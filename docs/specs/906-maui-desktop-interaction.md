@@ -2921,6 +2921,15 @@ kept after a retirement) was an invalid mutant: the state drops the host either 
   control passes on the Mac and the iPhone, NativeAOT included (`reactorMenuCommand:`, token `rx:1:1`, ⇧⌘K, the callback
   ran once, the unknown token ran nothing).
 
+**Final confirmation** (on `108baccc`): V1, V3 and V4 confirmed. V2's page watch was a no-op: the shared
+`HandlerEvents.Subscribe` handled a Controls `View` and a direct view only, and a page is neither (a `VisualElement`), so
+the fake port's watcher hid it. Fixed: it subscribes any `VisualElement`'s own `HandlerChanged` (only pages are new to
+it; a direct view isn't one). And a hosted page whose handler went null now counts as a lost host, while a page without a
+handler from the start stays pending (`PageOrder.Materialized`). Tests: `V2_APageHandlerSwappedWithoutARender_…` sets a
+real `Page.Handler` (a stub handler, then another; no render) and `V2_AHostedPageWhoseHandlerGoes_…` (none at first:
+written; materialized, then null: restored). Mutants: V2-a (no page watch), V2-b (the no-op subscription), V2-c (a null
+handler as a late one) killed. Results at `30cccf13`: headless 2,298 passing; Release build 0 warnings; Android `Desktop_TabOrder` and `Interaction_`: 20 ok (3 skip, the Apple-only order fixtures), 0 not ok. No full suite: the subscription changed only for pages.
+
 ## 8. Out of scope
 
 - WinUI's `OnRotate`, `OnLongPress`, `OnTapped`, `OnDoubleTapped`, `OnRightTapped`, `OnHolding`, `OnPointerCanceled`,
