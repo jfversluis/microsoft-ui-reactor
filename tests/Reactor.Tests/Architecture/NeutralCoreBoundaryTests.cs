@@ -48,7 +48,13 @@ public class NeutralCoreBoundaryTests
     [global::System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("Trimming", "IL2026", Justification = "Test-only: enumerates the two assemblies' exported and forwarded types by reflection. Standard `dotnet test` is JIT (never trimmed). Behaviour-neutral.")]
     public void ReactorDll_ForwardsEveryPublicTypeThatMovedToTheCore()
     {
-        var bornInCore = new[] { typeof(ReactorElement), typeof(ReactorComponent) };
+        // Explicit, not a rule: each type created in the core is named here when it is added (spec 907 SV7 added the
+        // services types), so a type that moved and lost its forward still fails.
+        var bornInCore = new[]
+        {
+            typeof(ReactorElement), typeof(ReactorComponent),
+            typeof(ServiceScope), typeof(ReactorServices), typeof(ServiceHooks),
+        };
         var moved = typeof(ReactorElement).Assembly.GetExportedTypes()
             .Where(t => !t.IsNested)
             .Except(bornInCore)

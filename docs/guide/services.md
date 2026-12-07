@@ -5,15 +5,20 @@ Most apps have code that is not UI: a data store, a settings file, an HTTP
 client, a clock, a logger. Components need to reach that code, and tests need
 to replace it with fakes.
 
-Reactor does not ship a dependency injection
-container, and `ReactorApp` has no service-provider hook. You do not need one.
-Reactor's context system already passes values down the element tree to any
-component that asks for them. You can put a single service in a context. Or
-you can build a `Microsoft.Extensions.DependencyInjection` container at
-startup and put the whole `IServiceProvider` in a context, then resolve
-services with a small custom hook. This page shows both approaches, how scoped
-and disposable services follow the component lifecycle, how to swap in fakes,
-and when plain props are the better choice.
+Reactor does not ship a dependency injection container. It reads services
+from any `IServiceProvider` you give it. You can put a single service in a
+context. Or you can build a `Microsoft.Extensions.DependencyInjection`
+container at startup, give the tree its `IServiceProvider` as a
+`ServiceScope`, and resolve services with the built-in `UseService<T>()` hook.
+This page shows both approaches, how scoped and disposable services follow the
+component lifecycle, how to swap in fakes, and when plain props are the better
+choice.
+
+The hook and `ServiceScope` live in the framework-neutral core, so a
+component that resolves services runs on both renderers. On MAUI, Reactor's
+hosts provide the window's services for you. A WinUI host has no services
+argument yet, so a WinUI app provides the scope on its root element, as below,
+or sets `ReactorServices.Default` once at startup.
 
 This page builds on [Context](context.md) and [Hooks](hooks.md). All code
 comes from one compiled doc app,
@@ -30,7 +35,10 @@ comes from one compiled doc app,
 | `UseExternalStore` | Reactor hook | Re-renders a component when a service reports a change. |
 | `ServiceCollection`, `BuildServiceProvider` | `Microsoft.Extensions.DependencyInjection` package | Register services and build the container at startup. |
 | `CreateScope()` | `Microsoft.Extensions.DependencyInjection` package | Creates a child provider for scoped services. |
-| `UseService<T>()`, `UseServiceScope()` | Your app (shown on this page) | Small custom hooks built from the Reactor hooks above. |
+| `ServiceScope`, `ReactorServices.Scope` | Reactor | Wraps an `IServiceProvider` and provides it to a subtree. |
+| `ReactorServices.Default` | Reactor | A process-wide scope, used where no scope is provided. |
+| [UseService](reference/hooks/UseService.md), [UseOptionalService](reference/hooks/UseOptionalService.md) | Reactor hooks | Resolve a service once per component and scope. |
+| `UseServiceScope()` | Your app (shown on this page) | A small custom hook that owns a container scope. |
 
 Pick the lightest approach that works:
 
@@ -111,18 +119,9 @@ the package to your app project:
 dotnet add package Microsoft.Extensions.DependencyInjection
 ```
 
-Create one context that carries the provider. Its default is `null`, so a
-missing provider becomes a clear error instead of a silent fallback:
-
-```csharp
-static class AppServices
-{
-    public static readonly Context<IServiceProvider?> Provider = new(null);
-}
-```
-
-Build the container once, before `ReactorApp.Run`, and provide it on the root
-element:
+Build the container once, before `ReactorApp.Run`, wrap it in a
+`ServiceScope`, and provide it on the root element through
+`ReactorServices.Scope`:
 
 ```csharp
 var services = new ServiceCollection();
@@ -133,8 +132,12 @@ services.AddScoped<IEditSession, EditSession>();
 // validateScopes makes the root provider refuse to hand out scoped services.
 var provider = services.BuildServiceProvider(validateScopes: true);
 
+// The scope the whole tree resolves from. ReactorServices.Default = new ServiceScope(provider)
+// does the same for every tree in the process.
+var appServices = new ServiceScope(provider, "app");
+
 ReactorApp.Run("Services", ctx =>
-    VStack(Component<ServicesShell>()).Provide(AppServices.Provider, provider));
+    VStack(Component<ServicesShell>()).Provide(ReactorServices.Scope, appServices));
 ```
 
 Every component under the root can now reach the provider. The diagram shows
@@ -146,41 +149,34 @@ the tree the rest of this page builds:
 scoped service from the root provider. Turn it on so lifetime mistakes fail
 right away.
 
-## Write a UseService hook
+## Resolve services with UseService
 
-A custom hook hides the context lookup and the resolve call. It is a
-`RenderContext` extension method whose name starts with `Use`, built only
-from other hooks:
+`UseService<T>()` reads the nearest provided `ServiceScope`, else
+`ReactorServices.Default`, and resolves `T` from it:
 
 ```csharp
-static class ServiceHooks
+class ClockLine : Component
 {
-    public static IServiceProvider UseServiceProvider(this RenderContext ctx) =>
-        ctx.UseContext(AppServices.Provider)
-        ?? throw new InvalidOperationException(
-            "No IServiceProvider found. Wrap the tree in .Provide(AppServices.Provider, provider).");
-
-    public static T UseService<T>(this RenderContext ctx) where T : notnull
+    public override Element Render()
     {
-        var provider = ctx.UseServiceProvider();
-        // Resolve once per provider, not on every render.
-        return ctx.UseMemo(() => provider.GetRequiredService<T>(), provider);
+        // Resolved once for this component and its scope; a class component calls it directly.
+        var clock = UseService<IClock>();
+        // Null when nothing is registered: for an optional dependency.
+        var store = UseOptionalService<ITodoStore>();
+        return Caption($"{clock.Now:t}, {(store is null ? "no store" : $"{store.Items.Count} tasks")}");
     }
 }
 ```
 
-- `UseServiceProvider` reads the context and throws a clear error when no
-  provider is in scope.
-- `UseService<T>` wraps `GetRequiredService<T>()` in `UseMemo`, keyed on the
-  provider. A transient service is resolved once per component, not once per
-  render. If a nested scope supplies a different provider, the service is
-  resolved again.
-- Both hooks call their inner hooks unconditionally, in the same order on
-  every render, so they follow the [hook rules](hooks.md#hook-rules).
-
-Class components cannot call `RenderContext` extension methods directly.
-Wrap the body in `Memo(ctx => ...)`, the same convention as other
-[custom hooks](hooks.md#custom-hooks).
+- It resolves once per component and scope, not once per render. A
+  transient service is created once for the component. Under another
+  `ServiceScope` object it resolves again.
+- It throws a clear error when no scope is in reach, or when `T` isn't
+  registered. `UseOptionalService<T>()` returns `null` for an unregistered
+  service instead (it still needs a scope).
+- It is a hook: call it unconditionally, in the same order on every render
+  ([hook rules](hooks.md#hook-rules)). A class component calls it directly;
+  a function component calls `ctx.UseService<T>()`.
 
 ## Services whose data changes
 
@@ -272,7 +268,8 @@ locking. For work that runs on background threads, see
 Reactor does not know about the container, so it never creates or disposes a
 scope for you. A component can own a scope with two hooks: `UseMemo` creates
 the scope on the first render, and the cleanup of `UseEffect` disposes it.
-The component then provides the scoped provider to its children:
+The component then provides the scoped provider to its children as a new
+`ServiceScope`:
 
 ```csharp
 interface IEditSession
@@ -288,13 +285,15 @@ sealed class EditSession : IEditSession, IDisposable
 
 static class ScopeHooks
 {
-    public static IServiceProvider UseServiceScope(this RenderContext ctx)
+    public static ServiceScope UseServiceScope(this RenderContext ctx)
     {
-        var parent = ctx.UseServiceProvider();
-        var scope = ctx.UseMemo(() => parent.CreateScope(), parent);
+        var parent = ctx.UseContext(ReactorServices.Scope) ?? ReactorServices.Default
+            ?? throw new InvalidOperationException("No ServiceScope above this component.");
+        var scope = ctx.UseMemo(() => parent.Provider.CreateScope(), parent);
         // The cleanup runs on unmount, or before a new scope replaces this one.
         ctx.UseEffect(() => () => scope.Dispose(), scope);
-        return scope.ServiceProvider;
+        // One ServiceScope object per container scope: its identity is what UseService keys on.
+        return ctx.UseMemo(() => new ServiceScope(scope.ServiceProvider, "editor"), scope);
     }
 }
 
@@ -303,7 +302,7 @@ class EditorPanel : Component
     public override Element Render() => Memo(ctx =>
     {
         var scoped = ctx.UseServiceScope();
-        return VStack(Component<EditorBody>()).Provide(AppServices.Provider, scoped);
+        return VStack(Component<EditorBody>()).Provide(ReactorServices.Scope, scoped);
     });
 }
 
@@ -342,7 +341,7 @@ it. Treat singletons as app-lifetime objects, and do not rely on their
 
 ## Swap in fakes for tests and previews
 
-Because components only see the provider through context, a test or a
+Because components only see services through the provided scope, a test or a
 preview can provide a different one. The component code stays the same:
 
 ```csharp
@@ -371,11 +370,11 @@ static class TestServices
 
 class TodoListPreview : Component
 {
-    private static readonly IServiceProvider Services =
-        TestServices.Create(new FakeTodoStore("Write the docs", "Review the PR"));
+    private static readonly ServiceScope Services =
+        new(TestServices.Create(new FakeTodoStore("Write the docs", "Review the PR")), "preview");
 
     public override Element Render() =>
-        VStack(Component<TodoList>()).Provide(AppServices.Provider, Services);
+        VStack(Component<TodoList>()).Provide(ReactorServices.Scope, Services);
 }
 ```
 
@@ -411,11 +410,12 @@ when the object owns resources or state that outlives a single component.
 Use [components](components.md) and props for everything else.
 
 > **Caveat:** Reactor has no built-in container. Every service you resolve comes from a
-> context you provide, so three mistakes cause most problems. First, building
+> scope you provide (or `ReactorServices.Default`), so three mistakes cause most
+> problems. First, building
 > the container inside `Render()` creates new singletons on every render and
 > loses their state. Build it once at startup. Second, calling
-> `GetRequiredService<T>()` in render without `UseMemo` creates a new transient
-> on every render. Third, a scope created in render must be disposed in a
+> `GetRequiredService<T>()` in render instead of `UseService<T>()` creates a new
+> transient on every render. Third, a scope created in render must be disposed in a
 > `UseEffect` cleanup, or its disposable services are never disposed. With `validateScopes: true`, resolving a scoped service from
 > the root provider throws `InvalidOperationException`. That error means a
 > component is missing a scope above it, not that the registration is wrong.
@@ -430,8 +430,8 @@ context reads like a typed global that tests can override. This is the
 
 ### One container at the root for larger apps
 
-Register everything in one `ServiceCollection`, provide the provider at the
-root, and resolve with `UseService<T>()`. Registrations can be shared with
+Register everything in one `ServiceCollection`, provide it as a
+`ServiceScope` at the root, and resolve with `UseService<T>()`. Registrations can be shared with
 other .NET projects, such as a class library or a command-line tool, that use
 the same container.
 
@@ -463,7 +463,7 @@ class RebuildsServicesEveryRender : Component
         var services = new ServiceCollection();
         services.AddSingleton<ITodoStore, InMemoryTodoStore>();
         var provider = services.BuildServiceProvider();
-        return VStack(Component<TodoList>()).Provide(AppServices.Provider, provider);
+        return VStack(Component<TodoList>()).Provide(ReactorServices.Scope, new ServiceScope(provider));
     }
 }
 ```
@@ -508,9 +508,9 @@ first snapshot and never updates. Read changing data through
 
 ## Tips
 
-**Say it plainly in code.** Name the context `AppServices.Provider` and the
-hook `UseService<T>()`. Readers then know where a dependency comes from
-without searching.
+**Say it plainly in code.** Resolve with `UseService<T>()` rather than
+reading a provider from your own context. Readers then know where a
+dependency comes from without searching.
 
 **Give plain service contexts a real default.** Components then work without
 a provider in production, and tests provide only what they replace.
@@ -528,7 +528,7 @@ title or a selected ID is data. Pass data as props.
 
 ## Next Steps
 
-- **[Context](context.md)** — how `Context<T>`, `.Provide` and `UseContext` work
+- **[Context](context.md)** — how `Context<T>`, `.Provide` and `UseContext` work, which `ReactorServices.Scope` uses
 - **[Hooks](hooks.md)** — `UseMemo`, `UseEffect`, `UseExternalStore` and custom hooks
 - **[Testing](testing.md)** — test tiers, and where a fake provider fits
 - **[Persistence](persistence.md)** — save and load app state

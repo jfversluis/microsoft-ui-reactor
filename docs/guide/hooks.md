@@ -32,6 +32,7 @@ fall out as composition.
 | [UseRef](reference/hooks/UseRef.md) | `Ref<T>` with mutable `.Current` | Persists across renders **without** re-rendering on change. |
 | [UseCallback](reference/hooks/UseCallback.md) | `Action` | Stable delegate identity across renders. |
 | [UseContext](reference/hooks/UseContext.md) | `T` | Read the ambient [Context](context.md) value. |
+| [UseService](reference/hooks/UseService.md) | `T` | Resolve an app service once per component from the provided `ServiceScope` (see [Services](services.md)); [UseOptionalService](reference/hooks/UseOptionalService.md) returns `null` when it isn't registered. |
 | [UseObservable](reference/hooks/UseObservable.md) | `T` | Re-render when a tracked `INotifyPropertyChanged` source raises a change. |
 | [UseExternalStore](reference/hooks/UseExternalStore.md) | `TSnapshot` | Bridge subscribe/getSnapshot stores into Reactor and re-render only when the snapshot changes. |
 | [UseResource](reference/hooks/UseResource.md) | `AsyncValue<T>` | Cached async read (see [Async Resources](async-resources.md)). |

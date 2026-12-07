@@ -44,6 +44,15 @@ Hooks that read values provided higher in the tree.
 | [`UseContext`](UseContext.md) | Reads the nearest ancestor's provided value for the given context. |
 | [`UseIntl`](UseIntl.md) | Returns an IntlAccessor for the current locale. |
 
+## Services
+
+Hooks that read the app's services from the scope a host provides.
+
+| Hook | Description |
+| --- | --- |
+| [`UseOptionalService`](UseOptionalService.md) | As `UseService`, but `default` when the service isn't registered. |
+| [`UseService`](UseService.md) | Resolves `T` once per component instance and scope, from the nearest provided `ReactorServices.Scope`, else `ReactorServices.Default`. |
+
 ## Data and commands
 
 Hooks that load data, run mutations and expose commands.
@@ -159,3 +168,4 @@ Hooks that keep Win2D draw state and device resources. From the Microsoft.UI.Rea
 | [Focus helpers](focus-helpers.md) | The focus manager and the modifiers that the UseFocus hooks work with. |
 | [Hook results and options](hook-types.md) | Small types that hooks return or take as options. |
 | [Pending](pending.md) | The Pending element that shows a fallback while resources below it load. |
+| [Service scopes](service-types.md) | The scope a host provides to its tree, and the process-wide fallback. |

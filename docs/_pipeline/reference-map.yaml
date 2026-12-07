@@ -59,6 +59,10 @@ categories:
         title: Context
         summary: "Hooks that read values provided higher in the tree."
         hooks: ["UseContext", "UseIntl"]
+      - id: services
+        title: Services
+        summary: "Hooks that read the app's services from the scope a host provides."
+        hooks: ["UseService", "UseOptionalService"]
       - id: data
         title: Data and commands
         summary: "Hooks that load data, run mutations and expose commands."
@@ -95,6 +99,10 @@ categories:
         title: Win2D drawing
         summary: "Hooks that keep Win2D draw state and device resources. From the Microsoft.UI.Reactor.Advanced package."
         hooks: ["UseDraw*", "UseCanvasResources"]
+      - id: service-types
+        title: Service scopes
+        summary: "The scope a host provides to its tree, and the process-wide fallback."
+        match: ["ServiceScope", "ReactorServices"]
       - id: hook-types
         title: Hook results and options
         summary: "Small types that hooks return or take as options."
@@ -714,6 +722,16 @@ defaults:
   - match: "Microsoft.UI.Reactor.Core.ReactorComponent.Use*"
     category: hooks
     guide-pages: [hooks]
+  # Services (spec 907 SV): created in the core, shared by both renderers.
+  - match: "Microsoft.UI.Reactor.Core.ServiceHooks*"
+    category: hooks
+    guide-pages: [services, hooks]
+  - match: "Microsoft.UI.Reactor.Core.ServiceScope"
+    category: hooks
+    guide-pages: [services]
+  - match: "Microsoft.UI.Reactor.Core.ReactorServices"
+    category: hooks
+    guide-pages: [services]
 
   # ── Components ─────────────────────────────────────────────────────────
   - match: "Microsoft.UI.Reactor.Core.Component"

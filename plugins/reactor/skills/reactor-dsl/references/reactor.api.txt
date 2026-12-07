@@ -956,6 +956,7 @@ RenderContext.UseObservable<T>(T source) → T
 RenderContext.UseObservableProperty<T, TProp>(T source, Func<T, TProp> selector, string propertyName) → TProp
 RenderContext.UseObservableTree<T>(T source) → T
 RenderContext.UseOpenWindow(WindowKey key, WindowSpec spec, Func<Component> factory) → ReactorWindow
+RenderContext.UseOptionalService<T>() → T
 RenderContext.UsePersisted<T>(string key, T initialValue) → ValueTuple<T, Action<T>>
 RenderContext.UsePersisted<T>(string key, T initialValue, PersistedScope scope) → ValueTuple<T, Action<T>>
 RenderContext.UseReducedMotion() → bool
@@ -964,6 +965,7 @@ RenderContext.UseReducer<TState, TAction>(Func<TState, TAction, TState> reducer,
 RenderContext.UseRef<T>(T initialValue = default) → Ref<T>
 RenderContext.UseResource<T>(Func<CancellationToken, Task<T>> fetcher, QueryCache cache, object[] deps, ResourceOptions options = null, IHookDispatcher dispatcher = null) → AsyncValue<T>
 RenderContext.UseResource<T>(Func<CancellationToken, Task<T>> fetcher, object[] deps, ResourceOptions options = null, IHookDispatcher dispatcher = null) → AsyncValue<T>
+RenderContext.UseService<T>() → T
 RenderContext.UseState<T>(T initialValue, bool threadSafe = false) → ValueTuple<T, Action<T>>
 RenderContext.UseSystemBackButton<TRoute>(NavigationHandle<TRoute> nav, Window window) → void
 RenderContext.UseTrayIcon(TrayIconSpec spec) → ReactorTrayIcon

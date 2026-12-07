@@ -1,4 +1,5 @@
 using RendererConformanceKit;
+using Microsoft.UI.Reactor.Core;
 using Microsoft.UI.Reactor.Hosting;
 using static Microsoft.UI.Reactor.Factories;
 
@@ -83,6 +84,71 @@ internal static class RendererConformance
                 {
                     H.SetContent(null);
                 }
+            }
+        }
+    }
+
+    /// <summary>
+    /// Spec 907 SV7 on WinUI: the shared <see cref="ServiceReader"/> resolves through the core's hook under a provided
+    /// <see cref="Core.ServiceScope"/>, under <see cref="Core.ReactorServices.Default"/>, and fails with the named error under
+    /// neither (no silent fallback). WinUI hosts take no services until 4g, so the scope is provided on the root.
+    /// </summary>
+    internal sealed class Services(Harness h) : SelfTestFixtureBase(h)
+    {
+        private sealed class Provider(string text) : IServiceProvider
+        {
+            public object? GetService(Type serviceType) => serviceType == typeof(Greeting) ? new Greeting(text) : null;
+        }
+
+        public override async Task RunAsync()
+        {
+            var previous = Core.ReactorServices.Default;
+            try
+            {
+                Core.ReactorServices.Default = null;
+                var provided = new Core.ServiceScope(new Provider("from the scope"), "provided");
+                await Check("Conformance_Services_Provided", ["from the scope"],
+                    Component<ServiceReader, RendererConformanceKit.Probe>(new()).Provide(Core.ReactorServices.Scope, provided));
+
+                Core.ReactorServices.Default = new Core.ServiceScope(new Provider("from the default"), "default");
+                await Check("Conformance_Services_Default", ["from the default"], Component<ServiceReader, RendererConformanceKit.Probe>(new()));
+                // A provided scope wins over the default.
+                await Check("Conformance_Services_ProvidedOverDefault", ["from the scope"],
+                    Component<ServiceReader, RendererConformanceKit.Probe>(new()).Provide(Core.ReactorServices.Scope, provided));
+
+                Core.ReactorServices.Default = null;
+                var texts = await Render(ErrorBoundary(Component<ServiceReader, RendererConformanceKit.Probe>(new()), e => TextBlock("error: " + e.Message)));
+                H.Check("Conformance_Services_NeitherIsTheNamedError",
+                    texts.Count == 1 && texts[0].Contains("found no services", StringComparison.Ordinal)
+                        && texts[0].Contains("ReactorServices.Default", StringComparison.Ordinal),
+                    $"got [{string.Join(", ", texts)}]");
+            }
+            finally
+            {
+                Core.ReactorServices.Default = previous;
+            }
+        }
+
+        private async Task Check(string name, string[] expected, Core.Element tree)
+        {
+            var texts = await Render(tree);
+            H.Check(name, texts.SequenceEqual(expected), $"expected [{string.Join(", ", expected)}], got [{string.Join(", ", texts)}]");
+        }
+
+        private async Task<List<string>> Render(Core.Element tree)
+        {
+            var target = new Microsoft.UI.Xaml.Controls.Border();
+            H.SetContent(target);
+            try
+            {
+                using var host = new ReactorHost(H.Window) { ContentTarget = target };
+                host.Mount(_ => tree);
+                await host.WaitForIdleAsync();
+                return Texts(target);
+            }
+            finally
+            {
+                H.SetContent(null);
             }
         }
     }

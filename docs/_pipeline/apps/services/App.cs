@@ -13,8 +13,12 @@ services.AddScoped<IEditSession, EditSession>();
 // validateScopes makes the root provider refuse to hand out scoped services.
 var provider = services.BuildServiceProvider(validateScopes: true);
 
+// The scope the whole tree resolves from. ReactorServices.Default = new ServiceScope(provider)
+// does the same for every tree in the process.
+var appServices = new ServiceScope(provider, "app");
+
 ReactorApp.Run("Services", ctx =>
-    VStack(Component<ServicesShell>()).Provide(AppServices.Provider, provider));
+    VStack(Component<ServicesShell>()).Provide(ReactorServices.Scope, appServices));
 // </snippet:startup>
 
 class ServicesShell : Component
@@ -22,6 +26,7 @@ class ServicesShell : Component
     public override Element Render() =>
         VStack(24,
             Component<Greeting>(),
+            Component<ClockLine>(),
             Component<GreetingPreview>(),
             Component<TodoList>(),
             Component<TodoListPreview>(),
@@ -108,26 +113,16 @@ sealed class InMemoryTodoStore : ITodoStore
 }
 // </snippet:todo-store>
 
-// <snippet:service-context>
-static class AppServices
-{
-    public static readonly Context<IServiceProvider?> Provider = new(null);
-}
-// </snippet:service-context>
-
 // <snippet:use-service>
-static class ServiceHooks
+class ClockLine : Component
 {
-    public static IServiceProvider UseServiceProvider(this RenderContext ctx) =>
-        ctx.UseContext(AppServices.Provider)
-        ?? throw new InvalidOperationException(
-            "No IServiceProvider found. Wrap the tree in .Provide(AppServices.Provider, provider).");
-
-    public static T UseService<T>(this RenderContext ctx) where T : notnull
+    public override Element Render()
     {
-        var provider = ctx.UseServiceProvider();
-        // Resolve once per provider, not on every render.
-        return ctx.UseMemo(() => provider.GetRequiredService<T>(), provider);
+        // Resolved once for this component and its scope; a class component calls it directly.
+        var clock = UseService<IClock>();
+        // Null when nothing is registered: for an optional dependency.
+        var store = UseOptionalService<ITodoStore>();
+        return Caption($"{clock.Now:t}, {(store is null ? "no store" : $"{store.Items.Count} tasks")}");
     }
 }
 // </snippet:use-service>
@@ -180,13 +175,15 @@ sealed class EditSession : IEditSession, IDisposable
 
 static class ScopeHooks
 {
-    public static IServiceProvider UseServiceScope(this RenderContext ctx)
+    public static ServiceScope UseServiceScope(this RenderContext ctx)
     {
-        var parent = ctx.UseServiceProvider();
-        var scope = ctx.UseMemo(() => parent.CreateScope(), parent);
+        var parent = ctx.UseContext(ReactorServices.Scope) ?? ReactorServices.Default
+            ?? throw new InvalidOperationException("No ServiceScope above this component.");
+        var scope = ctx.UseMemo(() => parent.Provider.CreateScope(), parent);
         // The cleanup runs on unmount, or before a new scope replaces this one.
         ctx.UseEffect(() => () => scope.Dispose(), scope);
-        return scope.ServiceProvider;
+        // One ServiceScope object per container scope: its identity is what UseService keys on.
+        return ctx.UseMemo(() => new ServiceScope(scope.ServiceProvider, "editor"), scope);
     }
 }
 
@@ -195,7 +192,7 @@ class EditorPanel : Component
     public override Element Render() => Memo(ctx =>
     {
         var scoped = ctx.UseServiceScope();
-        return VStack(Component<EditorBody>()).Provide(AppServices.Provider, scoped);
+        return VStack(Component<EditorBody>()).Provide(ReactorServices.Scope, scoped);
     });
 }
 
@@ -249,11 +246,11 @@ static class TestServices
 
 class TodoListPreview : Component
 {
-    private static readonly IServiceProvider Services =
-        TestServices.Create(new FakeTodoStore("Write the docs", "Review the PR"));
+    private static readonly ServiceScope Services =
+        new(TestServices.Create(new FakeTodoStore("Write the docs", "Review the PR")), "preview");
 
     public override Element Render() =>
-        VStack(Component<TodoList>()).Provide(AppServices.Provider, Services);
+        VStack(Component<TodoList>()).Provide(ReactorServices.Scope, Services);
 }
 // </snippet:fake-services>
 
@@ -268,7 +265,7 @@ class RebuildsServicesEveryRender : Component
         var services = new ServiceCollection();
         services.AddSingleton<ITodoStore, InMemoryTodoStore>();
         var provider = services.BuildServiceProvider();
-        return VStack(Component<TodoList>()).Provide(AppServices.Provider, provider);
+        return VStack(Component<TodoList>()).Provide(ReactorServices.Scope, new ServiceScope(provider));
     }
 }
 // </snippet:build-in-render-dont>

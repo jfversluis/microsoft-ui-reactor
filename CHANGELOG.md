@@ -190,7 +190,7 @@ Conventions for contributors:
   keyboard-order host. A file with `using static Factories` that names MAUI's `MenuItem` type now needs it qualified
   (`Microsoft.Maui.Controls.MenuItem`), as for `Label`.
   Interop under WinUI's names (spec 907 §3): `XamlHost(() => new MyView(), v => …)` hosts any MAUI view in a tree, on
-  both registries (the factory runs once per mount, the updater on every differing render); `XamlHost(view)` hosts the
+  both registries (the factory runs once per mount, the updater on every render, as on WinUI); `XamlHost(view)` hosts the
   app's own instance, and `.Retain()` makes a factory's view the app's: Reactor detaches it at unmount, never releases
   it, and keeps MAUI's disconnect walks (an ancestor's, a popped page's) off it while it hosts it. The typed
   `XamlHost(props, ctx => …, (view, props) => …)` gives native events the current owner's props (`ctx.Props`) and
@@ -205,7 +205,15 @@ Conventions for contributors:
   fallback; nothing falls back to the app's root provider silently.
   Built with `Reactor.Maui.slnx` and tested in `.github/workflows/maui.yml`, including a
   device tier that runs on the real platform controls. Apart from the animation and input types' moves to
-  the shared core (below), it doesn't change the WinUI packages.
+  the shared core (below) and the services types (next entry), it doesn't change the WinUI packages.
+
+- **Services in the shared core: new public API in `Microsoft.UI.Reactor.Core`, which WinUI ships (spec 907 SV7).**
+  `ServiceScope`, `ReactorServices` (`Scope`, `Default`) and the `UseService<T>()` / `UseOptionalService<T>()` hooks
+  (`ServiceHooks`, and shortcuts on the core's `ReactorComponent`). For WinUI apps: `Component` gains `UseService` and
+  `UseOptionalService`; until WinUI's hosts take services (phase 4g), provide a scope on the root element
+  (`.Provide(ReactorServices.Scope, new ServiceScope(provider))`) or set `ReactorServices.Default` at startup. A
+  `Component` subclass that already declares its own `UseService` now hides the inherited one (warning CS0108): rename it,
+  or mark it `new` (see the services guide).
 
 - **Generated wrappers of `ButtonBase`-derived controls take a Reactor `Command` (spec 058 §8.5,
   issue #1793).** `[GenerateReactorWrapper]` on a control such as the Toolkit `SettingsCard` now
