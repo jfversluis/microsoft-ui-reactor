@@ -256,15 +256,36 @@ public static partial class Fixtures
                 log.Add($"{clock.ElapsedMilliseconds}ms b Loaded: b {WinSectionPending(b)}");
                 if (signal == "loaded") Restore("b's page Loaded");
                 if (signal == "loaded+turn") c.Window.Dispatcher.Dispatch(() => Restore("the turn after b's page Loaded"));
+                if (signal == "loaded+frame")
+                {
+                    void OnFrame(object? sender, object args)
+                    {
+                        Microsoft.UI.Xaml.Media.CompositionTarget.Rendering -= OnFrame;
+                        Restore("the frame after b's page Loaded");
+                    }
+                    Microsoft.UI.Xaml.Media.CompositionTarget.Rendering += OnFrame;
+                }
             }
             void OnAppearing(object? s, EventArgs e) { log.Add($"{clock.ElapsedMilliseconds}ms b Appearing"); if (signal == "appearing") Restore("b's page Appearing"); }
-            void OnNavigatedTo(object? s, NavigatedToEventArgs e) { log.Add($"{clock.ElapsedMilliseconds}ms b NavigatedTo"); if (signal == "navigatedto") Restore("b's page NavigatedTo"); }
+            void OnNavigatedTo(object? s, NavigatedToEventArgs e)
+            {
+                log.Add($"{clock.ElapsedMilliseconds}ms b NavigatedTo: b {WinSectionPending(b)}");
+                if (signal == "navigatedto") Restore("b's page NavigatedTo");
+                if (signal == "navigatedto+turn") c.Window.Dispatcher.Dispatch(() => Restore("the turn after b's page NavigatedTo"));
+            }
             void OnNavigated(object? s, ShellNavigatedEventArgs e) { log.Add($"{clock.ElapsedMilliseconds}ms Shell.Navigated {e.Source}"); if (signal == "shellnavigated") Restore("Shell.Navigated"); }
             bPage.Loaded += OnLoaded;
             bPage.Appearing += OnAppearing;
             bPage.NavigatedTo += OnNavigatedTo;
             shell.Navigated += OnNavigated;
-            ((IShellItemController)b.Parent).ProposeSection(b);
+            try
+            {
+                ((IShellItemController)b.Parent).ProposeSection(b);
+            }
+            catch (Exception ex)
+            {
+                log.Add($"{clock.ElapsedMilliseconds}ms the proposal threw {ex.GetType().Name}: {ex.Message}");
+            }
             log.Add($"{clock.ElapsedMilliseconds}ms proposed: b {WinSectionPending(b)}");
             if (signal == "sameturn") Restore("the proposal's turn");
             if (signal == "nextturn") c.Window.Dispatcher.Dispatch(() => Restore("the next dispatched turn"));
@@ -292,6 +313,8 @@ public static partial class Fixtures
         await Case("W31.5", "navigatedto");
         await Case("W31.6", "shellnavigated");
         await Case("W31.7", "loaded+turn");
+        await Case("W31.8", "loaded+frame");
+        await Case("W31.9", "navigatedto+turn");
         Check(true, "logged");
     }
 
