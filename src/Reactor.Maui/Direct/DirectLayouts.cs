@@ -223,7 +223,8 @@ public sealed class DirectGrid : DirectLayout, IGridLayout
 /// </summary>
 internal static class ZIndexRoute
 {
-    private static bool s_installed;
+    private static volatile bool s_installed;
+    private static readonly Lock s_installGate = new();
 
     /// <summary>Routed calls; for tests.</summary>
     internal static int Routed;
@@ -231,8 +232,13 @@ internal static class ZIndexRoute
     internal static void EnsureInstalled()
     {
         if (s_installed) return;
-        s_installed = true;
-        ViewHandler.ViewCommandMapper.AppendToMapping<IView, IViewHandler>(nameof(IView.ZIndex), static (_, view, _) => Route(view));
+        // As Inclusion.EnsureInstalled: the mapper is process-wide; another thread waits for the install.
+        lock (s_installGate)
+        {
+            if (s_installed) return;
+            ViewHandler.ViewCommandMapper.AppendToMapping<IView, IViewHandler>(nameof(IView.ZIndex), static (_, view, _) => Route(view));
+            s_installed = true;
+        }
     }
 
     internal static void Route(IView view)

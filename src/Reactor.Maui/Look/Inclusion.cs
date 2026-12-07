@@ -134,7 +134,8 @@ internal static class Inclusion
     // Per UI thread (the seam only runs there); tests on parallel threads get their own.
     [ThreadStatic] private static Dictionary<InclusionKind, InclusionFlags>? t_kinds;
     private static Dictionary<InclusionKind, InclusionFlags> Kinds => t_kinds ??= [];
-    private static bool s_installed;
+    private static volatile bool s_installed;
+    private static readonly Lock s_installGate = new();
 
     [ThreadStatic] private static IInclusionPort? t_port;
 
@@ -152,8 +153,14 @@ internal static class Inclusion
     internal static void EnsureInstalled()
     {
         if (s_installed) return;
-        s_installed = true;
-        Install(Mappers());
+        // MAUI's mappers are process-wide dictionaries: a root rendering on another thread (parallel tests, a window on
+        // its own thread) waits here until the wraps are in, rather than reading a mapper while it is modified.
+        lock (s_installGate)
+        {
+            if (s_installed) return;
+            Install(Mappers());
+            s_installed = true;
+        }
     }
 
     /// <summary>
