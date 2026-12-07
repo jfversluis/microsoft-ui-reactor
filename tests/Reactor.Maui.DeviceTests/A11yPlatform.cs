@@ -630,10 +630,13 @@ public static class A11yPlatform
         // A real mouse drag from the presented centre (spec 908 WI1): MAUI's Windows pan and swipe recognizers read pointer
         // input, so the same path a user's drag takes.
         if (Outer(view) is not Microsoft.UI.Xaml.FrameworkElement v) return "no native";
+        // The drag is physical (dx, dy on screen): both ends are window points mapped into the element's own space (a
+        // rotated element's local axes aren't the screen's), where WinInput takes them; a linear map keeps it straight.
         var p = Presented(view).Center;
-        var origin = v.TransformToVisual(null).TransformPoint(default);
-        var from = new Point(p.X - origin.X, p.Y - origin.Y);
-        await WinInput.Drag(v, from, new Point(from.X + dx, from.Y + dy), steps, stepMs);
+        var toLocal = v.TransformToVisual(null).Inverse;
+        var from = toLocal.TransformPoint(new global::Windows.Foundation.Point(p.X, p.Y));
+        var to = toLocal.TransformPoint(new global::Windows.Foundation.Point(p.X + dx, p.Y + dy));
+        await WinInput.Drag(v, new Point(from.X, from.Y), new Point(to.X, to.Y), steps, stepMs);
         return "windows SendInput drag";
 #else
         await Task.CompletedTask;

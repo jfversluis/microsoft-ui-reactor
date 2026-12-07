@@ -613,4 +613,65 @@ public class ShellFlyoutPresentationTests
         Assert.Empty(reports);
         Assert.True(shell.FlyoutIsPresented);
     }
+
+    /// <summary>
+    /// Spec 908 WSF1 (W35): MAUI's Windows handler maps leaving Locked onto the native pane at once (closing it) and reports
+    /// the closed pane a frame later, from the pane's Closing event, outside Reactor's write. That report is the platform's:
+    /// nothing is reported and the declared open flyout is applied again. The user's own close later is input.
+    /// </summary>
+    [Theory]
+    [InlineData("controls")]
+    [InlineData("direct")]
+    public void WindowsLatePaneReport_AfterLeavingLocked_IsNotReported_AndTheDeclarationReturns(string registry)
+    {
+        var lab = Mount(registry, FlyoutBehavior.Locked, presented: true);
+        var shell = lab.Shell;
+        // The native pane follows the behavior as MAUI's Windows mapper writes it: open under Locked, closed leaving it.
+        bool? native = true;
+        shell.PaneOpen = () => native;
+        shell.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == MauiShell.FlyoutBehaviorProperty.PropertyName) native = shell.FlyoutBehavior == FlyoutBehavior.Locked;
+        };
+        lab.Appear(android: false);
+
+        lab.Behavior(FlyoutBehavior.Flyout);
+        Assert.Equal(false, shell.PendingPaneEcho);
+
+        // The pane's Closing event, a frame later: MAUI writes the closed pane.
+        ((IElementController)shell).SetValueFromRenderer(MauiShell.FlyoutIsPresentedProperty, false);
+        lab.Host.Scheduler.Drain();
+        Assert.Empty(lab.Reports);
+        Assert.True(shell.FlyoutIsPresented);
+        Assert.Null(shell.PendingPaneEcho);
+
+        // Positive control: the user's close afterwards is reported.
+        ((IElementController)shell).SetValueFromRenderer(MauiShell.FlyoutIsPresentedProperty, false);
+        lab.Host.Scheduler.Drain();
+        Assert.Equal([false], lab.Reports);
+    }
+
+    /// <summary>WSF1: a pane transition that completes without MAUI's report ends the record, so a later user close is input.</summary>
+    [Theory]
+    [InlineData("controls")]
+    [InlineData("direct")]
+    public void WindowsPaneRecord_EndsWithThePanesTransition(string registry)
+    {
+        var lab = Mount(registry, FlyoutBehavior.Locked, presented: true);
+        var shell = lab.Shell;
+        bool? native = true;
+        shell.PaneOpen = () => native;
+        shell.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == MauiShell.FlyoutBehaviorProperty.PropertyName) native = shell.FlyoutBehavior == FlyoutBehavior.Locked;
+        };
+        lab.Appear(android: false);
+        lab.Behavior(FlyoutBehavior.Flyout);
+        Assert.Equal(false, shell.PendingPaneEcho);
+
+        shell.PaneSettled();
+        ((IElementController)shell).SetValueFromRenderer(MauiShell.FlyoutIsPresentedProperty, false);
+        lab.Host.Scheduler.Drain();
+        Assert.Equal([false], lab.Reports);
+    }
 }

@@ -36,8 +36,10 @@ internal static class InputInFlight
     [ThreadStatic] internal static Func<ReactorCollectionView, string[]?>? SelectionOverride;
 
     /// <summary>
-    /// WSel2: the native list's selection by key, if it differs from the one MAUI holds (the platform changed it and
-    /// hasn't reported it yet: MAUI 11's Windows list forwards a native selection a turn later, W23.8), else null.
+    /// WSel2: the native list's selection by key, if the native list changed it since MAUI last reported and it differs
+    /// from the one MAUI holds (the platform changed it and hasn't reported it yet: MAUI 11's Windows list forwards a native
+    /// selection a turn later, W23.8), else null. A native list that hasn't yet taken MAUI's own selection (a list written
+    /// before it loaded: MAUI applies the selection once it has, W34.1) raised no change, so it holds no input.
     /// </summary>
     public static string[]? Selection(ReactorCollectionView view)
     {
@@ -46,7 +48,7 @@ internal static class InputInFlight
         else
         {
 #if WINDOWS
-            native = NativeSelection(view);
+            native = view.NativeChangedUnreported ? NativeSelection(view) : null;
 #else
             native = null;
 #endif
@@ -59,6 +61,20 @@ internal static class InputInFlight
     }
 
 #if WINDOWS
+    /// <summary>WSel2: marks the list's native selection changes, until MAUI's next SelectionChanged reports.</summary>
+    public static void ObserveNativeSelection(ReactorCollectionView view)
+    {
+        switch (view.Handler?.PlatformView)
+        {
+            case Microsoft.UI.Xaml.Controls.ItemsView list:
+                list.SelectionChanged += (_, _) => view.NativeChangedUnreported = true;
+                break;
+            case Microsoft.UI.Xaml.Controls.ListViewBase list:
+                list.SelectionChanged += (_, _) => view.NativeChangedUnreported = true;
+                break;
+        }
+    }
+
     private static string[]? NativeSelection(ReactorCollectionView view)
     {
         if (view.IsGrouped || view.SelectionMode == SelectionMode.None) return null;

@@ -472,6 +472,16 @@ public static partial class Fixtures
 
     // ── SwipeView ────────────────────────────────────────────────────────────
 
+    /// <summary>
+    /// Opens a side. MAUI's Windows SwipeView can't open programmatically (its Open maps to nothing: WinUI's SwipeControl
+    /// has no open API, W33.1), so on Windows a real touch swipe opens the Reveal side (W33.2); elsewhere the ref's Open.
+    /// </summary>
+    private static async Task OpenSwipe(MauiSwipeView view, OpenSwipeItem side)
+    {
+        if (OperatingSystem.IsWindows()) await ItemsPlatform.Swipe(view, side == OpenSwipeItem.RightItems ? -160 : 160);
+        else view.Open(side, animated: false);
+    }
+
     private static async Task SwipeOpenClose(FixtureContext c, ElementHandlerRegistry registry)
     {
         var swipe = TypedElementRef.Create<MauiSwipeView>();
@@ -486,7 +496,7 @@ public static partial class Fixtures
         var view = swipe.Current!;
         Close(0, ItemsPlatform.ContentOffsetX(view), "closed at first");
 
-        view.Open(OpenSwipeItem.RightItems, animated: false);
+        await OpenSwipe(view, OpenSwipeItem.RightItems);
         await c.WaitFor(() => ItemsPlatform.ContentOffsetX(view) < -20, "the right items to open");
         await c.Settle(300);
         var open = ItemsPlatform.ContentOffsetX(view);
@@ -497,7 +507,7 @@ public static partial class Fixtures
 
         view.Close(animated: false);
         await c.WaitFor(() => Math.Abs(ItemsPlatform.ContentOffsetX(view)) < 1, "it to close");
-        view.Open(OpenSwipeItem.LeftItems, animated: false);
+        await OpenSwipe(view, OpenSwipeItem.LeftItems);
         await c.WaitFor(() => ItemsPlatform.ContentOffsetX(view) > 20, "the left items to open");
         Note($"right open offset {open:0.#}, left open offset {ItemsPlatform.ContentOffsetX(view):0.#}");
         view.Close(animated: false);
@@ -532,7 +542,7 @@ public static partial class Fixtures
         var view = swipe.Current!;
         var item = (SwipeItemView)view.RightItems[0];
 
-        view.Open(OpenSwipeItem.RightItems, animated: false);
+        await OpenSwipe(view, OpenSwipeItem.RightItems);
         await c.WaitFor(() => ItemsPlatform.ContentOffsetX(view) < -20, "the right items to open");
         IView? content = null;
         await c.WaitFor(() => (content = Descendant(item, "archive-content")) is { Handler.PlatformView: not null } && Platform.Size(content).Width > 0 && Platform.Size(content).Height > 0,
@@ -557,6 +567,8 @@ public static partial class Fixtures
 
     private static async Task SwipeThreshold(FixtureContext c, ElementHandlerRegistry registry)
     {
+        if (OperatingSystem.IsWindows())
+            throw new SkipException("MAUI's Windows SwipeView leaves the threshold to WinUI's SwipeControl, which opens a Reveal side at any distance and executes at its own (W33.2-3)");
         var swipe = TypedElementRef.Create<MauiSwipeView>();
         var calls = new List<string>();
         SwipeViewElement Swipe(string generation, bool contentItem) => SwipeView(Label("row").AutomationId("row").Height(80).BackgroundColor(Colors.LightGray)) with

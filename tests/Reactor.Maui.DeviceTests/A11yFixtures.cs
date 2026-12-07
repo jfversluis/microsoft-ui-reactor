@@ -1263,7 +1263,11 @@ public static partial class Fixtures
                 Check(right.Contains("sw:Right") && left.Contains("sw:Left"), $"{dir}: swipes report their physical directions{(apple ? " (dispatch only)" : "")}");
                 var rotated = await Drag("rt", 200, 0);
                 log.Add($"{dir}: rotated 90°, right 200 → [{string.Join(", ", rotated)}]");
-                Check(rotated.Contains(apple ? "rt:Down" : "rt:Right"), $"{dir}: a rotated view's swipe ({(apple ? "Apple rotates it" : "Android doesn't")}): [{string.Join(", ", rotated)}]");
+                if (OperatingSystem.IsWindows())
+                    // Windows' direction for a rotated view is recorded (spec 908); the swipe must reach the rotated view.
+                    Check(rotated.Any(e => e.StartsWith("rt:", StringComparison.Ordinal)), $"{dir}: a rotated view's swipe reaches it: [{string.Join(", ", rotated)}]");
+                else
+                    Check(rotated.Contains(apple ? "rt:Down" : "rt:Right"), $"{dir}: a rotated view's swipe ({(apple ? "Apple rotates it" : "Android doesn't")}): [{string.Join(", ", rotated)}]");
                 if (A11yPlatform.HostGestures)
                 {
                     // Real touches from the host (XCUITest): recognition, direction and translation, not just dispatch.

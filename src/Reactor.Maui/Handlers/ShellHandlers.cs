@@ -62,6 +62,29 @@ internal static class ShellNatives
         return false;
 #endif
     }
+
+    /// <summary>Whether the native pane is open: WinUI's <c>NavigationView.IsPaneOpen</c>; null elsewhere.</summary>
+    public static bool? PaneOpen(Shell shell)
+    {
+#if WINDOWS
+        return shell.Handler?.PlatformView is Microsoft.UI.Xaml.Controls.NavigationView nav ? nav.IsPaneOpen : null;
+#else
+        return null;
+#endif
+    }
+
+    /// <summary>Runs <paramref name="settled"/> when a native pane transition completes (WinUI's PaneOpened, PaneClosed).</summary>
+    public static void ObservePaneSettled(Shell shell, Action settled)
+    {
+#if WINDOWS
+        if (shell.Handler?.PlatformView is not Microsoft.UI.Xaml.Controls.NavigationView nav) return;
+        nav.PaneOpened += (_, _) => settled();
+        nav.PaneClosed += (_, _) => settled();
+#else
+        _ = shell;
+        _ = settled;
+#endif
+    }
 }
 
 /// <summary>
@@ -100,6 +123,29 @@ internal sealed class ReactorShell : Shell, IFlyoutBehaviorObserver
 
     /// <summary>Whether the platform shows the flyout drawer (Android's <c>DrawerLayout</c>); tests replace it.</summary>
     internal Func<bool> DrawerShows { get; set; } = static () => false;
+
+    /// <summary>The native pane's open state (WinUI's <c>IsPaneOpen</c>), null where there is none; tests replace it.</summary>
+    internal Func<bool?> PaneOpen { get; set; } = static () => null;
+
+    // Spec 908 WSF1 (W35): on Windows MAUI maps a behavior change straight onto the native pane (leaving Locked closes it),
+    // and reports the pane's new state a frame later, from the pane's own Closing or Opening event, outside Reactor's
+    // write. A projection that moved the native pane away from the presentation records what MAUI will report; that one
+    // report is the platform's, and the declaration is applied again after it. The record ends with the pane's transition.
+    private bool? _paneEcho;
+
+    /// <summary>The presentation MAUI is expected to report for a pane change Reactor's projection caused; for tests.</summary>
+    internal bool? PendingPaneEcho => _paneEcho;
+
+    /// <summary>Whether a presentation change is the expected pane echo; any change consumes the record.</summary>
+    internal bool TakePaneEcho(bool presented)
+    {
+        var echo = _paneEcho == presented;
+        _paneEcho = null;
+        return echo;
+    }
+
+    /// <summary>The native pane's transition completed: a record not consumed by then has no report coming.</summary>
+    internal void PaneSettled() => _paneEcho = null;
 
     private int _projecting;
     private bool _rendering;
@@ -145,6 +191,7 @@ internal sealed class ReactorShell : Shell, IFlyoutBehaviorObserver
     /// </summary>
     internal void Project(Action work)
     {
+        var paneBefore = PaneOpen();
         _projecting++;
         try
         {
@@ -153,6 +200,7 @@ internal sealed class ReactorShell : Shell, IFlyoutBehaviorObserver
         finally
         {
             _projecting--;
+            if (paneBefore is { } before && PaneOpen() is { } after && after != before && after != FlyoutIsPresented) _paneEcho = after;
         }
     }
 
@@ -512,9 +560,18 @@ internal sealed class ShellHandler : Reactor.Hosting.IElementHandler<ShellElemen
         shell.Suppress = work => context.WriteSuppressed(shell, work);
         shell.Defer = work => context.PostReport(work);
         shell.DrawerShows = () => ShellNatives.DrawerShows(shell);
+        shell.PaneOpen = () => ShellNatives.PaneOpen(shell);
+        if (shell.Handler is not null) ShellNatives.ObservePaneSettled(shell, shell.PaneSettled);
+        shell.HandlerChanged += (_, _) => ShellNatives.ObservePaneSettled(shell, shell.PaneSettled);
         shell.PropertyChanged += (_, e) =>
         {
             if (e.PropertyName != Shell.FlyoutIsPresentedProperty.PropertyName || context.IsEchoing(shell)) return;
+            // WSF1: the pane state MAUI reports for Reactor's own behavior write isn't the user's; the declaration applies again.
+            if (shell.TakePaneEcho(shell.FlyoutIsPresented))
+            {
+                shell.Defer(shell.Present);
+                return;
+            }
             // MAUI's own presentation under Locked and Disabled is neither reported nor restored.
             if (shell.PresentationIsPlatforms || context.Live is not { } live) return;
             live.OnFlyoutIsPresentedChanged?.Invoke(shell.FlyoutIsPresented);

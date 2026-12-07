@@ -413,6 +413,18 @@ internal sealed class ReactorCollectionView : MauiCollectionView
     public ItemsHost Host = null!;
     public SlotRoot HeaderSlot = null!, FooterSlot = null!, EmptySlot = null!;
     public NativeSelectionVerifier Verifier = null!;
+
+    /// <summary>WSel2: the native list changed its selection since MAUI last reported one (Windows).</summary>
+    internal bool NativeChangedUnreported;
+
+#if WINDOWS
+    protected override void OnHandlerChanged()
+    {
+        base.OnHandlerChanged();
+        NativeChangedUnreported = false;
+        InputInFlight.ObserveNativeSelection(this);
+    }
+#endif
 }
 
 internal sealed class CollectionViewHandler : ViewHandler<CollectionViewElement, ReactorCollectionView>
@@ -433,6 +445,7 @@ internal sealed class CollectionViewHandler : ViewHandler<CollectionViewElement,
 
         view.SelectionChanged += (_, e) =>
         {
+            view.NativeChangedUnreported = false;
             if (context.IsEchoing(view)) return;
             // Captured from the notification's arguments, never read back later (spec 904 §3.4). User
             // input makes any pending native correction stale.

@@ -450,6 +450,8 @@ public static partial class Fixtures
 
     private static async Task TwoStacksShareModals(FixtureContext c)
     {
+        if (OperatingSystem.IsWindows())
+            throw new SkipException("MAUI's Windows modal takes the window's content (W29): a tab beneath it never loads, so the second stack can't reconcile under the first stack's modal");
         var dismissals = new List<int>();
         c.Show(Component<TwoStacks, Action<int>>(dismissals.Add));
         var tabs = await LoadedPage<TabbedPage>(c);
@@ -496,7 +498,10 @@ public static partial class Fixtures
     {
         Action<BuriedState>? set = null;
         c.Show(Component<BuriedApp, Action<Action<BuriedState>>>(s => set = s));
-        await LoadedPage<TabbedPage>(c);
+        // On Windows a modal shown at mount takes the window's content (W29), so the tabs beneath it never load: they are
+        // the window's page with a handler.
+        if (OperatingSystem.IsWindows()) await c.WaitFor(() => c.Window.Page is TabbedPage { Handler: not null }, "the TabbedPage to be the window's page");
+        else await LoadedPage<TabbedPage>(c);
         var modals = c.Window.Navigation;
         await c.WaitFor(() => modals.ModalStack.Count == 1, "the first stack's modal");
         await c.Settle();

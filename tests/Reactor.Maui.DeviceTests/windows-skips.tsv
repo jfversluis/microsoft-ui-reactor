@@ -71,3 +71,6 @@ CarouselView_RefScrollTo [direct]	deferred-4g-3	deferred to 4g-3
 CarouselView_Loop [direct]	deferred-4g-3	deferred to 4g-3
 CarouselView_Fling [direct]	deferred-4g-3	deferred to 4g-3
 CarouselView_Geometry [direct]	deferred-4g-3	deferred to 4g-3
+SwipeView_Threshold [controls]	not-applicable	MAUI's Windows SwipeView leaves the threshold to WinUI's SwipeControl
+SwipeView_Threshold [direct]	not-applicable	MAUI's Windows SwipeView leaves the threshold to WinUI's SwipeControl
+NavigationStack_TwoStacks_ShareTheWindowsModalStack	not-applicable	MAUI's Windows modal takes the window's content (W29)
