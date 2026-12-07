@@ -251,7 +251,12 @@ public static partial class Fixtures
                 log.Add($"{clock.ElapsedMilliseconds}ms restore at {why}: b {WinSectionPending(b)}");
                 shell.CurrentItem.CurrentItem = a;
             }
-            void OnLoaded(object? s, EventArgs e) { log.Add($"{clock.ElapsedMilliseconds}ms b Loaded"); if (signal == "loaded") Restore("b's page Loaded"); }
+            void OnLoaded(object? s, EventArgs e)
+            {
+                log.Add($"{clock.ElapsedMilliseconds}ms b Loaded: b {WinSectionPending(b)}");
+                if (signal == "loaded") Restore("b's page Loaded");
+                if (signal == "loaded+turn") c.Window.Dispatcher.Dispatch(() => Restore("the turn after b's page Loaded"));
+            }
             void OnAppearing(object? s, EventArgs e) { log.Add($"{clock.ElapsedMilliseconds}ms b Appearing"); if (signal == "appearing") Restore("b's page Appearing"); }
             void OnNavigatedTo(object? s, NavigatedToEventArgs e) { log.Add($"{clock.ElapsedMilliseconds}ms b NavigatedTo"); if (signal == "navigatedto") Restore("b's page NavigatedTo"); }
             void OnNavigated(object? s, ShellNavigatedEventArgs e) { log.Add($"{clock.ElapsedMilliseconds}ms Shell.Navigated {e.Source}"); if (signal == "shellnavigated") Restore("Shell.Navigated"); }
@@ -286,6 +291,7 @@ public static partial class Fixtures
         await Case("W31.4", "loaded");
         await Case("W31.5", "navigatedto");
         await Case("W31.6", "shellnavigated");
+        await Case("W31.7", "loaded+turn");
         Check(true, "logged");
     }
 

@@ -917,6 +917,8 @@ public static partial class Fixtures
 #elif ANDROID
         var config = Android.App.Application.Context.Resources!.Configuration!;
         return $"culture {culture}; locale {config.Locales.Get(0)}; configuration layout {(Convert.ToInt32(config.LayoutDirection) == 1 ? "RTL" : "LTR")}; MAUI RequestedLayoutDirection {AppInfo.Current.RequestedLayoutDirection}";
+#elif WINDOWS
+        return $"culture {culture}; WinUI language {Microsoft.Windows.Globalization.ApplicationLanguages.PrimaryLanguageOverride}; MAUI RequestedLayoutDirection {AppInfo.Current.RequestedLayoutDirection}";
 #else
         return culture;
 #endif

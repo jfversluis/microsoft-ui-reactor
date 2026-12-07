@@ -31,7 +31,8 @@ function Get-RunVerdict {
         [string]$ProcessExit,
         [int]$Crashes,
         [hashtable]$Inventory = @{},
-        [string[]]$AcceptedSkipClasses = @('not-applicable', 'deferred-4g-2', 'deferred-4g-3'),
+        # locale-pass: run by the job's gated right-to-left pass (run.ps1 -AppLocale ar), not by the main one.
+        [string[]]$AcceptedSkipClasses = @('not-applicable', 'deferred-4g-2', 'deferred-4g-3', 'locale-pass'),
         [switch]$Gate
     )
     $gateProblems = [System.Collections.Generic.List[string]]::new()

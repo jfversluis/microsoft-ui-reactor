@@ -37,6 +37,10 @@ param(
     # Without it (characterization, a filtered dispatch) those checks are warnings.
     [switch]$Gate,
     [string]$SkipInventory = (Join-Path $PSScriptRoot 'windows-skips.tsv'),
+    # The report's name: artifacts/device-tests/<Name>.tap and its segments' files (a second pass beside the main one).
+    [string]$Name = 'windows',
+    # The app's language for the run (spec 908: Flow_Locale's right-to-left pass), e.g. ar; REACTOR_APP_LOCALE.
+    [string]$AppLocale = $env:REACTOR_APP_LOCALE,
     # Internal: the scheduled task's half, which only launches the app and waits for it.
     [string]$LaunchOnly
 )
@@ -59,6 +63,7 @@ if ($LaunchOnly) {
     $env:REACTOR_DEVICE_TEST_TAP_FILE = $state.TapStream
     $env:REACTOR_DEVICE_TEST_FROM = "$($state.From)"
     $env:REACTOR_DEVICE_TEST_CURRENT_FILE = $state.Current
+    if ($state.AppLocale) { $env:REACTOR_APP_LOCALE = $state.AppLocale }
     $p = Start-Process -FilePath $state.App -PassThru -RedirectStandardOutput $state.Log -RedirectStandardError $state.ErrorLog
     # Holding the handle keeps the exit code readable after the process ends.
     $null = $p.Handle
@@ -94,18 +99,18 @@ if (-not $NoBuild) {
 $app = Find-App
 if (-not $app) { throw "No Reactor.Maui.DeviceTests.exe under bin\$Configuration\$tfm; build first." }
 
-$tap = Join-Path $out 'windows.tap'
-Remove-Item (Join-Path $out 'windows*') -Force -ErrorAction SilentlyContinue
+$tap = Join-Path $out "$Name.tap"
+Remove-Item (Join-Path $out "$Name.*") -Force -ErrorAction SilentlyContinue
 
 # Launches the app once, from fixture $From on, and waits for it; returns its exit code ('timeout' or 'none').
 function Invoke-Segment([int]$From, [int]$Segment, [int]$Seconds) {
     $state = [ordered]@{
-        App = $app; Filter = $Filter; From = $From; TimeoutSeconds = $Seconds; StallSeconds = $StallSeconds
-        TapStream = (Join-Path $out "windows.$Segment.stream.tap"); Current = (Join-Path $out "windows.$Segment.current")
-        Log = (Join-Path $out "windows.$Segment.log"); ErrorLog = (Join-Path $out "windows.$Segment.stderr.log")
-        Exit = (Join-Path $out "windows.$Segment.exit"); Pid = (Join-Path $out "windows.$Segment.pid")
+        App = $app; Filter = $Filter; From = $From; TimeoutSeconds = $Seconds; StallSeconds = $StallSeconds; AppLocale = $AppLocale
+        TapStream = (Join-Path $out "$Name.$Segment.stream.tap"); Current = (Join-Path $out "$Name.$Segment.current")
+        Log = (Join-Path $out "$Name.$Segment.log"); ErrorLog = (Join-Path $out "$Name.$Segment.stderr.log")
+        Exit = (Join-Path $out "$Name.$Segment.exit"); Pid = (Join-Path $out "$Name.$Segment.pid")
     }
-    $statePath = Join-Path $out "windows.$Segment.launch.json"
+    $statePath = Join-Path $out "$Name.$Segment.launch.json"
     $state | ConvertTo-Json | Set-Content -Path $statePath
     if ((Get-Process -Id $PID).SessionId -ne 0) {
         & $PSCommandPath -LaunchOnly $statePath
@@ -149,8 +154,8 @@ while ($true) {
     if ($remaining -le 30) { $exit = 'timeout'; break }
     $exit = Invoke-Segment -From $from -Segment $segment -Seconds $remaining
     # The console log has the fixtures' notes too; the streamed file only the runner's lines, but survives a lost console.
-    $stream = Join-Path $out "windows.$segment.stream.tap"
-    $console = Join-Path $out "windows.$segment.log"
+    $stream = Join-Path $out "$Name.$segment.stream.tap"
+    $console = Join-Path $out "$Name.$segment.log"
     $results = { param($f) @(Get-Content $f -ErrorAction SilentlyContinue | Where-Object { $_ -match '^(not )?ok \d+' }).Count }
     $source = if ((Test-Path $console) -and (& $results $console) -ge (& $results $stream)) { $console } else { $stream }
     $lines = @(Get-Content $source -ErrorAction SilentlyContinue)
@@ -167,7 +172,7 @@ while ($true) {
         $markerExit = ($markers[-1] -replace '^.*exit=', '').Trim()
         break
     }
-    $current = Join-Path $out "windows.$segment.current"
+    $current = Join-Path $out "$Name.$segment.current"
     if ($exit -eq 'timeout' -or -not (Test-Path $current)) { break }
     $number, $name = (Get-Content $current -Raw).Trim() -split "`t", 2
     $merged.Add("not ok $number - $name")
@@ -191,7 +196,7 @@ $skipped = @($merged | Where-Object { $_ -match '^ok \d+ .*# SKIP' }).Count
 $failed = @($merged | Where-Object { $_ -match '^not ok \d+' }).Count
 # The skip inventory of this run, for the report (spec 908 WR2).
 $merged | Where-Object { $_ -match '^ok (\d+) - (.+?) # SKIP (.*)$' } | ForEach-Object { "$($Matches[1])`t$($Matches[2])`t$($Matches[3])" } |
-    Set-Content -Path (Join-Path $out 'windows.skips.tsv')
+    Set-Content -Path (Join-Path $out "$Name.skips.tsv")
 $merged.Add("# passed $passed, skipped $skipped, failed $failed, crashes and hangs $crashes")
 foreach ($w in $verdict.Warnings) { $merged.Add("# warning: $w") }
 foreach ($p in $verdict.Problems) { $merged.Add("# problem: $p") }

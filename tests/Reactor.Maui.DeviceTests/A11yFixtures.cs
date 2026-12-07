@@ -544,7 +544,7 @@ public static partial class Fixtures
     {
         var page = c.Window.Page;
         if (A11yLocaleIsRtl() is not true)
-            throw new SkipException($"the app's locale isn't right to left ({A11yLocale()}); run with REACTOR_APP_LOCALE=ar");
+            throw new SkipException($"the app's locale isn't right to left ({A11yLocale()}); run with REACTOR_APP_LOCALE=ar{(OperatingSystem.IsWindows() ? " (Windows: the gate's locale pass)" : "")}");
         var log = new List<string>();
         try
         {
@@ -579,6 +579,8 @@ public static partial class Fixtures
         return UIKit.UIApplication.SharedApplication.UserInterfaceLayoutDirection == UIKit.UIUserInterfaceLayoutDirection.RightToLeft;
 #elif ANDROID
         return Android.App.Application.Context.Resources?.Configuration?.LayoutDirection == Android.Views.LayoutDirection.Rtl;
+#elif WINDOWS
+        return AppInfo.Current.RequestedLayoutDirection == Microsoft.Maui.ApplicationModel.LayoutDirection.RightToLeft;
 #else
         return null;
 #endif

@@ -1,7 +1,8 @@
 # Spec 908 WR2: the skips a Windows gate run accepts, one per line: fixture name, class, and a substring of the reason
 # the fixture must give. Classes: not-applicable (the feature or premise doesn't exist on Windows), deferred-4g-2,
-# deferred-4g-3 (a product port the split assigns later), pending-4g-1 (a Windows instrument, driver or premise 4g-1
-# owes; a gate run refuses these, so the 4g-1 gate can't pass while one is left). Any other skip fails a gate run.
+# deferred-4g-3 (a product port the split assigns later), locale-pass (run instead by the job's gated right-to-left
+# pass, run.ps1 -AppLocale ar), pending-4g-1 (a Windows instrument, driver or premise 4g-1 owes; a gate run refuses
+# these, so the 4g-1 gate can't pass while one is left). Any other skip fails a gate run.
 Dialogs_AForeignAlertTitledTheSame_IsNotTakenForTheQueuesOwn	not-applicable	WinUI shows one ContentDialog at a time
 SystemBack_HandlerRunsBeforeTheNavigationHost	deferred-4g-2	Windows' title-bar back reaches UseSystemBackButton in 4g-2
 SystemBack_AtTheRoot_AHandlerKeepsTheApp_AndWithoutOneTheDefaultRuns	deferred-4g-2	Windows' title-bar back reaches UseSystemBackButton in 4g-2
@@ -62,8 +63,8 @@ Desktop_TabOrder_Apple	not-applicable	Mac Catalyst (the iPad
 Desktop_TabOrder_iPad	not-applicable	the iPad
 Desktop_TabOrder_Android	not-applicable	Android's keyboard order
 Interaction_DragDrop_WindowObserver	not-applicable	Apple's window observer only
-Flow_Locale [controls]	pending-4g-1	isn't right to left
-Flow_Locale [direct]	pending-4g-1	isn't right to left
+Flow_Locale [controls]	locale-pass	isn't right to left
+Flow_Locale [direct]	locale-pass	isn't right to left
 Geometry_Modifiers [controls]	pending-4g-1	no pixel capture on this platform
 Geometry_Modifiers [direct]	pending-4g-1	no pixel capture on this platform
 ZIndex_Bridged	pending-4g-1	no pixel capture on this platform
