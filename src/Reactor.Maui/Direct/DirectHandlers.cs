@@ -148,7 +148,7 @@ public static class DirectHandlers
         {
             view.OnTextChanged = text =>
             {
-                if (context.IsEchoing(view)) return;
+                if (context.IsEchoing(view) || Handlers.CoercedEcho.IsEcho(view, text, view.MaxLength)) return;
                 context.Live?.OnTextChanged?.Invoke(text);
                 context.RestoreAfterEvent();
             };
@@ -170,6 +170,7 @@ public static class DirectHandlers
                     }
                     if (view.Text == next.Text) return false;
                     context.WriteSuppressed(view, () => view.SetText(next.Text));
+                    Handlers.CoercedEcho.Wrote(view, next.Text, view.MaxLength);
                     return true;
                 },
                 writeSelection: view.SetSelection,
