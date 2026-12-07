@@ -73,7 +73,7 @@ public static partial class Fixtures
     private static W.FrameworkElement Native(IView view) =>
         view.Handler?.PlatformView as W.FrameworkElement ?? throw new CheckFailedException($"{view.GetType().Name} has no WinUI element");
 
-    private static string Brush(W.Media.Brush? brush) => brush switch
+    private static string WinBrush(W.Media.Brush? brush) => brush switch
     {
         null => "null",
         W.Media.SolidColorBrush s => $"#{s.Color.A:X2}{s.Color.R:X2}{s.Color.G:X2}{s.Color.B:X2}",
@@ -562,7 +562,7 @@ public static partial class Fixtures
         c.ShowNative(new VerticalStackLayout { Children = { bar } });
         await c.WaitFor(() => bar.Handler?.PlatformView is W.FrameworkElement { IsLoaded: true }, "the bar to load");
         var native = (WC.ProgressBar)Native(bar);
-        string Read() => $"Foreground {Brush(native.Foreground)} (local {(native.ReadLocalValue(WC.Control.ForegroundProperty) == W.DependencyProperty.UnsetValue ? "unset" : "set")})";
+        string Read() => $"Foreground {WinBrush(native.Foreground)} (local {(native.ReadLocalValue(WC.Control.ForegroundProperty) == W.DependencyProperty.UnsetValue ? "unset" : "set")})";
         var initial = Read();
         WNote("W10.1", $"default: {initial}");
         bar.ProgressColor = MColors.Red;
@@ -574,10 +574,10 @@ public static partial class Fixtures
         WNote("W10.3", $"ProgressColor null: {Read()}; equals the default {Read() == initial}");
         c.Show((ProgressBar(0.5) with { ProgressColor = MColors.Green }).AutomationId("w10r"));
         var reactor = (WC.ProgressBar)Native(await Loaded<IProgress>(c, "w10r"));
-        WNote("W10.4", $"Reactor ProgressColor green: Foreground {Brush(reactor.Foreground)}");
+        WNote("W10.4", $"Reactor ProgressColor green: Foreground {WinBrush(reactor.Foreground)}");
         c.Render(ProgressBar(0.5).AutomationId("w10r"));
         await c.Drain();
-        WNote("W10.5", $"Reactor ProgressColor removed: Foreground {Brush(reactor.Foreground)} (local {(reactor.ReadLocalValue(WC.Control.ForegroundProperty) == W.DependencyProperty.UnsetValue ? "unset" : "set")})");
+        WNote("W10.5", $"Reactor ProgressColor removed: Foreground {WinBrush(reactor.Foreground)} (local {(reactor.ReadLocalValue(WC.Control.ForegroundProperty) == W.DependencyProperty.UnsetValue ? "unset" : "set")})");
         Check(red != initial, "the readback sees the red (positive control)");
     }
 
