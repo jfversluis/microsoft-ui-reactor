@@ -1122,13 +1122,15 @@ every zero oracle has a positive control in the same test). The OW rows are comm
     on the base worktree.
 
 16. **`ComponentType` is a plain property, not a bindable one** (found by the shipping gate's NativeAOT XAML consumer).
-    XamlC assigns a bindable property with `SetValue(ComponentTypeProperty, typeof(T))`, which carries no
-    trimming annotation, so NativeAOT dropped the XAML-named component's constructor (`MissingMethodException:
-    No parameterless constructor defined for type 'ShipApp.Greeter'`, iPhone). As a plain property (WinUI's shape), XamlC
-    calls the annotated setter and the trimmer keeps the constructor. `Props` stays bindable. Two suppressions, each with
-    its reason: IL2111 in `ReactorView`'s static constructor (`BindableProperty.Create`'s declaring-type annotation marks
-    the public properties; `ComponentType` isn't bindable, so MAUI never sets it by reflection) and IL2072 in
-    `Mount(Component)` (the element carries a factory; the engine never constructs the type).
+    XamlC assigns a bindable property with `SetValue(ComponentTypeProperty, typeof(T))`, which carries no trimming
+    annotation, so NativeAOT dropped the XAML-named component's constructor (`MissingMethodException: No parameterless
+    constructor defined for type 'ShipApp.Greeter'`, iPhone). As a plain property (WinUI's shape), XamlC calls the
+    annotated setter and the trimmer keeps the constructor. `Props` stays bindable. Three suppressions, each with its
+    reason: IL2078 on the getter (only the annotated setter writes the field, which is unannotated because a base type's
+    type-level annotation reflects on fields: an annotated field draws IL2114); IL2111 in `ReactorView`'s static
+    constructor (`BindableProperty.Create`'s declaring-type annotation marks the public properties; `ComponentType` isn't
+    bindable, so MAUI never sets it by reflection); IL2072 in `Mount(Component)` (the element carries a factory; the
+    engine never constructs the type). The trimmed and NativeAOT consumers report 0 IL warnings with them (§3.8.4).
 
 #### 3.8.3 Tests and mutants
 

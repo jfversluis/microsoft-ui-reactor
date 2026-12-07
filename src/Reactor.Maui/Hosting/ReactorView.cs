@@ -91,6 +91,7 @@ public class ReactorView : ContentView
     [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicParameterlessConstructor)]
     public Type? ComponentType
     {
+        [UnconditionalSuppressMessage("Trimming", "IL2078", Justification = "Only the annotated setter writes the field.")]
         get => _componentType;
         set
         {
@@ -100,7 +101,7 @@ public class ReactorView : ContentView
         }
     }
 
-    [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicParameterlessConstructor)]
+    // Unannotated: a base type's type-level annotation reflects on this type's fields (IL2114 on an annotated field).
     private Type? _componentType;
 
     /// <summary>The props the component receives, before its first render and on every change.</summary>
