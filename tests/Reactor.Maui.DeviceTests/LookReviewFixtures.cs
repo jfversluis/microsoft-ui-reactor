@@ -51,6 +51,12 @@ public static partial class Fixtures
             if (DeviceInfo.Platform == DevicePlatform.WinUI) Console.WriteLine($"#   matrix: {what}");
         }
         var stage = new DeviceMatrixStage(c);
+        // B300: on Windows plain MAUI ends the process on C5's nested AbsoluteLayout (MAUI's LayoutPanel.ArrangeOverride
+        // throws for a negative width, an unhandled layout exception: 0xC000027B; the stock candidate, no Reactor). Not run
+        // there, for any candidate.
+        static string? WindowsCrash(string kind, string name) =>
+            OperatingSystem.IsWindows() && kind == "AbsoluteLayout" && name.StartsWith("C5", StringComparison.Ordinal)
+                ? "plain MAUI's Windows layout throws on it (B300)" : null;
         var roots = new List<ReactorRoot>();
         Layout ThroughRegistry(string kind)
         {
@@ -65,8 +71,8 @@ public static partial class Fixtures
         {
             foreach (var kind in LayoutStyleMatrix.Kinds)
             {
-                var stock = await LayoutStyleMatrix.Read(stage, kind, () => LayoutStyleMatrix.Stock(kind), name => Starting($"{kind} stock {name}"));
-                var reactor = await LayoutStyleMatrix.Read(stage, kind, () => ThroughRegistry(kind), name => Starting($"{kind} reactor {name}"));
+                var stock = await LayoutStyleMatrix.Read(stage, kind, () => LayoutStyleMatrix.Stock(kind), name => Starting($"{kind} stock {name}"), WindowsCrash);
+                var reactor = await LayoutStyleMatrix.Read(stage, kind, () => ThroughRegistry(kind), name => Starting($"{kind} reactor {name}"), WindowsCrash);
                 var differs = LayoutStyleMatrix.Mismatches(stock, reactor);
                 Note($"{kind}: {stock.Count} cases, {differs.Count} differ from stock{(differs.Count == 0 ? "" : ": " + string.Join("; ", differs))}");
                 Equal(0, differs.Count, $"{kind}: cases differing from stock");

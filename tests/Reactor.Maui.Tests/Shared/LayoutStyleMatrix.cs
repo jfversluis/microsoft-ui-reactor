@@ -82,7 +82,8 @@ public static class LayoutStyleMatrix
     public sealed record Case(string Name, Func<IStyleMatrixStage, string, Func<Layout>, Task<string>> Run);
 
     /// <summary>Each case's reading for <paramref name="make"/>'s layouts, in case order.</summary>
-    public static async Task<List<(string Case, string Reading)>> Read(IStyleMatrixStage stage, string kind, Func<Layout> make, Action<string>? starting = null)
+    public static async Task<List<(string Case, string Reading)>> Read(IStyleMatrixStage stage, string kind, Func<Layout> make, Action<string>? starting = null,
+        Func<string, string, string?>? notApplicable = null)
     {
         var readings = new List<(string, string)>();
         var original = stage.App.UserAppTheme;
@@ -94,7 +95,9 @@ public static class LayoutStyleMatrix
                 string reading;
                 // The case about to run, for a crash that ends the process mid-matrix (spec 908 B300).
                 starting?.Invoke(test.Name);
-                try { reading = await test.Run(stage, kind, make); }
+                // A case the stage can't run (the same for every candidate, so parity holds): its reason is the reading.
+                if (notApplicable?.Invoke(kind, test.Name) is { } reason) reading = $"n/a: {reason}";
+                else try { reading = await test.Run(stage, kind, make); }
                 catch (Exception ex) { reading = $"threw {ex.GetType().Name}: {ex.Message}"; }
                 readings.Add((test.Name, reading));
                 stage.App.UserAppTheme = AppTheme.Light;

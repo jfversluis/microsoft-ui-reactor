@@ -30,6 +30,7 @@ public static partial class Fixtures
         new("Characterize_Win_W36_SystemToggles", WinSystemToggles, 120, OnDemand: true),
         new("Characterize_Win_W37_Clip", WinClip, 120, OnDemand: true),
         new("Characterize_Win_W38_ListSelectionBeforeLoad", WinListSelectionBeforeLoad, 120, OnDemand: true),
+        new("Characterize_Win_W39_ProgressBarHeight", WinProgressBarHeight, 120, OnDemand: true),
     ];
 
     private sealed record WinGroup(string Name, string[] Items);
@@ -47,6 +48,7 @@ public static partial class Fixtures
     private static Task WinSystemToggles(FixtureContext c) => WinOnly();
     private static Task WinClip(FixtureContext c) => WinOnly();
     private static Task WinListSelectionBeforeLoad(FixtureContext c) => WinOnly();
+    private static Task WinProgressBarHeight(FixtureContext c) => WinOnly();
 #else
     private static string WinTexts(object? platform) => platform is W.DependencyObject root
         ? string.Join(",", WinUITree.Walk(root).OfType<WC.TextBlock>().Select(t => t.Text).Where(t => t.Length > 0).Take(30))
@@ -705,6 +707,39 @@ public static partial class Fixtures
             await c.Settle(800);
             WNote("W38.1", $"{(waitForA ? "after A showed" : "at once")}: virtual {list.SelectedItem ?? "-"}, native [{ItemsPlatform.NativeSelection(list)}]; [{string.Join("; ", events)}]");
         }
+        Check(true, "logged");
+    }
+
+    // ProgressBar_Platform [direct]: the direct bar laid out 200x0 (its native desired 0 high) where the Controls bar is
+    // laid out. Both registries' bars and a plain MAUI one in a stack: each native's template, style, desired size (its own
+    // and a fresh infinite measure), min height, and the view's frame, desired size and height requests.
+    private static async Task WinProgressBarHeight(FixtureContext c)
+    {
+        string Describe(string name, IView view)
+        {
+            var native = view.Handler?.PlatformView as WC.ProgressBar;
+            if (native is null) return $"{name}: no native";
+            var templated = W.Media.VisualTreeHelper.GetChildrenCount(native);
+            var before = native.DesiredSize;
+            native.Measure(new global::Windows.Foundation.Size(double.PositiveInfinity, double.PositiveInfinity));
+            var requests = view is VisualElement ve ? $", requests {ve.WidthRequest}x{ve.HeightRequest} min {ve.MinimumHeightRequest}" : $", view min {view.MinimumHeight} max {view.MaximumHeight} height {view.Height}";
+            return $"{name}: template children {templated}, style {(native.Style is null ? "none" : "set")}, desired {before.Width}x{before.Height} -> infinite {native.DesiredSize.Width}x{native.DesiredSize.Height}, " +
+                $"min height {native.MinHeight}, actual {native.ActualWidth}x{native.ActualHeight}; view frame {view.Frame}, desired {view.DesiredSize}{requests}";
+        }
+        foreach (var (name, create) in Renderers)
+        {
+            c.Show(VStack(12, ProgressBar(0.4).AutomationId("pb").Width(200), Label("after").AutomationId("after")).Padding(20), create());
+            var bar = await Loaded<IView>(c, "pb");
+            await c.Settle(600);
+            WNote("W39.1", Describe($"[{name}] {bar.GetType().Name}", bar));
+            c.Unmount();
+            await c.Settle(200);
+        }
+        var plain = new Microsoft.Maui.Controls.ProgressBar { Progress = 0.4, WidthRequest = 200 };
+        c.ShowNative(new VerticalStackLayout { Padding = new Thickness(20), Children = { plain, new CLabel { Text = "after" } } });
+        await c.WaitFor(() => plain.Handler?.PlatformView is not null && plain.IsLoaded, "the plain bar");
+        await c.Settle(600);
+        WNote("W39.2", Describe("plain MAUI", plain));
         Check(true, "logged");
     }
 #endif

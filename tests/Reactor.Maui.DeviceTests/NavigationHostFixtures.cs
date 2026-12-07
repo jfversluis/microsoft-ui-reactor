@@ -113,7 +113,8 @@ public static partial class Fixtures
         }
         catch (CheckFailedException)
         {
-            Note($"{what}: at the timeout titles {Titles(page)}, idle {Probe(page).Idle}, current '{page.CurrentPage?.Title}' loaded {page.CurrentPage?.IsLoaded}, platform depth {Platform.NavigationDepth(page)?.ToString() ?? "?"}");
+            var native = page.CurrentPage?.Handler?.PlatformView;
+            Note($"{what}: at the timeout titles {Titles(page)}, idle {Probe(page).Idle}, current '{page.CurrentPage?.Title}' loaded {page.CurrentPage?.IsLoaded}, displayed {(page.CurrentPage is { } cp && Platform.IsDisplayed(cp))}, native {native?.GetType().Name ?? "none"}, platform depth {Platform.NavigationDepth(page)?.ToString() ?? "?"}");
             throw;
         }
         await c.Settle(300);
