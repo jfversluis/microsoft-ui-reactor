@@ -5,9 +5,11 @@ iPadOS and Android only, and its WinUI-backed MAUI target has never been compile
 what Windows breaks, and adds the desktop window features spec 902 assigns to it: the title bar, window properties,
 a second window, and the menu bar on Windows. It stacks on 4e-2's gated head (`861ebb59`).
 
-**Status: revision 1, for the confirmation round.** Revision 0 was reviewed by two model families, who approved G-1 to
-G-9 in direction and the 4g-1 → 4g-2 → 4g-3 split, and raised six blockers and nine further items; §0 lists what
-changed for each and the evidence behind it (W16–W24, the gate's own tests). One product change has landed, because it
+**Status: revision 2, for the final confirmation.** Revision 0 was reviewed by two model families, who approved G-1 to
+G-9 in direction and the 4g-1 → 4g-2 → 4g-3 split, and raised six blockers and nine further items; revision 1 resolved
+them (confirmed), WD2 was accepted and WE4/WSel2 stay in 4g-1 on every platform they apply to. Revision 2 fixes the
+confirmation round's four remaining blockers (§0.2). §0 lists what changed and the evidence (W16–W26, the gate's own
+tests). One product change has landed, because it
 is a plain bug: G-1, the Windows compile fix (`49cd9c11`). Everything else here is test code, CI and design (§9.1). **All Windows evidence comes from GitHub Actions `windows-latest`** (`.github/workflows/maui-windows.yml`,
 an interactive desktop with an input desktop, ⟨E9⟩). The Dev Box is **parked** until a user signs in once (⟨E7⟩): its
 queue is blocked behind a `runAs: User` task, its earlier queued runs persist, and it isn't used for any row below.
@@ -33,7 +35,9 @@ queue is blocked behind a `runAs: User` task, its earlier queued runs persist, a
 | G-13 (rev 1) | The scroll bridge's finish accounting is per platform: on Windows overlapping requests produce **one** finish ⟨W20⟩ | §4.7 WSB1 |
 | G-14 (rev 1) | Restoring a native value Reactor wrote (the title bar's regions, the context flyout, Tab order, the progress color) records the prior local value and the exact native at the add and restores only while Reactor still owns the value ⟨W18, W24⟩ | §5.2 WT2, §5.5 WCX2, WK2, §4.7 WPB1 |
 
-## 0. Revision 1: what changed and why
+## 0. What changed and why
+
+### 0.1 Revision 1
 
 The two families' review of revision 0, item by item. "Evidence" names the new rows (§3.3) or tests; nothing below
 changes product code (the rules are 4g's to implement).
@@ -57,6 +61,15 @@ changes product code (the rules are 4g's to implement).
 | A6 | Perf: pinned revisions, one harness, A/A gate, injections, inconclusive ≠ green | rewritten | §7.3 PF1–PF6 | — |
 | A7 | 4g-1's green baseline must distinguish supported, instrument gaps and deferred ports | the gate report's four classes; `pending-4g-1` must be empty at 4g-1's gate | §4.2 WR6, §7.2 | the inventory (`windows-skips.tsv`: 25 not applicable, 21 deferred to 4g-3, 57 pending 4g-1 at this revision) |
 | Q | Q-1 no truncation by Reactor; Q-2 position units PENDING; Q-3 Reactor fixes what it causes | recorded; Q-3 applied (WT2, WRB1, WSB1, WE4, WSel2, WPB1) | §9.3 | — |
+
+### 0.2 Revision 2 (the confirmation round's blockers)
+
+| # | Item | Change | Where | Evidence |
+|---|---|---|---|---|
+| C1 | Automatic runs bypassed the gate: PR and `main` pushes ran `suite=selected`, and with `inputs.gate` unset both `GATE` expressions gave `false` | Automatic runs take the **default** suite (`selected` only on dispatch), and **one** tested function, `Get-RunMode` in `RunGate.ps1`, decides gate mode and the filter for every step: every automatic event is a gate unless it runs the characterization, a dispatch only when asked, an unknown event a gate; a missing step output reads as a gate | §4.2 WR2 (7) | `RunGate.Tests.ps1`: PR (default, and the old `selected`), push to `main` (both), push characterization, dispatch with and without `gate`, an unknown event; the old expression as a mutant fails three. On CI the push run `47885557525` logs `mode: event push, suite default, gate True, filter ''` and ran the whole default suite in gate mode (375: 131 pass, 103 skip all inventoried, 141 fail, 4 crashes and hangs; refused, as it must be), and its characterization `gate False`. A PR run isn't shown live: opening PRs is outside this phase's permissions, so the PR combination is proven by the same function's tests, which CI's build job runs (29 cases, green on Windows) |
+| C2 | Matching non-zero exits passed (`RunGate.ps1` 64–67) | success needs **both** the marker's and the app's exit to be 0, in gate mode and outside it | §4.2 WR2 (2) | the new case (marker and app both 1, a complete passing TAP) fails; with the check removed it passes (the mutant) |
+| C3 | Title-bar region ownership: the baseline lost across replacements, foreign writes adopted by layout sampling, the slot repair unchecked | WT2 rewritten: one record per window whose baseline survives replacements (B inherits the original, A's delayed cleanup writes nothing); writes **attributed** through `RegionsChanged` (synchronous inside `SetRegionRects`), never sampled on layout; Reactor only ever removes the stale rects it recorded or writes the baseline; one ownership check before every write, slot repair included; the two regressions specified | §5.2 WT2, §7.1 | **W26**: MAUI rewrites the whole set on every layout (unrelated, title, resize) and overwrites other writers; keeps a removed slot's stale rect; nobody writes after whole removal; `RegionsChanged` attributable ("during our write") |
+| C4 | Perf: zero is legitimate for `longFrames` and equal-render allocations | validity per metric (only impossible values rejected: negative, `NaN`, ±∞, a zero frame count over a non-zero duration, a zero duration of real work); absolute tolerances wherever the baseline can be zero; per-form injections; the repo's paired harness reused | §7.3 PF3–PF5 | — |
 
 ## 1. The phase
 
@@ -277,6 +290,7 @@ answers a review item; each asserts only its positive control.
 | **W22** The controlled entry, traced (B2, WE3) | Reactor's uppercase-five entry on both registries; native `TextChanged`, MAUI's `TextChanged`, `onChanged`, renders, with times | **real keys (`SendInput`) reach it on both registries**: `onChanged 'abcxy'`, render `'ABCXY'`, the native follows (W22.3); a declared value raises MAUI's and the native `TextChanged` (1–5 ms later, after the write returned) and **no `onChanged`** on either registry (W22.2, W22.5): the delayed echo is absorbed; **a declared value and an input before its render: the input is overwritten and never reported** (W22.4: `'typed'` lost, both registries); input then unmount in one turn: the native event arrives, nothing reported (W22.6). `TextBox.Text` right after load reached Reactor on `[direct]` (W22.1: `HELLO`) but raised **no** native `TextChanged` on `[controls]` (W22.1) | an `onChanged` seen (W22.3) |
 | **W23** Declared selection vs a late echo (B109) | Reactor's single-selection `CollectionView` with an accepting `onSelectionChanged`; MAUI's `SelectionChanged`, the native `ItemsView`'s, Reactor's reports | MAUI 11's Windows `CollectionView` is **WinUI's `ItemsView`** (`Items2.MauiItemsView`, W23.0), whose source is an `ICollectionView`; MAUI's `SelectionChanged` for a declared write **arrives after the write**, in a later turn (W23.1, W23.3; in W23.2 c's arrives before d is declared), the native selection follows the declaration (`0:1`, `0:3`, `0:5`, none), yet **Reactor reports nothing** for any declared change: one key, two across frames, two in a turn, none, B109's own case (the selected item removed and the selection cleared in one render, W23.5) and a declared item removed (W23.6); a native selection outside Reactor's write is reported **once** (W23.7); **a native selection made before a pending declared write's render is overwritten and never reported** (W23.8: b lost, the native ends `0:0`) | the native selection reported (W23.7) |
 | **W24** Restoring native values (WCX2, WK2, G-9) | a text block's `ContextFlyout`, a text box's `TabIndex`/`IsTabStop`/`IsEnabled`, a progress bar's foreground across a theme change | flyout default `TextCommandBarFlyout`, no local value (W24.1); **a custom prior value is lost by `ClearValue`** (W24.2) and restored by writing back the recorded local value (W24.3); no prior: `ClearValue` returns the same default instance (W24.4); a handler replacement creates a new native and **the old one keeps Reactor's flyout** (W24.5); text box defaults `int.MaxValue`/`true`, **`IsEnabled` a local value set by MAUI** (W24.6, W24.8); a custom `TabIndex` lost by `ClearValue` (W24.7); progress: `ClearValue` returns the theme brush and **follows a theme change like a fresh bar** (`#FF4CC2FF` in dark), **writing the old brush back stays on the old theme** (W24.9–W24.11) | the red read back |
+| **W26** When MAUI writes the regions (WT2, revision 2) | `RegionsChanged` with a write-scope flag; the set after MAUI's install, a Reactor-style write, an unrelated layout, a title change, a resize, a foreign write, a slot removal and refill, whole removal (`47885557525`) | `RegionsChanged` is raised **inside** `SetRegionRects` (W26.1, W26.3); MAUI's install replaces the set (W26.2); **MAUI rewrites the whole set on every layout** — unrelated (W26.4), title (W26.5), resize (W26.6, the rect moves to `690,0`) — overwriting a Reactor-style write (W26.4 after W26.3) and a foreign one (W26.8 after W26.7); after the trailing slot's removal it rewrites the **stale** `570,0,32×32` (W26.9) until a slot is filled (W26.10: `563,0,39×32`); after whole removal nothing writes and the set stays (W26.11) | the probe's own write read back (W26.1) |
 | **W25** B2's drivers | the baseline's uppercase entry, typed by `TextBox.Text` at load, after focus, after a settle, and by `SendInput` | every driver reaches the state and the correction (`State: HELLO`, the field `HELLO`) on both registries, **except `TextBox.Text` at load on `[controls]`**: there the native text box raises **no** `TextChanged` (0 events, `IEntry` empty), so nothing reaches MAUI or Reactor; `SendInput` typing raises 7 and works on both | the state reached (`SendInput`, both registries) |
 
 The 4e characterizations that run in process were queued with them (`Characterize_Desk_I1`, `I5`, `I6`, `I8`, `I9`,
@@ -357,10 +371,19 @@ three MAUI components: a hook in an `if`, a hook in a `for` and an `async` effec
   5. every skip is listed in the **skip inventory** (`windows-skips.tsv`: fixture, class, the reason's text) with an
      accepted class and the same reason; an unlisted skip, a listed one with another reason, or one of class
      `pending-4g-1` fails.
+  6. **success**: the marker's exit **and** the app's exit are both `0` (revision 2: agreement alone isn't success; a
+     marker and an app both exiting 1 fail even with every line `ok`), in gate mode and outside it;
+  7. **which runs are gates** (revision 2): `Get-RunMode` (in `RunGate.ps1`) decides it once per job for every step
+     (the motion step and the run): **every automatic run — a pull request, a push to any branch — is a gate unless it
+     runs the characterization suite**; a manual dispatch is diagnostic unless it asks for the gate; an unknown event is
+     a gate; if the decision's output is missing, the steps read it as a gate. Automatic runs take the default suite
+     (the matrix's `selected` exists only for dispatches) and ignore any filter.
   The verdict is a pure function (`RunGate.ps1`) with its own tests (`RunGate.Tests.ps1`, in the build job): a
-  complete passing run passes (positive control), and each of 15 fail-open cases fails; two were
-  mutation-checked (the exit-agreement and the cardinality checks removed → their tests fail). Characterization and
-  filtered dispatches stay diagnostic: the same checks are printed as `# warning:` lines and don't fail the job.
+  complete passing run passes (positive control), each of 17 fail-open cases fails (revision 2 adds the matching
+  non-zero exits, in and out of gate mode), and 9 cases fix `Get-RunMode`'s table; four checks were mutation-checked
+  (the exit agreement, the cardinality, the success rule and revision 0's gate expression → their tests fail).
+  Characterization and diagnostic dispatches stay diagnostic: the same checks are printed as `# warning:` lines and
+  don't fail the job.
 - **WR3. Host settings on Windows.** Motion is the workflow's step (E10), logged before and after; a fixture that needs
   reduced motion sets the system value itself through `SystemParametersInfo` and restores it (the app may, unlike on
   iOS and Android), opt-in like `run.sh`'s `REACTOR_HOST_MOTION`. Theme (`REACTOR-LOOK-TOGGLE-SYSTEM`) likewise, through
@@ -638,47 +661,73 @@ reservation, so the barrier is the presentation itself.
   native (MAUI's `TitleBar`) is assigned to the hosting `Window.TitleBar`, not added to its parent. At most one live
   title bar per window: a second mount is ignored with one diagnostic (the first keeps the slot), by object identity.
 - **WT2. Removal is a deferred cleanup of the exact instance, and restores the regions Reactor's bar caused**
-  (revised: Reactor fixes what it causes). W18 measures the mechanics with public APIs only
-  (`InputNonClientPointerSource.GetForWindowId(appWindow.Id)`, `GetRegionRects`/`SetRegionRects`): MAUI's `TitleBar`
-  **replaces the window's whole passthrough set** when it installs (a foreign region set before is dropped, W18.2),
-  rewrites it when a slot is refilled (W18.4), and **leaves its last set in place** after its trailing content is
-  removed (W18.3), after the whole bar is removed (W18.5) and after its handler is disconnected (W18.6), which stays
-  connected otherwise (W18.5); a stale set even survives into later fixtures in the same process (W18.0 still holds
-  W4's 32×32 rect). A newer bar's rects can equal an older one's by value (W18.8: the same `570,0,32×32` again), so
-  identity can't be by value. The rule:
-  1. **At the add**, Reactor records, by object: the window (MAUI `Window`) and its `AppWindow.Id`, the MAUI
-     `TitleBar` instance it assigned, that instance's handler, and the window's passthrough set **just before** the
-     assignment (the prior set: MAUI's default, a foreign region, or another owner's). It then observes the set after
-     each layout of its bar (the bar's native `LayoutUpdated`), keeping the **last set written while its bar was
-     installed** (`ownedSet`).
-  2. **Content-slot removal** (a `RightHeader`/`LeftHeader`/`Content` removed while the bar stays): MAUI doesn't
-     recompute (W18.3), so after the slot is cleared and the bar has laid out, Reactor writes `prior ∪ (the bar's
-     current interactive rects)`, which it computes from the remaining slots' native bounds (the same
-     `TransformToVisual` MAUI uses); the removed slot's rect is gone and everything that wasn't the bar's is kept.
-  3. **Whole-bar removal**: Reactor assigns `Window.TitleBar = null` **only if** the slot still holds its recorded
-     instance (a newer bar is never cleared), then disconnects **that** instance's handler (the captured one, even if
-     the bar now has another), then restores the regions: if the window's current set still equals `ownedSet`
-     (nobody wrote after Reactor's bar), it writes the **prior set**; if it differs, another owner wrote after
-     Reactor's bar and the current set is that owner's: Reactor writes nothing.
-  4. **A newer owner wins**: when the slot holds another bar at the cleanup, or the window was destroyed (WM4's epoch),
-     Reactor writes no region at all; when a newer Reactor bar takes the slot in the same render, the older one's
-     cleanup only disconnects its own handler.
-  *Mutants:* clear the slot unconditionally; clear by type; leave the handler connected; leave the stale set (today's);
-  write an empty set instead of the prior one (a foreign region lost); restore the prior set when a newer owner has
-  written (its rects lost); match by value across instances.
-  *Oracles* (`TitleBar_Regions_Windows`, both removals): a foreign region set before the bar is back after whole-bar
-  removal; after content-slot removal the removed button's rect is absent and the remaining slots' rects present; a
-  newer bar's set survives the older bar's cleanup; the captured handler is disconnected (`Handler` null) after
-  removal; each readback's positive control is the set read with the bar installed (non-empty, containing the trailing
-  button).
+  (revision 2: the baseline survives replacements, nothing foreign is adopted, both repairs check ownership). The
+  mechanics, with public APIs only (`InputNonClientPointerSource.GetForWindowId(appWindow.Id)`,
+  `GetRegionRects`/`SetRegionRects`, `RegionsChanged`):
+  - W18: MAUI's `TitleBar` **replaces the window's whole passthrough set** at install (a region set before is dropped,
+    W18.2), leaves its last set after its content or the whole bar is removed (W18.3, W18.5) and after
+    `DisconnectHandler()` (W18.6), and its handler stays connected (W18.5). A newer bar's rects can equal an older
+    one's by value (W18.8).
+  - W26: while its bar is installed **MAUI rewrites the set on every layout of the window**, related or not: an
+    unrelated layout, a title change, a resize (W26.4–W26.6), and it overwrites any other writer's set at the next
+    layout (W26.3: Reactor-style, W26.8: foreign). After a slot is removed it keeps rewriting the removed slot's
+    **stale** rect (W26.9: `570,0,32×32` with the slot gone) until a slot is filled (W26.10). After the whole bar is
+    removed nobody writes (W26.11). `RegionsChanged` is raised **synchronously inside** `SetRegionRects` (W26.1,
+    W26.3: "during our write"), so every write is attributable to whoever was writing.
+
+  The rule:
+  1. **One record per window, carried across replacements.** A record keyed by the MAUI `Window` object (a
+     `ConditionalWeakTable`, dropped at the window's `Destroying`, WM4) holds: the **baseline** (the window's set
+     captured when a Reactor bar is assigned to a window that has **no** record), the **owner** (the bar instance
+     Reactor assigned, with an epoch), the owner's captured handler, the **last writer** (Reactor, the owner's MAUI
+     handler, or foreign) and the stale rects (below). When bar B is assigned while A still owns the record (A
+     replaced before A's deferred cleanup ran), the record and its baseline are kept: **B inherits the original
+     baseline**, never A's regions; A is retired (owner B, epoch + 1, A's stale rects dropped). A's cleanup, whenever
+     it runs, finds it isn't the owner and only disconnects A's own captured handler.
+  2. **Writes are attributed, never sampled.** Reactor reads the set only in its `RegionsChanged` handler and at its
+     own write points, never on `LayoutUpdated`: an unrelated layout that changes no region changes nothing in the
+     record. A change inside Reactor's write scope is Reactor's; outside it, the change is the **owner's MAUI handler's**
+     when every non-zero rect lies inside the owner bar's native bounds (its platform view's bounds, by
+     `TransformToVisual` and the rasterization scale, rounded outward 1 px), else **foreign**. Reactor never adopts a
+     rect: the only rects it ever removes are the stale rects it recorded itself, and at whole removal it writes the
+     baseline.
+  3. **Ownership, checked before every Reactor write** (the slot repair and the whole removal alike): the last writer
+     isn't foreign, and the set re-read now equals the set of the last attributed change (no unobserved writer).
+     Otherwise Reactor writes nothing.
+  4. **Content-slot removal.** When Reactor removes a slot (`LeftHeader`, `Content`, `RightHeader`), it records that
+     slot's interactive rects (its native bounds just before removal, the same computation) as **stale**. On each
+     later write by the owner's MAUI handler that still contains a stale rect, and only if rule 3 holds, Reactor writes
+     that set minus the stale rects — once per such MAUI write, so it never fights a writer it doesn't own. Filling the
+     slot again (MAUI recomputes, W26.10) clears the stale list.
+  5. **Whole-bar removal.** Reactor assigns `Window.TitleBar = null` only if the slot still holds its owner instance (a
+     newer bar is never cleared), disconnects the owner's **captured** handler, and then, if rule 3 holds, writes the
+     **baseline** exactly; the record is dropped either way.
+  6. **A foreign writer wins until the owner's MAUI handler writes again.** While the last writer is foreign, Reactor
+     writes nothing (no repair, no restore); MAUI itself overwrites a foreign set at its next layout (W26.8), which makes
+     the owner's handler the last writer again, and Reactor resumes from there without having touched the foreign set.
+
+  *Regressions* (headless through a region port that records writes, raises `RegionsChanged` synchronously and can
+  raise a layout with no region change; and on the device with W18/W26's APIs):
+  - **A → B → none, A's cleanup delayed**, A's and B's rects distinct from each other and from the baseline: after B's
+    removal the window holds the **original baseline**; A's delayed cleanup wrote nothing; B's removal wrote once.
+  - **A foreign write, then an unrelated layout, then slot removal, then whole-bar removal**: the foreign set is
+    **preserved** bit for bit after each step and Reactor wrote nothing (headless: the layout changes no region; device:
+    Reactor's write count stays 0 until MAUI's own next write, and Reactor never writes while the foreign set stands).
+  - **Positive controls**: without the foreign write, slot removal removes exactly the stale rect and keeps the rest
+    (W26.9's `570,0,32×32` gone), and whole removal restores the baseline (a foreign region set before the first bar
+    is back).
+  *Mutants:* the baseline captured per bar (B's removal restores A's regions); A's delayed cleanup restoring while B
+  owns; sampling on `LayoutUpdated` (the foreign rect adopted, then removed or restored over); the slot repair without
+  the ownership check (the foreign set lost at slot removal); the whole restore without it; clear the slot
+  unconditionally; leave the captured handler connected; match bars by value.
 - **WT3. Window change.** A title bar whose element moves to another window's tree (a re-parented subtree) is removed
   from the first window by WT2's rule before it is assigned to the second.
 - **WT4. Properties** (`Subtitle`, `Icon`, `Content`, `LeftHeader` → `LeadingContent`, `RightHeader` →
   `TrailingContent`) are written on change; content slots are Reactor subtrees rendered as views (W4.2–W4.3 measure
   live updates and a removed slot).
 - **WT5. Interactive content** stays interactive: MAUI computes the passthrough regions from the title bar's content
-  (W4.1, W18.2: the trailing button's rect is there); Reactor adds rects only when restoring after a slot removal
-  (WT2.2), from the same bounds. *Mutant:* a button in `RightHeader` not in the passthrough rects.
+  (W4.1, W18.2: the trailing button's rect is there); Reactor never adds a rect while a bar is installed (it only
+  removes the stale rects it recorded, WT2.4). *Mutant:* a button in `RightHeader` not in the passthrough rects.
 - **WT6. WinUI-only properties are left off** (decided): `IsBackButtonVisible`, `IsBackButtonEnabled`,
   `OnBackRequested`, `IsPaneToggleButtonVisible`, `OnPaneToggleRequested`, `HeightOption`, `AutoRefreshDragRegions`,
   `PreferredTheme` aren't on the MAUI `TitleBarElement`, because MAUI's `TitleBar` has none of them; a WinUI app that
@@ -855,6 +904,7 @@ WinUI reads the setting live (W1.6, W12).
 | WSB1 finishes | the bridge with `FinishesAccumulate = false`: two overlapping requests and one finish resolve the second by the finish (not the settle bound), the first `false`; with `true` the same sequence waits for the bound (positive control that the knob matters) | `true` on Windows |
 | WE4 input before render | a fake Windows entry port whose native text differs from the last reconciled text at a declared write: `onChanged` once with the native text before the write, nothing for its later event; positive control: equal texts write without a report | write without the check; report twice |
 | WT1–WT3 portal | one live title bar per window by identity; a second mount ignored with one diagnostic; unmount clears only its own instance (a newer one survives); a move between windows clears the first | clear unconditionally; last mount wins silently; clear by type |
+| WT2 regions (a region port: recorded writes, synchronous `RegionsChanged`, layouts with no region change) | A → B → none with A's cleanup delayed and distinct rects: the original baseline, A's cleanup wrote nothing, B's removal one write; a foreign write, an unrelated layout, slot removal, whole removal: the foreign set preserved, zero Reactor writes; positive controls: the stale rect removed exactly, the baseline restored | the baseline per bar; restore by a retired owner; layout sampling; either repair without the ownership check |
 | WW1–WW3, WW7 | declared → written once; undeclared → cleared (not written as a default); a platform change reported, not re-asserted; equal render writes nothing (positive control: a changed title writes) | write defaults; re-assert on render; write every render |
 | WM3–WM5 | close unmounts once; a token, a dialog and a title-bar slot of a destroyed window run nothing; two windows' tokens never cross | unmount twice; key by index |
 | WMB2 | a disabled record's item has `IsEnabled = false` (positive control: an enabled one true) | the Apple-only `Disabled` |
@@ -869,7 +919,7 @@ assertion retries):
 | `Dialogs_ForeignShownInTheSameTurn_Windows` (WD5) | `foreign.ShowAsync()` and Reactor's alert in one turn: ≥ 5 counted checks with one dialog open and the request unanswered, one busy exception at most; then shown once, answered, process alive; variants: earlier turn, a prompt, foreign hidden in the same turn | WD3's mutants |
 | `Dialogs_Parity_Windows` (WD6) | Reactor's and MAUI's alert compared field by field | a missing field (theme, flow direction) |
 | `MenuBar_RetainedTokens_Windows` (WMB6–7) | W17's sequence as assertions, both registries | the guards' mutants |
-| `TitleBar_Regions_Windows` (WT2) | W18's sequence: foreign region restored after whole-bar removal; removed slot's rect gone and the rest kept after content-slot removal; a newer bar's set survives; the captured handler disconnected | WT2's mutants |
+| `TitleBar_Regions_Windows` (WT2) | the positive controls (a baseline region back after whole-bar removal; the removed slot's stale rect gone and the rest kept); A → B → none with A's cleanup delayed (the original baseline, A's cleanup wrote nothing); a foreign write, an unrelated layout, slot removal, whole removal (Reactor wrote nothing while the foreign set stood); the captured handler disconnected | WT2's mutants |
 | `Entry_InputBeforeRender_Windows` (WE4) | the typed text reported once and answered, both drivers, both registries | WE4's mutant |
 | `CollectionView_DeclaredSelection_LateEcho_Windows` (WSel1–WSel2) | W23.1–W23.8 as assertions, both registries: declared changes report nothing; a native selection reports once; a native selection before a pending declared write is reported once and answered | the scope-only echo match; WSel2's mutant |
 | `CarouselView_Fallback_NoPort` (WCar) | the fallback's declared, MAUI and refused changes | the echo scope off; no restore |
@@ -913,25 +963,46 @@ named and controlled:
   before building, so the arms differ only in product code. The overlay's commit and both product OIDs are printed in
   the result; an arm whose product OID doesn't match the request fails the run.
 - **PF2. Interleaved Release arms on one runner.** Both arms are built in Release once, then run on the same
-  `windows-latest` machine in one job, interleaved (A, B, A, B, …, at least 5 pairs, order alternated per pair), each
-  run a fresh process with the same mode (mount/update stress, `anim`, the look benches, the menu-bar replacement
+  `windows-latest` machine in one job, interleaved in the paired harness's rotated quadruplets (the baseline A as B and
+  B2, the PR as C, the injected PR as X; at least 9 quadruplets, PF4), each run a fresh process with the same mode (mount/update stress, `anim`, the look benches, the menu-bar replacement
   bench). The job logs the session state, DPI, animation setting and CPU model with the results; pairs from different
   machines are never combined.
-- **PF3. Samples are validated.** A run whose metric is zero, negative, `NaN` or infinite, or whose frame sampler
-  counted no frames (the sampler's positive control), is rejected and the pair is discarded and repeated (at most
-  twice, each discard logged with its reason); a bench that can't produce a valid pair is a failed run, never a skipped
-  one.
-- **PF4. The gate comes from an A/A run.** Before any A/B comparison, the same job runs A against A (5 pairs): the
-  per-metric spread of the paired differences (the 95th percentile of |A₁ − A₂| / A) is the gate's tolerance, recorded
-  with the result. The tolerance is checked to be able to fail: two **injections** into arm B's overlay (never the
-  product) — a known time cost (a calibrated spin in the render loop of 2× the tolerance) and a known allocation (a
-  retained array per render of 2× the tolerance in bytes) — must each exceed the gate in the same job. If an injection
-  doesn't, the run is **inconclusive** (the instrument can't see a change that size).
-- **PF5. Verdicts.** B is a regression when its median paired difference exceeds the A/A tolerance and the injections
-  were detected; it passes when it's within the tolerance and the injections were detected; anything else (noise the A/A
-  spread can't resolve, a failed injection check, too few valid pairs) is **inconclusive**, which is never green: the
-  comparison is rerun, and a second inconclusive result moves to a quieter machine (a Dev Box with an active session,
-  once one is available) before anything is claimed.
+- **PF3. Validity is per metric** (revision 2: zero is often a real value). A sample is rejected only when it is
+  **impossible** for its metric, never because it is zero where zero is legitimate. Each metric the Windows run reads
+  (the benchmark's existing JSON lines) has a declared kind:
+
+  | Metric (benchmark field) | Kind | Legitimate values | Impossible → the sample is rejected | Tolerance form |
+  |---|---|---|---|---|
+  | render, layout, reconcile times (ms; renderers, look, flow benches) | duration of real work | finite, **> 0** (a 1,000-row mount or update can't take zero ticks) | negative, `NaN`, ±∞, 0 | relative |
+  | allocated bytes per scenario or render (`alloc`, `allocDelta`, `allocatedKb`) | count | finite, **≥ 0**; **0 is legitimate** (an equal render allocates nothing) | negative, `NaN`, ±∞ | **absolute** (bytes) whenever the A/A baseline's median is 0 or below the absolute floor, relative otherwise |
+  | `equalBytes` (the menu-bar equal render) | count | ≥ 0, normally 0 | negative, `NaN` | **absolute**, its own existing rule: `equalBytes − floor ≤ 0` |
+  | `longFrames` (fling, anim) | count | integer ≥ 0; **0 is legitimate** (a smooth fling) | negative, non-integer, `NaN` | **absolute** (frames) |
+  | `frames` with `nominalMs` (the frame sampler) | count over a duration | integer ≥ 0 | negative, `NaN`, or **0 frames over a non-zero duration** (the sampler saw nothing while time passed: its positive control failed) | not gated (validity only) |
+  | `maxFrameMs`, `maxFrameNoGcMs` | duration | finite, ≥ 0, and **> 0 when `frames` > 0** | negative, `NaN`, 0 with frames counted | relative (absolute floor 1 ms) |
+  | `gcFrameMs` | list of durations | possibly empty | a negative or `NaN` entry | reported |
+  | title-bar portal writes per render | count | integer ≥ 0, normally 0 for an equal render | negative | **exact** (any increase fails) |
+  | second window open-to-first-render (ms) | duration | finite, > 0 | negative, `NaN`, 0 | reported, not gated |
+
+  A rejected sample discards its pair, which is repeated (at most twice, each discard logged with the metric, the value
+  and the rule); a bench that can't produce a valid pair is a failed run, never a skipped one.
+- **PF4. The gate comes from an A/A run, in each metric's form.** The Windows run reuses the repo's paired harness
+  (`tests/Reactor.Maui.Benchmark/paired.py`, spec 905 §2.14: rotated quadruplets of the baseline B, the candidate C, the
+  baseline again B2 and the injected candidate X) through a Windows launcher. For a **relative** metric the noise is
+  `s = median |B2/B − 1|` and the tolerance `T = max(3%, 2s)`, as on the other platforms. For an **absolute** metric
+  the noise is `s_abs = median |B2 − B|` in the metric's unit and `T_abs = max(floor, 2·s_abs)`, where the floor is the
+  metric's resolution (allocations: 0 bytes for the equal-render contracts, which must stay allocation-free, and the
+  A/A run's largest observed |B2 − B| otherwise; `longFrames`: 1 frame); a ratio is never formed against a zero
+  baseline. The tolerance is checked to be able to fail, per form: the time injection (a calibrated spin per
+  projection, the harness's `--inject-ns`) must exceed `T` on the relative metrics it reaches; the allocation injection
+  (`--inject-bytes`) must exceed `T_abs` on the zero-baseline allocation metrics and `T` on the others; a frame-time
+  injection in the anim bench (a spin of 2× the long-frame threshold in one frame callback of every k) must raise
+  `longFrames` by more than `T_abs`. A metric a given injection can't reach is listed as unproven power, never counted
+  as shown (the harness's existing rule).
+- **PF5. Verdicts.** C regresses a metric when its effect exceeds that metric's tolerance and the injection reaching it
+  was detected; it passes when within tolerance and the injection was detected; anything else (an A/A spread the run
+  can't resolve, a missed injection, too few valid pairs) is **inconclusive**, which is never green: the comparison is
+  rerun, and a second inconclusive result moves to a quieter machine (a Dev Box with an active session, once one is
+  available) before anything is claimed.
 - **PF6. Feature paths:** menu-bar replacement on Windows (spec 906 §7.7's shape and comparator, plain MAUI built by
   hand), the title-bar portal's write count per render (a count, gated exactly), a second window's open-to-first-render
   time (reported, not gated).
@@ -960,6 +1031,7 @@ public API (`WindowSpec`, `TitleBar`, `ReactorApp.OpenWindow`) and so gets the A
 | `733cd3ca`, `ba9af8e5` | the test apps warning-clean in Release on Windows (C2a); Windows frame samplers for the animation fixtures and the benchmark |
 | `31137a6a`, `051129d5`, `61bab775` (rev 1) | W16–W25 (`WindowsCharacterization2.cs`); the carousel's 4g-3 deferral and `CarouselView_Fallback_NoPort`; `ItemsPlatform.NativeSelection` on WinUI's `ItemsView`; the carousel readback before layout |
 | `a564f612` (rev 1) | the gate: `RunGate.ps1`, `RunGate.Tests.ps1`, `run.ps1 -Gate -SkipInventory`, `windows-skips.tsv`, the runner's prerequisites line |
+| `6f7437a1`, `d91c025a` (rev 2) | success needs exit 0 from both; `Get-RunMode` (every automatic run a gate) used by the workflow's steps; automatic runs take the default suite; W26 |
 | `12142147` (rev 1) | `maui-windows.yml`: the default suite gated, the motion step failing in gate mode, the verdict's tests in the build job, a `gate` dispatch input |
 
 CI runs read: `47852908082` (run 1: build, characterization with animation effects off, default suite 1–112),
