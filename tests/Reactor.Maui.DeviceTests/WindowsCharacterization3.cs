@@ -659,10 +659,23 @@ public static partial class Fixtures
             }
             var shot = await Snapshot.CaptureScreenAsync(grid);
             var handler = (IViewHandler)label.Handler!;
-            var outer = (handler.ContainerView ?? handler.PlatformView) as W.UIElement;
-            var visual = outer is null ? null : Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.GetElementVisual(outer);
-            WNote("W37.1", $"clip {(atMount ? "at mount" : "after mount")}: x25 {shot.At(25 / 200.0, 30 / 80.0)}, x75 {shot.At(75 / 200.0, 30 / 80.0)}; container {handler.ContainerView?.GetType().Name ?? "none"}, outer visual clip {visual?.Clip?.GetType().Name ?? "none"}");
+            // MAUI's WrapperView clips its child's visual (a Win2D path geometry, WrapperView.UpdateClip).
+            var child = handler.PlatformView as W.UIElement;
+            var visual = child is null ? null : Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.GetElementVisual(child);
+            WNote("W37.1", $"clip {(atMount ? "at mount" : "after mount")}: x25 {shot.At(25 / 200.0, 30 / 80.0)}, x75 {shot.At(75 / 200.0, 30 / 80.0)}; container {handler.ContainerView?.GetType().Name ?? "none"}, child visual clip {visual?.Clip?.GetType().Name ?? "none"}");
         }
+        // Both the clip and a font image go through Win2D's shared device.
+        string device;
+        try
+        {
+            var shared = Microsoft.Graphics.Canvas.CanvasDevice.GetSharedDevice();
+            device = $"ok (lost {shared.IsDeviceLost(0)}, max bitmap {shared.MaximumBitmapSizeInPixels})";
+        }
+        catch (Exception ex)
+        {
+            device = $"threw {ex.GetType().Name}: {ex.Message}";
+        }
+        WNote("W37.2", $"Win2D CanvasDevice.GetSharedDevice: {device}");
         Check(true, "logged");
     }
 

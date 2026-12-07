@@ -833,6 +833,10 @@ public static partial class Fixtures
             await Task.Delay(300);
             var mid = AnimPlatform.Read(subject, AnimChannel.Opacity);
             var off = await AnimHostMotion("off", () => !ticker.SystemEnabled);
+            // Windows: the system setting changes (SPI and UISettings read it), but no UISettings change event reaches the
+            // app, so MAUI's ticker, which reads the setting at startup and on that event, never sees it (W36.1).
+            if (!off && OperatingSystem.IsWindows())
+                throw new SkipException("MAUI's Windows ticker never sees a motion change made while the app runs (no UISettings change event, W36.1)");
             if (!off) throw new SkipException("the host didn't switch motion off");
             await c.Settle(300);
             var afterOff = AnimPlatform.Read(subject, AnimChannel.Opacity);

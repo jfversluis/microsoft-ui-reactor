@@ -74,3 +74,7 @@ CarouselView_Geometry [direct]	deferred-4g-3	deferred to 4g-3
 SwipeView_Threshold [controls]	not-applicable	MAUI's Windows SwipeView leaves the threshold to WinUI's SwipeControl
 SwipeView_Threshold [direct]	not-applicable	MAUI's Windows SwipeView leaves the threshold to WinUI's SwipeControl
 NavigationStack_TwoStacks_ShareTheWindowsModalStack	not-applicable	MAUI's Windows modal takes the window's content (W29)
+Animation_ReducedMotion [controls]	not-applicable	MAUI's Windows ticker never sees a motion change made while the app runs
+Animation_ReducedMotion [direct]	not-applicable	MAUI's Windows ticker never sees a motion change made while the app runs
+Theme_SystemAppearance	not-applicable	MAUI's Windows app announces no system theme change made while it runs
+Theme_ForcedTheme	not-applicable	MAUI's Windows app announces no system theme change made while it runs

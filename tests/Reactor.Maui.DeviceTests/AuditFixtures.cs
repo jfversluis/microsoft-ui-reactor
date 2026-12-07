@@ -501,11 +501,12 @@ public static partial class Fixtures
     private static async Task FlyoutSplit(FixtureContext c, ElementHandlerRegistry registry)
     {
         if (DeviceInfo.Idiom == DeviceIdiom.Phone) throw new SkipException("phones never split (FlyoutPage_IsPresented)");
-        // MAUI's orientation-scoped split follows the window's shape (Window.GetOrientation: width against height), so the
-        // second behavior is the one that splits in the window's current shape: a Mac Catalyst or tablet test window
-        // stands portrait, a Windows desktop window is landscape.
-        var orientationSplit = c.Window.Width > c.Window.Height ? FlyoutLayoutBehavior.SplitOnLandscape : FlyoutLayoutBehavior.SplitOnPortrait;
-        Console.WriteLine($"# window {c.Window.Width}x{c.Window.Height}: the orientation-scoped split is {orientationSplit}");
+        // MAUI's orientation-scoped split follows its Window.GetOrientation: the window's shape on Windows (width against
+        // height), the main display's orientation elsewhere (Mac Catalyst reads portrait). The second behavior is the one
+        // that splits in that orientation.
+        var landscape = OperatingSystem.IsWindows() ? c.Window.Width > c.Window.Height : DeviceDisplay.Current.MainDisplayInfo.Orientation == DisplayOrientation.Landscape;
+        var orientationSplit = landscape ? FlyoutLayoutBehavior.SplitOnLandscape : FlyoutLayoutBehavior.SplitOnPortrait;
+        Console.WriteLine($"# window {c.Window.Width}x{c.Window.Height}, display {DeviceDisplay.Current.MainDisplayInfo.Orientation}: the orientation-scoped split is {orientationSplit}");
         foreach (var behavior in new[] { FlyoutLayoutBehavior.Split, orientationSplit })
         {
             var reports = new List<bool>();
