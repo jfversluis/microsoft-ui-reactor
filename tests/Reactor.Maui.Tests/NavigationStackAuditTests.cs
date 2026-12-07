@@ -140,4 +140,64 @@ public class NavigationStackAuditTests
         Assert.Empty(modals);
         Assert.Equal(2, log.Count);
     }
+
+    /// <summary>The app accepts the user's dismissal in the callback, as an app does (the device fixture's ModalApp).</summary>
+    private sealed class AcceptingModalApp : Component<List<string>>
+    {
+        public override Element Render()
+        {
+            var (open, setOpen) = UseState(true);
+            var log = Props;
+            return NavigationStack([Page("root", null)]) with
+            {
+                Modals = open ? [Page("sheet", null).WithKey("sheet")] : [],
+                OnModalDismissed = remaining =>
+                {
+                    log.Add($"dismissed {remaining}");
+                    setOpen(remaining > 0);
+                },
+            };
+        }
+    }
+
+    /// <summary>
+    /// Spec 908 B365 (W29): on Windows the navigation page loads again inside a modal's pop (the window's content swaps
+    /// back), after MAUI removed the modal from its stack and before <c>ModalPopped</c>. The navigator, run by that load,
+    /// mustn't push the still-declared modal back: the user's dismissal is reported once and, accepted, the modal stays
+    /// gone. The load is stood in for by running the navigator at the modal's <c>Disappearing</c> (the same point).
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(Registries))]
+    public void Modals_ARunDuringTheUsersDismissal_DoesNotPushTheModalBack(string registry)
+    {
+        var log = new List<string>();
+        var app = DialogTests.App;
+        var host = Host(registry).Render(Component<AcceptingModalApp, List<string>>(log));
+        var stack = host.View<ReactorNavigationPage>();
+        var window = new Window { Parent = app };
+        window.Page = stack;
+        var modals = window.Navigation.ModalStack;
+        Settle(host, () => modals.Count == 1);
+        var sheet = modals[0];
+        var pushes = 0;
+        app.ModalPushing += (_, e) => { if (ReferenceEquals(e.Modal, sheet)) pushes++; };
+        var ranDuringThePop = false;
+        sheet.Disappearing += (_, _) =>
+        {
+            ranDuringThePop = !modals.Contains(sheet);
+            stack.Navigator.Run();
+        };
+
+        _ = window.Navigation.PopModalAsync();
+        Settle(host, () => log.Count == 1 && modals.Count == 0, () => $"log [{string.Join(";", log)}] modals [{Titles(modals)}]");
+        for (var i = 0; i < 20; i++)
+        {
+            host.Scheduler.Drain();
+            Thread.Sleep(5);
+        }
+        Assert.True(ranDuringThePop, "the navigator ran inside the pop, the modal already out of MAUI's stack (the premise)");
+        Assert.Equal(["dismissed 0"], log);
+        Assert.Equal(0, pushes);
+        Assert.Empty(modals);
+    }
 }

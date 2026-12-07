@@ -211,6 +211,13 @@ internal sealed class StackNavigator(NavigationPage navigationPage) : INativeSta
 
     // Pages the platform popped that may still be listed in MAUI's stacks, with when.
     private readonly List<(Page Page, long At)> _platformPops = [];
+
+    // Modals of this stack that someone else (the user, another stack's code) is popping: from MAUI's ModalPopping until
+    // its ModalPopped, held by object. MAUI removes the modal from its stack before the platform's pop, and on Windows the
+    // navigation page loads again inside that pop (the window's content swaps back): run then, the navigator saw the
+    // still-declared modal missing and pushed it back, and the user's dismissal was lost (spec 908 B365, W29). While one
+    // is in flight the modals wait; ModalPopped decides (the user's pop reported, a refusal restored).
+    private readonly List<(Page Page, long At)> _modalPopsInFlight = [];
     private bool _recheckScheduled;
 
     /// <summary>Receives failures of the asynchronous navigation work.</summary>
@@ -240,7 +247,18 @@ internal sealed class StackNavigator(NavigationPage navigationPage) : INativeSta
     public void NotePlatformPop(Page page) => _platformPops.Add((page, Environment.TickCount64));
 
     /// <summary>A modal left the window's stack, whoever popped it.</summary>
-    public void ForgetModal(Page modal) => _ownedModals.Forget(modal);
+    public void ForgetModal(Page modal)
+    {
+        _ownedModals.Forget(modal);
+        _modalPopsInFlight.RemoveAll(p => ReferenceEquals(p.Page, modal));
+    }
+
+    /// <summary>MAUI's <c>ModalPopping</c>: a pop of one of this stack's modals that this navigator didn't start.</summary>
+    public void NoteModalPopping(Page modal)
+    {
+        if (_stopped || !_ownedModals.Contains(modal) || ReferenceEquals(modal, _ownedModals.Popping)) return;
+        _modalPopsInFlight.Add((modal, Environment.TickCount64));
+    }
 
     /// <summary>True when no reconcile is running, including a platform operation started before <see cref="Stop"/>.</summary>
     public bool IsIdle => !_running;
@@ -405,6 +423,17 @@ internal sealed class StackNavigator(NavigationPage navigationPage) : INativeSta
     {
         // Modals need the page to be in a window.
         if (navigationPage.Window is null) return null;
+        if (_modalPopsInFlight.Count > 0)
+        {
+            // A pop MAUI cancelled (or whose ModalPopped never came) stops holding the modals after the platform timeout.
+            var now = Environment.TickCount64;
+            _modalPopsInFlight.RemoveAll(p => now - p.At > PlatformPopTimeoutMs);
+            if (_modalPopsInFlight.Count > 0)
+            {
+                ScheduleRecheck();
+                return null;
+            }
+        }
         var stack = navigation.ModalStack;
         var actual = _ownedModals.In(stack);
         var common = 0;
@@ -437,6 +466,7 @@ internal sealed class ReactorNavigationPage : NavigationPage
 {
     public StackNavigator Navigator = null!;
     public EventHandler<ModalPoppedEventArgs>? ModalPoppedHandler;
+    public EventHandler<ModalPoppingEventArgs>? ModalPoppingHandler;
     public Action<Page>? ReportPopped;
 
     /// <summary>Set while a <c>NavigationHost</c> renders this stack.</summary>
@@ -486,7 +516,12 @@ internal sealed class NavigationStackHandler : Reactor.Hosting.IElementHandler<N
             context.Live?.OnModalDismissed?.Invoke(remaining);
             context.RestoreAfterEvent();
         };
-        if (Application.Current is { } app) app.ModalPopped += page.ModalPoppedHandler;
+        page.ModalPoppingHandler = (_, e) => navigator.NoteModalPopping(e.Modal);
+        if (Application.Current is { } app)
+        {
+            app.ModalPopped += page.ModalPoppedHandler;
+            app.ModalPopping += page.ModalPoppingHandler;
+        }
         element.HostBinding?.Attach(context.Node, page);
         Apply(page, null, element);
         return page;
@@ -494,7 +529,11 @@ internal sealed class NavigationStackHandler : Reactor.Hosting.IElementHandler<N
 
     public void Unmount(ReactorNavigationPage control)
     {
-        if (Application.Current is { } app && control.ModalPoppedHandler is { } handler) app.ModalPopped -= handler;
+        if (Application.Current is { } app)
+        {
+            if (control.ModalPoppedHandler is { } popped) app.ModalPopped -= popped;
+            if (control.ModalPoppingHandler is { } popping) app.ModalPopping -= popping;
+        }
         control.ReportPopped = null;
         control.HostBinding?.Detach(control);
         control.Navigator.Stop();
