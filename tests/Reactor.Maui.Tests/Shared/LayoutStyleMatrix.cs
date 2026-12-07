@@ -82,7 +82,7 @@ public static class LayoutStyleMatrix
     public sealed record Case(string Name, Func<IStyleMatrixStage, string, Func<Layout>, Task<string>> Run);
 
     /// <summary>Each case's reading for <paramref name="make"/>'s layouts, in case order.</summary>
-    public static async Task<List<(string Case, string Reading)>> Read(IStyleMatrixStage stage, string kind, Func<Layout> make)
+    public static async Task<List<(string Case, string Reading)>> Read(IStyleMatrixStage stage, string kind, Func<Layout> make, Action<string>? starting = null)
     {
         var readings = new List<(string, string)>();
         var original = stage.App.UserAppTheme;
@@ -92,6 +92,8 @@ public static class LayoutStyleMatrix
             foreach (var test in Cases())
             {
                 string reading;
+                // The case about to run, for a crash that ends the process mid-matrix (spec 908 B300).
+                starting?.Invoke(test.Name);
                 try { reading = await test.Run(stage, kind, make); }
                 catch (Exception ex) { reading = $"threw {ex.GetType().Name}: {ex.Message}"; }
                 readings.Add((test.Name, reading));

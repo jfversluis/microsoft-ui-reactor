@@ -45,6 +45,11 @@ public static partial class Fixtures
     /// </summary>
     private static async Task LayoutsStyleMatrix(FixtureContext c, ElementHandlerRegistry registry, bool direct)
     {
+        // Only on Windows, where the matrix crashed the process (spec 908 B300): the case reached, written before it runs.
+        static void Starting(string what)
+        {
+            if (DeviceInfo.Platform == DevicePlatform.WinUI) Console.WriteLine($"#   matrix: {what}");
+        }
         var stage = new DeviceMatrixStage(c);
         var roots = new List<ReactorRoot>();
         Layout ThroughRegistry(string kind)
@@ -60,8 +65,8 @@ public static partial class Fixtures
         {
             foreach (var kind in LayoutStyleMatrix.Kinds)
             {
-                var stock = await LayoutStyleMatrix.Read(stage, kind, () => LayoutStyleMatrix.Stock(kind));
-                var reactor = await LayoutStyleMatrix.Read(stage, kind, () => ThroughRegistry(kind));
+                var stock = await LayoutStyleMatrix.Read(stage, kind, () => LayoutStyleMatrix.Stock(kind), name => Starting($"{kind} stock {name}"));
+                var reactor = await LayoutStyleMatrix.Read(stage, kind, () => ThroughRegistry(kind), name => Starting($"{kind} reactor {name}"));
                 var differs = LayoutStyleMatrix.Mismatches(stock, reactor);
                 Note($"{kind}: {stock.Count} cases, {differs.Count} differ from stock{(differs.Count == 0 ? "" : ": " + string.Join("; ", differs))}");
                 Equal(0, differs.Count, $"{kind}: cases differing from stock");
