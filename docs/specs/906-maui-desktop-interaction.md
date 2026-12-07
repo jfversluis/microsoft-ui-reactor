@@ -2761,7 +2761,31 @@ What the fixtures showed, per rule:
 
 #### 7.11.7 Performance and the shipping gate
 
-⟪PERF⟫
+**The desktop leg** (`REACTOR_BENCH_MODE=desktop`, §7.7 premise 7, at `a303b4e5`; each arm's median of 9 after 2
+warm-ups, rotated):
+
+| Leg | Mac Catalyst | Android | Gate |
+|---|---|---|---|
+| Menu bar replacement (8 × (15 + a 10-item submenu), every text changed) | 3.34 ms, 824,000 B against the hand-built MAUI comparator's 2.69 ms, 750,696 B | 2.17 ms, 814,400 B against 2.00 ms, 735,528 B | ≤ ×1.25 + 0.5 ms (3.86, 3.00) and ≤ ×1.25 bytes (938,370, 919,410): **pass** both |
+| An equal render (the menu-bar diff) | 40 B, the counter's floor 40 B | 40 B, floor 40 B | 0 above the floor: **pass** |
+| Context-menu presentation (50 items, 2 submenus) | 2.29 ms against the direct `UIMenu`'s 2.45 ms (58,664 B, 52,512 B) | — | ≤ comparator + 1 ms: **pass** |
+| Keyboard order, 200 entries reversed | owned and hosted, 200 candidates; 0 writes (Apple writes no links); recompute 0.85 ms; a Tab's decision 57 µs against a pass-through's 0.02 µs (reported) | 200 candidates; 200 writes (every neighbour changed; bound 200); recompute 1.42 ms | writes ≤ the views whose neighbours changed: **pass** |
+
+**The unanimated tree, paired against the sync head** (`paired.py` against `~/.cache/wt-4e2-base` at `77c4575c`, rule 1,
+two runs each, the candidate at `997d8369`'s tree, which `a303b4e5`'s product code equals):
+
+- **Android: passes.** The candidate passes all 24 metrics in both runs; UpdateOne and UpdateAll allocations +0.0% on
+  both registries, their render and layout within T. The baseline-against-baseline control missed Mount/direct/render,
+  UpdateAll/direct/render and UpdateOne/direct/render in run 1 and UpdateOne/controls/layout in run 2, never the same
+  metric twice; the injected positive control failed adequately on every reachable metric in both.
+- **Mac Catalyst: passes.** Run 2 passes the whole gate: all 24 metrics, B against B everywhere, X adequate on every
+  reachable metric; UpdateOne/direct/layout +2.5% (T 8.1%), UpdateOne and UpdateAll allocations +0.0% on both
+  registries, their render +4.9% to +6.8% within T (9.2%–23.0%). Run 1: 23 of 24; UpdateOne/direct/layout +4.3%
+  (T 3.0%, s 1.4%), from three slow launches of C (38.99, 39.91 and 40.57 ms against 32.2–35.1) while X, the
+  candidate's own build with the injection (which can't reach layout), read 32.5–33.9 ms on every launch (X against B2
+  −1.9%), and the Android legs were running on the same machine; B against B passed every metric and X failed
+  adequately on every reachable one. UpdateOne and UpdateAll allocations +0.0%, render within T. Rule 1: the one miss
+  didn't repeat.
 
 **The shipping gate** (`tests/Reactor.Maui.ShippingGate/run.sh`, all legs, at `a303b4e5`): pack; headless 9 of 9; C#
 Mac Catalyst, iOS and Android 17 to 19 checks each, 0 failures; XAML Mac Catalyst; with `REACTOR_SHIP_PUBLISH=1`, Mac
