@@ -8,7 +8,7 @@ namespace Microsoft.UI.Reactor.Maui;
 /// The DSL entry point: <c>using static Microsoft.UI.Reactor.Maui.Factories;</c>.
 /// Re-exposes the core factories next to the MAUI control factories.
 /// </summary>
-public static class Factories
+public static partial class Factories
 {
     // ── Composition (from Reactor.Core) ─────────────────────────────────────
 

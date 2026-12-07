@@ -28,7 +28,7 @@ public class ReactorWindow : Window
 
     public ReactorWindow(Element root, ElementHandlerRegistry? registry = null)
     {
-        Page = new ContentPage();
+        Page = new Handlers.ReactorContentPage();
         _root = new ReactorRoot(registry ?? MauiHandlers.CreateRegistry(), new MauiRenderScheduler(Dispatcher), SetRootNative);
         _pages = new WindowPageSetter(this, _root.ReportHostError);
         _root.ThemeProbe = new WindowThemeProbe(() => this);
@@ -94,7 +94,7 @@ public class ReactorWindow : Window
             _pages.Set(page);
             return;
         }
-        _viewHost ??= new ContentPage();
+        _viewHost ??= new Handlers.ReactorContentPage();
         _viewHost.Content = native is null ? null : Props.AsView(native);
         _pages.Set(_viewHost);
     }

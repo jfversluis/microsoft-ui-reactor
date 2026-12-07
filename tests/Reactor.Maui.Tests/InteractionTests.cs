@@ -100,6 +100,123 @@ internal sealed class RecordingInteractionPort : InteractionPort
     public DataPackage? ForeignPackage;
     public override bool IsForeignDrag(DragEventArgs e) => e.Data is null || ReferenceEquals(e.Data, ForeignPackage);
 
+    /// <summary>DL1: each drag source's touch watch (Apple's), by view; disposed ones are removed.</summary>
+    public Dictionary<View, Action<TouchPhase>> TouchWatches { get; } = new(ReferenceEqualityComparer.Instance);
+    public bool WatchesTouches;
+    public override bool WatchesSourceTouches => WatchesTouches;
+
+    public override IDisposable? WatchSourceTouches(View source, Action<TouchPhase> phase)
+    {
+        if (!WatchesTouches) return null;
+        TouchWatches[source] = phase;
+        return new Disposer(() => TouchWatches.Remove(source));
+    }
+
+    /// <summary>CX1: each context-menu instance installed (view, host), and how many were retired (disposed).</summary>
+    public List<(IView View, ContextMenuHost Host)> Menus { get; } = [];
+    public List<ContextMenuHost> MenusRetired { get; } = [];
+    public List<(View View, ContextMenuHost Host)> MenusShown { get; } = [];
+
+    public override IDisposable? InstallContextMenu(IView view, ContextMenuHost host)
+    {
+        Menus.Add((view, host));
+        return new Disposer(() => MenusRetired.Add(host));
+    }
+
+    public override void ShowContextMenu(View view, ContextMenuHost host) => MenusShown.Add((view, host));
+
+    // ── The keyboard order (KA, KO): fake natives with an id and a forward link (Android's shape) ──
+
+    internal sealed class FakeEndpoint(string name)
+    {
+        public string Name { get; } = name;
+        public int Id = TabOrder.NoId;
+        public int Next = TabOrder.NoId;
+        public bool CanFocus = true;
+        public override string ToString() => Name;
+    }
+
+    /// <summary>Endpoints by view, created for entries (and any view a test marks); Links: Android's shape.</summary>
+    public Dictionary<IView, FakeEndpoint> Endpoints { get; } = new(ReferenceEqualityComparer.Instance);
+    public bool Links;
+    public bool Hosted = true;
+    private int _ids = 100;
+    public List<string> Focused { get; } = [];
+    public List<Action> FocusMoves { get; } = [];
+    public bool PageCurrent = true;
+
+    public override object? FocusEndpoint(IView view)
+    {
+        if (Endpoints.TryGetValue(view, out var endpoint)) return NotEndpoints.Contains(endpoint.Name) ? null : endpoint;
+        if (view is not (Microsoft.Maui.Controls.Entry or IEntry or Microsoft.Maui.Controls.Button)) return null;
+        var name = view is Microsoft.Maui.Controls.Entry entry ? entry.Text : view is Microsoft.Maui.Controls.Button button ? button.Text : (view as IText)?.Text ?? "?";
+        // A view whose handler hasn't come yet (Android creates them after the commit) has no endpoint.
+        if (Unmaterialized.Contains(name)) return null;
+        return Endpoints[view] = new FakeEndpoint(name);
+    }
+
+    /// <summary>Entries (by text) that currently aren't endpoints, though their native exists (Android: not focusable).</summary>
+    public HashSet<string> NotEndpoints { get; } = [];
+
+    /// <summary>Entries (by text) without an endpoint yet.</summary>
+    public HashSet<string> Unmaterialized { get; } = [];
+
+    /// <summary>KO3's endpoint watches, by view: invoking one is the view's handler changing.</summary>
+    public Dictionary<IView, Action> EndpointWatches { get; } = new(ReferenceEqualityComparer.Instance);
+
+    public override IDisposable WatchEndpoint(IView view, Action changed)
+    {
+        // The page's own handler: MAUI's real event (V2), through the shared subscription.
+        if (view is Page) return base.WatchEndpoint(view, changed);
+        EndpointWatches[view] = changed;
+        return new Unwatch(() => EndpointWatches.Remove(view));
+    }
+
+    private sealed class Unwatch(Action dispose) : IDisposable
+    {
+        public void Dispose() => dispose();
+    }
+
+    public override bool WritesForwardLinks => Links;
+    public override int EnsureFocusId(object endpoint)
+    {
+        var e = (FakeEndpoint)endpoint;
+        if (e.Id == TabOrder.NoId) e.Id = ++_ids;
+        return e.Id;
+    }
+    public override int ReadFocusId(object endpoint) => ((FakeEndpoint)endpoint).Id;
+    public override void WriteFocusId(object endpoint, int id) => ((FakeEndpoint)endpoint).Id = id;
+    public override int NewFocusId() => ++_ids;
+    public override int ReadNextFocus(object endpoint) => ((FakeEndpoint)endpoint).Next;
+    public override void WriteNextFocus(object endpoint, int id) => ((FakeEndpoint)endpoint).Next = id;
+    public override bool RequestFocus(object endpoint)
+    {
+        Focused.Add(((FakeEndpoint)endpoint).Name);
+        return true;
+    }
+    public override bool TabOrderHosted(Page page, out string reason)
+    {
+        reason = Hosted ? "" : "the test's host is off";
+        return Hosted;
+    }
+    public bool AskReliable = true;
+    public override bool HostVerdictReliableInAsk => AskReliable;
+    public override bool Candidate(TabOrder.PageOrder order, TabOrder.Entry entry) => ((FakeEndpoint)entry.Endpoint).CanFocus;
+    public override bool IsCurrentPage(Page page) => PageCurrent;
+
+    public Action<object>? OnBecome;
+    public override void BecomeFirstResponder(object endpoint)
+    {
+        Focused.Add(((FakeEndpoint)endpoint).Name);
+        OnBecome?.Invoke(endpoint);
+    }
+    public override void PostFocusMove(Page page, Action move) => FocusMoves.Add(move);
+
+    /// <summary>DL5: what the native session's location reads, per native key (missing: unread).</summary>
+    public Dictionary<object, bool> LocationIsZero { get; } = [];
+    public override bool? DragLocationIsZero(View source, object? nativeKey) =>
+        nativeKey is not null && LocationIsZero.TryGetValue(nativeKey, out var zero) ? zero : null;
+
     public List<(View Target, Action Ended, bool Disposed)> VisitEnds { get; } = [];
 
     public override IDisposable? ObserveVisitEnd(View target, DragEventArgs e, Action ended)
@@ -963,7 +1080,8 @@ public sealed class InteractionTests : IDisposable
         var withInteraction = new ViewModifiers { Width = 1, OnPointerPressed = pressed };
         var before = GC.GetAllocatedBytesForCurrentThread();
         var copy = withInteraction with { Width = 2 };
-        Assert.Equal(552, GC.GetAllocatedBytesForCurrentThread() - before);
+        // 4e-2's four desktop fields add one more reference (spec 906 §7): 560.
+        Assert.Equal(560, GC.GetAllocatedBytesForCurrentThread() - before);
         Assert.Same(pressed, copy.OnPointerPressed);
 
         // Equality (and so the reconciler's skip) is the nine values', as it was with the fields inline.
@@ -1507,9 +1625,9 @@ public sealed class InteractionTests : IDisposable
     [Fact]
     public void MountingRowsWithAPointerAndADragSource_CostsAtMost340BytesARowOverTheSameRecognizersByHand()
     {
-        // Gate premise 8's per-row state (§3.8.7): 296 bytes measured in this Debug build (the least of three pairs; 381
-        // with a table's growth landing in it); the elements are built outside the measurement. One capturing
-        // recognizer callback (a closure and its delegate) is 80 more (RV-MT: 376).
+        // Gate premise 8's per-row state (§3.8.7): 296 bytes measured in this Debug build at 4e-1 (the least of three
+        // pairs; 381 with a table's growth landing in it), 304–308 at 4e-2 by each arm's least of five; the elements are
+        // built outside the measurement. One capturing recognizer callback (a closure and its delegate) is 80 more (RV-MT: 376).
         static Element Rows(bool reactor) => VStack([.. Enumerable.Range(0, 50).Select(i =>
         {
             var row = Label($"row {i}").Height(24);
@@ -1541,9 +1659,9 @@ public sealed class InteractionTests : IDisposable
         }
         Mount(true);
         Mount(false);
-        // The least of three pairs: amortized growth of shared tables (the state table holds other tests' views until a
-        // collection) lands on whichever mount crosses a boundary.
-        var perRow = Enumerable.Range(0, 3).Min(_ => (Mount(true) - Mount(false)) / 50);
+        // Each arm's least of five: amortized growth of shared tables (the state table holds other tests' views until a
+        // collection) lands on whichever mount crosses a boundary, in either arm; a pair's difference kept that noise.
+        var perRow = (Enumerable.Range(0, 5).Min(_ => Mount(true)) - Enumerable.Range(0, 5).Min(_ => Mount(false))) / 50;
         Assert.InRange(perRow, 0, 340);
     }
 

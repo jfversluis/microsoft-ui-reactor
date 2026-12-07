@@ -522,6 +522,8 @@ public static partial class MatrixCases
         yield return new(typeof(EntryElement), nameof(EntryElement.OnSelectionChanged), typeof(EntrySelectionTests), nameof(EntrySelectionTests.SplitNotifications_GiveOneReport_WithBothFinalValues),
             "one report per burst with the final values; programmatic writes unreported and nothing after unmount (the class's other tests)", "the report removed (C3): red");
 
+        yield return new(typeof(PageElement), nameof(PageElement.MenuBar), typeof(MenuBarTests), nameof(MenuBarTests.AnEqualRender_WritesNothing_ACallbackOnlyChange_RebindsWithoutAReplacement_AnyOtherChangeReplaces),
+            "set as Reactor's own commands, replaced with new objects on any structural change, rebound on a callback-only render, retired tokens inert (the class's other tests; spec 906 §7.4.2)", "replaced on every render, or updated in place: red");
         yield return new(typeof(PageElement), nameof(PageElement.ToolbarItems), typeof(ToolbarTests), nameof(ToolbarTests.AStructureChange_Rebuilds_InDeclaredOrder_AndTheOldItemsInvokeNothing),
             "set in declared order, rebuilt on a structure change, kept on a callback-only render (the class's other tests); both registries", "never rebuilt (C20): red");
         yield return new(typeof(ToolbarAction), nameof(ToolbarAction.Text), typeof(ToolbarTests), nameof(ToolbarTests.AStructureChange_Rebuilds_InDeclaredOrder_AndTheOldItemsInvokeNothing),

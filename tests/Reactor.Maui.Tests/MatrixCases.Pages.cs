@@ -170,11 +170,11 @@ public static partial class MatrixCases
         static ShellElement WithMenu(ShellMenuItemElement menu) => AShell(null, menu);
         yield return Case(() => WithMenu(ShellMenuItem("m", null)), nameof(ShellMenuItemElement.Icon),
             static (s, v) => WithMenu(ShellMenuItem("m", null, v)), static () => Glyph("A"), static () => Glyph("B"),
-            v => ((MenuItem)MenuItemOf(v)).IconImageSource, MenuItem.IconImageSourceProperty, SameImage) with { ElementType = typeof(ShellMenuItemElement), Target = MenuItemOf, Fresh = static _ => new MenuItem() };
+            v => ((MenuItem)MenuItemOf(v)).IconImageSource, Microsoft.Maui.Controls.MenuItem.IconImageSourceProperty, SameImage) with { ElementType = typeof(ShellMenuItemElement), Target = MenuItemOf, Fresh = static _ => new MenuItem() };
         // Text is required: its "clear" is the base's own text.
         yield return Case(() => WithMenu(ShellMenuItem("m", null)), nameof(ShellMenuItemElement.Text),
             static (s, v) => WithMenu(ShellMenuItem(v, null)), static () => "a", static () => "b",
-            v => ((MenuItem)MenuItemOf(v)).Text, MenuItem.TextProperty, clears: false)
+            v => ((MenuItem)MenuItemOf(v)).Text, Microsoft.Maui.Controls.MenuItem.TextProperty, clears: false)
             with { ElementType = typeof(ShellMenuItemElement), Target = MenuItemOf, Fresh = static _ => new MenuItem(), Cleared = static () => "m" };
     }
 

@@ -26,6 +26,12 @@ public sealed record PageElement(string? Title, Element? Content) : Element
     public ImageSource? Icon { get; init; }
 
     public ToolbarAction[] ToolbarItems { get; init; } = [];
+
+    /// <summary>
+    /// The page's menu bar (Mac Catalyst and iPadOS show it; inert on the iPhone and Android). Rebuilt from new native
+    /// objects whenever it changes; its items run the callbacks of the build they belong to (spec 906 §7.4.2).
+    /// </summary>
+    public Microsoft.UI.Reactor.Core.MenuBarItemData[]? MenuBar { get; init; }
     public bool? HasNavigationBar { get; init; }
     public bool? HasBackButton { get; init; }
     public string? BackButtonTitle { get; init; }

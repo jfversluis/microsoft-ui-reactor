@@ -87,32 +87,49 @@ public static partial class Fixtures
                 PendingManual("Apple's window observer with real drags on Mac Catalyst");
                 throw new SkipException(DeviceInfo.Platform == DevicePlatform.MacCatalyst ? "no drag driver on Mac Catalyst (I4b)" : "no host input driver (iOS: REACTOR_HOST_GESTURES=1)");
             }
-            async Task<string> Run(string name, IView from, string to, bool reactor)
+            var retries = 0;
+            var observerOn = false;
+            var retriesOn = 0;
+            var retriesOff = 0;
+            async Task<string> Run(string name, IView from, string to, bool reactor, string? lands = null)
             {
-                c.Render(Tree()); // the Entry and Editor back to empty
-                await c.Settle(300);
-                events.Clear();
-                ended.Clear();
-                await IxDragTo(from, DesktopPlatform.Frame(from).Center, DesktopPlatform.Frame(c.ById<IView>(to)).Center);
-                await IxUntil(() => reactor ? ended.Count > 0 : events.Contains("plain:completed") || events.Contains("dual:completed"), 9000);
-                await c.Settle(1500);
-                var outcome = $"[{string.Join(", ", events.Distinct().Order(StringComparer.Ordinal))}]{(reactor ? $"; onEnd [{string.Join(", ", ended)}]" : "")}";
-                log.Add($"  {name}: {outcome}");
-                return outcome;
+                for (var attempt = 1; ; attempt++)
+                {
+                    c.Render(Tree()); // the Entry and Editor back to empty
+                    await c.Settle(300);
+                    events.Clear();
+                    ended.Clear();
+                    await IxDragTo(from, DesktopPlatform.Frame(from).Center, DesktopPlatform.Frame(c.ById<IView>(to)).Center);
+                    await IxUntil(() => reactor ? ended.Count > 0 : events.Contains("plain:completed") || events.Contains("dual:completed"), 9000);
+                    await c.Settle(1500);
+                    var outcome = $"[{string.Join(", ", events.Distinct().Order(StringComparer.Ordinal))}]{(reactor ? $"; onEnd [{string.Join(", ", ended)}]" : "")}";
+                    // The driver's landing: a drop that reached no target at all (its target's event missing) is the
+                    // driver's (a late lift under load ends the drag short), retried twice with the reason logged. An
+                    // observer that steals the drop does so in every attempt, so it still fails (V4-dev-b).
+                    if (lands is null || events.Any(e => e.StartsWith(lands, StringComparison.Ordinal)) || attempt == 3)
+                    {
+                        log.Add($"  {name}: {outcome}");
+                        return outcome;
+                    }
+                    retries++;
+                    if (observerOn) retriesOn++;
+                    else retriesOff++;
+                    log.Add($"  {name}: reached no target (attempt {attempt}: {outcome}); the driver's landing, retried");
+                }
             }
 
-            var cases = new (string Name, IView From, string To, bool Reactor)[]
+            var cases = new (string Name, IView From, string To, bool Reactor, string? Lands)[]
             {
-                ("plain -> Reactor target", plain, "ixwacc", false),
-                ("Reactor -> Reactor target", source, "ixwacc", true),
-                ("plain -> Entry", plain, "ixwentry", false),
-                ("plain -> Editor", plain, "ixweditor", false),
+                ("plain -> Reactor target", plain, "ixwacc", false, "acc:drop"),
+                ("Reactor -> Reactor target", source, "ixwacc", true, "acc:drop"),
+                ("plain -> Entry", plain, "ixwentry", false, "entry '"),
+                ("plain -> Editor", plain, "ixweditor", false, "editor '"),
                 // The shape an always-accepting observer broke (I12): a short Entry, dropped on at its centre.
-                ("plain -> short Entry", plain, "ixwshort", false),
-                ("dual -> Entry below it", dual, "ixwentryb", false),
-                ("dual -> Editor below it", dual, "ixweditorb", false),
-                ("Reactor -> Entry", source, "ixwentry", true),
-                ("Reactor -> blank", source, "ixwblank", true),
+                ("plain -> short Entry", plain, "ixwshort", false, "short entry"),
+                ("dual -> Entry below it", dual, "ixwentryb", false, "entry b"),
+                ("dual -> Editor below it", dual, "ixweditorb", false, "editor b"),
+                ("Reactor -> Entry", source, "ixwentry", true, null),
+                ("Reactor -> blank", source, "ixwblank", true, null),
             };
             // The driver's first touch can be late: a warm-up drag nobody compares.
             // Until one lands: a late first touch would otherwise run inside the first case.
@@ -133,10 +150,11 @@ public static partial class Fixtures
                 await c.Settle(300);
                 rejecting = (View)c.ById<IView>("ixwrej");
                 port.SetWindowObservers((View)source, on);
+                observerOn = on;
                 log.Add($"observer {(on ? "on" : "off")}: installed {port.HasRootDragTracker((View)source)}");
-                foreach (var (name, from, to, reactor) in cases)
+                foreach (var (name, from, to, reactor, lands) in cases)
                 {
-                    var outcome = await Run(name, from, to, reactor);
+                    var outcome = await Run(name, from, to, reactor, lands);
                     (outcomes.TryGetValue(name, out var list) ? list : outcomes[name] = []).Add((on, outcome));
                 }
 
@@ -165,6 +183,9 @@ public static partial class Fixtures
                     Check(DragSessions.LeaseOf(rejecting) is null, "a drag lifted over a drop interaction is still observed once it crosses a plain area");
                 }
             }
+            log.Add($"driver landings retried: {retries} (observer on {retriesOn}, off {retriesOff})");
+            // A retry is the driver's only if the observer adds none: one that steals some drops would retry more when on.
+            Check(retriesOn <= retriesOff, "the observer on retries no more landings than off");
             foreach (var (name, list) in outcomes)
             {
                 var distinct = list.Select(o => o.Outcome).Distinct().ToList();

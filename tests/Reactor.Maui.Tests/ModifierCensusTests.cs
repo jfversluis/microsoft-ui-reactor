@@ -60,10 +60,15 @@ public sealed class ModifierCensusTests
         [nameof(ViewModifiers.FlexAlignSelf)] = "the layout tests (placement)",
         [nameof(ViewModifiers.AbsoluteBounds)] = "the layout tests (placement)",
         [nameof(ViewModifiers.AbsoluteFlags)] = "the layout tests (placement)",
+        // Spec 906 §7.5 (4e-2).
+        [nameof(ViewModifiers.ContextFlyout)] = $"{nameof(DesktopTests)}.{nameof(DesktopTests.AMenu_IsBuiltFromTheLiveRecords_AtEachPresentation_AndNothingToShowIsNoMenu)}, {nameof(DesktopTests.ClearingTheFlyout_RetiresThatInstanceOnce_AndARedeclaration_InstallsANewOne)}",
+        [nameof(ViewModifiers.ToolTip)] = $"{nameof(DesktopTests)}.{nameof(DesktopTests.AControlsToolTip_IsSetAndUpdated_AndNullOrEmpty_LeaveThePropertyUnset)}, {nameof(DesktopTests.ADirectToolTip_FollowsWithOneRemapPerChange_NoneOnAnEqualRender_AndTheViewStaysDirect)}",
+        [nameof(ViewModifiers.TabIndex)] = $"{nameof(TabOrderTests)}.{nameof(TabOrderTests.TheOrder_IsWinUIs_SetBeforeUnsetAscending_TiesInTreeOrder_ExcludedHiddenAndDisabledLeftOut)}",
+        [nameof(ViewModifiers.IsTabStop)] = $"{nameof(TabOrderTests)}.{nameof(TabOrderTests.EachCandidate_HasOneNextAndOnePredecessor_TheLastWraps_AndNoExcludedViewIsNamedOrGivenANext)}",
     };
 
-    // The 45 keys before 4d-3, its three, and 4e-1's nine.
-    private const int KeyFloor = 57;
+    // The 45 keys before 4d-3, its three, 4e-1's nine and 4e-2's four.
+    private const int KeyFloor = 61;
 
     private static IReadOnlyList<string> Keys() =>
         [.. typeof(ViewModifiers).GetProperties(BindingFlags.Public | BindingFlags.Instance)

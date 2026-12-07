@@ -369,6 +369,8 @@ public sealed partial class ReactorRoot
             ReleaseRemoved();
             // Enters start once the natives are synchronized (spec 905 §3.4.2 S4), before effects run.
             if (_anim is { } animations) StartPendingEnters(animations);
+            // A page that owns a keyboard order is recomputed after any render (spec 906 KA1, KO6).
+            Maui.Handlers.TabOrder.AfterCommit(this);
         }
         catch (Exception ex)
         {

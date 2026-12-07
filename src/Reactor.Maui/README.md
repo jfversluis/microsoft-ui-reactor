@@ -74,8 +74,12 @@ Both renderers take the same components. They differ only in the registry you pa
 
 | Registry | What it creates | Use it when |
 |---|---|---|
-| `DirectHandlers.CreateRegistry()` (needs `UseReactorDirectViews()`) | Labels, buttons, entries, check boxes, switches, sliders, progress, images and the stack and grid layouts as lightweight views that MAUI's platform handlers render directly, skipping the Controls layer (no bindable properties, bindings or logical tree). Everything else is a regular MAUI control. | You want the fastest rendering. Mounting and full updates are 27–58% faster, with 59–87% fewer allocations (spec 900 §4.1). |
-| `MauiHandlers.CreateRegistry()`, or no registry | Regular MAUI controls for everything. | You rely on implicit styles, `VisualStateManager`, effects or behaviors for every view. |
+| `DirectHandlers.CreateRegistry()` (needs `UseReactorDirectViews()`, which includes `UseReactor()`) | Labels, buttons, entries, check boxes, switches, sliders, progress, images and the stack and grid layouts as lightweight views that MAUI's platform handlers render directly, skipping the Controls layer (no bindable properties, bindings or logical tree). Everything else is a regular MAUI control. | You want the fastest rendering. Mounting and full updates are 27–58% faster, with 59–87% fewer allocations (spec 900 §4.1). |
+| `MauiHandlers.CreateRegistry()`, or no registry (needs `UseReactor()`, or `UseReactorDirectViews()`) | Regular MAUI controls for everything. | You rely on implicit styles, `VisualStateManager`, effects or behaviors for every view. |
+
+Both registries need `UseReactor()` on the `MauiAppBuilder` for the menu bar and the keyboard order (it registers
+Reactor's menu items and its pages' host); `UseReactorDirectViews()` calls it, so an app that uses the direct
+registry already has it.
 
 To render an element with your own handler, or replace a built-in one, register it on the
 registry you pass. The last registration for a type wins, so yours overrides the built-in one:
@@ -1123,7 +1127,8 @@ Cart(order)
   on MAUI's leave and drop and its session's completion. On Apple a source waits for MAUI's own completion (UIKit is
   still using it when the window hears the end): if the platform never reports a drag's end, its source stays
   connected and refuses further drags, and a target whose visit's end is never reported stays held and refuses other
-  drags. A busy target stays held for a drag it refused until that drag's own end. A window gets its observer when a
+  drags (on iOS and iPadOS a long press that never becomes a drag — released without movement, or taken by a context
+  menu — is ended by Reactor itself, spec 906 §7.4.8). A busy target stays held for a drag it refused until that drag's own end. A window gets its observer when a
   Reactor drag source or drop target in it is set up, loaded, given a new handler, starts a drag or is visited: a
   plain-MAUI drag from a window that has none yet (a view moved there in one turn, keeping its loaded state and
   handler) installs it only when it reaches a Reactor target, and is heard ending only if it then crosses a plain area
@@ -1138,6 +1143,67 @@ their shared members compiles against either renderer; they are different types 
 that serves both renderers is built once for each (**one renderer per compilation**). WinUI's `Modifiers` and
 `UIOverride` on `DragTargetArgs`, and its other pointer events (`OnPointerCanceled`, `OnPointerCaptureLost`,
 `OnPointerWheelChanged`), have no MAUI counterpart.
+
+## Context menus, the menu bar, tooltips and the keyboard order
+
+WinUI's names (spec 906 §7):
+
+```csharp
+Page("Notes", content)
+    .MenuBar(
+        Menu("File",
+            MenuItem("New", newNote) with { KeyboardAccelerators = [Accelerator("N", KeyboardAcceleratorModifiers.Cmd)] },
+            MenuSeparator(),
+            MenuSubItem("Export", MenuItem("PDF", exportPdf), MenuItem("Text", exportText))),
+        Menu("Edit", MenuItem("Delete", delete) with { IsEnabled = selection is not null }));
+
+Card(note)
+    .WithContextFlyout(MenuItems(MenuItem("Duplicate", () => duplicate(note)), MenuItem("Delete", () => deleteNote(note))))
+    .ToolTip(note.Title);
+
+Entry(title, setTitle).TabIndex(1);
+Entry(body, setBody).TabIndex(2);
+Button("Help", help).IsTabStop(false);
+```
+
+- **Context menus** (`.WithContextFlyout(MenuItems(...))`): on Mac Catalyst, iOS and iPadOS a context menu of Reactor's
+  own (a secondary click, or a long press), on both registries; on Android a popup on a long press and a mouse's context
+  click (a Controls view, since the long press is MAUI's recognizer, which also makes the view keyboard-focusable and
+  opens the menu on Enter when it has no tap). The menu is built from the records each time it opens; an item runs the
+  callback it was built with (WinUI runs the item's current one), and nothing once its view is removed or its cell
+  rebound. A view that is also a drag source shows the menu and lets UIKit lift a drag from it. On the Mac a view with
+  both `.OnPointerPressed` and a context flyout gets the secondary press and then the menu, once per click. Context menus
+  show no accelerators (left out, with one diagnostic) and no `IconSource` (an `Icon` file name only; an `IconSource` is
+  ignored with one diagnostic); Android's popup shows no icons at all.
+- **The menu bar** (`Page(...).MenuBar(Menu(...))`): Mac Catalyst and iPadOS; inert on Android. The iPhone shows no
+  menu bar, though UIKit still builds its commands there (the shipping gate dispatches one). Any change
+  rebuilds it from new objects (a change of callbacks only rebinds them); an item runs only while its build is current
+  and its page shown, so a command UIKit kept from an older build does nothing. Items are Reactor's own commands,
+  dispatched through a selector Reactor adds to the app delegate's class the first time a page declares a menu bar
+  (nothing replaced); if it can't be added, Reactor's menu-bar items aren't installed and a diagnostic says why. An item
+  runs only in the window that has the keyboard (among several windows, the one that is the app's key window and drawn
+  active; when that can't be told apart, nothing runs). **Call `UseReactor()`** (or
+  `UseReactorDirectViews()`, which includes it) on the `MauiAppBuilder`, whichever registry you use: it registers the
+  menu items' handler (and the pages' keyboard-order host). Enabling is per item
+  (WinUI's records have none for menus or sub-menus). Images: an item's `Icon` or a file `IconSource`
+  (`FileImageSource`; another kind is left out with one diagnostic), and a sub-menu's `Icon`. On the Mac a change made while a menu is open waits until it
+  closes.
+- **Accelerators** (`KeyboardAccelerators`): MAUI's literal modifiers (`Ctrl` is ⌃ on Apple, `Cmd` ⌘); Apple platforms
+  use the first; a disabled item's accelerator does nothing. A key the system's menus already use (⌘U is Underline) would
+  make UIKit drop the whole menu, so Reactor leaves that accelerator out (the item stays) and a diagnostic names the
+  system's command.
+- **Tooltips** (`.ToolTip(text)`, `null` or `""` clears): shown by a hovering pointer and Android's long press; both
+  registries, no Controls view.
+- **The keyboard order** (`.TabIndex(n)`, `.IsTabStop(false)`): a page whose views set a `TabIndex` or
+  `IsTabStop(false)` owns WinUI's order (`IsTabStop(true)` alone is the default and doesn't) —
+  `TabIndex` ascending, unset after set, ties in tree order; excluded, hidden (or under a hidden ancestor), disabled and
+  exiting views left out — on pages Reactor creates (`Page(...)`, `ReactorWindow`, `ReactorPage`); views on other pages
+  keep the platform's order and links. Android follows it with Tab and ⇧Tab (Reactor
+  writes the views' next-focus links while the page owns the order and restores them after; a view whose id another
+  view on the page shares, as every `SearchBar`'s query editor does, gets a unique id meanwhile); Mac Catalyst redirects
+  UIKit's Tab between text inputs, logically under RTL, and leaves a text view's own Tab alone. **iPadOS keeps UIKit's
+  order** (no focus system with Full Keyboard Access off, so UIKit doesn't ask about every Tab): a diagnostic says so.
+  Full Keyboard Access and VoiceOver haven't been verified.
 
 ## Hot reload
 

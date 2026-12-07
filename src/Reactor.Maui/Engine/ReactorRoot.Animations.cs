@@ -1278,6 +1278,8 @@ public sealed partial class ReactorRoot
         var views = new List<IView>();
         CollectViews(root, views);
         if (GhostPlatform.FocusInside(native)) GhostPlatform.ClearFocus(native, views);
+        // Context menus retired, tooltips cleared, the order left (spec 906 §7.4.7; KO4's ghost stays neutralized).
+        Maui.Handlers.Desktop.Isolate(views);
         foreach (var view in views)
         {
             switch (view)

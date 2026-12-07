@@ -102,6 +102,9 @@ public static class DesktopPlatform
         return Request($"REACTOR-KEYS {++s_requests} {appleModifiers} {key}");
     }
 
+    /// <summary>iOS host driver: the home button, then the app activated again after <paramref name="seconds"/>.</summary>
+    public static bool HostBackground(int seconds) => HostIos && Request($"REACTOR-BACKGROUND {++s_requests} {seconds}");
+
     /// <summary>A real mouse event from the host: Android `input mouse motionevent` (MOVE, DOWN, UP); iPad a W3C mouse move (tried).</summary>
     public static bool HostMouse(IView anyView, string action, Point at)
     {
@@ -587,6 +590,21 @@ public static class DesktopPlatform
 #endif
     }
 
+    /// <summary>
+    /// Makes this app inactive (I15: a menu-bar change while inactive): hides it, so another application becomes frontmost.
+    /// <see cref="MacActivate"/> brings it back.
+    /// </summary>
+    public static string MacDeactivate()
+    {
+#if MACCATALYST
+        var app = Msg(Cls("NSApplication"), Sel("sharedApplication"));
+        MsgVoid(app, Sel("deactivate"));
+        return "NSApplication deactivate";
+#else
+        return "n/a";
+#endif
+    }
+
     /// <summary>Mac virtual key codes for the keys the characterization types.</summary>
     public static ushort MacKeyCode(char key) => char.ToLowerInvariant(key) switch
     {
@@ -789,6 +807,9 @@ public static class DesktopPlatform
     public static string LastBuiltMenu { get; set; } = "BuildMenu never ran";
     public static int BuildMenuCount { get; set; }
 
+    /// <summary>How long MAUI's own BuildMenu took, the last time it ran (I15's cost).</summary>
+    public static double LastBuildMenuMs { get; set; }
+
     /// <summary>
     /// When set, the app delegate's BuildMenu completes MAUI's menu-bar step for this window if MAUI skipped it because no
     /// window scene was active (a locked screen, an app in the background): it performs MAUI's own step (the window
@@ -834,8 +855,17 @@ public static class DesktopPlatform
         try
         {
             var root = builder.GetMenu("com.apple.menu.root");
+            LastBuiltCommands.Clear();
+            void Collect(UIKit.UIMenuElement e)
+            {
+                if (e is UIKit.UICommand command) LastBuiltCommands.Add(command);
+                else if (e is UIKit.UIMenu menu) foreach (var child in menu.Children) Collect(child);
+            }
+            if (root is not null)
+                foreach (var m in root.Children.OfType<UIKit.UIMenu>().Where(m => m.Title.StartsWith("Reactor", StringComparison.Ordinal)))
+                    Collect(m);
             LastBuiltMenu = root is null ? "no root menu" : string.Join("; ", root.Children.OfType<UIKit.UIMenu>()
-                .Where(m => m.Title is "File" or "Reactor" || m.Title.StartsWith("Reactor", StringComparison.Ordinal))
+                .Where(m => m.Title is "File" || m.Title.StartsWith("Reactor", StringComparison.Ordinal) || m.Title.StartsWith("Second", StringComparison.Ordinal) || m.Title.StartsWith("Shell", StringComparison.Ordinal))
                 .Select(m => $"{m.Title} {{{string.Join(", ", m.Children.Select(DescribeMenuElement))}}}"));
         }
         catch (Exception e)
@@ -852,6 +882,43 @@ public static class DesktopPlatform
         _ => e.Title,
     };
 #endif
+
+    /// <summary>I18: raised by every prototype host of a probe menu command, with the host's name and the command.</summary>
+    public static Action<string, object>? ProbeCommandFired { get; set; }
+
+    /// <summary>I18: the UICommands MAUI's last BuildMenu put under the menus Reactor reads (its own, retained).</summary>
+    public static List<object> LastBuiltCommands { get; } = [];
+
+    /// <summary>
+    /// Android (spec 906 §7 revision 2, B2): an input request the run script performs synchronously, in order, and then
+    /// acknowledges by appending its id to the app's files/reactor-acks (run-as). Returns once acknowledged (or false after
+    /// <paramref name="timeoutMs"/>). <paramref name="op"/>: TAP x y, HOLD x y ms, KEY code (screen pixels).
+    /// </summary>
+    public static async Task<bool> AndroidAcked(string op, int timeoutMs, params int[] args)
+    {
+#if ANDROID
+        var id = ++s_requests;
+        var file = System.IO.Path.Combine(Android.App.Application.Context.FilesDir!.AbsolutePath, "reactor-acks");
+        Console.WriteLine($"REACTOR-SEQ {id} {op} {string.Join(' ', args)}");
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        while (clock.ElapsedMilliseconds < timeoutMs)
+        {
+            try
+            {
+                if (System.IO.File.Exists(file) && System.IO.File.ReadAllLines(file).Any(l => l.Trim() == id.ToString(System.Globalization.CultureInfo.InvariantCulture))) return true;
+            }
+            catch (System.IO.IOException) { }
+            await Task.Delay(30);
+        }
+        return false;
+#else
+        await Task.CompletedTask;
+        return false;
+#endif
+    }
+
+    /// <summary>Screen pixels for a window point (Android), for <see cref="AndroidAcked"/>.</summary>
+    public static (int X, int Y) ScreenPoint(IView anyView, Point windowPoint) => HostPoint(anyView, windowPoint);
 
     /// <summary>Raised by the app delegate's <c>reactorDeviceTestKey:</c> when a prototype key command fires, with its input.</summary>
     public static Action<string>? KeyCommandFired { get; set; }

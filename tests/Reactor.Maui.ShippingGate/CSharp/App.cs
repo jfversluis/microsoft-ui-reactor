@@ -142,6 +142,8 @@ internal static class Checks
             "hot reload: the edit pass keeps the bridges unique, the same instances, and their memberships",
             $"{handlers} handler(s), {afterBridges.Count} bridges, text {(Ship.Find(after.Select(w => w.Node), "direct") as ILabel)?.Text}");
 #endif
+        // Last: it shows its page in the gate's window for a moment.
+        await MenuBarAsync(page);
         root.Unmount();
     }
 
@@ -178,6 +180,86 @@ internal static class Checks
         page.FlowDirection = FlowDirection.MatchParent;
         root.Unmount();
         host.Remove(holder);
+    }
+
+    // Spec 906 §7.4.2: a page's menu bar through the packed package (NativeAOT included): Reactor's host is installed on
+    // the app delegate's class, nothing reports a failure, and a command with an unknown token is harmless.
+    private static async Task MenuBarAsync(ContentPage page)
+    {
+        var failures = new MenuBarListener();
+        System.Diagnostics.Trace.Listeners.Add(failures);
+        try
+        {
+            var ran = 0;
+            Page? menuPage = null;
+            var root = new ReactorRoot(DirectHandlers.CreateRegistry(), new Ship.DispatcherScheduler(page.Dispatcher), native => menuPage = native as Page);
+            root.Render(Page("menus", Label("menu bar")).MenuBar(Menu("Ship", MenuItem("Run", () => ran++) with
+            {
+                KeyboardAccelerators = [Accelerator("K", KeyboardAcceleratorModifiers.Cmd | KeyboardAcceleratorModifiers.Shift)],
+            })));
+            await Ship.Settle();
+            var items = menuPage?.MenuBarItems.Count ?? -1;
+#if IOS || MACCATALYST
+            var selector = new ObjCRuntime.Selector("reactorMenuCommand:");
+            var appDelegate = UIKit.UIApplication.SharedApplication.Delegate as Foundation.NSObject;
+            var responds = appDelegate?.RespondsToSelector(selector) == true;
+            // Attached: the window shows the page (MAUI's menu bar follows the window's page, not a modal), so MAUI builds
+            // its menu bar through Reactor's host where the platform has one (the iPad, the Mac).
+            var builds = AppDelegate.BuildMenuCount;
+            var window = page.Window!;
+            window.Page = menuPage;
+            UIKit.UICommand? command = null;
+            for (var i = 0; i < 50 && command is null; i++)
+            {
+                await Task.Delay(100);
+                command = AppDelegate.LastCommands.FirstOrDefault(c => c.Title == "Run");
+            }
+            var token = (command?.PropertyList as Foundation.NSString)?.ToString();
+            if (command is not null && responds)
+                appDelegate!.PerformSelector(selector, command, 0);
+            await Ship.Settle();
+            var ranValid = ran;
+            if (responds)
+                appDelegate!.PerformSelector(selector, UIKit.UICommand.Create("unknown", null, selector, new Foundation.NSString("rx:unknown")), 0);
+            await Ship.Settle();
+            var detail = $"{items} menus; builds +{AppDelegate.BuildMenuCount - builds}; command {(command is null ? "none" : $"{command.Action?.Name} [{token}] {(command as UIKit.UIKeyCommand)?.ModifierFlags} '{(command as UIKit.UIKeyCommand)?.Input}'")}; responds {responds}; the valid command ran {ranValid}, after the unknown {ran}; [{string.Join(" | ", failures.Messages)}]";
+            Ship.Check(items == 1 && responds && failures.Messages.Count == 0 && ran == ranValid,
+                "menu bar: installed with Reactor's host on the app delegate, no failure reported, an unknown token runs nothing", detail);
+            var pad = UIKit.UIDevice.CurrentDevice.UserInterfaceIdiom == UIKit.UIUserInterfaceIdiom.Pad;
+            var active = UIKit.UIApplication.SharedApplication.ConnectedScenes.OfType<UIKit.UIWindowScene>()
+                .Any(s => s.ActivationState == UIKit.UISceneActivationState.ForegroundActive);
+            if (command is not null)
+                Ship.Check(command.Action?.Name == "reactorMenuCommand:" && token?.StartsWith("rx:", StringComparison.Ordinal) == true
+                        && (command as UIKit.UIKeyCommand)?.Input?.ToString() is "k" or "K" && ranValid == 1,
+                    "menu bar: Reactor's item is a native command on Reactor's selector with its token and accelerator, and dispatching it runs its callback (the positive control)", detail);
+            else if (!active)
+                Ship.Skip("menu bar: Reactor's native command and its dispatch", $"PENDING-MANUAL: the app couldn't become active (no foreground-active scene, so no menu build); {detail}");
+            else if (pad)
+                Ship.Skip("menu bar: Reactor's native command and its dispatch", $"iPadOS builds its main menu at the first hardware-keyboard event and this gate has no input driver (the iPad's device fixture Desktop_MenuBar_Lifecycles drives one); {detail}");
+            else
+                Ship.Check(false, "menu bar: Reactor's item is a native command on Reactor's selector with its token and accelerator, and dispatching it runs its callback (the positive control)", detail);
+            window.Page = page;
+            await Ship.Settle();
+#else
+            Ship.Check(items == 1 && failures.Messages.Count == 0, "menu bar: a page declares one (inert on this platform), no failure reported",
+                $"{items} menus; [{string.Join(" | ", failures.Messages)}]");
+#endif
+            root.Unmount();
+        }
+        finally
+        {
+            System.Diagnostics.Trace.Listeners.Remove(failures);
+        }
+    }
+
+    private sealed class MenuBarListener : System.Diagnostics.TraceListener
+    {
+        public List<string> Messages { get; } = [];
+        public override void Write(string? message) { }
+        public override void WriteLine(string? message)
+        {
+            if (message?.Contains("menu bar isn't installed", StringComparison.Ordinal) == true) Messages.Add(message);
+        }
     }
 
     // Spec 906 §3.7: a pointer, a pan and a drag source through the packed package, on the direct registry.
@@ -218,6 +300,30 @@ internal static class Checks
         _ = last;
         root.Unmount();
         host.Remove(holder);
+
+        // Spec 906 §7 (4e-2): a context flyout and a tooltip; Apple's context menu is Reactor's own interaction.
+        var deskHolder = new MauiGrid();
+        host.Add(deskHolder);
+        var desk = new ReactorRoot(DirectHandlers.CreateRegistry(), new Ship.DispatcherScheduler(page.Dispatcher), native =>
+        {
+            deskHolder.Clear();
+            if (native is IView v) deskHolder.Add(v);
+        });
+        desk.Render(VStack(Label("menu").AutomationId("menu").ToolTip("a tip")
+            .WithContextFlyout(MenuItems(MenuItem("Copy", static () => { }), MenuSubItem("File", MenuItem("42", static () => { }))))));
+        await Ship.Settle();
+        var deskNodes = Ship.Walk((IVisualTreeElement)deskHolder[0]).Select(w => w.Node).ToList();
+        var menuView = Ship.Find(deskNodes, "menu");
+        var tipText = menuView is BindableObject tipped ? ToolTipProperties.GetText(tipped) as string : (menuView as IToolTipElement)?.ToolTip?.Content as string;
+        var menuNative = Platform.Recognizers(menuView);
+        var menuAttached = OperatingSystem.IsIOS() || OperatingSystem.IsMacCatalyst()
+            ? menuNative.Contains("UIContextMenuInteraction", StringComparison.Ordinal)
+            : menuView is View { GestureRecognizers: var gestures } && gestures.Any(g => g is LongPressGestureRecognizer);
+        Ship.Check(tipText == "a tip" && menuAttached, OperatingSystem.IsAndroid()
+            ? "desktop: the tooltip reads back; the context flyout rides MAUI's long press"
+            : "desktop: the tooltip reads back; the context menu is a context-menu interaction on the view", $"'{tipText}'; {menuNative}");
+        desk.Unmount();
+        host.Remove(deskHolder);
     }
 
     // The platform's own reads of direction and inclusion.
