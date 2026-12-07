@@ -228,7 +228,7 @@ internal static class Checks
                 .Any(s => s.ActivationState == UIKit.UISceneActivationState.ForegroundActive);
             if (command is not null)
                 Ship.Check(command.Action?.Name == "reactorMenuCommand:" && token?.StartsWith("rx:", StringComparison.Ordinal) == true
-                        && command is UIKit.UIKeyCommand { Input: "k" or "K" } && ranValid == 1,
+                        && (command as UIKit.UIKeyCommand)?.Input?.ToString() is "k" or "K" && ranValid == 1,
                     "menu bar: Reactor's item is a native command on Reactor's selector with its token and accelerator, and dispatching it runs its callback (the positive control)", detail);
             else if (phone)
                 Ship.Check(ranValid == 0, "menu bar: an iPhone has no menu bar (no Reactor command built), nothing ran", detail);

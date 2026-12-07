@@ -372,7 +372,14 @@ public sealed class MenuBarTests : IDisposable
         // A key window that isn't the app's: not the owner.
         _port.Scenes = [new(w1, true, false, null), new(w2, true, false, null)];
         Both();
+        // The only window drawn inactive (a Mac app that isn't frontmost): nothing runs.
+        _port.Scenes = [new(w1, true, true, false)];
+        Both();
         Assert.Empty(runs);
+        // Of two scenes' key windows, the one that is the app's key window (positive control for the two above).
+        _port.Scenes = [new(w1, true, false, null), new(w2, true, true, null)];
+        Both();
+        Assert.Equal(["two"], runs);
     }
 
     [Fact]
