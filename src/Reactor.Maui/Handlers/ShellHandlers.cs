@@ -212,6 +212,34 @@ internal sealed class ReactorShell : Shell, IFlyoutBehaviorObserver
     internal Action? RequestRestore;
     internal bool Mounted = true;
 
+    // Spec 908 WS1 (B6, W30, W31): on Windows a section the user selects keeps its handler's navigation pending until its
+    // page has loaded and a turn has passed; selecting another section before then (a refusal's restore) leaves it pending
+    // for good, and the next tap on it throws "Pending Navigations still processing" inside MAUI. The arrival is held by
+    // object, with an epoch: a selection write away from it waits for it to settle, then the latest declaration applies.
+    private ShellSection? _arriving;
+    private int _arrivalEpoch;
+    private bool _selectionHeld;
+
+    /// <summary>Whether a selection write is waiting for an arriving section (WS1); for tests.</summary>
+    internal bool SelectionHeld => _selectionHeld;
+
+    private void NoteArrival(ShellSection section)
+    {
+        if (CurrentPage is not { } page) return;
+        var epoch = ++_arrivalEpoch;
+        _arriving = section;
+        if (!Transitions.WhenArrived(page, () => Arrived(epoch))) _arriving = null;
+    }
+
+    private void Arrived(int epoch)
+    {
+        if (epoch != _arrivalEpoch) return;
+        _arriving = null;
+        if (!_selectionHeld) return;
+        _selectionHeld = false;
+        if (Mounted) Project(() => ApplySelection());
+    }
+
     /// <summary>The selection the app declares.</summary>
     internal string? Declared;
 
@@ -305,6 +333,7 @@ internal sealed class ReactorShell : Shell, IFlyoutBehaviorObserver
         var section = CurrentItem?.CurrentItem;
         if (section is null || (ReferenceEquals(section, ExpectedSection) && ReferenceEquals(section.CurrentItem, ExpectedContent))) return;
         if (ShownKey() is not { } shown) return;
+        NoteArrival(section);
         ReportSelected?.Invoke(shown);
         // A switch the app doesn't accept is undone once state has settled, to the latest declaration.
         RequestRestore?.Invoke();
@@ -338,6 +367,13 @@ internal sealed class ReactorShell : Shell, IFlyoutBehaviorObserver
             FallbackReported = null;
             ExpectedSection = null;
             ExpectedContent = null;
+            return;
+        }
+        if (removing is null && _arriving is { } arriving && !ReferenceEquals(t.Section, arriving)
+            && ReferenceEquals(CurrentItem?.CurrentItem, arriving))
+        {
+            // WS1: away from a section still arriving; applied when it has (Arrived), with the declaration then.
+            _selectionHeld = true;
             return;
         }
 
