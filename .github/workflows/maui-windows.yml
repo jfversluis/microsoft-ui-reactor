@@ -45,6 +45,15 @@ on:
         type: boolean
         required: false
         default: true
+      perf:
+        description: "Only run the Windows paired benchmark (spec 908 §7.3): the baseline below against this ref, one harness"
+        type: boolean
+        required: false
+        default: false
+      perf_baseline:
+        description: "The baseline's product revision (PF1: 4e-2's head with WC1)"
+        required: false
+        default: '49cd9c11'
       docs:
         description: "Only regenerate docs/guide on Windows (DocPipeline compile) and upload the diff as a patch (spec 908 §6.1)"
         type: boolean
@@ -101,9 +110,49 @@ jobs:
             docs.patch
             docs-compile.log
 
+  perf:
+    # Spec 908 §7.3 PF1-PF5: both arms built in Release on this runner from their own product revisions with the same
+    # measurement harness (the candidate's tests/Reactor.Maui.Benchmark copied over the baseline's), interleaved in
+    # paired.py's rotated quadruplets (B, C, B2, X), samples validated per metric, tolerances from B against B2.
+    name: Paired benchmark (Windows)
+    if: github.event_name == 'workflow_dispatch' && inputs.perf
+    runs-on: windows-latest
+    timeout-minutes: 330
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - name: Setup .NET
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: |
+            10.0.x
+            11.0.x
+      - name: Install the maui-windows workload
+        run: dotnet workload install maui-windows
+      - name: The baseline, with this ref's harness (PF1)
+        shell: bash
+        env:
+          BASELINE: ${{ inputs.perf_baseline }}
+        run: |
+          git worktree add ../base "$BASELINE"
+          rm -rf ../base/tests/Reactor.Maui.Benchmark
+          cp -R tests/Reactor.Maui.Benchmark ../base/tests/
+          echo "baseline product $(git -C ../base rev-parse HEAD); candidate $(git rev-parse HEAD); harness $(git log -1 --format=%H -- tests/Reactor.Maui.Benchmark)"
+          echo "runner: $(wmic cpu get name 2>/dev/null | sed -n 2p)"
+      - name: Paired run
+        shell: bash
+        run: python tests/Reactor.Maui.Benchmark/paired.py windows --baseline ../base --pairs 9
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: maui-bench-windows
+          path: artifacts/maui-bench/
+
   build:
     name: Build (Windows, Release) and headless tests
-    if: github.event_name != 'workflow_dispatch' || (inputs.build && !inputs.docs)
+    if: github.event_name != 'workflow_dispatch' || (inputs.build && !inputs.docs && !inputs.perf)
     runs-on: windows-latest
     timeout-minutes: 60
     steps:
@@ -154,7 +203,7 @@ jobs:
 
   device-tests:
     name: Device tests (Windows, ${{ matrix.suite }})
-    if: github.event_name != 'workflow_dispatch' || !inputs.docs
+    if: github.event_name != 'workflow_dispatch' || (!inputs.docs && !inputs.perf)
     runs-on: windows-latest
     # Above the device run's limit (80 min: the suite runs slower here than on the Mac runner) plus the workload
     # install and build.

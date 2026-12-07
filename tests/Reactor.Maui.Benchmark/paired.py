@@ -66,6 +66,7 @@ only if it misses in both runs.
 """
 import argparse
 import json
+import math
 import os
 import statistics
 import subprocess
@@ -93,15 +94,35 @@ def launch(args, arm, out_dir, index, build):
     if not build:
         env["REACTOR_BENCH_NO_BUILD"] = "1"
     command = [str(worktree / "tests/Reactor.Maui.Benchmark/run.sh"), args.platform] + ([args.device] if args.device else [])
+    if os.name == "nt":
+        # Windows (spec 908 §7.3): run.sh through Git Bash, as the runner provides it.
+        command = ["bash"] + command
     for attempt in range(2):
         result = subprocess.run(command, env=env, cwd=worktree, capture_output=True, text=True)
         produced = worktree / "artifacts/maui-bench" / f"paired-{args.platform}.jsonl"
         if result.returncode == 0 and produced.exists():
             target = out_dir / "runs" / f"{index:02d}-{arm}.jsonl"
             target.write_text(produced.read_text())
+            try:
+                read(target)
+            except InvalidSample as invalid:
+                print(f"  {arm} discarded (attempt {attempt + 1}): {invalid}", flush=True)
+                continue
             return target
         print(f"  {arm} launch failed (attempt {attempt + 1}):\n{result.stdout[-2000:]}\n{result.stderr[-2000:]}", flush=True)
     sys.exit(f"{arm} failed twice")
+
+
+class InvalidSample(Exception):
+    """A value impossible for its metric (spec 908 PF3): the run is discarded and repeated, never analyzed."""
+
+
+def valid(key, value):
+    """Spec 908 PF3, per metric: a time of real work is finite and above zero (a 1,000-row scenario can't take zero
+    ticks); an allocation is finite and at least zero (zero is a real value: an equal render allocates nothing)."""
+    if not isinstance(value, (int, float)) or math.isnan(value) or math.isinf(value) or value < 0:
+        return False
+    return value > 0 if not key.endswith("/alloc") else True
 
 
 def read(path):
@@ -112,7 +133,11 @@ def read(path):
             continue
         for registry in ("controls", "direct"):
             for metric, field in METRICS.items():
-                values[f"{record['scenario']}/{registry}/{metric}"] = record[registry][field]
+                key = f"{record['scenario']}/{registry}/{metric}"
+                value = record[registry][field]
+                if not valid(key, value):
+                    raise InvalidSample(f"{path}: {key} = {value!r}")
+                values[key] = value
     return values
 
 
@@ -137,6 +162,24 @@ def analyze(quads):
     rows, gate, negative = [], True, True
     for key in keys:
         floor = key.endswith("/alloc")
+        if floor and min(q["B"][key] for q in quads) == 0:
+            # Spec 908 PF4: a baseline that can be zero gets an absolute tolerance, never a ratio. The zero-allocation
+            # contract's floor is 0 KB: any allocation the candidate adds fails; the injection must exceed it.
+            def lowest(qs, arm):
+                return min(q[arm][key] for q in qs)
+            effect = lowest(quads, "C") - lowest(quads, "B")
+            noise = abs(lowest(quads, "B2") - lowest(quads, "B"))
+            tolerance = 2 * noise
+            odd, even = quads[0::2], quads[1::2]
+            bvb = len(quads) >= 2 and all(lowest(test, "B2") - lowest(test, "B") <= 2 * abs(lowest(train, "B2") - lowest(train, "B"))
+                                          for train, test in ((odd, even), (even, odd)))
+            injected = lowest(quads, "X") - lowest(quads, "B2")
+            rows.append(dict(metric=key, effect=effect, noise=noise, tolerance=tolerance, passes=effect <= tolerance,
+                             baselineVsBaseline=bvb, injected=injected, injectedFails=injected > tolerance,
+                             injectionAdequate=injected > 3 * tolerance + noise, reachable=reachable(key), absolute=True))
+            gate &= effect <= tolerance
+            negative &= bvb
+            continue
         if floor:
             effect = floor_ratio(quads, "C", "B", key)
             noise = abs(floor_ratio(quads, "B2", "B", key))
