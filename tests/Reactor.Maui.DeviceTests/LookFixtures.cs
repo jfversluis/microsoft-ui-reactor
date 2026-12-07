@@ -759,6 +759,16 @@ public static partial class Fixtures
             if (rig.Clicks[0] > before[0]) got.Add("back");
             if (rig.Clicks[2] > before[2]) got.Add("E");
             return got.Count == 0 ? "none" : string.Join("+", got);
+#elif WINDOWS
+            // A real click (SendInput) at the target's center; which buttons it reached, as on Android.
+            var before = rig.Clicks.ToArray();
+            await WinInput.Click((Microsoft.UI.Xaml.FrameworkElement)target.Handler!.PlatformView!);
+            await c.Settle(350);
+            var got = new List<string>();
+            if (rig.Clicks[1] > before[1]) got.Add("B");
+            if (rig.Clicks[0] > before[0]) got.Add("back");
+            if (rig.Clicks[2] > before[2]) got.Add("E");
+            return got.Count == 0 ? "none" : string.Join("+", got);
 #else
             await Task.CompletedTask;
             return "n/a";

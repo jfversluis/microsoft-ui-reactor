@@ -16,17 +16,25 @@ public static class VisualsPlatform
         UIKit.UIButton button => button.CurrentImage ?? button.ImageView?.Image,
 #elif ANDROID
         Android.Widget.ImageView imageView => imageView.Drawable,
+#elif WINDOWS
+        // MAUI's Windows image is a WinUI Image; its image button is a Button whose content is one.
+        Microsoft.UI.Xaml.Controls.Image image => image.Source,
+        Microsoft.UI.Xaml.Controls.Button button => (button.Content as Microsoft.UI.Xaml.Controls.Image)?.Source,
 #endif
         _ => null,
     };
 
-    /// <summary>The decoded image's size in pixels (iOS: points times scale), or (0, 0).</summary>
+    /// <summary>The decoded image's size in pixels (iOS: points times scale; Windows: the bitmap's pixels), or (0, 0).</summary>
     public static (int Width, int Height) PlatformImageSize(IView view) => PlatformImage(view) switch
     {
 #if IOS || MACCATALYST
         UIKit.UIImage image => ((int)Math.Round(image.Size.Width * image.CurrentScale), (int)Math.Round(image.Size.Height * image.CurrentScale)),
 #elif ANDROID
         Android.Graphics.Drawables.Drawable drawable => (drawable.IntrinsicWidth, drawable.IntrinsicHeight),
+#elif WINDOWS
+        // A bitmap's pixel size is known once it decodes (0 before); MAUI draws a font image into a Win2D surface.
+        Microsoft.UI.Xaml.Media.Imaging.BitmapSource bitmap => (bitmap.PixelWidth, bitmap.PixelHeight),
+        Microsoft.Graphics.Canvas.UI.Xaml.CanvasImageSource canvas => ((int)canvas.SizeInPixels.Width, (int)canvas.SizeInPixels.Height),
 #endif
         _ => (0, 0),
     };

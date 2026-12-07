@@ -24,8 +24,10 @@ $edited = $original.Replace('"probe v1 count', '"probe v2 count')
 if ($edited -eq $original) { throw 'the probe literal to edit was not found' }
 
 # The WinUI app builds for x64 (an AnyCPU WinUI app doesn't); dotnet watch takes -p for its project, so the platform
-# goes in as MSBuild's environment property.
+# goes in as MSBuild's environment property. The unpackaged sample needs the Windows App SDK runtime, which a clean
+# runner doesn't have installed: the probe carries it with the app (self-contained), as the device-test app does.
 $env:Platform = 'x64'
+$env:WindowsAppSDKSelfContained = 'true'
 $watch = Start-Process dotnet -PassThru -NoNewWindow -RedirectStandardOutput $watchLog -RedirectStandardError "$watchLog.err" `
     -ArgumentList @('watch', '--non-interactive', '--project', $project, 'run', '-f', 'net11.0-windows10.0.19041.0')
 
@@ -57,6 +59,11 @@ finally {
     Get-Process -Name 'Reactor.Maui.Sample' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
     '--- probe log'
     if (Test-Path $log) { Get-Content $log }
+    if ($verdict -ne 'PASS') {
+        '--- application errors'
+        Get-WinEvent -FilterHashtable @{ LogName = 'Application'; Level = 2; StartTime = (Get-Date).AddHours(-1) } -MaxEvents 10 -ErrorAction SilentlyContinue |
+            ForEach-Object { "$($_.TimeCreated) $($_.ProviderName): $(($_.Message -split "`n" | Select-Object -First 6) -join ' | ')" }
+    }
     '--- dotnet watch (tail)'
     if (Test-Path $watchLog) { Get-Content $watchLog -Tail 60 }
     if (Test-Path "$watchLog.err") { Get-Content "$watchLog.err" -Tail 30 }
