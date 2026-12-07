@@ -832,10 +832,13 @@ internal class InteractionPort
         public override object? FocusEndpoint(IView view)
         {
             if (view is Microsoft.Maui.ILayout or IContentView or IScrollView || view.Handler?.PlatformView is not global::Android.Views.View platform) return null;
-            if (platform.Focusable) return platform;
-            // H3: a control whose input is inside it (a search bar's query editor): its first focusable descendant, depth
-            // first, never inside another view's content (a MAUI layout or content host below it).
-            return FirstFocusable(platform);
+            // H3: a control whose input is inside it: its first focusable descendant, depth first, never inside another
+            // view's content (a MAUI layout or content host below it). A search view is focusable itself but hands focus
+            // to its query editor, which is the view that holds focus; any other focusable control (a collection's
+            // recycler, say) is its own endpoint.
+            if ((!platform.Focusable || platform is AndroidX.AppCompat.Widget.SearchView or global::Android.Widget.SearchView)
+                && FirstFocusable(platform) is { } inner) return inner;
+            return platform.Focusable ? platform : null;
 
             static global::Android.Views.View? FirstFocusable(global::Android.Views.View parent)
             {

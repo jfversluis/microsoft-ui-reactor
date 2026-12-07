@@ -41,10 +41,9 @@ public static partial class Fixtures
 #if IOS || MACCATALYST
             var mac = DeviceInfo.Platform == DevicePlatform.MacCatalyst;
             if (!mac && !DesktopPlatform.HostIos) throw new SkipException("the iPhone and iPad need the host driver");
-            if (r == "direct")
             {
-                // CX1: a direct view with only a flyout stays direct and carries Reactor's interaction (the cases below add a
-                // pointer, which needs a Controls view).
+                // CX1: a view with only a flyout carries Reactor's interaction; a direct one stays direct (the cases below add
+                // a pointer, which needs a Controls view).
                 var pureShadow = false;
                 var pureFlyout = true;
                 Element PureTree()
@@ -65,7 +64,7 @@ public static partial class Fixtures
                     var on = st.Menu?.Native?.GetType().GetField("_on", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)?.GetValue(st.Menu.Native);
                     return $"menu {st.Menu is not null}, native {st.Menu?.Native?.GetType().Name}, on {on?.GetType().Name ?? "null"}, retired {st.Menu?.Retired}";
                 }
-                Check(pure is DirectView && pureInteractions.Contains(nameof(UIKit.UIContextMenuInteraction)), "a direct view keeps its registry and carries Reactor's interaction (CX1)");
+                Check((pure is DirectView) == (r == "direct") && pureInteractions.Contains(nameof(UIKit.UIContextMenuInteraction)), "the registry's own view carries Reactor's interaction (CX1)");
                 var before = ContextMenuHost.Presentations;
                 string shownPure;
                 if (mac)
@@ -91,7 +90,10 @@ public static partial class Fixtures
                 (A11yPlatform.Outer(pure) as UIKit.UIView)?.Interactions.OfType<UIKit.UIContextMenuInteraction>().FirstOrDefault()?.DismissMenu();
                 await c.Settle(900);
 
-                // CX3: a wrapper added live, then the flyout cleared: the interaction leaves the anchor it was added to.
+                // CX3 (the Controls registry: a shadow there keeps the view and adds a wrapper; a direct view becomes a
+                // Controls one): a wrapper added live, then the flyout cleared: the interaction leaves the anchor it was added to.
+                if (r == "controls")
+                {
                 var anchor = A11yPlatform.Outer(pure) as UIKit.UIView;
                 pureShadow = true;
                 c.Render(PureTree());
@@ -106,6 +108,7 @@ public static partial class Fixtures
                 log.Add($"  wrapped live ({wrapper?.GetType().Name} over {anchor?.GetType().Name}): on the anchor {beforeClear} → {anchorAfter} after the clear; on the wrapper {wrapperAfter}");
                 Check(!ReferenceEquals(anchor, wrapper) && beforeClear == 1, "the wrapper came, the interaction still on its anchor (positive control)");
                 Check(anchorAfter == 0 && wrapperAfter == 0, "the clear removed the interaction from the anchor it was added to (CX3)");
+                }
             }
             var runs = new List<string>();
             var presses = new List<string>();
@@ -771,8 +774,19 @@ public static partial class Fixtures
                 shadow = true;
                 c.Render(Tree());
                 await c.Settle(800);
+                string E3State()
+                {
+                    var order = TabOrder.OrderOf((Page)c.Window.Page!);
+                    var entry = order?.Candidates.FirstOrDefault(e => e.View.AutomationId == "e3");
+                    var chain = new List<string>();
+                    for (var sv = entry?.Endpoint as UIKit.UIView; sv is not null; sv = sv.Superview)
+                        chain.Add($"{sv.GetType().Name}{(sv.Hidden ? "(hidden)" : "")}");
+                    return $"entry {(entry is null ? "none" : $"included {entry.Included}, candidate {InteractionPort.Current.Candidate(entry)}, dirty {order!.Dirty}")}; {string.Join(" > ", chain)}";
+                }
+                log.Add($"  e3 before the Tabs: {E3State()}");
                 var wrapped = await Seq("e4", 2, 0);
                 log.Add($"e3 wrapped live, Tab ×2 from e4: {wrapped}; e3 {DesktopPlatform.Attached(c.ById<IView>("e3"))}");
+                log.Add($"  e3 after: {E3State()}");
                 Check(wrapped == "e4 e3 e1", "the order follows the endpoint inside the wrapper");
 
                 // RTL: the order stays logical (UIKit's own is physical, I13c).
@@ -1020,7 +1034,7 @@ public static partial class Fixtures
             log.Add($"the ANR shape, 6 keys from x: {hang} in {sw.ElapsedMilliseconds} ms");
             Check(sw.ElapsedMilliseconds < 6 * 5000, "no key hung (5 s each)");
 
-            // H3: a search bar's endpoint is its query editor (the platform view itself isn't focusable).
+            // H3: a search bar's endpoint is its query editor (the search view is focusable but hands focus to it).
             var searchExcluded = false;
             Element SearchTree() => Page("search", VStack(10,
                 Entry("a").AutomationId("sa").Width(150).WithKey("sa").TabIndex(2),
