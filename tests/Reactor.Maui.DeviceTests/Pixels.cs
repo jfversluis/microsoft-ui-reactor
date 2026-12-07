@@ -116,7 +116,11 @@ public sealed class Snapshot
 
     public string Describe() => $"{Width}x{Height} px, {Source}";
 
-    public static Snapshot Capture(IView view)
+    /// <param name="slot">
+    /// Windows: capture the layout slot the parent arranged the view in rather than the native's own box. A WinUI text
+    /// block is as wide as its text inside a wider slot, so where the text sits (its side) shows only in the slot.
+    /// </param>
+    public static Snapshot Capture(IView view, bool slot = false)
     {
         var native = view.Handler?.PlatformView ?? throw new CheckFailedException($"{view.GetType().Name} has no platform view");
 #if IOS || MACCATALYST
@@ -169,6 +173,10 @@ public sealed class Snapshot
         if (WinNative.GetForegroundWindow() != hwnd) WinNative.SetForegroundWindow(hwnd);
         var scale = root.RasterizationScale;
         var bounds = element.TransformToVisual(null).TransformBounds(new global::Windows.Foundation.Rect(0, 0, element.ActualWidth, element.ActualHeight));
+        // The slot of the outermost native MAUI arranges (a wrapper for a background or clip, else the view's own).
+        var outer = (view.Handler as IViewHandler)?.ContainerView as Microsoft.UI.Xaml.FrameworkElement ?? element;
+        if (slot && Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(outer) is Microsoft.UI.Xaml.UIElement parent)
+            bounds = parent.TransformToVisual(null).TransformBounds(Microsoft.UI.Xaml.Controls.Primitives.LayoutInformation.GetLayoutSlot(outer));
         var origin = new WinNative.POINT { X = (int)Math.Round(bounds.X * scale), Y = (int)Math.Round(bounds.Y * scale) };
         WinNative.ClientToScreen(hwnd, ref origin);
         int width = Math.Max(1, (int)Math.Round(bounds.Width * scale)), height = Math.Max(1, (int)Math.Round(bounds.Height * scale));

@@ -651,10 +651,10 @@ public static partial class Fixtures
         return AnimPlatform.Read(view, channel);
     }
 
-    private static async Task<bool> ReactorViewCollected(FixtureContext c, string variant, bool replace)
+    private static async Task<string> ReactorViewCollected(FixtureContext c, string variant, bool replace)
     {
         c.Show(VStack(AnimSubject(), Label("anchor").AutomationId("anim-anchor")).Padding(30), AnimRegistry(variant));
-        var weak = await ReactorViewUnmounted(c);
+        var (weak, state) = await ReactorViewUnmounted(c);
         if (replace) c.ShowNative(new Microsoft.Maui.Controls.Label { Text = "between" });
         for (var round = 0; round < (OperatingSystem.IsWindows() ? 25 : 6); round++)
         {
@@ -662,20 +662,22 @@ public static partial class Fixtures
             GC.Collect();
             GC.WaitForPendingFinalizers();
             GC.Collect();
-            if (!weak.IsAlive) return true;
+            if (!weak.IsAlive) return $"True ({state})";
         }
-        return false;
+        return $"False ({state})";
     }
 
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
-    private static async Task<WeakReference> ReactorViewUnmounted(FixtureContext c)
+    private static async Task<(WeakReference, string)> ReactorViewUnmounted(FixtureContext c)
     {
         var subject = await Loaded<IView>(c, "anim-subject");
         await c.Settle(300);
         var weak = new WeakReference(subject);
         c.Unmount();
         await Task.Delay(800);
-        return weak;
+        // What the removal left: the handler (Reactor disconnects a removed view's handlers at its unload) and the load.
+        var state = $"{subject.GetType().Name}: handler {(subject.Handler is null ? "disconnected" : "still connected")}, loaded {(subject as VisualElement)?.IsLoaded}";
+        return (weak, state);
     }
 
     private static async Task<bool> PlainViewCollected(FixtureContext c)

@@ -51,7 +51,7 @@ public static partial class Fixtures
     {
         try
         {
-            var s = Snapshot.Capture(view);
+            var s = Snapshot.Capture(view, slot: true);
             int first = -1, last = -1;
             for (var x = 0; x < s.Width; x++)
                 for (var y = 0; y < s.Height; y += 2)
@@ -67,8 +67,8 @@ public static partial class Fixtures
             var reading = first < 0 ? "no ink" : $"ink {(double)first / s.Width:0.00}–{(double)last / s.Width:0.00}";
             // Windows: the first few readings that can't name a side are saved for inspection (the ink spanned the whole
             // label on CI, as if the capture held something else).
-            if (OperatingSystem.IsWindows() && (first < 0 || ((double)first / s.Width <= 0.5 && (double)last / s.Width >= 0.5)) && s_inkSaved < 4)
-                s.SaveForInspection($"ink-{++s_inkSaved}-{view.AutomationId}");
+            if (OperatingSystem.IsWindows() && (first < 0 || ((double)first / s.Width <= 0.5 && (double)last / s.Width >= 0.5)) && s_inkSaved < 12)
+                s.SaveForInspection($"ink-{++s_inkSaved}-{(view.AutomationId is { Length: > 0 } id ? id : (view as ILabel)?.Text?.Replace(' ', '_'))}");
             return reading;
         }
         catch (Exception e)

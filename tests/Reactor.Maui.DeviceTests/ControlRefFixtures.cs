@@ -71,6 +71,9 @@ public static partial class Fixtures
         Check(props.Controls.Current is MauiEntry, "an ElementRef<Entry> names a Controls Entry on every registry");
         Check(renderer == "direct" ? props.Any.Current is DirectEntry : props.Any.Current is MauiEntry,
             $"an ElementRef<IView> keeps the registry's own view ({props.Any.Current?.GetType().Name})");
+        // A user's tap comes once the screen has settled: on Windows a text box loaded in this turn refuses programmatic
+        // focus (MAUI's Focus() read false; the same native's Focus succeeded later, with nothing else changed).
+        await c.Settle(300);
 
         Platform.Tap(c.ById<IButton>("focus-controls"));
         try

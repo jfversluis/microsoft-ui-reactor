@@ -288,7 +288,7 @@ public static partial class Fixtures
                     $"{e.GetType().Name}{(e is IView { AutomationId: { Length: > 0 } id } ? ":" + id : "")}" +
                     (e.GetVisualChildren().Count == 0 ? "" : "(" + string.Join(", ", e.GetVisualChildren().Select(ch => Dump(ch, depth + 1))) + ")");
                 Note($"after the switches: the mounted view {themed.GetType().Name} (handler {themed.Handler is not null}, parent {(themed as Microsoft.Maui.Controls.Element)?.Parent?.GetType().Name ?? "none"}, id '{themed.AutomationId}'); " +
-                    $"window page {c.Window.Page?.GetType().Name}: {(c.Window.Page is IVisualTreeElement page ? Dump(page, 0) : "-")}; reports [{string.Join(" | ", c.UnhandledErrors.Select(e => e.Message))}]");
+                    $"window page {c.Window.Page?.GetType().Name}: {(c.Window.Page is IVisualTreeElement page ? Dump(page, 0) : "-")}; errors [{string.Join(" | ", c.UnhandledErrors.Select(e => e.ToString().Replace("\r", "").Replace("\n", " ⏎ ")))}]");
                 throw;
             }
             Check(ReferenceEquals(themed, c.ById<IView>("elig-themed")), "identity across switches");
@@ -1030,7 +1030,7 @@ public static partial class Fixtures
         var decisions = new List<string>();
         FontEvidence.DecidedForTests = (family, resolved) => decisions.Add($"{family}→{resolved ?? "null"}");
         var deferredBefore = FontEvidence.DeferredForTests;
-        static int FontWarnings() => CapturedLogs.Lines.Count(l => l.Contains("font", StringComparison.OrdinalIgnoreCase) && !l.Contains("ReactorLook", StringComparison.Ordinal));
+        static List<string> FontWarningLines() => [.. CapturedLogs.Lines.Where(l => l.Contains("font", StringComparison.OrdinalIgnoreCase) && !l.Contains("ReactorLook", StringComparison.Ordinal))];
         try
         {
             CapturedLogs.Clear();
@@ -1050,7 +1050,8 @@ public static partial class Fixtures
             c.ShowNative(plain);
             await NativeLoaded(c, (View)plain[^1]);
             await c.Settle(300);
-            var plainWarnings = FontWarnings();
+            var plainLines = FontWarningLines();
+            var plainWarnings = plainLines.Count;
             Note($"plain MAUI: the alias {LookPlatform.Font(plainAlias)} measures {FaceDifference(plainAlias, plainDefaultFace)} from the default face");
             c.Unmount();
             await c.Settle(200);
@@ -1065,7 +1066,8 @@ public static partial class Fixtures
             var alias = c.ById<IView>("font-0");
             var fileName = c.ById<IView>("font-1");
             var plainDefault = c.ById<IView>("font-default");
-            var reactorWarnings = FontWarnings();
+            var reactorLines = FontWarningLines();
+            var reactorWarnings = reactorLines.Count;
             var missing = c.ById<IView>($"font-{families.Length - 1}");
             Note($"decisions [{string.Join(", ", decisions)}], deferred {FontEvidence.DeferredForTests - deferredBefore}");
             Note($"the missing family's view: {missing.GetType().Name}, platform {missing.Handler?.PlatformView?.GetType().Name}, font {LookPlatform.Font(missing)}");
@@ -1080,7 +1082,12 @@ public static partial class Fixtures
             Equal(LookPlatform.Font(alias), LookPlatform.Font(fileName), "the file name renders the alias's face");
             Check(!reports.Any(r => r.Contains("sans-serif", StringComparison.Ordinal)), "the system aliases, weight-suffixed included, aren't reported");
             Check(!reports.Any(r => r.Contains("OpenSans", StringComparison.Ordinal)), "registered spellings aren't reported");
-            Equal(plainWarnings, reactorWarnings, "Reactor adds no MAUI font warning");
+            // MAUI warns once per family name and caches it, and Windows' MAUI warns for names the plain run already warned
+            // for (sans-serif and the rest): Reactor adds none of its own when each of its warnings is one plain MAUI gave
+            // for the same name (the missing family spelled apart for plain MAUI).
+            var plainSet = plainLines.Select(l => l.Replace("NoSuchFont4dPlain", "NoSuchFont4d", StringComparison.Ordinal)).ToHashSet();
+            var added = reactorLines.Where(l => !plainSet.Contains(l)).ToList();
+            Check(added.Count == 0, $"Reactor adds no MAUI font warning: [{string.Join(" | ", added)}] (plain {plainWarnings}, Reactor {reactorWarnings})");
 #if IOS || MACCATALYST
             Equal(1, reports.Count(r => r.Contains("NoSuchFont4d")), "a missing family: a definite report");
 #elif ANDROID

@@ -282,6 +282,8 @@ public static partial class Fixtures
         c.Show(tree(false), registry);
         var entry = await Loaded<MauiEntry>(c, entryId);
         var layout = (Layout)entry.Parent;
+        // Settled first: on Windows a text box loaded in this turn refuses programmatic focus (Ref_FocusFromAnEvent).
+        await c.Settle(300);
         entry.Focus();
         await c.WaitFor(() => entry.IsFocused, "the entry to focus", 3000);
         entry.CursorPosition = 2;
