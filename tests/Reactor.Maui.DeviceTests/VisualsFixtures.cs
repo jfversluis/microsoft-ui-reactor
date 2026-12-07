@@ -335,6 +335,18 @@ public static partial class Fixtures
             Label($"render {Props.Renders}"));
     }
 
+    // Whether plain MAUI draws a font image here (its own Image, the fixture's glyph and size), shown apart and removed.
+    private static async Task<bool> PlainFontImageDraws(FixtureContext c)
+    {
+        var plain = new Microsoft.Maui.Controls.Image { Source = new FontImageSource { Glyph = "A", Size = 30, Color = Colors.Black }, WidthRequest = 40, HeightRequest = 40 };
+        c.ShowNative(new ContentView { Content = plain });
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        while (VisualsPlatform.PlatformImage(plain) is null && clock.ElapsedMilliseconds < 3000) await Task.Delay(50);
+        var draws = VisualsPlatform.PlatformImage(plain) is not null;
+        Console.WriteLine($"#   plain MAUI's font image: {(draws ? "drawn" : "none after 3 s")}");
+        return draws;
+    }
+
     private static async Task ImageEqualSource(FixtureContext c, ElementHandlerRegistry registry)
     {
         var pngs = new Dictionary<string, byte[]> { ["red"] = TestPng.Solid(24, 12, 220, 20, 20), ["green"] = TestPng.Solid(30, 10, 20, 200, 20) };
@@ -343,29 +355,36 @@ public static partial class Fixtures
         Element Screen(string glyph, int renders) =>
             Component<ImageScreen, (string, string, int, Func<Stream>)>((key, glyph, renders, () => { Interlocked.Increment(ref opens); return new MemoryStream(pngs[key]); }));
 
+        // The font image's positive control: plain MAUI's image of a glyph, before the screen. Where plain MAUI draws none
+        // either (the Windows runner), the font image's checks are recorded and the streams' still gate.
+        var fonts = await PlainFontImageDraws(c);
         c.Show(Screen("A", 0), registry);
         var stream = await Sized(c, "stream");
         var font = await Sized(c, "font");
         var button = await Sized(c, "button");
         await c.WaitFor(() => VisualsPlatform.PlatformImageSize(stream) == (24, 12) && VisualsPlatform.PlatformImageSize(button) == (24, 12),
             "both stream images to decode");
-        try
+        if (fonts)
         {
-            await c.WaitFor(() => VisualsPlatform.PlatformImage(font) is not null, "the font image");
+            try
+            {
+                await c.WaitFor(() => VisualsPlatform.PlatformImage(font) is not null, "the font image");
+            }
+            catch (CheckFailedException)
+            {
+                var native = font.Handler?.PlatformView;
+                Console.WriteLine($"#   the font image at the timeout: platform {native?.GetType().FullName ?? "none"}, readback {VisualsPlatform.PlatformImage(font)?.GetType().FullName ?? "null"}, " +
+                    $"descendants [{(native is null ? "" : VisualsPlatform.DescribeNative(native))}], loading {(font as Microsoft.Maui.Controls.Image)?.IsLoading}");
+                throw;
+            }
         }
-        catch (CheckFailedException)
-        {
-            var native = font.Handler?.PlatformView;
-            Console.WriteLine($"#   the font image at the timeout: platform {native?.GetType().FullName ?? "none"}, readback {VisualsPlatform.PlatformImage(font)?.GetType().FullName ?? "null"}, " +
-                $"descendants [{(native is null ? "" : VisualsPlatform.DescribeNative(native))}], loading {(font as Microsoft.Maui.Controls.Image)?.IsLoading}");
-            throw;
-        }
+        else Console.WriteLine($"#   plain MAUI draws no font image here either: the font image's checks are recorded (Reactor's {(VisualsPlatform.PlatformImage(font) is null ? "none" : "drawn")})");
         await c.Settle();
         var atMount = Volatile.Read(ref opens);
         var (streamImage, fontImage, buttonImage) = (VisualsPlatform.PlatformImage(stream), VisualsPlatform.PlatformImage(font), VisualsPlatform.PlatformImage(button));
         Console.WriteLine($"# images: opened {atMount} at mount, decoded {VisualsPlatform.PlatformImageSize(stream)}, font image {VisualsPlatform.PlatformImageSize(font)}");
         Check(atMount > 0, "the streams were opened (positive witness)");
-        Check(VisualsPlatform.PlatformImageSize(font).Width > 0, "the font image was drawn (positive witness)");
+        if (fonts) Check(VisualsPlatform.PlatformImageSize(font).Width > 0, "the font image was drawn (positive witness)");
 
         for (var i = 1; i <= 3; i++) c.Render(Screen("A", i));
         await c.WaitFor(() => Platform.Text(c.Find<ILabel>(l => l.Text == "render 3")) == "render 3", "the third re-render");
@@ -373,14 +392,14 @@ public static partial class Fixtures
         Equal(atMount, Volatile.Read(ref opens), "opens after three re-renders with equal sources");
         Check(ReferenceEquals(streamImage, VisualsPlatform.PlatformImage(stream)), "the stream image wasn't reloaded");
         Check(ReferenceEquals(buttonImage, VisualsPlatform.PlatformImage(button)), "the image button's image wasn't reloaded");
-        Check(ReferenceEquals(fontImage, VisualsPlatform.PlatformImage(font)), "the font image wasn't reloaded");
+        if (fonts) Check(ReferenceEquals(fontImage, VisualsPlatform.PlatformImage(font)), "the font image wasn't reloaded");
 
         // Positive controls: a new key and a new glyph are new images.
         key = "green";
         c.Render(Screen("B", 4));
         await c.WaitFor(() => Volatile.Read(ref opens) > atMount, "the new key's stream to be opened");
         await c.WaitFor(() => VisualsPlatform.PlatformImageSize(stream) == (30, 10), "the new key's image to decode");
-        await c.WaitFor(() => !ReferenceEquals(fontImage, VisualsPlatform.PlatformImage(font)) && VisualsPlatform.PlatformImage(font) is not null, "the new glyph's image");
+        if (fonts) await c.WaitFor(() => !ReferenceEquals(fontImage, VisualsPlatform.PlatformImage(font)) && VisualsPlatform.PlatformImage(font) is not null, "the new glyph's image");
         await c.WaitFor(() => VisualsPlatform.PlatformImageSize(button) == (30, 10), "the image button's new image");
     }
 }

@@ -988,7 +988,16 @@ public static partial class Fixtures
                 Rgba S(double x, double y) { var f = A11yFraction(c.ById<IView>("sg"), x, y); return sshot.At(f.X, f.Y); }
                 var (br, bl) = (S(sp.Right + 6, sp.Bottom + 6), S(sp.X - 6, sp.Bottom + 6));
                 log.Add($"{dir}: shadow below-right {A11yPx(br)}, below-left {A11yPx(bl)}");
+#if WINDOWS
+                // Windows: MAUI draws a shadow as a composition DropShadow on a sprite under the view (WrapperView), which the
+                // runner's screen doesn't show, as its clip (W37). What Reactor owns is that MAUI received the declared
+                // shadow, unmirrored: the sprite's drop shadow has the (10, 10) offset in both directions.
+                var shadow = WinDropShadow(c.ById<IView>("sh"));
+                log.Add($"{dir}: the shadowed view's drop shadow {(shadow is null ? "none" : $"offset {shadow.Offset}")}");
+                Check(shadow is { Offset: { X: 10, Y: 10 } }, $"{dir}: MAUI received the declared shadow, (10, 10): {(shadow is null ? "none" : shadow.Offset.ToString())}");
+#else
                 Check(br.R < 0.5 && bl.R > 0.8, $"{dir}: a (10, 10) shadow falls below-right (physical): below-right {A11yPx(br)}, below-left {A11yPx(bl)}");
+#endif
 
                 var z1 = await Centre("zg", "zb");
                 Check(IsRed(z1), $"{dir}: a raised z-index puts za on top: {A11yPx(z1)}");
@@ -1224,6 +1233,18 @@ public static partial class Fixtures
             c.Unmount();
         }
     }
+
+#if WINDOWS
+    /// <summary>The composition drop shadow MAUI's wrapper put under a view (a sprite on a canvas in the wrapper), or null.</summary>
+    private static Microsoft.UI.Composition.DropShadow? WinDropShadow(IView view)
+    {
+        if (view.Handler is not IViewHandler { ContainerView: Microsoft.UI.Xaml.DependencyObject wrapper }) return null;
+        foreach (var element in WinUITree.Walk(wrapper).OfType<Microsoft.UI.Xaml.UIElement>())
+            if (Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.GetElementChildVisual(element) is Microsoft.UI.Composition.SpriteVisual { Shadow: Microsoft.UI.Composition.DropShadow shadow })
+                return shadow;
+        return null;
+    }
+#endif
 
     // ── Gestures ───────────────────────────────────────────────────────────
 
