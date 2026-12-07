@@ -11,6 +11,10 @@
     <Nullable>enable</Nullable>
     <!-- Test code reflects by design and is never trimmed (see Directory.Build.targets). -->
     <ReactorSkipAotAnalysis>true</ReactorSkipAotAnalysis>
+    <!-- CsWinRT1032 is WinRT's trimming and AOT analysis (a collection expression to a read-only interface): this
+         project opts out of AOT analysis above, so on Windows it opts out of that one too (spec 908 C1a; the shipped
+         library is fixed at the source). -->
+    <NoWarn>$(NoWarn);CsWinRT1032</NoWarn>
     <ImplicitUsings>enable</ImplicitUsings>
     <IsPackable>false</IsPackable>
     <!-- NativeDialogs runs a UIAlertAction's handler block through its invoke pointer. -->
