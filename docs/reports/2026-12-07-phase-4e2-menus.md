@@ -166,7 +166,13 @@ drivers' "reached nothing", and they are logged.
     - The miss didn't repeat.
   - **Not rerun after the review.** The review's product changes are confined to paths the unanimated tree doesn't
     execute: the menu bar, the order, focus endpoints, context menus, and the page handler's watch.
-- **`/perf` (WinUI, CI):** TODO — the orchestrator fills this in after the `/perf` run.
+- **`/perf` (WinUI, CI, two runs vs fork `main`):**
+  - Renders/s and Avg Memory: within noise in both runs.
+  - Avg Reconcile: +4.6% (95% CI +1.5…+7.7) in run 1, within noise in run 2 (+2.5%, CI 0.0…+5.1). Under rule 1 that's not a regression.
+  - Avg Diff: +4.7% (CI +1.9…+7.6) in run 1 and +2.7% (CI +0.6…+4.9) in run 2.
+  - **Attribution:** this PR changes no WinUI or core code (`git diff 77c4575c..9dccbc4e -- src/Reactor src/Reactor.Core tests/stress_perf` is empty). The WinUI binary measured is therefore the same as #26's, and #26's run measured Diff +0.5%, within noise. So the Diff signal can't come from 4e-2. It's either variance between runners or a stack-level effect against fork `main`, which is still pre-sync upstream.
+  - **Follow-up:** `/perf` has been rerun on #26 to attribute it. Recorded with the stack-level working-set item for phase 9.
+  - Merged coverage: line 88.70% → 89.31%, branch 45.68% → 45.67%.
 
 ## Shipping gate
 
@@ -287,8 +293,7 @@ At `30cccf13`: headless 2,298, Release 0 warnings, and Android `Desktop_TabOrder
 
 Both families approve ("fixed, approve").
 
-**CI run (head `9dccbc4e`):** TODO — the orchestrator fills this in (the iOS device job was still running when this
-report was drafted).
+**CI run (head `9dccbc4e`):** all 47 checks pass and 4 are skipped. That covers WinUI unit tests, selftests, packaged selftests, E2E, AOT selftests and the trim proof, the Release solution build, docs, the MAUI macOS build, and Mac Catalyst and iOS device tests. No reruns were needed.
 
 ## Design deviations (1–16: spec 906 §7.11.4; 17–20: the review, §7.11.9)
 
