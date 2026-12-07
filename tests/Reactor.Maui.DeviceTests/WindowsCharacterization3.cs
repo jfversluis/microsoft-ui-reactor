@@ -20,6 +20,7 @@ public static partial class Fixtures
         new("Characterize_Win_W28_ShellRapidTaps", WinShellRapidTaps, 90, OnDemand: true),
         new("Characterize_Win_W29_ModalDismissal", WinModalDismissal, 90, OnDemand: true),
         new("Characterize_Win_W30_ShellPending", WinShellPending, 90, OnDemand: true),
+        new("Characterize_Win_W31_ShellRestoreSignals", WinShellRestoreSignals, 120, OnDemand: true),
     ];
 
     private sealed record WinGroup(string Name, string[] Items);
@@ -29,6 +30,7 @@ public static partial class Fixtures
     private static Task WinShellRapidTaps(FixtureContext c) => WinOnly();
     private static Task WinModalDismissal(FixtureContext c) => WinOnly();
     private static Task WinShellPending(FixtureContext c) => WinOnly();
+    private static Task WinShellRestoreSignals(FixtureContext c) => WinOnly();
 #else
     private static string WinTexts(object? platform) => platform is W.DependencyObject root
         ? string.Join(",", WinUITree.Walk(root).OfType<WC.TextBlock>().Select(t => t.Text).Where(t => t.Length > 0).Take(30))
@@ -111,10 +113,15 @@ public static partial class Fixtures
         var events = new List<string>();
         var clock = System.Diagnostics.Stopwatch.StartNew();
         static string Id(object o) => $"#{System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(o) % 10000:0000}";
-        void Pushed(object? s, ModalPushedEventArgs e) => events.Add($"{clock.ElapsedMilliseconds}ms ModalPushed {e.Modal.Title}{Id(e.Modal)} (window modals {c.Window.Navigation.ModalStack.Count})\n{Environment.StackTrace.Split('\n').Skip(2).Take(14).Aggregate("", (a, l) => a + "      " + l.Trim() + "\n")}");
+        void Pushed(object? s, ModalPushedEventArgs e) => events.Add($"{clock.ElapsedMilliseconds}ms ModalPushed {e.Modal.Title}{Id(e.Modal)} (window modals {c.Window.Navigation.ModalStack.Count})");
+        // ModalPushing is raised synchronously at the push's start, so its stack names who pushed.
+        void Pushing(object? s, ModalPushingEventArgs e) => events.Add($"{clock.ElapsedMilliseconds}ms ModalPushing {e.Modal.Title}{Id(e.Modal)} (window modals {c.Window.Navigation.ModalStack.Count})\n{string.Join("\n", Environment.StackTrace.Split('\n').Skip(2).Take(24).Select(l => "      " + l.Trim()))}");
+        void Popping(object? s, ModalPoppingEventArgs e) => events.Add($"{clock.ElapsedMilliseconds}ms ModalPopping {e.Modal.Title}{Id(e.Modal)}\n{string.Join("\n", Environment.StackTrace.Split('\n').Skip(2).Take(16).Select(l => "      " + l.Trim()))}");
         void Popped(object? s, ModalPoppedEventArgs e) => events.Add($"{clock.ElapsedMilliseconds}ms ModalPopped {e.Modal.Title}{Id(e.Modal)} (window modals {c.Window.Navigation.ModalStack.Count})");
         Application.Current!.ModalPushed += Pushed;
         Application.Current!.ModalPopped += Popped;
+        Application.Current!.ModalPushing += Pushing;
+        Application.Current!.ModalPopping += Popping;
         try
         {
             // Plain MAUI first.
@@ -144,13 +151,16 @@ public static partial class Fixtures
                 await c.Settle(200);
                 events.Add($"{clock.ElapsedMilliseconds}ms stack {navigation.Navigation.ModalStack.Count} [{string.Join(",", navigation.Navigation.ModalStack.Select(p => p.Title))}] window modals {c.Window.Navigation.ModalStack.Count}");
             }
-            foreach (var e in events) Console.WriteLine($"#   W29.2 {e.TrimEnd()}");
+            // Every line of a stack gets the TAP comment prefix, or the runner drops it.
+            foreach (var e in events) foreach (var line in e.TrimEnd().Split('\n')) Console.WriteLine($"#   W29.2 {line.TrimEnd()}");
             WNote("W29.2", $"Reactor: open {open}");
         }
         finally
         {
             Application.Current!.ModalPushed -= Pushed;
             Application.Current!.ModalPopped -= Popped;
+            Application.Current!.ModalPushing -= Pushing;
+            Application.Current!.ModalPopping -= Popping;
         }
         Check(true, "logged");
     }
@@ -211,6 +221,69 @@ public static partial class Fixtures
         }
         try { tap = $"{UserTaps(rshell, "b")}"; } catch (Exception ex) { tap = $"threw {ex.GetType().Name}: {ex.Message}"; }
         WNote("W30.8", $"Reactor, b again: {tap}");
+        Check(true, "logged");
+    }
+
+    // WS1: which public signal of the proposed section's own navigation lets a switch back leave it idle. For each signal
+    // a fresh plain Shell: b proposed (as a tab tap), then a selected at the signal; later b proposed again (accepted or
+    // "Pending Navigations still processing"). The private pending state is read by reflection as a diagnostic only.
+    private static async Task WinShellRestoreSignals(FixtureContext c)
+    {
+        ShellSection Section(string title) => new() { Title = title, Items = { new ShellContent { Content = new ContentPage { Title = title, Content = new CLabel { Text = title } } } } };
+        async Task Case(string row, string signal)
+        {
+            var a = Section("a");
+            var b = Section("b");
+            var shell = new Shell { Items = { new TabBar { Items = { a, b } } } };
+            c.Pages.Set(shell);
+            await c.WaitFor(() => shell.CurrentPage is { IsLoaded: true }, "the shell");
+            await c.Settle(400);
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            var log = new List<string>();
+            var restored = false;
+            var bPage = (ContentPage)((IShellContentController)b.CurrentItem).GetOrCreateContent();
+            void Restore(string why)
+            {
+                if (restored) return;
+                restored = true;
+                log.Add($"{clock.ElapsedMilliseconds}ms restore at {why}: b {WinSectionPending(b)}");
+                shell.CurrentItem.CurrentItem = a;
+            }
+            void OnLoaded(object? s, EventArgs e) { log.Add($"{clock.ElapsedMilliseconds}ms b Loaded"); if (signal == "loaded") Restore("b's page Loaded"); }
+            void OnAppearing(object? s, EventArgs e) { log.Add($"{clock.ElapsedMilliseconds}ms b Appearing"); if (signal == "appearing") Restore("b's page Appearing"); }
+            void OnNavigatedTo(object? s, NavigatedToEventArgs e) { log.Add($"{clock.ElapsedMilliseconds}ms b NavigatedTo"); if (signal == "navigatedto") Restore("b's page NavigatedTo"); }
+            void OnNavigated(object? s, ShellNavigatedEventArgs e) { log.Add($"{clock.ElapsedMilliseconds}ms Shell.Navigated {e.Source}"); if (signal == "shellnavigated") Restore("Shell.Navigated"); }
+            bPage.Loaded += OnLoaded;
+            bPage.Appearing += OnAppearing;
+            bPage.NavigatedTo += OnNavigatedTo;
+            shell.Navigated += OnNavigated;
+            ((IShellItemController)b.Parent).ProposeSection(b);
+            log.Add($"{clock.ElapsedMilliseconds}ms proposed: b {WinSectionPending(b)}");
+            if (signal == "sameturn") Restore("the proposal's turn");
+            if (signal == "nextturn") c.Window.Dispatcher.Dispatch(() => Restore("the next dispatched turn"));
+            if (signal == "idle")
+            {
+                // The positive control: restore once MAUI's private state reads idle (diagnostic reflection).
+                await c.WaitFor(() => WinSectionPending(b).Contains("_handlerBasedNavigationCompletionSource=null", StringComparison.Ordinal), "b's navigation to complete");
+                Restore("b idle");
+            }
+            await c.Settle(800);
+            string again;
+            try { again = $"{((IShellItemController)b.Parent).ProposeSection(b)}"; } catch (Exception ex) { again = $"threw {ex.GetType().Name}: {ex.Message}"; }
+            bPage.Loaded -= OnLoaded;
+            bPage.Appearing -= OnAppearing;
+            bPage.NavigatedTo -= OnNavigatedTo;
+            shell.Navigated -= OnNavigated;
+            WNote(row, $"{signal}: [{string.Join("; ", log)}]; settled: b {WinSectionPending(b)}; b proposed again: {again}");
+            await c.Settle(300);
+        }
+        await Case("W31.0", "idle");
+        await Case("W31.1", "sameturn");
+        await Case("W31.2", "nextturn");
+        await Case("W31.3", "appearing");
+        await Case("W31.4", "loaded");
+        await Case("W31.5", "navigatedto");
+        await Case("W31.6", "shellnavigated");
         Check(true, "logged");
     }
 #endif
