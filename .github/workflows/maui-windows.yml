@@ -124,9 +124,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # default: the default suite; characterization: spec 908's W-rows and 4e's in-process I-rows; selected: the
-        # dispatch's filter (empty: the default suite).
-        suite: ${{ fromJSON(github.event_name == 'push' && startsWith(github.ref_name, 'maui/phase-04g') && '["default","characterization"]' || '["selected"]') }}
+        # default: the default suite (every automatic run); characterization: spec 908's W-rows and 4e's in-process
+        # I-rows (a push to a 4g branch, besides the default); selected: a dispatch's filter (empty: the default suite).
+        suite: ${{ fromJSON(github.event_name == 'workflow_dispatch' && '["selected"]' || github.event_name == 'push' && startsWith(github.ref_name, 'maui/phase-04g') && '["default","characterization"]' || '["default"]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -149,9 +149,25 @@ jobs:
           Add-Type -AssemblyName System.Windows.Forms
           [System.Windows.Forms.Screen]::AllScreens | ForEach-Object { "screen $($_.Bounds) primary $($_.Primary)" }
 
+      - name: The run's mode
+        # Spec 908 WR2 (revision 2): one decision for every step, made by RunGate.ps1's tested Get-RunMode: every
+        # automatic run (pull request, push) is a gate unless it is the characterization; a dispatch only when asked.
+        id: mode
+        shell: pwsh
+        env:
+          SUITE: ${{ matrix.suite }}
+          GATE_INPUT: ${{ inputs.gate }}
+          FILTER_INPUT: ${{ inputs.filter }}
+        run: |
+          . tests/Reactor.Maui.DeviceTests/RunGate.ps1
+          $mode = Get-RunMode -EventName $env:GITHUB_EVENT_NAME -Suite $env:SUITE -GateInput $env:GATE_INPUT -FilterInput $env:FILTER_INPUT
+          "mode: event $env:GITHUB_EVENT_NAME, suite $env:SUITE, gate $($mode.Gate), filter '$($mode.Filter)'"
+          "gate=$(if ($mode.Gate) { 'true' } else { 'false' })" >> $env:GITHUB_OUTPUT
+          "filter=$($mode.Filter)" >> $env:GITHUB_OUTPUT
+
       - name: Turn animation effects on
         env:
-          GATE: ${{ (matrix.suite == 'default' || (matrix.suite == 'selected' && inputs.gate)) && 'true' || 'false' }}
+          GATE: ${{ steps.mode.outputs.gate != 'false' && 'true' || 'false' }}
         # The hosted image has Windows' "Animation effects" off (SPI_GETCLIENTAREAANIMATION, which WinUI's
         # UISettings.AnimationsEnabled and so MAUI's ticker read): every tween would land at once and the animation
         # fixtures would measure reduced motion (spec 908 W1.6, W12). The runner is ephemeral, so it isn't restored.
@@ -171,11 +187,9 @@ jobs:
         shell: pwsh
         run: tests/Reactor.Maui.DeviceTests/run.ps1 -Filter "$env:FILTER" -TimeoutSeconds ([int]$env:TIMEOUT) -Gate:($env:GATE -eq 'true')
         env:
-          FILTER: ${{ matrix.suite == 'characterization' && 'Characterize_Win|Characterize_Desk_I1|Characterize_Desk_I5|Characterize_Desk_I6|Characterize_Desk_I8|Characterize_Desk_I9' || matrix.suite == 'selected' && inputs.filter || '' }}
+          FILTER: ${{ steps.mode.outputs.filter }}
           TIMEOUT: ${{ inputs.timeout || '4800' }}
-          # The default suite always runs as a gate; the characterization and a dispatch's filter are diagnostic unless
-          # the dispatch asks for the gate.
-          GATE: ${{ (matrix.suite == 'default' || (matrix.suite == 'selected' && inputs.gate)) && 'true' || 'false' }}
+          GATE: ${{ steps.mode.outputs.gate != 'false' && 'true' || 'false' }}
 
       - name: Upload TAP report and logs
         if: always()

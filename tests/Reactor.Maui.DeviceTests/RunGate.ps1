@@ -64,6 +64,8 @@ function Get-RunVerdict {
     if ($Finished) {
         if ($MarkerExit -notin @('0', '1')) { $gateProblems.Add("the done marker's exit is '$MarkerExit'") }
         elseif ($ProcessExit -ne $MarkerExit) { $gateProblems.Add("the done marker says exit=$MarkerExit but the app exited with '$ProcessExit'") }
+        # Agreement isn't success: a run passes only when both say 0 (exit=1 from both, with every line ok, fails).
+        if ($MarkerExit -ne '0' -or $ProcessExit -ne '0') { $always.Add("the app didn't report success (marker exit=$MarkerExit, process exit $ProcessExit)") }
     }
     if ($Crashes -gt 0) { $gateProblems.Add("$Crashes crash(es) or hang(s)") }
 
@@ -84,4 +86,24 @@ function Get-RunVerdict {
 
     if ($Gate) { [pscustomobject]@{ Problems = @($always) + @($gateProblems); Warnings = @() } }
     else { [pscustomobject]@{ Problems = @($always); Warnings = @($gateProblems) } }
+}
+
+<#
+.SYNOPSIS
+Whether a workflow run is a gate (spec 908 WR2, revision 2), and which fixtures it runs. Every automatic run (a pull
+request, a push to any branch) is a gate unless it is the characterization suite; only a manual dispatch may run
+diagnostically, and only when it doesn't ask for the gate. An unknown event or suite is a gate (fail closed).
+#>
+function Get-RunMode {
+    param([string]$EventName, [string]$Suite, [string]$GateInput, [string]$FilterInput)
+    $characterization = 'Characterize_Win|Characterize_Desk_I1|Characterize_Desk_I5|Characterize_Desk_I6|Characterize_Desk_I8|Characterize_Desk_I9'
+    $gate = if ($Suite -eq 'characterization') { $false }
+        elseif ($EventName -eq 'workflow_dispatch') { $GateInput -eq 'true' }
+        else { $true }
+    $filter = switch ($Suite) {
+        'characterization' { $characterization }
+        'selected' { if ($EventName -eq 'workflow_dispatch') { $FilterInput } else { '' } }
+        default { '' }
+    }
+    [pscustomobject]@{ Gate = $gate; Filter = $filter }
 }

@@ -40,5 +40,25 @@ $diagnostic = Get-RunVerdict -Lines ($clean -replace 'animations True', 'animati
 Expect 'outside gate mode a prerequisite is a warning, not a failure' $diagnostic $null
 if (@($diagnostic.Warnings | Where-Object { $_ -like '*animations are off*' }).Count -ne 1) { $failures++; 'not ok - the warning is kept outside gate mode' } else { 'ok - the warning is kept outside gate mode' }
 
+$failedExit = @{ Finished = $true; MarkerExit = '1'; ProcessExit = '1'; Crashes = 0; Inventory = $inventory }
+Expect 'a complete passing TAP with marker and app both exiting 1 fails the gate' (Get-RunVerdict -Lines $clean @failedExit -Gate) "didn't report success"
+Expect 'the same fails outside gate mode too' (Get-RunVerdict -Lines $clean @failedExit) "didn't report success"
+
+# Which runs are gates (revision 2): every automatic run but the characterization; a dispatch only when asked.
+function ExpectMode([string]$Name, [string]$EventName, [string]$Suite, [string]$GateInput, [bool]$Gate) {
+    $mode = Get-RunMode -EventName $EventName -Suite $Suite -GateInput $GateInput -FilterInput 'X'
+    if ($mode.Gate -eq $Gate) { "ok - $Name" } else { $script:failures++; "not ok - ${Name}: gate $($mode.Gate)" }
+}
+ExpectMode 'a pull request (default suite) is a gate' 'pull_request' 'default' '' $true
+ExpectMode 'a pull request on the old matrix (selected, no gate input) is still a gate' 'pull_request' 'selected' '' $true
+ExpectMode 'a push to main is a gate' 'push' 'default' '' $true
+ExpectMode 'a push to main on the old matrix (selected) is still a gate' 'push' 'selected' '' $true
+ExpectMode "a push's characterization is diagnostic" 'push' 'characterization' '' $false
+ExpectMode 'a dispatch without the gate input is diagnostic' 'workflow_dispatch' 'selected' 'false' $false
+ExpectMode 'a dispatch asking for the gate is a gate' 'workflow_dispatch' 'selected' 'true' $true
+ExpectMode 'an unknown event is a gate' 'merge_group' 'selected' '' $true
+$prFilter = (Get-RunMode -EventName 'pull_request' -Suite 'selected' -GateInput '' -FilterInput 'Counter').Filter
+if ($prFilter -eq '') { 'ok - an automatic run ignores a filter (the whole default suite)' } else { $failures++; "not ok - an automatic run's filter is '$prFilter'" }
+
 if ($failures -gt 0) { "$failures failure(s)"; exit 1 }
 'all passed'
