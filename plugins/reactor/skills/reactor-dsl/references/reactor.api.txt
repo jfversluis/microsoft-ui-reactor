@@ -4736,6 +4736,9 @@ Window Window { get; }
 string RootComponentName { get; }
 string RootRenderFunctionName { get; }
 
+### static class ReactorServices
+ServiceScope Default { get; set; }
+
 ### static class ReactorSourceMap
 bool Enabled { get; set; }
 GetSource(UIElement control) → SourceLocation?
@@ -5434,6 +5437,12 @@ Equals(Element other) → bool
 Equals(SemanticZoomElement other) → bool
 Equals(object obj) → bool
 GetHashCode() → int
+ToString() → string
+
+### class ServiceScope
+new(IServiceProvider provider, string name = null)
+IServiceProvider Provider { get; }
+string Name { get; }
 ToString() → string
 
 ### record SingleContent<TElement, TControl>
