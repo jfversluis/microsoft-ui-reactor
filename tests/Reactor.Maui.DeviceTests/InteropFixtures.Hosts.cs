@@ -58,16 +58,17 @@ public static partial class Fixtures
         Equal(1, creates, "factory calls at mount");
         Equal(1, updates, "updater runs at mount");
 
+        // XH4 (WinUI's semantics, PR #28's review): the updater runs on every render, an equal element's too.
         c.Render(Tree(first, false, true)); // the same closures: an equal element
         await c.Settle(300);
-        Equal(1, updates, "updater runs after an equal render");
-        c.Render(Tree(second, false, true)); // the positive control: a differing element runs it
+        Equal(2, updates, "updater runs after an equal render");
+        c.Render(Tree(second, false, true));
         await c.Settle(300);
-        Equal(11, updates, "updater runs after a differing render");
-        c.Render(Tree(second, true, true)); // a keyed move within the stack
+        Equal(12, updates, "updater runs after a differing render");
+        c.Render(Tree(second, true, true)); // a keyed move within the stack: a render too
         await c.WaitFor(() => made.IsLoaded, "the moved view to load");
         await c.Settle(400);
-        Equal(11, updates, "updater runs after a keyed move");
+        Equal(22, updates, "updater runs after a keyed move");
         Equal(1, creates, "factory calls after the renders");
         Check(ReferenceEquals(made.Handler, handler), "the same handler through the renders and the move");
         Equal(0, made.Disconnects, "disconnects before the removal");
