@@ -51,12 +51,12 @@ public static partial class Fixtures
             if (DeviceInfo.Platform == DevicePlatform.WinUI) Console.WriteLine($"#   matrix: {what}");
         }
         var stage = new DeviceMatrixStage(c);
-        // B300: on Windows plain MAUI ends the process on C5's nested AbsoluteLayout (MAUI's LayoutPanel.ArrangeOverride
-        // throws for a negative width, an unhandled layout exception: 0xC000027B; the stock candidate, no Reactor). Not run
-        // there, for any candidate.
+        // B300: on Windows plain MAUI ends the process on the AbsoluteLayout kind's styled cases (C5's nested layout, R1's
+        // sibling, ...): MAUI's AbsoluteLayoutManager arranges a child with a size that a padding style made stale and
+        // negative, and LayoutPanel.ArrangeOverride throws (an unhandled layout exception, 0xC000027B; the stock
+        // candidate, no Reactor). The kind isn't run there, for any candidate; the other four kinds are.
         static string? WindowsCrash(string kind, string name) =>
-            OperatingSystem.IsWindows() && kind == "AbsoluteLayout" && name.StartsWith("C5", StringComparison.Ordinal)
-                ? "plain MAUI's Windows layout throws on it (B300)" : null;
+            OperatingSystem.IsWindows() && kind == "AbsoluteLayout" ? "plain MAUI's Windows AbsoluteLayout throws on these cases (B300)" : null;
         var roots = new List<ReactorRoot>();
         Layout ThroughRegistry(string kind)
         {
