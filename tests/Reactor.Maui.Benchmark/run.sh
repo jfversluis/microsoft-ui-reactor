@@ -100,10 +100,11 @@ case "$platform" in
     ;;
   windows)
     # Spec 908 §7.3: the unpackaged Release app on the runner's desktop (Git Bash). Each worktree has its own build, so
-    # the application id isn't needed to keep a baseline and a candidate apart.
+    # the application id isn't needed to keep a baseline and a candidate apart. (ls fails for the patterns that don't
+    # match; under pipefail that ended the script silently, hence `|| true`.)
     tfm=net11.0-windows10.0.19041.0
     [[ -n "$no_build" ]] || dotnet build "$project" -f "$tfm" -c Release -p:Platform=x64
-    exe="$(ls "$here"/bin/x64/Release/"$tfm"/*/Reactor.Maui.Benchmark.exe "$here"/bin/x64/Release/"$tfm"/Reactor.Maui.Benchmark.exe "$here"/bin/Release/"$tfm"/*/Reactor.Maui.Benchmark.exe 2>/dev/null | head -1)"
+    exe="$(ls "$here"/bin/x64/Release/"$tfm"/*/Reactor.Maui.Benchmark.exe "$here"/bin/x64/Release/"$tfm"/Reactor.Maui.Benchmark.exe "$here"/bin/Release/"$tfm"/*/Reactor.Maui.Benchmark.exe 2>/dev/null | head -1 || true)"
     [[ -n "$exe" ]] || { echo "No benchmark executable under $here/bin." >&2; exit 2; }
     with_timeout "$exe" > "$log" 2>&1 &
     runner=$!
@@ -124,7 +125,8 @@ esac
 
 perl -ne 'print qq({"kind":"$1",) . substr($2, 1) . "\n" if /REACTOR_BENCH_(ENV|RESULT) (\{.*\})\s*$/' "$log" > "$out/$name.jsonl"
 if grep -q "REACTOR_BENCH_ERROR" "$log" || ! grep -q "REACTOR_BENCH_DONE" "$log"; then
-  echo "Benchmark failed or did not finish on $platform; see $log." >&2
+  echo "Benchmark failed or did not finish on $platform; see $log. Its tail:" >&2
+  tail -20 "$log" >&2 || true
   exit 1
 fi
 cat "$out/$name.jsonl"
