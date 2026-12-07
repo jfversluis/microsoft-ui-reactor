@@ -230,4 +230,28 @@ public class RadioIndicatorTests
         host.Render(RadioButton("text", false) with { IsIndicatorVisible = false });
         Assert.Null(host.View<MauiRadioButton>().ControlTemplate);
     }
+
+    /// <summary>
+    /// Spec 908 WDM1: a direct view without a declared minimum reports it Unset, as a Controls view does (MAUI's Windows
+    /// mapper writes a set minimum over the control's theme minimum); a declared one is reported, and clearing it unsets
+    /// it again.
+    /// </summary>
+    [Fact]
+    public void ADirectViewsUndeclaredMinimum_IsUnset_AsAControlsViews()
+    {
+        var host = new TestHost(DirectHandlers.CreateRegistry()).Render(ProgressBar(0.4));
+        host.Scheduler.Drain();
+        var bar = (IView)host.View<DirectProgressBar>();
+        var controls = (IView)new Microsoft.Maui.Controls.ProgressBar();
+        Assert.True(double.IsNaN(controls.MinimumHeight), "the Controls premise: an unset minimum is Unset");
+        Assert.True(double.IsNaN(bar.MinimumHeight) && double.IsNaN(bar.MinimumWidth));
+
+        host.Render(ProgressBar(0.4).MinSize(10, 6));
+        host.Scheduler.Drain();
+        Assert.Equal((6.0, 10.0), (bar.MinimumHeight, bar.MinimumWidth));
+
+        host.Render(ProgressBar(0.4));
+        host.Scheduler.Drain();
+        Assert.True(double.IsNaN(bar.MinimumHeight) && double.IsNaN(bar.MinimumWidth));
+    }
 }

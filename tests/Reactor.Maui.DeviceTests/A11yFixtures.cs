@@ -971,7 +971,17 @@ public static partial class Fixtures
                 var rf = A11yFraction(c.ById<IView>("cg"), cp.X + 75, cp.Center.Y);
                 var (left, right) = (cshot.At(lf.X, lf.Y), cshot.At(rf.X, rf.Y));
                 log.Add($"{dir}: clip left {A11yPx(left)}, right {A11yPx(right)}");
+#if WINDOWS
+                // Windows: MAUI clips through a composition geometric clip on the view's visual (WrapperView.UpdateClip),
+                // which the runner's screen doesn't show for plain MAUI either (W37.1: the clip is set, both halves read
+                // red, Win2D's device works, W37.2). What Reactor owns is that MAUI received the clip: the visual has it.
+                var clipped = (c.ById<IView>("c").Handler?.PlatformView as Microsoft.UI.Xaml.UIElement) is { } clipNative
+                    ? Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.GetElementVisual(clipNative).Clip?.GetType().Name : null;
+                log.Add($"{dir}: the clipped view's visual clip {clipped ?? "none"}");
+                Check(clipped == "CompositionGeometricClip", $"{dir}: MAUI applied the declared clip to the view's visual: {clipped ?? "none"}");
+#else
                 Check(left.R > 0.8 && left.G < 0.3 && right.G > 0.8, $"{dir}: the clip keeps the left half (physical): left {A11yPx(left)}, right {A11yPx(right)}");
+#endif
 
                 var sp = A11yPlatform.Presented(c.ById<IView>("sh"));
                 var sshot = (await Snapshot.CaptureScreenAsync(c.ById<IView>("sg")));

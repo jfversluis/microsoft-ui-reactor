@@ -23,12 +23,14 @@ $original = [IO.File]::ReadAllText($source)
 $edited = $original.Replace('"probe v1 count', '"probe v2 count')
 if ($edited -eq $original) { throw 'the probe literal to edit was not found' }
 
+# dotnet watch takes the framework itself (--framework): given only to `run`, its own workspace evaluated the project's
+# first framework and found "no managed code changes" in an edit to the running Windows app.
 # The WinUI app builds for x64 (an AnyCPU WinUI app doesn't); dotnet watch takes -p for its project, so the platform
 # goes in as MSBuild's environment property. (The sample is self-contained on Windows in its project: a clean runner
 # has no Windows App Runtime installed.)
 $env:Platform = 'x64'
 $watch = Start-Process dotnet -PassThru -NoNewWindow -RedirectStandardOutput $watchLog -RedirectStandardError "$watchLog.err" `
-    -ArgumentList @('watch', '--non-interactive', '--project', $project, 'run', '-f', 'net11.0-windows10.0.19041.0')
+    -ArgumentList @('watch', '--non-interactive', '--project', $project, '--framework', 'net11.0-windows10.0.19041.0')
 
 function Wait-Log([string]$text, [int]$seconds) {
     $deadline = (Get-Date).AddSeconds($seconds)
