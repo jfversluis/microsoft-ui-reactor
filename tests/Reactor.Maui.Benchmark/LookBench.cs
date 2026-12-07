@@ -45,6 +45,8 @@ internal static class BenchTiming
         view.Arrange(new Rect(Point.Zero, bounds));
 #if IOS || MACCATALYST
         (host.Handler?.PlatformView as UIKit.UIView)?.LayoutIfNeeded();
+#elif WINDOWS
+        (host.Handler?.PlatformView as Microsoft.UI.Xaml.UIElement)?.UpdateLayout();
 #endif
         return size;
     }
