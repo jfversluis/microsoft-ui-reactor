@@ -33,6 +33,7 @@ public static partial class Fixtures
     private static Task WinSelectionLateEcho(FixtureContext c) => WinOnly();
     private static Task WinRestoration(FixtureContext c) => WinOnly();
     private static Task WinEntryDrivers(FixtureContext c) => WinOnly();
+    private static Task WinTitleBarWrites(FixtureContext c) => WinOnly();
 #else
     private static string FirstLine(Exception ex) => $"{ex.GetType().Name} 0x{ex.HResult:X8}: {ex.Message.Split('\n')[0].Trim()}";
 
@@ -592,6 +593,70 @@ public static partial class Fixtures
             return Task.CompletedTask;
         });
         Check(user.Contains('e'), $"a native selection outside Reactor's write is reported (positive control): [{user}]");
+    }
+
+    // ── W26: when MAUI's title bar writes the regions (WT2, revision 2) ────────
+
+    private static async Task WinTitleBarWrites(FixtureContext c)
+    {
+        var window = c.Window;
+        var app = NativeWindow(window).AppWindow;
+        var source = WInput.InputNonClientPointerSource.GetForWindowId(app.Id);
+        global::Windows.Graphics.RectInt32[] Rects()
+        {
+            try { return source.GetRegionRects(WInput.NonClientRegionKind.Passthrough); }
+            catch (NullReferenceException) { return []; }
+        }
+        string Show(global::Windows.Graphics.RectInt32[] rects) => "[" + string.Join(" ", rects.Select(r => $"{r.X},{r.Y},{r.Width}x{r.Height}")) + "]";
+        var inWrite = false;
+        var events = new List<string>();
+        source.RegionsChanged += (_, e) => events.Add($"{(inWrite ? "during our write" : "outside")}: {string.Join(",", e.ChangedRegions)}");
+        async Task<string> After(string what, Action act)
+        {
+            events.Clear();
+            act();
+            await c.Settle(500);
+            return $"{what}: {Show(Rects())}; RegionsChanged [{string.Join("; ", events)}]";
+        }
+        void Write(global::Windows.Graphics.RectInt32[] rects)
+        {
+            inWrite = true;
+            try { source.SetRegionRects(WInput.NonClientRegionKind.Passthrough, rects); }
+            finally { inWrite = false; }
+        }
+        var label = new CLabel { Text = "W26 content" };
+        c.ShowNative(new VerticalStackLayout { Children = { label } });
+        await c.Drain();
+        var foreign = new global::Windows.Graphics.RectInt32(4, 2, 20, 20);
+        WNote("W26.1", await After("our write of a foreign-like region (the probe's positive control)", () => Write([foreign])));
+        var first = Rects();
+        var bar = new Microsoft.Maui.Controls.TitleBar { Title = "W26", TrailingContent = new CButton { Text = "T" } };
+        try
+        {
+            WNote("W26.2", await After("MAUI's bar installed", () => window.TitleBar = bar));
+            var maui = Rects();
+            var reasserted = maui.Where(r => r.Width > 0 && r.Height > 0).Append(foreign).ToArray();
+            WNote("W26.3", await After("our write after MAUI's (its rects plus the prior region)", () => Write(reasserted)));
+            WNote("W26.4", await After("an unrelated layout (the page's label grows)", () => { label.Text = "W26 content, longer"; label.HeightRequest = 80; }));
+            WNote("W26.5", await After("the bar's title changed", () => bar.Title = "W26 changed"));
+            var size = app.Size;
+            WNote("W26.6", await After("the window resized wider", () => app.Resize(new global::Windows.Graphics.SizeInt32(size.Width + 120, size.Height))));
+            app.Resize(size);
+            await c.Settle(500);
+            var extra = new global::Windows.Graphics.RectInt32(100, 2, 10, 10);
+            WNote("W26.7", await After("a foreign write (current plus one region), by code outside the probe's scope", () => source.SetRegionRects(WInput.NonClientRegionKind.Passthrough, [.. Rects(), extra])));
+            WNote("W26.8", await After("then an unrelated layout", () => label.HeightRequest = 120));
+            WNote("W26.9", await After("then the trailing slot removed", () => bar.TrailingContent = null));
+            WNote("W26.10", await After("then a slot filled again", () => bar.TrailingContent = new CButton { Text = "T2" }));
+            WNote("W26.11", await After("then the whole bar removed", () => window.TitleBar = null));
+        }
+        finally
+        {
+            window.TitleBar = null;
+            await c.Settle(200);
+            source.ClearRegionRects(WInput.NonClientRegionKind.Passthrough);
+        }
+        Check(first.Contains(foreign), "the probe reads back its own write (positive control)");
     }
 
     // ── W25: B2's driver: which typing path reaches the controlled entry ─────────

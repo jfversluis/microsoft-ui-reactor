@@ -52,6 +52,7 @@ public static partial class Fixtures
         new("Characterize_Win_W23_SelectionLateEcho", WinSelectionLateEcho, 90, OnDemand: true),
         new("Characterize_Win_W24_Restoration", WinRestoration, 90, OnDemand: true),
         new("Characterize_Win_W25_EntryDrivers", WinEntryDrivers, 120, OnDemand: true),
+        new("Characterize_Win_W26_TitleBarWrites", WinTitleBarWrites, 90, OnDemand: true),
     ];
 
     private static void WNote(string row, string line) => Console.WriteLine($"#   {row} {line}");
