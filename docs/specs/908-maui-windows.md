@@ -5,9 +5,10 @@ iPadOS and Android only, and its WinUI-backed MAUI target has never been compile
 what Windows breaks, and adds the desktop window features spec 902 assigns to it: the title bar, window properties,
 a second window, and the menu bar on Windows. It stacks on 4e-2's gated head (`861ebb59`).
 
-**Status: revision 0, characterization and design for review by two model families.** One product change has
-landed, because it is a plain bug: G-1, the Windows compile fix (`49cd9c11`). Everything else here is test code, CI and
-design (§9.1). **All Windows evidence comes from GitHub Actions `windows-latest`** (`.github/workflows/maui-windows.yml`,
+**Status: revision 1, for the confirmation round.** Revision 0 was reviewed by two model families, who approved G-1 to
+G-9 in direction and the 4g-1 → 4g-2 → 4g-3 split, and raised six blockers and nine further items; §0 lists what
+changed for each and the evidence behind it (W16–W24, the gate's own tests). One product change has landed, because it
+is a plain bug: G-1, the Windows compile fix (`49cd9c11`). Everything else here is test code, CI and design (§9.1). **All Windows evidence comes from GitHub Actions `windows-latest`** (`.github/workflows/maui-windows.yml`,
 an interactive desktop with an input desktop, ⟨E9⟩). The Dev Box is **parked** until a user signs in once (⟨E7⟩): its
 queue is blocked behind a `runAs: User` task, its earlier queued runs persist, and it isn't used for any row below.
 
@@ -18,14 +19,44 @@ queue is blocked behind a `runAs: User` task, its earlier queued runs persist, a
 | Decision | Topic | Where |
 |---|---|---|
 | G-1 (**landed**, `49cd9c11`) | Fix the Windows compile break by qualifying `System` (`global::`) and the 33 `CsWinRT1032` warnings, and make CI build the Windows TFM in Release so neither can return | §4.1 WC1–WC2 |
-| G-2 (decided) | Windows evidence and gates on GitHub's `windows-latest` with `run.ps1` (`maui-windows.yml`); the Dev Box is parked | §4.2 WR1–WR5 |
-| G-3 | On Windows the dialog queue holds while **any** `ContentDialog` is open in the window's XAML root, the queue's own or not: WinUI allows one, and MAUI's `DisplayAlert` then crashes the process | §4.3 WD1–WD4 |
+| G-2 (decided) | Windows evidence and gates on GitHub's `windows-latest` with `run.ps1` (`maui-windows.yml`); the Dev Box is parked | §4.2 WR1–WR6 |
+| G-3 (revised in rev 1) | On Windows the dialog queue holds while **any** `ContentDialog` is open in the window's XAML root, and Reactor **presents its alerts and prompts itself** through MAUI's public Windows dialog types, so the one busy case no check can see (a foreign `ShowAsync` in the same turn, W16.2) is a caught, synchronous exception that re-queues, not a crash | §4.3 WD1–WD6 |
 | G-4 (decided) | Split 4g in three: 4g-1 Windows baseline, 4g-2 desktop window features, 4g-3 the carousel's Windows port | §8 |
 | G-5 | `TitleBar(...)` keeps WinUI's name and its placement anywhere in the tree; it mounts into the window's `TitleBar` slot through a window portal | §5.2 WT1–WT6 |
 | G-6 | Window properties take WinUI's `WindowSpec` names on a MAUI-side record; declared values are owned, cleared to MAUI's defaults when undeclared, and the user's moves and resizes are reported, never fought | §5.1 WW1–WW7 |
 | G-7 (decided) | Input in Windows tests from CI: `SendInput`/`InputInjector` into the app's own window (both work there, ⟨W2⟩), UI Automation in process where a pattern exists; never `tscon` | §4.6 WI1–WI3 |
 | G-8 | Reactor's context flyout and keyboard order are **inert on Windows today** ⟨W7, W9⟩: 4g-2 gives them Windows ports on WinUI's native `ContextFlyout`, `TabIndex` and `IsTabStop` | §5.5 WCX1–WCX3, WK1–WK3 |
-| G-9 | The progress bar's color clear gets its Windows branch: MAUI's Windows handler leaves a cleared color drawn, and so does Reactor today ⟨W10⟩ | §4.7 WPB1 |
+| G-9 (revised in rev 1) | The progress bar's color clear gets its Windows branch, scoped to the bars Reactor colored: the prior local value is restored (none: `ClearValue`, so the theme resource returns and follows theme changes, W24.10) while Reactor still owns the write ⟨W10, W24⟩ | §4.7 WPB1 |
+| G-10 (rev 1) | The Windows gate **fails closed**: exit, marker and TAP cardinality agree, motion and an input desktop are effective in the app's session, and every skip is inventoried with a class | §4.2 WR2, WR5, WR6 |
+| G-11 (rev 1) | The menu bar's dispatch guards get Windows implementations: the current page (as Apple's) and the **active window** (WinUI's activation state, by window object) ⟨W17⟩ | §5.4 WMB6–WMB7 |
+| G-12 (rev 1) | Reactor's content-only radio button is as wide as its content on Windows: Reactor writes `MinimumWidthRequest = 0` for the template it owns, unless the app declared one ⟨W19⟩ | §4.7 WRB1 |
+| G-13 (rev 1) | The scroll bridge's finish accounting is per platform: on Windows overlapping requests produce **one** finish ⟨W20⟩ | §4.7 WSB1 |
+| G-14 (rev 1) | Restoring a native value Reactor wrote (the title bar's regions, the context flyout, Tab order, the progress color) records the prior local value and the exact native at the add and restores only while Reactor still owns the value ⟨W18, W24⟩ | §5.2 WT2, §5.5 WCX2, WK2, §4.7 WPB1 |
+
+## 0. Revision 1: what changed and why
+
+The two families' review of revision 0, item by item. "Evidence" names the new rows (§3.3) or tests; nothing below
+changes product code (the rules are 4g's to implement).
+
+| # | Review item | Change in revision 1 | Where | Evidence |
+|---|---|---|---|---|
+| B1 | The gate fails open: `run.ps1` accepted the done marker without the exit; the workflow only warned when it couldn't turn animations on | **Gate mode fails closed**: exit, marker and cardinality agree; prerequisites (animations, input desktop) measured in the app's session; an inventoried skip with an accepted class; the verdict a pure, tested function; the workflow's motion step exits 1 in gate mode; characterization stays diagnostic | §2.2, §4.2 WR2, WR5, WR6; §7.2 | `RunGate.Tests.ps1` (18 cases, green locally and in CI's build job; two mutants caught); on CI: a passing filter passes the gate (`47882558540`), the same with a `pending-4g-1` skip is refused (`47877009967`); the full default suite in gate mode (`47876854042`, 375 fixtures: 125 pass, 103 skip, 147 fail, 4 crashes and hangs) fails with every skip inventoried (no unlisted skip, no reason mismatch, the 57 `pending-4g-1` refused) |
+| B2 | Windows MenuBar guards: the base port's `IsCurrentPage`/`InKeyWindow` are `true` | Windows current-page (Apple's walk) and **active-window** (WinUI activation state, by window object) guards, moved into **4g-1** (the menu bar already works on Windows); retained-token tests after navigation, deactivation and close, each with the active owner's positive control | §5.4 WMB6, WMB7; §8 | **W17**: a covered page's and an inactive window's retained items dispatch today; a closed window's doesn't |
+| B3 | Title-bar removal contradicted Q-3 | Reactor restores the regions its bar caused, through `InputNonClientPointerSource`'s public API, guarded by window and instance ownership; a newer or foreign owner's set is left; the captured handler disconnected; content-slot and whole-bar removal both tested | §5.2 WT2, WT5 | **W18**: MAUI replaces the whole set at install and leaves it after either removal and after disconnecting |
+| B4a | Carousel fixtures need a port Windows lacks | port-dependent fixtures skip as `deferred-4g-3` (21 rows), `CarouselView_Fallback_NoPort` covers MAUI's fallback now; it **found a fallback bug** (WCar2: MAUI's load-time reset reported as input), a 4g-1 fix | §4.7 WCar, WCar2, §4.2 WR5 | the fallback fixture on CI (`47881169150`: fails, at mount `Position 0`, `reports [0]`) |
+| B4b | Images B153/B161/B168 are instrument gaps | reclassified **I** | §3.2 | `VisualsCharacterization.cs` 12–31 returns `null` on Windows |
+| B4c | B88/B99: the bridge's two-finish premise | reclassified **R**; `FinishesAccumulate` per platform, `false` on Windows | §3.2, §4.7 WSB1 | **W20**: one finish in five overlap shapes on both registries, two when sequential |
+| B4d | Remaining I classifications provisional | stated as a rule: provisional until the family's positive control works on Windows | §3.2 | — |
+| B5 | Radio B126/B144 violate spec 904's contract | reclassified **R**; Reactor writes `MinimumWidthRequest = 0` for its content-only template on Windows; the expectation unchanged | §3.2, §4.7 WRB1 | **W19**: 120 → 72 (and 90 after widening) |
+| B6 | Dialog occupancy: a same-turn foreign `ShowAsync` evades WD1 | the exact ordering characterized; Reactor presents through MAUI's **public** `AlertDialog`/`PromptDialog` and catches the busy exception, re-queuing; the review's mutant; the healthy queue held across ≥ 5 counted checks | §4.3 WD1–WD6 | **W16**: popups 0 in that turn; the second `ShowAsync` throws synchronously (`0x80000019`), catchable |
+| A1 | Navigation: a short window isn't an absent one | mid-flight coverage kept by deterministic interposition (the incoming page's `Appearing`, the push's own turn), asserting the push was incomplete at the request | §4.5 WN1 | **W21**: every interposed request lands, deterministically |
+| A2 | B109: prove Reactor's explicit-selection path first | proven: no declared case reports the late echo; B109 keeps M with a Windows expectation and Reactor's path gets its own gate fixture; a lost-input case found and given a rule (WSel2) | §4.7 WSel1, WSel2 | **W23** |
+| A3 | WE3: trace before prescribing | traced on both registries; the deferred arm dropped (delayed and coerced echoes are absorbed by value); a new rule for input before a render (WE4); retirement covered; B2 reclassified I (the at-load `TextBox.Text` driver raises no event) | §4.4 WE3, WE4; §3.2 | **W22**, **W25** |
+| A4 | WCX2/WK2: `ClearValue` isn't a restore | the prior local value, the exact native and an ownership callback recorded; restore only while Reactor owns; custom prior, handler replacement and newer owner tested; `ReadLocalValue`, `IsEnabled`, callback removal asserted | §5.5 WCX2, WK2 | **W24.1–W24.8** |
+| A5 | G-9 scope and theme | scoped to bars Reactor colored; restore by WCX2's rule, so the theme resource returns | §4.7 WPB1 | **W24.9–W24.11**: `ClearValue` follows the theme, a written-back brush doesn't |
+| A6 | Perf: pinned revisions, one harness, A/A gate, injections, inconclusive ≠ green | rewritten | §7.3 PF1–PF6 | — |
+| A7 | 4g-1's green baseline must distinguish supported, instrument gaps and deferred ports | the gate report's four classes; `pending-4g-1` must be empty at 4g-1's gate | §4.2 WR6, §7.2 | the inventory (`windows-skips.tsv`: 25 not applicable, 21 deferred to 4g-3, 57 pending 4g-1 at this revision) |
+| Q | Q-1 no truncation by Reactor; Q-2 position units PENDING; Q-3 Reactor fixes what it causes | recorded; Q-3 applied (WT2, WRB1, WSB1, WE4, WSel2, WPB1) | §9.3 | — |
 
 ## 1. The phase
 
@@ -97,7 +128,7 @@ driven only through the Dev Box task API as SYSTEM.
 | **E7** The queue | tasks queued after 13:57Z | **blocked** behind a `runAs: User` probe waiting for an active RDP session; the API has no cancel and a restart didn't clear it. **The Dev Box is stopped and parked until a user signs in once**; its queued runs (`301f9816`, `1d6c2659`) persist and will run then. Nothing below depends on them |
 | **E9** GitHub Actions `windows-latest` | the device job's first step, and W1 | the job runs as `runneradmin` in **session 2, Active**, with `explorer.exe` and a 1024×768 display; the input desktop is open, the app's window is the foreground window, 96 DPI (rasterization scale 1), XAML renders (31 frames in 500 ms). `run.ps1` launches the app directly (session ≠ 0). nuget.org works |
 | **E10** Animation effects on the runner | `SPI_GETCLIENTAREAANIMATION` and W1.6 | **off** on the hosted image, so `UISettings.AnimationsEnabled` is false and MAUI's ticker reports `SystemEnabled` false: every tween lands at once (W12: `FadeToAsync` done in 7 ms, no samples). The workflow turns them on (`SPI_SETCLIENTAREAANIMATION`); after it both read true (W1.6) and a 600 ms fade samples 10 interpolated values (W12). Positive control both ways |
-| **E11** Suite duration | runs 1 and 3 | run 1: 111 of 373 fixtures in 2583 s, ~35 min of it one hung fixture (B112). Run 3, with hang isolation (420 s without a new fixture ends the app): all 373 in 36 minutes, 3 crashes and 1 hang isolated. The device job has 80 minutes |
+| **E11** Suite duration | runs 1 and 3 | run 1: 111 of 373 fixtures in 2583 s, ~35 min of it one hung fixture (B112). Run 3, with hang isolation (420 s without a new fixture ends the app): all 373 in 36 minutes, 3 crashes and 1 hang isolated. The device job has 110 minutes (the run itself 80) |
 | **E8** Local compile check | the Windows TFM on macOS | possible for C#: a scratch copy (outside the repo) with the Windows TFM forced, `EnableWindowsTargeting`, `AppxGeneratePriEnabled=false` and a stub entry point instead of `App.xaml` (MakePri and the XAML compiler are Windows executables); a planted error was caught (positive control). Not a gate: the CI build (WC2) is |
 
 ### 2.2 `run.ps1` (built: `tests/Reactor.Maui.DeviceTests/run.ps1`)
@@ -113,10 +144,10 @@ The PowerShell counterpart of `run.sh`. Mapping:
 | `REACTOR_DEVICE_TEST_FILTER`, `REACTOR_DEVICE_TEST_TIMEOUT` | `-Filter`, `-TimeoutSeconds` (the variables are read as defaults) |
 | host requests (`REACTOR-KEY-BACK`, `-TAP`, `-HOLD`, `-KEY`, `-KEYCOMBO`, `-DND`, `-MOUSE`, `-SEQ`, `-GESTURE`, `-LOOK-TOGGLE-SYSTEM`, `-ANIM-MOTION`, `-A11Y-DUMP`, `-BRING-TO-FRONT`) | **not answered**: on Windows the app injects input into its own window, in process (`SendInput` and `InputInjector` both work on the runner ⟨W2⟩), so the drivers move into the app (WI1); motion is the workflow's step (E10); theme and the UIA tree dump are WR3 |
 | one process per run, the app's own fixture timeouts | **hang isolation** as well: a blocked UI thread stops the app's own timeouts too, so `run.ps1` ends the app when no new fixture starts for `-StallSeconds` (420) and reports a hang against the running fixture, then resumes, as for a crash |
-| `artifacts/device-tests/<platform>.tap`, exit non-zero unless exactly one passing report | `artifacts/device-tests/windows.tap`, the same rule |
+| `artifacts/device-tests/<platform>.tap`, exit non-zero unless exactly one passing report | `artifacts/device-tests/windows.tap`; **gate mode** (`-Gate`, revision 1) fails closed on every condition of WR2, outside it those conditions are warnings in the report; `windows.skips.tsv` lists the run's skips |
 
-The runner change (`Runner.cs`) is three environment variables, inert when unset, so the Apple and Android runs are
-unchanged.
+The runner change (`Runner.cs`) is three environment variables, inert when unset, and (revision 1) a Windows-only
+`# windows prerequisites:` line after the plan, so the Apple and Android runs are unchanged.
 
 ### 2.3 The device-test project on Windows (built)
 
@@ -159,12 +190,15 @@ fixture 112 hung the UI thread until the limit. **Run 3** (`47863525810`, at `3e
 and hang isolation) ran all 373 in 36 minutes: **124 pass, 82 skip, 167 fail, of which 3 crashes and 1 hang**. Rows
 B1–B112 hold for both runs except B30 and B65 (intermittent, below). Triage classes: **R** a Windows renderer bug, **M** MAUI-on-Windows behaviour
 Reactor must design for, **T** a test that assumes Apple or Android (fixed in the test, or a Windows premise), **I** a
-missing Windows readback or driver in the test platform (fix first, then read the row).
+missing Windows readback or driver in the test platform (fix first, then read the row), **D** a product port the
+split defers (revision 1: the carousel's, 4g-3). **Revision 1:** every I classification is **provisional** until that
+family's Windows instrument exists and its positive control has been seen to work on Windows; a row whose control
+then fails, or whose oracle then fails, is re-triaged, never kept as I by default.
 
 | Row | Fixture(s) | Result | Class | Reading |
 |---|---|---|---|---|
 | **B1** | 1–65 not listed below (`Counter_*`, `Grid_*`, `Keyed_*`, `Label_*` on both registries; `Echo_ProgrammaticWrites_*`, `Echo_InputAfterUnmount_*`; `Page_Disappearing_*`; `Theme_*`; `Removal_*`; `NavigationHost_*` (9 of 10); `Shell_*` (13 of 16); `Dialogs_OneButtonAlert`, `TwoButtonAlert`, `Prompt`, `Declarative`, `OnAModalOpenedAfterAnEarlierDialog`) | **49 pass**, the same on the Dev Box and on CI | — | the renderer mounts, updates, keys, navigates, runs Shell and the queue's own dialogs on WinUI-backed MAUI |
-| **B2** | `Entry_ControlledValue_IsCorrectedOnThePlatform` [controls], [direct] | fail: "timed out after 5000 ms waiting for the state to take the corrected value" | **R?** | W13.3 shows the instrument's path works: `TextBox.Text` reaches MAUI's `Entry.Text` (asynchronously, through `MauiPasswordTextBox.Password`, `TextChanged` raised twice). So the typed value reaches MAUI and Reactor doesn't take it into state: the controlled entry's echo handling on Windows is the suspect (WE3, step 0 of 4g-1) |
+| **B2** | `Entry_ControlledValue_IsCorrectedOnThePlatform` [controls], [direct] | fail: "timed out after 5000 ms waiting for the state to take the corrected value" | **I** (rev 1, provisional; was R?) — W22, W25: the correction works with every driver that raises the native event; `Platform.Type` moves to real typing (WE3) | W13.3 shows the instrument's path works: `TextBox.Text` reaches MAUI's `Entry.Text` (asynchronously, through `MauiPasswordTextBox.Password`, `TextChanged` raised twice). So the typed value reaches MAUI and Reactor doesn't take it into state: the controlled entry's echo handling on Windows is the suspect (WE3, step 0 of 4g-1) |
 | **B3** | `Echo_CoercedWrites_ShowTheCoercedValue_AndReportNothing` [controls], [direct] | fail: entry `'abcdef'` where `'abc'` was expected (three other coercions hold) | **M** | W13.1–W13.2: MAUI's Windows entry applies `MaxLength` to a text **changed after load** (`'xyz123'` → `'xyz'`, through a second `TextChanged`) but not to a text set **before load** (`'abcdef'` kept). The fixture declares its text at mount: Windows shows what MAUI's handler shows (WE2) |
 | **B4** | `Echo_InputTheAppRefuses_IsReportedOnce_AndRestored` [controls], [direct] | fail: the same five reports, the entry's **last** | **M/T** | the entry's change is asynchronous on Windows (W13.3); each input is still reported once and no restore is (WE1) |
 | **B5** | `Window_ReplacingThePageWhileAStackNavigates_*`, `…DuringRepeatedPushesAndPops_*`, `…TabsWhileTheirStackPushesAndPops_*`; `NavigationHost_BackKeyDuringAPush_*`; `Dialogs_RequestedDuringANavigation_*` | fail: "the navigator to start", "at least 4 of 6 pushes still running at the swap, got 0", "the push is still running when the key arrives" | **T** | W14: an animated push or pop completes 3–4 ms after `PushAsync` returns (13 ms in all); no fixture can land in it reliably, and no swap crashed. These fixtures' mid-flight phases get a Windows premise (WN1) |
@@ -178,10 +212,10 @@ missing Windows readback or driver in the test platform (fix first, then read th
 | **B71–B76** | `SystemBack_*` | skip: "iOS and Mac Catalyst have no back key" | **T** | Windows has a back button (MAUI's title-bar back on a navigation page); whether the system back reaches Reactor's handlers on Windows is 4g-1's step 0, and the skip reason names Windows either way |
 | **B77** | `WindowLifecycle_StoppedAndResumed_WhenTheAppIsBackgrounded` | skip: "iOS and Mac Catalyst apps can't background themselves" | **T** | on Windows minimizing the window (`AppWindow`'s presenter) is the background; 4g-1 measures `Stopped`/`Resumed` there |
 | **B78** | `ModalPresentationStyle_PageSheet_OnIOS` | fail: "timed out waiting for the NavigationPage to load" | **T** | an iOS fixture without an iOS guard |
-| **B79–B103** (except B83, B94) | `Ref_Focus*`, `ScrollView_ScrollTo*`, `ScrollView_ScrollBars_*`, `Entry_Selection_*`, `Entry_ReturnType_*`, on both registries | fail: "no platform scroll view", "no platform entry", "no platform target", "waiting for … platform focus"; a password entry read as its mask | **I** | `RefPlatform` has no Windows branch (focus, offsets, selection, return key, insets); `Entry_Selection_Characterization_Unfocused` read the `MauiPasswordTextBox`'s masked `Text` instead of `Password`. `ScrollView_ScrollToAnElement_Superseded` ("the superseded scroll's result: expected False, got True") may be real once the readback exists |
+| **B79–B103** (except B83, B94, B88, B99) | `Ref_Focus*`, `ScrollView_ScrollTo*`, `ScrollView_ScrollBars_*`, `Entry_Selection_*`, `Entry_ReturnType_*`, on both registries | fail: "no platform scroll view", "no platform entry", "no platform target", "waiting for … platform focus"; a password entry read as its mask | **I** | `RefPlatform` has no Windows branch (focus, offsets, selection, return key, insets); `Entry_Selection_Characterization_Unfocused` read the `MauiPasswordTextBox`'s masked `Text` instead of `Password`. `ScrollView_ScrollToAnElement_Superseded` is B88/B99 (rev 1: R) |
 | **B83, B94** | `RefreshView_UserRefresh_*` | skip: "this platform's refresh view offers no pull-to-refresh to trigger (WinUI)" | — | correct: WinUI's `RefreshContainer` needs touch or a programmatic `RequestRefresh` (a 4g-1 driver) |
 | **B104–B108** | `WebView_*` (4), `CollectionView_RefsInItemComponents_*` [controls] | **pass** | — | WebView2 navigations, commands and cancellation work |
-| **B109** | `Gate_CollectionView_SelectionChanged_InsideTheWrite` | fail: "a SelectionChanged caused by a write arrived after the write returned: selected item removed, selection left: [in selection b; LATE selection ]" | **M** | a spec 904 gate characterization: on Windows one case's `SelectionChanged` arrives after the write (the native list's selection change is posted); spec 904's write-scope rule needs a Windows note or a deferred path, 4g-1 step 0 |
+| **B109** | `Gate_CollectionView_SelectionChanged_InsideTheWrite` | fail: "a SelectionChanged caused by a write arrived after the write returned: selected item removed, selection left: [in selection b; LATE selection ]" | **M**, with Reactor's path proven (rev 1) | a spec 904 gate characterization of plain MAUI: on Windows one case's `SelectionChanged` arrives after the write. Before a Windows expectation is accepted, Reactor's declared-selection path is proven safe against that late echo (WSel1, W23) |
 | **B110** | `Gate_CollectionView_BatchCompletionOrder` | skip: UIKit only | — | |
 | **B111** | `Gate_RadioButton_CheckedChanged_InsideTheWrite` | **pass** | — | |
 | **B112** | `Gate_RadioButton_NestedWrite_IsDelayed` | **hang**: the UI thread never returned (the app's own 30 s fixture timeout never fired); 35 minutes until the job's limit | **M** | plain MAUI templated radio buttons whose `CheckedChanged` handlers write each other's `IsChecked` (no Reactor): on Windows the nested writes never settle, as Android's native radio button did (the fixture's own comment). Spec 904's radio-button nested-write delay is re-checked on Windows, and the fixture gets a Windows premise or a bounded form |
@@ -189,17 +223,20 @@ missing Windows readback or driver in the test platform (fix first, then read th
 | **B365** | `NavigationStack_ModalIsShown_AndDismissalIsReported` | fail: "timed out waiting for the modal stack to empty" | **R?** | a modal's dismissal on Windows never empties MAUI's modal stack in this fixture; step 0: the dismissal path the fixture uses (`Platform.NativeBack`'s Windows fallback) against MAUI's Windows modal navigation |
 | **B117, B135** | `CollectionView_Grouping` [controls], [direct] | fail: "no IView found on screen" | **R?** | a grouped `CollectionView` shows no item view on Windows (MAUI's Windows grouping is a `CollectionViewSource`); step 0 reads the native tree |
 | **B113, B131** | `CollectionView_Layouts_Geometry` | fail: "the item spacing between rows: expected 10 ± 1, got 31.38" | **M** | WinUI's `ListViewItem` adds its own minimum height and padding around each item; Reactor shows MAUI's layout, so the expectation is per platform, or the item container's chrome is a Windows design question (step 0 measures the container) |
-| **B126, B144** | `RadioButton_Content` | fail: "a content-only radio button is as wide as its content: expected 72 ± 2, got 120" | **M** | WinUI's `RadioButton` has `MinWidth` 120 by default |
-| **B153, B161, B168** | `Characterize_StreamImage_LoadCount`, `Image_EqualSourceDoesNotReload` | fail: "timed out waiting for the decoded image" | **M?** | a `StreamImageSource` never reports decoded on Windows in these fixtures; MAUI's Windows image loading or the instrument's decode readback, step 0 |
-| **I-rows, 113–373** (111 fixtures, both registries) | `CollectionView_*` selection and taps; `SwipeView_*`; `RadioButton_Groups`/`_Accessibility`; `Picker_ItemDisplay` (a `ComboBox`); `Label_Spans_Platform`; `ActivityIndicator_Platform`, `ProgressBar_Platform`, `DirectToggleColors` ("unsupported platform"); `FlyoutPage_*` and `Shell_FlyoutBehaviors_*` ("unknown platform"); `ToolbarItems_Platform`; `CarouselView_*` and `Gate_CarouselView_*` (18: "waiting for the carousel's cells to be laid out"); `Animate_Channels`, `Animate_RenderMidTween`, `Transition_EnterExit`, `Animation_ThemeMidTween`, `Animation_Ports` (the animation readers return NaN on Windows); `Ghost_Isolation`, `Geometry_Presented`, `Input_Transparency`, `Gestures_Real`, `Bridges_LeafPrimitives` (hit-testing and taps: no driver); `Bridges_Topology`; `Layout_MixedInsert`, `Layouts_FirstDirectChild` (focus readback); `Theme_SameFrame`, `Theme_LiteralWins`, `Theme_Divergence`, `Theme_Eligibility`, `Styles_*` (native color readers return null); `Fonts_*` (no native text measurement); `Desktop_ToolTip_Readback` (`DesktopPlatform`); `Flow_*`, `Lifecycle_RTL`, `Semantics_Readback`, `Inclusion_Readback` (flow-direction and accessibility readers) | fail with "unsupported platform", "unknown platform", "n/a", NaN, "no platform view", or a positive control that can't see | **I** | the device tests' platform helpers (`Platform`, `RefPlatform`, `DesktopPlatform`, `AnimationInstruments`, `A11yPlatform`, `Pixels`, the look readers) have no Windows branch; each family's positive control failed rather than passing vacuously, which is the instruments working as designed. These are 4g-1's test-platform port, family by family, before their rows can be read |
+| **B126, B144** | `RadioButton_Content` | fail: "a content-only radio button is as wide as its content: expected 72 ± 2, got 120" | **R** (rev 1; was M) | WinUI's `RadioButton` style has `MinWidth` 120 (W19.1); spec 904's contract makes the content-only button its content's width, so Reactor's Windows template handles it (WRB1: `MinimumWidthRequest = 0`, W19.3); the expectation is unchanged |
+| **B88, B99** | `ScrollView_ScrollToAnElement_Superseded` [controls], [direct] | fail: "finishes from two overlapping requests on WinUI: expected <2>, got <1>" | **R** (rev 1; was I) | the fixture's count is the bridge's own premise, `ScrollBridge.FinishesAccumulate` (`ScrollBridge.cs` 106): Windows gives one finish for overlapping requests in every shape (W20), so the renderer's expectation is wrong there (WSB1) |
+| **B153, B161, B168** | `Characterize_StreamImage_LoadCount`, `Image_EqualSourceDoesNotReload` | fail: "timed out waiting for the decoded image" | **I** (rev 1; was M?) | the decode readback the fixtures wait on (`VisualsCharacterization.cs` 12–31) returns `null` on Windows: an instrument gap, not a MAUI defect; the readback gets its Windows branch (the `Image`'s `BitmapSource` pixel size after `ImageOpened`) and its positive control first |
+| **I-rows, 113–373** (111 fixtures, both registries) | `CollectionView_*` selection and taps; `SwipeView_*`; `RadioButton_Groups`/`_Accessibility`; `Picker_ItemDisplay` (a `ComboBox`); `Label_Spans_Platform`; `ActivityIndicator_Platform`, `ProgressBar_Platform`, `DirectToggleColors` ("unsupported platform"); `FlyoutPage_*` and `Shell_FlyoutBehaviors_*` ("unknown platform"); `ToolbarItems_Platform`; ~~`CarouselView_*` and `Gate_CarouselView_*` (18: "waiting for the carousel's cells to be laid out")~~ (rev 1: **D**, deferred to 4g-3 as skips, WCar); `Animate_Channels`, `Animate_RenderMidTween`, `Transition_EnterExit`, `Animation_ThemeMidTween`, `Animation_Ports` (the animation readers return NaN on Windows); `Ghost_Isolation`, `Geometry_Presented`, `Input_Transparency`, `Gestures_Real`, `Bridges_LeafPrimitives` (hit-testing and taps: no driver); `Bridges_Topology`; `Layout_MixedInsert`, `Layouts_FirstDirectChild` (focus readback); `Theme_SameFrame`, `Theme_LiteralWins`, `Theme_Divergence`, `Theme_Eligibility`, `Styles_*` (native color readers return null); `Fonts_*` (no native text measurement); `Desktop_ToolTip_Readback` (`DesktopPlatform`); `Flow_*`, `Lifecycle_RTL`, `Semantics_Readback`, `Inclusion_Readback` (flow-direction and accessibility readers) | fail with "unsupported platform", "unknown platform", "n/a", NaN, "no platform view", or a positive control that can't see | **I** | the device tests' platform helpers (`Platform`, `RefPlatform`, `DesktopPlatform`, `AnimationInstruments`, `A11yPlatform`, `Pixels`, the look readers) have no Windows branch; each family's positive control failed rather than passing vacuously, which is the instruments working as designed. These are 4g-1's test-platform port, family by family, before their rows can be read |
 | **Passing families, 113–373** | `NavigationHost_*` (10 of 12), `NavigationStack_*` (9 of 10), `Shell_*` (15 of 21), `WebView_*`, `Removal_*`, `Replacement_*`, `Disabled_*`, `Enabling_*`, `Spacing_*`, `FlexLayout_*`, `AbsoluteLayout_*`, `ContentView_*`, `Grid_*`, `Keyed_*`, `Counter_*`, `ErrorBoundary_*`, `Effects_*`, `Hooks_*`, `Tabs_*`, `Page_*`, `Inclusion_*` (4), `Theme_*` (4), `Animation_*` (4) and `Transition_*` (2), `Bridges_*` (3), `Interaction_*` (2), `Dialogs_*` (5), 15 characterizations | **124 pass in all** | — | |
 | **Skips, 82** | no pixel capture on Windows (18: `Shapes_*`, `Gradients_*`, look rows); no host input driver (13); rotation (10, a phone or tablet's); `SystemBack_*` (6, "no back key", B71–B76); the dialog barrier rows (4, B67–B70); one platform's own rows (Android's theme defaults and repair hook, Apple's and Android's context menus, menu bar and keyboard order, window observers: 13); host-driven motion, appearance, locale and tree dumps (8); the indicator's pointer path and the prompt's typing (3, this revision's Windows skips); pull-to-refresh (2); others (5) | — | **T** where the reason names another platform (WR5), **I** where a Windows driver or capture is missing | the pixel capture (`RenderTargetBitmap`) and the input driver (W2) unlock 31 of them |
 
-**Triage** (run 3, 373 fixtures): **124 pass, 82 skip, 167 fail.** The 167 by class: **renderer suspects or bugs
-10** (B2 ×2, B6, B30, B66's crash, B117/B135, B300/B301's crash, B365), **MAUI-on-Windows behaviours 13** (B3 ×2,
-B4 ×2, B109, B112's hang, B113/B131, B126/B144, B153/B161/B168), **test premises 6** (B5 ×5, B78), **missing Windows
-instruments 138** (27 in B7–B103, 111 in 113–373). No family that has its Windows instruments fails for an unexplained
-reason.
+**Triage** (run 3, 373 fixtures): **124 pass, 82 skip, 167 fail.** Revision 1's classes for the 167: **renderer bugs or
+suspects 12** (B6, B30, B66's crash, B88/B99, B117/B135, B126/B144, B300/B301's crash, B365),
+**MAUI-on-Windows behaviours 8** (B3 ×2, B4 ×2, B109, B112's hang, B113/B131), **test premises 6** (B5 ×5, B78),
+**deferred port 18** (the carousel, 4g-3, now skips), **missing Windows instruments 123, provisional** (B2 ×2, 25 in
+B7–B103, 93 in 113–373, B153/B161/B168). Revision 0 had 10 R, 13 M, 6 T, 138 I. No family that has its Windows
+instruments fails for an unexplained reason. New in revision 1's default suite: `CarouselView_Fallback_NoPort` ×2,
+failing (R, WCar2).
 
 ### 3.3 Characterization (W-rows, `WindowsCharacterization.cs`, on demand: `Characterize_Win`)
 
@@ -223,6 +260,24 @@ pass, 0 fail. Each row asserts only that its instrument works, with the positive
 | **W13** Entry text | `MaxLength`; the event timing | `MaxLength 3`, `Text 'abcdef'` before load: both sides keep `'abcdef'`; `Entry.Text = 'xyz123'` after load: `TextChanged 'abcdef'→'xyz123'` during the setter, then `'xyz123'→'xyz'` and two `TextBox.TextChanged` after; `TextBox.Text = 'hello world'`: nothing during the setter, then `Entry.TextChanged 'xyz'→'hel'` (MAUI truncates) | the text box's text read |
 | **W14** Navigation timing | an animated push and pop | push: `root Disappearing` and `detail Appearing` at 8 ms, `PushAsync` returns (incomplete) at 10 ms with `CurrentPage` already the detail, `detail Loaded` 12 ms, complete 13 ms; pop: returns at 11 ms, complete at 14 ms | the stack went back |
 | **W15** Dialogs | action sheet; a second `ContentDialog` | the action sheet is `FlyoutPresenter` → `ActionSheetContent` (title `TextBlock`, a `ListView` of options, a `Cancel` button); closing its popup completes `DisplayActionSheetAsync` with `null`; **a second `ContentDialog.ShowAsync` while one is open throws `COMException: An async operation was not properly started`** | the action sheet found |
+
+**Revision 1's rows** (`WindowsCharacterization2.cs`, the same on-demand filter), run on `windows-latest`
+(`47876854042`'s characterization job, at `12142147`, animation effects on; W25 at `051129d5`, `47879202082`; W23 with
+its native readback at `61bab775`, `47881169150`). Each
+answers a review item; each asserts only its positive control.
+
+| Row | Measure | Result | Positive control |
+|---|---|---|---|
+| **W16** Dialog occupancy in one turn (blocker 6) | `foreign.ShowAsync()`, then in the same turn MAUI's public `AlertDialog.ShowAsync()`; per-frame popups; retries | same turn: **popups 0**, the foreign dialog not loaded, its operation `WaitingForActivation` (W16.2); the second `ShowAsync` **throws synchronously** `COMException 0x80000019` (W16.2), and again while the foreign one is open (W16.4); the foreign popup is open from the first frame (W16.3); after it closes a presentation succeeds (W16.5); a `ShowAsync` in the turn of the previous dialog's `Hide()` is accepted (W16.6). `AlertDialog` is public (W16.1) | the lone `AlertDialog`'s popups seen (2: the dialog and its smoke layer) |
+| **W17** Retained menu-bar items (blocker 2) | Reactor's `NavigationStack` with a menu per page; the WinUI item captured, invoked through UIA and by its accelerator (`SendInput`) after a push, a second window's activation and its close | page a current: invoke and Ctrl+K run `a Copy` (W17.1–W17.2); **b pushed over a: a's retained item, invoked, runs `a Copy`** (W17.3), the bar shows b's menu and Ctrl+K runs nothing, Ctrl+J runs `b Copy` (W17.4); back on a the item is the same instance (W17.5); a second window active (`first Deactivated`, `second Activated`, W17.6): **the first window's item, invoked, runs `a Copy`** (W17.7), Ctrl+K nothing (W17.8); reactivated, Ctrl+K runs it (W17.10, `CodeActivated`); **the closed window's retained item runs nothing** (W17.11) | the current page's item runs (W17.1), the second window's own item runs (W17.9) |
+| **W18** Title-bar regions (blocker 3) | `InputNonClientPointerSource` passthrough set around MAUI's `TitleBar` | a foreign region set first (W18.1) is **dropped when MAUI's bar installs** (it replaces the set, W18.2); content-slot removal leaves the removed button's rect (W18.3); refilling rewrites it (W18.4); whole-bar removal leaves the set, the handler still connected (W18.5); `DisconnectHandler()` leaves the set too (W18.6); a stale set carries over between fixtures (W18.0 holds W4's rect); a newer bar's set differs from the older's by value here but can coincide (W18.8) | the foreign region read back (W18.1) |
+| **W19** The content-only radio button (blocker 5) | MAUI `RadioButton` with a `ContentPresenter` template around a 72-wide content; `MinimumWidthRequest`, native `MinWidth` | native `RadioButton`, `MinWidth` 120 from the style (no local value), **120 wide**, no glyph (W19.1); the default template also 120 (W19.2); **`MinimumWidthRequest = 0` → native `MinWidth` 0 (local), 72 wide**, as the content (W19.3); widening the content to 90 follows (W19.5) | both widths read |
+| **W20** Overlapping scroll finishes (B88/B99) | Reactor's `ScrollView` on both registries, `ScrollToAsync` pairs; the bridge's `FinishCount`, the native `ScrollViewer`'s final `ViewChanged` | sequential: 2 finishes, 2 final views (W20.1); **overlapping 50 ms apart, same turn, animated then unanimated, 150 ms apart, unanimated twice: 1 finish and 1 final view every time**, and MAUI leaves the first request's task incomplete (W20.2–W20.6), on both registries | two sequential scrolls finish twice |
+| **W21** Requests during a navigation (W14/WN1) | a request from inside the incoming page's `Appearing`, or in the push's own turn | `Appearing` at 7–8 ms, the push complete at 14–17 ms; a pop, a pop to root, a second push from `Appearing` land with stacks `[root]`, `[root]`, `[root,detail,another]` (W21.1–W21.4); a window-page swap from `Appearing` lands (W21.5); an alert from `Appearing` is shown (W21.6); a pop or push in the push's turn land (W21.7–W21.8); nothing crashed | no request: `[root,detail]` (W21.0) |
+| **W22** The controlled entry, traced (B2, WE3) | Reactor's uppercase-five entry on both registries; native `TextChanged`, MAUI's `TextChanged`, `onChanged`, renders, with times | **real keys (`SendInput`) reach it on both registries**: `onChanged 'abcxy'`, render `'ABCXY'`, the native follows (W22.3); a declared value raises MAUI's and the native `TextChanged` (1–5 ms later, after the write returned) and **no `onChanged`** on either registry (W22.2, W22.5): the delayed echo is absorbed; **a declared value and an input before its render: the input is overwritten and never reported** (W22.4: `'typed'` lost, both registries); input then unmount in one turn: the native event arrives, nothing reported (W22.6). `TextBox.Text` right after load reached Reactor on `[direct]` (W22.1: `HELLO`) but raised **no** native `TextChanged` on `[controls]` (W22.1) | an `onChanged` seen (W22.3) |
+| **W23** Declared selection vs a late echo (B109) | Reactor's single-selection `CollectionView` with an accepting `onSelectionChanged`; MAUI's `SelectionChanged`, the native `ItemsView`'s, Reactor's reports | MAUI 11's Windows `CollectionView` is **WinUI's `ItemsView`** (`Items2.MauiItemsView`, W23.0), whose source is an `ICollectionView`; MAUI's `SelectionChanged` for a declared write **arrives after the write**, in a later turn (W23.1, W23.3; in W23.2 c's arrives before d is declared), the native selection follows the declaration (`0:1`, `0:3`, `0:5`, none), yet **Reactor reports nothing** for any declared change: one key, two across frames, two in a turn, none, B109's own case (the selected item removed and the selection cleared in one render, W23.5) and a declared item removed (W23.6); a native selection outside Reactor's write is reported **once** (W23.7); **a native selection made before a pending declared write's render is overwritten and never reported** (W23.8: b lost, the native ends `0:0`) | the native selection reported (W23.7) |
+| **W24** Restoring native values (WCX2, WK2, G-9) | a text block's `ContextFlyout`, a text box's `TabIndex`/`IsTabStop`/`IsEnabled`, a progress bar's foreground across a theme change | flyout default `TextCommandBarFlyout`, no local value (W24.1); **a custom prior value is lost by `ClearValue`** (W24.2) and restored by writing back the recorded local value (W24.3); no prior: `ClearValue` returns the same default instance (W24.4); a handler replacement creates a new native and **the old one keeps Reactor's flyout** (W24.5); text box defaults `int.MaxValue`/`true`, **`IsEnabled` a local value set by MAUI** (W24.6, W24.8); a custom `TabIndex` lost by `ClearValue` (W24.7); progress: `ClearValue` returns the theme brush and **follows a theme change like a fresh bar** (`#FF4CC2FF` in dark), **writing the old brush back stays on the old theme** (W24.9–W24.11) | the red read back |
+| **W25** B2's drivers | the baseline's uppercase entry, typed by `TextBox.Text` at load, after focus, after a settle, and by `SendInput` | every driver reaches the state and the correction (`State: HELLO`, the field `HELLO`) on both registries, **except `TextBox.Text` at load on `[controls]`**: there the native text box raises **no** `TextChanged` (0 events, `IEntry` empty), so nothing reaches MAUI or Reactor; `SendInput` typing raises 7 and works on both | the state reached (`SendInput`, both registries) |
 
 The 4e characterizations that run in process were queued with them (`Characterize_Desk_I1`, `I5`, `I6`, `I8`, `I9`,
 `I10`): they ran, but `DesktopPlatform` has no Windows readbacks, so their rows read "-" (I1's one Windows fact is
@@ -259,6 +314,11 @@ three MAUI components: a hook in an `if`, a hook in a `for` and an `async` effec
    MAUI leaves a stale passthrough rect and a connected handler (W4).
 5. **CI can drive real input** (W2) and animations once the runner's animation effects are on (E10, W12): the Windows
    gates don't need the Dev Box.
+6. **Revision 1's rows sharpen four rules into Reactor fixes** (Q-3): the menu bar's guards are open on Windows today
+   (W17), MAUI's title bar overwrites and then strands the window's regions (W18), the content-only radio button's
+   width and the scroll bridge's finish count are Reactor premises WinUI breaks (W19, W20), and a declared entry write
+   can swallow input that hasn't been reported yet (W22.4). The same-turn dialog race has no public barrier, but the
+   presentation itself throws synchronously and catchably (W16), which makes Reactor's own presentation the barrier.
 
 ## 4. 4g-1: the Windows baseline
 
@@ -281,8 +341,26 @@ three MAUI components: a hook in an `if`, a hook in a `for` and an `async` effec
   filter=…`), a push to a 4g branch runs the default suite and the characterization, and the TAP report and logs are
   artifacts. The device-test app is self-contained on Windows (no installed runtime needed), as the repo's other test
   hosts.
-- **WR2 (built). Crash and hang isolation are part of the gate's evidence**: a crash or a hang is a failure of the
-  fixture that was running, never a missing report; `crashes and hangs 0` is a gate premise.
+- **WR2 (built in revision 1). The gate fails closed.** Revision 0's verdict accepted the app's done marker without
+  checking how the app exited, and the workflow only warned when it couldn't turn animations on, after which the
+  animation and input fixtures skipped and the run read green. In **gate mode** (`run.ps1 -Gate`; the push's default
+  suite always, a dispatch with `gate=true`) the run passes only when **all** of these agree:
+  1. **one** TAP plan `1..N`, and results numbered exactly `1..N`, each once (no gap, duplicate or extra);
+  2. the last segment printed **exactly one** done marker, and its `exit=` equals the process's exit code (a marker
+     with `exit=0` from an app that then exited `0xC000027B`, or never exited, fails);
+  3. no `not ok`, and `crashes and hangs 0` (a crash or a hang is a failure of the fixture that was running, never a
+     missing report);
+  4. the **prerequisites are effective in the app's own session**: the runner prints `# windows prerequisites:
+     animations True; input desktop open; foreground …`, measured by the APIs the fixtures use (`UISettings`,
+     `OpenInputDesktop`); a missing line, animations off or no input desktop fails the gate. The workflow's
+     animation step also exits non-zero in gate mode when `SPI_GETCLIENTAREAANIMATION` still reads off after the set;
+  5. every skip is listed in the **skip inventory** (`windows-skips.tsv`: fixture, class, the reason's text) with an
+     accepted class and the same reason; an unlisted skip, a listed one with another reason, or one of class
+     `pending-4g-1` fails.
+  The verdict is a pure function (`RunGate.ps1`) with its own tests (`RunGate.Tests.ps1`, in the build job): a
+  complete passing run passes (positive control), and each of 15 fail-open cases fails; two were
+  mutation-checked (the exit-agreement and the cardinality checks removed → their tests fail). Characterization and
+  filtered dispatches stay diagnostic: the same checks are printed as `# warning:` lines and don't fail the job.
 - **WR3. Host settings on Windows.** Motion is the workflow's step (E10), logged before and after; a fixture that needs
   reduced motion sets the system value itself through `SystemParametersInfo` and restores it (the app may, unlike on
   iOS and Android), opt-in like `run.sh`'s `REACTOR_HOST_MOTION`. Theme (`REACTOR-LOOK-TOGGLE-SYSTEM`) likewise, through
@@ -290,48 +368,120 @@ three MAUI components: a hook in an `if`, a hook in a `for` and an `async` effec
   process (`winapp ui`), opt-in.
 - **WR4. One report, both registries**: the default suite's `[controls]`/`[direct]` pairs run in the same process, as on
   the other platforms.
-- **WR5. Skip reasons name Windows.** Every `#else` branch that skips gets a Windows reason (B67–B77 say "Android" or
-  "iOS and Mac Catalyst" today); a skip inventory with reasons is part of the gate report.
+- **WR5. Skip reasons name Windows, and the inventory classifies them.** Every `#else` branch that skips gets a
+  Windows reason (B67–B77 say "Android" or "iOS and Mac Catalyst" today). `windows-skips.tsv` gives each a class:
+  **not-applicable** (the platform has no such thing: rotation, an iPad's sheet, Android's repair hook), **deferred-4g-2**
+  or **deferred-4g-3** (a product port explicitly scheduled later: the carousel's port-dependent fixtures, 21 rows), or
+  **pending-4g-1** (an instrument or driver 4g-1 must add: pixel capture, host input; 57 rows at revision 1). The gate
+  accepts the first three and refuses the last, so 4g-1 can't close with an instrument gap hidden as a skip; the report
+  lists every skip with its class (WR6).
+- **WR6. A green 4g-1 baseline says what it covers.** The gate report sorts every fixture into **supported** (passes on
+  Windows), **not applicable**, **deferred port** (named sub-phase) and — only before 4g-1's gate — **instrument gap**
+  (pending-4g-1); 4g-1's gate requires the last to be empty. A deferred port's fixture keeps a falsifiable Windows
+  fixture for what Windows does today (WCar's `CarouselView_Fallback_NoPort`).
 
-### 4.3 Dialogs (WD) ⟨B66, W15⟩
+### 4.3 Dialogs (WD) ⟨B66, W15, W16⟩
 
-- **WD1. One dialog per XAML root.** On Windows, `IDialogPlatform.IsDialogShown(window)` is true while **any**
-  `ContentDialog` is open among the window's XAML root's popups (`VisualTreeHelper.GetOpenPopupsForXamlRoot`), the
-  queue's own or a foreign one; the queue's existing frame-scheduled re-check (`ScheduleFrame`) resumes it when the
-  dialog has closed (W15.3: a second `ShowAsync` throws). An action-sheet flyout doesn't count (it isn't a
-  `ContentDialog`; W15.1).
-  *Mutant:* only the queue's own dialog holds (Apple's rule) → `Dialogs_AnAlertOutsideTheQueue` on Windows crashes
-  (B66); the Windows version of that fixture asserts "held until the foreign dialog closes, then shown once, the
-  process alive".
-- **WD2. Identity by object.** The held state is the open `ContentDialog` instances, read each check, never a count or
-  a title; a foreign dialog titled like the queue's is never taken for it (spec 903's rule, unchanged).
-- **WD3. The race stays MAUI's.** A foreign dialog opened after the queue's check and before MAUI's `ShowAsync` still
-  fails inside MAUI's `async void`; Reactor can't close that window without wrapping MAUI's private `AlertManager`
-  (no). Documented, with the MAUI issue to file (§7.4), and minimized: the check runs in the same turn as the
-  presentation.
-- **WD4. Windows premises in the dialog fixtures.** "A foreign alert doesn't hold the queue back" becomes "does, on
-  Windows"; `NativeDialogs`' action-sheet text walk and the sampler (B8, B9) are fixed before the dialog rows are read.
+Revision 0's WD3 left one ordering to MAUI: a foreign `ShowAsync` and Reactor's presentation in the **same turn**. W16
+characterizes exactly that ordering: right after `foreign.ShowAsync()` returns, **no popup is open yet** (`popups 0`,
+the dialog not loaded, its operation `WaitingForActivation`; W16.2), so no check of the open popups can see the
+reservation; the popup is there by the next frame (W16.3, every frame `2L`). A second `ShowAsync` in that turn, on
+MAUI's **public** `Microsoft.Maui.Controls.Platform.AlertDialog`, **throws synchronously**: `COMException 0x80000019`
+("An async operation was not properly started", W16.2), and keeps throwing synchronously while the foreign dialog is
+open (W16.4); after it closes, a presentation succeeds (W16.5). A `ShowAsync` in the same turn as the previous dialog's
+`Hide()` is accepted (W16.6). MAUI's path dies because that synchronous throw happens inside `async void
+OnAlertRequested`; called by Reactor, it is an ordinary, catchable exception. No public API exposes WinUI's
+reservation, so the barrier is the presentation itself.
+
+- **WD1. One dialog per XAML root, checked each turn.** On Windows `IDialogPlatform.IsDialogShown(window)` is true while
+  **any** `ContentDialog` is open among the window's XAML root's popups (`VisualTreeHelper.GetOpenPopupsForXamlRoot`),
+  the queue's own or a foreign one; the queue's frame-scheduled re-check (`ScheduleFrame`) resumes it when none is. An
+  action-sheet flyout doesn't count (it isn't a `ContentDialog`; W15.1). This check catches every dialog opened in an
+  earlier turn.
+- **WD2. Reactor presents alerts and prompts itself, through MAUI's public Windows types** (revised G-3). On Windows the
+  dialog platform builds MAUI's public `AlertDialog` (alerts) or `PromptDialog` (prompts) with the configuration MAUI's
+  `AlertManager.Windows` applies (title, message, primary = accept, secondary = cancel, `VerticalScrollBarVisibility
+  Auto`, the window content's `RequestedTheme`, the flow direction from the request or the page, the window's
+  `XamlRoot`; for prompts input, placeholder, `MaxLength`, keyboard and the primary default button), all public
+  members, and calls `ShowAsync()` itself inside `try`, so the same-turn ordering of W16.2 is a caught exception. MAUI's
+  `DisplayAlertAsync`/`DisplayPromptAsync` path, and its `async void`, are no longer on Reactor's Windows path. Action
+  sheets stay MAUI's (a `Flyout`, which doesn't take the single-dialog slot). No private MAUI member is touched.
+- **WD3. The busy exception re-queues; nothing is dropped or doubled.** A presentation that throws the busy
+  `COMException` (HRESULT `0x80000019`, matched exactly, whether thrown by the call, as W16 measured, or faulting the
+  awaited operation; any other exception propagates as today) leaves the request at
+  the head of the queue, **not presented** (its dialog object is discarded, never shown twice), and the queue waits for
+  the next scheduled check, where WD1 sees the foreign dialog and holds. The request is released only when a check finds
+  **no** open `ContentDialog` **and** the presentation itself succeeds. *Mutant (the review's): release without
+  rechecking occupancy* — re-present at the next frame regardless of WD1, or treat the caught exception as "shown" → the
+  device fixture sees a second throw logged or the request answered without a dialog.
+- **WD4. Identity by object.** The held state is the open `ContentDialog` instances, read each check, never a count or
+  a title; a foreign dialog titled like the queue's is never taken for it (spec 903's rule, unchanged). The queue's own
+  presentation is the dialog object WD2 created, kept for the answer.
+- **WD5. The healthy queue stays blocked across several checks.** The device fixture opens a foreign `ContentDialog`
+  and, **in the same turn**, requests a Reactor alert; then it lets **at least five** scheduled checks pass (counted by
+  a test seam on the queue's check, not by time) while the foreign dialog stays open, and asserts at each: one dialog
+  open (the foreign one), the request unanswered, no further busy exception after the first. Then it closes the foreign
+  dialog and asserts Reactor's alert is shown **once**, answered through its button, and the process alive. Positive
+  control: the same fixture's alert without a foreign dialog is shown at the first check. Variants: the foreign dialog
+  opened in an earlier turn (WD1's path), a prompt instead of an alert, and the foreign dialog hidden in the same turn
+  as Reactor's request (W16.6: presented at once).
+- **WD6. Parity with MAUI's own alert.** A fixture presents the same alert through plain MAUI (`DisplayAlertAsync`, no
+  foreign dialog) and through Reactor, and compares the two dialogs' title, content, button texts, theme, flow
+  direction and scroll setting (positive control: the comparison sees a deliberately different title). The fixtures'
+  Windows premises (B8's action-sheet walk, B9's sampler on the popup's `Opened` event) are fixed before the dialog rows
+  are read.
 
 ### 4.4 Entry text and echoes (WE) ⟨B2–B4, W13⟩
 
 - **WE1. The platform's order.** Windows raises the entry's change after the synchronous controls' (B4); the fixtures
   compare reports per input, not their interleaving across controls, on every platform.
-- **WE2. Coercion is per platform.** Reactor shows what MAUI's handler shows: MAUI's Windows entry truncates to
-  `MaxLength` a text changed after load but keeps one declared before load (W13.1–W13.2); the coerced-writes fixture
-  expects the platform's value and still asserts that nothing is reported. Whether Reactor should coerce a declared
-  value itself for parity is Q-1.
-- **WE3. The controlled entry on Windows** (B2): the typed value reaches `Entry.Text` asynchronously, after two native
-  `TextChanged`s (W13.3), so the instrument works and Reactor loses the value. The echo arm for the entry on Windows is
-  the **deferred** arm (it survives until the next platform change, as WinUI's own RichEditBox and AutoSuggestBox use)
-  and an echo is matched by value, not by being inside the write; step 0 traces which of Reactor's checks drops it. The
-  mutant "synchronous arm" fails `Entry_ControlledValue` on Windows; Apple and Android unchanged (their change is
-  synchronous).
+- **WE2. Coercion is per platform; Reactor doesn't truncate** (Q-1 decided). Reactor shows what MAUI's handler shows:
+  MAUI's Windows entry truncates to `MaxLength` a text changed after load but keeps one declared before load (W13.1–
+  W13.2); Reactor doesn't coerce the declared value itself. The coerced-writes fixture expects the platform's value on
+  Windows and still asserts that nothing is reported; the difference is filed upstream (§9.4).
+- **WE3. The controlled entry on Windows: traced first, then designed** (revised; revision 0 prescribed a deferred echo
+  arm without a trace). W22 traces both registries with the native `TextChanged`, MAUI's `TextChanged`, Reactor's
+  `onChanged` and the renders, timed:
+  - **Real input works on both registries** (W22.3: `SendInput` keys → `onChanged 'abcxy'` → render `'ABCXY'` → the
+    native shows it). The controlled correction is a **coerced echo**: its own `TextChanged` reports nothing.
+  - **Delayed echoes are absorbed**: a declared value's native `TextChanged` arrives 1–5 ms **after** the write returned
+    (outside `EchoGuard`'s synchronous scope, `EchoGuard.cs` 11), and reports nothing on either registry (W22.2,
+    W22.5), because the value it carries is already the declared one (MAUI's `Entry.Text` on `[controls]`, the direct
+    entry's value on `[direct]`). The rule stays value-matched, not scope-matched; no deferred arm is added. The device
+    fixture asserts it with a declared value and a declared value equal to the current one.
+  - **Retirement**: input followed by an unmount in the same turn raises the native event after the unmount and reports
+    nothing (W22.6).
+  - **B2** is the instrument, not the renderer (provisional, I): the controlled correction works with every driver
+    that makes the native text box raise `TextChanged` (W25: focus first, a settle, or real keys, both registries),
+    and the only failing path is `TextBox.Text` written at load on `[controls]`, where the native raises no event at
+    all (W25, W22.1). `Platform.Type` on Windows types the real way (focus, then `SendInput` keys, as WI1), and B2 is
+    re-read with it; a failure then is R.
+- **WE4. Input that arrives before a declared write's render is reported, not overwritten** (new; W22.4). On Windows the
+  native text changes before its `TextChanged` is delivered, so a render that writes a declared text in between
+  overwrites the user's text, and the late `TextChanged` then carries the declared value: the input is lost and never
+  reported (W22.4: `'typed'` lost on both registries). On Apple and Android the change is reported synchronously, so
+  the app answers it first. The rule: before writing a declared text to a Windows entry, Reactor compares the native
+  text with the **last text it reconciled** on that native (the last it wrote or reported); a difference is input in
+  flight, which Reactor reports through `onChanged` first (once: its own later `TextChanged` then matches and reports
+  nothing) and the write proceeds with the render that follows the app's answer. *Mutant:* write without the check →
+  the input-before-render fixture loses the typed text and reports nothing. *Oracle* (`Entry_InputBeforeRender_Windows`,
+  both registries, input by `SendInput` and by `TextBox.Text`): the typed text is reported exactly once and the field
+  ends with the app's answer to it; positive control: the same input without a pending declared write is reported once.
 
 ### 4.5 Navigation, Shell (WN, WS) ⟨B5, B6, W14⟩
 
-- **WN1. In-flight premises.** A Windows push or pop completes 3–4 ms after it returns (W14), too short for a fixture
-  to land in: the five B5 fixtures skip their mid-flight phase on Windows with that reason and keep their end-state
-  checks; `WindowPageSetter`'s wait (an Android workaround) stays inert on Windows. No swap crashed.
+- **WN1. In-flight coverage by deterministic interposition** (revised: a short window isn't an absent one). A Windows
+  push completes a few milliseconds after it returns (W14), too short to hit by waiting, but it has fixed points inside
+  it: the incoming page's `Appearing` runs **before** the push completes (W14: 8 ms against 13 ms; W21: 7 ms against
+  14–17 ms), and a request made in the push's own turn is also made while it runs. W21 shows each kind of request
+  landing there, every time, with a defined end state: a pop, a pop to root and a second push from inside
+  `Appearing` (W21.1–W21.4), the window's page replaced from inside `Appearing` (W21.5), an alert requested there
+  (W21.6), and a pop or a push in the push's own turn (W21.7–W21.8); the positive control (no request) ends `[root,
+  detail]` (W21.0). The five B5 fixtures keep their mid-flight phases on Windows by issuing their request from the
+  incoming page's `Appearing` (or, for "during repeated pushes", from each push's turn), event-driven, never by a delay,
+  and assert that the request was made while the push was incomplete (the push task's state at the request, logged) —
+  so a fixture that misses the window fails instead of passing vacuously. `WindowPageSetter`'s wait (an Android
+  workaround) stays inert on Windows. No interposition crashed.
 - **WS1. Shell's pending navigation.** A section change that MAUI's Windows `ShellSectionHandler` would refuse ("Pending
   Navigations still processing") is deferred by Reactor until the section is idle, the same way the navigator waits for
   a busy platform stack; a user's selection that MAUI itself throws on is MAUI's (documented). Step 0 characterizes
@@ -362,13 +512,65 @@ three MAUI components: a hook in an `if`, a hook in a `for` and an `async` effec
   `Pixels.cs` gets a Windows capture first (`RenderTargetBitmap` of the view; the runner renders, W1.7).
 - **WX. The remaining renderer suspects** (B30, B117/B135, B300/B301, B365) are 4g-1's step 0: each characterized
   (B300/B301's crash bisected to its case) and then fixed with a mutant, or reclassified with evidence.
-- **WM2'. Plain-MAUI behaviours** (B109, B113, B126, B153): each gets a Windows expectation in its fixture with the
-  measured value, and B112's nested write is checked against Reactor's own radio-button delay (Q-3).
-- **WPB1. The progress bar's color** (spec 904 §4.15, G-9): MAUI's Windows handler leaves a cleared `ProgressColor`
-  drawn (W10.3: red stays, a local value), and so does Reactor's removal (W10.5: green stays). `ProgressColorClear`
-  gains a Windows branch: when the color goes to `null`, `ClearValue(Control.ForegroundProperty)` on the native
-  `ProgressBar` (the exact native recorded at the write), so the theme brush (`#FF0067C0`, W10.1) returns. *Mutant:*
-  the branch off → `ProgressColor_Clears_Windows` reads the old color.
+- **WM2'. Plain-MAUI behaviours** (B113, B112): B113's item spacing gets a Windows expectation with the measured
+  container chrome (step 0 measures `ItemContainer`'s padding and minimum height) unless the measurement shows Reactor
+  adds it; B112's nested write is checked against Reactor's own radio-button delay (Q-3's rule: Reactor fixes what it
+  causes; a plain-MAUI loop Reactor's path can't reach is filed upstream). B109 is WSel1; B126/B144 WRB1;
+  B153/B161/B168 are instrument gaps (§3.2).
+- **WPB1. The progress bar's color, for the bars Reactor colored** (spec 904 §4.15, G-9, revised). MAUI's Windows
+  handler leaves a cleared `ProgressColor` drawn (W10.3: red stays, a local value), and so does Reactor's removal
+  (W10.5: green stays). Scope: only a progress bar whose `ProgressColor` **Reactor** set (a declared color later
+  removed); a plain MAUI bar, or one whose color the app set outside Reactor, is MAUI's. The restore is WCX2's rule on
+  `Control.ForegroundProperty` of the recorded native: the prior local value is recorded before Reactor's first color
+  write (on every default bar: none, W24.9), and at the clear, while Reactor still owns the foreground, `ClearValue`
+  (no prior) or the prior value is restored. `ClearValue` is what brings the **theme resource** back: the cleared bar
+  follows a theme change exactly like a fresh bar (W24.10: both `#FF4CC2FF` in dark), while writing back the brush read
+  before (`#FF0067C0`) stays on the old theme (W24.11). *Mutants:* the branch off (the old color stays); restore by
+  writing the default brush (stuck across a theme change); clear a bar Reactor never colored; clear over a newer
+  owner. *Oracle* (`ProgressColor_Clears_Windows`): after the clear, `ReadLocalValue` is unset and the foreground equals
+  a fresh bar's, **in both themes** (the theme flipped on the window content and back); positive control: the declared
+  color read back while set.
+- **WRB1. The content-only radio button is as wide as its content on Windows** (blocker 5; G-12). Spec 904 (the
+  template, and `RadioButton_Content`'s oracle) makes a content-only radio button's frame its content's; WinUI's
+  `RadioButton` style has `MinWidth` 120 (W19.1: no local value, native and MAUI 120 wide around 72 of content; no
+  glyph drawn, the native content a `ContentPanel`), which violates Reactor's contract, so Reactor fixes it. W19.3:
+  MAUI maps `MinimumWidthRequest = 0` to the native `MinWidth` (local 0), and the button is then exactly its content's
+  width (72, and 90 when the content widens, W19.5). The rule: for a radio button whose template Reactor sets to the
+  content-only `ContentPresenter` (`IsIndicatorVisible = false`), Reactor writes `MinimumWidthRequest = 0` on Windows
+  **unless the element declares a minimum width**, and clears it (MAUI's default returns) when the radio button stops
+  being content-only or the app declares one; the default template (with the glyph) keeps WinUI's 120, like WinUI's own
+  radio button. Public MAUI property only; no native write. The expectation is unchanged. *Mutants:* no write (B126's
+  120); write it on the default template too (the glyph's button shrinks below WinUI's); overwrite a declared minimum.
+- **WSB1. The scroll bridge's finishes on Windows** (B88/B99; G-13). `ScrollBridge.FinishesAccumulate` is `true`
+  everywhere today (spec 904 §2.15: one finish per request on Apple and Android), and the bridge expects one more finish
+  per overlapping request (`Expect()`). On Windows two overlapping animated requests produce **one** finish and one
+  final `ViewChanged`, in every shape W20 measured on both registries: 50 ms apart, the same turn, animated then
+  unanimated, 150 ms apart, two unanimated in one turn (W20.2–W20.6), while two sequential requests produce two (the
+  positive control, W20.1); MAUI never completes the superseded request's own task (`WaitingForActivation`). So the
+  bridge's expected count after an overlap stays at 2 and the second request resolves only by the settle bound — a
+  broken premise in the renderer, not a MAUI defect. The rule: `FinishesAccumulate` is a per-platform constant, `false`
+  on Windows (`Expect()` sets 1), with the W20 shapes as its evidence; `ScrollView_ScrollToAnElement_Superseded`'s
+  oracle stays `FinishesAccumulate ? 2 : 1`, now 1 on Windows. *Mutant:* `true` on Windows → the superseded fixture's
+  count fails and the second scroll's completion waits for the settle bound (its timing assertion fails).
+- **WSel1. Declared selection against a late echo** (B109). The review asked for proof that Reactor's explicit-selection
+  path stays safe against the late echo before a Windows expectation is accepted for B109's plain-MAUI
+  characterization. W23 is that proof: on Windows MAUI's `SelectionChanged` for a declared write arrives after the write
+  (MAUI 11's `ItemsView`-based handler forwards it a turn later), and Reactor reported **nothing** in every declared case,
+  including B109's own (the selected item removed and the selection cleared in one render) and a declared item removed,
+  while a native selection outside its write was reported once (the positive control). So B109 keeps its
+  classification (M, plain MAUI's ordering) and gets a Windows expectation ("late" allowed on Windows for that case),
+  **and** Reactor's path gets its own Windows gate fixture: `CollectionView_DeclaredSelection_LateEcho_Windows` (W23.1–
+  W23.7 as assertions, both registries) whose mutant — Reactor's selection echo matched only inside the synchronous write
+  scope — reports the late echoes. The value-matched echo rule (the declared keys compared with what MAUI reports) is
+  the one that holds.
+- **WSel2. A native selection before a pending declared write is reported, not overwritten** (new, W23.8; WE4's rule
+  for selection). MAUI's Windows handler forwards a native selection a turn later, so a render that writes a declared
+  selection in between overwrites the user's choice and its late event matches the declared value: the choice is lost
+  unreported (W23.8: b lost). Before writing a declared selection on Windows, Reactor compares the native
+  `ItemsView`'s selection (its public `SelectedItems`, mapped to keys) with the last selection it reconciled; a
+  difference is input in flight, reported through `onSelectionChanged` first, once. *Mutant:* write without the check
+  → W23.8's shape loses the selection. *Oracle:* the native choice is reported exactly once and the list ends with the
+  app's answer; positive control: W23.7's plain native selection reported once.
 - **WA1–WA3. Animations on Windows** (spec 905 §3): Reactor's animations run on MAUI's Tweener, which is
   platform-neutral, and they animate on Windows (W12: 10 interpolated opacities over 600 ms). Reduced motion follows
   MAUI's ticker, whose Windows source is `UISettings.AnimationsEnabled` (W1.6, both ways), so Reactor's existing
@@ -378,7 +580,22 @@ three MAUI components: a hook in an `if`, a hook in a `for` and an `async` effec
   positive control. Once the readers exist, row 101's "Windows (4g)" leaves the unsupported list, or the specific gaps
   replace it.
 - **WCar. The carousel on Windows** stays on MAUI's `Position` fallback (spec 904 §5.13) until 4g-3 (decided, after
-  4g-2). W11 sets its premises: the pager is a `ListViewBase` with a `ScrollViewer` and a looping extent; MAUI reports
+  4g-2). Its port-dependent fixtures (21 rows: 9 `CarouselView_*` on both registries and 3 `Gate_CarouselView_*`, which drive or read the port,
+  `CarouselFixtures.cs` 88's `ShowCarouselApp`) **skip with "deferred to 4g-3: needs the carousel's Windows port"**,
+  inventoried as `deferred-4g-3` (WR5), instead of failing as instrument gaps; the fallback is covered now by
+  `CarouselView_Fallback_NoPort` (both registries; Windows only, where no port exists): no port (the premise); the
+  declared position centered natively at mount, nothing reported; a declared change shown, nothing reported; MAUI's own
+  `Position` change reported once and accepted; a refused change reported once and MAUI's `Position` restored to the
+  declared one, the declared item centered again. *Mutants:* report declared writes (the echo scope off); don't
+  restore a refusal.
+- **WCar2. MAUI's load-time reset isn't input** (new; R, found by the fallback fixture on CI, `47881169150`). With a
+  declared position 1 at mount, MAUI's Windows carousel resets `Position` to 0 while it loads (W11.1's `0 → 1 → 0`), and
+  Reactor's fallback **reports that reset as the user's change**: at mount `Position 0`, `reports [0]`, the app (which
+  accepts) moved to page 0 and the declared 1 was lost (`CarouselView_Fallback_NoPort`, both registries). The reset is
+  MAUI's; reporting it as input is Reactor's. The rule: until the native list has loaded and laid out its scroll viewer
+  (the handler's platform view loaded with a non-zero viewport), a `Position` change MAUI makes is not reported; once
+  loaded, Reactor writes the declared position in the echo scope if MAUI's differs. *Mutant:* report from mount (today)
+  → the fixture's "nothing reported at mount" and "the declared position shown natively" fail. W11 sets its premises: the pager is a `ListViewBase` with a `ScrollViewer` and a looping extent; MAUI reports
   a programmatic move **synchronously, before the scroll**, and **nothing** for a platform scroll that isn't a
   manipulation (`ChangeView`), so the port reads the `ScrollViewer` (`ViewChanged` non-intermediate, its manipulation
   events) for rest and input, as the Apple and Android ports read theirs.
@@ -420,21 +637,48 @@ three MAUI components: a hook in an `if`, a hook in a `for` and an `async` effec
 - **WT1. Placement: a window portal.** `TitleBar(…)` may appear anywhere in a window's tree (WinUI's shape); its
   native (MAUI's `TitleBar`) is assigned to the hosting `Window.TitleBar`, not added to its parent. At most one live
   title bar per window: a second mount is ignored with one diagnostic (the first keeps the slot), by object identity.
-- **WT2. Removal is a deferred cleanup of the exact instance.** Unmounting assigns `Window.TitleBar = null` only if the
-  window's slot still holds the instance this element mounted (recorded at the add); a newer title bar is never
-  cleared. MAUI then leaves the removed bar's **handler connected** (W4.4): Reactor disconnects that instance's handler
-  (`DisconnectHandler()`, public) after the slot is cleared. MAUI also leaves the bar's **passthrough rects** (W4.3,
-  W4.4): a MAUI defect (§9.4), not patched by Reactor (it owns those regions); its effect, a 32×32 dead spot in the
-  caption where a button was, is documented. *Mutants:* clear the slot unconditionally; clear by type; leave the
-  handler connected.
+- **WT2. Removal is a deferred cleanup of the exact instance, and restores the regions Reactor's bar caused**
+  (revised: Reactor fixes what it causes). W18 measures the mechanics with public APIs only
+  (`InputNonClientPointerSource.GetForWindowId(appWindow.Id)`, `GetRegionRects`/`SetRegionRects`): MAUI's `TitleBar`
+  **replaces the window's whole passthrough set** when it installs (a foreign region set before is dropped, W18.2),
+  rewrites it when a slot is refilled (W18.4), and **leaves its last set in place** after its trailing content is
+  removed (W18.3), after the whole bar is removed (W18.5) and after its handler is disconnected (W18.6), which stays
+  connected otherwise (W18.5); a stale set even survives into later fixtures in the same process (W18.0 still holds
+  W4's 32×32 rect). A newer bar's rects can equal an older one's by value (W18.8: the same `570,0,32×32` again), so
+  identity can't be by value. The rule:
+  1. **At the add**, Reactor records, by object: the window (MAUI `Window`) and its `AppWindow.Id`, the MAUI
+     `TitleBar` instance it assigned, that instance's handler, and the window's passthrough set **just before** the
+     assignment (the prior set: MAUI's default, a foreign region, or another owner's). It then observes the set after
+     each layout of its bar (the bar's native `LayoutUpdated`), keeping the **last set written while its bar was
+     installed** (`ownedSet`).
+  2. **Content-slot removal** (a `RightHeader`/`LeftHeader`/`Content` removed while the bar stays): MAUI doesn't
+     recompute (W18.3), so after the slot is cleared and the bar has laid out, Reactor writes `prior ∪ (the bar's
+     current interactive rects)`, which it computes from the remaining slots' native bounds (the same
+     `TransformToVisual` MAUI uses); the removed slot's rect is gone and everything that wasn't the bar's is kept.
+  3. **Whole-bar removal**: Reactor assigns `Window.TitleBar = null` **only if** the slot still holds its recorded
+     instance (a newer bar is never cleared), then disconnects **that** instance's handler (the captured one, even if
+     the bar now has another), then restores the regions: if the window's current set still equals `ownedSet`
+     (nobody wrote after Reactor's bar), it writes the **prior set**; if it differs, another owner wrote after
+     Reactor's bar and the current set is that owner's: Reactor writes nothing.
+  4. **A newer owner wins**: when the slot holds another bar at the cleanup, or the window was destroyed (WM4's epoch),
+     Reactor writes no region at all; when a newer Reactor bar takes the slot in the same render, the older one's
+     cleanup only disconnects its own handler.
+  *Mutants:* clear the slot unconditionally; clear by type; leave the handler connected; leave the stale set (today's);
+  write an empty set instead of the prior one (a foreign region lost); restore the prior set when a newer owner has
+  written (its rects lost); match by value across instances.
+  *Oracles* (`TitleBar_Regions_Windows`, both removals): a foreign region set before the bar is back after whole-bar
+  removal; after content-slot removal the removed button's rect is absent and the remaining slots' rects present; a
+  newer bar's set survives the older bar's cleanup; the captured handler is disconnected (`Handler` null) after
+  removal; each readback's positive control is the set read with the bar installed (non-empty, containing the trailing
+  button).
 - **WT3. Window change.** A title bar whose element moves to another window's tree (a re-parented subtree) is removed
   from the first window by WT2's rule before it is assigned to the second.
 - **WT4. Properties** (`Subtitle`, `Icon`, `Content`, `LeftHeader` → `LeadingContent`, `RightHeader` →
   `TrailingContent`) are written on change; content slots are Reactor subtrees rendered as views (W4.2–W4.3 measure
   live updates and a removed slot).
 - **WT5. Interactive content** stays interactive: MAUI computes the passthrough regions from the title bar's content
-  (W4.1: the trailing button's rect is there); Reactor adds none. *Mutant:* a button in `RightHeader` not in the
-  passthrough rects.
+  (W4.1, W18.2: the trailing button's rect is there); Reactor adds rects only when restoring after a slot removal
+  (WT2.2), from the same bounds. *Mutant:* a button in `RightHeader` not in the passthrough rects.
 - **WT6. WinUI-only properties are left off** (decided): `IsBackButtonVisible`, `IsBackButtonEnabled`,
   `OnBackRequested`, `IsPaneToggleButtonVisible`, `OnPaneToggleRequested`, `HeightOption`, `AutoRefreshDragRegions`,
   `PreferredTheme` aren't on the MAUI `TitleBarElement`, because MAUI's `TitleBar` has none of them; a WinUI app that
@@ -486,6 +730,33 @@ dispatches its token through `MenuBars.Dispatch`, verified against the live buil
 - **WMB4. Replacement and retirement** as MB4 and MB6: a retired build's WinUI item, if WinUI still invokes it (an open
   menu during a rebuild), runs nothing. *Mutant:* look up by position.
 - **WMB5. Pages and Shell**: the bar follows the current page (MAUI's), as on Mac Catalyst (MB9).
+- **WMB6. The current-page guard on Windows** (blocker 2). `MenuBars.Dispatch` refuses a token whose page isn't
+  current or whose window doesn't own the keyboard, but on Windows both checks are the base port's `true`
+  (`InteractionPort.cs` 197–201). W17 shows what that lets through: WinUI **keeps a covered page's menu item object
+  alive and invocable** — with page b pushed over a, a UIA invoke of a's retained item ran **a's** command (W17.3),
+  while the real accelerator didn't (W17.4: WinUI had swapped the bar) — so only Reactor's guard stands between a
+  retained item and a covered page's command. The Windows port's `IsCurrentPage` is Apple's: the page has a handler and
+  a window, and `PageVisibility.Shows(window.Navigation.ModalStack.LastOrDefault() ?? window.Page, page)` (the system
+  back's walk through Shell, navigation, flyout and tabs). *Mutant:* the base `true` → a retained item of a covered page
+  dispatches.
+- **WMB7. The active-window guard on Windows.** W17 shows a retained item of an **inactive** window dispatching
+  (W17.7: the second window active, the first's current page's item invoked through UIA ran `a Copy`), while WinUI
+  routes the real accelerator only to the active window (W17.8: nothing; W17.10: it fires again once the first is
+  reactivated). The Windows port's `InKeyWindow(page)` is true only when the page's window is the **one** window whose
+  latest native activation (`Microsoft.UI.Xaml.Window.Activated`, `WindowActivationState`) isn't `Deactivated`; the
+  state is tracked per window object (a `ConditionalWeakTable` keyed by the native window, subscribed when the window
+  is created, unsubscribed at `Destroying`), never by HWND reuse or `Application.Windows` position. W17.6 and W17.10
+  show the signal on the runner, in order: `first Deactivated`, `second Activated`; `second Deactivated`, `first
+  Activated` (`CodeActivated`). No active window, or more than one, runs nothing, with one trace warning per process
+  (Apple's ambiguity rule). A **closed** window's retained item already ran nothing (W17.11, by MB4's retirement);
+  WMB7 keeps that with the window's epoch (WM4). *Mutants:* the base `true` → W17.7's dispatch; `GetForegroundWindow`
+  instead of the activation state (another app in the foreground then blocks a UIA invoke the user's assistive tool
+  makes, and a reused HWND could match a new window).
+  *Oracles* (`MenuBar_RetainedTokens_Windows`, both registries): the captured WinUI item of page a, invoked through UIA,
+  runs **nothing** after b is pushed over a, after a second window takes activation, and after its own window closes;
+  each step's **positive control** is the active owner's item invoked in the same state, which runs its command once
+  (a's after popping back, the second window's own item, a's again after the first is reactivated), and the
+  accelerator by `SendInput` fires exactly once in the active window.
 
 ### 5.5 Context menus, tooltips and Tab order on Windows (WCX, WTT, WK) ⟨W7–W9⟩
 
@@ -497,10 +768,29 @@ there, and Reactor's ports exist only for Apple and Android.
   the same property, W7.1–W7.3, but builds its items once). The flyout's `Opening` rebuilds its items from the live
   records each presentation (spec 906 CX2), and each item's click runs the record captured at that presentation,
   epoch-checked (K-4, CX4): a retired declaration's item runs nothing.
-- **WCX2. Removal restores the default exactly.** The native's prior value is recorded at the add (a `TextBlock`'s is
-  WinUI's `TextCommandBarFlyout`, W7.4) and restored on removal by `ClearValue` on that native instance, even after a
-  handler change (CX3's deferred cleanup). *Mutants:* set `null` (the text block loses its copy menu); clear the current
-  native instead of the recorded one.
+- **WCX2. Removal restores the prior value, only while Reactor owns it** (revised: `ClearValue` isn't a restore).
+  W24 measures why: a `TextBlock`'s `ContextFlyout` is WinUI's `TextCommandBarFlyout` with **no local value**
+  (W24.1); with a **custom prior local value** (an app's own flyout set on the native) under Reactor's, `ClearValue`
+  **loses the custom one** and brings back the default (W24.2), while writing back the recorded local value restores it
+  (W24.3); with no prior local value, `ClearValue` returns the very default instance (W24.4). A handler replacement
+  creates a **new** native and the old one **keeps Reactor's flyout** (W24.5). The rule, for each native property
+  Reactor writes on Windows (here `UIElement.ContextFlyoutProperty`):
+  1. **At the add**, record by object the exact native element, the property, the prior local value
+     (`ReadLocalValue`: `UnsetValue` or the value object) and the value Reactor wrote; register a
+     `RegisterPropertyChangedCallback` on that native for that property.
+  2. **Ownership**: Reactor owns the property while the native's local value is the object it wrote (`ReferenceEquals`;
+     for a value type such as `TabIndex`, equal) and no change was seen outside Reactor's own write (the callback marks one outside the write scope as a **newer
+     owner**: the app's code, MAUI's mapper, another library).
+  3. **At removal** (or the element's unmount, or a handler change: the cleanup runs on the **recorded** native, not the
+     current one), if Reactor still owns it: prior `UnsetValue` → `ClearValue` (the default returns and follows theme and
+     style); prior value → `SetValue(prior)` (the custom one returns). If a newer owner took it, Reactor writes nothing.
+     Either way the callback is unregistered and the record dropped.
+  *Mutants:* `ClearValue` always (W24.2's custom flyout lost); set `null` (the text block loses its copy menu); clean up
+  the current native after a handler change (the old native keeps Reactor's flyout, W24.5, and the new one is
+  touched); restore over a newer owner. *Oracles* (`ContextMenu_Windows`): `ReadLocalValue` after removal is
+  `UnsetValue` (no prior) or the custom object (prior); the value is the default instance or the custom one; after a
+  handler replacement the old native's value is restored and the new native's untouched; after a newer owner's write
+  Reactor's removal leaves it; positive control: Reactor's flyout read back on the native while declared.
 - **WCX3. Both registries.** A direct view's native is the same WinUI element; one code path.
 - **WTT1. Tooltips work through MAUI** on both registries, set, changed and removed to `null` (W8); spec 906 TT1 holds
   on Windows with no Windows code.
@@ -509,8 +799,15 @@ there, and Reactor's ports exist only for Apple and Android.
   endpoint rule), because WinUI already orders Tab by `TabIndex` and skips non-tab-stops; no KA/KO machinery on Windows.
   Today they do nothing (W9.1: `int.MaxValue` and `true` everywhere; traversal in reading order). *Oracle:*
   `FocusManager.TryMoveFocus(Next)` follows the declared order (W9.2's instrument), and a real Tab (`SendInput`) does too.
-- **WK2. Removal restores** WinUI's defaults by `ClearValue` on the recorded endpoint. *Mutant:* write `0`/`true`
-  instead of clearing.
+- **WK2. Removal restores the prior values by WCX2's rule**, on the recorded endpoint, for `Control.TabIndex` and
+  `Control.IsTabStop`: W24.6–W24.7 show a `TextBox`'s defaults (`int.MaxValue`, `true`, no local value) and that a
+  custom prior `TabIndex` (5) is lost by `ClearValue` under Reactor's (9), so the prior local value is recorded and
+  restored, and a value written outside Reactor's write (a newer owner) is left. Reactor never writes the endpoint's
+  `IsEnabled`, which MAUI's mapper owns (it is a **local** value on every MAUI text box, W24.6, W24.8); the oracle
+  asserts it unchanged across Reactor's add and removal. *Mutants:* write `0`/`true` instead of restoring; `ClearValue`
+  over a custom prior; restore over a newer owner; touch `IsEnabled`. *Oracles:* `ReadLocalValue` of both properties
+  after removal (unset, or the custom prior), `IsEnabled` and its local value unchanged, the callback unregistered
+  (a later write raises nothing in Reactor's record).
 - **WK3. Mutant for the port:** the base port on Windows (today's) → `TabOrder_Windows` sees reading order.
 
 ## 6. Follow-ups carried into 4g-1
@@ -553,6 +850,10 @@ WinUI reads the setting live (W1.6, W12).
 | Test | Oracle | Mutants |
 |---|---|---|
 | WD1 queue on Windows | a port reporting a foreign open dialog holds the queue; its closing resumes it at the next frame check; the queue's own dialog holds (positive control) | Apple's "own only" rule on Windows; resume on a timer |
+| WD3 busy presentation | a port whose presentation throws the busy `COMException` once: the request stays at the head, unanswered, its dialog object discarded; the next check with the port reporting the foreign dialog holds it; released only when a check sees none **and** the presentation succeeds; another exception propagates; positive control: a presentation that succeeds answers at once | release without rechecking occupancy; treat the throw as shown; swallow every exception |
+| WMB6–WMB7 guards | through an `InteractionPort` override on Windows' rules: a covered page's token, an inactive window's token, a destroyed window's token run nothing; zero or two active windows run nothing with one warning; positive control: the active current page's token runs once | the base `true`; foreground HWND instead of activation state |
+| WSB1 finishes | the bridge with `FinishesAccumulate = false`: two overlapping requests and one finish resolve the second by the finish (not the settle bound), the first `false`; with `true` the same sequence waits for the bound (positive control that the knob matters) | `true` on Windows |
+| WE4 input before render | a fake Windows entry port whose native text differs from the last reconciled text at a declared write: `onChanged` once with the native text before the write, nothing for its later event; positive control: equal texts write without a report | write without the check; report twice |
 | WT1–WT3 portal | one live title bar per window by identity; a second mount ignored with one diagnostic; unmount clears only its own instance (a newer one survives); a move between windows clears the first | clear unconditionally; last mount wins silently; clear by type |
 | WW1–WW3, WW7 | declared → written once; undeclared → cleared (not written as a default); a platform change reported, not re-asserted; equal render writes nothing (positive control: a changed title writes) | write defaults; re-assert on render; write every render |
 | WM3–WM5 | close unmounts once; a token, a dialog and a title-bar slot of a destroyed window run nothing; two windows' tokens never cross | unmount twice; key by index |
@@ -565,56 +866,83 @@ assertion retries):
 | Fixture | Oracle | Mutants |
 |---|---|---|
 | `Dialogs_AForeignDialog_HoldsTheQueue_Windows` | a foreign `ContentDialog` open, a Reactor alert requested: no second dialog while the first is open, the alert shown once after it closes, the process alive, both answers delivered | WD1's mutant (crash) |
+| `Dialogs_ForeignShownInTheSameTurn_Windows` (WD5) | `foreign.ShowAsync()` and Reactor's alert in one turn: ≥ 5 counted checks with one dialog open and the request unanswered, one busy exception at most; then shown once, answered, process alive; variants: earlier turn, a prompt, foreign hidden in the same turn | WD3's mutants |
+| `Dialogs_Parity_Windows` (WD6) | Reactor's and MAUI's alert compared field by field | a missing field (theme, flow direction) |
+| `MenuBar_RetainedTokens_Windows` (WMB6–7) | W17's sequence as assertions, both registries | the guards' mutants |
+| `TitleBar_Regions_Windows` (WT2) | W18's sequence: foreign region restored after whole-bar removal; removed slot's rect gone and the rest kept after content-slot removal; a newer bar's set survives; the captured handler disconnected | WT2's mutants |
+| `Entry_InputBeforeRender_Windows` (WE4) | the typed text reported once and answered, both drivers, both registries | WE4's mutant |
+| `CollectionView_DeclaredSelection_LateEcho_Windows` (WSel1–WSel2) | W23.1–W23.8 as assertions, both registries: declared changes report nothing; a native selection reports once; a native selection before a pending declared write is reported once and answered | the scope-only echo match; WSel2's mutant |
+| `CarouselView_Fallback_NoPort` (WCar) | the fallback's declared, MAUI and refused changes | the echo scope off; no restore |
 | `Shapes_UpdateInPlace` (Windows pixels) | as on the other platforms, with a Windows snapshot | WP1's mutant |
-| `ProgressColor_Clears_Windows` | the native foreground after `null` equals a fresh bar's (positive control: red read back) | WPB1's mutant |
+| `ProgressColor_Clears_Windows` | after the clear: no local value, the foreground a fresh bar's in both themes; a bar Reactor never colored untouched; a newer owner's color kept (positive control: the declared color read back) | WPB1's mutants |
 | `Window_Spec_Windows` | each declared property read back on `AppWindow`; an undeclared minimum frees a resize; a platform resize reported once and not undone | WW2, WW3 mutants |
 | `TitleBar_Portal_Windows` | the bar in `Window.TitleBar`, its texts, passthrough rects include the trailing button; removal restores W4.0's state | WT2, WT5 mutants |
 | `Windows_Second_ReactorWindow` | the second window renders, its effects run and clean up exactly once at close, the first window untouched | WM3, WM4 mutants |
 | `MenuBar_Windows` | in a navigation stack: Reactor's menus as WinUI's `MenuBar`; UIA invoke runs the captured record; a retired build's item runs nothing; a disabled item doesn't invoke; an accelerator key (`SendInput`) fires once; on a bare page: one diagnostic | WMB1b, WMB2, WMB4 mutants |
 | `TabOrder_Windows` | native `TabIndex`/`IsTabStop` on each endpoint; traversal through `FocusManager.TryMoveFocus` and a real Tab (`SendInput`) follows the declared order; removal restores WinUI's defaults | WK1–WK3 mutants |
-| `ContextMenu_Windows` | the native `ContextFlyout` is Reactor's `MenuFlyout`; opened (`ShowAt`, and a real right-click by `SendInput`), its items are the live records; a UIA invoke runs the captured record; a retired declaration's item runs nothing; removal restores the text block's `TextCommandBarFlyout` | WCX1–WCX2 mutants |
+| `ContextMenu_Windows` | the native `ContextFlyout` is Reactor's `MenuFlyout`; opened (`ShowAt`, and a real right-click by `SendInput`), its items are the live records; a UIA invoke runs the captured record; a retired declaration's item runs nothing; removal restores per WCX2 (no prior: `ReadLocalValue` unset and the default instance; a custom prior: that object; a handler replacement: the old native restored, the new untouched; a newer owner: left) | WCX1–WCX2 mutants |
 | `Entry_ControlledValue` (Windows) | as on the other platforms, typed by `SendInput` and by `TextBox.Text` | WE3's mutant |
 | the 4e-1 interaction fixtures with `SendInput` | pointer, pan (velocity and delta per R2), drag and drop | 4e-1's mutants |
 
 ### 7.2 Gate premises
 
 1. **Compilation:** `maui-windows.yml`'s `build` green (WC2: Release, 0 warnings; headless tests on Windows).
-2. **The baseline:** the full default suite on `windows-latest` with `crashes and hangs 0`, animation effects on; every
-   failure of §3.2 closed as fixed (R), designed (M), given a Windows premise (T, the reason naming Windows) or fixed in
-   the instrument (I); the skip inventory with reasons in the gate report; **both registries**.
+2. **The baseline:** the full default suite on `windows-latest` **in gate mode** (WR2: exit, marker and cardinality
+   agree; `crashes and hangs 0`; animations and the input desktop effective in the app's session); every failure of
+   §3.2 closed as fixed (R), designed (M), given a Windows premise (T, the reason naming Windows) or fixed in the
+   instrument (I, each family's positive control seen working first); the skip inventory with **no pending-4g-1
+   entry** and every deferred port named with its sub-phase and its fallback fixture (WR5, WR6); **both registries**.
 3. **Apple and Android unchanged:** the existing jobs green; the runner's new variables inert there.
-4. **Dialogs:** WD1's device fixture with its mutant crashing.
+4. **Dialogs:** WD1's and WD5's device fixtures with their mutants failing (WD1's crashes; WD3's re-presents without
+   the check or answers without a dialog), WD6's parity.
 5. **Analyzers:** WAN1's test; the device tests built with the analyzer and warning-clean.
 6. **Hot reload:** WH1 on the CI runner (its session is active); the IDE path PENDING-MANUAL.
 7. **4g-2:** every §7.1 fixture with its mutant failing; manual rows (a real mouse drag of the window, the title bar's
    drag region by hand, a pinch on a touch screen) PENDING-MANUAL with a checklist.
 8. **WinUI unchanged** except `Gestures.cs`'s doc comment; the API index byte-identical.
 
-### 7.3 Performance on Windows
+### 7.3 Performance on Windows (rewritten in revision 1)
 
-There is no Windows MAUI baseline yet, so 4g's first job is to create one, then gate against it:
+There is no Windows MAUI baseline yet. The plan creates one and gates against it, with every source of noise or drift
+named and controlled:
 
-- **The benchmark on Windows.** `tests/Reactor.Maui.Benchmark` already targets `net11.0-windows10.0.19041.0` and now
-  builds warning-clean in Release with a Windows frame timer (C2a); a `run.ps1` beside its `run.sh` (same launch and
-  capture as §2.2) runs the existing modes (the mount/update stress, `anim`, the look benches) on `windows-latest`, as a
-  `maui-windows.yml` dispatch input.
-- **Noise first.** Five A/A pairs on the same build establish the per-metric spread on each machine; a regression gate
-  uses the measured spread, not a guessed tolerance.
-- **The 4g baseline is 4e-2's head with WC1 applied** (the smallest change that compiles); every 4g PR compares
-  against it interleaved (A, B, A, B, 5 pairs, median), as spec 906 §7.7.
-- **Feature paths:** menu-bar replacement on Windows (spec 906 §7.7's shape and comparator, plain MAUI built by hand),
-  the title-bar portal's write count per render, a second window's open-to-first-render time (reported, not gated).
-- **Hosted runners are noisy**: the A/A spread decides the tolerance; a regression the spread can't resolve is rerun
-  on a quieter machine (a Dev Box with an active session, once one is available) before it is claimed. The session state,
-  DPI and animation setting are logged with every result.
+- **PF1. Two pinned product revisions, one harness.** Arm A is the 4g baseline (4e-2's head with WC1, `49cd9c11`'s
+  product tree); arm B is the PR's head. Both are built from a worktree at their own commit **with the same measurement
+  overlay applied on top**: the benchmark project, its Windows frame sampler (`CompositionTarget.Rendering`), its
+  `run.ps1` and the Release build fixes it needs (C2a) are taken from one harness commit and copied over both trees
+  before building, so the arms differ only in product code. The overlay's commit and both product OIDs are printed in
+  the result; an arm whose product OID doesn't match the request fails the run.
+- **PF2. Interleaved Release arms on one runner.** Both arms are built in Release once, then run on the same
+  `windows-latest` machine in one job, interleaved (A, B, A, B, …, at least 5 pairs, order alternated per pair), each
+  run a fresh process with the same mode (mount/update stress, `anim`, the look benches, the menu-bar replacement
+  bench). The job logs the session state, DPI, animation setting and CPU model with the results; pairs from different
+  machines are never combined.
+- **PF3. Samples are validated.** A run whose metric is zero, negative, `NaN` or infinite, or whose frame sampler
+  counted no frames (the sampler's positive control), is rejected and the pair is discarded and repeated (at most
+  twice, each discard logged with its reason); a bench that can't produce a valid pair is a failed run, never a skipped
+  one.
+- **PF4. The gate comes from an A/A run.** Before any A/B comparison, the same job runs A against A (5 pairs): the
+  per-metric spread of the paired differences (the 95th percentile of |A₁ − A₂| / A) is the gate's tolerance, recorded
+  with the result. The tolerance is checked to be able to fail: two **injections** into arm B's overlay (never the
+  product) — a known time cost (a calibrated spin in the render loop of 2× the tolerance) and a known allocation (a
+  retained array per render of 2× the tolerance in bytes) — must each exceed the gate in the same job. If an injection
+  doesn't, the run is **inconclusive** (the instrument can't see a change that size).
+- **PF5. Verdicts.** B is a regression when its median paired difference exceeds the A/A tolerance and the injections
+  were detected; it passes when it's within the tolerance and the injections were detected; anything else (noise the A/A
+  spread can't resolve, a failed injection check, too few valid pairs) is **inconclusive**, which is never green: the
+  comparison is rerun, and a second inconclusive result moves to a quieter machine (a Dev Box with an active session,
+  once one is available) before anything is claimed.
+- **PF6. Feature paths:** menu-bar replacement on Windows (spec 906 §7.7's shape and comparator, plain MAUI built by
+  hand), the title-bar portal's write count per render (a count, gated exactly), a second window's open-to-first-render
+  time (reported, not gated).
 
 ## 8. Proposed split
 
 | Sub-phase | Contents | Depends on |
 |---|---|---|
-| **4g-1 Windows baseline** | WC1 (**landed**) and WC2, WR1–WR5 (built; skip reasons), the test platform's Windows readbacks and drivers (`RefPlatform`, `DesktopPlatform`, `NativeDialogs`' action sheet, `NavBarShown`; WI1–WI2), every §3.2 triage item (WD, WE, WN, WS, B109, B112), WP1, WPB1, WA (animations on Windows), WAN1 (analyzers load, positive test), WH1 (hot reload), §6.1 (the `PanGesture` doc), §6.2 (Reduce Motion on the Mac), the Windows perf baseline (§7.3) | nothing |
-| **4g-2 desktop window features** | WW (window properties), WT (title bar), WM (multi-window, `ReactorApp.OpenWindow`), WMB (menu bar on Windows), WCX and WK (Windows ports of 4e-2's context flyout and Tab order), WTT's evidence, the 4e-1 interaction features on Windows through `SendInput`/`InputInjector` (WI3) | 4g-1 (a green Windows baseline) |
-| **4g-3 carousel port** (decided: after 4g-2) | the Windows carousel port (spec 904 §5.4) from W11's rows | 4g-2 |
+| **4g-1 Windows baseline** | WC1 (**landed**) and WC2, WR1–WR6 (built in rev 1: gate mode, skip inventory; skip reasons), the test platform's Windows readbacks and drivers (`RefPlatform`, `DesktopPlatform`, `NativeDialogs`' action sheet, `NavBarShown`, the image decode readback; WI1–WI2), every §3.2 triage item (WD1–WD6, WE1–WE4, WN1, WS1, WSel1–WSel2, WSB1, WRB1, WCar2, B112, B113), **WMB6–WMB7** (the menu bar's Windows guards: the menu bar already works on Windows, so its safety can't wait for 4g-2), WP1, WPB1, WA (animations on Windows), WCar's deferral and fallback fixture, WAN1 (analyzers load, positive test), WH1 (hot reload), §6.1 (the `PanGesture` doc), §6.2 (Reduce Motion on the Mac), the Windows perf baseline (§7.3). Its gate: §7.2 with **no `pending-4g-1` skip** | nothing |
+| **4g-2 desktop window features** | WW (window properties), WT (title bar, WT2's region restore), WM (multi-window, `ReactorApp.OpenWindow`), WMB1–WMB5 (menu bar on Windows: host diagnostic, accelerators, replacement), WCX and WK (Windows ports of 4e-2's context flyout and Tab order, with WCX2's restore), WTT's evidence, the 4e-1 interaction features on Windows through `SendInput`/`InputInjector` (WI3) | 4g-1 (a green Windows baseline) |
+| **4g-3 carousel port** (decided: after 4g-2) | the Windows carousel port (spec 904 §5.4) from W11's rows; the 21 `deferred-4g-3` fixtures move from skips to passes, and `CarouselView_Fallback_NoPort` retires with the fallback | 4g-2 |
 
 4g-1 is mostly evidence and small fixes; its one design rule with crash consequences (WD1) ships first in it. 4g-2 adds
 public API (`WindowSpec`, `TitleBar`, `ReactorApp.OpenWindow`) and so gets the API review.
@@ -630,19 +958,32 @@ public API (`WindowSpec`, `TitleBar`, `ReactorApp.OpenWindow`) and so gets the A
 | **`49cd9c11`** | **G-1, product code**: `global::System` (C1) and the 33 `CsWinRT1032` sites (C1a) |
 | `c6394cbb`, `53cfd2fd`, `3e273a91` | `maui-windows.yml` (Release build, headless tests and the device suite on `windows-latest`; animation effects on; 80 minutes); the device-test app self-contained on Windows |
 | `733cd3ca`, `ba9af8e5` | the test apps warning-clean in Release on Windows (C2a); Windows frame samplers for the animation fixtures and the benchmark |
+| `31137a6a`, `051129d5`, `61bab775` (rev 1) | W16–W25 (`WindowsCharacterization2.cs`); the carousel's 4g-3 deferral and `CarouselView_Fallback_NoPort`; `ItemsPlatform.NativeSelection` on WinUI's `ItemsView`; the carousel readback before layout |
+| `a564f612` (rev 1) | the gate: `RunGate.ps1`, `RunGate.Tests.ps1`, `run.ps1 -Gate -SkipInventory`, `windows-skips.tsv`, the runner's prerequisites line |
+| `12142147` (rev 1) | `maui-windows.yml`: the default suite gated, the motion step failing in gate mode, the verdict's tests in the build job, a `gate` dispatch input |
 
 CI runs read: `47852908082` (run 1: build, characterization with animation effects off, default suite 1–112),
 `47852996752` (W1, W10–W15), `47855300109` (characterization, 21/21), `47859347560` (the green build), `47863525810`
-(run 3: the full baseline, 373 fixtures in 36 minutes; its build and characterization green too). Box-only and never committed: the feed-proxy `nuget.config` (E2) and `TEMP` (E3).
+(run 3: the full baseline, 373 fixtures in 36 minutes; its build and characterization green too). Revision 1:
+`47876854042` (at `12142147`: the build with `RunGate.Tests.ps1` green on Windows; the characterization with W16–W24;
+**the default suite in gate mode**, 375 fixtures: 125 pass, 103 skip — 25 not applicable, 21 deferred to 4g-3, 57
+pending 4g-1, all inventoried — 147 fail, 4 crashes and hangs, B66, B112, B300/B301 as in run 3: the gate fails, as it
+must), `47879202082` (W25), `47881169150` (W23 with its native readback; the fallback's mount state), gate demos
+`47876976658`/`47879216117` (refused: the fallback's failure), `47877009967` (refused: a `pending-4g-1` skip),
+`47882558540` (passed: six passing fixtures). Box-only and never committed: the feed-proxy `nuget.config` (E2) and `TEMP` (E3).
 
 ### 9.2 Decisions (with evidence)
 
 - **G-1** (C1, C1a): landed. Alternative rejected: renaming Reactor's MAUI namespaces out of `Microsoft.UI.*`, public
   API churn for a compile-time trap the compiler already reports.
 - **G-2** (decided; E7, E9): CI on `windows-latest` for evidence and gates; the Dev Box parked.
-- **G-3** (B66, W15.3): WD1. Alternatives: catch MAUI's failure (impossible from outside an `async void` without
-  process-wide handlers, which would swallow the app's own crashes); present Reactor's own `ContentDialog` instead of
-  MAUI's alert (diverges from MAUI's look and from the other platforms' path; a later option if WD3's race matters).
+- **G-3** (B66, W15.3, W16): WD1 plus Reactor's own presentation through MAUI's public `AlertDialog`/`PromptDialog`
+  (WD2–WD3). Revision 0 rejected presenting Reactor's own dialog as a divergence from MAUI's look; W16 shows the race it
+  left (WD3 of rev 0) is real and has no public barrier, and MAUI's own types with MAUI's configuration keep the look
+  (WD6 checks it). Still rejected: process-wide exception handlers (they would swallow the app's own crashes), and
+  reaching into `AlertManager` (private).
+- **G-10 to G-14** (rev 1): WR2/WR5/WR6 (B1 of the review); WMB6–WMB7 (W17); WRB1 (W19); WSB1 (W20); WT2, WCX2,
+  WK2, WPB1's restoration rule (W18, W24).
 - **G-4** (decided): §8, 4g-3 after 4g-2.
 - **G-5**: WT1's portal keeps WinUI's placement. Alternative: a window-level property (`WindowSpec.TitleBar`), simpler,
   but WinUI code that renders `TitleBar(...)` inside its tree wouldn't port. WinUI-only title-bar properties are left off
@@ -654,29 +995,35 @@ CI runs read: `47852908082` (run 1: build, characterization with animation effec
 - **Analyzers** (decided): WAN1 in 4g-1; the DSL analyzers on MAUI's factories in phase 9's audit.
 - **Window opening** (decided): WinUI's names (`ReactorApp.OpenWindow`, `ReactorWindow.Update/Close/Activate`), WM1.
 
-### 9.3 Open questions
+### 9.3 Questions (decided in the review of revision 0, except Q-2)
 
-- **Q-1. Coercing a declared entry text to `MaxLength` on Windows** (B3, W13.1): MAUI's Windows entry keeps a text
-  declared before load longer than `MaxLength`, while Apple and Android truncate it. Reactor can show MAUI's value
-  (WE2, proposed: no Reactor-side coercion, the fixture expects the platform's) or truncate the declared value itself
-  for parity (an app-visible divergence from MAUI's own `Entry`).
-- **Q-2. DIPs above 100% scaling.** The hosted runner is 96 DPI (W1.5), so W3 can't tell whether MAUI's `X`/`Y` are
-  DIPs or pixels on Windows. A scaled run needs a display scale the hosted image doesn't offer; options: set the
-  per-monitor scale in the runner before launch (if the image allows), or a Dev Box run once a user signs in.
-- **Q-3. MAUI defects to work around or leave** (§9.4): the stale title-bar passthrough rect (WT2 proposes: leave,
-  document) and the radio button's nested-write hang (B112: a MAUI loop Reactor's radio buttons may reach through their
-  own nested-write delay; step 0 checks whether Reactor's path can).
+- **Q-1 (decided): no `MaxLength` truncation by Reactor** (B3, W13.1). Reactor shows MAUI's value; the fixture expects
+  the platform's (WE2); the MAUI difference is filed upstream.
+- **Q-2 (PENDING): DIPs above 100% scaling.** The hosted runner is 96 DPI (W1.5), so W3 can't tell whether MAUI's
+  `X`/`Y` are DIPs or pixels on Windows. WW5 states DIPs as the contract; the measurement needs a scaled display (the
+  per-monitor scale set on the runner before launch, if the image allows, or a Dev Box run once a user signs in), and
+  4g-2's `ManualPosition` ships only after it.
+- **Q-3 (decided): Reactor fixes what it causes.** Where Reactor's own write or premise produces the defect, Reactor
+  fixes it on Windows (WT2's regions after its bar, WRB1's width for its template, WSB1's finish premise, WE4's and
+  WSel2's lost input, WCar2's reported reset, WPB1's color); MAUI's own defects that Reactor doesn't cause are filed upstream and documented (§9.4), never
+  patched through MAUI's internals. B112 (plain-MAUI radio buttons writing each other) is checked against Reactor's own
+  nested-write delay in 4g-1: if Reactor's path can reach the loop it's Reactor's to fix, else upstream.
 
 ### 9.4 Upstream (MAUI) issues to file later (not filed)
 
 - `AlertManager.Windows.OnAlertRequested`/`OnPromptRequested` are `async void` around `ContentDialog.ShowAsync`: a
-  second open `ContentDialog` (any source) crashes the process (B66, W15.3).
+  second open `ContentDialog` (any source, including one whose `ShowAsync` was called earlier in the same turn) makes
+  `ShowAsync` throw synchronously and crashes the process (B66, W15.3, W16.2).
 - `ShellSectionHandler` (Windows) throws "Pending Navigations still processing" from a section change during a pending
   navigation (B6), to be confirmed with a plain-MAUI repro.
 - The Windows entry doesn't apply `MaxLength` to a text set before load (B3, W13.1).
 - The Windows progress bar keeps a cleared `ProgressColor` (W10.3).
-- The Windows `TitleBar` leaves its passthrough rects and its handler after its content or the bar is removed (W4.3,
-  W4.4).
+- The Windows `TitleBar` replaces the window's whole passthrough set at install (a region set by other code is
+  dropped) and leaves its last set and its handler after its content or the bar is removed, even after
+  `DisconnectHandler` (W4.3, W4.4, W18).
+- The Windows `ScrollView` never completes a superseded `ScrollToAsync`'s task (W20).
+- `TextBox.Text` set programmatically right after load raised no `TextChanged` on MAUI's Windows entry in one case
+  (W22.1 `[controls]`), to confirm with a plain-MAUI repro.
 - A Windows menu bar needs a navigation toolbar: a bare `ContentPage`'s `MenuBarItems` show nothing (W6.1).
 - Templated radio buttons whose `CheckedChanged` handlers write each other hang the UI thread on Windows (B112).
 - MAUI 11's entry automation peer has no UIA value pattern (W2.6).
