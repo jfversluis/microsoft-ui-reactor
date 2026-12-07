@@ -39,6 +39,37 @@ public sealed class Snapshot
     public string Source { get; }
 
     /// <summary>The color at (x, y), each in 0 to 1 of the view's width and height.</summary>
+    /// <summary>
+    /// Saves the pixels as a 32-bit BMP beside the TAP stream (Windows CI uploads that folder), for a reading that needs
+    /// looking at; a no-op where no stream file is named.
+    /// </summary>
+    public void SaveForInspection(string name)
+    {
+        if (Environment.GetEnvironmentVariable("REACTOR_DEVICE_TEST_TAP_FILE") is not { Length: > 0 } tap
+            || Path.GetDirectoryName(tap) is not { Length: > 0 } folder) return;
+        var row = Width * 4;
+        var bytes = new byte[54 + row * Height];
+        void Int(int at, int value) => BitConverter.GetBytes(value).CopyTo(bytes, at);
+        bytes[0] = (byte)'B';
+        bytes[1] = (byte)'M';
+        Int(2, bytes.Length);
+        Int(10, 54);
+        Int(14, 40);
+        Int(18, Width);
+        Int(22, -Height);
+        bytes[26] = 1;
+        bytes[28] = 32;
+        Int(34, row * Height);
+        for (var i = 0; i < Width * Height; i++)
+        {
+            bytes[54 + i * 4] = _rgba[i * 4 + 2];
+            bytes[54 + i * 4 + 1] = _rgba[i * 4 + 1];
+            bytes[54 + i * 4 + 2] = _rgba[i * 4];
+            bytes[54 + i * 4 + 3] = 255;
+        }
+        File.WriteAllBytes(Path.Combine(folder, name + ".bmp"), bytes);
+    }
+
     public Rgba At(double x, double y)
     {
         var px = Math.Clamp((int)Math.Round(x * (Width - 1)), 0, Width - 1);

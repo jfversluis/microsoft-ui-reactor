@@ -45,6 +45,8 @@ public static partial class Fixtures
         variant == "direct" ? DirectHandlers.CreateRegistry() : MauiHandlers.CreateRegistry();
 
     /// <summary>The horizontal extent of dark ink (text) in a view's snapshot, as fractions of its width.</summary>
+    private static int s_inkSaved;
+
     private static string A11yInk(IView view)
     {
         try
@@ -62,7 +64,12 @@ public static partial class Fixtures
                         break;
                     }
                 }
-            return first < 0 ? "no ink" : $"ink {(double)first / s.Width:0.00}–{(double)last / s.Width:0.00}";
+            var reading = first < 0 ? "no ink" : $"ink {(double)first / s.Width:0.00}–{(double)last / s.Width:0.00}";
+            // Windows: the first few readings that can't name a side are saved for inspection (the ink spanned the whole
+            // label on CI, as if the capture held something else).
+            if (OperatingSystem.IsWindows() && (first < 0 || ((double)first / s.Width <= 0.5 && (double)last / s.Width >= 0.5)) && s_inkSaved < 4)
+                s.SaveForInspection($"ink-{++s_inkSaved}-{view.AutomationId}");
+            return reading;
         }
         catch (Exception e)
         {

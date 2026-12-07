@@ -96,19 +96,6 @@ public static class LookPlatform
         }
     }
 
-    /// <summary>
-    /// The sample's width in the face the view renders. On Windows a custom font is loaded for the text block in the
-    /// window, not for a detached one, so a plain text block in the window measures in place; elsewhere as TextWidth.
-    /// </summary>
-    public static double RenderedTextWidth(IView view, string sample)
-    {
-#if WINDOWS
-        if (view.Handler?.PlatformView is Microsoft.UI.Xaml.Controls.TextBlock { XamlRoot: not null } text && text.Inlines.Count <= 1)
-            return InPlaceWidth(text, sample);
-#endif
-        return TextWidth(view, sample);
-    }
-
     /// <summary>Whether the platform shows the view in its dark appearance (iOS trait, Android night mode of the view's context).</summary>
     public static string Appearance(IView view)
     {
@@ -169,24 +156,6 @@ public static class LookPlatform
     private static Rgba? Of(Microsoft.UI.Xaml.Media.Brush? brush) => brush is Microsoft.UI.Xaml.Media.SolidColorBrush solid
         ? new Rgba(solid.Color.R / 255.0, solid.Color.G / 255.0, solid.Color.B / 255.0, solid.Color.A / 255.0 * solid.Opacity)
         : null;
-
-    // A text block in the window measures with the face it renders (a custom font is loaded for it there); its text is
-    // swapped for the sample for one synchronous measure and put back, so nothing renders in between.
-    private static double InPlaceWidth(Microsoft.UI.Xaml.Controls.TextBlock text, string sample)
-    {
-        var original = text.Text;
-        try
-        {
-            text.Text = sample;
-            text.Measure(new global::Windows.Foundation.Size(double.PositiveInfinity, double.PositiveInfinity));
-            return text.DesiredSize.Width;
-        }
-        finally
-        {
-            text.Text = original;
-            text.InvalidateMeasure();
-        }
-    }
 
     private static double Width(Microsoft.UI.Xaml.Media.FontFamily family, double size, global::Windows.UI.Text.FontWeight weight, global::Windows.UI.Text.FontStyle style, string sample)
     {

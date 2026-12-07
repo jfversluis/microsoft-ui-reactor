@@ -284,7 +284,11 @@ public static partial class Fixtures
             }
             catch (CheckFailedException)
             {
-                Note($"after the switches: the mounted view {themed.GetType().Name} (handler {themed.Handler is not null}, parent {(themed as Microsoft.Maui.Controls.Element)?.Parent?.GetType().Name ?? "none"}, id '{themed.AutomationId}'); on screen [{string.Join(", ", c.FindAll<IView>(_ => true).Select(v => $"{v.GetType().Name}:{v.AutomationId}"))}]");
+                static string Dump(IVisualTreeElement e, int depth) => depth > 6 ? "…" :
+                    $"{e.GetType().Name}{(e is IView { AutomationId: { Length: > 0 } id } ? ":" + id : "")}" +
+                    (e.GetVisualChildren().Count == 0 ? "" : "(" + string.Join(", ", e.GetVisualChildren().Select(ch => Dump(ch, depth + 1))) + ")");
+                Note($"after the switches: the mounted view {themed.GetType().Name} (handler {themed.Handler is not null}, parent {(themed as Microsoft.Maui.Controls.Element)?.Parent?.GetType().Name ?? "none"}, id '{themed.AutomationId}'); " +
+                    $"window page {c.Window.Page?.GetType().Name}: {(c.Window.Page is IVisualTreeElement page ? Dump(page, 0) : "-")}; reports [{string.Join(" | ", c.UnhandledErrors.Select(e => e.Message))}]");
                 throw;
             }
             Check(ReferenceEquals(themed, c.ById<IView>("elig-themed")), "identity across switches");
@@ -1012,6 +1016,10 @@ public static partial class Fixtures
     /// font warning: the captured count equals plain MAUI's for the same families (whose capture is checked by a line
     /// logged through the app's logger factory).
     /// </summary>
+    // The larger width difference between a view and a default-face one over two samples.
+    private static double FaceDifference(IView view, IView reference) =>
+        new[] { "WWWW iiii", "Registered alias" }.Max(sample => Math.Abs(LookPlatform.TextWidth(view, sample) - LookPlatform.TextWidth(reference, sample)));
+
     private static async Task FontsEvidence(FixtureContext c, ElementHandlerRegistry registry)
     {
         string[] families = ["OpenSansRegular", "OpenSans-Regular.ttf", "sans-serif", "sans-serif-medium", "NoSuchFont4d"];
@@ -1043,8 +1051,7 @@ public static partial class Fixtures
             await NativeLoaded(c, (View)plain[^1]);
             await c.Settle(300);
             var plainWarnings = FontWarnings();
-            var (plainAliasWide, plainDefaultWide) = (LookPlatform.RenderedTextWidth(plainAlias, "WWWW iiii"), LookPlatform.RenderedTextWidth(plainDefaultFace, "WWWW iiii"));
-            Note($"plain MAUI: 'WWWW iiii' renders {plainAliasWide:0.0} in the alias ({LookPlatform.Font(plainAlias)}), {plainDefaultWide:0.0} in the default face");
+            Note($"plain MAUI: the alias {LookPlatform.Font(plainAlias)} measures {FaceDifference(plainAlias, plainDefaultFace)} from the default face");
             c.Unmount();
             await c.Settle(200);
 
@@ -1065,9 +1072,11 @@ public static partial class Fixtures
             Note($"alias {LookPlatform.Font(alias)} ({LookPlatform.TextWidth(alias, "Registered alias"):0.0}), file name {LookPlatform.Font(fileName)}, default {LookPlatform.Font(plainDefault)} ({LookPlatform.TextWidth(plainDefault, "Registered alias"):0.0}); reports [{string.Join(" | ", reports)}]; MAUI font warnings: plain {plainWarnings}, Reactor {reactorWarnings}");
             // The face, by name (Open Sans and the system face measure almost alike on some strings: 102.3 vs 102.2 on iOS).
             Check(LookPlatform.Font(alias) != LookPlatform.Font(plainDefault), "the registered alias renders its face");
-            var (aliasWide, defaultWide) = (LookPlatform.RenderedTextWidth(alias, "WWWW iiii"), LookPlatform.RenderedTextWidth(plainDefault, "WWWW iiii"));
-            Note($"'WWWW iiii' renders {aliasWide:0.0} in the alias, {defaultWide:0.0} in the default face");
-            Check(Math.Abs(aliasWide - defaultWide) > 0.5, "and measures as its face");
+            var difference = FaceDifference(alias, plainDefault);
+            Note($"the alias measures {difference} from the default face");
+            // Two samples: a face can measure almost like the system's on one string (Open Sans and Apple's system face on
+            // "Registered alias", 102.3 vs 102.2 on iOS; Open Sans and Segoe UI Variable on "WWWW iiii" on Windows).
+            Check(difference > 0.5, "and measures as its face");
             Equal(LookPlatform.Font(alias), LookPlatform.Font(fileName), "the file name renders the alias's face");
             Check(!reports.Any(r => r.Contains("sans-serif", StringComparison.Ordinal)), "the system aliases, weight-suffixed included, aren't reported");
             Check(!reports.Any(r => r.Contains("OpenSans", StringComparison.Ordinal)), "registered spellings aren't reported");

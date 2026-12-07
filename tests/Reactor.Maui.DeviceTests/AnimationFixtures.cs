@@ -601,7 +601,8 @@ public static partial class Fixtures
             var plainCollected = await PlainViewCollected(c);
             log.Add($"positive control: a removed plain MAUI label collected {plainCollected}");
             // Which part holds a view where an animated one isn't collected: the same subject through Reactor, not animated.
-            log.Add($"a Reactor view unmounted without animation collected {await ReactorViewCollected(c, variant)}");
+            log.Add($"a Reactor view unmounted without animation collected {await ReactorViewCollected(c, variant, replace: false)}; " +
+                $"with the window's content then replaced, as the plain control's is, {await ReactorViewCollected(c, variant, replace: true)}");
             foreach (var what in new[] { "tween", "exit" })
             {
                 var show = true;
@@ -650,10 +651,11 @@ public static partial class Fixtures
         return AnimPlatform.Read(view, channel);
     }
 
-    private static async Task<bool> ReactorViewCollected(FixtureContext c, string variant)
+    private static async Task<bool> ReactorViewCollected(FixtureContext c, string variant, bool replace)
     {
         c.Show(VStack(AnimSubject(), Label("anchor").AutomationId("anim-anchor")).Padding(30), AnimRegistry(variant));
         var weak = await ReactorViewUnmounted(c);
+        if (replace) c.ShowNative(new Microsoft.Maui.Controls.Label { Text = "between" });
         for (var round = 0; round < (OperatingSystem.IsWindows() ? 25 : 6); round++)
         {
             await Task.Delay(200);
