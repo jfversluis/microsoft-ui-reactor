@@ -69,6 +69,7 @@ import json
 import math
 import os
 import statistics
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -95,8 +96,10 @@ def launch(args, arm, out_dir, index, build):
         env["REACTOR_BENCH_NO_BUILD"] = "1"
     command = [str(worktree / "tests/Reactor.Maui.Benchmark/run.sh"), args.platform] + ([args.device] if args.device else [])
     if os.name == "nt":
-        # Windows (spec 908 §7.3): run.sh through Git Bash, as the runner provides it.
-        command = ["bash"] + command
+        # Windows (spec 908 §7.3): run.sh through Git Bash. A bare "bash" resolves to System32's WSL launcher on the
+        # runner (no distribution installed), so the bash running this job is named explicitly.
+        bash = os.environ.get("REACTOR_BASH") or shutil.which("bash", path=r"C:\Program Files\Git\bin") or "bash"
+        command = [bash] + command
     for attempt in range(2):
         result = subprocess.run(command, env=env, cwd=worktree, capture_output=True, text=True)
         produced = worktree / "artifacts/maui-bench" / f"paired-{args.platform}.jsonl"
