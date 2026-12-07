@@ -394,7 +394,7 @@ internal static class Inclusion
     internal static void ResetForTests() => Kinds.Clear();
 }
 
-/// <summary>UIKit's element and hidden flags; Android's importance and MAUI's semantic delegate.</summary>
+/// <summary>UIKit's element and hidden flags; Android's importance and MAUI's semantic delegate; WinUI's accessibility view.</summary>
 internal sealed class PlatformInclusionPort : IInclusionPort
 {
 #if IOS || MACCATALYST
@@ -492,6 +492,68 @@ internal sealed class PlatformInclusionPort : IInclusionPort
     public void Isolate(object native)
     {
         if (native is global::Android.Views.View v) v.ImportantForAccessibility = global::Android.Views.ImportantForAccessibility.NoHideDescendants;
+    }
+#elif WINDOWS
+    // Spec 908: WinUI's inclusion is the element's AutomationProperties.AccessibilityView (Raw keeps it out of UI
+    // Automation's control and content views), which MAUI's own IsInAccessibleTree mapping writes (Element.Windows.cs).
+    // Importance carries the local value: -1 when unset (the control's own default), else the AccessibilityView.
+    private static readonly Microsoft.UI.Xaml.DependencyProperty ViewProperty = Microsoft.UI.Xaml.Automation.AutomationProperties.AccessibilityViewProperty;
+
+    public InclusionFlags Read(object native)
+    {
+        if (native is not Microsoft.UI.Xaml.UIElement e) return default;
+        var local = e.ReadLocalValue(ViewProperty);
+        var view = Microsoft.UI.Xaml.Automation.AutomationProperties.GetAccessibilityView(e);
+        return new(view != Microsoft.UI.Xaml.Automation.Peers.AccessibilityView.Raw, false,
+            local == Microsoft.UI.Xaml.DependencyProperty.UnsetValue ? -1 : (int)view);
+    }
+
+    public void Write(object native, InclusionFlags flags)
+    {
+        if (native is not Microsoft.UI.Xaml.UIElement e) return;
+        if (flags.Importance < 0)
+        {
+            if (e.ReadLocalValue(ViewProperty) != Microsoft.UI.Xaml.DependencyProperty.UnsetValue) e.ClearValue(ViewProperty);
+        }
+        else if ((int)Microsoft.UI.Xaml.Automation.AutomationProperties.GetAccessibilityView(e) != flags.Importance
+                 || e.ReadLocalValue(ViewProperty) == Microsoft.UI.Xaml.DependencyProperty.UnsetValue)
+        {
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetAccessibilityView(e, (Microsoft.UI.Xaml.Automation.Peers.AccessibilityView)flags.Importance);
+        }
+    }
+
+    public bool CanReadIntrinsic(object native) => true;
+
+    public InclusionFlags DocumentedDefault(object native) => new(true, false, -1);
+
+    public void UnwindSemanticDelegate(object native) { }
+
+    // MAUI's own values: Content for in the tree, Raw for out. WinUI has no subtree hide, so ExcludedWithChildren hides the
+    // element itself (MAUI's Windows mapping ignores it altogether); its children keep their own views (spec 908).
+    public void ApplyDeclared(object native, bool? inTree, bool? excluded)
+    {
+        if (native is not Microsoft.UI.Xaml.UIElement e) return;
+        if (excluded == true || inTree == false)
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetAccessibilityView(e, Microsoft.UI.Xaml.Automation.Peers.AccessibilityView.Raw);
+        else if (inTree == true)
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetAccessibilityView(e, Microsoft.UI.Xaml.Automation.Peers.AccessibilityView.Content);
+    }
+
+    // A ghost leaves the tree for good: its whole subtree goes Raw, since WinUI would otherwise lift its children into the
+    // control view of the nearest included ancestor.
+    public void Isolate(object native)
+    {
+        if (native is not Microsoft.UI.Xaml.DependencyObject root) return;
+        var pending = new Stack<Microsoft.UI.Xaml.DependencyObject>();
+        pending.Push(root);
+        while (pending.Count > 0)
+        {
+            var node = pending.Pop();
+            if (node is Microsoft.UI.Xaml.UIElement e)
+                Microsoft.UI.Xaml.Automation.AutomationProperties.SetAccessibilityView(e, Microsoft.UI.Xaml.Automation.Peers.AccessibilityView.Raw);
+            var count = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetChildrenCount(node);
+            for (var i = 0; i < count; i++) pending.Push(Microsoft.UI.Xaml.Media.VisualTreeHelper.GetChild(node, i));
+        }
     }
 #else
     public InclusionFlags Read(object native) => default;
