@@ -6,16 +6,15 @@ namespace Microsoft.UI.Reactor.Maui.Handlers;
 /// <summary>Whether a page is the one its window shows (KA3's page-current check).</summary>
 internal static class PageVisibility
 {
-    public static bool Shows(Page? top, Page page) => top switch
+    /// <summary>Whether <paramref name="page"/> is shown through <paramref name="top"/> (system back's own walk: Shell, navigation, flyout, tabs).</summary>
+    public static bool Shows(Page? top, Page page)
     {
-        null => false,
-        _ when ReferenceEquals(top, page) => true,
-        NavigationPage navigation => Shows(navigation.CurrentPage, page),
-        Shell shell => Shows(shell.CurrentPage, page),
-        TabbedPage tabs => Shows(tabs.CurrentPage, page),
-        FlyoutPage flyout => Shows(flyout.Detail, page) || (flyout.IsPresented && Shows(flyout.Flyout, page)),
-        _ => false,
-    };
+        if (top is null) return false;
+        if (ReferenceEquals(top, page)) return true;
+        var visible = new HashSet<object>(ReferenceEqualityComparer.Instance);
+        Microsoft.UI.Reactor.Maui.Hosting.SystemBack.AddVisible(top, visible);
+        return visible.Contains(page);
+    }
 }
 
 /// <summary>A drag source's touch, as DL1 watches it (spec 906 §7.4.8).</summary>
@@ -189,6 +188,9 @@ internal class InteractionPort
     /// <summary>KA3: whether the page is the one its window shows now (not covered, not navigated away).</summary>
     public virtual bool IsCurrentPage(Page page) => true;
 
+    /// <summary>MB4: whether the page is in the window that has the keyboard (Apple: the foreground-active scene's key window).</summary>
+    public virtual bool InKeyWindow(Page page) => true;
+
     public virtual void BecomeFirstResponder(object endpoint) { }
 
     /// <summary>KA3: posts the move to the next main-loop turn.</summary>
@@ -251,7 +253,7 @@ internal class InteractionPort
 #if IOS || MACCATALYST
     private sealed class ApplePort : InteractionPort
     {
-        private static UIKit.UIView? Outer(View view) =>
+        private static UIKit.UIView? Outer(IView view) =>
             view.Handler is IViewHandler handler ? (handler.ContainerView ?? handler.PlatformView) as UIKit.UIView : null;
 
         private static T? Find<T>(View view, string className) where T : UIKit.UIGestureRecognizer
@@ -522,8 +524,6 @@ internal class InteractionPort
 
         // ── Context menus (spec 906 CX1–CX4) ────────────────────────────────
 
-        private static UIKit.UIView? AnchorOf(IView view) =>
-            view.Handler is IViewHandler handler ? (handler.ContainerView ?? handler.PlatformView) as UIKit.UIView : null;
 
         public override IDisposable? InstallContextMenu(IView view, ContextMenuHost host) => new AppleContextMenu(view, host);
 
@@ -579,15 +579,29 @@ internal class InteractionPort
             return null;
         }
 
-        public override bool Candidate(TabOrder.Entry entry) =>
-            entry.Endpoint is UIKit.UIView { Window: not null, Hidden: false } view
-            && (view.CanBecomeFirstResponder || view.CanBecomeFocused);
+        public override bool Candidate(TabOrder.Entry entry)
+        {
+            if (entry.Endpoint is not UIKit.UIView { Window: not null } view || !(view.CanBecomeFirstResponder || view.CanBecomeFocused)) return false;
+            // Hidden itself or under any hidden superview: not focusable now.
+            for (UIKit.UIView? v = view; v is not null; v = v.Superview)
+                if (v.Hidden) return false;
+            return true;
+        }
 
         public override bool IsCurrentPage(Page page)
         {
             if (page.Handler is null || page.Window is not { } window) return false;
             var top = window.Navigation.ModalStack.LastOrDefault() ?? window.Page;
             return PageVisibility.Shows(top, page);
+        }
+
+        public override bool InKeyWindow(Page page)
+        {
+            if (page.Window?.Handler?.PlatformView is not UIKit.UIWindow window) return false;
+            foreach (var scene in UIKit.UIApplication.SharedApplication.ConnectedScenes)
+                if (scene is UIKit.UIWindowScene { ActivationState: UIKit.UISceneActivationState.ForegroundActive } active
+                    && active.KeyWindow is { } key && ReferenceEquals(key, window)) return true;
+            return false;
         }
 
         public override void BecomeFirstResponder(object endpoint) => (endpoint as UIKit.UIResponder)?.BecomeFirstResponder();
@@ -623,7 +637,7 @@ internal class InteractionPort
             private void Install()
             {
                 if (_disposed) return;
-                var anchor = AnchorOf(_view);
+                var anchor = Outer(_view);
                 // A direct view announces its handler before MAUI has given the handler its native (ToHandler sets the
                 // view's handler first): the native exists once that call returns, so look again after it.
                 if (anchor is null && _view.Handler is { } handler && !ReferenceEquals(_lookedAgainFor, handler))
@@ -746,7 +760,7 @@ internal class InteractionPort
     {
         private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<View, global::Android.Views.VelocityTracker> Trackers = new();
 
-        private static global::Android.Views.View? Outer(View view) =>
+        private static global::Android.Views.View? Outer(IView view) =>
             view.Handler is IViewHandler handler ? (handler.ContainerView ?? handler.PlatformView) as global::Android.Views.View : null;
 
         public override bool PairsPanWithPointer => true;
@@ -810,16 +824,32 @@ internal class InteractionPort
 
         // ── Context menus (spec 906 CX9) ────────────────────────────────────
 
-        private static global::Android.Views.View? AnchorOf(IView view) =>
-            view.Handler is IViewHandler handler ? (handler.ContainerView ?? handler.PlatformView) as global::Android.Views.View : null;
 
         public override IDisposable? InstallContextMenu(IView view, ContextMenuHost host) => new AndroidContextMenu(view, host);
 
         // ── The keyboard order (KO) ────────────────────────────────────────
 
-        public override object? FocusEndpoint(IView view) =>
-            view is Microsoft.Maui.ILayout or IContentView or IScrollView || view.Handler?.PlatformView is not global::Android.Views.View { Focusable: true } platform
-                ? null : platform;
+        public override object? FocusEndpoint(IView view)
+        {
+            if (view is Microsoft.Maui.ILayout or IContentView or IScrollView || view.Handler?.PlatformView is not global::Android.Views.View platform) return null;
+            if (platform.Focusable) return platform;
+            // H3: a control whose input is inside it (a search bar's query editor): its first focusable descendant, depth
+            // first, never inside another view's content (a MAUI layout or content host below it).
+            return FirstFocusable(platform);
+
+            static global::Android.Views.View? FirstFocusable(global::Android.Views.View parent)
+            {
+                if (parent is not global::Android.Views.ViewGroup group) return null;
+                for (var i = 0; i < group.ChildCount; i++)
+                {
+                    if (group.GetChildAt(i) is not { Visibility: global::Android.Views.ViewStates.Visible } child
+                        || child is Microsoft.Maui.Platform.LayoutViewGroup or Microsoft.Maui.Platform.ContentViewGroup) continue;
+                    if (child.Focusable) return child;
+                    if (FirstFocusable(child) is { } nested) return nested;
+                }
+                return null;
+            }
+        }
 
         public override bool WritesForwardLinks => true;
 
@@ -869,7 +899,7 @@ internal class InteractionPort
             private void Install()
             {
                 if (_disposed) return;
-                var anchor = AnchorOf(_view);
+                var anchor = Outer(_view);
                 if (ReferenceEquals(anchor, _on)) return;
                 if (_on is not null) _on.ContextClick -= OnContextClick;
                 _on = anchor;

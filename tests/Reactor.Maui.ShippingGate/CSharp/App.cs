@@ -124,6 +124,7 @@ internal static class Checks
         await AnimationsAsync(page, host);
         await FlowAndAccessibilityAsync(page, host);
         await InteractionAsync(page, host);
+        await MenuBarAsync(page);
 
 #if SHIP_PUBLISH
         Ship.Skip("hot reload", "a trimmed or AOT publish has no Hot Reload");
@@ -178,6 +179,55 @@ internal static class Checks
         page.FlowDirection = FlowDirection.MatchParent;
         root.Unmount();
         host.Remove(holder);
+    }
+
+    // Spec 906 §7.4.2: a page's menu bar through the packed package (NativeAOT included): Reactor's host is installed on
+    // the app delegate's class, nothing reports a failure, and a command with an unknown token is harmless.
+    private static async Task MenuBarAsync(ContentPage page)
+    {
+        var failures = new MenuBarListener();
+        System.Diagnostics.Trace.Listeners.Add(failures);
+        try
+        {
+            var ran = 0;
+            Page? menuPage = null;
+            var root = new ReactorRoot(DirectHandlers.CreateRegistry(), new Ship.DispatcherScheduler(page.Dispatcher), native => menuPage = native as Page);
+            root.Render(Page("menus", Label("menu bar")).MenuBar(Menu("Ship", MenuItem("Run", () => ran++) with
+            {
+                KeyboardAccelerators = [Accelerator("K", KeyboardAcceleratorModifiers.Cmd | KeyboardAcceleratorModifiers.Shift)],
+            })));
+            await Ship.Settle();
+            var items = menuPage?.MenuBarItems.Count ?? -1;
+#if IOS || MACCATALYST
+            var selector = new ObjCRuntime.Selector("reactorMenuCommand:");
+            var appDelegate = UIKit.UIApplication.SharedApplication.Delegate as Foundation.NSObject;
+            var responds = appDelegate?.RespondsToSelector(selector) == true;
+            if (responds)
+                appDelegate!.PerformSelector(selector, UIKit.UICommand.Create("unknown", null, selector, new Foundation.NSString("rx:unknown")), 0);
+            await Ship.Settle();
+            Ship.Check(items == 1 && responds && ran == 0 && failures.Messages.Count == 0,
+                "menu bar: installed with Reactor's host on the app delegate, no failure reported, an unknown token runs nothing",
+                $"{items} menus; responds {responds}; ran {ran}; [{string.Join(" | ", failures.Messages)}]");
+#else
+            Ship.Check(items == 1 && failures.Messages.Count == 0, "menu bar: a page declares one (inert on this platform), no failure reported",
+                $"{items} menus; [{string.Join(" | ", failures.Messages)}]");
+#endif
+            root.Unmount();
+        }
+        finally
+        {
+            System.Diagnostics.Trace.Listeners.Remove(failures);
+        }
+    }
+
+    private sealed class MenuBarListener : System.Diagnostics.TraceListener
+    {
+        public List<string> Messages { get; } = [];
+        public override void Write(string? message) { }
+        public override void WriteLine(string? message)
+        {
+            if (message?.Contains("menu bar isn't installed", StringComparison.Ordinal) == true) Messages.Add(message);
+        }
     }
 
     // Spec 906 §3.7: a pointer, a pan and a drag source through the packed package, on the direct registry.

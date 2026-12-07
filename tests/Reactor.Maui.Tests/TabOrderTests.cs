@@ -169,6 +169,47 @@ public sealed class TabOrderTests : IDisposable
     }
 
     [Fact]
+    public void H4_APageTheHostDoesntServe_KeepsItsOwnLinks_NothingWritten_AndLosingTheHostRestoresThem()
+    {
+        _port.Hosted = false;
+        var (host, page) = Show(E("a").TabIndex(2), E("b").TabIndex(1), E("c"));
+        var a = Native(page, "a");
+        a.Next = 77;
+        TabOrder.Writes = 0;
+        host.Render(Page("p", VStack(E("a").TabIndex(3), E("b").TabIndex(1), E("c"))));
+        host.Scheduler.Drain();
+        Assert.Equal(0, TabOrder.Writes);
+        Assert.Equal(77, a.Next);
+        // Positive control: served, the order is written.
+        _port.Hosted = true;
+        Render(host, E("a").TabIndex(2), E("b").TabIndex(1), E("c"));
+        Assert.NotEqual(77, a.Next);
+        Assert.True(TabOrder.Writes > 0);
+        // Served no more: the originals come back.
+        _port.Hosted = false;
+        Render(host, E("a").TabIndex(3), E("b").TabIndex(1), E("c"));
+        Assert.Equal(77, a.Next);
+    }
+
+    [Fact]
+    public void AViewUnderAHiddenAncestor_IsNoCandidate()
+    {
+        var (_, page) = Show(E("a").TabIndex(1), VStack(E("b").TabIndex(2)).IsVisible(false), E("c").TabIndex(3));
+        Assert.Equal(["a", "c"], Order(page));
+    }
+
+    [Fact]
+    public void IsTabStopTrueAlone_DoesntOptThePageIntoReactorsOrder_ButFalseDoes()
+    {
+        var (host, page) = Show(E("a").IsTabStop(true), E("b"));
+        Prime(page);
+        Assert.False(TabOrder.OrderOf(page) is { Owned: true });
+        Assert.All(_port.Endpoints.Values, e => Assert.Equal(TabOrder.NoId, e.Next));
+        Render(host, E("a").IsTabStop(false), E("b"));
+        Assert.True(TabOrder.OrderOf(page) is { Owned: true });
+    }
+
+    [Fact]
     public void AChange_RelinksOnlyTheViewsWhoseNextChanged()
     {
         var names = Enumerable.Range(0, 20).Select(i => $"e{i:00}").ToArray();

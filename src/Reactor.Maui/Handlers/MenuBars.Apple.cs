@@ -106,6 +106,9 @@ internal static unsafe class MenuBarHost
     /// <summary>Test seam: forces the next install to fail with this reason (device mutant C1).</summary>
     internal static string? ForcedFailure;
 
+    /// <summary>Test seam: how many times the selector was added (MB3: once per app run).</summary>
+    internal static int AddAttempts;
+
     public static bool Ensure(Page page, out string reason)
     {
         reason = "";
@@ -131,6 +134,7 @@ internal static unsafe class MenuBarHost
             reason = s_failure;
             return false;
         }
+        AddAttempts++;
         if (class_addMethod(cls, selector, (IntPtr)(delegate* unmanaged<IntPtr, IntPtr, IntPtr, void>)&OnCommand, "v@:@") == 0)
         {
             s_failure = $"{ReactorMenuBarItemHandler.CommandSelector} couldn't be added to the app delegate's class";

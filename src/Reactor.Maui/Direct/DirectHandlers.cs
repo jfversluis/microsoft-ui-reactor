@@ -30,9 +30,27 @@ public static class DirectHandlers
         .Register(Hybrid(new StackHandler<HStackElement>(StackOrientation.Horizontal, static e => e.Spacing), new HStackHandler(), static _ => false))
         .Register(Hybrid(new GridHandler(), new ControlsHandlers.GridHandler(), static _ => false));
 
-    /// <summary>Registers MAUI's stock handlers for the direct view types.</summary>
+    /// <summary>
+    /// Registers what Reactor needs on either registry: its pages' host (the keyboard order, spec 906 KA2/KO2) and, on Apple
+    /// platforms, its menu-bar items' handler (MB2). <see cref="UseReactorDirectViews"/> calls it.
+    /// </summary>
+    public static MauiAppBuilder UseReactor(this MauiAppBuilder builder) =>
+        builder.ConfigureMauiHandlers(static handlers =>
+        {
+            // Desktop interaction (spec 906 §7): Reactor's menu-bar commands (MB2) and its page host (KA2, KO2).
+#if IOS || MACCATALYST
+            handlers.AddHandler<Handlers.ReactorMenuBarItem, Handlers.ReactorMenuBarItemHandler>();
+#endif
+            handlers.AddHandler<Handlers.ReactorContentPage, Handlers.ReactorPageHandler>();
+            handlers.AddHandler<Hosting.ReactorPage, Handlers.ReactorPageHandler>();
+        });
+
+    /// <summary>
+    /// Registers MAUI's stock handlers for the direct view types (<see cref="CreateRegistry"/>), and everything
+    /// <see cref="UseReactor"/> registers, which both registries need (the menu bar and the keyboard order).
+    /// </summary>
     public static MauiAppBuilder UseReactorDirectViews(this MauiAppBuilder builder) =>
-        builder.ConfigureMauiHandlers(handlers =>
+        builder.UseReactor().ConfigureMauiHandlers(static handlers =>
         {
             handlers.AddHandler<DirectLabel, DirectLabelHandler>();
             handlers.AddHandler<DirectButton, Microsoft.Maui.Handlers.ButtonHandler>();
@@ -45,12 +63,6 @@ public static class DirectHandlers
             handlers.AddHandler<DirectImage, Microsoft.Maui.Handlers.ImageHandler>();
             handlers.AddHandler<DirectStackLayout, LayoutHandler>();
             handlers.AddHandler<DirectGrid, LayoutHandler>();
-            // Desktop interaction (spec 906 §7): Reactor's menu-bar commands (MB2) and its page host (KA2, KO2).
-#if IOS || MACCATALYST
-            handlers.AddHandler<Handlers.ReactorMenuBarItem, Handlers.ReactorMenuBarItemHandler>();
-#endif
-            handlers.AddHandler<Handlers.ReactorContentPage, Handlers.ReactorPageHandler>();
-            handlers.AddHandler<Hosting.ReactorPage, Handlers.ReactorPageHandler>();
         });
 
     private static HybridHandler<TElement, TDirect, TControls> Hybrid<TElement, TDirect, TControls>(

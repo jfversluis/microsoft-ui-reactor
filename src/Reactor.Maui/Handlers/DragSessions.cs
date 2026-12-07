@@ -372,6 +372,8 @@ internal static class DragSessions
         foreach (var session in sessions.ToArray())
         {
             if (session.Terminated || session.MenuPresentation != presentation) continue;
+            // Decided once per presentation: a repeated end neither releases nor counts again.
+            session.MenuPresentation = null;
             var zero = port.DragLocationIsZero(source, session.NativeKey);
             if (!session.SeenBegun && zero == true)
             {

@@ -205,6 +205,43 @@ public sealed class DragLiftTests : IDisposable
     }
 
     [Fact]
+    public void DL3_AskedWithARealPoint_IsKeptAndNotCounted_AnUnreadLocation_IsKeptAndCountedOnce()
+    {
+        var (host, source, _, ends) = Board();
+        // Asked and a real point: both say it began; kept, no disagreement.
+        var asked = new object();
+        Touch(source, TouchPhase.Began);
+        DragSessions.MenuPresentationBegan(source);
+        Lift(source, asked);
+        DragSessions.NoteAsked(asked, "observer");
+        _port.LocationIsZero[asked] = false;
+        Touch(source, TouchPhase.Cancelled);
+        DragSessions.OnMenuEnded(source, State(source).Lift!.MenuPresentation);
+        host.Scheduler.Drain();
+        Assert.Single(DragSessions.Active);
+        Assert.Equal(0, DragLiftRules.UndecidedMenuLifts);
+        InteractionTests.Complete(source);
+        host.Scheduler.Drain();
+        Assert.Empty(DragSessions.Active);
+        ends.Clear();
+
+        // Unasked and the location unread: no evidence either way; kept, counted once (not again at a later end).
+        var unread = new object();
+        Touch(source, TouchPhase.Began);
+        DragSessions.MenuPresentationBegan(source);
+        Lift(source, unread);
+        Touch(source, TouchPhase.Cancelled);
+        var presentation = State(source).Lift!.MenuPresentation;
+        DragSessions.OnMenuEnded(source, presentation);
+        host.Scheduler.Drain();
+        Assert.Single(DragSessions.Active);
+        Assert.Empty(ends);
+        Assert.Equal(1, DragLiftRules.UndecidedMenuLifts);
+        DragSessions.OnMenuEnded(source, presentation);
+        Assert.Equal(1, DragLiftRules.UndecidedMenuLifts);
+    }
+
+    [Fact]
     public void DL3_ASessionThatStartedOutsideAPresentation_IsNotTheMenusToEnd()
     {
         var (host, source, _, _) = Board();

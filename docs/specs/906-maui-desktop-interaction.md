@@ -9,8 +9,8 @@ gated head is `cb43959d`.
 4e adds no look property and shares none of 071's machinery except its interaction rules (bridges, eligibility, ghosts,
 RTL, inclusion), which this spec cites. Its structure follows spec 905 §4.
 
-**Status: 4e-1 built and reviewed (§3.8, as built; PR #25's review fixed in §3.8.9); 4e-2 designed (§7, revision 3),
-not built; one 4e-1 erratum found by 4e-2's characterization (§7.4.8, DL, decided), fixed in 4e-2's PR.**
+**Status: 4e-1 built and reviewed (§3.8, as built; PR #25's review fixed in §3.8.9); 4e-2 built (§7, revision 3; §7.11,
+as built; PR #27's review fixed in §7.11.9), with the 4e-1 erratum its characterization found (§7.4.8, DL) fixed in it.**
 History: characterized on four devices (§2); revision 0 (`ec42a2ff`) reviewed by both families (Claude and gpt-6.1-sol,
 both "revise"), whose decisions R1–R11 are applied below; revision 1 confirmed and implemented (§3.8). 4e-2's open design
 (R7–R11) is the **§7 addendum**: revision 1 (`05058721`, characterization I13–I17) was reviewed by both families;
@@ -1539,7 +1539,7 @@ take `VirtualKey`), nor do toggle and radio items.
 | Port pattern | Reactor |
 |---|---|
 | WeatherTwentyOne's menus (`HomePage.xaml` 16–27) | `Page("Home", content).MenuBar(Menu("File", MenuItem("Quit", quit)), Menu("Locations", …), Menu("View", …))` |
-| PointOfSale's "Add Product" with two accelerators and a font icon (`HomePage.xaml` 11–19) | `MenuItem("Add Product", add) with { KeyboardAccelerators = [Accelerator("A", Cmd \| Shift), Accelerator("A", Ctrl)], IconSource = new FontImageSource { … } }` (Apple uses the first, AC2) |
+| PointOfSale's "Add Product" with two accelerators and a font icon (`HomePage.xaml` 11–19) | `MenuItem("Add Product", add) with { KeyboardAccelerators = [Accelerator("A", Cmd \| Shift), Accelerator("A", Ctrl)], IconSource = new FontImageSource { … } }` (Apple uses the first, AC2); as built, menu-bar images are files: a `FontImageSource` is left out with one diagnostic (§7.11.9), so the port names an image file |
 | PointOfSale's card context flyout (`HomePage.xaml` 58–63) | `.WithContextFlyout(MenuItems(MenuItem("Edit Details", edit), MenuItem("Remove", remove)))` |
 | PointOfSale's tooltips on the Shell's radio buttons (`AppShell.xaml` 90–117) | `RadioButton(…).ToolTip("Home")` |
 
@@ -1799,7 +1799,7 @@ Decisions 1–3, 6, 8 and 11 stood in the review of revision 0. The rest are dec
 4e-2's open questions (the menu bar after activation and under Shell, Android context menus, Tab order under RTL, the
 excluded views' departure) are closed or reopened in §7.9.
 
-## 7. 4e-2 design addendum (revision 3, for the final confirmation)
+## 7. 4e-2 design addendum (revision 3; built, §7.11)
 
 Revision 0 of this addendum recorded R7–R11's **direction**; revision 1 (`05058721`) was the complete 4e-2 design, built
 on characterization rows I13–I17. Both families reviewed it: they accepted K-2, K-4, K-5 and Q-A to Q-D, and raised
@@ -1828,7 +1828,7 @@ source's lease, and S1 then refuses every later drag from that source ⟨I21⟩.
 
 | Item | Revision 2 | Sections | Evidence |
 |---|---|---|---|
-| **B1** MenuBar command aliasing | Reactor's menu-bar items carry **Reactor's own native commands**: Reactor's selector, a never-reused token in the property list, created by Reactor's handler, so MAUI's index is never consulted. The selector is hosted on the app delegate's class (a method added at start-up, `class_addMethod`; nothing replaced) and verifies the token against the live build before it runs anything, upstream of MAUI. MB7 kept as UX only (an open menu over a replacement), with the action/tracking-end order designed for both orders | §7.4.2 MB2–MB7; K-9 | **I18**: MAUI's retained commands execute the new build's item at their index (iPad, after a replacement *and* after navigation); Reactor-owned tokens of a retired build identified on every host; MAUI's selector with a token is inert; a real ⌘-key with nothing focused reaches the added method |
+| **B1** MenuBar command aliasing | Reactor's menu-bar items carry **Reactor's own native commands**: Reactor's selector, a never-reused token in the property list, created by Reactor's handler, so MAUI's index is never consulted. The selector is hosted on the app delegate's class (a method added the first time a page declares a menu bar, `class_addMethod`; nothing replaced) and verifies the token against the live build before it runs anything, upstream of MAUI. MB7 kept as UX only (an open menu over a replacement), with the action/tracking-end order designed for both orders | §7.4.2 MB2–MB7; K-9 | **I18**: MAUI's retained commands execute the new build's item at their index (iPad, after a replacement *and* after navigation); Reactor-owned tokens of a retired build identified on every host; MAUI's selector with a token is inert; a real ⌘-key with nothing focused reaches the added method |
 | **B2** Android tap vs long press | Driver input serialized and acknowledged (`REACTOR-SEQ`, an ack file per step), callbacks correlated by touch down-time. CX9 redesigned on **MAUI's `LongPressGestureRecognizer`**: MAUI's shared detector suppresses the same touch's tap natively; Reactor adds no tap suppression (rev 1's rule and Q-C withdrawn). Context click by the native `ContextClick` listener. A native `LongClick` subscription never fires (MAUI's detector takes the touch) | §7.4.1 CX9; K-8 | **I20** a, b, d |
 | **B3** Focus-heading provenance | The full transaction (KA3): an echo flag around Reactor's own `becomeFirstResponder`; a pending move refuses every non-echo ask (UIKit re-asks a refused `Next` up to three times, then retries with `First`/`Last`); First/Last acted on only as a Tab wrap from a page endpoint; a posted move is generation-bound, dropped when the page isn't current, recomputed when its target stopped being a candidate. Proven on a **real MAUI page host** (Reactor's `PageViewController` and `ContentView` subclasses). Programmatic focus, navigation and restoration ask nothing. RTL logical. KA ships on Mac Catalyst; **iPadOS (no focus system) is a 🟡 no-op** on positive evidence | §7.4.5 KA2–KA4; K-10 | **I19** |
 | **B4** KO3/KO4 conflict | No per-view key listeners: **one page-level key dispatcher** (Reactor's page host's `DispatchKeyEvent`) handles Tab/⇧Tab from excluded views, so MAUI's re-subscribed `KeyPress` (which sets `Handled = false`) is never composed with. Link ownership separated: while the page owns an order, every view's forward link is Reactor's (candidates in the cycle, excluded views neutralized to `NoId`), originals recorded and restored only on final release. Transitions defined | §7.4.6 KO2–KO4; K-11 | **I20** e–h |
@@ -2028,7 +2028,8 @@ touch's tap.
   source that disables a menu does it item by item, and so does the MAUI renderer. Adding them would add WinUI surface
   (`src/Reactor`), which this phase doesn't touch.
 - `MenuFlyoutItemData.IconSource` (MAUI's `ImageSource`) is **menu-bar only**: a context menu shows `Icon` (an image
-  file name, `UIImage.FromBundle` on Apple, a drawable on Android); an `IconSource` in a context menu is ignored with one
+  file name, `UIImage.FromBundle` on Apple; as built, Android's popup shows no icons, §7.11.9); an `IconSource` in a
+  context menu is ignored with one
   diagnostic per app run (K-5).
 - No new public members for the focus environment, the key dispatcher, the menu-bar host or the popup: all internal.
   Reactor's page handler, its `PageViewController`/`ContentView` subclasses (Apple) and `ContentViewGroup` subclass
@@ -2105,7 +2106,8 @@ touch's tap.
   non-numeric property list ⟨I18c: MAUI's selector with a token runs nothing⟩. MAUI still builds the menu tree from the
   handlers' platform elements, as for its own items ⟨I18b⟩. Sub-items and top-level menus stay MAUI's (`UIMenu`s carry
   no action).
-- **MB3. The host.** At start-up Reactor adds `reactorMenuCommand:` to the **app delegate's class** with
+- **MB3. The host.** The first time a page declares a menu bar, Reactor adds `reactorMenuCommand:` to the **app
+  delegate's class** with
   `class_addMethod` (an `UnmanagedCallersOnly` implementation, types `v@:@`), once, only if no class in the delegate's
   hierarchy responds to the selector already. It replaces and overrides nothing and touches no MAUI type (the app
   delegate's class is the app's, derived from MAUI's public `MauiUIApplicationDelegate`). The app delegate ends UIKit's

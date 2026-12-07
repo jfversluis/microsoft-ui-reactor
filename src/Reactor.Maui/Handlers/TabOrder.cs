@@ -48,6 +48,9 @@ internal static class TabOrder
         public long Version;
         /// <summary>The order: included views by <c>TabIndex</c>, then tree order.</summary>
         public List<Entry> Candidates = [];
+        /// <summary>The candidates in tree order, and each one's place in <see cref="Candidates"/> (per recompute).</summary>
+        public List<Entry> CandidatesByTree = [];
+        public Dictionary<Entry, int> Rank = [];
         /// <summary>Every view with an endpoint, in tree order (candidates and excluded views).</summary>
         public List<Entry> All = [];
         public Dictionary<object, Entry> ByEndpoint = new(ReferenceEqualityComparer.Instance);
@@ -194,7 +197,7 @@ internal static class TabOrder
         var watched = new List<IView>();
         var owned = false;
         var tree = 0;
-        Collect(order.Page, all, watched, ref owned, ref tree, port, ghost: false);
+        Collect(order.Page, all, new HashSet<object>(ReferenceEqualityComparer.Instance), watched, ref owned, ref tree, port, ghost: false);
         if (!owned)
         {
             if (order.Owned) FinalRelease(order);
@@ -220,27 +223,39 @@ internal static class TabOrder
         foreach (var entry in all) order.ByEndpoint[entry.Endpoint] = entry;
         // KA1: TabIndex ascending, unset after every set one, ties in tree order (a stable sort).
         order.Candidates = [.. all.Where(e => e.Included).OrderBy(e => e.Index ?? int.MaxValue).ThenBy(e => e.TreeIndex)];
+        order.CandidatesByTree = [.. order.Candidates.OrderBy(e => e.TreeIndex)];
+        order.Rank = [];
+        for (var i = 0; i < order.Candidates.Count; i++) order.Rank[order.Candidates[i]] = i;
         order.Version++;
-        if (port.WritesForwardLinks) WriteLinks(order, port);
+        // H4: links are written only on a page the host serves (Reactor's page handler, or one not yet materialized); one
+        // that isn't keeps its own links, and a page that stopped being served gets its originals back.
+        if (port.WritesForwardLinks)
+        {
+            if (order.Hosted) WriteLinks(order, port);
+            else foreach (var endpoint in order.Links.Keys.ToArray()) Restore(order, endpoint);
+        }
     }
 
-    private static void Collect(IVisualTreeElement element, List<Entry> all, List<IView> watched, ref bool owned, ref int tree, InteractionPort port, bool ghost)
+    private static void Collect(IVisualTreeElement element, List<Entry> all, HashSet<object> seen, List<IView> watched, ref bool owned, ref int tree, InteractionPort port, bool ghost, bool hidden = false)
     {
         if (element is IView view && element is not Page)
         {
             ghost |= Ghosts.TryGetValue(view, out _);
+            // A view under a collapsed or hidden ancestor can't take focus: it is no candidate.
+            hidden |= view.Visibility != Visibility.Visible;
             var state = ghost ? null : Desktop.StateOf(view);
-            if (state is { TabIndex: not null } or { IsTabStop: not null }) owned = true;
+            // A set TabIndex or IsTabStop(false) opts the page in; IsTabStop(true) alone is the default and doesn't.
+            if (state is { TabIndex: not null } or { IsTabStop: false }) owned = true;
             var endpoint = port.FocusEndpoint(view);
             // A view without a handler yet may become an endpoint when it gets one.
             if (endpoint is not null || view.Handler is null) watched.Add(view);
-            if (endpoint is not null && !all.Exists(e => ReferenceEquals(e.Endpoint, endpoint)))
+            if (endpoint is not null && seen.Add(endpoint))
             {
-                var included = !ghost && state?.IsTabStop != false && view.Visibility == Visibility.Visible && view.IsEnabled;
+                var included = !ghost && !hidden && state?.IsTabStop != false && view.IsEnabled;
                 all.Add(new Entry(view, endpoint, tree++, included, state?.TabIndex));
             }
         }
-        foreach (var child in element.GetVisualChildren()) Collect(child, all, watched, ref owned, ref tree, port, ghost);
+        foreach (var child in element.GetVisualChildren()) Collect(child, all, seen, watched, ref owned, ref tree, port, ghost, hidden);
     }
 
     /// <summary>The page's possible endpoints are watched for a handler change (a new or replaced endpoint); others aren't.</summary>
@@ -312,6 +327,8 @@ internal static class TabOrder
         order.Watches.Clear();
         foreach (var endpoint in order.Links.Keys.ToArray()) Restore(order, endpoint);
         order.Candidates = [];
+        order.CandidatesByTree = [];
+        order.Rank.Clear();
         order.All = [];
         order.ByEndpoint.Clear();
         order.Version++;
@@ -352,18 +369,26 @@ internal static class TabOrder
     /// <summary>KA6, KO2: from an excluded view, the next (or previous) candidate by tree position, wrapping.</summary>
     internal static Entry? ByTree(PageOrder order, Entry from, int direction)
     {
-        var byTree = order.Candidates.OrderBy(e => e.TreeIndex).ToList();
+        var byTree = order.CandidatesByTree;
         if (byTree.Count == 0) return null;
-        return direction > 0
-            ? byTree.FirstOrDefault(e => e.TreeIndex > from.TreeIndex) ?? byTree[0]
-            : byTree.LastOrDefault(e => e.TreeIndex < from.TreeIndex) ?? byTree[^1];
+        // The first candidate after `from` in tree order (a binary search over the tree positions).
+        int lo = 0, hi = byTree.Count;
+        while (lo < hi)
+        {
+            var mid = (lo + hi) / 2;
+            if (byTree[mid].TreeIndex <= from.TreeIndex) lo = mid + 1;
+            else hi = mid;
+        }
+        if (direction > 0) return lo < byTree.Count ? byTree[lo] : byTree[0];
+        var before = lo - 1;
+        if (before >= 0 && byTree[before].TreeIndex == from.TreeIndex) before--;
+        return before >= 0 ? byTree[before] : byTree[^1];
     }
 
     /// <summary>The order's next (or previous) candidate from an included view, wrapping.</summary>
     internal static Entry? InOrder(PageOrder order, Entry from, int direction)
     {
-        var i = order.Candidates.IndexOf(from);
-        if (i < 0 || order.Candidates.Count == 0) return null;
+        if (!order.Rank.TryGetValue(from, out var i) || order.Candidates.Count == 0) return null;
         var n = order.Candidates.Count;
         return order.Candidates[((i + direction) % n + n) % n];
     }

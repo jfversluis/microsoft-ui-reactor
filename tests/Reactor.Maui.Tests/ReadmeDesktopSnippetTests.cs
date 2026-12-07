@@ -9,7 +9,7 @@ public sealed class ReadmeDesktopSnippetTests : IDisposable
 {
     public ReadmeDesktopSnippetTests()
     {
-        InteractionPort.Override = new RecordingInteractionPort { Links = true };
+        InteractionPort.Override = port;
         MenuBars.ResetForTests();
         TabOrder.ResetForTests();
     }
@@ -20,6 +20,8 @@ public sealed class ReadmeDesktopSnippetTests : IDisposable
         MenuBars.ResetForTests();
         TabOrder.ResetForTests();
     }
+
+    private readonly RecordingInteractionPort port = new() { Links = true };
 
     private sealed record Note(string Title);
 
@@ -58,6 +60,15 @@ public sealed class ReadmeDesktopSnippetTests : IDisposable
         Assert.Equal(["new"], log);
         var label = (Label)((Layout)native.Content).Children[0];
         Assert.Equal("Groceries", ToolTipProperties.GetText(label));
-        Assert.Equal(2, TabOrder.OrderOf(native)!.Candidates.Count);
+        // The context menu, as presented: its items and the record each runs.
+        var (_, menu) = Assert.Single(port.Menus);
+        var model = menu.Present()!;
+        Assert.Equal(["Duplicate", "Delete"], model.Groups[0].Select(e => e.Title));
+        model.Groups[0][1].Invoke!();
+        Assert.Equal(["new", "delete Groceries"], log);
+        // The order: the two entries; Help excluded by name.
+        var order = TabOrder.OrderOf(native)!;
+        Assert.Equal(["t", "b"], order.Candidates.Select(e => ((RecordingInteractionPort.FakeEndpoint)e.Endpoint).Name));
+        Assert.Contains(order.All, e => ((RecordingInteractionPort.FakeEndpoint)e.Endpoint).Name == "Help" && !e.Included);
     }
 }
