@@ -169,6 +169,13 @@ public static class Runner
 
         Emit($"# Reactor MAUI device tests on {DeviceInfo.Platform} {DeviceInfo.VersionString} ({DeviceInfo.Idiom}, {DeviceInfo.DeviceType})");
         Emit($"1..{fixtures.Count}");
+#if WINDOWS
+        // Spec 908 WR2: the gate's prerequisites, measured in the app's own session by the APIs the fixtures use.
+        var desktop = WinNative.OpenInputDesktop(0, false, 0x0100);
+        if (desktop != 0) WinNative.CloseDesktop(desktop);
+        var hwnd = WinRT.Interop.WindowNative.GetWindowHandle((Microsoft.UI.Xaml.Window)window.Handler!.PlatformView!);
+        Emit($"# windows prerequisites: animations {(new global::Windows.UI.ViewManagement.UISettings().AnimationsEnabled)}; input desktop {(desktop != 0 ? "open" : "unavailable")}; foreground {WinNative.GetForegroundWindow() == hwnd}");
+#endif
         var failures = 0;
         var skips = 0;
         // Spec 908 (4g): a host that restarts the app after a crash names the fixture to resume at (1-based, same

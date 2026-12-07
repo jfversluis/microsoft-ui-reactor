@@ -1,0 +1,107 @@
+# Spec 908 WR2: the skips a Windows gate run accepts, one per line: fixture name, class, and a substring of the reason
+# the fixture must give. Classes: not-applicable (the feature or premise doesn't exist on Windows), deferred-4g-2,
+# deferred-4g-3 (a product port the split assigns later), pending-4g-1 (a Windows instrument, driver or premise 4g-1
+# owes; a gate run refuses these, so the 4g-1 gate can't pass while one is left). Any other skip fails a gate run.
+Dialogs_AnAnswerArrivingBeforeTheAlertHasGone_HoldsTheNextDialog	pending-4g-1	Android's barrier is the posted turn
+Dialogs_TheQueuesOwnAlert_HoldsTheNextDialog_AfterACollection	pending-4g-1	Android's barrier is the posted turn
+Dialogs_AnAlertOnClosedOpens_IsNotTakenForTheQueuesOwn	pending-4g-1	Android's barrier is the posted turn
+Dialogs_AForeignAlertTitledTheSame_IsNotTakenForTheQueuesOwn	pending-4g-1	Android's barrier is the posted turn
+SystemBack_HandlerRunsBeforeTheNavigationHost	pending-4g-1	have no back key
+SystemBack_AtTheRoot_AHandlerKeepsTheApp_AndWithoutOneTheDefaultRuns	pending-4g-1	have no back key
+SystemBack_HandleOverload_ConsumesABackTheGuardRefuses	pending-4g-1	have no back key
+SystemBack_PageAndTabsRoots_TheCallbackIsEnabledOnlyWithAHandler	pending-4g-1	have no back key
+SystemBack_RealKeyOnAModal_AsksTheModalThenTheRoot_AndPopsWhenUnhandled	pending-4g-1	have no back key
+SystemBack_RealKeyInAShell_AsksTheHandlerOnce_BeforeShellsGuardedBack	pending-4g-1	have no back key
+WindowLifecycle_StoppedAndResumed_WhenTheAppIsBackgrounded	pending-4g-1	can't background themselves
+RefreshView_UserRefresh_IsReported_AndRefusalStopsTheSpinner [controls]	pending-4g-1	offers no pull-to-refresh
+RefreshView_UserRefresh_IsReported_AndRefusalStopsTheSpinner [direct]	pending-4g-1	offers no pull-to-refresh
+Gate_CollectionView_BatchCompletionOrder	not-applicable	UIKit batch updates only
+Gate_Pixels_Sampler	pending-4g-1	no pixel capture on this platform
+Characterize_Path_RenderTransformClear	pending-4g-1	no pixel capture on this platform
+Characterize_Border_ContentInset	pending-4g-1	no pixel capture on this platform
+Shapes_Render [controls]	pending-4g-1	no pixel capture on this platform
+Shapes_Aspect [controls]	pending-4g-1	no pixel capture on this platform
+Shapes_UpdateInPlace [controls]	pending-4g-1	no pixel capture on this platform
+Gradients_Render [controls]	pending-4g-1	no pixel capture on this platform
+Border_Geometry [controls]	pending-4g-1	no pixel capture on this platform
+Shapes_Render [direct]	pending-4g-1	no pixel capture on this platform
+Shapes_Aspect [direct]	pending-4g-1	no pixel capture on this platform
+Shapes_UpdateInPlace [direct]	pending-4g-1	no pixel capture on this platform
+Gradients_Render [direct]	pending-4g-1	no pixel capture on this platform
+Border_Geometry [direct]	pending-4g-1	no pixel capture on this platform
+Characterize_FlyoutPage_WindowShape	pending-4g-1	only Mac Catalyst windows can be resized
+Characterize_FlyoutPage_Rotation_SplitOnLandscape	not-applicable	rotation is characterized on
+Characterize_FlyoutPage_Rotation_Default	not-applicable	rotation is characterized on
+Characterize_FlyoutPage_Rotation_SplitOnPortrait	not-applicable	rotation is characterized on
+Characterize_FlyoutPage_Rotation_Split	not-applicable	rotation is characterized on
+Characterize_FlyoutPage_Rotation_Popover	not-applicable	rotation is characterized on
+Characterize_FlyoutElement_Rotation_SplitOnLandscape	not-applicable	rotation is characterized on
+Characterize_FlyoutElement_Rotation_Default	not-applicable	rotation is characterized on
+Characterize_Orientation_DeviceKvc	not-applicable	rotation is characterized on
+GraphicsView_Redraw [controls]	pending-4g-1	no pixel capture on this platform
+FlyoutPage_SplitRotated [controls]	not-applicable	rotation is characterized on
+GraphicsView_Redraw [direct]	pending-4g-1	no pixel capture on this platform
+FlyoutPage_SplitRotated [direct]	not-applicable	rotation is characterized on
+ProgressBar_APlainMauiBarKeepsMausBehavior	pending-4g-1	the clear Reactor completes is Android's
+Dialog_PromptFields_ReachThePlatformsTextField	pending-4g-1	typing past the maximum length
+IndicatorView_Controlled [controls]	pending-4g-1	indicator's pointer path
+IndicatorView_Controlled [direct]	pending-4g-1	indicator's pointer path
+Animation_ReducedMotion [controls]	pending-4g-1	no host-driven motion toggle
+Animation_ReducedMotion [direct]	pending-4g-1	no host-driven motion toggle
+Android_Defaults [controls]	not-applicable	Android's theme-derived defaults
+Android_Defaults [direct]	not-applicable	Android's theme-derived defaults
+Android_RepairHook [controls]	not-applicable	Android's repair hook
+Android_RepairHook [direct]	not-applicable	Android's repair hook
+Theme_SystemAppearance	pending-4g-1	no host flipped the system appearance
+Theme_ForcedTheme	pending-4g-1	no host flipped the system appearance
+Interaction_Pointer_Events [controls]	pending-4g-1	no host input driver
+Interaction_Pinch_Values [controls]	pending-4g-1	no host input driver
+Interaction_Pan_Values [controls]	pending-4g-1	no host input driver
+Interaction_DragDrop_Reactor [controls]	pending-4g-1	no host input driver
+Interaction_Pointer_Events [direct]	pending-4g-1	no host input driver
+Interaction_Pinch_Values [direct]	pending-4g-1	no host input driver
+Interaction_Pan_Values [direct]	pending-4g-1	no host input driver
+Interaction_DragDrop_Reactor [direct]	pending-4g-1	no host input driver
+Interaction_Pinch_Dynamic	pending-4g-1	no host input driver
+Interaction_DragDrop_Negotiation	pending-4g-1	no host input driver
+Interaction_DragDrop_Lease	pending-4g-1	no host input driver
+Interaction_Recycle	pending-4g-1	no host input driver
+Interaction_Matrix	pending-4g-1	no host input driver
+Interaction_DropTarget_Roots	not-applicable	Android's window-root end-of-drag
+Desktop_ContextMenu_Apple [controls]	not-applicable	Apple's context menus
+Desktop_ContextMenu_Apple [direct]	not-applicable	Apple's context menus
+Desktop_DragLift_Apple	not-applicable	the iPhone and iPad (Mac Catalyst has no drag driver
+Desktop_ContextMenu_Android	not-applicable	Android's context menus
+Desktop_MenuBar_Lifecycles	not-applicable	Apple's menu bar
+Desktop_TabOrder_Apple	not-applicable	Mac Catalyst (the iPad
+Desktop_TabOrder_iPad	not-applicable	the iPad
+Desktop_TabOrder_Android	not-applicable	Android's keyboard order
+Interaction_DragDrop_WindowObserver	not-applicable	Apple's window observer only
+Flow_Locale [controls]	pending-4g-1	isn't right to left
+Flow_Locale [direct]	pending-4g-1	isn't right to left
+Geometry_Modifiers [controls]	pending-4g-1	no pixel capture on this platform
+Geometry_Modifiers [direct]	pending-4g-1	no pixel capture on this platform
+ZIndex_Bridged	pending-4g-1	no pixel capture on this platform
+Host_Tree [controls]	pending-4g-1	needs the host's tree
+Host_Tree [direct]	pending-4g-1	needs the host's tree
+Gate_CarouselView_ItemsBarrier	deferred-4g-3	deferred to 4g-3
+Gate_CarouselView_RestDetection	deferred-4g-3	deferred to 4g-3
+Gate_CarouselView_ShownGeometry	deferred-4g-3	deferred to 4g-3
+CarouselView_Swipe [controls]	deferred-4g-3	deferred to 4g-3
+CarouselView_LongHold [controls]	deferred-4g-3	deferred to 4g-3
+CarouselView_DeclaredChange [controls]	deferred-4g-3	deferred to 4g-3
+CarouselView_ItemsChange [controls]	deferred-4g-3	deferred to 4g-3
+CarouselView_Accessibility [controls]	deferred-4g-3	deferred to 4g-3
+CarouselView_RefScrollTo [controls]	deferred-4g-3	deferred to 4g-3
+CarouselView_Loop [controls]	deferred-4g-3	deferred to 4g-3
+CarouselView_Fling [controls]	deferred-4g-3	deferred to 4g-3
+CarouselView_Geometry [controls]	deferred-4g-3	deferred to 4g-3
+CarouselView_Swipe [direct]	deferred-4g-3	deferred to 4g-3
+CarouselView_LongHold [direct]	deferred-4g-3	deferred to 4g-3
+CarouselView_DeclaredChange [direct]	deferred-4g-3	deferred to 4g-3
+CarouselView_ItemsChange [direct]	deferred-4g-3	deferred to 4g-3
+CarouselView_Accessibility [direct]	deferred-4g-3	deferred to 4g-3
+CarouselView_RefScrollTo [direct]	deferred-4g-3	deferred to 4g-3
+CarouselView_Loop [direct]	deferred-4g-3	deferred to 4g-3
+CarouselView_Fling [direct]	deferred-4g-3	deferred to 4g-3
+CarouselView_Geometry [direct]	deferred-4g-3	deferred to 4g-3

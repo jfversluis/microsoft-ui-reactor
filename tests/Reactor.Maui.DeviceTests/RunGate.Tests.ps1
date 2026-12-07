@@ -1,0 +1,44 @@
+<#
+.SYNOPSIS
+Tests for RunGate.ps1's verdict (spec 908 WR2): every fail-open path the review named fails the gate, and a complete,
+passing run passes it (the positive control). Run with pwsh or Windows PowerShell; exits non-zero on a failure.
+#>
+$ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'RunGate.ps1')
+
+$failures = 0
+function Expect([string]$Name, $Verdict, [string]$Problem) {
+    $problems = @($Verdict.Problems)
+    $ok = if ($Problem) { @($problems | Where-Object { $_ -like "*$Problem*" }).Count -gt 0 } else { $problems.Count -eq 0 }
+    if ($ok) { "ok - $Name" }
+    else { $script:failures++; "not ok - ${Name}: problems [$($problems -join ' | ')]" }
+}
+
+$prereq = '# windows prerequisites: animations True; input desktop open; foreground True'
+$clean = @('# Reactor MAUI device tests on WinUI', '1..3', $prereq, 'ok 1 - A # 5 ms', 'ok 2 - B # SKIP the iPad', 'ok 3 - C # 7 ms')
+$inventory = @{ 'B' = [pscustomobject]@{ Class = 'not-applicable'; Reason = 'the iPad' } }
+$base = @{ Finished = $true; MarkerExit = '0'; ProcessExit = '0'; Crashes = 0; Inventory = $inventory; Gate = $true }
+
+Expect 'a complete passing run passes the gate (positive control)' (Get-RunVerdict -Lines $clean @base) $null
+Expect 'the done marker with a non-zero app exit fails' (Get-RunVerdict -Lines $clean @base -ProcessExit '-1073741189') 'the app exited'
+Expect 'a timeout exit fails' (Get-RunVerdict -Lines $clean @base -ProcessExit 'timeout') 'the app exited'
+Expect 'no done marker fails' (Get-RunVerdict -Lines $clean @base -Finished $false) 'did not finish'
+Expect 'a missing result fails' (Get-RunVerdict -Lines ($clean | Where-Object { $_ -notlike 'ok 3 *' }) @base) 'never reported'
+Expect 'a duplicated result fails' (Get-RunVerdict -Lines ($clean + 'ok 3 - C # 7 ms') @base) 'more than once'
+Expect 'a result outside the plan fails' (Get-RunVerdict -Lines ($clean + 'ok 4 - D') @base) 'outside the plan'
+Expect 'two plans fail' (Get-RunVerdict -Lines ($clean + '1..3') @base) 'one TAP plan'
+Expect 'a failure fails' (Get-RunVerdict -Lines (($clean -replace '^ok 3 ', 'not ok 3 ')) @base) 'failed'
+Expect 'a crash fails' (Get-RunVerdict -Lines $clean @base -Crashes 1) 'crash'
+Expect 'animations off fails' (Get-RunVerdict -Lines ($clean -replace 'animations True', 'animations False') @base) 'animations are off'
+Expect 'no input desktop fails' (Get-RunVerdict -Lines ($clean -replace 'input desktop open', 'input desktop unavailable') @base) 'no input desktop'
+Expect 'no prerequisites line fails' (Get-RunVerdict -Lines ($clean | Where-Object { $_ -ne $prereq }) @base) 'no prerequisites line'
+Expect 'an unlisted skip fails' (Get-RunVerdict -Lines ($clean -replace '^ok 3 - C # 7 ms', 'ok 3 - C # SKIP no driver') @base) 'unlisted skip'
+Expect 'a listed skip with another reason fails' (Get-RunVerdict -Lines ($clean -replace 'SKIP the iPad', 'SKIP animations are off') @base) 'another reason'
+$pending = @{ 'B' = [pscustomobject]@{ Class = 'pending-4g-1'; Reason = 'the iPad' } }
+Expect 'a pending-4g-1 skip fails the gate' (Get-RunVerdict -Lines $clean @base -Inventory $pending) 'class pending-4g-1'
+$diagnostic = Get-RunVerdict -Lines ($clean -replace 'animations True', 'animations False') -Finished $true -MarkerExit '0' -ProcessExit '0' -Crashes 0 -Inventory $inventory
+Expect 'outside gate mode a prerequisite is a warning, not a failure' $diagnostic $null
+if (@($diagnostic.Warnings | Where-Object { $_ -like '*animations are off*' }).Count -ne 1) { $failures++; 'not ok - the warning is kept outside gate mode' } else { 'ok - the warning is kept outside gate mode' }
+
+if ($failures -gt 0) { "$failures failure(s)"; exit 1 }
+'all passed'

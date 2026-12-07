@@ -32,6 +32,11 @@ param(
     # A hang (no fixture started for this long) is reported against the fixture that was running, the app ended, and
     # the run resumed after it, like a crash. Above the longest fixture's limit plus its teardown.
     [int]$StallSeconds = 420,
+    # Gate mode (spec 908 WR2): the run passes only if exit codes, the done marker and the TAP's cardinality agree, the
+    # app's session had animations on and an input desktop, and every skip is in -SkipInventory with an accepted class.
+    # Without it (characterization, a filtered dispatch) those checks are warnings.
+    [switch]$Gate,
+    [string]$SkipInventory = (Join-Path $PSScriptRoot 'windows-skips.tsv'),
     # Internal: the scheduled task's half, which only launches the app and waits for it.
     [string]$LaunchOnly
 )
@@ -137,7 +142,7 @@ function Invoke-Segment([int]$From, [int]$Segment, [int]$Seconds) {
 # and the app is started again at the next one (at most -MaxCrashes times).
 $tapPattern = '^((not )?ok \d+|#|1\.\.\d+)'
 $merged = [System.Collections.Generic.List[string]]::new()
-$from = 1; $segment = 0; $crashes = 0; $exit = 'none'; $finished = $false
+$from = 1; $segment = 0; $crashes = 0; $exit = 'none'; $finished = $false; $markerExit = ''
 $runDeadline = (Get-Date).AddSeconds($TimeoutSeconds)
 while ($true) {
     $remaining = [int]($runDeadline - (Get-Date)).TotalSeconds
@@ -156,7 +161,12 @@ while ($true) {
         if ($line -like '# passed *' -or $line.StartsWith($doneMarker)) { continue }
         $merged.Add($line)
     }
-    if (@($lines | Where-Object { $_.StartsWith($doneMarker) }).Count -eq 1) { $finished = $true; break }
+    $markers = @($lines | Where-Object { $_.StartsWith($doneMarker) })
+    if ($markers.Count -ge 1) {
+        $finished = $markers.Count -eq 1
+        $markerExit = ($markers[-1] -replace '^.*exit=', '').Trim()
+        break
+    }
     $current = Join-Path $out "windows.$segment.current"
     if ($exit -eq 'timeout' -or -not (Test-Path $current)) { break }
     $number, $name = (Get-Content $current -Raw).Trim() -split "`t", 2
@@ -173,17 +183,24 @@ while ($true) {
     $from = [int]$number + 1; $segment++
 }
 
+. (Join-Path $PSScriptRoot 'RunGate.ps1')
+$verdict = Get-RunVerdict -Lines $merged.ToArray() -Finished $finished -MarkerExit $markerExit -ProcessExit "$exit" -Crashes $crashes `
+    -Inventory (Read-SkipInventory $SkipInventory) -Gate:$Gate
 $passed = @($merged | Where-Object { $_ -match '^ok \d+' -and $_ -notmatch '# SKIP' }).Count
 $skipped = @($merged | Where-Object { $_ -match '^ok \d+ .*# SKIP' }).Count
 $failed = @($merged | Where-Object { $_ -match '^not ok \d+' }).Count
+# The skip inventory of this run, for the report (spec 908 WR2).
+$merged | Where-Object { $_ -match '^ok (\d+) - (.+?) # SKIP (.*)$' } | ForEach-Object { "$($Matches[1])`t$($Matches[2])`t$($Matches[3])" } |
+    Set-Content -Path (Join-Path $out 'windows.skips.tsv')
 $merged.Add("# passed $passed, skipped $skipped, failed $failed, crashes and hangs $crashes")
-if ($finished) { $merged.Add("$doneMarker exit=$(if ($failed -eq 0) { 0 } else { 1 })") }
+foreach ($w in $verdict.Warnings) { $merged.Add("# warning: $w") }
+foreach ($p in $verdict.Problems) { $merged.Add("# problem: $p") }
+if ($finished) { $merged.Add("$doneMarker exit=$(if (@($verdict.Problems).Count -eq 0) { 0 } else { 1 })") }
 $merged | Set-Content -Path $tap
 Get-Content $tap
 if ($exit -eq 'timeout') { Write-Error "Device tests on Windows were stopped after the $TimeoutSeconds s limit (REACTOR_DEVICE_TEST_TIMEOUT), before they finished." -ErrorAction Continue }
-# Exactly one run's report, finished, and it passed.
-if (-not $finished -or $failed -ne 0) {
-    Write-Error "Device tests failed or did not finish on Windows (last app exit: $exit)." -ErrorAction Continue
+if (@($verdict.Problems).Count -gt 0) {
+    Write-Error "Device tests failed on Windows$(if ($Gate) { ' (gate)' }): $(@($verdict.Problems) -join '; ')" -ErrorAction Continue
     exit 1
 }
 exit 0
