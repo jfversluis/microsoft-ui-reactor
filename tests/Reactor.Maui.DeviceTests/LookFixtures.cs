@@ -24,6 +24,7 @@ public static partial class Fixtures
         .. Renderers.Select(r => new Fixture($"Theme_LiteralWins [{r.Name}]", c => ThemeLiteralWins(c, r.Create()), 60)),
         new("Theme_Divergence", ThemeDivergenceFixture, 60),
         new("Theme_Eligibility [direct]", ThemeEligibility, 60),
+        .. Renderers.Select(r => new Fixture($"Theme_SwitchBeforeAttach [{r.Name}]", c => ThemeSwitchBeforeAttach(c, r.Create()), 60)),
         new("Styles_Parity", StylesParity, 60),
         new("Styles_Scopes", StylesScopes, 60),
         .. Renderers.Select(r => new Fixture($"Spacing_Presence [{r.Name}]", c => SpacingPresence(c, r.Create()), 60)),
@@ -297,6 +298,49 @@ public static partial class Fixtures
             await c.WaitFor(() => c.TryFind<IView>(v => v.AutomationId == "elig-late") is not null, "'elig-late' on screen after the late style", 3000);
             var replaced = c.ById<IView>("elig-late");
             Check(replaced is MauiButton && !ReferenceEquals(replaced, late), "a late style needing Controls replaced the button");
+        }
+        finally
+        {
+            await Restore(c, original);
+        }
+    }
+
+    /// <summary>
+    /// Spec 908 WTh1 (W45): the theme switched in the turn a tree mounts for a page the window hasn't shown yet. A themed
+    /// background that needs MAUI's wrapper is applied (on Windows once the native loads: MAUI's wrapper setup throws for a
+    /// native in a panel outside the live tree), with no error and the view kept.
+    /// </summary>
+    private static async Task ThemeSwitchBeforeAttach(FixtureContext c, ElementHandlerRegistry registry)
+    {
+        var original = await StartLight(c);
+        try
+        {
+            // A page other than the fixtures' own, so the tree mounts for a page the window shows only at its next layout.
+            c.Pages.Set(new ContentPage { Content = new MauiLabel { Text = "elsewhere" } });
+            await c.Settle(300);
+            c.UnhandledErrors.Clear();
+            var gradient = new LinearGradientBrush([new GradientStop(Colors.Red, 0), new GradientStop(Colors.Blue, 1)]);
+            c.Show(VStack(4, Label("themed").Background(AppThemeValue.Of<Brush>(null!, gradient)).AutomationId("attach-themed"), Label("plain")), registry);
+            var mounted = c.TryFind<IView>(v => v.AutomationId == "attach-themed");
+            Check(mounted is not null, "the themed label mounted in the show's turn");
+#if WINDOWS
+            var outer = mounted!.Handler is IViewHandler h ? (h.ContainerView ?? h.PlatformView) as Microsoft.UI.Xaml.FrameworkElement : null;
+            var detached = outer is { IsLoaded: false };
+#endif
+            Application.Current!.UserAppTheme = AppTheme.Dark;
+#if WINDOWS
+            // The premise (positive control): the native wasn't live yet, so the patch waits for it.
+            if (detached) Check(c.RootForTests!.ThemeWaitingForLoad > 0, "the detached native's patch waits for its load");
+            Note($"the native was {(detached ? "outside" : "in")} the live tree at the switch");
+#endif
+            await c.Settle(600);
+            Equal(0, c.UnhandledErrors.Count, $"errors: {string.Join(" | ", c.UnhandledErrors.Select(e => e.GetType().Name + " " + e.Message))}");
+            var themed = await Loaded<IView>(c, "attach-themed");
+            Check(ReferenceEquals(themed, mounted), "the view is the one mounted (kept)");
+            Check((themed as VisualElement)?.Background is LinearGradientBrush, $"the Dark background applied: {(themed as VisualElement)?.Background?.GetType().Name ?? "none"}");
+#if WINDOWS
+            Equal(0, c.RootForTests!.ThemeWaitingForLoad, "no patch still waiting");
+#endif
         }
         finally
         {

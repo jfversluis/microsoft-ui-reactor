@@ -298,8 +298,32 @@ internal static partial class WinNative
     [System.Runtime.InteropServices.DllImport("user32.dll")]
     internal static extern bool SetForegroundWindow(nint hwnd);
 
-    [System.Runtime.InteropServices.DllImport("user32.dll")]
-    internal static extern bool ClientToScreen(nint hwnd, ref POINT point);
+    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+    private struct RECT { public int Left, Top, Right, Bottom; }
+
+    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+    private struct WINDOWINFO
+    {
+        public uint cbSize; public RECT rcWindow; public RECT rcClient; public uint dwStyle; public uint dwExStyle; public uint dwWindowStatus;
+        public uint cxWindowBorders; public uint cyWindowBorders; public ushort atomWindowType; public ushort wCreatorVersion;
+    }
+
+    [System.Runtime.InteropServices.DllImport("user32.dll", SetLastError = true)]
+    private static extern bool GetWindowInfo(nint hwnd, ref WINDOWINFO info);
+
+    /// <summary>
+    /// A point in the window's client area, physical left-to-right pixels (as XAML's coordinates scaled), to the screen.
+    /// Not user32's ClientToScreen: MAUI mirrors a right-to-left window's layout (WS_EX_LAYOUTRTL), which mirrors client
+    /// coordinates, while XAML's stay physical (W42). The client rectangle in screen coordinates isn't mirrored.
+    /// </summary>
+    internal static bool ClientToScreen(nint hwnd, ref POINT point)
+    {
+        var info = new WINDOWINFO { cbSize = (uint)System.Runtime.InteropServices.Marshal.SizeOf<WINDOWINFO>() };
+        if (!GetWindowInfo(hwnd, ref info)) return false;
+        point.X += info.rcClient.Left;
+        point.Y += info.rcClient.Top;
+        return true;
+    }
 
     [System.Runtime.InteropServices.DllImport("user32.dll")]
     internal static extern int GetSystemMetrics(int index);
