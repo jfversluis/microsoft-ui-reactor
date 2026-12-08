@@ -622,6 +622,12 @@ internal sealed class ReactorCarouselView : MauiCarouselView
     /// <summary>Settles the fallback now (the load sequence's last step; headless tests call it directly).</summary>
     internal Action SettleFallback = static () => { };
 
+    /// <summary>
+    /// Unsettles the fallback: an unload or a new handler loads the list again, and MAUI resets the position again (PR
+    /// #29 L1); headless tests call it as the unload does.
+    /// </summary>
+    internal void UnsettleFallback() => FallbackSettled = false;
+
     /// <summary>The element whose items and layout MAUI has (spec 904 §5.4 rule 3: published only at rest).</summary>
     public CarouselViewElement? Published;
 }
@@ -680,11 +686,13 @@ internal sealed class CarouselViewHandler : ViewHandler<CarouselViewElement, Rea
         };
         view.Loaded += settle;
         view.SizeChanged += settle;
+        view.Unloaded += (_, _) => view.UnsettleFallback();
         view.CurrentItemChanged += (_, _) => view.Controller.OnTrigger();
         view.Scrolled += (_, _) => view.Controller.OnTrigger();
         view.ScrollToRequested += (_, _) => view.Controller.OnScrollToRequested();
         view.HandlerChanged += (_, _) =>
         {
+            view.UnsettleFallback();
             var port = view.Handler is null ? null : CarouselPorts.Create(view);
             if (port is not null) view.Portless = false;
             view.Controller.Port = port;

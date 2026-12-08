@@ -208,4 +208,32 @@ public class SwipeViewTests
 
         Assert.Equal(["started Left", "changing Left 12", "ended Left True"], events);
     }
+
+    [Fact]
+    public void AContentItem_WhereThePlatformShowsNone_IsShownAsItsText_AndSaidOnce()
+    {
+        // Spec 908 W33, PR #29 M15: MAUI's Windows swipe view maps only SwipeItems, so a content item would vanish.
+        var reports = new List<string>();
+        SwipeViewHandler.ShowsContentItems = false;
+        LookReports.ResetForTests();
+        LookReports.Observer = (operation, _) => reports.Add(operation);
+        try
+        {
+            var calls = new List<string>();
+            var host = new TestHost(MauiHandlers.CreateRegistry()).Render(SwipeView(Label("row")) with
+            {
+                RightItems = [new SwipeItemData("Done", () => calls.Add("done")) { Content = Label("badge") }],
+            });
+            var item = Assert.IsType<SwipeItem>(host.View<MauiSwipeView>().RightItems[0]);
+            Assert.Equal("Done", item.Text);
+            Invoke(item);
+            Assert.Equal(["done"], calls);
+            Assert.Equal(["SwipeView"], reports);
+        }
+        finally
+        {
+            SwipeViewHandler.ResetContentItemsForTests();
+            LookReports.Observer = null;
+        }
+    }
 }

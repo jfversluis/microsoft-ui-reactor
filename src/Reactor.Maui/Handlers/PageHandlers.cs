@@ -244,6 +244,9 @@ internal sealed class StackNavigator(NavigationPage navigationPage) : INativeSta
         page.Unloaded += OnUnloaded;
     };
 
+    /// <summary>The clock of the unload wait's bound; tests replace it.</summary>
+    internal Func<long> Now { get; set; } = static () => Environment.TickCount64;
+
     /// <summary>The page a push back waits on to unload (WN2); for tests.</summary>
     internal Page? AwaitingUnload => _awaitingUnload?.Page;
 
@@ -251,10 +254,15 @@ internal sealed class StackNavigator(NavigationPage navigationPage) : INativeSta
     private bool MustAwaitUnload(Page page, IReadOnlyList<Page> actual)
     {
         if (!WaitsForPoppedPageUnload || actual.Contains(page) || !IsStillLoaded(page)) return false;
-        var now = Environment.TickCount64;
+        var now = Now();
         if (_awaitingUnload is { } waiting && ReferenceEquals(waiting.Page, page))
         {
-            if (now - waiting.At > PlatformPopTimeoutMs) return false;
+            if (now - waiting.At > PlatformPopTimeoutMs)
+            {
+                // The bound ends this wait: a later pop of the same page waits for its own unload (PR #29 L3).
+                _awaitingUnload = null;
+                return false;
+            }
             ScheduleRecheck();
             return true;
         }

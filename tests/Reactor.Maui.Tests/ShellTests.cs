@@ -129,6 +129,17 @@ internal sealed class FakeTransitions : IShellTransitions
         return true;
     }
 
+    /// <summary>Arrivals held so far, in order.</summary>
+    public int HeldArrivals => _arrivals.Count;
+
+    /// <summary>Runs one held arrival's settled callback (the one at <paramref name="index"/>), as a late settle does.</summary>
+    public void ArriveOne(int index)
+    {
+        var settled = _arrivals[index];
+        _arrivals.RemoveAt(index);
+        settled();
+    }
+
     public void Arrive()
     {
         var pending = _arrivals.ToList();
@@ -511,6 +522,34 @@ public class ShellTests
         h.TapTab("c");
         Assert.Equal("a", h.ShownKey);
         Assert.Equal(["b", "c"], h.Lab.Selected);
+    }
+
+    /// <summary>
+    /// Spec 908 WS1 (PR #29 L19): the epoch. A tap on b, then on c before b has arrived: b's settle, arriving late, is
+    /// stale and restores nothing (c is still on its way); c's settle restores.
+    /// </summary>
+    [Fact]
+    public void RefusedSwitch_OnWindows_ALaterTapsArrival_SupersedesTheEarlierOnesSettle()
+    {
+        var h = new Harness(lab => lab.Accept = false);
+        h.Transitions.HoldArrivals = true;
+
+        h.TapTab("b");
+        h.TapTab("c");
+        h.Settle();
+        Assert.Equal(["b", "c"], h.Lab.Selected);
+        Assert.True(h.Transitions.HeldArrivals >= 2, $"both arrivals are held ({h.Transitions.HeldArrivals})");
+        Assert.True(h.Shell.SelectionHeld);
+
+        h.Transitions.ArriveOne(0); // b's settle, after c's tap
+        h.Settle();
+        Assert.True(h.Shell.SelectionHeld, "b's stale settle doesn't restore while c is arriving");
+        Assert.Equal("c", h.ShownKey);
+
+        h.Transitions.Arrive(); // c's
+        h.Settle();
+        Assert.False(h.Shell.SelectionHeld);
+        Assert.Equal("a", h.ShownKey);
     }
 
     [Fact]

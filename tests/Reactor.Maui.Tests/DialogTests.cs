@@ -48,7 +48,18 @@ internal sealed class FakeDialogPlatform : IDialogPlatform
     /// <summary>Spec 908 WD3: WinUI's busy failure (another ContentDialog has the slot).</summary>
     public sealed class BusyException() : Exception("busy");
 
-    public bool IsBusy(Exception error) => error is BusyException;
+    /// <summary>Runs inside the next busy check (a window destroyed while the queue handles the failure).</summary>
+    public Action? DuringBusyCheck { get; set; }
+
+    public bool IsBusy(Exception error)
+    {
+        if (DuringBusyCheck is { } during)
+        {
+            DuringBusyCheck = null;
+            during();
+        }
+        return error is BusyException;
+    }
 
     private Action? _resume;
 
@@ -338,6 +349,20 @@ public class DialogTests
         {
             DialogQueue.Checked -= count;
         }
+    }
+
+    [Fact]
+    public async Task WD3_ABusyPresentation_OnAQueueThatTurnedTerminal_IsSettledWithTheCancelAnswer()
+    {
+        // PR #29 L2: the requeue found the queue terminal (the window destroyed while the failure was handled) and
+        // dropped the request: its task never completed.
+        var h = new Harness();
+        var dialogs = h.Dialogs();
+        h.Platform.Throw = new FakeDialogPlatform.BusyException();
+        h.Platform.DuringBusyCheck = () => Destroy(h.Window);
+        var answer = dialogs.Alert("held", null, "Yes", "No");
+        Assert.False(await Soon(answer));
+        Assert.Empty(h.Platform.Presented);
     }
 
     [Fact]

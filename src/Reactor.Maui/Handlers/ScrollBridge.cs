@@ -104,12 +104,20 @@ internal sealed class ScrollBridge
     /// characterization: Apple and Android produce one per request (spec 904 §2.15); WinUI one for the whole overlap,
     /// in every shape measured (spec 908 W20, WSB1).
     /// </summary>
-    internal static bool FinishesAccumulate { get; set; } =
+    internal static bool FinishesAccumulate
+    {
+        get => t_finishesAccumulateOverride ??
 #if WINDOWS
-        false;
+            false;
 #else
-        true;
+            true;
 #endif
+        set => t_finishesAccumulateOverride = value;
+    }
+
+    [ThreadStatic] private static bool? t_finishesAccumulateOverride;
+
+    internal static void ResetFinishesAccumulateForTests() => t_finishesAccumulateOverride = null;
 
     /// <summary>How many finishes are still expected from requests MAUI dispatched; for tests.</summary>
     internal int ExpectedFinishes => _expectedFinishes;

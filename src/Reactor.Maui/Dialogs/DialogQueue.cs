@@ -175,8 +175,13 @@ internal sealed class DialogQueue
     {
         lock (_gate)
         {
-            if (_terminal) return;
-            _waiting.Insert(0, request);
+            if (!_terminal) _waiting.Insert(0, request);
+        }
+        // A queue that turned terminal meanwhile settles the request with its cancel answer, as every other (PR #29 L2).
+        if (_terminal)
+        {
+            request.Cancel();
+            return;
         }
         _frameScheduled = true;
         if (!Platform.ScheduleFrame(_window, OnFrame)) Terminate();

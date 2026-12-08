@@ -294,6 +294,40 @@ public class ScrollBridgeProtocolTests
         Assert.True(await Completed(later));
     }
 
+    /// <summary>
+    /// Spec 908 WSB1 (PR #29 L17): where overlapping animated requests end in one finish (WinUI, W20), nothing is left
+    /// expected after it, so the next request's finish elsewhere settles it at once (B88/B99). The control is Apple and
+    /// Android's model, a finish per request: there the same single finish leaves one expected, and the next request's
+    /// finish elsewhere is taken for that late finish and absorbed.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task OverlappingRequests_ExpectTheFinishesThePlatformGives(bool accumulate)
+    {
+        ScrollBridge.FinishesAccumulate = accumulate;
+        try
+        {
+            var (_, scroll, _) = Mount();
+            _ = Request(scroll, 300);
+            var later = Request(scroll, 900);
+            Assert.Equal(accumulate ? 2 : 1, Bridge(scroll).ExpectedFinishes);
+
+            Finish(scroll, 900); // the one finish WinUI gives for the whole overlap
+            Assert.True(await Completed(later));
+            Assert.Equal(accumulate ? 1 : 0, Bridge(scroll).ExpectedFinishes);
+
+            var next = Request(scroll, 200);
+            Finish(scroll, 50); // this scroll ends short (a drag stopped it)
+            if (accumulate) Assert.False(next.IsCompleted); // taken for the overlap's second finish
+            else Assert.False(await Completed(next)); // settled at once: it ended elsewhere
+        }
+        finally
+        {
+            ScrollBridge.ResetFinishesAccumulateForTests();
+        }
+    }
+
     [Fact]
     public async Task AnEarlierAnimationEndedInsideTheDispatch_DoesntSettleTheNewRequest()
     {

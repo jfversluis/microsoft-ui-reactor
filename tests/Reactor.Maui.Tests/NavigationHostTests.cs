@@ -515,6 +515,43 @@ public class NavigationHostTests
     }
 
     [Fact]
+    public void AnUnloadWaitThatTimedOut_IsOver_SoTheNextRefusedBackWaitsAgain()
+    {
+        // PR #29 L3: the timeout pushed the page back but left the wait set, so the next refused back of the same page
+        // found it "timed out" already and pushed at once, into the disconnect WN2 exists to avoid.
+        var h = new Harness();
+        var navigator = h.Page.Navigator;
+        var clock = 0L;
+        var loaded = new HashSet<Page>();
+        navigator.WaitsForPoppedPageUnload = true;
+        navigator.Now = () => clock;
+        navigator.IsStillLoaded = loaded.Contains;
+        navigator.WhenUnloaded = (_, _) => { }; // the unload never comes
+        h.Nav.Navigate("detail");
+        h.Settle();
+        var detail = h.Stack[1];
+        loaded.Add(detail);
+        h.Log.RefuseFrom.Add("detail");
+
+        h.UserBack();
+        Assert.Equal("home", h.Titles);
+        Assert.Same(detail, navigator.AwaitingUnload);
+
+        clock += 3001; // past the platform bound
+        for (var i = 0; i < 100 && h.Titles != "home,detail"; i++)
+        {
+            Thread.Sleep(20);
+            h.Settle();
+        }
+        Assert.Equal("home,detail", h.Titles); // the bound pushed it back
+        Assert.Null(navigator.AwaitingUnload);
+
+        h.UserBack(); // refused again while the page is still loaded
+        Assert.Equal("home", h.Titles); // waits for this unload, as the first time did
+        Assert.Same(detail, navigator.AwaitingUnload);
+    }
+
+    [Fact]
     public void TheBackKey_RunsTheGuardOnce_AndIsConsumed_UnlessAtTheRoot()
     {
         var h = new Harness();

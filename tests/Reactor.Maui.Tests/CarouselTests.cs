@@ -1474,6 +1474,27 @@ public class CarouselFallbackLoadTests
         host.Scheduler.Drain();
         Assert.Equal(["3"], log);
     }
+
+    [Fact]
+    public void WCar2_AfterAnUnload_TheNextLoadsResetIsNotReportedEither()
+    {
+        // PR #29 L1: a list unloaded and loaded again (or given a new handler) is reset by MAUI again.
+        var log = new List<string>();
+        var host = new TestHost(MauiHandlers.CreateRegistry()).Render(
+            CarouselView(["a", "b", "c", "d", "e"], k => k, k => Label(k), 2, p => log.Add($"{p}")));
+        var view = host.View<ReactorCarouselView>();
+        view.SettleFallback();
+        host.Scheduler.Drain();
+
+        view.UnsettleFallback(); // unloaded
+        view.Position = 0; // the reset of the next load
+        host.Scheduler.Drain();
+        Assert.Empty(log);
+        view.SettleFallback();
+        host.Scheduler.Drain();
+        Assert.Equal(2, view.Position);
+        Assert.Empty(log);
+    }
 }
 
 /// <summary>Spec 904 §5.5: the indicator's controlled position is clamped to its count.</summary>
