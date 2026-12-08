@@ -167,6 +167,10 @@ public static partial class Fixtures
         public int MostAtOnce { get; private set; }
         public List<string> Violations { get; } = [];
 
+        /// <summary>Samples taken, and the readbacks that threw (a sample that throws is skipped, never the sampler).</summary>
+        public int Samples { get; private set; }
+        public List<string> Errors { get; } = [];
+
         public DialogSampler(FixtureContext c, Func<string?>? violation = null)
         {
             _ = Run();
@@ -174,14 +178,28 @@ public static partial class Fixtures
             {
                 while (_running)
                 {
-                    MostAtOnce = Math.Max(MostAtOnce, NativeDialogs.Count(c.Window));
-                    if (violation?.Invoke() is { } v) Violations.Add(v);
+                    // A readback that throws mid-transition (WinUI's open-popup query) once ended the whole fire-and-forget
+                    // loop, leaving MostAtOnce at 0 while the dialog was answered on screen: it is recorded, and sampling goes on.
+                    try
+                    {
+                        MostAtOnce = Math.Max(MostAtOnce, NativeDialogs.Count(c.Window));
+                        if (violation?.Invoke() is { } v) Violations.Add(v);
+                        Samples++;
+                    }
+                    catch (Exception ex)
+                    {
+                        if (Errors.Count < 5) Errors.Add($"{ex.GetType().Name}: {ex.Message}");
+                    }
                     await Task.Delay(8);
                 }
             }
         }
 
-        public void Stop() => _running = false;
+        public void Stop()
+        {
+            _running = false;
+            if (Errors.Count > 0) Console.WriteLine($"#   the dialog sampler: {Samples} samples, readbacks that threw: {string.Join(" | ", Errors)}");
+        }
     }
 
     /// <summary>MAUI's platform, recording what each presentation found (device tests check the barrier).</summary>
@@ -536,7 +554,7 @@ public static partial class Fixtures
         Check(onWorker, "the request was made off the UI thread");
         Equal(true, await AnswerNatively(c, answer, "Yes", expect: "From a worker"), "the answer");
         sampler.Stop();
-        Equal(1, sampler.MostAtOnce, "native dialogs on screen at once");
+        Equal(1, sampler.MostAtOnce, $"native dialogs on screen at once ({sampler.Samples} samples, {sampler.Errors.Count} readbacks threw)");
     }
 
     private sealed record DialogStackProps(Action<RouteStack<string>, Dialogs> Report);
