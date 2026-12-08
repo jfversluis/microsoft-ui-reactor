@@ -618,4 +618,85 @@ public sealed class XamlHostTests : IDisposable
         Assert.False(MountRecords.IsRetiredForTests(stack));
         foreach (var label in labels) Assert.False(MountRecords.IsRetiredForTests(label));
     }
+
+    // ── PR #28 verification, round 2 ────────────────────────────────────────
+
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    [InlineData(false, true)]
+    public void N1_AMovedViewsNewDeclaration_HasTheLastWord_ItsSetAndOnMountRunAfterTheHandOver(bool newFirst, bool onMount)
+    {
+        var view = new MauiLabel();
+        Element Old() => XamlHost(view).Margin(7).Grid(2, 1);
+        Element New()
+        {
+            var declared = XamlHost(view).Margin(8);
+            return onMount ? declared.OnMount(v => v.Margin = new Thickness(23))
+                : declared.Set<XamlHostElement, View>(v => v.Margin = new Thickness(23));
+        }
+        Element Tree(bool moved) => newFirst
+            ? VStack(VStack(moved ? New() : null), VStack(moved ? null : Old()))
+            : VStack(VStack(moved ? null : Old()), VStack(moved ? New() : null));
+        var host = Host().Render(Tree(false));
+        Assert.Equal(new Thickness(7), view.Margin);
+
+        host.Render(Tree(true));
+        // Modifiers, then .Set / .OnMount: the declaration's configuration keeps the last word after a move too.
+        Assert.Equal(new Thickness(23), view.Margin);
+        // The hand-over still ran (the positive control): the old grid cell, which the new declaration drops, is gone.
+        Assert.False(view.IsSet(Microsoft.Maui.Controls.Grid.RowProperty));
+    }
+
+    [Fact]
+    public void N2_LeavingTakesBackSemanticsStyleClassAndToolTip_OnlyWhileTheyHoldReactorsValues()
+    {
+        Element Declared(View view) => XamlHost(view).Semantics("desc", "hint", SemanticHeadingLevel.Level1).StyleClass("reactor").ToolTip("tip");
+        var appWrote = new MauiLabel();
+        var untouched = new MauiLabel();
+        var host = Host().Render(VStack(Declared(appWrote), Declared(untouched)));
+        Assert.Equal("desc", SemanticProperties.GetDescription(untouched)); // the positive controls: Reactor wrote them
+        Assert.Equal("tip", ToolTipProperties.GetText(untouched));
+        Assert.Equal(["reactor"], untouched.StyleClass);
+
+        SemanticProperties.SetDescription(appWrote, "app desc");
+        SemanticProperties.SetHint(appWrote, "app hint");
+        SemanticProperties.SetHeadingLevel(appWrote, SemanticHeadingLevel.Level2);
+        appWrote.StyleClass = ["app"];
+        ToolTipProperties.SetText(appWrote, "app tip");
+        host.Render(VStack());
+
+        Assert.Equal("app desc", SemanticProperties.GetDescription(appWrote));
+        Assert.Equal("app hint", SemanticProperties.GetHint(appWrote));
+        Assert.Equal(SemanticHeadingLevel.Level2, SemanticProperties.GetHeadingLevel(appWrote));
+        Assert.Equal(["app"], appWrote.StyleClass);
+        Assert.Equal("app tip", ToolTipProperties.GetText(appWrote));
+        // What still held Reactor's values is taken back.
+        Assert.Null(SemanticProperties.GetDescription(untouched));
+        Assert.Null(SemanticProperties.GetHint(untouched));
+        Assert.Equal(SemanticHeadingLevel.None, SemanticProperties.GetHeadingLevel(untouched));
+        Assert.Empty(untouched.StyleClass ?? []);
+        Assert.Null(ToolTipProperties.GetText(untouched));
+    }
+
+    [Fact]
+    public void N4_ADeferredCellRootsFailure_GoesToTheBoundaryAboveItsCollection()
+    {
+        var host = Host();
+        Element Tree(bool label) => VStack(ErrorBoundary(
+            CollectionView(new[] { "a" }, k => k, k => label
+                ? Label(k).OnUnmount(_ => throw new InvalidOperationException("cell unmount failed"))
+                : Button(k, () => { })),
+            e => Label("fallback: " + e.Message)));
+        host.Render(Tree(true));
+        var view = (CollectionView)Stack(host)[0];
+        Cells.Realize(view, 0);
+
+        // The new template re-renders the kept cell inside this render: the cell root's pass end waits for the outer one.
+        host.Render(Tree(false));
+        host.Scheduler.Drain();
+        Assert.Equal("fallback: cell unmount failed", ((MauiLabel)Stack(host)[0]).Text);
+    }
 }
+

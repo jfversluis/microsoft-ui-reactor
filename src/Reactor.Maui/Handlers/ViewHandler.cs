@@ -149,6 +149,10 @@ internal static class ViewApplier
         var n = next ?? ViewModifiers.Empty;
         if (mounting) context.Node.ModifiersApplied = true;
         ApplyModifiers(context.Node, view, previous ?? ViewModifiers.Empty, n, mounting);
+        // PR #28 V2/N1: a view another node applied its modifiers to (a move, in either order) loses what only that node
+        // declared, here, before this declaration's configuration and mount hook, which keep the last word.
+        if (mounting && MountRecords.Previous(view, context.Node) is { ModifiersApplied: true } owner)
+            TakeBack(context.Node, view, (owner.Applied as ViewElement)?.Modifiers ?? ViewModifiers.Empty, n);
         n.Configure?.Invoke(view);
         // Spec 907 OM1: once per native, after the modifiers (Configure included) and before a descriptor wires events.
         if (mounting) n.OnMount?.Invoke(view);
@@ -175,6 +179,9 @@ internal static class ViewApplier
         var n = node.ModifiersApplied ? (node.Applied as ViewElement)?.Modifiers ?? ViewModifiers.Empty : ViewModifiers.Empty;
         TakeBack(node, view, p, n);
     }
+
+    /// <summary>Whether a take-back may clear a value: only while it still holds what Reactor wrote (PR #28 V4, N2).</summary>
+    private static bool MayTakeBack<T>(T current, T wrote) => !Props.TakingBack || EqualityComparer<T>.Default.Equals(current, wrote);
 
     private static void TakeBack(Node node, View view, ViewModifiers p, ViewModifiers n)
     {
@@ -232,15 +239,19 @@ internal static class ViewApplier
             Props.SetRef(view, VisualElement.ClipProperty, p.Clip, n.Clip);
             Props.Set(view, VisualElement.InputTransparentProperty, p.InputTransparent, n.InputTransparent);
             Props.SetRef(view, NavigableElement.StyleProperty, p.Style, n.Style);
-            if (!SameClasses(p.StyleClass, n.StyleClass)) view.StyleClass = n.StyleClass ?? [];
+            if (!SameClasses(p.StyleClass, n.StyleClass) && (n.StyleClass is not null || !Props.TakingBack || SameClasses(view.StyleClass?.ToArray(), p.StyleClass)))
+                view.StyleClass = n.StyleClass ?? [];
 
             var semanticsChanged = p.SemanticDescription != n.SemanticDescription || p.SemanticHint != n.SemanticHint
                 || p.SemanticHeadingLevel != n.SemanticHeadingLevel;
             var inclusionChanged = p.IsInAccessibleTree != n.IsInAccessibleTree || p.ExcludedWithChildren != n.ExcludedWithChildren;
             if (semanticsChanged || inclusionChanged) Inclusion.Prepare(view, p, n, mounting);
-            if (p.SemanticDescription != n.SemanticDescription) SemanticProperties.SetDescription(view, n.SemanticDescription);
-            if (p.SemanticHint != n.SemanticHint) SemanticProperties.SetHint(view, n.SemanticHint);
-            if (p.SemanticHeadingLevel != n.SemanticHeadingLevel)
+            if (p.SemanticDescription != n.SemanticDescription && (n.SemanticDescription is not null || MayTakeBack(SemanticProperties.GetDescription(view), p.SemanticDescription)))
+                SemanticProperties.SetDescription(view, n.SemanticDescription);
+            if (p.SemanticHint != n.SemanticHint && (n.SemanticHint is not null || MayTakeBack(SemanticProperties.GetHint(view), p.SemanticHint)))
+                SemanticProperties.SetHint(view, n.SemanticHint);
+            if (p.SemanticHeadingLevel != n.SemanticHeadingLevel
+                && (n.SemanticHeadingLevel is not null || MayTakeBack(SemanticProperties.GetHeadingLevel(view), p.SemanticHeadingLevel ?? SemanticHeadingLevel.None)))
             {
                 // Never cleared: with nothing else set, MAUI's Semantics would be null and the platform would keep the
                 // heading (spec 905 §4.4.2 AX2). None is what a fresh view reads.

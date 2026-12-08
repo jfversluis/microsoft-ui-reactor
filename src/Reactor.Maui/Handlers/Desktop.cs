@@ -39,7 +39,9 @@ internal static class Desktop
 
     private static void Update(Node node, IView view, ViewModifiers p, ViewModifiers n)
     {
-        if (p.ToolTip != n.ToolTip) WriteToolTip(view, n.ToolTip);
+        if (p.ToolTip != n.ToolTip
+            && (n.ToolTip is not null || !Props.TakingBack || view is not BindableObject bindable || ToolTipProperties.GetText(bindable) as string == p.ToolTip))
+            WriteToolTip(view, n.ToolTip);
 
         var state = StateOf(view);
         var wantsState = n.ContextFlyout is not null || n.DeclaresTabOrder;

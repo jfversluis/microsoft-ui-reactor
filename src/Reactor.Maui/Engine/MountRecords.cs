@@ -64,6 +64,17 @@ internal static class MountRecords
         (node.Root.RetiredThisPass ??= []).Add(node);
     }
 
+    /// <summary>
+    /// The node that placed <paramref name="native"/> before a mount claims it: its live owner, or a mount that ended
+    /// earlier in its root's pass. What <see cref="Claim"/> will return, asked before it (PR #28 N1: a handler applying
+    /// the new node's modifiers hands over from this one's before its configuration and mount hooks run).
+    /// </summary>
+    public static Node? Previous(object native, Node claimant)
+    {
+        var previous = Owner(native) ?? (s_retired.TryGetValue(native, out var retired) ? retired : null);
+        return ReferenceEquals(previous, claimant) ? null : previous;
+    }
+
     /// <summary>Whether a mount of <paramref name="native"/> that ended is still remembered (its root's pass hasn't ended); for tests.</summary>
     internal static bool IsRetiredForTests(object native) => s_retired.TryGetValue(native, out _);
 

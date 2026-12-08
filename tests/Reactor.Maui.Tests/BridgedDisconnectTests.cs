@@ -176,4 +176,44 @@ public class BridgedReleaseTests
         Assert.Equal(1, directHandler.Disconnects);
         Assert.Equal(1, ownedHandler.Disconnects);
     }
+
+    [Fact]
+    public void N3_AThrowingBridgedReleaseUnderADisconnectedPage_IsReportedAfterTheLaterReleases()
+    {
+        var log = new List<string>();
+        var registry = Microsoft.UI.Reactor.Maui.Direct.DirectHandlers.CreateRegistry();
+        registry.ReleaseNative = native =>
+        {
+            log.Add($"release {native.GetType().Name}");
+            if (native is Microsoft.UI.Reactor.Maui.Direct.DirectView) throw new InvalidOperationException("bridged release failed");
+            RemovedViews.Release(native);
+        };
+        var host = new TestHost(registry);
+        host.Root.UnhandledException += error =>
+        {
+            log.Add($"reported {error.Message}");
+            throw error; // a handler that rethrows
+        };
+        Element Stack(bool pushed) => NavigationStack(pushed
+            ? [Page("root", Label("root")), Page("pushed", VStack(Label("direct")))]
+            : [Page("root", Label("root"))]);
+        host.Render(Stack(true));
+        var pushed = (ContentPage)((NavigationPage)host.RootView!).Navigation.NavigationStack.Last();
+        Assert.Null(pushed.Handler); // the premise: the page has no handler (MAUI disconnected it), so its release is due now
+
+        try
+        {
+            host.Render(Stack(false));
+        }
+        catch (InvalidOperationException)
+        {
+        }
+        // The bridged direct content's release failed; the page's release, later in the same pass end, still ran before
+        // the failure was reported.
+        var failed = log.IndexOf("release DirectStackLayout");
+        var page = log.IndexOf($"release {pushed.GetType().Name}");
+        var reported = log.IndexOf("reported bridged release failed");
+        Assert.True(failed >= 0 && page > failed && reported > page, string.Join(" | ", log));
+    }
 }
+

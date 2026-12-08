@@ -522,8 +522,10 @@ public sealed partial class ReactorRoot
                     if (MountRecords.Claim(node) is { } previous)
                     {
                         MoveFrom(previous);
-                        // V2: what the previous owner applied and this declaration doesn't is taken back, in either order.
-                        if (previous.ModifiersApplied && node.Native is View moved) Maui.Handlers.ViewApplier.HandOver(previous, node, moved);
+                        // V2: a handler that applies modifiers handed over in its mount (ViewApplier.Apply, before the
+                        // declaration's configuration and hooks); for one that doesn't, what the previous owner applied
+                        // is taken back here.
+                        if (previous.ModifiersApplied && !node.ModifiersApplied && node.Native is View moved) Maui.Handlers.ViewApplier.HandOver(previous, node, moved);
                     }
                     if (node.Handler.Retaining is { } retaining && retaining.Retains(element))
                     {
@@ -1245,16 +1247,45 @@ public sealed partial class ReactorRoot
             return;
         }
         // PR #28 V5: a failing hook or release (and a handler that rethrows it) stops nothing: every root's pass end
-        // finishes, and the failures are reported after.
-        List<Exception>? errors = null;
-        EndPassNow(ref errors);
+        // finishes, and the failures are reported after, each through the root it happened in (N4: a child root's
+        // failure goes to its own handler, which routes it to the error boundary above its owner).
+        List<(ReactorRoot Root, List<Exception> Errors)>? failed = null;
+        List<Exception>? own = null;
+        EndPassNow(ref own);
+        if (own is not null) (failed ??= []).Add((this, own));
         // The roots whose pass end was asked for during the reconciliation that just ended.
         while (top._pendingPassEnds is { Count: > 0 } pending)
         {
             top._pendingPassEnds = null;
-            foreach (var root in pending) root.EndPassNow(ref errors);
+            foreach (var root in pending)
+            {
+                List<Exception>? theirs = null;
+                root.EndPassNow(ref theirs);
+                if (theirs is not null) (failed ??= []).Add((root, theirs));
+            }
         }
-        if (errors is not null) ReportPassEndErrors(errors);
+        if (failed is not null) ReportPassEndErrors(failed);
+    }
+
+    /// <summary>
+    /// Reports each root's pass-end failures through that root, once every pass end finished. A handler that throws (one
+    /// that rethrows) doesn't keep the other roots' reports from going out; the first such exception is thrown after.
+    /// </summary>
+    private static void ReportPassEndErrors(List<(ReactorRoot Root, List<Exception> Errors)> failed)
+    {
+        System.Runtime.ExceptionServices.ExceptionDispatchInfo? thrown = null;
+        foreach (var (root, errors) in failed)
+        {
+            try
+            {
+                root.ReportPassEndErrors(errors);
+            }
+            catch (Exception ex)
+            {
+                thrown ??= System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(ex);
+            }
+        }
+        thrown?.Throw();
     }
 
     private void EndPassNow(ref List<Exception>? errors)
@@ -1307,7 +1338,9 @@ public sealed partial class ReactorRoot
         foreach (var (node, page) in bridged)
         {
             if (node.Native is not { } native || !MountRecords.MayRelease(native, node)) continue;
-            if (page is null)
+            // A page MAUI already disconnected (no handler) releases now, collected with this pass end's failures (N3):
+            // AtPageDisconnect would run the release at once, reporting a failure in the middle of the pass end.
+            if (page is null || page.Handler is null)
             {
                 try
                 {
