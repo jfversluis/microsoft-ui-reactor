@@ -1003,6 +1003,7 @@ public sealed partial class ReactorRoot
         if (node.ThemeEnrolled)
         {
             node.Root.TopRoot._themed.Remove(node);
+            node.Root.TopRoot.CancelThemeAtLoad(node);
             node.ThemeEnrolled = false;
         }
         if (node.Kind == NodeKind.Host)
@@ -2036,15 +2037,13 @@ public sealed partial class ReactorRoot
         {
             // Liveness before each write: a node unmounted by an error boundary earlier in this pass is skipped.
             if (node.Unmounted || node.Exiting || node.Native is not { } native || node.ThemeGeneration >= target.Generation) continue;
-#if WINDOWS
             // WTh1: a native in a panel outside the live tree, whose themed values can give or take MAUI's wrapper, takes its
-            // patch when it loads (MAUI's wrapper setup throws there). Every other patch stays in this pass's frame.
-            if (ThemesWrapper(node) && DetachedPanel.Holds(native))
+            // patch when it loads (MAUI's Windows wrapper setup throws there). Every other patch stays in this pass's frame.
+            if (ThemesWrapper(node) && DetachedPanel.Port.Holds(native))
             {
                 DeferThemeToLoad(node, native);
                 continue;
             }
-#endif
             try
             {
                 PatchLook(node, native);
@@ -2058,25 +2057,29 @@ public sealed partial class ReactorRoot
         }
     }
 
-#if WINDOWS
-    private readonly HashSet<Node> _themeAtLoad = [];
+    private readonly Dictionary<Node, (object Native, IDisposable Wait)> _themeAtLoad = [];
 
     /// <summary>
-    /// WTh1: <paramref name="node"/>'s theme patch, once its native loads, against the theme then: skipped if the node
-    /// left or a later pass already patched it. One wait per node.
+    /// WTh1: <paramref name="node"/>'s theme patch, once its native loads, against the theme then, in a transaction whose
+    /// exit applies a theme change that arrived meanwhile (PR #29 M17); skipped if the node left or a later pass already
+    /// patched it. One wait per node, cancelled when the node unmounts or its native is replaced (PR #29 M2).
     /// </summary>
     private void DeferThemeToLoad(Node node, object native)
     {
-        if (!_themeAtLoad.Add(node)) return;
-        DetachedPanel.WhenLoaded(native, () =>
+        if (_themeAtLoad.TryGetValue(node, out var waiting))
         {
+            if (ReferenceEquals(waiting.Native, native)) return;
+            waiting.Wait.Dispose();
+        }
+        _themeAtLoad[node] = (native, DetachedPanel.Port.WhenLoaded(native, () =>
+        {
+            if (!_themeAtLoad.TryGetValue(node, out var current) || !ReferenceEquals(current.Native, native)) return;
             _themeAtLoad.Remove(node);
             if (node.Unmounted || node.Exiting || !ReferenceEquals(node.Native, native) || node.ThemeGeneration >= Theme.Read().Generation) return;
-            _transactionDepth++;
+            EnterTransaction();
             try
             {
                 PatchLook(node, native);
-                SettleInputs();
             }
             catch (Exception ex) when (!node.Root.Rethrown(ex))
             {
@@ -2084,9 +2087,15 @@ public sealed partial class ReactorRoot
             }
             finally
             {
-                _transactionDepth--;
+                ExitTransaction();
             }
-        });
+        }));
+    }
+
+    /// <summary>Cancels a node's wait for its native's load (WTh1), at its unmount.</summary>
+    private void CancelThemeAtLoad(Node node)
+    {
+        if (_themeAtLoad.Remove(node, out var waiting)) waiting.Wait.Dispose();
     }
 
     // Whether a theme change can change a property MAUI's Windows handlers decide their wrapper by (the background, the
@@ -2102,7 +2111,6 @@ public sealed partial class ReactorRoot
 
     /// <summary>Nodes whose theme patch waits for their native to load; for tests.</summary>
     internal int ThemeWaitingForLoad => _themeAtLoad.Count;
-#endif
 
     private void EnsureAccess()
     {

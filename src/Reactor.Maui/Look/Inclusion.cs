@@ -536,6 +536,8 @@ internal sealed class PlatformInclusionPort : IInclusionPort
     public void ApplyDeclared(object native, bool? inTree, bool? excluded)
     {
         if (native is not Microsoft.UI.Xaml.UIElement e) return;
+        // A value the element's own declaration sets is its own: an ancestor's lifted exclusion doesn't restore over it.
+        if (excluded == true || inTree is not null) s_hide.Claim(e);
         if (excluded == true || inTree == false)
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetAccessibilityView(e, Microsoft.UI.Xaml.Automation.Peers.AccessibilityView.Raw);
         else if (inTree == true)
@@ -544,63 +546,57 @@ internal sealed class PlatformInclusionPort : IInclusionPort
         else LiftSubtree(e);
     }
 
-    private sealed class ExcludedSubtree
+    private sealed class XamlTree : ISubtreeHost<Microsoft.UI.Xaml.UIElement>
     {
-        public EventHandler<object>? OnLayout;
-        public readonly List<(WeakReference<Microsoft.UI.Xaml.UIElement> Element, object Prior)> Hidden = [];
+        public IEnumerable<Microsoft.UI.Xaml.UIElement> Children(Microsoft.UI.Xaml.UIElement node)
+        {
+            var count = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetChildrenCount(node);
+            for (var i = 0; i < count; i++)
+                if (Microsoft.UI.Xaml.Media.VisualTreeHelper.GetChild(node, i) is Microsoft.UI.Xaml.UIElement child) yield return child;
+        }
+
+        public Microsoft.UI.Xaml.UIElement? Parent(Microsoft.UI.Xaml.UIElement node) =>
+            Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(node) as Microsoft.UI.Xaml.UIElement;
+
+        public bool IsHidden(Microsoft.UI.Xaml.UIElement node) =>
+            Microsoft.UI.Xaml.Automation.AutomationProperties.GetAccessibilityView(node) == Microsoft.UI.Xaml.Automation.Peers.AccessibilityView.Raw;
+
+        public object Local(Microsoft.UI.Xaml.UIElement node) =>
+            node.ReadLocalValue(ViewProperty) is var local && local == Microsoft.UI.Xaml.DependencyProperty.UnsetValue ? SubtreeHide<Microsoft.UI.Xaml.UIElement>.Unset : local;
+
+        public void Hide(Microsoft.UI.Xaml.UIElement node) =>
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetAccessibilityView(node, Microsoft.UI.Xaml.Automation.Peers.AccessibilityView.Raw);
+
+        public void Restore(Microsoft.UI.Xaml.UIElement node, object prior)
+        {
+            if (ReferenceEquals(prior, SubtreeHide<Microsoft.UI.Xaml.UIElement>.Unset)) node.ClearValue(ViewProperty);
+            else node.SetValue(ViewProperty, prior);
+        }
     }
 
-    private static readonly ConditionalWeakTable<Microsoft.UI.Xaml.UIElement, ExcludedSubtree> s_excluded = new();
+    private static readonly SubtreeHide<Microsoft.UI.Xaml.UIElement> s_hide = new(new XamlTree());
+    private static readonly ConditionalWeakTable<Microsoft.UI.Xaml.FrameworkElement, EventHandler<object>> s_rehide = new();
 
     private static void ExcludeSubtree(Microsoft.UI.Xaml.UIElement root)
     {
-        if (!s_excluded.TryGetValue(root, out var subtree))
+        if (!s_hide.Exclude(root) || root is not Microsoft.UI.Xaml.FrameworkElement fe) return;
+        // Descendants added later go Raw at the excluded element's next layout pass.
+        var weakRoot = new WeakReference<Microsoft.UI.Xaml.UIElement>(root);
+        EventHandler<object> onLayout = (_, _) =>
         {
-            subtree = new ExcludedSubtree();
-            s_excluded.AddOrUpdate(root, subtree);
-            if (root is Microsoft.UI.Xaml.FrameworkElement fe)
-            {
-                var weakRoot = new WeakReference<Microsoft.UI.Xaml.UIElement>(root);
-                subtree.OnLayout = (_, _) =>
-                {
-                    if (weakRoot.TryGetTarget(out var r) && s_excluded.TryGetValue(r, out var current) && ReferenceEquals(current, subtree))
-                        HideDescendants(r, subtree);
-                };
-                fe.LayoutUpdated += subtree.OnLayout;
-            }
-        }
-        HideDescendants(root, subtree);
-    }
-
-    private static void HideDescendants(Microsoft.UI.Xaml.UIElement root, ExcludedSubtree subtree)
-    {
-        var pending = new Stack<Microsoft.UI.Xaml.DependencyObject>();
-        for (var i = 0; i < Microsoft.UI.Xaml.Media.VisualTreeHelper.GetChildrenCount(root); i++) pending.Push(Microsoft.UI.Xaml.Media.VisualTreeHelper.GetChild(root, i));
-        while (pending.Count > 0)
-        {
-            var node = pending.Pop();
-            if (node is Microsoft.UI.Xaml.UIElement d
-                && Microsoft.UI.Xaml.Automation.AutomationProperties.GetAccessibilityView(d) != Microsoft.UI.Xaml.Automation.Peers.AccessibilityView.Raw)
-            {
-                subtree.Hidden.Add((new WeakReference<Microsoft.UI.Xaml.UIElement>(d), d.ReadLocalValue(ViewProperty)));
-                Microsoft.UI.Xaml.Automation.AutomationProperties.SetAccessibilityView(d, Microsoft.UI.Xaml.Automation.Peers.AccessibilityView.Raw);
-            }
-            for (var i = 0; i < Microsoft.UI.Xaml.Media.VisualTreeHelper.GetChildrenCount(node); i++) pending.Push(Microsoft.UI.Xaml.Media.VisualTreeHelper.GetChild(node, i));
-        }
+            if (weakRoot.TryGetTarget(out var r)) s_hide.Rehide(r);
+        };
+        s_rehide.AddOrUpdate(fe, onLayout);
+        fe.LayoutUpdated += onLayout;
     }
 
     private static void LiftSubtree(Microsoft.UI.Xaml.UIElement root)
     {
-        if (!s_excluded.TryGetValue(root, out var subtree)) return;
-        s_excluded.Remove(root);
-        if (subtree.OnLayout is { } onLayout && root is Microsoft.UI.Xaml.FrameworkElement fe) fe.LayoutUpdated -= onLayout;
-        foreach (var (weak, prior) in subtree.Hidden)
+        if (!s_hide.Lift(root)) return;
+        if (root is Microsoft.UI.Xaml.FrameworkElement fe && s_rehide.TryGetValue(fe, out var onLayout))
         {
-            // Only a Raw still Reactor's: a later local write (the descendant's own declaration) is kept.
-            if (!weak.TryGetTarget(out var d)
-                || Microsoft.UI.Xaml.Automation.AutomationProperties.GetAccessibilityView(d) != Microsoft.UI.Xaml.Automation.Peers.AccessibilityView.Raw) continue;
-            if (prior == Microsoft.UI.Xaml.DependencyProperty.UnsetValue) d.ClearValue(ViewProperty);
-            else d.SetValue(ViewProperty, prior);
+            fe.LayoutUpdated -= onLayout;
+            s_rehide.Remove(fe);
         }
     }
 
@@ -611,8 +607,8 @@ internal sealed class PlatformInclusionPort : IInclusionPort
     // Raw at the next layout pass, until the ghost unloads.
     public void Isolate(object native)
     {
-        if (native is not Microsoft.UI.Xaml.DependencyObject root) return;
-        HideAll(root);
+        if (native is not Microsoft.UI.Xaml.UIElement root) return;
+        s_hide.HideAll(root);
         if (root is not Microsoft.UI.Xaml.FrameworkElement fe || s_isolated.TryGetValue(fe, out _)) return;
         s_isolated.AddOrUpdate(fe, new object());
         var weak = new WeakReference<Microsoft.UI.Xaml.FrameworkElement>(fe);
@@ -620,7 +616,7 @@ internal sealed class PlatformInclusionPort : IInclusionPort
         Microsoft.UI.Xaml.RoutedEventHandler? onUnloaded = null;
         onLayout = (_, _) =>
         {
-            if (weak.TryGetTarget(out var r)) HideAll(r);
+            if (weak.TryGetTarget(out var r)) s_hide.HideAll(r);
         };
         onUnloaded = (sender, _) =>
         {
@@ -631,21 +627,6 @@ internal sealed class PlatformInclusionPort : IInclusionPort
         };
         fe.LayoutUpdated += onLayout;
         fe.Unloaded += onUnloaded;
-    }
-
-    private static void HideAll(Microsoft.UI.Xaml.DependencyObject root)
-    {
-        var pending = new Stack<Microsoft.UI.Xaml.DependencyObject>();
-        pending.Push(root);
-        while (pending.Count > 0)
-        {
-            var node = pending.Pop();
-            if (node is Microsoft.UI.Xaml.UIElement e
-                && Microsoft.UI.Xaml.Automation.AutomationProperties.GetAccessibilityView(e) != Microsoft.UI.Xaml.Automation.Peers.AccessibilityView.Raw)
-                Microsoft.UI.Xaml.Automation.AutomationProperties.SetAccessibilityView(e, Microsoft.UI.Xaml.Automation.Peers.AccessibilityView.Raw);
-            var count = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetChildrenCount(node);
-            for (var i = 0; i < count; i++) pending.Push(Microsoft.UI.Xaml.Media.VisualTreeHelper.GetChild(node, i));
-        }
     }
 #else
     public InclusionFlags Read(object native) => default;
