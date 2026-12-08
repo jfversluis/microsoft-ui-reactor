@@ -696,6 +696,9 @@ public static partial class Fixtures
                 var root = await Loaded<IView>(c, "root");
                 await c.WaitFor(() => ((IList<IView>)root)[1].Handler?.PlatformView is not null, "the subject's platform view");
                 await c.Settle(250);
+                // The walk's positive control: the plain anchor is exposed in every state, so a reading taken before the
+                // platform's accessibility tree caught up (once on Windows: a fresh mount read "exposed []") isn't used.
+                await c.WaitFor(() => A11yPlatform.Exposed(root).Any(n => n.Contains("anchor", StringComparison.Ordinal)), "the anchor exposed (the walk's positive control)", 3000);
                 // Inclusion_Readback_Interaction: the readback runs with every 4e-1 recognizer really on the subject.
                 var recognizers = (((IList<IView>)root)[1] as View)?.GestureRecognizers.Count ?? 0;
                 if (subject && A11yWithInteraction && recognizers < 5) mismatches.Add($"the subject carries {recognizers} recognizers, not the five 4e-1 ones");
