@@ -35,6 +35,7 @@ public static partial class Fixtures
         new("Characterize_Win_W41_ThemedContainer", WinThemedContainer, 120, OnDemand: true),
         new("Characterize_Win_W42_RtlCoordinates", WinRtlCoordinates, 120, OnDemand: true),
         new("Characterize_Win_W43_RetentionAfterInput", WinRetentionAfterInput, 300, OnDemand: true),
+        new("Characterize_Win_W44_RetentionAfterLists", WinRetentionAfterLists, 300, OnDemand: true),
     ];
 
     private sealed record WinGroup(string Name, string[] Items);
@@ -57,6 +58,7 @@ public static partial class Fixtures
     private static Task WinThemedContainer(FixtureContext c) => WinOnly();
     private static Task WinRtlCoordinates(FixtureContext c) => WinOnly();
     private static Task WinRetentionAfterInput(FixtureContext c) => WinOnly();
+    private static Task WinRetentionAfterLists(FixtureContext c) => WinOnly();
 #else
     private static string WinTexts(object? platform) => platform is W.DependencyObject root
         ? string.Join(",", WinUITree.Walk(root).OfType<WC.TextBlock>().Select(t => t.Text).Where(t => t.Length > 0).Take(30))
@@ -1026,6 +1028,27 @@ public static partial class Fixtures
         await WinInput.Click(content, new Point(content.ActualWidth - 5, content.ActualHeight - 5));
         await c.Settle(300);
         WNote("W43.4", $"[{name}] after a click on the content's empty corner: {await WinHeldReport(() => WinReactorHeld(c, create()))}");
+        Check(true, "logged");
+    }
+
+    private static async Task WinRetentionAfterLists(FixtureContext c)
+    {
+        var (name, create) = Renderers.First();
+        WNote("W44.1", $"[{name}] nothing before: {await WinHeldReport(() => WinReactorHeld(c, create()))}");
+        // A plain MAUI CollectionView shown, then replaced (the bisection's common factor: an items view before).
+        var plainList = new MauiCollectionView { ItemsSource = new[] { "a", "b", "c" } };
+        c.ShowNative(new VerticalStackLayout { Padding = new Thickness(30), Children = { plainList } });
+        await c.WaitFor(() => plainList.Handler?.PlatformView is W.FrameworkElement { ActualHeight: > 0 }, "the plain list");
+        await c.Settle(500);
+        WNote("W44.2", $"[{name}] after a plain MAUI CollectionView: {await WinHeldReport(() => WinReactorHeld(c, create()))}");
+        WNote("W44.3", $"[{name}] the same, once more: {await WinHeldReport(() => WinReactorHeld(c, create()))}");
+        // A Reactor CollectionView shown and unmounted.
+        c.Show(VStack(CollectionView(new[] { "x", "y", "z" }, s => s, s => Label(s).Height(40)).Height(200).AutomationId("held-list")).Padding(30), create());
+        await Loaded<IView>(c, "held-list");
+        await c.Settle(500);
+        c.Unmount();
+        await c.Settle(300);
+        WNote("W44.4", $"[{name}] after a Reactor CollectionView: {await WinHeldReport(() => WinReactorHeld(c, create()))}");
         Check(true, "logged");
     }
 #endif
