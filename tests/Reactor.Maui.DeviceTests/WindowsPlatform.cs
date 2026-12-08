@@ -307,6 +307,34 @@ internal static partial class WinNative
     [System.Runtime.InteropServices.DllImport("user32.dll")]
     internal static extern uint GetDpiForWindow(nint hwnd);
 
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern nint WindowFromPoint(POINT point);
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern nint GetAncestor(nint hwnd, uint flags);
+
+    /// <summary>
+    /// Whether the screen shows the element's whole box: its four corners (inset 2 px) are on the screen and the
+    /// app's window is the one there (a window taller than the runner's screen lays rows out below its bottom, and the
+    /// runner's console can cover the window's lower part).
+    /// </summary>
+    internal static bool ShowsWhole(Microsoft.UI.Xaml.FrameworkElement element)
+    {
+        if (element.XamlRoot is not { } root) return false;
+        var hwnd = WinInput.WindowOf(element);
+        var scale = root.RasterizationScale;
+        var b = WinUITree.Bounds(element);
+        if (b.Width <= 4 || b.Height <= 4) return false;
+        foreach (var (x, y) in new[] { (b.Left + 2, b.Top + 2), (b.Right - 2, b.Top + 2), (b.Left + 2, b.Bottom - 2), (b.Right - 2, b.Bottom - 2) })
+        {
+            var p = new POINT { X = (int)Math.Round(x * scale), Y = (int)Math.Round(y * scale) };
+            ClientToScreen(hwnd, ref p);
+            if (p.X < 0 || p.Y < 0 || p.X >= GetSystemMetrics(0) || p.Y >= GetSystemMetrics(1)) return false;
+            if (GetAncestor(WindowFromPoint(p), 2) != hwnd) return false;
+        }
+        return true;
+    }
+
     [System.Runtime.InteropServices.DllImport("user32.dll", SetLastError = true)]
     internal static extern nint OpenInputDesktop(uint flags, bool inherit, uint access);
 

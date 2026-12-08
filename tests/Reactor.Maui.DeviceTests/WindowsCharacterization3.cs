@@ -33,6 +33,7 @@ public static partial class Fixtures
         new("Characterize_Win_W39_ProgressBarHeight", WinProgressBarHeight, 120, OnDemand: true),
         new("Characterize_Win_W40_Retention", WinRetention, 300, OnDemand: true),
         new("Characterize_Win_W41_ThemedContainer", WinThemedContainer, 120, OnDemand: true),
+        new("Characterize_Win_W42_RtlCoordinates", WinRtlCoordinates, 120, OnDemand: true),
     ];
 
     private sealed record WinGroup(string Name, string[] Items);
@@ -53,6 +54,7 @@ public static partial class Fixtures
     private static Task WinProgressBarHeight(FixtureContext c) => WinOnly();
     private static Task WinRetention(FixtureContext c) => WinOnly();
     private static Task WinThemedContainer(FixtureContext c) => WinOnly();
+    private static Task WinRtlCoordinates(FixtureContext c) => WinOnly();
 #else
     private static string WinTexts(object? platform) => platform is W.DependencyObject root
         ? string.Join(",", WinUITree.Walk(root).OfType<WC.TextBlock>().Select(t => t.Text).Where(t => t.Length > 0).Take(30))
@@ -899,6 +901,67 @@ public static partial class Fixtures
             c.Unmount();
             await c.Settle(300);
         }
+    }
+    // W42: where XAML's coordinates put an element under a right-to-left Shell, against where the screen shows its ink:
+    // TransformToVisual(null) and TransformToVisual(the window's content), the content's direction, and the ink's columns
+    // across the whole window at the label's row.
+    private static async Task WinRtlCoordinates(FixtureContext c)
+    {
+        foreach (var rtl in new[] { false, true })
+        {
+            var shell = Shell(null, null, TabBar(
+                ShellTab("a", "Alpha", Page("Alpha", VStack(Label("alpha text").FontSize(20).TextColor(Colors.Black).BackgroundColor(Colors.White).Width(300)
+                    .HorizontalOptions(LayoutOptions.Start).AutomationId("w42")).Padding(20)))));
+            c.Show(rtl ? shell.FlowDirection(FlowDirection.RightToLeft) : shell);
+            var label = await Loaded<IView>(c, "w42");
+            await c.Settle(800);
+            var native = (W.FrameworkElement)label.Handler!.PlatformView!;
+            var outer = (label.Handler as IViewHandler)?.ContainerView as W.FrameworkElement ?? native;
+            var content = (W.FrameworkElement)native.XamlRoot!.Content;
+            static string Box(global::Windows.Foundation.Rect r) => $"{r.X:0}..{r.X + r.Width:0} x {r.Y:0}..{r.Y + r.Height:0}";
+            var toNull = WinUITree.Bounds(outer);
+            var toContent = WinUITree.Bounds(outer, content);
+            var raw = outer.TransformToVisual(null).TransformPoint(default);
+            var chain = new List<string>();
+            for (W.DependencyObject? node = outer; node is not null; node = W.Media.VisualTreeHelper.GetParent(node))
+                if (node is W.FrameworkElement fe && fe.FlowDirection == W.FlowDirection.RightToLeft && (W.Media.VisualTreeHelper.GetParent(node) is not W.FrameworkElement p || p.FlowDirection != W.FlowDirection.RightToLeft))
+                    chain.Add(fe.GetType().Name);
+            // The ink across the window's width at the label's vertical centre (physical, from the screen).
+            var hwnd = WinInput.WindowOf(native);
+            var scale = native.XamlRoot.RasterizationScale;
+            var y = toNull.Y + toNull.Height / 2;
+            var origin = new WinNative.POINT { X = 0, Y = (int)Math.Round(y * scale) };
+            WinNative.ClientToScreen(hwnd, ref origin);
+            var width = (int)Math.Round(content.ActualWidth * scale);
+            var px = WinNative.CaptureScreen(origin.X, origin.Y, width, 1);
+            var dark = Enumerable.Range(0, width).Where(i => px[i * 4] + px[i * 4 + 1] + px[i * 4 + 2] < 200).ToList();
+            var ink = dark.Count == 0 ? "none" : $"{dark.Min() / scale:0}..{dark.Max() / scale:0}";
+            WNote("W42.1", $"[{(rtl ? "RTL" : "LTR")}] content {content.GetType().Name} {content.FlowDirection} width {content.ActualWidth:0}; RTL roots [{string.Join(", ", chain)}]; " +
+                $"outer {outer.GetType().Name}: to null {Box(toNull)} (origin {raw.X:0},{raw.Y:0}), to content {Box(toContent)}; text block {Box(WinUITree.Bounds(native))}; ink on screen {ink}");
+            c.Unmount();
+            await c.Settle(300);
+        }
+        // W42.2: plain MAUI's TranslationX under an explicit RTL layout: which way the presented box moves.
+        foreach (var rtl in new[] { false, true })
+        {
+            var box = new BoxView { Color = Colors.Red, WidthRequest = 80, HeightRequest = 40, HorizontalOptions = LayoutOptions.Start };
+            var stack = new VerticalStackLayout { Padding = new Thickness(20), Children = { box }, FlowDirection = rtl ? FlowDirection.RightToLeft : FlowDirection.LeftToRight };
+            c.ShowNative(stack);
+            await c.WaitFor(() => box.Handler?.PlatformView is W.FrameworkElement { ActualWidth: > 0 }, "the plain box");
+            await c.Settle(300);
+            var native = (W.FrameworkElement)box.Handler!.PlatformView!;
+            var before = WinUITree.Bounds(native);
+            box.TranslationX = 30;
+            await c.Settle(300);
+            var after = WinUITree.Bounds(native);
+            box.Rotation = 30;
+            await c.Settle(300);
+            var transform = native.TransformToVisual(null);
+            var corner = transform.TransformPoint(new global::Windows.Foundation.Point(native.ActualWidth, 0));
+            WNote("W42.2", $"plain MAUI [{(rtl ? "RTL" : "LTR")}]: TranslationX 30 moves the presented centre {after.X + after.Width / 2 - (before.X + before.Width / 2):0.#}; " +
+                $"render transform {native.RenderTransform?.GetType().Name}; with Rotation 30 the local top-right corner presents at {corner.X:0},{corner.Y:0}");
+        }
+        Check(true, "logged");
     }
 #endif
 }

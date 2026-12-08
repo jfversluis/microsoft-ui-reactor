@@ -364,7 +364,7 @@ public static partial class Fixtures
         if (view.Handler?.PlatformView is not Microsoft.UI.Xaml.FrameworkElement { IsLoaded: true, XamlRoot: { } root } native
             || native.Visibility != Microsoft.UI.Xaml.Visibility.Visible) return false;
         var b = WinUITree.Bounds(native);
-        return b.Width > 0 && b.Left >= 0 && b.Top >= 0 && b.Right <= root.Size.Width && b.Bottom <= root.Size.Height;
+        return b.Width > 0 && b.Left >= 0 && b.Top >= 0 && b.Right <= root.Size.Width && b.Bottom <= root.Size.Height && WinNative.ShowsWhole(native);
 #else
         return true;
 #endif

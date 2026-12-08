@@ -125,7 +125,14 @@ public static class Platform
     /// <summary>The native view's frame in window coordinates, in device-independent units.</summary>
     public static Rect WindowFrame(IView view)
     {
-        switch (View(view))
+#if WINDOWS
+        // The view's box: MAUI wraps a view with a background (a label's included) in a WrapperView, which is arranged at
+        // the view's frame; the text block inside sits at its flow's start, so under RTL its own bounds are elsewhere.
+        var subject = view.Handler is IViewHandler handler ? handler.ContainerView ?? handler.PlatformView : null;
+#else
+        var subject = View(view);
+#endif
+        switch (subject)
         {
 #if IOS || MACCATALYST
             case UIKit.UIView native:
