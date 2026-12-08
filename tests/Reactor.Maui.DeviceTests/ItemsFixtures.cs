@@ -520,7 +520,17 @@ public static partial class Fixtures
         await c.WaitFor(() => Math.Abs(ItemsPlatform.ContentOffsetX(view)) < 1, "it to close");
         await OpenSwipe(view, OpenSwipeItem.LeftItems);
         await c.WaitFor(() => ItemsPlatform.ContentOffsetX(view) > 20, "the left items to open");
-        Note($"right open offset {open:0.#}, left open offset {ItemsPlatform.ContentOffsetX(view):0.#}");
+        // At rest again before the close: WinUI's swipe ignores a close while its reveal still settles from the touch
+        // (once on CI the left side stayed open).
+        var left = ItemsPlatform.ContentOffsetX(view);
+        for (var i = 0; i < 20; i++)
+        {
+            await c.Settle(100);
+            var now = ItemsPlatform.ContentOffsetX(view);
+            if (Math.Abs(now - left) < 0.5) break;
+            left = now;
+        }
+        Note($"right open offset {open:0.#}, left open offset {left:0.#}");
         view.Close(animated: false);
         await c.WaitFor(() => Math.Abs(ItemsPlatform.ContentOffsetX(view)) < 1, "it to close again");
     }
