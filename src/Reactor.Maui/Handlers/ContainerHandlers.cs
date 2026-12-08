@@ -171,7 +171,12 @@ internal sealed class SwipeViewHandler : ViewHandler<SwipeViewElement, ReactorSw
     /// </summary>
     internal static bool ShowsContentItems
     {
-        get => t_contentItemsOverride ?? !OperatingSystem.IsWindows();
+        get => t_contentItemsOverride ??
+#if WINDOWS
+            false;
+#else
+            true;
+#endif
         set => t_contentItemsOverride = value;
     }
 

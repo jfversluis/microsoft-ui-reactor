@@ -27,7 +27,12 @@ internal sealed class RadioButtonHandler : ViewHandler<RadioButtonElement, React
     /// <summary>Whether the platform's radio button style has a minimum width (WinUI's 120, WRB1); tests set it.</summary>
     internal static bool StyleHasMinimumWidth
     {
-        get => t_styleMinimumOverride ?? OperatingSystem.IsWindows();
+        get => t_styleMinimumOverride ??
+#if WINDOWS
+            true;
+#else
+            false;
+#endif
         set => t_styleMinimumOverride = value;
     }
 
