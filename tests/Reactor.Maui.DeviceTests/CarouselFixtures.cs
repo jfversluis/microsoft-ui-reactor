@@ -78,7 +78,16 @@ public static partial class Fixtures
         await c.WaitFor(() => state.Reports.Count >= 1, "MAUI's change to be reported");
         await c.Settle(500);
         Equal("2", string.Join(",", state.Reports), "MAUI's change reported once");
-        await c.WaitFor(() => CarouselPlatform.Centered(view) == "p2 *", "the accepted change shown and declared");
+        try
+        {
+            await c.WaitFor(() => CarouselPlatform.Centered(view) == "p2 *", "the accepted change shown and declared");
+        }
+        catch (CheckFailedException)
+        {
+            Note($"accepted: centered '{CarouselPlatform.Centered(view)}', MAUI Position {view.Position}, reports [{string.Join(",", state.Reports)}], " +
+                $"{CarouselPlatform.State(view)}; {CarouselPlatform.Describe(view)}");
+            throw;
+        }
         state.Accept = false;
         view.Position = 4;
         await c.WaitFor(() => state.Reports.Count >= 2, "the refused change to be reported");
