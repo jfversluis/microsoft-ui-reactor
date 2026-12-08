@@ -92,6 +92,25 @@ if ($LaunchOnly) {
 }
 
 New-Item -ItemType Directory -Force $out | Out-Null
+# As SYSTEM (session 0, a Dev Box task), nothing privileged lives in the repository: $out inherits what its parents grant
+# and may carry an older run's grant (PR #29 R1). The run's state and outputs go to a SYSTEM-owned folder with an
+# explicit ACL, checked before every write; only the finished report is copied out to $out for the workflow.
+$system = (Get-Process -Id $PID).SessionId -eq 0
+. (Join-Path $here 'PrivateDir.ps1')
+if ($system) {
+    foreach ($folder in $out, (Split-Path $out)) {
+        if ((Get-Item -LiteralPath $folder -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "Refusing to run as SYSTEM: $folder is a link." }
+    }
+    $owner = Get-Process explorer -IncludeUserName -ErrorAction SilentlyContinue | Select-Object -First 1
+    if (-not $owner) { throw 'No user is logged on (no explorer.exe): a WinUI window has no desktop to run in. Sign in once (RDP) and run again.' }
+    $privRoot = Join-Path $env:ProgramData 'ReactorDeviceTests'
+    if (-not (Test-PrivateDirectory $privRoot)) { $null = New-PrivateDirectory $privRoot }
+    $priv = New-PrivateDirectory (Join-Path $privRoot "$ReportName-$(Get-Date -Format yyyyMMdd-HHmmss)-$PID")
+    Write-Host "SYSTEM mode: the run's state and outputs are in $priv"
+}
+else {
+    $priv = $out
+}
 if (-not $NoBuild) {
     & dotnet build (Join-Path $here 'Reactor.Maui.DeviceTests.csproj') -f $tfm -c $Configuration -nologo -v:m
     if ($LASTEXITCODE -ne 0) { throw "The build failed ($LASTEXITCODE)." }
@@ -99,31 +118,26 @@ if (-not $NoBuild) {
 $app = Find-App
 if (-not $app) { throw "No Reactor.Maui.DeviceTests.exe under bin\$Configuration\$tfm; build first." }
 
-$tap = Join-Path $out "$ReportName.tap"
+$tap = Join-Path $priv "$ReportName.tap"
 Remove-Item (Join-Path $out "$ReportName.*") -Force -ErrorAction SilentlyContinue
 
 # Launches the app once, from fixture $From on, and waits for it; returns its exit code ('timeout' or 'none').
 function Invoke-Segment([int]$From, [int]$Segment, [int]$Seconds) {
-    $system = (Get-Process -Id $PID).SessionId -eq 0
-    # As SYSTEM (session 0), the user's launch writes only to a drop folder of its own; this script's outputs (the TAP,
-    # the skips, the launch state) stay in a folder the user can't write, and the drop's files are copied in afterwards.
-    $dir = if ($system) { Join-Path $out "user-drop.$Segment" } else { $out }
-    if ($system) { Remove-Item $dir -Recurse -Force -ErrorAction SilentlyContinue; New-Item -ItemType Directory -Force $dir | Out-Null }
+    # As SYSTEM (session 0), the user's launch writes only to a drop folder of its own (beside the private folder, with
+    # the user's modify right only there); the drop's files are copied into the private folder afterwards.
+    $dir = if ($system) { New-PrivateDirectory (Join-Path $privRoot "$(Split-Path $priv -Leaf).drop.$Segment") -Writer $owner.UserName } else { $out }
     $names = [ordered]@{ TapStream = "$ReportName.$Segment.stream.tap"; Current = "$ReportName.$Segment.current"; Log = "$ReportName.$Segment.log"
         ErrorLog = "$ReportName.$Segment.stderr.log"; Exit = "$ReportName.$Segment.exit"; Pid = "$ReportName.$Segment.pid" }
     $state = [ordered]@{ App = $app; Filter = $Filter; From = $From; TimeoutSeconds = $Seconds; StallSeconds = $StallSeconds; AppLocale = $AppLocale }
     foreach ($key in $names.Keys) { $state[$key] = Join-Path $dir $names[$key] }
-    $statePath = Join-Path $out "$ReportName.$Segment.launch.json"
+    # The launch state is the launch's to read: in the drop as SYSTEM (never read back here), in $out otherwise.
+    $statePath = Join-Path $dir "$ReportName.$Segment.launch.json"
     $state | ConvertTo-Json | Set-Content -Path $statePath
     if (-not $system) {
         & $PSCommandPath -LaunchOnly $statePath
     }
     else {
-        # Session 0 has no desktop: launch through a scheduled task in the logged-on user's session.
-        $owner = Get-Process explorer -IncludeUserName -ErrorAction SilentlyContinue | Select-Object -First 1
-        if (-not $owner) { throw 'No user is logged on (no explorer.exe): a WinUI window has no desktop to run in. Sign in once (RDP) and run again.' }
-        # The user writes only the drop folder.
-        & icacls $dir /grant "$($owner.UserName):(OI)(CI)M" | Out-Null
+        # Session 0 has no desktop: launch through a scheduled task in the logged-on user's session ($owner, above).
         $launchedAfter = Get-Date
         $taskName = 'ReactorMauiDeviceTests'
         Unregister-ScheduledTask -TaskName $taskName -Confirm:$false -ErrorAction SilentlyContinue
@@ -150,16 +164,17 @@ function Invoke-Segment([int]$From, [int]$Segment, [int]$Seconds) {
             }
             Unregister-ScheduledTask -TaskName $taskName -Confirm:$false -ErrorAction SilentlyContinue
         }
-        # The drop's files, copied in under this script's names; a link the user planted isn't followed.
+        # The drop's files, copied into the private folder under this script's names; a link the user planted isn't followed.
+        Assert-PrivateDirectory $priv
         foreach ($key in $names.Keys) {
             $item = Get-Item -LiteralPath $state[$key] -Force -ErrorAction SilentlyContinue
-            if ($item -and -not ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) { Copy-Item -LiteralPath $item.FullName -Destination (Join-Path $out $names[$key]) -Force }
+            if ($item -and -not ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) { Copy-Item -LiteralPath $item.FullName -Destination (Join-Path $priv $names[$key]) -Force }
         }
         # The fixtures' saved captures (Snapshot.SaveForInspection) too.
         Get-ChildItem -LiteralPath $dir -Filter '*.bmp' -File -Force -ErrorAction SilentlyContinue |
-            Where-Object { -not ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) } | Copy-Item -Destination $out -Force
+            Where-Object { -not ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) } | Copy-Item -Destination $priv -Force
         Remove-Item $dir -Recurse -Force -ErrorAction SilentlyContinue
-        $exitFile = Join-Path $out $names.Exit
+        $exitFile = Join-Path $priv $names.Exit
         return $(if (Test-Path $exitFile) { "$(Get-Content $exitFile -Raw)".Trim() } else { 'none' })
     }
     if (Test-Path $state.Exit) { "$(Get-Content $state.Exit -Raw)".Trim() } else { 'none' }
@@ -176,8 +191,8 @@ while ($true) {
     if ($remaining -le 30) { $exit = 'timeout'; break }
     $exit = Invoke-Segment -From $from -Segment $segment -Seconds $remaining
     # The console log has the fixtures' notes too; the streamed file only the runner's lines, but survives a lost console.
-    $stream = Join-Path $out "$ReportName.$segment.stream.tap"
-    $console = Join-Path $out "$ReportName.$segment.log"
+    $stream = Join-Path $priv "$ReportName.$segment.stream.tap"
+    $console = Join-Path $priv "$ReportName.$segment.log"
     $results = { param($f) @(Get-Content $f -ErrorAction SilentlyContinue | Where-Object { $_ -match '^(not )?ok \d+' }).Count }
     $source = if ((Test-Path $console) -and (& $results $console) -ge (& $results $stream)) { $console } else { $stream }
     $lines = @(Get-Content $source -ErrorAction SilentlyContinue)
@@ -194,7 +209,7 @@ while ($true) {
         $markerExit = ($markers[-1] -replace '^.*exit=', '').Trim()
         break
     }
-    $current = Join-Path $out "$ReportName.$segment.current"
+    $current = Join-Path $priv "$ReportName.$segment.current"
     if ($exit -eq 'timeout' -or -not (Test-Path $current)) { break }
     $number, $name = (Get-Content $current -Raw).Trim() -split "`t", 2
     $merged.Add("not ok $number - $name")
@@ -217,13 +232,26 @@ $passed = @($merged | Where-Object { $_ -match '^ok \d+' -and $_ -notmatch '# SK
 $skipped = @($merged | Where-Object { $_ -match '^ok \d+ .*# SKIP' }).Count
 $failed = @($merged | Where-Object { $_ -match '^not ok \d+' }).Count
 # The skip inventory of this run, for the report (spec 908 WR2).
+if ($system) { Assert-PrivateDirectory $priv }
 $merged | Where-Object { $_ -match '^ok (\d+) - (.+?) # SKIP (.*)$' } | ForEach-Object { "$($Matches[1])`t$($Matches[2])`t$($Matches[3])" } |
-    Set-Content -Path (Join-Path $out "$ReportName.skips.tsv")
+    Set-Content -Path (Join-Path $priv "$ReportName.skips.tsv")
 $merged.Add("# passed $passed, skipped $skipped, failed $failed, crashes and hangs $crashes")
 foreach ($w in $verdict.Warnings) { $merged.Add("# warning: $w") }
 foreach ($p in $verdict.Problems) { $merged.Add("# problem: $p") }
 if ($finished) { $merged.Add("$doneMarker exit=$(if (@($verdict.Problems).Count -eq 0) { 0 } else { 1 })") }
+if ($system) { Assert-PrivateDirectory $priv }
 $merged | Set-Content -Path $tap
+if ($system) {
+    # The finished report, copied out for the workflow: plain files only, over nothing that is a link.
+    foreach ($folder in $out, (Split-Path $out)) {
+        if ((Get-Item -LiteralPath $folder -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "Refusing to copy the report as SYSTEM: $folder is a link." }
+    }
+    Get-ChildItem -LiteralPath $priv -File -Force | Where-Object { -not ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) } | ForEach-Object {
+        $target = Join-Path $out $_.Name
+        if (Test-Path -LiteralPath $target) { Remove-Item -LiteralPath $target -Force }
+        Copy-Item -LiteralPath $_.FullName -Destination $target
+    }
+}
 Get-Content $tap
 if ($exit -eq 'timeout') { Write-Error "Device tests on Windows were stopped after the $TimeoutSeconds s limit (REACTOR_DEVICE_TEST_TIMEOUT), before they finished." -ErrorAction Continue }
 if (@($verdict.Problems).Count -gt 0) {

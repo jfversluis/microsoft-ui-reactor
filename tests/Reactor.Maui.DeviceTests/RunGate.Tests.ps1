@@ -65,5 +65,43 @@ ExpectMode 'an unknown event is a gate' 'merge_group' 'selected' '' $true
 $prFilter = (Get-RunMode -EventName 'pull_request' -Suite 'selected' -GateInput '' -FilterInput 'Counter').Filter
 if ($prFilter -eq '') { 'ok - an automatic run ignores a filter (the whole default suite)' } else { $failures++; "not ok - an automatic run's filter is '$prFilter'" }
 
+# PR #29 R1: SYSTEM mode's private folder (PrivateDir.ps1). Windows only: the ACL types don't exist elsewhere.
+if ($IsWindows -or $PSVersionTable.PSEdition -eq 'Desktop') {
+    . (Join-Path $PSScriptRoot 'PrivateDir.ps1')
+    function ExpectPrivate([string]$Name, [string]$Path, [string]$Writer, [bool]$Private, [string]$Reason) {
+        $why = $null
+        $is = Test-PrivateDirectory $Path -Writer $Writer -Why ([ref]$why)
+        if ($is -eq $Private -and (-not $Reason -or "$why" -like "*$Reason*")) { "ok - $Name" }
+        else { $script:failures++; "not ok - ${Name}: private $is ($why)" }
+    }
+    $base = Join-Path ([IO.Path]::GetTempPath()) "reactor-private-$PID"
+    New-Item -ItemType Directory -Force $base | Out-Null
+    try {
+        $private = New-PrivateDirectory (Join-Path $base 'private')
+        ExpectPrivate 'a new private folder is private (positive control)' $private $null $true $null
+        $plain = (New-Item -ItemType Directory -Force (Join-Path $base 'plain')).FullName
+        ExpectPrivate 'a folder that inherits its parent''s ACL is not' $plain $null $false 'inherits'
+        $granted = New-PrivateDirectory (Join-Path $base 'granted')
+        $acl = (Get-Item $granted).GetAccessControl()
+        $users = [Security.Principal.SecurityIdentifier]::new([Security.Principal.WellKnownSidType]::BuiltinUsersSid, $null)
+        $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($users, 'Modify', 'ContainerInherit, ObjectInherit', 'None', 'Allow'))
+        (Get-Item $granted).SetAccessControl($acl)
+        ExpectPrivate 'an older grant to another account makes it not private' $granted $null $false 'grants'
+        $me = [Security.Principal.WindowsIdentity]::GetCurrent().Name
+        $drop = New-PrivateDirectory (Join-Path $base 'drop') -Writer $me
+        ExpectPrivate 'a drop folder is private with its writer' $drop $me $true $null
+        ExpectPrivate 'the drop folder is not private for SYSTEM alone' $drop $null $false 'grants'
+        $threw = $false
+        try { Assert-PrivateDirectory $plain } catch { $threw = $true }
+        if ($threw) { 'ok - a privileged write to a folder that is not private is refused' } else { $failures++; 'not ok - Assert-PrivateDirectory accepted an inheriting folder' }
+    }
+    finally {
+        Remove-Item -LiteralPath $base -Recurse -Force -ErrorAction SilentlyContinue
+    }
+}
+else {
+    'ok - # SKIP the private-folder ACL checks run on Windows only'
+}
+
 if ($failures -gt 0) { "$failures failure(s)"; exit 1 }
 'all passed'
