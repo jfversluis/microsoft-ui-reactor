@@ -499,7 +499,47 @@ def combine(first, second):
     return "\n".join(lines) + "\n", ok
 
 
+def summarize_desktop(path):
+    """Spec 906 §7.7 premise 7 (spec 908 PF6 on Windows): the desktop mode's gated rows, one run."""
+    rows = {}
+    for line in Path(path).read_text(encoding="utf-8").splitlines():
+        record = json.loads(line)
+        if record.get("kind") == "RESULT":
+            rows[f"{record['leg']}/{record['key']}"] = record["summary"]
+    lines = [f"# {Path(path).stem}: premise 7 (desktop)", ""]
+    gates = {}
+    if (r := rows.get("menubar/replacement")) is not None:
+        lines.append(f"- menu-bar replacement: Reactor {r['reactorMs']:.2f} ms, {r['reactorBytes']:.0f} B against the hand-built MAUI "
+                     f"comparator's {r['mauiMs']:.2f} ms, {r['mauiBytes']:.0f} B; bounds {r['timeBound']:.2f} ms, {r['bytesBound']:.0f} B; "
+                     f"time {'pass' if r['passTime'] else 'FAIL'}, bytes {'pass' if r['passBytes'] else 'FAIL'}")
+        gates["menubar/time"] = r["passTime"]
+        gates["menubar/bytes"] = r["passBytes"]
+    if (r := rows.get("menubar/equal")) is not None:
+        lines.append(f"- an equal render: {r['equalBytes']:.0f} B, the counter's floor {r['floor']:.0f} B: {'pass' if r['pass'] else 'FAIL'}")
+        gates["menubar/equal"] = r["pass"]
+    if (r := rows.get("contextmenu/presentation")) is not None:
+        lines.append(f"- context-menu presentation: {json.dumps(r)}")
+    if (r := rows.get("order/reverse200")) is not None:
+        lines.append(f"- keyboard order, 200 reversed (reported): owned {r['owned']}, writes {r['writes']:.0f} "
+                     f"(bound {r['bound']}), recompute {r['recomputeMs']:.2f} ms")
+        gates["order/writes"] = r["passWrites"]
+    if "menubar/time" not in gates:
+        lines.append("- the menu-bar rows are missing: the run is incomplete")
+        gates["menubar/missing"] = False
+    return lines, gates
+
+
 def main():
+    if len(sys.argv) == 4 and sys.argv[1] == "--combine-desktop":
+        # Rule 1: a row fails only when it misses in both runs.
+        (l1, g1), (l2, g2) = summarize_desktop(sys.argv[2]), summarize_desktop(sys.argv[3])
+        failed = [k for k in sorted(set(g1) | set(g2)) if not g1.get(k, False) and not g2.get(k, False)]
+        print("\n".join(l1 + [""] + l2 + ["", f"verdict under rule 1: {'FAIL: ' + ', '.join(failed) if failed else 'pass'}"]))
+        return 1 if failed else 0
+    if len(sys.argv) == 3 and sys.argv[1] == "--desktop":
+        lines, gates = summarize_desktop(sys.argv[2])
+        print("\n".join(lines))
+        return 0 if all(gates.values()) else 1
     if len(sys.argv) == 4 and sys.argv[1] == "--combine":
         text, ok = combine(sys.argv[2], sys.argv[3])
         print(text)

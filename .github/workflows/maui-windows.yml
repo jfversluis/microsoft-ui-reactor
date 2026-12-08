@@ -63,6 +63,10 @@ on:
         description: "With perf: the product the anim and look budgets run on (candidate: this ref; baseline: perf_baseline with this ref's harness; both: the anim leg on both, interleaved)"
         required: false
         default: 'candidate'
+      perf_modes:
+        description: "With perf: the benchmark modes the budgets step runs (anim, look, desktop)"
+        required: false
+        default: 'anim look'
       perf_paired:
         description: "With perf: run the paired renderers comparison (off: only the anim and look budgets)"
         type: boolean
@@ -186,6 +190,7 @@ jobs:
           # The look leg's 1,000-row trees take longer than run.sh's default 20 minutes on the runner.
           REACTOR_BENCH_TIMEOUT: '5400'
           ARM: ${{ inputs.perf_arm || 'candidate' }}
+          MODES: ${{ inputs.perf_modes || 'anim look' }}
         run: |
           out=artifacts/maui-bench; mkdir -p $out
           if [[ "$ARM" == both ]]; then
@@ -211,14 +216,18 @@ jobs:
           dotnet build $tree/tests/Reactor.Maui.Benchmark/Reactor.Maui.Benchmark.csproj -f net11.0-windows10.0.19041.0 -c Release -p:Platform=x64 -nologo -v:q
           export REACTOR_BENCH_NO_BUILD=1
           status=0
-          for mode in anim look; do
+          for mode in $MODES; do
             for run in 1 2; do
               name=windows-$ARM-$mode-$run
               REACTOR_BENCH_MODE=$mode REACTOR_BENCH_NAME=$name bash $tree/tests/Reactor.Maui.Benchmark/run.sh windows > /dev/null || status=1
               [[ "$tree" == . ]] || cp $tree/artifacts/maui-bench/$name.* $out/
               python tests/Reactor.Maui.Benchmark/paired.py --$mode $out/$name.jsonl || true
             done
-            python tests/Reactor.Maui.Benchmark/paired.py --combine $out/windows-$ARM-$mode-1.gate.json $out/windows-$ARM-$mode-2.gate.json || status=1
+            if [[ $mode == desktop ]]; then
+              python tests/Reactor.Maui.Benchmark/paired.py --combine-desktop $out/windows-$ARM-desktop-1.jsonl $out/windows-$ARM-desktop-2.jsonl || status=1
+            else
+              python tests/Reactor.Maui.Benchmark/paired.py --combine $out/windows-$ARM-$mode-1.gate.json $out/windows-$ARM-$mode-2.gate.json || status=1
+            fi
           done
           exit $status
       - name: Upload results
