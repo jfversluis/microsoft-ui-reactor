@@ -60,7 +60,7 @@ Stacked on 4e-2: built on `997d8369`, then merged with 4e-2's final head (`861eb
 | Device, iPad 222A93E8 (iPadOS 27.2) | | 371 + 26 skipped, 2 failed at `8c666489`; the 2 pass at `145f0294`; acceptance 4 + 1 skipped | WDA port 8112; the acceptance in its own interop build (rotation) |
 | Device, Android 5560 (API 37, interop build) | | 366 + 35 skipped, 2 failed at `8c666489`; the 2 pass at `145f0294` | |
 | Release build (`Reactor.Maui.slnx`, split restore and build) | 0 warnings | 0 warnings, 0 errors at `8c666489` | |
-| Shipping gate | pass | 12 of 14 legs at `145f0294`; the iPhone C# legs' menu-bar dispatch check fails for the simulator (the `486d72db` package fails it the same way now) | see below |
+| Shipping gate | pass | 14 of 14 legs, 0 IL warnings (`145f0294`'s packages, `d107d247`'s consumer; the iPhone's C# legs with keyboard events) | see below |
 
 On the merged tree before the review (`486d72db`): Mac 353/50/0, iPhone 365/38/0, iPad 373/26/0 (acceptance 4/1/0),
 Android 368/35/0, and all 14 shipping legs passed. The iPhone's `8c666489` run failed five drag fixtures: its first drag
@@ -118,13 +118,16 @@ device (the release-time check sees a same-pass re-mount first) and is killed he
 - **Headless**: the typed form and mount hooks, `UseService` through an explicit `ServiceScope`, and the named error
   for a tree without a scope.
 
-**After PR #28's review (`145f0294`'s packages)**: 12 of 14 legs pass with 0 IL warnings (pack; headless 12/12; XAML
-14/14 on every platform, JIT, NativeAOT and trimmed; C# on Mac Catalyst and Android, JIT, NativeAOT and trimmed). The
-iPhone's two C# legs fail one check: 4e-2's menu-bar dispatch. The app is active but UIKit builds no main menu
-(`builds +0`), so Reactor's command can't be found. **The `486d72db` package, which passed that check the day before,
-now fails it identically** (twice, also with the WebDriverAgent runner stopped), so this is the shared simulator's
-state, not the review's code. This dispatch check runs only on the iPhone (the Mac builds the menu, `builds +1`, and
-skips the dispatch like the iPad). It needs a fresh simulator to settle.
+After PR #28's review (the packages at `145f0294`, the consumer at `d107d247`): **all 14 legs pass with 0 IL warnings**
+(pack; headless 12/12; XAML 14/14 everywhere; C# 24 and 22 on Mac Catalyst and Android, JIT and published; the iPhone's
+C# legs 25/25 and NativeAOT 23/23 run with hardware-keyboard events). The iPhone's menu-bar dispatch check first failed
+on every package, the pre-review `486d72db` one too, and still did after the simulator was shut down and booted again
+(not erased): `0 builds since launch`. UIKit builds an iPhone's main menu, like an iPad's, only at hardware-keyboard
+events. With Left-Shift HID presses sent through Appium during the leg, UIKit built it twice and the dispatch passed
+(JIT and NativeAOT). The check's premise is now explicit: when UIKit built no menu it skips with that reason (`premise not
+met: UIKit built no main menu in this run`, measured: a leg without keyboard events), and the dispatch's coverage then
+rests on the iPad's `Desktop_MenuBar_Lifecycles`; a build without Reactor's command fails. The Mac's branch, which was
+the iPad's skip, names itself. The gate's iPhone C# legs now run with the keyboard events, so the positive control runs.
 
 **Full gate, all 14 legs, on the merged tree (`486d72db`)**: pack; headless 12/12; C# (25 on the iPhone, 24 on the Mac
 and Android) and XAML 14/14; with `REACTOR_SHIP_PUBLISH=1`, NativeAOT on Mac Catalyst and iPhone and trimmed Android
@@ -218,8 +221,8 @@ The full list, with the reasons, is spec 907 §3.8.2 items 1–16.
 
 ## Open risks and follow-ups
 
-- **The iPhone shipping consumer's menu-bar dispatch check** fails on this machine's simulator for the pre-review package
-  too (above). Rerun the two iPhone C# legs on a fresh simulator before merging.
+- **The iPhone shipping consumer's menu-bar dispatch** needs hardware-keyboard events for UIKit to build a main menu;
+  without them the check skips with that reason and the iPad's device fixture covers the dispatch (above).
 
 - **4f-2** (behaviors, web views, alerts) and **4f-3** (the wrapper generator), as spec 907 §4–§5 define them.
 - **4g**: the Windows-side runs (`tests/Reactor.Tests`, selftests, `Reactor.slnx` Release, SV7's WinUI compile and the

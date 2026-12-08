@@ -1372,13 +1372,16 @@ warnings. The consumers gained 4f-1's checks (`XamlHost`'s typed and instance fo
 through the window's services and an explicit scope, the no-scope error, a `ReactorView` declared in XAML). The first
 runs of the XAML check found item 16.
 
-After PR #28's review (the packages at `145f0294`): 12 of the 14 legs pass with 0 IL warnings (pack; headless 12/12;
-XAML 14/14 everywhere; C# on Mac Catalyst and Android, NativeAOT and trimmed). The iPhone's C# legs (JIT and NativeAOT)
-fail one check, 4e-2's menu bar: the app is active but UIKit builds no main menu (`builds +0`, no command), so the
-dispatch can't be checked. **The package from `486d72db`, which passed that check the day before, fails it the same way
-now** (twice, also with the WebDriverAgent runner stopped): the simulator's state, not the review's code. It needs a
-fresh simulator to settle. This dispatch check runs only on the iPhone (the Mac's C# leg builds the menu, `builds +1`, and
-skips the dispatch like the iPad; the device suite's `Desktop_MenuBar_Lifecycles` covers the Mac and the iPad).
+After PR #28's review (the packages at `145f0294`, the consumer at `d107d247`): **all 14 legs pass with 0 IL warnings**
+(pack; headless 12/12; XAML 14/14 everywhere; C# 24 and 22 on Mac Catalyst and Android, JIT and published; the iPhone's
+C# legs 25/25 and NativeAOT 23/23 run with hardware-keyboard events). The iPhone's menu-bar dispatch check first failed
+on every package, the pre-review `486d72db` one too, and still did after the simulator was shut down and booted again
+(not erased): `0 builds since launch`. UIKit builds an iPhone's main menu, like an iPad's, only at hardware-keyboard
+events. With Left-Shift HID presses sent through Appium during the leg, UIKit built it twice and the dispatch passed
+(JIT and NativeAOT). The check's premise is now explicit: when UIKit built no menu it skips with that reason (`premise not
+met: UIKit built no main menu in this run`, measured: a leg without keyboard events), and the dispatch's coverage then
+rests on the iPad's `Desktop_MenuBar_Lifecycles`; a build without Reactor's command fails. The Mac's branch, which was
+the iPad's skip, names itself. The gate's iPhone C# legs now run with the keyboard events, so the positive control runs.
 
 #### 3.8.5 PENDING-MANUAL
 
