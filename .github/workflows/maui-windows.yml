@@ -98,7 +98,8 @@ permissions:
 env:
   DOTNET_CLI_TELEMETRY_OPTOUT: '1'
   DOTNET_NOLOGO: '1'
-  NuGetAudit: 'false'
+  # As ci.yml: the audit runs, and an unreachable vulnerability feed (NU1900) stays a warning under warnings-as-errors.
+  WarningsNotAsErrors: NU1900
 
 jobs:
   docs:
@@ -175,14 +176,7 @@ jobs:
       - name: Animation effects on (the anim bench needs motion)
         if: success() || failure()
         shell: pwsh
-        run: |
-          Add-Type -Namespace Win32 -Name Spi -MemberDefinition @'
-          [DllImport("user32.dll", SetLastError = true)] public static extern bool SystemParametersInfo(uint action, uint param, ref bool value, uint winIni);
-          [DllImport("user32.dll", SetLastError = true)] public static extern bool SystemParametersInfo(uint action, uint param, System.IntPtr value, uint winIni);
-          '@
-          [void][Win32.Spi]::SystemParametersInfo(0x1043, 0, [System.IntPtr]1, 3)
-          $on = $false; [void][Win32.Spi]::SystemParametersInfo(0x1042, 0, [ref]$on, 0); "animation effects: $on"
-          if (-not $on) { "::error::animation effects are still off"; exit 1 }
+        run: tests/Reactor.Maui.DeviceTests/AnimationEffects.ps1 -Require
       - name: Animation and look budgets
         if: success() || failure()
         shell: bash
@@ -244,7 +238,8 @@ jobs:
     # it runs and uploads its log, and doesn't fail the workflow. The automated evidence is the headless hot-reload tests;
     # the real edit is verified by hand (Visual Studio on the Dev Box once it is unparked, and dotnet watch on a Windows desktop).
     name: Hot reload (Windows, diagnostic)
-    if: github.event_name != 'workflow_dispatch' || inputs.hotreload
+    # Dispatch-only (PR #29 L8): diagnostic, and known not to apply edits on the hosted runner.
+    if: github.event_name == 'workflow_dispatch' && inputs.hotreload
     continue-on-error: true
     runs-on: windows-latest
     timeout-minutes: 45
@@ -306,6 +301,23 @@ jobs:
             Write-Host "::endgroup::"
             if ($code -ne 0) { throw "$p failed to build for Windows ($code)." }
           }
+
+      - name: Pack for Windows (the package's Windows assets)
+        # PR #29 M11: the package published from the macOS pack has no Windows assets. This packs the frameworks the runner
+        # can build and asserts lib/net11.0-windows10.0.19041.0; merging the two packs into one package is phase 9's.
+        shell: pwsh
+        run: |
+          dotnet pack src/Reactor.Maui/Reactor.Maui.csproj -c Release -o artifacts/pack-windows -p:ReactorMauiTargetFrameworks="net11.0;net11.0-windows10.0.19041.0" -p:Version=0.0.0-windows
+          if ($LASTEXITCODE -ne 0) { throw "dotnet pack failed ($LASTEXITCODE)" }
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $package = Get-ChildItem artifacts/pack-windows -Filter 'Microsoft.UI.Reactor.Maui.*.nupkg' | Where-Object { $_.Name -notlike '*.snupkg' } | Select-Object -First 1
+          if (-not $package) { throw 'no Microsoft.UI.Reactor.Maui package was packed' }
+          $entries = [IO.Compression.ZipFile]::OpenRead($package.FullName).Entries.FullName
+          $entries | Where-Object { $_ -like 'lib/*' } | ForEach-Object { "  $_" }
+          foreach ($required in 'lib/net11.0-windows10.0.19041.0/Microsoft.UI.Reactor.Maui.dll', 'lib/net11.0/Microsoft.UI.Reactor.Maui.dll') {
+            if ($entries -notcontains $required) { throw "the package has no $required" }
+          }
+          "the package carries the Windows assets"
 
       - name: The device run's verdict (RunGate.Tests.ps1)
         # Spec 908 WR2: every fail-open path of the Windows run's verdict fails it, and a complete passing run passes.
@@ -373,20 +385,10 @@ jobs:
       - name: Turn animation effects on
         env:
           GATE: ${{ steps.mode.outputs.gate != 'false' && 'true' || 'false' }}
-        # The hosted image has Windows' "Animation effects" off (SPI_GETCLIENTAREAANIMATION, which WinUI's
-        # UISettings.AnimationsEnabled and so MAUI's ticker read): every tween would land at once and the animation
-        # fixtures would measure reduced motion (spec 908 W1.6, W12). The runner is ephemeral, so it isn't restored.
+        # One script for this job and the perf job (PR #29 L7). A gate run can't pass with reduced motion (spec 908 WR2):
+        # the app checks again in its own session.
         shell: pwsh
-        run: |
-          Add-Type -Namespace Win32 -Name Spi -MemberDefinition @'
-          [DllImport("user32.dll", SetLastError = true)] public static extern bool SystemParametersInfo(uint action, uint param, ref bool value, uint winIni);
-          [DllImport("user32.dll", SetLastError = true)] public static extern bool SystemParametersInfo(uint action, uint param, System.IntPtr value, uint winIni);
-          '@
-          $on = $false; [void][Win32.Spi]::SystemParametersInfo(0x1042, 0, [ref]$on, 0); "animation effects before: $on"
-          if (-not [Win32.Spi]::SystemParametersInfo(0x1043, 0, [System.IntPtr]1, 3)) { "::warning::SystemParametersInfo(SPI_SETCLIENTAREAANIMATION) failed" }
-          $on = $false; [void][Win32.Spi]::SystemParametersInfo(0x1042, 0, [ref]$on, 0); "animation effects after: $on"
-          # A gate run can't pass with reduced motion (spec 908 WR2): the app checks again in its own session.
-          if (-not $on -and $env:GATE -eq 'true') { "::error::animation effects are still off; the gate's prerequisite isn't met"; exit 1 }
+        run: tests/Reactor.Maui.DeviceTests/AnimationEffects.ps1 -Require:($env:GATE -eq 'true')
 
       - name: Run device tests
         shell: pwsh
