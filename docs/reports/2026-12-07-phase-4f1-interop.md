@@ -51,16 +51,21 @@ Stacked on 4e-2: built on `997d8369`, then merged with 4e-2's final head (`861eb
 
 ## Tests
 
-| Tier | Before (4e-2 final, `861ebb59`) | 4f-1 merged (`486d72db`) | Notes |
+| Tier | Before (4e-2 final, `861ebb59`) | 4f-1 after PR #28's review | Notes |
 |---|--:|--:|---|
-| MAUI engine (headless) | 80 | 88 | OW1–OW3, OW5–OW7 |
-| MAUI renderer (headless) | 2,298 | 2,349 | XamlHost (XH*), hosts (RV*, RP*), services (SV*), mount hooks (OM*), claims (OW6), bridged disconnect and release |
-| Device, Mac Catalyst (interop build) | | 353 + 50 skipped, 0 failed | full suite with the library acceptance |
-| Device, iPhone FBB64EA5 (iOS 27.0, interop build) | | 365 + 38 skipped, 0 failed | full suite, XCUITest gestures, WDA port 8113 |
-| Device, iPad 222A93E8 (iPadOS 27.2) | | 373 + 26 skipped, 0 failed; acceptance 4 + 1 skipped | WDA port 8112; the acceptance in its own interop build (rotation) |
-| Device, Android 5560 (API 37, interop build) | | 368 + 35 skipped, 0 failed | |
-| Release build (`Reactor.Maui.slnx`, split restore and build) | 0 warnings | 0 warnings, 0 errors | |
-| Shipping gate | pass | pass, 14 legs, 0 IL warnings | see below |
+| MAUI engine (headless) | 80 | 92 at `8c666489` (88 at `90f58966`) | ownership by object on the fake renderer (OW1, OW2, a retained view between roots), H5's same-pass retired mounts, SV7's shared reader |
+| MAUI renderer (headless) | 2,298 | 2,368 at `8c666489` (2,349 at `486d72db`) | XamlHost (XH*), hosts (RV*, RP*, H2, H7, H9), services (SV*, H8), mount hooks (OM*), claims (OW6), OW7, H1, H3, H6 |
+| Device, Mac Catalyst (interop build) | | 351 + 50 skipped, 2 failed at `8c666489`; the 2 pass at `145f0294` | the two: `XamlHost_Lifecycle`'s own expectation of XH4's old rule |
+| Device, iPhone FBB64EA5 (iOS 27.0, interop build) | | **365 + 38 skipped, 0 failed at `145f0294`** | the `8c666489` run's drag cascade under load: see below |
+| Device, iPad 222A93E8 (iPadOS 27.2) | | 371 + 26 skipped, 2 failed at `8c666489`; the 2 pass at `145f0294`; acceptance 4 + 1 skipped | WDA port 8112; the acceptance in its own interop build (rotation) |
+| Device, Android 5560 (API 37, interop build) | | 366 + 35 skipped, 2 failed at `8c666489`; the 2 pass at `145f0294` | |
+| Release build (`Reactor.Maui.slnx`, split restore and build) | 0 warnings | 0 warnings, 0 errors at `8c666489` | |
+| Shipping gate | pass | 12 of 14 legs at `145f0294`; the iPhone C# legs' menu-bar dispatch check fails for the simulator (the `486d72db` package fails it the same way now) | see below |
+
+On the merged tree before the review (`486d72db`): Mac 353/50/0, iPhone 365/38/0, iPad 373/26/0 (acceptance 4/1/0),
+Android 368/35/0, and all 14 shipping legs passed. The iPhone's `8c666489` run failed five drag fixtures: its first drag
+delivered nothing while this machine ran four device suites, a mutation batch and builds at once, and the session it
+left failed every later "no session left" check. In isolation they passed 8/8 at `145f0294`, and the full rerun was clean.
 
 Before the merge, the same suites passed at `90f58966` (Mac 348/51/0, iPhone 361/38/0, iPad 373/26/0, Android 365/34/0),
 with the acceptance run separately on all four.
@@ -113,12 +118,62 @@ device (the release-time check sees a same-pass re-mount first) and is killed he
 - **Headless**: the typed form and mount hooks, `UseService` through an explicit `ServiceScope`, and the named error
   for a tree without a scope.
 
+**After PR #28's review (`145f0294`'s packages)**: 12 of 14 legs pass with 0 IL warnings (pack; headless 12/12; XAML
+14/14 on every platform, JIT, NativeAOT and trimmed; C# on Mac Catalyst and Android, JIT, NativeAOT and trimmed). The
+iPhone's two C# legs fail one check: 4e-2's menu-bar dispatch. The app is active but UIKit builds no main menu
+(`builds +0`), so Reactor's command can't be found. **The `486d72db` package, which passed that check the day before,
+now fails it identically** (twice, also with the WebDriverAgent runner stopped), so this is the shared simulator's
+state, not the review's code. This dispatch check runs only on the iPhone (the Mac builds the menu, `builds +1`, and
+skips the dispatch like the iPad). It needs a fresh simulator to settle.
+
 **Full gate, all 14 legs, on the merged tree (`486d72db`)**: pack; headless 12/12; C# (25 on the iPhone, 24 on the Mac
 and Android) and XAML 14/14; with `REACTOR_SHIP_PUBLISH=1`, NativeAOT on Mac Catalyst and iPhone and trimmed Android
 (C# 22–23, XAML 14/14). It also passed before the merge (C# 23, published 21). Every leg exited 0 with `failures=0` and **0 IL warnings**. The IL detector's positive control is this
 phase's own history: the first runs of the new XAML check counted `IL2104` on all three publish legs (`IL2111`/`IL2072`,
 then `IL2114`, then `IL2078`, each shown with `TrimmerSingleWarn=false`) and failed the legs, and the NativeAOT XAML app
 failed its check with `MissingMethodException` before `ComponentType` became a plain property.
+
+## Review
+
+### `pr-review` of PR #28 (`791d8f24`): seven Claude dimensions plus gpt-6.1-sol with phase B
+
+Fixed in `34407e46` (code), `2a4b0018` (docs, API index, WinUI), `8121d6e6` (CI, bench, README) and `8c666489` (tests).
+Every mutant below was run in a copy of the tree and killed (spec 907 §3.8.3).
+
+| Finding | Fix | Test (red-first or mutant) |
+|---|---|---|
+| H1 OW7 stopped at the first Controls→direct crossing | `CollectBridged` keeps walking; every crossing is released with its page | `OW7_AlternatingBackendsOnAPoppedPage_…` red `[1,1,1,0,0]` → green; mutant "stop at the first crossing" killed |
+| H2 `ReactorView.Registry` had no effect | the root is created at the first mount from `Registry`; a later change throws | `H2_*`; mutant "root built in the constructor" killed |
+| H3 nested cleanup keyed by the view; handler unmount on a moved-away node | `Node.MountCleanup` per mount; no handler unmount (or `WithUnmount`) for a moved-away node | `H3_ATypedRetainedViewMoved…` (both orders), `H3_AMovedAwayNode_RunsNoHandlerUnmount_…`; two mutants killed |
+| H4 the untyped updater was skipped for an equal element | WinUI's semantics: every render; the typed update still only on a props change | `XH4_AComponentsUpdaterReadingPropsThroughThis_…`, `XH4_TheUntypedUpdater_…`; two mutants killed |
+| H5 OW1's detach-first skipped for same-pass moves | a retired mount is remembered until its root's pass ends | Engine `H5_*`: root replace, SV5, keyed ancestor red → green (keyed middle was green already); two mutants killed |
+| H6 re-hosted views kept the old node's input and menu; retained views never got `Desktop.Released` | static tap/swipe callbacks read the sender's owner; a re-host retires the old menu and order; `IRetainingHandler.Leave` clears modifiers and runs `Desktop.Released` | `H6_ARetainedViewReHosted…`, `H6_ARetainedViewMovedBetweenHostsInOnePass_…`; three mutants killed |
+| H7 `new ReactorWindow(root)` mount at connection untested | — | `H7_*` (one render, `Scope.Name == "window"`, no second mount); mutant "no HandlerChanged activation" killed |
+| H8 `UseOptionalService` untested | — | `H8_*` (miss → default, memoized; registered once; no scope → named error); two mutants killed |
+| H9 `ReactorView` entry points untested | — | `H9_*` (`ComponentFactory` wins and remounts; `Mount(Component)` fresh hooks; `Mount(render)`; after `Unmount`); two mutants killed |
+| A `Default`-mounted host remounted when it joined a window | only a window-to-window move switches scopes (SV4 amended) | `SV4_*`; two mutants killed |
+| Stale modifiers on a re-hosted retained view | `Leave` clears what the modifiers wrote | `H6_ARetainedViewReHosted…` (Margin, Grid.Row/Column) |
+| OW7's deferred page release didn't re-check | `MayRelease` inside the closure | `OW7_TheDeferredPageRelease_…` (remounted, Manual, control); mutant killed |
+| `ReactorWindow` duplicated readiness, no SV4 diagnostic | one helper, `WindowScopes.Resolve` | covered by `SV2_*`, `H7_*`, `RV1_*` |
+| `ComponentType` accepted any type | WinUI's `ValidateComponentType` | `ComponentType_Rejects…`; mutant killed |
+| Core error named MAUI hosts; `Scope` doc claimed SV5 everywhere | renderer-neutral message; the doc qualifies SV5 as MAUI's | `SV3_*` asserts the new text |
+| API index missed the core hooks | `EmitHooks` scans the neutral core (an upstream tool change: check in every sync) | index regenerated, +2 lines, copies byte-identical |
+| WinUI services guide; its custom hook collided | the guide and app use the built-in hook, document `Default`/root `Provide` until 4g; a `ref:UseService` row in hooks | the doc app type-checks on macOS; topics compiled |
+| CHANGELOG didn't say the core gained public API | a WinUI-facing entry (CS0108 for a subclass's own `UseService`) | — |
+| No WinUI runtime check of `UseService` | `Conformance_Services` selftest (Provide, `Default`, neither) | runs in Windows CI (type-checked on macOS) |
+| Interop acceptance not in CI | a `ReactorInterop=true` Mac step in `maui.yml` | CI |
+| InteropBench: a ~3 ms sample, unverified samples, no exit code | 10 mounts per sample, only verified samples count, an error line on any failed premise; the run rule in premise 7 | bench reruns below |
+| OnUnmount: moved retained host, exit, retired cell untested | `.OnUnmount` decided at the pass end | `H3_*` (zero calls for a move), `OM1_AnExitTransition_…` (one, at the exit's end), `OM1_ARetiredCell_…`; mutant killed |
+| XH5/XH6 during an exit untested | — | `XH5_XH6_DuringAnExit_…` |
+| "NoProviderIsAsked" asked nothing | a recording `IPlatformApplication`, with its positive control | `SV3_*` |
+| RV3's headless test simulated nothing | removed; the device fixtures cover it | `ReactorView_Lifecycle`, `ReactorPage_Lifecycle` |
+| Maps pinned | `$(MauiVersion)` | the interop builds restore it |
+| README: OnMount/OnUnmount force Controls; `ReactorPage.Unmount()` advice | both notes added or narrowed | — |
+| Windows CI: `NeutralCoreBoundaryTests` | the core-born services types listed explicitly | the test's set logic on the built assemblies: equal; with `RenderContext`'s forward dropped, unequal |
+| Windows CI: docs REFGEN_004 and drift | a services category and type group; reference pages and `nav.json` regenerated | `ReferenceNavTests` input matches the generator's nav |
+
+Not done (low, optional): a shared `Node.PlacesNative` helper, `UseService` over `UseMemo`, and a warning for an instance
+form given a new instance every render.
 
 ## Design deviations (spec 907 §3.8.2)
 
@@ -162,6 +217,9 @@ The full list, with the reasons, is spec 907 §3.8.2 items 1–16.
 4. **`ComponentType` is not bindable** (WinUI's shape; `Props` is). Recommendation: accept.
 
 ## Open risks and follow-ups
+
+- **The iPhone shipping consumer's menu-bar dispatch check** fails on this machine's simulator for the pre-review package
+  too (above). Rerun the two iPhone C# legs on a fresh simulator before merging.
 
 - **4f-2** (behaviors, web views, alerts) and **4f-3** (the wrapper generator), as spec 907 §4–§5 define them.
 - **4g**: the Windows-side runs (`tests/Reactor.Tests`, selftests, `Reactor.slnx` Release, SV7's WinUI compile and the

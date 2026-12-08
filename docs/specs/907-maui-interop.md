@@ -719,10 +719,10 @@ public static class ServiceHooks
   unmount only detaches Reactor's state, `XamlInterop.cs` 135–145): MAUI's default differs because a MAUI view keeps
   platform resources and app-wide subscriptions until its handler is disconnected (spec 900 §5); `.Retain()` is WinUI's
   behavior, opted into.
-- **XH4. The untyped updater** runs after creation and on every update where the element differs from the last render's.
-  An element holding the same closures compares equal and runs nothing ⟨N1⟩; in practice every render whose closures
-  capture new values runs it, which is WinUI's "every render". **The typed `update`** runs after creation and whenever
-  `props` changes by `EqualityComparer<TProps>.Default`. Neither runs for an equal element.
+- **XH4. The untyped updater** runs after creation and on every render, WinUI's semantics (amended by PR #28's review,
+  H4: a closure over `this`, such as a component's `Props`, compares equal from render to render while what it reads
+  changes, so element equality can't decide). **The typed `update`** runs after creation and whenever `props` changes by
+  `EqualityComparer<TProps>.Default`, and not for equal props.
 - **XH5. Synchronous events read the current owner.** A native event handler wired in the factory reads
   `XamlHostContext.Props` while it runs: the props of the element that owns the native at that moment, `default` once it
   is unmounted or exiting (spec 900 §5's `context.Live`). The native shows the current owner's item, so a synchronous
@@ -910,7 +910,9 @@ does (OM2). `ReactorView` and `ReactorPage` take a registry. Each device fixture
   `IPlatformApplication.Current.Services`.
 - **SV4. An explicit fallback.** `ReactorServices.Default` is the app's choice of a process-wide scope (WinUI apps until 4g,
   tests, an app with one window that accepts root lifetimes). Hosts use it only when set, and a Debug diagnostic names it
-  once per host.
+  once per host. A tree that mounted with `Default` (or with given services) keeps that scope when its host first joins a
+  window: only a move from one window's scope to another's switches it (SV5). So it mounts once (amended by PR #28's
+  review). Every host decides readiness with one helper, `WindowScopes.Resolve`.
 - **SV5. Provider changes remount.** A host moved to another window is disconnected and reconnected by MAUI (S2 measures
   it on the Mac in step 0), so RV4 remounts its tree under the new window's scope. Within a tree,
   `ReactorServices.Scope.Provide(scope, subtree)` with a **different** `ServiceScope` object keys the subtree by that
@@ -956,7 +958,7 @@ every zero oracle has a positive control in the same test). The OW rows are comm
 | OW3 page | the recorded walk from the page (MAUI's pop) skips the retained view while hosted (`Manual`); after the host's unmount its policy is the app's again (`Automatic`, or `Manual` if the app had set it) | restore before the walk; overwrite the app's `Manual` |
 | OW5 ghost | a retained view removed with an exit transition and mounted elsewhere before the exit ends: the exit's cleanups ran, no release, the view in the new parent only; a Reactor-owned view's exit unchanged (positive control) | keep the ghost's claim; release at the exit's end |
 | XH2 order | the recorded order factory → update → modifiers → `OnMount` → events → insertion → policy, at mount; update → modifiers on update | modifiers before update; `OnMount` after insertion |
-| XH4 update | the updater once at mount; again for a differing element; not for an equal one (positive control: a closure over a changed value runs it); typed `update` only when props change | run unconditionally; compare props by reference |
+| XH4 update | the untyped updater at mount and on every render, including one whose closures compare equal (a component's updater reading `Props` through `this`); typed `update` only when props change | skip the untyped updater for an equal element; run the typed one unconditionally; compare props by reference |
 | XH5 sync | a native event raised after an update reads the new props; after unmount and during an exit, `default` | capture props at the factory |
 | **XH6 epochs** (blocker 1) | a ticket captured at epoch e; a rebind (e+1); the deferred work runs: `TryGetProps` false and **neither** the old item's nor the new item's callback runs; the same for unmount, exit start and a native change; **positive control:** an event raised after the rebind, its ticket captured at e+1, delivers to the new item | read the live element at delivery (delivers to the new item); read the element captured at raise (delivers to the old one) |
 | XH10 identity (R2) | factory form: a type key, `Key`, `TView` or `TProps` change remounts; a factory delegate change and a factory that would now return another object change nothing (the factory isn't called again: counted); instance form: the same instance across renders, no remount; a different instance (by reference): the old one detached, not released, its claim gone and its policy back, the new one hosted with a claim | remount on a delegate change; call the factory again on update; compare instances by `Equals`; keep the old instance's claim |
@@ -1014,7 +1016,11 @@ every zero oracle has a positive control in the same test). The OW rows are comm
    - **`UseService` in 200 components** re-rendered: 0 bytes in the hook per render after the first (boundary: the hook's
      entry to its return; comparator: `UseState` read the same way, which also allocates nothing);
    - **a `ReactorView` mount** of the benchmark tree within 1.1× of the same tree in a `ReactorPage`, both given the same
-     `services`, the trees' platform texts verified.
+     `services`, the trees' platform texts verified; each sample is 10 mounts, so it is tens of milliseconds.
+   - **Runs and samples** (added by PR #28's review): a sample counts only when both sides verified; a discarded sample,
+     or a bound missed, fails the run (the bench prints an error line, so `run.sh` exits non-zero). Three runs of 25
+     iterations per platform; a premise fails only if it misses in two runs (rule 1), and the medians over the runs must
+     pass.
 8. **WinUI**: `src/Reactor` unchanged; `src/Reactor.Core` gains only §3.1's additive types; the API index regenerated, both
    copies byte-identical; WinUI CI green.
 
@@ -1131,10 +1137,47 @@ every zero oracle has a positive control in the same test). The OW rows are comm
     constructor (`BindableProperty.Create`'s declaring-type annotation marks the public properties; `ComponentType` isn't
     bindable, so MAUI never sets it by reflection); IL2072 in `Mount(Component)` (the element carries a factory; the
     engine never constructs the type). The trimmed and NativeAOT consumers report 0 IL warnings with them (§3.8.4).
+17. **PR #28's review** (seven Claude dimensions and a gpt-6.1-sol cross-check), fixed in `34407e46`, `2a4b0018` and
+    `8121d6e6`:
+    - **H1, OW7 at every crossing:** a direct view under a Controls view under a direct view (alternating backends) has
+      a retired bridge at each crossing; every one is collected, with its page. OW7's deferred page release asks
+      `MayRelease` again when the page goes (a node may have mounted the view since).
+    - **H2:** `ReactorView` creates its root at the first mount, from `Registry` (an object initializer or XAML sets it);
+      a different registry after that throws.
+    - **H3:** a typed `XamlHost`'s nested trees end with the mount that created them (`Node.MountCleanup`), not with the
+      view; a node another one took the native from runs no handler unmount (a descriptor's `WithUnmount`).
+    - **H4 (XH4 amended):** the untyped updater runs on every render, WinUI's semantics.
+    - **H5 (OW1 amended):** a mount that ended earlier in its root's pass is remembered until the pass ends
+      (`MountRecords.Retire`/`EndPass`), so a node mounting the same object later in that pass still detaches it from
+      its old native parent first: a removal reconciled before the mount, a root replace, SV5's remount, a keyed
+      ancestor replaced.
+    - **H6:** tap and swipe recognizers read the sender's current owner (static callbacks); a view another node mounts
+      retires the old node's context menu and keyboard-order declarations and builds its own; a retained view leaving
+      Reactor for good gets what Reactor wrote taken back (`IRetainingHandler.Leave`: its modifiers cleared, its
+      recognizers removed, `Desktop.Released`).
+    - **OM1 amended:** `.OnUnmount` is decided when the pass ends: a native another node mounts in the same pass, in
+      either order, runs none.
+    - **SV4 amended** (above); **`ValidateComponentType`** from WinUI; the core's no-scope error names
+      `ReactorServices.Scope.Provide(new ServiceScope(provider), tree)` and `ReactorServices.Default` (renderer-neutral).
+    - **RV3** has no headless form (MAUI raises `Unloaded` from the platform only); its stub test was removed, and the
+      device fixtures `ReactorView_Lifecycle` and `ReactorPage_Lifecycle` cover it.
+    - **API index:** `tools/Reactor.ApiIndex`'s `EmitHooks` now also scans the neutral core, so the core's extension
+      hooks (`RenderContext.UseService<T>()`, `UseOptionalService<T>()`) are listed under Hooks. **This changes upstream's
+      tool: check it in every future upstream sync.**
+    - **Docs:** the services hooks and types have a reference category; the services guide uses the built-in hook (its
+      own `UseService` collided) and documents `ReactorServices.Default` and a root `Provide` as WinUI's path until 4g.
+    - **WinUI:** `NeutralCoreBoundaryTests` lists the core-born services types explicitly (a type that moved and lost its
+      forward still fails: checked on the built assemblies' metadata with `RenderContext`'s forward dropped); the
+      `Conformance_Services` selftest runs the shared `ServiceReader` under a provided scope, `Default`, and neither.
+    - **CI:** the Mac device job runs the interop acceptance in a `ReactorInterop=true` build.
+    - **Not done (low, optional):** a shared `Node.PlacesNative` helper for the five walks, `UseService` over `UseMemo`,
+      and a runtime warning for an instance form given a new instance every render.
 
 #### 3.8.3 Tests and mutants
 
-Headless, before → after (Release): `Reactor.Maui.Engine.Tests` 80 → 88, `Reactor.Maui.Tests` 2278 → 2329, all green.
+Headless (Release), all green: `Reactor.Maui.Engine.Tests` 80 at `997d8369` → 88 at `90f58966` → 92 at `8c666489`;
+`Reactor.Maui.Tests` 2278 at `997d8369` → 2329 at `90f58966` → 2349 on the merged tree at `486d72db` (4e-2's final
+head brought 20) → 2368 at `8c666489` (PR #28's review).
 Changed existing tests: the hosts' headless tests pass `services` (RP1) or an activation state (SV2); the
 `ViewModifiers` copy size gate 560 → 568 bytes (the mount hooks' one reference); the census and look inventory claim
 the new members. 4e-1's lease and interaction tests pass unchanged (74/74).
@@ -1179,6 +1222,32 @@ the new members. 4e-1's lease and interaction tests pass unchanged (74/74).
 | OW7 no release of bridged direct views (4e-2's behavior) | killed | `OW7_*` (both) |
 | OW7 released at once even under a page | killed | `OW7_APoppedPagesDirectContent_IsDisconnectedWithThePage_NotBefore` |
 
+PR #28's review (all killed; batches 6–8, in a copy of the tree at `8c666489`'s code):
+
+| Mutant | Result | Test that turns red |
+|---|---|---|
+| H1 stop at the first crossing | killed | `OW7_AlternatingBackendsOnAPoppedPage_…` |
+| OW7's deferred page release without the re-check | killed (after the test re-mounts in a later pass) | `OW7_TheDeferredPageRelease_AsksAgainWhenThePageGoes(remounted)` |
+| H2 the root built in the constructor (registry ignored) | killed | `H2_*` |
+| H3 a moved-away node runs its handler unmount | killed (after a counting handler test) | `H3_AMovedAwayNode_RunsNoHandlerUnmount_…` |
+| H3 nested cleanup skipped for a moved node (keyed by the view) | killed | `H3_ATypedRetainedViewMoved…` (both orders) |
+| H4 skip the untyped updater for an equal element | killed | `XH4_AComponentsUpdaterReadingPropsThroughThis_…`, `XH4_TheUntypedUpdater_…` |
+| H4 run the typed update unconditionally | killed | `XH4_TheTypedUpdate_…` |
+| H5 no retired-mount memory; forgotten at once | killed, killed | `H5_*` (root replace, SV5, keyed ancestor) |
+| H6 the view's state keeps the old node | killed | `H6_ARetainedViewReHosted…` |
+| H6 no `Leave` for a retained view | killed | `H6_ARetainedViewReHosted…` |
+| H6 keep the old node's menu on a re-host | killed (after a same-pass move test) | `H6_ARetainedViewMovedBetweenHostsInOnePass_…` |
+| OM1 `.OnUnmount` at unmount, not at the pass end | killed | `H3_ATypedRetainedViewMoved…(old first)` |
+| SV4 a `Default`-mounted tree switches to its first window | killed (after the window has services before the join) | `SV4_*` |
+| SV4 never switch on a window-to-window move | killed | `SV4_*` |
+| H7 no `HandlerChanged` activation | killed | `H7_*` |
+| H8 `UseOptionalService` throws for a miss; no memo | killed, killed | `H8_*` |
+| H9 `Mount(Component)` reuses hook state; the factory loses to `ComponentType` | killed, killed | `H9_*` |
+| `ValidateComponentType` removed | killed | `ComponentType_RejectsANonComponent…` |
+
+The SV3 "silent fallback to `IPlatformApplication.Current.Services`" mutant can't be written: the core references no MAUI
+(spec 901), which is the property the recording application's positive control guards from the MAUI side.
+
 Device mutants (the release-time OW2 check, the deferred check, today's engine): `Release_CachedDescriptor` was red on
 the 4e-2 engine on the iPhone and Android (4/4 cases, `~/.cache/wt-4f-red`) and is green; `N8_Recovery [direct]` was red
 on the iPhone before commit 2; `XamlHost_Retained [direct]` was red on the iPhone and Android before OW7. OW2's deferred
@@ -1186,6 +1255,23 @@ re-check can't be told apart on a device (the release-time check sees a same-pas
 headless only (`OW2_Deferred_…`).
 
 #### 3.8.4 Devices, benchmarks, shipping gate
+
+**Device suites after PR #28's review** (full suites; engine paths changed): the code at `8c666489` (`full5`), then the
+`XamlHost_Lifecycle` fixture's fix at `145f0294`:
+
+| Device | Passed | Skipped | Failed | Then |
+|---|--:|--:|--:|---|
+| Mac Catalyst (interop build) | 351 | 50 | 2 | `XamlHost_Lifecycle` ×2 at `145f0294`: 2/2 |
+| iPhone FBB64EA5 (interop build) | 358 | 38 | 7 | a clean full rerun at `145f0294`: **365 + 38 skipped, 0 failed** |
+| iPad 222A93E8 (plain build) | 371 | 26 | 2 | `XamlHost_Lifecycle` ×2 at `145f0294`: 2/2; the acceptance 4 + 1 skipped |
+| Android emulator-5560 (interop build) | 366 | 35 | 2 | `XamlHost_Lifecycle` ×2 at `145f0294`: 2/2 |
+
+The two failures everywhere were the device fixture's own expectation of XH4's old rule (the updater skipped for an equal
+element), fixed in `145f0294`. The iPhone's other five (`Interaction_DragDrop_Reactor` ×2, `_Lease`, `_Matrix`,
+`_WindowObserver`) came from its first drag delivering nothing while this machine ran four device suites, a mutation
+batch and builds at once: the session it left made every later "no session left" check fail. In isolation they passed
+8/8 at `145f0294`, and the iPhone's full rerun was clean; the drag code is 4e-2's, unchanged by the review, and the iPad
+(also driven by XCUITest) passed them in `full5`.
 
 **Device suites on the merged tree** (`486d72db`, 4e-2's final head `861ebb59` merged; full suites, so every
 `Interaction_`, `Desktop_` and interop fixture; Mac, iPhone and Android in a `ReactorInterop=true` build, which adds the
@@ -1285,6 +1371,14 @@ iPhone and Android; NativeAOT on Mac Catalyst and iPhone and trimmed Android (C#
 warnings. The consumers gained 4f-1's checks (`XamlHost`'s typed and instance forms, the mount hooks, `UseService`
 through the window's services and an explicit scope, the no-scope error, a `ReactorView` declared in XAML). The first
 runs of the XAML check found item 16.
+
+After PR #28's review (the packages at `145f0294`): 12 of the 14 legs pass with 0 IL warnings (pack; headless 12/12;
+XAML 14/14 everywhere; C# on Mac Catalyst and Android, NativeAOT and trimmed). The iPhone's C# legs (JIT and NativeAOT)
+fail one check, 4e-2's menu bar: the app is active but UIKit builds no main menu (`builds +0`, no command), so the
+dispatch can't be checked. **The package from `486d72db`, which passed that check the day before, fails it the same way
+now** (twice, also with the WebDriverAgent runner stopped): the simulator's state, not the review's code. It needs a
+fresh simulator to settle. This dispatch check runs only on the iPhone (the Mac's C# leg builds the menu, `builds +1`, and
+skips the dispatch like the iPad; the device suite's `Desktop_MenuBar_Lifecycles` covers the Mac and the iPad).
 
 #### 3.8.5 PENDING-MANUAL
 
