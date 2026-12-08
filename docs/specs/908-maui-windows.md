@@ -87,6 +87,63 @@ changes product code (the rules are 4g's to implement).
 | R1 | A subtraction over an unknown set must not make the baseline restorable | `Restorable` tracked separately: true only from the record's capture until the first outside write; Reactor writes never set it; the baseline written only when it is true and the set is exactly Reactor's last; regression foreign → slot removal → whole removal (no baseline write) | §5.2 WT2.5 |
 | R2 | Durable repair | while stale rects remain, an outside `RegionsChanged` that reintroduces one triggers one exact subtraction, epoch-bound, ignoring Reactor's own notifications, unsubscribed at retirement; regression slot removal → unrelated MAUI layout; mutants: no trigger, recursion | §5.2 WT2.4b |
 
+### 0.5 4g-1 as built
+
+4g-1 is implemented on this branch (commits in §9.1). Every rule below landed with a headless test whose mutant was
+checked, or, where only a live WinUI control shows it, a device fixture whose positive control is named; the W-rows
+after W26 are the characterizations the implementation needed (`WindowsCharacterization3.cs`, on demand), all run on
+`windows-latest`.
+
+**Renderer fixes beyond §4 (found by the Windows suite; each is Reactor's to fix by Q-3):**
+
+| Rule | What Windows showed | Fix | Evidence |
+|---|---|---|---|
+| **WE2 (direct)** | the direct entry's MAUI-side text kept a value past `MaxLength` after MAUI's late truncation | `DirectEntry` remaps the reported text when it is at `MaxLength` (CoercedEcho) | `CoercedEchoTests` |
+| **WSF1** | MAUI's Windows Shell reports the flyout pane's own open/close back as a user change | the pane's echo is recorded at Reactor's write and settled when the pane is | `ShellFlyoutPresentationTests` ×2 |
+| **WSel2 (refined), WSel3** | MAUI forwards a native selection a turn late (W23.8); a write's own native change came back as input | input is in flight only after a native change MAUI hasn't reported; the late report of a write's own selection is its echo | `InputInFlightTests` |
+| **WDM1** | the direct progress bar laid out 0 high (W39) | a direct view's undeclared minimum is `Dimension.Unset`, as a Controls view's | `AuditCoverageTests` |
+| **WN2** | a refused pop's page pushed back while still loaded was disconnected by MAUI's later unload (`Page.SendNavigatedFrom` registers `OnUnloaded(DisconnectHandlers)`; B30) | the page goes back only after it unloads | `NavigationHostTests` |
+| **WIB1** | WinUI names a list's item containers after the item's text (ElementWrapper), and Reactor's item box had none | `ItemBox.ToString()` is the item's text, as plain MAUI's list reads | Items fixtures (UIA names) |
+| **WX1** | WinUI has no subtree exclusion and MAUI's Windows mapping ignores `ExcludedWithChildren` | Reactor's declared exclusion hides the subtree (each layout pass re-hides new descendants), lifting restores only Reactor's own `Raw` | Inclusion fixtures |
+| **Ghosts** | a ghost's focus, accessibility and direction weren't isolated on Windows | `GhostPlatform` (focus inside, clear focus, the subtree `Raw` and re-hidden until it unloads, so a reconnect during the exit stays out, AX7); the ghost freeze reads XAML's inherited `FlowDirection` (a direct view has no Controls `EffectiveFlowDirection`) | `Flow_Ghosts`, `Ghost_Isolation` |
+| **Theme divergence** | the divergence check had no Windows frame source or appearance | `CompositionTarget.Rendering` frames; the content's `ActualTheme` | `Theme_Divergence` |
+| **WTh1** | a theme switch in the turn a tree mounts for a page the window hasn't shown yet crashed: XAML reports no parent for a native in a panel outside the live tree, MAUI's container setup finds the panel only through that parent, and `WrapperView.Child` throws "No installed components were detected" (W45; `Theme_Eligibility`) | the theme pass holds such a node's patch until its native loads, then patches against the theme then | `Theme_SwitchBeforeAttach` (Windows: the wait engages, then no error and the gradient applied); W45.1 is the unfixed run |
+| **B365, WS1, WE2, Inclusion** | as §4.4–4.5 and the earlier record | as there | as there |
+
+**Characterization after W26** (`WindowsCharacterization3.cs`; each asserts only its instrument):
+
+| Row | Measure | Result |
+|---|---|---|
+| **W27** Grouping | Reactor's grouped list | works on Windows; B117/B135 were the instrument's |
+| **W28, W30, W31** Shell section changes | rapid taps; a switch while a section's navigation is pending; which signal lets a restore land | plain MAUI throws "Pending Navigations" too; a section switched away from mid-navigation keeps its task forever; only a restore after the arriving section's page has loaded and a turn has passed is safe (WS1) |
+| **W29** Modal dismissal | a user's `PopModalAsync` | MAUI removes the modal before the platform pop and reloads the navigation page, whose `Loaded` re-ran the navigator: B365 |
+| **W32** Recognizer input | real input on MAUI's recognizers | recorded per recognizer; WI3 is 4g-2's |
+| **W33** SwipeView | MAUI's Windows swipe view | maps only menu items (no `SwipeItemView`), no `Open`, no `Threshold` (WinUI's `SwipeControl` decides) |
+| **W34, W38** List selection | the native selection's timing; a selection made before load | MAUI forwards a native change a turn late; unpackaged plain MAUI loses a native selection made before its load-time apply |
+| **W35** Flyout presentation | each `FlyoutBehavior` | presented state per behavior; Locked is always presented |
+| **W36** System toggles | animation and color settings changed at runtime | no `UISettings` change event reaches the unpackaged app on the runner: MAUI's ticker and `RequestedTheme` don't follow runtime changes (RequestedTheme lags a step) |
+| **W37** Clip and shadow | composition clip and drop shadow; Win2D | set on the visual, but neither shows in GDI capture or `RenderTargetBitmap` on the runner, plain MAUI included; Win2D's shared device works. Fixtures check them structurally on Windows |
+| **W39** Progress bar height | the direct bar | 0 high: WDM1 |
+| **W40, W43, W44** Retention | Reactor views after removal, by shape and by what ran before | collected in isolation; kept alive only while the pointer rests over the removed tree: **XAML keeps the element under a resting pointer alive**, and through MAUI's handler its view and the stack holding it; a plain MAUI stack removed whole under the pointer is kept the same way (W43.5); moving the pointer frees it (W43.6). `Transition_TornDown` moves the pointer off the window first |
+| **W41, W45** Themed wrapper | a themed gradient switched before and after the native is live | after: fine on both registries and plain MAUI; before (a page not shown yet): the throw WTh1 fixes. Plain MAUI on a live page doesn't hit it (W45.2) |
+| **W42** RTL coordinates | XAML's bounds under an RTL Shell; plain MAUI's transforms under RTL | XAML's coordinates are physical, but MAUI mirrors an RTL window's layout (`WS_EX_LAYOUTRTL`), so user32's `ClientToScreen` mirrors: the test platform maps through the client rectangle instead. **Plain MAUI applies `TranslationX` and `Rotation` in the element's mirrored space**: +30 moves left, a rotation turns counter-clockwise (W42.2) |
+
+**Decisions recorded while building (open to the orchestrator, §9.3):**
+
+- **WG1, geometry under RTL on Windows** (W42.2): FD9 (spec 905) says translation and rotation are physical; plain MAUI
+  on Windows mirrors them. Reactor doesn't compensate (it would rewrite MAUI's transform on every direction change and
+  every animation frame); `Geometry_Modifiers` asserts Reactor reads as plain MAUI does on Windows, measured in the same
+  run (positive control: plain's translation moves by 30). Q-5 asks whether to compensate later.
+- **Not applicable on Windows** (inventoried in `windows-skips.tsv`): `SwipeView_Threshold`, `SwipeView_ContentItems`
+  (W33); `NavigationStack_TwoStacks` (W29: the modal takes the window's content); `Animation_ReducedMotion` ×2,
+  `Theme_SystemAppearance`, `Theme_ForcedTheme` (W36); `Dialogs_AForeignAlertTitledTheSame` (W15.3). The style
+  matrix's AbsoluteLayout kind isn't run on Windows (B300: plain MAUI's arrange throws on its styled cases).
+- **WCar3** (recorded): without the port, MAUI's Windows carousel doesn't scroll back to a position restored while its
+  own animated scroll to the refused one is in flight; bringing the native back is the port's (4g-3).
+- **WH1: PENDING-MANUAL** (decided): §4.7.
+- **Deferred to 4g-2** (inventoried): `SystemBack_*` (the title bar's back), `Interaction_*` (WI3), the 4e-2 desktop
+  fixtures with Windows ports in §5.5.
+
 ## 1. The phase
 
 ### 1.1 Scope
