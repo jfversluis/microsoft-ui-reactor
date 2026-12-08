@@ -1142,6 +1142,20 @@ named and controlled:
   hand), the title-bar portal's write count per render (a count, gated exactly), a second window's open-to-first-render
   time (reported, not gated).
 
+### 7.4 As built (4g-1)
+
+- **The paired renderers gate passes** (PF1–PF5): candidate `506bbdcba` (the final product code) against `49cd9c11`, 9
+  rotated quadruplets on one `windows-latest` runner (run `47972328912`): every metric within tolerance, B against B2
+  within tolerance, the injected candidate adequately failing on every reachable metric; layout and UpdateOne are
+  unproven power (listed). The earlier candidate `08a45feef` passed too (`47938664057`).
+- **PF2's anim and look modes** (two runs each, rule 1): spec 905's premise 8 rows (the unanimated cell's rebind, the
+  fling's longest frame, a rebind's p95) and premise 6's controls/UpdateAll render **miss on both arms** on the hosted
+  VM (`47999440677` candidate, `48019928937` baseline); interleaved on one runner (`48043717846`) the candidate's rebind
+  ratio is at or below the baseline's. Not a 4g regression; recorded, not waived (report, open question 3).
+- PF6: the title-bar portal and the second window are 4g-2's features, measured there. **The menu-bar replacement
+  bench wasn't run on Windows in 4g-1** (owed; the desktop mode runs on the same harness, so it is one dispatch with
+  `REACTOR_BENCH_MODE=desktop`).
+
 ## 8. Proposed split
 
 | Sub-phase | Contents | Depends on |
