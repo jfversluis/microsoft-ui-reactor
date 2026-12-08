@@ -97,16 +97,21 @@ port), 19 deferred to 4g-2 (the system back, `Interaction_*`'s input, the 4e-2 d
 skip remains.**
 
 **Device results (the four local devices, for the shared code).** r1 at `52dce6a67`; r2 at `a38e9887f` (after WDM1,
-WN2 and WIB1, which change shared code):
+WN2 and WIB1, which change shared code); **r3 at the review fixes' head `172065493`** (L15), run quietly under
+`BENCH_EXCLUSIVE` (17:17–19:05):
 
-| Device | r1 | r2 |
-|---|---|---|
-| Android emulator-5560 | 344 passed, 41 skipped, 0 failed | 346, 41, 0 |
-| iPhone FBB64EA5 | 340, 45, 0 | 342, 45, 0 |
-| iPad 222A93E8 | 352, 33, 0 | 354, 33, 0 |
-| Mac Catalyst | 328, 57, 0 | 330, 57, 0 |
+| Device | r1 | r2 | r3 (`172065493`) |
+|---|---|---|---|
+| Android emulator-5560 | 344 passed, 41 skipped, 0 failed | 346, 41, 0 | **346, 43, 0** |
+| iPhone FBB64EA5 | 340, 45, 0 | 342, 45, 0 | **342, 47, 0** |
+| iPad 222A93E8 | 352, 33, 0 | 354, 33, 0 | **354, 35, 0** |
+| Mac Catalyst | 328, 57, 0 | 330, 57, 0 | **330, 59, 0** |
 
-The product code is unchanged after `a38e9887f`; the later commits are tests, docs and CI.
+r3's two extra skips per device are `Items_ContainerNames_Windows [controls/direct]` (Windows only). A first r3 attempt
+ran while the other agent's device suites ran on the same Mac (load up to 900): Android 339/43/7 and iPhone 336/47/6,
+all in input-timing and drag fixtures (`Interaction_*`, `CarouselView_Fling`, the real-key back, the Tab order). It was
+stopped and is **not** evidence; the orchestrator's rule since then holds the lock for every full suite. The product
+code is unchanged after `172065493`; the later commits are docs.
 
 **Apple CI at `172065493`** (`maui.yml`, pull-request run `48086581914`): Mac Catalyst 331 passed, 58 skipped, 0 failed;
 iOS 321 passed, 68 skipped, 0 failed; the macOS build and headless job green. Earlier, **Apple CI** (`maui.yml` at `506bbdcba`): Mac Catalyst 331 passed, 56 skipped, 0 failed; iOS 320 passed, 66 skipped,
@@ -181,8 +186,15 @@ with its `maui-bench-windows` artifact.
 
 ## Shipping gate
 
-`tests/Reactor.Maui.ShippingGate/run.sh`, packed packages in fresh consumers, at `a38e9887f` (the final product code);
-the iPhone legs again at `6d0eba3c0`. Every leg exited 0 with `failures=0` and **0 IL warnings**:
+**At the review fixes' head `172065493`** (under `BENCH_EXCLUSIVE`, 19:05–19:58): **all 9 legs exit 0 with
+`failures=0` and 0 IL warnings**: pack; headless 9/9; C# Mac Catalyst 20/20; XAML Mac Catalyst 12/12; C# iPhone 20/20;
+NativeAOT Mac Catalyst 18/18; NativeAOT iPhone 18/18; C# Android 20/20; trimmed Android 18/18. The menu-bar dispatch
+check skips on the Mac and iPhone legs under its explicit premise (the console is locked, so UIKit built no main menu;
+the iPad's `Desktop_MenuBar_Lifecycles` covers it), as below. Legs 5–9 were restarted under the lock after the first
+attempt's iOS leg waited on another agent's orphaned gesture host.
+
+Before the review, at `a38e9887f` (the iPhone legs again at `6d0eba3c0`), every leg exited 0 with `failures=0` and
+**0 IL warnings**:
 
 | Leg | Checks |
 |---|--:|
@@ -202,7 +214,8 @@ the iPhone legs again at `6d0eba3c0`. Every leg exited 0 with `failures=0` and *
   at hardware-keyboard events. That's environmental, and impl-4f characterized it on 4f. The consumer's premise fix
   (`d107d247d`, test-only) is cherry-picked here as `6d0eba3c0`: with no build, the check skips and names the reason; a
   build without Reactor's command fails. With it, both iPhone legs pass, and the dispatch check passed, not skipped.
-- Coordination: from 07:2x on, every local build, device run, shipping-gate leg and benchmark waits for
+- Coordination: since 17:12 every full device suite, evidence rerun, shipping gate and benchmark **holds**
+  `~/.cache/devruns/BENCH_EXCLUSIVE` (the orchestrator's refined rule; r3 and this gate ran under it). From 07:2x on, every local build, device run, shipping-gate leg and benchmark waited for
   `~/.cache/devruns/BENCH_EXCLUSIVE` (the orchestrator's rule). Before the rule, this gate's Mac and iPhone legs
   (07:02–07:06) overlapped impl-4f's focused benchmark.
 

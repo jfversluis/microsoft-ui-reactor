@@ -1214,7 +1214,9 @@ Every finding is fixed or deferred with a reason. A product fix has a test that 
 
 - **Evidence at the fixes' head `172065493`:** the Windows gate passes on the push run `48086570999` and the
   pull-request run `48086582060` (311 passed, 78 skipped, all inventoried, 0 failed; gate mode, no problem), with the
-  Windows pack, Release build and headless suites green; Apple CI (`48086581914`) green; headless on the Mac 2,343 + 80.
+  Windows pack, Release build and headless suites green; Apple CI (`48086581914`) green; headless on the Mac 2,343 + 80;
+  the four local devices (r3, under `BENCH_EXCLUSIVE`): Android 346/43/0, iPhone 342/47/0, iPad 354/35/0, Mac Catalyst
+  330/59/0; the shipping gate 9/9 legs, 0 IL warnings.
 - **M10, deferred to phase 9's echo audit** (decided by the rule "do it if contained"): the three MAUI echo records
   aren't one primitive in disguise. `CoercedEcho` is consumed by any report and matches a prefix (the platform's
   truncation); the lists' `NativeEcho` matches a set across a turn; Shell's `_paneEcho` is a flag cleared when the pane
