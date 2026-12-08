@@ -10,10 +10,14 @@ TAP line to as it is emitted. A crash (a stowed WinRT exception ends the process
 REACTOR_DEVICE_TEST_CURRENT_FILE names, and the app is started again at the next one (REACTOR_DEVICE_TEST_FROM),
 so one crash doesn't hide the rest of the suite. A hang (no new fixture for -StallSeconds) is handled the same way. The merged report is artifacts/device-tests/windows.tap.
 
-A WinUI window needs an interactive desktop. Run from a user's session, the app starts here. Run from session 0
-(a Dev Box task or a service, running as SYSTEM), the script hands the launch to a scheduled task that runs as
-the user who owns explorer.exe, in that user's session, and follows the files it writes; the task is removed
-when the run ends. Without a logged-on user there is no desktop to run in and the script stops.
+A WinUI window needs an interactive desktop. Run from a user's session, the whole run happens here. Run from session 0
+(a Dev Box task or a service, running as SYSTEM), the script touches no path the user can write (PR #29 R1): it only
+registers and starts a scheduled task that runs this same script as the user who owns explorer.exe (Limited), in that
+user's session; that task builds, launches, streams, resumes, merges, judges and writes the report to $out. SYSTEM waits
+for the task through the Task Scheduler, takes the run's verdict from the task's result (LastTaskResult), and on a
+timeout stops the task and ends the process tree whose identity the Task Scheduler gives (never a PID from a file).
+It then shows the report the task wrote (a read for the operator). Without a logged-on user there is no desktop to run
+in and the script stops. -SystemDryRun lists what SYSTEM mode does, without doing it.
 
   tests/Reactor.Maui.DeviceTests/run.ps1                     # the default suite
   tests/Reactor.Maui.DeviceTests/run.ps1 -Filter 'Window_|Dialog_'
@@ -41,8 +45,12 @@ param(
     [string]$ReportName = 'windows',
     # The app's language for the run (characterization, e.g. W46's ar); REACTOR_APP_LOCALE.
     [string]$AppLocale = $env:REACTOR_APP_LOCALE,
-    # Internal: the scheduled task's half, which only launches the app and waits for it.
-    [string]$LaunchOnly
+    # Internal: the launch's half, which only launches the app and waits for it.
+    [string]$LaunchOnly,
+    # Internal: the run SYSTEM hands to the user's session, with SYSTEM's parameters (base64 JSON).
+    [string]$InUserSession,
+    # Lists SYSTEM mode's operations without performing them (RunGate.Tests checks that list).
+    [switch]$SystemDryRun
 )
 $ErrorActionPreference = 'Stop'
 $here = $PSScriptRoot
@@ -50,6 +58,96 @@ $root = (Resolve-Path (Join-Path $here '..\..')).Path
 $tfm = 'net11.0-windows10.0.19041.0'
 $out = Join-Path $root 'artifacts\device-tests'
 $doneMarker = '# REACTOR-DEVICE-TESTS-DONE'
+# The run handed over from SYSTEM: its parameters, as SYSTEM was given them.
+if ($InUserSession) {
+    $forwarded = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($InUserSession)) | ConvertFrom-Json
+    $Filter = $forwarded.Filter; $TimeoutSeconds = [int]$forwarded.TimeoutSeconds; $NoBuild = [bool]$forwarded.NoBuild
+    $Configuration = $forwarded.Configuration; $MaxCrashes = [int]$forwarded.MaxCrashes; $StallSeconds = [int]$forwarded.StallSeconds
+    $Gate = [bool]$forwarded.Gate; $SkipInventory = $forwarded.SkipInventory; $ReportName = $forwarded.ReportName; $AppLocale = $forwarded.AppLocale
+}
+
+<#
+Everything SYSTEM does (PR #29 R1): register and start the user's task, wait on the Task Scheduler, stop the task and its
+process tree on a timeout, unregister the task, and read the report. SYSTEM creates and writes no file, folder or ACL;
+RunGate.Tests asserts that statically over this function's body. -DryRun only lists the steps.
+#>
+function Invoke-SystemMode([switch]$DryRun) {
+    $taskName = 'ReactorMauiDeviceTests'
+    $limit = $TimeoutSeconds + 1800
+    if ($DryRun) {
+        return @(
+            "find the logged-on user (explorer.exe's owner)",
+            "register the task $taskName as that user (Limited), running this script with -InUserSession",
+            'start the task',
+            'wait on the Task Scheduler (state, LastRunTime, LastTaskResult)',
+            "on a timeout ($limit s): read the running instance's process from the Task Scheduler, stop the task, end that process tree (the user's session, started after the launch)",
+            'unregister the task',
+            "read $(Join-Path $out "$ReportName.tap") for the operator",
+            "exit with the task's result")
+    }
+    $owner = Get-Process explorer -IncludeUserName -ErrorAction SilentlyContinue | Select-Object -First 1
+    if (-not $owner) { Write-Error 'No user is logged on (no explorer.exe): a WinUI window has no desktop to run in. Sign in once (RDP) and run again.' -ErrorAction Continue; return 2 }
+    $forward = [ordered]@{ Filter = $Filter; TimeoutSeconds = $TimeoutSeconds; NoBuild = [bool]$NoBuild; Configuration = $Configuration; MaxCrashes = $MaxCrashes
+        StallSeconds = $StallSeconds; Gate = [bool]$Gate; SkipInventory = $SkipInventory; ReportName = $ReportName; AppLocale = $AppLocale }
+    $encoded = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes(($forward | ConvertTo-Json -Compress)))
+    # The same PowerShell as this one, so the user's run is the run a user would start.
+    $engine = (Get-Process -Id $PID).Path
+    Unregister-ScheduledTask -TaskName $taskName -Confirm:$false -ErrorAction SilentlyContinue
+    $action = New-ScheduledTaskAction -Execute $engine -Argument "-NoProfile -ExecutionPolicy Bypass -File `"$PSCommandPath`" -InUserSession $encoded" -WorkingDirectory $root
+    $principal = New-ScheduledTaskPrincipal -UserId $owner.UserName -LogonType Interactive -RunLevel Limited
+    $settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -Seconds $limit) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -MultipleInstances IgnoreNew
+    $null = Register-ScheduledTask -TaskName $taskName -Action $action -Principal $principal -Settings $settings -Force
+    $result = $null
+    try {
+        $launched = Get-Date
+        Start-ScheduledTask -TaskName $taskName
+        $deadline = $launched.AddSeconds($limit + 60)
+        $startBy = $launched.AddSeconds(120)
+        while ($true) {
+            Start-Sleep -Seconds 5
+            $task = Get-ScheduledTask -TaskName $taskName
+            $info = Get-ScheduledTaskInfo -TaskName $taskName
+            $ran = $info.LastRunTime -ge $launched.AddSeconds(-2)
+            if ($task.State -ne 'Running' -and $ran) { $result = [int]$info.LastTaskResult; break }
+            if ($task.State -ne 'Running' -and -not $ran -and (Get-Date) -gt $startBy) { Write-Error "The user's task never started." -ErrorAction Continue; break }
+            if ((Get-Date) -gt $deadline) {
+                Write-Error "The user's run didn't finish within $limit s: stopping it." -ErrorAction Continue
+                # The running instance's process as the Task Scheduler knows it, and its descendants, each in the user's
+                # session and started after the launch; collected before the stop, which ends only the root.
+                $service = New-Object -ComObject Schedule.Service
+                $service.Connect()
+                $roots = @($service.GetFolder('\').GetTask($taskName).GetInstances(0) | ForEach-Object { [int]$_.EnginePID })
+                $all = @(Get-CimInstance Win32_Process)
+                $tree = [Collections.Generic.List[int]]::new()
+                $pending = [Collections.Generic.Queue[int]]::new()
+                foreach ($rootId in $roots) { $pending.Enqueue($rootId) }
+                while ($pending.Count -gt 0) {
+                    $id = $pending.Dequeue()
+                    $process = $all | Where-Object { $_.ProcessId -eq $id } | Select-Object -First 1
+                    if (-not $process -or $process.SessionId -ne $owner.SessionId -or $process.CreationDate -lt $launched -or $tree.Contains($id)) { continue }
+                    $tree.Add($id)
+                    foreach ($child in @($all | Where-Object { $_.ParentProcessId -eq $id })) { $pending.Enqueue([int]$child.ProcessId) }
+                }
+                Stop-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
+                foreach ($id in $tree) { Stop-Process -Id $id -Force -ErrorAction SilentlyContinue }
+                $result = 'timeout'
+                break
+            }
+        }
+    }
+    finally {
+        Unregister-ScheduledTask -TaskName $taskName -Confirm:$false -ErrorAction SilentlyContinue
+    }
+    # The report the user's run wrote, shown to the operator: read only.
+    $report = Join-Path $out "$ReportName.tap"
+    if (Test-Path -LiteralPath $report) { Get-Content -LiteralPath $report }
+    "# run.ps1 (SYSTEM): the user's run ended with $(if ($null -eq $result) { 'no result' } else { $result })"
+    if ($result -is [int]) { return $result }
+    return 1
+}
+
+if ($SystemDryRun) { Invoke-SystemMode -DryRun; exit 0 }
+if (-not $LaunchOnly -and -not $InUserSession -and (Get-Process -Id $PID).SessionId -eq 0) { exit (Invoke-SystemMode) }
 
 function Find-App {
     Get-ChildItem (Join-Path $here "bin\$Configuration\$tfm") -Recurse -Filter 'Reactor.Maui.DeviceTests.exe' -ErrorAction SilentlyContinue |
@@ -92,25 +190,6 @@ if ($LaunchOnly) {
 }
 
 New-Item -ItemType Directory -Force $out | Out-Null
-# As SYSTEM (session 0, a Dev Box task), nothing privileged lives in the repository: $out inherits what its parents grant
-# and may carry an older run's grant (PR #29 R1). The run's state and outputs go to a SYSTEM-owned folder with an
-# explicit ACL, checked before every write; only the finished report is copied out to $out for the workflow.
-$system = (Get-Process -Id $PID).SessionId -eq 0
-. (Join-Path $here 'PrivateDir.ps1')
-if ($system) {
-    foreach ($folder in $out, (Split-Path $out)) {
-        if ((Get-Item -LiteralPath $folder -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "Refusing to run as SYSTEM: $folder is a link." }
-    }
-    $owner = Get-Process explorer -IncludeUserName -ErrorAction SilentlyContinue | Select-Object -First 1
-    if (-not $owner) { throw 'No user is logged on (no explorer.exe): a WinUI window has no desktop to run in. Sign in once (RDP) and run again.' }
-    $privRoot = Join-Path $env:ProgramData 'ReactorDeviceTests'
-    if (-not (Test-PrivateDirectory $privRoot)) { $null = New-PrivateDirectory $privRoot }
-    $priv = New-PrivateDirectory (Join-Path $privRoot "$ReportName-$(Get-Date -Format yyyyMMdd-HHmmss)-$PID")
-    Write-Host "SYSTEM mode: the run's state and outputs are in $priv"
-}
-else {
-    $priv = $out
-}
 if (-not $NoBuild) {
     & dotnet build (Join-Path $here 'Reactor.Maui.DeviceTests.csproj') -f $tfm -c $Configuration -nologo -v:m
     if ($LASTEXITCODE -ne 0) { throw "The build failed ($LASTEXITCODE)." }
@@ -118,65 +197,19 @@ if (-not $NoBuild) {
 $app = Find-App
 if (-not $app) { throw "No Reactor.Maui.DeviceTests.exe under bin\$Configuration\$tfm; build first." }
 
-$tap = Join-Path $priv "$ReportName.tap"
+$tap = Join-Path $out "$ReportName.tap"
 Remove-Item (Join-Path $out "$ReportName.*") -Force -ErrorAction SilentlyContinue
 
 # Launches the app once, from fixture $From on, and waits for it; returns its exit code ('timeout' or 'none').
 function Invoke-Segment([int]$From, [int]$Segment, [int]$Seconds) {
-    # As SYSTEM (session 0), the user's launch writes only to a drop folder of its own (beside the private folder, with
-    # the user's modify right only there); the drop's files are copied into the private folder afterwards.
-    $dir = if ($system) { New-PrivateDirectory (Join-Path $privRoot "$(Split-Path $priv -Leaf).drop.$Segment") -Writer $owner.UserName } else { $out }
+    $dir = $out
     $names = [ordered]@{ TapStream = "$ReportName.$Segment.stream.tap"; Current = "$ReportName.$Segment.current"; Log = "$ReportName.$Segment.log"
         ErrorLog = "$ReportName.$Segment.stderr.log"; Exit = "$ReportName.$Segment.exit"; Pid = "$ReportName.$Segment.pid" }
     $state = [ordered]@{ App = $app; Filter = $Filter; From = $From; TimeoutSeconds = $Seconds; StallSeconds = $StallSeconds; AppLocale = $AppLocale }
     foreach ($key in $names.Keys) { $state[$key] = Join-Path $dir $names[$key] }
-    # The launch state is the launch's to read: in the drop as SYSTEM (never read back here), in $out otherwise.
     $statePath = Join-Path $dir "$ReportName.$Segment.launch.json"
     $state | ConvertTo-Json | Set-Content -Path $statePath
-    if (-not $system) {
-        & $PSCommandPath -LaunchOnly $statePath
-    }
-    else {
-        # Session 0 has no desktop: launch through a scheduled task in the logged-on user's session ($owner, above).
-        $launchedAfter = Get-Date
-        $taskName = 'ReactorMauiDeviceTests'
-        Unregister-ScheduledTask -TaskName $taskName -Confirm:$false -ErrorAction SilentlyContinue
-        $action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument "-NoProfile -ExecutionPolicy Bypass -File `"$PSCommandPath`" -LaunchOnly `"$statePath`""
-        $principal = New-ScheduledTaskPrincipal -UserId $owner.UserName -LogonType Interactive -RunLevel Limited
-        $settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -Seconds ($Seconds + 300)) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
-        Register-ScheduledTask -TaskName $taskName -Action $action -Principal $principal -Settings $settings -Force | Out-Null
-        try {
-            Start-ScheduledTask -TaskName $taskName
-            $deadline = (Get-Date).AddSeconds($Seconds + 120)
-            while (-not (Test-Path $state.Exit)) {
-                if ((Get-Date) -gt $deadline) { Write-Warning 'The launch task never reported an exit.'; break }
-                Start-Sleep -Seconds 2
-            }
-        }
-        finally {
-            # The PID file is the user's: only the app this run launched is ended (its path, the user's session, started
-            # after the launch), never another process a planted PID names.
-            if (Test-Path $state.Pid) {
-                $target = Get-Process -Id ([int](Get-Content $state.Pid -TotalCount 1)) -ErrorAction SilentlyContinue
-                if ($target -and $target.Path -eq $state.App -and $target.SessionId -eq $owner.SessionId -and $target.StartTime -ge $launchedAfter) {
-                    Stop-Process -Id $target.Id -Force -ErrorAction SilentlyContinue
-                }
-            }
-            Unregister-ScheduledTask -TaskName $taskName -Confirm:$false -ErrorAction SilentlyContinue
-        }
-        # The drop's files, copied into the private folder under this script's names; a link the user planted isn't followed.
-        Assert-PrivateDirectory $priv
-        foreach ($key in $names.Keys) {
-            $item = Get-Item -LiteralPath $state[$key] -Force -ErrorAction SilentlyContinue
-            if ($item -and -not ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) { Copy-Item -LiteralPath $item.FullName -Destination (Join-Path $priv $names[$key]) -Force }
-        }
-        # The fixtures' saved captures (Snapshot.SaveForInspection) too.
-        Get-ChildItem -LiteralPath $dir -Filter '*.bmp' -File -Force -ErrorAction SilentlyContinue |
-            Where-Object { -not ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) } | Copy-Item -Destination $priv -Force
-        Remove-Item $dir -Recurse -Force -ErrorAction SilentlyContinue
-        $exitFile = Join-Path $priv $names.Exit
-        return $(if (Test-Path $exitFile) { "$(Get-Content $exitFile -Raw)".Trim() } else { 'none' })
-    }
+    & $PSCommandPath -LaunchOnly $statePath
     if (Test-Path $state.Exit) { "$(Get-Content $state.Exit -Raw)".Trim() } else { 'none' }
 }
 
@@ -191,8 +224,8 @@ while ($true) {
     if ($remaining -le 30) { $exit = 'timeout'; break }
     $exit = Invoke-Segment -From $from -Segment $segment -Seconds $remaining
     # The console log has the fixtures' notes too; the streamed file only the runner's lines, but survives a lost console.
-    $stream = Join-Path $priv "$ReportName.$segment.stream.tap"
-    $console = Join-Path $priv "$ReportName.$segment.log"
+    $stream = Join-Path $out "$ReportName.$segment.stream.tap"
+    $console = Join-Path $out "$ReportName.$segment.log"
     $results = { param($f) @(Get-Content $f -ErrorAction SilentlyContinue | Where-Object { $_ -match '^(not )?ok \d+' }).Count }
     $source = if ((Test-Path $console) -and (& $results $console) -ge (& $results $stream)) { $console } else { $stream }
     $lines = @(Get-Content $source -ErrorAction SilentlyContinue)
@@ -209,7 +242,7 @@ while ($true) {
         $markerExit = ($markers[-1] -replace '^.*exit=', '').Trim()
         break
     }
-    $current = Join-Path $priv "$ReportName.$segment.current"
+    $current = Join-Path $out "$ReportName.$segment.current"
     if ($exit -eq 'timeout' -or -not (Test-Path $current)) { break }
     $number, $name = (Get-Content $current -Raw).Trim() -split "`t", 2
     $merged.Add("not ok $number - $name")
@@ -232,26 +265,13 @@ $passed = @($merged | Where-Object { $_ -match '^ok \d+' -and $_ -notmatch '# SK
 $skipped = @($merged | Where-Object { $_ -match '^ok \d+ .*# SKIP' }).Count
 $failed = @($merged | Where-Object { $_ -match '^not ok \d+' }).Count
 # The skip inventory of this run, for the report (spec 908 WR2).
-if ($system) { Assert-PrivateDirectory $priv }
 $merged | Where-Object { $_ -match '^ok (\d+) - (.+?) # SKIP (.*)$' } | ForEach-Object { "$($Matches[1])`t$($Matches[2])`t$($Matches[3])" } |
-    Set-Content -Path (Join-Path $priv "$ReportName.skips.tsv")
+    Set-Content -Path (Join-Path $out "$ReportName.skips.tsv")
 $merged.Add("# passed $passed, skipped $skipped, failed $failed, crashes and hangs $crashes")
 foreach ($w in $verdict.Warnings) { $merged.Add("# warning: $w") }
 foreach ($p in $verdict.Problems) { $merged.Add("# problem: $p") }
 if ($finished) { $merged.Add("$doneMarker exit=$(if (@($verdict.Problems).Count -eq 0) { 0 } else { 1 })") }
-if ($system) { Assert-PrivateDirectory $priv }
 $merged | Set-Content -Path $tap
-if ($system) {
-    # The finished report, copied out for the workflow: plain files only, over nothing that is a link.
-    foreach ($folder in $out, (Split-Path $out)) {
-        if ((Get-Item -LiteralPath $folder -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "Refusing to copy the report as SYSTEM: $folder is a link." }
-    }
-    Get-ChildItem -LiteralPath $priv -File -Force | Where-Object { -not ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) } | ForEach-Object {
-        $target = Join-Path $out $_.Name
-        if (Test-Path -LiteralPath $target) { Remove-Item -LiteralPath $target -Force }
-        Copy-Item -LiteralPath $_.FullName -Destination $target
-    }
-}
 Get-Content $tap
 if ($exit -eq 'timeout') { Write-Error "Device tests on Windows were stopped after the $TimeoutSeconds s limit (REACTOR_DEVICE_TEST_TIMEOUT), before they finished." -ErrorAction Continue }
 if (@($verdict.Problems).Count -gt 0) {

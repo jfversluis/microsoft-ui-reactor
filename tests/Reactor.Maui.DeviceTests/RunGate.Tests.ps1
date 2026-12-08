@@ -65,43 +65,48 @@ ExpectMode 'an unknown event is a gate' 'merge_group' 'selected' '' $true
 $prFilter = (Get-RunMode -EventName 'pull_request' -Suite 'selected' -GateInput '' -FilterInput 'Counter').Filter
 if ($prFilter -eq '') { 'ok - an automatic run ignores a filter (the whole default suite)' } else { $failures++; "not ok - an automatic run's filter is '$prFilter'" }
 
-# PR #29 R1: SYSTEM mode's private folder (PrivateDir.ps1). Windows only: the ACL types don't exist elsewhere.
-if ($IsWindows -or $PSVersionTable.PSEdition -eq 'Desktop') {
-    . (Join-Path $PSScriptRoot 'PrivateDir.ps1')
-    function ExpectPrivate([string]$Name, [string]$Path, [string]$Writer, [bool]$Private, [string]$Reason) {
-        $why = $null
-        $is = Test-PrivateDirectory $Path -Writer $Writer -Why ([ref]$why)
-        if ($is -eq $Private -and (-not $Reason -or "$why" -like "*$Reason*")) { "ok - $Name" }
-        else { $script:failures++; "not ok - ${Name}: private $is ($why)" }
+# PR #29 R1: SYSTEM mode touches no path the user can write. Statically, over run.ps1's Invoke-SystemMode: only the
+# commands below (the Task Scheduler, process lookups and the timeout's stop, reads), no redirection, no file-writing
+# .NET call, New-Object only for the Task Scheduler. The checker's positive control: a body that writes is caught.
+$allowedCommands = @('Get-Process', 'Write-Error', 'ConvertTo-Json', 'Unregister-ScheduledTask', 'New-ScheduledTaskAction', 'New-ScheduledTaskPrincipal',
+    'New-ScheduledTaskSettingsSet', 'New-TimeSpan', 'Register-ScheduledTask', 'Get-Date', 'Start-ScheduledTask', 'Start-Sleep', 'Get-ScheduledTask',
+    'Get-ScheduledTaskInfo', 'New-Object', 'ForEach-Object', 'Get-CimInstance', 'Where-Object', 'Select-Object', 'Stop-ScheduledTask', 'Stop-Process',
+    'Join-Path', 'Test-Path', 'Get-Content')
+$deniedMembers = @('WriteAllText', 'WriteAllLines', 'WriteAllBytes', 'AppendAllText', 'AppendAllLines', 'Create', 'CreateDirectory', 'CreateText', 'Delete',
+    'Copy', 'Move', 'Replace', 'SetAccessControl', 'Open', 'OpenWrite', 'Start')
+function Get-SystemWrites([System.Management.Automation.Language.Ast]$Body) {
+    $found = [Collections.Generic.List[string]]::new()
+    foreach ($command in $Body.FindAll({ param($a) $a -is [System.Management.Automation.Language.CommandAst] }, $true)) {
+        $name = $command.GetCommandName()
+        if (-not $name -or $allowedCommands -notcontains $name) { $found.Add("command $($command.Extent.Text)") }
+        elseif ($name -eq 'New-Object' -and $command.Extent.Text -notmatch 'Schedule\.Service') { $found.Add("object $($command.Extent.Text)") }
     }
-    $base = Join-Path ([IO.Path]::GetTempPath()) "reactor-private-$PID"
-    New-Item -ItemType Directory -Force $base | Out-Null
-    try {
-        $private = New-PrivateDirectory (Join-Path $base 'private')
-        ExpectPrivate 'a new private folder is private (positive control)' $private $null $true $null
-        $plain = (New-Item -ItemType Directory -Force (Join-Path $base 'plain')).FullName
-        ExpectPrivate 'a folder that inherits its parent''s ACL is not' $plain $null $false 'inherits'
-        $granted = New-PrivateDirectory (Join-Path $base 'granted')
-        $acl = Get-Acl -LiteralPath $granted
-        $users = [Security.Principal.SecurityIdentifier]::new([Security.Principal.WellKnownSidType]::BuiltinUsersSid, $null)
-        $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($users, 'Modify', 'ContainerInherit, ObjectInherit', 'None', 'Allow'))
-        Set-Acl -LiteralPath $granted -AclObject $acl
-        ExpectPrivate 'an older grant to another account makes it not private' $granted $null $false 'grants'
-        $me = [Security.Principal.WindowsIdentity]::GetCurrent().Name
-        $drop = New-PrivateDirectory (Join-Path $base 'drop') -Writer $me
-        ExpectPrivate 'a drop folder is private with its writer' $drop $me $true $null
-        ExpectPrivate 'the drop folder is not private for SYSTEM alone' $drop $null $false 'grants'
-        $threw = $false
-        try { Assert-PrivateDirectory $plain } catch { $threw = $true }
-        if ($threw) { 'ok - a privileged write to a folder that is not private is refused' } else { $failures++; 'not ok - Assert-PrivateDirectory accepted an inheriting folder' }
+    foreach ($redirection in $Body.FindAll({ param($a) $a -is [System.Management.Automation.Language.FileRedirectionAst] }, $true)) { $found.Add("redirection $($redirection.Extent.Text)") }
+    foreach ($call in $Body.FindAll({ param($a) $a -is [System.Management.Automation.Language.InvokeMemberExpressionAst] }, $true)) {
+        if ($deniedMembers -contains "$($call.Member.Value)") { $found.Add("call $($call.Extent.Text)") }
     }
-    finally {
-        Remove-Item -LiteralPath $base -Recurse -Force -ErrorAction SilentlyContinue
-    }
+    , $found
 }
+$runAst = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot 'run.ps1'), [ref]$null, [ref]$null)
+$systemMode = $runAst.Find({ param($a) $a -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $a.Name -eq 'Invoke-SystemMode' }, $true)
+if (-not $systemMode) { $failures++; 'not ok - run.ps1 has no Invoke-SystemMode' }
 else {
-    'ok - # SKIP the private-folder ACL checks run on Windows only'
+    $writes = Get-SystemWrites $systemMode.Body
+    if ($writes.Count -eq 0) { 'ok - SYSTEM mode writes nothing outside the task registration (static)' }
+    else { $failures++; "not ok - SYSTEM mode writes: $($writes -join ' | ')" }
 }
+$planted = [System.Management.Automation.Language.Parser]::ParseInput('function F { Set-Content x y; "a" > b; [IO.File]::WriteAllText("c", "d"); New-Object IO.StreamWriter e; icacls f /grant g }', [ref]$null, [ref]$null)
+$caught = Get-SystemWrites $planted
+if ($caught.Count -eq 5) { 'ok - the checker catches a planted write of each kind (positive control)' }
+else { $failures++; "not ok - the checker caught $($caught.Count) of 5: $($caught -join ' | ')" }
+# The dispatch: SYSTEM mode's entry runs Invoke-SystemMode before anything else writes (the first write is after it).
+$entry = $runAst.Find({ param($a) $a -is [System.Management.Automation.Language.IfStatementAst] -and $a.Extent.Text -match 'exit \(Invoke-SystemMode\)' }, $true)
+$firstWrite = $runAst.Find({ param($a) $a -is [System.Management.Automation.Language.CommandAst] -and @('New-Item', 'Set-Content', 'Remove-Item', 'dotnet') -contains $a.GetCommandName() -and -not ($a.Extent.StartOffset -ge $systemMode.Extent.StartOffset -and $a.Extent.EndOffset -le $systemMode.Extent.EndOffset) -and $a.Extent.Text -notmatch '\$state\.(Pid|Exit|Log)' }, $true)
+if ($entry -and $firstWrite -and $entry.Extent.StartOffset -lt $firstWrite.Extent.StartOffset) { 'ok - SYSTEM mode is dispatched before the runner''s first write' }
+else { $failures++; "not ok - SYSTEM mode's dispatch ($($entry.Extent.StartLineNumber)) isn't before the first write ($($firstWrite.Extent.Text))" }
+$dry = @(& (Join-Path $PSScriptRoot 'run.ps1') -SystemDryRun)
+if (($dry -join "`n") -match 'register the task' -and ($dry -join "`n") -notmatch 'copy|write|create|acl') { "ok - the dry run lists SYSTEM's $($dry.Count) steps, none of them a write" }
+else { $failures++; "not ok - the dry run: $($dry -join ' | ')" }
 
 if ($failures -gt 0) { "$failures failure(s)"; exit 1 }
 'all passed'
