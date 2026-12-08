@@ -1127,7 +1127,15 @@ public static partial class Fixtures
                 Microsoft.Maui.Controls.PropertyChangingEventHandler changing = (_, e) =>
                 {
                     if (e.PropertyName == "Background" && label?.Handler?.PlatformView is W.FrameworkElement n)
-                        trace.Add($"background writing: {Place()}, probe {WinProbe(n)}");
+                    {
+                        // Where the text block is held: the stack's panel, its children, any panel in the window holding it.
+                        var stack = c.TryFind<IView>(v => v is Microsoft.UI.Reactor.Maui.Direct.DirectLayout);
+                        var panel = stack?.Handler?.PlatformView as WC.Panel;
+                        var content = (c.Window.Handler?.PlatformView as W.Window)?.Content;
+                        var holders = content is null ? "no content" : string.Join(",", WinUITree.Walk(content).OfType<WC.Panel>().Where(p => p.Children.Contains(n)).Select(p => p.GetType().Name));
+                        trace.Add($"background writing: {Place()}, probe {WinProbe(n)}; stack {stack?.GetType().Name ?? "none"} panel {panel?.GetType().Name ?? "none"} " +
+                            $"(children {panel?.Children.Count}, holds it {panel?.Children.Contains(n)}, loaded {panel?.IsLoaded}, parent {(panel is null ? "-" : W.Media.VisualTreeHelper.GetParent(panel)?.GetType().Name ?? "none")}); panels in the window holding it [{holders}]");
+                    }
                 };
                 if (label is BindableObject b) b.PropertyChanging += changing;
                 app.UserAppTheme = AppTheme.Dark;
