@@ -55,6 +55,10 @@ on:
         description: "The baseline's product revision (PF1: 4e-2's head with WC1)"
         required: false
         default: '49cd9c11'
+      app_locale:
+        description: "Launch the app in this language for the selected fixtures (run.ps1 -AppLocale, e.g. ar)"
+        required: false
+        default: ''
       perf_paired:
         description: "With perf: run the paired renderers comparison (off: only the anim and look budgets)"
         type: boolean
@@ -354,6 +358,7 @@ jobs:
           FILTER: ${{ steps.mode.outputs.filter }}
           TIMEOUT: ${{ inputs.timeout || '4800' }}
           GATE: ${{ steps.mode.outputs.gate != 'false' && 'true' || 'false' }}
+          REACTOR_APP_LOCALE: ${{ inputs.app_locale || '' }}
 
       - name: Right-to-left locale pass
         # Spec 908: the fixtures that need the app launched in a right-to-left language (Flow_Locale; inventoried as

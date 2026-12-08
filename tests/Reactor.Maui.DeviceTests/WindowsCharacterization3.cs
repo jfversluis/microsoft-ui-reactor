@@ -37,6 +37,7 @@ public static partial class Fixtures
         new("Characterize_Win_W43_RetentionAfterInput", WinRetentionAfterInput, 300, OnDemand: true),
         new("Characterize_Win_W44_RetentionAfterLists", WinRetentionAfterLists, 300, OnDemand: true),
         new("Characterize_Win_W45_ThemeAtMount", WinThemeAtMount, 120, OnDemand: true),
+        new("Characterize_Win_W46_LocaleDirection", WinLocaleDirection, 120, OnDemand: true),
     ];
 
     private sealed record WinGroup(string Name, string[] Items);
@@ -61,6 +62,7 @@ public static partial class Fixtures
     private static Task WinRetentionAfterInput(FixtureContext c) => WinOnly();
     private static Task WinRetentionAfterLists(FixtureContext c) => WinOnly();
     private static Task WinThemeAtMount(FixtureContext c) => WinOnly();
+    private static Task WinLocaleDirection(FixtureContext c) => WinOnly();
 #else
     private static string WinTexts(object? platform) => platform is W.DependencyObject root
         ? string.Join(",", WinUITree.Walk(root).OfType<WC.TextBlock>().Select(t => t.Text).Where(t => t.Length > 0).Take(30))
@@ -1183,6 +1185,32 @@ public static partial class Fixtures
             c.Unmount();
             await c.Settle(300);
         }
+    }
+    // W46: what an app launched in a right-to-left language (run with REACTOR_APP_LOCALE=ar) does on Windows: MAUI's
+    // reading of the locale, its window's and page's directions, the native root's, and where a plain MAUI stack and
+    // Reactor's place their first child.
+    private static async Task WinLocaleDirection(FixtureContext c)
+    {
+        var window = c.Window;
+        var native = window.Handler?.PlatformView as W.Window;
+        var content = native?.Content as W.FrameworkElement;
+        var hwnd = native is null ? 0 : WinRT.Interop.WindowNative.GetWindowHandle(native);
+        WNote("W46.1", $"{A11yLocale()}; MAUI window FlowDirection {window.FlowDirection} (effective {((IVisualElementController)window.Page!).EffectiveFlowDirection}); " +
+            $"native content {content?.GetType().Name} {content?.FlowDirection}; HWND layout RTL {(WinNative.GetWindowLongPtr(hwnd, -20) & 0x400000) != 0}");
+        var first = new BoxView { Color = Colors.Red, WidthRequest = 40, HeightRequest = 30 };
+        var stack = new HorizontalStackLayout { WidthRequest = 300, HorizontalOptions = LayoutOptions.Start, Children = { first, new BoxView { Color = Colors.Blue, WidthRequest = 40, HeightRequest = 30 } } };
+        c.ShowNative(new VerticalStackLayout { Padding = new Thickness(10), Children = { stack } });
+        await c.WaitFor(() => first.Handler?.PlatformView is W.FrameworkElement { ActualWidth: > 0 }, "the plain stack");
+        await c.Settle(400);
+        var sx = Platform.WindowFrame(stack).X;
+        WNote("W46.2", $"plain MAUI: page effective {((IVisualElementController)c.Window.Page!).EffectiveFlowDirection}, stack effective {((IVisualElementController)stack).EffectiveFlowDirection}, " +
+            $"native {(stack.Handler?.PlatformView as W.FrameworkElement)?.FlowDirection}; first child at {Platform.WindowFrame(first).X - sx:0} of 300");
+        c.Show(VStack(HStack(0, BoxView(Colors.Red).Size(40, 30).AutomationId("w46-first"), BoxView(Colors.Blue).Size(40, 30)).Width(300).HorizontalOptions(LayoutOptions.Start).AutomationId("w46-stack")).Padding(10));
+        var rfirst = await Loaded<IView>(c, "w46-first");
+        await c.Settle(400);
+        var rstack = c.ById<IView>("w46-stack");
+        WNote("W46.3", $"Reactor: stack native {(rstack.Handler?.PlatformView as W.FrameworkElement)?.FlowDirection}; first child at {Platform.WindowFrame(rfirst).X - Platform.WindowFrame(rstack).X:0} of 300");
+        Check(true, "logged");
     }
 #endif
 }

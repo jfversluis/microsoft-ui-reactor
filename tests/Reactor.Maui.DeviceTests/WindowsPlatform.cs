@@ -335,6 +335,9 @@ internal static partial class WinNative
     private static extern nint WindowFromPoint(POINT point);
 
     [System.Runtime.InteropServices.DllImport("user32.dll")]
+    internal static extern nint GetWindowLongPtr(nint hwnd, int index);
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
     private static extern nint GetAncestor(nint hwnd, uint flags);
 
     /// <summary>

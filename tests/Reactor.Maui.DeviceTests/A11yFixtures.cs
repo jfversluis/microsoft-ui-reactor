@@ -167,6 +167,24 @@ public static partial class Fixtures
         return rows + "; " + sides + dirs;
     }
 
+    /// <summary>
+    /// <see cref="FlowState"/> once the labels' text is on screen: their ink is the side reader's input, and a capture
+    /// taken before the window repainted reads no ink at all (once on Windows CI, after a flip). Waits up to 2 s, then
+    /// reads whatever shows.
+    /// </summary>
+    private static async Task<string> FlowStateRead(FixtureContext c)
+    {
+        bool Inked(string id) => c.TryFind<IView>(v => v.AutomationId == id) is not { } v || A11yInk(v).StartsWith("ink ", StringComparison.Ordinal);
+        try
+        {
+            await c.WaitFor(() => Inked("lbl") && Inked("xl"), "the labels' text on screen", 2000);
+        }
+        catch (CheckFailedException)
+        {
+        }
+        return FlowState(c);
+    }
+
     private static async Task<string> FreshFlow(FixtureContext c, ElementHandlerRegistry registry, FlowDirection? root)
     {
         c.Unmount(keepWindowPage: true);
@@ -175,7 +193,7 @@ public static partial class Fixtures
         // Laid out, not just loaded: a run's first mount can be sampled before its first arrange (the iPad, once).
         await c.WaitFor(() => c.TryFind<IView>(v => v.AutomationId == "hs") is { } hs && Platform.WindowFrame(hs).Width > 0, "the stack laid out");
         await c.Settle(400);
-        return FlowState(c);
+        return await FlowStateRead(c);
     }
 
     /// <summary>
@@ -215,7 +233,7 @@ public static partial class Fixtures
                 await c.Drain();
                 await c.Settle(500);
             }
-            var flipped = FlowState(c);
+            var flipped = await FlowStateRead(c);
             log.Add($"flipped to RTL: {flipped} (frames after the mirror {mirroredFrames}, wrong {wrongFrames.Count})");
             Check(flipped == rtl, $"a flip to RTL equals a fresh RTL mount:\n  flipped {flipped}\n  fresh   {rtl}");
             Check(mirroredFrames > 0, "the frame sampler saw the mirrored layout (positive control)");
@@ -224,20 +242,20 @@ public static partial class Fixtures
             c.Render(GateFlowTree(null));
             await c.Drain();
             await c.Settle(500);
-            var cleared = FlowState(c);
+            var cleared = await FlowStateRead(c);
             log.Add("cleared: " + cleared);
             Check(cleared == ltr, $"a clear equals a fresh mount (FD4):\n  cleared {cleared}\n  fresh   {ltr}");
 
             c.Render(GateFlowTree(FlowDirection.RightToLeft, extra: true));
             await Loaded<IView>(c, "h3");
             await c.Settle(400);
-            log.Add("RTL with h3 added by a render: " + FlowState(c));
+            log.Add("RTL with h3 added by a render: " + await FlowStateRead(c));
             Check(A11yRow(Find, "hs", "h0", "h1", "h2", "h3").Contains("h3@140", StringComparison.Ordinal), "a child added under RTL lands mirrored");
 
             c.Render(GateFlowTree(FlowDirection.LeftToRight));
             await c.Drain();
             await c.Settle(500);
-            var toLtr = FlowState(c);
+            var toLtr = await FlowStateRead(c);
             log.Add("explicit LTR: " + toLtr);
             Check(toLtr == explicitLtr, $"an explicit LTR equals a fresh explicit-LTR mount:\n  updated {toLtr}\n  fresh   {explicitLtr}");
 
@@ -580,13 +598,13 @@ public static partial class Fixtures
             c.Render(GateFlowTree(FlowDirection.LeftToRight));
             await c.Drain();
             await c.Settle(500);
-            var ltr = FlowState(c);
+            var ltr = await FlowStateRead(c);
             log.Add("explicit LTR: " + ltr);
             Check(ltr == freshLtr, $"an explicit LTR reaches every view, anchored ones included (FD7):\n  updated {ltr}\n  fresh   {freshLtr}");
             c.Render(GateFlowTree(null));
             await c.Drain();
             await c.Settle(500);
-            var cleared = FlowState(c);
+            var cleared = await FlowStateRead(c);
             log.Add("cleared: " + cleared);
             Check(cleared == none, $"a clear returns to the locale's direction (FD4):\n  cleared {cleared}\n  fresh   {none}");
         }
