@@ -60,7 +60,7 @@ on:
         required: false
         default: ''
       perf_arm:
-        description: "With perf: the product the anim and look budgets run on (candidate: this ref; baseline: perf_baseline with this ref's harness)"
+        description: "With perf: the product the anim and look budgets run on (candidate: this ref; baseline: perf_baseline with this ref's harness; both: the anim leg on both, interleaved)"
         required: false
         default: 'candidate'
       perf_paired:
@@ -187,11 +187,29 @@ jobs:
           REACTOR_BENCH_TIMEOUT: '5400'
           ARM: ${{ inputs.perf_arm || 'candidate' }}
         run: |
+          out=artifacts/maui-bench; mkdir -p $out
+          if [[ "$ARM" == both ]]; then
+            # The anim leg on both arms, interleaved on this one runner (baseline, candidate, baseline, candidate), so a
+            # difference between the arms isn't a difference between machines.
+            for tree in ../base .; do
+              dotnet build $tree/tests/Reactor.Maui.Benchmark/Reactor.Maui.Benchmark.csproj -f net11.0-windows10.0.19041.0 -c Release -p:Platform=x64 -nologo -v:q
+            done
+            export REACTOR_BENCH_NO_BUILD=1
+            for run in 1 2; do
+              for arm in baseline candidate; do
+                tree=.; [[ $arm == baseline ]] && tree=../base
+                name=windows-pair-$arm-anim-$run
+                REACTOR_BENCH_MODE=anim REACTOR_BENCH_NAME=$name bash $tree/tests/Reactor.Maui.Benchmark/run.sh windows > /dev/null || exit 1
+                [[ "$tree" == . ]] || cp $tree/artifacts/maui-bench/$name.* $out/
+                python tests/Reactor.Maui.Benchmark/paired.py --anim $out/$name.jsonl || true
+              done
+            done
+            exit 0
+          fi
           # The baseline arm runs the same harness (copied over it above) on the baseline's product.
           tree=.; [[ "$ARM" == baseline ]] && tree=../base
           dotnet build $tree/tests/Reactor.Maui.Benchmark/Reactor.Maui.Benchmark.csproj -f net11.0-windows10.0.19041.0 -c Release -p:Platform=x64 -nologo -v:q
           export REACTOR_BENCH_NO_BUILD=1
-          out=artifacts/maui-bench; mkdir -p $out
           status=0
           for mode in anim look; do
             for run in 1 2; do
