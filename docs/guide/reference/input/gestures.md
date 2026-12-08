@@ -178,7 +178,7 @@ public PanGesture(Point Translation, Point Delta, Point Velocity, Point Position
 | Name | Type | Description |
 | --- | --- | --- |
 | `Translation` | `Point` | Total translation since [`GesturePhase.Began`](#values). |
-| `Delta` | `Point` | Translation since the previous callback; on [`GesturePhase.Began`](#values), the latest increment (WinUI reports a manipulation's start after its first movement, so it is not zero). |
+| `Delta` | `Point` | Translation since the previous manipulation update. [`GesturePhase.Began`](#values) and the first [`GesturePhase.Changed`](#values) carry the same increment (WinUI reports a manipulation's start after its first movement, so it is not zero); zero on [`GesturePhase.Ended`](#values). |
 | `Velocity` | `Point` | Instantaneous velocity in device-independent pixels per millisecond (WinUI's manipulation velocities). |
 | `Position` | `Point` | Current pointer position in element-local space. |
 | `StartPosition` | `Point` | Pointer position at [`GesturePhase.Began`](#values), in element-local space. |
@@ -189,7 +189,7 @@ public PanGesture(Point Translation, Point Delta, Point Velocity, Point Position
 
 #### `Delta`
 
-Translation since the previous callback; on [`GesturePhase.Began`](#values), the latest increment (WinUI reports a manipulation's start after its first movement, so it is not zero).
+Translation since the previous manipulation update. [`GesturePhase.Began`](#values) and the first [`GesturePhase.Changed`](#values) carry the same increment (WinUI reports a manipulation's start after its first movement, so it is not zero); zero on [`GesturePhase.Ended`](#values).
 
 ```csharp
 public Point Delta  // get, init

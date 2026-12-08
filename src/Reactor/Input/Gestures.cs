@@ -7,7 +7,7 @@ namespace Microsoft.UI.Reactor.Input;
 /// element's local space.
 /// </summary>
 /// <param name="Translation">Total translation since <see cref="GesturePhase.Began"/>.</param>
-/// <param name="Delta">Translation since the previous callback; on <see cref="GesturePhase.Began"/>, the latest increment (WinUI reports a manipulation's start after its first movement, so it is not zero).</param>
+/// <param name="Delta">Translation since the previous manipulation update. <see cref="GesturePhase.Began"/> and the first <see cref="GesturePhase.Changed"/> carry the same increment (WinUI reports a manipulation's start after its first movement, so it is not zero); zero on <see cref="GesturePhase.Ended"/>.</param>
 /// <param name="Velocity">Instantaneous velocity in device-independent pixels per millisecond (WinUI's manipulation velocities).</param>
 /// <param name="Position">Current pointer position in element-local space.</param>
 /// <param name="StartPosition">Pointer position at <see cref="GesturePhase.Began"/>, in element-local space.</param>
