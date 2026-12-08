@@ -7,25 +7,27 @@ namespace Microsoft.UI.Reactor.Maui.Tests;
 public class ProgressColorClearTests
 {
     [Fact]
-    public void ASecondRegister_WaitsForTheFirstsInstall_AndTheWrapperIsInstalledOnce()
+    public async Task ASecondRegister_WaitsForTheFirstsInstall_AndTheWrapperIsInstalledOnce()
     {
+        var token = TestContext.Current.CancellationToken;
         ProgressColorClear.ResetForTests();
         using var inside = new ManualResetEventSlim();
         using var release = new ManualResetEventSlim();
         ProgressColorClear.DuringInstall = () =>
         {
             inside.Set();
-            release.Wait(TimeSpan.FromSeconds(10));
+            release.Wait(TimeSpan.FromSeconds(10), token);
         };
         try
         {
-            var first = Task.Run(ProgressColorClear.Register);
-            Assert.True(inside.Wait(TimeSpan.FromSeconds(10)));
-            var second = Task.Run(ProgressColorClear.Register);
+            var first = Task.Run(ProgressColorClear.Register, token);
+            Assert.True(inside.Wait(TimeSpan.FromSeconds(10), token));
+            var second = Task.Run(ProgressColorClear.Register, token);
             // The second caller is still waiting while the first installs (it would have returned at once).
-            Assert.False(second.Wait(TimeSpan.FromMilliseconds(300)));
+            var raced = await Task.WhenAny(second, Task.Delay(300, token));
+            Assert.NotSame(second, raced);
             release.Set();
-            Assert.True(Task.WaitAll([first, second], TimeSpan.FromSeconds(10)));
+            await Task.WhenAll(first, second).WaitAsync(TimeSpan.FromSeconds(10), token);
             Assert.Equal(1, ProgressColorClear.Installs);
 
             ProgressColorClear.Register(); // positive control: later calls return at once, without another install
