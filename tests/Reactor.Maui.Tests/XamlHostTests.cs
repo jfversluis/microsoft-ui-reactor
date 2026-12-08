@@ -508,4 +508,114 @@ public sealed class XamlHostTests : IDisposable
         host.Render(VStack(ErrorBoundary(Label("a").OnMount(_ => throw new InvalidOperationException("mount failed")), e => Label("fallback: " + e.Message))));
         Assert.Equal("fallback: mount failed", ((MauiLabel)Stack(host)[0]).Text);
     }
+
+    // ── PR #28 verification, round 1 ────────────────────────────────────────
+
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    public void V2_AMoveToADeclarationWithoutTheOldOnes_TakesBackLayoutTapMenuAndOrder_InEitherOrder(bool newFirst, bool instance)
+    {
+        var view = new MauiLabel();
+        var log = new List<string>();
+        Element Old() => (instance ? XamlHost(view) : XamlHost(() => view))
+            .OnTap(() => log.Add("old tap"))
+            .WithContextFlyout(MenuItems(MenuItem("Old", () => log.Add("old menu"))))
+            .TabIndex(1)
+            .Margin(7)
+            .Grid(2, 1);
+        Element New() => instance ? XamlHost(view) : XamlHost(() => view);
+        // newFirst: the new host is reconciled while the old node is live (it becomes moved-away, with no Leave); otherwise
+        // the old node unmounts first and the new one takes over its retired mount.
+        Element Tree(bool moved) => newFirst
+            ? VStack(VStack(moved ? New() : null), VStack(moved ? null : Old()))
+            : VStack(VStack(moved ? null : Old()), VStack(moved ? New() : null));
+        var host = Host().Render(Tree(false));
+        // The positive controls: the old declaration wrote and installed all of it.
+        Assert.Equal(new Thickness(7), view.Margin);
+        Assert.Equal(2, Microsoft.Maui.Controls.Grid.GetRow(view));
+        Assert.Single(view.GestureRecognizers.OfType<TapGestureRecognizer>());
+        var oldMenu = Desktop.StateOf(view)!.Menu!;
+        Assert.Equal(1, Desktop.StateOf(view)!.TabIndex);
+
+        host.Render(Tree(true));
+        var destination = (IList<IView>)Stack(host)[newFirst ? 0 : 1];
+        Assert.Same(view, Assert.Single(destination));
+        Assert.False(view.IsSet(View.MarginProperty));
+        Assert.False(view.IsSet(Microsoft.Maui.Controls.Grid.RowProperty));
+        Assert.False(view.IsSet(Microsoft.Maui.Controls.Grid.ColumnProperty));
+        Assert.Empty(view.GestureRecognizers.OfType<TapGestureRecognizer>());
+        Assert.Contains(oldMenu, _port.MenusRetired);
+        Assert.Null(Desktop.StateOf(view));
+        Assert.Empty(log);
+    }
+
+    [Fact]
+    public void V3_ARetainedHostLeavingReactor_LeavesAnIndependentTreeNestedInItsViewAlone()
+    {
+        var content = new ContentView();
+        var inner = new TestHost(MauiHandlers.CreateRegistry());
+        inner.RootNativeChanged = native => content.Content = (View?)native;
+        inner.Render(Label("inner").WithContextFlyout(MenuItems(MenuItem("Inner", () => { }))).TabIndex(2));
+        var label = Assert.IsType<MauiLabel>(content.Content);
+        var innerMenu = Desktop.StateOf(label)!.Menu!;
+
+        var outer = Host().Render(VStack(XamlHost(content).WithContextFlyout(MenuItems(MenuItem("Outer", () => { })))));
+        var outerMenu = Desktop.StateOf(content)!.Menu!;
+        outer.Render(VStack());
+        // The outer host's own menu ends (the positive control); the inner tree's menu and order are the inner root's.
+        Assert.Contains(outerMenu, _port.MenusRetired);
+        Assert.DoesNotContain(innerMenu, _port.MenusRetired);
+        Assert.Same(innerMenu, Desktop.StateOf(label)!.Menu);
+        Assert.Equal(2, Desktop.StateOf(label)!.TabIndex);
+
+        // Re-hosted: the inner tree is as it was, and still live.
+        outer.Render(VStack(XamlHost(content)));
+        Assert.Same(innerMenu, Desktop.StateOf(label)!.Menu);
+        inner.Render(Label("inner 2").WithContextFlyout(MenuItems(MenuItem("Inner", () => { }))).TabIndex(4));
+        Assert.Equal("inner 2", label.Text);
+        Assert.Equal(4, Desktop.StateOf(label)!.TabIndex);
+        // And it ends with its own root.
+        inner.Root.Unmount();
+        Assert.Contains(innerMenu, _port.MenusRetired);
+    }
+
+    [Fact]
+    public void V4_LeavingTakesBackOnlyWhatStillHoldsReactorsValue()
+    {
+        var view = new MauiLabel();
+        var host = Host().Render(VStack(XamlHost(view).Margin(7).BackgroundColor(Colors.Red).Grid(2, 1)));
+        // The app writes two of them after Reactor.
+        view.Margin = new Thickness(23);
+        view.BackgroundColor = Colors.Blue;
+        host.Render(VStack());
+        Assert.Equal(new Thickness(23), view.Margin);
+        Assert.Equal(Colors.Blue, view.BackgroundColor);
+        // The positive control: what still holds Reactor's value is cleared.
+        Assert.False(view.IsSet(Microsoft.Maui.Controls.Grid.RowProperty));
+        Assert.False(view.IsSet(Microsoft.Maui.Controls.Grid.ColumnProperty));
+    }
+
+    [Fact]
+    public void V5_AThrowingOnUnmount_StopsNeitherTheOtherHooksNorTheReleasesNorTheRecords_AndIsReported()
+    {
+        var released = new List<object>();
+        var host = Host(released: released);
+        var ran = new List<string>();
+        host.Render(VStack(
+            Label("a").OnUnmount(_ => { ran.Add("a"); throw new InvalidOperationException("a failed"); }),
+            Label("b").OnUnmount(_ => ran.Add("b"))));
+        var stack = (View)host.RootView!;
+        var labels = Stack(host).Cast<MauiLabel>().ToArray();
+        host.Root.UnhandledException += ex => throw ex; // a handler that rethrows
+        var thrown = Assert.Throws<InvalidOperationException>(() => host.Root.Unmount());
+        Assert.Equal("a failed", thrown.Message);
+        Assert.Equal(["a", "b"], ran);
+        // The release ran (the removed top-most native), and the pass's retired mounts were forgotten.
+        Assert.Contains(stack, released);
+        Assert.False(MountRecords.IsRetiredForTests(stack));
+        foreach (var label in labels) Assert.False(MountRecords.IsRetiredForTests(label));
+    }
 }

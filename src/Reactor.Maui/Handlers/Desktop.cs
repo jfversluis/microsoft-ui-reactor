@@ -148,6 +148,20 @@ internal static class Desktop
         }
     }
 
+    /// <summary>
+    /// A retained view leaving Reactor (PR #28 V3): its own menu and keyboard-order links end if <paramref name="node"/> owns
+    /// them. Unlike <see cref="Released"/> it doesn't walk the view's subtree: what the app nested there (an independent
+    /// <c>ReactorView</c>, still mounted) belongs to that tree's nodes.
+    /// </summary>
+    internal static void Left(IView view, Node node)
+    {
+        TabOrder.Released(view);
+        if (StateOf(view) is not { } state || (state.Node is { } owner && !ReferenceEquals(owner, node))) return;
+        if (state.Menu is not null) RetireMenu(node, view, state);
+        States.Remove(view);
+        t_live--;
+    }
+
     /// <summary>A removed native and its subtree (a removal, or a ghost's finalization): menus retired, the order told.</summary>
     internal static void Released(object native)
     {

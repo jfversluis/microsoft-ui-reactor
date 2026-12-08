@@ -53,6 +53,12 @@ public sealed partial class ReactorRoot
 
     // The theme transaction (spec 905 §2.6), held by the top root for its whole tree, child roots included.
     private int _transactionDepth;
+    // PR #28 V1: held by the top root while any root of its tree reconciles. A pass's end (ReleaseRemoved: the mounts it
+    // retired, its releases, its unmount hooks) asked for inside a reconciliation (a replacement in place by a restyle, a
+    // nested root's unmount or failure) waits for the outer pass's end, where every waiting root's is run. Every
+    // reconciliation is followed by its root's pass end (CommitCore's, or FailRoot's), so nothing waits longer.
+    private int _reconciling;
+    private List<ReactorRoot>? _pendingPassEnds;
     private long _appliedGeneration;
     private long _pendingGeneration;
     private ThemeSource? _themeSource;
@@ -127,20 +133,29 @@ public sealed partial class ReactorRoot
         {
             // §3.4.6: a rebind resets ownership before any equality check of its commit.
             if (_anim is { Rebind: true } rebind) BeginRebind(rebind);
-            if (_root is not null && CanUpdateInPlace(_root.Element, next))
+            var reconciling = TopRoot;
+            reconciling._reconciling++;
+            try
             {
-                if (Update(_root, next) is { } replacement) _root = replacement;
-            }
-            else
-            {
-                var previous = _root;
-                _root = null;
-                if (previous is not null)
+                if (_root is not null && CanUpdateInPlace(_root.Element, next))
                 {
-                    NoteRemoved(previous);
-                    UnmountAndReport(previous);
+                    if (Update(_root, next) is { } replacement) _root = replacement;
                 }
-                _root = Mount(next, null);
+                else
+                {
+                    var previous = _root;
+                    _root = null;
+                    if (previous is not null)
+                    {
+                        NoteRemoved(previous);
+                        UnmountAndReport(previous);
+                    }
+                    _root = Mount(next, null);
+                }
+            }
+            finally
+            {
+                reconciling._reconciling--;
             }
         }
         catch (Exception ex)
@@ -351,20 +366,29 @@ public sealed partial class ReactorRoot
                 _dirty.Clear();
                 // Parents first: re-rendering a parent re-renders its dirty descendants and clears their flag.
                 Array.Sort(batch, static (a, b) => a.Depth.CompareTo(b.Depth));
-                foreach (var node in batch)
+                var reconciling = TopRoot;
+                reconciling._reconciling++;
+                try
                 {
-                    if (node.Unmounted || !node.Dirty || node.Exiting) continue;
-                    var changed = node;
-                    try
+                    foreach (var node in batch)
                     {
-                        RenderNode(node);
+                        if (node.Unmounted || !node.Dirty || node.Exiting) continue;
+                        var changed = node;
+                        try
+                        {
+                            RenderNode(node);
+                        }
+                        catch (Exception ex)
+                        {
+                            changed = RouteToBoundary(node, ex);
+                        }
+                        if (NearestHost(changed) is { } host) hostsToSync.Add(host);
+                        else syncRoot = true;
                     }
-                    catch (Exception ex)
-                    {
-                        changed = RouteToBoundary(node, ex);
-                    }
-                    if (NearestHost(changed) is { } host) hostsToSync.Add(host);
-                    else syncRoot = true;
+                }
+                finally
+                {
+                    reconciling._reconciling--;
                 }
             }
 
@@ -495,7 +519,12 @@ public sealed partial class ReactorRoot
                     bool? backend = node.Handler!.HasBackendChoice ? node.DirectBackend = EnvelopeDirect(node, element) : null;
                     node.Native = node.Handler.Mount(node, _echo, Project(node, element), backend);
                     // OW1: an object another live node mounts moves here; it leaves its old parent before this one's sync.
-                    if (MountRecords.Claim(node) is { } previous) MoveFrom(previous);
+                    if (MountRecords.Claim(node) is { } previous)
+                    {
+                        MoveFrom(previous);
+                        // V2: what the previous owner applied and this declaration doesn't is taken back, in either order.
+                        if (previous.ModifiersApplied && node.Native is View moved) Maui.Handlers.ViewApplier.HandOver(previous, node, moved);
+                    }
                     if (node.Handler.Retaining is { } retaining && retaining.Retains(element))
                     {
                         node.AppOwned = true;
@@ -1188,7 +1217,7 @@ public sealed partial class ReactorRoot
     private List<(Node Node, View View, Action<View> Action)>? _unmountHooks;
 
     /// <summary>Runs the <c>.OnUnmount</c> actions of the natives that left Reactor in this pass (no live node mounts them now).</summary>
-    private void RunUnmountHooks()
+    private void RunUnmountHooks(ref List<Exception>? errors)
     {
         if (_unmountHooks is not { } hooks) return;
         _unmountHooks = null;
@@ -1201,15 +1230,36 @@ public sealed partial class ReactorRoot
             }
             catch (Exception ex)
             {
-                if (UnhandledException is { } handler) handler(ex);
-                else System.Diagnostics.Trace.TraceError($"Reactor: an OnUnmount action failed: {ex}");
+                (errors ??= []).Add(ex);
             }
         }
     }
 
     private void ReleaseRemoved()
     {
-        RunUnmountHooks();
+        var top = TopRoot;
+        if (top._reconciling > 0)
+        {
+            // Mid-reconciliation (V1): this root's pass end waits for the outer one's.
+            if (!(top._pendingPassEnds ??= []).Contains(this)) top._pendingPassEnds.Add(this);
+            return;
+        }
+        // PR #28 V5: a failing hook or release (and a handler that rethrows it) stops nothing: every root's pass end
+        // finishes, and the failures are reported after.
+        List<Exception>? errors = null;
+        EndPassNow(ref errors);
+        // The roots whose pass end was asked for during the reconciliation that just ended.
+        while (top._pendingPassEnds is { Count: > 0 } pending)
+        {
+            top._pendingPassEnds = null;
+            foreach (var root in pending) root.EndPassNow(ref errors);
+        }
+        if (errors is not null) ReportPassEndErrors(errors);
+    }
+
+    private void EndPassNow(ref List<Exception>? errors)
+    {
+        RunUnmountHooks(ref errors);
         if (RetiredThisPass is { } retired)
         {
             RetiredThisPass = null;
@@ -1218,7 +1268,7 @@ public sealed partial class ReactorRoot
         if (_bridged is { } bridged && _registry.ReleaseNative is { } releaseBridged)
         {
             _bridged = null;
-            ReleaseBridged(bridged, releaseBridged);
+            ReleaseBridged(bridged, releaseBridged, ref errors);
         }
         if (_removed is not { Count: > 0 } removed || _registry.ReleaseNative is not { } release) return;
         _removed = null;
@@ -1227,19 +1277,47 @@ public sealed partial class ReactorRoot
             // A host whose mount threw has no native.
             if (node.Native is not { } native) continue;
             if (!MountRecords.MayRelease(native, node)) continue;
-            ReleaseOne(release, native);
+            try
+            {
+                release(native);
+            }
+            catch (Exception ex)
+            {
+                (errors ??= []).Add(ex);
+            }
         }
+    }
+
+    /// <summary>A pass end's failures (hooks, releases), once it finished: to <see cref="UnhandledException"/>, or traced.</summary>
+    private void ReportPassEndErrors(List<Exception> errors)
+    {
+        if (UnhandledException is { } handler)
+        {
+            handler(errors.Count == 1 ? errors[0] : new AggregateException("Several unmount hooks or releases failed.", errors));
+            return;
+        }
+        foreach (var error in errors) System.Diagnostics.Trace.TraceError($"Reactor: an unmount hook or a release failed: {error}");
     }
 
     // Apart from ReleaseRemoved, which runs every pass: the page callback's closure captures this method's parameters, and
     // a closure over parameters (or over a pattern variable of the method's outer scope) is allocated on entry to the
     // method that declares them, 32 bytes on every render (found by the focused UpdateOne bench after PR #28's review).
-    private void ReleaseBridged(List<(Node Node, Page? Page)> bridged, Action<object> release)
+    private void ReleaseBridged(List<(Node Node, Page? Page)> bridged, Action<object> release, ref List<Exception>? errors)
     {
         foreach (var (node, page) in bridged)
         {
             if (node.Native is not { } native || !MountRecords.MayRelease(native, node)) continue;
-            if (page is null) ReleaseOne(release, native);
+            if (page is null)
+            {
+                try
+                {
+                    release(native);
+                }
+                catch (Exception ex)
+                {
+                    (errors ??= []).Add(ex);
+                }
+            }
             // Asked again when the page goes: a node may have mounted the view since (PR #28's review).
             else Maui.Handlers.RemovedViews.AtPageDisconnect(page, () =>
             {

@@ -181,6 +181,9 @@ internal sealed class Node : ComponentNode, ILiveElement
     public bool AppOwned { get => Has(Flag.AppOwned); set => Set(Flag.AppOwned, value); }
     /// <summary>An app-owned node's claim was taken (spec 907 OW6), so its unmount ends it.</summary>
     public bool RetainClaimed { get => Has(Flag.RetainClaimed); set => Set(Flag.RetainClaimed, value); }
+    // PR #28 V2: the node's handler applies its element's ViewModifiers to the native (ViewApplier), so a node that takes
+    // the native over can diff against what this one applied.
+    public bool ModifiersApplied { get => Has(Flag.ModifiersApplied); set => Set(Flag.ModifiersApplied, value); }
     public object? Synced { get; set; }
     /// <summary>Cleanup bound to this mount (a typed XamlHost's nested trees, spec 907 RV8): runs at its unmount, once.</summary>
     public Action? MountCleanup { get; set; }
@@ -226,6 +229,7 @@ internal sealed class Node : ComponentNode, ILiveElement
         MovedAway = 4096,
         AppOwned = 8192,
         RetainClaimed = 16384,
+        ModifiersApplied = 32768,
     }
 
     private sealed class LookState

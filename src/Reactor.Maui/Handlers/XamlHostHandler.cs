@@ -38,6 +38,7 @@ internal sealed class XamlHostHandler : Reactor.Hosting.IElementHandler<XamlHost
     {
         var view = (View)native;
         ViewApplier.Clear(node, view, (node.Applied as XamlHostElementBase)?.Modifiers);
-        Desktop.Released(view);
+        // The view's own declarations only (PR #28 V3): a tree the app nests in it (a ReactorView) is that root's.
+        Desktop.Left(view, node);
     }
 }

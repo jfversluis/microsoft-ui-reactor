@@ -64,6 +64,9 @@ internal static class MountRecords
         (node.Root.RetiredThisPass ??= []).Add(node);
     }
 
+    /// <summary>Whether a mount of <paramref name="native"/> that ended is still remembered (its root's pass hasn't ended); for tests.</summary>
+    internal static bool IsRetiredForTests(object native) => s_retired.TryGetValue(native, out _);
+
     /// <summary>Forgets the mounts that ended in a root's pass, once the pass (and every synchronization in it) is over.</summary>
     public static void EndPass(List<Node>? retired)
     {

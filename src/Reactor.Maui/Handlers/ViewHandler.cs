@@ -53,10 +53,20 @@ internal static class Props
     /// <summary>Called for each write a handler issues through these helpers (spec 905 §3.1's attempted writes); for tests.</summary>
     internal static Action<BindableObject, BindableProperty>? Written { get => t_written; set => t_written = value; }
 
+    [ThreadStatic] private static bool t_takingBack;
+
+    /// <summary>
+    /// PR #28 V4: set while Reactor takes back what a previous declaration wrote (a retained view leaving, a view another
+    /// node takes over). A property is then cleared only while it still holds what Reactor wrote: a value the app wrote
+    /// since stays. (A binding lives in another layer of the property, which a clear never removes.)
+    /// </summary>
+    internal static bool TakingBack { get => t_takingBack; set => t_takingBack = value; }
+
     /// <summary>Writes a changed value, or clears the property back to its default when it was unset.</summary>
     public static void Set<T>(BindableObject target, BindableProperty property, T? previous, T? next) where T : struct
     {
         if (Nullable.Equals(previous, next)) return;
+        if (next is null && t_takingBack && !(target.GetValue(property) is T current && previous is { } wrote && current.Equals(wrote))) return;
         t_written?.Invoke(target, property);
         if (next is { } value) target.SetValue(property, value);
         else target.ClearValue(property);
@@ -66,6 +76,7 @@ internal static class Props
     public static void SetRef<T>(BindableObject target, BindableProperty property, T? previous, T? next) where T : class
     {
         if (Equals(previous, next)) return;
+        if (next is null && t_takingBack && !Equals(target.GetValue(property), previous)) return;
         if (next is not null) target.SetValue(property, next);
         else target.ClearValue(property);
     }
@@ -91,6 +102,8 @@ internal static class Props
     public static void SetBrush(BindableObject target, BindableProperty property, Brush? previous, Brush? next)
     {
         if (BrushComparer.Instance.Equals(previous, next)) return;
+        if (BrushComparer.Normalize(next) is null && t_takingBack
+            && !BrushComparer.Instance.Equals(target.GetValue(property) as Brush, BrushComparer.Normalize(previous))) return;
         WriteBrush(target, property, next);
     }
 
@@ -134,6 +147,7 @@ internal static class ViewApplier
         where TElement : ViewElement
     {
         var n = next ?? ViewModifiers.Empty;
+        if (mounting) context.Node.ModifiersApplied = true;
         ApplyModifiers(context.Node, view, previous ?? ViewModifiers.Empty, n, mounting);
         n.Configure?.Invoke(view);
         // Spec 907 OM1: once per native, after the modifiers (Configure included) and before a descriptor wires events.
@@ -147,7 +161,33 @@ internal static class ViewApplier
     public static void Clear(Node node, View view, ViewModifiers? previous)
     {
         if (previous is null) return;
-        ApplyModifiers(node, view, previous, ViewModifiers.Empty, mounting: false);
+        TakeBack(node, view, previous, ViewModifiers.Empty);
+    }
+
+    /// <summary>
+    /// PR #28 V2: <paramref name="node"/> mounted the view <paramref name="previous"/> applied its modifiers to (a move, in
+    /// either order). Its own modifiers were applied as on a fresh view, so what only the previous owner declared (a margin,
+    /// a grid cell, a recognizer, a menu, a keyboard-order declaration) is taken back, by a diff from the previous owner's.
+    /// </summary>
+    public static void HandOver(Node previous, Node node, View view)
+    {
+        var p = (previous.Applied as ViewElement)?.Modifiers ?? ViewModifiers.Empty;
+        var n = node.ModifiersApplied ? (node.Applied as ViewElement)?.Modifiers ?? ViewModifiers.Empty : ViewModifiers.Empty;
+        TakeBack(node, view, p, n);
+    }
+
+    private static void TakeBack(Node node, View view, ViewModifiers p, ViewModifiers n)
+    {
+        var was = Props.TakingBack;
+        Props.TakingBack = true;
+        try
+        {
+            ApplyModifiers(node, view, p, n, mounting: false);
+        }
+        finally
+        {
+            Props.TakingBack = was;
+        }
     }
 
     private static void ApplyModifiers(Node node, View view, ViewModifiers p, ViewModifiers n, bool mounting)
@@ -155,7 +195,7 @@ internal static class ViewApplier
         if (!ReferenceEquals(p, n))
         {
             if (mounting) { if (n.AutomationId is { } automationId) view.AutomationId = automationId; }
-            else AutomationIds.WarnIfChanged(view, p.AutomationId, n.AutomationId, "View.AutomationId");
+            else if (!Props.TakingBack) AutomationIds.WarnIfChanged(view, p.AutomationId, n.AutomationId, "View.AutomationId");
 
             Props.Set(view, View.MarginProperty, p.Margin, n.Margin);
             Props.Set(view, VisualElement.WidthRequestProperty, p.Width, n.Width);
