@@ -698,5 +698,38 @@ public sealed class XamlHostTests : IDisposable
         host.Scheduler.Drain();
         Assert.Equal("fallback: cell unmount failed", ((MauiLabel)Stack(host)[0]).Text);
     }
-}
 
+    [Fact]
+    public void N4_EachRootsReportIsIsolated_AThrowingOuterHandlerDoesntSkipTheCellRootsReport()
+    {
+        var host = Host();
+        Element Tree(bool before) => VStack(
+            before ? Label("outer").OnUnmount(_ => throw new InvalidOperationException("outer unmount failed")) : null,
+            ErrorBoundary(
+                CollectionView(new[] { "a" }, k => k, k => before
+                    ? Label(k).OnUnmount(_ => throw new InvalidOperationException("cell unmount failed"))
+                    : Button(k, () => { })),
+                e => Label("fallback: " + e.Message)));
+        host.Render(Tree(true));
+        var view = (CollectionView)Stack(host)[1];
+        var cellRoot = ((ReactorCell)Cells.Realize(view, 0)).RootForTests!;
+        var cellReports = new List<string>();
+        cellRoot.UnhandledException += error => cellReports.Add(error.Message);
+        var outerReports = new List<string>();
+        host.Root.UnhandledException += error =>
+        {
+            outerReports.Add(error.Message);
+            throw error; // a handler that rethrows, reported first (the outer root's own failure)
+        };
+
+        try
+        {
+            host.Render(Tree(false));
+        }
+        catch (InvalidOperationException)
+        {
+        }
+        Assert.Contains("outer unmount failed", outerReports); // the positive control: the outer handler ran and threw
+        Assert.Equal(["cell unmount failed"], cellReports);
+    }
+}
