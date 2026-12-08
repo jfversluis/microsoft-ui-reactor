@@ -1028,7 +1028,28 @@ public static partial class Fixtures
         await WinInput.Click(content, new Point(content.ActualWidth - 5, content.ActualHeight - 5));
         await c.Settle(300);
         WNote("W43.4", $"[{name}] after a click on the content's empty corner: {await WinHeldReport(() => WinReactorHeld(c, create()))}");
+        // The hypothesis: XAML keeps the element under the pointer (the full-size stack, which holds its children) until
+        // the pointer moves. A plain MAUI stack, removed whole from the page while the pointer rests over it:
+        WNote("W43.5", $"plain MAUI stack removed whole, the pointer over it: {await WinCollected(() => WinPlainWhole(c))}");
+        // The pointer moved off the window first:
+        WinNative.Send(WinNative.MoveTo(1, 1));
+        await c.Settle(300);
+        WNote("W43.6", $"[{name}] the pointer moved to the screen's corner (0,0) first: {await WinHeldReport(() => WinReactorHeld(c, create()))}");
         Check(true, "logged");
+    }
+
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private static async Task<WinWeak> WinPlainWhole(FixtureContext c)
+    {
+        var label = new CLabel { Text = "plain" };
+        var layout = new VerticalStackLayout { Padding = new Thickness(30), Children = { label } };
+        c.ShowNative(layout);
+        await c.WaitFor(() => label.Handler?.PlatformView is not null && label.Width > 0, "the plain label");
+        await c.Settle(300);
+        var weak = WinWeakOf(label, "");
+        c.ShowNative(new CLabel { Text = "between" });
+        await Task.Delay(800);
+        return weak with { State = WinState(label) };
     }
 
     private static async Task WinRetentionAfterLists(FixtureContext c)
