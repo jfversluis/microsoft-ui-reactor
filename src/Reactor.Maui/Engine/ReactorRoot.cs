@@ -2036,6 +2036,14 @@ public sealed partial class ReactorRoot
         {
             // Liveness before each write: a node unmounted by an error boundary earlier in this pass is skipped.
             if (node.Unmounted || node.Exiting || node.Native is not { } native || node.ThemeGeneration >= target.Generation) continue;
+#if WINDOWS
+            // WTh1: a native in a panel outside the live tree takes its patch when it loads (MAUI's wrapper setup throws).
+            if (DetachedPanel.Holds(native))
+            {
+                DeferThemeToLoad(node, native);
+                continue;
+            }
+#endif
             try
             {
                 PatchLook(node, native);
@@ -2048,6 +2056,41 @@ public sealed partial class ReactorRoot
             }
         }
     }
+
+#if WINDOWS
+    private readonly HashSet<Node> _themeAtLoad = [];
+
+    /// <summary>
+    /// WTh1: <paramref name="node"/>'s theme patch, once its native loads, against the theme then: skipped if the node
+    /// left or a later pass already patched it. One wait per node.
+    /// </summary>
+    private void DeferThemeToLoad(Node node, object native)
+    {
+        if (!_themeAtLoad.Add(node)) return;
+        DetachedPanel.WhenLoaded(native, () =>
+        {
+            _themeAtLoad.Remove(node);
+            if (node.Unmounted || node.Exiting || !ReferenceEquals(node.Native, native) || node.ThemeGeneration >= Theme.Read().Generation) return;
+            _transactionDepth++;
+            try
+            {
+                PatchLook(node, native);
+                SettleInputs();
+            }
+            catch (Exception ex) when (!node.Root.Rethrown(ex))
+            {
+                node.Root.HandleChildError(node, ex);
+            }
+            finally
+            {
+                _transactionDepth--;
+            }
+        });
+    }
+
+    /// <summary>Nodes whose theme patch waits for their native to load; for tests.</summary>
+    internal int ThemeWaitingForLoad => _themeAtLoad.Count;
+#endif
 
     private void EnsureAccess()
     {
