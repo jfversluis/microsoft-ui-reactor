@@ -342,12 +342,12 @@ internal static partial class WinNative
     /// app's window is the one there (a window taller than the runner's screen lays rows out below its bottom, and the
     /// runner's console can cover the window's lower part).
     /// </summary>
-    internal static bool ShowsWhole(Microsoft.UI.Xaml.FrameworkElement element)
+    internal static bool ShowsWhole(Microsoft.UI.Xaml.FrameworkElement element, global::Windows.Foundation.Rect? box = null)
     {
         if (element.XamlRoot is not { } root) return false;
         var hwnd = WinInput.WindowOf(element);
         var scale = root.RasterizationScale;
-        var b = WinUITree.Bounds(element);
+        var b = box ?? WinUITree.Bounds(element);
         if (b.Width <= 4 || b.Height <= 4) return false;
         foreach (var (x, y) in new[] { (b.Left + 2, b.Top + 2), (b.Right - 2, b.Top + 2), (b.Left + 2, b.Bottom - 2), (b.Right - 2, b.Bottom - 2) })
         {

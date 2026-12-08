@@ -363,8 +363,12 @@ public static partial class Fixtures
         // screen there isn't theirs.
         if (view.Handler?.PlatformView is not Microsoft.UI.Xaml.FrameworkElement { IsLoaded: true, XamlRoot: { } root } native
             || native.Visibility != Microsoft.UI.Xaml.Visibility.Visible) return false;
-        var b = WinUITree.Bounds(native);
-        return b.Width > 0 && b.Left >= 0 && b.Top >= 0 && b.Right <= root.Size.Width && b.Bottom <= root.Size.Height && WinNative.ShowsWhole(native);
+        // The slot MAUI arranged the view in (what the ink reader captures): a text block is only as tall as its text.
+        var outer = (view.Handler as IViewHandler)?.ContainerView as Microsoft.UI.Xaml.FrameworkElement ?? native;
+        var b = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(outer) is Microsoft.UI.Xaml.UIElement parent
+            ? WinUITree.Bounds(parent, Microsoft.UI.Xaml.Controls.Primitives.LayoutInformation.GetLayoutSlot(outer))
+            : WinUITree.Bounds(native);
+        return b.Width > 0 && b.Left >= 0 && b.Top >= 0 && b.Right <= root.Size.Width && b.Bottom <= root.Size.Height && WinNative.ShowsWhole(native, b);
 #else
         return true;
 #endif
