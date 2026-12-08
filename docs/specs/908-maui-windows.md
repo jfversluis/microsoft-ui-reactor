@@ -138,8 +138,11 @@ after W26 are the characterizations the implementation needed (`WindowsCharacter
   (W33); `NavigationStack_TwoStacks` (W29: the modal takes the window's content); `Animation_ReducedMotion` ×2,
   `Theme_SystemAppearance`, `Theme_ForcedTheme` (W36); `Dialogs_AForeignAlertTitledTheSame` (W15.3). The style
   matrix's AbsoluteLayout kind isn't run on Windows (B300: plain MAUI's arrange throws on its styled cases).
-- **WCar3** (recorded): without the port, MAUI's Windows carousel doesn't scroll back to a position restored while its
-  own animated scroll to the refused one is in flight; bringing the native back is the port's (4g-3).
+- **WCar3, WCar4** (recorded): without the port, MAUI's Windows carousel doesn't scroll back to a position restored
+  while its own animated scroll to the refused one is in flight (WCar3), and once on CI it didn't scroll to a `Position`
+  set on MAUI's view directly (offset still on the previous item, Position 2; WCar4). The fallback fixture asserts
+  Reactor's part (reported once, declared, MAUI's `Position`) and records the native; bringing the native along is the
+  port's (4g-3).
 - **WH1: PENDING-MANUAL** (decided): §4.7.
 - **Deferred to 4g-2** (inventoried): `SystemBack_*` (the title bar's back), `Interaction_*` (WI3), the 4e-2 desktop
   fixtures with Windows ports in §5.5.
