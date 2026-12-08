@@ -1150,6 +1150,31 @@ public static partial class Fixtures
                 c.Unmount();
                 await c.Settle(200);
             }
+            // W45.2: plain MAUI, the same timing: a label with a themed background (AppThemeBinding, Light none, Dark the
+            // gradient) in a stack shown and the theme switched in the same turn; and a background set directly then.
+            foreach (var how in new[] { "theme binding", "direct write" })
+            {
+                app.UserAppTheme = AppTheme.Light;
+                await c.Settle(300);
+                var errors = new List<string>();
+                var plain = new CLabel { Text = "themed" };
+                if (how == "theme binding") plain.SetAppTheme<Brush?>(VisualElement.BackgroundProperty, null, gradient);
+                var stack = new VerticalStackLayout { Spacing = 4, Children = { plain, new Microsoft.Maui.Controls.Button { Text = "late" } } };
+                c.ShowNative(stack);
+                var state = plain.Handler?.PlatformView is W.FrameworkElement n0 ? $"native parent {n0.Parent?.GetType().Name ?? "none"}, loaded {n0.IsLoaded}" : "no native yet";
+                try
+                {
+                    if (how == "theme binding") app.UserAppTheme = AppTheme.Dark;
+                    else plain.Background = gradient;
+                }
+                catch (Exception e)
+                {
+                    errors.Add($"{e.GetType().Name} 0x{e.HResult:X8} {e.Message.Replace("\r", "").Replace("\n", " ")}");
+                }
+                await c.Settle(600);
+                WNote("W45.2", $"plain MAUI, {how} in the show's turn ({state}): errors [{string.Join("; ", errors)}]; after: " +
+                    (plain.Handler?.PlatformView is W.FrameworkElement n1 ? $"parent {n1.Parent?.GetType().Name ?? "none"}, container {(plain.Handler as IViewHandler)?.ContainerView?.GetType().Name ?? "none"}" : "no native"));
+            }
             Check(true, "logged");
         }
         finally
