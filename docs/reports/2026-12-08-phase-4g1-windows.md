@@ -272,6 +272,18 @@ failed its test.
 | L21 suppressions | the comment names all five; `REACTOR_DIALOG_001` added to phase 9's MAUI analyzer audit | `6d7e0a3e7` | — | — |
 | L22 wording | README TitleBar one line; "to be filed (pending approval)"; §9.3 heading; premise 6 waived by Q-4; the gate runs cited by ID | `1c268d95d` | — | — |
 
+**Verification round 1** (at `122b2694a`: Claude approved; gpt-6.1-sol's remaining items), each fixed:
+
+| Item | Fix | Commit | Test (fails without the fix) | Mutant killed |
+|---|---|---|---|---|
+| R1 SYSTEM-mode outputs (H2's rest; restructured in verification round 2) | **SYSTEM touches no user-writable path**: it only registers and starts a scheduled task under the logged-on user (Limited) that runs the whole runner and writes the report to `$out`; SYSTEM waits on the Task Scheduler, takes the verdict from `LastTaskResult`, on a timeout stops the task and ends the process tree whose root the Task Scheduler names (`IRunningTask.EnginePID`; each process in the user's session and started after the launch), never a PID from a file, and only reads the report. The ProgramData private folder and the drop folders are gone | `d2b7458e3`, `17bb56d30` (round 1, superseded), `RR1` | `RunGate.Tests.ps1`: a static check over `Invoke-SystemMode`'s AST (only the Task Scheduler, process lookups, the timeout's stop and reads; no redirection, no file-writing call, `New-Object` only for the Task Scheduler) with a planted-write positive control (5 of 5 caught); SYSTEM's dispatch before the runner's first write; `-SystemDryRun`'s step list | a `Set-Content` planted in `Invoke-SystemMode` |
+| R2 the load wait (M2's rest) | cancelled at every unmount and at un-enrolment | `e8aa23614` | `ThemeAtLoadTests.ANodeNoLongerThemed_CancelsItsWait_AndAnUnmountAfterLeavesNothing` | cancel only at an enrolled unmount |
+| R3 claim then re-hide (M1's rest) | one acquisition per hide, held by object; only the node's current one is restored | `e8aa23614` | `SubtreeHideTests.ADescendantClaimedThenHiddenAgain_…` | the old record (stale entry kept) |
+| R4 the swipe fallback's color and icon | the structure comparison counts them where content items show as text | `e8aa23614` | `SwipeViewTests.AContentItemShownAsText_FollowsItsColorAndIcon_ChangedAndCleared` | content items' color and icon ignored |
+| R5 the theme pass off Windows | the port's `Holds` first (a constant false off Windows), the binding lookup after | `e8aa23614` | LookBench's theme switch, baseline `c2adcaf28` against the candidate, Mac Catalyst and Android (below) | — (cost) |
+| R6 the radio's 0 for text content (L4's rest) | the withdrawal runs before the text-content return | `e8aa23614` | `AuditCoverageTests.RadioContentOnly_ZeroMinimum_…` (R6 step) | in-place update with the early return (control: in-place update alone passes) |
+| R7 WE4's device credit | the mutant is credited to the programmatic driver only (§7.2) | `f90afc717` | — | — |
+
 Deferred, with reasons in spec 908 §7.4.1: **M10** (the echo records' consolidation) to phase 9's echo audit; **M11**'s
 merged package and Windows consumer leg to phase 9; **L10**'s branch trigger stays until the workflow lands on `main`
 (remove before merging into main); **L21**'s `REACTOR_DIALOG_001` to phase 9's MAUI analyzer audit.
