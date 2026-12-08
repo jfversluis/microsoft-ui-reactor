@@ -34,6 +34,7 @@ public static partial class Fixtures
         new("Characterize_Win_W40_Retention", WinRetention, 300, OnDemand: true),
         new("Characterize_Win_W41_ThemedContainer", WinThemedContainer, 120, OnDemand: true),
         new("Characterize_Win_W42_RtlCoordinates", WinRtlCoordinates, 120, OnDemand: true),
+        new("Characterize_Win_W43_RetentionAfterInput", WinRetentionAfterInput, 300, OnDemand: true),
     ];
 
     private sealed record WinGroup(string Name, string[] Items);
@@ -55,6 +56,7 @@ public static partial class Fixtures
     private static Task WinRetention(FixtureContext c) => WinOnly();
     private static Task WinThemedContainer(FixtureContext c) => WinOnly();
     private static Task WinRtlCoordinates(FixtureContext c) => WinOnly();
+    private static Task WinRetentionAfterInput(FixtureContext c) => WinOnly();
 #else
     private static string WinTexts(object? platform) => platform is W.DependencyObject root
         ? string.Join(",", WinUITree.Walk(root).OfType<WC.TextBlock>().Select(t => t.Text).Where(t => t.Length > 0).Take(30))
@@ -961,6 +963,69 @@ public static partial class Fixtures
             WNote("W42.2", $"plain MAUI [{(rtl ? "RTL" : "LTR")}]: TranslationX 30 moves the presented centre {after.X + after.Width / 2 - (before.X + before.Width / 2):0.#}; " +
                 $"render transform {native.RenderTransform?.GetType().Name}; with Rotation 30 the local top-right corner presents at {corner.X:0},{corner.Y:0}");
         }
+        Check(true, "logged");
+    }
+    // W43: Transition_TornDown's Reactor views aren't collected after earlier fixtures with real input (bisection: the
+    // indicator click, the collection and swipe fixtures, the ghost fixtures), and are alone (W40). Which preceding act
+    // leaves them alive, and which of the view, its native and its root stay alive.
+    private sealed record WinHeld(WeakReference View, WeakReference Native, WeakReference Root, string State);
+
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private static async Task<WinHeld> WinReactorHeld(FixtureContext c, Microsoft.UI.Reactor.Hosting.ElementHandlerRegistry registry)
+    {
+        c.Show(VStack(Label("subject").AutomationId("held-subject"), Label("anchor")).Padding(30), registry);
+        var subject = await Loaded<IView>(c, "held-subject");
+        await c.Settle(300);
+        var root = c.RootForTests!;
+        var held = new WinHeld(new WeakReference(subject), new WeakReference(subject.Handler!.PlatformView), new WeakReference(root), "");
+        c.Unmount();
+        await Task.Delay(1000);
+        c.ShowNative(new CLabel { Text = "after" });
+        return held with { State = WinState(subject) };
+    }
+
+    private static async Task<string> WinHeldReport(Func<Task<WinHeld>> make)
+    {
+        var held = await make();
+        var round = 0;
+        for (; round < 25 && held.View.IsAlive; round++)
+        {
+            await Task.Delay(200);
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+            GC.Collect();
+        }
+        string Alive(WeakReference r) => r.IsAlive ? "alive" : "collected";
+        return $"view {Alive(held.View)} (round {round}), native {Alive(held.Native)}, root {Alive(held.Root)}; at removal {held.State}";
+    }
+
+    private static async Task WinRetentionAfterInput(FixtureContext c)
+    {
+        var (name, create) = Renderers.First();
+        WNote("W43.1", $"[{name}] nothing before: {await WinHeldReport(() => WinReactorHeld(c, create()))}");
+        // A programmatic focus on a plain entry, no input.
+        var entry = new Microsoft.Maui.Controls.Entry { Text = "focus" };
+        c.ShowNative(new VerticalStackLayout { Padding = new Thickness(30), Children = { entry } });
+        await c.WaitFor(() => entry.IsLoaded, "the plain entry");
+        await c.Settle(300);
+        entry.Focus();
+        await c.Settle(300);
+        WNote("W43.2", $"[{name}] after a programmatic focus on a plain entry ({entry.IsFocused}): {await WinHeldReport(() => WinReactorHeld(c, create()))}");
+        // A real click on a plain button (no Reactor involved).
+        var clicks = 0;
+        var button = new Microsoft.Maui.Controls.Button { Text = "click" };
+        button.Clicked += (_, _) => clicks++;
+        c.ShowNative(new VerticalStackLayout { Padding = new Thickness(30), Children = { button } });
+        await c.WaitFor(() => button.Handler?.PlatformView is W.FrameworkElement { ActualWidth: > 0 }, "the plain button");
+        await c.Settle(300);
+        await WinInput.Click((W.FrameworkElement)button.Handler!.PlatformView!);
+        await c.Settle(300);
+        WNote("W43.3", $"[{name}] after a real click on a plain button (clicks {clicks}): {await WinHeldReport(() => WinReactorHeld(c, create()))}");
+        // The cursor moved away from the window's content, then again.
+        var content = (W.FrameworkElement)((W.Window)c.Window.Handler!.PlatformView!).Content;
+        await WinInput.Click(content, new Point(content.ActualWidth - 5, content.ActualHeight - 5));
+        await c.Settle(300);
+        WNote("W43.4", $"[{name}] after a click on the content's empty corner: {await WinHeldReport(() => WinReactorHeld(c, create()))}");
         Check(true, "logged");
     }
 #endif
