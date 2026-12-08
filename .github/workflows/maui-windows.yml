@@ -304,7 +304,8 @@ jobs:
 
       - name: Pack for Windows (the package's Windows assets)
         # PR #29 M11: the package published from the macOS pack has no Windows assets. This packs the frameworks the runner
-        # can build and asserts lib/net11.0-windows10.0.19041.0; merging the two packs into one package is phase 9's.
+        # can build and asserts the net11.0-windows10.0.19041.0 assets (NuGet's folder: lib/net11.0-windows10.0.19041, the
+        # trailing .0 normalized away); merging the two packs into one package is phase 9's.
         shell: pwsh
         run: |
           dotnet pack src/Reactor.Maui/Reactor.Maui.csproj -c Release -o artifacts/pack-windows -p:ReactorMauiWindowsPack=true -p:Version=0.0.0-windows
@@ -314,7 +315,7 @@ jobs:
           if (-not $package) { throw 'no Microsoft.UI.Reactor.Maui package was packed' }
           $entries = [IO.Compression.ZipFile]::OpenRead($package.FullName).Entries.FullName
           $entries | Where-Object { $_ -like 'lib/*' } | ForEach-Object { "  $_" }
-          foreach ($required in 'lib/net11.0-windows10.0.19041.0/Microsoft.UI.Reactor.Maui.dll', 'lib/net11.0/Microsoft.UI.Reactor.Maui.dll') {
+          foreach ($required in 'lib/net11.0-windows10.0.19041/Microsoft.UI.Reactor.Maui.dll', 'lib/net11.0/Microsoft.UI.Reactor.Maui.dll') {
             if ($entries -notcontains $required) { throw "the package has no $required" }
           }
           "the package carries the Windows assets"

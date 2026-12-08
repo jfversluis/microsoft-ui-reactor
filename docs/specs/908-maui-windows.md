@@ -1182,7 +1182,7 @@ Every finding is fixed or deferred with a reason. A product fix has a test that 
 | M8 one entry driver | a real-key (SendInput) variant of the in-flight entry on Windows; the programmatic driver kept for the same-turn case, with the reason | `6d7e0a3e7` | Windows gate | — |
 | M9 WIB1 untested | `ItemBoxTests`; `Items_ContainerNames_Windows [controls/direct]` against plain MAUI's names | `6d7e0a3e7` | headless + Windows gate | no `ItemBox.ToString` |
 | M10 echo records | **deferred to phase 9's echo audit** (reason in spec 908 §7.4) | — | — | — |
-| M11 Windows TFM not packed | a Windows pack step asserting `lib/net11.0-windows10.0.19041.0` (and `lib/net11.0`); merging the macOS and Windows packs and a Windows consumer leg are phase 9 | `86dbb9823` | the pack step | — |
+| M11 Windows TFM not packed | a Windows pack step asserting the `net11.0-windows10.0.19041.0` assets (NuGet's folder `lib/net11.0-windows10.0.19041`) and `lib/net11.0`; merging the macOS and Windows packs and a Windows consumer leg are phase 9 | `86dbb9823` | the pack step | — |
 | M12 CHANGELOG | Added (MAUI on Windows), Changed (WDM1, WIB1), Fixed | docs commit | — | — |
 | M13 spec 902 rows | rows 18, 101, 121, 138–140 and plan item 7 updated | docs commit | — | — |
 | M14 README | reduced motion includes Windows' animation effects (W36); Windows removed from the unsupported animation list; accessibility covers Windows; the RTL locale's Windows exception (W46) | docs commit | — | — |
