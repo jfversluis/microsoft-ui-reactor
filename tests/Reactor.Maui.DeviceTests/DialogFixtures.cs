@@ -169,6 +169,9 @@ public static partial class Fixtures
 
         /// <summary>Samples taken, and the readbacks that threw (a sample that throws is skipped, never the sampler).</summary>
         public int Samples { get; private set; }
+
+        /// <summary>Samples taken off the UI thread (where the native readback can't see the window's popups).</summary>
+        public int OffUiThread { get; private set; }
         public List<string> Errors { get; } = [];
 
         public DialogSampler(FixtureContext c, Func<string?>? violation = null)
@@ -185,6 +188,7 @@ public static partial class Fixtures
                         MostAtOnce = Math.Max(MostAtOnce, NativeDialogs.Count(c.Window));
                         if (violation?.Invoke() is { } v) Violations.Add(v);
                         Samples++;
+                        if (!MainThread.IsMainThread) OffUiThread++;
                     }
                     catch (Exception ex)
                     {
@@ -552,9 +556,16 @@ public static partial class Fixtures
             return Task.FromResult(dialogs.Alert("From a worker", null, "Yes", "No"));
         });
         Check(onWorker, "the request was made off the UI thread");
+        // The shown dialog counted where it is found ready (the positive control of "once"): the periodic sampler alone
+        // once saw none while the same dialog was found and answered (20 samples, none threw, gate 48160727029).
+        await c.WaitFor(() => NativeDialogs.IsReady(c.Window), "the native dialog to be shown", NativeDialogs.Timeout);
+        var atReady = NativeDialogs.Count(c.Window);
         Equal(true, await AnswerNatively(c, answer, "Yes", expect: "From a worker"), "the answer");
         sampler.Stop();
-        Equal(1, sampler.MostAtOnce, $"native dialogs on screen at once ({sampler.Samples} samples, {sampler.Errors.Count} readbacks threw)");
+        var detail = $"{sampler.Samples} samples, {sampler.OffUiThread} off the UI thread, {sampler.Errors.Count} threw; {atReady} when ready";
+        if (sampler.MostAtOnce == 0) Console.WriteLine($"#   the sampler saw no dialog ({detail})");
+        Equal(1, atReady, $"native dialogs on screen when the dialog is ready ({detail})");
+        Check(sampler.MostAtOnce <= 1, $"native dialogs on screen at once: {sampler.MostAtOnce}, shown more than once ({detail})");
     }
 
     private sealed record DialogStackProps(Action<RouteStack<string>, Dialogs> Report);
