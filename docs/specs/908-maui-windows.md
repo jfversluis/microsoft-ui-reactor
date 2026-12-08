@@ -1180,38 +1180,41 @@ Every finding is fixed or deferred with a reason. A product fix has a test that 
 | M6 WTh1 vacuous | `detached` checked first on Windows | `6d7e0a3e7` | Windows gate | — |
 | M7 clip differential | none before, a `CompositionGeometricClip` when set, none after clear | `6d7e0a3e7` | Windows gate | — |
 | M8 one entry driver | a real-key (SendInput) variant of the in-flight entry on Windows; the programmatic driver kept for the same-turn case, with the reason | `6d7e0a3e7` | Windows gate | — |
-| M9 WIB1 untested | `ItemBoxTests`; `Items_ContainerNames_Windows [controls/direct]` against plain MAUI's names | `6d7e0a3e7` | headless + Windows gate | no `ItemBox.ToString` |
+| M9 WIB1 untested | `ItemBoxTests`; `Items_ContainerNames_Windows [controls/direct]` against plain MAUI's names | `6d7e0a3e7`, `5562432e7` (MAUI 11's `ItemContainer`) | headless + Windows gate | no `ItemBox.ToString` |
 | M10 echo records | **deferred to phase 9's echo audit** (reason in spec 908 §7.4) | — | — | — |
-| M11 Windows TFM not packed | a Windows pack step asserting the `net11.0-windows10.0.19041.0` assets (NuGet's folder `lib/net11.0-windows10.0.19041`) and `lib/net11.0`; merging the macOS and Windows packs and a Windows consumer leg are phase 9 | `86dbb9823` | the pack step | — |
-| M12 CHANGELOG | Added (MAUI on Windows), Changed (WDM1, WIB1), Fixed | docs commit | — | — |
-| M13 spec 902 rows | rows 18, 101, 121, 138–140 and plan item 7 updated | docs commit | — | — |
-| M14 README | reduced motion includes Windows' animation effects (W36); Windows removed from the unsupported animation list; accessibility covers Windows; the RTL locale's Windows exception (W46) | docs commit | — | — |
-| M15 swipe content items | a content item is a text `SwipeItem` where the platform shows none, reported once; README: Open via a ref, pointer/pan/pinch/drag unverified, `PanGesture.Velocity` 0 until 4g-2 | `97f58eb70` | `SwipeViewTests` | always `SwipeItemView` |
+| M11 Windows TFM not packed | a Windows pack step asserting the `net11.0-windows10.0.19041.0` assets (NuGet's folder `lib/net11.0-windows10.0.19041`) and `lib/net11.0`; merging the macOS and Windows packs and a Windows consumer leg are phase 9 | `86dbb9823`, `dd176b7be`, `50660a3ee`, `5e3a85b81` | the pack step | — |
+| M12 CHANGELOG | Added (MAUI on Windows), Changed (WDM1, WIB1), Fixed | `1c268d95d` | — | — |
+| M13 spec 902 rows | rows 18, 101, 121, 138–140 and plan item 7 updated | `1c268d95d` | — | — |
+| M14 README | reduced motion includes Windows' animation effects (W36); Windows removed from the unsupported animation list; accessibility covers Windows; the RTL locale's Windows exception (W46) | `1c268d95d` | — | — |
+| M15 swipe content items | a content item is a text `SwipeItem` where the platform shows none, reported once; README: Open via a ref, pointer/pan/pinch/drag unverified, `PanGesture.Velocity` 0 until 4g-2 | `97f58eb70`, `3c4473492` (the WinUI target, not the host OS) | `SwipeViewTests` | always `SwipeItemView` |
 | M16 `locale-pass` | removed from the accepted classes, the TSV header, `run.ps1` and the fixture message | `6d7e0a3e7` | `RunGate.Tests.ps1` | locale-pass accepted |
 | M17 manual transaction | `EnterTransaction`/`ExitTransaction` around the load's patch | `0c6a857f8` | `ThemeAtLoadTests` | manual depth without the drain |
 | L1 `FallbackSettled` | reset on unload and handler change | `97f58eb70` | `CarouselFallbackLoadTests` | no unsettle |
 | L2 requeue on terminal | cancelled outside the lock | `97f58eb70` | `DialogTests.WD3_ABusyPresentation_OnAQueueThatTurnedTerminal_…` | requeue drops |
 | L3 WN2 timeout | the timed-out wait ends | `97f58eb70` | `NavigationHostTests.AnUnloadWaitThatTimedOut_…` | the wait kept |
-| L4 radio minimum | Reactor's 0 tracked as its own, withdrawn when the indicator returns, never an app's value | `97f58eb70` | `AuditCoverageTests.RadioContentOnly_ZeroMinimum_…` | in-place update without the clear (today `CanUpdate` remounts) |
-| L5 install gate | the lock gate; ownership shared across Android and Windows | `97f58eb70` | `ProgressColorClearTests` | flag before install |
+| L4 radio minimum | Reactor's 0 tracked as its own, withdrawn when the indicator returns, never an app's value | `97f58eb70`, `3c4473492` | `AuditCoverageTests.RadioContentOnly_ZeroMinimum_…` | in-place update without the clear (today `CanUpdate` remounts) |
+| L5 install gate | the lock gate; ownership shared across Android and Windows | `97f58eb70`, `e17899aef` | `ProgressColorClearTests` | flag before install |
 | L6 two walkers | one `SubtreeHide` (M1) | `0c6a857f8` | `SubtreeHideTests` | — |
 | L7 SPI block twice | `tests/Reactor.Maui.DeviceTests/AnimationEffects.ps1` used by both jobs | `86dbb9823` | CI | — |
 | L8 hot reload on PRs | dispatch-only | `86dbb9823` | — | — |
 | L9 `NuGetAudit=false` | `WarningsNotAsErrors=NU1900`, as `ci.yml` | `86dbb9823` | CI | — |
-| L10 branch trigger | kept; recorded: **remove before merging into main** | docs commit | — | — |
+| L10 branch trigger | kept; recorded: **remove before merging into main** | `1c268d95d` | — | — |
 | L11 SendInput foreground | keys and buttons only with the app's window in front, pointer input only with the test window confirmed in front; else a skip the gate refuses | `6d7e0a3e7` | Windows gate | — |
 | L12 SPI not restored | the setting the run found is restored at its end (and by W36's fixture) | `6d7e0a3e7` | — | — |
-| L13 loosened thresholds | `changes ≥ 3` and the 2 s end read on Windows only; 5 and none elsewhere | `6d7e0a3e7` | device suites | — |
+| L13 loosened thresholds | `changes ≥ 3` and the 2 s end read on Windows only; 5 and none elsewhere. Also: `Transition_EnterExit`'s mid-way count got its positive control (a UI-thread stall as long as the tween; then the start frame is the evidence), after one Windows stall | `6d7e0a3e7`, `172065493` | device suites | — |
 | L14 font warnings | the count off Windows; a multiset on Windows | `6d7e0a3e7` | device suites | — |
-| L15 device reruns | the four local devices at the final head | (r3) | — | — |
+| L15 device reruns | the four local devices at the final head | r3 at the final head | — | — |
 | L16 foreground | the gate refuses a background window | `6d7e0a3e7` | `RunGate.Tests.ps1` | foreground not enforced |
 | L17 WSB1 test | headless, with the per-request model as control | `97f58eb70` | `ScrollBridgeProtocolTests.OverlappingRequests_…` | `Expect` ignores the platform |
 | L18 TwoStacks | deferred to 4g-2, not inapplicable | `6d7e0a3e7` | — | — |
 | L19 WS1 epoch | tested | `97f58eb70` | `ShellTests.RefusedSwitch_OnWindows_ALaterTapsArrival_…` | no epoch check |
 | L20 `PanGesture.Delta` | precise on WinUI and MAUI; the gestures topic updated, checked by the Windows docs compile | `a43917b10` | docs compile | — |
 | L21 suppressions | the comment names all five; `REACTOR_DIALOG_001` added to phase 9's MAUI analyzer audit | `6d7e0a3e7` | — | — |
-| L22 wording | README TitleBar one line; "to be filed (pending approval)"; §9.3 heading; premise 6 waived by Q-4; the gate runs cited by ID | docs commit | — | — |
+| L22 wording | README TitleBar one line; "to be filed (pending approval)"; §9.3 heading; premise 6 waived by Q-4; the gate runs cited by ID | `1c268d95d` | — | — |
 
+- **Evidence at the fixes' head `172065493`:** the Windows gate passes on the push run `48086570999` and the
+  pull-request run `48086582060` (311 passed, 78 skipped, all inventoried, 0 failed; gate mode, no problem), with the
+  Windows pack, Release build and headless suites green; Apple CI (`48086581914`) green; headless on the Mac 2,343 + 80.
 - **M10, deferred to phase 9's echo audit** (decided by the rule "do it if contained"): the three MAUI echo records
   aren't one primitive in disguise. `CoercedEcho` is consumed by any report and matches a prefix (the platform's
   truncation); the lists' `NativeEcho` matches a set across a turn; Shell's `_paneEcho` is a flag cleared when the pane
