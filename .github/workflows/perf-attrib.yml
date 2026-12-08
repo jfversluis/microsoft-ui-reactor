@@ -1,5 +1,5 @@
 # Temporary attribution run (not for merge): the fork stack's cost on current upstream, and upstream's own drift.
-name: Perf attribution (sync 1)
+name: Perf attribution
 on:
   push:
     branches: ['perf/attrib-*']
@@ -14,9 +14,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: 'stack-a upstream 7d7284f9 vs sync1 77c4575c', base: '7d7284f94e64b50d72ba2beec9430415e13c949c', head: '77c4575c16953cee7b4cb30f2d1994c3fd8c772f' }
-          - { name: 'stack-b upstream 7d7284f9 vs sync1 77c4575c', base: '7d7284f94e64b50d72ba2beec9430415e13c949c', head: '77c4575c16953cee7b4cb30f2d1994c3fd8c772f' }
-          - { name: 'upstream 14172dc vs 7d7284f9', base: '14172dce0af5887c13493a0e345d76e09241cd33', head: '7d7284f94e64b50d72ba2beec9430415e13c949c' }
+          - { name: '4f-1 a: 4e-2 861ebb59 vs 4f-1 128cc7c9', base: '861ebb59c2101e497ddef3deeb51df1c02ab543e', head: '128cc7c93c7fe201ff1ce25032ea2295ab14af5c' }
+          - { name: '4f-1 b: 4e-2 861ebb59 vs 4f-1 128cc7c9', base: '861ebb59c2101e497ddef3deeb51df1c02ab543e', head: '128cc7c93c7fe201ff1ce25032ea2295ab14af5c' }
     env:
       RUST_REF: ef02ee6f600e75540653c505b8dbb6821e82c694
     steps:
