@@ -39,10 +39,16 @@ public static partial class Fixtures
     private static async Task ItemsContainerNames(FixtureContext c, ElementHandlerRegistry registry)
     {
         string[] items = ["alpha", "beta", "gamma"];
-        static List<string> Names(object? native) => native is W.DependencyObject root
-            ? [.. WinUITree.Walk(root).OfType<WC.Primitives.SelectorItem>()
-                .Select(i => W.Automation.Peers.FrameworkElementAutomationPeer.CreatePeerForElement(i)?.GetName() ?? "(no peer)")]
-            : [];
+        // MAUI 11's Windows list is an ItemsView: its containers are ItemContainers in an ItemsRepeater, read in item order.
+        static List<string> Names(object? native)
+        {
+            if (native is not W.DependencyObject root) return [];
+            var repeater = WinUITree.Walk(root).OfType<WC.ItemsRepeater>().FirstOrDefault();
+            return [.. WinUITree.Walk(root).OfType<WC.ItemContainer>()
+                .Select((container, order) => (container, index: repeater?.GetElementIndex(container) is int i and >= 0 ? i : 1000 + order))
+                .OrderBy(e => e.index)
+                .Select(e => W.Automation.Peers.FrameworkElementAutomationPeer.CreatePeerForElement(e.container)?.GetName() ?? "(no peer)")];
+        }
         var plain = new Microsoft.Maui.Controls.CollectionView
         {
             ItemsSource = items, HeightRequest = 300,
@@ -54,7 +60,14 @@ public static partial class Fixtures
             }),
         };
         c.ShowNative(new Microsoft.Maui.Controls.VerticalStackLayout { Children = { plain } });
-        await c.WaitFor(() => Names(plain.Handler?.PlatformView).Count == items.Length, "plain MAUI's three containers");
+        try
+        {
+            await c.WaitFor(() => Names(plain.Handler?.PlatformView).Count == items.Length, "plain MAUI's three containers");
+        }
+        catch (CheckFailedException ex)
+        {
+            throw new CheckFailedException($"{ex.Message} (containers {Names(plain.Handler?.PlatformView).Count}, native {plain.Handler?.PlatformView?.GetType().FullName})");
+        }
         var plainNames = Names(plain.Handler!.PlatformView);
         Equal(string.Join(",", items), string.Join(",", plainNames), "plain MAUI names each container after its item (the oracle's positive control)");
 
