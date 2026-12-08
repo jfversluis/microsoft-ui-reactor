@@ -59,6 +59,10 @@ on:
         description: "Launch the app in this language for the selected fixtures (run.ps1 -AppLocale, e.g. ar)"
         required: false
         default: ''
+      perf_arm:
+        description: "With perf: the product the anim and look budgets run on (candidate: this ref; baseline: perf_baseline with this ref's harness)"
+        required: false
+        default: 'candidate'
       perf_paired:
         description: "With perf: run the paired renderers comparison (off: only the anim and look budgets)"
         type: boolean
@@ -181,16 +185,22 @@ jobs:
         env:
           # The look leg's 1,000-row trees take longer than run.sh's default 20 minutes on the runner.
           REACTOR_BENCH_TIMEOUT: '5400'
+          ARM: ${{ inputs.perf_arm || 'candidate' }}
         run: |
-          dotnet build tests/Reactor.Maui.Benchmark/Reactor.Maui.Benchmark.csproj -f net11.0-windows10.0.19041.0 -c Release -p:Platform=x64 -nologo -v:q
+          # The baseline arm runs the same harness (copied over it above) on the baseline's product.
+          tree=.; [[ "$ARM" == baseline ]] && tree=../base
+          dotnet build $tree/tests/Reactor.Maui.Benchmark/Reactor.Maui.Benchmark.csproj -f net11.0-windows10.0.19041.0 -c Release -p:Platform=x64 -nologo -v:q
           export REACTOR_BENCH_NO_BUILD=1
+          out=artifacts/maui-bench; mkdir -p $out
           status=0
           for mode in anim look; do
             for run in 1 2; do
-              REACTOR_BENCH_MODE=$mode REACTOR_BENCH_NAME=windows-$mode-$run bash tests/Reactor.Maui.Benchmark/run.sh windows > /dev/null || status=1
-              python tests/Reactor.Maui.Benchmark/paired.py --$mode artifacts/maui-bench/windows-$mode-$run.jsonl || true
+              name=windows-$ARM-$mode-$run
+              REACTOR_BENCH_MODE=$mode REACTOR_BENCH_NAME=$name bash $tree/tests/Reactor.Maui.Benchmark/run.sh windows > /dev/null || status=1
+              [[ "$tree" == . ]] || cp $tree/artifacts/maui-bench/$name.* $out/
+              python tests/Reactor.Maui.Benchmark/paired.py --$mode $out/$name.jsonl || true
             done
-            python tests/Reactor.Maui.Benchmark/paired.py --combine artifacts/maui-bench/windows-$mode-1.gate.json artifacts/maui-bench/windows-$mode-2.gate.json || status=1
+            python tests/Reactor.Maui.Benchmark/paired.py --combine $out/windows-$ARM-$mode-1.gate.json $out/windows-$ARM-$mode-2.gate.json || status=1
           done
           exit $status
       - name: Upload results
