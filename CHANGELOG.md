@@ -326,7 +326,19 @@ Conventions for contributors:
   for example one tab each for `winapp`, `dotnet new` and a coding agent. The markers are
   described in `docs/_pipeline/ai-author-skill.md` (PR #1692).
 
+- **The MAUI renderer on Windows (spec 908, phase 4g-1).** `Microsoft.UI.Reactor.Maui` builds and runs on
+  WinUI-backed MAUI (`net11.0-windows10.0.19041.0`), on both registries; CI runs the MAUI device suite on Windows in a
+  gated mode. Windows-specific behaviour: Reactor's dialogs wait while any `ContentDialog` is open in the window and
+  present through MAUI's public dialog types; a covered page's or an inactive window's menu-bar items don't run; a
+  declared accessibility exclusion hides the whole subtree (WinUI has no subtree hide); a theme change before a page is
+  on screen applies once its views load. Not yet on Windows: context menus, the keyboard order and the title bar (4g-2),
+  and the carousel's port (4g-3, `Position` fallback until then). Hot reload with real edits is verified by hand only.
+  The package published from macOS doesn't carry the Windows assets yet (spec 908 §7.4).
+
 ### Changed
+
+- **MAUI direct views report an undeclared minimum size as unset, as Controls views do (spec 908 WDM1).** On every
+  platform; on Windows a 0 minimum overrode controls' theme minimums (a direct progress bar laid out 0 high).
 
 - **`GesturePhase`, `PanAxis`, `DragOperations`, `DragEndContext` and `DragOperationNegotiation` live in
   `Microsoft.UI.Reactor.Core` (spec 906 §3.1).** They moved from `Reactor.dll` to the shared core, same namespace
@@ -628,6 +640,14 @@ Conventions for contributors:
   package targets now follows the restored package instead of a hardcoded version.
 
 ### Fixed
+
+- **MAUI renderer on Windows (spec 908 §0.5).** A list's items are named after their text in UI Automation, as plain
+  MAUI's are (WIB1; the item box's text changed on every platform); a refused pop's page keeps its handler (WN2); an
+  entry's text at its `MaxLength` and a list's late selection report are echoes, not input (WE2, WSel3); a user's modal
+  dismissal isn't pushed back (B365); a refused Shell tab tap is restored (WS1); the Shell flyout's own pane changes aren't
+  reported (WSF1); the content-only radio button is as wide as its content (WRB1); overlapping scroll requests finish
+  once (WSB1); a cleared progress color returns to the theme's (WPB1); a swipe item's view content, which MAUI's Windows
+  swipe view can't show, is shown as the item's text and reported once.
 
 - **MAUI renderer (spec 906 §7.4.8).** On iOS and iPadOS, a long press on a drag source that never became a drag
   (released without movement, or taken by a context menu) left its drag open: the source stayed connected and refused

@@ -541,7 +541,7 @@ reservation, so the barrier is the presentation itself.
 - **WE2. Coercion is per platform; Reactor doesn't truncate** (Q-1 decided). Reactor shows what MAUI's handler shows:
   MAUI's Windows entry truncates to `MaxLength` a text changed after load but keeps one declared before load (W13.1–
   W13.2); Reactor doesn't coerce the declared value itself. The coerced-writes fixture expects the platform's value on
-  Windows and still asserts that nothing is reported; the difference is filed upstream (§9.4).
+  Windows and still asserts that nothing is reported; the difference is to be filed upstream (pending approval, §9.4).
 - **WE3. The controlled entry on Windows: traced first, then designed** (revised; revision 0 prescribed a deferred echo
   arm without a trace). W22 traces both registries with the native `TextChanged`, MAUI's `TextChanged`, Reactor's
   `onChanged` and the renders, timed:
@@ -618,7 +618,7 @@ reservation, so the barrier is the presentation itself.
 - **WM2'. Plain-MAUI behaviours** (B113, B112): B113's item spacing gets a Windows expectation with the measured
   container chrome (step 0 measures `ItemContainer`'s padding and minimum height) unless the measurement shows Reactor
   adds it; B112's nested write is checked against Reactor's own radio-button delay (Q-3's rule: Reactor fixes what it
-  causes; a plain-MAUI loop Reactor's path can't reach is filed upstream). B109 is WSel1; B126/B144 WRB1;
+  causes; a plain-MAUI loop Reactor's path can't reach is to be filed upstream, pending approval). B109 is WSel1; B126/B144 WRB1;
   B153/B161/B168 are instrument gaps (§3.2).
 - **WPB1. The progress bar's color, for the bars Reactor colored** (spec 904 §4.15, G-9, revised). MAUI's Windows
   handler leaves a cleared `ProgressColor` drawn (W10.3: red stays, a local value), and so does Reactor's removal
@@ -1081,7 +1081,9 @@ assertion retries):
 4. **Dialogs:** WD1's and WD5's device fixtures with their mutants failing (WD1's crashes; WD3's re-presents without
    the check or answers without a dialog), WD6's parity.
 5. **Analyzers:** WAN1's test; the device tests built with the analyzer and warning-clean.
-6. **Hot reload:** WH1 on the CI runner (its session is active); the IDE path PENDING-MANUAL.
+6. **Hot reload:** WH1 on the CI runner (its session is active); the IDE path PENDING-MANUAL. *Waived in 4g-1 by Q-4:*
+   the runner's `dotnet watch` applies no edit, so WH1 is PENDING-MANUAL as a whole and the headless hot-reload tests
+   are the automated evidence (§7.4).
 7. **4g-2:** every §7.1 fixture with its mutant failing; manual rows (a real mouse drag of the window, the title bar's
    drag region by hand, a pinch on a touch screen) PENDING-MANUAL with a checklist.
 8. **WinUI unchanged** except `Gestures.cs`'s doc comment; the API index byte-identical.
@@ -1151,10 +1153,78 @@ named and controlled:
 - **PF2's anim and look modes** (two runs each, rule 1): spec 905's premise 8 rows (the unanimated cell's rebind, the
   fling's longest frame, a rebind's p95) and premise 6's controls/UpdateAll render **miss on both arms** on the hosted
   VM (`47999440677` candidate, `48019928937` baseline); interleaved on one runner (`48043717846`) the candidate's rebind
-  ratio is at or below the baseline's. Not a 4g regression; recorded, not waived (report, open question 3).
-- PF6: the title-bar portal and the second window are 4g-2's features, measured there. **The menu-bar replacement
-  bench wasn't run on Windows in 4g-1** (owed; the desktop mode runs on the same harness, so it is one dispatch with
-  `REACTOR_BENCH_MODE=desktop`).
+  ratio is at or below the baseline's. Not a 4g regression. **Decided:** recorded as pre-existing, following 4d-1's
+  precedent for Android's slow mode, with no Windows-specific allowances; the cell-rebind cost goes to phase 9's audit.
+- **PF6's menu-bar replacement passes on Windows** (run `48059566628` at `ec7da46d0`, two runs combined under rule 1):
+  Reactor 1.07 / 1.04 ms and 816,072 B against the hand-built MAUI comparator's 0.94 / 0.91 ms and 737,192 B (bounds
+  1.67 / 1.64 ms and 921,490 B); an equal render allocates 40 B, the counter's floor. The keyboard-order row is
+  reported only (writes 0 of a bound of 200: Windows' Tab order is WK's, 4g-2). The first dispatch (`48056807373`)
+  measured the same replacement figures (0.85 / 0.84 ms against 0.73 ms) but its order leg serialized an empty median
+  as infinity; the bench now writes null for it. The title-bar portal and the second window are 4g-2's, measured there.
+- **Gate premise 6 (WH1 on CI) is waived by Q-4** (decided): WH1 is PENDING-MANUAL.
+
+#### 7.4.1 PR #29 review (2 high, 17 medium, 22 low at `c2adcaf28`)
+
+Every finding is fixed or deferred with a reason. A product fix has a test that fails without it, mutation-checked
+(the mutant is named); a test-only or CI fix is checked by the run that exercises it.
+
+| Finding | Fix | Commit | Test (fails without the fix) | Mutant killed |
+|---|---|---|---|---|
+| H1 B112 silent pass | `Gate_RadioButton_NestedWrite_IsDelayed` skips with B112's reason on Windows; inventoried not-applicable | `6d7e0a3e7` | the gate refuses an uninventoried skip (WR2) | — (test-only) |
+| H2 SYSTEM-mode runner | the user writes only to its drop folder; SYSTEM copies it into its own output; only the launched app is stopped (path, session, start time) | `6d7e0a3e7` | `run.ps1` parse; CI runs the non-SYSTEM path | — (Dev Box path) |
+| M1 lift over a later hide | `SubtreeHide<TNode>` (Claim; Lift to a still-excluded ancestor), used by the Windows inclusion port | `0c6a857f8` | `SubtreeHideTests` (6) | Claim no-op; no transfer |
+| M2 `_themeAtLoad` leak | one cancellable wait per node, replaced or cancelled, cancelled at unmount | `0c6a857f8` | `ThemeAtLoadTests` | no cancel at unmount |
+| M3 TornDown control | the positive control fails off Windows, skips (inventoried) on Windows | `6d7e0a3e7` | device suites | — |
+| M4 AbsoluteLayout n/a | only B300's crashing C5 and R1 cases excluded on Windows, counted in a note | `6d7e0a3e7` | Windows gate | — |
+| M5 font image | the fallback is Windows-only (NOT-CHECKED note); a missing image fails elsewhere | `6d7e0a3e7` | device suites | — |
+| M6 WTh1 vacuous | `detached` checked first on Windows | `6d7e0a3e7` | Windows gate | — |
+| M7 clip differential | none before, a `CompositionGeometricClip` when set, none after clear | `6d7e0a3e7` | Windows gate | — |
+| M8 one entry driver | a real-key (SendInput) variant of the in-flight entry on Windows; the programmatic driver kept for the same-turn case, with the reason | `6d7e0a3e7` | Windows gate | — |
+| M9 WIB1 untested | `ItemBoxTests`; `Items_ContainerNames_Windows [controls/direct]` against plain MAUI's names | `6d7e0a3e7` | headless + Windows gate | no `ItemBox.ToString` |
+| M10 echo records | **deferred to phase 9's echo audit** (reason in spec 908 §7.4) | — | — | — |
+| M11 Windows TFM not packed | a Windows pack step asserting `lib/net11.0-windows10.0.19041.0` (and `lib/net11.0`); merging the macOS and Windows packs and a Windows consumer leg are phase 9 | `86dbb9823` | the pack step | — |
+| M12 CHANGELOG | Added (MAUI on Windows), Changed (WDM1, WIB1), Fixed | docs commit | — | — |
+| M13 spec 902 rows | rows 18, 101, 121, 138–140 and plan item 7 updated | docs commit | — | — |
+| M14 README | reduced motion includes Windows' animation effects (W36); Windows removed from the unsupported animation list; accessibility covers Windows; the RTL locale's Windows exception (W46) | docs commit | — | — |
+| M15 swipe content items | a content item is a text `SwipeItem` where the platform shows none, reported once; README: Open via a ref, pointer/pan/pinch/drag unverified, `PanGesture.Velocity` 0 until 4g-2 | `97f58eb70` | `SwipeViewTests` | always `SwipeItemView` |
+| M16 `locale-pass` | removed from the accepted classes, the TSV header, `run.ps1` and the fixture message | `6d7e0a3e7` | `RunGate.Tests.ps1` | locale-pass accepted |
+| M17 manual transaction | `EnterTransaction`/`ExitTransaction` around the load's patch | `0c6a857f8` | `ThemeAtLoadTests` | manual depth without the drain |
+| L1 `FallbackSettled` | reset on unload and handler change | `97f58eb70` | `CarouselFallbackLoadTests` | no unsettle |
+| L2 requeue on terminal | cancelled outside the lock | `97f58eb70` | `DialogTests.WD3_ABusyPresentation_OnAQueueThatTurnedTerminal_…` | requeue drops |
+| L3 WN2 timeout | the timed-out wait ends | `97f58eb70` | `NavigationHostTests.AnUnloadWaitThatTimedOut_…` | the wait kept |
+| L4 radio minimum | Reactor's 0 tracked as its own, withdrawn when the indicator returns, never an app's value | `97f58eb70` | `AuditCoverageTests.RadioContentOnly_ZeroMinimum_…` | in-place update without the clear (today `CanUpdate` remounts) |
+| L5 install gate | the lock gate; ownership shared across Android and Windows | `97f58eb70` | `ProgressColorClearTests` | flag before install |
+| L6 two walkers | one `SubtreeHide` (M1) | `0c6a857f8` | `SubtreeHideTests` | — |
+| L7 SPI block twice | `tests/Reactor.Maui.DeviceTests/AnimationEffects.ps1` used by both jobs | `86dbb9823` | CI | — |
+| L8 hot reload on PRs | dispatch-only | `86dbb9823` | — | — |
+| L9 `NuGetAudit=false` | `WarningsNotAsErrors=NU1900`, as `ci.yml` | `86dbb9823` | CI | — |
+| L10 branch trigger | kept; recorded: **remove before merging into main** | docs commit | — | — |
+| L11 SendInput foreground | keys and buttons only with the app's window in front, pointer input only with the test window confirmed in front; else a skip the gate refuses | `6d7e0a3e7` | Windows gate | — |
+| L12 SPI not restored | the setting the run found is restored at its end (and by W36's fixture) | `6d7e0a3e7` | — | — |
+| L13 loosened thresholds | `changes ≥ 3` and the 2 s end read on Windows only; 5 and none elsewhere | `6d7e0a3e7` | device suites | — |
+| L14 font warnings | the count off Windows; a multiset on Windows | `6d7e0a3e7` | device suites | — |
+| L15 device reruns | the four local devices at the final head | (r3) | — | — |
+| L16 foreground | the gate refuses a background window | `6d7e0a3e7` | `RunGate.Tests.ps1` | foreground not enforced |
+| L17 WSB1 test | headless, with the per-request model as control | `97f58eb70` | `ScrollBridgeProtocolTests.OverlappingRequests_…` | `Expect` ignores the platform |
+| L18 TwoStacks | deferred to 4g-2, not inapplicable | `6d7e0a3e7` | — | — |
+| L19 WS1 epoch | tested | `97f58eb70` | `ShellTests.RefusedSwitch_OnWindows_ALaterTapsArrival_…` | no epoch check |
+| L20 `PanGesture.Delta` | precise on WinUI and MAUI; the gestures topic updated, checked by the Windows docs compile | `a43917b10` | docs compile | — |
+| L21 suppressions | the comment names all five; `REACTOR_DIALOG_001` added to phase 9's MAUI analyzer audit | `6d7e0a3e7` | — | — |
+| L22 wording | README TitleBar one line; "to be filed (pending approval)"; §9.3 heading; premise 6 waived by Q-4; the gate runs cited by ID | docs commit | — | — |
+
+- **M10, deferred to phase 9's echo audit** (decided by the rule "do it if contained"): the three MAUI echo records
+  aren't one primitive in disguise. `CoercedEcho` is consumed by any report and matches a prefix (the platform's
+  truncation); the lists' `NativeEcho` matches a set across a turn; Shell's `_paneEcho` is a flag cleared when the pane
+  settles. One `EchoGuard` arm would need all three matching rules and lifetimes, and core's `PendingEchoMatch` lives in
+  the WinUI engine (`src/Reactor`), which 4g doesn't change. Consolidating them is a cross-platform refactor of three
+  gated paths with no Windows defect behind it, so phase 9's echo audit owns it (with core's primitive in scope).
+- **M11's remainder, phase 9:** merging the macOS and Windows pack outputs into one published package, and a Windows
+  consumer leg (trimmed or AOT) in the shipping gate. Until then the published package lacks the Windows assets
+  (CHANGELOG, README).
+- **L10: remove before merging into main.** `maui-windows.yml`'s `push` trigger on `maui/phase-04g*` exists only
+  because a dispatch needs the workflow on the default branch; it goes when the workflow lands on `main`.
+- **L21:** `REACTOR_DIALOG_001` (an imperative `ContentDialog.ShowAsync`) is suppressed in the device tests only,
+  where the foreign dialog is the oracle (WD1–WD3); phase 9's MAUI analyzer audit decides what it means for MAUI code.
 
 ## 8. Proposed split
 
@@ -1189,6 +1259,7 @@ public API (`WindowSpec`, `TitleBar`, `ReactorApp.OpenWindow`) and so gets the A
 | `ca43f90b4`, `72701e9bb`, `988d9475d`, `26d04a985`, `08a45feef`, `9e1c7c211` (4g-1) | the Windows benchmark (§7.3): `run.sh`/`paired.py` on Windows, per-metric validity, `UpdateLayout` inside the timer, UTF-8 summaries; the anim and look budgets in the perf job |
 | `b527ccaf9` … `e724715b8` (4g-1) | WH1's CI job, diagnostic (PENDING-MANUAL) |
 | the rest (4g-1) | the Windows test platform, premises and gate fixtures, W27–W45 (`WindowsCharacterization3.cs`), the skip inventory |
+| `0c6a857f8`, `97f58eb70`, `a43917b10`, `6d7e0a3e7`, `86dbb9823` | PR #29's review fixes (§7.4.1): look, handlers, the `PanGesture` doc, device tests, CI |
 
 CI runs read: `47852908082` (run 1: build, characterization with animation effects off, default suite 1–112),
 `47852996752` (W1, W10–W15), `47855300109` (characterization, 21/21), `47859347560` (the green build), `47863525810`
@@ -1223,34 +1294,34 @@ must), `47879202082` (W25), `47881169150` (W23 with its native readback; the fal
 - **Analyzers** (decided): WAN1 in 4g-1; the DSL analyzers on MAUI's factories in phase 9's audit.
 - **Window opening** (decided): WinUI's names (`ReactorApp.OpenWindow`, `ReactorWindow.Update/Close/Activate`), WM1.
 
-### 9.3 Questions (decided in the review of revision 0, except Q-2)
+### 9.3 Questions (Q-1 and Q-3 decided in the review of revision 0, Q-4 to Q-6 in 4g-1's; Q-2 pending)
 
 - **Q-1 (decided): no `MaxLength` truncation by Reactor** (B3, W13.1). Reactor shows MAUI's value; the fixture expects
-  the platform's (WE2); the MAUI difference is filed upstream.
+  the platform's (WE2); the MAUI difference is to be filed upstream (pending approval).
 - **Q-2 (PENDING): DIPs above 100% scaling.** The hosted runner is 96 DPI (W1.5), so W3 can't tell whether MAUI's
   `X`/`Y` are DIPs or pixels on Windows. WW5 states DIPs as the contract; the measurement needs a scaled display (the
   per-monitor scale set on the runner before launch, if the image allows, or a Dev Box run once a user signs in), and
   4g-2's `ManualPosition` ships only after it.
 - **Q-3 (decided): Reactor fixes what it causes.** Where Reactor's own write or premise produces the defect, Reactor
   fixes it on Windows (WT2's regions after its bar, WRB1's width for its template, WSB1's finish premise, WE4's and
-  WSel2's lost input, WCar2's reported reset, WPB1's color); MAUI's own defects that Reactor doesn't cause are filed upstream and documented (§9.4), never
+  WSel2's lost input, WCar2's reported reset, WPB1's color); MAUI's own defects that Reactor doesn't cause are to be filed upstream (pending approval) and documented (§9.4), never
   patched through MAUI's internals. B112 (plain-MAUI radio buttons writing each other) is checked against Reactor's own
   nested-write delay in 4g-1: if Reactor's path can reach the loop it's Reactor's to fix, else upstream.
 
 - **Q-4 (PENDING-MANUAL, decided): WH1.** Hot reload on Windows with real edits is verified by hand (Visual Studio on
   the Dev Box once it is unparked, `dotnet watch` on a Windows desktop); CI's job is diagnostic (§4.7).
-- **Q-5 (OPEN): geometry under RTL on Windows** (WG1, W42.2). Plain MAUI on Windows applies `TranslationX` and
+- **Q-5 (decided: keep plain MAUI's behaviour, upstream issue pending approval): geometry under RTL on Windows** (WG1, W42.2). Plain MAUI on Windows applies `TranslationX` and
   `Rotation` in the element's mirrored space under RTL; FD9 says Reactor's are physical. 4g-1 matches plain MAUI on
   Windows and documents it (README, §0.5). Compensating (negating the written translation and angle while the native's
   effective direction is RTL, rewritten on every direction change and on every animation frame) is possible without
-  MAUI's internals; the question is whether cross-platform physical geometry is worth diverging from MAUI's own
-  Windows behaviour. Proposed: keep plain MAUI's behaviour and file upstream.
+  MAUI's internals; it isn't done: Reactor keeps MAUI's own Windows behaviour.
 
-- **Q-6 (OPEN): an RTL language on Windows** (W46). MAUI resolves the managed direction right to left but leaves the
+- **Q-6 (decided: match MAUI, upstream issue pending approval): an RTL language on Windows** (W46). MAUI resolves the managed direction right to left but leaves the
   XAML content left to right; Reactor reads as plain MAUI. Reactor could write its root's native direction from
-  `RequestedLayoutDirection`, but that would diverge from plain MAUI pages beside it. Proposed: match MAUI, file upstream.
+  `RequestedLayoutDirection`, but that would diverge from plain MAUI pages beside it; `Flow_Locale` stays not
+  applicable on Windows.
 
-### 9.4 Upstream (MAUI) issues to file later (not filed)
+### 9.4 Upstream (MAUI) issues to be filed (pending approval; none filed yet)
 
 - `AlertManager.Windows.OnAlertRequested`/`OnPromptRequested` are `async void` around `ContentDialog.ShowAsync`: a
   second open `ContentDialog` (any source, including one whose `ShowAsync` was called earlier in the same turn) makes
@@ -1291,6 +1362,8 @@ must), `47879202082` (W25), `47881169150` (W23 with its native readback; the fal
 
 Packaged (MSIX) MAUI apps on Windows (the device tests are unpackaged; a packaged run is a later tier, as the WinUI
 selftests' packaged tier); WinUI-only window features (backdrop, presenter kinds, taskbar, tray, docking, embedding,
-`WindowKey`/`FindWindow`, owners); the DSL analyzers on MAUI's factories (phase 9);
+`WindowKey`/`FindWindow`, owners); the DSL analyzers on MAUI's factories and `REACTOR_DIALOG_001`'s meaning for MAUI
+code (phase 9's analyzer audit); one published package with the Windows assets and a Windows consumer leg (phase 9,
+M11); the echo records' consolidation (phase 9, M10);
 the XAML Islands and WinUI-in-MAUI interop (spec 907); a Windows pixel baseline for the look fixtures beyond what WP1
 needs.
