@@ -307,7 +307,7 @@ jobs:
         # can build and asserts lib/net11.0-windows10.0.19041.0; merging the two packs into one package is phase 9's.
         shell: pwsh
         run: |
-          dotnet pack src/Reactor.Maui/Reactor.Maui.csproj -c Release -o artifacts/pack-windows -p:ReactorMauiTargetFrameworks="net11.0;net11.0-windows10.0.19041.0" -p:Version=0.0.0-windows
+          dotnet pack src/Reactor.Maui/Reactor.Maui.csproj -c Release -o artifacts/pack-windows -p:ReactorMauiTargetFrameworks="net11.0|net11.0-windows10.0.19041.0" -p:Version=0.0.0-windows
           if ($LASTEXITCODE -ne 0) { throw "dotnet pack failed ($LASTEXITCODE)" }
           Add-Type -AssemblyName System.IO.Compression.FileSystem
           $package = Get-ChildItem artifacts/pack-windows -Filter 'Microsoft.UI.Reactor.Maui.*.nupkg' | Where-Object { $_.Name -notlike '*.snupkg' } | Select-Object -First 1

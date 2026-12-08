@@ -10,8 +10,9 @@
     <TargetFrameworks Condition="!$([MSBuild]::IsOSPlatform('linux'))">$(TargetFrameworks);net11.0-ios;net11.0-maccatalyst</TargetFrameworks>
     <TargetFrameworks Condition="$([MSBuild]::IsOSPlatform('windows'))">$(TargetFrameworks);net11.0-windows10.0.19041.0</TargetFrameworks>
     <!-- Spec 908 M11: CI's Windows pack names the frameworks a runner without the Apple and Android workloads can build
-         (a global TargetFrameworks would leak into the referenced core). -->
-    <TargetFrameworks Condition="'$(ReactorMauiTargetFrameworks)' != ''">$(ReactorMauiTargetFrameworks)</TargetFrameworks>
+         (a global TargetFrameworks would leak into the referenced core), separated by '|' (a ';' or ',' would split the
+         command line's property). -->
+    <TargetFrameworks Condition="'$(ReactorMauiTargetFrameworks)' != ''">$(ReactorMauiTargetFrameworks.Replace('|', ';'))</TargetFrameworks>
     <UseMaui>true</UseMaui>
     <SingleProject>true</SingleProject>
     <LangVersion>15</LangVersion>
