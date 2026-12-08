@@ -766,5 +766,114 @@ public sealed class XamlHostTests : IDisposable
         Assert.Single(shared.GestureRecognizers.OfType<TapGestureRecognizer>()).SendTapped(shared);
         Assert.Equal(["a tap"], log);
     }
+
+    // ── PR #28 verification, round 3b: the takeover is a journal ────────────
+
+    private static TestHost Failing(Element declared) =>
+        Host().Render(VStack(ErrorBoundary(declared, e => Label("fallback: " + e.Message))));
+
+    [Fact]
+    public void N6_AFailedTakeOver_LeavesAValueTheAppWroteAlone()
+    {
+        var shared = new MauiLabel();
+        Host().Render(VStack(XamlHost(shared).Margin(7)));
+        shared.Margin = new Thickness(23); // the app's, after Reactor's 7
+
+        // A declaration without a margin takes over and fails: the hand-over leaves the app's 23 (V4), and so must the undo.
+        var b = Failing(XamlHost(shared).OnMount(_ => throw new InvalidOperationException("failed")));
+        Assert.Equal("fallback: failed", ((MauiLabel)Stack(b)[0]).Text);
+        Assert.Equal(new Thickness(23), shared.Margin);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void N6_AFailedTakeOverWithItsOwnMargin_GivesTheOwnerItsValueBack_OrTheAppsIfTheAppChangedIt(bool appChanged)
+    {
+        var shared = new MauiLabel();
+        Host().Render(VStack(XamlHost(shared).Margin(7)));
+        if (appChanged) shared.Margin = new Thickness(23);
+
+        Failing(XamlHost(shared).Margin(8).OnMount(_ => throw new InvalidOperationException("failed")));
+        Assert.Equal(new Thickness(appChanged ? 23 : 7), shared.Margin);
+    }
+
+    [Fact]
+    public void N6_TheUndoRestoresOnlyWhatStillHoldsTheTakeOversWrite()
+    {
+        var shared = new MauiLabel();
+        Host().Render(VStack(XamlHost(shared).Margin(7).Grid(2, 1)));
+
+        // The take-over writes 8; the failing hook writes 31 after it, then throws. The undo's guard leaves 31 (it no longer
+        // holds the take-over's 8), and puts back what does: the grid cell the hand-over took.
+        Failing(XamlHost(shared).Margin(8).OnMount(v =>
+        {
+            v.Margin = new Thickness(31);
+            throw new InvalidOperationException("failed");
+        }));
+        Assert.Equal(new Thickness(31), shared.Margin);
+        Assert.Equal(2, Microsoft.Maui.Controls.Grid.GetRow(shared));
+        Assert.Equal(1, Microsoft.Maui.Controls.Grid.GetColumn(shared));
+    }
+
+    [Fact]
+    public void N7_ASharedDeclarationWhoseSecondTakeOverFails_LeavesTheSourcesTapMenuAndOrderDispatchingToTheSource()
+    {
+        var shared = new MauiLabel();
+        var log = new List<string>();
+        var mounts = 0;
+        // One element (one modifiers object) in both roots: the take-over's diff from the owner's modifiers is empty.
+        var declared = XamlHost(shared)
+            .OnTap(() => log.Add("tap"))
+            .WithContextFlyout(MenuItems(MenuItem("Item", () => log.Add("menu"))))
+            .TabIndex(5)
+            .OnMount(_ =>
+            {
+                if (++mounts > 1) throw new InvalidOperationException("second mount failed");
+            });
+        Host().Render(VStack(declared));
+        var owner = MountRecords.Owner(shared)!;
+
+        var b = Failing(declared);
+        Assert.Equal("fallback: second mount failed", ((MauiLabel)Stack(b)[0]).Text);
+        Assert.Same(owner, MountRecords.Owner(shared));
+        Assert.Same(owner, Interaction.StateOf(shared)!.Node);
+        var state = Desktop.StateOf(shared)!;
+        Assert.Same(owner, state.Node);
+        Assert.Equal(5, state.TabIndex);
+        var menu = state.Menu!;
+        Assert.False(menu.Retired);
+        Assert.Same(owner, menu.Node);
+        Assert.Single(shared.GestureRecognizers.OfType<TapGestureRecognizer>()).SendTapped(shared);
+        menu.Present()!.Groups.SelectMany(g => g).Single().Invoke!();
+        Assert.Equal(["tap", "menu"], log);
+    }
+
+    [Fact]
+    public void N7_TheInteractionStatesCopy_CarriesEveryField()
+    {
+        // The snapshot copies field by field; a field added later and left out of CopyFrom would not be restored.
+        var fields = typeof(Interaction.State).GetFields(System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic);
+        var source = new Interaction.State();
+        foreach (var field in fields)
+        {
+            var sample = Sample(field.FieldType);
+            // The oracle needs a value a missing copy would lose: never the default.
+            Assert.False(sample is null || Equals(sample, field.FieldType.IsValueType ? Activator.CreateInstance(field.FieldType) : null), field.Name);
+            field.SetValue(source, sample);
+        }
+        var copy = source.Copy();
+        foreach (var field in fields) Assert.True(Equals(field.GetValue(source), field.GetValue(copy)), field.Name);
+
+        static object? Sample(Type type) =>
+            type == typeof(bool) ? true
+            : type == typeof(Point) ? new Point(3, 4)
+            : type == typeof(Point?) ? new Point(5, 6)
+            : type == typeof(IDisposable) ? new MemoryStream()
+            : Nullable.GetUnderlyingType(type) is { } underlying ? Activator.CreateInstance(underlying)
+            : type.IsArray ? Array.CreateInstance(type.GetElementType()!, 1)
+            : type.IsValueType || type.IsAbstract || type.IsInterface ? null
+            : System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(type);
+    }
 }
 

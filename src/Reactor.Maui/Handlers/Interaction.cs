@@ -104,6 +104,44 @@ internal static class Interaction
         /// <summary>The tap the record belongs to: a tap replaced in one render hands it on, and only its own removal restores.</summary>
         public TapGestureRecognizer? FocusableFor;
         public IDisposable? FocusableWatch;
+
+        /// <summary>A copy of every field (PR #28 N7's snapshot); <c>InteractionStateCopyTests</c> keeps the list complete.</summary>
+        internal State Copy()
+        {
+            var copy = new State();
+            copy.CopyFrom(this);
+            return copy;
+        }
+
+        internal void CopyFrom(State s)
+        {
+            Node = s.Node;
+            Pointer = s.Pointer;
+            Pan = s.Pan;
+            PanPointer = s.PanPointer;
+            Pinch = s.Pinch;
+            Drag = s.Drag;
+            DragRemovalDeferred = s.DragRemovalDeferred;
+            SecondaryPressOpen = s.SecondaryPressOpen;
+            DragSessions = s.DragSessions;
+            Drop = s.Drop;
+            Visit = s.Visit;
+            Holds = s.Holds;
+            Press = s.Press;
+            Hover = s.Hover;
+            PinchSession = s.PinchSession;
+            PanSession = s.PanSession;
+            PendingPan = s.PendingPan;
+            LastPointerPosition = s.LastPointerPosition;
+            PressPosition = s.PressPosition;
+            LegacyPan = s.LegacyPan;
+            Tap = s.Tap;
+            Swipes = s.Swipes;
+            FocusableRecorded = s.FocusableRecorded;
+            Focusable = s.Focusable;
+            FocusableFor = s.FocusableFor;
+            FocusableWatch = s.FocusableWatch;
+        }
     }
 
     /// <summary>
@@ -452,6 +490,52 @@ internal static class Interaction
         Mutate(node, () => AfterTapRemoved(view, state, tap, port));
 
     /// <summary>The view's interaction state, created for any recognizer (ViewApplier's tap and swipes included).</summary>
+    private sealed record Captured(State? State, State? Fields, IGestureRecognizer[] Recognizers);
+
+    /// <summary>The view's interaction state and recognizers before a takeover (PR #28 N7).</summary>
+    internal static object Snapshot(View view)
+    {
+        var state = StateOf(view);
+        return new Captured(state, state?.Copy(), [.. view.GestureRecognizers]);
+    }
+
+    /// <summary>
+    /// A takeover failed (PR #28 N7): the recognizers it added go and those it removed come back (a tap through
+    /// <see cref="AddTap"/>, which records the native's focusability again), and the owner's state is as it was. A context
+    /// menu's long press is the desktop state's.
+    /// </summary>
+    internal static void Restore(Node owner, View view, object? snapshot)
+    {
+        var captured = (Captured)snapshot!;
+        var before = new HashSet<IGestureRecognizer>(captured.Recognizers, ReferenceEqualityComparer.Instance);
+        foreach (var recognizer in view.GestureRecognizers.ToArray())
+            if (recognizer is not LongPressGestureRecognizer && !before.Contains(recognizer)) RemoveRecognizer(owner, view, recognizer);
+        if (captured.State is not { } state)
+        {
+            States.Remove(view);
+            return;
+        }
+        var fields = captured.Fields!;
+        var tapRemoved = fields.Tap is { } tap && !view.GestureRecognizers.Contains(tap);
+        var focusable = (fields.FocusableRecorded, fields.Focusable);
+        state.CopyFrom(fields);
+        States.AddOrUpdate(view, state);
+        var present = new HashSet<IGestureRecognizer>(view.GestureRecognizers, ReferenceEqualityComparer.Instance);
+        foreach (var recognizer in captured.Recognizers)
+        {
+            if (recognizer is LongPressGestureRecognizer || present.Contains(recognizer)) continue;
+            if (tapRemoved && ReferenceEquals(recognizer, fields.Tap)) continue;
+            AddRecognizer(owner, view, recognizer);
+        }
+        if (tapRemoved)
+        {
+            // The removal wrote the recorded focusability back and disposed the watch: the tap records it again.
+            (state.FocusableRecorded, state.Focusable, state.FocusableFor, state.FocusableWatch) = (false, false, null, null);
+            AddTap(owner, view, state, fields.Tap!, InteractionPort.Current);
+            if (!state.FocusableRecorded && focusable.FocusableRecorded) (state.FocusableRecorded, state.Focusable) = focusable;
+        }
+    }
+
     internal static State Track(Node node, View view)
     {
         var state = States.GetValue(view, static _ => new State());

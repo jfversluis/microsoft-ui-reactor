@@ -62,14 +62,40 @@ internal static class Props
     /// </summary>
     internal static bool TakingBack { get => t_takingBack; set => t_takingBack = value; }
 
+    /// <summary>Sets a property, recorded by a takeover's journal while one records (PR #28 N6).</summary>
+    internal static void Write(BindableObject target, BindableProperty property, object? value)
+    {
+        if (TakeOverJournal.Recording is not { } journal)
+        {
+            target.SetValue(property, value);
+            return;
+        }
+        var (wasSet, prior) = (target.IsSet(property), target.GetValue(property));
+        target.SetValue(property, value);
+        journal.Record(target, property, wasSet, prior);
+    }
+
+    /// <summary>Clears a property, recorded by a takeover's journal while one records (PR #28 N6).</summary>
+    internal static void Clear(BindableObject target, BindableProperty property)
+    {
+        if (TakeOverJournal.Recording is not { } journal)
+        {
+            target.ClearValue(property);
+            return;
+        }
+        var (wasSet, prior) = (target.IsSet(property), target.GetValue(property));
+        target.ClearValue(property);
+        journal.Record(target, property, wasSet, prior);
+    }
+
     /// <summary>Writes a changed value, or clears the property back to its default when it was unset.</summary>
     public static void Set<T>(BindableObject target, BindableProperty property, T? previous, T? next) where T : struct
     {
         if (Nullable.Equals(previous, next)) return;
         if (next is null && t_takingBack && !(target.GetValue(property) is T current && previous is { } wrote && current.Equals(wrote))) return;
         t_written?.Invoke(target, property);
-        if (next is { } value) target.SetValue(property, value);
-        else target.ClearValue(property);
+        if (next is { } value) Write(target, property, value);
+        else Clear(target, property);
     }
 
     /// <summary>Reference-type variant of <see cref="Set{T}(BindableObject, BindableProperty, T?, T?)"/>, compared with <see cref="object.Equals(object?, object?)"/>.</summary>
@@ -77,8 +103,8 @@ internal static class Props
     {
         if (Equals(previous, next)) return;
         if (next is null && t_takingBack && !Equals(target.GetValue(property), previous)) return;
-        if (next is not null) target.SetValue(property, next);
-        else target.ClearValue(property);
+        if (next is not null) Write(target, property, next);
+        else Clear(target, property);
     }
 
     /// <summary>Applies the shared text settings of a <see cref="TextViewElement"/>.</summary>
@@ -110,15 +136,15 @@ internal static class Props
     /// <summary>Writes a brush, or clears the property for <c>null</c> and <see cref="Brush.Default"/>.</summary>
     public static void WriteBrush(BindableObject target, BindableProperty property, Brush? brush)
     {
-        if (BrushComparer.Normalize(brush) is { } value) target.SetValue(property, value);
-        else target.ClearValue(property);
+        if (BrushComparer.Normalize(brush) is { } value) Write(target, property, value);
+        else Clear(target, property);
     }
 
     public static void SetImage(BindableObject target, BindableProperty property, ImageSource? previous, ImageSource? next, bool mounting)
     {
         if (!mounting && SameImage(previous, next)) return;
-        if (next is not null) target.SetValue(property, next);
-        else if (!mounting) target.ClearValue(property);
+        if (next is not null) Write(target, property, next);
+        else if (!mounting) Clear(target, property);
     }
 
     private static readonly ConditionalWeakTable<IView, DirectViewHost> Wrappers = new();
@@ -147,18 +173,17 @@ internal static class ViewApplier
         where TElement : ViewElement
     {
         var n = next ?? ViewModifiers.Empty;
+        var owner = mounting ? MountRecords.Previous(view, context.Node) : null;
+        // PR #28 N5–N7: a takeover from a live owner is journaled until the engine has the mount, so a mount that throws
+        // (in the configuration, the hook or the handler's own code) leaves the owner's view as it was.
+        var journal = owner is not null && ReferenceEquals(MountRecords.Owner(view), owner) ? TakeOverJournal.Begin(owner, context.Node, view) : null;
         if (mounting) context.Node.ModifiersApplied = true;
         ApplyModifiers(context.Node, view, previous ?? ViewModifiers.Empty, n, mounting);
         // PR #28 V2/N1: a view another node applied its modifiers to (a move, in either order) loses what only that node
         // declared, here, before this declaration's configuration and mount hook, which keep the last word.
-        if (mounting && MountRecords.Previous(view, context.Node) is { ModifiersApplied: true } owner)
-        {
-            var p = (owner.Applied as ViewElement)?.Modifiers ?? ViewModifiers.Empty;
-            // N5: pending until the engine has the mount; a mount that throws after this (its configuration, its hook, the
-            // handler's own code) gives a still-live owner its declarations back.
-            (t_handOvers ??= []).Add((owner, context.Node, view, p, n));
-            TakeBack(context.Node, view, p, n);
-        }
+        if (owner is { ModifiersApplied: true })
+            TakeBack(context.Node, view, (owner.Applied as ViewElement)?.Modifiers ?? ViewModifiers.Empty, n);
+        journal?.EndRecording();
         n.Configure?.Invoke(view);
         // Spec 907 OM1: once per native, after the modifiers (Configure included) and before a descriptor wires events.
         if (mounting) n.OnMount?.Invoke(view);
@@ -186,32 +211,11 @@ internal static class ViewApplier
         TakeBack(node, view, p, n);
     }
 
-    [ThreadStatic] private static List<(Node Owner, Node Node, View View, ViewModifiers Owned, ViewModifiers Declared)>? t_handOvers;
+    /// <summary>The engine has <paramref name="node"/>'s mount: its takeover, if any, stands.</summary>
+    internal static void MountSucceeded(Node node) => TakeOverJournal.Succeeded(node);
 
-    /// <summary>The engine has <paramref name="node"/>'s mount: its hand-over, if any, stands.</summary>
-    internal static void MountSucceeded(Node node)
-    {
-        if (t_handOvers is not { Count: > 0 } pending) return;
-        for (var i = pending.Count - 1; i >= 0; i--)
-            if (ReferenceEquals(pending[i].Node, node)) pending.RemoveAt(i);
-    }
-
-    /// <summary>
-    /// <paramref name="node"/>'s mount threw (PR #28 N5): the view stays its previous owner's, which is still live and
-    /// still places it, so what the failed mount wrote and took back is undone by a diff from that declaration to the
-    /// owner's own (only what still holds the failed declaration's values is changed back).
-    /// </summary>
-    internal static void MountFailed(Node node)
-    {
-        if (t_handOvers is not { Count: > 0 } pending) return;
-        for (var i = pending.Count - 1; i >= 0; i--)
-        {
-            var (owner, failed, view, owned, declared) = pending[i];
-            if (!ReferenceEquals(failed, node)) continue;
-            pending.RemoveAt(i);
-            if (ReferenceEquals(MountRecords.Owner(view), owner)) TakeBack(owner, view, declared, owned);
-        }
-    }
+    /// <summary><paramref name="node"/>'s mount threw (PR #28 N5–N7): its takeover's journal is undone.</summary>
+    internal static void MountFailed(Node node) => TakeOverJournal.Failed(node);
 
     /// <summary>Whether a take-back may clear a value: only while it still holds what Reactor wrote (PR #28 V4, N2).</summary>
     private static bool MayTakeBack<T>(T current, T wrote) => !Props.TakingBack || EqualityComparer<T>.Default.Equals(current, wrote);
@@ -273,23 +277,23 @@ internal static class ViewApplier
             Props.Set(view, VisualElement.InputTransparentProperty, p.InputTransparent, n.InputTransparent);
             Props.SetRef(view, NavigableElement.StyleProperty, p.Style, n.Style);
             if (!SameClasses(p.StyleClass, n.StyleClass) && (n.StyleClass is not null || !Props.TakingBack || SameClasses(view.StyleClass?.ToArray(), p.StyleClass)))
-                view.StyleClass = n.StyleClass ?? [];
+                WriteClasses(view, n.StyleClass ?? []);
 
             var semanticsChanged = p.SemanticDescription != n.SemanticDescription || p.SemanticHint != n.SemanticHint
                 || p.SemanticHeadingLevel != n.SemanticHeadingLevel;
             var inclusionChanged = p.IsInAccessibleTree != n.IsInAccessibleTree || p.ExcludedWithChildren != n.ExcludedWithChildren;
             if (semanticsChanged || inclusionChanged) Inclusion.Prepare(view, p, n, mounting);
             if (p.SemanticDescription != n.SemanticDescription && (n.SemanticDescription is not null || MayTakeBack(SemanticProperties.GetDescription(view), p.SemanticDescription)))
-                SemanticProperties.SetDescription(view, n.SemanticDescription);
+                Props.Write(view, SemanticProperties.DescriptionProperty, n.SemanticDescription);
             if (p.SemanticHint != n.SemanticHint && (n.SemanticHint is not null || MayTakeBack(SemanticProperties.GetHint(view), p.SemanticHint)))
-                SemanticProperties.SetHint(view, n.SemanticHint);
+                Props.Write(view, SemanticProperties.HintProperty, n.SemanticHint);
             if (p.SemanticHeadingLevel != n.SemanticHeadingLevel
                 && (n.SemanticHeadingLevel is not null || MayTakeBack(SemanticProperties.GetHeadingLevel(view), p.SemanticHeadingLevel ?? SemanticHeadingLevel.None)))
             {
                 // Never cleared: with nothing else set, MAUI's Semantics would be null and the platform would keep the
                 // heading (spec 905 §4.4.2 AX2). None is what a fresh view reads.
                 Props.Written?.Invoke(view, SemanticProperties.HeadingLevelProperty);
-                view.SetValue(SemanticProperties.HeadingLevelProperty, n.SemanticHeadingLevel ?? SemanticHeadingLevel.None);
+                Props.Write(view, SemanticProperties.HeadingLevelProperty, n.SemanticHeadingLevel ?? SemanticHeadingLevel.None);
             }
             if (!semanticsChanged && inclusionChanged) Inclusion.Enforce(view);
 
@@ -300,6 +304,14 @@ internal static class ViewApplier
             // Tooltips, context menus and the keyboard order (spec 906 §7), on both registries.
             Desktop.Apply(node, view, p, n);
         }
+    }
+
+    private static void WriteClasses(View view, string[] classes)
+    {
+        var journal = TakeOverJournal.Recording;
+        var prior = journal is null ? null : TakeOverJournal.ClassesOf(view);
+        view.StyleClass = classes;
+        journal?.RecordClasses(view, prior!, TakeOverJournal.ClassesOf(view));
     }
 
     private static bool SameClasses(string[]? a, string[]? b) =>

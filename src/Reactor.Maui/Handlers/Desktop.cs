@@ -28,6 +28,50 @@ internal static class Desktop
 
     internal static State? StateOf(IView view) => States.TryGetValue(view, out var state) ? state : null;
 
+    private sealed record Captured(State? State, Node? Node, IView? View, ContextMenuHost? Menu, LongPressGestureRecognizer? LongPress, int? TabIndex, bool? IsTabStop);
+
+    /// <summary>The view's desktop state before a takeover (PR #28 N7).</summary>
+    internal static object Snapshot(IView view) => StateOf(view) is { } s
+        ? new Captured(s, s.Node, s.View, s.Menu, s.LongPress, s.TabIndex, s.IsTabStop)
+        : new Captured(null, null, null, null, null, null, null);
+
+    /// <summary>
+    /// A takeover by <paramref name="failed"/> failed (PR #28 N7): the menu it installed is retired, the state is the
+    /// owner's again (its menu installed anew when the takeover retired it), and the keyboard order hears the owner.
+    /// </summary>
+    internal static void Restore(IView view, object? snapshot, Node failed)
+    {
+        var captured = (Captured)snapshot!;
+        if (StateOf(view) is { Menu: { } installed } now && !ReferenceEquals(installed, captured.Menu)) RetireMenu(failed, view, now);
+        var current = StateOf(view);
+        if (captured.State is not { } state)
+        {
+            if (current is not null)
+            {
+                States.Remove(view);
+                t_live--;
+            }
+            TabOrder.Released(view);
+            return;
+        }
+        if (current is null)
+        {
+            States.Add(view, state);
+            t_live++;
+        }
+        else if (!ReferenceEquals(current, state)) States.AddOrUpdate(view, state);
+        (state.Node, state.View, state.TabIndex, state.IsTabStop) = (captured.Node!, captured.View!, captured.TabIndex, captured.IsTabStop);
+        (state.Menu, state.LongPress) = (captured.Menu, captured.LongPress);
+        if (state.Menu is { Retired: true })
+        {
+            state.Menu = null;
+            state.LongPress = null;
+            InstallMenu(state.Node, view, state);
+        }
+        TabOrder.Released(view);
+        if (state.TabIndex is not null || state.IsTabStop is not null) TabOrder.DeclarationChanged(state.Node, view);
+    }
+
     /// <summary>Whether any view on this thread has a context menu or a keyboard-order declaration (the release walk's fast path).</summary>
     internal static bool AnyLive => t_live > 0;
 
@@ -93,8 +137,8 @@ internal static class Desktop
                 break;
             case BindableObject bindable:
                 Props.Written?.Invoke(bindable, ToolTipProperties.TextProperty);
-                if (tip is null) bindable.ClearValue(ToolTipProperties.TextProperty);
-                else bindable.SetValue(ToolTipProperties.TextProperty, tip);
+                if (tip is null) Props.Clear(bindable, ToolTipProperties.TextProperty);
+                else Props.Write(bindable, ToolTipProperties.TextProperty, tip);
                 break;
         }
     }
