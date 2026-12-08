@@ -1211,11 +1211,87 @@ every zero oracle has a positive control in the same test). The OW rows are comm
       for UpdateOne was wrong in fact (its injection moves UpdateOne by +20,000% to +70,000%, since an update projects
       every node); it stays excluded there because that injection is far above a regression of UpdateOne's size.
 
+19. **PR #28's verification, round 1** (both model families on `4a184e01`), fixed in `e70fc214`:
+    - **V1 (OW1/H5 amended): a pass ends once, at its outer boundary.** A replacement in place (a restyle that changes a
+      surviving host's backend, `ReplaceInPlace`) ran the root's pass end in the middle of its reconciliation, so a mount
+      retired earlier in the pass was forgotten and its removal released the view the pass then mounted elsewhere. A pass
+      end asked for while any root of the tree reconciles (that replacement, a nested root's unmount or failure) now
+      waits for the outer pass's end, which runs every waiting root's. Every reconciliation is followed by its root's
+      pass end (`CommitCore`'s or `FailRoot`'s), so nothing waits longer.
+    - **V2 (H6 amended): a take-over diffs from the previous owner.** A node that mounts a view another node applied its
+      modifiers to (a move, in either order) diffs from that owner's modifiers (`ViewApplier.HandOver`): a margin, grid
+      cell, recognizer, menu or keyboard-order declaration the new declaration drops is taken back. Before, the new mount
+      diffed from nothing and the moved-away node ran no `Leave`, so a new-first move kept them all.
+    - **V3: a retained view leaving Reactor ends only its own declarations** (`Desktop.Left`): `Desktop.Released`'s walk
+      of its subtree also ended the menus and keyboard order of an independent tree the app nests in it (a
+      `ReactorView`, still mounted).
+    - **V4: taking back is by ownership.** `Leave` and `HandOver` clear a property only while it still holds the value
+      Reactor wrote; a value the app wrote since stays. (A binding lives in another layer of the property, which a
+      clear never removes.)
+    - **V5: a pass end finishes before it reports.** A throwing `.OnUnmount` or release, with an `UnhandledException`
+      handler that rethrows, used to skip the other hooks, the releases and the retired records (on an explicit
+      `Unmount`, for good). They are collected, everything finishes, then one report (or an aggregate) goes out.
+
+20. **PR #28's verification, round 2** (both families on `e70fc214`: V1 and V3 fixed, V5 fixed or partly, V2 and V4
+    partly), fixed in `e510c32f`:
+    - **N1 (V2 amended): the hand-over runs inside the mount.** Replayed after the mount, it overwrote what the new
+      declaration's `.Set` or `.OnMount` wrote (a move to `.Margin(8).OnMount(v => v.Margin = 23)` ended at 8). It now
+      runs in `ViewApplier.Apply`, after the declaration's modifiers and before its configuration and mount hook, against
+      the previous owner `MountRecords.Previous` names (live, or retired earlier in the pass); the engine hands over only
+      for a handler that applies no modifiers.
+    - **N2 (V4 amended): every take-back path checks ownership**: `StyleClass`, the semantic description, hint and heading
+      level, and the tooltip too.
+    - **N3 (V5 amended): a page MAUI already disconnected releases its bridged content now**, collected with the pass
+      end's failures; `AtPageDisconnect` ran it synchronously and reported a failure (a rethrowing handler) in the middle
+      of the pass end, skipping the later releases.
+    - **N4: a pass end's failures go through the root they happened in.** Merged into the outer root's report, a deferred
+      child root's failure (a realized cell's `.OnUnmount` during a parent render) skipped the child's handler and so the
+      boundary above its owner. Each root's failures are now reported through it, after every pass end finished, each
+      report isolated (a handler that throws doesn't keep the others from theirs; the first exception is thrown after).
+
+21. **PR #28's verification, rounds 3 and 3b** (gpt-6.1-sol approved N1–N4; Claude found N5, then N6 and N7 in the
+    first fix), fixed in `96c406e0` and `5a1c7f62`:
+    - **N5–N7: a takeover is a transaction.** The hand-over in the mount (N1) changes a live owner's view before the new
+      declaration's configuration and hook run, and those can throw (an error boundary then shows its fallback, and the
+      view stays the owner's). `96c406e0` reversed the diff of declarations, which overwrote a value the app wrote (N6)
+      and did nothing when both declarations were one object (N7: the source's tap, menu and keyboard order kept pointing
+      at the failed, unmounted node). As built (`5a1c7f62`): a mount that takes a view over from a live owner is a
+      journal (`TakeOverJournal`). From its modifiers to the end of its hand-over, every property write to the view is
+      recorded with the value it replaced (`Props.Write`/`Clear`, `StyleClass`), and the view's interaction, desktop and
+      inclusion state is captured before. The engine reports the mount's outcome: on failure, properties go back last
+      write first, each only while it still holds the takeover's write (V4's guard), and the ownership state goes back
+      unconditionally (the recognizers the takeover added go and those it removed come back, a tap through `AddTap` so
+      the native's focusability is recorded again; the interaction state's owner and fields; the desktop state's node,
+      menu, installed anew if the takeover retired it, and keyboard order; the inclusion declarations). On success the
+      journal is dropped. Writes by the handler's own code or by the hook itself aren't the takeover's and aren't undone.
+
+22. **PR #28's verification, round 3c: the journal's exception safety** (both families on `5a1c7f62`), fixed in
+    `194079d7`. The orchestrator closed this path after it: later findings on the failed-takeover path are recorded as
+    limitations (§3.8.6) unless they reach the normal path.
+    - **J1: a rolled-back takeover's deferred changes never run.** Inside a gesture's dispatch, recognizer changes are
+      queued; a takeover that failed there had queued the removal of the source's tap, which ran after the undo and
+      deleted the restored owner's tap. Each change queued for the takeover's view now carries the journal's ticket, which
+      the undo cancels (`Interaction.Mutate(node, view, …)`, the recognizer adds and removes, a tap's focusability restore).
+    - **J2: recorded before the write.** An entry is added before `SetValue`/`ClearValue` and completed in a `finally`,
+      so a write whose change notification throws is undone too (with L-2's limit).
+    - **J3: each undo step is isolated.** A restore that throws (a change notification) doesn't stop the others or the
+      ownership restore, and doesn't replace the mount's exception, which stays primary (the boundary shows it); the
+      undo's own failures are reported with the root's pass end.
+    - **J4: recording is scoped and nests.** Only writes to the takeover's own view are recorded, by the innermost
+      journal recording that view; a change notification that renders another root records nothing into this takeover,
+      and a nested takeover ending its recording doesn't end the outer one's.
+23. **PR #28's final verification** (both families approved `194079d7`). Claude's one non-blocking medium, fixed in
+    `76b8cd06` rather than recorded: without an error boundary, `FailRoot`'s teardown pass end reported its own failures
+    (a failed takeover's undo, J3) before the error that failed the root, so an `UnhandledException` handler that
+    rethrows never saw the primary error. `FailRoot` now collects this root's pass-end failures into its report, behind
+    the primary error (an `AggregateException` whose first inner exception is the primary); other roots' failures still go
+    through their own handlers (N4).
+
 #### 3.8.3 Tests and mutants
 
 Headless (Release), all green: `Reactor.Maui.Engine.Tests` 80 at `997d8369` → 88 at `90f58966` → 92 at `8c666489`;
 `Reactor.Maui.Tests` 2278 at `997d8369` → 2329 at `90f58966` → 2349 on the merged tree at `486d72db` (4e-2's final
-head brought 20) → 2368 at `8c666489` (PR #28's review) → 2372 at `8a7be293` (item 18).
+head brought 20) → 2368 at `8c666489` (PR #28's review) → 2372 at `8a7be293` (item 18) → 2383 at `e70fc214` (item 19) → 2391 with item 20's tests → 2399 at `5a1c7f62` (item 21) → 2403 at `194079d7` (item 22) → 2404 at `76b8cd06` (item 23).
 Changed existing tests: the hosts' headless tests pass `services` (RP1) or an activation state (SV2); the
 `ViewModifiers` copy size gate 560 → 568 bytes (the mount hooks' one reference); the census and look inventory claim
 the new members. 4e-1's lease and interaction tests pass unchanged (74/74).
@@ -1284,6 +1360,29 @@ PR #28's review (all killed; batches 6–8, in a copy of the tree at `8c666489`'
 | `ValidateComponentType` removed | killed | `ComponentType_RejectsANonComponent…` |
 | item 18: a fresh natives list per sync (`8a7be293` reverted) | killed (2/2) | `OW1_AnUpdateKeepingEveryNative_HandsTheKeptListAgain_…` |
 | item 18: the page callback's closure back in `ReleaseRemoved`'s outer scope | killed (2/2; 280 B against 240) | `AnUpdatePass_AllocatesNoClosureForTheReleasesItHasNone` |
+| V1: a pass end mid-reconciliation runs at once | killed (2 of 4 orders) | `V1_AReplacementInPlaceMidPass_KeepsTheRetiredMountAndTheCachedViewsHandler` |
+| V2: no hand-over | killed (3 of 4; the old-first instance case is `Leave`'s) | `V2_AMoveToADeclarationWithoutTheOldOnes_…` |
+| V3: `Leave` walks the subtree | killed | `V3_ARetainedHostLeavingReactor_LeavesAnIndependentTreeNestedInItsViewAlone` |
+| V4: no ownership check when taking back | killed | `V4_LeavingTakesBackOnlyWhatStillHoldsReactorsValue` |
+| V5: each hook failure reported at once | killed | `V5_AThrowingOnUnmount_StopsNeitherTheOtherHooksNorTheReleasesNorTheRecords_AndIsReported` |
+| N1: the hand-over after the configuration and hooks (the engine's, for every node) | killed (4/4) | `N1_AMovedViewsNewDeclaration_HasTheLastWord_…` (both orders, `.Set` and `.OnMount`) |
+| N2: `StyleClass`, the semantics, the tooltip each cleared without the check | killed, killed, killed | `N2_LeavingTakesBackSemanticsStyleClassAndToolTip_…` |
+| N3: a disconnected page's bridged release through `AtPageDisconnect` | killed | `N3_AThrowingBridgedReleaseUnderADisconnectedPage_IsReportedAfterTheLaterReleases` |
+| N4: every root's failures reported through the calling root | killed | `N4_ADeferredCellRootsFailure_GoesToTheBoundaryAboveItsCollection` |
+| N4: one root's report not isolated from the next's | killed | `N4_EachRootsReportIsIsolated_AThrowingOuterHandlerDoesntSkipTheCellRootsReport` |
+| N5–N7: no undo | killed (6 tests) | `N5_*`, `N6_*`, `N7_ASharedDeclaration…` |
+| N6: the undo without the value guard | killed | `N6_TheUndoRestoresOnlyWhatStillHoldsTheTakeOversWrite` |
+| N7: no ownership restore | killed (3) | `N7_ASharedDeclaration…`, `N5_*` |
+| N7: the interaction state's copy drops a field | killed | `N7_TheInteractionStatesCopy_CarriesEveryField` (reflection over every field, each set to a non-default value) |
+| N6: the journal records no property | killed (5) | `N5_*`, `N6_*` |
+| N5–N7 against `96c406e0` (the reverse diff) | 4 red | `N6_AFailedTakeOver_LeavesAValueTheAppWroteAlone`, `N6_…(appChanged)`, `N6_TheUndoRestoresOnly…`, `N7_ASharedDeclaration…`; the N5 tests pass on both |
+| J1: the undo cancels no deferred change | killed | `J1_ATakeOverFailingInsideATapCallback_LeavesNoQueuedRemovalOfTheSourcesTap` |
+| J2: recorded after the write | killed (7) | `J2_*`, `J3_*`, `J4_*`, `N5_*`, `N6_*` |
+| J3: a property restore's failure not isolated | killed | `J3_AFailingRestore_StopsNotTheOwnershipRestore_AndTheMountsErrorStaysPrimary` |
+| J4: any target recorded; a nested journal ends the outer one's recording | killed, killed | `J4_WritesToAnotherNativeDuringTheTakeOver_…` |
+| J1–J4 against `5a1c7f62` | 4 red | the four J tests |
+| L-3 (item 23): `FailRoot`'s pass end reports before the primary error | killed | `L3_WithoutABoundary_TheMountsErrorIsReportedFirst_WithTheUndosFailuresBehindIt` |
+| V1: a second flush at the outermost transaction exit, removed | survived the full suite: unreachable (every reconciliation is followed by its root's pass end), so the line was removed | — |
 
 The SV3 "silent fallback to `IPlatformApplication.Current.Services`" mutant can't be written: the core references no MAUI
 (spec 901), which is the property the recording application's positive control guards from the MAUI side.
@@ -1295,6 +1394,12 @@ re-check can't be told apart on a device (the release-time check sees a same-pas
 headless only (`OW2_Deferred_…`).
 
 #### 3.8.4 Devices, benchmarks, shipping gate
+
+**Device suites on verification round 1's fixes (`e70fc214`)**: iPhone (interop build) **365 + 38 skipped, 0 failed**;
+Android (interop build) **368 + 35 skipped, 0 failed**; the interop, `Interaction_` and `Desktop_` fixtures
+(`XamlHost_|ReactorView_|ReactorPage_|Services_|Retained_|Release_|N8_|OnMount_|Interaction_|Desktop_`) on Mac Catalyst
+(interop build) **45 + 17 skipped, 0 failed** and the iPad **53 + 5 skipped, 0 failed**. The shipping gate's pack,
+headless (12/12) and published Mac Catalyst C# leg (23/23, 0 IL warnings) pass on its packages.
 
 **Device suites on the UpdateOne fix (`8a7be293`, §3.8.2 item 18; the sync path every host takes changed)**, full suites:
 Mac Catalyst (interop build) 352 + 50 skipped, 1 failed; iPhone (interop build) **365 + 38 skipped, 0 failed**; iPad
@@ -1480,6 +1585,22 @@ events. With Left-Shift HID presses sent through Appium during the leg, UIKit bu
 met: UIKit built no main menu in this run`, measured: a leg without keyboard events), and the dispatch's coverage then
 rests on the iPad's `Desktop_MenuBar_Lifecycles`; a build without Reactor's command fails. The Mac's branch, which was
 the iPad's skip, names itself. The gate's iPhone C# legs now run with the keyboard events, so the positive control runs.
+
+#### 3.8.6 Known limitations
+
+- **L-1: a property a style set, rolled back after a failed cross-root takeover, becomes a local value** (PR #28 J5). The
+  journal records whether a property was set (`BindableObject.IsSet`) and its value, and the undo writes the value back
+  with `SetValue` when it was set. `IsSet` is true for a value a style provides too, and MAUI has no public API that tells
+  its setter layers apart (style, binding, local), so such a value comes back as a local value: the right value, at the
+  manual layer, so a later change to the style no longer reaches that property of that view. It happens only after a
+  takeover that failed, from another live owner, of a property the takeover changed.
+- **L-2: MAUI can't take a write back after a change notification of it threw.** `BindableObject.SetValueCore` marks the
+  property as being set, raises the change, and clears the mark after, without a `finally`
+  (`BindableObject.cs` 671–703 at the pinned MAUI): when a `PropertyChanged` handler throws, the mark stays and every later
+  `SetValue` of that property on that object is queued for good. The journal records such a write (J2) and the undo's
+  `ClearValue` takes it back when the owner had not set the property; a value the owner had set can't be written back.
+  Listed for filing (§9).
+- **L-3 (fixed, item 23):** without a boundary, a failed root's own pass-end failures went out before its error.
 
 #### 3.8.5 PENDING-MANUAL
 
@@ -1791,6 +1912,10 @@ Revision 1's two remaining questions were decided with the approval of revision 
   clean, X2b).
 - **dotnet/maui (Maps):** on Android a `Map` without an API key crashes the app from the main looper ⟨X4⟩; a managed
   error at handler creation would let apps contain it.
+- **dotnet/maui (bindable properties), found in PR #28's round 3c:** `BindableObject.SetValueCore` sets
+  `BindableContextAttributes.IsBeingSet`, calls `SetValueActual` (which raises `PropertyChanged`), then clears the flag, with
+  no `finally` (`BindableObject.cs` 671–703): a handler that throws leaves the flag set, and every later `SetValue` of that
+  property on that object is queued in `DelayedSetters` and never applied (L-2). A `try`/`finally` would fix it.
 - **dotnet/maui (BlazorWebView):** `Microsoft.AspNetCore.Components.WebView.Maui`'s targets fail with MSB4057 in a project
   without the static web assets SDK ⟨W0⟩; a clear error would help.
 

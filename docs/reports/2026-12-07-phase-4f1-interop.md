@@ -54,7 +54,7 @@ Stacked on 4e-2: built on `997d8369`, then merged with 4e-2's final head (`861eb
 | Tier | Before (4e-2 final, `861ebb59`) | 4f-1 after PR #28's review | Notes |
 |---|--:|--:|---|
 | MAUI engine (headless) | 80 | 92 at `8c666489` (88 at `90f58966`) | ownership by object on the fake renderer (OW1, OW2, a retained view between roots), H5's same-pass retired mounts, SV7's shared reader |
-| MAUI renderer (headless) | 2,298 | 2,372 at `8a7be293` (2,368 at `8c666489`, 2,349 at `486d72db`) | XamlHost (XH*), hosts (RV*, RP*, H2, H7, H9), services (SV*, H8), mount hooks (OM*), claims (OW6), OW7, H1, H3, H6 |
+| MAUI renderer (headless) | 2,298 | 2,404 at `76b8cd06` (2,403 at `194079d7`, 2,399 at `5a1c7f62`, 2,391 after round 2, 2,383 at `e70fc214`, 2,372 at `8a7be293`, 2,368 at `8c666489`, 2,349 at `486d72db`) | XamlHost (XH*), hosts (RV*, RP*, H2, H7, H9), services (SV*, H8), mount hooks (OM*), claims (OW6), OW7, H1, H3, H6 |
 | Device, Mac Catalyst (interop build) | | 352 + 50 skipped, 1 failed at `8a7be293` (a late tween under load; 3/3 in isolation); 351/50/2 at `8c666489`, the 2 pass at `145f0294` | the two: `XamlHost_Lifecycle`'s own expectation of XH4's old rule |
 | Device, iPhone FBB64EA5 (iOS 27.0, interop build) | | **365 + 38 skipped, 0 failed at `8a7be293`** (and at `145f0294`) | the `8c666489` run's drag cascade under load: see below |
 | Device, iPad 222A93E8 (iPadOS 27.2) | | **373 + 26 skipped, 0 failed at `8a7be293`**, acceptance 4 + 1 skipped; 371/26/2 at `8c666489`, the 2 pass at `145f0294` | WDA port 8112; the acceptance in its own interop build (rotation) |
@@ -201,6 +201,74 @@ Every mutant below was run in a copy of the tree and killed (spec 907 §3.8.3).
 | Windows CI: `NeutralCoreBoundaryTests` | the core-born services types listed explicitly | the test's set logic on the built assemblies: equal; with `RenderContext`'s forward dropped, unequal |
 | Windows CI: docs REFGEN_004 and drift | a services category and type group; reference pages and `nav.json` regenerated | `ReferenceNavTests` input matches the generator's nav |
 | After the review: Android UpdateOne render positive in both paired runs (direct +12.1/+23.8%), and +32 B per render | bisected headless: OW1's kept per-sync list promoted at every collection (+7%), OW7's closure allocated every pass; the kept list is handed out again while unchanged, the closure in its own method (`8a7be293`) | `SyncedListReuseTests` (both mutants killed); focused UpdateOne paired leg on Android passes outright, allocations −17.9% |
+
+### Verification round 1 (`4a184e01`, both families), fixed in `e70fc214`
+
+| Finding | Fix | Test (red-first or mutant) |
+|---|---|---|
+| V1 (high): H5's retired mounts expired mid-pass: `ReplaceInPlace` (a restyle changing a surviving host's backend) ran the pass end during reconciliation, releasing the view the pass then mounted elsewhere | a pass end asked for while the tree reconciles waits for the outer pass's end, which runs every waiting root's | `V1_AReplacementInPlaceMidPass_…` over four keyed orders: 2 red before (the handler disconnected), green after; mutant killed |
+| V2 (high): a new-first move to a declaration without the old ones kept margin, grid cell, tap, menu and order | the new owner diffs from the previous owner's applied modifiers (`ViewApplier.HandOver`), in either order | `V2_*` (both orders, instance and factory forms): 3 of 4 red before; mutant killed |
+| V3 (high): `Desktop.Released` on a retained host ended an independent nested tree's menus and order | `Desktop.Left`: only the view's own, and only if this node owns them | `V3_*` (outer host unmounted, inner tree keeps its menu and order, then re-hosted, then ends with its own root); mutant killed |
+| V4 (medium): `Leave` cleared values the app wrote after Reactor | taking back clears only while the property still holds Reactor's value | `V4_*` (the app's Margin and BackgroundColor stay; Grid.Row/Column, Reactor's, are cleared); mutant killed |
+| V5 (medium): a throwing `.OnUnmount` with a rethrowing handler skipped the other hooks, releases and retired records | failures collected, the pass end finishes, then one report | `V5_*` (explicit `Unmount`: both hooks ran, the release ran, no retired record left, the error rethrown); mutant killed |
+
+### Verification round 2 (`e70fc214`, both families), fixed in `e510c32f`
+
+| Finding | Fix | Test (red-first or mutant) |
+|---|---|---|
+| N1 (medium): the hand-over replayed after the mount overwrote the new declaration's `.Set` / `.OnMount` | it runs in the mount, after the modifiers and before the configuration and hook | `N1_*` (both orders, `.Set` and `.OnMount`, ends at the hook's 23; the dropped grid cell still taken back): mutant 4/4 red |
+| N2 (medium): `StyleClass`, semantics and tooltip were cleared without the ownership check | the check on every take-back path | `N2_*` (the app's values stay; Reactor's are taken back): three mutants killed |
+| N3 (high): a bridged release under an already-disconnected page reported mid-pass-end through `AtPageDisconnect` | released now, collected, reported after | `N3_*` (the failing bridged release, then the page's release, then the report): mutant killed |
+| N4 (high): a deferred child root's failures were reported through the outer root | each root's failures through that root, after every pass end, isolated | `N4_*` (a realized cell's throwing `.OnUnmount` during a parent render reaches the boundary above the collection; a rethrowing outer handler doesn't skip the cell root's report): both mutants killed |
+
+### Verification rounds 3 and 3b (`e510c32f`, `96c406e0`), fixed in `96c406e0` and `5a1c7f62`
+
+gpt-6.1-sol approved N1–N4 with no new finding; Claude's round 3 found N5, and round 3b N6 and N7 in its first fix.
+
+| Finding | Fix | Test (red-first or mutant) |
+|---|---|---|
+| N5 (medium): a take-over whose `.OnMount`/`.Set` throws (in an error boundary) left the surviving owner's view without what the hand-over took | the takeover is a journal (below) | `N5_*` (`.OnMount` and `.Set`: A keeps margin, menu, order and tap; B shows its fallback): red with no restore |
+| N6 (medium): `96c406e0`'s rollback reversed declarations, overwriting a value the app wrote | properties go back from the journal, each only while it still holds the takeover's write | `N6_*` (the app's 23 survives; the destination's 8 goes back to the owner's 7, or to the app's 23; a value the failing hook wrote after the takeover stays): red on `96c406e0`; guard and recording mutants killed |
+| N7 (high): with one element object in both roots the rollback skipped everything, leaving the source's tap, menu and order on the failed node | the ownership state (recognizers, interaction and desktop state, inclusion) captured before and restored unconditionally | `N7_ASharedDeclaration…` (the source's tap and menu item dispatch to it, its order is 5): red on `96c406e0`; `N7_TheInteractionStatesCopy_CarriesEveryField` keeps the snapshot complete; mutants killed |
+| The N4 isolation test and its seam were reported uncommitted | they were committed in `ef1a6ab6` (before round 3 was read) | — |
+
+### Verification round 3c (`5a1c7f62`, both families), fixed in `194079d7`; this path closed after it
+
+| Finding | Fix | Test (red-first or mutant) |
+|---|---|---|
+| J1 (high): a takeover failing inside a tap callback queued the removal of the source's tap, which ran after the undo | changes queued for the takeover's view carry the journal's ticket; the undo cancels it | `J1_*` (the scheduler drained, the source's tap still dispatches): red on `5a1c7f62`; mutant killed |
+| J2 (high): an entry was recorded after the write, so a throwing change notification left it unrecorded | recorded before, completed in a `finally` | `J2_*`: red on `5a1c7f62`; mutant killed (7 tests). MAUI can't write a value back after such a notification threw (L-2, listed for filing) |
+| J3 (high): one throwing restore skipped the ownership restore and replaced the mount's exception | each step isolated; the undo's failures reported with the pass end | `J3_*` (the boundary shows the mount's error, the restore's is reported, the owner's tap, menu and order dispatch): red on `5a1c7f62`; mutant killed |
+| J4 (high): recording was thread-global and didn't nest | scoped to the takeover's view, innermost journal first | `J4_*` (another root's update and a nested takeover stand; the outer takeover's later writes are still undone): red on `5a1c7f62`; two mutants killed |
+| J5 (medium): a style-provided value comes back local | documented: spec 907 L-1 (no public API tells MAUI's setter layers apart; only after a failed cross-root takeover) | — |
+
+### All verification findings, finding → fix → test (rounds 1–3c and the final review)
+
+| ID | Finding | Fix (commit) | Test / mutant |
+|---|---|---|---|
+| V1 | H5's retired mounts expired mid-pass (`ReplaceInPlace`) | a pass end asked for mid-reconciliation waits for the outer one (`e70fc214`) | `V1_*` 2/4 red before; mutant killed |
+| V2 | a new-first move kept the old declaration's margin, cell, tap, menu, order | the new owner diffs from the previous owner's modifiers (`e70fc214`; in the mount since N1) | `V2_*` 3/4 red before; mutant killed |
+| V3 | a retained host's `Desktop.Released` ended a nested tree's menus and order | `Desktop.Left`: the view's own, if this node owns them (`e70fc214`) | `V3_*`; mutant killed |
+| V4 | `Leave` cleared values the app wrote | take-back clears only Reactor's value (`e70fc214`) | `V4_*`; mutant killed |
+| V5 | a throwing `.OnUnmount` with a rethrowing handler stopped the pass end | collect, finish, then report (`e70fc214`) | `V5_*`; mutant killed |
+| N1 | the hand-over overwrote the new `.Set`/`.OnMount` | the hand-over runs in the mount, before them (`e510c32f`) | `N1_*` 4/4; mutant killed |
+| N2 | `StyleClass`, semantics, tooltip cleared without the check | the check on every take-back path (`e510c32f`) | `N2_*`; 3 mutants killed |
+| N3 | a disconnected page's bridged release reported mid-pass-end | released now, collected (`e510c32f`) | `N3_*`; mutant killed |
+| N4 | a deferred child root's failures reported through the outer root | each root's through itself, isolated (`e510c32f`, `ef1a6ab6`) | `N4_*` (boundary; isolation); 2 mutants killed |
+| N5 | a failed take-over left the surviving owner's view changed | restore on failure (`96c406e0`, superseded by the journal) | `N5_*`; mutant killed |
+| N6 | the rollback reversed declarations (overwrote the app's value) | the takeover journal: prior values, guarded (`5a1c7f62`) | `N6_*` red on `96c406e0`; guard and recording mutants killed |
+| N7 | one element object in both roots: rollback skipped, ownership left on the failed node | ownership state captured and restored unconditionally (`5a1c7f62`) | `N7_*` red on `96c406e0`; restore and state-copy mutants killed |
+| J1 | a queued recognizer removal ran after the undo | tickets the undo cancels (`194079d7`) | `J1_*` red on `5a1c7f62`; mutant killed |
+| J2 | a write whose notification threw went unrecorded | recorded before the write (`194079d7`) | `J2_*` red on `5a1c7f62`; mutant killed |
+| J3 | one throwing restore skipped the rest and replaced the error | each step isolated, the mount's error primary (`194079d7`) | `J3_*` red on `5a1c7f62`; mutant killed |
+| J4 | recording thread-global, not nesting | scoped to the view, nested (`194079d7`) | `J4_*` red on `5a1c7f62`; 2 mutants killed |
+| L-1 (J5) | a style-provided value comes back local after a failed cross-root takeover | documented (no public API tells MAUI's setter layers apart) | — |
+| L-2 | MAUI can't take a write back after its change notification threw (`SetValueCore` leaves `IsBeingSet`) | documented; listed for filing upstream (spec 907 §9, pending approval) | `J2_*` covers the clear path |
+| L-3 | without a boundary, a failed root's own pass-end failures went out before its error | fixed: they join the primary report, behind it (`76b8cd06`) | `L3_*`; mutant killed |
+
+On `e70fc214`: headless 92 and 2,383, all green; Release 0 warnings; iPhone 365/38/0 and Android 368/35/0 (full
+suites); the interop, `Interaction_` and `Desktop_` fixtures on Mac Catalyst 45/17/0 and the iPad 53/5/0; the shipping
+gate's pack, headless 12/12 and published Mac C# 23/23 with 0 IL warnings.
 
 Not done (low, optional): a shared `Node.PlacesNative` helper, `UseService` over `UseMemo`, and a warning for an instance
 form given a new instance every render.
