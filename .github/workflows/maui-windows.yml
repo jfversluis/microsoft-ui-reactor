@@ -55,6 +55,11 @@ on:
         description: "The baseline's product revision (PF1: 4e-2's head with WC1)"
         required: false
         default: '49cd9c11'
+      perf_paired:
+        description: "With perf: run the paired renderers comparison (off: only the anim and look budgets)"
+        type: boolean
+        required: false
+        default: true
       hotreload:
         description: "Only run the hot-reload check (spec 908 WH1)"
         type: boolean
@@ -124,6 +129,9 @@ jobs:
     if: github.event_name == 'workflow_dispatch' && inputs.perf
     runs-on: windows-latest
     timeout-minutes: 330
+    env:
+      # The runner's console code page can't print the summaries' ✅ and ≥.
+      PYTHONUTF8: '1'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -147,10 +155,11 @@ jobs:
           echo "baseline product $(git -C ../base rev-parse HEAD); candidate $(git rev-parse HEAD); harness $(git log -1 --format=%H -- tests/Reactor.Maui.Benchmark)"
           echo "runner: $(wmic cpu get name 2>/dev/null | sed -n 2p)"
       - name: Paired run
+        if: inputs.perf_paired
         shell: bash
         run: python tests/Reactor.Maui.Benchmark/paired.py windows --baseline ../base --pairs 9
-      # PF2's other modes, on the candidate built above: the animation budgets (spec 905 §3.8 premise 8) and the look
-      # budgets (§2.14 premise 6), each Reactor against MAUI's own in the same run.
+      # PF2's other modes on the candidate: the animation budgets (spec 905 §3.8 premise 8) and the look budgets (§2.14
+      # premise 6), each Reactor against MAUI's own in the same run, each run twice and combined under rule 1.
       - name: Animation effects on (the anim bench needs motion)
         if: success() || failure()
         shell: pwsh
@@ -166,12 +175,18 @@ jobs:
         if: success() || failure()
         shell: bash
         env:
-          REACTOR_BENCH_NO_BUILD: '1'
+          # The look leg's 1,000-row trees take longer than run.sh's default 20 minutes on the runner.
+          REACTOR_BENCH_TIMEOUT: '5400'
         run: |
+          dotnet build tests/Reactor.Maui.Benchmark/Reactor.Maui.Benchmark.csproj -f net11.0-windows10.0.19041.0 -c Release -p:Platform=x64 -nologo -v:q
+          export REACTOR_BENCH_NO_BUILD=1
           status=0
           for mode in anim look; do
-            REACTOR_BENCH_MODE=$mode bash tests/Reactor.Maui.Benchmark/run.sh windows > /dev/null || status=1
-            python tests/Reactor.Maui.Benchmark/paired.py --$mode artifacts/maui-bench/windows-$mode.jsonl || status=1
+            for run in 1 2; do
+              REACTOR_BENCH_MODE=$mode REACTOR_BENCH_NAME=windows-$mode-$run bash tests/Reactor.Maui.Benchmark/run.sh windows > /dev/null || status=1
+              python tests/Reactor.Maui.Benchmark/paired.py --$mode artifacts/maui-bench/windows-$mode-$run.jsonl || true
+            done
+            python tests/Reactor.Maui.Benchmark/paired.py --combine artifacts/maui-bench/windows-$mode-1.gate.json artifacts/maui-bench/windows-$mode-2.gate.json || status=1
           done
           exit $status
       - name: Upload results
