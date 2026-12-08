@@ -517,7 +517,17 @@ public sealed partial class ReactorRoot
 
                 case NodeKind.Host:
                     bool? backend = node.Handler!.HasBackendChoice ? node.DirectBackend = EnvelopeDirect(node, element) : null;
-                    node.Native = node.Handler.Mount(node, _echo, Project(node, element), backend);
+                    try
+                    {
+                        node.Native = node.Handler.Mount(node, _echo, Project(node, element), backend);
+                    }
+                    catch
+                    {
+                        // N5: a take-over that failed leaves the surviving owner's view as it was.
+                        Maui.Handlers.ViewApplier.MountFailed(node);
+                        throw;
+                    }
+                    Maui.Handlers.ViewApplier.MountSucceeded(node);
                     // OW1: an object another live node mounts moves here; it leaves its old parent before this one's sync.
                     if (MountRecords.Claim(node) is { } previous)
                     {

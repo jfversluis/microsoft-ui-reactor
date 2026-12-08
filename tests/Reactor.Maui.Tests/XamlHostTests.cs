@@ -732,4 +732,39 @@ public sealed class XamlHostTests : IDisposable
         Assert.Contains("outer unmount failed", outerReports); // the positive control: the outer handler ran and threw
         Assert.Equal(["cell unmount failed"], cellReports);
     }
+
+    [Theory]
+    [InlineData("onMount")]
+    [InlineData("set")]
+    public void N5_AFailedTakeOverInABoundary_LeavesTheSurvivingOwnersMarginMenuOrderAndTapAsTheyWere(string failing)
+    {
+        var shared = new MauiLabel();
+        var log = new List<string>();
+        var a = Host().Render(VStack(XamlHost(shared)
+            .Margin(7)
+            .OnTap(() => log.Add("a tap"))
+            .WithContextFlyout(MenuItems(MenuItem("A", () => log.Add("a menu"))))
+            .TabIndex(5)));
+        var owner = MountRecords.Owner(shared);
+        Assert.NotNull(owner);
+
+        // Another root tries to take the view over, without any of A's declarations and with its own margin, and fails
+        // after the hand-over (in its mount hook, or in its configuration).
+        var declared = XamlHost(shared).Margin(9);
+        var failingDeclaration = failing == "onMount"
+            ? declared.OnMount(_ => throw new InvalidOperationException("take-over failed"))
+            : declared.Set<XamlHostElement, View>(_ => throw new InvalidOperationException("take-over failed"));
+        var b = Host().Render(VStack(ErrorBoundary(failingDeclaration, e => Label("fallback: " + e.Message))));
+
+        Assert.Equal("fallback: take-over failed", ((MauiLabel)Stack(b)[0]).Text);
+        Assert.Same(owner, MountRecords.Owner(shared));
+        Assert.Same(shared, Stack(a)[0]);
+        Assert.Equal(new Thickness(7), shared.Margin);
+        var menu = Desktop.StateOf(shared)!.Menu!;
+        Assert.Equal("A", menu.Present()!.Groups.SelectMany(g => g).Single().Title);
+        Assert.Equal(5, Desktop.StateOf(shared)!.TabIndex);
+        Assert.Single(shared.GestureRecognizers.OfType<TapGestureRecognizer>()).SendTapped(shared);
+        Assert.Equal(["a tap"], log);
+    }
 }
+

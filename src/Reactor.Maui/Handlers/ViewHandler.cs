@@ -152,7 +152,13 @@ internal static class ViewApplier
         // PR #28 V2/N1: a view another node applied its modifiers to (a move, in either order) loses what only that node
         // declared, here, before this declaration's configuration and mount hook, which keep the last word.
         if (mounting && MountRecords.Previous(view, context.Node) is { ModifiersApplied: true } owner)
-            TakeBack(context.Node, view, (owner.Applied as ViewElement)?.Modifiers ?? ViewModifiers.Empty, n);
+        {
+            var p = (owner.Applied as ViewElement)?.Modifiers ?? ViewModifiers.Empty;
+            // N5: pending until the engine has the mount; a mount that throws after this (its configuration, its hook, the
+            // handler's own code) gives a still-live owner its declarations back.
+            (t_handOvers ??= []).Add((owner, context.Node, view, p, n));
+            TakeBack(context.Node, view, p, n);
+        }
         n.Configure?.Invoke(view);
         // Spec 907 OM1: once per native, after the modifiers (Configure included) and before a descriptor wires events.
         if (mounting) n.OnMount?.Invoke(view);
@@ -178,6 +184,33 @@ internal static class ViewApplier
         var p = (previous.Applied as ViewElement)?.Modifiers ?? ViewModifiers.Empty;
         var n = node.ModifiersApplied ? (node.Applied as ViewElement)?.Modifiers ?? ViewModifiers.Empty : ViewModifiers.Empty;
         TakeBack(node, view, p, n);
+    }
+
+    [ThreadStatic] private static List<(Node Owner, Node Node, View View, ViewModifiers Owned, ViewModifiers Declared)>? t_handOvers;
+
+    /// <summary>The engine has <paramref name="node"/>'s mount: its hand-over, if any, stands.</summary>
+    internal static void MountSucceeded(Node node)
+    {
+        if (t_handOvers is not { Count: > 0 } pending) return;
+        for (var i = pending.Count - 1; i >= 0; i--)
+            if (ReferenceEquals(pending[i].Node, node)) pending.RemoveAt(i);
+    }
+
+    /// <summary>
+    /// <paramref name="node"/>'s mount threw (PR #28 N5): the view stays its previous owner's, which is still live and
+    /// still places it, so what the failed mount wrote and took back is undone by a diff from that declaration to the
+    /// owner's own (only what still holds the failed declaration's values is changed back).
+    /// </summary>
+    internal static void MountFailed(Node node)
+    {
+        if (t_handOvers is not { Count: > 0 } pending) return;
+        for (var i = pending.Count - 1; i >= 0; i--)
+        {
+            var (owner, failed, view, owned, declared) = pending[i];
+            if (!ReferenceEquals(failed, node)) continue;
+            pending.RemoveAt(i);
+            if (ReferenceEquals(MountRecords.Owner(view), owner)) TakeBack(owner, view, declared, owned);
+        }
     }
 
     /// <summary>Whether a take-back may clear a value: only while it still holds what Reactor wrote (PR #28 V4, N2).</summary>
