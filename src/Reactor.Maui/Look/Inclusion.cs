@@ -604,17 +604,44 @@ internal sealed class PlatformInclusionPort : IInclusionPort
         }
     }
 
+    private static readonly ConditionalWeakTable<Microsoft.UI.Xaml.FrameworkElement, object> s_isolated = new();
+
     // A ghost leaves the tree for good: its whole subtree goes Raw, since WinUI would otherwise lift its children into the
-    // control view of the nearest included ancestor.
+    // control view of the nearest included ancestor; and natives added to it later (a reconnect during the exit, AX7) go
+    // Raw at the next layout pass, until the ghost unloads.
     public void Isolate(object native)
     {
         if (native is not Microsoft.UI.Xaml.DependencyObject root) return;
+        HideAll(root);
+        if (root is not Microsoft.UI.Xaml.FrameworkElement fe || s_isolated.TryGetValue(fe, out _)) return;
+        s_isolated.AddOrUpdate(fe, new object());
+        var weak = new WeakReference<Microsoft.UI.Xaml.FrameworkElement>(fe);
+        EventHandler<object>? onLayout = null;
+        Microsoft.UI.Xaml.RoutedEventHandler? onUnloaded = null;
+        onLayout = (_, _) =>
+        {
+            if (weak.TryGetTarget(out var r)) HideAll(r);
+        };
+        onUnloaded = (sender, _) =>
+        {
+            if (sender is not Microsoft.UI.Xaml.FrameworkElement r) return;
+            r.LayoutUpdated -= onLayout;
+            r.Unloaded -= onUnloaded;
+            s_isolated.Remove(r);
+        };
+        fe.LayoutUpdated += onLayout;
+        fe.Unloaded += onUnloaded;
+    }
+
+    private static void HideAll(Microsoft.UI.Xaml.DependencyObject root)
+    {
         var pending = new Stack<Microsoft.UI.Xaml.DependencyObject>();
         pending.Push(root);
         while (pending.Count > 0)
         {
             var node = pending.Pop();
-            if (node is Microsoft.UI.Xaml.UIElement e)
+            if (node is Microsoft.UI.Xaml.UIElement e
+                && Microsoft.UI.Xaml.Automation.AutomationProperties.GetAccessibilityView(e) != Microsoft.UI.Xaml.Automation.Peers.AccessibilityView.Raw)
                 Microsoft.UI.Xaml.Automation.AutomationProperties.SetAccessibilityView(e, Microsoft.UI.Xaml.Automation.Peers.AccessibilityView.Raw);
             var count = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetChildrenCount(node);
             for (var i = 0; i < count; i++) pending.Push(Microsoft.UI.Xaml.Media.VisualTreeHelper.GetChild(node, i));
