@@ -981,5 +981,31 @@ public sealed class XamlHostTests : IDisposable
         Assert.Equal(new Thickness(7), shared.Margin);
         Assert.Equal(2, Microsoft.Maui.Controls.Grid.GetRow(shared));
     }
+
+    [Fact]
+    public void L3_WithoutABoundary_TheMountsErrorIsReportedFirst_WithTheUndosFailuresBehindIt()
+    {
+        var shared = new MauiLabel();
+        Host().Render(VStack(XamlHost(shared).Margin(7)));
+        var armed = false;
+        shared.PropertyChanged += (_, e) =>
+        {
+            if (armed && e.PropertyName == nameof(View.Margin) && shared.Margin == new Thickness(7)) throw new InvalidOperationException("restore failed");
+        };
+        var b = Host();
+        var reported = new List<Exception>();
+        b.Root.UnhandledException += error =>
+        {
+            reported.Add(error);
+            throw error; // a handler that rethrows: only its first report goes out
+        };
+        armed = true;
+        Assert.ThrowsAny<Exception>(() => b.Render(VStack(XamlHost(shared).Margin(8).OnMount(_ => throw new InvalidOperationException("take-over failed")))));
+
+        var first = Assert.Single(reported);
+        var aggregate = Assert.IsType<AggregateException>(first);
+        Assert.Equal("take-over failed", aggregate.InnerExceptions[0].Message);
+        Assert.Contains(aggregate.InnerExceptions, e => e.Message == "restore failed");
+    }
 }
 

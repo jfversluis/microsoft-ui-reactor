@@ -205,8 +205,9 @@ public class BridgedReleaseTests
         {
             host.Render(Stack(false));
         }
-        catch (InvalidOperationException)
+        catch (Exception)
         {
+            // The rethrown report fails the root; its teardown's own release failures join that report (L-3's fix).
         }
         // The bridged direct content's release failed; the page's release, later in the same pass end, still ran before
         // the failure was reported.

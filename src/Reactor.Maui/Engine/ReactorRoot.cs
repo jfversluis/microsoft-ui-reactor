@@ -1248,7 +1248,13 @@ public sealed partial class ReactorRoot
         }
     }
 
-    private void ReleaseRemoved()
+    private void ReleaseRemoved() => ReleaseRemoved(null);
+
+    /// <param name="ownErrors">
+    /// FailRoot's teardown list: this root's pass-end failures (a failed takeover's undo, J3; a hook or release of the
+    /// teardown) join the error being reported instead of going out before it (PR #28 L-3's fix).
+    /// </param>
+    private void ReleaseRemoved(List<Exception>? ownErrors)
     {
         var top = TopRoot;
         if (top._reconciling > 0)
@@ -1263,7 +1269,11 @@ public sealed partial class ReactorRoot
         List<(ReactorRoot Root, List<Exception> Errors)>? failed = null;
         List<Exception>? own = null;
         EndPassNow(ref own);
-        if (own is not null) (failed ??= []).Add((this, own));
+        if (own is not null)
+        {
+            if (ownErrors is not null) ownErrors.AddRange(own);
+            else (failed ??= []).Add((this, own));
+        }
         // The roots whose pass end was asked for during the reconciliation that just ended.
         while (top._pendingPassEnds is { Count: > 0 } pending)
         {
@@ -1272,7 +1282,9 @@ public sealed partial class ReactorRoot
             {
                 List<Exception>? theirs = null;
                 root.EndPassNow(ref theirs);
-                if (theirs is not null) (failed ??= []).Add((root, theirs));
+                if (theirs is null) continue;
+                if (ownErrors is not null && ReferenceEquals(root, this)) ownErrors.AddRange(theirs);
+                else (failed ??= []).Add((root, theirs));
             }
         }
         if (failed is not null) ReportPassEndErrors(failed);
@@ -1469,7 +1481,8 @@ public sealed partial class ReactorRoot
         {
             teardownErrors.Add(syncError);
         }
-        ReleaseRemoved();
+        // The primary error is reported first: this pass end's own failures join it (behind it) rather than precede it.
+        ReleaseRemoved(teardownErrors);
 
         var reported = teardownErrors.Count == 0 ? error : new AggregateException(error.Message, [error, .. teardownErrors]);
         if (UnhandledException is { } handler)
