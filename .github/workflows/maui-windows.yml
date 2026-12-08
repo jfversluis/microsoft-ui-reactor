@@ -149,6 +149,31 @@ jobs:
       - name: Paired run
         shell: bash
         run: python tests/Reactor.Maui.Benchmark/paired.py windows --baseline ../base --pairs 9
+      # PF2's other modes, on the candidate built above: the animation budgets (spec 905 §3.8 premise 8) and the look
+      # budgets (§2.14 premise 6), each Reactor against MAUI's own in the same run.
+      - name: Animation effects on (the anim bench needs motion)
+        if: success() || failure()
+        shell: pwsh
+        run: |
+          Add-Type -Namespace Win32 -Name Spi -MemberDefinition @'
+          [DllImport("user32.dll", SetLastError = true)] public static extern bool SystemParametersInfo(uint action, uint param, ref bool value, uint winIni);
+          [DllImport("user32.dll", SetLastError = true)] public static extern bool SystemParametersInfo(uint action, uint param, System.IntPtr value, uint winIni);
+          '@
+          [void][Win32.Spi]::SystemParametersInfo(0x1043, 0, [System.IntPtr]1, 3)
+          $on = $false; [void][Win32.Spi]::SystemParametersInfo(0x1042, 0, [ref]$on, 0); "animation effects: $on"
+          if (-not $on) { "::error::animation effects are still off"; exit 1 }
+      - name: Animation and look budgets
+        if: success() || failure()
+        shell: bash
+        env:
+          REACTOR_BENCH_NO_BUILD: '1'
+        run: |
+          status=0
+          for mode in anim look; do
+            REACTOR_BENCH_MODE=$mode bash tests/Reactor.Maui.Benchmark/run.sh windows > /dev/null || status=1
+            python tests/Reactor.Maui.Benchmark/paired.py --$mode artifacts/maui-bench/windows-$mode.jsonl || status=1
+          done
+          exit $status
       - name: Upload results
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
