@@ -1077,6 +1077,9 @@ every zero oracle has a positive control in the same test). The OW rows are comm
    given (`Node.Synced`: the natives, or a slotted host's element and groups); a move re-synchronizes the old host with
    that list minus the object, which is the native tree as it is whatever the logical tree is doing mid-pass. It also
    reaches a host that is already unmounted (its native still holds the object), which is OW3's ancestor case.
+   **As built after `8a7be293`:** a sync gathers the natives into a scratch list and hands the kept list out again while
+   they are the same objects in the same order; a structural change hands a new one. A list once handed to a strategy is
+   never changed. (A fresh list per sync, kept until the next one, was promoted at every collection: item 18.)
 3. **OW2's two checks**: the engine checks at release time (the immediate path, and the same-pass move); `RemovedViews`
    re-checks at `Unloaded` (the deferred path). On a device, a same-pass move is caught by the release-time check before
    any deferral, so the device cover case does not distinguish the deferred check: its mutant is caught headless
@@ -1172,12 +1175,47 @@ every zero oracle has a positive control in the same test). The OW rows are comm
     - **CI:** the Mac device job runs the interop acceptance in a `ReactorInterop=true` build.
     - **Not done (low, optional):** a shared `Node.PlacesNative` helper for the five walks, `UseService` over `UseMemo`,
       and a runtime warning for an instance form given a new instance every render.
+18. **4f-1's UpdateOne cost, found after the review and fixed in `8a7be293`.** Android's paired UpdateOne/direct/render
+    read +12.1% and +23.8% against `861ebb59` after the review (rule 1 passed: neither run's miss repeated). It was not
+    waived. A headless microbench of the device benchmark's tree (1,000 keyed rows of `HStack(Label.Width(80), Label,
+    Button)`, row 500 changed, trees built outside the timer, both registries, 6 rotated rounds, under
+    `BENCH_EXCLUSIVE`), bisected over `861ebb59..486d72db`:
+
+    | Tree | controls loop / min (ms) | direct loop / min (ms) | bytes per render | cold render, controls / direct (ms) |
+    |---|--:|--:|--:|--:|
+    | `861ebb59` (4e-2's final head) | 0.586 / 0.558 | 0.616 / 0.594 | 535,080 | 0.83 / 0.69 |
+    | `f173dc3a` (4f-1's base) | 0.590 / 0.563 | 0.613 / 0.595 | 535,080 | 0.82 / 0.69 |
+    | `de00beaa` (OW1, ownership by object) | **0.629 / 0.602** | **0.645 / 0.623** | 535,080 | 0.82 / 0.70 |
+    | `486d72db` (merged, before the review) | 0.635 / 0.601 | 0.649 / 0.623 | **535,112** | 0.82 / 0.71 |
+    | HEAD with the closure fix only | 0.635 / 0.595 | 0.644 / 0.613 | 535,080 | 0.82 / 0.69 |
+    | the same without keeping `Node.Synced` (experiment) | 0.576 / 0.555 | 0.614 / 0.599 | 535,080 | 0.82 / 0.70 |
+    | **`8a7be293` (both fixes)** | **0.587 / 0.559** | **0.609 / 0.604** | **430,480** | 0.81 / 0.71 |
+
+    - **+7% (loop) at `de00beaa`.** OW1 kept each host's freshly allocated natives list in `Node.Synced` until the next
+      sync. The engine syncs every host it updates, so on every update every host's list outlived a collection and was
+      promoted (the bytes didn't change; their lifetime did). Without the retention the loop is `861ebb59`'s. A single
+      render after a full collection (the device protocol's shape, "cold") shows no difference on any tree, which is why
+      the device effect was small against its noise. **Fix:** the natives are gathered into a scratch list and the kept
+      list is handed out again while they are the same objects in order (item 2 above). This also removes the per-sync
+      lists `861ebb59` allocated: **19.5% fewer bytes per UpdateOne render than 4e-2** (430,480 against 535,080).
+    - **+32 B per render at `90f58966`.** OW7's page callback in `ReleaseRemoved` captured a pattern variable of the
+      method's outer scope (`releaseBridged`), so its closure was allocated on entry to every pass, removal or not. The
+      paired gate's allocation metrics read it as +0.0% (571.398 → 571.430 KB). **Fix:** the loop moved to
+      `ReleaseBridged`.
+    - Tests: `SyncedListReuseTests` (an unchanged update hands the kept list again on both registries, a structural
+      change hands a new one and leaves the old one as it was; a pass over an unchanged tree allocates 240 bytes, which
+      is `861ebb59`'s number, measured there). Mutants in §3.8.3.
+    - Device confirmation under `BENCH_EXCLUSIVE`: §3.8.4. The focused leg is new tooling: `REACTOR_BENCH_SCENARIOS` and
+      `paired.py --scenarios` run only the named scenarios on both builds with an injection sized for them, and count
+      their render and allocation metrics toward the positive control (`77204ed4`). The full run's "unreachable" label
+      for UpdateOne was wrong in fact (its injection moves UpdateOne by +20,000% to +70,000%, since an update projects
+      every node); it stays excluded there because that injection is far above a regression of UpdateOne's size.
 
 #### 3.8.3 Tests and mutants
 
 Headless (Release), all green: `Reactor.Maui.Engine.Tests` 80 at `997d8369` → 88 at `90f58966` → 92 at `8c666489`;
 `Reactor.Maui.Tests` 2278 at `997d8369` → 2329 at `90f58966` → 2349 on the merged tree at `486d72db` (4e-2's final
-head brought 20) → 2368 at `8c666489` (PR #28's review).
+head brought 20) → 2368 at `8c666489` (PR #28's review) → 2372 at `8a7be293` (item 18).
 Changed existing tests: the hosts' headless tests pass `services` (RP1) or an activation state (SV2); the
 `ViewModifiers` copy size gate 560 → 568 bytes (the mount hooks' one reference); the census and look inventory claim
 the new members. 4e-1's lease and interaction tests pass unchanged (74/74).
@@ -1244,6 +1282,8 @@ PR #28's review (all killed; batches 6–8, in a copy of the tree at `8c666489`'
 | H8 `UseOptionalService` throws for a miss; no memo | killed, killed | `H8_*` |
 | H9 `Mount(Component)` reuses hook state; the factory loses to `ComponentType` | killed, killed | `H9_*` |
 | `ValidateComponentType` removed | killed | `ComponentType_RejectsANonComponent…` |
+| item 18: a fresh natives list per sync (`8a7be293` reverted) | killed (2/2) | `OW1_AnUpdateKeepingEveryNative_HandsTheKeptListAgain_…` |
+| item 18: the page callback's closure back in `ReleaseRemoved`'s outer scope | killed (2/2; 280 B against 240) | `AnUpdatePass_AllocatesNoClosureForTheReleasesItHasNone` |
 
 The SV3 "silent fallback to `IPlatformApplication.Current.Services`" mutant can't be written: the core references no MAUI
 (spec 901), which is the property the recording application's positive control guards from the MAUI side.
@@ -1255,6 +1295,22 @@ re-check can't be told apart on a device (the release-time check sees a same-pas
 headless only (`OW2_Deferred_…`).
 
 #### 3.8.4 Devices, benchmarks, shipping gate
+
+**Device suites on the UpdateOne fix (`8a7be293`, §3.8.2 item 18; the sync path every host takes changed)**, full suites:
+Mac Catalyst (interop build) 352 + 50 skipped, 1 failed; iPhone (interop build) **365 + 38 skipped, 0 failed**; iPad
+(plain build) **373 + 26 skipped, 0 failed**, the acceptance 4 + 1 skipped; Android (interop build) **368 + 35 skipped,
+0 failed**.
+
+- The Mac's one failure, `Animation_ThemeMidTween [direct]`: the themed opacity read 0.5 at its end check, 700 ms after
+  a 600 ms tween started, with 55 mid-way frames, while four device suites ran at once. Three isolated runs on the same
+  build passed, 59–60 mid-way frames each and an end of 0.4: the tween was late, not wrong. The fixture is 4d's and reads
+  its end with a 100 ms margin (a follow-up: wait for the tween's completion instead).
+- The iPhone's first run hung after fixture 17: the simulator was on its home screen (the app backgrounded as its
+  WebDriverAgent started), so the app was suspended and the runner's own 30 s timeout never fired. The rerun, alone on
+  the iPhone, was clean.
+
+**Shipping gate on `8a7be293`'s packages: all 14 legs pass with 0 IL warnings** (pack; headless 12/12; C# 25 on the
+iPhone with keyboard events, 24 on Mac Catalyst and Android, 22 published; XAML 14/14 everywhere).
 
 **Device suites after PR #28's review** (full suites; engine paths changed): the code at `8c666489` (`full5`), then the
 `XamlHost_Lifecycle` fixture's fix at `145f0294`:
@@ -1336,6 +1392,23 @@ verified every platform text (0 failures) and resolved each service once per com
 - An earlier 9-iteration iPhone and Android run each missed update-all once (1.308, 1.307), and passed on the next (iPhone
   1.004; Android 1.025): the reason for the 25-iteration runs above.
 
+**Interop bench v2, on `8a7be293`** (the review's bench: 10 mounts per host sample, only verified samples count, an error
+line on any failed premise; 3 runs of 25 iterations per platform, each run holding `BENCH_EXCLUSIVE`): **every run passes
+every bound**, 0 verification failures, 0 `REACTOR_BENCH_ERROR` lines, 200 resolutions per run.
+
+| Run | rows mount (≤ 1.25) | rows update-all (≤ 1.25) | `ReactorView` ÷ `ReactorPage` mount (≤ 1.10) | `UseService` bytes (control) |
+|---|--:|--:|--:|--:|
+| iPhone r1 / r2 / r3 | 0.979 / 0.989 / 0.997 | 1.032 / 0.989 / 1.031 | 1.071 / 0.994 / 0.988 | 0 (24) |
+| Mac Catalyst r1 / r2 / r3 | 0.998 / 0.989 / 1.010 | 0.998 / 1.001 / 1.014 | 0.996 / 0.916 / 0.993 | 0 (24) |
+| Android r1 / r2 / r3 | 1.129 / 0.814 / 1.078 | 1.132 / 1.126 / 1.207 | 1.012 / 0.814 / 1.012 | 0 (24) |
+
+The bytes, identical in every run of a platform: `XamlHost` rows against `Label` rows, mount 1,922,032 / 1,968,376 B
+(iPhone), 2,405,928 / 2,452,272 (Mac), 1,766,504 / 1,812,848 (Android); update-all 220,936 / 267,336, 495,560 / 541,960,
+81,424 / 127,824; a `ReactorView` mount against a page's 1,101,076 / 1,101,286, 1,106,404 / 1,106,606, 1,153,171 /
+1,153,372. Android's rows update-all reads 1.13–1.21 in all three runs (1.02–1.19 before), inside the 1.25 bound with
+fewer bytes on the `XamlHost` side; the per-sample time is the native views' own (the rows host a MAUI `Label` each), so
+it is recorded as a margin to watch, not a miss.
+
 **Paired bench** (the unanimated tree, `paired.py`, 9 quadruplets after 2 warm-ups, rule 1):
 
 - **Against 4f-1's base (`997d8369`), before the merge of 4e-2's final head**: the candidate passes every metric in
@@ -1358,12 +1431,37 @@ verified every platform text (0 failures) and resolved each service once per com
   - **Mac Catalyst: the gate passes outright** (candidate, baseline against baseline, and the injection's power on
     every reachable metric). UpdateAll render +2.6% (controls, T 3%) and +0.5% (direct); UpdateOne render −4.9% and
     −1.4%; every allocation metric +0.0%. UpdateAll/controls/render reads +0.8% to +2.6% in all three Mac runs, a small,
-    consistent cost within tolerance; the likely source (not measured separately) is the children sync recording what
-    each host was given (`Node.Synced`, OW1's detach-first).
+    consistent cost within tolerance; the likely source then was the children sync recording what each host was given
+    (`Node.Synced`, OW1's detach-first), measured and fixed later (§3.8.2 item 18).
   - **Android: passes under rule 1.** Run 1: the candidate passed every metric; the control missed Reverse/direct
     layout and render (noise up to 47%). Run 2 (the one rerun): **the gate passes outright**. UpdateOne/UpdateAll render,
     run 1 / run 2: UpdateAll controls +6.3% / −28.4%, direct −3.7% / −1.6%; UpdateOne controls +11.9% / −3.5%, direct
     +14.8% / +5.9% (T 30–111%: the emulator shares this machine); every allocation metric +0.0%.
+- **After PR #28's review (`8c666489`), Android against `861ebb59`: passes under rule 1, with a trend that was then
+  settled.** Run 1 (beside other device runs) missed Reverse/direct/render +24.7%, UpdateOne/controls/layout +28.9% and
+  UpdateOne/controls/render +40.8%; the baseline control missed Reverse/controls/layout. Run 2 (a quiet machine) missed
+  only UpdateOne/direct/render +23.8% (T 19.3%). No miss repeated (`--combine`). UpdateOne render was positive in both
+  runs (controls +40.8% / +67.9%, direct +12.1% / +23.8%), so it was bisected rather than waived (§3.8.2 item 18).
+- **The focused UpdateOne leg on the fix (`8a7be293`) against `861ebb59`, under `BENCH_EXCLUSIVE`** (Android, 15
+  quadruplets after 2 warm-ups, fastest of 5 per launch, X = 3 µs and 16 B per projection; the machine's only other
+  processes were two idle WebDriverAgent runners started hours before, at 0% CPU): **the gate passes outright.**
+
+  | Metric | C vs B | noise s | T | B vs B | X vs B2 | X adequate |
+  |---|--:|--:|--:|---|--:|---|
+  | UpdateOne/controls/render | −10.6% | 14.6% | 29.3% | ✅ | +358.7% | yes |
+  | UpdateOne/direct/render | +3.2% | 33.7% | 67.4% | ✅ | +1030.2% | yes |
+  | UpdateOne/controls/alloc | **−17.9%** | 0.0% | 3.0% | ✅ | +9.5% | yes |
+  | UpdateOne/direct/alloc | **−17.9%** | 0.0% | 3.0% | ✅ | +9.5% | yes |
+  | UpdateOne/controls/layout | −7.8% | 21.8% | 43.6% | ✅ | −5.4% | n/a (no projection) |
+  | UpdateOne/direct/layout | +2.3% | 26.2% | 52.4% | ✅ | −2.1% | n/a |
+
+  The three runs together: UpdateOne/direct/render +12.1%, +23.8%, then +3.2% on the fix; controls +40.8%, +67.9%, then
+  −10.6%; the allocations +0.006% (the 32 B), then −17.9%.
+- **The full paired run on the fix (`8a7be293`) against `861ebb59`, under `BENCH_EXCLUSIVE`** (Android, 9 quadruplets,
+  the same quiet machine): **the gate passes outright**, every metric, the baseline control everywhere, the injection
+  adequate on every reachable metric. Render: Mount +0.7% / +0.4% (controls / direct), UpdateAll −6.7% / +2.6%, UpdateOne
+  −7.5% / −2.2%, Reverse +2.8% / −1.7%. Allocations: Mount +0.3% / +0.7% (OW1's mount records), UpdateAll −9.0% /
+  −10.8%, UpdateOne −17.9% / −17.9%, Reverse −0.9% / −8.7% (the per-sync lists the fix no longer allocates).
 
 **Shipping gate**, all 14 legs, before the merge and again on the merged tree (`486d72db`, the C# consumer with
 4e-2's final checks: 25 on the iPhone, 24 on the Mac and Android, 22–23 published): pack; headless 12/12; C# 23/23 and XAML 14/14 on Mac Catalyst,

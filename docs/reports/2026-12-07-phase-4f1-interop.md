@@ -54,13 +54,18 @@ Stacked on 4e-2: built on `997d8369`, then merged with 4e-2's final head (`861eb
 | Tier | Before (4e-2 final, `861ebb59`) | 4f-1 after PR #28's review | Notes |
 |---|--:|--:|---|
 | MAUI engine (headless) | 80 | 92 at `8c666489` (88 at `90f58966`) | ownership by object on the fake renderer (OW1, OW2, a retained view between roots), H5's same-pass retired mounts, SV7's shared reader |
-| MAUI renderer (headless) | 2,298 | 2,368 at `8c666489` (2,349 at `486d72db`) | XamlHost (XH*), hosts (RV*, RP*, H2, H7, H9), services (SV*, H8), mount hooks (OM*), claims (OW6), OW7, H1, H3, H6 |
-| Device, Mac Catalyst (interop build) | | 351 + 50 skipped, 2 failed at `8c666489`; the 2 pass at `145f0294` | the two: `XamlHost_Lifecycle`'s own expectation of XH4's old rule |
-| Device, iPhone FBB64EA5 (iOS 27.0, interop build) | | **365 + 38 skipped, 0 failed at `145f0294`** | the `8c666489` run's drag cascade under load: see below |
-| Device, iPad 222A93E8 (iPadOS 27.2) | | 371 + 26 skipped, 2 failed at `8c666489`; the 2 pass at `145f0294`; acceptance 4 + 1 skipped | WDA port 8112; the acceptance in its own interop build (rotation) |
-| Device, Android 5560 (API 37, interop build) | | 366 + 35 skipped, 2 failed at `8c666489`; the 2 pass at `145f0294` | |
-| Release build (`Reactor.Maui.slnx`, split restore and build) | 0 warnings | 0 warnings, 0 errors at `8c666489` | |
-| Shipping gate | pass | 14 of 14 legs, 0 IL warnings (`145f0294`'s packages, `d107d247`'s consumer; the iPhone's C# legs with keyboard events) | see below |
+| MAUI renderer (headless) | 2,298 | 2,372 at `8a7be293` (2,368 at `8c666489`, 2,349 at `486d72db`) | XamlHost (XH*), hosts (RV*, RP*, H2, H7, H9), services (SV*, H8), mount hooks (OM*), claims (OW6), OW7, H1, H3, H6 |
+| Device, Mac Catalyst (interop build) | | 352 + 50 skipped, 1 failed at `8a7be293` (a late tween under load; 3/3 in isolation); 351/50/2 at `8c666489`, the 2 pass at `145f0294` | the two: `XamlHost_Lifecycle`'s own expectation of XH4's old rule |
+| Device, iPhone FBB64EA5 (iOS 27.0, interop build) | | **365 + 38 skipped, 0 failed at `8a7be293`** (and at `145f0294`) | the `8c666489` run's drag cascade under load: see below |
+| Device, iPad 222A93E8 (iPadOS 27.2) | | **373 + 26 skipped, 0 failed at `8a7be293`**, acceptance 4 + 1 skipped; 371/26/2 at `8c666489`, the 2 pass at `145f0294` | WDA port 8112; the acceptance in its own interop build (rotation) |
+| Device, Android 5560 (API 37, interop build) | | **368 + 35 skipped, 0 failed at `8a7be293`**; 366/35/2 at `8c666489`, the 2 pass at `145f0294` | |
+| Release build (`Reactor.Maui.slnx`, split restore and build) | 0 warnings | 0 warnings, 0 errors at `8a7be293` (and `8c666489`) | |
+| Shipping gate | pass | 14 of 14 legs, 0 IL warnings on `8a7be293`'s packages (and `145f0294`'s; the iPhone's C# legs with keyboard events) | see below |
+
+On the UpdateOne fix (`8a7be293`): the Mac's one failure, `Animation_ThemeMidTween [direct]` (4d's fixture), read the
+themed opacity at 0.5 with 55 mid-way frames, 100 ms after the tween's nominal end, while four suites ran at once; three
+isolated runs passed (59–60 frames, end 0.4). The iPhone's first run hung when the app was backgrounded as its
+WebDriverAgent started (the simulator on its home screen); the rerun alone was clean.
 
 On the merged tree before the review (`486d72db`): Mac 353/50/0, iPhone 365/38/0, iPad 373/26/0 (acceptance 4/1/0),
 Android 368/35/0, and all 14 shipping legs passed. The iPhone's `8c666489` run failed five drag fixtures: its first drag
@@ -97,6 +102,23 @@ device (the release-time check sees a same-pass re-mount first) and is killed he
     tolerance. Every allocation metric is +0.0% on both platforms in every run.
   - Android's first run against `997d8369` lost one launch to another agent's `am force-stop`. It was the X arm of
     warm-up quadruplet 0, which `paired.py` relaunched and never counts.
+- **4f-1's UpdateOne cost, found and fixed (spec 907 §3.8.2 item 18).** After PR #28's review, Android's paired run
+  passed under rule 1, but UpdateOne render read positive in both runs (direct +12.1% / +23.8%, controls +40.8% /
+  +67.9%). Not waived:
+  - **Bisected headless** (the device benchmark's 1,000-row tree, rotated, under `BENCH_EXCLUSIVE`): +7% per update
+    entered with OW1 (`de00beaa`), which kept each host's fresh natives list in `Node.Synced` until the next sync, so
+    every host's list was promoted at every collection; +32 B per render entered with OW7 (`90f58966`), a closure over
+    a pattern variable of `ReleaseRemoved`'s outer scope, allocated on every pass.
+  - **Fixed in `8a7be293`:** the kept list is handed out again while the natives are unchanged (a scratch list gathers
+    them), and the closure moved to its own method. Headless: the update loop is back at `861ebb59`'s time (controls
+    0.587 against 0.580 ms, direct 0.609 against 0.617), with **19.5% fewer bytes per UpdateOne render than 4e-2**.
+  - **Confirmed on Android** with a focused UpdateOne leg (new: `paired.py --scenarios`, 15 quadruplets, an injection
+    sized for UpdateOne) under `BENCH_EXCLUSIVE`: **the gate passes outright**, render −10.6% (controls) and +3.2%
+    (direct, T 67%), allocations −17.9%, the baseline control clean, the injection adequate on every render and
+    allocation metric.
+  - **The full paired run on the fix**, same conditions: **the gate passes outright** on every metric. Allocations fall
+    wherever hosts update (UpdateAll −9.0% / −10.8%, UpdateOne −17.9%, Reverse direct −8.7%); Mount +0.3% / +0.7% is
+    OW1's mount records, within the 3% tolerance.
 - **The interop bench** (spec 907 premise 7; 3 runs of 25 iterations per platform; both sides perform the same
   verified, changing writes):
   - 200 `XamlHost` rows against Reactor's `Label` rows: mount 0.88–1.12 and update-all 0.82–1.19 against a 1.25 bound,
@@ -105,6 +127,10 @@ device (the release-time check sees a same-pass re-mount first) and is killed he
     (1.116) and the Mac (1.165), which didn't repeat; the bytes are equal;
   - `UseService` in 200 components: 0 bytes in the hook per render after the first, on every platform. A known 24-byte
     allocation read the same way is the positive control.
+  - **v2 on `8a7be293`** (10 mounts per host sample, only verified samples count, an error line on any failed premise;
+    each run under `BENCH_EXCLUSIVE`): **all 9 runs pass every bound** (rows 0.81–1.21 against 1.25, hosts 0.81–1.07
+    against 1.10, hook 0 B with the 24 B control), 0 verification failures, 0 error lines. Android's rows update-all
+    reads 1.13–1.21 in all three runs: inside the bound, with fewer bytes on the `XamlHost` side; a margin to watch.
 
 ## Shipping gate
 
@@ -174,6 +200,7 @@ Every mutant below was run in a copy of the tree and killed (spec 907 §3.8.3).
 | README: OnMount/OnUnmount force Controls; `ReactorPage.Unmount()` advice | both notes added or narrowed | — |
 | Windows CI: `NeutralCoreBoundaryTests` | the core-born services types listed explicitly | the test's set logic on the built assemblies: equal; with `RenderContext`'s forward dropped, unequal |
 | Windows CI: docs REFGEN_004 and drift | a services category and type group; reference pages and `nav.json` regenerated | `ReferenceNavTests` input matches the generator's nav |
+| After the review: Android UpdateOne render positive in both paired runs (direct +12.1/+23.8%), and +32 B per render | bisected headless: OW1's kept per-sync list promoted at every collection (+7%), OW7's closure allocated every pass; the kept list is handed out again while unchanged, the closure in its own method (`8a7be293`) | `SyncedListReuseTests` (both mutants killed); focused UpdateOne paired leg on Android passes outright, allocations −17.9% |
 
 Not done (low, optional): a shared `Node.PlacesNative` helper, `UseService` over `UseMemo`, and a warning for an instance
 form given a new instance every render.
@@ -223,6 +250,12 @@ The full list, with the reasons, is spec 907 §3.8.2 items 1–16.
 
 - **The iPhone shipping consumer's menu-bar dispatch** needs hardware-keyboard events for UIKit to build a main menu;
   without them the check skips with that reason and the iPad's device fixture covers the dispatch (above).
+- **`Animation_ThemeMidTween` (4d's fixture)** reads the end value 100 ms after a 600 ms tween's nominal end; under
+  four parallel suites the tween ran late once on the Mac. Follow-up: wait for the tween's completion.
+- **Android's interop rows update-all** read 1.13–1.21 in all three v2 runs against a 1.25 bound: a margin to watch.
+- **Benchmarks need a quiet machine.** Since `8a7be293`'s confirmation, every paired run and microbench here holds
+  `~/.cache/devruns/BENCH_EXCLUSIVE` (the orchestrator's coordination rule), and every local build, device run and
+  shipping leg waits for another agent's hold.
 
 - **4f-2** (behaviors, web views, alerts) and **4f-3** (the wrapper generator), as spec 907 §4–§5 define them.
 - **4g**: the Windows-side runs (`tests/Reactor.Tests`, selftests, `Reactor.slnx` Release, SV7's WinUI compile and the
