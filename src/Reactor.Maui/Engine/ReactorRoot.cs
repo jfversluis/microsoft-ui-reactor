@@ -1000,10 +1000,11 @@ public sealed partial class ReactorRoot
         TeardownTweens(node);
 
         node.HookContext?.RunCleanupsIsolated(errors.Add);
+        // A wait for the native's load goes with the node whether or not it is still enrolled (PR #29 R2).
+        node.Root.TopRoot.CancelThemeAtLoad(node);
         if (node.ThemeEnrolled)
         {
             node.Root.TopRoot._themed.Remove(node);
-            node.Root.TopRoot.CancelThemeAtLoad(node);
             node.ThemeEnrolled = false;
         }
         if (node.Kind == NodeKind.Host)
@@ -1439,7 +1440,12 @@ public sealed partial class ReactorRoot
     {
         if (themed == node.ThemeEnrolled) return;
         if (themed) node.Root.TopRoot._themed.Add(node);
-        else node.Root.TopRoot._themed.Remove(node);
+        else
+        {
+            node.Root.TopRoot._themed.Remove(node);
+            // No longer themed: a patch waiting for the native's load has nothing to apply (PR #29 R2).
+            node.Root.TopRoot.CancelThemeAtLoad(node);
+        }
         node.ThemeEnrolled = themed;
     }
 
@@ -2039,7 +2045,8 @@ public sealed partial class ReactorRoot
             if (node.Unmounted || node.Exiting || node.Native is not { } native || node.ThemeGeneration >= target.Generation) continue;
             // WTh1: a native in a panel outside the live tree, whose themed values can give or take MAUI's wrapper, takes its
             // patch when it loads (MAUI's Windows wrapper setup throws there). Every other patch stays in this pass's frame.
-            if (ThemesWrapper(node) && DetachedPanel.Port.Holds(native))
+            // The port's check first: off Windows it is a constant false, so the binding lookup isn't paid (PR #29 R5).
+            if (DetachedPanel.Port.Holds(native) && ThemesWrapper(node))
             {
                 DeferThemeToLoad(node, native);
                 continue;
@@ -2092,7 +2099,7 @@ public sealed partial class ReactorRoot
         }));
     }
 
-    /// <summary>Cancels a node's wait for its native's load (WTh1), at its unmount.</summary>
+    /// <summary>Cancels a node's wait for its native's load (WTh1), at its unmount or un-enrolment.</summary>
     private void CancelThemeAtLoad(Node node)
     {
         if (_themeAtLoad.Remove(node, out var waiting)) waiting.Wait.Dispose();

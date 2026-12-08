@@ -249,6 +249,12 @@ public class RadioIndicatorTests
             host.Render(RadioButton(Label("card"), false));
             Assert.False(host.View<MauiRadioButton>().IsSet(VisualElement.MinimumWidthRequestProperty));
 
+            // R6: text content (the native template) doesn't keep Reactor's 0 either.
+            host.Render(RadioButton(Label("card"), false) with { IsIndicatorVisible = false });
+            Assert.Equal(0, host.View<MauiRadioButton>().MinimumWidthRequest);
+            host.Render(RadioButton("text", false) with { IsIndicatorVisible = false });
+            Assert.False(host.View<MauiRadioButton>().IsSet(VisualElement.MinimumWidthRequestProperty));
+
             // The app's minimum stays the app's, with or without the indicator.
             host.Render((RadioButton(Label("card"), false) with { IsIndicatorVisible = false }).MinSize(width: 40));
             Assert.Equal(40, host.View<MauiRadioButton>().MinimumWidthRequest);

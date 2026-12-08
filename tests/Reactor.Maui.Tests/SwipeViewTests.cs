@@ -236,4 +236,41 @@ public class SwipeViewTests
             LookReports.Observer = null;
         }
     }
+
+    [Fact]
+    public void AContentItemShownAsText_FollowsItsColorAndIcon_ChangedAndCleared()
+    {
+        // PR #29 R4: the text fallback shows the item's color and icon, which the structure comparison ignored for a
+        // content item, so a change or a clear never reached the platform's item.
+        SwipeViewHandler.ShowsContentItems = false;
+        try
+        {
+            SwipeViewElement Swipe(Color? color, ImageSource? icon) => SwipeView(Label("row")) with
+            {
+                RightItems = [new SwipeItemData("Done", () => { }) { Content = Label("badge"), BackgroundColor = color, Icon = icon }],
+            };
+            var host = new TestHost(MauiHandlers.CreateRegistry()).Render(Swipe(Colors.Red, null));
+            SwipeItem Item() => Assert.IsType<SwipeItem>(host.View<MauiSwipeView>().RightItems[0]);
+            Assert.Equal(Colors.Red, Item().BackgroundColor);
+
+            host.Render(Swipe(Colors.Blue, "star.png"));
+            Assert.Equal(Colors.Blue, Item().BackgroundColor);
+            Assert.Equal("star.png", (Item().IconImageSource as FileImageSource)?.File);
+
+            host.Render(Swipe(null, null));
+            Assert.NotEqual(Colors.Blue, Item().BackgroundColor);
+            Assert.Null(Item().IconImageSource);
+
+            // Positive control: where content items show, their color and icon aren't shown, so nothing rebuilds.
+            SwipeViewHandler.ShowsContentItems = true;
+            var shown = new TestHost(MauiHandlers.CreateRegistry()).Render(Swipe(Colors.Red, null));
+            var view = shown.View<MauiSwipeView>().RightItems[0];
+            shown.Render(Swipe(Colors.Blue, null));
+            Assert.Same(view, shown.View<MauiSwipeView>().RightItems[0]);
+        }
+        finally
+        {
+            SwipeViewHandler.ResetContentItemsForTests();
+        }
+    }
 }

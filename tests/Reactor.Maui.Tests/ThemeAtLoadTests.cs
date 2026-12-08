@@ -93,6 +93,24 @@ public sealed class ThemeAtLoadTests : IDisposable
     }
 
     [Fact]
+    public void ANodeNoLongerThemed_CancelsItsWait_AndAnUnmountAfterLeavesNothing()
+    {
+        // R2: the wait was cancelled only at the unmount of an enrolled node; a node re-rendered without its theme
+        // binding (un-enrolled) and unmounted before its load kept the wait, and the node with it.
+        var (host, label) = Mount();
+        _source.Announce(AppTheme.Dark);
+        Assert.Equal(1, host.Root.ThemeWaitingForLoad);
+
+        host.Render(VStack(Label("themed").Background(Gradient), Label("plain")));
+        Assert.Same(label, ((IList<IView>)host.RootView!)[0]); // the same node and native, no longer themed
+        Assert.Equal(0, host.Root.ThemeWaitingForLoad);
+        Assert.True(_port.Waits.Single().Cancelled[0], "the platform's wait was cancelled");
+
+        host.Render(Tree(show: false));
+        Assert.Equal(0, host.Root.ThemeWaitingForLoad);
+    }
+
+    [Fact]
     public void AThemeChangeDuringTheLoadsPatch_IsAppliedWhenItsTransactionEnds()
     {
         // M17: the load's patch is a transaction; a change announced inside it (here by a handler of the patch's own

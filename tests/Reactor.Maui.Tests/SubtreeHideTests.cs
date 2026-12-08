@@ -94,6 +94,25 @@ public sealed class SubtreeHideTests
     }
 
     [Fact]
+    public void ADescendantClaimedThenHiddenAgain_IsRestoredToItsValueAtTheRehide_NotTheFirstHides()
+    {
+        // R3: the claim left the first entry (prior "control") in the record, the re-hide added a second for the same
+        // owner, and the lift restored the stale first one.
+        var (hide, root, child, _) = Tree();
+        child.Local = "control";
+        hide.Exclude(root);
+        Assert.True(child.Raw);
+
+        hide.Claim(child);
+        child.Local = "content"; // the child's own declaration
+        hide.Rehide(root);
+        Assert.True(child.Raw, "hidden again under the exclusion");
+
+        Assert.True(hide.Lift(root));
+        Assert.Equal("content", child.Local);
+    }
+
+    [Fact]
     public void Rehide_HidesDescendantsAddedLater_AndLiftRestoresThem()
     {
         var (hide, root, child, _) = Tree();

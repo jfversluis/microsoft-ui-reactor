@@ -273,8 +273,9 @@ internal sealed class SwipeViewHandler : ViewHandler<SwipeViewElement, ReactorSw
         for (var i = 0; i < a.Length; i++)
         {
             if ((a[i].Content is null) != (b[i].Content is null) || a[i].Text != b[i].Text) return false;
-            // A content item shows its content, not a color or an icon, so those don't rebuild it.
-            if (b[i].Content is null && (!Equals(a[i].BackgroundColor, b[i].BackgroundColor) || !Props.SameImage(a[i].Icon, b[i].Icon)))
+            // A content item shows its content, not a color or an icon, so those don't rebuild it, except where the
+            // platform shows it as a text item, with its icon and color (PR #29 R4).
+            if ((b[i].Content is null || !ShowsContentItems) && (!Equals(a[i].BackgroundColor, b[i].BackgroundColor) || !Props.SameImage(a[i].Icon, b[i].Icon)))
                 return false;
         }
         return true;

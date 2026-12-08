@@ -27,7 +27,8 @@ internal interface ISubtreeHost<TNode> where TNode : class
 /// with their prior local values; descendants added later are hidden at the next <see cref="Rehide"/>. Lifting restores
 /// only what is still this record's: a descendant whose own declaration has claimed its value since (<see cref="Claim"/>)
 /// keeps it, and a descendant under another root that is still excluded (inside or around) passes to that root's record
-/// (PR #29 M1).
+/// (PR #29 M1). Each hide is its own acquisition, held by object: a node hidden again after a claim has a new entry with
+/// the value it had then, and only the node's current acquisition is ever restored (PR #29 R3).
 /// </summary>
 internal sealed class SubtreeHide<TNode>(ISubtreeHost<TNode> host) where TNode : class
 {
@@ -36,11 +37,19 @@ internal sealed class SubtreeHide<TNode>(ISubtreeHost<TNode> host) where TNode :
 
     private sealed class Record
     {
-        public readonly List<(WeakReference<TNode> Node, object Prior)> Hidden = [];
+        public readonly List<Acquisition> Hidden = [];
+    }
+
+    /// <summary>One hide of one node: the record that owns it and the value the node had before it.</summary>
+    private sealed class Acquisition(WeakReference<TNode> node, object prior, Record owner)
+    {
+        public readonly WeakReference<TNode> Node = node;
+        public readonly object Prior = prior;
+        public readonly Record Owner = owner;
     }
 
     private readonly ConditionalWeakTable<TNode, Record> _excluded = new();
-    private readonly ConditionalWeakTable<TNode, Record> _hiddenBy = new();
+    private readonly ConditionalWeakTable<TNode, Acquisition> _hiddenBy = new();
 
     public bool IsExcluded(TNode root) => _excluded.TryGetValue(root, out _);
 
@@ -69,19 +78,21 @@ internal sealed class SubtreeHide<TNode>(ISubtreeHost<TNode> host) where TNode :
     {
         if (!_excluded.TryGetValue(root, out var record)) return false;
         _excluded.Remove(root);
-        foreach (var (weak, prior) in record.Hidden)
+        foreach (var acquisition in record.Hidden)
         {
-            if (!weak.TryGetTarget(out var node) || !_hiddenBy.TryGetValue(node, out var owner) || !ReferenceEquals(owner, record)) continue;
+            // Only the node's current acquisition: an earlier one, claimed and since replaced by a re-hide, is stale.
+            if (!acquisition.Node.TryGetTarget(out var node) || !_hiddenBy.TryGetValue(node, out var current) || !ReferenceEquals(current, acquisition)) continue;
             _hiddenBy.Remove(node);
             // Still Reactor's hide only: a local write since (not through Claim) is kept too.
             if (!host.IsHidden(node)) continue;
             if (StillExcluded(node) is { } inner)
             {
-                inner.Hidden.Add((weak, prior));
-                _hiddenBy.AddOrUpdate(node, inner);
+                var moved = new Acquisition(acquisition.Node, acquisition.Prior, inner);
+                inner.Hidden.Add(moved);
+                _hiddenBy.AddOrUpdate(node, moved);
                 continue;
             }
-            host.Restore(node, prior);
+            host.Restore(node, acquisition.Prior);
         }
         return true;
     }
@@ -110,8 +121,9 @@ internal sealed class SubtreeHide<TNode>(ISubtreeHost<TNode> host) where TNode :
             var node = pending.Pop();
             if (!host.IsHidden(node))
             {
-                record.Hidden.Add((new WeakReference<TNode>(node), host.Local(node)));
-                _hiddenBy.AddOrUpdate(node, record);
+                var acquisition = new Acquisition(new WeakReference<TNode>(node), host.Local(node), record);
+                record.Hidden.Add(acquisition);
+                _hiddenBy.AddOrUpdate(node, acquisition);
                 host.Hide(node);
             }
             foreach (var child in host.Children(node)) pending.Push(child);

@@ -81,12 +81,12 @@ internal sealed class RadioButtonHandler : ViewHandler<RadioButtonElement, React
     // modifiers, which would otherwise clear it when a description modifier is removed.
     protected override void AfterModifiers(HandlerContext<RadioButtonElement> context, ReactorRadioButton view, RadioButtonElement element)
     {
-        if (element.ContentElement is null) return;
         // Spec 908 WRB1: WinUI's RadioButton style has a MinWidth of 120, so a content-only radio button would be wider
         // than its content (spec 904's contract). MAUI maps MinimumWidthRequest to the native MinWidth; Reactor writes 0
         // for the template it owns unless the app declared a minimum (a cleared declaration brings Reactor's 0 back).
-        // Reactor's own 0 is withdrawn when the indicator returns (PR #29 L4), and never an app's value.
-        if (!element.IsIndicatorVisible && StyleHasMinimumWidth)
+        // Reactor's own 0 is withdrawn when the indicator returns or the content becomes text (PR #29 L4, R6), and never
+        // an app's value.
+        if (element.ContentElement is not null && !element.IsIndicatorVisible && StyleHasMinimumWidth)
         {
             if (!view.IsSet(VisualElement.MinimumWidthRequestProperty))
             {
@@ -103,6 +103,7 @@ internal sealed class RadioButtonHandler : ViewHandler<RadioButtonElement, React
             view.OwnsZeroMinimum = false;
             if (element.Modifiers?.MinWidth is null) view.ClearValue(VisualElement.MinimumWidthRequestProperty);
         }
+        if (element.ContentElement is null) return;
         var effective = element.Modifiers?.SemanticDescription ?? (string.IsNullOrEmpty(element.Content) ? null : element.Content);
         if (SemanticProperties.GetDescription(view) != effective) SemanticProperties.SetDescription(view, effective);
     }
