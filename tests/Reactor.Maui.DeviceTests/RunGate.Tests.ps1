@@ -82,10 +82,10 @@ if ($IsWindows -or $PSVersionTable.PSEdition -eq 'Desktop') {
         $plain = (New-Item -ItemType Directory -Force (Join-Path $base 'plain')).FullName
         ExpectPrivate 'a folder that inherits its parent''s ACL is not' $plain $null $false 'inherits'
         $granted = New-PrivateDirectory (Join-Path $base 'granted')
-        $acl = (Get-Item $granted).GetAccessControl()
+        $acl = Get-Acl -LiteralPath $granted
         $users = [Security.Principal.SecurityIdentifier]::new([Security.Principal.WellKnownSidType]::BuiltinUsersSid, $null)
         $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($users, 'Modify', 'ContainerInherit, ObjectInherit', 'None', 'Allow'))
-        (Get-Item $granted).SetAccessControl($acl)
+        Set-Acl -LiteralPath $granted -AclObject $acl
         ExpectPrivate 'an older grant to another account makes it not private' $granted $null $false 'grants'
         $me = [Security.Principal.WindowsIdentity]::GetCurrent().Name
         $drop = New-PrivateDirectory (Join-Path $base 'drop') -Writer $me

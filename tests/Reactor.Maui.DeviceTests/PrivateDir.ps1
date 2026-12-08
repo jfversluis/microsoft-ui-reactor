@@ -33,7 +33,8 @@ function New-RestrictedAcl([string]$Writer) {
 function New-PrivateDirectory([string]$Path, [string]$Writer) {
     if (Test-Path -LiteralPath $Path) { Remove-Item -LiteralPath $Path -Recurse -Force }
     $dir = New-Item -ItemType Directory -Path $Path -Force
-    $dir.SetAccessControl((New-RestrictedAcl $Writer))
+    # Set-Acl, not DirectoryInfo.SetAccessControl: on .NET that is an extension method PowerShell doesn't see.
+    Set-Acl -LiteralPath $dir.FullName -AclObject (New-RestrictedAcl $Writer)
     if (-not (Test-PrivateDirectory $Path -Writer $Writer)) { throw "The folder $Path didn't take its restricted ACL." }
     $dir.FullName
 }
@@ -46,7 +47,7 @@ function Test-PrivateDirectory([string]$Path, [string]$Writer, [ref]$Why) {
     if (-not $item -or -not $item.PSIsContainer) { $reason = 'not a folder' }
     elseif ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { $reason = 'a link' }
     else {
-        $acl = $item.GetAccessControl()
+        $acl = Get-Acl -LiteralPath $item.FullName
         $owner = $acl.GetOwner([Security.Principal.SecurityIdentifier])
         $writerSid = if ($Writer) { [Security.Principal.NTAccount]::new($Writer).Translate([Security.Principal.SecurityIdentifier]) } else { $null }
         if (-not $acl.AreAccessRulesProtected) { $reason = 'inherits its parent''s ACL' }
