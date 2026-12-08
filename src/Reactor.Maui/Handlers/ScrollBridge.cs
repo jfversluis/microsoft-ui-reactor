@@ -274,7 +274,11 @@ internal sealed class ScrollBridge
             return 1 / metrics.Density;
 #elif IOS || MACCATALYST
         if (scrollView.Handler?.PlatformView is global::UIKit.UIView view)
-            return 1 / (view.Window?.Screen ?? global::UIKit.UIScreen.MainScreen).Scale;
+        {
+            // The view's own scale (its trait collection), not UIScreen.MainScreen, which the iOS 26 SDK obsoletes (CA1422).
+            var scale = view.Window?.Screen?.Scale ?? view.TraitCollection.DisplayScale;
+            return scale > 0 ? 1 / scale : 1;
+        }
 #endif
         return 1;
     }
