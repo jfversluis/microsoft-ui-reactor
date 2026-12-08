@@ -373,14 +373,25 @@ public static partial class Fixtures
                 var subject = c.TryFind<IView>(v => v.AutomationId == "anim-subject");
                 var model = subject is null ? double.NaN : AnimPlatform.Read(subject, AnimChannel.Opacity, presented: false);
                 await Task.Delay(800);
-                var frames = s0.Frames.Where(f => f.WallMs >= at && !double.IsNaN(f.Values[0])).Select(f => f.Values[0]).ToList();
+                var sampled = s0.Frames.Where(f => f.WallMs >= at && !double.IsNaN(f.Values[0])).ToList();
+                var frames = sampled.Select(f => f.Values[0]).ToList();
                 var flashes = frames.TakeWhile(v => v < 0.999).Count() == 0 && frames.Count > 0 ? 1 : 0;
                 var rising = frames.Count(v => v > 0.05 && v < 0.95);
+                // The mid-way count's positive control: the sampler saw the tween's span. A stall of the UI thread as long as
+                // most of the tween (once on the Windows runner: 18 frames in 800 ms, 0 then 1) leaves a real tween no frame
+                // between start and rest, as MAUI's ticker doesn't catch up (C2); there the count can't tell a tween from a
+                // jump, and the start frame (a) is the evidence: a jump shows the rest value first.
+                var toRest = sampled.FindIndex(f => f.Values[0] >= 0.95);
+                var stallMs = 0.0;
+                for (var i = 1; i <= (toRest < 0 ? sampled.Count - 1 : toRest); i++) stallMs = Math.Max(stallMs, sampled[i].WallMs - sampled[i - 1].WallMs);
+                var observable = stallMs < 300;
+                if (!observable) log.Add($"enter at the {mode}: a {stallMs:0} ms stall before rest: the mid-way count isn't observable, the start frame is the evidence");
                 subject ??= c.ById<IView>("anim-subject");
                 log.Add($"enter at the {mode}: model at the end of the turn {model:0.###}; frames {frames.Count}, first {string.Join(" ", frames.Take(4).Select(v => v.ToString("0.##")))}, mid-way frames {rising}; end {AnimPlatform.Read(subject, AnimChannel.Opacity):0.##} scale {AnimPlatform.Read(subject, AnimChannel.Scale):0.##}");
                 Check(flashes == 0, $"enter at the {mode} (a): the first presented frame shows the rest value (a flash)");
                 Check(double.IsNaN(model) || model < 0.05, $"enter at the {mode} (b): the model holds {model:0.##} at the end of the turn, not the start state 0");
-                Check(rising >= 5, $"enter at the {mode}: only {rising} frames between start and rest");
+                Check(!observable || rising >= 5, $"enter at the {mode}: only {rising} frames between start and rest");
+                Check(observable || frames.Count > 0 && frames[0] < 0.05, $"enter at the {mode}: after a stall, the first presented frame is {(frames.Count > 0 ? frames[0] : double.NaN):0.##}, not the start 0");
                 Close(1, AnimPlatform.Read(subject, AnimChannel.Opacity), $"enter at the {mode}: ends at rest", 0.01);
                 Close(1, AnimPlatform.Read(subject, AnimChannel.Scale), $"enter at the {mode}: ends at rest scale", 0.01);
                 c.Unmount();
