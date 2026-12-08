@@ -1,0 +1,119 @@
+# Temporary attribution run (not for merge): the fork stack's cost on current upstream, and upstream's own drift.
+name: Perf attribution (sync 1)
+on:
+  push:
+    branches: ['perf/attrib-*']
+permissions:
+  contents: read
+jobs:
+  perf:
+    name: ${{ matrix.name }}
+    runs-on: windows-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: 'stack-a upstream 7d7284f9 vs sync1 77c4575c', base: '7d7284f94e64b50d72ba2beec9430415e13c949c', head: '77c4575c16953cee7b4cb30f2d1994c3fd8c772f' }
+          - { name: 'stack-b upstream 7d7284f9 vs sync1 77c4575c', base: '7d7284f94e64b50d72ba2beec9430415e13c949c', head: '77c4575c16953cee7b4cb30f2d1994c3fd8c772f' }
+          - { name: 'upstream 14172dc vs 7d7284f9', base: '14172dce0af5887c13493a0e345d76e09241cd33', head: '7d7284f94e64b50d72ba2beec9430415e13c949c' }
+    env:
+      RUST_REF: ef02ee6f600e75540653c505b8dbb6821e82c694
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Baseline checkout + head worktree
+        id: resolve
+        shell: pwsh
+        env:
+          BASE: ${{ matrix.base }}
+          HEAD_REF: ${{ matrix.head }}
+        run: |
+          git checkout -q --detach $env:BASE
+          $tree = Join-Path $env:RUNNER_TEMP 'pr-tree'
+          git worktree add --force --detach $tree $env:HEAD_REF 2>&1 | Out-Host
+          "pr_tree=$tree"  | Out-File $env:GITHUB_OUTPUT -Append
+      - name: Setup .NET
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: |
+            10.0.x
+            11.0.x
+      # Clone the pinned windows-rs and flip its perf harness to self-contained so
+      # the Rust column needs no machine-wide WinAppSDK runtime (mirrors the C#
+      # self-contained trick). Best-effort: on any failure the rust_repo output is
+      # empty and the Rust column reads n/a — the C# comparison is unaffected.
+      - name: Prepare Rust harness (windows-rs port)
+        id: rust
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          $dir = Join-Path $env:RUNNER_TEMP 'windows-rs'
+          if (Test-Path $dir) { Remove-Item $dir -Recurse -Force }
+          New-Item -ItemType Directory -Path $dir | Out-Null
+          git -C $dir init -q
+          git -C $dir remote add origin https://github.com/microsoft/windows-rs
+          git -C $dir fetch --depth 1 origin $env:RUST_REF 2>&1 | Out-Host
+          git -C $dir checkout -q FETCH_HEAD
+          $buildRs = Join-Path $dir 'crates/tests/libs/reactor_perf/build.rs'
+          if (-not (Test-Path $buildRs)) { throw "reactor_perf/build.rs missing in windows-rs@$env:RUST_REF" }
+          # as_self_contained() is the upstream-supported, benchmark-neutral setup
+          # used by the windows-rs reactor samples (see docs/crates/windows-reactor-setup.md).
+          Set-Content -LiteralPath $buildRs -Value 'fn main() { windows_reactor_setup::as_self_contained(); }' -Encoding UTF8
+          # The harness main() unconditionally calls bootstrap() (MddBootstrapInitialize2)
+          # to locate a *machine-wide* WinAppSDK runtime. as_self_contained() never stages
+          # the framework-dependent bootstrapper, so on the runtime-less runner the exe
+          # carries an unsatisfiable load-time import -> 0xC0000135 (DLL-not-found), exits
+          # instantly with 0-byte output, and the watchdog reports n/a. (Even if the
+          # bootstrap DLL were staged, MddBootstrapInitialize2 fail-fasts headless with no
+          # machine-wide package -> 0xC0000602.) Self-contained apps don't need it: the
+          # embedded reg-free manifest activates the runtime app-local. Neutralize the one
+          # call so the self-contained harness launches. Benchmark-neutral (it only changes
+          # runtime discovery, not the measured StockGrid workload) and best-effort: warn,
+          # don't fail, if upstream ever drops the line.
+          $mainRs = Join-Path $dir 'crates/tests/libs/reactor_perf/src/main.rs'
+          if (Test-Path $mainRs) {
+            $src = Get-Content -LiteralPath $mainRs -Raw
+            $patched = [regex]::Replace($src, '(?m)^(?<indent>[ \t]*)bootstrap\(\)\?;', '${indent}// bootstrap()?; // perf CI self-contained: reg-free manifest provides the runtime app-local; the framework-dependent bootstrapper is not staged and would fail with no machine-wide WinAppSDK runtime')
+            if ($patched -ne $src) {
+              Set-Content -LiteralPath $mainRs -Value $patched -Encoding UTF8 -NoNewline
+              Write-Host "Patched main.rs: neutralized bootstrap() for the self-contained run"
+            } else {
+              Write-Warning "main.rs: bootstrap() call not found (upstream may have changed) - Rust column may read n/a"
+            }
+          } else {
+            Write-Warning "reactor_perf/src/main.rs missing in windows-rs@$env:RUST_REF - Rust column may read n/a"
+          }
+          "rust_repo=$dir" | Out-File $env:GITHUB_OUTPUT -Append
+          Write-Host "Rust harness ready at $dir"
+
+      - name: Cache Rust build
+        if: steps.rust.outcome == 'success'
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: ${{ runner.temp }}/windows-rs
+
+      - name: Run perf benchmark
+        shell: pwsh
+        env:
+          PR_TREE: ${{ steps.resolve.outputs.pr_tree }}
+          HEAD_SHA: ${{ matrix.head }}
+          BASE_SHA: ${{ matrix.base }}
+          RUST_REPO: ${{ steps.rust.outputs.rust_repo }}
+          OUT_DIR: ${{ github.workspace }}/perf-out
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          ./tests/stress_perf/ci/Run-PerfBenchmark.ps1 `
+            -Root $env:PR_TREE -BaselineRoot $env:GITHUB_WORKSPACE `
+            -Percent 50 -Duration 10 -Reps 12 -Warmup 2 -PinAffinity `
+            -RustRepo "$env:RUST_REPO" -DefenderExclude `
+            -HeadSha $env:HEAD_SHA -BaseSha $env:BASE_SHA `
+            -RunUrl $env:RUN_URL -OutDir $env:OUT_DIR
+          if (Test-Path "$env:OUT_DIR/comment.md") { Get-Content "$env:OUT_DIR/comment.md" | Out-File $env:GITHUB_STEP_SUMMARY -Append }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: perf-${{ strategy.job-index }}
+          path: perf-out
