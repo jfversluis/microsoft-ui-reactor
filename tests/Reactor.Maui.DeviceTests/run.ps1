@@ -66,88 +66,15 @@ if ($InUserSession) {
     $Gate = [bool]$forwarded.Gate; $SkipInventory = $forwarded.SkipInventory; $ReportName = $forwarded.ReportName; $AppLocale = $forwarded.AppLocale
 }
 
-<#
-Everything SYSTEM does (PR #29 R1): register and start the user's task, wait on the Task Scheduler, stop the task and its
-process tree on a timeout, unregister the task, and read the report. SYSTEM creates and writes no file, folder or ACL;
-RunGate.Tests asserts that statically over this function's body. -DryRun only lists the steps.
-#>
-function Invoke-SystemMode([switch]$DryRun) {
-    $taskName = 'ReactorMauiDeviceTests'
-    $limit = $TimeoutSeconds + 1800
-    if ($DryRun) {
-        return @(
-            "find the logged-on user (explorer.exe's owner)",
-            "register the task $taskName as that user (Limited), running this script with -InUserSession",
-            'start the task',
-            'wait on the Task Scheduler (state, LastRunTime, LastTaskResult)',
-            "on a timeout ($limit s): read the running instance's process from the Task Scheduler, stop the task, end that process tree (the user's session, started after the launch)",
-            'unregister the task',
-            "read $(Join-Path $out "$ReportName.tap") for the operator",
-            "exit with the task's result")
-    }
-    $owner = Get-Process explorer -IncludeUserName -ErrorAction SilentlyContinue | Select-Object -First 1
-    if (-not $owner) { Write-Error 'No user is logged on (no explorer.exe): a WinUI window has no desktop to run in. Sign in once (RDP) and run again.' -ErrorAction Continue; return 2 }
-    $forward = [ordered]@{ Filter = $Filter; TimeoutSeconds = $TimeoutSeconds; NoBuild = [bool]$NoBuild; Configuration = $Configuration; MaxCrashes = $MaxCrashes
+# SYSTEM mode (PR #29 R1, S1-S3): SystemMode.ps1.
+. (Join-Path $here 'SystemMode.ps1')
+$systemArgs = @{
+    Forward = [ordered]@{ Filter = $Filter; TimeoutSeconds = $TimeoutSeconds; NoBuild = [bool]$NoBuild; Configuration = $Configuration; MaxCrashes = $MaxCrashes
         StallSeconds = $StallSeconds; Gate = [bool]$Gate; SkipInventory = $SkipInventory; ReportName = $ReportName; AppLocale = $AppLocale }
-    $encoded = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes(($forward | ConvertTo-Json -Compress)))
-    # The same PowerShell as this one, so the user's run is the run a user would start.
-    $engine = (Get-Process -Id $PID).Path
-    Unregister-ScheduledTask -TaskName $taskName -Confirm:$false -ErrorAction SilentlyContinue
-    $action = New-ScheduledTaskAction -Execute $engine -Argument "-NoProfile -ExecutionPolicy Bypass -File `"$PSCommandPath`" -InUserSession $encoded" -WorkingDirectory $root
-    $principal = New-ScheduledTaskPrincipal -UserId $owner.UserName -LogonType Interactive -RunLevel Limited
-    $settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -Seconds $limit) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -MultipleInstances IgnoreNew
-    $null = Register-ScheduledTask -TaskName $taskName -Action $action -Principal $principal -Settings $settings -Force
-    $result = $null
-    try {
-        $launched = Get-Date
-        Start-ScheduledTask -TaskName $taskName
-        $deadline = $launched.AddSeconds($limit + 60)
-        $startBy = $launched.AddSeconds(120)
-        while ($true) {
-            Start-Sleep -Seconds 5
-            $task = Get-ScheduledTask -TaskName $taskName
-            $info = Get-ScheduledTaskInfo -TaskName $taskName
-            $ran = $info.LastRunTime -ge $launched.AddSeconds(-2)
-            if ($task.State -ne 'Running' -and $ran) { $result = [int]$info.LastTaskResult; break }
-            if ($task.State -ne 'Running' -and -not $ran -and (Get-Date) -gt $startBy) { Write-Error "The user's task never started." -ErrorAction Continue; break }
-            if ((Get-Date) -gt $deadline) {
-                Write-Error "The user's run didn't finish within $limit s: stopping it." -ErrorAction Continue
-                # The running instance's process as the Task Scheduler knows it, and its descendants, each in the user's
-                # session and started after the launch; collected before the stop, which ends only the root.
-                $service = New-Object -ComObject Schedule.Service
-                $service.Connect()
-                $roots = @($service.GetFolder('\').GetTask($taskName).GetInstances(0) | ForEach-Object { [int]$_.EnginePID })
-                $all = @(Get-CimInstance Win32_Process)
-                $tree = [Collections.Generic.List[int]]::new()
-                $pending = [Collections.Generic.Queue[int]]::new()
-                foreach ($rootId in $roots) { $pending.Enqueue($rootId) }
-                while ($pending.Count -gt 0) {
-                    $id = $pending.Dequeue()
-                    $process = $all | Where-Object { $_.ProcessId -eq $id } | Select-Object -First 1
-                    if (-not $process -or $process.SessionId -ne $owner.SessionId -or $process.CreationDate -lt $launched -or $tree.Contains($id)) { continue }
-                    $tree.Add($id)
-                    foreach ($child in @($all | Where-Object { $_.ParentProcessId -eq $id })) { $pending.Enqueue([int]$child.ProcessId) }
-                }
-                Stop-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
-                foreach ($id in $tree) { Stop-Process -Id $id -Force -ErrorAction SilentlyContinue }
-                $result = 'timeout'
-                break
-            }
-        }
-    }
-    finally {
-        Unregister-ScheduledTask -TaskName $taskName -Confirm:$false -ErrorAction SilentlyContinue
-    }
-    # The report the user's run wrote, shown to the operator: read only.
-    $report = Join-Path $out "$ReportName.tap"
-    if (Test-Path -LiteralPath $report) { Get-Content -LiteralPath $report }
-    "# run.ps1 (SYSTEM): the user's run ended with $(if ($null -eq $result) { 'no result' } else { $result })"
-    if ($result -is [int]) { return $result }
-    return 1
+    Script = $PSCommandPath; Root = $root; Report = (Join-Path $out "$ReportName.tap"); LimitSeconds = $TimeoutSeconds + 1800
 }
-
-if ($SystemDryRun) { Invoke-SystemMode -DryRun; exit 0 }
-if (-not $LaunchOnly -and -not $InUserSession -and (Get-Process -Id $PID).SessionId -eq 0) { exit (Invoke-SystemMode) }
+if ($SystemDryRun) { exit (Invoke-SystemMode @systemArgs -DryRun) }
+if (-not $LaunchOnly -and -not $InUserSession -and (Get-Process -Id $PID).SessionId -eq 0) { exit (Invoke-SystemMode @systemArgs) }
 
 function Find-App {
     Get-ChildItem (Join-Path $here "bin\$Configuration\$tfm") -Recurse -Filter 'Reactor.Maui.DeviceTests.exe' -ErrorAction SilentlyContinue |

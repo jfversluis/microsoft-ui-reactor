@@ -65,15 +65,16 @@ ExpectMode 'an unknown event is a gate' 'merge_group' 'selected' '' $true
 $prFilter = (Get-RunMode -EventName 'pull_request' -Suite 'selected' -GateInput '' -FilterInput 'Counter').Filter
 if ($prFilter -eq '') { 'ok - an automatic run ignores a filter (the whole default suite)' } else { $failures++; "not ok - an automatic run's filter is '$prFilter'" }
 
-# PR #29 R1: SYSTEM mode touches no path the user can write. Statically, over run.ps1's Invoke-SystemMode: only the
-# commands below (the Task Scheduler, process lookups and the timeout's stop, reads), no redirection, no file-writing
-# .NET call, New-Object only for the Task Scheduler. The checker's positive control: a body that writes is caught.
-$allowedCommands = @('Get-Process', 'Write-Error', 'ConvertTo-Json', 'Unregister-ScheduledTask', 'New-ScheduledTaskAction', 'New-ScheduledTaskPrincipal',
+# PR #29 R1, S2: SYSTEM mode touches no path the user can write, and reads none. Statically, over SystemMode.ps1's
+# Invoke-SystemMode: only the commands below (the Task Scheduler, process lookups, the timeout's stop, host output), no
+# redirection to a file, no file-writing .NET call, New-Object only for the Task Scheduler. The checker's positive
+# control: a body that writes or reads is caught.
+$allowedCommands = @('Get-Process', 'Write-Host', 'ConvertTo-Json', 'Unregister-ScheduledTask', 'New-ScheduledTaskAction', 'New-ScheduledTaskPrincipal',
     'New-ScheduledTaskSettingsSet', 'New-TimeSpan', 'Register-ScheduledTask', 'Get-Date', 'Start-ScheduledTask', 'Start-Sleep', 'Get-ScheduledTask',
     'Get-ScheduledTaskInfo', 'New-Object', 'ForEach-Object', 'Get-CimInstance', 'Where-Object', 'Select-Object', 'Stop-ScheduledTask', 'Stop-Process',
-    'Join-Path', 'Test-Path', 'Get-Content')
+    'ConvertFrom-TaskResult', 'Format-TaskResult')
 $deniedMembers = @('WriteAllText', 'WriteAllLines', 'WriteAllBytes', 'AppendAllText', 'AppendAllLines', 'Create', 'CreateDirectory', 'CreateText', 'Delete',
-    'Copy', 'Move', 'Replace', 'SetAccessControl', 'Open', 'OpenWrite', 'Start')
+    'Copy', 'Move', 'Replace', 'SetAccessControl', 'Open', 'OpenRead', 'OpenWrite', 'OpenText', 'ReadAllText', 'ReadAllLines', 'ReadAllBytes', 'Start')
 function Get-SystemWrites([System.Management.Automation.Language.Ast]$Body) {
     $found = [Collections.Generic.List[string]]::new()
     foreach ($command in $Body.FindAll({ param($a) $a -is [System.Management.Automation.Language.CommandAst] }, $true)) {
@@ -87,26 +88,83 @@ function Get-SystemWrites([System.Management.Automation.Language.Ast]$Body) {
     }
     , $found
 }
-$runAst = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot 'run.ps1'), [ref]$null, [ref]$null)
-$systemMode = $runAst.Find({ param($a) $a -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $a.Name -eq 'Invoke-SystemMode' }, $true)
-if (-not $systemMode) { $failures++; 'not ok - run.ps1 has no Invoke-SystemMode' }
+$modeAst = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot 'SystemMode.ps1'), [ref]$null, [ref]$null)
+$systemMode = $modeAst.Find({ param($a) $a -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $a.Name -eq 'Invoke-SystemMode' }, $true)
+if (-not $systemMode) { $failures++; 'not ok - SystemMode.ps1 has no Invoke-SystemMode' }
 else {
     $writes = Get-SystemWrites $systemMode.Body
-    if ($writes.Count -eq 0) { 'ok - SYSTEM mode writes nothing outside the task registration (static)' }
-    else { $failures++; "not ok - SYSTEM mode writes: $($writes -join ' | ')" }
+    if ($writes.Count -eq 0) { 'ok - SYSTEM mode writes and reads no file (static)' }
+    else { $failures++; "not ok - SYSTEM mode touches files: $($writes -join ' | ')" }
 }
-$planted = [System.Management.Automation.Language.Parser]::ParseInput('function F { Set-Content x y; "a" > b; [IO.File]::WriteAllText("c", "d"); New-Object IO.StreamWriter e; icacls f /grant g }', [ref]$null, [ref]$null)
+$planted = [System.Management.Automation.Language.Parser]::ParseInput('function F { Set-Content x y; "a" > b; [IO.File]::WriteAllText("c", "d"); New-Object IO.StreamWriter e; icacls f /grant g; Get-Content h }', [ref]$null, [ref]$null)
 $caught = Get-SystemWrites $planted
-if ($caught.Count -eq 5) { 'ok - the checker catches a planted write of each kind (positive control)' }
-else { $failures++; "not ok - the checker caught $($caught.Count) of 5: $($caught -join ' | ')" }
-# The dispatch: SYSTEM mode's entry runs Invoke-SystemMode before anything else writes (the first write is after it).
-$entry = $runAst.Find({ param($a) $a -is [System.Management.Automation.Language.IfStatementAst] -and $a.Extent.Text -match 'exit \(Invoke-SystemMode\)' }, $true)
-$firstWrite = $runAst.Find({ param($a) $a -is [System.Management.Automation.Language.CommandAst] -and @('New-Item', 'Set-Content', 'Remove-Item', 'dotnet') -contains $a.GetCommandName() -and -not ($a.Extent.StartOffset -ge $systemMode.Extent.StartOffset -and $a.Extent.EndOffset -le $systemMode.Extent.EndOffset) -and $a.Extent.Text -notmatch '\$state\.(Pid|Exit|Log)' }, $true)
+if ($caught.Count -eq 6) { 'ok - the checker catches a planted write or read of each kind (positive control)' }
+else { $failures++; "not ok - the checker caught $($caught.Count) of 6: $($caught -join ' | ')" }
+# run.ps1 dispatches to SYSTEM mode before its first write.
+$runAst = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot 'run.ps1'), [ref]$null, [ref]$null)
+$entry = $runAst.Find({ param($a) $a -is [System.Management.Automation.Language.IfStatementAst] -and $a.Extent.Text -match 'exit \(Invoke-SystemMode @systemArgs\)' }, $true)
+$firstWrite = $runAst.Find({ param($a) $a -is [System.Management.Automation.Language.CommandAst] -and @('New-Item', 'Set-Content', 'Remove-Item', 'dotnet') -contains $a.GetCommandName() -and $a.Extent.Text -notmatch '\$state\.(Pid|Exit|Log)' }, $true)
 if ($entry -and $firstWrite -and $entry.Extent.StartOffset -lt $firstWrite.Extent.StartOffset) { 'ok - SYSTEM mode is dispatched before the runner''s first write' }
-else { $failures++; "not ok - SYSTEM mode's dispatch ($($entry.Extent.StartLineNumber)) isn't before the first write ($($firstWrite.Extent.Text))" }
-$dry = @(& (Join-Path $PSScriptRoot 'run.ps1') -SystemDryRun)
-if (($dry -join "`n") -match 'register the task' -and ($dry -join "`n") -notmatch 'copy|write|create|acl') { "ok - the dry run lists SYSTEM's $($dry.Count) steps, none of them a write" }
-else { $failures++; "not ok - the dry run: $($dry -join ' | ')" }
+else { $failures++; "not ok - SYSTEM mode's dispatch isn't before the first write ($($firstWrite.Extent.Text))" }
+
+# S3: LastTaskResult is an unsigned 32-bit value the API may give as a negative Int32.
+. (Join-Path $PSScriptRoot 'SystemMode.ps1')
+$denied = ConvertFrom-TaskResult ([int]-2147024891)
+if ($denied -eq 0x80070005L -and (Format-TaskResult $denied) -like '0x80070005*') { 'ok - an 0x80070005 task result reads as 0x80070005, without throwing' }
+else { $failures++; "not ok - an 0x80070005 task result read as $denied ($(Format-TaskResult $denied))" }
+
+# S1: Invoke-SystemMode's success stream is one integer, the exit code, for a passing, a failing, an HRESULT and a
+# timed-out task; driven against stubbed Task Scheduler and process cmdlets (functions shadow cmdlets in this scope).
+function Test-SystemMode([string]$Name, $TaskResult, [string]$State, [int]$Expected, [string]$HostLike, [int[]]$Stops) {
+    $run = & {
+        $script:stopped = [Collections.Generic.List[int]]::new()
+        function Get-Process { if ($args -contains 'explorer') { [pscustomobject]@{ UserName = 'u'; SessionId = 2 } } else { [pscustomobject]@{ Path = 'pwsh' } } }
+        function Unregister-ScheduledTask { }
+        function New-ScheduledTaskAction { 'action' }
+        function New-ScheduledTaskPrincipal { 'principal' }
+        function New-ScheduledTaskSettingsSet { 'settings' }
+        function Register-ScheduledTask { 'registered' }
+        function Start-ScheduledTask { 'started' }
+        function Start-Sleep { }
+        function Get-ScheduledTask { [pscustomobject]@{ State = $State } }
+        function Get-ScheduledTaskInfo { [pscustomobject]@{ LastRunTime = Get-Date; LastTaskResult = $TaskResult } }
+        function Stop-ScheduledTask { 'stopped' }
+        function Stop-Process { $script:stopped.Add([int]$args[1]); 'killed' }
+        function Get-CimInstance {
+            $later = (Get-Date).AddMinutes(1)
+            [pscustomobject]@{ ProcessId = 100; ParentProcessId = 1; SessionId = 2; CreationDate = $later }
+            [pscustomobject]@{ ProcessId = 101; ParentProcessId = 100; SessionId = 2; CreationDate = $later }
+            [pscustomobject]@{ ProcessId = 102; ParentProcessId = 100; SessionId = 0; CreationDate = $later }
+            [pscustomobject]@{ ProcessId = 103; ParentProcessId = 100; SessionId = 2; CreationDate = (Get-Date).AddDays(-1) }
+        }
+        function New-Object {
+            $instances = [pscustomobject]@{ EnginePID = 100 }
+            $task = [pscustomobject]@{}; $task | Add-Member ScriptMethod GetInstances { param($flags) , @($instances) }.GetNewClosure()
+            $folder = [pscustomobject]@{}; $folder | Add-Member ScriptMethod GetTask { param($name) $task }.GetNewClosure()
+            $service = [pscustomobject]@{}; $service | Add-Member ScriptMethod Connect { 'connected' }; $service | Add-Member ScriptMethod GetFolder { param($path) $folder }.GetNewClosure()
+            $service
+        }
+        . (Join-Path $PSScriptRoot 'SystemMode.ps1')
+        $all = @(Invoke-SystemMode -Forward @{ Filter = '' } -Script 'run.ps1' -Root 'r' -Report 'r\windows.tap' -LimitSeconds 0 -PollSeconds 0 -GraceSeconds 0 6>&1)
+        [pscustomobject]@{ All = $all; Stopped = @($script:stopped) }
+    }
+    $success = @($run.All | Where-Object { $_ -isnot [System.Management.Automation.InformationRecord] })
+    $hostText = ($run.All | Where-Object { $_ -is [System.Management.Automation.InformationRecord] }) -join "`n"
+    $ok = $success.Count -eq 1 -and $success[0] -is [int] -and $success[0] -eq $Expected -and $hostText -like "*$HostLike*" -and
+        (-not $Stops -or ((@($run.Stopped) -join ',') -eq ($Stops -join ',')))
+    if ($ok) { "ok - $Name" }
+    else { $script:failures++; "not ok - ${Name}: success stream [$($success -join ', ')], stopped [$($run.Stopped -join ',')], host: $hostText" }
+}
+Test-SystemMode 'SYSTEM mode: a task that passed exits 0, its success stream only that' 0 'Ready' 0 'ended with 0x00000000' $null
+Test-SystemMode 'SYSTEM mode: a task that failed exits 1' 1 'Ready' 1 'ended with 0x00000001' $null
+Test-SystemMode 'SYSTEM mode: a task ended by an 0x80070005 HRESULT exits 1 and says so in hex' ([int]-2147024891) 'Ready' 1 'ended with 0x80070005' $null
+Test-SystemMode 'SYSTEM mode: the same HRESULT as the UInt32 the CIM class gives' ([uint32]2147942405) 'Ready' 1 'ended with 0x80070005' $null
+Test-SystemMode 'SYSTEM mode: a timed-out task exits 1 and ends only its own tree (the user''s session, started after the launch)' 0 'Running' 1 'a timeout' @(100, 101)
+$dryRun = & { . (Join-Path $PSScriptRoot 'SystemMode.ps1'); @(Invoke-SystemMode -Report 'r\windows.tap' -LimitSeconds 9 -DryRun 6>&1) }
+$dryText = ($dryRun | Where-Object { $_ -is [System.Management.Automation.InformationRecord] }) -join "`n"
+$dryCode = @($dryRun | Where-Object { $_ -isnot [System.Management.Automation.InformationRecord] })
+if ($dryCode.Count -eq 1 -and $dryCode[0] -eq 0 -and $dryText -match 'register the task' -and $dryText -notmatch 'copy|write|create|acl|read r\\') { 'ok - the dry run lists SYSTEM''s steps, none of them a file operation, and returns 0 alone' }
+else { $failures++; "not ok - the dry run: [$($dryCode -join ',')] $dryText" }
 
 if ($failures -gt 0) { "$failures failure(s)"; exit 1 }
 'all passed'

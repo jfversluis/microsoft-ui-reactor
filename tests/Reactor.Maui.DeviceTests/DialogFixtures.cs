@@ -563,9 +563,11 @@ public static partial class Fixtures
         Equal(true, await AnswerNatively(c, answer, "Yes", expect: "From a worker"), "the answer");
         sampler.Stop();
         var detail = $"{sampler.Samples} samples, {sampler.OffUiThread} off the UI thread, {sampler.Errors.Count} threw; {atReady} when ready";
-        if (sampler.MostAtOnce == 0) Console.WriteLine($"#   the sampler saw no dialog ({detail})");
         Equal(1, atReady, $"native dialogs on screen when the dialog is ready ({detail})");
-        Check(sampler.MostAtOnce <= 1, $"native dialogs on screen at once: {sampler.MostAtOnce}, shown more than once ({detail})");
+        // "Never more than one" needs a sampler that saw the dialog (its positive control, PR #29 S4): without it the
+        // check proves nothing, and says so as a countable NOT-CHECKED note instead of passing silently.
+        if (sampler.MostAtOnce == 0) Console.WriteLine($"#   NOT-CHECKED (the sampler saw no dialog: {detail}): never more than one dialog at once");
+        else Check(sampler.MostAtOnce == 1, $"native dialogs on screen at once: {sampler.MostAtOnce}, shown more than once ({detail})");
     }
 
     private sealed record DialogStackProps(Action<RouteStack<string>, Dialogs> Report);
