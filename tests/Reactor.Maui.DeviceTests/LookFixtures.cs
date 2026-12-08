@@ -329,9 +329,10 @@ public static partial class Fixtures
 #endif
             Application.Current!.UserAppTheme = AppTheme.Dark;
 #if WINDOWS
-            // The premise (positive control): the native wasn't live yet, so the patch waits for it.
-            if (detached) Check(c.RootForTests!.ThemeWaitingForLoad > 0, "the detached native's patch waits for its load");
-            Note($"the native was {(detached ? "outside" : "in")} the live tree at the switch");
+            // The premise (positive control): the native isn't live yet, so the patch waits for it; without it the fixture
+            // would prove nothing (PR #29 M6).
+            Check(detached, "the themed label's native is outside the live tree at the switch (the premise)");
+            Check(c.RootForTests!.ThemeWaitingForLoad > 0, "the detached native's patch waits for its load");
 #endif
             await c.Settle(600);
             Equal(0, c.UnhandledErrors.Count, $"errors: {string.Join(" | ", c.UnhandledErrors.Select(e => e.GetType().Name + " " + e.Message))}");
@@ -1126,12 +1127,26 @@ public static partial class Fixtures
             Equal(LookPlatform.Font(alias), LookPlatform.Font(fileName), "the file name renders the alias's face");
             Check(!reports.Any(r => r.Contains("sans-serif", StringComparison.Ordinal)), "the system aliases, weight-suffixed included, aren't reported");
             Check(!reports.Any(r => r.Contains("OpenSans", StringComparison.Ordinal)), "registered spellings aren't reported");
-            // MAUI warns once per family name and caches it, and Windows' MAUI warns for names the plain run already warned
-            // for (sans-serif and the rest): Reactor adds none of its own when each of its warnings is one plain MAUI gave
-            // for the same name (the missing family spelled apart for plain MAUI).
-            var plainSet = plainLines.Select(l => l.Replace("NoSuchFont4dPlain", "NoSuchFont4d", StringComparison.Ordinal)).ToHashSet();
-            var added = reactorLines.Where(l => !plainSet.Contains(l)).ToList();
-            Check(added.Count == 0, $"Reactor adds no MAUI font warning: [{string.Join(" | ", added)}] (plain {plainWarnings}, Reactor {reactorWarnings})");
+            if (OperatingSystem.IsWindows())
+            {
+                // Windows' MAUI warns for names the plain run already warned for (sans-serif and the rest), so the counts
+                // differ by MAUI's cache, not Reactor: each of Reactor's warnings must be one plain MAUI gave for the same
+                // name, as a multiset (a warning given twice needs two), with the missing family spelled apart for plain
+                // MAUI (PR #29 L14).
+                var plainLeft = plainLines.Select(l => l.Replace("NoSuchFont4dPlain", "NoSuchFont4d", StringComparison.Ordinal))
+                    .GroupBy(l => l).ToDictionary(g => g.Key, g => g.Count());
+                var added = new List<string>();
+                foreach (var line in reactorLines)
+                {
+                    if (plainLeft.TryGetValue(line, out var left) && left > 0) plainLeft[line] = left - 1;
+                    else added.Add(line);
+                }
+                Check(added.Count == 0, $"Reactor adds no MAUI font warning: [{string.Join(" | ", added)}] (plain {plainWarnings}, Reactor {reactorWarnings})");
+            }
+            else
+            {
+                Equal(plainWarnings, reactorWarnings, "Reactor adds no MAUI font warning");
+            }
 #if IOS || MACCATALYST
             Equal(1, reports.Count(r => r.Contains("NoSuchFont4d")), "a missing family: a definite report");
 #elif ANDROID

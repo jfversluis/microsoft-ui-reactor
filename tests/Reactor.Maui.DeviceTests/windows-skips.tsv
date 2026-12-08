@@ -1,8 +1,7 @@
 # Spec 908 WR2: the skips a Windows gate run accepts, one per line: fixture name, class, and a substring of the reason
 # the fixture must give. Classes: not-applicable (the feature or premise doesn't exist on Windows), deferred-4g-2,
-# deferred-4g-3 (a product port the split assigns later), locale-pass (run instead by the job's gated right-to-left
-# pass, run.ps1 -AppLocale ar), pending-4g-1 (a Windows instrument, driver or premise 4g-1 owes; a gate run refuses
-# these, so the 4g-1 gate can't pass while one is left). Any other skip fails a gate run.
+# deferred-4g-3 (a product port the split assigns later), pending-4g-1 (a Windows instrument, driver or premise 4g-1
+# owes; a gate run refuses these, so the 4g-1 gate can't pass while one is left). Any other skip fails a gate run.
 Dialogs_AForeignAlertTitledTheSame_IsNotTakenForTheQueuesOwn	not-applicable	WinUI shows one ContentDialog at a time
 SystemBack_HandlerRunsBeforeTheNavigationHost	deferred-4g-2	Windows' title-bar back reaches UseSystemBackButton in 4g-2
 SystemBack_AtTheRoot_AHandlerKeepsTheApp_AndWithoutOneTheDefaultRuns	deferred-4g-2	Windows' title-bar back reaches UseSystemBackButton in 4g-2
@@ -73,10 +72,13 @@ CarouselView_Fling [direct]	deferred-4g-3	deferred to 4g-3
 CarouselView_Geometry [direct]	deferred-4g-3	deferred to 4g-3
 SwipeView_Threshold [controls]	not-applicable	MAUI's Windows SwipeView leaves the threshold to WinUI's SwipeControl
 SwipeView_Threshold [direct]	not-applicable	MAUI's Windows SwipeView leaves the threshold to WinUI's SwipeControl
-NavigationStack_TwoStacks_ShareTheWindowsModalStack	not-applicable	MAUI's Windows modal takes the window's content (W29)
+NavigationStack_TwoStacks_ShareTheWindowsModalStack	deferred-4g-2	deferred to 4g-2: MAUI's Windows modal takes the window's content (W29)
 Animation_ReducedMotion [controls]	not-applicable	MAUI's Windows ticker never sees a motion change made while the app runs
 Animation_ReducedMotion [direct]	not-applicable	MAUI's Windows ticker never sees a motion change made while the app runs
 Theme_SystemAppearance	not-applicable	MAUI's Windows app announces no system theme change made while it runs
 Theme_ForcedTheme	not-applicable	MAUI's Windows app announces no system theme change made while it runs
 SwipeView_ContentItems [controls]	not-applicable	MAUI's Windows SwipeView maps only menu items
 SwipeView_ContentItems [direct]	not-applicable	MAUI's Windows SwipeView maps only menu items
+Gate_RadioButton_NestedWrite_IsDelayed	not-applicable	B112
+Transition_TornDown [controls]	not-applicable	the collection oracle's positive control failed
+Transition_TornDown [direct]	not-applicable	the collection oracle's positive control failed

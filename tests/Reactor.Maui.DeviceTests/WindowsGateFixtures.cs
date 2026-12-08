@@ -23,13 +23,46 @@ public static partial class Fixtures
         {
             new($"MenuBar_RetainedTokens_Windows [{r.Name}]", c => MenuBarRetainedTokens(c, r.Create())),
             new($"ProgressColor_Clears_Windows [{r.Name}]", c => ProgressColorClears(c, r.Create())),
+            new($"Items_ContainerNames_Windows [{r.Name}]", c => ItemsContainerNames(c, r.Create())),
         }),
     ];
 
 #if !WINDOWS
     private static Task MenuBarRetainedTokens(FixtureContext c, ElementHandlerRegistry registry) => WinOnly();
     private static Task ProgressColorClears(FixtureContext c, ElementHandlerRegistry registry) => WinOnly();
+    private static Task ItemsContainerNames(FixtureContext c, ElementHandlerRegistry registry) => WinOnly();
 #else
+    /// <summary>
+    /// WIB1 (PR #29 M9): WinUI names a list's item containers after the data item's text (MAUI's ElementWrapper), so
+    /// Reactor's item box reads as its item: each container's UI Automation name equals plain MAUI's over the same items.
+    /// </summary>
+    private static async Task ItemsContainerNames(FixtureContext c, ElementHandlerRegistry registry)
+    {
+        string[] items = ["alpha", "beta", "gamma"];
+        static List<string> Names(object? native) => native is W.DependencyObject root
+            ? [.. WinUITree.Walk(root).OfType<WC.Primitives.SelectorItem>()
+                .Select(i => W.Automation.Peers.FrameworkElementAutomationPeer.CreatePeerForElement(i)?.GetName() ?? "(no peer)")]
+            : [];
+        var plain = new Microsoft.Maui.Controls.CollectionView
+        {
+            ItemsSource = items, HeightRequest = 300,
+            ItemTemplate = new Microsoft.Maui.Controls.DataTemplate(() =>
+            {
+                var label = new Microsoft.Maui.Controls.Label { HeightRequest = 44 };
+                label.SetBinding(Microsoft.Maui.Controls.Label.TextProperty, ".");
+                return label;
+            }),
+        };
+        c.ShowNative(new Microsoft.Maui.Controls.VerticalStackLayout { Children = { plain } });
+        await c.WaitFor(() => Names(plain.Handler?.PlatformView).Count == items.Length, "plain MAUI's three containers");
+        var plainNames = Names(plain.Handler!.PlatformView);
+        Equal(string.Join(",", items), string.Join(",", plainNames), "plain MAUI names each container after its item (the oracle's positive control)");
+
+        c.Show(VStack(CollectionView(items, s => s, s => Label(s).Height(44)).AutomationId("names").Height(300)), registry);
+        var list = await Loaded<IView>(c, "names");
+        await c.WaitFor(() => Names(list.Handler?.PlatformView).Count == items.Length, "Reactor's three containers");
+        Equal(string.Join(",", plainNames), string.Join(",", Names(list.Handler!.PlatformView)), "Reactor's containers read as plain MAUI's");
+    }
     private static async Task<string> Invoked(FixtureContext c, WC.MenuFlyoutItem? item, List<string> clicks)
     {
         if (item is null) throw new CheckFailedException("no WinUI menu item to invoke");

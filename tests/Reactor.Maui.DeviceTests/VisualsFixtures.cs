@@ -358,6 +358,9 @@ public static partial class Fixtures
         // The font image's positive control: plain MAUI's image of a glyph, before the screen. Where plain MAUI draws none
         // either (the Windows runner), the font image's checks are recorded and the streams' still gate.
         var fonts = await PlainFontImageDraws(c);
+        // Only Windows' runner is known to draw none (spec 908); anywhere else a plain font image that isn't drawn is the
+        // instrument failing, not a reason to drop the checks (PR #29 M5).
+        if (!fonts && !OperatingSystem.IsWindows()) throw new CheckFailedException("plain MAUI's font image wasn't drawn (the font image's positive control)");
         c.Show(Screen("A", 0), registry);
         var stream = await Sized(c, "stream");
         var font = await Sized(c, "font");
@@ -378,7 +381,7 @@ public static partial class Fixtures
                 throw;
             }
         }
-        else Console.WriteLine($"#   plain MAUI draws no font image here either: the font image's checks are recorded (Reactor's {(VisualsPlatform.PlatformImage(font) is null ? "none" : "drawn")})");
+        else Console.WriteLine($"#   NOT-CHECKED (Windows: plain MAUI draws no font image here either): the font image's checks are recorded (Reactor's {(VisualsPlatform.PlatformImage(font) is null ? "none" : "drawn")})");
         await c.Settle();
         var atMount = Volatile.Read(ref opens);
         var (streamImage, fontImage, buttonImage) = (VisualsPlatform.PlatformImage(stream), VisualsPlatform.PlatformImage(font), VisualsPlatform.PlatformImage(button));

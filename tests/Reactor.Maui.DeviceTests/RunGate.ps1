@@ -31,8 +31,7 @@ function Get-RunVerdict {
         [string]$ProcessExit,
         [int]$Crashes,
         [hashtable]$Inventory = @{},
-        # locale-pass: run by the job's gated right-to-left pass (run.ps1 -AppLocale ar), not by the main one.
-        [string[]]$AcceptedSkipClasses = @('not-applicable', 'deferred-4g-2', 'deferred-4g-3', 'locale-pass'),
+        [string[]]$AcceptedSkipClasses = @('not-applicable', 'deferred-4g-2', 'deferred-4g-3'),
         [switch]$Gate
     )
     $gateProblems = [System.Collections.Generic.List[string]]::new()
@@ -75,6 +74,7 @@ function Get-RunVerdict {
     foreach ($p in $prerequisites) {
         if ($p -notmatch 'animations True') { $gateProblems.Add("animations are off in the app's session ($p)") }
         if ($p -notmatch 'input desktop open') { $gateProblems.Add("no input desktop in the app's session ($p)") }
+        if ($p -notmatch 'foreground True') { $gateProblems.Add("the test window wasn't in front in the app's session ($p)") }
     }
 
     foreach ($skip in @($results | Where-Object { $_.Ok -and $_.Note -like 'SKIP*' })) {

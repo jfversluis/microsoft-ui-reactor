@@ -306,6 +306,11 @@ public static class Runner
 
         // The accessibility runtime's automation switch is a persisted preference (the simulators keep it): put it back.
         A11yPlatform.RestoreAccessibilityRuntime();
+#if WINDOWS
+        // The user's settings a fixture changed, put back as the run found them (PR #29 L12).
+        if (WinNative.RestoreClientAreaAnimation() is { } motion) Emit($"# teardown: animation effects restored to {motion}");
+        WinNative.RestoreAppsUseLightTheme();
+#endif
         Emit($"# passed {fixtures.Count - (from - 1) - failures - skips}, skipped {skips}, failed {failures}");
         Emit($"{DoneMarker} exit={(failures == 0 ? 0 : 1)}");
         try

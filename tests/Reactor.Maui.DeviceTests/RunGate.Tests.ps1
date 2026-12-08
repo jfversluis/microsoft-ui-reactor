@@ -36,6 +36,11 @@ Expect 'an unlisted skip fails' (Get-RunVerdict -Lines ($clean -replace '^ok 3 -
 Expect 'a listed skip with another reason fails' (Get-RunVerdict -Lines ($clean -replace 'SKIP the iPad', 'SKIP animations are off') @base) 'another reason'
 $pending = @{ 'B' = [pscustomobject]@{ Class = 'pending-4g-1'; Reason = 'the iPad' } }
 Expect 'a pending-4g-1 skip fails the gate' (Get-RunVerdict -Lines $clean @base -Inventory $pending) 'class pending-4g-1'
+$locale = @{ 'B' = [pscustomobject]@{ Class = 'locale-pass'; Reason = 'the iPad' } }
+Expect 'a locale-pass skip fails the gate (the locale pass was removed, W46)' (Get-RunVerdict -Lines $clean @base -Inventory $locale) 'class locale-pass'
+Expect 'an empty plan (1..0) fails' (Get-RunVerdict -Lines ($clean -replace '^1\.\.3$', '1..0') @base) 'names no fixture'
+Expect "a done marker's exit other than 0 or 1 fails" (Get-RunVerdict -Lines $clean @base -MarkerExit '2' -ProcessExit '2') "done marker's exit"
+Expect 'the window not in front fails' (Get-RunVerdict -Lines ($clean -replace 'foreground True', 'foreground False') @base) "wasn't in front"
 $diagnostic = Get-RunVerdict -Lines ($clean -replace 'animations True', 'animations False') -Finished $true -MarkerExit '0' -ProcessExit '0' -Crashes 0 -Inventory $inventory
 Expect 'outside gate mode a prerequisite is a warning, not a failure' $diagnostic $null
 if (@($diagnostic.Warnings | Where-Object { $_ -like '*animations are off*' }).Count -ne 1) { $failures++; 'not ok - the warning is kept outside gate mode' } else { 'ok - the warning is kept outside gate mode' }

@@ -39,7 +39,7 @@ param(
     [string]$SkipInventory = (Join-Path $PSScriptRoot 'windows-skips.tsv'),
     # The report's name: artifacts/device-tests/<ReportName>.tap and its segments' files (a second pass beside the main one).
     [string]$ReportName = 'windows',
-    # The app's language for the run (spec 908: Flow_Locale's right-to-left pass), e.g. ar; REACTOR_APP_LOCALE.
+    # The app's language for the run (characterization, e.g. W46's ar); REACTOR_APP_LOCALE.
     [string]$AppLocale = $env:REACTOR_APP_LOCALE,
     # Internal: the scheduled task's half, which only launches the app and waits for it.
     [string]$LaunchOnly
@@ -104,23 +104,27 @@ Remove-Item (Join-Path $out "$ReportName.*") -Force -ErrorAction SilentlyContinu
 
 # Launches the app once, from fixture $From on, and waits for it; returns its exit code ('timeout' or 'none').
 function Invoke-Segment([int]$From, [int]$Segment, [int]$Seconds) {
-    $state = [ordered]@{
-        App = $app; Filter = $Filter; From = $From; TimeoutSeconds = $Seconds; StallSeconds = $StallSeconds; AppLocale = $AppLocale
-        TapStream = (Join-Path $out "$ReportName.$Segment.stream.tap"); Current = (Join-Path $out "$ReportName.$Segment.current")
-        Log = (Join-Path $out "$ReportName.$Segment.log"); ErrorLog = (Join-Path $out "$ReportName.$Segment.stderr.log")
-        Exit = (Join-Path $out "$ReportName.$Segment.exit"); Pid = (Join-Path $out "$ReportName.$Segment.pid")
-    }
+    $system = (Get-Process -Id $PID).SessionId -eq 0
+    # As SYSTEM (session 0), the user's launch writes only to a drop folder of its own; this script's outputs (the TAP,
+    # the skips, the launch state) stay in a folder the user can't write, and the drop's files are copied in afterwards.
+    $dir = if ($system) { Join-Path $out "user-drop.$Segment" } else { $out }
+    if ($system) { Remove-Item $dir -Recurse -Force -ErrorAction SilentlyContinue; New-Item -ItemType Directory -Force $dir | Out-Null }
+    $names = [ordered]@{ TapStream = "$ReportName.$Segment.stream.tap"; Current = "$ReportName.$Segment.current"; Log = "$ReportName.$Segment.log"
+        ErrorLog = "$ReportName.$Segment.stderr.log"; Exit = "$ReportName.$Segment.exit"; Pid = "$ReportName.$Segment.pid" }
+    $state = [ordered]@{ App = $app; Filter = $Filter; From = $From; TimeoutSeconds = $Seconds; StallSeconds = $StallSeconds; AppLocale = $AppLocale }
+    foreach ($key in $names.Keys) { $state[$key] = Join-Path $dir $names[$key] }
     $statePath = Join-Path $out "$ReportName.$Segment.launch.json"
     $state | ConvertTo-Json | Set-Content -Path $statePath
-    if ((Get-Process -Id $PID).SessionId -ne 0) {
+    if (-not $system) {
         & $PSCommandPath -LaunchOnly $statePath
     }
     else {
         # Session 0 has no desktop: launch through a scheduled task in the logged-on user's session.
         $owner = Get-Process explorer -IncludeUserName -ErrorAction SilentlyContinue | Select-Object -First 1
         if (-not $owner) { throw 'No user is logged on (no explorer.exe): a WinUI window has no desktop to run in. Sign in once (RDP) and run again.' }
-        # The user writes the reports; the folder may have been created by SYSTEM.
-        & icacls $out /grant "$($owner.UserName):(OI)(CI)M" | Out-Null
+        # The user writes only the drop folder.
+        & icacls $dir /grant "$($owner.UserName):(OI)(CI)M" | Out-Null
+        $launchedAfter = Get-Date
         $taskName = 'ReactorMauiDeviceTests'
         Unregister-ScheduledTask -TaskName $taskName -Confirm:$false -ErrorAction SilentlyContinue
         $action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument "-NoProfile -ExecutionPolicy Bypass -File `"$PSCommandPath`" -LaunchOnly `"$statePath`""
@@ -136,9 +140,27 @@ function Invoke-Segment([int]$From, [int]$Segment, [int]$Seconds) {
             }
         }
         finally {
-            if (Test-Path $state.Pid) { Stop-Process -Id ([int](Get-Content $state.Pid)) -Force -ErrorAction SilentlyContinue }
+            # The PID file is the user's: only the app this run launched is ended (its path, the user's session, started
+            # after the launch), never another process a planted PID names.
+            if (Test-Path $state.Pid) {
+                $target = Get-Process -Id ([int](Get-Content $state.Pid -TotalCount 1)) -ErrorAction SilentlyContinue
+                if ($target -and $target.Path -eq $state.App -and $target.SessionId -eq $owner.SessionId -and $target.StartTime -ge $launchedAfter) {
+                    Stop-Process -Id $target.Id -Force -ErrorAction SilentlyContinue
+                }
+            }
             Unregister-ScheduledTask -TaskName $taskName -Confirm:$false -ErrorAction SilentlyContinue
         }
+        # The drop's files, copied in under this script's names; a link the user planted isn't followed.
+        foreach ($key in $names.Keys) {
+            $item = Get-Item -LiteralPath $state[$key] -Force -ErrorAction SilentlyContinue
+            if ($item -and -not ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) { Copy-Item -LiteralPath $item.FullName -Destination (Join-Path $out $names[$key]) -Force }
+        }
+        # The fixtures' saved captures (Snapshot.SaveForInspection) too.
+        Get-ChildItem -LiteralPath $dir -Filter '*.bmp' -File -Force -ErrorAction SilentlyContinue |
+            Where-Object { -not ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) } | Copy-Item -Destination $out -Force
+        Remove-Item $dir -Recurse -Force -ErrorAction SilentlyContinue
+        $exitFile = Join-Path $out $names.Exit
+        return $(if (Test-Path $exitFile) { "$(Get-Content $exitFile -Raw)".Trim() } else { 'none' })
     }
     if (Test-Path $state.Exit) { "$(Get-Content $state.Exit -Raw)".Trim() } else { 'none' }
 }

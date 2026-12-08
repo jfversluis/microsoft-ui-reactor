@@ -69,6 +69,24 @@ public static partial class Fixtures
         await c.WaitFor(() => Platform.Text(entry) == "later", "the declared write to render");
         await c.Settle(800);
         Equal("", string.Join(";", reports), "a declared write reports nothing, now or later");
+#if WINDOWS
+        // The second driver (spec 908 WE4, PR #29 M8): real keys through SendInput. Each keystroke is reported once and
+        // answered, and the field ends with the last answer. (The case above needs the input in the native before the
+        // queued render runs, an order only the programmatic driver makes deterministic: a real key waits in the input
+        // queue, which the dispatcher's render may run before.)
+        var box = (Microsoft.UI.Xaml.Controls.TextBox)entry.Handler!.PlatformView!;
+        await WinInput.Click(box);
+        await c.Settle(200);
+        Check(box.FocusState != Microsoft.UI.Xaml.FocusState.Unfocused, $"the click focused the field (the real keys' premise): {box.FocusState}");
+        box.SelectionStart = box.Text.Length;
+        reports.Clear();
+        await WinInput.TypeText("ab");
+        await c.WaitFor(() => Platform.Text(entry) is { Length: 7 } t && t == t.ToUpperInvariant() && t.Contains('B'), "the app's answer to the real keys");
+        await c.Settle(400);
+        // Where the second key lands depends on MAUI's caret after the app's answer; each key's report is once either way.
+        Check(reports.Count == 2 && reports[0] == "latera" && reports[1].Contains('b') && Platform.Text(entry) == reports[1].ToUpperInvariant(),
+            $"each real keystroke reported once and answered: [{string.Join(";", reports)}], field '{Platform.Text(entry)}'");
+#endif
     }
 
     private sealed record InFlightSelectionProps(List<string> Reports, Action<Action<string?>, Action<string[]>> Expose);

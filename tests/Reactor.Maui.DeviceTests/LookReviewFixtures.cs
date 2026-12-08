@@ -51,12 +51,13 @@ public static partial class Fixtures
             if (DeviceInfo.Platform == DevicePlatform.WinUI) Console.WriteLine($"#   matrix: {what}");
         }
         var stage = new DeviceMatrixStage(c);
-        // B300: on Windows plain MAUI ends the process on the AbsoluteLayout kind's styled cases (C5's nested layout, R1's
-        // sibling, ...): MAUI's AbsoluteLayoutManager arranges a child with a size that a padding style made stale and
+        // B300: on Windows plain MAUI ends the process on two of the AbsoluteLayout kind's styled cases (C5's nested layout,
+        // R1's sibling): MAUI's AbsoluteLayoutManager arranges a child with a size that a padding style made stale and
         // negative, and LayoutPanel.ArrangeOverride throws (an unhandled layout exception, 0xC000027B; the stock
-        // candidate, no Reactor). The kind isn't run there, for any candidate; the other four kinds are.
+        // candidate, no Reactor). Only those cases aren't run there, for any candidate, and they are counted below.
         static string? WindowsCrash(string kind, string name) =>
-            OperatingSystem.IsWindows() && kind == "AbsoluteLayout" ? "plain MAUI's Windows AbsoluteLayout throws on these cases (B300)" : null;
+            OperatingSystem.IsWindows() && kind == "AbsoluteLayout" && (name.StartsWith("C5 ", StringComparison.Ordinal) || name.StartsWith("R1 ", StringComparison.Ordinal))
+                ? "plain MAUI's Windows AbsoluteLayout throws on this case (B300)" : null;
         var roots = new List<ReactorRoot>();
         Layout ThroughRegistry(string kind)
         {
@@ -74,7 +75,9 @@ public static partial class Fixtures
                 var stock = await LayoutStyleMatrix.Read(stage, kind, () => LayoutStyleMatrix.Stock(kind), name => Starting($"{kind} stock {name}"), WindowsCrash);
                 var reactor = await LayoutStyleMatrix.Read(stage, kind, () => ThroughRegistry(kind), name => Starting($"{kind} reactor {name}"), WindowsCrash);
                 var differs = LayoutStyleMatrix.Mismatches(stock, reactor);
-                Note($"{kind}: {stock.Count} cases, {differs.Count} differ from stock{(differs.Count == 0 ? "" : ": " + string.Join("; ", differs))}");
+                var notRun = stock.Where(r => r.Reading.StartsWith("n/a: ", StringComparison.Ordinal)).Select(r => r.Case.Split(' ')[0]).ToList();
+                Note($"{kind}: {stock.Count} cases, {differs.Count} differ from stock{(differs.Count == 0 ? "" : ": " + string.Join("; ", differs))}" +
+                    (notRun.Count == 0 ? "" : $"; not run (B300): {notRun.Count} [{string.Join(", ", notRun)}]"));
                 Equal(0, differs.Count, $"{kind}: cases differing from stock");
                 if (kind != LayoutStyleMatrix.Kinds[0]) continue;
                 var subclass = LayoutStyleMatrix.Mismatches(stock, await LayoutStyleMatrix.Read(stage, kind, () => LayoutStyleMatrix.PlainSubclass(kind)));

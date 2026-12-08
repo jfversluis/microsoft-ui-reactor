@@ -589,7 +589,7 @@ public static partial class Fixtures
             throw new SkipException("MAUI on Windows doesn't mirror an app launched in a right-to-left language: its managed direction resolves right to left, " +
                 "but the window's XAML content and every layout stay left to right, plain MAUI's as Reactor's (W46)");
         if (A11yLocaleIsRtl() is not true)
-            throw new SkipException($"the app's locale isn't right to left ({A11yLocale()}); run with REACTOR_APP_LOCALE=ar{(OperatingSystem.IsWindows() ? " (Windows: the gate's locale pass)" : "")}");
+            throw new SkipException($"the app's locale isn't right to left ({A11yLocale()}); run with REACTOR_APP_LOCALE=ar");
         var log = new List<string>();
         try
         {
@@ -1003,6 +1003,14 @@ public static partial class Fixtures
                 await c.Settle(400);
                 var dir = rtl ? "RTL" : "LTR";
                 if (rtl) Check(A11yPlatform.IsRtl(c.ById<IView>("t")) == true, $"the RTL targets are right to left ({A11yPlatform.Direction(c.ById<IView>("t"))})");
+#if WINDOWS
+                // The clip's readback is structural on Windows (W37); its differential: none before the declaration and none
+                // again after the clear (PR #29 M7).
+                string? ClipOnVisual() => (c.ById<IView>("c").Handler?.PlatformView as Microsoft.UI.Xaml.UIElement) is { } clipNative
+                    ? Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.GetElementVisual(clipNative).Clip?.GetType().Name : null;
+                var clipBefore = ClipOnVisual();
+                Check(clipBefore is null, $"{dir}: no clip on the view's visual before the declaration: {clipBefore}");
+#endif
                 var t0 = A11yPlatform.Presented(c.ById<IView>("t"));
                 var s0 = A11yPlatform.Presented(c.ById<IView>("s"));
                 var (o0, z0) = (await Centre("og", "o"), await Centre("zg", "zb"));
@@ -1032,8 +1040,7 @@ public static partial class Fixtures
                 // Windows: MAUI clips through a composition geometric clip on the view's visual (WrapperView.UpdateClip),
                 // which the runner's screen doesn't show for plain MAUI either (W37.1: the clip is set, both halves read
                 // red, Win2D's device works, W37.2). What Reactor owns is that MAUI received the clip: the visual has it.
-                var clipped = (c.ById<IView>("c").Handler?.PlatformView as Microsoft.UI.Xaml.UIElement) is { } clipNative
-                    ? Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.GetElementVisual(clipNative).Clip?.GetType().Name : null;
+                var clipped = ClipOnVisual();
                 log.Add($"{dir}: the clipped view's visual clip {clipped ?? "none"}");
                 Check(clipped == "CompositionGeometricClip", $"{dir}: MAUI applied the declared clip to the view's visual: {clipped ?? "none"}");
 #else
@@ -1078,6 +1085,10 @@ public static partial class Fixtures
                 var s3 = A11yPlatform.Presented(c.ById<IView>("s"));
                 var (o3, z3) = (await Centre("og", "o"), await Centre("zg", "zb"));
                 log.Add($"{dir}: cleared: translation centre {t3.Center.X:0}, scale {s3.Width:0}x{s3.Height:0}, opacity {A11yPx(o3)}, z-order {A11yPx(z3)}");
+#if WINDOWS
+                var clipAfter = ClipOnVisual();
+                Check(clipAfter is null, $"{dir}: the cleared clip left the view's visual: {clipAfter}");
+#endif
                 Check(Math.Abs(t3.Center.X - t0.Center.X) < 2 && Math.Abs(s3.Width - s0.Width) < 2 && Math.Abs(s3.Center.X - s0.Center.X) < 2,
                     $"{dir}: a cleared translation and scale read as fresh: {t3.Center.X:0} vs {t0.Center.X:0}, {s3.Width:0} vs {s0.Width:0}");
                 Check(IsRed(o3) && IsBlue(z3), $"{dir}: a cleared opacity and z-index read as fresh: {A11yPx(o3)}, {A11yPx(z3)}");

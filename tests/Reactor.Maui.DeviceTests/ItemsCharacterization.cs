@@ -418,8 +418,8 @@ public static partial class Fixtures
         {
             // Plain MAUI's, not Reactor's path (spec 908 WM2'): reported only where it was measured.
             Check(OperatingSystem.IsWindows(), $"the nested writes settle on this platform: they looped ({events.Count} events)");
-            Console.WriteLine("#   B112: MAUI's Windows radio buttons re-raise the nested writes without end (plain MAUI, filed upstream)");
-            return;
+            // Spec 904's gate-4 checks below need the writes to settle, so on Windows they can't run: a skip, inventoried.
+            throw new SkipException($"B112: plain MAUI's Windows radio buttons re-raise the nested writes without end ({events.Count} events; upstream issue pending approval, spec 908 §9.4)");
         }
         var falseAt = events.IndexOf("b False (depth 1)");
         var returnsAt = events.FindIndex(e => e.StartsWith("b True handler returns", StringComparison.Ordinal));

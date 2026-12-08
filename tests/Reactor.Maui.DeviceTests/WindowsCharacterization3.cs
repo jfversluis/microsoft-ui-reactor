@@ -649,7 +649,7 @@ public static partial class Fixtures
         }
         finally
         {
-            WinNative.SetClientAreaAnimation(true);
+            WinNative.RestoreClientAreaAnimation();
             WinNative.RestoreAppsUseLightTheme();
         }
         Check(true, "logged");

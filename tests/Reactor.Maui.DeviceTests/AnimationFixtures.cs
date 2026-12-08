@@ -147,9 +147,11 @@ public static partial class Fixtures
                     }
                 }
                 // The end is read once the tween has had its time: on a loaded runner (Windows CI) the 800 ms window can close
-                // before a stalled frame lands, so the read waits up to 2 s more for the target (a tween stuck short fails).
+                // before a stalled frame lands, so there the read waits up to 2 s more for the target (a tween stuck short
+                // fails). Elsewhere the end is read at once, as before (PR #29 L13).
                 var endWait = System.Diagnostics.Stopwatch.StartNew();
-                while (Math.Abs(AnimPlatform.Read(subject, channel) - target) > tol && endWait.ElapsedMilliseconds < 2000) await Task.Delay(50);
+                var endGraceMs = OperatingSystem.IsWindows() ? 2000 : 0;
+                while (Math.Abs(AnimPlatform.Read(subject, channel) - target) > tol && endWait.ElapsedMilliseconds < endGraceMs) await Task.Delay(50);
                 var end = AnimPlatform.Read(subject, channel);
                 if (endWait.ElapsedMilliseconds >= 50) log.Add($"{channel}: the end read waited {endWait.ElapsedMilliseconds} ms past the window");
                 var changes = frames.Zip(frames.Skip(1)).Count(p => Math.Abs(p.First.V - p.Second.V) > 1e-6);
@@ -171,8 +173,10 @@ public static partial class Fixtures
                     $"{channel} (c): {Math.Min(mismatch[0], mismatch[1])} of {checkedFrames} frames don't show the latest written value");
                 Check(monotonic, $"{channel}: a linear tween went backwards");
                 // A jump to the end is one change (the oracle's mutant); a stalled ticker on a loaded runner (MAUI doesn't
-                // catch up a stall, C2) leaves a real tween only a few: 5 writes and 4 changes once on Windows CI.
-                Check(changes >= 3, $"{channel}: only {changes} presentation changes: it didn't animate");
+                // catch up a stall, C2) leaves a real tween only a few: 5 writes and 4 changes once on Windows CI, so the
+                // bar is 3 there and stays 5 elsewhere (PR #29 L13).
+                var minChanges = OperatingSystem.IsWindows() ? 3 : 5;
+                Check(changes >= minChanges, $"{channel}: only {changes} presentation changes (fewer than {minChanges}): it didn't animate");
                 Close(target, end, $"{channel}: the end value", tol);
                 c.Unmount();
                 await c.Settle(150);
@@ -609,6 +613,11 @@ public static partial class Fixtures
             // platform, and is recorded instead of asserted.
             var plainCollected = await PlainViewCollected(c);
             log.Add($"positive control: a removed plain MAUI label collected {plainCollected}");
+            // The oracle needs its positive control. Where the platform keeps a removed plain view alive, collection can't
+            // tell a leak from the platform: on Windows (W43: XAML keeps a tree under a resting pointer) that's a skip
+            // after the other checks; elsewhere it's a failure, not a silent pass (PR #29 M3).
+            if (!plainCollected && !OperatingSystem.IsWindows())
+                throw new CheckFailedException("the positive control failed: a removed plain MAUI label wasn't collected");
             // Which part holds a view where an animated one isn't collected: the same subject through Reactor, not animated.
             log.Add($"a Reactor view unmounted without animation collected {await ReactorViewCollected(c, variant, replace: false)}; " +
                 $"with the window's content then replaced, as the plain control's is, {await ReactorViewCollected(c, variant, replace: true)}");
@@ -639,6 +648,8 @@ public static partial class Fixtures
                 Equal(0, writesAfter, $"{what}: Reactor writes after the unmount");
                 if (plainCollected) Check(collected, $"{what}: the native wasn't collected after the unmount");
             }
+            if (!plainCollected)
+                throw new SkipException("the collection oracle's positive control failed (a removed plain MAUI label stayed alive), so collection wasn't checked; errors and writes after the unmount were");
         }
         finally
         {

@@ -198,6 +198,29 @@ internal static partial class WinNative
     [System.Runtime.InteropServices.DllImport("user32.dll")]
     internal static extern nint GetForegroundWindow();
 
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern uint GetWindowThreadProcessId(nint hwnd, out uint processId);
+
+    /// <summary>Whether the foreground window is one of this process's (where injected keys go).</summary>
+    internal static bool ForegroundIsOurs()
+    {
+        var front = GetForegroundWindow();
+        return front != 0 && GetWindowThreadProcessId(front, out var pid) != 0 && pid == (uint)Environment.ProcessId;
+    }
+
+    /// <summary>
+    /// Brings <paramref name="hwnd"/> to the front and confirms it is there before any input is injected (PR #29 L11):
+    /// SendInput goes to whatever window is in front, so input is never sent while another window is. Not in front, the
+    /// check is skipped (a gate run fails an uninventoried skip).
+    /// </summary>
+    internal static async Task RequireFront(nint hwnd, string what)
+    {
+        if (GetForegroundWindow() != hwnd) SetForegroundWindow(hwnd);
+        for (var i = 0; i < 50 && GetForegroundWindow() != hwnd; i++) await Task.Delay(20);
+        if (GetForegroundWindow() != hwnd)
+            throw new SkipException($"the test window isn't in the foreground (0x{GetForegroundWindow():X} is); {what} not injected");
+    }
+
     [System.Runtime.InteropServices.DllImport("user32.dll", SetLastError = true)]
     private static extern bool SystemParametersInfo(uint action, uint param, nint value, uint winIni);
 
@@ -269,8 +292,25 @@ internal static partial class WinNative
         }
     }
 
-    /// <summary>The user's "Animation effects" (SPI_SETCLIENTAREAANIMATION), updated and broadcast.</summary>
-    internal static bool SetClientAreaAnimation(bool on) => SystemParametersInfo(0x1043, 0, on ? 1 : 0, 0x1 | 0x2);
+    private static bool? s_originalClientAreaAnimation;
+
+    /// <summary>
+    /// The user's "Animation effects" (SPI_SETCLIENTAREAANIMATION), updated and broadcast. The value the run found is
+    /// kept the first time, and <see cref="RestoreClientAreaAnimation"/> puts it back (PR #29 L12).
+    /// </summary>
+    internal static bool SetClientAreaAnimation(bool on)
+    {
+        s_originalClientAreaAnimation ??= ClientAreaAnimation();
+        return SystemParametersInfo(0x1043, 0, on ? 1 : 0, 0x1 | 0x2);
+    }
+
+    /// <summary>Puts back the "Animation effects" the run found, if a fixture changed it; what was restored, or null.</summary>
+    internal static bool? RestoreClientAreaAnimation()
+    {
+        if (s_originalClientAreaAnimation is not { } original) return null;
+        SystemParametersInfo(0x1043, 0, original ? 1 : 0, 0x1 | 0x2);
+        return original;
+    }
 
     /// <summary>SPI_GETCLIENTAREAANIMATION: the user's "Animation effects" as the system holds it.</summary>
     internal static bool? ClientAreaAnimation()
@@ -397,6 +437,11 @@ internal static partial class WinNative
     /// <summary>Sends <paramref name="inputs"/>; returns how many were inserted and the last error.</summary>
     internal static (uint Sent, int Error) Send(params INPUT[] inputs)
     {
+        // Keys and buttons go to the window in front: never sent unless it is this app's (PR #29 L11). A plain move (the
+        // pointer parked away from the window) is sent anywhere.
+        const uint moveOnly = MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK;
+        if (inputs.Any(i => i.type == INPUT_KEYBOARD || i.type == INPUT_MOUSE && (i.u.mi.dwFlags & ~moveOnly) != 0) && !ForegroundIsOurs())
+            throw new SkipException($"no window of the test app is in the foreground (0x{GetForegroundWindow():X} is); input not injected");
         var sent = SendInput((uint)inputs.Length, inputs, System.Runtime.InteropServices.Marshal.SizeOf<INPUT>());
         return (sent, System.Runtime.InteropServices.Marshal.GetLastWin32Error());
     }
@@ -412,8 +457,8 @@ internal static partial class WinNative
 
 /// <summary>
 /// Real input into the app's own window on Windows (spec 908 WI1, G-7): SendInput moves, clicks, drags, wheels and keys,
-/// at points given in an element's DIPs. The window is brought to the foreground first; an input that isn't inserted
-/// fails the check, never passes silently.
+/// at points given in an element's DIPs. The window is brought to the foreground and confirmed there first (else the check
+/// is skipped, L11); an input that isn't inserted fails the check, never passes silently.
 /// </summary>
 internal static class WinInput
 {
@@ -438,10 +483,13 @@ internal static class WinInput
         throw new CheckFailedException("no window holds the element");
     }
 
-    private static void Foreground(Microsoft.UI.Xaml.UIElement element)
+    private static Task Foreground(Microsoft.UI.Xaml.UIElement element) => WinNative.RequireFront(WindowOf(element), "pointer input");
+
+    // Keys go to the focused element of the window in front: it must be this app's (PR #29 L11).
+    private static void RequireOwnFront(string what)
     {
-        var hwnd = WindowOf(element);
-        if (WinNative.GetForegroundWindow() != hwnd) WinNative.SetForegroundWindow(hwnd);
+        if (!WinNative.ForegroundIsOurs())
+            throw new SkipException($"no window of the test app is in the foreground (0x{WinNative.GetForegroundWindow():X} is); {what} not injected");
     }
 
     private static void Sent((uint Sent, int Error) result, int expected, string what)
@@ -452,7 +500,7 @@ internal static class WinInput
     /// <summary>A left click at <paramref name="local"/> (default: the element's center).</summary>
     internal static async Task Click(Microsoft.UI.Xaml.FrameworkElement element, Point? local = null, bool right = false)
     {
-        Foreground(element);
+        await Foreground(element);
         var p = ScreenPoint(element, local ?? new Point(element.ActualWidth / 2, element.ActualHeight / 2));
         Sent(WinNative.Send(WinNative.MoveTo(p.X, p.Y)), 1, "a move");
         await Task.Delay(30);
@@ -466,7 +514,7 @@ internal static class WinInput
     /// <summary>A left-button drag from <paramref name="from"/> to <paramref name="to"/> (DIPs in the element), in steps.</summary>
     internal static async Task Drag(Microsoft.UI.Xaml.UIElement element, Point from, Point to, int steps = 12, int stepMs = 16, int holdBeforeUpMs = 0, int holdBeforeMoveMs = 0)
     {
-        Foreground(element);
+        await Foreground(element);
         var a = ScreenPoint(element, from);
         Sent(WinNative.Send(WinNative.MoveTo(a.X, a.Y)), 1, "a move");
         await Task.Delay(30);
@@ -504,7 +552,7 @@ internal static class WinInput
     /// <summary>A pointer move onto <paramref name="local"/> with no button (hover).</summary>
     internal static async Task MoveTo(Microsoft.UI.Xaml.UIElement element, Point local)
     {
-        Foreground(element);
+        await Foreground(element);
         var p = ScreenPoint(element, local);
         Sent(WinNative.Send(WinNative.MoveTo(p.X, p.Y)), 1, "a move");
         await Task.Delay(30);
@@ -518,9 +566,23 @@ internal static class WinInput
         await Task.Delay(30);
     }
 
+    /// <summary>Text typed as Unicode key events (KEYEVENTF_UNICODE), one character at a time, into the focused element.</summary>
+    internal static async Task TypeText(string text)
+    {
+        const uint unicode = 0x4;
+        RequireOwnFront("text");
+        foreach (var ch in text)
+        {
+            WinNative.INPUT Char(bool up) => new() { type = WinNative.INPUT_KEYBOARD, u = new() { ki = new() { wScan = ch, dwFlags = unicode | (up ? WinNative.KEYEVENTF_KEYUP : 0) } } };
+            Sent(WinNative.Send(Char(false), Char(true)), 2, $"the character '{ch}'");
+            await Task.Delay(40);
+        }
+    }
+
     /// <summary>Keys pressed and released in order; modifiers held around <paramref name="vk"/>.</summary>
     internal static async Task Key(ushort vk, params ushort[] modifiers)
     {
+        RequireOwnFront($"key 0x{vk:X2}");
         var inputs = new List<WinNative.INPUT>();
         foreach (var m in modifiers) inputs.Add(WinNative.Key(m, false));
         inputs.Add(WinNative.Key(vk, false));
@@ -554,8 +616,7 @@ internal static class WinTouch
     internal static async Task Drag(Microsoft.UI.Xaml.UIElement element, Point[] from, Point[] to, int steps = 12, int stepMs = 16, int holdBeforeUpMs = 0)
     {
         var injector = Windows.UI.Input.Preview.Injection.InputInjector.TryCreate() ?? throw new CheckFailedException("InputInjector.TryCreate returned null");
-        var hwnd = WinInput.WindowOf(element);
-        if (WinNative.GetForegroundWindow() != hwnd) WinNative.SetForegroundWindow(hwnd);
+        await WinNative.RequireFront(WinInput.WindowOf(element), "touch input");
         injector.InitializeTouchInjection(Windows.UI.Input.Preview.Injection.InjectedInputVisualizationMode.None);
         try
         {

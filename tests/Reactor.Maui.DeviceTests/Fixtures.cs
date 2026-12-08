@@ -451,7 +451,9 @@ public static partial class Fixtures
     private static async Task TwoStacksShareModals(FixtureContext c)
     {
         if (OperatingSystem.IsWindows())
-            throw new SkipException("MAUI's Windows modal takes the window's content (W29): a tab beneath it never loads, so the second stack can't reconcile under the first stack's modal");
+            // Deferred, not inapplicable (PR #29 L18): two stacks share the window's modal stack on Windows too; what is
+            // missing is a way to make the second one reconcile while the first one's modal covers it.
+            throw new SkipException("deferred to 4g-2: MAUI's Windows modal takes the window's content (W29): a tab beneath it never loads, so the second stack can't reconcile under the first stack's modal");
         var dismissals = new List<int>();
         c.Show(Component<TwoStacks, Action<int>>(dismissals.Add));
         var tabs = await LoadedPage<TabbedPage>(c);
