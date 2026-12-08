@@ -64,7 +64,8 @@ public static partial class Fixtures
                         break;
                     }
                 }
-            var reading = first < 0 ? "no ink" : $"ink {(double)first / s.Width:0.00}–{(double)last / s.Width:0.00}";
+            // Invariant: A11ySide parses it back, and the locale pass runs the app in Arabic (its decimal separator is '٫').
+            var reading = first < 0 ? "no ink" : string.Create(System.Globalization.CultureInfo.InvariantCulture, $"ink {(double)first / s.Width:0.00}–{(double)last / s.Width:0.00}");
             // Windows: the first few readings that can't name a side are saved for inspection (the ink spanned the whole
             // label on CI, as if the capture held something else).
             if (OperatingSystem.IsWindows() && (first < 0 || ((double)first / s.Width <= 0.5 && (double)last / s.Width >= 0.5)) && s_inkSaved < 12)
