@@ -910,6 +910,15 @@ public static partial class Fixtures
         var log = new List<string>();
         try
         {
+            // Under a right-to-left flow, plain MAUI on Windows applies TranslationX and Rotation in the element's mirrored
+            // space (XAML's render transform, W42.2): +30 moves left, a rotation turns counter-clockwise. Reactor's views
+            // there read as plain MAUI's, measured here; elsewhere both are physical (FD9).
+            var (rtlTranslation, rtlTurn) = (30.0, 1);
+#if WINDOWS
+            (rtlTranslation, rtlTurn) = await WinPlainRtlGeometry(c);
+            log.Add($"plain MAUI under RTL (W42.2): TranslationX 30 moves {rtlTranslation:0.#}; a rotation turns {(rtlTurn > 0 ? "clockwise" : "counter-clockwise")}");
+            Check(Math.Abs(Math.Abs(rtlTranslation) - 30) < 2, $"plain MAUI's RTL translation moves by 30 (positive control): {rtlTranslation:0.#}");
+#endif
             foreach (var rtl in new[] { false, true })
             {
                 // 0 fresh, 1 every modifier set, 2 the z-index lowered back to 0, 3 everything cleared.
@@ -974,7 +983,8 @@ public static partial class Fixtures
                 var t1 = A11yPlatform.Presented(c.ById<IView>("t"));
                 var s1 = A11yPlatform.Presented(c.ById<IView>("s"));
                 log.Add($"{dir}: translation centre {t0.Center.X:0} → {t1.Center.X:0}; scale {s0.Width:0}x{s0.Height:0} → {s1.Width:0}x{s1.Height:0} centre {s0.Center.X:0} → {s1.Center.X:0}");
-                Check(Math.Abs(t1.Center.X - t0.Center.X - 30) < 2, $"{dir}: a translation of +30 moves right by 30 (physical, FD9): {t1.Center.X - t0.Center.X:0.#}");
+                var movesBy = rtl ? rtlTranslation : 30;
+                Check(Math.Abs(t1.Center.X - t0.Center.X - movesBy) < 2, $"{dir}: a translation of +30 moves by {movesBy:0.#} (FD9; Windows RTL: as plain MAUI): {t1.Center.X - t0.Center.X:0.#}");
                 Check(Math.Abs(s1.Width - s0.Width / 2) < 2 && Math.Abs(s1.Center.X - s0.Center.X) < 2, $"{dir}: a scale of 0.5 halves about the centre");
 
                 var o = c.ById<IView>("o");
@@ -1070,7 +1080,7 @@ public static partial class Fixtures
                     c.Render(Tree());
                     await c.Drain();
                     await c.Settle(300);
-                    var rad = degrees * Math.PI / 180;
+                    var rad = (rtl ? rtlTurn : 1) * degrees * Math.PI / 180;
                     var (dx, dy) = (p0.X - 100, p0.Y - 100);
                     var expected = new Point(100 + dx * Math.Cos(rad) - dy * Math.Sin(rad), 100 + dx * Math.Sin(rad) + dy * Math.Cos(rad));
                     var got = (await A11yRedCentroid(host))!.Value;
@@ -1082,7 +1092,7 @@ public static partial class Fixtures
                     var err = got.Distance(expected);
                     var mutErr = mutant.Distance(expected);
                     log.Add($"{(rtl ? "RTL" : "LTR")} {degrees}°: marker {p0.X:0.#},{p0.Y:0.#}; expected {expected.X:0.#},{expected.Y:0.#}; got {got.X:0.#},{got.Y:0.#} (error {err:0.#}); −θ {mutErr:0.#}");
-                    Check(err < 3, $"rotation {degrees}° turns the marker clockwise about the centre (error {err:0.#})");
+                    Check(err < 3, $"rotation {degrees}° turns the marker {(rtl && rtlTurn < 0 ? "counter-clockwise, as plain MAUI's on Windows under RTL," : "clockwise")} about the centre (error {err:0.#})");
                     Check(mutErr > 6, $"the −θ mutant is told apart (error {mutErr:0.#})");
                 }
             }
@@ -1093,6 +1103,38 @@ public static partial class Fixtures
             c.Unmount();
         }
     }
+
+#if WINDOWS
+    /// <summary>
+    /// Plain MAUI under an explicit RTL layout on Windows: how far TranslationX 30 moves a box's presented centre, and
+    /// which way Rotation 90 turns its local top-right corner about the centre (1 clockwise, -1 counter-clockwise).
+    /// </summary>
+    private static async Task<(double Translation, int Turn)> WinPlainRtlGeometry(FixtureContext c)
+    {
+        var box = new BoxView { Color = MColors.Red, WidthRequest = 80, HeightRequest = 40, HorizontalOptions = LayoutOptions.Start };
+        c.ShowNative(new VerticalStackLayout { Padding = new Thickness(20), Children = { box }, FlowDirection = FlowDirection.RightToLeft });
+        await c.WaitFor(() => box.Handler?.PlatformView is Microsoft.UI.Xaml.FrameworkElement { ActualWidth: > 0 }, "the plain box");
+        await c.Settle(300);
+        var native = (Microsoft.UI.Xaml.FrameworkElement)box.Handler!.PlatformView!;
+        var b0 = WinUITree.Bounds(native);
+        var corner = new global::Windows.Foundation.Point(native.ActualWidth, 0);
+        var p0 = native.TransformToVisual(null).TransformPoint(corner);
+        box.TranslationX = 30;
+        await c.Settle(300);
+        var b1 = WinUITree.Bounds(native);
+        box.TranslationX = 0;
+        box.Rotation = 90;
+        await c.Settle(300);
+        var p1 = native.TransformToVisual(null).TransformPoint(corner);
+        var (cx, cy) = (b0.X + b0.Width / 2, b0.Y + b0.Height / 2);
+        var (rx, ry) = (p0.X - cx, p0.Y - cy);
+        var (ax, ay) = (p1.X - cx, p1.Y - cy);
+        // Screen coordinates (y down): clockwise takes (x, y) to (-y, x).
+        var clockwise = Math.Abs(ax + ry) + Math.Abs(ay - rx);
+        var counter = Math.Abs(ax - ry) + Math.Abs(ay + rx);
+        return (b1.X + b1.Width / 2 - cx, clockwise <= counter ? 1 : -1);
+    }
+#endif
 
     /// <summary>LM1 (gate premise 5): a z-index update raises the view (pixel, tap) for every shape of A12.</summary>
     private static async Task ZIndexBridgedGate(FixtureContext c)

@@ -932,8 +932,12 @@ public static partial class Fixtures
             for (W.DependencyObject? node = outer; node is not null; node = W.Media.VisualTreeHelper.GetParent(node))
                 if (node is W.FrameworkElement fe && fe.FlowDirection == W.FlowDirection.RightToLeft && (W.Media.VisualTreeHelper.GetParent(node) is not W.FrameworkElement p || p.FlowDirection != W.FlowDirection.RightToLeft))
                     chain.Add(fe.GetType().Name);
-            // The ink across the window's width at the label's vertical centre (physical, from the screen).
+            // The ink across the window's width at the label's vertical centre (physical, from the screen), the window in front.
             var hwnd = WinInput.WindowOf(native);
+            if (WinNative.GetForegroundWindow() != hwnd) WinNative.SetForegroundWindow(hwnd);
+            await c.Settle(400);
+            var front = WinNative.GetForegroundWindow() == hwnd;
+            var rootView = WinUITree.Walk(content).OfType<W.FrameworkElement>().FirstOrDefault(e => e.GetType().Name == "WindowRootView");
             var scale = native.XamlRoot.RasterizationScale;
             var y = toNull.Y + toNull.Height / 2;
             var origin = new WinNative.POINT { X = 0, Y = (int)Math.Round(y * scale) };
@@ -950,7 +954,7 @@ public static partial class Fixtures
             var rgba = new byte[bgra.Length];
             for (var i = 0; i < width * fullHeight; i++) { rgba[i * 4] = bgra[i * 4 + 2]; rgba[i * 4 + 1] = bgra[i * 4 + 1]; rgba[i * 4 + 2] = bgra[i * 4]; rgba[i * 4 + 3] = 255; }
             Snapshot.FromRgba(rgba, width, fullHeight, "client").SaveForInspection($"w42-{(rtl ? "rtl" : "ltr")}-client");
-            WNote("W42.1", $"[{(rtl ? "RTL" : "LTR")}] content {content.GetType().Name} {content.FlowDirection} width {content.ActualWidth:0}; RTL roots [{string.Join(", ", chain)}]; " +
+            WNote("W42.1", $"[{(rtl ? "RTL" : "LTR")}] window in front {front}; content {content.GetType().Name} {content.FlowDirection} width {content.ActualWidth:0}, root view width {rootView?.ActualWidth:0} at {(rootView is null ? "-" : Box(WinUITree.Bounds(rootView)))}; RTL roots [{string.Join(", ", chain)}]; " +
                 $"outer {outer.GetType().Name}: to null {Box(toNull)} (origin {raw.X:0},{raw.Y:0}), to content {Box(toContent)}; text block {Box(WinUITree.Bounds(native))}; ink on screen {ink}");
             c.Unmount();
             await c.Settle(300);
