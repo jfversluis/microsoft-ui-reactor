@@ -1009,7 +1009,11 @@ job (4d-2 report). Proposed:
    ReduceMotionEnabled`, the key the iOS simulator path writes) plus its notification, with a positive control that
    logs what the app reads; if UIKit still reports on, option 1.
 
-Either way the job logs the effective value and the number of fixtures that skipped for it. **Windows had the same
+**As built: option 2 works** (`66dd13bae`). With the accessibility domain written and its notification posted, the
+Mac Catalyst job's animation fixtures run (`47900702881`: 329 passed, 54 skipped, 0 failed; `Animate_Channels` and
+`Transition_EnterExit` ran, the only motion skips are `Animation_ReducedMotion`'s, which need a host toggle the Mac
+doesn't have); option 1 isn't needed. Either way the job logs the effective value and the number of fixtures that
+skipped for it. **Windows had the same
 problem and has its fix** (E10): the hosted image turns animation effects off, which MAUI's ticker reads as reduced
 motion, and `maui-windows.yml` turns them on with `SPI_SETCLIENTAREAANIMATION` before the run, which works because
 WinUI reads the setting live (W1.6, W12).
@@ -1157,6 +1161,13 @@ public API (`WindowSpec`, `TitleBar`, `ReactorApp.OpenWindow`) and so gets the A
 | `a564f612` (rev 1) | the gate: `RunGate.ps1`, `RunGate.Tests.ps1`, `run.ps1 -Gate -SkipInventory`, `windows-skips.tsv`, the runner's prerequisites line |
 | `6f7437a1`, `d91c025a` (rev 2) | success needs exit 0 from both; `Get-RunMode` (every automatic run a gate) used by the workflow's steps; automatic runs take the default suite; W26 |
 | `12142147` (rev 1) | `maui-windows.yml`: the default suite gated, the motion step failing in gate mode, the verdict's tests in the build job, a `gate` dispatch input |
+| `162de81f3`, `b0b2f4f68`, `e47a75d98` (4g-1) | **product**: WSB1, WRB1, WP1, WPB1; WMB6–WMB7, WE4/WSel2, WCar2; WD1–WD6 |
+| `dd98eea80`, `66dd13bae`, `ae7fdff6f` (4g-1) | WAN1 (analyzers in MAUI projects, `REACTOR_HOOKS_001` in the shipping gate); §6.1 (the `PanGesture` doc, regenerated on Windows); §6.2 |
+| `856bbbaa6`, `157dd6ddf`, `c565318cd`, `ca2ddbdc7`, `b4f63f3fe` (4g-1) | **product**: B365, WE2 (CoercedEcho), WS1, the inclusion port on WinUI's accessibility view, the mapper wraps installed once |
+| `036622d40`, `be99fb3f3`, `f8c883cce`, `9be81f431`, `ac0a55dc4`, `2d99b1608`, `8539d31c3`, `64f6da160`, `2e522fbf1`, `a38e9887f` (4g-1) | **product**: WE2 (direct), ghosts, WX1, theme divergence on Windows; WSF1, WSel2 refined; WSel3; WDM1; WN2; WIB1; the ghost freeze and durable isolation; WTh1 |
+| `ca43f90b4`, `72701e9bb`, `988d9475d`, `26d04a985`, `08a45feef`, `9e1c7c211` (4g-1) | the Windows benchmark (§7.3): `run.sh`/`paired.py` on Windows, per-metric validity, `UpdateLayout` inside the timer, UTF-8 summaries; the anim and look budgets in the perf job |
+| `b527ccaf9` … `e724715b8` (4g-1) | WH1's CI job, diagnostic (PENDING-MANUAL) |
+| the rest (4g-1) | the Windows test platform, premises and gate fixtures, W27–W45 (`WindowsCharacterization3.cs`), the skip inventory |
 
 CI runs read: `47852908082` (run 1: build, characterization with animation effects off, default suite 1–112),
 `47852996752` (W1, W10–W15), `47855300109` (characterization, 21/21), `47859347560` (the green build), `47863525810`
@@ -1205,6 +1216,15 @@ must), `47879202082` (W25), `47881169150` (W23 with its native readback; the fal
   patched through MAUI's internals. B112 (plain-MAUI radio buttons writing each other) is checked against Reactor's own
   nested-write delay in 4g-1: if Reactor's path can reach the loop it's Reactor's to fix, else upstream.
 
+- **Q-4 (PENDING-MANUAL, decided): WH1.** Hot reload on Windows with real edits is verified by hand (Visual Studio on
+  the Dev Box once it is unparked, `dotnet watch` on a Windows desktop); CI's job is diagnostic (§4.7).
+- **Q-5 (OPEN): geometry under RTL on Windows** (WG1, W42.2). Plain MAUI on Windows applies `TranslationX` and
+  `Rotation` in the element's mirrored space under RTL; FD9 says Reactor's are physical. 4g-1 matches plain MAUI on
+  Windows and documents it (README, §0.5). Compensating (negating the written translation and angle while the native's
+  effective direction is RTL, rewritten on every direction change and on every animation frame) is possible without
+  MAUI's internals; the question is whether cross-platform physical geometry is worth diverging from MAUI's own
+  Windows behaviour. Proposed: keep plain MAUI's behaviour and file upstream.
+
 ### 9.4 Upstream (MAUI) issues to file later (not filed)
 
 - `AlertManager.Windows.OnAlertRequested`/`OnPromptRequested` are `async void` around `ContentDialog.ShowAsync`: a
@@ -1223,6 +1243,22 @@ must), `47879202082` (W25), `47881169150` (W23 with its native readback; the fal
 - A Windows menu bar needs a navigation toolbar: a bare `ContentPage`'s `MenuBarItems` show nothing (W6.1).
 - Templated radio buttons whose `CheckedChanged` handlers write each other hang the UI thread on Windows (B112).
 - MAUI 11's entry automation peer has no UIA value pattern (W2.6).
+- The Windows container setup (`ViewHandler<T>.SetupContainer`) finds the native's panel through
+  `FrameworkElement.Parent`, which is null while the panel isn't in a live tree; a background, shadow or clip given to a
+  view in such a panel throws "No installed components were detected" from `WrapperView.Child` and leaves an empty
+  wrapper (W45; Reactor avoids it for its theme pass, WTh1).
+- The Windows swipe view maps only menu items: no `SwipeItemView`, no `Open`, no `Threshold` (W33).
+- The Windows `AbsoluteLayout` arrange throws for a stale negative size under padding styles (B300).
+- `FontImageSource` produces no image in an unpackaged Windows app on the runner (plain MAUI).
+- A popped page's handler is disconnected at its later `Unloaded` (`Page.SendNavigatedFrom` registers
+  `OnUnloaded(DisconnectHandlers)`), so a page pushed back before it unloads loses its handler (WN2).
+- An unpackaged Windows app gets no `UISettings` change events: MAUI's ticker and `RequestedTheme` don't follow the
+  animation or theme settings changed at run time, and `RequestedTheme` lags a step (W36, on the runner).
+- A Windows list's native selection made before MAUI's load-time apply is lost (W38); a native selection change is
+  forwarded a turn late (W23.8).
+- `TranslationX` and `Rotation` are applied in the mirrored space under RTL on Windows (W42.2; Q-5), unlike iOS and
+  Android.
+- A text box loaded in the same turn refuses programmatic focus on Windows.
 
 ## 10. Out of scope
 
