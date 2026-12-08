@@ -87,7 +87,8 @@ def launch(args, arm, out_dir, index, build):
     env = dict(os.environ, NuGetAudit="false", REACTOR_BENCH_WARMUP=str(args.inner_warmup),
                REACTOR_BENCH_MEASURED=str(args.inner_measured), REACTOR_BENCH_SHORT_REPEAT=str(args.short_repeat), REACTOR_BENCH_MODE="",
                REACTOR_BENCH_APP_ID=BASELINE_ID if arm.startswith("B") else CANDIDATE_ID,
-               REACTOR_BENCH_NAME=f"paired-{args.platform}", REACTOR_BENCH_INJECT_NS="", REACTOR_BENCH_INJECT_BYTES="")
+               REACTOR_BENCH_NAME=f"paired-{args.platform}", REACTOR_BENCH_INJECT_NS="", REACTOR_BENCH_INJECT_BYTES="",
+               REACTOR_BENCH_SCENARIOS=args.scenarios or "")
     if arm == "X":
         env.update(REACTOR_BENCH_INJECT_NS=str(args.inject_ns), REACTOR_BENCH_INJECT_BYTES=str(args.inject_bytes))
     if not build:
@@ -120,17 +121,19 @@ def ratios(quads, a, b, key):
     return [q[a][key] / q[b][key] - 1 for q in quads]
 
 
-def reachable(key):
+def reachable(key, focused=False):
     """Whether the injected overhead (a fixed cost per projection) can move the metric: not a layout (no projection
-    runs in it), not UpdateOne (one projection per scenario, far below any tolerance)."""
-    return not key.endswith("/layout") and not key.startswith("UpdateOne/")
+    runs in it), and in the full run not UpdateOne (its default injection lands far above UpdateOne's few
+    milliseconds, so it shows nothing about a regression of that size). A focused run (--scenarios) sizes the
+    injection for its scenarios, and there their render and allocation metrics count."""
+    return not key.endswith("/layout") and (focused or not key.startswith("UpdateOne/"))
 
 
 def floor_ratio(quads, a, b, key):
     return min(q[a][key] for q in quads) / min(q[b][key] for q in quads) - 1
 
 
-def analyze(quads):
+def analyze(quads, focused=False):
     """Time metrics: paired medians. Allocations are deterministic but for additive positive steps (Mac Catalyst's
     attach state, Mono's occasional extra chunk) that land on any arm, so each arm's floor (its minimum) is compared."""
     keys = sorted(quads[0]["B"].keys())
@@ -155,7 +158,7 @@ def analyze(quads):
         injected = floor_ratio(quads, "X", "B2", key) if floor else statistics.median(ratios(quads, "X", "B2", key))
         rows.append(dict(metric=key, effect=effect, noise=noise, tolerance=tolerance, passes=effect <= tolerance,
                          baselineVsBaseline=bvb, injected=injected, injectedFails=injected > tolerance,
-                         injectionAdequate=injected >= 3 * tolerance + noise, reachable=reachable(key)))
+                         injectionAdequate=injected >= 3 * tolerance + noise, reachable=reachable(key, focused)))
         gate &= effect <= tolerance
         negative &= bvb
     # The positive control shows power only where the injection reaches: there it must fail the gate, adequately, on
@@ -465,8 +468,8 @@ def main():
         warmups, pairs = earlier.get("warmups", 2), earlier.get("pairs", 9)
         quads = [{arm: read(run / "runs" / f"{index:02d}-{arm}.jsonl") for arm in ("B", "C", "B2", "X")}
                  for index in range(warmups, warmups + pairs)]
-        summary = analyze(quads)
-        summary.update({k: earlier[k] for k in ("platform", "device", "pairs", "warmups", "injectNs", "injectBytes") if k in earlier})
+        summary = analyze(quads, focused=bool(earlier.get("scenarios")))
+        summary.update({k: earlier[k] for k in ("scenarios", "platform", "device", "pairs", "warmups", "injectNs", "injectBytes") if k in earlier})
         (run / "summary.reanalyzed.json").write_text(json.dumps(summary, indent=1))
         text = markdown(earlier.get("platform", run.name), summary, pairs)
         (run / "summary.reanalyzed.md").write_text(text)
@@ -504,8 +507,12 @@ def main():
     parser.add_argument("--inject-ns", type=int, default=200000)
     parser.add_argument("--inject-bytes", type=int, default=3072)
     parser.add_argument("--analyze-only", action="store_true")
+    # A focused leg: only these scenarios (comma-separated), on both builds, e.g. --scenarios UpdateOne with an
+    # injection sized for it (--inject-ns 2000 --inject-bytes 16). Its runs go to their own folder.
+    parser.add_argument("--scenarios")
     args = parser.parse_args()
-    out_dir = ROOT / "artifacts/maui-bench/paired" / (args.platform + (f"-{args.device}" if args.device else ""))
+    out_dir = ROOT / "artifacts/maui-bench/paired" / (args.platform + (f"-{args.device}" if args.device else "")
+                                                     + (f"-{args.scenarios.replace(',', '+')}" if args.scenarios else ""))
     (out_dir / "runs").mkdir(parents=True, exist_ok=True)
     total = args.warmups + args.pairs
     if not args.analyze_only:
@@ -518,8 +525,8 @@ def main():
                 built.add(app)
     quads = [{arm: read(out_dir / "runs" / f"{index:02d}-{arm}.jsonl") for arm in ("B", "C", "B2", "X")}
              for index in range(args.warmups, total)]
-    summary = analyze(quads)
-    summary.update(platform=args.platform, device=args.device, pairs=args.pairs, warmups=args.warmups,
+    summary = analyze(quads, focused=bool(args.scenarios))
+    summary.update(scenarios=args.scenarios, platform=args.platform, device=args.device, pairs=args.pairs, warmups=args.warmups,
                    injectNs=args.inject_ns, injectBytes=args.inject_bytes)
     (out_dir / "summary.json").write_text(json.dumps(summary, indent=1))
     (out_dir / "summary.md").write_text(markdown(args.platform, summary, args.pairs))

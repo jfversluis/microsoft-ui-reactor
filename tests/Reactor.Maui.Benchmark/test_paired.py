@@ -36,6 +36,14 @@ class PositiveControl(unittest.TestCase):
         self.assertEqual(summary["positiveMisses"], [])
         self.assertEqual(sorted(summary["unprovenPower"]), ["Mount/direct/layout", "UpdateOne/direct/render"])
 
+    def test_a_focused_run_counts_updateone_as_reachable(self):
+        # A focused UpdateOne leg sizes the injection for it, so its render must show power there.
+        x = {"Mount/direct/render": 1.0, "Mount/direct/alloc": 1.0, "UpdateAll/direct/render": 1.0}
+        summary = paired.analyze(quads(x), focused=True)
+        self.assertEqual(summary["positiveMisses"], ["UpdateOne/direct/render"])
+        self.assertEqual(summary["unprovenPower"], ["Mount/direct/layout"])
+        self.assertTrue(paired.analyze(quads(dict(x, **{"UpdateOne/direct/render": 1.0})), focused=True)["injectedFails"])
+
     def test_exceeding_t_without_adequacy_is_not_power(self):
         # 5% over a 3% tolerance fails the gate but is short of 3T + s.
         summary = paired.analyze(quads({"Mount/direct/render": 1.0, "Mount/direct/alloc": 0.05, "UpdateAll/direct/render": 1.0}))

@@ -164,7 +164,7 @@ public sealed class BenchmarkPage : ContentPage
             };
 
         var results = new Dictionary<(string, Scenario), List<Sample>>();
-        var scenarios = Enum.GetValues<Scenario>();
+        var scenarios = Scenarios();
         for (var iteration = 0; iteration < Warmup + Measured; iteration++)
         {
             foreach (var scenario in scenarios)
@@ -188,6 +188,15 @@ public sealed class BenchmarkPage : ContentPage
         }
 
         Report(results, bounds, renderers[0].Name, renderers[1].Name);
+    }
+
+    /// <summary>The scenarios to run: all, or the comma-separated REACTOR_BENCH_SCENARIOS (a focused paired leg).</summary>
+    private static Scenario[] Scenarios()
+    {
+        var names = Environment.GetEnvironmentVariable("REACTOR_BENCH_SCENARIOS");
+        return string.IsNullOrWhiteSpace(names)
+            ? Enum.GetValues<Scenario>()
+            : [.. names.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Select(Enum.Parse<Scenario>)];
     }
 
     private async Task<Sample> FastestOfAsync(Renderer renderer, Scenario scenario, Size bounds)
@@ -428,7 +437,7 @@ public sealed class BenchmarkPage : ContentPage
 
         var table = new StringBuilder();
         table.AppendLine($"{environment.device} · {environment.platform} {environment.os} · {Rows} rows · median of {Measured}");
-        foreach (var scenario in Enum.GetValues<Scenario>())
+        foreach (var scenario in Scenarios())
         {
             var a = Summarize(results[(baseline, scenario)]);
             var b = Summarize(results[(variant, scenario)]);
