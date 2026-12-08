@@ -360,15 +360,6 @@ jobs:
           GATE: ${{ steps.mode.outputs.gate != 'false' && 'true' || 'false' }}
           REACTOR_APP_LOCALE: ${{ inputs.app_locale || '' }}
 
-      - name: Right-to-left locale pass
-        # Spec 908: the fixtures that need the app launched in a right-to-left language (Flow_Locale; inventoried as
-        # locale-pass in the main pass), gated the same way. Only with the default suite.
-        if: success() && steps.mode.outputs.filter == ''
-        shell: pwsh
-        run: tests/Reactor.Maui.DeviceTests/run.ps1 -Filter 'Flow_Locale' -ReportName 'windows-ar' -AppLocale ar -NoBuild -TimeoutSeconds 900 -SkipInventory tests/Reactor.Maui.DeviceTests/windows-skips-locale.tsv -Gate:($env:GATE -eq 'true')
-        env:
-          GATE: ${{ steps.mode.outputs.gate != 'false' && 'true' || 'false' }}
-
       - name: Upload TAP report and logs
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

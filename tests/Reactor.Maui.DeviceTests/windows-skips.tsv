@@ -48,8 +48,8 @@ Desktop_TabOrder_Apple	not-applicable	Mac Catalyst (the iPad
 Desktop_TabOrder_iPad	not-applicable	the iPad
 Desktop_TabOrder_Android	not-applicable	Android's keyboard order
 Interaction_DragDrop_WindowObserver	not-applicable	Apple's window observer only
-Flow_Locale [controls]	locale-pass	isn't right to left
-Flow_Locale [direct]	locale-pass	isn't right to left
+Flow_Locale [controls]	not-applicable	W46
+Flow_Locale [direct]	not-applicable	W46
 Gate_CarouselView_ItemsBarrier	deferred-4g-3	deferred to 4g-3
 Gate_CarouselView_RestDetection	deferred-4g-3	deferred to 4g-3
 Gate_CarouselView_ShownGeometry	deferred-4g-3	deferred to 4g-3

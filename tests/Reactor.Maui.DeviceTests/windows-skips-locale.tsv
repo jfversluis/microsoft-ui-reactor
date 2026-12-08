@@ -1,2 +1,0 @@
-# Spec 908: the right-to-left locale pass accepts no skip: Flow_Locale must run (a skip here means the locale didn't
-# take, which the main pass's locale-pass class would otherwise hide).

@@ -585,6 +585,9 @@ public static partial class Fixtures
     private static async Task FlowLocale(FixtureContext c, ElementHandlerRegistry registry)
     {
         var page = c.Window.Page;
+        if (OperatingSystem.IsWindows())
+            throw new SkipException("MAUI on Windows doesn't mirror an app launched in a right-to-left language: its managed direction resolves right to left, " +
+                "but the window's XAML content and every layout stay left to right, plain MAUI's as Reactor's (W46)");
         if (A11yLocaleIsRtl() is not true)
             throw new SkipException($"the app's locale isn't right to left ({A11yLocale()}); run with REACTOR_APP_LOCALE=ar{(OperatingSystem.IsWindows() ? " (Windows: the gate's locale pass)" : "")}");
         var log = new List<string>();

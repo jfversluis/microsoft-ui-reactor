@@ -8,8 +8,7 @@ showed:
   TFM in Release, warning-clean.
 - **The gate:** `.github/workflows/maui-windows.yml` on `windows-latest` (the Dev Box is parked until a user signs in
   once). The default suite runs **gated**: exit code, the app's done marker and TAP cardinality must agree, motion and an
-  input desktop must be effective in the app's session, and every skip must be in the inventory with a class. A second,
-  gated pass runs the right-to-left locale fixtures with the app launched in Arabic.
+  input desktop must be effective in the app's session, and every skip must be in the inventory with a class.
 - **Renderer fixes** found by the Windows suite (each Reactor's by Q-3), with headless tests and checked mutants, or a
   device fixture with a named positive control: dialogs (WD1–WD6), scroll finishes (WSB1), the content-only radio
   button (WRB1), the path transform (WP1), the progress color (WPB1), the menu bar's guards (WMB6–WMB7), input in

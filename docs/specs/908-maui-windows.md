@@ -128,6 +128,7 @@ after W26 are the characterizations the implementation needed (`WindowsCharacter
 | **W39** Progress bar height | the direct bar | 0 high: WDM1 |
 | **W40, W43, W44** Retention | Reactor views after removal, by shape and by what ran before | collected in isolation; kept alive only while the pointer rests over the removed tree: **XAML keeps the element under a resting pointer alive**, and through MAUI's handler its view and the stack holding it; a plain MAUI stack removed whole under the pointer is kept the same way (W43.5); moving the pointer frees it (W43.6). `Transition_TornDown` moves the pointer off the window first |
 | **W41, W45** Themed wrapper | a themed gradient switched before and after the native is live | after: fine on both registries and plain MAUI; before (a page not shown yet): the throw WTh1 fixes. Plain MAUI on a live page doesn't hit it (W45.2) |
+| **W46** An RTL language | the app launched in Arabic (`run.ps1 -AppLocale ar`, the workflow's `app_locale`), against English | MAUI reads the locale (culture `ar`, `RequestedLayoutDirection` RightToLeft, the page's and a plain stack's managed `EffectiveFlowDirection` RightToLeft) and the window's chrome mirrors (`WS_EX_LAYOUTRTL`), but **the XAML content and every layout stay left to right**, plain MAUI's stack and Reactor's alike (first child at 0 of 300). FD10's locale mirroring isn't MAUI's on Windows: `Flow_Locale` is not applicable there, and the gate's locale pass is removed |
 | **W42** RTL coordinates | XAML's bounds under an RTL Shell; plain MAUI's transforms under RTL | XAML's coordinates are physical, but MAUI mirrors an RTL window's layout (`WS_EX_LAYOUTRTL`), so user32's `ClientToScreen` mirrors: the test platform maps through the client rectangle instead. **Plain MAUI applies `TranslationX` and `Rotation` in the element's mirrored space**: +30 moves left, a rotation turns counter-clockwise (W42.2) |
 
 **Decisions recorded while building (open to the orchestrator, §9.3):**
@@ -138,7 +139,8 @@ after W26 are the characterizations the implementation needed (`WindowsCharacter
   run (positive control: plain's translation moves by 30). Q-5 asks whether to compensate later.
 - **Not applicable on Windows** (inventoried in `windows-skips.tsv`): `SwipeView_Threshold`, `SwipeView_ContentItems`
   (W33); `NavigationStack_TwoStacks` (W29: the modal takes the window's content); `Animation_ReducedMotion` ×2,
-  `Theme_SystemAppearance`, `Theme_ForcedTheme` (W36); `Dialogs_AForeignAlertTitledTheSame` (W15.3). The style
+  `Theme_SystemAppearance`, `Theme_ForcedTheme` (W36); `Dialogs_AForeignAlertTitledTheSame` (W15.3); `Flow_Locale` ×2
+  (W46: MAUI doesn't mirror an RTL-language app's content on Windows; Q-6). The style
   matrix's AbsoluteLayout kind isn't run on Windows (B300: plain MAUI's arrange throws on its styled cases).
 - **WCar3, WCar4** (recorded): without the port, MAUI's Windows carousel doesn't scroll back to a position restored
   while its own animated scroll to the refused one is in flight (WCar3), and once on CI it didn't scroll to a `Position`
@@ -1230,6 +1232,10 @@ must), `47879202082` (W25), `47881169150` (W23 with its native readback; the fal
   MAUI's internals; the question is whether cross-platform physical geometry is worth diverging from MAUI's own
   Windows behaviour. Proposed: keep plain MAUI's behaviour and file upstream.
 
+- **Q-6 (OPEN): an RTL language on Windows** (W46). MAUI resolves the managed direction right to left but leaves the
+  XAML content left to right; Reactor reads as plain MAUI. Reactor could write its root's native direction from
+  `RequestedLayoutDirection`, but that would diverge from plain MAUI pages beside it. Proposed: match MAUI, file upstream.
+
 ### 9.4 Upstream (MAUI) issues to file later (not filed)
 
 - `AlertManager.Windows.OnAlertRequested`/`OnPromptRequested` are `async void` around `ContentDialog.ShowAsync`: a
@@ -1264,6 +1270,8 @@ must), `47879202082` (W25), `47881169150` (W23 with its native readback; the fal
 - `TranslationX` and `Rotation` are applied in the mirrored space under RTL on Windows (W42.2; Q-5), unlike iOS and
   Android.
 - A text box loaded in the same turn refuses programmatic focus on Windows.
+- An app launched in a right-to-left language isn't mirrored on Windows: the managed `EffectiveFlowDirection` is right
+  to left, the window chrome mirrors, the XAML content doesn't (W46).
 
 ## 10. Out of scope
 
