@@ -595,6 +595,13 @@ public static partial class Fixtures
         var log = new List<string>();
         try
         {
+#if WINDOWS
+            // XAML keeps the element under the pointer, and through MAUI's handler the view and the stack holding it, alive
+            // until the pointer moves: a plain MAUI stack removed whole under a resting pointer isn't collected either
+            // (W43.4-6). An earlier fixture's input leaves the pointer over the window, so it goes to the screen's corner.
+            WinNative.Send(WinNative.MoveTo(1, 1));
+            await c.Settle(200);
+#endif
             // The collection oracle's positive control: a plain MAUI label removed from its layout is collected within the
             // same rounds. Where it isn't (the platform keeps removed views alive), collection can't tell a leak from the
             // platform, and is recorded instead of asserted.
