@@ -36,6 +36,7 @@ public static partial class Fixtures
         new("Characterize_Win_W42_RtlCoordinates", WinRtlCoordinates, 120, OnDemand: true),
         new("Characterize_Win_W43_RetentionAfterInput", WinRetentionAfterInput, 300, OnDemand: true),
         new("Characterize_Win_W44_RetentionAfterLists", WinRetentionAfterLists, 300, OnDemand: true),
+        new("Characterize_Win_W45_ThemeAtMount", WinThemeAtMount, 120, OnDemand: true),
     ];
 
     private sealed record WinGroup(string Name, string[] Items);
@@ -59,6 +60,7 @@ public static partial class Fixtures
     private static Task WinRtlCoordinates(FixtureContext c) => WinOnly();
     private static Task WinRetentionAfterInput(FixtureContext c) => WinOnly();
     private static Task WinRetentionAfterLists(FixtureContext c) => WinOnly();
+    private static Task WinThemeAtMount(FixtureContext c) => WinOnly();
 #else
     private static string WinTexts(object? platform) => platform is W.DependencyObject root
         ? string.Join(",", WinUITree.Walk(root).OfType<WC.TextBlock>().Select(t => t.Text).Where(t => t.Length > 0).Take(30))
@@ -940,6 +942,14 @@ public static partial class Fixtures
             var px = WinNative.CaptureScreen(origin.X, origin.Y, width, 1);
             var dark = Enumerable.Range(0, width).Where(i => px[i * 4] + px[i * 4 + 1] + px[i * 4 + 2] < 200).ToList();
             var ink = dark.Count == 0 ? "none" : $"{dark.Min() / scale:0}..{dark.Max() / scale:0}";
+            // The whole client area, for looking at.
+            var full = new WinNative.POINT();
+            WinNative.ClientToScreen(hwnd, ref full);
+            var fullHeight = (int)Math.Round(content.ActualHeight * scale);
+            var bgra = WinNative.CaptureScreen(full.X, full.Y, width, fullHeight);
+            var rgba = new byte[bgra.Length];
+            for (var i = 0; i < width * fullHeight; i++) { rgba[i * 4] = bgra[i * 4 + 2]; rgba[i * 4 + 1] = bgra[i * 4 + 1]; rgba[i * 4 + 2] = bgra[i * 4]; rgba[i * 4 + 3] = 255; }
+            Snapshot.FromRgba(rgba, width, fullHeight, "client").SaveForInspection($"w42-{(rtl ? "rtl" : "ltr")}-client");
             WNote("W42.1", $"[{(rtl ? "RTL" : "LTR")}] content {content.GetType().Name} {content.FlowDirection} width {content.ActualWidth:0}; RTL roots [{string.Join(", ", chain)}]; " +
                 $"outer {outer.GetType().Name}: to null {Box(toNull)} (origin {raw.X:0},{raw.Y:0}), to content {Box(toContent)}; text block {Box(WinUITree.Bounds(native))}; ink on screen {ink}");
             c.Unmount();
@@ -1071,6 +1081,71 @@ public static partial class Fixtures
         await c.Settle(300);
         WNote("W44.4", $"[{name}] after a Reactor CollectionView: {await WinHeldReport(() => WinReactorHeld(c, create()))}");
         Check(true, "logged");
+    }
+    // W45: Theme_Eligibility's crash needs the theme switch before the label's native is in its panel (W41: a later
+    // switch is fine). The switch in the mount's own turn, and right after the label first has a native; at the
+    // background write, whether the text block can be parented (a probe border takes it and gives it back).
+    private static string WinProbe(W.FrameworkElement n)
+    {
+        var border = new WC.Border();
+        try
+        {
+            border.Child = n;
+            border.Child = null;
+            return "free";
+        }
+        catch (Exception e)
+        {
+            return $"held (0x{e.HResult:X8})";
+        }
+    }
+
+    private static async Task WinThemeAtMount(FixtureContext c)
+    {
+        var app = Application.Current!;
+        var original = app.UserAppTheme;
+        var gradient = new LinearGradientBrush([new GradientStop(Colors.Red, 0), new GradientStop(Colors.Blue, 1)]);
+        try
+        {
+            foreach (var when in new[] { "the mount's turn", "first native", "first native", "the mount's turn" })
+            {
+                app.UserAppTheme = AppTheme.Light;
+                await c.Settle(300);
+                c.UnhandledErrors.Clear();
+                var trace = new List<string>();
+                c.Show(VStack(4, Label("themed").Background(AppThemeValue.Of<Brush>(null!, gradient)).AutomationId("w45"), Button("late", () => { })),
+                    Microsoft.UI.Reactor.Maui.Direct.DirectHandlers.CreateRegistry());
+                IView? label = c.TryFind<IView>(v => v.AutomationId == "w45");
+                if (when == "first native") label = await Loaded<IView>(c, "w45");
+                string Place()
+                {
+                    if (label?.Handler?.PlatformView is not W.FrameworkElement n) return $"label {(label is null ? "not found" : "has no native")}";
+                    var visual = W.Media.VisualTreeHelper.GetParent(n);
+                    return $"parent {n.Parent?.GetType().Name ?? "none"}/{visual?.GetType().Name ?? "none"}, loaded {n.IsLoaded}, root {(n.XamlRoot is null ? "none" : "set")}, container {label.Handler is IViewHandler h && h.ContainerView is not null}";
+                }
+                trace.Add($"at the switch: {Place()}");
+                Microsoft.Maui.Controls.PropertyChangingEventHandler changing = (_, e) =>
+                {
+                    if (e.PropertyName == "Background" && label?.Handler?.PlatformView is W.FrameworkElement n)
+                        trace.Add($"background writing: {Place()}, probe {WinProbe(n)}");
+                };
+                if (label is BindableObject b) b.PropertyChanging += changing;
+                app.UserAppTheme = AppTheme.Dark;
+                await c.Settle(600);
+                if (label is BindableObject b2) b2.PropertyChanging -= changing;
+                trace.Add($"after: {Place()}; errors {c.UnhandledErrors.Count}");
+                WNote("W45.1", $"[{when}] {string.Join(" | ", trace)}" + (c.UnhandledErrors.Count > 0 ? " | " + c.UnhandledErrors[0].GetType().Name + " " + c.UnhandledErrors[0].Message.Replace("\r", "").Replace("\n", " ") : ""));
+                c.Unmount();
+                await c.Settle(200);
+            }
+            Check(true, "logged");
+        }
+        finally
+        {
+            app.UserAppTheme = original;
+            c.Unmount();
+            await c.Settle(300);
+        }
     }
 #endif
 }

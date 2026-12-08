@@ -32,6 +32,8 @@ public sealed class Snapshot
         Source = source;
     }
 
+    internal static Snapshot FromRgba(byte[] rgba, int width, int height, string source) => new(rgba, width, height, source);
+
     public int Width { get; }
     public int Height { get; }
 
