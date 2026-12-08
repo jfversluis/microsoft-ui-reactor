@@ -2037,8 +2037,9 @@ public sealed partial class ReactorRoot
             // Liveness before each write: a node unmounted by an error boundary earlier in this pass is skipped.
             if (node.Unmounted || node.Exiting || node.Native is not { } native || node.ThemeGeneration >= target.Generation) continue;
 #if WINDOWS
-            // WTh1: a native in a panel outside the live tree takes its patch when it loads (MAUI's wrapper setup throws).
-            if (DetachedPanel.Holds(native))
+            // WTh1: a native in a panel outside the live tree, whose themed values can give or take MAUI's wrapper, takes its
+            // patch when it loads (MAUI's wrapper setup throws there). Every other patch stays in this pass's frame.
+            if (ThemesWrapper(node) && DetachedPanel.Holds(native))
             {
                 DeferThemeToLoad(node, native);
                 continue;
@@ -2086,6 +2087,17 @@ public sealed partial class ReactorRoot
                 _transactionDepth--;
             }
         });
+    }
+
+    // Whether a theme change can change a property MAUI's Windows handlers decide their wrapper by (the background, the
+    // shadow, the clip): a binding on the declaration, or on its style entry or Disabled variant.
+    private static bool ThemesWrapper(Node node)
+    {
+        static bool Any(Element? source) => source?.ThemeBindings is { Count: > 0 } bindings && bindings.Keys.Any(static p =>
+            p.ControlsProperty == VisualElement.BackgroundProperty || p.ControlsProperty == VisualElement.BackgroundColorProperty
+            || p.ControlsProperty == VisualElement.ShadowProperty || p.ControlsProperty == VisualElement.ClipProperty);
+        var entry = node.NearestScope?.Scope!.For(node.Element.GetType());
+        return Any(node.Element) || Any(entry?.Style) || Any(entry?.Disabled);
     }
 
     /// <summary>Nodes whose theme patch waits for their native to load; for tests.</summary>

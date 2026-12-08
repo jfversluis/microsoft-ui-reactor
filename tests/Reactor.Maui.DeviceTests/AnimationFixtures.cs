@@ -170,7 +170,9 @@ public static partial class Fixtures
                 Check(checkedFrames == 0 || Math.Min(mismatch[0], mismatch[1]) <= Math.Max(1, checkedFrames / 10),
                     $"{channel} (c): {Math.Min(mismatch[0], mismatch[1])} of {checkedFrames} frames don't show the latest written value");
                 Check(monotonic, $"{channel}: a linear tween went backwards");
-                Check(changes >= 5, $"{channel}: only {changes} presentation changes: it didn't animate");
+                // A jump to the end is one change (the oracle's mutant); a stalled ticker on a loaded runner (MAUI doesn't
+                // catch up a stall, C2) leaves a real tween only a few: 5 writes and 4 changes once on Windows CI.
+                Check(changes >= 3, $"{channel}: only {changes} presentation changes: it didn't animate");
                 Close(target, end, $"{channel}: the end value", tol);
                 c.Unmount();
                 await c.Settle(150);
