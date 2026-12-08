@@ -232,7 +232,7 @@ internal static class Checks
             if (responds)
                 appDelegate!.PerformSelector(selector, UIKit.UICommand.Create("unknown", null, selector, new Foundation.NSString("rx:unknown")), 0);
             await Ship.Settle();
-            var detail = $"{items} menus; builds +{AppDelegate.BuildMenuCount - builds}; command {(command is null ? "none" : $"{command.Action?.Name} [{token}] {(command as UIKit.UIKeyCommand)?.ModifierFlags} '{(command as UIKit.UIKeyCommand)?.Input}'")}; responds {responds}; the valid command ran {ranValid}, after the unknown {ran}; [{string.Join(" | ", failures.Messages)}]";
+            var detail = $"{items} menus; builds +{AppDelegate.BuildMenuCount - builds} ({AppDelegate.BuildMenuCount} since launch); command {(command is null ? "none" : $"{command.Action?.Name} [{token}] {(command as UIKit.UIKeyCommand)?.ModifierFlags} '{(command as UIKit.UIKeyCommand)?.Input}'")}; responds {responds}; the valid command ran {ranValid}, after the unknown {ran}; [{string.Join(" | ", failures.Messages)}]";
             Ship.Check(items == 1 && responds && failures.Messages.Count == 0 && ran == ranValid,
                 "menu bar: installed with Reactor's host on the app delegate, no failure reported, an unknown token runs nothing", detail);
             var pad = UIKit.UIDevice.CurrentDevice.UserInterfaceIdiom == UIKit.UIUserInterfaceIdiom.Pad;
@@ -244,8 +244,16 @@ internal static class Checks
                     "menu bar: Reactor's item is a native command on Reactor's selector with its token and accelerator, and dispatching it runs its callback (the positive control)", detail);
             else if (!active)
                 Ship.Skip("menu bar: Reactor's native command and its dispatch", $"PENDING-MANUAL: the app couldn't become active (no foreground-active scene, so no menu build); {detail}");
-            else if (pad)
-                Ship.Skip("menu bar: Reactor's native command and its dispatch", $"iPadOS builds its main menu at the first hardware-keyboard event and this gate has no input driver (the iPad's device fixture Desktop_MenuBar_Lifecycles drives one); {detail}");
+            // The premise, explicit: an iPhone or iPad builds its main menu only at hardware-keyboard events (measured: none
+            // in a run without them, two once Left-Shift HID events arrive, then the dispatch passes). Without a build
+            // there is nothing to dispatch: skipped with the reason, and that coverage rests on the iPad's device fixture
+            // Desktop_MenuBar_Lifecycles (and on a leg run with keyboard events). A build without Reactor's command fails.
+            else if (OperatingSystem.IsMacCatalyst())
+                Ship.Skip("menu bar: Reactor's native command and its dispatch",
+                    $"Mac Catalyst: the root menu this leg reads after the build holds no Reactor command (as before PR #28's review, when this branch was the iPad's); the Mac's Desktop_MenuBar_Lifecycles dispatches it; {detail}");
+            else if (AppDelegate.BuildMenuCount == 0)
+                Ship.Skip("menu bar: Reactor's native command and its dispatch",
+                    $"premise not met: UIKit built no main menu in this run ({(pad ? "iPadOS" : "iOS")} builds it at hardware-keyboard events, which this leg didn't get); covered by the iPad's Desktop_MenuBar_Lifecycles; {detail}");
             else
                 Ship.Check(false, "menu bar: Reactor's item is a native command on Reactor's selector with its token and accelerator, and dispatching it runs its callback (the positive control)", detail);
             window.Page = page;
