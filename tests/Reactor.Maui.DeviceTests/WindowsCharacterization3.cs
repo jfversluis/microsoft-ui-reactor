@@ -31,6 +31,8 @@ public static partial class Fixtures
         new("Characterize_Win_W37_Clip", WinClip, 120, OnDemand: true),
         new("Characterize_Win_W38_ListSelectionBeforeLoad", WinListSelectionBeforeLoad, 120, OnDemand: true),
         new("Characterize_Win_W39_ProgressBarHeight", WinProgressBarHeight, 120, OnDemand: true),
+        new("Characterize_Win_W40_Retention", WinRetention, 300, OnDemand: true),
+        new("Characterize_Win_W41_ThemedContainer", WinThemedContainer, 120, OnDemand: true),
     ];
 
     private sealed record WinGroup(string Name, string[] Items);
@@ -49,6 +51,8 @@ public static partial class Fixtures
     private static Task WinClip(FixtureContext c) => WinOnly();
     private static Task WinListSelectionBeforeLoad(FixtureContext c) => WinOnly();
     private static Task WinProgressBarHeight(FixtureContext c) => WinOnly();
+    private static Task WinRetention(FixtureContext c) => WinOnly();
+    private static Task WinThemedContainer(FixtureContext c) => WinOnly();
 #else
     private static string WinTexts(object? platform) => platform is W.DependencyObject root
         ? string.Join(",", WinUITree.Walk(root).OfType<WC.TextBlock>().Select(t => t.Text).Where(t => t.Length > 0).Take(30))
@@ -741,6 +745,149 @@ public static partial class Fixtures
         await c.Settle(600);
         WNote("W39.2", Describe("plain MAUI", plain));
         Check(true, "logged");
+    }
+    // W40: which removal shape leaves a view uncollected on Windows (Transition_TornDown's Reactor views aren't collected
+    // where a plain label removed from its layout is). Each case reports the MAUI view, its handler and its native.
+    private sealed record WinWeak(WeakReference View, WeakReference? Handler, WeakReference? Native, string State);
+
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private static WinWeak WinWeakOf(IView view, string state) => new(new WeakReference(view),
+        view.Handler is { } h ? new WeakReference(h) : null, view.Handler?.PlatformView is { } n ? new WeakReference(n) : null, state);
+
+    private static async Task<string> WinCollected(Func<Task<WinWeak>> make)
+    {
+        var weak = await make();
+        var round = 0;
+        for (; round < 25 && weak.View.IsAlive; round++)
+        {
+            await Task.Delay(200);
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+            GC.Collect();
+        }
+        string Alive(WeakReference? r) => r is null ? "-" : r.IsAlive ? "alive" : "collected";
+        return $"view {Alive(weak.View)} (round {round}), handler {Alive(weak.Handler)}, native {Alive(weak.Native)}; at removal {weak.State}";
+    }
+
+    private static string WinState(IView v) => $"handler {(v.Handler is null ? "disconnected" : "connected")}, loaded {(v as VisualElement)?.IsLoaded}";
+
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private static async Task<WinWeak> WinPlain(FixtureContext c, string shape)
+    {
+        var label = new CLabel { Text = "plain" };
+        var layout = new VerticalStackLayout { Padding = new Thickness(30) };
+        layout.Add(label);
+        c.ShowNative(layout);
+        await c.WaitFor(() => label.Handler?.PlatformView is not null && label.Width > 0, "the plain label");
+        await c.Settle(300);
+        if (shape == "remove-from-layout") layout.Remove(label);
+        else c.ShowNative(new CLabel { Text = "between" });
+        await Task.Delay(800);
+        if (shape == "replace-content+disconnect") label.Handler?.DisconnectHandler();
+        await Task.Delay(200);
+        var weak = WinWeakOf(label, WinState(label));
+        c.ShowNative(new CLabel { Text = "after" });
+        return weak;
+    }
+
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private static async Task<WinWeak> WinReactor(FixtureContext c, Microsoft.UI.Reactor.Hosting.ElementHandlerRegistry registry, string shape)
+    {
+        var show = true;
+        Element Tree() => VStack(show ? Label("subject").AutomationId("ret-subject") : null, Label("anchor").AutomationId("ret-anchor")).Padding(30);
+        c.Show(Tree(), registry);
+        var subject = await Loaded<IView>(c, "ret-subject");
+        await c.Settle(300);
+        if (shape == "child-removed")
+        {
+            show = false;
+            c.Render(Tree());
+            await c.Drain();
+        }
+        else c.Unmount();
+        await Task.Delay(1000);
+        var weak = WinWeakOf(subject, WinState(subject));
+        if (shape == "child-removed") c.Unmount();
+        c.ShowNative(new CLabel { Text = "after" });
+        return weak;
+    }
+
+    private static async Task WinRetention(FixtureContext c)
+    {
+        foreach (var shape in new[] { "remove-from-layout", "replace-content", "replace-content+disconnect" })
+            WNote("W40.1", $"plain MAUI label, {shape}: {await WinCollected(() => WinPlain(c, shape))}");
+        foreach (var (name, create) in Renderers)
+            foreach (var shape in new[] { "child-removed", "root-unmounted" })
+                WNote("W40.2", $"[{name}] Reactor label, {shape}: {await WinCollected(() => WinReactor(c, create(), shape))}");
+        Check(true, "logged");
+    }
+    // W41: Theme_Eligibility's COMException (0x800F1000 in WrapperView.set_Child, from MAUI's SetupContainer for a
+    // themed gradient): where the label's native sits when MAUI wraps it, through Reactor (direct registry, as the
+    // fixture) and plain MAUI with the same background writes.
+    private static string WinNativePlace(IView view)
+    {
+        if (view.Handler is not IViewHandler h) return "no handler";
+        var native = h.PlatformView as W.FrameworkElement;
+        var visual = native is null ? null : W.Media.VisualTreeHelper.GetParent(native);
+        return $"native {native?.GetType().Name}, logical parent {native?.Parent?.GetType().Name ?? "none"}, visual parent {visual?.GetType().Name ?? "none"}, " +
+            $"container {h.ContainerView?.GetType().Name ?? "none"}" +
+            (native?.Parent is WC.Panel p ? $", index in parent {p.Children.IndexOf(native)}" : "") +
+            (h.ContainerView is W.FrameworkElement cv ? $", container parent {cv.Parent?.GetType().Name ?? "none"}" : "");
+    }
+
+    private static async Task WinThemedContainer(FixtureContext c)
+    {
+        var app = Application.Current!;
+        var original = app.UserAppTheme;
+        var gradient = new LinearGradientBrush([new GradientStop(Colors.Red, 0), new GradientStop(Colors.Blue, 1)]);
+        try
+        {
+            foreach (var (name, styled) in new[] { ("direct, styles", true), ("direct", false) })
+            {
+                app.UserAppTheme = AppTheme.Light;
+                await c.Settle(300);
+                c.UnhandledErrors.Clear();
+                Element body = VStack(4, Label("themed").Background(AppThemeValue.Of<Brush>(null!, gradient)).AutomationId("w41"), Button("late", () => { }).AutomationId("w41-late"));
+                c.Show(styled ? WithStyles(ElementStyles.Empty, body) : body, Microsoft.UI.Reactor.Maui.Direct.DirectHandlers.CreateRegistry());
+                var label = await Loaded<IView>(c, "w41");
+                var trace = new List<string> { $"mounted {label.GetType().Name}: {WinNativePlace(label)}" };
+                Microsoft.Maui.Controls.PropertyChangingEventHandler changing = (_, e) => { if (e.PropertyName == "Background") trace.Add($"Background writing: {WinNativePlace(label)}"); };
+                global::System.ComponentModel.PropertyChangedEventHandler changed = (_, e) => { if (e.PropertyName == "Background") trace.Add($"Background written ({(label as VisualElement)?.Background?.GetType().Name ?? "null"}): {WinNativePlace(label)}"); };
+                if (label is BindableObject b) { b.PropertyChanging += changing; b.PropertyChanged += changed; }
+                foreach (var theme in new[] { AppTheme.Dark, AppTheme.Light, AppTheme.Dark })
+                {
+                    app.UserAppTheme = theme;
+                    await c.Settle(400);
+                    trace.Add($"after {theme}: {WinNativePlace(label)}; errors {c.UnhandledErrors.Count}");
+                }
+                if (label is BindableObject b2) { b2.PropertyChanging -= changing; b2.PropertyChanged -= changed; }
+                WNote("W41.1", $"[{name}] " + string.Join(" | ", trace) + (c.UnhandledErrors.Count > 0 ? " | first error: " + c.UnhandledErrors[0].GetType().Name + " " + c.UnhandledErrors[0].Message.Replace("\r", "").Replace("\n", " ") : ""));
+                c.Unmount();
+                await c.Settle(200);
+            }
+            app.UserAppTheme = AppTheme.Light;
+            await c.Settle(300);
+            var plain = new CLabel { Text = "themed" };
+            c.ShowNative(new VerticalStackLayout { Spacing = 4, Children = { plain, new Microsoft.Maui.Controls.Button { Text = "late" } } });
+            await c.WaitFor(() => plain.Handler?.PlatformView is not null && plain.IsLoaded, "the plain label");
+            var plainTrace = new List<string> { $"mounted: {WinNativePlace(plain)}" };
+            var errors = new List<string>();
+            foreach (var (theme, brush) in new[] { (AppTheme.Dark, (Brush?)gradient), (AppTheme.Light, null), (AppTheme.Dark, gradient) })
+            {
+                app.UserAppTheme = theme;
+                try { plain.Background = brush; } catch (Exception e) { errors.Add(e.GetType().Name + " " + e.Message); }
+                await c.Settle(400);
+                plainTrace.Add($"after {theme}: {WinNativePlace(plain)}");
+            }
+            WNote("W41.2", "plain MAUI, background written in the theme change's turn: " + string.Join(" | ", plainTrace) + $"; errors [{string.Join("; ", errors)}]");
+            Check(true, "logged");
+        }
+        finally
+        {
+            app.UserAppTheme = original;
+            c.Unmount();
+            await c.Settle(300);
+        }
     }
 #endif
 }
