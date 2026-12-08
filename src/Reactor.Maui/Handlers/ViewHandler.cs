@@ -65,27 +65,40 @@ internal static class Props
     /// <summary>Sets a property, recorded by a takeover's journal while one records (PR #28 N6).</summary>
     internal static void Write(BindableObject target, BindableProperty property, object? value)
     {
-        if (TakeOverJournal.Recording is not { } journal)
+        if (TakeOverJournal.For(target) is not { } journal)
         {
             target.SetValue(property, value);
             return;
         }
-        var (wasSet, prior) = (target.IsSet(property), target.GetValue(property));
-        target.SetValue(property, value);
-        journal.Record(target, property, wasSet, prior);
+        // J2: recorded before the write, so a write whose change notification throws is still undone.
+        var entry = journal.Record(target, property);
+        try
+        {
+            target.SetValue(property, value);
+        }
+        finally
+        {
+            journal.Written(entry, target.GetValue(property));
+        }
     }
 
     /// <summary>Clears a property, recorded by a takeover's journal while one records (PR #28 N6).</summary>
     internal static void Clear(BindableObject target, BindableProperty property)
     {
-        if (TakeOverJournal.Recording is not { } journal)
+        if (TakeOverJournal.For(target) is not { } journal)
         {
             target.ClearValue(property);
             return;
         }
-        var (wasSet, prior) = (target.IsSet(property), target.GetValue(property));
-        target.ClearValue(property);
-        journal.Record(target, property, wasSet, prior);
+        var entry = journal.Record(target, property);
+        try
+        {
+            target.ClearValue(property);
+        }
+        finally
+        {
+            journal.Written(entry, target.GetValue(property));
+        }
     }
 
     /// <summary>Writes a changed value, or clears the property back to its default when it was unset.</summary>
@@ -215,7 +228,7 @@ internal static class ViewApplier
     internal static void MountSucceeded(Node node) => TakeOverJournal.Succeeded(node);
 
     /// <summary><paramref name="node"/>'s mount threw (PR #28 N5–N7): its takeover's journal is undone.</summary>
-    internal static void MountFailed(Node node) => TakeOverJournal.Failed(node);
+    internal static List<Exception>? MountFailed(Node node) => TakeOverJournal.Failed(node);
 
     /// <summary>Whether a take-back may clear a value: only while it still holds what Reactor wrote (PR #28 V4, N2).</summary>
     private static bool MayTakeBack<T>(T current, T wrote) => !Props.TakingBack || EqualityComparer<T>.Default.Equals(current, wrote);
@@ -308,10 +321,20 @@ internal static class ViewApplier
 
     private static void WriteClasses(View view, string[] classes)
     {
-        var journal = TakeOverJournal.Recording;
-        var prior = journal is null ? null : TakeOverJournal.ClassesOf(view);
-        view.StyleClass = classes;
-        journal?.RecordClasses(view, prior!, TakeOverJournal.ClassesOf(view));
+        if (TakeOverJournal.For(view) is not { } journal)
+        {
+            view.StyleClass = classes;
+            return;
+        }
+        var entry = journal.RecordClasses(view);
+        try
+        {
+            view.StyleClass = classes;
+        }
+        finally
+        {
+            journal.Written(entry, TakeOverJournal.ClassesOf(view));
+        }
     }
 
     private static bool SameClasses(string[]? a, string[]? b) =>

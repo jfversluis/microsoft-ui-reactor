@@ -523,8 +523,9 @@ public sealed partial class ReactorRoot
                     }
                     catch
                     {
-                        // N5: a take-over that failed leaves the surviving owner's view as it was.
-                        Maui.Handlers.ViewApplier.MountFailed(node);
+                        // N5: a take-over that failed leaves the surviving owner's view as it was. The mount's exception
+                        // stays primary; the undo's own failures (J3) are reported with this root's pass end.
+                        if (Maui.Handlers.ViewApplier.MountFailed(node) is { } secondary) (_secondaryErrors ??= []).AddRange(secondary);
                         throw;
                     }
                     Maui.Handlers.ViewApplier.MountSucceeded(node);
@@ -1298,8 +1299,16 @@ public sealed partial class ReactorRoot
         thrown?.Throw();
     }
 
+    // Failures that happened beside a primary error this pass already reported (J3: a failed takeover's undo).
+    private List<Exception>? _secondaryErrors;
+
     private void EndPassNow(ref List<Exception>? errors)
     {
+        if (_secondaryErrors is { } secondary)
+        {
+            _secondaryErrors = null;
+            (errors ??= []).AddRange(secondary);
+        }
         RunUnmountHooks(ref errors);
         if (RetiredThisPass is { } retired)
         {

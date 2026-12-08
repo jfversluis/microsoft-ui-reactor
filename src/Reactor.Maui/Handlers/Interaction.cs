@@ -234,10 +234,21 @@ internal static class Interaction
     internal static bool Dispatching => t_dispatching > 0;
 
     /// <summary>Runs a recognizer change now, or after the running gesture dispatch (see <see cref="Dispatching"/>).</summary>
-    internal static void Mutate(Node node, Action change)
+    internal static void Mutate(Node node, Action change) => Mutate(node, null, change);
+
+    /// <summary>
+    /// <see cref="Mutate(Node, Action)"/> for a change to <paramref name="view"/>: deferred while a takeover of the view
+    /// records, it runs only if that takeover stands (PR #28 J1: a rolled-back takeover's queued change never runs).
+    /// </summary>
+    internal static void Mutate(Node node, View? view, Action change)
     {
-        if (t_dispatching > 0) node.Root.Post(change);
-        else change();
+        if (t_dispatching == 0)
+        {
+            change();
+            return;
+        }
+        if (view is not null && TakeOverJournal.TicketFor(view) is { } ticket) node.Root.Post(() => { if (!ticket.Cancelled) change(); });
+        else node.Root.Post(change);
     }
 
     /// <summary>Marks a gesture or drag callback's dispatch; dispose when it returns.</summary>
@@ -423,13 +434,13 @@ internal static class Interaction
 
     // The closures live in their own methods so that only a deferred change allocates one.
     private static void PostAdd(Node node, View view, IGestureRecognizer recognizer) =>
-        node.Root.Post(() => view.GestureRecognizers.Add(recognizer));
+        Mutate(node, view, () => view.GestureRecognizers.Add(recognizer));
 
     private static void PostRemove(Node node, View view, IGestureRecognizer recognizer) =>
-        node.Root.Post(() => view.GestureRecognizers.Remove(recognizer));
+        Mutate(node, view, () => view.GestureRecognizers.Remove(recognizer));
 
     private static void RemovePointer(Node node, View view, PointerGestureRecognizer pointer, InteractionPort port) =>
-        Mutate(node, () =>
+        Mutate(node, view, () =>
         {
             view.GestureRecognizers.Remove(pointer);
             port.PointerRecognizerRemoved(view);
@@ -487,7 +498,7 @@ internal static class Interaction
     }
 
     internal static void AfterTapRemovedDeferred(Node node, View view, State state, TapGestureRecognizer tap, InteractionPort port) =>
-        Mutate(node, () => AfterTapRemoved(view, state, tap, port));
+        Mutate(node, view, () => AfterTapRemoved(view, state, tap, port));
 
     /// <summary>The view's interaction state, created for any recognizer (ViewApplier's tap and swipes included).</summary>
     private sealed record Captured(State? State, State? Fields, IGestureRecognizer[] Recognizers);

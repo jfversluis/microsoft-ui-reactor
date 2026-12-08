@@ -875,5 +875,111 @@ public sealed class XamlHostTests : IDisposable
             : type.IsValueType || type.IsAbstract || type.IsInterface ? null
             : System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(type);
     }
+
+    // ── PR #28 verification, round 3c: the journal's exception safety ───────
+
+    [Fact]
+    public void J1_ATakeOverFailingInsideATapCallback_LeavesNoQueuedRemovalOfTheSourcesTap()
+    {
+        var shared = new MauiLabel();
+        var log = new List<string>();
+        var a = Host().Render(VStack(XamlHost(shared).OnTap(() => log.Add("a tap"))));
+        var b = Host();
+        var trigger = new MauiLabel();
+        var c = Host().Render(VStack(XamlHost(trigger).OnTap(() =>
+            b.Render(VStack(ErrorBoundary(XamlHost(shared).OnMount(_ => throw new InvalidOperationException("failed")), e => Label("fallback: " + e.Message)))))));
+
+        // Inside the trigger's tap dispatch, recognizer changes are queued: the take-over queues the removal of the source's tap.
+        Assert.Single(trigger.GestureRecognizers.OfType<TapGestureRecognizer>()).SendTapped(trigger);
+        Assert.Equal("fallback: failed", ((MauiLabel)Stack(b)[0]).Text);
+        a.Scheduler.Drain();
+        b.Scheduler.Drain();
+        c.Scheduler.Drain();
+
+        Assert.Single(shared.GestureRecognizers.OfType<TapGestureRecognizer>()).SendTapped(shared);
+        Assert.Equal(["a tap"], log);
+    }
+
+    [Fact]
+    public void J2_ATakeOverWriteWhoseChangeNotificationThrows_IsStillUndone()
+    {
+        // The owner declares no margin, so the undo clears the take-over's: MAUI's SetValueCore leaves the property marked
+        // as being set when a change notification throws, and queues every later SetValue of it on that object for good
+        // (spec 907 L-2), so only a clear can undo that write.
+        var shared = new MauiLabel();
+        Host().Render(VStack(XamlHost(shared).Grid(2, 1)));
+        shared.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(View.Margin) && shared.Margin == new Thickness(8)) throw new InvalidOperationException("notification failed");
+        };
+
+        var b = Failing(XamlHost(shared).Margin(8));
+        Assert.Equal("fallback: notification failed", ((MauiLabel)Stack(b)[0]).Text);
+        Assert.False(shared.IsSet(View.MarginProperty));
+        Assert.Equal(2, Microsoft.Maui.Controls.Grid.GetRow(shared)); // the positive control: the owner's own declaration
+    }
+
+    [Fact]
+    public void J3_AFailingRestore_StopsNotTheOwnershipRestore_AndTheMountsErrorStaysPrimary()
+    {
+        var shared = new MauiLabel();
+        var log = new List<string>();
+        Host().Render(VStack(XamlHost(shared).Margin(7).OnTap(() => log.Add("a tap")).WithContextFlyout(MenuItems(MenuItem("A", () => log.Add("a menu")))).TabIndex(5)));
+        var owner = MountRecords.Owner(shared)!;
+        var armed = false;
+        shared.PropertyChanged += (_, e) =>
+        {
+            // Throws when the undo puts the owner's 7 back.
+            if (armed && e.PropertyName == nameof(View.Margin) && shared.Margin == new Thickness(7)) throw new InvalidOperationException("restore notification failed");
+        };
+        var b = Host();
+        var reported = new List<string>();
+        b.Root.UnhandledException += error => reported.Add(error.Message);
+        armed = true;
+        b.Render(VStack(ErrorBoundary(XamlHost(shared).Margin(8).OnMount(_ => throw new InvalidOperationException("take-over failed")), e => Label("fallback: " + e.Message))));
+
+        Assert.Equal("fallback: take-over failed", ((MauiLabel)Stack(b)[0]).Text); // the mount's exception stays primary
+        Assert.Contains("restore notification failed", reported);                    // the undo's own, reported after
+        // The positive control: the ownership restore ran after the failing property restore.
+        Assert.Same(owner, Desktop.StateOf(shared)!.Node);
+        Assert.Same(owner, Interaction.StateOf(shared)!.Node);
+        Assert.Equal(5, Desktop.StateOf(shared)!.TabIndex);
+        Assert.Single(shared.GestureRecognizers.OfType<TapGestureRecognizer>()).SendTapped(shared);
+        Desktop.StateOf(shared)!.Menu!.Present()!.Groups.SelectMany(g => g).Single().Invoke!();
+        Assert.Equal(["a tap", "a menu"], log);
+    }
+
+    [Fact]
+    public void J4_WritesToAnotherNativeDuringTheTakeOver_SurviveItsRollback_AndANestedTakeOverDoesntEndTheOuterJournal()
+    {
+        var shared = new MauiLabel();
+        var other = new MauiLabel();
+        var plain = new MauiLabel();
+        Host().Render(VStack(XamlHost(shared).Margin(7).Grid(2, 1)));
+        Host().Render(VStack(XamlHost(other).Margin(5)));
+        var plainHost = Host().Render(VStack(XamlHost(plain).Margin(5)));
+        var otherHost = Host();
+        var nested = false;
+        shared.PropertyChanged += (_, e) =>
+        {
+            if (nested || e.PropertyName != nameof(View.Margin) || shared.Margin != new Thickness(8)) return;
+            nested = true;
+            // A change notification of the take-over's write renders other roots: one updates its own view (no take-over),
+            // the other takes another view over (a nested journal).
+            plainHost.Render(VStack(XamlHost(plain).Margin(99)));
+            otherHost.Render(VStack(XamlHost(other).Margin(99)));
+        };
+
+        var b = Failing(XamlHost(shared).Margin(8).Grid(3, 1).OnMount(_ => throw new InvalidOperationException("failed")));
+        Assert.Equal("fallback: failed", ((MauiLabel)Stack(b)[0]).Text);
+        Assert.True(nested); // the premise: the nested render ran inside the take-over
+        // The other roots' writes are their own and stand.
+        Assert.Equal(new Thickness(99), plain.Margin);
+        Assert.Equal(new Thickness(99), other.Margin);
+        Assert.Same(other, Stack(otherHost)[0]);
+        // The outer take-over's writes after the nested one ended were still recorded, and undone.
+        Assert.Equal(new Thickness(7), shared.Margin);
+        Assert.Equal(2, Microsoft.Maui.Controls.Grid.GetRow(shared));
+    }
 }
 
