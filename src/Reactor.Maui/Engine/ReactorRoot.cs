@@ -1218,16 +1218,7 @@ public sealed partial class ReactorRoot
         if (_bridged is { } bridged && _registry.ReleaseNative is { } releaseBridged)
         {
             _bridged = null;
-            foreach (var (node, page) in bridged)
-            {
-                if (node.Native is not { } native || !MountRecords.MayRelease(native, node)) continue;
-                if (page is null) ReleaseOne(releaseBridged, native);
-                // Asked again when the page goes: a node may have mounted the view since (PR #28's review).
-                else Maui.Handlers.RemovedViews.AtPageDisconnect(page, () =>
-                {
-                    if (MountRecords.MayRelease(native, node)) ReleaseOne(releaseBridged, native);
-                });
-            }
+            ReleaseBridged(bridged, releaseBridged);
         }
         if (_removed is not { Count: > 0 } removed || _registry.ReleaseNative is not { } release) return;
         _removed = null;
@@ -1237,6 +1228,23 @@ public sealed partial class ReactorRoot
             if (node.Native is not { } native) continue;
             if (!MountRecords.MayRelease(native, node)) continue;
             ReleaseOne(release, native);
+        }
+    }
+
+    // Apart from ReleaseRemoved, which runs every pass: the page callback's closure captures this method's parameters, and
+    // a closure over parameters (or over a pattern variable of the method's outer scope) is allocated on entry to the
+    // method that declares them, 32 bytes on every render (found by the focused UpdateOne bench after PR #28's review).
+    private void ReleaseBridged(List<(Node Node, Page? Page)> bridged, Action<object> release)
+    {
+        foreach (var (node, page) in bridged)
+        {
+            if (node.Native is not { } native || !MountRecords.MayRelease(native, node)) continue;
+            if (page is null) ReleaseOne(release, native);
+            // Asked again when the page goes: a node may have mounted the view since (PR #28's review).
+            else Maui.Handlers.RemovedViews.AtPageDisconnect(page, () =>
+            {
+                if (MountRecords.MayRelease(native, node)) ReleaseOne(release, native);
+            });
         }
     }
 
@@ -1383,10 +1391,28 @@ public sealed partial class ReactorRoot
             return;
         }
 
-        var natives = new List<object>();
-        foreach (var child in host.Children) CollectNatives(child, natives);
+        // OW1 keeps what each host was last given (Synced). A fresh list per sync, kept until the next one, outlived a
+        // collection and was promoted on every update of every host (+7% on a 1,000-row UpdateOne, found after PR #28's
+        // review). The natives are gathered into a scratch list instead, and the kept list is handed out again while
+        // they are the same objects in the same order: a list once handed to a strategy is never changed.
+        var scratch = t_syncScratch ??= [];
+        scratch.Clear();
+        foreach (var child in host.Children) CollectNatives(child, scratch);
+        var last = host.Synced as List<object>;
+        IReadOnlyList<object> natives = last is not null && SameNatives(last, scratch) ? last
+            : scratch.Count == 0 ? [] : new List<object>(scratch);
+        scratch.Clear();
         host.Handler!.SyncChildren(host.Native!, natives);
         host.Synced = natives.Count == 0 ? null : natives;
+    }
+
+    [ThreadStatic] private static List<object>? t_syncScratch;
+
+    private static bool SameNatives(List<object> a, List<object> b)
+    {
+        if (a.Count != b.Count) return false;
+        for (var i = 0; i < a.Count; i++) if (!ReferenceEquals(a[i], b[i])) return false;
+        return true;
     }
 
     /// <summary>A slotted host's last synchronization: the element it was given with its slot groups (spec 907 OW1).</summary>

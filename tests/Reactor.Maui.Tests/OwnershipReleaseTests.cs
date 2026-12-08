@@ -123,5 +123,59 @@ public class MovedAwayUnmountTests
     }
 }
 
+public class SyncedListReuseTests
+{
+    private static Element Rows(int count, int changed) =>
+        VStack([.. Enumerable.Range(0, count).Select(i => HStack(Label($"r{i}"), Label(i == changed ? "changed" : "v")).WithKey($"{i}"))]);
+
+    [Theory]
+    [InlineData("controls")]
+    [InlineData("direct")]
+    public void OW1_AnUpdateKeepingEveryNative_HandsTheKeptListAgain_AStructuralChangeANewOne(string registry)
+    {
+        // OW1's record of what each host was given used to be a fresh list per sync, kept until the next one: on every
+        // update of every host it outlived a collection (+7% on a 1,000-row UpdateOne, found after PR #28's review).
+        var host = new TestHost(registry == "direct" ? Direct.DirectHandlers.CreateRegistry() : MauiHandlers.CreateRegistry());
+        host.Render(Rows(50, -1));
+        var stack = host.Root.RootNodeForTests!;
+        var kept = Assert.IsType<List<object>>(stack.Synced);
+        var row = Assert.IsType<List<object>>(stack.Children[3].Synced);
+        host.Render(Rows(50, 3));
+        Assert.Same(kept, stack.Synced);
+        Assert.Same(row, stack.Children[3].Synced);
+
+        // The positive control: a row removed hands the stack a new list, and the one handed out before is unchanged.
+        host.Render(Rows(49, 3));
+        var next = Assert.IsType<List<object>>(stack.Synced);
+        Assert.NotSame(kept, next);
+        Assert.Equal(50, kept.Count);
+        Assert.Equal(49, next.Count);
+        Assert.Equal(kept.Take(49), next);
+    }
+
+    [Theory]
+    [InlineData("controls")]
+    [InlineData("direct")]
+    public void AnUpdatePass_AllocatesNoClosureForTheReleasesItHasNone(string registry)
+    {
+        // ReleaseRemoved runs at the end of every pass. Its page callback's closure, declared in its outer scope, was
+        // allocated on entry, 32 bytes on every render (found after PR #28's review); it now lives in ReleaseBridged. A
+        // pass over an unchanged tree allocates 240 bytes (4e-2's 861ebb59 too); a change here changes this number:
+        // update it deliberately.
+        var host = new TestHost(registry == "direct" ? Direct.DirectHandlers.CreateRegistry() : MauiHandlers.CreateRegistry());
+        var tree = Rows(3, -1);
+        host.Render(tree);
+        host.Render(tree);
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        host.Render(tree);
+        Assert.Equal(240, GC.GetAllocatedBytesForCurrentThread() - before);
+
+        // The positive control: the same read around one small object measures it.
+        before = GC.GetAllocatedBytesForCurrentThread();
+        GC.KeepAlive(new object());
+        Assert.Equal(24, GC.GetAllocatedBytesForCurrentThread() - before);
+    }
+}
+
 [CollectionDefinition(nameof(RemovedViewsSeams), DisableParallelization = true)]
 public sealed class RemovedViewsSeams;
