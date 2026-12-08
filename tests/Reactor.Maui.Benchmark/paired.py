@@ -105,7 +105,7 @@ def launch(args, arm, out_dir, index, build):
         produced = worktree / "artifacts/maui-bench" / f"paired-{args.platform}.jsonl"
         if result.returncode == 0 and produced.exists():
             target = out_dir / "runs" / f"{index:02d}-{arm}.jsonl"
-            target.write_text(produced.read_text())
+            target.write_text(produced.read_text(), encoding="utf-8")
             try:
                 read(target)
             except InvalidSample as invalid:
@@ -330,7 +330,7 @@ def summarize_look(path):
         lines += ["", f"Android resolver: first pass {cold:.2f} ms over {cold_n} registered views ({cold_us:.2f} µs each, bound 5), "
                   f"later median {warm:.2f} ms over {warm_n} ({warm_us:.2f} µs each, bound 2), {resolver['firstBuilt']} references "
                   f"built first: {'✅' if passes else '❌'}"]
-    Path(path).with_suffix(".gate.json").write_text(json.dumps(dict(rows=rows, gatePasses=ok), indent=1))
+    Path(path).with_suffix(".gate.json").write_text(json.dumps(dict(rows=rows, gatePasses=ok), indent=1), encoding="utf-8")
     return "\n".join(lines) + "\n", ok
 
 
@@ -459,7 +459,7 @@ def summarize_anim(path):
             lines.append(f"- **missing:** {metric}")
     ok = all(r["passes"] for r in rows)
     lines += ["", f"**Premise 8 (animations): {'passes' if ok else 'FAILS'}.** Two runs combine under rule 1 with --combine on their .gate.json.", ""]
-    Path(path).with_suffix(".gate.json").write_text(json.dumps(dict(rows=rows, gatePasses=ok), indent=1))
+    Path(path).with_suffix(".gate.json").write_text(json.dumps(dict(rows=rows, gatePasses=ok), indent=1), encoding="utf-8")
     return "\n".join(lines), ok
 
 
@@ -513,19 +513,19 @@ def main():
                  for index in range(warmups, warmups + pairs)]
         summary = analyze(quads)
         summary.update({k: earlier[k] for k in ("platform", "device", "pairs", "warmups", "injectNs", "injectBytes") if k in earlier})
-        (run / "summary.reanalyzed.json").write_text(json.dumps(summary, indent=1))
+        (run / "summary.reanalyzed.json").write_text(json.dumps(summary, indent=1), encoding="utf-8")
         text = markdown(earlier.get("platform", run.name), summary, pairs)
-        (run / "summary.reanalyzed.md").write_text(text)
+        (run / "summary.reanalyzed.md").write_text(text, encoding="utf-8")
         print(text)
         return 0 if summary["gatePasses"] else 1
     if len(sys.argv) == 3 and sys.argv[1] == "--anim":
         text, ok = summarize_anim(sys.argv[2])
-        Path(sys.argv[2]).with_suffix(".gate.md").write_text(text)
+        Path(sys.argv[2]).with_suffix(".gate.md").write_text(text, encoding="utf-8")
         print(text)
         return 0 if ok else 1
     if len(sys.argv) == 3 and sys.argv[1] == "--look":
         text, ok = summarize_look(sys.argv[2])
-        Path(sys.argv[2]).with_suffix(".gate.md").write_text(text)
+        Path(sys.argv[2]).with_suffix(".gate.md").write_text(text, encoding="utf-8")
         print(text)
         return 0 if ok else 1
     if len(sys.argv) == 3 and sys.argv[1] == "--mixed":
@@ -534,8 +534,8 @@ def main():
         text += "\n| scenario | native operations (mixed) | equal to all-Controls | max inserts at one index |\n|---|---|---|---|\n"
         text += "".join(f"| {s} | {o['mixed']} | {'✅' if o['equal'] else '❌'} | {o['maxInsertsAtOneIndex']} |\n" for s, o in summary["operations"].items())
         out = Path(sys.argv[2]).with_suffix(".gate.md")
-        out.write_text(text)
-        Path(sys.argv[2]).with_suffix(".gate.json").write_text(json.dumps(summary, indent=1))
+        out.write_text(text, encoding="utf-8")
+        Path(sys.argv[2]).with_suffix(".gate.json").write_text(json.dumps(summary, indent=1), encoding="utf-8")
         print(text)
         return 0 if summary["gatePasses"] else 1
     parser = argparse.ArgumentParser()
@@ -567,8 +567,8 @@ def main():
     summary = analyze(quads)
     summary.update(platform=args.platform, device=args.device, pairs=args.pairs, warmups=args.warmups,
                    injectNs=args.inject_ns, injectBytes=args.inject_bytes)
-    (out_dir / "summary.json").write_text(json.dumps(summary, indent=1))
-    (out_dir / "summary.md").write_text(markdown(args.platform, summary, args.pairs))
+    (out_dir / "summary.json").write_text(json.dumps(summary, indent=1), encoding="utf-8")
+    (out_dir / "summary.md").write_text(markdown(args.platform, summary, args.pairs), encoding="utf-8")
     print(markdown(args.platform, summary, args.pairs))
     return 0 if summary["gatePasses"] else 1
 
