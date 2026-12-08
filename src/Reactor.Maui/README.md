@@ -1208,16 +1208,20 @@ Button("Help", help).IsTabStop(false);
 ## Windows
 
 Windows (WinUI-backed MAUI) is phase 4g's (spec 908): the renderer builds and runs there, on both registries, and CI
-runs the device suite on it (`.github/workflows/maui-windows.yml`). Until 4g lands, know that:
+runs the device suite on it in gate mode (`.github/workflows/maui-windows.yml`). Know that:
 
-- **A dialog while another `ContentDialog` is open crashes the app**: WinUI allows one open `ContentDialog` per window,
-  and MAUI's alert doesn't catch the failure. Don't show your own `ContentDialog` while Reactor's dialogs may show.
+- **Dialogs**: WinUI shows one `ContentDialog` per window. Reactor's dialogs wait while any
+  `ContentDialog` is open in the window (yours included) and show once it closes.
 - **The menu bar** shows only on a page inside a `NavigationStack` (or Shell): MAUI's Windows menu bar lives in the
-  navigation toolbar, so a bare `Page(...).MenuBar(...)` shows nothing.
+  navigation toolbar, so a bare `Page(...).MenuBar(...)` shows nothing. A covered page's or an inactive window's menu
+  items and accelerators don't run.
 - **Context menus and the keyboard order** (`.WithContextFlyout`, `.TabIndex`, `.IsTabStop`) have no effect on Windows
-  yet; tooltips work.
-- **A cleared `ProgressColor`** stays drawn on Windows.
+  yet (4g-2); tooltips work.
 - **Carousels** fall back to MAUI's `Position` (see Carousels).
+- **Right to left**: a translation and a rotation follow the flow direction under RTL on Windows (+30 moves left, a
+  rotation turns counter-clockwise), as plain MAUI's do there; on the other platforms they are physical.
+- **Swipe views** show only `SwipeItem`s on Windows (MAUI maps no `SwipeItemView` there), and WinUI decides the reveal
+  distance (`Threshold` has no effect).
 - **The title bar** (4g-2) will take WinUI's `TitleBar(...)` with `Subtitle`, `Icon`, `Content`, `LeftHeader` and
   `RightHeader`. WinUI's back button, pane toggle, height option, drag-region refresh and theme
   (`IsBackButtonVisible`, `OnBackRequested`, `IsPaneToggleButtonVisible`, `OnPaneToggleRequested`, `HeightOption`,
