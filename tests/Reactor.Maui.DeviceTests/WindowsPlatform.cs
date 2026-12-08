@@ -107,8 +107,11 @@ public static partial class CarouselPlatform
         if (carousel.Handler?.PlatformView is not WDependencyObject root || !WinUITree.Walk(root).OfType<WScrollViewer>().Any()) return "-";
         var s = Scroller(carousel);
         var center = s.ViewportWidth / 2;
+        // Only the items' text: once the pointer has been over the list (a real click nearby), the scroll bars show,
+        // and their arrow glyphs are text blocks too.
+        var bars = WinUITree.Walk(s).OfType<Microsoft.UI.Xaml.Controls.Primitives.ScrollBar>().SelectMany(b => WinUITree.Walk(b)).ToHashSet();
         return WinUITree.Walk(s).OfType<WTextBlock>()
-            .Where(t => t.ActualWidth > 0)
+            .Where(t => t.ActualWidth > 0 && !bars.Contains(t))
             .Select(t => (Text: t.Text, Mid: t.TransformToVisual(s).TransformPoint(default).X + t.ActualWidth / 2))
             .OrderBy(x => Math.Abs(x.Mid - center))
             .Select(x => x.Text ?? "")

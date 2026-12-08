@@ -842,7 +842,7 @@ public static partial class Fixtures
         var gradient = new LinearGradientBrush([new GradientStop(Colors.Red, 0), new GradientStop(Colors.Blue, 1)]);
         try
         {
-            foreach (var (name, styled) in new[] { ("direct, styles", true), ("direct", false) })
+            foreach (var (name, styled) in new[] { ("direct, styles", true), ("direct", false), ("direct, styles, again", true), ("direct, again", false) })
             {
                 app.UserAppTheme = AppTheme.Light;
                 await c.Settle(300);
@@ -850,7 +850,18 @@ public static partial class Fixtures
                 Element body = VStack(4, Label("themed").Background(AppThemeValue.Of<Brush>(null!, gradient)).AutomationId("w41"), Button("late", () => { }).AutomationId("w41-late"));
                 c.Show(styled ? WithStyles(ElementStyles.Empty, body) : body, Microsoft.UI.Reactor.Maui.Direct.DirectHandlers.CreateRegistry());
                 var label = await Loaded<IView>(c, "w41");
-                var trace = new List<string> { $"mounted {label.GetType().Name}: {WinNativePlace(label)}" };
+                string Texts()
+                {
+                    var content = (c.Window.Handler?.PlatformView as W.Window)?.Content;
+                    var blocks = content is null ? [] : WinUITree.Walk(content).OfType<WC.TextBlock>().Where(t => t.Text == "themed").ToList();
+                    var mine = label.Handler?.PlatformView;
+                    var stack = c.TryFind<IView>(v => v is Microsoft.UI.Reactor.Maui.Direct.DirectLayout);
+                    return $"'themed' blocks in the window {blocks.Count} (the label's {(blocks.Any(b => ReferenceEquals(b, mine)) ? "among them" : "not among them")}), " +
+                        $"handler {label.Handler?.GetHashCode()}, same MauiContext as the stack {ReferenceEquals(label.Handler?.MauiContext, stack?.Handler?.MauiContext)}";
+                }
+                var trace = new List<string> { $"mounted {label.GetType().Name}: {WinNativePlace(label)}; {Texts()}" };
+                await c.Settle(300);
+                trace.Add($"settled: {WinNativePlace(label)}; {Texts()}");
                 Microsoft.Maui.Controls.PropertyChangingEventHandler changing = (_, e) => { if (e.PropertyName == "Background") trace.Add($"Background writing: {WinNativePlace(label)}"); };
                 global::System.ComponentModel.PropertyChangedEventHandler changed = (_, e) => { if (e.PropertyName == "Background") trace.Add($"Background written ({(label as VisualElement)?.Background?.GetType().Name ?? "null"}): {WinNativePlace(label)}"); };
                 if (label is BindableObject b) { b.PropertyChanging += changing; b.PropertyChanged += changed; }
@@ -861,7 +872,7 @@ public static partial class Fixtures
                     trace.Add($"after {theme}: {WinNativePlace(label)}; errors {c.UnhandledErrors.Count}");
                 }
                 if (label is BindableObject b2) { b2.PropertyChanging -= changing; b2.PropertyChanged -= changed; }
-                WNote("W41.1", $"[{name}] " + string.Join(" | ", trace) + (c.UnhandledErrors.Count > 0 ? " | first error: " + c.UnhandledErrors[0].GetType().Name + " " + c.UnhandledErrors[0].Message.Replace("\r", "").Replace("\n", " ") : ""));
+                WNote("W41.1", $"[{name}] " + string.Join(" | ", trace) + (c.UnhandledErrors.Count > 0 ? " | first error: " + c.UnhandledErrors[0].ToString().Replace("\r", "").Replace("\n", " ⏎ ") : ""));
                 c.Unmount();
                 await c.Settle(200);
             }
