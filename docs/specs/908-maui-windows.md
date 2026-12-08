@@ -5,8 +5,10 @@ iPadOS and Android only, and its WinUI-backed MAUI target has never been compile
 what Windows breaks, and adds the desktop window features spec 902 assigns to it: the title bar, window properties,
 a second window, and the menu bar on Windows. It stacks on 4e-2's gated head (`861ebb59`).
 
-**Status: revision 4. 4g-1 is approved for implementation**; WT2 (4g-2) is revised again here (§0.4) for its own
-confirmation before any 4g-2 code. Revision 3 changed only WT2's attribution (§0.3); everything else is revision 2's.
+**Status: revision 4, with 4g-1 as built (§0.5).** 4g-1 is implemented on this branch and its Windows default suite
+passes in gate mode on `windows-latest` (report: `docs/reports/2026-12-08-phase-4g1-windows.md`). WT2 (4g-2) is
+revised here (§0.4) for its own confirmation before any 4g-2 code. Revision 3 changed only WT2's attribution (§0.3);
+everything else is revision 2's.
 
 **Revision 2 status, kept for the record.** Revision 0 was reviewed by two model families, who approved G-1 to
 G-9 in direction and the 4g-1 → 4g-2 → 4g-3 split, and raised six blockers and nine further items; revision 1 resolved
