@@ -172,11 +172,11 @@ public sealed class Snapshot
         var hwnd = WinInput.WindowOf(element);
         if (WinNative.GetForegroundWindow() != hwnd) WinNative.SetForegroundWindow(hwnd);
         var scale = root.RasterizationScale;
-        var bounds = element.TransformToVisual(null).TransformBounds(new global::Windows.Foundation.Rect(0, 0, element.ActualWidth, element.ActualHeight));
+        var bounds = WinUITree.Bounds(element);
         // The slot of the outermost native MAUI arranges (a wrapper for a background or clip, else the view's own).
         var outer = (view.Handler as IViewHandler)?.ContainerView as Microsoft.UI.Xaml.FrameworkElement ?? element;
         if (slot && Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(outer) is Microsoft.UI.Xaml.UIElement parent)
-            bounds = parent.TransformToVisual(null).TransformBounds(Microsoft.UI.Xaml.Controls.Primitives.LayoutInformation.GetLayoutSlot(outer));
+            bounds = WinUITree.Bounds(parent, Microsoft.UI.Xaml.Controls.Primitives.LayoutInformation.GetLayoutSlot(outer));
         var origin = new WinNative.POINT { X = (int)Math.Round(bounds.X * scale), Y = (int)Math.Round(bounds.Y * scale) };
         WinNative.ClientToScreen(hwnd, ref origin);
         int width = Math.Max(1, (int)Math.Round(bounds.Width * scale)), height = Math.Max(1, (int)Math.Round(bounds.Height * scale));
@@ -246,7 +246,7 @@ public sealed class Snapshot
         }
         await Task.Delay(50);
         var scale = native.XamlRoot!.RasterizationScale;
-        var bounds = native.TransformToVisual(null).TransformBounds(new global::Windows.Foundation.Rect(0, 0, native.ActualWidth, native.ActualHeight));
+        var bounds = WinUITree.Bounds(native);
         var origin = new WinNative.POINT { X = (int)Math.Round(bounds.X * scale), Y = (int)Math.Round(bounds.Y * scale) };
         WinNative.ClientToScreen(hwnd, ref origin);
         int width = Math.Max(1, (int)Math.Round(bounds.Width * scale)), height = Math.Max(1, (int)Math.Round(bounds.Height * scale));

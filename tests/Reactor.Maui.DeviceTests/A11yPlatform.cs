@@ -495,7 +495,7 @@ public static class A11yPlatform
 #elif WINDOWS
         // The element's bounds through its render transform, in the window's content coordinates (DIPs).
         if (Outer(view) is not Microsoft.UI.Xaml.FrameworkElement v || v.XamlRoot is null) return Rect.Zero;
-        var b = v.TransformToVisual(null).TransformBounds(new global::Windows.Foundation.Rect(0, 0, v.ActualWidth, v.ActualHeight));
+        var b = WinUITree.Bounds(v);
         return new Rect(b.X, b.Y, b.Width, b.Height);
 #else
         return Rect.Zero;

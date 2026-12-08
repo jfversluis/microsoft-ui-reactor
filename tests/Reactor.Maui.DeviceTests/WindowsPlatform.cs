@@ -11,6 +11,28 @@ namespace Reactor.Maui.DeviceTests;
 /// <summary>The WinUI visual tree below an element, breadth first (spec 908, 4g).</summary>
 internal static class WinUITree
 {
+    /// <summary>
+    /// A rectangle in <paramref name="element"/>'s space mapped into <paramref name="to"/>'s (null: the window's content),
+    /// as the box around its four mapped corners. A right-to-left element's transform mirrors (its origin is its top-right
+    /// corner), and a box from the corners holds whatever the transform is.
+    /// </summary>
+    internal static global::Windows.Foundation.Rect Bounds(Microsoft.UI.Xaml.UIElement element, global::Windows.Foundation.Rect rect, Microsoft.UI.Xaml.UIElement? to = null)
+    {
+        var transform = element.TransformToVisual(to);
+        var corners = new[]
+        {
+            transform.TransformPoint(new global::Windows.Foundation.Point(rect.Left, rect.Top)),
+            transform.TransformPoint(new global::Windows.Foundation.Point(rect.Right, rect.Top)),
+            transform.TransformPoint(new global::Windows.Foundation.Point(rect.Left, rect.Bottom)),
+            transform.TransformPoint(new global::Windows.Foundation.Point(rect.Right, rect.Bottom)),
+        };
+        double left = corners.Min(p => p.X), top = corners.Min(p => p.Y), right = corners.Max(p => p.X), bottom = corners.Max(p => p.Y);
+        return new global::Windows.Foundation.Rect(left, top, right - left, bottom - top);
+    }
+
+    internal static global::Windows.Foundation.Rect Bounds(Microsoft.UI.Xaml.FrameworkElement element, Microsoft.UI.Xaml.UIElement? to = null) =>
+        Bounds(element, new global::Windows.Foundation.Rect(0, 0, element.ActualWidth, element.ActualHeight), to);
+
     internal static IEnumerable<WDependencyObject> Walk(WDependencyObject root)
     {
         var pending = new Queue<WDependencyObject>();

@@ -358,6 +358,13 @@ public static partial class Fixtures
         return view.Handler?.PlatformView is UIKit.UIView { Window: not null, Hidden: false };
 #elif ANDROID
         return view.Handler?.PlatformView is Android.Views.View { IsAttachedToWindow: true, IsShown: true } v && v.GetGlobalVisibleRect(new Android.Graphics.Rect());
+#elif WINDOWS
+        // In the window and wholly inside it: a list taller than the window lays out rows below its bottom edge, and the
+        // screen there isn't theirs.
+        if (view.Handler?.PlatformView is not Microsoft.UI.Xaml.FrameworkElement { IsLoaded: true, XamlRoot: { } root } native
+            || native.Visibility != Microsoft.UI.Xaml.Visibility.Visible) return false;
+        var b = WinUITree.Bounds(native);
+        return b.Width > 0 && b.Left >= 0 && b.Top >= 0 && b.Right <= root.Size.Width && b.Bottom <= root.Size.Height;
 #else
         return true;
 #endif
