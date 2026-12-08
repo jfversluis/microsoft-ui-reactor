@@ -25,10 +25,6 @@
     <!-- Unpackaged and self-contained on Windows, so the sample runs where no Windows App Runtime is installed (spec 908
          WH1: the hot-reload job runs it on a clean runner). -->
     <WindowsAppSDKSelfContained Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'windows'">true</WindowsAppSDKSelfContained>
-    <!-- WH1: the runtime identifier the self-contained Windows build uses, stated on this project alone, so dotnet watch's
-         design-time build of the Windows framework is the build the app runs from (a global RuntimeIdentifier broke the
-         other frameworks' design-time builds, NETSDK1082). -->
-    <RuntimeIdentifier Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'windows'">win-x64</RuntimeIdentifier>
 
     <SupportedOSPlatformVersion Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'ios'">15.0</SupportedOSPlatformVersion>
     <SupportedOSPlatformVersion Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'maccatalyst'">17.0</SupportedOSPlatformVersion>
