@@ -37,6 +37,7 @@ Interaction_DragDrop_Negotiation	deferred-4g-2	Windows' pointer, pan, pinch and 
 Interaction_DragDrop_Lease	deferred-4g-2	Windows' pointer, pan, pinch and drag drivers are 4g-2's
 Interaction_Recycle	deferred-4g-2	Windows' pointer, pan, pinch and drag drivers are 4g-2's
 Interaction_Matrix	deferred-4g-2	Windows' pointer, pan, pinch and drag drivers are 4g-2's
+Retained_DragClaims	deferred-4g-2	Windows' pointer, pan, pinch and drag drivers are 4g-2's
 Interaction_DropTarget_Roots	not-applicable	Android's window-root end-of-drag
 Desktop_ContextMenu_Apple [controls]	not-applicable	Apple's context menus
 Desktop_ContextMenu_Apple [direct]	not-applicable	Apple's context menus
