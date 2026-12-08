@@ -194,7 +194,7 @@ internal sealed class HostedTree
         End();
     }
 
-    private void OnPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    private void OnPropertyChanged(object? sender, global::System.ComponentModel.PropertyChangedEventArgs e)
     {
         if (e.PropertyName != nameof(VisualElement.Window)) return;
         Watch(_host.Window);

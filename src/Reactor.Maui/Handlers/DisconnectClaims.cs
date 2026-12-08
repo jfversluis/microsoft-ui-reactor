@@ -64,7 +64,7 @@ internal sealed class DisconnectClaims
 
     /// <summary>Every claimed view on this thread; for <see cref="DragSessions.NoteRelease"/>.</summary>
     internal static IEnumerable<KeyValuePair<View, DisconnectClaims>> All =>
-        t_claims is { Count: > 0 } claims ? claims : [];
+        t_claims is { Count: > 0 } claims ? claims : (KeyValuePair<View, DisconnectClaims>[])[];
 
     /// <summary>Takes a claim on <paramref name="view"/>; the first snapshots its policy and sets <c>Manual</c>.</summary>
     public static void Take(View view, ClaimKind kind, Node? node)

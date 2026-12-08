@@ -843,6 +843,9 @@ public static partial class Fixtures
 #elif ANDROID
         protected override void OnAttachedTo(View bindable, Android.Views.View platformView) => log.Add($"{name}:pattach({LifeProbe.IdOf(platformView)})");
         protected override void OnDetachedFrom(View bindable, Android.Views.View platformView) => log.Add($"{name}:pdetach({LifeProbe.IdOf(platformView)})");
+#elif WINDOWS
+        protected override void OnAttachedTo(View bindable, Microsoft.UI.Xaml.FrameworkElement platformView) => log.Add($"{name}:pattach({LifeProbe.IdOf(platformView)})");
+        protected override void OnDetachedFrom(View bindable, Microsoft.UI.Xaml.FrameworkElement platformView) => log.Add($"{name}:pdetach({LifeProbe.IdOf(platformView)})");
 #endif
     }
 

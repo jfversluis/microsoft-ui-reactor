@@ -136,7 +136,7 @@ internal sealed class ReactorBridge : ControlsLayout, IVisualTreeElement
         {
             // Never into MAUI's own walk, which would stop disconnecting the rest of the tree.
             LastDisconnectError = ex;
-            System.Diagnostics.Trace.TraceError($"Reactor: disconnecting a bridged direct view failed: {ex}");
+            global::System.Diagnostics.Trace.TraceError($"Reactor: disconnecting a bridged direct view failed: {ex}");
         }
     }
 

@@ -1298,7 +1298,7 @@ public sealed partial class ReactorRoot
     /// </summary>
     private static void ReportPassEndErrors(List<(ReactorRoot Root, List<Exception> Errors)> failed)
     {
-        System.Runtime.ExceptionServices.ExceptionDispatchInfo? thrown = null;
+        global::System.Runtime.ExceptionServices.ExceptionDispatchInfo? thrown = null;
         foreach (var (root, errors) in failed)
         {
             try
@@ -1307,7 +1307,7 @@ public sealed partial class ReactorRoot
             }
             catch (Exception ex)
             {
-                thrown ??= System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(ex);
+                thrown ??= global::System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(ex);
             }
         }
         thrown?.Throw();
@@ -1360,7 +1360,7 @@ public sealed partial class ReactorRoot
             handler(errors.Count == 1 ? errors[0] : new AggregateException("Several unmount hooks or releases failed.", errors));
             return;
         }
-        foreach (var error in errors) System.Diagnostics.Trace.TraceError($"Reactor: an unmount hook or a release failed: {error}");
+        foreach (var error in errors) global::System.Diagnostics.Trace.TraceError($"Reactor: an unmount hook or a release failed: {error}");
     }
 
     // Apart from ReleaseRemoved, which runs every pass: the page callback's closure captures this method's parameters, and
@@ -1401,7 +1401,7 @@ public sealed partial class ReactorRoot
         catch (Exception ex)
         {
             if (UnhandledException is { } handler) handler(ex);
-            else System.Diagnostics.Trace.TraceError($"Reactor: releasing a removed control failed: {ex}");
+            else global::System.Diagnostics.Trace.TraceError($"Reactor: releasing a removed control failed: {ex}");
         }
     }
 
@@ -1545,7 +1545,7 @@ public sealed partial class ReactorRoot
         foreach (var child in host.Children) CollectNatives(child, scratch);
         var last = host.Synced as List<object>;
         IReadOnlyList<object> natives = last is not null && SameNatives(last, scratch) ? last
-            : scratch.Count == 0 ? [] : new List<object>(scratch);
+            : scratch.Count == 0 ? (object[])[] : new List<object>(scratch);
         scratch.Clear();
         host.Handler!.SyncChildren(host.Native!, natives);
         host.Synced = natives.Count == 0 ? null : natives;

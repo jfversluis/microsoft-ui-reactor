@@ -29,7 +29,9 @@ on:
   push:
     # 4g's branches too: a dispatch needs the workflow on the default branch, so until it lands there a push to a 4g
     # branch runs both the default suite and the characterization (the matrix below).
-    branches: [main, 'maui/phase-04g*']
+    # TEMPORARY (the 4f-1 + 4g-1 merge line, PR "MAUI: merge 4f-1 (interop) and 4g-1 (Windows) lines"): remove
+    # 'maui/phase-04fg*' before merging into main. Its pushes run the default suite only.
+    branches: [main, 'maui/phase-04g*', 'maui/phase-04fg*']
     paths: *maui-windows-paths
   workflow_dispatch:
     inputs:
