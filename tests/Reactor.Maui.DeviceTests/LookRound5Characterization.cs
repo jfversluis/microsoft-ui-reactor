@@ -172,7 +172,7 @@ public static partial class Fixtures
             log.Add($"implicit style from H: B text {LookPlatform.Describe(LookPlatform.TextColor(b))}, G text {LookPlatform.Describe(LookPlatform.TextColor(g))}");
             app.UserAppTheme = AppTheme.Dark;
             await c.Settle(400);
-            log.Add($"theme Dark: B background px {LookPlatform.Describe(Snapshot.Capture(b).At(0.1, 0.5))}");
+            log.Add($"theme Dark: B background px {LookPlatform.Describe((await Snapshot.CaptureAsync(b)).At(0.1, 0.5))}");
 
             h.IsEnabled = false;
             await c.Settle(200);

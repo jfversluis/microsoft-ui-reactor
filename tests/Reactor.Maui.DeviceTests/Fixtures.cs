@@ -65,8 +65,13 @@ public static partial class Fixtures
         .. InteropCharacterizationFixtures(),
         .. InteropFixtures(),
         .. InteropHostFixtures(),
+        .. WindowsCharacterizationFixtures(),
+        .. WindowsCharacterization3Fixtures(),
         .. SessionEndCharacterizationFixtures(),
         .. WindowObserverFixtures(),
+        .. InputInFlightFixtures(),
+        .. WindowsGateFixtures(),
+        .. WindowsDialogFixtures(),
         .. A11yFixtures(),
         new("NavigationStack_PushReachesThePlatform_AndBackIsReported", NavigationBack),
         new("NavigationStack_BackDuringThePushAnimation_IsReported", NavigationBackDuringPush),
@@ -127,6 +132,9 @@ public static partial class Fixtures
         c.Show(Component<UppercaseEntry>(), registry);
         var entry = await Loaded<IEntry>(c, "entry");
         var state = c.ById<ILabel>("state");
+        // Typed once the field has settled, as a user can: Windows' text box raises no TextChanged for a text written in
+        // the turn it loads (spec 908 W25.1, B2: the instrument, not the renderer).
+        await c.Settle(500);
 
         Platform.Type(entry, "hello world");
         await c.WaitFor(() => Platform.Text(state) == "State: HELLO", "the state to take the corrected value");
@@ -445,6 +453,10 @@ public static partial class Fixtures
 
     private static async Task TwoStacksShareModals(FixtureContext c)
     {
+        if (OperatingSystem.IsWindows())
+            // Deferred, not inapplicable (PR #29 L18): two stacks share the window's modal stack on Windows too; what is
+            // missing is a way to make the second one reconcile while the first one's modal covers it.
+            throw new SkipException("deferred to 4g-2: MAUI's Windows modal takes the window's content (W29): a tab beneath it never loads, so the second stack can't reconcile under the first stack's modal");
         var dismissals = new List<int>();
         c.Show(Component<TwoStacks, Action<int>>(dismissals.Add));
         var tabs = await LoadedPage<TabbedPage>(c);
@@ -491,7 +503,10 @@ public static partial class Fixtures
     {
         Action<BuriedState>? set = null;
         c.Show(Component<BuriedApp, Action<Action<BuriedState>>>(s => set = s));
-        await LoadedPage<TabbedPage>(c);
+        // On Windows a modal shown at mount takes the window's content (W29), so the tabs beneath it never load: they are
+        // the window's page with a handler.
+        if (OperatingSystem.IsWindows()) await c.WaitFor(() => c.Window.Page is TabbedPage { Handler: not null }, "the TabbedPage to be the window's page");
+        else await LoadedPage<TabbedPage>(c);
         var modals = c.Window.Navigation;
         await c.WaitFor(() => modals.ModalStack.Count == 1, "the first stack's modal");
         await c.Settle();

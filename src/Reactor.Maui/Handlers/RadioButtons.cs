@@ -9,6 +9,9 @@ internal sealed class ReactorRadioButton : MauiRadioButton
 {
     public RadioGroups? Groups;
     public bool WarnedDescription;
+
+    /// <summary>Whether the minimum width on the view is Reactor's own 0 (WRB1), not the app's.</summary>
+    public bool OwnsZeroMinimum;
 }
 
 /// <summary>
@@ -20,6 +23,22 @@ internal sealed class RadioButtonHandler : ViewHandler<RadioButtonElement, React
 {
     /// <summary>A template that is only the content: the radio button looks like its content.</summary>
     internal static readonly ControlTemplate ContentOnly = new(() => new ContentPresenter());
+
+    /// <summary>Whether the platform's radio button style has a minimum width (WinUI's 120, WRB1); tests set it.</summary>
+    internal static bool StyleHasMinimumWidth
+    {
+        get => t_styleMinimumOverride ??
+#if WINDOWS
+            true;
+#else
+            false;
+#endif
+        set => t_styleMinimumOverride = value;
+    }
+
+    [ThreadStatic] private static bool? t_styleMinimumOverride;
+
+    internal static void ResetStyleMinimumForTests() => t_styleMinimumOverride = null;
 
     protected override ReactorRadioButton Create(HandlerContext<RadioButtonElement> context, RadioButtonElement element)
     {
@@ -62,6 +81,28 @@ internal sealed class RadioButtonHandler : ViewHandler<RadioButtonElement, React
     // modifiers, which would otherwise clear it when a description modifier is removed.
     protected override void AfterModifiers(HandlerContext<RadioButtonElement> context, ReactorRadioButton view, RadioButtonElement element)
     {
+        // Spec 908 WRB1: WinUI's RadioButton style has a MinWidth of 120, so a content-only radio button would be wider
+        // than its content (spec 904's contract). MAUI maps MinimumWidthRequest to the native MinWidth; Reactor writes 0
+        // for the template it owns unless the app declared a minimum (a cleared declaration brings Reactor's 0 back).
+        // Reactor's own 0 is withdrawn when the indicator returns or the content becomes text (PR #29 L4, R6), and never
+        // an app's value.
+        if (element.ContentElement is not null && !element.IsIndicatorVisible && StyleHasMinimumWidth)
+        {
+            if (!view.IsSet(VisualElement.MinimumWidthRequestProperty))
+            {
+                view.MinimumWidthRequest = 0;
+                view.OwnsZeroMinimum = true;
+            }
+            else if (element.Modifiers?.MinWidth is not null)
+            {
+                view.OwnsZeroMinimum = false;
+            }
+        }
+        else if (view.OwnsZeroMinimum)
+        {
+            view.OwnsZeroMinimum = false;
+            if (element.Modifiers?.MinWidth is null) view.ClearValue(VisualElement.MinimumWidthRequestProperty);
+        }
         if (element.ContentElement is null) return;
         var effective = element.Modifiers?.SemanticDescription ?? (string.IsNullOrEmpty(element.Content) ? null : element.Content);
         if (SemanticProperties.GetDescription(view) != effective) SemanticProperties.SetDescription(view, effective);
@@ -101,7 +142,7 @@ internal sealed class RadioGroups
 
     private sealed record Entry(ReactorRadioButton View, HandlerContext<RadioButtonElement> Context, Group Group);
 
-    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<ReactorRoot, RadioGroups> Tables = new();
+    private static readonly global::System.Runtime.CompilerServices.ConditionalWeakTable<ReactorRoot, RadioGroups> Tables = new();
 
     private readonly ReactorRoot _root;
     private readonly Dictionary<ReactorRadioButton, Entry> _entries = new(ReferenceEqualityComparer.Instance);

@@ -25,7 +25,7 @@ internal static class ControlDescriptors
     public static ControlDescriptor<ProgressBarElement, MauiProgressBar> ProgressBar()
     {
         return ControlDescriptor.Create<ProgressBarElement, MauiProgressBar>()
-#if ANDROID
+#if ANDROID || WINDOWS
             // MAUI's own type, so implicit ProgressBar styles apply; the color clear knows it as Reactor's.
             .Event(static (_, view) => ProgressColorClear.Own(view))
 #endif

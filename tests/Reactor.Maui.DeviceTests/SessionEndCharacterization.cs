@@ -94,7 +94,7 @@ public static partial class Fixtures
         try
         {
 #if IOS || MACCATALYST
-            if (!DesktopPlatform.HostInput) throw new SkipException("no host input driver (iOS: REACTOR_HOST_GESTURES=1)");
+            if (!DesktopPlatform.HostInput) throw new SkipException(DesktopPlatform.NoHostInput);
             var events = new List<string>();
             c.Show(VStack(14,
                 Label("plain text").AutomationId("ixtplain").Width(200).Height(60).BackgroundColor(MColors.LightBlue)
@@ -183,7 +183,7 @@ public static partial class Fixtures
         try
         {
 #if IOS || MACCATALYST
-            if (!DesktopPlatform.HostInput) throw new SkipException("no host input driver (iOS: REACTOR_HOST_GESTURES=1)");
+            if (!DesktopPlatform.HostInput) throw new SkipException(DesktopPlatform.NoHostInput);
             var events = new List<string>();
             Element Tree() => VStack(14,
                 // A plain-MAUI source: MAUI's own drag recognizer, no Reactor session.

@@ -190,7 +190,7 @@ internal sealed class Node : ComponentNode, ILiveElement
     public Maui.Animation.HostAnimation? Anim { get; set; }
 
     /// <summary>A Controls host's watch of its MAUI <c>IsEnabled</c>, while its style has a Disabled variant.</summary>
-    public System.ComponentModel.PropertyChangedEventHandler? EnabledWatch
+    public global::System.ComponentModel.PropertyChangedEventHandler? EnabledWatch
     {
         get => _look?.EnabledWatch;
         set { if (value is not null || _look is not null) Look.EnabledWatch = value; }
@@ -240,7 +240,7 @@ internal sealed class Node : ComponentNode, ILiveElement
         public bool ProjectedDark;
         public Element? ProjectedFrom;
         public object? ProjectedEntry;
-        public System.ComponentModel.PropertyChangedEventHandler? EnabledWatch;
+        public global::System.ComponentModel.PropertyChangedEventHandler? EnabledWatch;
     }
 
     /// <summary>The ref cell this host node bound, released when it unmounts (spec 904 §2.4).</summary>

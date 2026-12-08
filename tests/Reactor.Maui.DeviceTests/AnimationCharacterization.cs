@@ -587,7 +587,13 @@ public static partial class Fixtures
     /// <summary>The host's answer to REACTOR-ANIM-MOTION requests (run.sh): Android sets animator_duration_scale; iOS sets ReduceMotion.</summary>
     private static async Task<bool> AnimHostMotion(string value, Func<bool> applied, int timeoutMs = 6000)
     {
+#if WINDOWS
+        // Windows: the app sets the user's "Animation effects" itself (SPI_SETCLIENTAREAANIMATION, broadcast), what
+        // MAUI's ticker reads (spec 908 E10); the gate's runner turned it on before the run.
+        if (!WinNative.SetClientAreaAnimation(value == "on")) Console.WriteLine($"#   SPI_SETCLIENTAREAANIMATION {value} failed ({System.Runtime.InteropServices.Marshal.GetLastWin32Error()})");
+#else
         Console.WriteLine($"REACTOR-ANIM-MOTION {value}");
+#endif
         var clock = Stopwatch.StartNew();
         while (clock.ElapsedMilliseconds < timeoutMs)
         {

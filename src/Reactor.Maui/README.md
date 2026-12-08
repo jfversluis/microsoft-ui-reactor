@@ -1053,20 +1053,22 @@ app animation started on a channel takes it over from Reactor. On a view Reactor
 the declared value; on any other view a declared change is written as before and leaves the app's animation running,
 so `setOpacity(0); await view.FadeToAsync(1, 500);` fades even though the render comes after the call. On direct views the animation changes only what's drawn: no layout pass.
 
-**Reduced motion.** With the platform's animations off (iOS Reduce Motion, Android's animator duration scale at 0),
-changes land at once and exits finish at once, as MAUI's own animations do.
+**Reduced motion.** With the platform's animations off (iOS Reduce Motion, Android's animator duration scale at 0,
+Windows' animation effects), changes land at once and exits finish at once, as MAUI's own animations do. On Windows MAUI
+reads the setting when the app starts; a change while it runs isn't seen (spec 908 W36).
 
 **Not supported yet:** staggered and keyframe animations, interaction states, scroll-linked and layout animations,
 connected animations, animating colors, sizes or margins, anchors and `CenterPoint`, `RotationX`/`RotationY` and
-`ScaleX`/`ScaleY`, page transitions, keeping an animation's velocity when a change retargets it (it restarts from the
-shown value), and Windows (spec 905 §3.11).
+`ScaleX`/`ScaleY`, page transitions, and keeping an animation's velocity when a change retargets it (it restarts from the
+shown value) (spec 905 §3.11).
 
 ## Right to left and accessibility
 
 **Flow direction.** `.FlowDirection(FlowDirection.RightToLeft)` lays a view and its subtree out right to left: stacks,
 grids, flex and absolute layouts mirror, and text aligns to the right. It works on views, on a page and on a Shell,
 whose tab bar, navigation bar and flyout mirror too. `FlowDirection.MatchParent` clears it, and the view inherits
-again. An app running in an Arabic or Hebrew locale is laid out right to left with nothing declared.
+again. An app running in an Arabic or Hebrew locale is laid out right to left with nothing declared, except on Windows,
+where MAUI doesn't mirror an app's content for its language (declare the direction there; spec 908 W46).
 
 ```csharp
 Page("Settings", content).FlowDirection(rtl ? FlowDirection.RightToLeft : FlowDirection.LeftToRight)
@@ -1127,8 +1129,10 @@ render, so a native flag it writes wins; a write through a ref lasts until the v
 or inclusion change, a style or binding that maps semantics, or a new handler).
 
 **Not supported yet:** WinUI's other automation properties (`LabeledBy`, `LiveRegion`, `PositionInSet`, …),
-`.AccessibilityView(…)`'s Content and Control views, BiDi-aware margins, leading and trailing slide edges, and Windows
-(spec 905 §4.11).
+`.AccessibilityView(…)`'s Content and Control views, BiDi-aware margins, and leading and trailing slide edges (spec 905
+§4.11). On Windows the modifiers write WinUI's accessibility view, and `.ExcludedWithChildren()` hides the whole subtree
+itself (WinUI has no subtree hide; spec 908 WX1); Narrator and the other assistive tools on Windows haven't been verified
+by hand.
 
 ## Pointer, pinch, pan, drag and drop
 
@@ -1262,10 +1266,38 @@ Button("Help", help).IsTabStop(false);
   order** (no focus system with Full Keyboard Access off, so UIKit doesn't ask about every Tab): a diagnostic says so.
   Full Keyboard Access and VoiceOver haven't been verified.
 
+## Windows
+
+Windows (WinUI-backed MAUI) is phase 4g's (spec 908): the renderer builds and runs there, on both registries, and CI
+runs the device suite on it in gate mode (`.github/workflows/maui-windows.yml`). Know that:
+
+- **Dialogs**: WinUI shows one `ContentDialog` per window. Reactor's dialogs wait while any
+  `ContentDialog` is open in the window (yours included) and show once it closes.
+- **The menu bar** shows only on a page inside a `NavigationStack` (or Shell): MAUI's Windows menu bar lives in the
+  navigation toolbar, so a bare `Page(...).MenuBar(...)` shows nothing. A covered page's or an inactive window's menu
+  items and accelerators don't run.
+- **Context menus and the keyboard order** (`.WithContextFlyout`, `.TabIndex`, `.IsTabStop`) have no effect on Windows
+  yet (4g-2); tooltips work.
+- **Carousels** fall back to MAUI's `Position` (see Carousels).
+- **Right to left**: a translation and a rotation follow the flow direction under RTL on Windows (+30 moves left, a
+  rotation turns counter-clockwise), as plain MAUI's do there; on the other platforms they are physical.
+- **Swipe views**: MAUI's Windows swipe view maps no `SwipeItemView`, so an item with `Content` shows as its text and
+  icon there (said once in the log); WinUI decides the reveal distance (`Threshold` has no effect), and opening one from
+  code through a ref (`Open`) does nothing.
+- **Pointer, pan, pinch and drag and drop** haven't been verified with real input on Windows yet (4g-2), and
+  `PanGesture.Velocity` is 0 there until then.
+- **The title bar, window properties and a second window** come in 4g-2 (spec 908 §5). WinUI's title-bar properties
+  that MAUI's `TitleBar` lacks (the back button, the pane toggle, the height option, drag-region refresh, the theme)
+  won't be on it (spec 908 WT6).
+
 ## Hot reload
 
 Reactor registers a .NET Hot Reload handler: after an edit is applied, every live Reactor tree
 re-renders, keeping component state.
+
+On Windows, hot reload hasn't been verified with real edits yet: on the CI runner `dotnet watch` reports "No managed
+code changes to apply" for every edit, so it's owed as a manual check (Visual Studio Hot Reload and `dotnet watch` on a
+Windows machine; spec 908 WH1). Reactor's own handler is the same on every platform.
 
 ## Samples and tests
 

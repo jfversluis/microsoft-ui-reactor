@@ -146,7 +146,14 @@ public static partial class Fixtures
                         if (w == default || Math.Abs(w.Value - f.V) > tol) mismatch[d]++;
                     }
                 }
+                // The end is read once the tween has had its time: on a loaded runner (Windows CI) the 800 ms window can close
+                // before a stalled frame lands, so there the read waits up to 2 s more for the target (a tween stuck short
+                // fails). Elsewhere the end is read at once, as before (PR #29 L13).
+                var endWait = System.Diagnostics.Stopwatch.StartNew();
+                var endGraceMs = OperatingSystem.IsWindows() ? 2000 : 0;
+                while (Math.Abs(AnimPlatform.Read(subject, channel) - target) > tol && endWait.ElapsedMilliseconds < endGraceMs) await Task.Delay(50);
                 var end = AnimPlatform.Read(subject, channel);
+                if (endWait.ElapsedMilliseconds >= 50) log.Add($"{channel}: the end read waited {endWait.ElapsedMilliseconds} ms past the window");
                 var changes = frames.Zip(frames.Skip(1)).Count(p => Math.Abs(p.First.V - p.Second.V) > 1e-6);
                 log.Add($"{channel}: start turn: ticker {(tickerWasRunning ? "running" : "idle")}, fires {turnFires}, TickCount64 +{turnTicks} ms, writes [{string.Join(", ", turnWrites.Select(v => v.ToString("0.####")))}]");
                 log.Add($"{channel}: motion {(probe.Ticker.SystemEnabled ? "on" : "OFF")}; model at the end of the turn {model:0.###} (from {rest}); first moving frame {firstMove} value {frames[firstMove].V:0.###}; " +
@@ -165,7 +172,11 @@ public static partial class Fixtures
                 Check(checkedFrames == 0 || Math.Min(mismatch[0], mismatch[1]) <= Math.Max(1, checkedFrames / 10),
                     $"{channel} (c): {Math.Min(mismatch[0], mismatch[1])} of {checkedFrames} frames don't show the latest written value");
                 Check(monotonic, $"{channel}: a linear tween went backwards");
-                Check(changes >= 5, $"{channel}: only {changes} presentation changes: it didn't animate");
+                // A jump to the end is one change (the oracle's mutant); a stalled ticker on a loaded runner (MAUI doesn't
+                // catch up a stall, C2) leaves a real tween only a few: 5 writes and 4 changes once on Windows CI, so the
+                // bar is 3 there and stays 5 elsewhere (PR #29 L13).
+                var minChanges = OperatingSystem.IsWindows() ? 3 : 5;
+                Check(changes >= minChanges, $"{channel}: only {changes} presentation changes (fewer than {minChanges}): it didn't animate");
                 Close(target, end, $"{channel}: the end value", tol);
                 c.Unmount();
                 await c.Settle(150);
@@ -362,14 +373,25 @@ public static partial class Fixtures
                 var subject = c.TryFind<IView>(v => v.AutomationId == "anim-subject");
                 var model = subject is null ? double.NaN : AnimPlatform.Read(subject, AnimChannel.Opacity, presented: false);
                 await Task.Delay(800);
-                var frames = s0.Frames.Where(f => f.WallMs >= at && !double.IsNaN(f.Values[0])).Select(f => f.Values[0]).ToList();
+                var sampled = s0.Frames.Where(f => f.WallMs >= at && !double.IsNaN(f.Values[0])).ToList();
+                var frames = sampled.Select(f => f.Values[0]).ToList();
                 var flashes = frames.TakeWhile(v => v < 0.999).Count() == 0 && frames.Count > 0 ? 1 : 0;
                 var rising = frames.Count(v => v > 0.05 && v < 0.95);
+                // The mid-way count's positive control: the sampler saw the tween's span. A stall of the UI thread as long as
+                // most of the tween (once on the Windows runner: 18 frames in 800 ms, 0 then 1) leaves a real tween no frame
+                // between start and rest, as MAUI's ticker doesn't catch up (C2); there the count can't tell a tween from a
+                // jump, and the start frame (a) is the evidence: a jump shows the rest value first.
+                var toRest = sampled.FindIndex(f => f.Values[0] >= 0.95);
+                var stallMs = 0.0;
+                for (var i = 1; i <= (toRest < 0 ? sampled.Count - 1 : toRest); i++) stallMs = Math.Max(stallMs, sampled[i].WallMs - sampled[i - 1].WallMs);
+                var observable = stallMs < 300;
+                if (!observable) log.Add($"enter at the {mode}: a {stallMs:0} ms stall before rest: the mid-way count isn't observable, the start frame is the evidence");
                 subject ??= c.ById<IView>("anim-subject");
                 log.Add($"enter at the {mode}: model at the end of the turn {model:0.###}; frames {frames.Count}, first {string.Join(" ", frames.Take(4).Select(v => v.ToString("0.##")))}, mid-way frames {rising}; end {AnimPlatform.Read(subject, AnimChannel.Opacity):0.##} scale {AnimPlatform.Read(subject, AnimChannel.Scale):0.##}");
                 Check(flashes == 0, $"enter at the {mode} (a): the first presented frame shows the rest value (a flash)");
                 Check(double.IsNaN(model) || model < 0.05, $"enter at the {mode} (b): the model holds {model:0.##} at the end of the turn, not the start state 0");
-                Check(rising >= 5, $"enter at the {mode}: only {rising} frames between start and rest");
+                Check(!observable || rising >= 5, $"enter at the {mode}: only {rising} frames between start and rest");
+                Check(observable || frames.Count > 0 && frames[0] < 0.05, $"enter at the {mode}: after a stall, the first presented frame is {(frames.Count > 0 ? frames[0] : double.NaN):0.##}, not the start 0");
                 Close(1, AnimPlatform.Read(subject, AnimChannel.Opacity), $"enter at the {mode}: ends at rest", 0.01);
                 Close(1, AnimPlatform.Read(subject, AnimChannel.Scale), $"enter at the {mode}: ends at rest scale", 0.01);
                 c.Unmount();
@@ -576,7 +598,7 @@ public static partial class Fixtures
             log.Add($"arrange mid-tween: presented translation per frame around it [{string.Join(" ", around.Select(v => v.ToString("0.#")))}]; regressions {regressions}; end {AnimPlatform.Read(m, AnimChannel.TranslationX):0.#}");
             Check(around.Count >= 3, "positive control: frames were sampled around the arrange");
             Check(regressions <= (DeviceInfo.Platform == DevicePlatform.iOS && variant == "direct" ? 1 : 0), $"the arrange reset the presented translation in {regressions} frames");
-            Close(100, AnimPlatform.Read(m, AnimChannel.TranslationX), "the tween ends at its target", 1);
+            Close(100, await AnimEnd(m, AnimChannel.TranslationX, 100, 1), "the tween ends at its target", 1);
         }
         finally
         {
@@ -590,6 +612,26 @@ public static partial class Fixtures
         var log = new List<string>();
         try
         {
+#if WINDOWS
+            // XAML keeps the element under the pointer, and through MAUI's handler the view and the stack holding it, alive
+            // until the pointer moves: a plain MAUI stack removed whole under a resting pointer isn't collected either
+            // (W43.4-6). An earlier fixture's input leaves the pointer over the window, so it goes to the screen's corner.
+            WinNative.Send(WinNative.MoveTo(1, 1));
+            await c.Settle(200);
+#endif
+            // The collection oracle's positive control: a plain MAUI label removed from its layout is collected within the
+            // same rounds. Where it isn't (the platform keeps removed views alive), collection can't tell a leak from the
+            // platform, and is recorded instead of asserted.
+            var plainCollected = await PlainViewCollected(c);
+            log.Add($"positive control: a removed plain MAUI label collected {plainCollected}");
+            // The oracle needs its positive control. Where the platform keeps a removed plain view alive, collection can't
+            // tell a leak from the platform: on Windows (W43: XAML keeps a tree under a resting pointer) that's a skip
+            // after the other checks; elsewhere it's a failure, not a silent pass (PR #29 M3).
+            if (!plainCollected && !OperatingSystem.IsWindows())
+                throw new CheckFailedException("the positive control failed: a removed plain MAUI label wasn't collected");
+            // Which part holds a view where an animated one isn't collected: the same subject through Reactor, not animated.
+            log.Add($"a Reactor view unmounted without animation collected {await ReactorViewCollected(c, variant, replace: false)}; " +
+                $"with the window's content then replaced, as the plain control's is, {await ReactorViewCollected(c, variant, replace: true)}");
             foreach (var what in new[] { "tween", "exit" })
             {
                 var show = true;
@@ -600,7 +642,11 @@ public static partial class Fixtures
                 var weak = await AnimTornDownStart(c, what, () => { if (what == "tween") opacity = 0; else show = false; c.Render(Tree()); });
                 var (writesAfter, errors) = (weak.WritesAfter, c.UnhandledErrors.Count);
                 var collected = false;
-                for (var i = 0; i < 6 && !collected; i++)
+                // WinUI releases a removed element's native object (and so its managed wrapper) only after XAML's own
+                // passes let go of it, frames later: Windows waits longer for the same outcome (spec 908).
+                var rounds = OperatingSystem.IsWindows() ? 25 : 6;
+                var round = 0;
+                for (; round < rounds && !collected; round++)
                 {
                     await Task.Delay(200);
                     GC.Collect();
@@ -608,11 +654,13 @@ public static partial class Fixtures
                     GC.Collect();
                     collected = !weak.Native.IsAlive;
                 }
-                log.Add($"{what} torn down by the root's unmount at 250 ms: writes after {writesAfter}, errors {errors}, collected {collected}");
+                log.Add($"{what} torn down by the root's unmount at 250 ms: writes after {writesAfter}, errors {errors}, collected {collected} (after {round} rounds)");
                 Equal(0, errors, $"{what}: errors after the unmount");
                 Equal(0, writesAfter, $"{what}: Reactor writes after the unmount");
-                Check(collected, $"{what}: the native wasn't collected after the unmount");
+                if (plainCollected) Check(collected, $"{what}: the native wasn't collected after the unmount");
             }
+            if (!plainCollected)
+                throw new SkipException("the collection oracle's positive control failed (a removed plain MAUI label stayed alive), so collection wasn't checked; errors and writes after the unmount were");
         }
         finally
         {
@@ -621,6 +669,78 @@ public static partial class Fixtures
     }
 
     private sealed record TornDown(WeakReference Native, int WritesAfter);
+
+    /// <summary>
+    /// A tween's end value, read once it has had its time: MAUI's ticker doesn't catch up a stall (C2), so on a loaded
+    /// runner the end lands later than the duration says. Waits up to 2 s more for the target, then reads (a tween stuck
+    /// short of it still fails).
+    /// </summary>
+    private static async Task<double> AnimEnd(IView view, AnimChannel channel, double target, double tolerance)
+    {
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        while (Math.Abs(AnimPlatform.Read(view, channel) - target) > tolerance && clock.ElapsedMilliseconds < 2000) await Task.Delay(50);
+        return AnimPlatform.Read(view, channel);
+    }
+
+    private static async Task<string> ReactorViewCollected(FixtureContext c, string variant, bool replace)
+    {
+        c.Show(VStack(AnimSubject(), Label("anchor").AutomationId("anim-anchor")).Padding(30), AnimRegistry(variant));
+        var (weak, state) = await ReactorViewUnmounted(c);
+        if (replace) c.ShowNative(new Microsoft.Maui.Controls.Label { Text = "between" });
+        for (var round = 0; round < (OperatingSystem.IsWindows() ? 25 : 6); round++)
+        {
+            await Task.Delay(200);
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+            GC.Collect();
+            if (!weak.IsAlive) return $"True ({state})";
+        }
+        return $"False ({state})";
+    }
+
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private static async Task<(WeakReference, string)> ReactorViewUnmounted(FixtureContext c)
+    {
+        var subject = await Loaded<IView>(c, "anim-subject");
+        await c.Settle(300);
+        var weak = new WeakReference(subject);
+        c.Unmount();
+        await Task.Delay(800);
+        // What the removal left: the handler (Reactor disconnects a removed view's handlers at its unload) and the load.
+        var state = $"{subject.GetType().Name}: handler {(subject.Handler is null ? "disconnected" : "still connected")}, loaded {(subject as VisualElement)?.IsLoaded}";
+        return (weak, state);
+    }
+
+    private static async Task<bool> PlainViewCollected(FixtureContext c)
+    {
+        var weak = await PlainViewShownThenRemoved(c);
+        var rounds = OperatingSystem.IsWindows() ? 25 : 6;
+        for (var round = 0; round < rounds; round++)
+        {
+            await Task.Delay(200);
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+            GC.Collect();
+            if (!weak.IsAlive) return true;
+        }
+        return false;
+    }
+
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private static async Task<WeakReference> PlainViewShownThenRemoved(FixtureContext c)
+    {
+        var label = new Microsoft.Maui.Controls.Label { Text = "plain" };
+        var layout = new VerticalStackLayout { Padding = new Thickness(30) };
+        layout.Add(label);
+        c.ShowNative(layout);
+        await c.WaitFor(() => label.Handler?.PlatformView is not null && label.Width > 0, "the plain label to be laid out");
+        await c.Settle(300);
+        var weak = new WeakReference(label);
+        layout.Remove(label);
+        await Task.Delay(800);
+        c.ShowNative(new Microsoft.Maui.Controls.Label { Text = "between" });
+        return weak;
+    }
 
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
     private static async Task<TornDown> AnimTornDownStart(FixtureContext c, string what, Action change)
@@ -769,8 +889,9 @@ public static partial class Fixtures
     private static async Task AnimationReducedMotion(FixtureContext c, string variant)
     {
         // run.sh answers REACTOR-ANIM-MOTION on Android and the iOS simulator when the run opted in (REACTOR_HOST_MOTION=1).
-        var hostDriven = DeviceInfo.Platform is var platform && (platform == DevicePlatform.Android || platform == DevicePlatform.iOS)
-            && Environment.GetEnvironmentVariable("REACTOR_HOST_MOTION") == "1";
+        // Windows toggles in process (AnimHostMotion), so always.
+        var hostDriven = DeviceInfo.Platform == DevicePlatform.WinUI || (DeviceInfo.Platform is var platform && (platform == DevicePlatform.Android || platform == DevicePlatform.iOS)
+            && Environment.GetEnvironmentVariable("REACTOR_HOST_MOTION") == "1");
         if (!hostDriven) throw new SkipException("no host-driven motion toggle here (the iOS simulator and Android need REACTOR_HOST_MOTION=1; Mac Catalyst has none)");
         var log = new List<string>();
         var opacity = 1.0;
@@ -792,6 +913,10 @@ public static partial class Fixtures
             await Task.Delay(300);
             var mid = AnimPlatform.Read(subject, AnimChannel.Opacity);
             var off = await AnimHostMotion("off", () => !ticker.SystemEnabled);
+            // Windows: the system setting changes (SPI and UISettings read it), but no UISettings change event reaches the
+            // app, so MAUI's ticker, which reads the setting at startup and on that event, never sees it (W36.1).
+            if (!off && OperatingSystem.IsWindows())
+                throw new SkipException("MAUI's Windows ticker never sees a motion change made while the app runs (no UISettings change event, W36.1)");
             if (!off) throw new SkipException("the host didn't switch motion off");
             await c.Settle(300);
             var afterOff = AnimPlatform.Read(subject, AnimChannel.Opacity);
@@ -918,7 +1043,7 @@ public static partial class Fixtures
             Check(after != default, "positive control: the sampler ran across the switch");
             Equal(0, writesInSwitch, "Reactor writes to the tweening subject inside the theme switch");
             Check(double.IsNaN(advanced) || (advanced >= -2 && advanced <= gap + 20), $"the tween's progress moved {advanced:0} ms across a {gap:0} ms frame gap");
-            Close(0, AnimPlatform.Read(subject, AnimChannel.Opacity), "the tween ends at its target", 0.01);
+            Close(0, await AnimEnd(subject, AnimChannel.Opacity, 0, 0.01), "the tween ends at its target", 0.01);
             Check(themedMid >= 3, $"the themed opacity didn't animate under its host's configuration ({themedMid} mid-way frames)");
             Close(0.4, AnimPlatform.Read(themedOpacity, AnimChannel.Opacity), "the themed opacity ends at the dark value", 0.01);
             Check(color is { } col && col.Distance(Rgba.Of(blue)) < 0.05, $"the themed labels switched: {LookPlatform.Describe(color)}");

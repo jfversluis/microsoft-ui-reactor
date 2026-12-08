@@ -42,6 +42,14 @@ public static partial class Fixtures
             // soon as the navigator starts, in the last four once MAUI's stack has changed and the
             // animation is still running (the timing phase 3e crashed at).
             var pop = round % 2 == 0;
+#if WINDOWS
+            // Spec 908 WN1: a Windows push or pop completes a few milliseconds after it starts (W14), so the swap is
+            // made from inside it, at the outgoing page's Disappearing, and the fixture asserts it landed there.
+            var at = await SwapInFlight(c, navigation, () => navigator.IsIdle, () => setDepth(pop ? 1 : 3),
+                () => c.Render(Label($"replaced {round}").AutomationId("replaced")));
+            Console.WriteLine($"#   round {round}: {(pop ? "pop" : "push")}, swapped at the outgoing page's Disappearing: {at}");
+            Check(at.Running, $"round {round}: the swap happens while the operation is still running ({at})");
+#else
             setDepth(pop ? 1 : 3);
             await c.WaitFor(() => !navigator.IsIdle, "the navigator to start");
             if (round >= 4)
@@ -51,6 +59,7 @@ public static partial class Fixtures
             }
             Console.WriteLine($"#   round {round}: {(pop ? "pop" : "push")}, swap {(round >= 4 ? "after the stack changed" : "as the navigator starts")}");
             c.Render(Label($"replaced {round}").AutomationId("replaced"));
+#endif
             if (c.Pages.WaitForNavigation)
                 Check(ReferenceEquals(c.Window.Page, navigation), "on Android the swap waits for the running navigation");
             await c.WaitFor(() => c.TryFind<ILabel>(l => l.Text == $"replaced {round}") is { } label && ((VisualElement)label).IsLoaded,
@@ -100,12 +109,21 @@ public static partial class Fixtures
             await c.WaitFor(() => navigation.CurrentPage?.Title == "detail" && navigator.IsIdle, "the push of detail to finish");
             await c.Settle();
             var pop = round % 2 == 0;
+#if WINDOWS
+            // Spec 908 WN1, as ReplaceDuringPop.
+            var at = await SwapInFlight(c, navigation, () => navigator.IsIdle, () => setDepth(pop ? 1 : 3),
+                () => c.Render(Label($"replaced {round}").AutomationId("replaced")));
+            var running = at.Running;
+            if (running && !pop) pushesWhileRunning++;
+            Console.WriteLine($"#   round {round}: {(pop ? "pop" : "push")}, swapped at the outgoing page's Disappearing: {at}");
+#else
             setDepth(pop ? 1 : 3);
             await c.WaitFor(() => navigation.Navigation.NavigationStack.Count == (pop ? 1 : 3), "MAUI's stack to change");
             var running = !navigator.IsIdle;
             if (running && !pop) pushesWhileRunning++;
             Console.WriteLine($"#   round {round}: {(pop ? "pop" : "push")}, running {running}");
             c.Render(Label($"replaced {round}").AutomationId("replaced"));
+#endif
             if (running && c.Pages.WaitForNavigation)
                 Check(ReferenceEquals(c.Window.Page, outgoing), "on Android the swap waits for the running navigation");
             await c.WaitFor(() => c.TryFind<ILabel>(l => l.Text == $"replaced {round}") is { } label && ((VisualElement)label).IsLoaded,
@@ -117,5 +135,38 @@ public static partial class Fixtures
         // the push finish first fails here instead of passing without testing anything.
         Check(pushesWhileRunning >= 4, $"at least 4 of 6 pushes still running at the swap, got {pushesWhileRunning}");
         Check(c.UnhandledErrors.Count == 0, $"no unhandled errors, got {string.Join("; ", c.UnhandledErrors.Select(e => e.Message))}");
+    }
+
+    internal readonly record struct InFlight(bool Running, int StackCount, double Ms);
+
+    /// <summary>
+    /// Spec 908 WN1: starts a navigation and makes <paramref name="request"/> from inside it, at the outgoing page's
+    /// <c>Disappearing</c> (raised while the push or pop runs, W14/W21), event-driven rather than by a delay. Returns
+    /// whether the operation was still running at the request, which the caller asserts: a request that misses the
+    /// window fails instead of passing without testing anything.
+    /// </summary>
+    internal static async Task<InFlight> SwapInFlight(FixtureContext c, NavigationPage navigation, Func<bool> isIdle, Action start, Action request)
+    {
+        var outgoing = navigation.CurrentPage;
+        var done = new TaskCompletionSource<InFlight>();
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        void OnDisappearing(object? sender, EventArgs e)
+        {
+            outgoing.Disappearing -= OnDisappearing;
+            var at = new InFlight(!isIdle(), navigation.Navigation.NavigationStack.Count, clock.Elapsed.TotalMilliseconds);
+            request();
+            done.TrySetResult(at);
+        }
+        outgoing.Disappearing += OnDisappearing;
+        start();
+        try
+        {
+            return await done.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        }
+        catch (TimeoutException)
+        {
+            outgoing.Disappearing -= OnDisappearing;
+            throw new CheckFailedException("the outgoing page never disappeared");
+        }
     }
 }

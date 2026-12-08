@@ -170,7 +170,7 @@ internal static class Props
         native as View ?? Wrappers.GetValue((IView)native, static view =>
         {
             var wrapper = DirectViewHost.Create();
-            Direct.BridgeTopology.SyncLayout(wrapper, [view]);
+            Direct.BridgeTopology.SyncLayout(wrapper, (object[])[view]);
             return wrapper;
         });
 }
@@ -467,7 +467,7 @@ internal static class RemovedViews
                 }
                 catch (Exception ex)
                 {
-                    System.Diagnostics.Trace.TraceError($"Reactor: disconnecting a removed view failed: {ex}");
+                    global::System.Diagnostics.Trace.TraceError($"Reactor: disconnecting a removed view failed: {ex}");
                 }
             });
             return;

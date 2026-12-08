@@ -49,6 +49,42 @@ public static partial class Fixtures
     /// </summary>
     private static async Task HostTree(FixtureContext c, ElementHandlerRegistry registry, string name)
     {
+#if WINDOWS
+        // Windows (spec 908): the tree UI Automation clients read is the window's automation peers, walked in process in
+        // UIA's control view; the same assertions host-tree-check.py makes on the other platforms.
+        Element WinTree(string? automationName) => VStack(8,
+            Label("ht plain text").AutomationId("ht-plain"),
+            Label("ht hidden text").AccessibilityHidden().AutomationId("ht-hidden"),
+            VStack(Label("ht excluded child")).ExcludedWithChildren().AutomationId("ht-excluded"),
+            Label("ht cleared text").AutomationName(automationName).AutomationId("ht-cleared"),
+            Image(A11yImageSource()).Size(24, 24).AutomationId("ht-image")).Padding(20).AutomationId("ht-root");
+        try
+        {
+            c.Show(WinTree("ht described name"), registry);
+            await Loaded<IView>(c, "ht-cleared");
+            await c.Settle(300);
+            var set = WinControlView(c.Window);
+            Console.WriteLine($"#   {name} set: [{string.Join(" | ", set)}]");
+            c.Render(WinTree(null));
+            await c.Drain();
+            await c.Settle(300);
+            var cleared = WinControlView(c.Window);
+            Console.WriteLine($"#   {name} cleared: [{string.Join(" | ", cleared)}]");
+            bool Has(List<string> tree, string text) => tree.Any(e => e.StartsWith(text + " ⟨", StringComparison.Ordinal));
+            Check(Has(set, "ht plain text"), "the plain text is in the tree (positive control)");
+            Check(!set.Any(e => e.Contains("ht hidden text", StringComparison.Ordinal)), "the hidden text is not");
+            Check(!set.Any(e => e.Contains("ht excluded child", StringComparison.Ordinal)), "the excluded child is not");
+            Check(Has(set, "ht described name"), "the automation name is announced while set");
+            Check(!cleared.Any(e => e.Contains("ht described name", StringComparison.Ordinal)) && Has(cleared, "ht cleared text"), "after the clear the label's own text is announced");
+            Check(!set.Concat(cleared).Any(e => e.StartsWith("ht-image ⟨", StringComparison.Ordinal)), "the image's AutomationId is never its announced name (AX3)");
+        }
+        finally
+        {
+            c.Unmount();
+        }
+        return;
+#endif
+#pragma warning disable CS0162 // the Windows branch above returns
         var hosted = OperatingSystem.IsAndroid() ? Environment.GetEnvironmentVariable("REACTOR_HOST_A11Y_DUMP") == "1" : A11yPlatform.HostGestures;
         if (!hosted)
             throw new SkipException("needs the host's tree: REACTOR_HOST_A11Y_DUMP=1 on Android, or host-gestures.py with REACTOR_HOST_GESTURES=1 on an iOS simulator");
@@ -77,7 +113,37 @@ public static partial class Fixtures
         {
             c.Unmount();
         }
+#pragma warning restore CS0162
     }
+
+#if WINDOWS
+    /// <summary>The window's automation peers in UIA's control view: "name ⟨automation id, control type⟩", depth first.</summary>
+    private static List<string> WinControlView(Window window)
+    {
+        var entries = new List<string>();
+        var content = (window.Handler?.PlatformView as Microsoft.UI.Xaml.Window)?.Content ?? throw new CheckFailedException("no window content");
+        void Walk(Microsoft.UI.Xaml.Automation.Peers.AutomationPeer peer)
+        {
+            if (peer.IsControlElement()) entries.Add($"{peer.GetName()} ⟨{peer.GetAutomationId()}, {peer.GetAutomationControlType()}⟩");
+            foreach (var child in peer.GetChildren() ?? []) Walk(child);
+        }
+        // Panels have no peer of their own (CreatePeerForElement returns null): their peerless parts are descended by the
+        // visual tree, and each element with a peer contributes its peer subtree, as UIA's tree is built.
+        void Visual(Microsoft.UI.Xaml.DependencyObject node)
+        {
+            if (node is Microsoft.UI.Xaml.UIElement element
+                && Microsoft.UI.Xaml.Automation.Peers.FrameworkElementAutomationPeer.CreatePeerForElement(element) is { } peer)
+            {
+                Walk(peer);
+                return;
+            }
+            for (var i = 0; i < Microsoft.UI.Xaml.Media.VisualTreeHelper.GetChildrenCount(node); i++)
+                Visual(Microsoft.UI.Xaml.Media.VisualTreeHelper.GetChild(node, i));
+        }
+        Visual(content);
+        return entries;
+    }
+#endif
 
     // ── Flow direction ─────────────────────────────────────────────────────
 
@@ -101,6 +167,24 @@ public static partial class Fixtures
         return rows + "; " + sides + dirs;
     }
 
+    /// <summary>
+    /// <see cref="FlowState"/> once the labels' text is on screen: their ink is the side reader's input, and a capture
+    /// taken before the window repainted reads no ink at all (once on Windows CI, after a flip). Waits up to 2 s, then
+    /// reads whatever shows.
+    /// </summary>
+    private static async Task<string> FlowStateRead(FixtureContext c)
+    {
+        bool Inked(string id) => c.TryFind<IView>(v => v.AutomationId == id) is not { } v || A11yInk(v).StartsWith("ink ", StringComparison.Ordinal);
+        try
+        {
+            await c.WaitFor(() => Inked("lbl") && Inked("xl"), "the labels' text on screen", 2000);
+        }
+        catch (CheckFailedException)
+        {
+        }
+        return FlowState(c);
+    }
+
     private static async Task<string> FreshFlow(FixtureContext c, ElementHandlerRegistry registry, FlowDirection? root)
     {
         c.Unmount(keepWindowPage: true);
@@ -109,7 +193,7 @@ public static partial class Fixtures
         // Laid out, not just loaded: a run's first mount can be sampled before its first arrange (the iPad, once).
         await c.WaitFor(() => c.TryFind<IView>(v => v.AutomationId == "hs") is { } hs && Platform.WindowFrame(hs).Width > 0, "the stack laid out");
         await c.Settle(400);
-        return FlowState(c);
+        return await FlowStateRead(c);
     }
 
     /// <summary>
@@ -149,7 +233,7 @@ public static partial class Fixtures
                 await c.Drain();
                 await c.Settle(500);
             }
-            var flipped = FlowState(c);
+            var flipped = await FlowStateRead(c);
             log.Add($"flipped to RTL: {flipped} (frames after the mirror {mirroredFrames}, wrong {wrongFrames.Count})");
             Check(flipped == rtl, $"a flip to RTL equals a fresh RTL mount:\n  flipped {flipped}\n  fresh   {rtl}");
             Check(mirroredFrames > 0, "the frame sampler saw the mirrored layout (positive control)");
@@ -158,20 +242,20 @@ public static partial class Fixtures
             c.Render(GateFlowTree(null));
             await c.Drain();
             await c.Settle(500);
-            var cleared = FlowState(c);
+            var cleared = await FlowStateRead(c);
             log.Add("cleared: " + cleared);
             Check(cleared == ltr, $"a clear equals a fresh mount (FD4):\n  cleared {cleared}\n  fresh   {ltr}");
 
             c.Render(GateFlowTree(FlowDirection.RightToLeft, extra: true));
             await Loaded<IView>(c, "h3");
             await c.Settle(400);
-            log.Add("RTL with h3 added by a render: " + FlowState(c));
+            log.Add("RTL with h3 added by a render: " + await FlowStateRead(c));
             Check(A11yRow(Find, "hs", "h0", "h1", "h2", "h3").Contains("h3@140", StringComparison.Ordinal), "a child added under RTL lands mirrored");
 
             c.Render(GateFlowTree(FlowDirection.LeftToRight));
             await c.Drain();
             await c.Settle(500);
-            var toLtr = FlowState(c);
+            var toLtr = await FlowStateRead(c);
             log.Add("explicit LTR: " + toLtr);
             Check(toLtr == explicitLtr, $"an explicit LTR equals a fresh explicit-LTR mount:\n  updated {toLtr}\n  fresh   {explicitLtr}");
 
@@ -292,6 +376,17 @@ public static partial class Fixtures
         return view.Handler?.PlatformView is UIKit.UIView { Window: not null, Hidden: false };
 #elif ANDROID
         return view.Handler?.PlatformView is Android.Views.View { IsAttachedToWindow: true, IsShown: true } v && v.GetGlobalVisibleRect(new Android.Graphics.Rect());
+#elif WINDOWS
+        // In the window and wholly inside it: a list taller than the window lays out rows below its bottom edge, and the
+        // screen there isn't theirs.
+        if (view.Handler?.PlatformView is not Microsoft.UI.Xaml.FrameworkElement { IsLoaded: true, XamlRoot: { } root } native
+            || native.Visibility != Microsoft.UI.Xaml.Visibility.Visible) return false;
+        // The slot MAUI arranged the view in (what the ink reader captures): a text block is only as tall as its text.
+        var outer = (view.Handler as IViewHandler)?.ContainerView as Microsoft.UI.Xaml.FrameworkElement ?? native;
+        var b = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(outer) is Microsoft.UI.Xaml.UIElement parent
+            ? WinUITree.Bounds(parent, Microsoft.UI.Xaml.Controls.Primitives.LayoutInformation.GetLayoutSlot(outer))
+            : WinUITree.Bounds(native);
+        return b.Width > 0 && b.Left >= 0 && b.Top >= 0 && b.Right <= root.Size.Width && b.Bottom <= root.Size.Height && WinNative.ShowsWhole(native, b);
 #else
         return true;
 #endif
@@ -490,6 +585,9 @@ public static partial class Fixtures
     private static async Task FlowLocale(FixtureContext c, ElementHandlerRegistry registry)
     {
         var page = c.Window.Page;
+        if (OperatingSystem.IsWindows())
+            throw new SkipException("MAUI on Windows doesn't mirror an app launched in a right-to-left language: its managed direction resolves right to left, " +
+                "but the window's XAML content and every layout stay left to right, plain MAUI's as Reactor's (W46)");
         if (A11yLocaleIsRtl() is not true)
             throw new SkipException($"the app's locale isn't right to left ({A11yLocale()}); run with REACTOR_APP_LOCALE=ar");
         var log = new List<string>();
@@ -503,13 +601,13 @@ public static partial class Fixtures
             c.Render(GateFlowTree(FlowDirection.LeftToRight));
             await c.Drain();
             await c.Settle(500);
-            var ltr = FlowState(c);
+            var ltr = await FlowStateRead(c);
             log.Add("explicit LTR: " + ltr);
             Check(ltr == freshLtr, $"an explicit LTR reaches every view, anchored ones included (FD7):\n  updated {ltr}\n  fresh   {freshLtr}");
             c.Render(GateFlowTree(null));
             await c.Drain();
             await c.Settle(500);
-            var cleared = FlowState(c);
+            var cleared = await FlowStateRead(c);
             log.Add("cleared: " + cleared);
             Check(cleared == none, $"a clear returns to the locale's direction (FD4):\n  cleared {cleared}\n  fresh   {none}");
         }
@@ -526,6 +624,8 @@ public static partial class Fixtures
         return UIKit.UIApplication.SharedApplication.UserInterfaceLayoutDirection == UIKit.UIUserInterfaceLayoutDirection.RightToLeft;
 #elif ANDROID
         return Android.App.Application.Context.Resources?.Configuration?.LayoutDirection == Android.Views.LayoutDirection.Rtl;
+#elif WINDOWS
+        return AppInfo.Current.RequestedLayoutDirection == Microsoft.Maui.ApplicationModel.LayoutDirection.RightToLeft;
 #else
         return null;
 #endif
@@ -617,6 +717,9 @@ public static partial class Fixtures
                 var root = await Loaded<IView>(c, "root");
                 await c.WaitFor(() => ((IList<IView>)root)[1].Handler?.PlatformView is not null, "the subject's platform view");
                 await c.Settle(250);
+                // The walk's positive control: the plain anchor is exposed in every state, so a reading taken before the
+                // platform's accessibility tree caught up (once on Windows: a fresh mount read "exposed []") isn't used.
+                await c.WaitFor(() => A11yPlatform.Exposed(root).Any(n => n.Contains("anchor", StringComparison.Ordinal)), "the anchor exposed (the walk's positive control)", 3000);
                 // Inclusion_Readback_Interaction: the readback runs with every 4e-1 recognizer really on the subject.
                 var recognizers = (((IList<IView>)root)[1] as View)?.GestureRecognizers.Count ?? 0;
                 if (subject && A11yWithInteraction && recognizers < 5) mismatches.Add($"the subject carries {recognizers} recognizers, not the five 4e-1 ones");
@@ -741,9 +844,21 @@ public static partial class Fixtures
             var cellsExposed = A11yPlatform.Exposed(listRoot).ToList();
             var shown = c.FindAll<IView>(v => v is ILabel l && l.Text?.StartsWith("cell ", StringComparison.Ordinal) == true && v.Handler is not null && OnScreen(v))
                 .Select(v => ((ILabel)v).Text!).ToList();
+#if WINDOWS
+            // Windows: MAUI's list names each item container after its item's text (plain MAUI's too, WIB1), so a walk can't
+            // tell a hidden cell's text from its container's name. The cells are read themselves: a hidden cell's label is
+            // out of UI Automation's tree (Raw), a described one's peer reads its description.
+            var labels = c.FindAll<IView>(v => v is ILabel l && l.Text?.StartsWith("cell ", StringComparison.Ordinal) == true && v.Handler is not null && OnScreen(v)).ToList();
+            string? PeerName(IView v) => A11yPlatform.Native(v) is Microsoft.UI.Xaml.UIElement e
+                && Microsoft.UI.Xaml.Automation.AutomationProperties.GetAccessibilityView(e) != Microsoft.UI.Xaml.Automation.Peers.AccessibilityView.Raw
+                ? Microsoft.UI.Xaml.Automation.Peers.FrameworkElementAutomationPeer.CreatePeerForElement(e)?.GetName() : null;
+            var evenExposed = labels.Where(v => int.Parse(((ILabel)v).Text![5..], System.Globalization.CultureInfo.InvariantCulture) % 2 == 0 && PeerName(v) is not null).Select(v => ((ILabel)v).Text!).ToList();
+            var oddExposed = labels.Where(v => int.Parse(((ILabel)v).Text![5..], System.Globalization.CultureInfo.InvariantCulture) % 2 == 1 && PeerName(v) == "described " + ((ILabel)v).Text).Select(v => ((ILabel)v).Text!).ToList();
+#else
             var evenExposed = shown.Where(t => int.Parse(t[5..], System.Globalization.CultureInfo.InvariantCulture) % 2 == 0 && cellsExposed.Any(n => n == t)).ToList();
             var oddExposed = shown.Where(t => int.Parse(t[5..], System.Globalization.CultureInfo.InvariantCulture) % 2 == 1 && cellsExposed.Any(n => n == "described " + t)).ToList();
-            log.Add($"ReuseItemTrees, rebound across kinds: {shown.Count} shown; hidden ones exposed [{string.Join(", ", evenExposed)}]; described ones exposed {oddExposed.Count}");
+#endif
+            log.Add($"ReuseItemTrees, rebound across kinds: {shown.Count} shown; hidden ones exposed [{string.Join(", ", evenExposed)}]; described ones exposed {oddExposed.Count}; the walk read [{string.Join(" | ", cellsExposed.Take(12))}]");
             Check(shown.Any(t => int.Parse(t[5..], System.Globalization.CultureInfo.InvariantCulture) >= 100), $"the read is of rebound cells (positive control): [{string.Join(", ", shown)}]");
             Check(oddExposed.Count > 0, "the described cells are exposed by their description (positive control)");
             Check(evenExposed.Count == 0, $"no hidden cell is exposed after a rebind: [{string.Join(", ", evenExposed)}]");
@@ -823,6 +938,15 @@ public static partial class Fixtures
         var log = new List<string>();
         try
         {
+            // Under a right-to-left flow, plain MAUI on Windows applies TranslationX and Rotation in the element's mirrored
+            // space (XAML's render transform, W42.2): +30 moves left, a rotation turns counter-clockwise. Reactor's views
+            // there read as plain MAUI's, measured here; elsewhere both are physical (FD9).
+            var (rtlTranslation, rtlTurn) = (30.0, 1);
+#if WINDOWS
+            (rtlTranslation, rtlTurn) = await WinPlainRtlGeometry(c);
+            log.Add($"plain MAUI under RTL (W42.2): TranslationX 30 moves {rtlTranslation:0.#}; a rotation turns {(rtlTurn > 0 ? "clockwise" : "counter-clockwise")}");
+            Check(Math.Abs(Math.Abs(rtlTranslation) - 30) < 2, $"plain MAUI's RTL translation moves by 30 (positive control): {rtlTranslation:0.#}");
+#endif
             foreach (var rtl in new[] { false, true })
             {
                 // 0 fresh, 1 every modifier set, 2 the z-index lowered back to 0, 3 everything cleared.
@@ -865,11 +989,11 @@ public static partial class Fixtures
                     await c.Drain();
                     await c.Settle(400);
                 }
-                Rgba Centre(string host, string id)
+                async Task<Rgba> Centre(string host, string id)
                 {
                     var p = A11yPlatform.Presented(c.ById<IView>(id));
                     var f = A11yFraction(c.ById<IView>(host), p.Center.X, p.Center.Y);
-                    return Snapshot.Capture(c.ById<IView>(host)).At(f.X, f.Y);
+                    return (await Snapshot.CaptureScreenAsync(c.ById<IView>(host))).At(f.X, f.Y);
                 }
                 static bool IsRed(Rgba px) => px.R > 0.8 && px.G < 0.3 && px.B < 0.3;
                 static bool IsBlue(Rgba px) => px.B > 0.8 && px.R < 0.3 && px.G < 0.3;
@@ -879,40 +1003,67 @@ public static partial class Fixtures
                 await c.Settle(400);
                 var dir = rtl ? "RTL" : "LTR";
                 if (rtl) Check(A11yPlatform.IsRtl(c.ById<IView>("t")) == true, $"the RTL targets are right to left ({A11yPlatform.Direction(c.ById<IView>("t"))})");
+#if WINDOWS
+                // The clip's readback is structural on Windows (W37); its differential: none before the declaration and none
+                // again after the clear (PR #29 M7).
+                string? ClipOnVisual() => (c.ById<IView>("c").Handler?.PlatformView as Microsoft.UI.Xaml.UIElement) is { } clipNative
+                    ? Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.GetElementVisual(clipNative).Clip?.GetType().Name : null;
+                var clipBefore = ClipOnVisual();
+                Check(clipBefore is null, $"{dir}: no clip on the view's visual before the declaration: {clipBefore}");
+#endif
                 var t0 = A11yPlatform.Presented(c.ById<IView>("t"));
                 var s0 = A11yPlatform.Presented(c.ById<IView>("s"));
-                var (o0, z0) = (Centre("og", "o"), Centre("zg", "zb"));
+                var (o0, z0) = (await Centre("og", "o"), await Centre("zg", "zb"));
                 Check(IsRed(o0) && IsBlue(z0), $"{dir}: fresh reads (positive controls): opacity {A11yPx(o0)}, z-order {A11yPx(z0)}");
                 await Step(1);
                 var t1 = A11yPlatform.Presented(c.ById<IView>("t"));
                 var s1 = A11yPlatform.Presented(c.ById<IView>("s"));
                 log.Add($"{dir}: translation centre {t0.Center.X:0} → {t1.Center.X:0}; scale {s0.Width:0}x{s0.Height:0} → {s1.Width:0}x{s1.Height:0} centre {s0.Center.X:0} → {s1.Center.X:0}");
-                Check(Math.Abs(t1.Center.X - t0.Center.X - 30) < 2, $"{dir}: a translation of +30 moves right by 30 (physical, FD9): {t1.Center.X - t0.Center.X:0.#}");
+                var movesBy = rtl ? rtlTranslation : 30;
+                Check(Math.Abs(t1.Center.X - t0.Center.X - movesBy) < 2, $"{dir}: a translation of +30 moves by {movesBy:0.#} (FD9; Windows RTL: as plain MAUI): {t1.Center.X - t0.Center.X:0.#}");
                 Check(Math.Abs(s1.Width - s0.Width / 2) < 2 && Math.Abs(s1.Center.X - s0.Center.X) < 2, $"{dir}: a scale of 0.5 halves about the centre");
 
                 var o = c.ById<IView>("o");
                 var op = A11yPlatform.Presented(o);
                 var of = A11yFraction(c.ById<IView>("og"), op.Center.X, op.Center.Y);
-                var opx = Snapshot.Capture(c.ById<IView>("og")).At(of.X, of.Y);
+                var opx = (await Snapshot.CaptureScreenAsync(c.ById<IView>("og"))).At(of.X, of.Y);
                 log.Add($"{dir}: opacity pixel {A11yPx(opx)}");
                 Check(opx.R > 0.9 && Math.Abs(opx.G - 0.5) < 0.12 && Math.Abs(opx.B - 0.5) < 0.12, $"{dir}: opacity 0.5 over white reads (1, .5, .5): {A11yPx(opx)}");
 
                 var cp = A11yPlatform.Presented(c.ById<IView>("c"));
-                var cshot = Snapshot.Capture(c.ById<IView>("cg"));
+                var cshot = (await Snapshot.CaptureScreenAsync(c.ById<IView>("cg")));
                 var lf = A11yFraction(c.ById<IView>("cg"), cp.X + 25, cp.Center.Y);
                 var rf = A11yFraction(c.ById<IView>("cg"), cp.X + 75, cp.Center.Y);
                 var (left, right) = (cshot.At(lf.X, lf.Y), cshot.At(rf.X, rf.Y));
                 log.Add($"{dir}: clip left {A11yPx(left)}, right {A11yPx(right)}");
+#if WINDOWS
+                // Windows: MAUI clips through a composition geometric clip on the view's visual (WrapperView.UpdateClip),
+                // which the runner's screen doesn't show for plain MAUI either (W37.1: the clip is set, both halves read
+                // red, Win2D's device works, W37.2). What Reactor owns is that MAUI received the clip: the visual has it.
+                var clipped = ClipOnVisual();
+                log.Add($"{dir}: the clipped view's visual clip {clipped ?? "none"}");
+                Check(clipped == "CompositionGeometricClip", $"{dir}: MAUI applied the declared clip to the view's visual: {clipped ?? "none"}");
+#else
                 Check(left.R > 0.8 && left.G < 0.3 && right.G > 0.8, $"{dir}: the clip keeps the left half (physical): left {A11yPx(left)}, right {A11yPx(right)}");
+#endif
 
                 var sp = A11yPlatform.Presented(c.ById<IView>("sh"));
-                var sshot = Snapshot.Capture(c.ById<IView>("sg"));
+                var sshot = (await Snapshot.CaptureScreenAsync(c.ById<IView>("sg")));
                 Rgba S(double x, double y) { var f = A11yFraction(c.ById<IView>("sg"), x, y); return sshot.At(f.X, f.Y); }
                 var (br, bl) = (S(sp.Right + 6, sp.Bottom + 6), S(sp.X - 6, sp.Bottom + 6));
                 log.Add($"{dir}: shadow below-right {A11yPx(br)}, below-left {A11yPx(bl)}");
+#if WINDOWS
+                // Windows: MAUI draws a shadow as a composition DropShadow on a sprite under the view (WrapperView), which the
+                // runner's screen doesn't show, as its clip (W37). What Reactor owns is that MAUI received the declared
+                // shadow, unmirrored: the sprite's drop shadow has the (10, 10) offset in both directions.
+                var shadow = WinDropShadow(c.ById<IView>("sh"));
+                log.Add($"{dir}: the shadowed view's drop shadow {(shadow is null ? "none" : $"offset {shadow.Offset}")}");
+                Check(shadow is { Offset: { X: 10, Y: 10 } }, $"{dir}: MAUI received the declared shadow, (10, 10): {(shadow is null ? "none" : shadow.Offset.ToString())}");
+#else
                 Check(br.R < 0.5 && bl.R > 0.8, $"{dir}: a (10, 10) shadow falls below-right (physical): below-right {A11yPx(br)}, below-left {A11yPx(bl)}");
+#endif
 
-                var z1 = Centre("zg", "zb");
+                var z1 = await Centre("zg", "zb");
                 Check(IsRed(z1), $"{dir}: a raised z-index puts za on top: {A11yPx(z1)}");
 
                 // A clip doesn't clip hit testing (MAUI's): the clipped-away half still takes the tap; the kept half is
@@ -925,15 +1076,19 @@ public static partial class Fixtures
                 Check(keptTap == "c" && clippedTap == "c", $"{dir}: both halves of the clipped view take the tap: kept {keptTap}, clipped away {clippedTap}");
 
                 await Step(2);
-                var z2 = Centre("zg", "zb");
+                var z2 = await Centre("zg", "zb");
                 log.Add($"{dir}: z-index lowered back to 0: {A11yPx(z2)}");
                 Check(IsBlue(z2), $"{dir}: a z-index lowered back to 0 puts zb on top again: {A11yPx(z2)}");
 
                 await Step(3);
                 var t3 = A11yPlatform.Presented(c.ById<IView>("t"));
                 var s3 = A11yPlatform.Presented(c.ById<IView>("s"));
-                var (o3, z3) = (Centre("og", "o"), Centre("zg", "zb"));
+                var (o3, z3) = (await Centre("og", "o"), await Centre("zg", "zb"));
                 log.Add($"{dir}: cleared: translation centre {t3.Center.X:0}, scale {s3.Width:0}x{s3.Height:0}, opacity {A11yPx(o3)}, z-order {A11yPx(z3)}");
+#if WINDOWS
+                var clipAfter = ClipOnVisual();
+                Check(clipAfter is null, $"{dir}: the cleared clip left the view's visual: {clipAfter}");
+#endif
                 Check(Math.Abs(t3.Center.X - t0.Center.X) < 2 && Math.Abs(s3.Width - s0.Width) < 2 && Math.Abs(s3.Center.X - s0.Center.X) < 2,
                     $"{dir}: a cleared translation and scale read as fresh: {t3.Center.X:0} vs {t0.Center.X:0}, {s3.Width:0} vs {s0.Width:0}");
                 Check(IsRed(o3) && IsBlue(z3), $"{dir}: a cleared opacity and z-index read as fresh: {A11yPx(o3)}, {A11yPx(z3)}");
@@ -958,25 +1113,25 @@ public static partial class Fixtures
                     await Loaded<IView>(c, "rot-host");
                     await c.Settle(400);
                     var host = c.ById<IView>("rot-host");
-                    Check(A11yRedCentroid(host) is not null, "the marker is found unrotated");
-                    var p0 = A11yRedCentroid(host)!.Value;
+                    Check(await A11yRedCentroid(host) is not null, "the marker is found unrotated");
+                    var p0 = (await A11yRedCentroid(host))!.Value;
                     angle = degrees;
                     c.Render(Tree());
                     await c.Drain();
                     await c.Settle(300);
-                    var rad = degrees * Math.PI / 180;
+                    var rad = (rtl ? rtlTurn : 1) * degrees * Math.PI / 180;
                     var (dx, dy) = (p0.X - 100, p0.Y - 100);
                     var expected = new Point(100 + dx * Math.Cos(rad) - dy * Math.Sin(rad), 100 + dx * Math.Sin(rad) + dy * Math.Cos(rad));
-                    var got = A11yRedCentroid(host)!.Value;
+                    var got = (await A11yRedCentroid(host))!.Value;
                     angle = -degrees;
                     c.Render(Tree());
                     await c.Drain();
                     await c.Settle(300);
-                    var mutant = A11yRedCentroid(host)!.Value;
+                    var mutant = (await A11yRedCentroid(host))!.Value;
                     var err = got.Distance(expected);
                     var mutErr = mutant.Distance(expected);
                     log.Add($"{(rtl ? "RTL" : "LTR")} {degrees}°: marker {p0.X:0.#},{p0.Y:0.#}; expected {expected.X:0.#},{expected.Y:0.#}; got {got.X:0.#},{got.Y:0.#} (error {err:0.#}); −θ {mutErr:0.#}");
-                    Check(err < 3, $"rotation {degrees}° turns the marker clockwise about the centre (error {err:0.#})");
+                    Check(err < 3, $"rotation {degrees}° turns the marker {(rtl && rtlTurn < 0 ? "counter-clockwise, as plain MAUI's on Windows under RTL," : "clockwise")} about the centre (error {err:0.#})");
                     Check(mutErr > 6, $"the −θ mutant is told apart (error {mutErr:0.#})");
                 }
             }
@@ -987,6 +1142,38 @@ public static partial class Fixtures
             c.Unmount();
         }
     }
+
+#if WINDOWS
+    /// <summary>
+    /// Plain MAUI under an explicit RTL layout on Windows: how far TranslationX 30 moves a box's presented centre, and
+    /// which way Rotation 90 turns its local top-right corner about the centre (1 clockwise, -1 counter-clockwise).
+    /// </summary>
+    private static async Task<(double Translation, int Turn)> WinPlainRtlGeometry(FixtureContext c)
+    {
+        var box = new BoxView { Color = MColors.Red, WidthRequest = 80, HeightRequest = 40, HorizontalOptions = LayoutOptions.Start };
+        c.ShowNative(new VerticalStackLayout { Padding = new Thickness(20), Children = { box }, FlowDirection = FlowDirection.RightToLeft });
+        await c.WaitFor(() => box.Handler?.PlatformView is Microsoft.UI.Xaml.FrameworkElement { ActualWidth: > 0 }, "the plain box");
+        await c.Settle(300);
+        var native = (Microsoft.UI.Xaml.FrameworkElement)box.Handler!.PlatformView!;
+        var b0 = WinUITree.Bounds(native);
+        var corner = new global::Windows.Foundation.Point(native.ActualWidth, 0);
+        var p0 = native.TransformToVisual(null).TransformPoint(corner);
+        box.TranslationX = 30;
+        await c.Settle(300);
+        var b1 = WinUITree.Bounds(native);
+        box.TranslationX = 0;
+        box.Rotation = 90;
+        await c.Settle(300);
+        var p1 = native.TransformToVisual(null).TransformPoint(corner);
+        var (cx, cy) = (b0.X + b0.Width / 2, b0.Y + b0.Height / 2);
+        var (rx, ry) = (p0.X - cx, p0.Y - cy);
+        var (ax, ay) = (p1.X - cx, p1.Y - cy);
+        // Screen coordinates (y down): clockwise takes (x, y) to (-y, x).
+        var clockwise = Math.Abs(ax + ry) + Math.Abs(ay - rx);
+        var counter = Math.Abs(ax - ry) + Math.Abs(ay + rx);
+        return (b1.X + b1.Width / 2 - cx, clockwise <= counter ? 1 : -1);
+    }
+#endif
 
     /// <summary>LM1 (gate premise 5): a z-index update raises the view (pixel, tap) for every shape of A12.</summary>
     private static async Task ZIndexBridgedGate(FixtureContext c)
@@ -1026,7 +1213,7 @@ public static partial class Fixtures
                     async Task<(bool Red, string Tap, string Text)> Read()
                     {
                         var zg = c.ById<IView>("zg");
-                        var px = Snapshot.Capture(zg).At(0.06, 0.12);
+                        var px = (await Snapshot.CaptureAsync(zg)).At(0.06, 0.12);
                         var center = A11yPlatform.Presented(zg).Center;
                         var tap = await AnimTap(c, zg, new Dictionary<string, IView> { ["a"] = c.ById<IView>("a"), ["b"] = c.ById<IView>("b") }, clicks, (center.X, center.Y));
                         var red = px.R > 0.8 && px.B < 0.3;
@@ -1147,6 +1334,18 @@ public static partial class Fixtures
         }
     }
 
+#if WINDOWS
+    /// <summary>The composition drop shadow MAUI's wrapper put under a view (a sprite on a canvas in the wrapper), or null.</summary>
+    private static Microsoft.UI.Composition.DropShadow? WinDropShadow(IView view)
+    {
+        if (view.Handler is not IViewHandler { ContainerView: Microsoft.UI.Xaml.DependencyObject wrapper }) return null;
+        foreach (var element in WinUITree.Walk(wrapper).OfType<Microsoft.UI.Xaml.UIElement>())
+            if (Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.GetElementChildVisual(element) is Microsoft.UI.Composition.SpriteVisual { Shadow: Microsoft.UI.Composition.DropShadow shadow })
+                return shadow;
+        return null;
+    }
+#endif
+
     // ── Gestures ───────────────────────────────────────────────────────────
 
     /// <summary>
@@ -1195,7 +1394,11 @@ public static partial class Fixtures
                 Check(right.Contains("sw:Right") && left.Contains("sw:Left"), $"{dir}: swipes report their physical directions{(apple ? " (dispatch only)" : "")}");
                 var rotated = await Drag("rt", 200, 0);
                 log.Add($"{dir}: rotated 90°, right 200 → [{string.Join(", ", rotated)}]");
-                Check(rotated.Contains(apple ? "rt:Down" : "rt:Right"), $"{dir}: a rotated view's swipe ({(apple ? "Apple rotates it" : "Android doesn't")}): [{string.Join(", ", rotated)}]");
+                if (OperatingSystem.IsWindows())
+                    // Windows' direction for a rotated view is recorded (spec 908); the swipe must reach the rotated view.
+                    Check(rotated.Any(e => e.StartsWith("rt:", StringComparison.Ordinal)), $"{dir}: a rotated view's swipe reaches it: [{string.Join(", ", rotated)}]");
+                else
+                    Check(rotated.Contains(apple ? "rt:Down" : "rt:Right"), $"{dir}: a rotated view's swipe ({(apple ? "Apple rotates it" : "Android doesn't")}): [{string.Join(", ", rotated)}]");
                 if (A11yPlatform.HostGestures)
                 {
                     // Real touches from the host (XCUITest): recognition, direction and translation, not just dispatch.

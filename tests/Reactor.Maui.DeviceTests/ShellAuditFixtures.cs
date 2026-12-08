@@ -184,6 +184,21 @@ public static partial class Fixtures
             ?? throw new CheckFailedException("the field has no input connection");
         foreach (var ch in new[] { "1", "2", "3" }) input.CommitText(new Java.Lang.String(ch), 1);
         Equal("abc12", field.Text, "typed past the maximum length");
+#elif WINDOWS
+        Equal("abc", field.Text, "the initial value");
+        Equal("name", field.PlaceholderText, "the placeholder");
+        Note($"the prompt's input scope: {string.Join(",", field.InputScope?.Names.Select(n => n.NameValue) ?? [])}");
+        // Real keys (spec 908 WI1): the window in front, the caret at the end, three digits by SendInput.
+        var hwnd = Reactor.Maui.DeviceTests.WinInput.WindowOf(field);
+        if (WinNative.GetForegroundWindow() != hwnd) WinNative.SetForegroundWindow(hwnd);
+        await c.WaitFor(() => WinNative.GetForegroundWindow() == hwnd, "the window in the foreground");
+        field.Focus(Microsoft.UI.Xaml.FocusState.Programmatic);
+        await c.WaitFor(() => field.FocusState != Microsoft.UI.Xaml.FocusState.Unfocused, "the prompt's field to take focus");
+        field.Select(field.Text.Length, 0);
+        foreach (var vk in new ushort[] { 0x31, 0x32, 0x33 }) await Reactor.Maui.DeviceTests.WinInput.Key(vk);
+        await c.WaitFor(() => field.Text.Length >= 5, "the typed keys to reach the field");
+        await c.Settle(200);
+        Equal("abc12", field.Text, "typed past the maximum length");
 #endif
         await NativeDialogs.Answer(c.Window, "Save");
         Equal("abc12", await closed.Task.WaitAsync(TimeSpan.FromSeconds(5)), "OnClosed's text");

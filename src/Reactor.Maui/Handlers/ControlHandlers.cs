@@ -153,7 +153,7 @@ internal sealed class EntryHandler : ViewHandler<EntryElement, MauiEntry>
         var view = new MauiEntry();
         view.TextChanged += (_, e) =>
         {
-            if (context.IsEchoing(view)) return;
+            if (context.IsEchoing(view) || CoercedEcho.IsEcho(view, e.NewTextValue ?? "", view.MaxLength)) return;
             context.Live?.OnTextChanged?.Invoke(e.NewTextValue ?? "");
             context.RestoreAfterEvent();
         };
@@ -191,9 +191,16 @@ internal sealed class EntryHandler : ViewHandler<EntryElement, MauiEntry>
         Props.Set(view, MauiEntry.ClearButtonVisibilityProperty, previous?.ClearButtonVisibility, next.ClearButtonVisibility);
         Props.Set(view, MauiEntry.HorizontalTextAlignmentProperty, previous?.HorizontalTextAlignment, next.HorizontalTextAlignment);
         Props.Set(view, MauiEntry.IsSpellCheckEnabledProperty, previous?.IsSpellCheckEnabled, next.IsSpellCheckEnabled);
+        // WE4: text the platform holds but hasn't reported (Windows) is reported first; the write waits for the answer.
+        if (InputInFlight.EntryText(view, view.Text ?? "") is { } typed)
+        {
+            InputInFlight.Report(context, view, () => view.Text = typed, current => current.OnTextChanged?.Invoke(typed));
+            return true;
+        }
         // Compared with the control, not the old element: the user may have typed since the last render.
         if ((view.Text ?? "") == next.Text) return false;
         context.WriteSuppressed(view, () => view.Text = next.Text);
+        CoercedEcho.Wrote(view, next.Text, view.MaxLength);
         return true;
     }
 }

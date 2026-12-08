@@ -99,7 +99,7 @@ internal sealed class ConnectProbe(Func<IElementHandler?, bool> accessor)
     // What a binding throws when its target isn't there (CoreCLR resolves the type and its assembly at the first call:
     // TypeLoadException, FileNotFoundException), or can't be loaded or bound on this runtime.
     internal static bool IsBindFailure(Exception error) =>
-        error is MissingMemberException or TypeLoadException or System.IO.FileNotFoundException or System.IO.FileLoadException
+        error is MissingMemberException or TypeLoadException or global::System.IO.FileNotFoundException or global::System.IO.FileLoadException
             or NotSupportedException or BadImageFormatException;
 }
 
@@ -154,7 +154,8 @@ internal static class Inclusion
     // Per UI thread (the seam only runs there); tests on parallel threads get their own.
     [ThreadStatic] private static Dictionary<InclusionKind, InclusionFlags>? t_kinds;
     private static Dictionary<InclusionKind, InclusionFlags> Kinds => t_kinds ??= [];
-    private static bool s_installed;
+    private static volatile bool s_installed;
+    private static readonly Lock s_installGate = new();
 
     [ThreadStatic] private static IInclusionPort? t_port;
 
@@ -172,8 +173,14 @@ internal static class Inclusion
     internal static void EnsureInstalled()
     {
         if (s_installed) return;
-        s_installed = true;
-        Install(Mappers());
+        // MAUI's mappers are process-wide dictionaries: a root rendering on another thread (parallel tests, a window on
+        // its own thread) waits here until the wraps are in, rather than reading a mapper while it is modified.
+        lock (s_installGate)
+        {
+            if (s_installed) return;
+            Install(Mappers());
+            s_installed = true;
+        }
     }
 
     /// <summary>
@@ -182,13 +189,13 @@ internal static class Inclusion
     /// </summary>
     internal static void Install(IEnumerable<IPropertyMapper> mappers)
     {
-        var list = mappers as IReadOnlyCollection<IPropertyMapper> ?? [.. mappers];
+        var list = mappers as IReadOnlyCollection<IPropertyMapper> ?? (IPropertyMapper[])[.. mappers];
         MapperWraps.Install(list, nameof(IView.Semantics), Seam);
         InstallAutomation(list);
     }
 
     internal static IEnumerable<IPropertyMapper> Mappers() =>
-    [
+    (IPropertyMapper[])[
         ViewHandler.ViewMapper,
         LabelHandler.Mapper, ButtonHandler.Mapper, EntryHandler.Mapper, EditorHandler.Mapper, ImageHandler.Mapper,
         ImageButtonHandler.Mapper, CheckBoxHandler.Mapper, SwitchHandler.Mapper, SliderHandler.Mapper, StepperHandler.Mapper,
@@ -407,7 +414,7 @@ internal static class Inclusion
     internal static void ResetForTests() => Kinds.Clear();
 }
 
-/// <summary>UIKit's element and hidden flags; Android's importance and MAUI's semantic delegate.</summary>
+/// <summary>UIKit's element and hidden flags; Android's importance and MAUI's semantic delegate; WinUI's accessibility view.</summary>
 internal sealed class PlatformInclusionPort : IInclusionPort
 {
 #if IOS || MACCATALYST
@@ -505,6 +512,141 @@ internal sealed class PlatformInclusionPort : IInclusionPort
     public void Isolate(object native)
     {
         if (native is global::Android.Views.View v) v.ImportantForAccessibility = global::Android.Views.ImportantForAccessibility.NoHideDescendants;
+    }
+#elif WINDOWS
+    // Spec 908: WinUI's inclusion is the element's AutomationProperties.AccessibilityView (Raw keeps it out of UI
+    // Automation's control and content views), which MAUI's own IsInAccessibleTree mapping writes (Element.Windows.cs).
+    // Importance carries the local value: -1 when unset (the control's own default), else the AccessibilityView.
+    private static readonly Microsoft.UI.Xaml.DependencyProperty ViewProperty = Microsoft.UI.Xaml.Automation.AutomationProperties.AccessibilityViewProperty;
+
+    public InclusionFlags Read(object native)
+    {
+        if (native is not Microsoft.UI.Xaml.UIElement e) return default;
+        var local = e.ReadLocalValue(ViewProperty);
+        var view = Microsoft.UI.Xaml.Automation.AutomationProperties.GetAccessibilityView(e);
+        return new(view != Microsoft.UI.Xaml.Automation.Peers.AccessibilityView.Raw, false,
+            local == Microsoft.UI.Xaml.DependencyProperty.UnsetValue ? -1 : (int)view);
+    }
+
+    public void Write(object native, InclusionFlags flags)
+    {
+        if (native is not Microsoft.UI.Xaml.UIElement e) return;
+        if (flags.Importance < 0)
+        {
+            if (e.ReadLocalValue(ViewProperty) != Microsoft.UI.Xaml.DependencyProperty.UnsetValue) e.ClearValue(ViewProperty);
+        }
+        else if ((int)Microsoft.UI.Xaml.Automation.AutomationProperties.GetAccessibilityView(e) != flags.Importance
+                 || e.ReadLocalValue(ViewProperty) == Microsoft.UI.Xaml.DependencyProperty.UnsetValue)
+        {
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetAccessibilityView(e, (Microsoft.UI.Xaml.Automation.Peers.AccessibilityView)flags.Importance);
+        }
+    }
+
+    public bool CanReadIntrinsic(object native) => true;
+
+    public InclusionFlags DocumentedDefault(object native) => new(true, false, -1);
+
+    public void UnwindSemanticDelegate(object native) { }
+
+    // MAUI's own values: Content for in the tree, Raw for out. WinUI has no subtree hide (a Raw element's children are lifted
+    // into the nearest included ancestor's view) and MAUI's Windows mapping ignores ExcludedWithChildren, so Reactor's
+    // declared exclusion hides the subtree itself: every descendant goes Raw, descendants added later too (each layout pass
+    // of the excluded element hides what it doesn't yet), and lifting the exclusion restores each descendant's prior local
+    // value where the Raw is still Reactor's (spec 908 WX1).
+    public void ApplyDeclared(object native, bool? inTree, bool? excluded)
+    {
+        if (native is not Microsoft.UI.Xaml.UIElement e) return;
+        // A value the element's own declaration sets is its own: an ancestor's lifted exclusion doesn't restore over it.
+        if (excluded == true || inTree is not null) s_hide.Claim(e);
+        if (excluded == true || inTree == false)
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetAccessibilityView(e, Microsoft.UI.Xaml.Automation.Peers.AccessibilityView.Raw);
+        else if (inTree == true)
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetAccessibilityView(e, Microsoft.UI.Xaml.Automation.Peers.AccessibilityView.Content);
+        if (excluded == true) ExcludeSubtree(e);
+        else LiftSubtree(e);
+    }
+
+    private sealed class XamlTree : ISubtreeHost<Microsoft.UI.Xaml.UIElement>
+    {
+        public IEnumerable<Microsoft.UI.Xaml.UIElement> Children(Microsoft.UI.Xaml.UIElement node)
+        {
+            var count = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetChildrenCount(node);
+            for (var i = 0; i < count; i++)
+                if (Microsoft.UI.Xaml.Media.VisualTreeHelper.GetChild(node, i) is Microsoft.UI.Xaml.UIElement child) yield return child;
+        }
+
+        public Microsoft.UI.Xaml.UIElement? Parent(Microsoft.UI.Xaml.UIElement node) =>
+            Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(node) as Microsoft.UI.Xaml.UIElement;
+
+        public bool IsHidden(Microsoft.UI.Xaml.UIElement node) =>
+            Microsoft.UI.Xaml.Automation.AutomationProperties.GetAccessibilityView(node) == Microsoft.UI.Xaml.Automation.Peers.AccessibilityView.Raw;
+
+        public object Local(Microsoft.UI.Xaml.UIElement node) =>
+            node.ReadLocalValue(ViewProperty) is var local && local == Microsoft.UI.Xaml.DependencyProperty.UnsetValue ? SubtreeHide<Microsoft.UI.Xaml.UIElement>.Unset : local;
+
+        public void Hide(Microsoft.UI.Xaml.UIElement node) =>
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetAccessibilityView(node, Microsoft.UI.Xaml.Automation.Peers.AccessibilityView.Raw);
+
+        public void Restore(Microsoft.UI.Xaml.UIElement node, object prior)
+        {
+            if (ReferenceEquals(prior, SubtreeHide<Microsoft.UI.Xaml.UIElement>.Unset)) node.ClearValue(ViewProperty);
+            else node.SetValue(ViewProperty, prior);
+        }
+    }
+
+    private static readonly SubtreeHide<Microsoft.UI.Xaml.UIElement> s_hide = new(new XamlTree());
+    private static readonly ConditionalWeakTable<Microsoft.UI.Xaml.FrameworkElement, EventHandler<object>> s_rehide = new();
+
+    private static void ExcludeSubtree(Microsoft.UI.Xaml.UIElement root)
+    {
+        if (!s_hide.Exclude(root) || root is not Microsoft.UI.Xaml.FrameworkElement fe) return;
+        // Descendants added later go Raw at the excluded element's next layout pass.
+        var weakRoot = new WeakReference<Microsoft.UI.Xaml.UIElement>(root);
+        EventHandler<object> onLayout = (_, _) =>
+        {
+            if (weakRoot.TryGetTarget(out var r)) s_hide.Rehide(r);
+        };
+        s_rehide.AddOrUpdate(fe, onLayout);
+        fe.LayoutUpdated += onLayout;
+    }
+
+    private static void LiftSubtree(Microsoft.UI.Xaml.UIElement root)
+    {
+        if (!s_hide.Lift(root)) return;
+        if (root is Microsoft.UI.Xaml.FrameworkElement fe && s_rehide.TryGetValue(fe, out var onLayout))
+        {
+            fe.LayoutUpdated -= onLayout;
+            s_rehide.Remove(fe);
+        }
+    }
+
+    private static readonly ConditionalWeakTable<Microsoft.UI.Xaml.FrameworkElement, object> s_isolated = new();
+
+    // A ghost leaves the tree for good: its whole subtree goes Raw, since WinUI would otherwise lift its children into the
+    // control view of the nearest included ancestor; and natives added to it later (a reconnect during the exit, AX7) go
+    // Raw at the next layout pass, until the ghost unloads.
+    public void Isolate(object native)
+    {
+        if (native is not Microsoft.UI.Xaml.UIElement root) return;
+        s_hide.HideAll(root);
+        if (root is not Microsoft.UI.Xaml.FrameworkElement fe || s_isolated.TryGetValue(fe, out _)) return;
+        s_isolated.AddOrUpdate(fe, new object());
+        var weak = new WeakReference<Microsoft.UI.Xaml.FrameworkElement>(fe);
+        EventHandler<object>? onLayout = null;
+        Microsoft.UI.Xaml.RoutedEventHandler? onUnloaded = null;
+        onLayout = (_, _) =>
+        {
+            if (weak.TryGetTarget(out var r)) s_hide.HideAll(r);
+        };
+        onUnloaded = (sender, _) =>
+        {
+            if (sender is not Microsoft.UI.Xaml.FrameworkElement r) return;
+            r.LayoutUpdated -= onLayout;
+            r.Unloaded -= onUnloaded;
+            s_isolated.Remove(r);
+        };
+        fe.LayoutUpdated += onLayout;
+        fe.Unloaded += onUnloaded;
     }
 #else
     public InclusionFlags Read(object native) => default;

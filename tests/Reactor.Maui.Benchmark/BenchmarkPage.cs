@@ -389,6 +389,10 @@ public sealed class BenchmarkPage : ContentPage
         // On iOS, Arrange only sets the host's bounds; descendants are arranged in LayoutSubviews.
         // Run that pass now so it is inside the timer. Android arranges children inside Arrange.
         (_host.Handler?.PlatformView as UIKit.UIView)?.LayoutIfNeeded();
+#elif WINDOWS
+        // On Windows (spec 908 §7.3), MAUI's layout panel measures and arranges its children in XAML's own layout pass;
+        // run that pass now, so it is inside the timer as on the other platforms.
+        (_host.Handler?.PlatformView as Microsoft.UI.Xaml.UIElement)?.UpdateLayout();
 #endif
         return size;
     }

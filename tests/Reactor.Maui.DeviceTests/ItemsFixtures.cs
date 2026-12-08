@@ -64,15 +64,27 @@ public static partial class Fixtures
             await c.Settle(200);
             var (fa, fb, fc) = (Platform.WindowFrame(a), Platform.WindowFrame(b), Platform.WindowFrame(cc));
             Note($"{arrangement}: a {fa}, b {fb}, c {fc}");
+            c.Unmount();
+            // Spec 908 WM2' (B113): WinUI's item container adds its own chrome around each item, so on Windows the gap
+            // between two items' content is plain MAUI's for the same layout, measured through the same instrument.
+            var expected = 10.0;
+#if WINDOWS
+            if (arrangement != ItemsArrangement.VerticalGrid)
+            {
+                expected = await PlainItemGap(c, arrangement);
+                Note($"{arrangement}: plain MAUI's gap {expected:0.##}");
+                Check(expected >= 10 - 1, $"plain MAUI's gap includes the declared spacing: {expected:0.##}");
+            }
+#endif
             switch (arrangement)
             {
                 case ItemsArrangement.VerticalList:
                     Close(fa.X, fb.X, "a vertical list stacks the cells");
-                    Close(10, fb.Y - fa.Bottom, "the item spacing between rows");
+                    Close(expected, fb.Y - fa.Bottom, "the item spacing between rows");
                     break;
                 case ItemsArrangement.HorizontalList:
                     Close(fa.Y, fb.Y, "a horizontal list keeps the cells on one row");
-                    Close(10, fb.X - fa.Right, "the item spacing between columns");
+                    Close(expected, fb.X - fa.Right, "the item spacing between columns");
                     break;
                 default:
                     Close(fa.Y, fb.Y, "cells 0 and 1 share a grid row");
@@ -80,9 +92,30 @@ public static partial class Fixtures
                     Check(fc.Y >= fa.Bottom + 9, $"cell 2 starts the next row, after the spacing: {fc.Y:0.#} vs {fa.Bottom:0.#}");
                     break;
             }
-            c.Unmount();
         }
     }
+
+#if WINDOWS
+    /// <summary>The gap between the first two items' 80×40 labels in a plain MAUI list with ItemSpacing 10.</summary>
+    private static async Task<double> PlainItemGap(FixtureContext c, ItemsArrangement arrangement)
+    {
+        var horizontal = arrangement == ItemsArrangement.HorizontalList;
+        var list = new MauiCollectionView
+        {
+            ItemsSource = Letters,
+            ItemsLayout = new LinearItemsLayout(horizontal ? ItemsLayoutOrientation.Horizontal : ItemsLayoutOrientation.Vertical) { ItemSpacing = 10 },
+            ItemTemplate = new DataTemplate(() => new MauiLabel { WidthRequest = 80, HeightRequest = 40 }.Apply(l => l.SetBinding(MauiLabel.TextProperty, "."))),
+            HeightRequest = 400,
+        };
+        c.ShowNative(list);
+        MauiLabel? Cell(string text) => list.GetVisualTreeDescendants().OfType<MauiLabel>().FirstOrDefault(l => l.Text == text);
+        await c.WaitFor(() => Cell("b") is { } b && Platform.Size(b).Height > 0, "plain MAUI's cells to be laid out");
+        await c.Settle(200);
+        var (fa, fb) = (Platform.WindowFrame(Cell("a")!), Platform.WindowFrame(Cell("b")!));
+        Note($"plain MAUI {arrangement}: a {fa}, b {fb}");
+        return horizontal ? fb.X - fa.Right : fb.Y - fa.Bottom;
+    }
+#endif
 
     private static async Task ListSizing(FixtureContext c, ElementHandlerRegistry registry)
     {
@@ -188,7 +221,9 @@ public static partial class Fixtures
         for (var i = 1; i < ys.Length; i++) Check(ys[i] > ys[i - 1], $"{order[i]} follows {order[i - 1]}");
 
         c.Render(List([new("x", ["a"]), new("y", ["b", "c"])]).Height(500));
-        await c.WaitFor(() => Platform.WindowFrame(c.ById<IView>("cell-b")).Y > Platform.WindowFrame(c.ById<IView>("h-y")).Y, "b to move into group y");
+        // Polled with TryFind: Windows' list realizes the regrouped rows a frame later, so a cell can be briefly absent.
+        await c.WaitFor(() => c.TryFind<IView>(v => v.AutomationId == "cell-b") is { } b && c.TryFind<IView>(v => v.AutomationId == "h-y") is { } h
+            && Platform.WindowFrame(b).Y > Platform.WindowFrame(h).Y, "b to move into group y");
         await c.Settle(300);
         var hy = Platform.WindowFrame(c.ById<IView>("h-y")).Y;
         var fy = Platform.WindowFrame(c.ById<IView>("f-y")).Y;
@@ -272,6 +307,9 @@ public static partial class Fixtures
         var deferred = Deferred(list);
         c.ShowNative(detached.Holder);
         await c.WaitFor(() => list.Handler?.PlatformView is not null, "the list to get its platform view");
+        // Windows: MAUI's list takes its selection once loaded, and a native selection made before that is overwritten by
+        // MAUI's own load-time apply (plain MAUI too, W38), so the user's tap comes once A shows natively.
+        if (OperatingSystem.IsWindows()) await c.WaitFor(() => ItemsPlatform.NativeSelection(list) == "0:0", "MAUI's A to reach the native list (Windows, W38)");
         // The user selects B while MAUI's deferred A may still be pending.
         await c.WaitFor(() => ItemsPlatform.TapItem(list, 1), "the cell to be realized for the tap");
         await c.Settle(600);
@@ -437,6 +475,16 @@ public static partial class Fixtures
 
     // ── SwipeView ────────────────────────────────────────────────────────────
 
+    /// <summary>
+    /// Opens a side. MAUI's Windows SwipeView can't open programmatically (its Open maps to nothing: WinUI's SwipeControl
+    /// has no open API, W33.1), so on Windows a real touch swipe opens the Reveal side (W33.2); elsewhere the ref's Open.
+    /// </summary>
+    private static async Task OpenSwipe(MauiSwipeView view, OpenSwipeItem side)
+    {
+        if (OperatingSystem.IsWindows()) await ItemsPlatform.Swipe(view, side == OpenSwipeItem.RightItems ? -160 : 160);
+        else view.Open(side, animated: false);
+    }
+
     private static async Task SwipeOpenClose(FixtureContext c, ElementHandlerRegistry registry)
     {
         var swipe = TypedElementRef.Create<MauiSwipeView>();
@@ -451,10 +499,18 @@ public static partial class Fixtures
         var view = swipe.Current!;
         Close(0, ItemsPlatform.ContentOffsetX(view), "closed at first");
 
-        view.Open(OpenSwipeItem.RightItems, animated: false);
+        await OpenSwipe(view, OpenSwipeItem.RightItems);
         await c.WaitFor(() => ItemsPlatform.ContentOffsetX(view) < -20, "the right items to open");
         await c.Settle(300);
+        // At rest: WinUI's swipe settles its reveal after the touch ends, so the offset is read once it holds still.
         var open = ItemsPlatform.ContentOffsetX(view);
+        for (var i = 0; i < 20; i++)
+        {
+            await c.Settle(100);
+            var now = ItemsPlatform.ContentOffsetX(view);
+            if (Math.Abs(now - open) < 0.5) break;
+            open = now;
+        }
         c.Render(VStack(Swipe("row, re-rendered").Ref(swipe)));
         await c.Settle(300);
         Close(open, ItemsPlatform.ContentOffsetX(view), "a re-render with new content keeps it open");
@@ -462,9 +518,19 @@ public static partial class Fixtures
 
         view.Close(animated: false);
         await c.WaitFor(() => Math.Abs(ItemsPlatform.ContentOffsetX(view)) < 1, "it to close");
-        view.Open(OpenSwipeItem.LeftItems, animated: false);
+        await OpenSwipe(view, OpenSwipeItem.LeftItems);
         await c.WaitFor(() => ItemsPlatform.ContentOffsetX(view) > 20, "the left items to open");
-        Note($"right open offset {open:0.#}, left open offset {ItemsPlatform.ContentOffsetX(view):0.#}");
+        // At rest again before the close: WinUI's swipe ignores a close while its reveal still settles from the touch
+        // (once on CI the left side stayed open).
+        var left = ItemsPlatform.ContentOffsetX(view);
+        for (var i = 0; i < 20; i++)
+        {
+            await c.Settle(100);
+            var now = ItemsPlatform.ContentOffsetX(view);
+            if (Math.Abs(now - left) < 0.5) break;
+            left = now;
+        }
+        Note($"right open offset {open:0.#}, left open offset {left:0.#}");
         view.Close(animated: false);
         await c.WaitFor(() => Math.Abs(ItemsPlatform.ContentOffsetX(view)) < 1, "it to close again");
     }
@@ -482,6 +548,8 @@ public static partial class Fixtures
 
     private static async Task SwipeContentItems(FixtureContext c, ElementHandlerRegistry registry)
     {
+        if (OperatingSystem.IsWindows())
+            throw new SkipException("MAUI's Windows SwipeView maps only menu items: a content swipe item (SwipeItemView) has no WinUI counterpart and isn't shown (SwipeViewHandler.Windows)");
         var swipe = TypedElementRef.Create<MauiSwipeView>();
         var calls = new List<string>();
         SwipeViewElement Swipe(string generation) => SwipeView(Label("row").AutomationId("row").Height(80).BackgroundColor(Colors.LightGray)) with
@@ -497,7 +565,7 @@ public static partial class Fixtures
         var view = swipe.Current!;
         var item = (SwipeItemView)view.RightItems[0];
 
-        view.Open(OpenSwipeItem.RightItems, animated: false);
+        await OpenSwipe(view, OpenSwipeItem.RightItems);
         await c.WaitFor(() => ItemsPlatform.ContentOffsetX(view) < -20, "the right items to open");
         IView? content = null;
         await c.WaitFor(() => (content = Descendant(item, "archive-content")) is { Handler.PlatformView: not null } && Platform.Size(content).Width > 0 && Platform.Size(content).Height > 0,
@@ -522,6 +590,8 @@ public static partial class Fixtures
 
     private static async Task SwipeThreshold(FixtureContext c, ElementHandlerRegistry registry)
     {
+        if (OperatingSystem.IsWindows())
+            throw new SkipException("MAUI's Windows SwipeView leaves the threshold to WinUI's SwipeControl, which opens a Reveal side at any distance and executes at its own (W33.2-3)");
         var swipe = TypedElementRef.Create<MauiSwipeView>();
         var calls = new List<string>();
         SwipeViewElement Swipe(string generation, bool contentItem) => SwipeView(Label("row").AutomationId("row").Height(80).BackgroundColor(Colors.LightGray)) with

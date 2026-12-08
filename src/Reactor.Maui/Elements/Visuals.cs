@@ -107,5 +107,5 @@ internal sealed class ValueList<T>(T[] items) : IReadOnlyList<T>
     public T this[int index] => items[index];
     public int Count => items.Length;
     public IEnumerator<T> GetEnumerator() => ((IEnumerable<T>)items).GetEnumerator();
-    System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => items.GetEnumerator();
+    global::System.Collections.IEnumerator global::System.Collections.IEnumerable.GetEnumerator() => items.GetEnumerator();
 }

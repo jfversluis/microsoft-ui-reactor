@@ -167,7 +167,7 @@ public static class LookProperties
         get
         {
             EnsureInitialized();
-            lock (Gate) return [.. Registered];
+            lock (Gate) return (LookProperty[])[.. Registered];
         }
     }
 

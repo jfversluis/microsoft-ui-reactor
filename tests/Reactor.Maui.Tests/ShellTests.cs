@@ -117,6 +117,36 @@ internal sealed class FakeTransitions : IShellTransitions
 
     public bool InProgress(Page departing) => Running;
 
+    /// <summary>Windows' arrival (spec 908 WS1): held when set; <see cref="Arrive"/> runs the settled callbacks.</summary>
+    public bool HoldArrivals { get; set; }
+
+    private readonly List<Action> _arrivals = [];
+
+    public bool WhenArrived(Page page, Action settled)
+    {
+        if (!HoldArrivals) return false;
+        _arrivals.Add(settled);
+        return true;
+    }
+
+    /// <summary>Arrivals held so far, in order.</summary>
+    public int HeldArrivals => _arrivals.Count;
+
+    /// <summary>Runs one held arrival's settled callback (the one at <paramref name="index"/>), as a late settle does.</summary>
+    public void ArriveOne(int index)
+    {
+        var settled = _arrivals[index];
+        _arrivals.RemoveAt(index);
+        settled();
+    }
+
+    public void Arrive()
+    {
+        var pending = _arrivals.ToList();
+        _arrivals.Clear();
+        foreach (var settled in pending) settled();
+    }
+
     /// <summary>UIKit's transition-completed callback, after the completion or rollback animation.</summary>
     public void End(bool cancelled)
     {
@@ -463,6 +493,63 @@ public class ShellTests
 
         Assert.Equal(["b", "b", "c"], h.Lab.Selected);
         Assert.Equal("c", h.ShownKey);
+    }
+
+    /// <summary>
+    /// Spec 908 WS1 (B6): on Windows a refused tap's restore waits until the tapped section has arrived (its handler's
+    /// navigation finished), then restores to the latest declaration; restoring earlier leaves MAUI's section pending for
+    /// good. A newer arrival supersedes the older one's settle (the epoch).
+    /// </summary>
+    [Fact]
+    public void RefusedSwitch_OnWindows_IsRestoredOnceTheTappedSectionHasArrived()
+    {
+        var h = new Harness(lab => lab.Accept = false);
+        h.Transitions.HoldArrivals = true;
+
+        h.TapTab("b");
+        Assert.Equal(["b"], h.Lab.Selected);
+        Assert.Equal("b", h.ShownKey);
+        Assert.True(h.Shell.SelectionHeld, "the restore waits for b to arrive");
+
+        h.Transitions.Arrive();
+        h.Settle();
+        Assert.False(h.Shell.SelectionHeld);
+        Assert.Equal("a", h.ShownKey);
+        Assert.Equal(["b"], h.Lab.Selected);
+
+        // Positive control: without a held arrival the restore is immediate, as on Apple and Android.
+        h.Transitions.HoldArrivals = false;
+        h.TapTab("c");
+        Assert.Equal("a", h.ShownKey);
+        Assert.Equal(["b", "c"], h.Lab.Selected);
+    }
+
+    /// <summary>
+    /// Spec 908 WS1 (PR #29 L19): the epoch. A tap on b, then on c before b has arrived: b's settle, arriving late, is
+    /// stale and restores nothing (c is still on its way); c's settle restores.
+    /// </summary>
+    [Fact]
+    public void RefusedSwitch_OnWindows_ALaterTapsArrival_SupersedesTheEarlierOnesSettle()
+    {
+        var h = new Harness(lab => lab.Accept = false);
+        h.Transitions.HoldArrivals = true;
+
+        h.TapTab("b");
+        h.TapTab("c");
+        h.Settle();
+        Assert.Equal(["b", "c"], h.Lab.Selected);
+        Assert.True(h.Transitions.HeldArrivals >= 2, $"both arrivals are held ({h.Transitions.HeldArrivals})");
+        Assert.True(h.Shell.SelectionHeld);
+
+        h.Transitions.ArriveOne(0); // b's settle, after c's tap
+        h.Settle();
+        Assert.True(h.Shell.SelectionHeld, "b's stale settle doesn't restore while c is arriving");
+        Assert.Equal("c", h.ShownKey);
+
+        h.Transitions.Arrive(); // c's
+        h.Settle();
+        Assert.False(h.Shell.SelectionHeld);
+        Assert.Equal("a", h.ShownKey);
     }
 
     [Fact]

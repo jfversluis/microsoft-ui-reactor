@@ -44,6 +44,9 @@ internal static class PlatformSelection
             return new(start, Math.Max(0, length), text);
         }
 #elif WINDOWS
+        // A password entry's text box shows a mask: its text is the Password (spec 908 B79-B103).
+        if (view.Handler?.PlatformView is Microsoft.Maui.Platform.MauiPasswordTextBox { IsPassword: true } password)
+            return new(password.SelectionStart, password.SelectionLength, password.Password ?? "");
         if (view.Handler?.PlatformView is Microsoft.UI.Xaml.Controls.TextBox box)
             return new(box.SelectionStart, box.SelectionLength, box.Text ?? "");
 #endif

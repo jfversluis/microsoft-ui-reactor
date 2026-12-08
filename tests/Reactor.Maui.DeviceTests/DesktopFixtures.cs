@@ -121,7 +121,7 @@ public static partial class Fixtures
                 PendingManual("Interaction_Pointer_Events: Mac hover (Entered, Moved, Exited) and a primary click with a real pointer");
                 return;
             }
-            if (!DesktopPlatform.HostInput) throw new SkipException("no host input driver (iOS: REACTOR_HOST_GESTURES=1)");
+            if (!DesktopPlatform.HostInput) throw new SkipException(DesktopPlatform.NoHostInput);
 
             if (DesktopPlatform.HostIos)
             {
@@ -233,7 +233,7 @@ public static partial class Fixtures
                 PendingManual("Interaction_Pinch_Values: a Mac trackpad pinch (spec 906 §6 question 3)");
                 throw new SkipException("no pinch driver on Mac Catalyst");
             }
-            if (!DesktopPlatform.HostInput) throw new SkipException("no host input driver (iOS: REACTOR_HOST_GESTURES=1)");
+            if (!DesktopPlatform.HostInput) throw new SkipException(DesktopPlatform.NoHostInput);
             c.Show(Tree(1), IxRegistry(registry));
             var view = await Loaded<IView>(c, "reactor-pinch-target");
             foreach (var scale in new[] { 1.0, 2.0 })
@@ -307,7 +307,7 @@ public static partial class Fixtures
         try
         {
             if (DeviceInfo.Platform == DevicePlatform.MacCatalyst) throw new SkipException("no pinch driver on Mac Catalyst");
-            if (!DesktopPlatform.HostInput) throw new SkipException("no host input driver (iOS: REACTOR_HOST_GESTURES=1)");
+            if (!DesktopPlatform.HostInput) throw new SkipException(DesktopPlatform.NoHostInput);
             var android = DeviceInfo.Platform == DevicePlatform.Android;
             var height = android ? 560 : 240;
 
@@ -492,7 +492,7 @@ public static partial class Fixtures
                 PendingManual("Interaction_Pan_Values: a Mac drag with a real pointer");
                 throw new SkipException("no pan driver on Mac Catalyst (injected drags reach no recognizer, I10)");
             }
-            if (!DesktopPlatform.HostInput) throw new SkipException("no host input driver (iOS: REACTOR_HOST_GESTURES=1)");
+            if (!DesktopPlatform.HostInput) throw new SkipException(DesktopPlatform.NoHostInput);
             var android = DeviceInfo.Platform == DevicePlatform.Android;
             c.Show(Tree(40, PanAxis.Both), IxRegistry(registry));
             target = await Loaded<IView>(c, "ixpan");
@@ -635,7 +635,7 @@ public static partial class Fixtures
             PendingManual("drag and drop on Mac Catalyst with a real pointer");
             throw new SkipException("no drag driver on Mac Catalyst (I4b)");
         }
-        if (!DesktopPlatform.HostInput) throw new SkipException("no host input driver (iOS: REACTOR_HOST_GESTURES=1)");
+        if (!DesktopPlatform.HostInput) throw new SkipException(DesktopPlatform.NoHostInput);
     }
 
     private static async Task IxDrag(FixtureContext c, string registry)
@@ -891,7 +891,7 @@ public static partial class Fixtures
         try
         {
             if (DeviceInfo.Platform == DevicePlatform.MacCatalyst) throw new SkipException("no pan, pinch or drag driver on Mac Catalyst");
-            if (!DesktopPlatform.HostInput) throw new SkipException("no host input driver (iOS: REACTOR_HOST_GESTURES=1)");
+            if (!DesktopPlatform.HostInput) throw new SkipException(DesktopPlatform.NoHostInput);
             var android = DeviceInfo.Platform == DevicePlatform.Android;
             var items = Enumerable.Range(0, 40).Select(i => i == 0 ? "A" : $"I{i}").ToArray();
             var shown = items;
@@ -1092,7 +1092,7 @@ public static partial class Fixtures
         var events = new List<string>();
         try
         {
-            if (!DesktopPlatform.HostInput && DeviceInfo.Platform != DevicePlatform.MacCatalyst) throw new SkipException("no host input driver (iOS: REACTOR_HOST_GESTURES=1)");
+            if (!DesktopPlatform.HostInput && DeviceInfo.Platform != DevicePlatform.MacCatalyst) throw new SkipException(DesktopPlatform.NoHostInput);
             var mac = DeviceInfo.Platform == DevicePlatform.MacCatalyst;
             async Task Tap(IView view, Point at)
             {

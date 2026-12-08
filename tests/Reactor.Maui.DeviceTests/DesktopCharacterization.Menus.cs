@@ -732,7 +732,7 @@ public static partial class Fixtures
         {
 #if IOS || MACCATALYST
             var mac = DeviceInfo.Platform == DevicePlatform.MacCatalyst;
-            if (!mac && !DesktopPlatform.HostIos) throw new SkipException("no host input driver (iOS: REACTOR_HOST_GESTURES=1)");
+            if (!mac && !DesktopPlatform.HostIos) throw new SkipException(DesktopPlatform.NoHostInput);
 
             // MAUI's own path for reserved titles, without a presentation: the MenuFlyout's handler builds its UIMenu.
             var mauiContext = c.Window.Handler!.MauiContext!;

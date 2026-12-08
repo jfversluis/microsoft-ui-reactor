@@ -9,7 +9,7 @@ namespace Microsoft.UI.Reactor.Input;
 /// Immutable snapshot of a pan gesture update. Coordinates are in the view's own (unscaled, physical) space.
 /// </summary>
 /// <param name="Translation">Total translation since the platform's pan began, restricted to the configured axis.</param>
-/// <param name="Delta">Translation since the previous update the platform reported (zero on <see cref="GesturePhase.Ended"/>).</param>
+/// <param name="Delta">Translation since the previous update the platform reported. <see cref="GesturePhase.Began"/> and the first <see cref="GesturePhase.Changed"/> carry the same increment; zero on <see cref="GesturePhase.Ended"/> and <see cref="GesturePhase.Cancelled"/>.</param>
 /// <param name="Velocity">The pointer's velocity in device-independent units per millisecond, as WinUI reports it.</param>
 /// <param name="Position">The pointer's position in the view, from the platform's event.</param>
 /// <param name="StartPosition">The pointer's position when the platform's pan began.</param>

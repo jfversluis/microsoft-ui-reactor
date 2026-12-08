@@ -105,7 +105,7 @@ public static class MauiCoreHooks
         /// <summary>A navigation stack in state, starting at <paramref name="root"/>.</summary>
         public RouteStack<T> UseRouteStack<T>(T root)
         {
-            var (items, update) = context.UseReducer<IReadOnlyList<T>>([root]);
+            var (items, update) = context.UseReducer<IReadOnlyList<T>>((T[])[root]);
             var stack = context.UseRef<RouteStack<T>?>(null);
             if (stack.Current is null || !ReferenceEquals(stack.Current.Items, items)) stack.Current = new RouteStack<T>(items, update);
             return stack.Current;

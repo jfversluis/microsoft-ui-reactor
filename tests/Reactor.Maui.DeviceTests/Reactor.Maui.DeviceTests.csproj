@@ -1,6 +1,10 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
+    <NoWarn>$(NoWarn);REACTOR_THEME_004;REACTOR_A11Y_002;REACTOR_HOOKS_013;REACTOR_LIFECYCLE_002;REACTOR_DIALOG_001</NoWarn>
+  </PropertyGroup>
+
+  <PropertyGroup>
     <TargetFrameworks>net11.0-android</TargetFrameworks>
     <TargetFrameworks Condition="!$([MSBuild]::IsOSPlatform('linux'))">$(TargetFrameworks);net11.0-ios;net11.0-maccatalyst</TargetFrameworks>
     <TargetFrameworks Condition="$([MSBuild]::IsOSPlatform('windows'))">$(TargetFrameworks);net11.0-windows10.0.19041.0</TargetFrameworks>
@@ -11,6 +15,10 @@
     <Nullable>enable</Nullable>
     <!-- Test code reflects by design and is never trimmed (see Directory.Build.targets). -->
     <ReactorSkipAotAnalysis>true</ReactorSkipAotAnalysis>
+    <!-- CsWinRT1032 is WinRT's trimming and AOT analysis (a collection expression to a read-only interface): this
+         project opts out of AOT analysis above, so on Windows it opts out of that one too (spec 908 C1a; the shipped
+         library is fixed at the source). -->
+    <NoWarn>$(NoWarn);CsWinRT1032</NoWarn>
     <ImplicitUsings>enable</ImplicitUsings>
     <IsPackable>false</IsPackable>
     <!-- NativeDialogs runs a UIAlertAction's handler block through its invoke pointer. -->
@@ -22,6 +30,9 @@
     <ApplicationDisplayVersion>1.0</ApplicationDisplayVersion>
     <ApplicationVersion>1</ApplicationVersion>
     <WindowsPackageType>None</WindowsPackageType>
+    <!-- Spec 908 (4g): unpackaged and self-contained on Windows, as the repo's other test hosts, so a runner needs no
+         installed Windows App Runtime (Directory.Build.props). -->
+    <WindowsAppSDKSelfContained Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'windows'">true</WindowsAppSDKSelfContained>
 
     <SupportedOSPlatformVersion Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'ios'">15.0</SupportedOSPlatformVersion>
     <SupportedOSPlatformVersion Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'maccatalyst'">17.0</SupportedOSPlatformVersion>
@@ -74,6 +85,12 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\Reactor.Maui\Reactor.Maui.csproj" />
+    <!-- Spec 908 WAN1: Reactor's analyzers run on this MAUI project, as the package's analyzers do for a consumer. The
+         fixtures deliberately use literal colors (THEME_004: the oracles), unnamed images (A11Y_002), allocated initial
+         state (HOOKS_013), effects bound to the fixture's lifetime (LIFECYCLE_002), and WinUI ContentDialogs shown
+         imperatively as the foreign dialog the dialog queue must wait behind (DIALOG_001, spec 908 WD1-WD3); those five
+         stay off here. The hook-order rules (HOOKS_001, HOOKS_003) stay on. -->
+    <ProjectReference Include="..\..\src\Reactor.Analyzers\Reactor.Analyzers.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
     <!-- Spec 905 J1 candidate (c'): shadow-named projected layouts, characterization only. -->
     <ProjectReference Include="..\Reactor.Maui.DeviceTests.Shadow\Reactor.Maui.DeviceTests.Shadow.csproj" />
   </ItemGroup>

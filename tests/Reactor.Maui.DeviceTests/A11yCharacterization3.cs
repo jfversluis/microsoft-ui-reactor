@@ -71,16 +71,16 @@ public static partial class Fixtures
                 log.Add($"    {id}: frame {v[id].Frame.X:0},{v[id].Frame.Y:0} {v[id].Frame.Width:0}x{v[id].Frame.Height:0}; presented (window) {p.X:0},{p.Y:0} {p.Width:0}x{p.Height:0} centre {p.Center.X:0},{p.Center.Y:0}; " +
                     $"model tx {AnimPlatform.Read(v[id], AnimChannel.TranslationX, presented: false):0.#} scale {AnimPlatform.Read(v[id], AnimChannel.Scale, presented: false):0.##} rot {AnimPlatform.Read(v[id], AnimChannel.Rotation, presented: false):0.#}; {A11yPlatform.Direction(v[id])}");
             }
-            var zshot = Snapshot.Capture(v["zg"]);
+            var zshot = (await Snapshot.CaptureAsync(v["zg"]));
             var zc = A11yPlatform.Presented(v["zg"]).Center;
             var tap = await AnimTap(c, v["zg"], new Dictionary<string, IView> { ["z0"] = v["z0"], ["z1"] = v["z1"] }, clicks, (zc.X, zc.Y));
             log.Add($"    z: pixel near the corner {A11yPx(zshot.At(0.06, 0.12))}; z0 {A11yPlatform.ZOrder(v["z0"])} IView.ZIndex {v["z0"].ZIndex}; z1 {A11yPlatform.ZOrder(v["z1"])} IView.ZIndex {v["z1"].ZIndex}; tap at the centre → {tap}; types {A11yPlatform.Types(v["z0"])} in {A11yPlatform.Types(v["zg"])} (z0.Parent {(v["z0"] as Microsoft.UI.Reactor.Maui.Direct.DirectView)?.Parent?.GetType().Name ?? (v["z0"] as Microsoft.Maui.Controls.Element)?.Parent?.GetType().Name ?? "-"}, zg handler {v["zg"].Handler?.GetType().Name})");
             var op = A11yPlatform.Presented(v["o"]);
             var of = A11yFraction(v["og"], op.Center.X, op.Center.Y);
-            var oshot = Snapshot.Capture(v["og"]);
+            var oshot = (await Snapshot.CaptureAsync(v["og"]));
             log.Add($"    opacity: model {AnimPlatform.Read(v["o"], AnimChannel.Opacity, presented: false):0.##}; pixel at o's centre {A11yPx(oshot.At(of.X, of.Y))}; types {A11yPlatform.Types(v["o"])}");
             var cp = A11yPlatform.Presented(v["c"]);
-            var cshot = Snapshot.Capture(v["cg"]);
+            var cshot = (await Snapshot.CaptureAsync(v["cg"]));
             var leftQ = (cp.X + 25, cp.Center.Y);
             var rightQ = (cp.X + 75, cp.Center.Y);
             var lf = A11yFraction(v["cg"], leftQ.Item1, leftQ.Item2);
@@ -89,7 +89,7 @@ public static partial class Fixtures
             var cr = await AnimTap(c, v["c"], new Dictionary<string, IView> { ["c"] = v["c"], ["cg"] = v["cg"] }, clicks, rightQ);
             log.Add($"    clip: c presented {cp.X:0},{cp.Y:0} {cp.Width:0}x{cp.Height:0} in cg {Platform.WindowFrame(v["cg"]).X:0}; pixel at c's left quarter {A11yPx(cshot.At(lf.X, lf.Y))}, right quarter {A11yPx(cshot.At(rf.X, rf.Y))}; taps: left → {cl}, right → {cr}; types {A11yPlatform.Types(v["c"])}");
             var sp = A11yPlatform.Presented(v["sh"]);
-            var sshot = Snapshot.Capture(v["sg"]);
+            var sshot = (await Snapshot.CaptureAsync(v["sg"]));
             string S(double x, double y) { var f = A11yFraction(v["sg"], x, y); return A11yPx(sshot.At(f.X, f.Y)); }
             log.Add($"    shadow: sh presented {sp.X:0},{sp.Y:0} {sp.Width:0}x{sp.Height:0}; below-right {S(sp.Right + 6, sp.Bottom + 6)}, below-left {S(sp.X - 6, sp.Bottom + 6)}, right-middle {S(sp.Right + 6, sp.Center.Y)}, left-middle {S(sp.X - 6, sp.Center.Y)}; types {A11yPlatform.Types(v["sh"])}");
         }

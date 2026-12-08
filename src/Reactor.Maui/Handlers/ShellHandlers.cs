@@ -62,6 +62,29 @@ internal static class ShellNatives
         return false;
 #endif
     }
+
+    /// <summary>Whether the native pane is open: WinUI's <c>NavigationView.IsPaneOpen</c>; null elsewhere.</summary>
+    public static bool? PaneOpen(Shell shell)
+    {
+#if WINDOWS
+        return shell.Handler?.PlatformView is Microsoft.UI.Xaml.Controls.NavigationView nav ? nav.IsPaneOpen : null;
+#else
+        return null;
+#endif
+    }
+
+    /// <summary>Runs <paramref name="settled"/> when a native pane transition completes (WinUI's PaneOpened, PaneClosed).</summary>
+    public static void ObservePaneSettled(Shell shell, Action settled)
+    {
+#if WINDOWS
+        if (shell.Handler?.PlatformView is not Microsoft.UI.Xaml.Controls.NavigationView nav) return;
+        nav.PaneOpened += (_, _) => settled();
+        nav.PaneClosed += (_, _) => settled();
+#else
+        _ = shell;
+        _ = settled;
+#endif
+    }
 }
 
 /// <summary>
@@ -100,6 +123,29 @@ internal sealed class ReactorShell : Shell, IFlyoutBehaviorObserver
 
     /// <summary>Whether the platform shows the flyout drawer (Android's <c>DrawerLayout</c>); tests replace it.</summary>
     internal Func<bool> DrawerShows { get; set; } = static () => false;
+
+    /// <summary>The native pane's open state (WinUI's <c>IsPaneOpen</c>), null where there is none; tests replace it.</summary>
+    internal Func<bool?> PaneOpen { get; set; } = static () => null;
+
+    // Spec 908 WSF1 (W35): on Windows MAUI maps a behavior change straight onto the native pane (leaving Locked closes it),
+    // and reports the pane's new state a frame later, from the pane's own Closing or Opening event, outside Reactor's
+    // write. A projection that moved the native pane away from the presentation records what MAUI will report; that one
+    // report is the platform's, and the declaration is applied again after it. The record ends with the pane's transition.
+    private bool? _paneEcho;
+
+    /// <summary>The presentation MAUI is expected to report for a pane change Reactor's projection caused; for tests.</summary>
+    internal bool? PendingPaneEcho => _paneEcho;
+
+    /// <summary>Whether a presentation change is the expected pane echo; any change consumes the record.</summary>
+    internal bool TakePaneEcho(bool presented)
+    {
+        var echo = _paneEcho == presented;
+        _paneEcho = null;
+        return echo;
+    }
+
+    /// <summary>The native pane's transition completed: a record not consumed by then has no report coming.</summary>
+    internal void PaneSettled() => _paneEcho = null;
 
     private int _projecting;
     private bool _rendering;
@@ -145,6 +191,7 @@ internal sealed class ReactorShell : Shell, IFlyoutBehaviorObserver
     /// </summary>
     internal void Project(Action work)
     {
+        var paneBefore = PaneOpen();
         _projecting++;
         try
         {
@@ -153,6 +200,7 @@ internal sealed class ReactorShell : Shell, IFlyoutBehaviorObserver
         finally
         {
             _projecting--;
+            if (paneBefore is { } before && PaneOpen() is { } after && after != before && after != FlyoutIsPresented) _paneEcho = after;
         }
     }
 
@@ -211,6 +259,34 @@ internal sealed class ReactorShell : Shell, IFlyoutBehaviorObserver
     internal Action<Action>? Post;
     internal Action? RequestRestore;
     internal bool Mounted = true;
+
+    // Spec 908 WS1 (B6, W30, W31): on Windows a section the user selects keeps its handler's navigation pending until its
+    // page has loaded and a turn has passed; selecting another section before then (a refusal's restore) leaves it pending
+    // for good, and the next tap on it throws "Pending Navigations still processing" inside MAUI. The arrival is held by
+    // object, with an epoch: a selection write away from it waits for it to settle, then the latest declaration applies.
+    private ShellSection? _arriving;
+    private int _arrivalEpoch;
+    private bool _selectionHeld;
+
+    /// <summary>Whether a selection write is waiting for an arriving section (WS1); for tests.</summary>
+    internal bool SelectionHeld => _selectionHeld;
+
+    private void NoteArrival(ShellSection section)
+    {
+        if (CurrentPage is not { } page) return;
+        var epoch = ++_arrivalEpoch;
+        _arriving = section;
+        if (!Transitions.WhenArrived(page, () => Arrived(epoch))) _arriving = null;
+    }
+
+    private void Arrived(int epoch)
+    {
+        if (epoch != _arrivalEpoch) return;
+        _arriving = null;
+        if (!_selectionHeld) return;
+        _selectionHeld = false;
+        if (Mounted) Project(() => ApplySelection());
+    }
 
     /// <summary>The selection the app declares.</summary>
     internal string? Declared;
@@ -305,6 +381,7 @@ internal sealed class ReactorShell : Shell, IFlyoutBehaviorObserver
         var section = CurrentItem?.CurrentItem;
         if (section is null || (ReferenceEquals(section, ExpectedSection) && ReferenceEquals(section.CurrentItem, ExpectedContent))) return;
         if (ShownKey() is not { } shown) return;
+        NoteArrival(section);
         ReportSelected?.Invoke(shown);
         // A switch the app doesn't accept is undone once state has settled, to the latest declaration.
         RequestRestore?.Invoke();
@@ -338,6 +415,13 @@ internal sealed class ReactorShell : Shell, IFlyoutBehaviorObserver
             FallbackReported = null;
             ExpectedSection = null;
             ExpectedContent = null;
+            return;
+        }
+        if (removing is null && _arriving is { } arriving && !ReferenceEquals(t.Section, arriving)
+            && ReferenceEquals(CurrentItem?.CurrentItem, arriving))
+        {
+            // WS1: away from a section still arriving; applied when it has (Arrived), with the declaration then.
+            _selectionHeld = true;
             return;
         }
 
@@ -424,7 +508,7 @@ internal sealed class ReactorShell : Shell, IFlyoutBehaviorObserver
 
         var wanted = new HashSet<T>(desired, ReferenceEqualityComparer.Instance);
         var removing = actual.Where(a => !wanted.Contains(a)).ToList();
-        if (removing.Count > 0 || shell is not null) shell?.ApplySelection(removing.Count == 0 ? null : [.. removing.Cast<object>()]);
+        if (removing.Count > 0 || shell is not null) shell?.ApplySelection(removing.Count == 0 ? null : (object[])[.. removing.Cast<object>()]);
         foreach (var item in removing) actual.Remove(item);
 
         // Sections that just joined the Shell can now be navigated.
@@ -476,9 +560,18 @@ internal sealed class ShellHandler : Reactor.Hosting.IElementHandler<ShellElemen
         shell.Suppress = work => context.WriteSuppressed(shell, work);
         shell.Defer = work => context.PostReport(work);
         shell.DrawerShows = () => ShellNatives.DrawerShows(shell);
+        shell.PaneOpen = () => ShellNatives.PaneOpen(shell);
+        if (shell.Handler is not null) ShellNatives.ObservePaneSettled(shell, shell.PaneSettled);
+        shell.HandlerChanged += (_, _) => ShellNatives.ObservePaneSettled(shell, shell.PaneSettled);
         shell.PropertyChanged += (_, e) =>
         {
             if (e.PropertyName != Shell.FlyoutIsPresentedProperty.PropertyName || context.IsEchoing(shell)) return;
+            // WSF1: the pane state MAUI reports for Reactor's own behavior write isn't the user's; the declaration applies again.
+            if (shell.TakePaneEcho(shell.FlyoutIsPresented))
+            {
+                shell.Defer(shell.Present);
+                return;
+            }
             // MAUI's own presentation under Locked and Disabled is neither reported nor restored.
             if (shell.PresentationIsPlatforms || context.Live is not { } live) return;
             live.OnFlyoutIsPresentedChanged?.Invoke(shell.FlyoutIsPresented);
@@ -543,7 +636,7 @@ internal sealed class ShellHandler : Reactor.Hosting.IElementHandler<ShellElemen
     private sealed class ShellChildren : ISlottedChildrenStrategy<ShellElement, ReactorShell>
     {
         public IReadOnlyList<Element?> GetChildren(ShellElement element) =>
-            [.. element.Items, element.FlyoutHeader, element.FlyoutFooter, element.FlyoutContent];
+            (Element?[])[.. element.Items, element.FlyoutHeader, element.FlyoutFooter, element.FlyoutContent];
 
         public void SyncSlots(ShellElement element, ReactorShell shell, IReadOnlyList<IReadOnlyList<object>> slots)
         {
@@ -712,7 +805,7 @@ internal sealed class ShellTabHandler : Reactor.Hosting.IElementHandler<ShellTab
     {
         // A single content is told it is a Shell tab's, so a NavigationHost renders the section's stack.
         public IReadOnlyList<Element?> GetChildren(ShellTabElement element) =>
-            element.Contents.Length > 0 ? element.Contents : [Navigation.ShellTabScope.Context.Provide(true, element.Content)];
+            element.Contents.Length > 0 ? element.Contents : (Element?[])[Navigation.ShellTabScope.Context.Provide(true, element.Content)];
 
         public void SyncSlots(ShellTabElement element, Tab tab, IReadOnlyList<IReadOnlyList<object>> slots)
         {
@@ -748,7 +841,7 @@ internal sealed class ShellTabHandler : Reactor.Hosting.IElementHandler<ShellTab
                     // the one it replaces doesn't pop, and finishes any operation before the new one starts.
                     var predecessor = ReferenceEquals(navigator, stack) ? null : navigator;
                     predecessor?.DetachSection(tab, popToRoot: false);
-                    ReactorShell.Stage(tab.Items, [owned], shell, () => tab.CurrentItem);
+                    ReactorShell.Stage(tab.Items, (ShellContent[])[owned], shell, () => tab.CurrentItem);
                     stack.Attach(tab, owned, predecessor);
                     break;
                 case null or Page:
@@ -757,7 +850,7 @@ internal sealed class ShellTabHandler : Reactor.Hosting.IElementHandler<ShellTab
                         throw new InvalidOperationException(
                             $"A ShellTab holds a page or a NavigationHost, but its content rendered a {page.GetType().Name}, which Shell can't host.");
                     if (!ReferenceEquals(owned.Content, native)) owned.Content = native;
-                    ReactorShell.Stage(tab.Items, [owned], shell, () => tab.CurrentItem);
+                    ReactorShell.Stage(tab.Items, (ShellContent[])[owned], shell, () => tab.CurrentItem);
                     break;
                 default:
                     throw new InvalidOperationException(
@@ -845,7 +938,7 @@ internal sealed class ShellSectionStackHandler : Reactor.Hosting.IElementHandler
 
     private sealed class StackChildren : ISlottedChildrenStrategy<ShellSectionStackElement, ShellSectionNavigator>
     {
-        public IReadOnlyList<Element?> GetChildren(ShellSectionStackElement element) => [.. element.Pages, .. element.Modals];
+        public IReadOnlyList<Element?> GetChildren(ShellSectionStackElement element) => (Element?[])[.. element.Pages, .. element.Modals];
 
         public void SyncSlots(ShellSectionStackElement element, ShellSectionNavigator control, IReadOnlyList<IReadOnlyList<object>> slots)
         {

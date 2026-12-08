@@ -90,6 +90,17 @@ public sealed class FixtureContext(Window window)
     }
 
     /// <summary>Waits, letting the UI thread run, until <paramref name="condition"/> holds.</summary>
+    /// <summary><see cref="WaitFor"/> for a condition that needs an asynchronous read (Windows' pixel capture).</summary>
+    public async Task WaitForAsync(Func<Task<bool>> condition, string what, int timeoutMs = 5000)
+    {
+        var clock = global::System.Diagnostics.Stopwatch.StartNew();
+        while (!await condition())
+        {
+            if (clock.ElapsedMilliseconds > timeoutMs) throw new CheckFailedException($"timed out after {timeoutMs} ms waiting for {what}");
+            await Task.Delay(16);
+        }
+    }
+
     public async Task WaitFor(Func<bool> condition, string what, int timeoutMs = 5000)
     {
         var clock = Stopwatch.StartNew();
@@ -157,19 +168,35 @@ public static class Runner
                 : filter.Split('|').Any(part => part.Length > 0 && f.Name.Contains(part, StringComparison.OrdinalIgnoreCase)))
             .ToList();
         var report = new List<string>();
+        // Spec 908 (4g): a host that can't read the app's console (a WinUI app launched into another session)
+        // names a file that each line is appended to as it is emitted, so a crash keeps the report so far.
+        var stream = Environment.GetEnvironmentVariable("REACTOR_DEVICE_TEST_TAP_FILE");
         void Emit(string line)
         {
             report.Add(line);
             Console.WriteLine(line);
+            if (!string.IsNullOrEmpty(stream)) File.AppendAllText(stream, line + Environment.NewLine);
         }
 
         Emit($"# Reactor MAUI device tests on {DeviceInfo.Platform} {DeviceInfo.VersionString} ({DeviceInfo.Idiom}, {DeviceInfo.DeviceType})");
         Emit($"1..{fixtures.Count}");
+#if WINDOWS
+        // Spec 908 WR2: the gate's prerequisites, measured in the app's own session by the APIs the fixtures use.
+        var desktop = WinNative.OpenInputDesktop(0, false, 0x0100);
+        if (desktop != 0) WinNative.CloseDesktop(desktop);
+        var hwnd = WinRT.Interop.WindowNative.GetWindowHandle((Microsoft.UI.Xaml.Window)window.Handler!.PlatformView!);
+        Emit($"# windows prerequisites: animations {(new global::Windows.UI.ViewManagement.UISettings().AnimationsEnabled)}; input desktop {(desktop != 0 ? "open" : "unavailable")}; foreground {WinNative.GetForegroundWindow() == hwnd}");
+#endif
         var failures = 0;
         var skips = 0;
-        for (var i = 0; i < fixtures.Count; i++)
+        // Spec 908 (4g): a host that restarts the app after a crash names the fixture to resume at (1-based, same
+        // filter, so the numbers match) and a file that holds the fixture now running, so the crash is attributed.
+        var from = int.TryParse(Environment.GetEnvironmentVariable("REACTOR_DEVICE_TEST_FROM"), out var start) ? start : 1;
+        var current = Environment.GetEnvironmentVariable("REACTOR_DEVICE_TEST_CURRENT_FILE");
+        for (var i = Math.Max(0, from - 1); i < fixtures.Count; i++)
         {
             var fixture = fixtures[i];
+            if (!string.IsNullOrEmpty(current)) File.WriteAllText(current, $"{i + 1}\t{fixture.Name}");
             var context = new FixtureContext(window);
             var clock = Stopwatch.StartNew();
             string? failure = null;
@@ -230,6 +257,15 @@ public static class Runner
                 {
                     failure ??= "teardown: isolating the next fixture failed: " + ex.Message;
                 }
+#if WINDOWS
+                // A fixture that minimized the window, opened another or showed a dialog can leave the test window
+                // inactive, and WinUI then gives programmatic focus to nothing: the next fixture starts in front, logged.
+                if (WinNative.GetForegroundWindow() != hwnd)
+                {
+                    WinNative.SetForegroundWindow(hwnd);
+                    Emit($"# teardown after {fixture.Name}: the test window brought back to the foreground ({(WinNative.GetForegroundWindow() == hwnd ? "now in front" : "still behind")})");
+                }
+#endif
                 // An iPad left rotated (or with a rotation still on its way) would lay out the next
                 // fixture in the wrong orientation.
                 try
@@ -270,7 +306,12 @@ public static class Runner
 
         // The accessibility runtime's automation switch is a persisted preference (the simulators keep it): put it back.
         A11yPlatform.RestoreAccessibilityRuntime();
-        Emit($"# passed {fixtures.Count - failures - skips}, skipped {skips}, failed {failures}");
+#if WINDOWS
+        // The user's settings a fixture changed, put back as the run found them (PR #29 L12).
+        if (WinNative.RestoreClientAreaAnimation() is { } motion) Emit($"# teardown: animation effects restored to {motion}");
+        WinNative.RestoreAppsUseLightTheme();
+#endif
+        Emit($"# passed {fixtures.Count - (from - 1) - failures - skips}, skipped {skips}, failed {failures}");
         Emit($"{DoneMarker} exit={(failures == 0 ? 0 : 1)}");
         try
         {

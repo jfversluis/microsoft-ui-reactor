@@ -479,6 +479,78 @@ public class NavigationHostTests
         Assert.Equal("detail:navigatingFrom:Pop", h.TakeLog());
     }
 
+    /// <summary>
+    /// Spec 908 WN2 (B30): MAUI disconnects a popped page's handlers when it unloads, and on Windows the popped page
+    /// unloads after a refusal pushed it back. The push back waits for the unload (a turn after it), then runs.
+    /// </summary>
+    [Fact]
+    public void AUserBackTheGuardRefuses_PushesThePageBackOnlyOnceItHasUnloaded_OnWindows()
+    {
+        var h = new Harness();
+        var navigator = h.Page.Navigator;
+        var loaded = new HashSet<Page>();
+        Action? unloaded = null;
+        navigator.WaitsForPoppedPageUnload = true;
+        navigator.IsStillLoaded = loaded.Contains;
+        navigator.WhenUnloaded = (_, then) => unloaded = then;
+        h.Nav.Navigate("detail");
+        h.Settle();
+        var detail = h.Stack[1];
+        loaded.Add(detail);
+        h.Log.RefuseFrom.Add("detail");
+
+        h.UserBack();
+
+        // The popped page is still loaded: no push yet.
+        Assert.Equal("home", h.Titles);
+        Assert.Same(detail, navigator.AwaitingUnload);
+        Assert.NotNull(unloaded);
+
+        loaded.Remove(detail);
+        unloaded!();
+        h.Settle();
+        Assert.Equal("home,detail", h.Titles);
+        Assert.Same(detail, h.Stack[1]);
+        Assert.Null(navigator.AwaitingUnload);
+    }
+
+    [Fact]
+    public void AnUnloadWaitThatTimedOut_IsOver_SoTheNextRefusedBackWaitsAgain()
+    {
+        // PR #29 L3: the timeout pushed the page back but left the wait set, so the next refused back of the same page
+        // found it "timed out" already and pushed at once, into the disconnect WN2 exists to avoid.
+        var h = new Harness();
+        var navigator = h.Page.Navigator;
+        var clock = 0L;
+        var loaded = new HashSet<Page>();
+        navigator.WaitsForPoppedPageUnload = true;
+        navigator.Now = () => clock;
+        navigator.IsStillLoaded = loaded.Contains;
+        navigator.WhenUnloaded = (_, _) => { }; // the unload never comes
+        h.Nav.Navigate("detail");
+        h.Settle();
+        var detail = h.Stack[1];
+        loaded.Add(detail);
+        h.Log.RefuseFrom.Add("detail");
+
+        h.UserBack();
+        Assert.Equal("home", h.Titles);
+        Assert.Same(detail, navigator.AwaitingUnload);
+
+        clock += 3001; // past the platform bound
+        for (var i = 0; i < 100 && h.Titles != "home,detail"; i++)
+        {
+            Thread.Sleep(20);
+            h.Settle();
+        }
+        Assert.Equal("home,detail", h.Titles); // the bound pushed it back
+        Assert.Null(navigator.AwaitingUnload);
+
+        h.UserBack(); // refused again while the page is still loaded
+        Assert.Equal("home", h.Titles); // waits for this unload, as the first time did
+        Assert.Same(detail, navigator.AwaitingUnload);
+    }
+
     [Fact]
     public void TheBackKey_RunsTheGuardOnce_AndIsConsumed_UnlessAtTheRoot()
     {

@@ -50,6 +50,38 @@ class PositiveControl(unittest.TestCase):
         self.assertEqual(summary["positiveMisses"], ["Mount/direct/alloc"])
 
 
+class Validity(unittest.TestCase):
+    """Spec 908 PF3/PF4: zero is a real allocation; impossible values are rejected; a zero baseline is compared absolutely."""
+
+    def write(self, folder, values):
+        path = Path(folder) / "run.jsonl"
+        record = {"kind": "RESULT", "scenario": "Mount"}
+        for registry in ("controls", "direct"):
+            record[registry] = {"RenderMs": values.get("render", 10.0), "LayoutMs": values.get("layout", 5.0), "AllocatedKB": values.get("alloc", 0.0)}
+        path.write_text(json.dumps(record) + "\n")
+        return path
+
+    def test_a_zero_allocation_is_valid_and_a_zero_time_is_not(self):
+        with tempfile.TemporaryDirectory(dir=Path(__file__).parent) as folder:
+            self.assertEqual(paired.read(self.write(folder, {"alloc": 0.0}))["Mount/direct/alloc"], 0.0)
+            for bad in ({"render": 0.0}, {"alloc": -1.0}, {"layout": float("nan")}, {"render": float("inf")}):
+                with self.assertRaises(paired.InvalidSample):
+                    paired.read(self.write(folder, bad))
+
+    def test_a_zero_baseline_is_gated_absolutely_and_any_added_allocation_fails(self):
+        def zero(c_alloc, x_alloc):
+            out = []
+            for _ in range(9):
+                base = {"Mount/direct/alloc": 0.0, "Mount/direct/render": 100.0}
+                out.append(dict(B=base, C={**base, "Mount/direct/alloc": c_alloc}, B2=dict(base),
+                                X={"Mount/direct/alloc": x_alloc, "Mount/direct/render": 300.0}))
+            return out
+        clean = {r["metric"]: r for r in paired.analyze(zero(0.0, 3.0))["rows"]}["Mount/direct/alloc"]
+        self.assertTrue(clean["absolute"] and clean["passes"] and clean["injectedFails"])
+        leaking = {r["metric"]: r for r in paired.analyze(zero(0.5, 3.0))["rows"]}["Mount/direct/alloc"]
+        self.assertFalse(leaking["passes"])
+
+
 class Combine(unittest.TestCase):
     def write(self, folder, name, data):
         path = Path(folder) / name

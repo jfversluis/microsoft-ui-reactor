@@ -129,6 +129,12 @@ public static partial class Fixtures
 #elif ANDROID
         if (AnimPlatform.Native(view) is not Android.Views.View native) return "no native";
         return native.IsImportantForAccessibility ? "exposed" : "hidden";
+#elif WINDOWS
+        // UI Automation's control view: an element is in it unless its own AccessibilityView is Raw (WinUI lifts children
+        // of a Raw element, so ancestors don't hide it), and it has a peer.
+        if (AnimPlatform.Native(view) is not Microsoft.UI.Xaml.UIElement native) return "no native";
+        if (Microsoft.UI.Xaml.Automation.AutomationProperties.GetAccessibilityView(native) == Microsoft.UI.Xaml.Automation.Peers.AccessibilityView.Raw) return "hidden (Raw)";
+        return Microsoft.UI.Xaml.Automation.Peers.FrameworkElementAutomationPeer.CreatePeerForElement(native) is null ? "hidden (no peer)" : "exposed";
 #else
         return "n/a";
 #endif
@@ -232,6 +238,18 @@ public static partial class Fixtures
         await c.Settle(300);
         var got = clicks.Where(kv => kv.Value > before.GetValueOrDefault(kv.Key)).Select(kv => kv.Key).ToList();
         return got.Count == 0 ? "nothing clickable" : string.Join("+", got);
+#elif WINDOWS
+        // A real click (SendInput, spec 908 WI1) at the presented centre: the target's centre through its render
+        // transform, in the window content's coordinates.
+        if (AnimPlatform.Native(target) is not Microsoft.UI.Xaml.FrameworkElement native || native.XamlRoot?.Content is not Microsoft.UI.Xaml.FrameworkElement root)
+            return "no native";
+        var centre = native.TransformToVisual(null).TransformPoint(new global::Windows.Foundation.Point(native.ActualWidth / 2, native.ActualHeight / 2));
+        var at = windowPoint is { } wp ? new Point(wp.X, wp.Y) : new Point(centre.X, centre.Y);
+        var before = new Dictionary<string, int>(clicks);
+        await Reactor.Maui.DeviceTests.WinInput.Click(root, at);
+        await c.Settle(300);
+        var got = clicks.Where(kv => kv.Value > before.GetValueOrDefault(kv.Key)).Select(kv => kv.Key).ToList();
+        return got.Count == 0 ? "nothing clickable" : string.Join("+", got);
 #else
         await Task.CompletedTask;
         return "n/a";
@@ -246,6 +264,12 @@ public static partial class Fixtures
         if (AnimPlatform.Native(view) is not Android.Views.View native) return "no native";
         var imm = (Android.Views.InputMethods.InputMethodManager?)native.Context?.GetSystemService(Android.Content.Context.InputMethodService);
         return $"focused {view.IsFocused}, has focus {native.HasFocus}, IME active for it {imm?.IsActive}, accepting text {imm?.IsAcceptingText}";
+#elif WINDOWS
+        if (AnimPlatform.Native(view) is not Microsoft.UI.Xaml.UIElement { XamlRoot: { } root } native) return "no native";
+        var within = false;
+        for (var node = Microsoft.UI.Xaml.Input.FocusManager.GetFocusedElement(root) as Microsoft.UI.Xaml.DependencyObject; node is not null; node = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(node))
+            within |= ReferenceEquals(node, native);
+        return $"focused {view.IsFocused}, platform focus within {within}";
 #else
         return $"focused {view.IsFocused}";
 #endif

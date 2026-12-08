@@ -32,6 +32,8 @@ public sealed class Snapshot
         Source = source;
     }
 
+    internal static Snapshot FromRgba(byte[] rgba, int width, int height, string source) => new(rgba, width, height, source);
+
     public int Width { get; }
     public int Height { get; }
 
@@ -39,6 +41,37 @@ public sealed class Snapshot
     public string Source { get; }
 
     /// <summary>The color at (x, y), each in 0 to 1 of the view's width and height.</summary>
+    /// <summary>
+    /// Saves the pixels as a 32-bit BMP beside the TAP stream (Windows CI uploads that folder), for a reading that needs
+    /// looking at; a no-op where no stream file is named.
+    /// </summary>
+    public void SaveForInspection(string name)
+    {
+        if (Environment.GetEnvironmentVariable("REACTOR_DEVICE_TEST_TAP_FILE") is not { Length: > 0 } tap
+            || Path.GetDirectoryName(tap) is not { Length: > 0 } folder) return;
+        var row = Width * 4;
+        var bytes = new byte[54 + row * Height];
+        void Int(int at, int value) => BitConverter.GetBytes(value).CopyTo(bytes, at);
+        bytes[0] = (byte)'B';
+        bytes[1] = (byte)'M';
+        Int(2, bytes.Length);
+        Int(10, 54);
+        Int(14, 40);
+        Int(18, Width);
+        Int(22, -Height);
+        bytes[26] = 1;
+        bytes[28] = 32;
+        Int(34, row * Height);
+        for (var i = 0; i < Width * Height; i++)
+        {
+            bytes[54 + i * 4] = _rgba[i * 4 + 2];
+            bytes[54 + i * 4 + 1] = _rgba[i * 4 + 1];
+            bytes[54 + i * 4 + 2] = _rgba[i * 4];
+            bytes[54 + i * 4 + 3] = 255;
+        }
+        File.WriteAllBytes(Path.Combine(folder, name + ".bmp"), bytes);
+    }
+
     public Rgba At(double x, double y)
     {
         var px = Math.Clamp((int)Math.Round(x * (Width - 1)), 0, Width - 1);
@@ -85,7 +118,11 @@ public sealed class Snapshot
 
     public string Describe() => $"{Width}x{Height} px, {Source}";
 
-    public static Snapshot Capture(IView view)
+    /// <param name="slot">
+    /// Windows: capture the layout slot the parent arranged the view in rather than the native's own box. A WinUI text
+    /// block is as wide as its text inside a wider slot, so where the text sits (its side) shows only in the slot.
+    /// </param>
+    public static Snapshot Capture(IView view, bool slot = false)
     {
         var native = view.Handler?.PlatformView ?? throw new CheckFailedException($"{view.GetType().Name} has no platform view");
 #if IOS || MACCATALYST
@@ -130,8 +167,104 @@ public sealed class Snapshot
             bytes[i * 4 + 3] = (byte)a;
         }
         return new Snapshot(bytes, width, height, "View.Draw into an ARGB_8888 bitmap");
+#elif WINDOWS
+        // Synchronous readers (the ink side of a text) read the desktop's composed pixels over the element: GDI from the
+        // screen, the window in front. The asynchronous captures are CaptureAsync and CaptureScreenAsync.
+        if (native is not Microsoft.UI.Xaml.FrameworkElement { XamlRoot: { } root } element) throw new CheckFailedException($"{view.GetType().Name} isn't in a window");
+        var hwnd = WinInput.WindowOf(element);
+        if (WinNative.GetForegroundWindow() != hwnd) WinNative.SetForegroundWindow(hwnd);
+        var scale = root.RasterizationScale;
+        var bounds = WinUITree.Bounds(element);
+        // The slot of the outermost native MAUI arranges (a wrapper for a background or clip, else the view's own).
+        var outer = (view.Handler as IViewHandler)?.ContainerView as Microsoft.UI.Xaml.FrameworkElement ?? element;
+        if (slot && Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(outer) is Microsoft.UI.Xaml.UIElement parent)
+            bounds = WinUITree.Bounds(parent, Microsoft.UI.Xaml.Controls.Primitives.LayoutInformation.GetLayoutSlot(outer));
+        var origin = new WinNative.POINT { X = (int)Math.Round(bounds.X * scale), Y = (int)Math.Round(bounds.Y * scale) };
+        WinNative.ClientToScreen(hwnd, ref origin);
+        int width = Math.Max(1, (int)Math.Round(bounds.Width * scale)), height = Math.Max(1, (int)Math.Round(bounds.Height * scale));
+        var bgra = WinNative.CaptureScreen(origin.X, origin.Y, width, height);
+        var bytes = new byte[width * height * 4];
+        for (var i = 0; i < width * height; i++)
+        {
+            bytes[i * 4] = bgra[i * 4 + 2];
+            bytes[i * 4 + 1] = bgra[i * 4 + 1];
+            bytes[i * 4 + 2] = bgra[i * 4];
+            bytes[i * 4 + 3] = 255;
+        }
+        return new Snapshot(bytes, width, height, $"the screen over the element (GDI, {width}x{height} px)");
 #else
         throw new SkipException("no pixel capture on this platform");
+#endif
+    }
+
+    /// <summary>
+    /// The view's pixels on every platform: Windows renders the element alone with <c>RenderTargetBitmap</c>, which is
+    /// asynchronous (spec 908, the pixel instrument); elsewhere <see cref="Capture"/>.
+    /// </summary>
+    public static async Task<Snapshot> CaptureAsync(IView view)
+    {
+#if WINDOWS
+        var native = view.Handler?.PlatformView as Microsoft.UI.Xaml.UIElement ?? throw new CheckFailedException($"{view.GetType().Name} has no platform view");
+        var bitmap = new Microsoft.UI.Xaml.Media.Imaging.RenderTargetBitmap();
+        await bitmap.RenderAsync(native);
+        var buffer = await bitmap.GetPixelsAsync();
+        var bgra = System.Runtime.InteropServices.WindowsRuntime.WindowsRuntimeBufferExtensions.ToArray(buffer);
+        int width = bitmap.PixelWidth, height = bitmap.PixelHeight;
+        if (width == 0 || height == 0) throw new CheckFailedException($"RenderTargetBitmap rendered nothing for {view.GetType().Name}");
+        var rgba = new byte[width * height * 4];
+        for (var i = 0; i < width * height; i++)
+        {
+            // Premultiplied BGRA8 to premultiplied RGBA, as the other platforms' captures are.
+            rgba[i * 4] = bgra[i * 4 + 2];
+            rgba[i * 4 + 1] = bgra[i * 4 + 1];
+            rgba[i * 4 + 2] = bgra[i * 4];
+            rgba[i * 4 + 3] = bgra[i * 4 + 3];
+        }
+        return new Snapshot(rgba, width, height, $"RenderTargetBitmap of the element ({width}x{height} px)");
+#else
+        await Task.Yield();
+        return Capture(view);
+#endif
+    }
+
+    /// <summary>
+    /// What the screen shows over the view's presented bounds. On Windows, <c>RenderTargetBitmap</c> renders XAML's tree
+    /// but not what MAUI sets on the element's composition visual (its clip, its shadow), so a fixture about those reads
+    /// the desktop's composed pixels (GDI from the screen, the window in front; spec 908). Elsewhere, <see cref="CaptureAsync"/>.
+    /// </summary>
+    public static async Task<Snapshot> CaptureScreenAsync(IView view)
+    {
+#if WINDOWS
+        var native = view.Handler?.PlatformView as Microsoft.UI.Xaml.FrameworkElement ?? throw new CheckFailedException($"{view.GetType().Name} has no platform view");
+        var hwnd = WinInput.WindowOf(native);
+        if (WinNative.GetForegroundWindow() != hwnd) WinNative.SetForegroundWindow(hwnd);
+        // Two frames and the compositor's next present, so what MAUI last wrote is on screen.
+        for (var frames = 0; frames < 2; frames++)
+        {
+            var frame = new TaskCompletionSource();
+            void OnRendering(object? sender, object e) { Microsoft.UI.Xaml.Media.CompositionTarget.Rendering -= OnRendering; frame.TrySetResult(); }
+            Microsoft.UI.Xaml.Media.CompositionTarget.Rendering += OnRendering;
+            await frame.Task;
+        }
+        await Task.Delay(50);
+        var scale = native.XamlRoot!.RasterizationScale;
+        var bounds = WinUITree.Bounds(native);
+        var origin = new WinNative.POINT { X = (int)Math.Round(bounds.X * scale), Y = (int)Math.Round(bounds.Y * scale) };
+        WinNative.ClientToScreen(hwnd, ref origin);
+        int width = Math.Max(1, (int)Math.Round(bounds.Width * scale)), height = Math.Max(1, (int)Math.Round(bounds.Height * scale));
+        var bgra = WinNative.CaptureScreen(origin.X, origin.Y, width, height);
+        var rgba = new byte[width * height * 4];
+        for (var i = 0; i < width * height; i++)
+        {
+            // GDI leaves alpha 0: the screen is opaque.
+            rgba[i * 4] = bgra[i * 4 + 2];
+            rgba[i * 4 + 1] = bgra[i * 4 + 1];
+            rgba[i * 4 + 2] = bgra[i * 4];
+            rgba[i * 4 + 3] = 255;
+        }
+        return new Snapshot(rgba, width, height, $"the screen over the element's presented bounds ({width}x{height} px)");
+#else
+        return await CaptureAsync(view);
 #endif
     }
 }

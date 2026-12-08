@@ -78,6 +78,15 @@ internal sealed class WindowThemeProbe(Func<Window?> window) : IThemeProbe
         link.AddToRunLoop(Foundation.NSRunLoop.Main, Foundation.NSRunLoopMode.Common);
 #elif ANDROID
         global::Android.Views.Choreographer.Instance!.PostFrameCallback(new FrameCallback(() => AfterFrames(frames - 1, callback)));
+#elif WINDOWS
+        // Spec 908: XAML's per-frame callback.
+        EventHandler<object>? onFrame = null;
+        onFrame = (_, _) =>
+        {
+            Microsoft.UI.Xaml.Media.CompositionTarget.Rendering -= onFrame;
+            AfterFrames(frames - 1, callback);
+        };
+        Microsoft.UI.Xaml.Media.CompositionTarget.Rendering += onFrame;
 #else
         // No frame source: the check reads the appearance as unknown, so only RequestedTheme is compared.
         callback();
@@ -104,6 +113,15 @@ internal sealed class WindowThemeProbe(Func<Window?> window) : IThemeProbe
         {
             global::Android.Content.Res.UiMode.NightYes => AppTheme.Dark,
             global::Android.Content.Res.UiMode.NightNo => AppTheme.Light,
+            _ => null,
+        };
+#elif WINDOWS
+        // The theme the window's content resolves (MAUI applies UserAppTheme as the root's RequestedTheme).
+        if ((window()?.Handler?.PlatformView as Microsoft.UI.Xaml.Window)?.Content is not Microsoft.UI.Xaml.FrameworkElement content) return null;
+        return content.ActualTheme switch
+        {
+            Microsoft.UI.Xaml.ElementTheme.Dark => AppTheme.Dark,
+            Microsoft.UI.Xaml.ElementTheme.Light => AppTheme.Light,
             _ => null,
         };
 #else

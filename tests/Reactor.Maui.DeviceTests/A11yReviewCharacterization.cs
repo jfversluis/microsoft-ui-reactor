@@ -677,7 +677,7 @@ public static partial class Fixtures
                 async Task<string> Read()
                 {
                     var zg = c.ById<IView>("zg");
-                    var px = Snapshot.Capture(zg).At(0.06, 0.12);
+                    var px = (await Snapshot.CaptureAsync(zg)).At(0.06, 0.12);
                     var center = A11yPlatform.Presented(zg).Center;
                     var tap = await AnimTap(c, zg, new Dictionary<string, IView> { ["a"] = c.ById<IView>("a"), ["b"] = c.ById<IView>("b") }, clicks, (center.X, center.Y));
                     var a = c.ById<IView>("a");
@@ -734,9 +734,9 @@ public static partial class Fixtures
     // ── A13: an asymmetric rotation oracle (R8) ──────────────────────────
 
     /// <summary>The centroid of the red pixels in a view's snapshot, in its own coordinates, or null.</summary>
-    private static Point? A11yRedCentroid(IView container)
+    private static async Task<Point?> A11yRedCentroid(IView container)
     {
-        var s = Snapshot.Capture(container);
+        var s = (await Snapshot.CaptureAsync(container));
         var f = Platform.WindowFrame(container);
         double sx = 0, sy = 0;
         var n = 0;
@@ -789,7 +789,7 @@ public static partial class Fixtures
                     await c.Settle(400);
                     var host = c.ById<IView>("rot-host");
                     var center = new Point(100, 100);
-                    if (A11yRedCentroid(host) is not { } p0) { log.Add($"{(rtl ? "RTL" : "LTR")} {degrees}°: no marker found at 0°"); continue; }
+                    if (await A11yRedCentroid(host) is not { } p0) { log.Add($"{(rtl ? "RTL" : "LTR")} {degrees}°: no marker found at 0°"); continue; }
                     angle = degrees;
                     c.Render(Tree());
                     await c.Drain();
@@ -797,7 +797,7 @@ public static partial class Fixtures
                     var rad = degrees * Math.PI / 180;
                     var (dx, dy) = (p0.X - center.X, p0.Y - center.Y);
                     var expected = new Point(center.X + dx * Math.Cos(rad) - dy * Math.Sin(rad), center.Y + dx * Math.Sin(rad) + dy * Math.Cos(rad));
-                    var got = A11yRedCentroid(host);
+                    var got = await A11yRedCentroid(host);
                     var err = got is { } g ? Math.Sqrt(Math.Pow(g.X - expected.X, 2) + Math.Pow(g.Y - expected.Y, 2)) : double.NaN;
                     // The mutant: the native angle negated. Written natively, MAUI re-applies the declared transform before
                     // the snapshot (its arrange), so the negated angle is declared instead; the platform then shows -θ.
@@ -805,7 +805,7 @@ public static partial class Fixtures
                     c.Render(Tree());
                     await c.Drain();
                     await c.Settle(300);
-                    var mutant = A11yRedCentroid(host);
+                    var mutant = await A11yRedCentroid(host);
                     var mutErr = mutant is { } m ? Math.Sqrt(Math.Pow(m.X - expected.X, 2) + Math.Pow(m.Y - expected.Y, 2)) : double.NaN;
                     log.Add($"{(rtl ? "RTL" : "LTR")} {degrees}°: marker at 0° {p0.X:0.#},{p0.Y:0.#} (direction {A11yPlatform.Direction(c.ById<IView>("rot"))}); expected {expected.X:0.#},{expected.Y:0.#}; got {got?.X:0.#},{got?.Y:0.#} (error {err:0.#}); with the native angle negated {mutant?.X:0.#},{mutant?.Y:0.#} (error {mutErr:0.#}) → oracle {(err < 3 && mutErr > 6 ? "discriminates" : "DOESN'T discriminate")}");
                 }
@@ -917,6 +917,8 @@ public static partial class Fixtures
 #elif ANDROID
         var config = Android.App.Application.Context.Resources!.Configuration!;
         return $"culture {culture}; locale {config.Locales.Get(0)}; configuration layout {(Convert.ToInt32(config.LayoutDirection) == 1 ? "RTL" : "LTR")}; MAUI RequestedLayoutDirection {AppInfo.Current.RequestedLayoutDirection}";
+#elif WINDOWS
+        return $"culture {culture}; WinUI language {Microsoft.Windows.Globalization.ApplicationLanguages.PrimaryLanguageOverride}; MAUI RequestedLayoutDirection {AppInfo.Current.RequestedLayoutDirection}";
 #else
         return culture;
 #endif
