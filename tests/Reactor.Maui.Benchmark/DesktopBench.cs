@@ -232,7 +232,8 @@ internal static class DesktopBench
                 candidates = page is not null ? TabOrder.OrderOf(page)?.Candidates.Count ?? 0 : 0,
                 writes = Median(writes.Select(w => (double)w)), bound = 200, passWrites = writes.All(w => w <= 200),
                 recomputeMs = Median(recompute),
-                decisionUs = Median(decision), passThroughUs = Median(passThrough),
+                // None where no page hosts the order's decisions (Windows until 4g-2's port): no sample, not infinity.
+                decisionUs = decision.Count > 0 ? Median(decision) : (double?)null, passThroughUs = passThrough.Count > 0 ? Median(passThrough) : (double?)null,
             }));
             window.Page = shown;
             await Task.Delay(500);
