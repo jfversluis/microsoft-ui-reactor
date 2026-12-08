@@ -647,6 +647,17 @@ reservation, so the barrier is the presentation itself.
 - **WH1. Hot reload with real edits on Windows**: `dotnet watch` on the sample app in the user's session (the runner's
   scheduled-task path), an edit to a component's render applied by the runner, and the app logging the re-render of
   every live root (`HotReload.cs`'s handler) and keeping state; the IDE path (Visual Studio) is PENDING-MANUAL.
+  **As built: PENDING-MANUAL** (orchestrator's decision). On `windows-latest` `dotnet watch` launches the app and sees
+  each edit, but answers every one, a method-body edit to a file the launched project compiles, with "No managed code
+  changes to apply"; so the edit's effect never reaches the app and the positive control (the re-render with the edited
+  text) can't be shown. One focused attempt checked the two candidates: the edited file is the launched project's (its
+  `Compile` items list it) and the edit is a method body; the RuntimeIdentifier on the app project only (a global one
+  breaks the design-time build, NETSDK1082) changes nothing. The CI job stays as a **diagnostic** (`continue-on-error`,
+  not part of the gate). The automated evidence is the headless hot-reload suite (`NavigationHotReloadTests`,
+  `ElementRefHotReloadTests`: Reactor's update handler re-renders every live root and keeps state and refs), which is
+  platform-neutral. Owed, manual: Visual Studio Hot Reload on the Dev Box once it is unparked, and `dotnet watch` on a
+  local Windows machine, each with a positive control (an edited label text the app shows) and a negative one (a rude
+  edit reported as needing a restart).
 
 ## 5. 4g-2: the desktop window features
 

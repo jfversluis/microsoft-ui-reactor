@@ -1231,6 +1231,10 @@ runs the device suite on it (`.github/workflows/maui-windows.yml`). Until 4g lan
 Reactor registers a .NET Hot Reload handler: after an edit is applied, every live Reactor tree
 re-renders, keeping component state.
 
+On Windows, hot reload hasn't been verified with real edits yet: on the CI runner `dotnet watch` reports "No managed
+code changes to apply" for every edit, so it's owed as a manual check (Visual Studio Hot Reload and `dotnet watch` on a
+Windows machine; spec 908 WH1). Reactor's own handler is the same on every platform.
+
 ## Samples and tests
 
 - [`samples/maui/Reactor.Maui.Sample`](https://github.com/microsoft/microsoft-ui-reactor/tree/main/samples/maui/Reactor.Maui.Sample):
