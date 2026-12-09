@@ -144,8 +144,9 @@ public static partial class Fixtures
             await c.WaitFor(() => WinNative.GetForegroundWindow() == first, "the first window back in the foreground");
             await c.Settle(600);
             Equal("a Copy", await Invoked(c, itemA2, clicks), "the first window reactivated: its item (positive control)");
+            var focused = NativeWindow(c.Window).Content?.XamlRoot is { } aRoot ? W.Input.FocusManager.GetFocusedElement(aRoot)?.GetType().Name ?? "nothing" : "no root";
             var aKey = await WinCtrl(c, 0x4B, clicks);
-            Console.WriteLine($"#   the first window reactivated: {aKey}");
+            Console.WriteLine($"#   the first window reactivated (focus on {focused}): {aKey}");
             Check(aKey.EndsWith("clicks [a Copy]", StringComparison.Ordinal), $"a's accelerator by SendInput fires once: {aKey}");
 
             app.CloseWindow(second);

@@ -219,6 +219,33 @@ Before the review, at `a38e9887f` (the iPhone legs again at `6d0eba3c0`), every 
   `~/.cache/devruns/BENCH_EXCLUSIVE` (the orchestrator's rule). Before the rule, this gate's Mac and iPhone legs
   (07:02–07:06) overlapped impl-4f's focused benchmark.
 
+## Final evidence (PR #29, after both families approved)
+
+| What | Where | Result |
+|---|---|---|
+| Windows gate, gate mode, at `c6d1bdba3` (the last test or product change) | dispatch `48204145393`, pull request `48204115661`, push `48204109358` | each 311 passed, 78 skipped (all inventoried), 0 failed, no crash or hang, `1..389`, no gate problem; build, Windows pack and headless suites green |
+| Windows gate at the final head | dispatch (see the PR comment) | docs and the benchmark option only after `c6d1bdba3` |
+| Apple CI at `c6d1bdba3` | `48204115722` | build and headless green, Mac Catalyst green; **iOS red on both attempts with different CI-simulator timing fixtures**: attempt 1 `CollectionView_RefsInItemComponents_FollowTheirCells [controls]` (its premise: the simulator recycled no cell, the intermittent recorded at `506bbdcba`), attempt 2 `ScrollView_ScrollToAnElement_Superseded [direct]` (the first scroll finished before the second was issued) and `CarouselView_RefScrollTo [controls]`. None of them involves code changed after r4 on iOS (the scroll bridge's fallback runs only for a view without a window). Not rerun a third time; the local iPhone and iPad suites below pass them |
+| Headless (Mac, Release) | — | 2,346 renderer + 80 engine |
+| Release build (Mac TFMs) | background QoS | 0 warnings, 0 errors (local SDK pack; CI's newer pack is covered by `b5f60e740`/`56aff2ad4`) |
+| Four local devices, full suites, product code of `f90afc717`/`7dd7c0828` (r4, under `BENCH_EXCLUSIVE`) | iPhone, iPad, Mac Catalyst at `7dd7c0828`; Android at `56aff2ad4` (r4c) | iPhone 342/47/0, iPad 354/35/0, Mac 330/59/0, Android 346/43/0 |
+| r4's Android attempts that are not evidence | r4 (23:22) and r4b (23:57) | r4: `run.sh` ended right after the install and the wrapper copied the previous run's TAP (the wrapper now removes it first and records `run.sh`'s exit); r4b: 345/43/1, `CarouselView_Fling [direct]` beside the iPhone suite; r4c ran alone |
+| `Dialogs_` on iPhone, iPad, Mac at `56aff2ad4` (DialogFixtures.cs changed after r4) | under the lock | 14 passed, 2 skipped (Windows only), 0 failed on each; the sampler saw the dialog on Apple (no NOT-CHECKED); Android's ran in r4c's full suite |
+| R5's theme switch, LookBench's switch leg alone (`REACTOR_BENCH_LOOK_LEGS=switch`, `40beefcad`), one harness on both arms, B C B C | baseline `c2adcaf28` (WTh1 compiled out off Windows) against the candidate `7dd7c0828` | see below: unchanged |
+
+R5, median theme-switch time per arm in ms (Reactor's styled tree, 3,000 hosts, and MAUI's `AppThemeBinding` over the same views; the Mac console is locked, so the Mac Catalyst bench renders no frames and the iPhone simulator stands in for Apple):
+
+| Platform | Arm | MAUI | controls | direct |
+|---|---|--:|--:|--:|
+| iPhone simulator | B1, B2 | 205.5, 204.1 | 210.6, 210.0 | 195.8, 195.3 |
+| | C1, C2 | 203.5, 200.0 | 209.8, 208.6 | 195.6, 193.9 |
+| Android emulator | B1, B2 | 51.9, 53.4 | 56.5, 59.9 | 52.4, 50.6 |
+| | C1, C2 | 55.4, 51.4 | 57.3, 57.3 | 45.8, 46.0 |
+
+The candidate's Reactor switch is at or below the baseline's on both platforms and registries; its ratios to MAUI's own switch move within the baseline's own spread (iPhone controls 1.025–1.029 against 1.031–1.043, the MAUI arm itself 1–2% faster in the candidate's runs). The port's check costs one call per themed node and no binding lookup off Windows.
+
+The shipping gate last ran at `172065493` (9/9 legs, 0 IL warnings); the later product changes are R2–R6 and the iOS fallback above, each covered by its test and the device suites.
+
 ## Review
 
 The design went through five two-family rounds on spec 908 (revisions 0–4). 4g-1 was approved for implementation at
@@ -286,6 +313,8 @@ failed its test.
 | S1–S3 (round 3) | SYSTEM mode moved to `SystemMode.ps1`: `Invoke-SystemMode`'s success stream is exactly the exit code (diagnostics to the host), so `exit (Invoke-SystemMode …)` carries the task's verdict (S1); SYSTEM prints the report's path and the task's result, and reads no file the user controls (S2); `LastTaskResult` is read as the unsigned 32-bit value it is and printed in hex (S3) | `0e6447903` | `RunGate.Tests.ps1`: Invoke-SystemMode against stubbed Task Scheduler and process cmdlets (a passing task exits 0 with nothing else on the success stream; a failing one, an 0x80070005 given as Int32 and as UInt32, and a timed-out one exit 1, the timeout ending only the tree in the user's session started after the launch); the static check now also refuses reads | a status line on the success stream (5 cases fail); `[int]` on the result (3 fail) |
 | S4 (round 3) | the background-thread dialog's "never more than one" has its positive control: a sampler that saw no dialog gives a countable `NOT-CHECKED` note, not a pass | `0e6447903` | the Windows gate | — (instrument) |
 | Also (round 1's gate) | `Dialogs_RequestedFromABackgroundThread_IsShownOnce` counted 0 dialogs at once while the dialog was found ready and answered: the fire-and-forget sampler ends at a readback that throws; it now records the error and keeps sampling, and the count names its samples. That wasn't it: the push gate at `ccb70123a` saw it again (20 samples, none threw), so the fixture counts the dialogs where it finds the dialog ready (the deterministic positive read: exactly 1) and keeps the sampler only for "never more than one", reporting its samples and threads | `7dd7c0828`, `5417c4603` | the Windows gate | — (instrument) |
+| Late (Apple CI) | the runner's iOS SDK pack floated from 27.2.11039 to 27.2.11078, which obsoletes `UIScreen.MainScreen` on iOS and Mac Catalyst 26+ (CA1422, an error in Release): the scroll bridge's pixel size comes from the view's own scale, the device tests' from the window scene | `b5f60e740` (product, the iOS fallback only), `56aff2ad4` (tests) | Apple CI's Release build | — |
+| Late (Windows gate) | `MenuBar_RetainedTokens_Windows [direct]` read no click after Ctrl+K on two runs at `56aff2ad4`. Root cause (the merge agent's, PR #30): the fixture invoked items through a `MenuFlyoutItemAutomationPeer` it constructed, while WinUI's accelerator invokes through the element's cached peer; a GC between the two left the accelerator running nothing (forced-GC runs `48192853793` red, `48192869594` green). Cherry-picked: the item's own peer. The interim 2 s wait (`66cd0ace4`) is reverted to the 400 ms oracle; the focus note stays | `13b4020eb` (= `70528e86`), `c6d1bdba3` | the Windows gate at `c6d1bdba3` (three runs) | the constructed peer (the forced-GC run) |
 
 Deferred, with reasons in spec 908 §7.4.1: **M10** (the echo records' consolidation) to phase 9's echo audit; **M11**'s
 merged package and Windows consumer leg to phase 9; **L10**'s branch trigger stays until the workflow lands on `main`
