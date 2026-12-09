@@ -91,7 +91,7 @@ public static class AnimPlatform
 #if ANDROID
         return (Native(view) as Android.Views.View)?.Context?.Resources?.DisplayMetrics?.Density ?? 1;
 #elif IOS || MACCATALYST
-        return (double)((Native(view) as UIKit.UIView)?.Window?.Screen?.Scale ?? UIKit.UIScreen.MainScreen.Scale);
+        return (double)((Native(view) as UIKit.UIView)?.Window?.Screen?.Scale ?? SceneScreen()?.Scale ?? 1);
 #elif WINDOWS
         return (Native(view) as Microsoft.UI.Xaml.UIElement)?.XamlRoot?.RasterizationScale ?? 1;
 #else
@@ -124,10 +124,16 @@ public static class AnimPlatform
 
     public static string Id(object? o) => o is null ? "null" : $"{o.GetType().Name}#{System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(o) % 10000:0000}";
 
+#if IOS || MACCATALYST
+    /// <summary>The first window scene's screen: UIScreen.MainScreen is obsolete from iOS 26 (CA1422).</summary>
+    public static UIKit.UIScreen? SceneScreen() =>
+        UIKit.UIApplication.SharedApplication.ConnectedScenes.ToArray().OfType<UIKit.UIWindowScene>().FirstOrDefault()?.Screen;
+
+#endif
     public static string Display()
     {
 #if IOS || MACCATALYST
-        var screen = UIKit.UIScreen.MainScreen;
+        if (SceneScreen() is not { } screen) return "no window scene";
         return $"UIScreen.MaximumFramesPerSecond {screen.MaximumFramesPerSecond}, scale {screen.Scale}, native bounds {screen.NativeBounds.Width}x{screen.NativeBounds.Height}";
 #elif ANDROID
         var activity = Microsoft.Maui.ApplicationModel.Platform.CurrentActivity;
