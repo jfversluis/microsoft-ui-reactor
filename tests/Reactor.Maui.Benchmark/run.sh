@@ -8,7 +8,7 @@
 # REACTOR_BENCH_MODE=anchor compares rows as components with and without a pass-through anchor
 # per component (spec 901 §5) instead of the two renderers; output then goes to <platform>-anchor.*.
 #
-# REACTOR_BENCH_WARMUP, _MEASURED, _SHORT_REPEAT, _PREFIX, _INJECT_NS and _INJECT_BYTES reach the app (see BenchmarkPage).
+# REACTOR_BENCH_WARMUP, _MEASURED, _SHORT_REPEAT, _PREFIX, _INJECT_NS, _INJECT_BYTES, _SCENARIOS and _LOOK_LEGS reach the app (see BenchmarkPage).
 # REACTOR_BENCH_APP_ID builds and runs under another application id, so two builds (a baseline and a candidate)
 # can be installed side by side; REACTOR_BENCH_NO_BUILD=1 launches the installed app without building or
 # installing (paired.py alternates them); REACTOR_BENCH_NAME overrides the output name.
@@ -40,7 +40,7 @@ case "$platform" in
     # The universal bundle; the per-architecture one in a RID folder is not validly signed.
     app="$(ls -d "$here"/bin/Release/net11.0-maccatalyst/*.app | head -1)"
     with_timeout open -W -n "$app" --stderr "$log" --env "REACTOR_BENCH_MODE=${REACTOR_BENCH_MODE:-}" \
-      --env "REACTOR_BENCH_WARMUP=${REACTOR_BENCH_WARMUP:-}" --env "REACTOR_BENCH_MEASURED=${REACTOR_BENCH_MEASURED:-}" --env "REACTOR_BENCH_INJECT_NS=${REACTOR_BENCH_INJECT_NS:-}" --env "REACTOR_BENCH_INJECT_BYTES=${REACTOR_BENCH_INJECT_BYTES:-}" --env "REACTOR_BENCH_PREFIX=${REACTOR_BENCH_PREFIX:-}" --env "REACTOR_BENCH_SHORT_REPEAT=${REACTOR_BENCH_SHORT_REPEAT:-}" --env "REACTOR_BENCH_SCENARIOS=${REACTOR_BENCH_SCENARIOS:-}" &
+      --env "REACTOR_BENCH_WARMUP=${REACTOR_BENCH_WARMUP:-}" --env "REACTOR_BENCH_MEASURED=${REACTOR_BENCH_MEASURED:-}" --env "REACTOR_BENCH_INJECT_NS=${REACTOR_BENCH_INJECT_NS:-}" --env "REACTOR_BENCH_INJECT_BYTES=${REACTOR_BENCH_INJECT_BYTES:-}" --env "REACTOR_BENCH_PREFIX=${REACTOR_BENCH_PREFIX:-}" --env "REACTOR_BENCH_SHORT_REPEAT=${REACTOR_BENCH_SHORT_REPEAT:-}" --env "REACTOR_BENCH_SCENARIOS=${REACTOR_BENCH_SCENARIOS:-}" --env "REACTOR_BENCH_LOOK_LEGS=${REACTOR_BENCH_LOOK_LEGS:-}" &
     opener=$!
     until grep -qE "REACTOR_BENCH_(DONE|ERROR)" "$log" 2>/dev/null; do
       kill -0 "$opener" 2>/dev/null || break
@@ -63,7 +63,7 @@ case "$platform" in
     fi
     SIMCTL_CHILD_REACTOR_BENCH_MODE="${REACTOR_BENCH_MODE:-}" SIMCTL_CHILD_REACTOR_BENCH_WARMUP="${REACTOR_BENCH_WARMUP:-}" \
       SIMCTL_CHILD_REACTOR_BENCH_MEASURED="${REACTOR_BENCH_MEASURED:-}" SIMCTL_CHILD_REACTOR_BENCH_INJECT_NS="${REACTOR_BENCH_INJECT_NS:-}" \
-      SIMCTL_CHILD_REACTOR_BENCH_INJECT_BYTES="${REACTOR_BENCH_INJECT_BYTES:-}" SIMCTL_CHILD_REACTOR_BENCH_PREFIX="${REACTOR_BENCH_PREFIX:-}" SIMCTL_CHILD_REACTOR_BENCH_SHORT_REPEAT="${REACTOR_BENCH_SHORT_REPEAT:-}" SIMCTL_CHILD_REACTOR_BENCH_SCENARIOS="${REACTOR_BENCH_SCENARIOS:-}" xcrun simctl launch --console-pty --terminate-running-process "$device" "$app_id" > "$log" 2>&1 &
+      SIMCTL_CHILD_REACTOR_BENCH_INJECT_BYTES="${REACTOR_BENCH_INJECT_BYTES:-}" SIMCTL_CHILD_REACTOR_BENCH_PREFIX="${REACTOR_BENCH_PREFIX:-}" SIMCTL_CHILD_REACTOR_BENCH_SHORT_REPEAT="${REACTOR_BENCH_SHORT_REPEAT:-}" SIMCTL_CHILD_REACTOR_BENCH_SCENARIOS="${REACTOR_BENCH_SCENARIOS:-}" SIMCTL_CHILD_REACTOR_BENCH_LOOK_LEGS="${REACTOR_BENCH_LOOK_LEGS:-}" xcrun simctl launch --console-pty --terminate-running-process "$device" "$app_id" > "$log" 2>&1 &
     launcher=$!
     deadline=$((SECONDS + timeout_seconds))
     until grep -qE "REACTOR_BENCH_(DONE|ERROR)" "$log" 2>/dev/null || (( SECONDS > deadline )); do sleep 5; done
@@ -92,6 +92,7 @@ case "$platform" in
       ${REACTOR_BENCH_INJECT_NS:+-e REACTOR_BENCH_INJECT_NS "$REACTOR_BENCH_INJECT_NS"} \
       ${REACTOR_BENCH_INJECT_BYTES:+-e REACTOR_BENCH_INJECT_BYTES "$REACTOR_BENCH_INJECT_BYTES"} \
       ${REACTOR_BENCH_PREFIX:+-e REACTOR_BENCH_PREFIX "$REACTOR_BENCH_PREFIX"} \
+      ${REACTOR_BENCH_LOOK_LEGS:+-e REACTOR_BENCH_LOOK_LEGS "$REACTOR_BENCH_LOOK_LEGS"} \
       ${REACTOR_BENCH_SHORT_REPEAT:+-e REACTOR_BENCH_SHORT_REPEAT "$REACTOR_BENCH_SHORT_REPEAT"} \
       ${REACTOR_BENCH_SCENARIOS:+-e REACTOR_BENCH_SCENARIOS "$REACTOR_BENCH_SCENARIOS"} > /dev/null
     deadline=$((SECONDS + timeout_seconds))
