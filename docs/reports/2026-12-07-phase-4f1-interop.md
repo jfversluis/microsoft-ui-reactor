@@ -266,6 +266,35 @@ gpt-6.1-sol approved N1–N4 with no new finding; Claude's round 3 found N5, and
 | L-2 | MAUI can't take a write back after its change notification threw (`SetValueCore` leaves `IsBeingSet`) | documented; listed for filing upstream (spec 907 §9, pending approval) | `J2_*` covers the clear path |
 | L-3 | without a boundary, a failed root's own pass-end failures went out before its error | fixed: they join the primary report, behind it (`76b8cd06`) | `L3_*`; mutant killed |
 
+### Final evidence, 4f-1 at `128cc7c9` (code `76b8cd06`)
+
+Every device run, the shipping gate and the benchmark held `~/.cache/devruns/BENCH_EXCLUSIVE`.
+
+| Evidence | Result | Where |
+|---|---|---|
+| Headless, MAUI engine | 92 / 92 | background QoS while another agent held the lock |
+| Headless, MAUI renderer | 2,404 / 2,404 | same |
+| Release build, `Reactor.Maui.slnx` (split restore and build) | 0 warnings, 0 errors | same |
+| Device, Android emulator-5560, full suite (interop build) | **368 passed, 35 skipped, 0 failed** | `runs/full12-android.tap` |
+| Device, iPhone FBB64EA5, full suite (interop build) | 364 / 38 / 1: `Interaction_DragDrop_Reactor [controls]` under four parallel suites; **10 / 10 alone** (5 quiet runs) | `runs/full12-iphone.tap`, `runs/quietdrag13r1–5-iphone.tap` |
+| Device, Mac Catalyst, full suite (interop build) | **353 passed, 50 skipped, 0 failed**; its one environmental skip (`Desktop_MenuBar_Lifecycles`: the shared Mac's console was locked, so the app couldn't become active) **passed alone** at the same code | `runs/full14-mac.tap`, `runs/menubar13-mac.tap` |
+| Device, iPad 222A93E8, full suite (plain build) | **373 passed, 26 skipped, 0 failed**; the interop acceptance 4 / 1 / 0 (`Services_TwoWindows`: PENDING-MANUAL) | `runs/full14-ipad.tap`, `runs/lib14-ipad.tap` |
+| iPad drag flake (`Interaction_DragDrop_Reactor`, `Desktop_DragLift_Apple`) | failed once under another agent's suites (load 250–900); **15 / 15 alone** (5 quiet runs) | `runs/quietdrag12r1–5-ipad.tap` |
+| Shipping gate, `final` legs | pack; headless 12 / 12; published Mac Catalyst C# 23 / 23; 0 IL warnings | `shipfinal12.log` |
+| Focused paired leg, Android (UpdateOne, UpdateAll, 15 quadruplets, X 3 µs + 128 B per projection) against `861ebb59` | **gate passes outright**: render −1.7% to −5.5%, allocations UpdateOne −17.9%, UpdateAll −9.0% / −10.8%; baseline control clean; injection adequate on every render and allocation metric | `runs/focused12-android/summary.md` |
+| CI on PR #28 at `128cc7c9` | 49 passed, 3 skipped (CI run 48116290117, MAUI run 48116290418) | GitHub Actions |
+| `/perf` | run 48124109175 (against the fork's `main`, a stale baseline) | PR #28 comment |
+| Perf attribution against 4e-2 (`861ebb59`), two interleaved pairs | **neutral** on every workload: no WinUI regression (run 48134725823) | PR #28 comment |
+| Review | both families approved `194079d7` for J1–J4; the final review's one medium fixed (L-3, `76b8cd06`) | above |
+
+**The final gate (code `76b8cd06`, branch `128cc7c9`), under `BENCH_EXCLUSIVE`:** headless 92 and 2,404; Release 0
+warnings; Android 368/35/0, iPhone 364/38/1, and the Mac's and iPad's full suites 353/50/0 and 373/26/0 (their
+interop, `Interaction_` and `Desktop_` subsets first: 44/18/0 and 53/5/0); the iPhone's one failure (`Interaction_DragDrop_Reactor
+[controls]`, under four parallel suites) passing 10/10 alone, as on the iPad (15/15 alone after one failure under another
+agent's load), and the Mac's one environmental skip (`Desktop_MenuBar_Lifecycles`) passing alone; the shipping gate's
+`final` legs with 0 IL warnings; the focused UpdateOne/UpdateAll paired leg on Android passing outright (allocations
+−17.9% / −9 to −11%, the injection adequate everywhere).
+
 On `e70fc214`: headless 92 and 2,383, all green; Release 0 warnings; iPhone 365/38/0 and Android 368/35/0 (full
 suites); the interop, `Interaction_` and `Desktop_` fixtures on Mac Catalyst 45/17/0 and the iPad 53/5/0; the shipping
 gate's pack, headless 12/12 and published Mac C# 23/23 with 0 IL warnings.

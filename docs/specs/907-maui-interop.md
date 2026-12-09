@@ -1395,6 +1395,33 @@ headless only (`OW2_Deferred_…`).
 
 #### 3.8.4 Devices, benchmarks, shipping gate
 
+**The final gate after PR #28's verification (code at `76b8cd06`, the branch at `128cc7c9`)**, every device run, the
+shipping gate and the benchmark holding `BENCH_EXCLUSIVE` (the orchestrator's rule since round 3c; builds and headless
+tests ran at background QoS while another agent held it):
+
+- **Headless:** `Reactor.Maui.Engine.Tests` 92/92, `Reactor.Maui.Tests` 2404/2404. **Release** (`Reactor.Maui.slnx`,
+  split restore and build): 0 warnings, 0 errors.
+- **Devices** (full suites on the iPhone and Android, the interop, `Interaction_` and `Desktop_` fixtures on Mac
+  Catalyst and the iPad, four suites in parallel): Android **368 + 35 skipped, 0 failed**; the iPad **53 + 5, 0 failed**;
+  Mac Catalyst 44 + 18, 0 failed; the iPhone 364 + 38, 1 failed. Then the Mac's and iPad's **full** suites (V1–J4
+  touched shared paths): Mac Catalyst **353 + 50 skipped, 0 failed**; the iPad **373 + 26, 0 failed** and its interop
+  acceptance 4 + 1. The evidence reruns, alone on a quiet machine:
+  - the iPhone's failure, `Interaction_DragDrop_Reactor [controls]` ("the target receives the source's payload
+    instance"): **10 of 10** cases passed in 5 runs. The same fixture failed once on the iPad under another agent's
+    suites (load 250–900) and passed **15 of 15** cases in 5 quiet runs there. It is load-sensitive (4e's drag driver,
+    unchanged here), not a regression.
+  - the Mac's one extra skip, `Desktop_MenuBar_Lifecycles` ("the app couldn't become active", the shared Mac's screen):
+    **passed** alone.
+- **Shipping gate** (`final`: pack, headless 12/12, published Mac Catalyst C# 23/23): pass, 0 IL warnings.
+- **Focused paired leg** (Android, UpdateOne and UpdateAll, 15 quadruplets, X = 3 µs and 128 B per projection, the bytes
+  sized for UpdateAll after `e70fc214`'s run showed 16 B short of power there): **the gate passes outright**. Render
+  −1.7% to −5.5% (UpdateAll/direct/layout +1.3%, T 18.5%), allocations UpdateOne −17.9% and UpdateAll −9.0% / −10.8%;
+  the baseline control clean everywhere; the injection adequate on every render and allocation metric (UpdateAll
+  allocations +43% / +52%). An outside session's MAUI device tests ran on another emulator for the first 50 minutes; the
+  baseline control stayed clean.
+- Earlier on this round's path (superseded code): `e70fc214`'s focused leg passed every candidate and control metric,
+  with the 16 B injection short of power on UpdateAll's allocations only.
+
 **Device suites on verification round 1's fixes (`e70fc214`)**: iPhone (interop build) **365 + 38 skipped, 0 failed**;
 Android (interop build) **368 + 35 skipped, 0 failed**; the interop, `Interaction_` and `Desktop_` fixtures
 (`XamlHost_|ReactorView_|ReactorPage_|Services_|Retained_|Release_|N8_|OnMount_|Interaction_|Desktop_`) on Mac Catalyst
