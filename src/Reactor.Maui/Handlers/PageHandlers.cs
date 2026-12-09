@@ -8,8 +8,12 @@ namespace Microsoft.UI.Reactor.Maui.Handlers;
 /// </summary>
 internal sealed class ReactorContentPage : ContentPage
 {
+#if !ANDROID
+    // Not on Android: MAUI enables its back callback for a page that overrides this (Page.HasBackButtonPressedOverride),
+    // which takes Android's predictive back-to-home preview away from a root without a handler (SystemBack_PageAndTabsRoots).
     /// <summary>Spec 908: Windows' back reaches the handlers first (<see cref="Hosting.SystemBack.PageBack"/>).</summary>
     protected override bool OnBackButtonPressed() => Hosting.SystemBack.PageBack(Window, base.OnBackButtonPressed);
+#endif
 }
 
 internal sealed class PageHandler : Reactor.Hosting.IElementHandler<PageElement, ContentPage>
@@ -654,8 +658,12 @@ internal sealed class ReactorTabbedPage : TabbedPage
 {
     public bool Syncing;
 
+#if !ANDROID
+    // Not on Android: MAUI enables its back callback for a page that overrides this (Page.HasBackButtonPressedOverride),
+    // which takes Android's predictive back-to-home preview away from a root without a handler (SystemBack_PageAndTabsRoots).
     /// <summary>Spec 908: Windows' back reaches the handlers first (<see cref="Hosting.SystemBack.PageBack"/>).</summary>
     protected override bool OnBackButtonPressed() => Hosting.SystemBack.PageBack(Window, base.OnBackButtonPressed);
+#endif
 }
 
 internal sealed class TabsHandler : Reactor.Hosting.IElementHandler<TabsElement, ReactorTabbedPage>
@@ -729,8 +737,12 @@ internal sealed class TabsHandler : Reactor.Hosting.IElementHandler<TabsElement,
 /// </summary>
 internal sealed class ReactorFlyoutPage : FlyoutPage
 {
+#if !ANDROID
+    // Not on Android: MAUI enables its back callback for a page that overrides this (Page.HasBackButtonPressedOverride),
+    // which takes Android's predictive back-to-home preview away from a root without a handler (SystemBack_PageAndTabsRoots).
     /// <summary>Spec 908: Windows' back reaches the handlers first (<see cref="Hosting.SystemBack.PageBack"/>).</summary>
     protected override bool OnBackButtonPressed() => Hosting.SystemBack.PageBack(Window, base.OnBackButtonPressed);
+#endif
 
     static ReactorFlyoutPage()
     {

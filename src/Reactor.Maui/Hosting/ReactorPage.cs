@@ -232,8 +232,12 @@ public class ReactorPage : ContentPage
     /// <summary>Whether the tree is mounted now; for tests and diagnostics.</summary>
     internal bool IsMounted => _tree.IsMounted;
 
+#if !ANDROID
+    // Not on Android: MAUI enables its back callback for a page that overrides this (Page.HasBackButtonPressedOverride),
+    // which takes Android's predictive back-to-home preview away from a root without a handler (SystemBack_PageAndTabsRoots).
     /// <summary>Spec 908: Windows' back reaches the handlers first (<see cref="SystemBack.PageBack"/>).</summary>
     protected override bool OnBackButtonPressed() => SystemBack.PageBack(Window, base.OnBackButtonPressed);
+#endif
 
     /// <summary>The services the mounted tree was given; for tests.</summary>
     internal ServiceScope? Scope => _tree.Scope;

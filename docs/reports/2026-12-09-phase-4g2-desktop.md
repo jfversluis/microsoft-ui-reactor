@@ -126,7 +126,18 @@ on to 300 (the view's edge is 240; before the fix they stopped at 281) with ever
 
 ## Device suites (the four local devices)
 
-PENDING: filled with the final runs.
+At `4a8a9e69` (the final code: after it only docs and #30's `maui.yml` changed), under `BENCH_EXCLUSIVE`, from a snapshot
+worktree:
+
+| Device | 4g-2 |
+|---|---|
+| Mac Catalyst | **354 passed, 71 skipped, 0 failed** (frames rendered: the animation fixtures ran) |
+| iPhone FBB64EA5 | **367, 58, 0** |
+| iPad 222A93E8 | **379, 46, 0** |
+| Android emulator-5560 | PENDING |
+
+The skips include 4g-2's Windows-only fixtures (`Window_Spec_Windows`, `TitleBar_*_Windows`, `MenuBar_Windows`,
+`TabOrder_Windows`, `ContextMenu_Windows`, `Windows_Second_ReactorWindow`), which skip off Windows by design.
 
 ## Performance
 
@@ -160,8 +171,15 @@ layout metric and UpdateOne's render and allocations (the per-projection injecti
 VM (the 4g-1 report, decided: no Windows allowances, phase 9's perf audit): the direct registry's unanimated cell rebind
 (+1.3 and +2.7 points over its 3% tolerance) and the look leg's controls/UpdateAll render (+15.2% and +14.8% against
 10%; 4g-1's baseline measured +20.4% and +19.1%). Everything else passes, the per-tick, fling, retirement, theme-switch,
-styled Mount and Reverse rows included. PENDING: the attribution runs (`48308123840`, the anim leg on both arms
-interleaved on one runner; `48308138763`, the look leg on the baseline product).
+styled Mount and Reverse rows included. **Both rows are the baseline's too**, measured at the final code:
+
+| Row (rule 1: two runs) | baseline `4d628be7` | candidate `4a8a9e69` | run |
+|---|---|---|---|
+| the unanimated cell's rebind, controls (≤ 3%) | +5.1%, +4.6% | +5.6%, +4.6% | `48308123840`, both arms interleaved on one runner |
+| the same, direct (≤ max(3%, 2s)) | +3.1%, +3.9% | +4.6%, +2.5% (within 3.5%) | the same |
+| look: controls/UpdateAll render (≤ 10%) | +18.5%, +21.1% | +15.2%, +14.8% (run `48262524941`) | `48308138763`, the baseline product with this harness |
+
+4g-2 changes neither path (a cell's rebind and an update of styled hosts run no interaction, window or title-bar code).
 
 ## Shipping gate
 
@@ -169,7 +187,19 @@ PENDING.
 
 ## Apple CI
 
-PENDING.
+`maui.yml` on the pull request (the merge of the branch into #30's head):
+
+| Head | Run | Build | Mac Catalyst | iOS |
+|---|---|---|---|---|
+| `4a8a9e69` | `48293481340` | ✅ | 354 / 70 / 1: `Animation_CellsReuse [direct]` (item 98 at 0.3); its rerun 354 / 70 / 1 (item 99) | 344 / 80 / 1: `CollectionView_RefsInItemComponents_FollowTheirCells [controls]` (the CI simulator recycled no cell, 4g-1's known row); its rerun **345 / 80 / 0** |
+| **`bb8b172c`** (final) | `48321420819` | ✅ | **355 / 70 / 0**, interop leg 5 / 5 | 344 / 80 / 1: `Transition_EnterExit [controls]` (opacity NaN at 250 ms, 4g-1's known iOS CI row); PENDING its rerun |
+
+`Animation_CellsReuse [direct]` on the CI Mac: 2 failures in 3 full runs on this branch against none in #30's 7 (a
+tween's dimmed 0.3 on a cell rebound to item 98 or 99). 4g-2 changes no code that runs in it (a direct label in a
+reused cell, with `.Animate`: no interaction, window, title-bar or handler-event code). An A/B on the CI Mac with only
+the four `Animation_Cells*` fixtures passed on both (`48312444958` this branch, `48312482202` #30), the final head's
+full run passes it, and the local Mac passes it. Recorded as a timing-dependent failure of a rebound cell's tween retirement on
+the hosted Mac, for phase 9's flake work; not fixed here.
 
 ## PENDING-MANUAL
 
