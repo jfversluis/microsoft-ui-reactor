@@ -80,7 +80,13 @@ public static partial class Fixtures
     {
         if (item is null) throw new CheckFailedException("no WinUI menu item to invoke");
         clicks.Clear();
-        new W.Automation.Peers.MenuFlyoutItemAutomationPeer(item).Invoke();
+        // The item's own peer, as a UI Automation client gets it. WinUI's keyboard accelerator invokes through the element's
+        // cached peer; with a peer constructed here instead, a GC between the two left the accelerator running nothing, so the
+        // accelerator checks below failed after unrelated fixtures' allocations (merge report 2026-12-09: with a forced GC
+        // after this call, a constructed peer fails them and the item's own peer passes, runs 48192853793 and 48192869594).
+        if (W.Automation.Peers.FrameworkElementAutomationPeer.CreatePeerForElement(item) is not W.Automation.Peers.MenuFlyoutItemAutomationPeer peer)
+            throw new CheckFailedException("the menu item's own automation peer isn't a MenuFlyoutItemAutomationPeer");
+        peer.Invoke();
         await c.Settle(300);
         return string.Join(",", clicks);
     }
