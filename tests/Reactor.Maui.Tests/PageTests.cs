@@ -82,7 +82,9 @@ public class PageTests
         var popped = navigation.CurrentPage;
         navigation.PopAsync();
         ((ReactorNavigationPage)navigation).ReportPopped!(popped);
-        Settle(host, () => stack!.Count == 1);
+        // The report is synchronous; MAUI's unawaited PopAsync may complete later on a loaded machine (Windows CI run
+        // 48413934207 read the stack before it did), so the wait covers both. The assertions below are unchanged.
+        Settle(host, () => stack!.Count == 1 && navigation.Navigation.NavigationStack.Count == 1);
 
         Assert.Equal(["home"], stack!.Items);
         Assert.Equal(["home"], navigation.Navigation.NavigationStack.Select(p => p.Title));

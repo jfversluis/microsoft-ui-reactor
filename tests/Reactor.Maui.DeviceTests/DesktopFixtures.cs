@@ -43,6 +43,30 @@ public static partial class Fixtures
 
     private static string IxP(Point p) => $"{p.X:0.#},{p.Y:0.#}";
 
+    /// <summary>
+    /// The speeds (|Δx| / Δt, DIP per ms) of the steps of a recorded pointer trace (<c>ms:x,y#id</c> entries) that took
+    /// longer than <paramref name="stallMs"/>: an injected drag's stalls.
+    /// </summary>
+    private static List<double> IxStallSpeeds(string samples, double stallMs)
+    {
+        var points = new List<(double T, double X)>();
+        foreach (var entry in samples.Split(' ', StringSplitOptions.RemoveEmptyEntries))
+        {
+            var colon = entry.IndexOf(':');
+            var comma = entry.IndexOf(',', colon + 1);
+            if (colon < 0 || comma < 0) continue;
+            points.Add((double.Parse(entry[..colon], System.Globalization.CultureInfo.InvariantCulture),
+                double.Parse(entry[(colon + 1)..comma], System.Globalization.CultureInfo.InvariantCulture)));
+        }
+        var speeds = new List<double>();
+        for (var i = 1; i < points.Count; i++)
+        {
+            var dt = points[i].T - points[i - 1].T;
+            if (dt > stallMs) speeds.Add(Math.Abs(points[i].X - points[i - 1].X) / dt);
+        }
+        return speeds;
+    }
+
     private static Point? IxAt(PointerEventArgs e, object sender) => e.GetPosition(sender as MElement);
 
     /// <summary>A window point mapped into the view's own (unscaled) coordinates through its presented frame.</summary>
@@ -701,11 +725,20 @@ public static partial class Fixtures
             var velocities = updates.Where(u => u.G.Phase == GesturePhase.Changed).Select(u => u.G.Velocity).ToList();
             log.Add($"velocities (DIP/ms): {string.Join(" ", velocities.Select(IxP))}");
             Check(velocities.Count > 2, "the pan reported changes");
-            var velocityOk = velocities.All(v => v.X is >= 0.05 and <= 1.0 && Math.Abs(v.Y) < 0.05);
-            // Review T5: a failing run carries the window's pointer samples of that drag (WinUI's ms, DIPs, pointer id).
+            // Review T5, the residual's cause (Windows gate runs 48413934207, 48413954360): the injected drag sometimes
+            // stalls, one 75 ms step arriving 430–480 ms late, and the pointer's true velocity over the stall (19 DIP in
+            // 434 ms, 0.044) is below the unit band. An update below the band is held instead to the stall's own
+            // displacement over its time, from the window's samples (a differential oracle), at most one per stall.
+            var stalls = IxStallSpeeds(pointerSamples, 3 * 75);
+            bool AtAStallsSpeed(Point v) => stalls.Any(speed => Math.Abs(v.X - speed) <= Math.Max(0.01, 0.25 * speed));
+            var belowBand = velocities.Where(v => v.X < 0.05).ToList();
+            var velocityOk = velocities.All(v => v.X <= 1.0 && Math.Abs(v.Y) < 0.05) && belowBand.All(AtAStallsSpeed) && belowBand.Count <= stalls.Count;
+            if (belowBand.Count > 0 && velocityOk)
+                log.Add($"injected-drag stalls at {string.Join(" ", stalls.Select(v => v.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture)))} DIP/ms: {belowBand.Count} update(s) at the stall's own speed");
+            // A failing run carries the window's pointer samples of that drag (WinUI's ms, DIPs, pointer id).
             Check(velocityOk,
-                "every Changed velocity is in DIP per millisecond: X within [0.05, 1.0], |Y| below 0.05 (points per second would be 1000× out)"
-                + (velocityOk || pointerSamples.Length == 0 ? "" : $"; velocities {string.Join(" ", velocities.Select(IxP))}; pointer samples {pointerSamples}"));
+                "every Changed velocity is in DIP per millisecond: X within [0.05, 1.0] or, after an injected-drag stall, the stall's own speed; |Y| below 0.05 (points per second would be 1000× out)"
+                + (velocityOk || pointerSamples.Length == 0 ? "" : $"; velocities {string.Join(" ", velocities.Select(v => FormattableString.Invariant($"{v.X:0.###},{v.Y:0.###}")))}; pointer samples {pointerSamples}"));
         }
         finally
         {

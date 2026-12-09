@@ -107,9 +107,14 @@ different fixture, run filtered on `windows-latest`): **every targeted fixture f
 **What ran where (review T4).** Spec 908 §7.1 lists more device mutants than these three batches ran. Not run on a
 device yet: WW2 (write the default instead of clearing), WM4, WMB2, WMB4, WK1, WK2, WCX1, WT5, and WT2's restore over an
 unknown write, containment, baseline per bar and a retired owner writing. WT2's four are killed headless only
-(`WindowFeatureTests`, the WT2 rows above); WM3's "unmount twice", WM4 and WMB4 have no headless mutant in the table
-above either. These are owed (the journal's resume steps), and until they run this report claims device mutation only
-for the rows in the batch table.
+(`WindowFeatureTests`, the WT2 rows above). Headless, after the review: WM3's "unmount twice" at `Destroying`
+**survives as an equivalent mutant** (`ReactorRoot.Unmount` returns at once when it has no tree, so a second call runs
+no cleanup; "unmount on `Deactivated`" is the WM3 mutant that discriminates, killed on the device in batch c); WM4's
+"a destroyed window's title-bar record kept" is **killed** (`WT2_TheWindowsDestroying_DropsTheRecord_AndItsRepair`);
+WMB4: dropping either retirement guard alone survives (a retired build's tokens leave the live table *and* the build
+is marked retired, each enough), dropping both is **killed** by six `MenuBarTests`. The device mutants above are
+owed (the journal's resume steps), and until they run this report claims device mutation only for the rows in the
+batch table.
 
 ## Windows gate
 
@@ -274,7 +279,7 @@ per fix, applied to the product line, the oracle class rebuilt and run).
 | T1 InputTransparent parity passed with two lost clicks | positive control: plain MAUI's tap reached its top view | device `Interaction_Matrix` (Windows) |
 | T2 the Shell back fell back to a programmatic back | the button is required (34 of 34 gate runs clicked it); the modal and root cases keep the programmatic driver (no button exists there) | device `SystemBack_RealKeyInAShell` |
 | T3 TitleBar_Regions case 4 never saw B's rect present | positive control before B's removal | device `TitleBar_Regions_Windows` |
-| T4 device mutants listed in §7.1 but not run | not run tonight (no local device runs during the pause); the report now says what ran where (Mutation checks) | owed: the journal's resume steps |
+| T4 device mutants listed in §7.1 but not run | the device mutants aren't run yet (owed, resume steps); the report now says what ran where; headless WM3 (equivalent), WM4 (killed) and WMB4 (killed with both guards off) added (Mutation checks) | headless mutants; device owed |
 | T5 the Pan_Values residual's cause unknown | the failure message carries the drag's window pointer samples (ms, DIPs, pointer id); a logged positive control for `CountStillMoves` | device `Interaction_Pan_Values` |
 | D1 Mac Catalyst and iPad window properties and multi-window claimed with Windows-only evidence | README, CHANGELOG and spec 902 rows 88–89: ✅ on Windows, 🟡 unverified on Mac Catalyst and iPad, `UIApplicationSupportsMultipleScenes` named | — |
 | D2 "moves are reported through `UseWindowSize`" | a size only; a move isn't reported (README, `WindowSpec` doc, spec 902) | — |
