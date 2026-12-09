@@ -900,10 +900,20 @@ internal class InteractionPort
         /// <summary>WI3: the pointer's velocity in DIP per millisecond, in window coordinates (the view's own movement isn't the pointer's).</summary>
         public override Point TrackPointer(View view, PointerEventArgs e, bool down)
         {
-            if (e.GetPosition(null) is not { } at) return default;
-            var time = e.PlatformArgs?.PointerRoutedEventArgs?.GetCurrentPoint(null) is { } point
-                ? point.Timestamp / 1000.0
-                : Stopwatch.GetElapsedTime(s_start).TotalMilliseconds;
+            // WinUI's own point, as FollowPanPointer reads it: one move seen by both is one sample (same time, same place).
+            Point at;
+            double time;
+            if (e.PlatformArgs?.PointerRoutedEventArgs?.GetCurrentPoint(null) is { } point)
+            {
+                at = new Point(point.Position.X, point.Position.Y);
+                time = point.Timestamp / 1000.0;
+            }
+            else if (e.GetPosition(null) is { } position)
+            {
+                at = position;
+                time = Stopwatch.GetElapsedTime(s_start).TotalMilliseconds;
+            }
+            else return default;
             var tracker = Velocities.GetValue(view, static _ => new PointerVelocity());
             if (down) tracker.Clear();
             tracker.Add(time, at);
