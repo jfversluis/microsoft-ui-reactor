@@ -194,7 +194,7 @@ public static partial class Fixtures
         var log = new List<string>();
         var opacity = 1.0;
         var other = 0;
-        Element Tree() => VStack(Label($"other {other}").AutomationId("anim-other"), AnimSubject().Opacity(opacity).Animate(Curve.Linear(1200))).Padding(40);
+        Element Tree() => VStack(Label($"other {other}").AutomationId("anim-other"), AnimSubject().Opacity(opacity).Animate(Curve.Linear(3000))).Padding(40);
         try
         {
             AnimMappers.Hook();
@@ -205,7 +205,10 @@ public static partial class Fixtures
             using var s = new AnimSampler(() => [AnimPlatform.Read(subject, AnimChannel.Opacity)], () => probe.Seq);
             opacity = 0;
             c.Render(Tree());
-            await Task.Delay(300);
+            // Mid-tween: until the presented opacity is a tenth of the way down (300 ms of the 3000 ms tween), not a fixed
+            // delay: on the iOS simulator CI a Task.Delay's continuation runs 100 ms late and sometimes far more, while the
+            // UI thread animates on time. The long tween leaves the renders and the frames after them inside it.
+            await c.WaitFor(() => AnimPlatform.Read(subject, AnimChannel.Opacity) <= 0.9, "the tween to be a tenth of the way", 3000);
             int handlerWrites = 0, mapped = 0;
             Props.Written = (o, p) => { if (ReferenceEquals(o, subject) && p == VisualElement.OpacityProperty) handlerWrites++; };
             DirectView.Written = (v, name) => { if (ReferenceEquals(v, subject) && name == nameof(IView.Opacity)) handlerWrites++; };
@@ -219,19 +222,21 @@ public static partial class Fixtures
                 }
                 var (writesDuring, mappedDuring) = (handlerWrites, mapped);
                 var at = AnimClock.Ms;
-                await Task.Delay(300);
-                var changesAfter = s.Frames.Where(f => f.WallMs >= at).Zip(s.Frames.Where(f => f.WallMs >= at).Skip(1)).Count(p => Math.Abs(p.First.Values[0] - p.Second.Values[0]) > 1e-6);
+                // Presented frames, not wall time (iOS once read "presentation changes in the next 300 ms 0": a late delay
+                // before the renders had let the 1200 ms tween end). 18 frames are 300 ms at 60 Hz.
+                while (s.Frames.Count(f => f.WallMs >= at) < 18 && AnimClock.Ms - at < 2500) await Task.Delay(16);
+                var changesAfter = s.Frames.Where(f => f.WallMs >= at).Take(18).Zip(s.Frames.Where(f => f.WallMs >= at).Take(18).Skip(1)).Count(p => Math.Abs(p.First.Values[0] - p.Second.Values[0]) > 1e-6);
                 var mappedAfter = mapped;
                 // Positive control: a changed target is written (the handler's attempted write).
                 opacity = 0.5;
                 c.Render(Tree());
                 var controlWrites = handlerWrites - writesDuring;
-                log.Add($"ten equal renders mid-tween: attempted writes {writesDuring}, mapper invocations {mappedDuring} (the renders ran in one turn); presentation changes in the next 300 ms {changesAfter}; a changed target: {controlWrites} attempted writes");
+                log.Add($"ten equal renders mid-tween: attempted writes {writesDuring}, mapper invocations {mappedDuring} (the renders ran in one turn); presentation changes in the next 18 frames {changesAfter}; a changed target: {controlWrites} attempted writes");
                 Equal(0, writesDuring, "attempted writes to the channel during ten equal renders");
                 Equal(0, mappedDuring, "mapper invocations on the channel during ten equal renders");
                 Check(changesAfter >= 3, "the tween kept moving after the renders");
                 Check(controlWrites >= 1, "positive control: a changed target is an attempted write");
-                Check(mappedAfter > mappedDuring, $"positive control: the mapper hook counts the tween's own writes ({mappedAfter - mappedDuring} in 300 ms)");
+                Check(mappedAfter > mappedDuring, $"positive control: the mapper hook counts the tween's own writes ({mappedAfter - mappedDuring} in 18 frames)");
             }
             finally
             {
@@ -398,14 +403,18 @@ public static partial class Fixtures
                 await c.Settle(150);
             }
 
-            // Exits in each list layout.
+            // Exits in each list layout. The exit's state is read once it is visibly playing, and its end once it finalized,
+            // not at fixed delays: on the iOS simulator CI a Task.Delay's continuation runs about 100 ms late and sometimes
+            // past a 500 ms exit's end while the UI thread animates on time (the ghost finalized at 513 ms, the "250 ms" read
+            // found it gone). The 1500 ms exit leaves the polls' own lateness inside it.
+            const int exitMs = 1500;
             foreach (var layout in new[] { "VStack", "HStack", "Grid", "FlexLayout", "AbsoluteLayout" })
             {
                 var present = true;
                 Element Tree() => VStack(AnimInLayout(layout,
                 [
                     Label("a").AutomationId("a").Size(100, 50),
-                    present ? Component<AnimCleanupProbe, (string, Func<Element>)>(("x", () => AnimSubject().Transition(Transition.Fade, Curve.Linear(500)))).WithKey("x") : null,
+                    present ? Component<AnimCleanupProbe, (string, Func<Element>)>(("x", () => AnimSubject().Transition(Transition.Fade, Curve.Linear(exitMs)))).WithKey("x") : null,
                     Label("b").AutomationId("b").Size(100, 50),
                 ])).Padding(30);
                 AnimCleanupProbe.CleanedAt.Clear();
@@ -419,21 +428,26 @@ public static partial class Fixtures
                 var at = AnimClock.Ms;
                 present = false;
                 c.Render(Tree());
-                await Task.Delay(250);
+                // Until the presented opacity leaves the rest value: the exit is playing (NaN, a removed native, ends it too).
+                while (AnimPlatform.Read(subject, AnimChannel.Opacity) >= 0.95 && AnimClock.Ms - at < exitMs) await Task.Delay(16);
+                var readAt = AnimClock.Ms - at;
                 var midOpacity = AnimPlatform.Read(subject, AnimChannel.Opacity);
                 var kept = Platform.WindowFrame(c.ById<IView>("a")) == frameA && Platform.WindowFrame(b) == frameB;
                 var countDuring = parent.GetVisualChildren().Count;
                 var cleanedDuring = AnimCleanupProbe.CleanedAt.ContainsKey("x");
-                await Task.Delay(700);
+                // Until the ghost finalized (its cleanup ran and its native left), then a layout pass for b.
+                while ((!AnimCleanupProbe.CleanedAt.ContainsKey("x") || parent.GetVisualChildren().Count == countBefore) && AnimClock.Ms - at < exitMs + 3000)
+                    await Task.Delay(16);
+                await c.Settle(200);
                 var countAfter = parent.GetVisualChildren().Count;
                 var cleanedAfter = AnimCleanupProbe.CleanedAt.TryGetValue("x", out var cleanedAt) ? cleanedAt - at : double.NaN;
                 var bMoved = Platform.WindowFrame(b) != frameB;
-                log.Add($"exit in {layout}: at 250 ms opacity {midOpacity:0.##}, siblings kept their frames {kept}, children {countBefore} → {countDuring} → {countAfter}, cleanup during {cleanedDuring}, cleanup at {cleanedAfter:0} ms; b moved after {bMoved}");
-                Check(midOpacity is > 0.05 and < 0.95, $"{layout}: the exit is playing at 250 ms (opacity {midOpacity:0.##})");
+                log.Add($"exit in {layout}: at {readAt:0} ms opacity {midOpacity:0.##}, siblings kept their frames {kept}, children {countBefore} → {countDuring} → {countAfter}, cleanup during {cleanedDuring}, cleanup at {cleanedAfter:0} ms; b moved after {bMoved}");
+                Check(midOpacity is > 0.05 and < 0.95, $"{layout}: the exit is playing at {readAt:0} ms (opacity {midOpacity:0.##})");
                 Check(kept, $"{layout}: the siblings moved during the exit");
                 Equal(countBefore, countDuring, $"{layout}: children during the exit");
                 Equal(countBefore - 1, countAfter, $"{layout}: children after finalization (one native removed)");
-                Check(!cleanedDuring && cleanedAfter >= 450, $"{layout}: the cleanup ran at {cleanedAfter:0} ms, not after the exit");
+                Check(!cleanedDuring && cleanedAfter >= exitMs * 0.9, $"{layout}: the cleanup ran at {cleanedAfter:0} ms, not after the exit");
                 Check(layout is "AbsoluteLayout" || bMoved, $"{layout}: positive control: b moves once the ghost leaves");
                 c.Unmount();
                 await c.Settle(150);
