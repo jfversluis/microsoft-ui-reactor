@@ -197,6 +197,20 @@ public static partial class Fixtures
             await c.Settle(300);
             Equal("second Copy", string.Join(",", log), "the second window's command, once; never the first's (WM5)");
 
+            // WM3: deactivation isn't closing: the first window to the front deactivates the second, which keeps its tree.
+            log.Clear();
+            var deactivated = 0;
+            void OnDeactivated(object? sender, EventArgs e) => deactivated++;
+            second.Deactivated += OnDeactivated;
+            WinNative.SetForegroundWindow(Hwnd(c.Window));
+            await c.WaitFor(() => WinNative.GetForegroundWindow() == Hwnd(c.Window), "the first window to come to the front");
+            await c.Settle(400);
+            second.Deactivated -= OnDeactivated;
+            WNote("WM.3", $"the first window in front: the second deactivated {deactivated}x; log [{string.Join(", ", log)}]");
+            Check(deactivated > 0, "the second window was deactivated (positive control)");
+            Equal("", string.Join(",", log), "a deactivated window keeps its tree: no cleanup before its close (WM3)");
+            Check(WinUITree.Walk(secondNative.Content).OfType<WC.TextBlock>().Any(t => t.Text == "second window"), "the second window's tree still shown");
+
             log.Clear();
         }
         finally

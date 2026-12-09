@@ -397,6 +397,31 @@ public sealed class WindowFeatureTests : IDisposable
     }
 
     [Fact]
+    public void WT2_6_WholeRemoval_DisconnectsTheOwnersCapturedHandler_AndOnlyIfItIsStillTheBars()
+    {
+        // W18.5: MAUI leaves the bar's handler connected after Window.TitleBar = null. Reactor's own unmount disconnects
+        // a bar it renders, so this is the rule's only oracle: the record's removal, with nothing else disconnecting.
+        var (window, _) = RegionWindow(Prior);
+        var bar = Bar(T);
+        TitleBarRegions.Install(window, bar);
+        var handler = new StubViewHandler();
+        bar.Handler = handler; // MAUI connects the bar's handler once the window maps it
+        Assert.Same(bar, handler.VirtualView);
+        TitleBarRegions.Remove(window, bar);
+        Assert.Null(handler.VirtualView);
+
+        // A captured handler that serves another view by now is left alone.
+        var other = Bar(T);
+        TitleBarRegions.Install(window, other);
+        var first = new StubViewHandler();
+        other.Handler = first;
+        var elsewhere = new Microsoft.Maui.Controls.Label();
+        first.SetVirtualView(elsewhere);
+        TitleBarRegions.Remove(window, other);
+        Assert.Same(elsewhere, first.VirtualView);
+    }
+
+    [Fact]
     public void WT2_AThenBThenNone_ADelayedCleanupWritesNothing_BsRectsGoExactly_AndTheOriginalBaselineOnlyWithoutAnOutsideWrite()
     {
         var B = new RegionRect(600, 0, 40, 32);
