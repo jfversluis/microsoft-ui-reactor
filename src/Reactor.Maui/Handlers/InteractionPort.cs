@@ -85,6 +85,14 @@ internal class InteractionPort
     /// <summary>Feeds a paired pointer event to the velocity tracker; returns the velocity in DIP per millisecond (Android).</summary>
     public virtual Point TrackPointer(View view, PointerEventArgs e, bool down) => default;
 
+    /// <summary>
+    /// Spec 908 WI3 (Windows): follows the pointer of a running pan wherever it is in the window, with its position in the
+    /// view's coordinates and the tracker's velocity. A mouse that leaves the view during a pan raises no more pointer events
+    /// on it (no capture) while the manipulation goes on. <see langword="null"/> where the pan's pointer stays with the
+    /// view (Android's touch) or isn't tracked.
+    /// </summary>
+    public virtual IDisposable? FollowPanPointer(View view, Action<Point, Point> moved) => null;
+
     /// <summary>Reactor removed its pointer recognizer: the Mac's leftover right-click interaction goes too (PT2).</summary>
     public virtual void PointerRecognizerRemoved(View view) { }
 
@@ -900,6 +908,38 @@ internal class InteractionPort
             if (down) tracker.Clear();
             tracker.Add(time, at);
             return tracker.Velocity;
+        }
+
+        /// <summary>
+        /// WI3: the window content's pointer moves, handled ones too, while a pan runs: the same samples as
+        /// <see cref="TrackPointer"/> (one timestamp, one sample) and the ones outside the view.
+        /// </summary>
+        public override IDisposable? FollowPanPointer(View view, Action<Point, Point> moved)
+        {
+            if (view.Handler?.PlatformView is not Microsoft.UI.Xaml.UIElement native || native.XamlRoot?.Content is not Microsoft.UI.Xaml.UIElement root)
+                return null;
+            var tracker = Velocities.GetValue(view, static _ => new PointerVelocity());
+            var handler = new Microsoft.UI.Xaml.Input.PointerEventHandler((_, e) =>
+            {
+                var inWindow = e.GetCurrentPoint(null);
+                tracker.Add(inWindow.Timestamp / 1000.0, new Point(inWindow.Position.X, inWindow.Position.Y));
+                var inView = e.GetCurrentPoint(native).Position;
+                moved(new Point(inView.X, inView.Y), tracker.Velocity);
+            });
+            root.AddHandler(Microsoft.UI.Xaml.UIElement.PointerMovedEvent, handler, true);
+            return new PanPointerFollow(() => root.RemoveHandler(Microsoft.UI.Xaml.UIElement.PointerMovedEvent, handler));
+        }
+
+        private sealed class PanPointerFollow(Action stop) : IDisposable
+        {
+            private Action? _stop = stop;
+
+            public void Dispose()
+            {
+                var stop = _stop;
+                _stop = null;
+                stop?.Invoke();
+            }
         }
 
         public override bool WritesNativeTabOrder => true;

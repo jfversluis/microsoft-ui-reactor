@@ -33,6 +33,28 @@ internal sealed class RecordingInteractionPort : InteractionPort
     public override bool? ButtonsDown(PointerEventArgs e) => Buttons;
     public bool GatesDisabled;
     public override bool GatesDisabledInput => GatesDisabled;
+    public Action<Point, Point>? Followed;
+    public int Follows;
+
+    public override IDisposable? FollowPanPointer(View view, Action<Point, Point> moved)
+    {
+        if (!Tracks) return null;
+        Follows++;
+        Followed = moved;
+        return new Ends(() => { Follows--; Followed = null; });
+    }
+
+    private sealed class Ends(Action end) : IDisposable
+    {
+        private Action? _end = end;
+
+        public void Dispose()
+        {
+            var end = _end;
+            _end = null;
+            end?.Invoke();
+        }
+    }
 
     public override bool RequestDragCancel(View view)
     {
@@ -605,6 +627,42 @@ public sealed class InteractionTests : IDisposable
         _port.Tracks = false;
         var plain = Controls().Render(VStack(Label("b").OnPan(seen.Add)));
         Assert.Empty(First(plain).GestureRecognizers.OfType<PointerGestureRecognizer>());
+    }
+
+    [Fact]
+    public void WindowsPan_FollowsItsPointerOutsideTheView_WhileItRuns_AndLetsGoAtItsEnd()
+    {
+        // A gate run's Interaction_Pan_Values: the mouse left the view during the pan, its pointer events stopped there
+        // while the manipulation went on, so the updates kept a stale position and read velocity 0.
+        _port.Tracks = true;
+        var seen = new List<PanGesture>();
+        var host = Controls().Render(VStack(Label("a").OnPan(seen.Add, onEnded: seen.Add)));
+        var label = First(host);
+        var pan = (IPanGestureController)One<PanGestureRecognizer>(label);
+        var helper = One<PointerGestureRecognizer>(label);
+
+        helper.SendPointerPressed(label, _ => new Point(4, 4));
+        Assert.Equal(0, _port.Follows);
+        pan.SendPanStarted(label, 1);
+        Assert.Equal(1, _port.Follows);
+        _port.TrackedVelocity = new Point(0.25, 0);
+        helper.SendPointerMoved(label, _ => new Point(200, 4));
+        pan.SendPan(label, 196, 0, 1);
+        // Outside the view: only the window's moves arrive.
+        _port.Followed!(new Point(281, 4), new Point(0.24, 0));
+        pan.SendPan(label, 277, 0, 1);
+        Assert.Equal((new Point(281, 4), new Point(0.24, 0)), (seen[^1].Position, seen[^1].Velocity));
+
+        pan.SendPanCompleted(label, 1);
+        Assert.Equal(0, _port.Follows); // let go at the end
+
+        // A session whose pan goes mid-pan (re-rendered without it; MAUI raises no end) lets go too.
+        helper.SendPointerPressed(label, _ => new Point(4, 4));
+        pan.SendPanStarted(label, 2);
+        var move = _port.Followed!;
+        host.Render(VStack(Label("b")));
+        move(new Point(300, 4), new Point(0.3, 0));
+        Assert.Equal(0, _port.Follows);
     }
 
     [Fact]

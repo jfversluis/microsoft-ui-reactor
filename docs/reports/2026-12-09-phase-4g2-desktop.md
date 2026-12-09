@@ -59,6 +59,7 @@ shows it, a device fixture whose own mutant fails it on `windows-latest` (§ Mut
 | 17 | `Interaction_Recycle`'s drag case: WinUI's list doesn't scroll a cell away under an OLE drag | the drag's rebind replaces the item in place on Windows | device |
 | 18 | `Windows_Second_ReactorWindow` didn't catch "unmount on `Deactivated`" | the first window to the front, the second must keep its tree (positive control: it was deactivated) | device, and its mutant (batch c) |
 | 19 | `Interaction_DragDrop_Reactor` had no Windows readback of what leaves the process | WinUI's package formats read during the drag (`formats []`; positive control: a package with text reads `[Text]`) | device, and its mutant (batch b) |
+| 20 | Two gate runs' `Interaction_Pan_Values [direct]` read velocity 0 for an update or two: WinUI raised one move to two listeners (one timestamp, leaving two samples at one time after a stall), and the mouse left the view during the pan, where it raised no more pointer events (no capture) while the manipulation went on, so the last updates kept a stale position | a sample repeated at one time is one sample, and the two newest always count; while a pan runs, Windows follows its pointer on the window's content (`FollowPanPointer`, handled moves too), let go at the pan's end, its removal or the next move after its owner changed | `PointerVelocity_ASampleRepeatedAtOneTime_IsOneSample_AndAfterAPauseTheMoveCountsOverThePause`, `WindowsPan_FollowsItsPointerOutsideTheView_WhileItRuns_AndLetsGoAtItsEnd` (four mutants); device `Interaction_Pan_Values` |
 
 **Open for the orchestrator** (spec 908 §5.6):
 
@@ -78,8 +79,9 @@ shows it, a device fixture whose own mutant fails it on `windows-latest` (§ Mut
 
 ## Mutation checks
 
-**Headless** (`~/.cache/devruns/4g2/mut/mutate.py`, every mutant at `691b993a`, the final product code; each rebuilds
-the test project and runs its oracle class): **39 mutants, 38 killed, 1 survived** (WT2's retirement guards, above).
+**Headless** (`~/.cache/devruns/4g2/mut/mutate.py`; each mutant rebuilds the test project and runs its oracle class):
+every mutant at `691b993a`, then finding 20's five (the velocity tracker's three, the pan's follow's two): **43 mutants,
+42 killed, 1 survived** (WT2's retirement guards, above).
 
 | Rule | Mutants (all killed unless noted) |
 |---|---|
@@ -88,7 +90,7 @@ the test project and runs its oracle class): **39 mutants, 38 killed, 1 survived
 | WW, WM | write defaults instead of clearing; re-assert on every render; unmount on `Deactivated` |
 | WCX2, WK | `ClearValue` always; restore over a newer owner; write the default instead of restoring; clean up the current endpoint after a handler change; the base port's page order on Windows |
 | WMB1b, back | no diagnostic; a Flyout counted as a host; asked again by each page MAUI reaches |
-| WI3 | no pan tracking; no first-update estimate; the estimate kept after a move; whole velocity history; Android's inversion on Windows; a written `Scale` taken back out; an exit ends a held press; a press released outside never ends; disabled not gated (pointer, pan, pinch, drag start, drop target); gated on every port |
+| WI3 | no pan tracking; no first-update estimate; the estimate kept after a move; whole velocity history; a repeated timestamp kept as a second sample; 0 after a pause; the pointer not followed outside the view; the follow never let go; Android's inversion on Windows; a written `Scale` taken back out; an exit ends a held press; a press released outside never ends; disabled not gated (pointer, pan, pinch, drag start, drop target); gated on every port |
 | Direct views | a handler change reported before its native exists |
 
 **Device** (spec 908 §7.2 premise 7; product mutants on throwaway branches `mut/4g2-a`, `-b`, `-c`, each aimed at a

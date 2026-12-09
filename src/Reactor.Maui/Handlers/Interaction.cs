@@ -184,6 +184,8 @@ internal static class Interaction
         public Point Velocity;
         /// <summary>A pointer move reached this session (WI3): until one does, the velocity is estimated from the press.</summary>
         public bool PointerMoved;
+        /// <summary>Windows' follow of the pan's pointer outside the view (WI3), ended with the session.</summary>
+        public IDisposable? Follow;
     }
 
     internal sealed class PendingPan(PanSession session, GesturePhase kind, Point translation, Point delta)
@@ -317,6 +319,7 @@ internal static class Interaction
         {
             RemoveRecognizer(node, view, state.Pan);
             state.Pan = null;
+            EndFollow(state.PanSession);
             state.PanSession = null;
             state.PendingPan = null;
         }
@@ -750,7 +753,9 @@ internal static class Interaction
                 if (state.PendingPan is { } pending) Deliver(view, state, pending, flushed: true);
                 if (state.PanSession is { Retired: false, Began: true } open && open.Owner == owner)
                     Emit(view, state, open, GesturePhase.Cancelled, open.Last, default, port);
+                EndFollow(state.PanSession);
                 var session = state.PanSession = new PanSession { Owner = owner };
+                Follow(view, state, session, port);
                 if (port.NativePan(view) is { } sample)
                 {
                     session.Start = session.Position = sample.Position;
@@ -764,7 +769,12 @@ internal static class Interaction
             }
             case GestureStatus.Running:
             {
-                var session = state.PanSession ??= new PanSession { Owner = owner, Start = state.PressPosition ?? state.LastPointerPosition };
+                if (state.PanSession is null)
+                {
+                    state.PanSession = new PanSession { Owner = owner, Start = state.PressPosition ?? state.LastPointerPosition };
+                    Follow(view, state, state.PanSession, port);
+                }
+                var session = state.PanSession;
                 if (session.Retired) return;
                 if (session.Owner is null || session.Owner != owner)
                 {
@@ -791,6 +801,7 @@ internal static class Interaction
             {
                 var session = state.PanSession;
                 state.PanSession = null;
+                EndFollow(session);
                 if (session is not { Retired: false, Began: true }) return;
                 if (session.Owner != owner)
                 {
@@ -804,9 +815,35 @@ internal static class Interaction
         }
     }
 
+    /// <summary>WI3: the pan's pointer, followed outside the view while the session runs (Windows).</summary>
+    private static void Follow(View view, State state, PanSession session, InteractionPort port)
+    {
+        if (!port.TracksPanPointer) return;
+        session.Follow = port.FollowPanPointer(view, (position, velocity) =>
+        {
+            // A session that ended without MAUI's end (its view removed mid-pan) lets go at the next move.
+            if (state.PanSession != session || session.Retired || InteractionOwner.Of(state.Node, view) != session.Owner)
+            {
+                EndFollow(session);
+                return;
+            }
+            session.Position = position;
+            session.Velocity = velocity;
+            session.PointerMoved = true;
+        });
+    }
+
+    private static void EndFollow(PanSession? session)
+    {
+        if (session?.Follow is not { } follow) return;
+        session.Follow = null;
+        follow.Dispose();
+    }
+
     private static void Retire(State state, PanSession session)
     {
         session.Retired = true;
+        EndFollow(session);
         if (state.PendingPan?.Session == session) state.PendingPan = null;
     }
 
