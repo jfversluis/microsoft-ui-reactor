@@ -429,6 +429,47 @@ public sealed class WindowFeatureTests : IDisposable
     }
 
     [Fact]
+    public void WT2_BInheritsTheOriginalBaseline_EvenAfterReactorsOwnSubtractionChangedTheSetBeforeB()
+    {
+        // Baseline [Prior, T, L] (stale rects of earlier bars, W18.0) and no outside write at all (headless): A's slot
+        // removal subtracts T, B replaces A, B's slot removal subtracts L (Reactor's last own write), and B's whole removal
+        // restores the original baseline, never one captured when B came.
+        var (window, regions) = RegionWindow(Prior, T, L);
+        var a = Bar(T);
+        var leading = new Button { Text = "B" };
+        _platform.Rects[leading] = L;
+        var b = new MauiTitleBar { LeadingContent = leading };
+        TitleBarRegions.Install(window, a);
+        RemoveTrailing(a);
+        Assert.Equal("[4,2,20x20 40,0,32x32]", regions.Current);
+        TitleBarRegions.Install(window, b);
+        TitleBarRegions.Remove(window, a);
+        var proven = TitleBarRegions.Prove(leading);
+        b.LeadingContent = null;
+        TitleBarRegions.SlotRemoved(b, proven);
+        Assert.Equal("[4,2,20x20]", regions.Current);
+        TitleBarRegions.Remove(window, b);
+        Assert.Equal("[4,2,20x20 570,0,32x32 40,0,32x32]", regions.Current);
+    }
+
+    [Fact]
+    public void WT2_ADelayedCleanup_NeverSubtracts_EvenARectTheNewOwnerShares()
+    {
+        // W18.8: a newer bar's rect can equal an older one's by value; A's late cleanup must not take B's.
+        var (window, regions) = RegionWindow();
+        var a = Bar(T);
+        var b = Bar(T, "B");
+        TitleBarRegions.Install(window, a);
+        regions.Outside(Z, T);
+        TitleBarRegions.Install(window, b);
+        regions.Outside(Z, T);
+        TitleBarRegions.Remove(window, a);
+        Assert.Equal(0, regions.ReactorWrites);
+        Assert.Equal("[0,0,0x0 570,0,32x32]", regions.Current);
+        Assert.Same(b, window.TitleBar);
+    }
+
+    [Fact]
     public void WT2_AForeignWrite_AnUnrelatedLayout_SlotRemoval_WholeRemoval_LeaveTheForeignRects_AndWriteNoBaseline()
     {
         var (window, regions) = RegionWindow(Prior);
