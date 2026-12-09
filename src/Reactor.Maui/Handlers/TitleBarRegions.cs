@@ -320,7 +320,7 @@ internal sealed class WindowsTitleBarPlatform : TitleBarPlatform
     public override RegionRect? Prove(IView view)
     {
         if (view.Handler?.PlatformView is not Microsoft.UI.Xaml.FrameworkElement element || element.XamlRoot is not { } root) return null;
-        var bounds = element.TransformToVisual(null).TransformBounds(new global::Windows.Foundation.Rect(0, 0, element.ActualWidth, element.ActualHeight));
+        var bounds = new global::Windows.Foundation.Rect(0, 0, element.ActualWidth, element.ActualHeight);
         var scale = root.RasterizationScale;
         return new RegionRect(
             (int)Math.Round(bounds.X * scale),

@@ -68,6 +68,7 @@ public class ReactorWindow : Window
         {
             if (Handler is not null && _scope is null) ActivateTree();
         };
+        Deactivated += (_, _) => _root.Unmount();
         ActivateTree();
     }
 
