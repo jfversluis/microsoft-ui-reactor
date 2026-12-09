@@ -100,6 +100,41 @@ internal sealed class SubtreeHide<TNode>(ISubtreeHost<TNode> host) where TNode :
     /// <summary>The node's own declaration now owns its value: no lift restores it.</summary>
     public void Claim(TNode node) => _hiddenBy.Remove(node);
 
+    /// <summary>
+    /// <paramref name="moved"/> left its place (a retained native detached, or another node took it; #30 MF2): each hide in
+    /// its subtree whose excluding root is no longer an ancestor is given back, unless an exclusion where it is now covers
+    /// it, which then owns it (with the value from before the first hide, for its own lift to restore).
+    /// </summary>
+    public void Reconcile(TNode moved)
+    {
+        var pending = new Stack<TNode>();
+        pending.Push(moved);
+        while (pending.Count > 0)
+        {
+            var node = pending.Pop();
+            foreach (var child in host.Children(node)) pending.Push(child);
+            if (!_hiddenBy.TryGetValue(node, out var acquisition) || UnderOwner(node, acquisition.Owner)) continue;
+            if (StillExcluded(node) is { } here)
+            {
+                var rehomed = new Acquisition(acquisition.Node, acquisition.Prior, here);
+                here.Hidden.Add(rehomed);
+                _hiddenBy.AddOrUpdate(node, rehomed);
+                continue;
+            }
+            _hiddenBy.Remove(node);
+            // Still Reactor's hide only: a local write since (not through Claim) is kept.
+            if (host.IsHidden(node)) host.Restore(node, acquisition.Prior);
+        }
+    }
+
+    // Whether the record that hid the node is still an exclusion among its ancestors.
+    private bool UnderOwner(TNode node, Record owner)
+    {
+        for (var ancestor = host.Parent(node); ancestor is not null; ancestor = host.Parent(ancestor))
+            if (_excluded.TryGetValue(ancestor, out var record) && ReferenceEquals(record, owner)) return true;
+        return false;
+    }
+
     /// <summary>Hides <paramref name="root"/> and all of its subtree, recording nothing (a ghost's isolation).</summary>
     public void HideAll(TNode root)
     {

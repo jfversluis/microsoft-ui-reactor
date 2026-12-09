@@ -133,4 +133,62 @@ public sealed class SubtreeHideTests
         Assert.True(root.Raw && child.Raw && grandchild.Raw);
         Assert.False(hide.Lift(root));
     }
+    // ── #30 MF2: a subtree that moves takes its hides with it only where an exclusion still covers it ──────────────────
+
+    private static void Move(Node node, Node to)
+    {
+        node.Parent!.Children.Remove(node);
+        to.Add(node);
+    }
+
+    [Fact]
+    public void MF2_AMoveFromAnExcludedParentToAnIncludedOne_GivesTheHidesBack()
+    {
+        var (hide, root, child, grandchild) = Tree();
+        child.Local = "content";
+        var elsewhere = new Node("elsewhere");
+        hide.Exclude(root);
+        Assert.True(child.Raw && grandchild.Raw); // the premise: the exclusion hid them
+
+        Move(child, elsewhere);
+        hide.Reconcile(child);
+        Assert.Equal("content", child.Local);
+        Assert.Same(SubtreeHide<Node>.Unset, grandchild.Local);
+        Assert.True(hide.IsExcluded(root)); // the former ancestor stays excluded; lifting it later touches nothing moved
+        hide.Lift(root);
+        Assert.Equal("content", child.Local);
+    }
+
+    [Fact]
+    public void MF2_AMoveFromAnExcludedParentToAnExcludedOne_StaysHidden_AndTheDestinationsLiftRestoresIt()
+    {
+        var (hide, root, child, grandchild) = Tree();
+        child.Local = "content";
+        var destination = new Node("destination");
+        destination.Add(new Node("resident"));
+        hide.Exclude(root);
+        hide.Exclude(destination);
+
+        Move(child, destination);
+        hide.Reconcile(child);
+        Assert.True(child.Raw && grandchild.Raw);
+        hide.Lift(root); // the former ancestor's lift no longer owns them
+        Assert.True(child.Raw && grandchild.Raw);
+        hide.Lift(destination); // the destination's does, with the values from before the first hide
+        Assert.Equal("content", child.Local);
+        Assert.Same(SubtreeHide<Node>.Unset, grandchild.Local);
+    }
+
+    [Fact]
+    public void MF2_AMoveWithinTheExcludedRoot_KeepsItsHidesWithTheRoot()
+    {
+        var (hide, root, child, grandchild) = Tree();
+        var sibling = root.Add(new Node("sibling"));
+        hide.Exclude(root);
+        Move(grandchild, sibling);
+        hide.Reconcile(grandchild);
+        Assert.True(grandchild.Raw);
+        hide.Lift(root);
+        Assert.Same(SubtreeHide<Node>.Unset, grandchild.Local);
+    }
 }

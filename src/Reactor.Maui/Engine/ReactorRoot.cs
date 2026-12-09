@@ -533,6 +533,8 @@ public sealed partial class ReactorRoot
                     if (MountRecords.Claim(node) is { } previous)
                     {
                         MoveFrom(previous);
+                        // #30 MF2: once the pass placed it, the moved native's accessibility hides follow its new ancestors.
+                        if (node.Native is IView movedView) (_movedViews ??= []).Add(movedView);
                         // V2: a handler that applies modifiers handed over in its mount (ViewApplier.Apply, before the
                         // declaration's configuration and hooks); for one that doesn't, what the previous owner applied
                         // is taken back here.
@@ -1132,8 +1134,10 @@ public sealed partial class ReactorRoot
             if (!node.MovedAway)
             {
                 DetachFromNativeParent(node);
-                // It leaves Reactor (another node didn't take it): what Reactor wrote and subscribed is taken back.
+                // It leaves Reactor (another node didn't take it): what Reactor wrote and subscribed is taken back, and so are
+                // the accessibility hides its former ancestors' exclusions wrote into it (#30 MF2).
                 node.Handler!.Retaining!.Leave(native, node);
+                if (native is IView left) Maui.Inclusion.Moved(left);
             }
         }
         catch (Exception ex)
@@ -1316,8 +1320,26 @@ public sealed partial class ReactorRoot
     // Failures that happened beside a primary error this pass already reported (J3: a failed takeover's undo).
     private List<Exception>? _secondaryErrors;
 
+    // Natives another node took this pass (#30 MF2), reconciled with their new ancestors' exclusions at the pass end.
+    private List<IView>? _movedViews;
+
     private void EndPassNow(ref List<Exception>? errors)
     {
+        if (_movedViews is { } moved)
+        {
+            _movedViews = null;
+            foreach (var view in moved)
+            {
+                try
+                {
+                    Maui.Inclusion.Moved(view);
+                }
+                catch (Exception ex)
+                {
+                    (errors ??= []).Add(ex);
+                }
+            }
+        }
         if (_secondaryErrors is { } secondary)
         {
             _secondaryErrors = null;
@@ -1572,6 +1594,10 @@ public sealed partial class ReactorRoot
     private static void MoveFrom(Node previous)
     {
         previous.MovedAway = true;
+        // Its look is no longer its to patch (#30 MF1): no theme pass, and no wait for the native's load (WTh1), writes the
+        // previous owner's projection into the view another node mounts now.
+        SetThemeEnrolled(previous, false);
+        previous.Root.TopRoot.CancelThemeAtLoad(previous);
         DetachFromNativeParent(previous);
         // OW5: a view moved out of an exit stops animating there, and that exit ends at once: its cleanups run, and its
         // ledger no longer releases the view (another node owns it).
@@ -2232,6 +2258,8 @@ public sealed partial class ReactorRoot
     /// </summary>
     private bool PatchLook(Node node, object native, bool skipUnchanged = false, bool? knownDisabled = null)
     {
+        // A node another one took the native from patches nothing into it (#30 MF1): restyle, enabling and theme passes alike.
+        if (node.MovedAway) return false;
         var root = node.Root;
         var previous = node.Applied ?? node.Element;
         bool wasEnabled = node.EffectiveEnabled, wasTransparent = node.EffectiveTransparent;
@@ -2454,7 +2482,7 @@ public sealed partial class ReactorRoot
             _releasedDefaultHosts = 0;
             foreach (var node in hosts)
             {
-                if (!node.DefaultsRegistered || node.Unmounted) continue;
+                if (!node.DefaultsRegistered || node.Unmounted || node.MovedAway) continue;
                 _defaultHosts.Add(node);
                 try
                 {
@@ -2470,7 +2498,7 @@ public sealed partial class ReactorRoot
         foreach (var node in _themed.ToArray())
         {
             // Liveness before each write: a node unmounted by an error boundary earlier in this pass is skipped.
-            if (node.Unmounted || node.Exiting || node.Native is not { } native || node.ThemeGeneration >= target.Generation) continue;
+            if (node.Unmounted || node.Exiting || node.MovedAway || node.Native is not { } native || node.ThemeGeneration >= target.Generation) continue;
             // WTh1: a native in a panel outside the live tree, whose themed values can give or take MAUI's wrapper, takes its
             // patch when it loads (MAUI's Windows wrapper setup throws there). Every other patch stays in this pass's frame.
             // The port's check first: off Windows it is a constant false, so the binding lookup isn't paid (PR #29 R5).
@@ -2510,7 +2538,8 @@ public sealed partial class ReactorRoot
         {
             if (!_themeAtLoad.TryGetValue(node, out var current) || !ReferenceEquals(current.Native, native)) return;
             _themeAtLoad.Remove(node);
-            if (node.Unmounted || node.Exiting || !ReferenceEquals(node.Native, native) || node.ThemeGeneration >= Theme.Read().Generation) return;
+            // MovedAway: another node mounts the native now (#30 MF1; the native is the same object, so identity alone can't tell).
+            if (node.Unmounted || node.Exiting || node.MovedAway || !ReferenceEquals(node.Native, native) || node.ThemeGeneration >= Theme.Read().Generation) return;
             EnterTransaction();
             try
             {

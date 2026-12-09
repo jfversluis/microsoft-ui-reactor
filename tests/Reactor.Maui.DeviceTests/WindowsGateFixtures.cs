@@ -91,6 +91,9 @@ public static partial class Fixtures
         return string.Join(",", clicks);
     }
 
+    private static string Focused(Window window) =>
+        NativeWindow(window).Content?.XamlRoot is { } root ? W.Input.FocusManager.GetFocusedElement(root)?.GetType().Name ?? "nothing" : "no root";
+
     // WMB6 and WMB7: a WinUI menu item captured while its page was current, invoked through UI Automation (the path an
     // assistive client takes, which WinUI keeps open for a retained item), runs nothing once its page is covered, its
     // window inactive or closed; the active owner's item, in the same state, runs its command once.
@@ -117,7 +120,7 @@ public static partial class Fixtures
         Equal("b Copy", await Invoked(c, WinMenuItem(c.Window, "Copy b"), clicks), "b pushed over a: b's item (positive control)");
         var bKey = await WinCtrl(c, 0x4A, clicks);
         Console.WriteLine($"#   b pushed over a: {bKey}");
-        Check(bKey.EndsWith("clicks [b Copy]", StringComparison.Ordinal), $"b's accelerator by SendInput fires once: {bKey}");
+        Check(bKey.EndsWith("clicks [b Copy]", StringComparison.Ordinal), $"b's accelerator by SendInput fires once: {bKey} (this window 0x{first:X}, focus on {Focused(c.Window)})");
 
         stack.PopToRoot();
         await c.WaitFor(() => c.TryFind<ILabel>(l => l.Text == "W17 b") is null, "page b to go");
@@ -147,7 +150,7 @@ public static partial class Fixtures
             var focused = NativeWindow(c.Window).Content?.XamlRoot is { } aRoot ? W.Input.FocusManager.GetFocusedElement(aRoot)?.GetType().Name ?? "nothing" : "no root";
             var aKey = await WinCtrl(c, 0x4B, clicks);
             Console.WriteLine($"#   the first window reactivated (focus on {focused}): {aKey}");
-            Check(aKey.EndsWith("clicks [a Copy]", StringComparison.Ordinal), $"a's accelerator by SendInput fires once: {aKey}");
+            Check(aKey.EndsWith("clicks [a Copy]", StringComparison.Ordinal), $"a's accelerator by SendInput fires once: {aKey} (this window 0x{first:X})");
 
             app.CloseWindow(second);
             await c.WaitFor(() => !app.Windows.Contains(second), "the second window to close", 10000);
