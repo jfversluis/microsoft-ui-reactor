@@ -1340,8 +1340,8 @@ runs the device suite on it in gate mode (`.github/workflows/maui-windows.yml`).
   `InputInjector`). A real touch screen's pinch, dragging by the title bar's drag region and dragging the window frame
   are PENDING-MANUAL. MAUI's Windows pan reports only a translation: Reactor reads the position and the velocity from
   the pan's own pointer (another touch or the mouse doesn't move it), and a pointer held still longer than 100 ms
-  before its release ends at velocity 0. One residual is open: `Interaction_Pan_Values [direct]` fails about one full
-  gate run in five, never alone. Reactor refuses input to a view MAUI reads
+  before its release ends at velocity 0 (the velocity is the pointer's own over its last 100 ms, or over a pause, the
+  move over the pause). Reactor refuses input to a view MAUI reads
   disabled (WinUI's text blocks and panels have no enabled state). With MAUI 11.0.0, `InputTransparent` on a view with
   a background doesn't let a click through to the view beneath (fixed in MAUI 11.0.10), as in plain MAUI.
 - **Carousels** fall back to MAUI's `Position` (see Carousels).

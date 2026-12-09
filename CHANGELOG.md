@@ -367,8 +367,7 @@ Conventions for contributors:
   keyboard order on `TabIndex`/`IsTabStop`, each restoring the previous value when removed; the title bar's back button
   asks `UseSystemBackButton`'s handlers; pointer, pan, pinch and drag and drop verified with injected mouse and touch
   input (`SendInput`, `InputInjector`), a pan's position and velocity read from its own pointer. A real touch screen's
-  pinch, the title bar's drag region and dragging the frame are PENDING-MANUAL, and one pan-velocity residual is open
-  (`Interaction_Pan_Values [direct]`, about one full gate run in five).
+  pinch, the title bar's drag region and dragging the frame are PENDING-MANUAL.
 
 ### Changed
 

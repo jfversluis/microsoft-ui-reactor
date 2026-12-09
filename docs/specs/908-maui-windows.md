@@ -7,8 +7,8 @@ a second window, and the menu bar on Windows. It stacks on 4e-2's gated head (`8
 
 **Status: revision 4, with 4g-1 (§0.5) and 4g-2 (§0.6, §5.6) as built.** 4g-1's and 4g-2's Windows default suites
 pass in gate mode on `windows-latest` (reports: `docs/reports/2026-12-08-phase-4g1-windows.md`,
-`docs/reports/2026-12-09-phase-4g2-desktop.md`), with one open 4g-2 residual (`Interaction_Pan_Values [direct]`,
-§5.6). WT2 was revised (§0.4) and confirmed before any 4g-2 code. Revision 3 changed only WT2's attribution (§0.3);
+`docs/reports/2026-12-09-phase-4g2-desktop.md`); 4g-2's `Interaction_Pan_Values [direct]` residual is explained
+(§5.6.1, T5). WT2 was revised (§0.4) and confirmed before any 4g-2 code. Revision 3 changed only WT2's attribution (§0.3);
 everything else is revision 2's. 4g-3 (the carousel's port) is next.
 
 **Revision 2 status, kept for the record.** Revision 0 was reviewed by two model families, who approved G-1 to
@@ -1100,9 +1100,11 @@ control shows it, a device fixture with its positive control. The rows after W46
   every retirement guard off the mutant is killed (`WT2_TheWindowsDestroying_DropsTheRecord_AndItsRepair`). The two
   further WT2 regressions §5.2 asked for (the original baseline across a replacement after Reactor's own subtraction;
   a delayed cleanup sharing the new owner's rect by value) are headless tests.
-- **Open: a residual in `Interaction_Pan_Values [direct]`.** One update of its 8 × 75 ms drag reads velocity 0 in
-  about one full gate-mode run in five; never in isolation (40 traced drags on a diagnostic branch, 320 updates) and
-  never `[controls]`. The fixture's check stands; the report has the runs and the next step.
+- **A residual in `Interaction_Pan_Values [direct]`, explained after the review (§5.6.1, T5).** One update of its
+  8 × 75 ms drag read velocity "0" (0.04, printed to one decimal) in about one full gate-mode run in five; never in
+  isolation. The pointer trace added for T5 caught it three times: each time one injected step arrived 430–525 ms late,
+  and the velocity over the stall is the pointer's true speed then (19 DIP in 434 ms, 0.044 DIP/ms), below the
+  fixture's band.
 - **Q-2 decided: DIPs** (W49). `ManualPosition` ships in DIPs.
 - **`windows-skips.tsv`:** every `deferred-4g-2` row is removed (the six `SystemBack_*`, `NavigationStack_TwoStacks`,
   the 13 `Interaction_*` and `Retained_DragClaims`); the fixtures run on Windows.
@@ -1138,9 +1140,14 @@ The review's product findings changed these rules' as-built behaviour; each has 
   in the pointer path, with headless oracles; (b) the manipulation handlers belong to MAUI's gesture manager, which
   sets the container's `ManipulationMode` and is disposed with the view's window, so Reactor would subscribe to a
   native it doesn't own, whose identity changes with a `WrapperView`, the coupling the pointer path already pays once;
-  (c) the residual's cause is unproven (it never reproduced in isolation), so the switch can't be shown to fix it, and
-  it needs a device spike on CI that didn't fit the review window. It stays the first candidate if the residual's trace
-  (T5) points at the pointer samples.
+  (c) T5's trace then showed the residual isn't the pointer path's: the injected drag stalls on the runner, and a
+  manipulation's velocity over the same stall would be as low. It stays an option for a later design, not a fix.
+- **T5: the residual's cause.** Gate runs `48413934207`, `48413954360` and `48415636501` failed `Interaction_Pan_Values
+  [direct]` with the new trace: one 75 ms `SendInput` step 434, 484 and 525 ms late; the speeds over those steps
+  (0.044, 0.039 and 0.034 DIP/ms) are below the band `[0.05, 1.0]`, and the one update below the band in each run
+  came right after the stall. The fixture now holds an update below the band to a stall's own displacement over its
+  time, from the window's samples (within 25 %), at most one such update per stall; without a stall the band stands
+  as before. Recorded as a CI input-timing artefact, not a product defect: the velocity is correct.
 
 ## 6. Follow-ups carried into 4g-1
 

@@ -118,6 +118,10 @@ batch table.
 
 ## Windows gate
 
+**Final code after the PR review: `206726fd`.** Gate runs `48423053333`, `48423073354` and `48423092520`, the pull
+request's `48423063511` and the push run `48423054097`: **369 passed, 58 skipped, 0 failed, five times**, gate mode
+(tables below). The history before it follows.
+
 **At `4a8a9e69`** (4g-2's final Windows code: finding 21, after it, compiles away on Windows) the dispatched gate runs `48293495563`, `48293511657` and `48293527014`, and the pull
 request's run `48293481231`, each pass in gate mode: **367 passed, 58 skipped (all inventoried), 0 failed, no crash or
 hang** (`mode: … gate True, filter ''`), the build job's Release build and headless tests on Windows green in each. The
@@ -144,21 +148,43 @@ passed 369 / 58 / 0 and the push run (`48354295512`) 367 / 58 / 0.
 |---|---|---|
 | `7f5b23bd` | gates `48364130199`, `48364151193`, `48364170539`; PR `48364146977`; push `48364130426` | 369 / 58 / 0 four times; `48364130199` 368 / 58 / 1 (`Interaction_Pan_Values [direct]`, one update at 0); `48364170539` 368 / 58 / 1 (`Transition_EnterExit [controls]`, "0 frames between start and rest": 4g-1's known stall row) |
 | `730ff9cc` | (superseded: the next commit came first) | — |
-| **`3791a3a6`** (final code) | gates **`48382976642`, `48382995629`, `48383016266`**; PR **`48382993157`** | **369 / 58 / 0, four times**, gate mode |
+| `3791a3a6` (before the review) | gates `48382976642`, `48382995629`, `48383016266`; PR `48382993157` | 369 / 58 / 0, four times, gate mode |
 | `3791a3a6` | push `48382974766` | 368 / 58 / 1: `Interaction_Pan_Values [direct]`, one update of eight at 0 |
+
+**After the PR review** (the review table below):
+
+| Commit | Runs | Result |
+|---|---|---|
+| `a857ceba` (review fixes + #30's `be6df88d`) | gates `48413913152`, `48413934207`, `48413954360` | `48413913152` 369 / 58 / 0; the other two 368 / 58 / 1, `Interaction_Pan_Values [direct]`, each with T5's trace showing an injected-drag stall (the residual's cause); `48413934207`'s build job also failed `PageTests.ABackGesture_IsReportedAndAccepted` once (an unawaited pop) |
+| `7b5b7d05` (a CS0219 fix for the other TFMs) | gates `48415615919`, `48415636501`, `48415659114`; PR `48415598852` | 369 / 58 / 0 three times; `48415636501` 368 / 58 / 1, `Interaction_Pan_Values [direct]`, a 525 ms stall in its trace |
+| **`206726fd`** (final code: the stall oracle, the pop wait) | gates **`48423053333`, `48423073354`, `48423092520`**; PR **`48423063511`**; push **`48423054097`** | **369 / 58 / 0, five times**, gate mode; the build job green in each (headless 2,510 and engine 92 on Windows) |
 
 **A residual, open:** `Interaction_Pan_Values [direct]` reads velocity 0 for one update of its 8 × 75 ms drag in about one
 full gate-mode run in five (`378db072`, `7f5b23bd`, `3791a3a6`), never `[controls]`. Finding 20's three mechanisms are
 fixed and each mutation-checked; the fourth isn't found. In isolation it doesn't happen: two filtered runs on a
 diagnostic branch (`diag/4g2-pan`: `48394814237`, `48394833095`) drove the drag 40 times with every sample traced, 320
-updates, none below 0.2 DIP/ms; and no move without movement was seen in any run (`WinIx.CountStillMoves`, 0 each time;
-its positive control is still owed). So it is a full-suite state or timing interaction on the hosted VM. The fixture's
+updates, none below 0.2 DIP/ms; and no move without movement was counted in any run (`WinIx.CountStillMoves`, 0 each
+time). **That zero is not a measurement:** the positive control added for T5 (two `SendInput` moves to the resting
+point) also reads 0 in every final gate run, so the instrument never showed it can count; nothing here rests on it. So it is a full-suite state or timing interaction on the hosted VM. The fixture's
 check is kept (not weakened); the next step is the trace seam (diagnostic branch) in a full gate run.
+
+**Explained after the review (T5).** With the pointer trace in the failure message, gate runs `48413934207`,
+`48413954360` (at `a857ceba`) and `48415636501` (at `7b5b7d05`) each failed it once, and each trace shows one injected
+75 ms step arriving 434, 484 and 525 ms late (`1589041.4 → 1589475.5`, `1756095.9 → 1756580.2`, `1670730.4 →
+1671255.1`). The velocity over the stall is the pointer's true speed then: 19 DIP in 434 ms is 0.044 DIP/ms, printed as
+"0" at one decimal, and below the fixture's band. The product's velocity is right; the oracle assumed the drag's
+nominal speed. The fixture now holds an update below the band to the stall's own displacement over its time (a
+differential oracle from the window's samples, within 25 %, at most one per stall); without a stall the band stands.
 
 Finding 20's fix was verified by its mechanism, not by green runs: run `48293481903` logs the pan's last positions going
 on to 300 (the view's edge is 240; before the fix they stopped at 281) with every velocity non-zero.
 
 ## Device suites (the four local devices)
+
+**Owed at the final code.** The review fixes change shared code (the pan's `PointerVelocity`, `DragSessions.OnDrop`,
+the focus-endpoint rule on Apple and Android, `TitleBar.Icon`, `WindowSpec`, `OpenWindow`), so the four local suites
+and the shipping gate must run again at `206726fd` or later; the machine's lock went to #30's merge agent for the
+night (the journal's resume steps). The results below are at `7f5b23bd`, before the review.
 
 Under `BENCH_EXCLUSIVE`, from a snapshot worktree. At `4a8a9e69` (4g-2's product code then; after it only docs, #30's
 `maui.yml`, and finding 21's Android-only change), and Android again at `7f9c14f5` with finding 21's fix:
@@ -222,6 +248,8 @@ styled Mount and Reverse rows included. **Both rows are the baseline's too**, me
 
 ## Shipping gate
 
+**Owed at the final code `206726fd`** (with the device suites; the journal's resume steps). Before the review:
+
 At `7f9c14f5` (the snapshot, packed fresh: `0.0.0-ship.20261209182318`), under `BENCH_EXCLUSIVE`, with
 `REACTOR_SHIP_PUBLISH=1` for the NativeAOT and trimmed legs: **all 9 legs exit 0 with `failures=0` and 0 IL warnings**:
 
@@ -249,7 +277,9 @@ At `7f9c14f5` (the snapshot, packed fresh: `0.0.0-ship.20261209182318`), under `
 | `4a8a9e69` | `48293481340` | ✅ | 354 / 70 / 1: `Animation_CellsReuse [direct]` (item 98 at 0.3); its rerun 354 / 70 / 1 (item 99) | 344 / 80 / 1: `CollectionView_RefsInItemComponents_FollowTheirCells [controls]` (the CI simulator recycled no cell, 4g-1's known row); its rerun **345 / 80 / 0** |
 | **`bb8b172c`** | `48321420819` | ✅ | **355 / 70 / 0**, interop leg 5 / 5 | 344 / 80 / 1: `Transition_EnterExit [controls]` (opacity NaN at 250 ms, 4g-1's known iOS CI row); its rerun **345 / 80 / 0** |
 | `7f5b23bd` (merged head) | `48364146912` | ✅ | **357 / 70 / 0**, interop 5 / 5 | **347 / 80 / 0** |
-| `3791a3a6` (final code) | `48382993236` | PENDING | | |
+| `3791a3a6` (before the review) | `48382993236` | ✅ | cancelled by a docs push | ✅ |
+| `b761a3ac`, `a857ceba`, `7b5b7d05` | `48403812831`, `48413909099`, `48415598889` | cancelled by the next push each time | | |
+| **`206726fd`** (final code) | `48423063512` was queued for the hosted macOS runners and is superseded by the run at this report's own commit (docs only): its id and result are in PR #32's body | | | |
 
 `Animation_CellsReuse [direct]` on the CI Mac: 2 failures in 3 full runs on this branch against none in #30's 7 (a
 tween's dimmed 0.3 on a cell rebound to item 98 or 99). 4g-2 changes no code that runs in it (a direct label in a
@@ -280,7 +310,7 @@ per fix, applied to the product line, the oracle class rebuilt and run).
 | T2 the Shell back fell back to a programmatic back | the button is required (34 of 34 gate runs clicked it); the modal and root cases keep the programmatic driver (no button exists there) | device `SystemBack_RealKeyInAShell` |
 | T3 TitleBar_Regions case 4 never saw B's rect present | positive control before B's removal | device `TitleBar_Regions_Windows` |
 | T4 device mutants listed in §7.1 but not run | the device mutants aren't run yet (owed, resume steps); the report now says what ran where; headless WM3 (equivalent), WM4 (killed) and WMB4 (killed with both guards off) added (Mutation checks) | headless mutants; device owed |
-| T5 the Pan_Values residual's cause unknown | the failure message carries the drag's window pointer samples (ms, DIPs, pointer id); a logged positive control for `CountStillMoves` | device `Interaction_Pan_Values` |
+| T5 the Pan_Values residual's cause unknown | the failure message carries the drag's window pointer samples (ms, DIPs, pointer id); a logged positive control for `CountStillMoves`, which reads 0 in every run (so its zeros are not evidence; the report no longer relies on them). The trace found the cause in three gate runs: an injected step 434–525 ms late, the velocity over it the pointer's true speed (0.034–0.044) below the band; an update below the band is now held to the stall's own speed | device `Interaction_Pan_Values` (runs `48413934207`, `48413954360`, `48415636501`) |
 | D1 Mac Catalyst and iPad window properties and multi-window claimed with Windows-only evidence | README, CHANGELOG and spec 902 rows 88–89: ✅ on Windows, 🟡 unverified on Mac Catalyst and iPad, `UIApplicationSupportsMultipleScenes` named | — |
 | D2 "moves are reported through `UseWindowSize`" | a size only; a move isn't reported (README, `WindowSpec` doc, spec 902) | — |
 | D3 `TitleBarElement`'s doc said removal restores the pre-bar regions | reworded to WT2's subtraction | — |
@@ -300,6 +330,7 @@ per fix, applied to the product line, the oracle class rebuilt and run).
 | L13 `UseSystemBackButton`'s doc said Windows was 4g-only | the title bar's back button named | — |
 | L14 spec 908's status line and premise 7 | updated; premise 7's manual rows are a checklist | — |
 | also: `Window_Spec_Windows` assumed scale 1 | expected pixels are DIPs × the window's scale | device `Window_Spec_Windows` |
+| also: `PageTests.ABackGesture_IsReportedAndAccepted` failed once in the Windows CI build job (`48413934207`), first seen | it read MAUI's stack before its unawaited `PopAsync` finished: the wait covers both; the assertions are unchanged (a pop that never happens still fails them) | headless |
 
 ## PENDING-MANUAL
 
