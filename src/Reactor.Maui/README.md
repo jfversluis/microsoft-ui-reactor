@@ -546,7 +546,8 @@ runs a later render's callback for B.
 
 ## The back key
 
-`UseSystemBackButton(onBack)` handles Android's back key: return `true` when you handled it.
+`UseSystemBackButton(onBack)` handles Android's back key and the back button in a Windows window's title bar: return
+`true` when you handled it.
 
 ```csharp
 public sealed class Editor : Component<Action>
@@ -574,11 +575,13 @@ public sealed class Editor : Component<Action>
 Only the page on screen is asked (not the pages below it, nor other tabs), along with components
 above every page: the deepest first. When no handler takes the back, it goes on to the
 `NavigationHost` or Shell (a guarded back), then to Android. `UseSystemBackButton(nav)` is WinUI's
-shape: the key goes back in `nav` whenever `nav.CanGoBack`, even if a guard refuses. It is Android
-only (Windows' back button comes later); iOS has no back key, and its back button and swipe go
-through the stack's guards. While a handler is registered, Android doesn't show its "back to home"
-preview animation at the root, because Reactor takes the key first; without one, a `Page` or `Tabs`
-root keeps it.
+shape: the key goes back in `nav` whenever `nav.CanGoBack`, even if a guard refuses. On Windows the
+handlers are asked when the title bar's back button is clicked, once per click, then the stack goes
+back as without them; MAUI shows that button only where a stack can go back, so a root page or a
+modal has none (spec 908). iOS has no back key, and its back button and swipe go through the
+stack's guards. While a handler is registered, Android doesn't show its "back to home" preview
+animation at the root, because Reactor takes the key first; without one, a `Page` or `Tabs` root
+keeps it.
 
 ## Window lifecycle
 
@@ -615,6 +618,44 @@ NavigationStack([Page("Notes", list)]) with
 ```
 
 It isn't applied on Mac Catalyst, where MAUI can't dismiss a sheet; modals stay full screen there.
+
+## Window properties, more windows and the title bar
+
+WinUI's shapes (spec 908 §5):
+
+```csharp
+// The app's first window, from CreateWindow, then its properties:
+var window = new ReactorWindow(Component<App>(), activationState);
+window.Update(new WindowSpec { Title = "Notes", Width = 900, Height = 640, MinWidth = 480, MinHeight = 360 });
+
+// Another window, with its own tree:
+var inspector = ReactorApp.OpenWindow(new WindowSpec { Title = "Inspector", Width = 420, Height = 600 }, () => new Inspector());
+inspector.Close();
+
+// A title bar, anywhere in a window's tree:
+VStack(
+    TitleBar("Notes").Subtitle(file.Name).Icon("app.png")
+        .Content(SearchBar(query, setQuery))
+        .RightHeader(Button("Share", share)),
+    editor);
+```
+
+- **`WindowSpec`**: `Title`, `Width` and `Height` (the window's outer size), `MinWidth`, `MinHeight`, `MaxWidth`,
+  `MaxHeight` and `ManualPosition`, all in device-independent units, on Windows above 100% scaling too. `null` means
+  not declared: MAUI's default comes back (a removed minimum frees the window). `Update` writes only what changed; the
+  user's resize and move are reported (`UseWindowSize`) and never undone. Mac Catalyst honours the size, minimum and
+  maximum, not the position; iOS and Android ignore them.
+- **More windows**: `ReactorApp.OpenWindow(spec, () => component)` or `(spec, ctx => element)` opens a window with its
+  own tree, `ReactorApp.Windows` lists the open ones, `Close()` unmounts its tree (every effect cleaned up once) and
+  `Activate()` brings it to the front. Windows, Mac Catalyst and an iPad with multiple windows; elsewhere `OpenWindow`
+  throws `PlatformNotSupportedException`.
+- **`TitleBar(...)`** renders nothing in place: its bar becomes its window's `Window.TitleBar`, which MAUI shows on
+  Windows, and follows its page to another window. `Content`, `LeftHeader` and `RightHeader` are Reactor subtrees, and
+  their buttons stay clickable in the caption. One per window: a second waits, with one diagnostic, and shows when the
+  first goes. Removing it clears the window's slot (only if it still holds it) and takes out the caption's clickable
+  regions Reactor's bar caused, leaving every other region; MAUI's install drops regions set before it, and they aren't
+  brought back. WinUI's back button, pane toggle, height option, drag-region refresh and theme aren't on it: MAUI's
+  `TitleBar` has none of them.
 
 ## Hosting
 

@@ -63,9 +63,15 @@ internal static class WinIx
         // MAUI's gestures live on the container when there is one (a background wraps a label): its drag events are there.
         var native = (view.Handler as IViewHandler)?.ContainerView as Microsoft.UI.Xaml.UIElement
             ?? view.Handler?.PlatformView as Microsoft.UI.Xaml.UIElement ?? throw new CheckFailedException($"{name} has no WinUI element");
-        var over = false;
-        var enter = new Microsoft.UI.Xaml.DragEventHandler((_, e) => { over = false; log.Add($"{name} native enter"); });
-        var overHandler = new Microsoft.UI.Xaml.DragEventHandler((_, e) => { if (!over) log.Add($"{name} native over {e.AcceptedOperation}"); over = true; });
+        string? lastOver = null;
+        var enter = new Microsoft.UI.Xaml.DragEventHandler((_, e) => { lastOver = null; log.Add($"{name} native enter"); });
+        // Each change of the accepted operation (not every over): what the target answered as the drag moved.
+        var overHandler = new Microsoft.UI.Xaml.DragEventHandler((_, e) =>
+        {
+            var now = e.AcceptedOperation.ToString();
+            if (now != lastOver) log.Add($"{name} native over {now}");
+            lastOver = now;
+        });
         var leave = new Microsoft.UI.Xaml.DragEventHandler((_, e) => log.Add($"{name} native leave"));
         var drop = new Microsoft.UI.Xaml.DragEventHandler((_, e) => log.Add($"{name} native drop {e.AcceptedOperation}"));
         void Completed(Microsoft.UI.Xaml.UIElement sender, Microsoft.UI.Xaml.DropCompletedEventArgs e) => log.Add($"{name} native completed {e.DropResult}");

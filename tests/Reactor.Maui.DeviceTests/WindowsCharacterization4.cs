@@ -24,12 +24,14 @@ public static partial class Fixtures
         new("Characterize_Win_W47_MenuBarHosts", WinMenuBarHosts, 120, OnDemand: true),
         new("Characterize_Win_W48_InteractionInput", WinInteractionInput, 240, OnDemand: true),
         new("Characterize_Win_W49_PositionUnits", WinPositionUnits, 120, OnDemand: true),
+        new("Characterize_Win_W50_TargetRemovedMidDrag", WinTargetRemovedMidDrag, 120, OnDemand: true),
     ];
 
 #if !WINDOWS
     private static Task WinMenuBarHosts(FixtureContext c) => WinOnly();
     private static Task WinInteractionInput(FixtureContext c) => WinOnly();
     private static Task WinPositionUnits(FixtureContext c) => WinOnly();
+    private static Task WinTargetRemovedMidDrag(FixtureContext c) => WinOnly();
 #else
     private static ContentPage MenuPage(string title)
     {
@@ -174,6 +176,62 @@ public static partial class Fixtures
         c.Window.Height = height;
         await c.Settle(300);
         Check(scale > 0, "the rasterization scale is read (positive control)");
+    }
+
+    // ── W50: a drop target removed mid-drag, then a drop on another (plain MAUI; Negotiation's last case) ─────
+
+    private static async Task WinTargetRemovedMidDrag(FixtureContext c)
+    {
+        async Task<string> Run(bool remove)
+        {
+            var events = new List<string>();
+            var native = new List<string>();
+            var stack = new VerticalStackLayout { Spacing = 12, Padding = 20 };
+            CLabel Box(string text, Color color, double height) => new() { Text = text, WidthRequest = 200, HeightRequest = height, BackgroundColor = color };
+            var source = Box("drag me", MColors.LightBlue, 60);
+            var drag = new DragGestureRecognizer();
+            drag.DropCompleted += (_, _) => events.Add("source completed");
+            source.GestureRecognizers.Add(drag);
+            var gone = Box("removed mid-session", MColors.Yellow, 80);
+            var goneDrop = new DropGestureRecognizer();
+            var removed = false;
+            goneDrop.DragOver += (_, _) =>
+            {
+                events.Add("gone over");
+                if (!remove || removed) return;
+                removed = true;
+                c.Window.Dispatcher.Dispatch(() =>
+                {
+                    var at = stack.IndexOf(gone);
+                    stack.RemoveAt(at);
+                    stack.Insert(at, Box("(removed)", MColors.Transparent, 80));
+                    events.Add("gone removed");
+                });
+            };
+            gone.GestureRecognizers.Add(goneDrop);
+            var final = Box("final", MColors.LightGreen, 80);
+            var finalDrop = new DropGestureRecognizer();
+            var overs = 0;
+            finalDrop.DragOver += (_, e) => { if (overs++ == 0) events.Add($"final over {e.AcceptedOperation}"); };
+            finalDrop.Drop += (_, _) => events.Add("final drop");
+            final.GestureRecognizers.Add(finalDrop);
+            foreach (var view in new View[] { source, Box("spacer", MColors.Transparent, 80), gone, final }) stack.Add(view);
+            c.ShowNative(stack);
+            await c.WaitFor(() => final.Handler?.PlatformView is W.FrameworkElement { IsLoaded: true }, "the plain labels");
+            await c.Settle(500);
+            using (WinIx.WatchDrag(final, "final", native))
+            {
+                await WinIx.DragAndDrop(source, DesktopPlatform.Frame(source).Center, DesktopPlatform.Frame(final).Center);
+                await IxUntil(() => events.Contains("source completed"), 8000);
+                await c.Settle(500);
+            }
+            return $"[{string.Join(", ", events)}]; WinUI's [{string.Join(", ", native)}]";
+        }
+        var control = await Run(remove: false);
+        WNote("W50.1", $"plain MAUI, no target removed (positive control): {control}");
+        var removedRun = await Run(remove: true);
+        WNote("W50.2", $"plain MAUI, the target under the drag removed mid-session, then a drop on the next: {removedRun}");
+        Check(control.Contains("final drop", StringComparison.Ordinal), "without the removal the final target takes the drop (positive control)");
     }
 #endif
 }
