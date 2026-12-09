@@ -137,7 +137,8 @@ public static partial class Fixtures
     }
 
     private static async Task<(ReactorCarouselView View, CarouselState State)> ShowCarouselApp(
-        FixtureContext c, ElementHandlerRegistry registry, bool accept = true, int position = 0, string[]? items = null, bool loop = false, Thickness? peek = null, double spacing = 0)
+        FixtureContext c, ElementHandlerRegistry registry, bool accept = true, int position = 0, string[]? items = null, bool loop = false, Thickness? peek = null, double spacing = 0,
+        bool settle = true)
     {
         // Spec 908: these rows read the carousel's platform port, which Windows gets in 4g-3; its fallback is
         // CarouselView_Fallback_NoPort's.
@@ -146,7 +147,9 @@ public static partial class Fixtures
         c.Show(Component<CarouselApp, CarouselProps>(new(state, items ?? Pages, position, loop, peek, spacing)), registry);
         var view = (ReactorCarouselView)await Loaded<IView>(c, "carousel");
         await c.WaitFor(() => view.Controller.Port?.Sample() is not null, "the carousel's cells to be laid out", 10000);
-        await CarouselSettled(c, view);
+        // Where MAUI defers its initial position (iOS, Mac Catalyst), a command is the fixture's only after that work ran.
+        var drained = await CarouselPlatform.DrainInitialPosition(view);
+        if (settle || drained is null) await CarouselSettled(c, view);
         return (view, state);
     }
 
@@ -491,7 +494,9 @@ public static partial class Fixtures
     {
         foreach (var accept in new[] { true, false })
         {
-            var (view, state) = await ShowCarouselApp(c, registry, accept);
+            // As early as a command can be the app's: on iOS and Mac Catalyst right after MAUI's initial-position scrolls
+            // (CarouselPlatform.DrainInitialPosition), while Reactor's post-mount poll may still run.
+            var (view, state) = await ShowCarouselApp(c, registry, accept, settle: false);
             state.Ref.Current!.ScrollTo(3, position: ScrollToPosition.Center, animate: true);
             await CarouselSettled(c, view);
             Note($"ref ScrollTo(3), {(accept ? "accepted" : "refused")}: reports [{string.Join(",", state.Reports)}], shown {ShownKey(view)}");
