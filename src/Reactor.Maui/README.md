@@ -756,9 +756,13 @@ return VStack(
 ```
 
 A Snackbar outlives its anchor: if the anchor unmounts while it shows, it stays (no longer beside it on iOS and Mac
-Catalyst) until its duration ends or you call `Dismiss()`, so dismiss it when its anchor goes. On Windows the toolkit's
-Toast and Snackbar are opt-in: `UseMauiCommunityToolkit(o => o.SetShouldEnableSnackbarOnWindows(true))`, plus the
-toolkit's `Package.appxmanifest` setup for a packaged app; without the opt-in `Make` and `Show` throw.
+Catalyst) until its duration ends or you call `Dismiss()`, so dismiss it when its anchor goes.
+
+On Windows the toolkit's Toast and Snackbar are Windows App SDK app notifications and opt-in:
+`UseMauiCommunityToolkit(o => o.SetShouldEnableSnackbarOnWindows(true))`, plus the toolkit's `Package.appxmanifest`
+setup for a packaged app; without the opt-in `Make` and `Show` throw. In an unpackaged app (Reactor's Windows test app)
+`Show` still throws inside the toolkit (an `ArgumentNullException` from its notification listing), whether or not the app
+registers for app notifications, so they are unverified there (spec 907 §4.7).
 
 ### BlazorWebView
 

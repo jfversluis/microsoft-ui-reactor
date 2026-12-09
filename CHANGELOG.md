@@ -216,7 +216,8 @@ Conventions for contributors:
   callback to the item that owns the view (a message raised before a recycled cell's rebind reaches neither item) and
   `.Ref(ElementRef<HybridWebView>)` for its methods. A hot-reload edit now migrates state whose value is of an edited
   type to the type's new shape before the re-render (spec 049 §6, WinUI's rule). CommunityToolkit's Toast and Snackbar
-  need no API; on Windows the toolkit makes them opt-in (`SetShouldEnableSnackbarOnWindows`). BlazorWebView goes
+  need no API; on Windows the toolkit makes them opt-in (`SetShouldEnableSnackbarOnWindows`) and they fail inside the
+  toolkit in an unpackaged app (spec 907 §4.7). BlazorWebView goes
   through `XamlHost` (documented).
 
 - **Services in the shared core: new public API in `Microsoft.UI.Reactor.Core`, which WinUI ships (spec 907 SV7).**
