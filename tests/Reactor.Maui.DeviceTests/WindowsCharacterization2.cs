@@ -177,13 +177,8 @@ public static partial class Fixtures
     {
         clicks.Clear();
         var (sent, error) = WinNative.Send(WinNative.Key(0x11, false), WinNative.Key(vk, false), WinNative.Key(vk, true), WinNative.Key(0x11, true));
-        // The accelerator's command, waited for up to 2 s (a loaded runner once took longer than a fixed 400 ms after a
-        // window's reactivation), then 400 ms more, so a second invocation would still be counted ("fires once").
-        var clock = System.Diagnostics.Stopwatch.StartNew();
-        while (clicks.Count == 0 && clock.ElapsedMilliseconds < 2000) await Task.Delay(16);
-        var firstAt = clock.ElapsedMilliseconds;
         await c.Settle(400);
-        return $"SendInput Ctrl+{(char)vk}: inserted {sent} of 4 (error {error}); after {(clicks.Count == 0 ? "2000+" : firstAt.ToString())} ms; clicks [{string.Join(",", clicks)}]";
+        return $"SendInput Ctrl+{(char)vk}: inserted {sent} of 4 (error {error}); clicks [{string.Join(",", clicks)}]";
     }
 
     private static async Task WinMenuBarRetained(FixtureContext c)
