@@ -122,8 +122,10 @@ if ($LaunchOnly) {
 
 New-Item -ItemType Directory -Force $out | Out-Null
 if (-not $NoBuild) {
-    $interopArgs = if ($Interop) { @('-p:ReactorInterop=true') } else { @() }
-    & dotnet build (Join-Path $here 'Reactor.Maui.DeviceTests.csproj') -f $tfm -c $Configuration -nologo -v:m @interopArgs
+    # An array (a one-element if-expression would unroll to a string, which a splat spreads by character).
+    [string[]]$interopArgs = @()
+    if ($Interop) { $interopArgs += '-p:ReactorInterop=true' }
+    & dotnet build (Join-Path $here 'Reactor.Maui.DeviceTests.csproj') -f $tfm -c $Configuration -nologo -v:m $interopArgs
     if ($LASTEXITCODE -ne 0) { throw "The build failed ($LASTEXITCODE)." }
 }
 $app = Find-App
