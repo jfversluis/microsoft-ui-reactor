@@ -151,6 +151,12 @@ after W26 are the characterizations the implementation needed (`WindowsCharacter
 - **Deferred to 4g-2** (inventoried): `SystemBack_*` (the title bar's back), `Interaction_*` (WI3), the 4e-2 desktop
   fixtures with Windows ports in §5.5.
 
+### 0.6 4g-2 as built
+
+4g-2 is implemented on branch `maui/phase-04g2-desktop` (PR #32 on #30): §5.6 records it, with its deviations (WT1's
+waiting bar, WMB1b's host set from W47, Windows' back through the pages, WI3's product fixes), the characterizations
+W47–W51, Q-2 decided (DIPs, W49) and the open `InputTransparent` question under MAUI 11.0.0.
+
 ## 1. The phase
 
 ### 1.1 Scope

@@ -104,7 +104,25 @@ different fixture, run filtered on `windows-latest`): **every targeted fixture f
 
 ## Windows gate
 
-PENDING: filled with the final gate runs.
+**At the final code `4a8a9e69`** the dispatched gate runs `48293495563`, `48293511657` and `48293527014`, and the pull
+request's run `48293481231`, each pass in gate mode: **367 passed, 58 skipped (all inventoried), 0 failed, no crash or
+hang** (`mode: … gate True, filter ''`), the build job's Release build and headless tests on Windows green in each. The
+default suite grew from 4g-1's 389 fixtures to 425; the 58 skips are the not-applicable rows and 4g-3's carousel rows:
+**no `deferred-4g-2` row is left** (4g-1 left 21: the six `SystemBack_*`, `NavigationStack_TwoStacks`, 13
+`Interaction_*` and `Retained_DragClaims`).
+
+The runs before it, each read:
+
+| Commit | Runs | Result |
+|---|---|---|
+| `a84279de` | `48265354934` | 367 / 58 / 0 |
+| `691b993a` | `48274556792`, `48274572217`, `48274592076` | 367 / 58 / 0, three times |
+| `dc0549d9` (#30's head merged) | `48274854504`, `48274872284`, `48274890374` | one run 365 / 58 / 2: `Interaction_Pan_Values [direct]` (finding 20) and `Shell_FlyoutBehaviors_DeclaredOpen [direct]` (the pane at x −320 500 ms after the wait saw it shown, under Locked → Flyout: the Shell flyout's presentation, untouched by 4g-2, not seen in the other 13 gate-mode runs); the other two 367 / 58 / 0 |
+| `ebeb41a8` | PR run `48275558765` | 367 / 58 / 0 |
+| `378db072` | `48285444366`, `48285461222`, `48285476767` | two 367 / 58 / 0; one 366 / 58 / 1: `Interaction_Pan_Values [direct]`, the pointer outside the view (finding 20's second cause) |
+
+Finding 20's fix was verified by its mechanism, not by green runs: run `48293481903` logs the pan's last positions going
+on to 300 (the view's edge is 240; before the fix they stopped at 281) with every velocity non-zero.
 
 ## Device suites (the four local devices)
 
@@ -112,7 +130,38 @@ PENDING: filled with the final runs.
 
 ## Performance
 
-PENDING: filled with the paired benchmark.
+**Windows paired benchmark** (spec 908 §7.3, run `48262524941`: `paired.py`, 9 rotated quadruplets after 2 warm-ups on
+one `windows-latest` runner; baseline #30's product `4d628be7`, candidate `9ccba985`, one harness): **the gate passes.**
+Every metric within tolerance, baseline against baseline within tolerance everywhere, and the injected candidate failed
+adequately on every metric the injection reaches. The product changed after `9ccba985` only in Windows' pan (finding
+20: the pointer tracker and the pan's follow, both behind `TracksPanPointer`), which no benchmark leg runs.
+
+| scenario | controls render / alloc | direct render / alloc | T (render) |
+|---|---|---|---|
+| Mount (1,000 rows) | −0.2% / +0.0% | −0.4% / −0.0% | 5.7%, 4.1% |
+| UpdateAll | +0.2% / +0.0% | +0.7% / +0.0% | 3.0%, 3.0% |
+| UpdateOne | +0.5% / +0.0% | −0.5% / +0.0% | 9.3%, 3.8% |
+| Reverse | +0.0% / +0.0% | −1.2% / +0.0% | 3.0%, 3.0% |
+
+Layout moved by −6.8% to +0.7% (UpdateOne direct's −6.8% is faster). Unproven power, listed and not counted: every
+layout metric and UpdateOne's render and allocations (the per-projection injection can't lift them).
+
+**PF6, the desktop legs, pass** (the same run, two runs under rule 1):
+
+- **The title-bar portal:** an equal render's native writes **0** (gated exactly), a changed title's 1 (the positive
+  control), in both runs.
+- **A second window's open-to-first-render** (reported): 46.0 and 45.5 ms over 3 opens each.
+- **The menu-bar replacement:** Reactor 0.97 / 0.96 ms and 816,096 B against the hand-built MAUI comparator's 0.83 /
+  0.84 ms and 737,192 B, within the bounds (1.54 / 1.55 ms, 921,490 B); an equal render allocates 40 B, the floor.
+- **The keyboard order on Windows' endpoints** (reported): 200 native writes per reversal of 200 entries (WK1 writes
+  each endpoint; Windows has no page order to own).
+
+**The animation and look budgets** miss the same two rows on Windows that 4g-1 recorded as pre-existing on the hosted
+VM (the 4g-1 report, decided: no Windows allowances, phase 9's perf audit): the direct registry's unanimated cell rebind
+(+1.3 and +2.7 points over its 3% tolerance) and the look leg's controls/UpdateAll render (+15.2% and +14.8% against
+10%; 4g-1's baseline measured +20.4% and +19.1%). Everything else passes, the per-tick, fling, retirement, theme-switch,
+styled Mount and Reverse rows included. PENDING: the attribution runs (`48308123840`, the anim leg on both arms
+interleaved on one runner; `48308138763`, the look leg on the baseline product).
 
 ## Shipping gate
 
