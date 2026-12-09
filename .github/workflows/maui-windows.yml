@@ -31,7 +31,9 @@ on:
     # branch runs both the default suite and the characterization (the matrix below).
     # TEMPORARY (the 4f-1 + 4g-1 merge line, PR "MAUI: merge 4f-1 (interop) and 4g-1 (Windows) lines"): remove
     # 'maui/phase-04fg*' before merging into main. Its pushes run the default suite only.
-    branches: [main, 'maui/phase-04g*', 'maui/phase-04fg*']
+    # TEMPORARY (4f-2, PR "MAUI phase 4f-2: behaviors, HybridWebView, Toast/Snackbar, alerts, hot-reload gap"): remove
+    # 'maui/phase-04f2*' before merging into main. Its pushes run the default suite only.
+    branches: [main, 'maui/phase-04g*', 'maui/phase-04fg*', 'maui/phase-04f2*']
     paths: *maui-windows-paths
   workflow_dispatch:
     inputs:
@@ -81,6 +83,11 @@ on:
         default: false
       docs:
         description: "Only regenerate docs/guide on Windows (DocPipeline compile) and upload the diff as a patch (spec 908 §6.1)"
+        type: boolean
+        required: false
+        default: false
+      interop:
+        description: "Build the device app with ReactorInterop=true (spec 907's third-party libraries) for the selected fixtures"
         type: boolean
         required: false
         default: false
@@ -395,9 +402,10 @@ jobs:
 
       - name: Run device tests
         shell: pwsh
-        run: tests/Reactor.Maui.DeviceTests/run.ps1 -Filter "$env:FILTER" -TimeoutSeconds ([int]$env:TIMEOUT) -Gate:($env:GATE -eq 'true')
+        run: tests/Reactor.Maui.DeviceTests/run.ps1 -Filter "$env:FILTER" -TimeoutSeconds ([int]$env:TIMEOUT) -Gate:($env:GATE -eq 'true') -Interop:($env:INTEROP -eq 'true')
         env:
           FILTER: ${{ steps.mode.outputs.filter }}
+          INTEROP: ${{ inputs.interop && 'true' || 'false' }}
           TIMEOUT: ${{ inputs.timeout || '4800' }}
           GATE: ${{ steps.mode.outputs.gate != 'false' && 'true' || 'false' }}
           REACTOR_APP_LOCALE: ${{ inputs.app_locale || '' }}
