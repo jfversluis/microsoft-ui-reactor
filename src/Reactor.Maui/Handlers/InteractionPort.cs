@@ -1371,22 +1371,28 @@ internal static class KeyWindow
 
 /// <summary>
 /// A pointer's velocity from its recent samples (spec 908 WI3, Windows' pan): the displacement over the samples of the last
-/// <see cref="Window"/> milliseconds divided by their time span, in DIP per millisecond (spec 906 PN5's unit). A sample
-/// older than the window is dropped, so a pointer that stopped reads 0.
+/// <see cref="Window"/> milliseconds divided by their time span, in DIP per millisecond (spec 906 PN5's unit). Older
+/// samples are dropped, but the two newest always count: after a pause the velocity is the move over the pause, and a
+/// pointer that didn't move reads 0. Samples at one timestamp (WinUI raising one move to two listeners) are one sample.
 /// </summary>
 internal sealed class PointerVelocity
 {
     /// <summary>How far back the estimate looks, in milliseconds (Android's tracker uses about 100 ms).</summary>
     internal const double Window = 100;
 
-    private readonly Queue<(double Time, Point At)> _samples = new();
+    private readonly List<(double Time, Point At)> _samples = [];
 
     public void Clear() => _samples.Clear();
 
     public void Add(double timeMs, Point at)
     {
-        _samples.Enqueue((timeMs, at));
-        while (_samples.Count > 2 && timeMs - _samples.Peek().Time > Window) _samples.Dequeue();
+        // A second sample at the newest one's time replaces it: two samples at one time would leave a zero span (the
+        // device's Interaction_Pan_Values read 0 for one update after a stall dropped the older samples).
+        if (_samples.Count > 0 && _samples[^1].Time == timeMs) _samples[^1] = (timeMs, at);
+        else _samples.Add((timeMs, at));
+        var drop = 0;
+        while (_samples.Count - drop > 2 && timeMs - _samples[drop].Time > Window) drop++;
+        if (drop > 0) _samples.RemoveRange(0, drop);
     }
 
     public Point Velocity
@@ -1394,11 +1400,9 @@ internal sealed class PointerVelocity
         get
         {
             if (_samples.Count < 2) return default;
-            var first = _samples.Peek();
-            var last = default((double Time, Point At));
-            foreach (var sample in _samples) last = sample;
+            var (first, last) = (_samples[0], _samples[^1]);
             var span = last.Time - first.Time;
-            if (span <= 0 || span > Window * 2) return default;
+            if (span <= 0) return default;
             return new Point((last.At.X - first.At.X) / span, (last.At.Y - first.At.Y) / span);
         }
     }

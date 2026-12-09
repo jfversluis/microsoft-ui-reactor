@@ -708,6 +708,23 @@ public sealed class InteractionTests : IDisposable
     }
 
     [Fact]
+    public void PointerVelocity_ASampleRepeatedAtOneTime_IsOneSample_AndAfterAPauseTheMoveCountsOverThePause()
+    {
+        // The device's Interaction_Pan_Values read 0 once: WinUI raised one move to two listeners (one timestamp), and a
+        // pause past the window had dropped every older sample, leaving two samples at one time.
+        var tracker = new PointerVelocity();
+        tracker.Add(1000, new Point(0, 0));
+        tracker.Add(1000, new Point(0, 0));
+        tracker.Add(1250, new Point(19, 0)); // a stall: 250 ms to the next move
+        tracker.Add(1250, new Point(19, 0)); // the same move, a second listener
+        Assert.Equal(19 / 250.0, tracker.Velocity.X, 6);
+        // Steady moves after it: the window's samples again.
+        tracker.Add(1325, new Point(38, 0));
+        tracker.Add(1400, new Point(57, 0));
+        Assert.Equal(19 / 75.0, tracker.Velocity.X, 6);
+    }
+
+    [Fact]
     public void APanEnd_CarriesTheLastTranslation_AndNoEndIsRaisedWithoutBegan_AndTheStateResets()
     {
         var seen = new List<string>();
