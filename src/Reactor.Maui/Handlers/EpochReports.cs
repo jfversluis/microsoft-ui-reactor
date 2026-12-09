@@ -7,6 +7,8 @@ namespace Microsoft.UI.Reactor.Maui.Handlers;
 /// report is posted with the view's ownership epoch taken when the platform raised it, and delivered only if the epoch
 /// hasn't moved, to the element that owner declares then. A rebind (a recycled cell showing another item), a native
 /// replacement, a move, an exit or an unmount in between drops it: delivered to neither the old item nor the new one.
+/// The epoch is read on the thread that raises the event: Android raises HybridWebView's raw messages off the UI thread,
+/// so there it is the owner current when the report is posted (best effort; 4f-3 should take it on the dispatcher).
 /// </summary>
 internal static class EpochReports
 {

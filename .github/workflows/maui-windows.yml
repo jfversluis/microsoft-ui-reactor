@@ -412,10 +412,11 @@ jobs:
 
       - name: Interop leg (spec 907 §4.5, a ReactorInterop=true build)
         # 4f-2's fixtures over CommunityToolkit.Maui, which only an interop build references (as Apple CI's Mac interop leg).
-        # Alerts_Toolkit_* aren't here: the toolkit's Toast and Snackbar throw in an unpackaged Windows app (spec 907 §4.7).
+        # Alerts_Toolkit_* skip here, inventoried: the toolkit's Toast and Snackbar throw in an unpackaged Windows app (spec
+        # 907 §4.7, §9).
         if: ${{ !cancelled() && steps.mode.outputs.filter == '' && matrix.suite != 'characterization' }}
         shell: pwsh
-        run: tests/Reactor.Maui.DeviceTests/run.ps1 -Filter 'Behaviors_Toolkit' -TimeoutSeconds 1800 -Gate:($env:GATE -eq 'true') -Interop -ReportName windows-interop
+        run: tests/Reactor.Maui.DeviceTests/run.ps1 -Filter 'Behaviors_Toolkit|Alerts_Toolkit' -TimeoutSeconds 1800 -Gate:($env:GATE -eq 'true') -Interop -ReportName windows-interop
         env:
           GATE: ${{ steps.mode.outputs.gate != 'false' && 'true' || 'false' }}
 

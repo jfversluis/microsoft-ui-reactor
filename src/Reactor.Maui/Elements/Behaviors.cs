@@ -40,8 +40,8 @@ internal sealed class BehaviorDeclaration<TBehavior>(Func<TBehavior> create, Act
 
     public override void Update(MauiBehavior behavior) => _update?.Invoke((TBehavior)behavior);
 
-    // Delegates compare by target and method (spec 907 N1), so a declaration built from the same closures is equal and an
-    // equal render writes nothing.
+    // Delegates compare by target and method (spec 907 §2.2.1, N1's equal re-render), so a declaration built from the same
+    // closures is equal. Equality only decides whether the element changed; an update runs on every render that reaches it.
     public override bool Equals(BehaviorDeclaration? other) =>
         other is BehaviorDeclaration<TBehavior> o && Key == o.Key && Equals(_create, o._create) && Equals(_update, o._update);
 
@@ -86,7 +86,7 @@ public static partial class ViewElementExtensions
 {
     /// <summary>
     /// Attaches a MAUI behavior to the element's view (spec 907 §4.1): <paramref name="create"/> runs once per native view
-    /// (BH1), <paramref name="update"/> at mount and whenever the element differs (BH5). The behavior is detached when the
+    /// (BH1), <paramref name="update"/> at mount and on every render that reaches the element, in place (BH5, XH4's rule). The behavior is detached when the
     /// view leaves Reactor, before its release (BH3), and behaviors the app added itself are never touched (BH2). Without a
     /// <paramref name="key"/>, a behavior's identity is its type and its place among the element's unkeyed behaviors of that
     /// type, so key behaviors whose position changes. Makes the element a Controls view (BH6).
@@ -100,7 +100,7 @@ public static partial class ViewElementExtensions
 
     /// <summary>
     /// Attaches a MAUI behavior to the page (spec 907 §4.1; a page behavior such as the toolkit's <c>StatusBarBehavior</c>),
-    /// with the rules of the view form: created once per page, updated whenever the element differs, detached at unmount.
+    /// with the rules of the view form: created once per page, updated at mount and on every render that reaches the element, detached at unmount.
     /// </summary>
     public static PageElement Behavior<TBehavior>(this PageElement page, Func<TBehavior> create, Action<TBehavior>? update = null, string? key = null)
         where TBehavior : MauiBehavior

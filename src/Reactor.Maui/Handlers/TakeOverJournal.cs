@@ -185,6 +185,9 @@ internal sealed class TakeOverJournal
         try
         {
             ReactorBehaviors.Restore(_view, _behaviors);
+            // PR #31 M5: an instance both declarations share (one identity) was updated with the takeover's values; the
+            // owner's declaration writes its own again.
+            if ((_owner.Applied as ViewElement)?.Modifiers?.Behaviors is { } owned) ReactorBehaviors.Reconcile(_view, owned, update: true);
         }
         catch (Exception ex)
         {

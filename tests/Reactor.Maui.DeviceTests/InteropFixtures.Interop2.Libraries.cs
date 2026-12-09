@@ -215,8 +215,16 @@ public static partial class Fixtures
     /// TS1: <c>Toast.Make(…).Show()</c> from a Reactor effect needs no API: it completes without error, and on Apple its
     /// overlay shows (the platform's reader; Android's is a system toast outside the app's views, T1).
     /// </summary>
+    // Spec 907 §4.7: measured, CommunityToolkit's Toast and Snackbar throw inside the toolkit in an unpackaged Windows app
+    // (this one), so on Windows these fixtures skip, inventoried in windows-skips.tsv (the orchestrator's decision).
+    private const string ToolkitAlertsWindows = "CommunityToolkit defect on unpackaged Windows, pending upstream (spec 907 §9)";
+
     private static async Task AtToast(FixtureContext c)
     {
+#if WINDOWS
+        await Task.CompletedTask;
+        throw new SkipException(ToolkitAlertsWindows);
+#else
         ToastFromEffect.Failure = null;
         ToastFromEffect.Shown = false;
         c.Show(Component<ToastFromEffect>());
@@ -228,6 +236,7 @@ public static partial class Fixtures
         Check(overlays.Contains("AlertView", StringComparison.Ordinal), $"the toast's overlay shows: [{overlays}]");
 #endif
         await c.Settle(2500);
+#endif
     }
 
     /// <summary>
@@ -237,6 +246,10 @@ public static partial class Fixtures
     /// </summary>
     private static async Task AtSnackbar(FixtureContext c, string variant)
     {
+#if WINDOWS
+        await Task.CompletedTask;
+        throw new SkipException(ToolkitAlertsWindows);
+#else
         var events = new List<string>();
         void Shown(object? s, EventArgs e) { lock (events) events.Add("Shown"); }
         void Dismissed(object? s, EventArgs e) { lock (events) events.Add("Dismissed"); }
@@ -275,6 +288,7 @@ public static partial class Fixtures
             Snackbar.Shown -= Shown;
             Snackbar.Dismissed -= Dismissed;
         }
+#endif
     }
 }
 #endif

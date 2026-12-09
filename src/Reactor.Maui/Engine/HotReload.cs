@@ -1,5 +1,3 @@
-using System.Reflection.Metadata;
-
 [assembly: global::System.Reflection.Metadata.MetadataUpdateHandler(typeof(Microsoft.UI.Reactor.Hosting.HotReload))]
 
 namespace Microsoft.UI.Reactor.Hosting;
@@ -11,13 +9,7 @@ namespace Microsoft.UI.Reactor.Hosting;
 /// </summary>
 internal static class HotReload
 {
+    // The runtime gate (MetadataUpdater.IsSupported) is at the migration's call, in each root's pass (spec 907 §4.6.2 item 8).
     internal static void UpdateApplication(Type[]? updatedTypes) =>
-        ReactorRoot.RerenderAll(TypesToMigrate(updatedTypes, MetadataUpdater.IsSupported));
-
-    /// <summary>
-    /// The edited types the pass migrates: none without the runtime's metadata updates (the reflection-bearing migration is
-    /// then unreachable, and trimmed under NativeAOT, spec 049 §8) or for a whole-assembly reload (no list).
-    /// </summary>
-    internal static IReadOnlySet<Type>? TypesToMigrate(Type[]? updatedTypes, bool supported) =>
-        !supported || updatedTypes is null || updatedTypes.Length == 0 ? null : new HashSet<Type>(updatedTypes);
+        ReactorRoot.RerenderAll(updatedTypes is { Length: > 0 } ? new HashSet<Type>(updatedTypes) : null);
 }

@@ -34,7 +34,7 @@ as §2 records it** (`~/.cache/devruns/4f2/runs/char-*.tap`). On Windows (`maui-
 | F5 | HW4's "`XamlHost(...).Retain()` keeps one across removals" is imprecise: a retained factory still runs at every mount | The docs and the fixture use the instance form `XamlHost(webView)` (§4.6.2 item 7) | device `HybridWebView_Retained` (the page's script state survives a removal) |
 | F6 | The hot-reload pass ignored `updatedTypes` (spec 907 §6) | Each root's pass migrates its live contexts inside the pass flag; types only with a live runtime | `HotReloadMigrationTests` (3); mutants HR-M1–HR-M4 |
 | F7 | On Windows, CommunityToolkit's Toast and Snackbar throw `InvalidOperationException` without the toolkit's opt-in | The Windows test app opts in (`SetShouldEnableSnackbarOnWindows`); the README says so | Windows run `48242106072` |
-| F8 | …and with the opt-in, in an unpackaged app, `Show` throws `ArgumentNullException` inside the toolkit, also after `AppNotificationManager.Register()` | No Reactor fix (no TS code): documented (README, spec 902, spec 907 §4.7), the Windows gate's interop leg leaves `Alerts_Toolkit_*` out, §9 lists it for CommunityToolkit (pending approval). **A decision for the orchestrator** (below) | Windows runs `48242106072`, `48243805554` |
+| F8 | …and with the opt-in, in an unpackaged app, `Show` throws `ArgumentNullException` inside the toolkit, also after `AppNotificationManager.Register()` | No Reactor fix (no TS code): documented (README, spec 902, spec 907 §4.7), §9 lists it for CommunityToolkit (pending approval); `Alerts_Toolkit_*` skip on Windows, inventoried (decision 1) | Windows runs `48242106072`, `48243805554` |
 | F9 | `run.ps1`'s first `-Interop` passed `-p:ReactorInterop=true` through a splat of a one-element if-expression, which PowerShell unrolls to a string and spreads by character (`MSB1001: Unknown switch`) | An explicit `[string[]]` | Windows run `48240598680` built and ran |
 | F10 | The README told apps to add a behavior once in `.OnMount` | A "Behaviors" section (`.Behavior`, identity and keys, detach, late insertion, cells, BH8's collision rule, page behaviors) | `ReadmeInteropSnippetTests.TheBehaviorSnippets_…` |
 
@@ -61,16 +61,16 @@ as §2 records it** (`~/.cache/devruns/4f2/runs/char-*.tap`). On Windows (`maui-
 
 (Filled at the final head.)
 
-## Decisions for the orchestrator
+## Decisions
 
-1. **Toast and Snackbar on Windows (F8).** TS1–TS3's premise holds on Android, iOS, iPadOS and Mac Catalyst, and not in
-   an unpackaged Windows app because of the toolkit. Options: (a) accept as a documented Windows limitation (as built:
-   the README, spec 902 and §4.7 say so, the Windows gate's interop leg runs `Behaviors_Toolkit` only); (b) add an
-   inventory class for third-party defects to `RunGate.ps1` and run `Alerts_Toolkit_*` there as inventoried skips;
-   (c) measure a packaged (MSIX) Windows app with the toolkit's manifest setup before deciding. No test was deleted or
-   weakened; the fixtures pass on the four other platforms.
+1. **Toast and Snackbar on Windows (F8), decided by the orchestrator: option (a) with inventory rows.** A documented
+   Windows limitation: `Alerts_Toolkit_*` run in the Windows gate's interop leg and skip on Windows with the reason
+   "CommunityToolkit defect on unpackaged Windows, pending upstream (spec 907 §9)", inventoried `not-applicable` in
+   `windows-skips.tsv` (the inventory holds the reason's ASCII prefix: the runner's console mangles `§`, as for
+   `Gate_RadioButton_NestedWrite_IsDelayed`). Measuring a packaged (MSIX) app is on phase 9's list. The fixtures run and
+   pass on the four other platforms.
 
 ## PENDING-MANUAL (never counted as a pass)
 
 - An IDE's hot-reload edit seen on a device (spec 902 row 138, 4g; Windows WH1).
-- Toast and Snackbar in a packaged Windows app.
+- Toast and Snackbar in a packaged Windows app (phase 9).

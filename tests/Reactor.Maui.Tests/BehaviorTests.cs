@@ -349,4 +349,81 @@ public sealed class BehaviorTests : IDisposable
         Assert.Same(ownerProbe, Assert.Single(ReactorBehaviors.Of(shared)).Behavior);
         Assert.Equal(["attach", "detach", "attach"], ownerProbe.Log); // the takeover removed it; the undo put it back
     }
+
+    // ── PR #31's review ─────────────────────────────────────────────────────
+
+    [Fact]
+    public void M1_SharedModifiers_StillRunTheUpdate_WhenWhatItReadsChanged()
+    {
+        // `template with { … }` keeps the template's modifiers object, so the applier's equal-modifiers shortcut applies.
+        var source = new Holder { Value = "red" };
+        var template = Label("x").Behavior(() => new Probe(), b => b.Tag = source.Value);
+        var host = Host().Render(VStack(template with { Text = "a" }));
+        var probe = Assert.IsType<Probe>(Assert.Single(First(host).Behaviors));
+        Assert.Equal("red", probe.Tag);
+
+        source.Value = "blue";
+        host.Render(VStack(template with { Text = "b" }));
+        Assert.Equal("blue", probe.Tag);
+        Assert.Same(probe, Assert.Single(First(host).Behaviors));
+    }
+
+    [Theory]
+    [InlineData("onMount")]       // the mount hook throws after the behaviors attached
+    [InlineData("createThrows")]  // a later behavior's factory throws
+    [InlineData("createNull")]    // a later behavior's factory returns null
+    [InlineData("updateThrows")]  // a later behavior's update throws (before that one is attached)
+    public void M2_AFailedFirstMountOfAnAppOwnedView_TakesItsBehaviorsBack_AndTheAppsStay(string failure)
+    {
+        var shared = new MauiLabel();
+        var mine = new Other();
+        shared.Behaviors.Add(mine);
+        var first = new Probe();
+        var declared = XamlHost(shared).Behavior(() => first, key: "first");
+        declared = failure switch
+        {
+            "onMount" => declared.OnMount(_ => throw new InvalidOperationException("failed")),
+            "createThrows" => declared.Behavior<XamlHostElement, Probe>(() => throw new InvalidOperationException("failed"), key: "second"),
+            "createNull" => declared.Behavior<XamlHostElement, Probe>(() => null!, key: "second"),
+            _ => declared.Behavior(() => new Probe(), _ => throw new InvalidOperationException("failed"), key: "second"),
+        };
+        var host = Host().Render(VStack(ErrorBoundary(declared, e => Label("fallback: " + e.GetType().Name))));
+
+        Assert.StartsWith("fallback:", Assert.IsType<MauiLabel>(Stack(host)[0]).Text);
+        Assert.Same(mine, Assert.Single(shared.Behaviors));
+        Assert.Equal(["attach", "detach"], first.Log);
+        Assert.Empty(ReactorBehaviors.Of(shared));
+    }
+
+    [Fact]
+    public void M5_AFailedTakeOver_GivesASharedIdentityTheOwnersValuesBack()
+    {
+        var shared = new MauiLabel();
+        var probe = new Probe();
+        Host().Render(VStack(XamlHost(shared).Behavior(() => probe, b => b.Tag = "owner", key: "k")));
+        Assert.Equal("owner", probe.Tag);
+
+        // The same identity in the takeover's declaration: the instance is kept and updated with the takeover's value.
+        var b = new TestHost(MauiHandlers.CreateRegistry()).Render(VStack(ErrorBoundary(
+            XamlHost(shared).Behavior(() => new Probe(), p => p.Tag = "takeover", key: "k").OnMount(_ => throw new InvalidOperationException("failed")),
+            e => Label("fallback: " + e.Message))));
+        Assert.Equal("fallback: failed", ((MauiLabel)Stack(b)[0]).Text);
+        Assert.Same(probe, Assert.Single(shared.Behaviors));
+        Assert.Equal("owner", probe.Tag);
+    }
+
+    [Fact]
+    public void T1_APageBehaviorDroppedByARender_IsDetached_WhileThePageStays()
+    {
+        var probe = new PageProbe();
+        var host = Host().Render(Page("p", Label("x")).Behavior(() => probe));
+        var page = host.View<ContentPage>();
+        Assert.Same(probe, Assert.Single(page.Behaviors));
+
+        host.Render(Page("p", Label("y")));
+        Assert.Same(page, host.View<ContentPage>());
+        Assert.Empty(page.Behaviors);
+        Assert.Equal(1, probe.Detached);
+    }
 }
+

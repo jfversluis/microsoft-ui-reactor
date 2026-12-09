@@ -104,7 +104,7 @@ internal sealed class PageHandler : Reactor.Hosting.IElementHandler<PageElement,
             }
         }
 
-        // Spec 907 §4.1: page behaviors, created once per page, updated whenever the element differs.
+        // Spec 907 §4.1: page behaviors, created once per page, updated on every render that reaches the element.
         if (previous?.Behaviors is not null || next.Behaviors is not null) ReactorBehaviors.Reconcile(page, next.Behaviors, update: true);
     }
 

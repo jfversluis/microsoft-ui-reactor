@@ -191,6 +191,9 @@ internal static class ViewApplier
         // (in the configuration, the hook or the handler's own code) leaves the owner's view as it was.
         var journal = owner is not null && ReferenceEquals(MountRecords.Owner(view), owner) ? TakeOverJournal.Begin(owner, context.Node, view) : null;
         if (mounting) context.Node.ModifiersApplied = true;
+        // PR #31 M2: a first mount (no owner to give the view back to) that fails takes back the behaviors it attached, so
+        // an app-owned view, which outlives the failed mount, keeps none of them.
+        if (mounting && journal is null && n.Behaviors is not null) ReactorBehaviors.BeginMount(context.Node, view);
         ApplyModifiers(context.Node, view, previous ?? ViewModifiers.Empty, n, mounting);
         // Spec 907 BH1: a view taken over (a move) by a declaration without behaviors loses the previous owner's.
         if (owner is not null && n.Behaviors is null) ReactorBehaviors.DetachAll(view);
@@ -227,10 +230,20 @@ internal static class ViewApplier
     }
 
     /// <summary>The engine has <paramref name="node"/>'s mount: its takeover, if any, stands.</summary>
-    internal static void MountSucceeded(Node node) => TakeOverJournal.Succeeded(node);
+    internal static void MountSucceeded(Node node)
+    {
+        TakeOverJournal.Succeeded(node);
+        List<Exception>? none = null;
+        ReactorBehaviors.EndMount(node, failed: false, ref none);
+    }
 
     /// <summary><paramref name="node"/>'s mount threw (PR #28 N5–N7): its takeover's journal is undone.</summary>
-    internal static List<Exception>? MountFailed(Node node) => TakeOverJournal.Failed(node);
+    internal static List<Exception>? MountFailed(Node node)
+    {
+        var errors = TakeOverJournal.Failed(node);
+        ReactorBehaviors.EndMount(node, failed: true, ref errors);
+        return errors;
+    }
 
     /// <summary>Whether a take-back may clear a value: only while it still holds what Reactor wrote (PR #28 V4, N2).</summary>
     private static bool MayTakeBack<T>(T current, T wrote) => !Props.TakingBack || EqualityComparer<T>.Default.Equals(current, wrote);
@@ -318,10 +331,11 @@ internal static class ViewApplier
             ApplyGestures(node, view, p, n);
             // Tooltips, context menus and the keyboard order (spec 906 §7), on both registries.
             Desktop.Apply(node, view, p, n);
-            // Spec 907 §4.1: before the configuration and the mount hook, which see them. Kept per native: a take-back
-            // leaves them to the pass end, which detaches them only if no node mounts the view then (BH3).
-            if (!Props.TakingBack && (p.Behaviors is not null || n.Behaviors is not null)) ReactorBehaviors.Reconcile(view, n.Behaviors, update: true);
         }
+        // Spec 907 §4.1: before the configuration and the mount hook, which see them. Outside the guard above: shared
+        // modifiers (`template with { … }`) still run the updates, which can read anything (PR #31 M1). Kept per native: a
+        // take-back leaves them to the pass end, which detaches them only if no node mounts the view then (BH3).
+        if (!Props.TakingBack && (p.Behaviors is not null || n.Behaviors is not null)) ReactorBehaviors.Reconcile(view, n.Behaviors, update: true);
     }
 
     private static void WriteClasses(View view, string[] classes)

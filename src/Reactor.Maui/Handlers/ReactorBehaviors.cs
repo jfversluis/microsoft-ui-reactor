@@ -1,3 +1,4 @@
+using Microsoft.UI.Reactor.Hosting;
 using System.Runtime.CompilerServices;
 using MauiBehavior = Microsoft.Maui.Controls.Behavior;
 
@@ -92,6 +93,36 @@ internal static class ReactorBehaviors
 
     /// <summary>Detaches every behavior Reactor attached to <paramref name="target"/> (BH3: the view leaves Reactor).</summary>
     public static void DetachAll(VisualElement target) => Reconcile(target, null, update: false);
+
+    // PR #31 M2: the first mounts in flight that attach behaviors, innermost last.
+    [ThreadStatic] private static List<(Node Node, VisualElement Target, Attached[]? Before)>? t_mounts;
+
+    /// <summary>A mount without a takeover's journal is about to attach behaviors to <paramref name="target"/>.</summary>
+    internal static void BeginMount(Node node, VisualElement target) => (t_mounts ??= []).Add((node, target, Snapshot(target)));
+
+    /// <summary>
+    /// The engine has <paramref name="node"/>'s mount: on success the record is dropped; on failure the behaviors it
+    /// attached are removed and any it removed come back (an app-owned view outlives the failed mount).
+    /// </summary>
+    internal static void EndMount(Node node, bool failed, ref List<Exception>? errors)
+    {
+        if (t_mounts is not { Count: > 0 } mounts) return;
+        for (var i = mounts.Count - 1; i >= 0; i--)
+        {
+            if (!ReferenceEquals(mounts[i].Node, node)) continue;
+            var (_, target, before) = mounts[i];
+            mounts.RemoveAt(i);
+            if (!failed) continue;
+            try
+            {
+                Restore(target, before);
+            }
+            catch (Exception ex)
+            {
+                (errors ??= []).Add(ex);
+            }
+        }
+    }
 
     /// <summary>What a takeover's journal restores if the mount fails (spec 907 §3.8.2 item 21).</summary>
     internal static Attached[]? Snapshot(VisualElement target) =>

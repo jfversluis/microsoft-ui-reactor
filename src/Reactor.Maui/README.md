@@ -314,6 +314,13 @@ the page loads from scratch; to keep one page (and its script state) across remo
 `XamlHost(webView)`, which Reactor never disconnects. Like a `WebView`, it has no intrinsic height: size it or give it a
 filling slot.
 
+Treat raw messages as untrusted input (the page can send anything), keep the object you give
+`SetInvokeJavaScriptTarget` narrow (the page can call every public method on it), and don't load untrusted content into
+the hybrid root's origin. In a list with `ReuseItemTrees`, a recycled cell keeps the page and its script state: a
+message raised after the cell shows another item comes from the same page, so tag messages with the item they are
+about (or key the element by item, which mounts a page per item). On Android the platform raises the message off the UI
+thread, so the owner Reactor checks is the one current when the report is posted.
+
 ### The caret and selection
 
 `Entry`'s `CursorPosition` and `SelectionLength` move the caret and the selection when their values
@@ -724,8 +731,9 @@ Entry(text, setText)
 - `create` runs once per native view; `update` runs after it (before the behavior is attached) and on every render,
   so it can read anything (as `XamlHost`'s updater). A behavior is never recreated by a render.
 - Without a `key`, a behavior's identity is its type and its place among the element's unkeyed behaviors of that type.
-  Inserting a second one of a type before an existing one changes the existing one's place, so it is replaced: key
-  behaviors whose position can change.
+  Inserting a second one of a type before an existing one shifts the places: the existing instance (with whatever it
+  set up when it was created) now serves the inserted declaration, and the original declaration gets a new instance.
+  Key behaviors whose position can change.
 - When the view leaves Reactor, each of its Reactor behaviors is removed from `Behaviors` (its `OnDetachingFrom` runs)
   after `.OnUnmount` and before the view is released. MAUI alone never detaches a plain `Behavior`; a `PlatformBehavior`
   also detaches at `Unloaded`. Behaviors you add yourself (in `.OnMount`, or a control's own) are never touched.
@@ -762,7 +770,7 @@ On Windows the toolkit's Toast and Snackbar are Windows App SDK app notification
 `UseMauiCommunityToolkit(o => o.SetShouldEnableSnackbarOnWindows(true))`, plus the toolkit's `Package.appxmanifest`
 setup for a packaged app; without the opt-in `Make` and `Show` throw. In an unpackaged app (Reactor's Windows test app)
 `Show` still throws inside the toolkit (an `ArgumentNullException` from its notification listing), whether or not the app
-registers for app notifications, so they are unverified there (spec 907 §4.7).
+registers for app notifications (measured); a packaged app is unmeasured (spec 907 §4.7).
 
 ### BlazorWebView
 

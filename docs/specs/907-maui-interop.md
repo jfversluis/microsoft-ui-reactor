@@ -1702,8 +1702,8 @@ public static HybridWebViewElement HybridWebView(string hybridRoot = "wwwroot", 
 ### 4.3 BlazorWebView
 
 Through `XamlHost` (§3.5; spec 902 row 68's ⛔ stands). The docs cover W0 (a Razor SDK project, `HostPage` under
-`wwwroot`), W1's scopes (SV8), parameters fixed after start, disposal at removal, and `.Retain()` to keep a component's
-state across removals.
+`wwwroot`), W1's scopes (SV8), parameters fixed after start, disposal at removal, and the instance form `XamlHost(view)`
+to keep a component's state across removals (a retained factory runs again at each mount: §4.6.2 item 7).
 
 ### 4.4 Toast and Snackbar (TS)
 
@@ -1756,8 +1756,8 @@ on #30's head (`4d628be7`, plus only CI files at `8165833f`), in a `ReactorInter
 - **Windows: 14 of 19 as on the other platforms; the five T rows differ** (§4.7).
 
 No premise failed on the four local platforms. On Windows the T rows' premise (TS1: Toast and Snackbar work from Reactor
-callbacks and effects) does not hold in Reactor's unpackaged test app; Reactor has no TS code, so this is recorded and
-the Windows gate leaves `Alerts_Toolkit_*` out (§4.7, §9).
+callbacks and effects) does not hold in Reactor's unpackaged test app; Reactor has no TS code, so this is recorded, and
+`Alerts_Toolkit_*` skip on Windows, inventoried (§4.7, §9; the orchestrator's decision).
 
 #### 4.6.2 Deviations from §4.1–§4.5, with the reason
 
@@ -1775,7 +1775,10 @@ the Windows gate leaves `Alerts_Toolkit_*` out (§4.7, §9).
 3. **Identity.** A keyed behavior is identified by its type and key (the same key on two types is two behaviors); an
    unkeyed one by its type and its occurrence among the element's **unkeyed** behaviors of that type, so a keyed one
    never shifts an unkeyed one's occurrence. A key repeated for one type is an `ArgumentException` at the `.Behavior`
-   call.
+   call. **BH1's "replaced", precisely** (PR #31 D3): an unkeyed insertion before an existing behavior
+   of the same type doesn't detach the existing instance; the instance keeps its identity (type, occurrence 0), so it
+   now serves the inserted declaration (its `update` runs; what it set up at creation stays), and the original
+   declaration, now occurrence 1, gets a new instance. The docs keep the keying advice.
 4. **Order (BH2).** A new behavior is inserted after the nearest earlier Reactor declaration in `Behaviors`, or before
    the first Reactor behavior already there; kept ones are never moved (moving one would detach and attach it again).
    Behaviors are applied with the modifiers, before `.Set`'s configuration and `.OnMount`, so both see them; at the
@@ -1787,8 +1790,9 @@ the Windows gate leaves `Alerts_Toolkit_*` out (§4.7, §9).
    platform raised it (`XamlHostOwner`, XH6) and delivered only if it hasn't moved, to the element that owner declares
    **then** (a render between the raise and the delivery, same item, reaches the new callback). 4f-3's generated
    events can use it.
-7. **HW4, precisely:** a factory with `.Retain()` still runs at every mount (XH3), so it keeps a page across removals only
-   if it returns the app's instance; the README and the fixture use the instance form, `XamlHost(webView)`
+7. **HW4 and §4.3, precisely:** a factory with `.Retain()` still runs at every mount (XH3), so it keeps a page (or a
+   Blazor component's state) across removals only if it returns the app's instance; the README, the element's doc and
+   the fixture use the instance form, `XamlHost(webView)`
    (`HybridWebView_Retained`: the page's script state survives a removal and a re-show, no new `ready`).
 8. **Hot reload (§6).** Each root's hot-reload pass migrates its own live contexts (component, function and memo nodes)
    before it renders, inside the pass flag the core's migration requires; a nested root (a cell, a `XamlHost`'s nested
@@ -1803,7 +1807,8 @@ the Windows gate leaves `Alerts_Toolkit_*` out (§4.7, §9).
    [controls|direct]` (T2b with the intact-anchor control). `Blazor_Signature` is 4f-1's `XamlHost_Libraries_Signature`
    (§3.5), unchanged. `Behavior_Late` and the two HybridWebView fixtures need no library and run in the **default
    suite** on every platform (the test app's `hybrid` root is now a `MauiAsset` of every build); the toolkit fixtures
-   run in interop builds (local runs, Apple CI's Mac interop leg, the Windows gate's new interop leg).
+   run in interop builds (local runs, Apple CI's Mac interop leg, the Windows gate's new interop leg, where
+   `Behaviors_Toolkit_StatusBar` and `Alerts_Toolkit_*` skip, inventoried `not-applicable`).
 10. **The §4.5 benchmark is the interop mode's `behaviors` leg** (`InteropBench.cs`), built only with
     `ReactorBenchToolkit=true` (it references CommunityToolkit.Maui), so the paired renderers gate builds as before on
     both arms. Both arms write the same changing color on every render (each generation moves every row's color) and
@@ -1873,11 +1878,23 @@ the same fixtures (§4.6.4).
   than the hand-written rows (mount 3.14 MB vs 3.18 MB, update-all 692 KB vs 777 KB per 3 renders, Android).
 - **Paired renderers gate** (Android, 9 quadruplets against #30's `2cee7b18d`, the default injection): **every candidate
   metric passes**, the injection is adequate on every reachable metric; the baseline-vs-baseline control missed once, on
-  UpdateOne/controls (layout, render), so rule 1 gives that leg exactly one rerun (below).
+  UpdateOne/controls (layout, render), so rule 1 gives that leg exactly one rerun. **The rerun** (focused UpdateOne, 15
+  quadruplets, X = 3 µs and 128 B per projection, 4f-1's shape): every candidate metric passes, X adequate on every
+  reachable metric; UpdateOne/controls layout and render pass the control; its one control miss is UpdateOne/direct/layout
+  (noise s 33.7%; X can't reach layout), which passed in the first run. **No metric missed twice: the gate passes under
+  rule 1.**
+- **The behaviors leg's positive control** (the candidate's `update` writing nothing, in a copy of the tree): every sample
+  failed the read-back and the run failed (`run.sh` exit 1), first by throwing while serializing the empty comparison's NaN
+  medians; the harness now reports such a comparison (NaN, `pass: false`) instead (`df8fc0c7`). Its rerun is owed with
+  the final chain.
+- **Owed at the final head** (after merging #30's head with MF1/MF2; the orchestrator moved the lock to #30's r6): the four
+  local device suites with their interop legs, the 14-leg shipping gate (`REACTOR_SHIP_PUBLISH=1`), the positive control's
+  rerun, and 5× `Animation_CellsReuse` on this branch and #30's head. Signal from `df8fc0c7` (not gate evidence): see the
+  4f-2 report.
 
 #### 4.6.5 Known limitations
 
-- **Toast and Snackbar on Windows** (§4.7): unverified in an unpackaged app.
+- **Toast and Snackbar on Windows** (§4.7): unverified in an unpackaged app; a packaged app's measurement is phase 9's.
 - **BH8** is a documented collision rule, not code: a property both Reactor and a behavior write is the app's to avoid.
 - **A behavior's `update` that throws** is the element's render error (as a modifier's); the behaviors already attached
   stay, the rest of the declaration isn't applied.
@@ -1893,7 +1910,7 @@ app unpackaged):
 | BH (StatusBarBehavior) | iOS and Android only (CA1416); `Behaviors_Toolkit_StatusBar` skips, inventoried `not-applicable` |
 | HW1–HW5 | as on the other platforms (H1: ready after 1.9 s, the echo, `add(2, 3)` = 5, a send after removal raises nothing, the page reloads when shown again). `HybridWebView_Messages` and `HybridWebView_Retained` pass |
 | §4.3 (BlazorWebView) | W1 as on the other platforms (rendered after 6.1 s on the runner) |
-| **TS1–TS3** | **don't hold in an unpackaged app.** Without the toolkit's opt-in, `Toast.Make`/`Snackbar.Make` throw `InvalidOperationException` ("call `UseMauiCommunityToolkit(options => options.SetShouldEnableSnackbarOnWindows(true))`"). With it, `Show` throws `ArgumentNullException` inside the toolkit (`AppNotificationListing.IsListedAsync`, `Enumerable.Any` over a null notification list), and still does when the app first calls `AppNotificationManager.Default.Register()`. Reactor has no TS code; the README and spec 902 say so; `Alerts_Toolkit_*` aren't in the Windows gate's interop leg; a packaged app is unmeasured. §9 |
+| **TS1–TS3** | **don't hold in an unpackaged app.** Without the toolkit's opt-in, `Toast.Make`/`Snackbar.Make` throw `InvalidOperationException` ("call `UseMauiCommunityToolkit(options => options.SetShouldEnableSnackbarOnWindows(true))`"). With it, `Show` throws `ArgumentNullException` inside the toolkit (`AppNotificationListing.IsListedAsync`, `Enumerable.Any` over a null notification list), and still does when the app first calls `AppNotificationManager.Default.Register()`. Reactor has no TS code; the README and spec 902 say so. **Decided (the orchestrator, option a):** a documented Windows limitation; `Alerts_Toolkit_*` run in the Windows gate's interop leg and skip there, inventoried `not-applicable` ("CommunityToolkit defect on unpackaged Windows, pending upstream"), so the gate shows the exclusion. Measured: it throws inside the toolkit in an unpackaged app; a packaged (MSIX) app is unmeasured (phase 9's list). §9 |
 | §6 (hot reload) | L1: `MetadataUpdater.IsSupported` is false in the CI app (launched without a debugger or `DOTNET_MODIFIABLE_ASSEMBLIES`), so `TypesToMigrate` gives none there; `UpdateApplication` still re-renders. An edit applied by an IDE is spec 908 WH1's PENDING-MANUAL |
 
 ## 5. 4f-3: the MAUI wrapper generator (WG)
@@ -2034,6 +2051,8 @@ every value, keep the handler, throw into the callback).
 registered, and `UpdateApplication` re-renders every live root. Spec 902 row 138's 🟡 stands until an IDE's edit is
 seen on a device (4g).
 
+**As built in 4f-2** (§4.6.2 item 8, the Windows column in §4.7): the gap below is closed.
+
 **The gap.** WinUI's `HotReloadService` passes the updated types to the core's `MigrateHooksForHotReload` (spec 049 §6:
 state of an edited record type migrated), invalidates the source map's static facts, and offers a reset. MAUI's
 `HotReload.UpdateApplication` ignores `updatedTypes` (`Engine/HotReload.cs`), so an edited state record keeps its old
@@ -2110,8 +2129,10 @@ Revision 1's two remaining questions were decided with the approval of revision 
 - **CommunityToolkit.Maui (Windows), found in 4f-2:** in an unpackaged Windows app with
   `SetShouldEnableSnackbarOnWindows(true)`, `Toast.Show()` and `Snackbar.Show()` throw `ArgumentNullException` from
   `AppNotificationListing.IsListedAsync` (`Enumerable.Any` over the null list the notification manager returned), with or
-  without `AppNotificationManager.Default.Register()` (§4.7; `maui-windows.yml` runs `48242106072`, `48243805554`). A null
-  check, or a documented packaged-only requirement, would fix it.
+  without `AppNotificationManager.Default.Register()` (§4.7; `maui-windows.yml` runs `48242106072`, `48243805554`). Not
+  yet reproduced without Reactor (a plain unpackaged MAUI app calling `Toast.Make(...).Show()` is the filing's first
+  step); the toolkit documents only the packaged setup. A null check, or a documented packaged-only requirement, would
+  fix it.
 - **dotnet/maui (BlazorWebView):** `Microsoft.AspNetCore.Components.WebView.Maui`'s targets fail with MSB4057 in a project
   without the static web assets SDK ⟨W0⟩; a clear error would help.
 

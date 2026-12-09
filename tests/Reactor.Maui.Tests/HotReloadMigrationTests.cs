@@ -88,7 +88,7 @@ public sealed class HotReloadMigrationTests
         var (outer, inner, nested) = (Outer.Seen!, Inner.Seen!, Nested.Seen!);
         outer.Count = 5; // state the app changed since the mount survives the migration
 
-        ReactorRoot.RerenderAll(new HashSet<Type> { typeof(Shape) });
+        ReactorRoot.RerenderAllMigratingForTests(new HashSet<Type> { typeof(Shape) });
         host.Scheduler.Drain();
 
         Assert.NotSame(outer, Outer.Seen);
@@ -106,7 +106,7 @@ public sealed class HotReloadMigrationTests
         var host = Mount();
         var (outer, inner, nested) = (Outer.Seen!, Inner.Seen!, Nested.Seen!);
 
-        ReactorRoot.RerenderAll(new HashSet<Type> { typeof(Unrelated) });
+        ReactorRoot.RerenderAllMigratingForTests(new HashSet<Type> { typeof(Unrelated) });
         host.Scheduler.Drain();
         Assert.Equal(2, Outer.Renders);
         ReactorRoot.RerenderAll(null);
@@ -119,11 +119,71 @@ public sealed class HotReloadMigrationTests
     }
 
     [Fact]
-    public void TheTypesToMigrate_ComeOnlyFromALiveRuntimesTypeList()
+    public void WithoutTheRuntimesMetadataUpdates_APassMigratesNothing_AndStillRenders()
     {
-        Assert.Null(HotReload.TypesToMigrate(null, supported: true));            // a whole-assembly reload
-        Assert.Null(HotReload.TypesToMigrate([], supported: true));
-        Assert.Null(HotReload.TypesToMigrate([typeof(Shape)], supported: false)); // no metadata updates (NativeAOT: trimmed)
-        Assert.Equal([typeof(Shape)], HotReload.TypesToMigrate([typeof(Shape)], supported: true)!);
+        // The gate (WinUI's, PR #31 M4) at the migration's call: a test host has no metadata updates.
+        Assert.False(global::System.Reflection.Metadata.MetadataUpdater.IsSupported, "the precondition: a host without metadata updates");
+        var host = Mount();
+        var (outer, inner) = (Outer.Seen!, Inner.Seen!);
+
+        ReactorRoot.RerenderAll(new HashSet<Type> { typeof(Shape) });
+        host.Scheduler.Drain();
+
+        Assert.Equal(2, Outer.Renders);
+        Assert.Same(outer, Outer.Seen);
+        Assert.Same(inner, Inner.Seen);
+    }
+
+    // ── PR #31 M3: a realized cell the parent's flush renders is migrated before it renders ──
+
+    private sealed class Cell : Component<string>
+    {
+        public static readonly List<Shape> Seen = [];
+
+        public override Element Render()
+        {
+            var (shape, _) = UseState(new Shape { Count = 7, Name = Props });
+            Seen.Add(shape);
+            return Label($"{Props} {shape.Count}");
+        }
+    }
+
+    private sealed class List : Component
+    {
+        public static int Renders;
+        public static string Edit = "";
+
+        // What an edited template does: the cell receives something else, so the list's update renders it.
+        public override Element Render()
+        {
+            Renders++;
+            return CollectionView(["a"], s => s, s => Component<Cell, string>(s + Edit));
+        }
+    }
+
+    [Fact]
+    public void ARealizedCellTheParentsFlushRenders_SeesMigratedState_InItsFirstRenderOfThePass()
+    {
+        Cell.Seen.Clear();
+        List.Renders = 0;
+        List.Edit = "";
+        var host = new TestHost(MauiHandlers.CreateRegistry()).Render(Component<List>());
+        var cell = Cells.Realize(host.View<CollectionView>(), 0);
+        host.Scheduler.Drain();
+        Assert.NotEmpty(Cell.Seen);
+        var original = Cell.Seen[^1];
+        var before = Cell.Seen.Count;
+
+        List.Edit = "'";
+        ReactorRoot.RerenderAllMigratingForTests(new HashSet<Type> { typeof(Shape) });
+        // The list's pass first (its root was created first): its flush renders the realized cell synchronously.
+        host.Scheduler.RunOne();
+        Assert.Equal(2, List.Renders);
+        Assert.True(Cell.Seen.Count > before, "the positive control: the list's pass rendered the realized cell");
+        host.Scheduler.Drain();
+
+        Assert.All(Cell.Seen.Skip(before), seen => Assert.NotSame(original, seen));
+        Assert.Equal((7, "a"), (Cell.Seen[^1].Count, Cell.Seen[^1].Name));
+        GC.KeepAlive(cell);
     }
 }

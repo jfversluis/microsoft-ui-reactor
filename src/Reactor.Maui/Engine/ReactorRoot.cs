@@ -258,30 +258,52 @@ public sealed partial class ReactorRoot
     public static void RerenderAll() => RerenderAll(null);
 
     /// <summary>
-    /// Re-renders every component of every live root after a hot-reload edit. With <paramref name="updatedTypes"/>, each
-    /// root first migrates its live hook state whose value is of an edited type to the type's new shape (spec 049 §6,
-    /// through the core's <c>MigrateHooksForHotReload</c>; spec 907 §6).
+    /// Re-renders every component of every live root after a hot-reload edit. With <paramref name="updatedTypes"/> and the
+    /// runtime's metadata updates, each root's pass first migrates the live hook state whose value is of an edited type to
+    /// the type's new shape (spec 049 §6, through the core's <c>MigrateHooksForHotReload</c>; spec 907 §6).
     /// </summary>
     internal static void RerenderAll(IReadOnlySet<Type>? updatedTypes)
     {
-        ReactorRoot[] roots;
-        lock (LiveRootsGate)
-            roots = [.. LiveRoots.Select(static r => r.TryGetTarget(out var root) ? root : null).OfType<ReactorRoot>()];
-        foreach (var root in roots) root._scheduler.Post(() => root.HotReloadPass(updatedTypes));
+        var roots = LiveRootsNow();
+        var migrated = new HashSet<RenderContext>(ReferenceEqualityComparer.Instance);
+        foreach (var root in roots) root._scheduler.Post(() => root.HotReloadPass(updatedTypes, roots, migrated));
     }
+
+    /// <summary>
+    /// Tests only (the runtime gate is closed in a test host): the passes <see cref="RerenderAll(IReadOnlySet{Type})"/>
+    /// posts, with the migration the gate allows only under metadata updates. Unreachable from an app, so trimmed with it.
+    /// </summary>
+    internal static void RerenderAllMigratingForTests(IReadOnlySet<Type> updatedTypes)
+    {
+        var roots = LiveRootsNow();
+        var migrated = new HashSet<RenderContext>(ReferenceEqualityComparer.Instance);
+        foreach (var root in roots) root._scheduler.Post(() => root.RunHotReloadPass(() => root.MigrateBeforeRender(updatedTypes, roots, migrated)));
+    }
+
+    private static ReactorRoot[] LiveRootsNow()
+    {
+        lock (LiveRootsGate)
+            return [.. LiveRoots.Select(static r => r.TryGetTarget(out var root) ? root : null).OfType<ReactorRoot>()];
+    }
+
+    // PR #31 M4: WinUI's gate at the call (ReactorHost.MigrateHotReloadState): MetadataUpdater.IsSupported is a feature
+    // switch the trimmer folds to false under NativeAOT, so the reflection-bearing migration below is removed there.
+    private void HotReloadPass(IReadOnlySet<Type>? updatedTypes, ReactorRoot[] roots, HashSet<RenderContext> migrated) =>
+        RunHotReloadPass(global::System.Reflection.Metadata.MetadataUpdater.IsSupported && updatedTypes is { Count: > 0 }
+            ? () => MigrateBeforeRender(updatedTypes, roots, migrated)
+            : null);
 
     // Inside the pass, a component whose edited Render() changed its hooks starts over with fresh
     // hook state instead of failing (the core's render kernel retries it).
-    private void HotReloadPass(IReadOnlySet<Type>? updatedTypes)
+    private void RunHotReloadPass(Action? migrate)
     {
         MarkAllDirty();
         var was = HotReloadState.WithinUpdatePass;
         HotReloadState.WithinUpdatePass = true;
         try
         {
-            // Spec 049 §6: every live context of this root, before anything renders; the core's migration also clears the
-            // previous pass's Migrated flags. A child root (a cell) is its own root and migrates in its own pass.
-            if (_root is { } root) MigrateHotReloadState(root, updatedTypes);
+            // Spec 049 §6: inside the pass flag the core's migration requires, before anything renders.
+            migrate?.Invoke();
             Flush();
         }
         finally
@@ -290,10 +312,31 @@ public sealed partial class ReactorRoot
         }
     }
 
-    private void MigrateHotReloadState(Node node, IReadOnlySet<Type>? updatedTypes)
+    /// <summary>
+    /// Migrates this root's live contexts and those of every root below it (a realized cell, a XamlHost's nested tree),
+    /// which this root's flush can render synchronously before their own pass runs (PR #31 M3). A context is migrated once
+    /// per reload, whichever pass reaches it first.
+    /// </summary>
+    private void MigrateBeforeRender(IReadOnlySet<Type> updatedTypes, ReactorRoot[] roots, HashSet<RenderContext> migrated)
+    {
+        foreach (var root in roots)
+        {
+            if (root._root is not { } top || !root.IsWithin(this)) continue;
+            MigrateHotReloadState(top, updatedTypes, migrated);
+        }
+    }
+
+    private bool IsWithin(ReactorRoot ancestor)
+    {
+        for (var root = this; root is not null; root = root.ContextParent?.Root)
+            if (ReferenceEquals(root, ancestor)) return true;
+        return false;
+    }
+
+    private static void MigrateHotReloadState(Node node, IReadOnlySet<Type> updatedTypes, HashSet<RenderContext> migrated)
     {
         if (node.Unmounted) return;
-        if (node.IsRenderable && node.HookContext is { } context)
+        if (node.IsRenderable && node.HookContext is { } context && migrated.Add(context))
         {
             try
             {
@@ -305,7 +348,7 @@ public sealed partial class ReactorRoot
                 global::System.Diagnostics.Trace.WriteLine($"Reactor hot reload: state migration failed: {ex}");
             }
         }
-        foreach (var child in node.Children) MigrateHotReloadState(child, updatedTypes);
+        foreach (var child in node.Children) MigrateHotReloadState(child, updatedTypes, migrated);
     }
 
     // The scope is captured on the calling thread, before posting (spec 905 §3.4.8 B2).
