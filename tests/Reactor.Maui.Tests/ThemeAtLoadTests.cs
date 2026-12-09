@@ -129,4 +129,48 @@ public sealed class ThemeAtLoadTests : IDisposable
         Assert.IsNotType<Microsoft.Maui.Controls.LinearGradientBrush>(label.Background);
         Assert.Equal(0, host.Root.ThemeWaitingForLoad);
     }
+
+    // ── #30 MF1: a takeover ends the previous owner's theme patches into the view ────────────────────────────────────
+
+    private static Element Themed(MauiLabel shared) => VStack(XamlHost(shared).Background(AppThemeValue.Of<Brush>(null!, Gradient)));
+
+    [Fact]
+    public void MF1_AWaitForTheLoad_EndsWhenAnotherRootTakesTheView_WhileTheFormerOwnerStaysMounted()
+    {
+        var shared = new MauiLabel();
+        var a = new TestHost(MauiHandlers.CreateRegistry()).Render(Themed(shared));
+        _port.Detached.Add(shared);
+        _source.Announce(AppTheme.Dark);
+        Assert.Equal(1, a.Root.ThemeWaitingForLoad); // the premise: A's patch waits for the load
+
+        var b = new TestHost(MauiHandlers.CreateRegistry()).Render(VStack(XamlHost(shared)));
+        Assert.Same(shared, ((IList<IView>)b.RootView!)[0]); // B mounts the view; A stays mounted
+        Assert.Equal(0, a.Root.ThemeWaitingForLoad);
+
+        _port.Load(shared);
+        Assert.IsNotType<Microsoft.Maui.Controls.LinearGradientBrush>(shared.Background);
+    }
+
+    [Fact]
+    public void MF1_AThemePassAfterATakeover_PatchesNothingFromTheFormerOwner()
+    {
+        var shared = new MauiLabel();
+        var a = new TestHost(MauiHandlers.CreateRegistry()).Render(Themed(shared));
+        _source.Announce(AppTheme.Dark);
+        Assert.Same(Gradient, shared.Background); // the premise: A's themed background applies while A owns the view
+        _source.Announce(AppTheme.Light);
+
+        var b = new TestHost(MauiHandlers.CreateRegistry()).Render(VStack(XamlHost(shared)));
+        Assert.Same(shared, ((IList<IView>)b.RootView!)[0]);
+        var before = shared.Background;
+        _source.Announce(AppTheme.Dark);
+        Assert.Same(before, shared.Background);
+        // The former owner renders again, in Light (it is still mounted; another declaration forces its update, which
+        // re-projects its themed values): no later theme pass patches that projection into the view either.
+        _source.Announce(AppTheme.Light);
+        a.Render(VStack(XamlHost(shared).Background(AppThemeValue.Of<Brush>(null!, Gradient)).Opacity(0.5)));
+        var rendered = shared.Background;
+        _source.Announce(AppTheme.Dark);
+        Assert.Same(rendered, shared.Background);
+    }
 }

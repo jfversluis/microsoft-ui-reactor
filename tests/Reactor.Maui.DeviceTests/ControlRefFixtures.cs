@@ -413,12 +413,17 @@ public static partial class Fixtures
         await scroll.ScrollToAsync(0, 0, false);
         await c.Settle(200);
 
+        var issued = System.Diagnostics.Stopwatch.StartNew();
         var a = scroll.ScrollToAsync(first, ScrollToPosition.Start, true);
         await Task.Delay(50);
+        // Whether a was still in flight when b superseded it (the premise), for a failure's message: a pre-existing
+        // 2-in-59 iOS CI failure (4g-1 c6d1bdba, this line f9b537c8) reads true here (merge report 2026-12-09).
+        var aInFlight = !a.IsCompleted;
+        var gap = issued.ElapsedMilliseconds;
         var b = scroll.ScrollToAsync(second, ScrollToPosition.Start, true);
         var clock = System.Diagnostics.Stopwatch.StartNew();
         await c.WaitFor(() => a.IsCompleted, "the superseded scroll to complete", 1000);
-        Equal(false, await a, "the superseded scroll's result");
+        Equal(false, await a, $"the superseded scroll's result (a {(aInFlight ? "in flight" : "already finished")} when b was issued {gap} ms after it)");
         var finishesBefore = scroll.FinishCount;
         await c.WaitFor(() => b.IsCompleted, "the second scroll to complete", 3000);
         Note($"[{renderer}] at b's completion: finishes {scroll.FinishCount - finishesBefore} after a's, expected left {scroll.Bridge.ExpectedFinishes}, scrollY {scroll.ScrollY:0.##}, target {RefPlatform.ContentY(scroll, second.Current!):0.##}, {clock.ElapsedMilliseconds} ms");

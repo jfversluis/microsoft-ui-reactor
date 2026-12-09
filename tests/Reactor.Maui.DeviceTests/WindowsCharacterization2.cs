@@ -178,7 +178,9 @@ public static partial class Fixtures
         clicks.Clear();
         var (sent, error) = WinNative.Send(WinNative.Key(0x11, false), WinNative.Key(vk, false), WinNative.Key(vk, true), WinNative.Key(0x11, true));
         await c.Settle(400);
-        return $"SendInput Ctrl+{(char)vk}: inserted {sent} of 4 (error {error}); clicks [{string.Join(",", clicks)}]";
+        // The foreground window as the keys went in: an accelerator that ran nothing is told apart from keys that went to
+        // another window (merge report 2026-12-09, MenuBar_RetainedTokens_Windows' residual failure).
+        return $"SendInput Ctrl+{(char)vk}: inserted {sent} of 4 (error {error}); foreground 0x{WinNative.GetForegroundWindow():X}; clicks [{string.Join(",", clicks)}]";
     }
 
     private static async Task WinMenuBarRetained(FixtureContext c)
