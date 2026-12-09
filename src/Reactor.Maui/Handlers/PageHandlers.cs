@@ -35,6 +35,9 @@ internal sealed class PageHandler : Reactor.Hosting.IElementHandler<PageElement,
         Apply(context, control, oldElement, newElement);
     }
 
+    // Spec 907 BH3: the page's Reactor behaviors are detached when it leaves Reactor (OnDetachingFrom runs).
+    public void Unmount(ContentPage control) => ReactorBehaviors.DetachAll(control);
+
     private static void Apply(HandlerContext<PageElement> context, ContentPage page, PageElement? previous, PageElement next)
     {
         Props.SetRef(page, Page.TitleProperty, previous?.Title, next.Title);
@@ -100,6 +103,9 @@ internal sealed class PageHandler : Reactor.Hosting.IElementHandler<PageElement,
                 page.ToolbarItems.Add(item);
             }
         }
+
+        // Spec 907 §4.1: page behaviors, created once per page, updated whenever the element differs.
+        if (previous?.Behaviors is not null || next.Behaviors is not null) ReactorBehaviors.Reconcile(page, next.Behaviors, update: true);
     }
 
     // The record's own equality compares the icon by reference (spec 904 §4.6).

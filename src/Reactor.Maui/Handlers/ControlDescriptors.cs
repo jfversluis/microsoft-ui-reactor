@@ -2,6 +2,7 @@ using MauiActivityIndicator = Microsoft.Maui.Controls.ActivityIndicator;
 using MauiBoxView = Microsoft.Maui.Controls.BoxView;
 using MauiCheckBox = Microsoft.Maui.Controls.CheckBox;
 using MauiEditor = Microsoft.Maui.Controls.Editor;
+using MauiHybridWebView = Microsoft.Maui.Controls.HybridWebView;
 using MauiIndicatorView = Microsoft.Maui.Controls.IndicatorView;
 using MauiProgressBar = Microsoft.Maui.Controls.ProgressBar;
 using MauiSearchBar = Microsoft.Maui.Controls.SearchBar;
@@ -56,6 +57,18 @@ internal static class ControlDescriptors
                 },
                 static e => e.OnPositionChanged,
                 static v => v.Position);
+
+    /// <summary>
+    /// Spec 907 HW1: the root and the start file are written once (MAUI loads them once), a change of either remounts, and
+    /// the page's raw messages are reported after the platform's callback under XH6's epoch rule.
+    /// </summary>
+    public static ControlDescriptor<HybridWebViewElement, MauiHybridWebView> HybridWebView() =>
+        ControlDescriptor.Create<HybridWebViewElement, MauiHybridWebView>()
+            .Initial(static e => e.HybridRoot, static (v, root) => v.HybridRoot = root)
+            .Initial(static e => e.DefaultFile, static (v, file) => v.DefaultFile = file)
+            .Event(static (context, v) => v.RawMessageReceived += (_, e) => EpochReports.Post(context, e.Message ?? "",
+                static (element, message) => element.OnRawMessage?.Invoke(message)))
+            .WithCanUpdate(static (a, b) => a.HybridRoot == b.HybridRoot && a.DefaultFile == b.DefaultFile);
 
     public static ControlDescriptor<CheckBoxElement, MauiCheckBox> CheckBox() =>
         ControlDescriptor.Create<CheckBoxElement, MauiCheckBox>()

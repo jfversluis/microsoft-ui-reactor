@@ -220,6 +220,13 @@ public sealed record ViewModifiers
         init => _mountHooks = MountHookModifiers.Normalize((_mountHooks ?? MountHookModifiers.Empty) with { OnUnmount = value });
     }
 
+    /// <summary>The element's <c>.Behavior(...)</c> declarations, in order (spec 907 §4.1); force a Controls view (BH6).</summary>
+    internal DeclaredBehaviors? Behaviors
+    {
+        get => _mountHooks?.Behaviors;
+        init => _mountHooks = MountHookModifiers.Normalize((_mountHooks ?? MountHookModifiers.Empty) with { Behaviors = value });
+    }
+
     /// <summary>Whether a desktop-interaction modifier is set (the nested record exists only then).</summary>
     internal bool HasDesktop => _desktop is not null;
 
@@ -269,7 +276,9 @@ internal sealed record InteractionModifiers
     public Microsoft.UI.Reactor.Input.DropTargetConfig? DropTarget { get; init; }
 }
 
-/// <summary>The mount-only hooks of <see cref="ViewModifiers"/> (spec 907 OM): stored apart, one reference per copy.</summary>
+/// <summary>
+/// The mount-only hooks and behaviors of <see cref="ViewModifiers"/> (spec 907 OM, BH): stored apart, one reference per copy.
+/// </summary>
 internal sealed record MountHookModifiers
 {
     public static readonly MountHookModifiers Empty = new();
@@ -278,6 +287,7 @@ internal sealed record MountHookModifiers
 
     public Action<View>? OnMount { get; init; }
     public Action<View>? OnUnmount { get; init; }
+    public DeclaredBehaviors? Behaviors { get; init; }
 }
 
 /// <summary>The four desktop-interaction fields of <see cref="ViewModifiers"/> (spec 906 §7): stored apart, one reference per copy.</summary>

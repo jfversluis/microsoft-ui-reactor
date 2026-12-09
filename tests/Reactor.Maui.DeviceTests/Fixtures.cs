@@ -65,6 +65,7 @@ public static partial class Fixtures
         .. InteropCharacterizationFixtures(),
         .. InteropFixtures(),
         .. InteropHostFixtures(),
+        .. Interop2Fixtures(),
         .. WindowsCharacterizationFixtures(),
         .. WindowsCharacterization3Fixtures(),
         .. SessionEndCharacterizationFixtures(),

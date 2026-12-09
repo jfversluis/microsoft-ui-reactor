@@ -255,28 +255,57 @@ public sealed partial class ReactorRoot
     }
 
     /// <summary>Re-renders every component of every live root. Used by hot reload.</summary>
-    public static void RerenderAll()
+    public static void RerenderAll() => RerenderAll(null);
+
+    /// <summary>
+    /// Re-renders every component of every live root after a hot-reload edit. With <paramref name="updatedTypes"/>, each
+    /// root first migrates its live hook state whose value is of an edited type to the type's new shape (spec 049 §6,
+    /// through the core's <c>MigrateHooksForHotReload</c>; spec 907 §6).
+    /// </summary>
+    internal static void RerenderAll(IReadOnlySet<Type>? updatedTypes)
     {
         ReactorRoot[] roots;
         lock (LiveRootsGate)
             roots = [.. LiveRoots.Select(static r => r.TryGetTarget(out var root) ? root : null).OfType<ReactorRoot>()];
-        foreach (var root in roots) root._scheduler.Post(root.HotReloadPass);
+        foreach (var root in roots) root._scheduler.Post(() => root.HotReloadPass(updatedTypes));
     }
 
     // Inside the pass, a component whose edited Render() changed its hooks starts over with fresh
     // hook state instead of failing (the core's render kernel retries it).
-    private void HotReloadPass()
+    private void HotReloadPass(IReadOnlySet<Type>? updatedTypes)
     {
         MarkAllDirty();
+        var was = HotReloadState.WithinUpdatePass;
         HotReloadState.WithinUpdatePass = true;
         try
         {
+            // Spec 049 §6: every live context of this root, before anything renders; the core's migration also clears the
+            // previous pass's Migrated flags. A child root (a cell) is its own root and migrates in its own pass.
+            if (_root is { } root) MigrateHotReloadState(root, updatedTypes);
             Flush();
         }
         finally
         {
-            HotReloadState.WithinUpdatePass = false;
+            HotReloadState.WithinUpdatePass = was;
         }
+    }
+
+    private void MigrateHotReloadState(Node node, IReadOnlySet<Type>? updatedTypes)
+    {
+        if (node.Unmounted) return;
+        if (node.IsRenderable && node.HookContext is { } context)
+        {
+            try
+            {
+                context.MigrateHooksForHotReload(updatedTypes);
+            }
+            catch (Exception ex)
+            {
+                // A migration failure must not abort the reload render (spec 049 §6): the cell keeps its old value.
+                global::System.Diagnostics.Trace.WriteLine($"Reactor hot reload: state migration failed: {ex}");
+            }
+        }
+        foreach (var child in node.Children) MigrateHotReloadState(child, updatedTypes);
     }
 
     // The scope is captured on the calling thread, before posting (spec 905 §3.4.8 B2).
@@ -1087,8 +1116,10 @@ public sealed partial class ReactorRoot
         {
             // Spec 907 OM1: once, when the native leaves Reactor, before its release. Decided when the pass ends, so a native
             // another node mounts in the same pass (a move, in either order) runs nothing (PR #28's review).
-            if (!node.MovedAway && node.Applied is Maui.ViewElement { Modifiers.OnUnmount: { } onUnmount } && native is View view)
-                (node.Root._unmountHooks ??= []).Add((node, view, onUnmount));
+            // Spec 907 BH3: its behaviors are detached at the same point, after the action.
+            if (!node.MovedAway && node.Applied is Maui.ViewElement { Modifiers: { } m } && (m.OnUnmount is not null || m.Behaviors is not null)
+                && native is View view)
+                (node.Root._unmountHooks ??= []).Add((node, view, m.OnUnmount));
             // The handler's unmount (a descriptor's WithUnmount) is the native's, so it doesn't run for a node another one took
             // the native from (PR #28 H3).
             if (!node.MovedAway)
@@ -1229,9 +1260,12 @@ public sealed partial class ReactorRoot
     /// <summary>The mounts that ended in this root's current pass (<see cref="MountRecords.Retire"/>), forgotten at its end.</summary>
     internal List<Node>? RetiredThisPass;
 
-    private List<(Node Node, View View, Action<View> Action)>? _unmountHooks;
+    private List<(Node Node, View View, Action<View>? Action)>? _unmountHooks;
 
-    /// <summary>Runs the <c>.OnUnmount</c> actions of the natives that left Reactor in this pass (no live node mounts them now).</summary>
+    /// <summary>
+    /// Runs the <c>.OnUnmount</c> actions of the natives that left Reactor in this pass (no live node mounts them now), then
+    /// detaches the behaviors Reactor attached to them (spec 907 BH3), before their release.
+    /// </summary>
     private void RunUnmountHooks(ref List<Exception>? errors)
     {
         if (_unmountHooks is not { } hooks) return;
@@ -1239,9 +1273,20 @@ public sealed partial class ReactorRoot
         foreach (var (node, view, action) in hooks)
         {
             if (MountRecords.Owner(view) is { } owner && !ReferenceEquals(owner, node)) continue;
+            if (action is not null)
+            {
+                try
+                {
+                    action(view);
+                }
+                catch (Exception ex)
+                {
+                    (errors ??= []).Add(ex);
+                }
+            }
             try
             {
-                action(view);
+                Maui.Handlers.ReactorBehaviors.DetachAll(view);
             }
             catch (Exception ex)
             {

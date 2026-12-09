@@ -29,6 +29,7 @@ internal sealed class TakeOverJournal
     private readonly object? _interaction;
     private readonly object? _desktop;
     private readonly object? _inclusion;
+    private readonly ReactorBehaviors.Attached[]? _behaviors;
     private readonly Ticket _ticket = new();
 
     /// <summary>A recorded write: what the property held before, and what the takeover left in it.</summary>
@@ -55,6 +56,7 @@ internal sealed class TakeOverJournal
         _interaction = Interaction.Snapshot(view);
         _desktop = Desktop.Snapshot(view);
         _inclusion = Inclusion.Snapshot(view);
+        _behaviors = ReactorBehaviors.Snapshot(view);
     }
 
     /// <summary>The innermost journal recording writes to <paramref name="target"/> now, if any (J4: only its own view's).</summary>
@@ -174,6 +176,15 @@ internal sealed class TakeOverJournal
         try
         {
             Inclusion.Restore(_view, _inclusion);
+        }
+        catch (Exception ex)
+        {
+            (errors ??= []).Add(ex);
+        }
+        // Spec 907 §4.1: the owner's behaviors, the same instances; the ones the takeover attached go.
+        try
+        {
+            ReactorBehaviors.Restore(_view, _behaviors);
         }
         catch (Exception ex)
         {

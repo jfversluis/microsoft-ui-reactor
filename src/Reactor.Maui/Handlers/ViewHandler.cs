@@ -192,6 +192,8 @@ internal static class ViewApplier
         var journal = owner is not null && ReferenceEquals(MountRecords.Owner(view), owner) ? TakeOverJournal.Begin(owner, context.Node, view) : null;
         if (mounting) context.Node.ModifiersApplied = true;
         ApplyModifiers(context.Node, view, previous ?? ViewModifiers.Empty, n, mounting);
+        // Spec 907 BH1: a view taken over (a move) by a declaration without behaviors loses the previous owner's.
+        if (owner is not null && n.Behaviors is null) ReactorBehaviors.DetachAll(view);
         // PR #28 V2/N1: a view another node applied its modifiers to (a move, in either order) loses what only that node
         // declared, here, before this declaration's configuration and mount hook, which keep the last word.
         if (owner is { ModifiersApplied: true })
@@ -316,6 +318,9 @@ internal static class ViewApplier
             ApplyGestures(node, view, p, n);
             // Tooltips, context menus and the keyboard order (spec 906 §7), on both registries.
             Desktop.Apply(node, view, p, n);
+            // Spec 907 §4.1: before the configuration and the mount hook, which see them. Kept per native: a take-back
+            // leaves them to the pass end, which detaches them only if no node mounts the view then (BH3).
+            if (!Props.TakingBack && (p.Behaviors is not null || n.Behaviors is not null)) ReactorBehaviors.Reconcile(view, n.Behaviors, update: true);
         }
     }
 
