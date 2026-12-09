@@ -228,6 +228,43 @@ public sealed class WindowsDesktopTests : IDisposable
     }
 
     [Fact]
+    public void ADirectViewsHandlerChange_BeforeItsNativeExists_IsReportedOnceItDoes()
+    {
+        // MAUI's ToHandler sets a direct view's Handler before SetVirtualView creates the native: reporting the change at
+        // once found no native, so a replaced handler's new native never got Reactor's flyout or tab order (the device's
+        // ContextMenu_Windows [direct]).
+        var posted = new List<Action>();
+        HandlerEvents.DeferForTests = posted.Add;
+        try
+        {
+            var host = new TestHost(Microsoft.UI.Reactor.Maui.Direct.DirectHandlers.CreateRegistry());
+            host.Render(Label("x"));
+            var view = Assert.IsAssignableFrom<Microsoft.UI.Reactor.Maui.Direct.DirectView>(host.RootView);
+            var calls = 0;
+            var subscription = HandlerEvents.Subscribe(view, () => calls++);
+            var connecting = new StubViewHandler { PlatformView = null };
+            view.Handler = connecting;
+            Assert.Equal(0, calls);
+            connecting.PlatformView = new object();
+            Assert.Single(posted)();
+            Assert.Equal(1, calls);
+
+            view.Handler = new StubViewHandler(); // its native exists: reported at once (positive control)
+            Assert.Equal(2, calls);
+            Assert.Single(posted);
+
+            view.Handler = new StubViewHandler { PlatformView = null };
+            subscription.Dispose();
+            posted[^1]();
+            Assert.Equal(2, calls); // a change posted before the subscription ended reports nothing after it
+        }
+        finally
+        {
+            HandlerEvents.DeferForTests = null;
+        }
+    }
+
+    [Fact]
     public void WK3_WindowsWritesNoPageOrder()
     {
         var host = new TestHost(MauiHandlers.CreateRegistry()).Render(Page("p", Component<OrderApp, OrderProps>(new(3, false, true))));

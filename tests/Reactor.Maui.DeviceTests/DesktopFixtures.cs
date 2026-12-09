@@ -1010,7 +1010,9 @@ public static partial class Fixtures
             {
                 if (rebound || from != trigger) return;
                 rebound = true;
-                if (from == "cell target")
+                // Windows: WinUI's list doesn't scroll a cell away under an OLE drag (the drag case kept 'row A' through five
+                // scrolls), so the drag's rebind replaces the item in place too: the same cell shows another item.
+                if (from == "cell target" || (windows && from == "drag"))
                 {
                     // The cell stays under the pointer and shows another item: the first item replaced in place.
                     c.Window.Dispatcher.Dispatch(async () =>
@@ -1311,7 +1313,18 @@ public static partial class Fixtures
                 await c.Settle(500);
                 await Tap(below, DesktopPlatform.Frame(below).Center);
                 log.Add($"InputTransparent on the {on}: [{string.Join(", ", events)}]");
-                Check(events.Contains("below pressed") && !events.Contains("top pressed"), $"InputTransparent on the {on}: the view beneath takes the input");
+                var beneath = events.Contains("below pressed") && !events.Contains("top pressed");
+                if (!beneath && DeviceInfo.Platform == DevicePlatform.WinUI && MauiBefore(11, 0, 10))
+                {
+                    // MAUI 11.0.0 on Windows makes only the platform view transparent, not the WrapperView a background puts
+                    // around it (fixed upstream in 11.0.10, ViewHandler.MapInputTransparentToContainer). The oracle is then
+                    // parity with plain MAUI's same tree: Reactor adds no interception of its own.
+                    var plain = await PlainMauiTransparency(c, Tap, on);
+                    log.Add($"KNOWN MAUI 11.0.0 (InputTransparent misses the container on Windows): plain MAUI's same tree [{plain}]");
+                    Check(plain == string.Join(", ", events), $"InputTransparent on the {on}: Reactor's outcome equals plain MAUI's ({plain})");
+                    continue;
+                }
+                Check(beneath, $"InputTransparent on the {on}: the view beneath takes the input");
             }
 
             // 3. Direct ↔ Controls replacement: the recognizers are on the new native, none on the old.
@@ -1422,6 +1435,38 @@ public static partial class Fixtures
 #else
         return native?.GetType().Name ?? "-";
 #endif
+    }
+
+    private static bool MauiBefore(int major, int minor, int patch)
+    {
+        var info = typeof(Microsoft.Maui.Handlers.ViewHandler).Assembly
+            .GetCustomAttributes(typeof(System.Reflection.AssemblyInformationalVersionAttribute), false)
+            .OfType<System.Reflection.AssemblyInformationalVersionAttribute>().FirstOrDefault()?.InformationalVersion ?? "";
+        var core = info.Split('+', '-')[0];
+        return Version.TryParse(core, out var version) && version < new Version(major, minor, patch);
+    }
+
+    /// <summary>Plain MAUI's tree for Interaction_Matrix's InputTransparent case: a tap on the view beneath, what pressed.</summary>
+    private static async Task<string> PlainMauiTransparency(FixtureContext c, Func<IView, Point, Task> tap, string on)
+    {
+        var events = new List<string>();
+        CLabel Make(string text, Color color, bool transparent)
+        {
+            var label = new CLabel { Text = text, WidthRequest = 220, HeightRequest = 100, BackgroundColor = color, InputTransparent = transparent };
+            var pointer = new PointerGestureRecognizer();
+            pointer.PointerPressed += (_, _) => events.Add($"{text} pressed");
+            label.GestureRecognizers.Add(pointer);
+            return label;
+        }
+        var below = Make("below", MColors.LightGreen, false);
+        var top = Make("top", MColors.Yellow.WithAlpha(0.6f), on == "view");
+        View upper = on == "view" ? top : new Grid { InputTransparent = true, Children = { top } };
+        c.Unmount(keepWindowPage: true);
+        c.ShowNative(new Grid { Padding = 20, Children = { below, upper } });
+        await c.WaitFor(() => below.Handler?.PlatformView is not null, "plain MAUI's labels");
+        await c.Settle(500);
+        await tap(below, DesktopPlatform.Frame(below).Center);
+        return string.Join(", ", events);
     }
 
     private static bool IxNativeDisabled(IView view)

@@ -674,10 +674,9 @@ internal static class Interaction
                 else if (port.PinchScaleIsRatio)
                 {
                     // Windows (spec 908 WI3): MAUI passes WinUI's ManipulationDelta.Delta.Scale, the fingers' own ratio since
-                    // the last delta, in the view's coordinates: only a Scale the app wrote since then is taken back out.
-                    var viewScale = ViewScale(view);
-                    ratio = e.Scale * (session.LastViewScale == 0 ? 1 : viewScale / session.LastViewScale);
-                    session.LastViewScale = viewScale;
+                    // the last delta. MAUI's Scale is the element's compositor scale, which the manipulation doesn't see: the
+                    // ratio is the same at any view Scale, and with one written mid-pinch (Pinch_Values at 2, Pinch_Dynamic).
+                    ratio = e.Scale;
                     session.Scale *= ratio;
                 }
                 else

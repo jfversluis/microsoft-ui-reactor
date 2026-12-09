@@ -985,7 +985,11 @@ public static class DesktopPlatform
 #elif WINDOWS
         // MAUI's Windows handler writes into WinUI's package after the handlers ran: the formats are read once the start
         // returned (DragPackageFormats), from the package kept here.
-        s_package = args.DragStartingEventArgs.Data;
+        // Read during the drag (the start's dispatch has unwound, MAUI's writes are in): after the drop the target's OLE
+        // feedback ("Paste Succeeded") is on the package too, which isn't the source's data.
+        var package = args.DragStartingEventArgs.Data;
+        s_formats = "no read during the drag";
+        Application.Current?.Dispatcher.Dispatch(() => s_formats = DragPackageFormats(package));
         return "package kept";
 #else
         return "headless";
@@ -993,10 +997,13 @@ public static class DesktopPlatform
     }
 
 #if WINDOWS
-    private static global::Windows.ApplicationModel.DataTransfer.DataPackage? s_package;
+    private static string s_formats = "no drag";
 
-    /// <summary>The formats other apps could read from the last drag's WinUI package ("formats []": in process only).</summary>
-    public static string DragPackageFormats(global::Windows.ApplicationModel.DataTransfer.DataPackage? package = null) =>
-        (package ?? s_package) is { } p ? $"formats [{string.Join(",", p.GetView().AvailableFormats.ToArray())}]" : "no package";
+    /// <summary>The formats other apps could read from the last drag's WinUI package, read during the drag ("formats []": in process only).</summary>
+    public static string DragPackageFormats() => s_formats;
+
+    /// <summary>The formats other apps could read from <paramref name="package"/>.</summary>
+    public static string DragPackageFormats(global::Windows.ApplicationModel.DataTransfer.DataPackage package) =>
+        $"formats [{string.Join(",", package.GetView().AvailableFormats.ToArray())}]";
 #endif
 }

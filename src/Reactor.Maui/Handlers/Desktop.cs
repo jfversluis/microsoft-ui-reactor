@@ -408,11 +408,36 @@ internal static class HandlerEvents
                 controls.HandlerChanged += OnChanged;
                 return new Unsubscriber(() => controls.HandlerChanged -= OnChanged);
             case DirectView direct:
-                direct.HandlerChanged += changed;
-                return new Unsubscriber(() => direct.HandlerChanged -= changed);
+                // MAUI's ToHandler sets a direct view's Handler before the handler's SetVirtualView creates the native (a
+                // Controls element's setter connects the handler first): a change whose native doesn't exist yet is
+                // reported once it can, after the running dispatch (ContextMenu_Windows [direct]'s handler replacement).
+                var live = true;
+                void OnDirect()
+                {
+                    if (direct.Handler is not { PlatformView: null }) changed();
+                    else Defer(() => { if (live) changed(); });
+                }
+                direct.HandlerChanged += OnDirect;
+                return new Unsubscriber(() =>
+                {
+                    live = false;
+                    direct.HandlerChanged -= OnDirect;
+                });
             default:
                 return new Unsubscriber(static () => { });
         }
+    }
+
+    [ThreadStatic] private static Action<Action>? t_defer;
+
+    /// <summary>Test seam: how a deferred handler change is posted (default: the thread's MAUI dispatcher, else at once).</summary>
+    internal static Action<Action>? DeferForTests { get => t_defer; set => t_defer = value; }
+
+    private static void Defer(Action work)
+    {
+        if (t_defer is { } defer) defer(work);
+        else if (Dispatcher.GetForCurrentThread() is { } dispatcher) dispatcher.Dispatch(work);
+        else work();
     }
 
     private sealed class Unsubscriber(Action dispose) : IDisposable

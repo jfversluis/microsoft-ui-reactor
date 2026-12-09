@@ -60,7 +60,9 @@ internal static class WinIx
     /// <summary>WinUI's own drag events on a view's native (handled ones too), as notes: what the platform raised.</summary>
     public static IDisposable WatchDrag(IView view, string name, List<string> log)
     {
-        var native = view.Handler?.PlatformView as Microsoft.UI.Xaml.UIElement ?? throw new CheckFailedException($"{name} has no WinUI element");
+        // MAUI's gestures live on the container when there is one (a background wraps a label): its drag events are there.
+        var native = (view.Handler as IViewHandler)?.ContainerView as Microsoft.UI.Xaml.UIElement
+            ?? view.Handler?.PlatformView as Microsoft.UI.Xaml.UIElement ?? throw new CheckFailedException($"{name} has no WinUI element");
         var over = false;
         var enter = new Microsoft.UI.Xaml.DragEventHandler((_, e) => { over = false; log.Add($"{name} native enter"); });
         var overHandler = new Microsoft.UI.Xaml.DragEventHandler((_, e) => { if (!over) log.Add($"{name} native over {e.AcceptedOperation}"); over = true; });

@@ -397,7 +397,7 @@ public sealed class InteractionTests : IDisposable
     [Theory]
     [InlineData(1.0)]
     [InlineData(2.0)]
-    public void WindowsPinch_TakesMauisValueAsTheRatio_AtAnyScale_AndTakesBackAScaleWrittenMidPinch(double k)
+    public void WindowsPinch_TakesMauisValueAsTheRatio_AtAnyScale_AndWithAScaleWrittenMidPinch(double k)
     {
         _port.Ratio = true; // spec 908 WI3: MAUI passes WinUI's Delta.Scale
         var seen = new List<PinchGesture>();
@@ -406,15 +406,13 @@ public sealed class InteractionTests : IDisposable
         var pinch = (IPinchGestureController)One<PinchGestureRecognizer>(label);
         double[] ratios = [1.10, 1.20, 0.90];
         pinch.SendPinchStarted(label, new Point(0.5, 0.5));
-        // WinUI measures in the view's coordinates: with the view's scale S now and S' at the previous delta, its value is
-        // r·S'/S; k (the Scale at Started) plays no part, unlike Android's.
-        var previous = label.Scale;
+        // WinUI's Delta.Scale is the fingers' own ratio whatever the view's (compositor) Scale, written mid-pinch too: the
+        // device's Pinch_Dynamic compounded into a crash when the written Scale was taken back out. k plays no part,
+        // unlike Android's.
         var write = 3.0;
         foreach (var r in ratios)
         {
-            var now = label.Scale;
-            pinch.SendPinch(label, r * previous / now, new Point(0.5, 0.25));
-            previous = now;
+            pinch.SendPinch(label, r, new Point(0.5, 0.25));
             label.Scale = write++;
         }
         var changed = seen.Where(g => g.Phase == GesturePhase.Changed).ToArray();
