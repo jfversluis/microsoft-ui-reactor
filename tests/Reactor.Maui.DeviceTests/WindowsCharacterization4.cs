@@ -182,7 +182,7 @@ public static partial class Fixtures
 
     private static async Task WinTargetRemovedMidDrag(FixtureContext c)
     {
-        async Task<string> Run(bool remove, bool synchronously = false)
+        async Task<string> Run(bool remove, bool synchronously = false, bool keepHandler = false)
         {
             var events = new List<string>();
             var native = new List<string>();
@@ -212,6 +212,8 @@ public static partial class Fixtures
                 else c.Window.Dispatcher.Dispatch(Remove);
             };
             gone.GestureRecognizers.Add(goneDrop);
+            // As Reactor's visit lease does (DD5): the removed target keeps its handler, and MAUI's drop wiring with it.
+            if (keepHandler) HandlerProperties.SetDisconnectPolicy(gone, HandlerDisconnectPolicy.Manual);
             var final = Box("final", MColors.LightGreen, 80);
             var finalDrop = new DropGestureRecognizer();
             var overs = 0;
@@ -236,6 +238,10 @@ public static partial class Fixtures
         WNote("W50.2", $"plain MAUI, the target under the drag removed mid-session (posted), then a drop on the next: {removedRun}");
         var inside = await Run(remove: true, synchronously: true);
         WNote("W50.3", $"plain MAUI, the target removed inside its own DragOver, then a drop on the next: {inside}");
+        var held = await Run(remove: true, synchronously: true, keepHandler: true);
+        WNote("W50.4", $"the same with the removed target's handler kept (Manual, as Reactor's visit lease): {held}");
+        var heldPosted = await Run(remove: true, keepHandler: true);
+        WNote("W50.5", $"the handler kept, the removal posted: {heldPosted}");
         Check(control.Contains("final drop", StringComparison.Ordinal), "without the removal the final target takes the drop (positive control)");
     }
 #endif
