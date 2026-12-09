@@ -9,7 +9,8 @@ controls, and the developer loop (hot reload, templates). It stacks on the local
 and lifecycles inside Reactor's tree, and Reactor's tree inside other code. It shares one piece of machinery with the
 earlier specs (the engine's release of removed views, spec 900 §5 and spec 901 §16), and §2 shows that piece has to change.
 
-**Status: revision 2, approved by both families for implementation (§8 closed); 4f-1 in progress (§3.8 as built).** Revision 1
+**Status: revision 2, approved by both families for implementation (§8 closed); 4f-1 gated (§3.8 as built); 4f-2 as
+built in §4.6, its Windows differences in §4.7.** Revision 1
 (`1f1d27c6`) was confirmed by both families except four blockers, decided by the orchestrator (R1–R4 below); revision 2
 applies them. Revision 0 (`2ab335a0`) was
 reviewed by both families, which converged: the orchestrator decided its eight questions (Q1–Q8 below), approved P3, P4,
@@ -1732,6 +1733,149 @@ Performance: **200 rows each attaching one `IconTintColorBehavior` with a color 
 **both sides verified**
 after each sample (every behavior's `TintColor` read back equal to the declared color; a mismatching sample fails the run).
 
+### 4.6 As built (4f-2)
+
+#### 4.6.1 Step 0: the premises, re-checked on five platforms
+
+Before any 4f-2 code, §2's rows that 4f-2's rules cite (B1, B1b, B2–B6, T1, T2, T2b, H1, W1, L1; 19 fixtures) ran again
+on #30's head (`4d628be7`, plus only CI files at `8165833f`), in a `ReactorInterop=true` build, under `BENCH_EXCLUSIVE`
+(`~/.cache/devruns/4f2/runs/char-{android,iphone,ipad,mac}.tap`), and on Windows through `maui-windows.yml` (a new
+`interop` dispatch input; runs `48240598680`, `48242106072`, `48243805554`).
+
+- **Android, iPhone, iPad, Mac Catalyst: 19/19 each, every row as §2 records it.** B1: `.Set` adds one per render (4
+  after three), a mount-only add stays at 1, Reactor's removal detaches the platform behavior and never the plain one;
+  B1b: fresh trees 58 attaches and 14 platform detaches while scrolling (iOS, Mac), reused trees none; B2: the tint
+  applied, kept across a source change, blue after the color change; B3: the declared color beats the invalid style; B4:
+  the command once per tap; B5: iOS's status bar view stays after the removal, Android shows nothing (`StatusBarColor`
+  0), the Mac none; B6: a late plain and platform behavior attach synchronously inside the add, with and without another
+  `Loaded` subscriber; T1/T2: shown, dismissed at expiry, no error when the anchor unmounts; T2b: still shown at 2.5 s
+  with the anchor unmounted at 1 s (the control likewise); H1: ready, echo, `add(2, 3)` = 5, a send after removal raises
+  nothing, shown again the page reloads; W1: the web view's own scope, parameters fixed after start, disposed at removal;
+  L1: `MetadataUpdater.IsSupported` true in Debug, `UpdateApplication` re-renders. The Mac's console was locked (the merge
+  report's §"Evidence"); these rows don't need frames and all passed.
+- **Windows: 14 of 19 as on the other platforms; the five T rows differ** (§4.7).
+
+No premise failed on the four local platforms. On Windows the T rows' premise (TS1: Toast and Snackbar work from Reactor
+callbacks and effects) does not hold in Reactor's unpackaged test app; Reactor has no TS code, so this is recorded and
+the Windows gate leaves `Alerts_Toolkit_*` out (§4.7, §9).
+
+#### 4.6.2 Deviations from §4.1–§4.5, with the reason
+
+1. **BH5's "whenever the element differs" is XH4's rule as amended (PR #28 H4): `update` runs on every render that
+   reaches the element**, an equal declaration's too. A behavior's `update` is an untyped closure like `XamlHost`'s
+   updater: one over `this` (a component's `Props`) compares equal from render to render while what it reads changes, so
+   equality can't decide. The first test (`BH5_…EvenWhenTheDeclarationIsEqual`) was written to the narrower reading and
+   failed on that case; it now pins the amended rule. Never recreated: an update writes the existing instance.
+2. **Behaviors are kept per native, not per node** (`ReactorBehaviors`, a `ConditionalWeakTable<VisualElement, …>`), so a
+   view another node takes over (a move in either order, a recycled cell) keeps every behavior whose identity both
+   declarations share, and a takeover whose declaration has none removes the previous owner's at the mount
+   (`BH1_AViewMovedToADeclarationWithoutBehaviors_…`). A retained view's take-back (`Leave`) leaves its behaviors to the
+   pass end, which removes them only if no node mounts the view then: removing them at `Leave` recreated them on an
+   old-host-first move (mutant BM10).
+3. **Identity.** A keyed behavior is identified by its type and key (the same key on two types is two behaviors); an
+   unkeyed one by its type and its occurrence among the element's **unkeyed** behaviors of that type, so a keyed one
+   never shifts an unkeyed one's occurrence. A key repeated for one type is an `ArgumentException` at the `.Behavior`
+   call.
+4. **Order (BH2).** A new behavior is inserted after the nearest earlier Reactor declaration in `Behaviors`, or before
+   the first Reactor behavior already there; kept ones are never moved (moving one would detach and attach it again).
+   Behaviors are applied with the modifiers, before `.Set`'s configuration and `.OnMount`, so both see them; at the
+   view's unmount they are removed after `.OnUnmount` and before the release (BH3).
+5. **The takeover journal (spec 907 §3.8.2 item 21) covers behaviors**: a failed takeover gives the owner its behaviors
+   back (the same instances) and removes the ones the takeover attached. Not in §4; the journal's contract required it
+   (mutant BM9).
+6. **HW1's epoch rule is a helper** (`EpochReports.Post`): the report is posted with the ownership epoch taken when the
+   platform raised it (`XamlHostOwner`, XH6) and delivered only if it hasn't moved, to the element that owner declares
+   **then** (a render between the raise and the delivery, same item, reaches the new callback). 4f-3's generated
+   events can use it.
+7. **HW4, precisely:** a factory with `.Retain()` still runs at every mount (XH3), so it keeps a page across removals only
+   if it returns the app's instance; the README and the fixture use the instance form, `XamlHost(webView)`
+   (`HybridWebView_Retained`: the page's script state survives a removal and a re-show, no new `ready`).
+8. **Hot reload (§6).** Each root's hot-reload pass migrates its own live contexts (component, function and memo nodes)
+   before it renders, inside the pass flag the core's migration requires; a nested root (a cell, a `XamlHost`'s nested
+   tree) is its own root and migrates in its own pass. The updated types are captured with each posted pass (no shared
+   static state). `HotReload.TypesToMigrate` gives none without `MetadataUpdater.IsSupported` (the reflection-bearing
+   migration is then unreachable, and trimmed under NativeAOT as on WinUI, spec 049 §8) or for a whole-assembly reload.
+   No change to the core: the WinUI path (`HotReloadService.UpdatedTypes`) is untouched. MAUI has no source map, so
+   there is nothing to invalidate.
+9. **The device fixtures, by name.** `Behaviors_Toolkit [controls|direct]` (B2–B4) and `Behaviors_Toolkit_StatusBar` (B5;
+   iOS and Android, skipped elsewhere: CA1416); `Behavior_Late [controls|direct]`; `HybridWebView_Messages
+   [controls|direct]` and `HybridWebView_Retained` (HW4); `Alerts_Toolkit_Toast` (T1) and `Alerts_Toolkit_Snackbar
+   [controls|direct]` (T2b with the intact-anchor control). `Blazor_Signature` is 4f-1's `XamlHost_Libraries_Signature`
+   (§3.5), unchanged. `Behavior_Late` and the two HybridWebView fixtures need no library and run in the **default
+   suite** on every platform (the test app's `hybrid` root is now a `MauiAsset` of every build); the toolkit fixtures
+   run in interop builds (local runs, Apple CI's Mac interop leg, the Windows gate's new interop leg).
+10. **The §4.5 benchmark is the interop mode's `behaviors` leg** (`InteropBench.cs`), built only with
+    `ReactorBenchToolkit=true` (it references CommunityToolkit.Maui), so the paired renderers gate builds as before on
+    both arms. Both arms write the same changing color on every render (each generation moves every row's color) and
+    are verified after each sample.
+11. **The shipping gate's consumers** gained `.Behavior` and `HybridWebView` checks (headless; the published C# app).
+12. **`run.ps1 -Interop`** (and the workflow's `interop` input) builds the Windows device app with
+    `ReactorInterop=true`, which the premise check and the gate's interop leg need.
+
+#### 4.6.3 Tests and mutants
+
+Headless (Release): `Reactor.Maui.Tests` 2452 → **2481** (`BehaviorTests` 17, `HybridWebViewTests` 7,
+`HotReloadMigrationTests` 3, two README snippet tests), `Reactor.Maui.Engine.Tests` 92. Changed existing tests: the
+element census and the look inventory claim `HybridWebViewElement`'s three properties.
+
+Each mutant applied alone in the working tree, `Reactor.Maui.Tests` rebuilt and the three 4f-2 classes run
+(`~/.cache/devruns/4f2/mut/mutants.log`):
+
+| Mutant | Result | Tests that turn red |
+|---|---|---|
+| BM1 recreate per render (every identity new) | killed | BH1 once-per-native, BH1 insertion, BH2, BH3 retained move, BH5, the page test |
+| BM2 identity by position only | killed | BH1 insertion (keyed), BH2, the journal test |
+| BM3 no detach at unmount (4f-1's behavior) | killed | BH3 (three tests) |
+| BM4 detach after the release | killed | `BH3_AtUnmount_…BeforeTheRelease…` |
+| BM5 no update in place | killed | BH1, BH1 insertion, BH5, the page test |
+| BM6 new ones appended (order ignored) | killed | BH1 insertion, BH2 |
+| BM7 the app's behaviors removed too | killed | BH1 moved, BH2, BH3, BH4 |
+| BM8 no detach when a takeover declares none | killed | `BH1_AViewMovedToADeclarationWithoutBehaviors_…` |
+| BM9 the journal restores no behavior | killed | `AFailedTakeOver_GivesTheOwnerItsBehaviorsBack_…` |
+| BM10 a take-back removes at once | killed | `BH3_ARetainedViewMovedBetweenHostsInOnePass_…(old first)` |
+| BM11 page: no detach at unmount | killed | the page test |
+| BM12 page: no update | killed | the page test |
+| HW-M1 `CanUpdate` ignores the root | killed | `HW1_TheRootAndStartFile_…` |
+| HW-M2 `CanUpdate` ignores the start file | killed | `HW1_TheRootAndStartFile_…` |
+| HW-M3 no epoch check | killed | `HW1_AMessageRaisedBeforeARebind_…` |
+| HW-M4 the element captured at raise | killed | `HW1_ARawMessage_IsReportedAfterThePlatformsCallback_…` |
+| HW-M5 delivered synchronously | killed | four HW tests |
+| HR-M1 no migration | killed | `APassWithAnEditedType_…` |
+| HR-M2 the root node only | killed | `APassWithAnEditedType_…` |
+| HR-M3 migrated outside the pass flag | killed | `APassWithAnEditedType_…` |
+| HR-M4 types without a live runtime | killed | `TheTypesToMigrate_…` |
+
+Device mutants (iPhone, interop build, each in a copy of the tree; `runs/dmut/`): **DM1** no detach at unmount:
+`Behavior_Late` ×2 ("the plain behavior to detach at the removal" timed out) and `Behaviors_Toolkit` ×2 (3 behaviors
+left); **DM2** recreate per render: the same four (a behavior attached per render; `Single()` found two); **DM3** no raw
+message reported: `HybridWebView_Messages` ×2 (no `ready`). 3/3 killed. Positive controls: the unmutated tree passes
+the same fixtures (§4.6.4).
+
+#### 4.6.4 Devices, benchmarks, shipping gate
+
+(Filled at the final head.)
+
+#### 4.6.5 Known limitations
+
+- **Toast and Snackbar on Windows** (§4.7): unverified in an unpackaged app.
+- **BH8** is a documented collision rule, not code: a property both Reactor and a behavior write is the app's to avoid.
+- **A behavior's `update` that throws** is the element's render error (as a modifier's); the behaviors already attached
+  stay, the rest of the declaration isn't applied.
+
+### 4.7 Windows: where 4f-2's rules differ
+
+Measured with the premise rows (§4.6.1) and the gate fixtures, on GitHub's `windows-latest` (WinUI-backed MAUI, the test
+app unpackaged):
+
+| Rule | Windows |
+|---|---|
+| BH1–BH7 | as on the other platforms: B1 (4 per render through `.Set`, 1 once, the plain behavior never detached by MAUI), B1b (fresh trees: 60 attaches, 2 platform detaches while scrolling; reused: none), B2–B4 (the tint behavior kept and updated, the declared color beating the invalid style, the command once per tap), B6 (a late `PlatformBehavior` attaches synchronously with its `FrameworkElement`). `Behavior_Late` and `Behaviors_Toolkit` pass. There is no platform reader for the tint or the text color on Windows: the behaviors' own properties are the oracle there |
+| BH (StatusBarBehavior) | iOS and Android only (CA1416); `Behaviors_Toolkit_StatusBar` skips, inventoried `not-applicable` |
+| HW1–HW5 | as on the other platforms (H1: ready after 1.9 s, the echo, `add(2, 3)` = 5, a send after removal raises nothing, the page reloads when shown again). `HybridWebView_Messages` and `HybridWebView_Retained` pass |
+| §4.3 (BlazorWebView) | W1 as on the other platforms (rendered after 6.1 s on the runner) |
+| **TS1–TS3** | **don't hold in an unpackaged app.** Without the toolkit's opt-in, `Toast.Make`/`Snackbar.Make` throw `InvalidOperationException` ("call `UseMauiCommunityToolkit(options => options.SetShouldEnableSnackbarOnWindows(true))`"). With it, `Show` throws `ArgumentNullException` inside the toolkit (`AppNotificationListing.IsListedAsync`, `Enumerable.Any` over a null notification list), and still does when the app first calls `AppNotificationManager.Default.Register()`. Reactor has no TS code; the README and spec 902 say so; `Alerts_Toolkit_*` aren't in the Windows gate's interop leg; a packaged app is unmeasured. §9 |
+| §6 (hot reload) | L1: `MetadataUpdater.IsSupported` is false in the CI app (launched without a debugger or `DOTNET_MODIFIABLE_ASSEMBLIES`), so `TypesToMigrate` gives none there; `UpdateApplication` still re-renders. An edit applied by an IDE is spec 908 WH1's PENDING-MANUAL |
+
 ## 5. 4f-3: the MAUI wrapper generator (WG)
 
 ### 5.1 Decision: a MAUI mode of the existing generator
@@ -1943,6 +2087,11 @@ Revision 1's two remaining questions were decided with the approval of revision 
   `BindableContextAttributes.IsBeingSet`, calls `SetValueActual` (which raises `PropertyChanged`), then clears the flag, with
   no `finally` (`BindableObject.cs` 671–703): a handler that throws leaves the flag set, and every later `SetValue` of that
   property on that object is queued in `DelayedSetters` and never applied (L-2). A `try`/`finally` would fix it.
+- **CommunityToolkit.Maui (Windows), found in 4f-2:** in an unpackaged Windows app with
+  `SetShouldEnableSnackbarOnWindows(true)`, `Toast.Show()` and `Snackbar.Show()` throw `ArgumentNullException` from
+  `AppNotificationListing.IsListedAsync` (`Enumerable.Any` over the null list the notification manager returned), with or
+  without `AppNotificationManager.Default.Register()` (§4.7; `maui-windows.yml` runs `48242106072`, `48243805554`). A null
+  check, or a documented packaged-only requirement, would fix it.
 - **dotnet/maui (BlazorWebView):** `Microsoft.AspNetCore.Components.WebView.Maui`'s targets fail with MSB4057 in a project
   without the static web assets SDK ⟨W0⟩; a clear error would help.
 

@@ -1,0 +1,76 @@
+# Phase 4f-2: behaviors, HybridWebView, Toast/Snackbar, BlazorWebView, the hot-reload gap (spec 907 §4, §6)
+
+4f-2 is the second of phase 4f's three parts (interop and extensibility). It adds, on the MAUI renderer only:
+
+- **`.Behavior(create, update, key)`** on every view element and **`Page(...).Behavior(...)`** on pages (BH1–BH8): a MAUI
+  behavior created once per native view and never by a render, updated in place, identified by its key (or its type and
+  its place among the element's unkeyed ones of that type), detached when the view leaves Reactor (after `.OnUnmount`,
+  before the release; MAUI alone never detaches a plain `Behavior`), the app's own behaviors untouched.
+- **`HybridWebView(hybridRoot, defaultFile, onRawMessage)`** (HW1–HW5): MAUI's control through a `ControlDescriptor`, its
+  root and start file written once (a change remounts), the page's raw messages reported after the platform's callback
+  under XH6's epoch rule (a message raised before a recycled cell's rebind reaches neither item), `.Ref` for its methods.
+- **Toast, Snackbar and BlazorWebView: no API, documented** (TS1–TS3, §4.3), with the Windows difference measured.
+- **The hot-reload gap (§6)**: a hot-reload pass migrates the state of edited types to their new shape (spec 049 §6)
+  through the core's `MigrateHooksForHotReload`, as WinUI's host does.
+
+Built on PR #30 (`maui/phase-04fg-merge`) at `4d628be7`, then merged with its later head `2cee7b18d` (clean). **No change
+to `src/Reactor.Core` or the WinUI renderer** (`git diff 2cee7b18d -- src/Reactor src/Reactor.Core` is empty).
+
+## Step 0: the premises
+
+Spec 907 §2's rows that 4f-2's rules cite (19 fixtures: B1, B1b, B2–B6, T1, T2, T2b, H1, W1, L1) ran again before any
+4f-2 code, on #30's head in a `ReactorInterop=true` build: **Android, iPhone, iPad and Mac Catalyst 19/19 each, every row
+as §2 records it** (`~/.cache/devruns/4f2/runs/char-*.tap`). On Windows (`maui-windows.yml`, a new `interop` input):
+**14 of 19 as elsewhere; the five T rows differ** (below). The details are spec 907 §4.6.1 and §4.7.
+
+## Finding → fix → test
+
+| # | Finding | Fix | Test |
+|---|---|---|---|
+| F1 | BH5's "whenever the element differs" read narrowly skips an `update` closure over `this` whose reads changed (the trap PR #28 H4 found in `XamlHost`'s updater): the first BH5 test was written that way and the implementation ran the update anyway | BH5 follows XH4 as amended: `update` runs on every render that reaches the element, in place (spec 907 §4.6.2 item 1) | `BH5_UpdateRunsAtMountAndOnEveryRender_InPlace_EvenWhenTheDeclarationIsEqual`; mutant BM5 |
+| F2 | A retained view moved old-host-first had its behaviors removed by the old node's `Leave` and recreated by the new node | A take-back leaves behaviors to the pass end, which detaches them only if no node mounts the view then (§4.6.2 item 2) | `BH3_ARetainedViewMovedBetweenHostsInOnePass_KeepsItsBehavior_…` (both orders); mutant BM10 |
+| F3 | A view taken over by a declaration without behaviors kept the previous owner's (a new-first move retires the old node with `MovedAway`, which queues no detach) | The takeover's mount detaches them when its declaration has none | `BH1_AViewMovedToADeclarationWithoutBehaviors_…` (both orders); mutant BM8 |
+| F4 | A failed takeover (PR #28's journal) would leave the owner without the behaviors the takeover removed | The journal snapshots the view's Reactor behaviors and restores the same instances | `AFailedTakeOver_GivesTheOwnerItsBehaviorsBack_…`; mutant BM9 |
+| F5 | HW4's "`XamlHost(...).Retain()` keeps one across removals" is imprecise: a retained factory still runs at every mount | The docs and the fixture use the instance form `XamlHost(webView)` (§4.6.2 item 7) | device `HybridWebView_Retained` (the page's script state survives a removal) |
+| F6 | The hot-reload pass ignored `updatedTypes` (spec 907 §6) | Each root's pass migrates its live contexts inside the pass flag; types only with a live runtime | `HotReloadMigrationTests` (3); mutants HR-M1–HR-M4 |
+| F7 | On Windows, CommunityToolkit's Toast and Snackbar throw `InvalidOperationException` without the toolkit's opt-in | The Windows test app opts in (`SetShouldEnableSnackbarOnWindows`); the README says so | Windows run `48242106072` |
+| F8 | …and with the opt-in, in an unpackaged app, `Show` throws `ArgumentNullException` inside the toolkit, also after `AppNotificationManager.Register()` | No Reactor fix (no TS code): documented (README, spec 902, spec 907 §4.7), the Windows gate's interop leg leaves `Alerts_Toolkit_*` out, §9 lists it for CommunityToolkit (pending approval). **A decision for the orchestrator** (below) | Windows runs `48242106072`, `48243805554` |
+| F9 | `run.ps1`'s first `-Interop` passed `-p:ReactorInterop=true` through a splat of a one-element if-expression, which PowerShell unrolls to a string and spreads by character (`MSB1001: Unknown switch`) | An explicit `[string[]]` | Windows run `48240598680` built and ran |
+| F10 | The README told apps to add a behavior once in `.OnMount` | A "Behaviors" section (`.Behavior`, identity and keys, detach, late insertion, cells, BH8's collision rule, page behaviors) | `ReadmeInteropSnippetTests.TheBehaviorSnippets_…` |
+
+## Tests
+
+- **Headless (Release):** `Reactor.Maui.Tests` 2452 → **2481** (`BehaviorTests` 17, `HybridWebViewTests` 7,
+  `HotReloadMigrationTests` 3, README snippets 2), `Reactor.Maui.Engine.Tests` **92**. The element census and look
+  inventory claim `HybridWebViewElement`'s three properties.
+- **Headless mutants: 21/21 killed** (spec 907 §4.6.3's table; `~/.cache/devruns/4f2/mut/mutants.log`).
+- **Device fixtures** (spec 907 §4.6.2 item 9): `Behavior_Late`, `HybridWebView_Messages` (both registries) and
+  `HybridWebView_Retained` in the default suite on every platform; `Behaviors_Toolkit` (both registries),
+  `Behaviors_Toolkit_StatusBar`, `Alerts_Toolkit_Toast`, `Alerts_Toolkit_Snackbar` (both registries) in interop builds.
+- **Device mutants: 3/3 killed** on the iPhone (no detach at unmount, recreate per render, no raw-message report).
+
+## Performance
+
+(Filled at the final head.)
+
+## Shipping gate
+
+(Filled at the final head.)
+
+## Gate evidence
+
+(Filled at the final head.)
+
+## Decisions for the orchestrator
+
+1. **Toast and Snackbar on Windows (F8).** TS1–TS3's premise holds on Android, iOS, iPadOS and Mac Catalyst, and not in
+   an unpackaged Windows app because of the toolkit. Options: (a) accept as a documented Windows limitation (as built:
+   the README, spec 902 and §4.7 say so, the Windows gate's interop leg runs `Behaviors_Toolkit` only); (b) add an
+   inventory class for third-party defects to `RunGate.ps1` and run `Alerts_Toolkit_*` there as inventoried skips;
+   (c) measure a packaged (MSIX) Windows app with the toolkit's manifest setup before deciding. No test was deleted or
+   weakened; the fixtures pass on the four other platforms.
+
+## PENDING-MANUAL (never counted as a pass)
+
+- An IDE's hot-reload edit seen on a device (spec 902 row 138, 4g; Windows WH1).
+- Toast and Snackbar in a packaged Windows app.
