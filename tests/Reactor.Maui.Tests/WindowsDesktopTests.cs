@@ -1,0 +1,340 @@
+using Microsoft.UI.Reactor.Core;
+using Microsoft.UI.Reactor.Maui.Handlers;
+using Microsoft.UI.Reactor.Maui.Hosting;
+using static Microsoft.UI.Reactor.Maui.Factories;
+
+namespace Microsoft.UI.Reactor.Maui.Tests;
+
+/// <summary>Native dependency properties, headless: local values per (native, property), with synchronous change callbacks.</summary>
+internal sealed class FakeNativeValues : INativeValuePort
+{
+    public static readonly object UnsetMarker = new();
+
+    private readonly Dictionary<(object, object), object> _local = [];
+    private readonly Dictionary<(object, object), List<Action>> _watchers = [];
+
+    public List<string> Writes { get; } = [];
+
+    public object Unset => UnsetMarker;
+
+    public object ReadLocal(object native, object property) => _local.TryGetValue((native, property), out var value) ? value : UnsetMarker;
+
+    public void Write(object native, object property, object value)
+    {
+        _local[(native, property)] = value;
+        Writes.Add($"{native}.{property} = {value}");
+        Raise(native, property);
+    }
+
+    public void Clear(object native, object property)
+    {
+        _local.Remove((native, property));
+        Writes.Add($"{native}.{property} cleared");
+        Raise(native, property);
+    }
+
+    public int Watchers(object native, object property) => _watchers.TryGetValue((native, property), out var list) ? list.Count : 0;
+
+    public IDisposable Watch(object native, object property, Action changed)
+    {
+        if (!_watchers.TryGetValue((native, property), out var list)) _watchers[(native, property)] = list = [];
+        list.Add(changed);
+        return new Unwatch(() => list.Remove(changed));
+    }
+
+    private void Raise(object native, object property)
+    {
+        if (_watchers.TryGetValue((native, property), out var list))
+            foreach (var watcher in list.ToArray()) watcher();
+    }
+
+    private sealed class Unwatch(Action dispose) : IDisposable
+    {
+        public void Dispose() => dispose();
+    }
+}
+
+/// <summary>A native endpoint, named for the assertions.</summary>
+internal sealed class NamedNative(string name)
+{
+    public override string ToString() => name;
+}
+
+/// <summary>Spec 908 §5.4–§5.5 (4g-2), headless: the restore rule (G-14), Windows' Tab order (WK), the menu bar's host diagnostic (WMB1b) and Windows' back (the title bar's back button).</summary>
+public sealed class WindowsDesktopTests : IDisposable
+{
+    private sealed class WindowsLikePort : InteractionPort
+    {
+        public readonly FakeNativeValues Values = new();
+        public readonly Dictionary<IView, object> Endpoints = new(ReferenceEqualityComparer.Instance);
+        public readonly Dictionary<IView, Action> EndpointWatches = new(ReferenceEqualityComparer.Instance);
+
+        public override bool WritesNativeTabOrder => true;
+
+        public override bool MenuBarNeedsToolbarHost => true;
+
+        public override INativeValuePort NativeValues => Values;
+
+        public override object TabIndexProperty => "TabIndex";
+
+        public override object IsTabStopProperty => "IsTabStop";
+
+        public override object? FocusEndpoint(IView view)
+        {
+            if (!Endpoints.TryGetValue(view, out var endpoint)) Endpoints[view] = endpoint = new NamedNative(view is Entry { Text: { } text } ? text : "?");
+            return endpoint;
+        }
+
+        public override IDisposable WatchEndpoint(IView view, Action changed)
+        {
+            EndpointWatches[view] = changed;
+            return new Unwatch(() => EndpointWatches.Remove(view));
+        }
+
+        private sealed class Unwatch(Action dispose) : IDisposable
+        {
+            public void Dispose() => dispose();
+        }
+    }
+
+    private readonly WindowsLikePort _port = new();
+
+    public WindowsDesktopTests()
+    {
+        InteractionPort.Override = _port;
+        TabOrder.ResetForTests();
+        MenuBars.ResetForTests();
+        NativeTabOrder.Writes = 0;
+    }
+
+    public void Dispose()
+    {
+        InteractionPort.Override = null;
+        TabOrder.ResetForTests();
+        MenuBars.ResetForTests();
+        SystemBack.RoutesThroughPages = false;
+    }
+
+    // ── G-14 / WCX2: the restore rule ───────────────────────────────────────
+
+    [Fact]
+    public void WCX2_NoPriorValue_IsClearedBack_ACustomPriorIsWrittenBack_ANewerOwnerIsLeft()
+    {
+        var values = new FakeNativeValues();
+        var native = new NamedNative("text");
+        var reactors = new object();
+
+        var none = OwnedNativeValue.Take(values, native, "ContextFlyout", reactors);
+        Assert.Same(reactors, values.ReadLocal(native, "ContextFlyout"));
+        none.Release();
+        Assert.Same(FakeNativeValues.UnsetMarker, values.ReadLocal(native, "ContextFlyout")); // the default returns (W24.4)
+
+        var custom = new object();
+        values.Write(native, "ContextFlyout", custom);
+        var over = OwnedNativeValue.Take(values, native, "ContextFlyout", reactors);
+        over.Release();
+        Assert.Same(custom, values.ReadLocal(native, "ContextFlyout")); // W24.2's loss avoided (W24.3)
+
+        var owned = OwnedNativeValue.Take(values, native, "ContextFlyout", reactors);
+        var newer = new object();
+        values.Write(native, "ContextFlyout", newer); // the app's code, MAUI's mapper: a newer owner
+        Assert.True(owned.Superseded);
+        owned.Release();
+        Assert.Same(newer, values.ReadLocal(native, "ContextFlyout"));
+        Assert.Equal(0, values.Watchers(native, "ContextFlyout")); // every callback unregistered
+    }
+
+    [Fact]
+    public void WCX2_AValueTypeIsOwnedByEquality_AndARewriteWhileOwnedIsNotANewerOwner()
+    {
+        var values = new FakeNativeValues();
+        var native = new NamedNative("box");
+        var owned = OwnedNativeValue.Take(values, native, "TabIndex", 3);
+        owned.Rewrite(4);
+        Assert.False(owned.Superseded);
+        Assert.True(owned.Owned);
+        owned.Release();
+        Assert.Same(FakeNativeValues.UnsetMarker, values.ReadLocal(native, "TabIndex"));
+    }
+
+    // ── WK: Windows' Tab order ──────────────────────────────────────────────
+
+    private sealed record OrderProps(int? A, bool? BStop, bool C);
+
+    private sealed class OrderApp : Component<OrderProps>
+    {
+        public override Element Render()
+        {
+            var p = Props;
+            var a = Entry("a");
+            var b = Entry("b");
+            return VStack(
+                p.A is { } index ? a.TabIndex(index) : a,
+                p.BStop is { } stop ? b.IsTabStop(stop) : b,
+                p.C ? Entry("c").TabIndex(1) : null);
+        }
+    }
+
+    [Fact]
+    public void WK1_TheDeclarationsGoOnEachEndpoint_AndWK2_RemovalRestoresThem()
+    {
+        var host = new TestHost(MauiHandlers.CreateRegistry()).Render(Component<OrderApp, OrderProps>(new(3, false, true)));
+        var stack = host.View<VerticalStackLayout>();
+        var (a, b, c) = (_port.FocusEndpoint(stack[0])!, _port.FocusEndpoint(stack[1])!, _port.FocusEndpoint(stack[2])!);
+        Assert.Equal(3, _port.Values.ReadLocal(a, "TabIndex"));
+        Assert.Equal(false, _port.Values.ReadLocal(b, "IsTabStop"));
+        Assert.Equal(1, _port.Values.ReadLocal(c, "TabIndex"));
+        Assert.Same(FakeNativeValues.UnsetMarker, _port.Values.ReadLocal(a, "IsTabStop")); // only what's declared
+
+        host.Render(Component<OrderApp, OrderProps>(new(5, null, true)));
+        Assert.Equal(5, _port.Values.ReadLocal(a, "TabIndex"));
+        Assert.Same(FakeNativeValues.UnsetMarker, _port.Values.ReadLocal(b, "IsTabStop")); // restored, not written true
+
+        host.Render(Component<OrderApp, OrderProps>(new(null, null, false)));
+        Assert.Same(FakeNativeValues.UnsetMarker, _port.Values.ReadLocal(a, "TabIndex"));
+        Assert.Same(FakeNativeValues.UnsetMarker, _port.Values.ReadLocal(c, "TabIndex")); // a removed view's endpoint too
+        Assert.DoesNotContain(_port.Values.Writes, w => w.Contains("IsEnabled", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void WK2_ACustomPriorComesBack_ANewerOwnerIsLeft_AndAHandlerChangeMovesTheValues()
+    {
+        var host = new TestHost(MauiHandlers.CreateRegistry());
+        host.Render(Component<OrderApp, OrderProps>(new(null, null, false)));
+        var entryA = host.View<VerticalStackLayout>()[0];
+        var a = _port.FocusEndpoint(entryA)!;
+        _port.Values.Write(a, "TabIndex", 5); // the app's own TabIndex before Reactor's (W24.7)
+        host.Render(Component<OrderApp, OrderProps>(new(9, null, false)));
+        Assert.Equal(9, _port.Values.ReadLocal(a, "TabIndex"));
+        host.Render(Component<OrderApp, OrderProps>(new(null, null, false)));
+        Assert.Equal(5, _port.Values.ReadLocal(a, "TabIndex"));
+
+        host.Render(Component<OrderApp, OrderProps>(new(9, null, false)));
+        _port.Values.Write(a, "TabIndex", 7); // a newer owner
+        host.Render(Component<OrderApp, OrderProps>(new(null, null, false)));
+        Assert.Equal(7, _port.Values.ReadLocal(a, "TabIndex"));
+
+        // A handler change: a new endpoint gets the declaration; the recorded old one is restored, not the new one.
+        _port.Values.Clear(a, "TabIndex");
+        host.Render(Component<OrderApp, OrderProps>(new(9, null, false)));
+        var fresh = new NamedNative("a, new native");
+        _port.Endpoints[entryA] = fresh;
+        _port.EndpointWatches[entryA]();
+        Assert.Same(FakeNativeValues.UnsetMarker, _port.Values.ReadLocal(a, "TabIndex"));
+        Assert.Equal(9, _port.Values.ReadLocal(fresh, "TabIndex"));
+        host.Render(Component<OrderApp, OrderProps>(new(null, null, false)));
+        Assert.Same(FakeNativeValues.UnsetMarker, _port.Values.ReadLocal(fresh, "TabIndex"));
+        Assert.False(_port.EndpointWatches.ContainsKey(entryA)); // the watch ends with the declarations
+    }
+
+    [Fact]
+    public void WK3_WindowsWritesNoPageOrder()
+    {
+        var host = new TestHost(MauiHandlers.CreateRegistry()).Render(Page("p", Component<OrderApp, OrderProps>(new(3, false, true))));
+        Assert.Null(TabOrder.OrderOf(host.View<ContentPage>())); // no KA/KO page order on Windows
+        Assert.True(NativeTabOrder.Writes > 0);
+    }
+
+    // ── WMB1b: the menu bar's host ──────────────────────────────────────────
+
+    [Fact]
+    public void WMB1b_AMenuBarOnABarePage_SaysOnce_AndInANavigationStackSaysNothing()
+    {
+        var said = new List<string>();
+        MenuBars.Diagnostic = said.Add;
+        var bare = new TestHost(MauiHandlers.CreateRegistry()).Render(Page("bare", Label("x")).MenuBar(Menu("File", MenuItem("Open"))));
+        MenuBars.CheckToolbarHost(bare.View<ContentPage>());
+        Assert.Single(said);
+        Assert.Contains("WMB1b", said[0], StringComparison.Ordinal);
+
+        said.Clear();
+        var stacked = new TestHost(MauiHandlers.CreateRegistry()).Render(NavigationStack([Page("nav", Label("x")).MenuBar(Menu("File", MenuItem("Open")))]));
+        var navigation = stacked.View<NavigationPage>();
+        var page = (Page)navigation.RootPage;
+        Assert.True(MenuBars.HasToolbarHost(page)); // positive control: the walk finds the host
+        MenuBars.CheckToolbarHost(page);
+        Assert.Empty(said);
+    }
+
+    [Fact]
+    public void WMB2_ADisabledRecordsItemIsDisabled()
+    {
+        var host = new TestHost(MauiHandlers.CreateRegistry()).Render(Page("p", Label("x")).MenuBar(Menu("Edit", MenuItem("Cut") with { IsEnabled = false }, MenuItem("Copy"))));
+        var menu = host.View<ContentPage>().MenuBarItems[0];
+        Assert.False(((MenuFlyoutItem)menu[0]).IsEnabled);
+        Assert.True(((MenuFlyoutItem)menu[1]).IsEnabled);
+    }
+}
+
+/// <summary>Spec 908: Windows' back (the title bar's back button calls <c>IWindow.BackButtonClicked</c>) asks the handlers once, first.</summary>
+[Collection("MauiShell")]
+public sealed class WindowsBackTests : IDisposable
+{
+    public WindowsBackTests() => SystemBack.RoutesThroughPages = true;
+
+    public void Dispose() => SystemBack.RoutesThroughPages = false;
+
+    private sealed class Shown
+    {
+        public TestHost Host { get; } = new(MauiHandlers.CreateRegistry());
+        public Window Window { get; } = new() { Parent = DialogTests.App };
+
+        public Shown(Element element)
+        {
+            Host.Render(MauiContexts.Window.Provide(Window, element));
+            Host.Scheduler.Drain();
+            Window.Page = (Page)Host.RootView!;
+        }
+
+        /// <summary>MAUI's Windows back: the navigation view's <c>BackRequested</c> calls this.</summary>
+        public bool Back() => ((IWindow)Window).BackButtonClicked();
+
+        public void Settle(Func<bool> done)
+        {
+            for (var i = 0; i < 200 && !done(); i++)
+            {
+                Host.Scheduler.Drain();
+                Thread.Sleep(5);
+            }
+            Host.Scheduler.Drain();
+        }
+    }
+
+    private static Element Probe(string name, BackLog log) => Component<BackProbe, BackProbeProps>(new(name, log));
+
+    [Fact]
+    public void TheHandlersAreAskedOncePerBack_First_AndAnUnhandledBackPops()
+    {
+        var log = new BackLog();
+        var shown = new Shown(NavigationStack([Page("below", Probe("below", log)), Page("top", Probe("top", log)).WithKey("top")]));
+        var stack = (NavigationPage)shown.Window.Page!;
+        shown.Settle(() => stack.Navigation.NavigationStack.Count == 2);
+        log.Handles.Add("top");
+        Assert.True(shown.Back());
+        Assert.Equal("top", log.Take()); // not again from the navigation page's current page
+        Assert.Equal(2, stack.Navigation.NavigationStack.Count);
+
+        log.Handles.Clear();
+        shown.Back();
+        Assert.Equal("top", log.Take());
+        shown.Settle(() => stack.Navigation.NavigationStack.Count == 1);
+        Assert.Single(stack.Navigation.NavigationStack);
+    }
+
+    [Fact]
+    public void AtTheRoot_AHandlerKeepsTheBack_AndWithoutOneMAUIsDefaultRuns()
+    {
+        var log = new BackLog();
+        var shown = new Shown(Page("root", Probe("root", log)));
+        log.Handles.Add("root");
+        Assert.True(shown.Back());
+        Assert.Equal("root", log.Take());
+        log.Handles.Clear();
+        Assert.False(shown.Back()); // MAUI's default at the root: nothing
+        Assert.Equal("root", log.Take());
+
+        SystemBack.RoutesThroughPages = false; // the mutant: Windows' back never reaches the handlers
+        shown.Back();
+        Assert.Equal("", log.Take());
+    }
+}

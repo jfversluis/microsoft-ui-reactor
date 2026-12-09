@@ -140,6 +140,9 @@ internal class InteractionPort
         return true;
     }
 
+    /// <summary>Spec 908 WMB1b: whether a page's menu bar shows only inside a navigation toolbar's host (Windows).</summary>
+    public virtual bool MenuBarNeedsToolbarHost => false;
+
     /// <summary>CX9: shows the view's menu now (Android's long press and context click: a popup anchored to the view).</summary>
     public virtual void ShowContextMenu(View view, ContextMenuHost host) { }
 
@@ -150,6 +153,21 @@ internal class InteractionPort
 
     /// <summary>KO3: whether the order is written into forward links (Android).</summary>
     public virtual bool WritesForwardLinks => false;
+
+    /// <summary>
+    /// Spec 908 WK1: whether the order is the platform's own, written as each endpoint's native <c>TabIndex</c> and
+    /// <c>IsTabStop</c> (Windows), instead of KA/KO's page orders.
+    /// </summary>
+    public virtual bool WritesNativeTabOrder => false;
+
+    /// <summary>WCX2, WK2: the native property values Reactor records and restores (Windows: dependency properties).</summary>
+    public virtual INativeValuePort? NativeValues => null;
+
+    /// <summary>WK1: the endpoint's native <c>TabIndex</c> property (Windows: <c>Control.TabIndexProperty</c>).</summary>
+    public virtual object? TabIndexProperty => null;
+
+    /// <summary>WK1: the endpoint's native <c>IsTabStop</c> property (Windows: <c>Control.IsTabStopProperty</c>).</summary>
+    public virtual object? IsTabStopProperty => null;
 
     /// <summary>KO3: the endpoint's id, generated when it has none.</summary>
     public virtual int EnsureFocusId(object endpoint) => TabOrder.NoId;
@@ -795,6 +813,22 @@ internal class InteractionPort
     private sealed class WindowsPort : InteractionPort
     {
         private static bool _ambiguousSaid;
+
+        /// <summary>WCX1: Reactor's WinUI <c>MenuFlyout</c> as the native's <c>ContextFlyout</c>, restored by WCX2's rule.</summary>
+        public override IDisposable? InstallContextMenu(IView view, ContextMenuHost host) => new WindowsContextMenu(view, host);
+
+        public override bool WritesNativeTabOrder => true;
+
+        public override bool MenuBarNeedsToolbarHost => true;
+
+        public override INativeValuePort NativeValues => WinUIValues.Instance;
+
+        public override object TabIndexProperty => Microsoft.UI.Xaml.Controls.Control.TabIndexProperty;
+
+        public override object IsTabStopProperty => Microsoft.UI.Xaml.Controls.Control.IsTabStopProperty;
+
+        /// <summary>WK1: the native control that takes focus (the entry's text box, a button, a switch).</summary>
+        public override object? FocusEndpoint(IView view) => WindowsFocus.Endpoint(view);
 
         /// <summary>WMB6: as Apple's, through the system back's walk (Shell, navigation, flyout, tabs, modals).</summary>
         public override bool IsCurrentPage(Page page)

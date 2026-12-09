@@ -6,7 +6,11 @@ namespace Microsoft.UI.Reactor.Maui.Handlers;
 /// A page Reactor creates (a <c>PageElement</c>'s, a <c>ReactorWindow</c>'s view host): Reactor's page handler hosts the
 /// keyboard order on it (spec 906 KA2, KO2); a plain <see cref="ContentPage"/> otherwise.
 /// </summary>
-internal sealed class ReactorContentPage : ContentPage;
+internal sealed class ReactorContentPage : ContentPage
+{
+    /// <summary>Spec 908: Windows' back reaches the handlers first (<see cref="Hosting.SystemBack.PageBack"/>).</summary>
+    protected override bool OnBackButtonPressed() => Hosting.SystemBack.PageBack(Window, base.OnBackButtonPressed);
+}
 
 internal sealed class PageHandler : Reactor.Hosting.IElementHandler<PageElement, ContentPage>
 {
@@ -537,7 +541,9 @@ internal sealed class ReactorNavigationPage : NavigationPage
     /// pops the page as well; at the root it is passed on (spec 903 §2.4). A nested page that handles
     /// the key itself goes first, as in <see cref="NavigationPage"/>.
     /// </summary>
-    protected override bool OnBackButtonPressed()
+    protected override bool OnBackButtonPressed() => Hosting.SystemBack.PageBack(Window, Back);
+
+    private bool Back()
     {
         if (HostBinding is not { } binding) return base.OnBackButtonPressed();
         if (CurrentPage?.SendBackButtonPressed() == true) return true;
@@ -647,6 +653,9 @@ internal sealed class NavigationStackHandler : Reactor.Hosting.IElementHandler<N
 internal sealed class ReactorTabbedPage : TabbedPage
 {
     public bool Syncing;
+
+    /// <summary>Spec 908: Windows' back reaches the handlers first (<see cref="Hosting.SystemBack.PageBack"/>).</summary>
+    protected override bool OnBackButtonPressed() => Hosting.SystemBack.PageBack(Window, base.OnBackButtonPressed);
 }
 
 internal sealed class TabsHandler : Reactor.Hosting.IElementHandler<TabsElement, ReactorTabbedPage>
@@ -720,6 +729,9 @@ internal sealed class TabsHandler : Reactor.Hosting.IElementHandler<TabsElement,
 /// </summary>
 internal sealed class ReactorFlyoutPage : FlyoutPage
 {
+    /// <summary>Spec 908: Windows' back reaches the handlers first (<see cref="Hosting.SystemBack.PageBack"/>).</summary>
+    protected override bool OnBackButtonPressed() => Hosting.SystemBack.PageBack(Window, base.OnBackButtonPressed);
+
     static ReactorFlyoutPage()
     {
         // The native mode change, whatever its cause: a layout-behavior write, the handler connecting, or

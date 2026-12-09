@@ -54,6 +54,24 @@ internal static class SystemBack
     }
 
     /// <summary>
+    /// Spec 908: whether the system back reaches Reactor through the pages MAUI asks. On Windows the title bar's back
+    /// button (the navigation view's <c>BackRequested</c>) calls <c>IWindow.BackButtonClicked</c>, which sends the back to
+    /// the top modal, else the window's page; every Reactor page asks the handlers there (<see cref="PageBack"/>), once per
+    /// back. Tests set it.
+    /// </summary>
+    internal static bool RoutesThroughPages { get => t_routesThroughPages ?? OperatingSystem.IsWindows(); set => t_routesThroughPages = value; }
+
+    [ThreadStatic] private static bool? t_routesThroughPages;
+
+    /// <summary>
+    /// A Reactor page's <c>OnBackButtonPressed</c> (Windows): the window's handlers first, then <paramref name="passOn"/>
+    /// (the page's MAUI behaviour). A page MAUI reaches while a back is being passed on (a navigation page asking its
+    /// current page) passes it on without asking again.
+    /// </summary>
+    public static bool PageBack(Window? window, Func<bool> passOn) =>
+        RoutesThroughPages && window is not null ? HandleBackKey(window, passOn) : passOn();
+
+    /// <summary>
     /// Whether a page's <c>OnBackButtonPressed</c> asks the handlers: on Android, where a Shell's own back
     /// callback can sit above Reactor's (MAUI adds it when the Shell item's view is created). iOS and Mac
     /// Catalyst call it for Shell's navigation-bar back, which must not ask them. Tests set it.

@@ -338,6 +338,8 @@ internal sealed class ReactorShell : Shell, IFlyoutBehaviorObserver
 
     protected override bool OnBackButtonPressed()
     {
+        // Spec 908: on Windows the title bar's back reaches the Shell through IWindow.BackButtonClicked.
+        if (Hosting.SystemBack.RoutesThroughPages) return Hosting.SystemBack.PageBack(Window, ShellBack);
         // On Android, MAUI's Shell adds its own back callback when an item's view is created, which can
         // sit above Reactor's: the handlers are asked here then, once per back (spec 903 §5.6).
         var asked = Hosting.SystemBack.AskFromPage(Window, out var handled);

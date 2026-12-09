@@ -165,6 +165,44 @@ internal static class MenuBars
         t_replacements++;
         page.MenuBarItems.Clear();
         foreach (var item in items) page.MenuBarItems.Add(item);
+        if (InteractionPort.Current.MenuBarNeedsToolbarHost) WatchToolbarHost(page);
+    }
+
+    private static readonly global::System.Runtime.CompilerServices.ConditionalWeakTable<Page, object> ToolbarChecked = new();
+
+    /// <summary>
+    /// Spec 908 WMB1b: MAUI shows a page's menu bar on Windows only inside a navigation toolbar's host (W6.1, W6.8): once the
+    /// page is loaded (its place in the tree is final), a page with menus and no such host gets one diagnostic.
+    /// </summary>
+    private static void WatchToolbarHost(Page page)
+    {
+        if (ToolbarChecked.TryGetValue(page, out _)) return;
+        ToolbarChecked.Add(page, page);
+        if (page.IsLoaded)
+        {
+            CheckToolbarHost(page);
+            return;
+        }
+        void Loaded(object? sender, EventArgs e)
+        {
+            page.Loaded -= Loaded;
+            CheckToolbarHost(page);
+        }
+        page.Loaded += Loaded;
+    }
+
+    internal static void CheckToolbarHost(Page page)
+    {
+        if (page.MenuBarItems.Count == 0 || HasToolbarHost(page)) return;
+        Report($"Reactor: the page '{page.Title}' declares a menu bar but isn't inside a NavigationStack, Shell or Flyout; MAUI shows a page's menu bar on Windows only there, so it is invisible (spec 908 WMB1b).");
+    }
+
+    /// <summary>WMB1b: whether a navigation page, a Shell or a flyout page hosts <paramref name="page"/> (W6, W47).</summary>
+    internal static bool HasToolbarHost(Page page)
+    {
+        for (var parent = page.Parent; parent is not null; parent = parent.Parent)
+            if (parent is NavigationPage or Shell or FlyoutPage) return true;
+        return false;
     }
 
     private static void Report(string message)
