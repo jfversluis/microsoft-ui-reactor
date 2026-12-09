@@ -421,6 +421,8 @@ public static partial class Fixtures
                 c.Show(Tree(), AnimRegistry(variant));
                 var subject = await Loaded<IView>(c, "anim-subject");
                 var b = c.ById<IView>("b");
+                // The fade is the subject's enter too: the exit starts from rest, once the enter has ended.
+                await c.WaitFor(() => AnimPlatform.Read(subject, AnimChannel.Opacity) >= 0.999, $"{layout}: the subject's enter to end", exitMs + 3000);
                 await c.Settle(300);
                 var parent = (IVisualTreeElement)subject.Parent!;
                 var countBefore = parent.GetVisualChildren().Count;
