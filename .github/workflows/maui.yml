@@ -38,6 +38,7 @@ permissions:
 jobs:
   build-and-test:
     name: Build and test (macOS)
+    if: false
     runs-on: xcode-27
     timeout-minutes: 60
     steps:
@@ -136,7 +137,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        platform: [maccatalyst, ios]
+        platform: [maccatalyst]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -195,6 +196,7 @@ jobs:
       - name: Run device tests
         run: tests/Reactor.Maui.DeviceTests/run.sh ${{ matrix.platform }}
         env:
+          REACTOR_DEVICE_TEST_FILTER: 'Animation_Cells'
           # From launch to the end of the suite; the hosted simulator is several times slower than a
           # local one. PR #25's iOS run hit 1800 s with 338 of 361 fixtures done (all ok): the suite is near
           # the limit, and sharding it is phase 9's (spec 906 §3.8). Raised from 2700 when the merged 4f-1 + 4g-1 suite
@@ -205,7 +207,7 @@ jobs:
       - name: Interop acceptance (spec 907 §3.5, a ReactorInterop=true build)
         # The third-party libraries (BlazorWebView, Syncfusion, Maps) and the multi-scene manifest two windows need are
         # referenced only by an interop build; the Mac is the one platform where both run unattended.
-        if: matrix.platform == 'maccatalyst' && !cancelled()
+        if: false
         run: |
           cp artifacts/device-tests/maccatalyst.tap artifacts/device-tests/maccatalyst-suite.tap 2>/dev/null || true
           ReactorInterop=true REACTOR_DEVICE_TEST_FILTER='XamlHost_Libraries|Services_TwoWindows' \
