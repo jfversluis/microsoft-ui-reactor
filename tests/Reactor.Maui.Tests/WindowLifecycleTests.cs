@@ -102,7 +102,7 @@ public class WindowLifecycleTests
     public void ALateWindow_IsFoundWhenTheHostedPageLoads()
     {
         var log = new List<string>();
-        var page = new ReactorPage(Probe(log));
+        var page = new ReactorPage(Probe(log), services: TestServices.Empty);
         var window = new Window { Parent = DialogTests.App };
         Raise(window, "activated");
         Assert.Empty(log);
@@ -115,7 +115,7 @@ public class WindowLifecycleTests
     public void AHostedPageRemovedFromItsWindow_StopsFollowingIt_AndFollowsItsNextOne()
     {
         var log = new List<string>();
-        var page = new ReactorPage(Probe(log));
+        var page = new ReactorPage(Probe(log), services: TestServices.Empty);
         var first = new Window { Parent = DialogTests.App };
         first.Page = page;
         Raise(first, "activated");
@@ -146,7 +146,7 @@ public class WindowLifecycleTests
     public void AReactorWindow_RunsOnDestroying_BeforeItUnmountsItsTree()
     {
         var log = new List<string>();
-        var window = new ReactorWindow(Probe(log)) { Parent = DialogTests.App };
+        var window = new ReactorWindow(Probe(log), TestServices.Empty.Activation()) { Parent = DialogTests.App };
         window.UnhandledException += e => log.Add($"error: {e.Message}");
         Raise(window, "destroying");
         Assert.Equal(["destroying", "cleanup"], log);
@@ -156,7 +156,7 @@ public class WindowLifecycleTests
     public void OnDestroyingErrors_AreHeld_UntilTheTreeIsUnmounted_ThenReported()
     {
         var log = new List<string>();
-        var window = new ReactorWindow(VStack(Probe(log, "a:", throws: "destroying"), Probe(log, "b:"))) { Parent = DialogTests.App };
+        var window = new ReactorWindow(VStack(Probe(log, "a:", throws: "destroying"), Probe(log, "b:")), TestServices.Empty.Activation()) { Parent = DialogTests.App };
         window.UnhandledException += e => log.Add($"error: {e.Message}");
         Raise(window, "destroying");
         // Every callback ran, the tree was unmounted, and only then was the error reported.
@@ -167,7 +167,7 @@ public class WindowLifecycleTests
     public void OnDestroyingErrors_WithoutASubscriber_AreRethrownAfterTheTeardown()
     {
         var log = new List<string>();
-        var window = new ReactorWindow(Probe(log, throws: "destroying")) { Parent = DialogTests.App };
+        var window = new ReactorWindow(Probe(log, throws: "destroying"), TestServices.Empty.Activation()) { Parent = DialogTests.App };
         var error = Assert.Throws<InvalidOperationException>(() => Raise(window, "destroying"));
         Assert.Equal("destroying boom", error.Message);
         Assert.Equal(["destroying", "cleanup"], log);
@@ -177,7 +177,7 @@ public class WindowLifecycleTests
     public void TheReadmeSnippet_SavesWhenTheAppStops()
     {
         var saves = 0;
-        var window = new ReactorWindow(Component<ReadmeAutosave, Action>(() => saves++)) { Parent = DialogTests.App };
+        var window = new ReactorWindow(Component<ReadmeAutosave, Action>(() => saves++), TestServices.Empty.Activation()) { Parent = DialogTests.App };
         Raise(window, "stopped");
         Assert.Equal(1, saves);
         Raise(window, "destroying");

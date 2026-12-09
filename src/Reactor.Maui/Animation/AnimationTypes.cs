@@ -202,9 +202,10 @@ internal sealed class ExitRoot(Node host)
 }
 
 /// <summary>A native a ghost took out of the native tree but hasn't released (E12, F1); released exactly once.</summary>
-internal sealed class DetachedNative(object native)
+internal sealed class DetachedNative(Node host)
 {
-    public object Native { get; } = native;
+    public Node Host { get; } = host;
+    public object Native { get; } = host.Native!;
     public bool Released { get; set; }
 }
 

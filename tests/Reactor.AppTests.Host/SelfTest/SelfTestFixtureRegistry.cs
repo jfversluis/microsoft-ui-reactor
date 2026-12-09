@@ -549,6 +549,7 @@ internal static class SelfTestFixtureRegistry
         // Spec 901 §13.6: renderer conformance, mirrored by MAUI's engine tests
         ("Conformance_Identity", static harness => new RendererConformance.Identity(harness)),
         ("Conformance_Lifecycle", static harness => new RendererConformance.Lifecycle(harness)),
+        ("Conformance_Services", static harness => new RendererConformance.Services(harness)),
         ("ComponentRendered_HostControlRootAndThrowingRoot", static harness => new ComponentRendered_HostControlRootAndThrowingRoot(harness)),
         ("ComponentRendered_ErrorBoundaryCaughtRendersAreReported", static harness => new ComponentRendered_ErrorBoundaryCaughtRendersAreReported(harness)),
         ("ComponentRendered_RootHookOrderRetryIsHotReload", static harness => new ComponentRendered_RootHookOrderRetryIsHotReload(harness)),

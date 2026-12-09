@@ -36,7 +36,12 @@ public sealed partial class ReactorRoot
 
     // The top-most natives of the subtrees unmounted in this pass, released once their hosts have
     // been synchronized (see ReleaseRemoved).
-    private List<object>? _removed;
+    private List<Node>? _removed;
+    // The direct views below a removed top-most native that MAUI's walk from it can't reach (their bridges retired at
+    // unmount, spec 905 §2.11.1 rule 7), each with the page MAUI disconnects them with, if any (spec 907 OW7).
+    private List<(Node Node, Page? Page)>? _bridged;
+    // Spec 907 XH2 step 7: app-owned hosts mounted in this pass, claimed once their natives are in the native tree.
+    private List<Node>? _pendingClaims;
     private Node? _root;
 
     // The error that escaped FailRoot (rethrown with no UnhandledException handler, or thrown by the handler) until the
@@ -48,6 +53,12 @@ public sealed partial class ReactorRoot
 
     // The theme transaction (spec 905 §2.6), held by the top root for its whole tree, child roots included.
     private int _transactionDepth;
+    // PR #28 V1: held by the top root while any root of its tree reconciles. A pass's end (ReleaseRemoved: the mounts it
+    // retired, its releases, its unmount hooks) asked for inside a reconciliation (a replacement in place by a restyle, a
+    // nested root's unmount or failure) waits for the outer pass's end, where every waiting root's is run. Every
+    // reconciliation is followed by its root's pass end (CommitCore's, or FailRoot's), so nothing waits longer.
+    private int _reconciling;
+    private List<ReactorRoot>? _pendingPassEnds;
     private long _appliedGeneration;
     private long _pendingGeneration;
     private ThemeSource? _themeSource;
@@ -122,20 +133,29 @@ public sealed partial class ReactorRoot
         {
             // §3.4.6: a rebind resets ownership before any equality check of its commit.
             if (_anim is { Rebind: true } rebind) BeginRebind(rebind);
-            if (_root is not null && CanUpdateInPlace(_root.Element, next))
+            var reconciling = TopRoot;
+            reconciling._reconciling++;
+            try
             {
-                if (Update(_root, next) is { } replacement) _root = replacement;
-            }
-            else
-            {
-                var previous = _root;
-                _root = null;
-                if (previous is not null)
+                if (_root is not null && CanUpdateInPlace(_root.Element, next))
                 {
-                    NoteRemoved(previous);
-                    UnmountAndReport(previous);
+                    if (Update(_root, next) is { } replacement) _root = replacement;
                 }
-                _root = Mount(next, null);
+                else
+                {
+                    var previous = _root;
+                    _root = null;
+                    if (previous is not null)
+                    {
+                        NoteRemoved(previous);
+                        UnmountAndReport(previous);
+                    }
+                    _root = Mount(next, null);
+                }
+            }
+            finally
+            {
+                reconciling._reconciling--;
             }
         }
         catch (Exception ex)
@@ -346,26 +366,36 @@ public sealed partial class ReactorRoot
                 _dirty.Clear();
                 // Parents first: re-rendering a parent re-renders its dirty descendants and clears their flag.
                 Array.Sort(batch, static (a, b) => a.Depth.CompareTo(b.Depth));
-                foreach (var node in batch)
+                var reconciling = TopRoot;
+                reconciling._reconciling++;
+                try
                 {
-                    if (node.Unmounted || !node.Dirty || node.Exiting) continue;
-                    var changed = node;
-                    try
+                    foreach (var node in batch)
                     {
-                        RenderNode(node);
+                        if (node.Unmounted || !node.Dirty || node.Exiting) continue;
+                        var changed = node;
+                        try
+                        {
+                            RenderNode(node);
+                        }
+                        catch (Exception ex)
+                        {
+                            changed = RouteToBoundary(node, ex);
+                        }
+                        if (NearestHost(changed) is { } host) hostsToSync.Add(host);
+                        else syncRoot = true;
                     }
-                    catch (Exception ex)
-                    {
-                        changed = RouteToBoundary(node, ex);
-                    }
-                    if (NearestHost(changed) is { } host) hostsToSync.Add(host);
-                    else syncRoot = true;
+                }
+                finally
+                {
+                    reconciling._reconciling--;
                 }
             }
 
             SyncHosts(hostsToSync, ref syncRoot);
             if (syncRoot) SyncRoot();
             RestoreControlledValues();
+            ClaimRetained();
             ReleaseRemoved();
             // Enters start once the natives are synchronized (spec 905 §3.4.2 S4), before effects run.
             if (_anim is { } animations) StartPendingEnters(animations);
@@ -487,7 +517,32 @@ public sealed partial class ReactorRoot
 
                 case NodeKind.Host:
                     bool? backend = node.Handler!.HasBackendChoice ? node.DirectBackend = EnvelopeDirect(node, element) : null;
-                    node.Native = node.Handler.Mount(node, _echo, Project(node, element), backend);
+                    try
+                    {
+                        node.Native = node.Handler.Mount(node, _echo, Project(node, element), backend);
+                    }
+                    catch
+                    {
+                        // N5: a take-over that failed leaves the surviving owner's view as it was. The mount's exception
+                        // stays primary; the undo's own failures (J3) are reported with this root's pass end.
+                        if (Maui.Handlers.ViewApplier.MountFailed(node) is { } secondary) (_secondaryErrors ??= []).AddRange(secondary);
+                        throw;
+                    }
+                    Maui.Handlers.ViewApplier.MountSucceeded(node);
+                    // OW1: an object another live node mounts moves here; it leaves its old parent before this one's sync.
+                    if (MountRecords.Claim(node) is { } previous)
+                    {
+                        MoveFrom(previous);
+                        // V2: a handler that applies modifiers handed over in its mount (ViewApplier.Apply, before the
+                        // declaration's configuration and hooks); for one that doesn't, what the previous owner applied
+                        // is taken back here.
+                        if (previous.ModifiersApplied && !node.ModifiersApplied && node.Native is View moved) Maui.Handlers.ViewApplier.HandOver(previous, node, moved);
+                    }
+                    if (node.Handler.Retaining is { } retaining && retaining.Retains(element))
+                    {
+                        node.AppOwned = true;
+                        (_pendingClaims ??= []).Add(node);
+                    }
                     AfterApplied(node);
                     if (node.Applied is TextViewElement { FontFamily: { } family } text) FontEvidence.Check(family, text.FontAttributes ?? FontAttributes.None, node.Native);
                     if (AndroidDefaults.Current is { } defaults && AndroidDefaults.KeysFor(node.Native).Count > 0)
@@ -523,6 +578,12 @@ public sealed partial class ReactorRoot
         if (ReferenceEquals(previous, next) && !node.Dirty) return null;
         // Routing (F4): a declaration whose eligibility envelope no longer fits the mounted backend replaces the host.
         if (node.Kind == NodeKind.Host && node.Handler!.HasBackendChoice && EnvelopeDirect(node, next) != node.DirectBackend)
+            return Replace(node, next);
+        // Spec 907 SV5: another ServiceScope object for a subtree mounts it again under it, so nothing keeps an instance
+        // resolved from the old scope (in state or an effect). The same object re-provided changes nothing.
+        if (node.Kind == NodeKind.Provider && previous is ContextProviderElement { Context: var context } scopeBefore
+            && ReferenceEquals(context, ReactorServices.Scope) && next is ContextProviderElement scopeAfter
+            && ReferenceEquals(scopeAfter.Context, context) && !ReferenceEquals(scopeBefore.Value, scopeAfter.Value))
             return Replace(node, next);
         node.Element = next;
 
@@ -1022,14 +1083,70 @@ public sealed partial class ReactorRoot
         ReleaseRef(node);
         if (node.Kind == NodeKind.Host && node.Native is { } native)
         {
-            try
+            // Spec 907 OM1: once, when the native leaves Reactor, before its release. Decided when the pass ends, so a native
+            // another node mounts in the same pass (a move, in either order) runs nothing (PR #28's review).
+            if (!node.MovedAway && node.Applied is Maui.ViewElement { Modifiers.OnUnmount: { } onUnmount } && native is View view)
+                (node.Root._unmountHooks ??= []).Add((node, view, onUnmount));
+            // The handler's unmount (a descriptor's WithUnmount) is the native's, so it doesn't run for a node another one took
+            // the native from (PR #28 H3).
+            if (!node.MovedAway)
             {
-                node.Handler!.Unmount(native);
+                try
+                {
+                    node.Handler!.Unmount(native);
+                }
+                catch (Exception ex)
+                {
+                    errors.Add(ex);
+                }
             }
-            catch (Exception ex)
+            // What this mount set up (its context's nested trees) ends with this node, whoever holds the native now.
+            if (node.MountCleanup is { } cleanup)
             {
-                errors.Add(ex);
+                node.MountCleanup = null;
+                try
+                {
+                    cleanup();
+                }
+                catch (Exception ex)
+                {
+                    errors.Add(ex);
+                }
             }
+            if (node.AppOwned) ReleaseRetained(node, native, errors);
+            MountRecords.Retire(node);
+        }
+    }
+
+    /// <summary>
+    /// OW3: an app-owned view leaves its native parent now, by object, before any ancestor's release can reach it (MAUI's
+    /// walk would otherwise disconnect it through that ancestor); its claim ends after, so the app's policy comes back
+    /// once its last claim ends (OW6). It is never released.
+    /// </summary>
+    private static void ReleaseRetained(Node node, object native, List<Exception> errors)
+    {
+        try
+        {
+            if (!node.MovedAway)
+            {
+                DetachFromNativeParent(node);
+                // It leaves Reactor (another node didn't take it): what Reactor wrote and subscribed is taken back.
+                node.Handler!.Retaining!.Leave(native, node);
+            }
+        }
+        catch (Exception ex)
+        {
+            errors.Add(ex);
+        }
+        if (!node.RetainClaimed) return;
+        node.RetainClaimed = false;
+        try
+        {
+            node.Handler!.Retaining!.Unclaim(native, node);
+        }
+        catch (Exception ex)
+        {
+            errors.Add(ex);
         }
     }
 
@@ -1064,30 +1181,225 @@ public sealed partial class ReactorRoot
     private void NoteRemoved(Node node)
     {
         if (_registry.ReleaseNative is null || node.Unmounted) return;
-        CollectNatives(node, _removed ??= []);
+        var removed = _removed ??= [];
+        var first = removed.Count;
+        CollectRemovedHosts(node, removed);
+        for (var i = first; i < removed.Count; i++)
+            foreach (var child in removed[i].Children) CollectBridged(child, removed[i].Native, removed[i].Native as Page, ref _bridged);
     }
 
     /// <summary>
-    /// Hands each native removed in this pass to the renderer's release hook, once its host has been
-    /// synchronized, so the native is no longer in the native tree. The engine never reuses an
-    /// unmounted node's native, so the release is final. A failing release is reported like a
-    /// teardown error and doesn't stop the others.
+    /// Spec 907 OW7: a direct view in a Controls view is represented in MAUI's walk by its bridge, which retires when the
+    /// view unmounts, so a walk from the removed top-most native (Reactor's release, or MAUI's disconnect of a page it
+    /// pops) never reaches it or what it hosts. Such direct views are released with their top-most native: at once, or
+    /// when MAUI disconnects the page they were on.
     /// </summary>
-    private void ReleaseRemoved()
+    private static void CollectBridged(Node node, object? parentNative, Page? page, ref List<(Node, Page?)>? bridged)
     {
+        if (node.Kind == NodeKind.Host)
+        {
+            if (node.Detached || node.MovedAway || node.Native is not { } native) return;
+            // Every crossing, not just the first: a deeper one's bridge has retired too (H1 of PR #28's review).
+            if (native is Maui.Direct.DirectView && parentNative is not Maui.Direct.DirectView) (bridged ??= []).Add((node, page));
+            if (native is Page nested) page = nested;
+            parentNative = native;
+        }
+        foreach (var child in node.Children) CollectBridged(child, parentNative, page, ref bridged);
+    }
+
+    /// <summary>The top-most host nodes of a subtree that place a native (<see cref="CollectNatives"/>'s, as nodes).</summary>
+    private static void CollectRemovedHosts(Node node, List<Node> hosts)
+    {
+        if (node.Kind == NodeKind.Host)
+        {
+            if (!node.Detached && !node.MovedAway) hosts.Add(node);
+            return;
+        }
+        foreach (var child in node.Children) CollectRemovedHosts(child, hosts);
+    }
+
+    /// <summary>
+    /// Hands each native removed in this pass to the renderer's release hook, once its host has been synchronized, so the
+    /// native is no longer in the native tree. A native another node mounted in the meantime (a move, spec 907 OW1) or
+    /// that the app owns is not released (OW2). A failing release is reported like a teardown error and doesn't stop the
+    /// others.
+    /// </summary>
+    /// <summary>The mounts that ended in this root's current pass (<see cref="MountRecords.Retire"/>), forgotten at its end.</summary>
+    internal List<Node>? RetiredThisPass;
+
+    private List<(Node Node, View View, Action<View> Action)>? _unmountHooks;
+
+    /// <summary>Runs the <c>.OnUnmount</c> actions of the natives that left Reactor in this pass (no live node mounts them now).</summary>
+    private void RunUnmountHooks(ref List<Exception>? errors)
+    {
+        if (_unmountHooks is not { } hooks) return;
+        _unmountHooks = null;
+        foreach (var (node, view, action) in hooks)
+        {
+            if (MountRecords.Owner(view) is { } owner && !ReferenceEquals(owner, node)) continue;
+            try
+            {
+                action(view);
+            }
+            catch (Exception ex)
+            {
+                (errors ??= []).Add(ex);
+            }
+        }
+    }
+
+    private void ReleaseRemoved() => ReleaseRemoved(null);
+
+    /// <param name="ownErrors">
+    /// FailRoot's teardown list: this root's pass-end failures (a failed takeover's undo, J3; a hook or release of the
+    /// teardown) join the error being reported instead of going out before it (PR #28 L-3's fix).
+    /// </param>
+    private void ReleaseRemoved(List<Exception>? ownErrors)
+    {
+        var top = TopRoot;
+        if (top._reconciling > 0)
+        {
+            // Mid-reconciliation (V1): this root's pass end waits for the outer one's.
+            if (!(top._pendingPassEnds ??= []).Contains(this)) top._pendingPassEnds.Add(this);
+            return;
+        }
+        // PR #28 V5: a failing hook or release (and a handler that rethrows it) stops nothing: every root's pass end
+        // finishes, and the failures are reported after, each through the root it happened in (N4: a child root's
+        // failure goes to its own handler, which routes it to the error boundary above its owner).
+        List<(ReactorRoot Root, List<Exception> Errors)>? failed = null;
+        List<Exception>? own = null;
+        EndPassNow(ref own);
+        if (own is not null)
+        {
+            if (ownErrors is not null) ownErrors.AddRange(own);
+            else (failed ??= []).Add((this, own));
+        }
+        // The roots whose pass end was asked for during the reconciliation that just ended.
+        while (top._pendingPassEnds is { Count: > 0 } pending)
+        {
+            top._pendingPassEnds = null;
+            foreach (var root in pending)
+            {
+                List<Exception>? theirs = null;
+                root.EndPassNow(ref theirs);
+                if (theirs is null) continue;
+                if (ownErrors is not null && ReferenceEquals(root, this)) ownErrors.AddRange(theirs);
+                else (failed ??= []).Add((root, theirs));
+            }
+        }
+        if (failed is not null) ReportPassEndErrors(failed);
+    }
+
+    /// <summary>
+    /// Reports each root's pass-end failures through that root, once every pass end finished. A handler that throws (one
+    /// that rethrows) doesn't keep the other roots' reports from going out; the first such exception is thrown after.
+    /// </summary>
+    private static void ReportPassEndErrors(List<(ReactorRoot Root, List<Exception> Errors)> failed)
+    {
+        System.Runtime.ExceptionServices.ExceptionDispatchInfo? thrown = null;
+        foreach (var (root, errors) in failed)
+        {
+            try
+            {
+                root.ReportPassEndErrors(errors);
+            }
+            catch (Exception ex)
+            {
+                thrown ??= System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(ex);
+            }
+        }
+        thrown?.Throw();
+    }
+
+    // Failures that happened beside a primary error this pass already reported (J3: a failed takeover's undo).
+    private List<Exception>? _secondaryErrors;
+
+    private void EndPassNow(ref List<Exception>? errors)
+    {
+        if (_secondaryErrors is { } secondary)
+        {
+            _secondaryErrors = null;
+            (errors ??= []).AddRange(secondary);
+        }
+        RunUnmountHooks(ref errors);
+        if (RetiredThisPass is { } retired)
+        {
+            RetiredThisPass = null;
+            MountRecords.EndPass(retired);
+        }
+        if (_bridged is { } bridged && _registry.ReleaseNative is { } releaseBridged)
+        {
+            _bridged = null;
+            ReleaseBridged(bridged, releaseBridged, ref errors);
+        }
         if (_removed is not { Count: > 0 } removed || _registry.ReleaseNative is not { } release) return;
         _removed = null;
-        foreach (var native in removed)
+        foreach (var node in removed)
         {
+            // A host whose mount threw has no native.
+            if (node.Native is not { } native) continue;
+            if (!MountRecords.MayRelease(native, node)) continue;
             try
             {
                 release(native);
             }
             catch (Exception ex)
             {
-                if (UnhandledException is { } handler) handler(ex);
-                else System.Diagnostics.Trace.TraceError($"Reactor: releasing a removed control failed: {ex}");
+                (errors ??= []).Add(ex);
             }
+        }
+    }
+
+    /// <summary>A pass end's failures (hooks, releases), once it finished: to <see cref="UnhandledException"/>, or traced.</summary>
+    private void ReportPassEndErrors(List<Exception> errors)
+    {
+        if (UnhandledException is { } handler)
+        {
+            handler(errors.Count == 1 ? errors[0] : new AggregateException("Several unmount hooks or releases failed.", errors));
+            return;
+        }
+        foreach (var error in errors) System.Diagnostics.Trace.TraceError($"Reactor: an unmount hook or a release failed: {error}");
+    }
+
+    // Apart from ReleaseRemoved, which runs every pass: the page callback's closure captures this method's parameters, and
+    // a closure over parameters (or over a pattern variable of the method's outer scope) is allocated on entry to the
+    // method that declares them, 32 bytes on every render (found by the focused UpdateOne bench after PR #28's review).
+    private void ReleaseBridged(List<(Node Node, Page? Page)> bridged, Action<object> release, ref List<Exception>? errors)
+    {
+        foreach (var (node, page) in bridged)
+        {
+            if (node.Native is not { } native || !MountRecords.MayRelease(native, node)) continue;
+            // A page MAUI already disconnected (no handler) releases now, collected with this pass end's failures (N3):
+            // AtPageDisconnect would run the release at once, reporting a failure in the middle of the pass end.
+            if (page is null || page.Handler is null)
+            {
+                try
+                {
+                    release(native);
+                }
+                catch (Exception ex)
+                {
+                    (errors ??= []).Add(ex);
+                }
+            }
+            // Asked again when the page goes: a node may have mounted the view since (PR #28's review).
+            else Maui.Handlers.RemovedViews.AtPageDisconnect(page, () =>
+            {
+                if (MountRecords.MayRelease(native, node)) ReleaseOne(release, native);
+            });
+        }
+    }
+
+    private void ReleaseOne(Action<object> release, object native)
+    {
+        try
+        {
+            release(native);
+        }
+        catch (Exception ex)
+        {
+            if (UnhandledException is { } handler) handler(ex);
+            else System.Diagnostics.Trace.TraceError($"Reactor: releasing a removed control failed: {ex}");
         }
     }
 
@@ -1169,7 +1481,8 @@ public sealed partial class ReactorRoot
         {
             teardownErrors.Add(syncError);
         }
-        ReleaseRemoved();
+        // The primary error is reported first: this pass end's own failures join it (behind it) rather than precede it.
+        ReleaseRemoved(teardownErrors);
 
         var reported = teardownErrors.Count == 0 ? error : new AggregateException(error.Message, [error, .. teardownErrors]);
         if (UnhandledException is { } handler)
@@ -1217,12 +1530,126 @@ public sealed partial class ReactorRoot
                 slots.Add(slot);
             }
             host.Handler.SyncSlots(host.Element, host.Native!, slots);
+            host.Synced = new SyncedSlots(host.Element, slots);
             return;
         }
 
-        var natives = new List<object>();
-        foreach (var child in host.Children) CollectNatives(child, natives);
+        // OW1 keeps what each host was last given (Synced). A fresh list per sync, kept until the next one, outlived a
+        // collection and was promoted on every update of every host (+7% on a 1,000-row UpdateOne, found after PR #28's
+        // review). The natives are gathered into a scratch list instead, and the kept list is handed out again while
+        // they are the same objects in the same order: a list once handed to a strategy is never changed.
+        var scratch = t_syncScratch ??= [];
+        scratch.Clear();
+        foreach (var child in host.Children) CollectNatives(child, scratch);
+        var last = host.Synced as List<object>;
+        IReadOnlyList<object> natives = last is not null && SameNatives(last, scratch) ? last
+            : scratch.Count == 0 ? [] : new List<object>(scratch);
+        scratch.Clear();
         host.Handler!.SyncChildren(host.Native!, natives);
+        host.Synced = natives.Count == 0 ? null : natives;
+    }
+
+    [ThreadStatic] private static List<object>? t_syncScratch;
+
+    private static bool SameNatives(List<object> a, List<object> b)
+    {
+        if (a.Count != b.Count) return false;
+        for (var i = 0; i < a.Count; i++) if (!ReferenceEquals(a[i], b[i])) return false;
+        return true;
+    }
+
+    /// <summary>A slotted host's last synchronization: the element it was given with its slot groups (spec 907 OW1).</summary>
+    private sealed record SyncedSlots(Element Element, List<IReadOnlyList<object>> Slots);
+
+    /// <summary>
+    /// OW1: <paramref name="previous"/>'s native is being mounted by another node. The previous node stops placing it, and
+    /// the native leaves the native parent it is in now, whichever parent or root the pass synchronizes first: otherwise a
+    /// new parent synchronized first adds a child that still has a parent (Android throws) and the old parent's later
+    /// synchronization takes it from under the new one (iOS). Its release, if one was requested, no longer reaches it (OW2).
+    /// </summary>
+    private static void MoveFrom(Node previous)
+    {
+        previous.MovedAway = true;
+        DetachFromNativeParent(previous);
+        // OW5: a view moved out of an exit stops animating there, and that exit ends at once: its cleanups run, and its
+        // ledger no longer releases the view (another node owns it).
+        if (previous.Exiting) previous.Root.EndExitOf(previous);
+    }
+
+    /// <summary>XH2 step 7: each app-owned host mounted in this pass takes its claim, now that its native has a parent.</summary>
+    private void ClaimRetained()
+    {
+        if (_pendingClaims is not { } pending) return;
+        _pendingClaims = null;
+        foreach (var node in pending)
+        {
+            if (node.Unmounted || node.MovedAway || node.RetainClaimed) continue;
+            node.Handler!.Retaining!.Claim(node.Native!, node);
+            node.RetainClaimed = true;
+        }
+    }
+
+    /// <summary>
+    /// Takes <paramref name="node"/>'s native out of the native parent that holds it, by object: its nearest host's last
+    /// synchronization without it (that host may be live, unmounting or already unmounted, and its native still holds
+    /// the object until then), or its root's content.
+    /// </summary>
+    private static void DetachFromNativeParent(Node node)
+    {
+        var native = node.Native!;
+        if (NearestHost(node) is not { } host)
+        {
+            node.Root.DetachRootNative(native);
+            return;
+        }
+        switch (host.Synced)
+        {
+            case List<object> natives:
+            {
+                var index = IndexOf(natives, native);
+                if (index < 0) return;
+                var without = new List<object>(natives);
+                without.RemoveAt(index);
+                host.Handler!.SyncChildren(host.Native!, without);
+                host.Synced = without.Count == 0 ? null : without;
+                break;
+            }
+            case SyncedSlots synced:
+            {
+                var found = false;
+                var slots = new List<IReadOnlyList<object>>(synced.Slots.Count);
+                foreach (var slot in synced.Slots)
+                {
+                    var index = IndexOf(slot, native);
+                    if (index < 0)
+                    {
+                        slots.Add(slot);
+                        continue;
+                    }
+                    found = true;
+                    var without = new List<object>(slot);
+                    without.RemoveAt(index);
+                    slots.Add(without);
+                }
+                if (!found) return;
+                host.Handler!.SyncSlots(synced.Element, host.Native!, slots);
+                host.Synced = synced with { Slots = slots };
+                break;
+            }
+        }
+
+        static int IndexOf(IReadOnlyList<object> list, object item)
+        {
+            for (var i = 0; i < list.Count; i++) if (ReferenceEquals(list[i], item)) return i;
+            return -1;
+        }
+    }
+
+    private void DetachRootNative(object native)
+    {
+        if (!ReferenceEquals(_rootNative, native)) return;
+        _rootNative = null;
+        _setRootNative(null);
     }
 
     private static Node? NearestHost(Node node)
@@ -1250,8 +1677,9 @@ public sealed partial class ReactorRoot
     {
         if (node.Kind == NodeKind.Host)
         {
-            // A ghost's detached native left the native tree; its ledger releases it (spec 905 §3.4.5 E12).
-            if (!node.Detached) natives.Add(node.Native!);
+            // A ghost's detached native left the native tree; its ledger releases it (spec 905 §3.4.5 E12). A native
+            // another node mounts now is that node's to place (spec 907 OW1).
+            if (!node.Detached && !node.MovedAway) natives.Add(node.Native!);
             return;
         }
         foreach (var child in node.Children) CollectNatives(child, natives);

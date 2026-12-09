@@ -31,6 +31,9 @@ public abstract class DirectView : IView, IVisualTreeElement, IToolTipElement
 
     private IViewHandler? _handler;
 
+    /// <summary>The live node that mounts this view (spec 907 OW1); a field, so a direct view's mount costs no table entry.</summary>
+    internal Microsoft.UI.Reactor.Hosting.Node? MountOwner;
+
     public IElement? Parent { get; internal set; }
 
     /// <summary>The bridge that carries this view's Controls memberships and represents it in a stock layout (spec 905 §2.11.1).</summary>

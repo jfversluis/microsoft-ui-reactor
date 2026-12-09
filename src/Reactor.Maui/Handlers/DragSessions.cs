@@ -86,47 +86,18 @@ internal static class DragSessions
 
     /// <summary>
     /// A native held through every disconnect while a platform drag can still call MAUI's delegate on it (DD5): a drag's
-    /// source for its session, and a drop target for its visit (MAUI's iOS drop delegate dereferences the target's handler
-    /// when the session exits it). Counted, so a view that is both is held until both end.
+    /// source for its session, and a drop target for its visit or hold (MAUI's iOS drop delegate dereferences the target's
+    /// handler when the session exits it). The holds are claims on the view's one <see cref="DisconnectClaims"/> record
+    /// (spec 907 OW6), so a view a retained host also claims is held until every claim ends, and released only if Reactor
+    /// owns it. Null when no drag holds the view.
     /// </summary>
-    internal sealed class Lease
-    {
-        public int Count;
-        public bool PolicyWasSet;
-        public HandlerDisconnectPolicy PriorPolicy;
-        public bool Released;
-        public Node? Node;
-    }
-
-    [ThreadStatic] private static Dictionary<View, Lease>? t_leases;
-
-    private static Dictionary<View, Lease> Leases => t_leases ??= new(ReferenceEqualityComparer.Instance);
-
-    internal static Lease? LeaseOf(View view) => t_leases is { } leases && leases.TryGetValue(view, out var lease) ? lease : null;
+    internal static DisconnectClaims? LeaseOf(View view) => DisconnectClaims.Of(view) is { DragCount: > 0 } claims ? claims : null;
 
     /// <summary>Holds <paramref name="view"/>'s handler: MAUI's <c>DisconnectHandlers</c> skips a Manual view and its subtree.</summary>
-    internal static void Acquire(View view, Node node)
-    {
-        if (!Leases.TryGetValue(view, out var lease))
-        {
-            lease = new Lease { PolicyWasSet = view.IsSet(HandlerProperties.DisconnectPolicyProperty), PriorPolicy = HandlerProperties.GetDisconnectPolicy(view), Node = node };
-            Leases[view] = lease;
-            HandlerProperties.SetDisconnectPolicy(view, HandlerDisconnectPolicy.Manual);
-        }
-        lease.Count++;
-    }
+    internal static void Acquire(View view, Node node, ClaimKind kind) => DisconnectClaims.Take(view, kind, node);
 
-    /// <summary>Lets go of one hold; the last restores the prior policy and releases the view if a release reached it meanwhile.</summary>
-    internal static void ReleaseLease(View view)
-    {
-        if (LeaseOf(view) is not { } lease || --lease.Count > 0) return;
-        Leases.Remove(view);
-        if (lease.PolicyWasSet) HandlerProperties.SetDisconnectPolicy(view, lease.PriorPolicy);
-        else view.ClearValue(HandlerProperties.DisconnectPolicyProperty);
-        // A release the lease held back now reaches the view (RemovedViews defers it to Unloaded if still loaded). The
-        // node says so too when the release came through an ancestor Reactor's walk can't see through (a direct layout).
-        if (lease.Released || lease.Node is { Unmounted: true }) RemovedViews.Release(view);
-    }
+    /// <summary>Lets go of one hold; the last claim of any kind restores the prior policy and carries out a held-back release.</summary>
+    internal static void ReleaseLease(View view, ClaimKind kind) => DisconnectClaims.End(view, kind);
 
     /// <summary>Ends a target's visit: its state cleared now, its lease after the running dispatch.</summary>
     internal static void EndVisit(Interaction.State target)
@@ -139,7 +110,7 @@ internal static class DragSessions
         if (visit.Target is { } view)
         {
             visit.Target = null;
-            Interaction.Mutate(target.Node, () => ReleaseLease(view));
+            Interaction.Mutate(target.Node, () => ReleaseLease(view, ClaimKind.DropVisit));
         }
     }
 
@@ -154,7 +125,7 @@ internal static class DragSessions
     internal static void ResetForTests()
     {
         t_active?.Clear();
-        t_leases?.Clear();
+        DisconnectClaims.ResetForTests();
         NativeDragEnds.ResetForTests();
         t_diagnostic = null;
     }
@@ -262,7 +233,7 @@ internal static class DragSessions
             NativeKey = port.DragStartKey(e),
         };
         // DD5: MAUI's DisconnectHandlers skips a Manual view and its subtree, whichever release reaches it.
-        Acquire(view, node);
+        Acquire(view, node, ClaimKind.DragSource);
         (state.DragSessions ??= []).Add(session);
         Active.Add(session);
 
@@ -420,7 +391,7 @@ internal static class DragSessions
                 Interaction.RetireTouchWatch(state);
             }
         });
-        Try(errors, () => ReleaseLease(view));
+        Try(errors, () => ReleaseLease(view, ClaimKind.DragSource));
         foreach (var target in session.Visited.ToArray())
             if (target.Visit?.Session == session) Try(errors, () => EndVisit(target));
         foreach (var target in session.HeldAt.ToArray())
@@ -489,10 +460,9 @@ internal static class DragSessions
     /// </summary>
     internal static void NoteRelease(object native)
     {
-        if (t_leases is not { Count: > 0 } leases) return;
-        foreach (var (view, lease) in leases)
-            if (Contains(native, view))
-                lease.Released = true;
+        foreach (var (view, claims) in DisconnectClaims.All)
+            if (claims.DragCount > 0 && Contains(native, view))
+                claims.Released = true;
     }
 
     private static bool Contains(object ancestor, object view)
@@ -572,7 +542,7 @@ internal static class DragSessions
             // exits it. Released only at the visit's confirmed native end (a leave, a drop, the session's terminal, or
             // the platform's own end of the drag).
             port.EnsureDragObserver(view); // S6: on the window the target is in now
-            Acquire(view, state.Node);
+            Acquire(view, state.Node, ClaimKind.DropVisit);
             visit = state.Visit = new Interaction.DropVisit
             {
                 Key = key, Session = session, Owner = owner, Target = view,
@@ -635,7 +605,7 @@ internal static class DragSessions
             foreach (var existing in holds)
                 if (Equals(existing.Key, key)) return;
         var hold = new Interaction.DropHold { Key = key, Session = session, Target = view, NativeKey = port.PlatformDragKey(e) };
-        Acquire(view, state.Node);
+        Acquire(view, state.Node, ClaimKind.DropHold);
         (state.Holds ??= []).Add(hold);
         session?.HeldAt.Add(state);
         hold.EndObserver = port.ObserveVisitEnd(view, e, () => ReleaseHold(state, h => ReferenceEquals(h, hold)));
@@ -679,7 +649,7 @@ internal static class DragSessions
         {
             if (hold.Released) continue;
             hold.Released = true;
-            ReleaseLease(hold.Target);
+            ReleaseLease(hold.Target, ClaimKind.DropHold);
         }
     }
 

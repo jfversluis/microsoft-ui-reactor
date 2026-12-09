@@ -53,21 +53,71 @@ internal static class Props
     /// <summary>Called for each write a handler issues through these helpers (spec 905 §3.1's attempted writes); for tests.</summary>
     internal static Action<BindableObject, BindableProperty>? Written { get => t_written; set => t_written = value; }
 
+    [ThreadStatic] private static bool t_takingBack;
+
+    /// <summary>
+    /// PR #28 V4: set while Reactor takes back what a previous declaration wrote (a retained view leaving, a view another
+    /// node takes over). A property is then cleared only while it still holds what Reactor wrote: a value the app wrote
+    /// since stays. (A binding lives in another layer of the property, which a clear never removes.)
+    /// </summary>
+    internal static bool TakingBack { get => t_takingBack; set => t_takingBack = value; }
+
+    /// <summary>Sets a property, recorded by a takeover's journal while one records (PR #28 N6).</summary>
+    internal static void Write(BindableObject target, BindableProperty property, object? value)
+    {
+        if (TakeOverJournal.For(target) is not { } journal)
+        {
+            target.SetValue(property, value);
+            return;
+        }
+        // J2: recorded before the write, so a write whose change notification throws is still undone.
+        var entry = journal.Record(target, property);
+        try
+        {
+            target.SetValue(property, value);
+        }
+        finally
+        {
+            journal.Written(entry, target.GetValue(property));
+        }
+    }
+
+    /// <summary>Clears a property, recorded by a takeover's journal while one records (PR #28 N6).</summary>
+    internal static void Clear(BindableObject target, BindableProperty property)
+    {
+        if (TakeOverJournal.For(target) is not { } journal)
+        {
+            target.ClearValue(property);
+            return;
+        }
+        var entry = journal.Record(target, property);
+        try
+        {
+            target.ClearValue(property);
+        }
+        finally
+        {
+            journal.Written(entry, target.GetValue(property));
+        }
+    }
+
     /// <summary>Writes a changed value, or clears the property back to its default when it was unset.</summary>
     public static void Set<T>(BindableObject target, BindableProperty property, T? previous, T? next) where T : struct
     {
         if (Nullable.Equals(previous, next)) return;
+        if (next is null && t_takingBack && !(target.GetValue(property) is T current && previous is { } wrote && current.Equals(wrote))) return;
         t_written?.Invoke(target, property);
-        if (next is { } value) target.SetValue(property, value);
-        else target.ClearValue(property);
+        if (next is { } value) Write(target, property, value);
+        else Clear(target, property);
     }
 
     /// <summary>Reference-type variant of <see cref="Set{T}(BindableObject, BindableProperty, T?, T?)"/>, compared with <see cref="object.Equals(object?, object?)"/>.</summary>
     public static void SetRef<T>(BindableObject target, BindableProperty property, T? previous, T? next) where T : class
     {
         if (Equals(previous, next)) return;
-        if (next is not null) target.SetValue(property, next);
-        else target.ClearValue(property);
+        if (next is null && t_takingBack && !Equals(target.GetValue(property), previous)) return;
+        if (next is not null) Write(target, property, next);
+        else Clear(target, property);
     }
 
     /// <summary>Applies the shared text settings of a <see cref="TextViewElement"/>.</summary>
@@ -91,21 +141,23 @@ internal static class Props
     public static void SetBrush(BindableObject target, BindableProperty property, Brush? previous, Brush? next)
     {
         if (BrushComparer.Instance.Equals(previous, next)) return;
+        if (BrushComparer.Normalize(next) is null && t_takingBack
+            && !BrushComparer.Instance.Equals(target.GetValue(property) as Brush, BrushComparer.Normalize(previous))) return;
         WriteBrush(target, property, next);
     }
 
     /// <summary>Writes a brush, or clears the property for <c>null</c> and <see cref="Brush.Default"/>.</summary>
     public static void WriteBrush(BindableObject target, BindableProperty property, Brush? brush)
     {
-        if (BrushComparer.Normalize(brush) is { } value) target.SetValue(property, value);
-        else target.ClearValue(property);
+        if (BrushComparer.Normalize(brush) is { } value) Write(target, property, value);
+        else Clear(target, property);
     }
 
     public static void SetImage(BindableObject target, BindableProperty property, ImageSource? previous, ImageSource? next, bool mounting)
     {
         if (!mounting && SameImage(previous, next)) return;
-        if (next is not null) target.SetValue(property, next);
-        else if (!mounting) target.ClearValue(property);
+        if (next is not null) Write(target, property, next);
+        else if (!mounting) Clear(target, property);
     }
 
     private static readonly ConditionalWeakTable<IView, DirectViewHost> Wrappers = new();
@@ -133,12 +185,74 @@ internal static class ViewApplier
     public static void Apply<TElement>(HandlerContext<TElement> context, View view, ViewModifiers? previous, ViewModifiers? next, bool mounting)
         where TElement : ViewElement
     {
-        var p = previous ?? ViewModifiers.Empty;
         var n = next ?? ViewModifiers.Empty;
+        var owner = mounting ? MountRecords.Previous(view, context.Node) : null;
+        // PR #28 N5–N7: a takeover from a live owner is journaled until the engine has the mount, so a mount that throws
+        // (in the configuration, the hook or the handler's own code) leaves the owner's view as it was.
+        var journal = owner is not null && ReferenceEquals(MountRecords.Owner(view), owner) ? TakeOverJournal.Begin(owner, context.Node, view) : null;
+        if (mounting) context.Node.ModifiersApplied = true;
+        ApplyModifiers(context.Node, view, previous ?? ViewModifiers.Empty, n, mounting);
+        // PR #28 V2/N1: a view another node applied its modifiers to (a move, in either order) loses what only that node
+        // declared, here, before this declaration's configuration and mount hook, which keep the last word.
+        if (owner is { ModifiersApplied: true })
+            TakeBack(context.Node, view, (owner.Applied as ViewElement)?.Modifiers ?? ViewModifiers.Empty, n);
+        journal?.EndRecording();
+        n.Configure?.Invoke(view);
+        // Spec 907 OM1: once per native, after the modifiers (Configure included) and before a descriptor wires events.
+        if (mounting) n.OnMount?.Invoke(view);
+    }
+
+    /// <summary>
+    /// Takes back everything <paramref name="previous"/> wrote (a retained view leaving Reactor, PR #28's review): the
+    /// properties it set are cleared, its recognizers removed, and its tooltip, menu and keyboard-order declarations end.
+    /// </summary>
+    public static void Clear(Node node, View view, ViewModifiers? previous)
+    {
+        if (previous is null) return;
+        TakeBack(node, view, previous, ViewModifiers.Empty);
+    }
+
+    /// <summary>
+    /// PR #28 V2: <paramref name="node"/> mounted the view <paramref name="previous"/> applied its modifiers to (a move, in
+    /// either order). Its own modifiers were applied as on a fresh view, so what only the previous owner declared (a margin,
+    /// a grid cell, a recognizer, a menu, a keyboard-order declaration) is taken back, by a diff from the previous owner's.
+    /// </summary>
+    public static void HandOver(Node previous, Node node, View view)
+    {
+        var p = (previous.Applied as ViewElement)?.Modifiers ?? ViewModifiers.Empty;
+        var n = node.ModifiersApplied ? (node.Applied as ViewElement)?.Modifiers ?? ViewModifiers.Empty : ViewModifiers.Empty;
+        TakeBack(node, view, p, n);
+    }
+
+    /// <summary>The engine has <paramref name="node"/>'s mount: its takeover, if any, stands.</summary>
+    internal static void MountSucceeded(Node node) => TakeOverJournal.Succeeded(node);
+
+    /// <summary><paramref name="node"/>'s mount threw (PR #28 N5–N7): its takeover's journal is undone.</summary>
+    internal static List<Exception>? MountFailed(Node node) => TakeOverJournal.Failed(node);
+
+    /// <summary>Whether a take-back may clear a value: only while it still holds what Reactor wrote (PR #28 V4, N2).</summary>
+    private static bool MayTakeBack<T>(T current, T wrote) => !Props.TakingBack || EqualityComparer<T>.Default.Equals(current, wrote);
+
+    private static void TakeBack(Node node, View view, ViewModifiers p, ViewModifiers n)
+    {
+        var was = Props.TakingBack;
+        Props.TakingBack = true;
+        try
+        {
+            ApplyModifiers(node, view, p, n, mounting: false);
+        }
+        finally
+        {
+            Props.TakingBack = was;
+        }
+    }
+
+    private static void ApplyModifiers(Node node, View view, ViewModifiers p, ViewModifiers n, bool mounting)
+    {
         if (!ReferenceEquals(p, n))
         {
             if (mounting) { if (n.AutomationId is { } automationId) view.AutomationId = automationId; }
-            else AutomationIds.WarnIfChanged(view, p.AutomationId, n.AutomationId, "View.AutomationId");
+            else if (!Props.TakingBack) AutomationIds.WarnIfChanged(view, p.AutomationId, n.AutomationId, "View.AutomationId");
 
             Props.Set(view, View.MarginProperty, p.Margin, n.Margin);
             Props.Set(view, VisualElement.WidthRequestProperty, p.Width, n.Width);
@@ -175,32 +289,52 @@ internal static class ViewApplier
             Props.SetRef(view, VisualElement.ClipProperty, p.Clip, n.Clip);
             Props.Set(view, VisualElement.InputTransparentProperty, p.InputTransparent, n.InputTransparent);
             Props.SetRef(view, NavigableElement.StyleProperty, p.Style, n.Style);
-            if (!SameClasses(p.StyleClass, n.StyleClass)) view.StyleClass = n.StyleClass ?? [];
+            if (!SameClasses(p.StyleClass, n.StyleClass) && (n.StyleClass is not null || !Props.TakingBack || SameClasses(view.StyleClass?.ToArray(), p.StyleClass)))
+                WriteClasses(view, n.StyleClass ?? []);
 
             var semanticsChanged = p.SemanticDescription != n.SemanticDescription || p.SemanticHint != n.SemanticHint
                 || p.SemanticHeadingLevel != n.SemanticHeadingLevel;
             var inclusionChanged = p.IsInAccessibleTree != n.IsInAccessibleTree || p.ExcludedWithChildren != n.ExcludedWithChildren;
             if (semanticsChanged || inclusionChanged) Inclusion.Prepare(view, p, n, mounting);
-            if (p.SemanticDescription != n.SemanticDescription) SemanticProperties.SetDescription(view, n.SemanticDescription);
-            if (p.SemanticHint != n.SemanticHint) SemanticProperties.SetHint(view, n.SemanticHint);
-            if (p.SemanticHeadingLevel != n.SemanticHeadingLevel)
+            if (p.SemanticDescription != n.SemanticDescription && (n.SemanticDescription is not null || MayTakeBack(SemanticProperties.GetDescription(view), p.SemanticDescription)))
+                Props.Write(view, SemanticProperties.DescriptionProperty, n.SemanticDescription);
+            if (p.SemanticHint != n.SemanticHint && (n.SemanticHint is not null || MayTakeBack(SemanticProperties.GetHint(view), p.SemanticHint)))
+                Props.Write(view, SemanticProperties.HintProperty, n.SemanticHint);
+            if (p.SemanticHeadingLevel != n.SemanticHeadingLevel
+                && (n.SemanticHeadingLevel is not null || MayTakeBack(SemanticProperties.GetHeadingLevel(view), p.SemanticHeadingLevel ?? SemanticHeadingLevel.None)))
             {
                 // Never cleared: with nothing else set, MAUI's Semantics would be null and the platform would keep the
                 // heading (spec 905 §4.4.2 AX2). None is what a fresh view reads.
                 Props.Written?.Invoke(view, SemanticProperties.HeadingLevelProperty);
-                view.SetValue(SemanticProperties.HeadingLevelProperty, n.SemanticHeadingLevel ?? SemanticHeadingLevel.None);
+                Props.Write(view, SemanticProperties.HeadingLevelProperty, n.SemanticHeadingLevel ?? SemanticHeadingLevel.None);
             }
             if (!semanticsChanged && inclusionChanged) Inclusion.Enforce(view);
 
             Props.Set(view, VisualElement.FlowDirectionProperty, p.FlowDirection, n.FlowDirection);
             if (!mounting && p.FlowDirection != n.FlowDirection) FlowRepair.AfterDeclaredChange(view);
 
-            ApplyGestures(context, view, p, n);
+            ApplyGestures(node, view, p, n);
             // Tooltips, context menus and the keyboard order (spec 906 §7), on both registries.
-            Desktop.Apply(context.Node, view, p, n);
+            Desktop.Apply(node, view, p, n);
         }
+    }
 
-        n.Configure?.Invoke(view);
+    private static void WriteClasses(View view, string[] classes)
+    {
+        if (TakeOverJournal.For(view) is not { } journal)
+        {
+            view.StyleClass = classes;
+            return;
+        }
+        var entry = journal.RecordClasses(view);
+        try
+        {
+            view.StyleClass = classes;
+        }
+        finally
+        {
+            journal.Written(entry, TakeOverJournal.ClassesOf(view));
+        }
     }
 
     private static bool SameClasses(string[]? a, string[]? b) =>
@@ -208,27 +342,24 @@ internal static class ViewApplier
 
     // Recognizers are added once and read the current element when they fire, so a re-render
     // that only swaps the callback does not touch the view.
-    private static void ApplyGestures<TElement>(HandlerContext<TElement> context, View view, ViewModifiers p, ViewModifiers n)
-        where TElement : ViewElement
+    private static void ApplyGestures(Node node, View view, ViewModifiers p, ViewModifiers n)
     {
         if (p.OnTap is null && n.OnTap is null && p.OnSwipe is null && n.OnSwipe is null
             && !Interaction.Has(p) && !Interaction.Has(n) && Interaction.StateOf(view) is null)
             return;
-        UpdateGestures(context, view, p, n);
+        UpdateGestures(node, view, p, n);
     }
 
     // Apart from ApplyGestures so that a view without gestures allocates nothing: the recognizers' callbacks capture
     // the parameters, and a closure over parameters is allocated on entry to the method that declares them.
-    private static void UpdateGestures<TElement>(HandlerContext<TElement> context, View view, ViewModifiers p, ViewModifiers n)
-        where TElement : ViewElement
+    private static void UpdateGestures(Node node, View view, ViewModifiers p, ViewModifiers n)
     {
-        var node = context.Node;
         var port = InteractionPort.Current;
         var state = Interaction.Track(node, view);
 
         if (n.OnTap is not null && state.Tap is null)
         {
-            state.Tap = NewTap(context);
+            state.Tap = NewTap();
             Interaction.AddTap(node, view, state, state.Tap, port);
         }
         else if (n.OnTap is null && state.Tap is not null)
@@ -243,7 +374,7 @@ internal static class ViewApplier
 
         if (n.OnSwipe is not null && state.Swipes is null)
         {
-            state.Swipes = NewSwipes(context);
+            state.Swipes = NewSwipes();
             foreach (var swipe in state.Swipes) Interaction.AddRecognizer(node, view, swipe);
         }
         else if (n.OnSwipe is null && state.Swipes is not null)
@@ -256,30 +387,31 @@ internal static class ViewApplier
         Interaction.Apply(node, view, p, n);
     }
 
-    // The tap's and swipes' callbacks read the live element through the handler's context; they are built here so that
-    // only a view gaining one allocates their closure.
-    private static TapGestureRecognizer NewTap<TElement>(HandlerContext<TElement> context) where TElement : ViewElement
+    // The tap's and swipes' callbacks are static: they read the element of the node that mounts the sender now (the
+    // view's interaction state), so a view another node re-hosts (a retained view, PR #28 H6) runs that node's callbacks.
+    private static TapGestureRecognizer NewTap()
     {
         var tap = new TapGestureRecognizer();
-        tap.Tapped += (_, _) =>
+        tap.Tapped += static (sender, _) =>
         {
             using var dispatch = Interaction.Dispatch();
-            context.Live?.Modifiers?.OnTap?.Invoke();
+            Interaction.LiveModifiersOf(sender as View)?.OnTap?.Invoke();
         };
         return tap;
     }
 
-    private static SwipeGestureRecognizer[] NewSwipes<TElement>(HandlerContext<TElement> context) where TElement : ViewElement
+    private static readonly SwipeDirection[] s_swipeDirections = [SwipeDirection.Left, SwipeDirection.Right, SwipeDirection.Up, SwipeDirection.Down];
+
+    private static SwipeGestureRecognizer[] NewSwipes()
     {
         var swipes = new SwipeGestureRecognizer[4];
-        var directions = new[] { SwipeDirection.Left, SwipeDirection.Right, SwipeDirection.Up, SwipeDirection.Down };
         for (var i = 0; i < swipes.Length; i++)
         {
-            var swipe = new SwipeGestureRecognizer { Direction = directions[i] };
-            swipe.Swiped += (_, e) =>
+            var swipe = new SwipeGestureRecognizer { Direction = s_swipeDirections[i] };
+            swipe.Swiped += static (sender, e) =>
             {
                 using var dispatch = Interaction.Dispatch();
-                context.Live?.Modifiers?.OnSwipe?.Invoke(e.Direction);
+                Interaction.LiveModifiersOf(sender as View)?.OnSwipe?.Invoke(e.Direction);
             };
             swipes[i] = swipe;
         }
@@ -322,11 +454,13 @@ internal static class RemovedViews
         // Context menus retired, the keyboard order told, a page's menu-bar build retired (spec 906 CX3, KO4, MB4).
         Desktop.Released(native);
         if (native is Page || native is not IView { Handler: not null } view) return;
-        if (view is VisualElement { IsLoaded: true } loaded)
+        if (view is VisualElement loaded && IsLoaded(loaded))
         {
-            void OnUnloaded(object? sender, EventArgs e)
+            // Spec 907 OW2, the deferred path: a node that mounts the view again before it unloads (a move whose new
+            // parent keeps it in the window, Android's Unloaded/Loaded flicker) owns it now, and the disconnect is dropped.
+            AtNextUnloaded(loaded, () =>
             {
-                loaded.Unloaded -= OnUnloaded;
+                if (!MountRecords.MayRelease(loaded, null)) return;
                 try
                 {
                     if (loaded.Handler is not null) loaded.DisconnectHandlers();
@@ -335,10 +469,43 @@ internal static class RemovedViews
                 {
                     System.Diagnostics.Trace.TraceError($"Reactor: disconnecting a removed view failed: {ex}");
                 }
-            }
-            loaded.Unloaded += OnUnloaded;
+            });
             return;
         }
         view.DisconnectHandlers();
     }
+
+    /// <summary>
+    /// Runs <paramref name="release"/> once MAUI has disconnected <paramref name="page"/> (at once if it already has): a
+    /// removed page is MAUI's to disconnect after its pop, and what its walk can't reach goes with it (spec 907 OW7).
+    /// </summary>
+    public static void AtPageDisconnect(Page page, Action release)
+    {
+        if (page.Handler is null)
+        {
+            release();
+            return;
+        }
+        void OnHandlerChanged(object? sender, EventArgs e)
+        {
+            if (page.Handler is not null) return;
+            page.HandlerChanged -= OnHandlerChanged;
+            release();
+        }
+        page.HandlerChanged += OnHandlerChanged;
+    }
+
+    /// <summary>Whether a removed view is still loaded, so its disconnect waits for its <c>Unloaded</c>. Tests replace it.</summary>
+    internal static Func<VisualElement, bool> IsLoaded { get; set; } = static view => view.IsLoaded;
+
+    /// <summary>Runs an action once, at the view's next <c>Unloaded</c>, and unsubscribes. Tests replace it.</summary>
+    internal static Action<VisualElement, Action> AtNextUnloaded { get; set; } = static (view, action) =>
+    {
+        void OnUnloaded(object? sender, EventArgs e)
+        {
+            view.Unloaded -= OnUnloaded;
+            action();
+        }
+        view.Unloaded += OnUnloaded;
+    };
 }

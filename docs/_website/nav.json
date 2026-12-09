@@ -296,7 +296,15 @@
       ]
     },
     {
-      "dir": "reference/01-hooks/04-(data)",
+      "dir": "reference/01-hooks/04-(services)",
+      "title": "Services",
+      "pages": [
+        { "file": "reference/hooks/UseOptionalService.md", "label": "UseOptionalService" },
+        { "file": "reference/hooks/UseService.md", "label": "UseService" }
+      ]
+    },
+    {
+      "dir": "reference/01-hooks/05-(data)",
       "title": "Data and commands",
       "pages": [
         { "file": "reference/hooks/UseCommand.md", "label": "UseCommand" },
@@ -307,7 +315,7 @@
       ]
     },
     {
-      "dir": "reference/01-hooks/05-(forms)",
+      "dir": "reference/01-hooks/06-(forms)",
       "title": "Forms and validation",
       "pages": [
         { "file": "reference/hooks/UseChildValidationContext.md", "label": "UseChildValidationContext" },
@@ -315,7 +323,7 @@
       ]
     },
     {
-      "dir": "reference/01-hooks/06-(windows)",
+      "dir": "reference/01-hooks/07-(windows)",
       "title": "Windows and display",
       "pages": [
         { "file": "reference/hooks/UseBreakpoint.md", "label": "UseBreakpoint" },
@@ -335,7 +343,7 @@
       ]
     },
     {
-      "dir": "reference/01-hooks/07-(theme-and-accessibility)",
+      "dir": "reference/01-hooks/08-(theme-and-accessibility)",
       "title": "Theme and accessibility",
       "pages": [
         { "file": "reference/hooks/UseAnnounce.md", "label": "UseAnnounce" },
@@ -347,7 +355,7 @@
       ]
     },
     {
-      "dir": "reference/01-hooks/08-(focus)",
+      "dir": "reference/01-hooks/09-(focus)",
       "title": "Focus and element refs",
       "pages": [
         { "file": "reference/hooks/UseElementFocus.md", "label": "UseElementFocus" },
@@ -357,7 +365,7 @@
       ]
     },
     {
-      "dir": "reference/01-hooks/09-(navigation)",
+      "dir": "reference/01-hooks/10-(navigation)",
       "title": "Navigation",
       "pages": [
         { "file": "reference/hooks/UseNavigation.md", "label": "UseNavigation" },
@@ -366,12 +374,12 @@
       ]
     },
     {
-      "dir": "reference/01-hooks/10-(tools)",
+      "dir": "reference/01-hooks/11-(tools)",
       "title": "Developer tools",
       "pages": [{ "file": "reference/hooks/UseDevtools.md", "label": "UseDevtools" }]
     },
     {
-      "dir": "reference/01-hooks/11-(docking)",
+      "dir": "reference/01-hooks/12-(docking)",
       "title": "Docking",
       "pages": [
         { "file": "reference/hooks/UseActivePaneKey.md", "label": "UseActivePaneKey" },
@@ -384,7 +392,7 @@
       ]
     },
     {
-      "dir": "reference/01-hooks/12-(win2d)",
+      "dir": "reference/01-hooks/13-(win2d)",
       "title": "Win2D drawing",
       "pages": [
         { "file": "reference/hooks/UseCanvasResources.md", "label": "UseCanvasResources" },
@@ -393,12 +401,13 @@
       ]
     },
     {
-      "dir": "reference/01-hooks/13-(types)",
+      "dir": "reference/01-hooks/14-(types)",
       "title": "Types and options",
       "pages": [
         { "file": "reference/hooks/focus-helpers.md", "label": "Focus helpers" },
         { "file": "reference/hooks/hook-types.md", "label": "Hook results and options" },
-        { "file": "reference/hooks/pending.md", "label": "Pending" }
+        { "file": "reference/hooks/pending.md", "label": "Pending" },
+        { "file": "reference/hooks/service-types.md", "label": "Service scopes" }
       ],
       "glob": "reference/hooks/*.md"
     },

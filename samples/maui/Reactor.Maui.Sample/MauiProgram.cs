@@ -23,8 +23,10 @@ public sealed class App : Application
         // REACTOR_RENDERER=direct renders primitives and layouts as direct views (MAUI Core
         // interfaces, no Controls objects); pages, lists and the rest stay on Controls.
         var direct = Environment.GetEnvironmentVariable("REACTOR_RENDERER") == "direct";
+        // The activation state carries MAUI's window scope: the tree mounts at once with its services (spec 907 SV2).
         return new ReactorWindow(
             Microsoft.UI.Reactor.Maui.Factories.Component<GalleryApp>(),
+            activationState,
             direct ? DirectHandlers.CreateRegistry() : null)
         {
             Title = direct ? "Reactor on MAUI (direct)" : "Reactor on MAUI",

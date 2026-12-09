@@ -1080,8 +1080,8 @@ public sealed class InteractionTests : IDisposable
         var withInteraction = new ViewModifiers { Width = 1, OnPointerPressed = pressed };
         var before = GC.GetAllocatedBytesForCurrentThread();
         var copy = withInteraction with { Width = 2 };
-        // 4e-2's four desktop fields add one more reference (spec 906 §7): 560.
-        Assert.Equal(560, GC.GetAllocatedBytesForCurrentThread() - before);
+        // 4e-2's four desktop fields add one more reference (spec 906 §7): 560. 4f-1's two mount hooks one more (spec 907 OM): 568.
+        Assert.Equal(568, GC.GetAllocatedBytesForCurrentThread() - before);
         Assert.Same(pressed, copy.OnPointerPressed);
 
         // Equality (and so the reconciler's skip) is the nine values', as it was with the fields inline.

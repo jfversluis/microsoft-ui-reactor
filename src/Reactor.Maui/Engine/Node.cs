@@ -171,6 +171,22 @@ internal sealed class Node : ComponentNode, ILiveElement
     // ContextParent, so its dirty processing, passes and handler liveness stop with the ghost's, and nothing runs early.
     public bool Exiting { get => Has(Flag.Exiting) || Root.ContextParent is { Exiting: true }; set => Set(Flag.Exiting, value); }
     public bool Detached { get => Has(Flag.Detached); set => Set(Flag.Detached, value); }
+
+    // Ownership by object (spec 907 OW1). The node is its native's mount record: MountRecords maps a native to the live
+    // node that mounts it. MovedAway: another node mounted this node's native while this one was live, so it no longer
+    // places it (CollectNatives skips it) and its release never reaches it. AppOwned: a retained host's native, which
+    // Reactor detaches at unmount and never releases. Synced: what the children strategy was last given (a list of
+    // natives, or of slot groups), so a move can take one object out of the native tree as it is.
+    public bool MovedAway { get => Has(Flag.MovedAway); set => Set(Flag.MovedAway, value); }
+    public bool AppOwned { get => Has(Flag.AppOwned); set => Set(Flag.AppOwned, value); }
+    /// <summary>An app-owned node's claim was taken (spec 907 OW6), so its unmount ends it.</summary>
+    public bool RetainClaimed { get => Has(Flag.RetainClaimed); set => Set(Flag.RetainClaimed, value); }
+    // PR #28 V2: the node's handler applies its element's ViewModifiers to the native (ViewApplier), so a node that takes
+    // the native over can diff against what this one applied.
+    public bool ModifiersApplied { get => Has(Flag.ModifiersApplied); set => Set(Flag.ModifiersApplied, value); }
+    public object? Synced { get; set; }
+    /// <summary>Cleanup bound to this mount (a typed XamlHost's nested trees, spec 907 RV8): runs at its unmount, once.</summary>
+    public Action? MountCleanup { get; set; }
     public Maui.Animation.HostAnimation? Anim { get; set; }
 
     /// <summary>A Controls host's watch of its MAUI <c>IsEnabled</c>, while its style has a Disabled variant.</summary>
@@ -210,6 +226,10 @@ internal sealed class Node : ComponentNode, ILiveElement
         DefaultsRegistered = 512,
         Exiting = 1024,
         Detached = 2048,
+        MovedAway = 4096,
+        AppOwned = 8192,
+        RetainClaimed = 16384,
+        ModifiersApplied = 32768,
     }
 
     private sealed class LookState

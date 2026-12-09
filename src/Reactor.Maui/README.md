@@ -49,7 +49,7 @@ public partial class App : Application
     public App() => InitializeComponent();
 
     protected override Window CreateWindow(IActivationState? activationState) =>
-        new ReactorWindow(Component<Counter>(), DirectHandlers.CreateRegistry());
+        new ReactorWindow(Component<Counter>(), activationState, DirectHandlers.CreateRegistry());
 }
 ```
 
@@ -223,8 +223,9 @@ sealed class Search : Component
   `IEntry`) keeps the direct view, which can still be focused. A ref of the wrong type for its element
   is an error that names both types. A component can't take `.Ref` itself; pass the ref as a prop to
   the view it means. To make a ref outside a render (a test, a field), use `TypedElementRef.Create<T>()`.
-- **A ref holds its view.** One kept outside its tree keeps the view alive until the tree unmounts;
-  call `ReactorPage.Unmount()` for a page you discard.
+- **A ref holds its view.** One kept outside its tree keeps the view alive until the tree unmounts.
+  A page MAUI pops or replaces unmounts on its own; call `ReactorPage.Unmount()` only for a page you discard
+  without MAUI disconnecting it (one never shown, or one with `HandlerDisconnectPolicy.Manual`).
 - **The UI thread.** Read `Current` and call the view on the UI thread.
 - **Focus when a view appears.** Android can't focus a view in the first effect of a newly shown
   tree. `UseElementFocus()` returns a ref and a `RequestFocus` that focuses as soon as the view is on
@@ -617,14 +618,70 @@ It isn't applied on Mac Catalyst, where MAUI can't dismiss a sheet; modals stay 
 
 ## Hosting
 
-- `ReactorWindow(root, registry)`: the whole window is Reactor. The root can render a page
-  (`NavigationStack`, `Tabs`, `Flyout`, `Page`) or a plain view.
-- `ReactorPage(root, registry)`: a `ContentPage` with Reactor content, for an existing app. It
+- `ReactorWindow(root, activationState, registry)`: the whole window is Reactor. The root can render a page
+  (`NavigationStack`, `Tabs`, `Flyout`, `Page`) or a plain view. With `CreateWindow`'s activation state the tree
+  mounts at once with MAUI's window scope; without it, when MAUI connects the window.
+- `ReactorPage(root, registry, services)`: a `ContentPage` with Reactor content, for an existing app. It
   works as a Shell route through `ReactorPage.Template(() => Component<Settings>())`, or pushed onto a
-  XAML navigation stack. Call `Unmount()` when the page is discarded for good.
+  XAML navigation stack. It mounts once it has services (its window's, unless you pass them), unmounts when MAUI
+  disconnects it (a pop, a replaced window page; never when it's only covered) and remounts fresh if it comes back.
+  Set `HandlerDisconnectPolicy.Manual` on a page that must keep its tree across a pop.
+- `ReactorView`: Reactor inside a XAML page or layout, a `ContentView` with the same lifecycle. From XAML, set
+  `ComponentType` and `Props`; it activates at its first handler connection, and the component gets `Props` before
+  its first render. `Props` is bindable; `ComponentType` is a plain property (as on WinUI), so a component named only in
+  XAML keeps its constructor in a trimmed or NativeAOT app.
 
-Both raise `UnhandledException` for errors that no `ErrorBoundary` caught. By then the tree has been
+```xml
+<reactor:ReactorView ComponentType="{x:Type local:Counter}" Props="{Binding CounterProps}" />
+```
+
+All three raise `UnhandledException` for errors that no `ErrorBoundary` caught. By then the tree has been
 unmounted.
+
+### Services
+
+`UseService<T>()` resolves a service once per component from the window's services (MAUI's window scope), and
+`UseOptionalService<T>()` returns `default` when it isn't registered. Hosts provide a `ServiceScope`
+(`ReactorServices.Scope`); a tree with none throws, naming the fixes, rather than falling back to the app's root
+provider. `ReactorServices.Default` is an explicit process-wide fallback (tests, a one-window app).
+
+```csharp
+public sealed class Orders : Component
+{
+    public override Element Render()
+    {
+        var store = UseService<OrderStore>();
+        return CollectionView(store.Orders, o => o.Id, o => Label(o.Title));
+    }
+}
+```
+
+### MAUI views inside a tree
+
+`XamlHost` hosts any MAUI view, on both registries (WinUI's name and shape). The factory runs once per mount; the
+updater after creation and on every render, as on WinUI. The typed form's update runs only when its props change.
+
+```csharp
+XamlHost(() => new GraphicsView { Drawable = chart }, v => ((GraphicsView)v).Invalidate()).Height(200)
+
+// Typed props, and the current owner's props in a native event:
+public sealed record QuantityProps(double Value, Action<double> OnChange);
+
+XamlHost(new QuantityProps(quantity, setQuantity),
+    ctx => { var s = new Stepper(); s.ValueChanged += (_, e) => ctx.Props?.OnChange(e.NewValue); return s; },
+    (s, p) => s.Value = p.Value)
+```
+
+Reactor owns a factory's view and disconnects it at unmount. `XamlHost(view)` hosts the app's own instance, and
+`.Retain()` makes a factory's view the app's: Reactor then detaches it but never releases it, and MAUI's
+disconnect walks skip it while Reactor hosts it. Give a view without an intrinsic size (a web view, a canvas) a
+size or a filling slot, and put third-party content under an `ErrorBoundary`. For work that runs after a native
+event (an `await`, a timer), take `ctx.Capture()` in the handler and call `TryGetProps` when it runs: it is false
+once a recycled cell shows another item, so the old item's event reaches neither item.
+
+`.OnMount(view => …)` runs once per native view, after the modifiers (the place to add a behavior once; `.Set`
+runs after every render), and `.OnUnmount(view => …)` once when the view leaves Reactor. Like `.Set`, they make an
+element a Controls view on the direct registry.
 
 ## Lists
 

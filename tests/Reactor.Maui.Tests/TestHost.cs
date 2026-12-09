@@ -55,3 +55,22 @@ public sealed class TestHost
 
     public T View<T>() => Assert.IsType<T>(RootView, exactMatch: false);
 }
+
+/// <summary>Services for hosts in headless tests (spec 907 RP1: a host mounts once it has services).</summary>
+internal sealed class TestServices : IServiceProvider
+{
+    public static readonly TestServices Empty = new();
+
+    public Dictionary<Type, Func<object>> Factories { get; } = [];
+
+    public List<Type> Requests { get; } = [];
+
+    public object? GetService(Type serviceType)
+    {
+        if (!ReferenceEquals(this, Empty)) Requests.Add(serviceType); // Empty is shared by parallel tests
+        return Factories.TryGetValue(serviceType, out var factory) ? factory() : null;
+    }
+
+    /// <summary>An activation state whose context has these services, as MAUI passes to <c>CreateWindow</c>.</summary>
+    public IActivationState Activation() => new ActivationState(new MauiContext(this));
+}

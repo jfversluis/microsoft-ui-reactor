@@ -607,7 +607,7 @@ public class DialogTests
     public async Task ALateWindow_IsFoundWhenTheHostedPageGetsOne()
     {
         Dialogs? dialogs = null;
-        var page = new ReactorPage(Component<DialogsProbe, DialogsProbeProps>(new(d => dialogs = d)));
+        var page = new ReactorPage(Component<DialogsProbe, DialogsProbeProps>(new(d => dialogs = d)), services: TestServices.Empty);
         var platform = new FakeDialogPlatform();
         var requested = dialogs!.Alert("early", null, "Yes", "No");
         Assert.False(requested.IsCompleted);
@@ -626,7 +626,7 @@ public class DialogTests
     public async Task AHostedPageThatLeavesItsWindow_SendsLaterDialogsToItsNextWindow()
     {
         Dialogs? dialogs = null;
-        var page = new ReactorPage(Component<DialogsProbe, DialogsProbeProps>(new(d => dialogs = d)));
+        var page = new ReactorPage(Component<DialogsProbe, DialogsProbeProps>(new(d => dialogs = d)), services: TestServices.Empty);
         var first = new Window { Parent = App };
         var firstPlatform = new FakeDialogPlatform();
         DialogQueue.For(first).Platform = firstPlatform;
@@ -648,7 +648,7 @@ public class DialogTests
     public async Task UnmountingBeforeTheWindowIsKnown_CompletesTheWaitingRequests()
     {
         Dialogs? dialogs = null;
-        var page = new ReactorPage(Component<DialogsProbe, DialogsProbeProps>(new(d => dialogs = d)));
+        var page = new ReactorPage(Component<DialogsProbe, DialogsProbeProps>(new(d => dialogs = d)), services: TestServices.Empty);
         var requested = dialogs!.Alert("early", null, "Yes", "No");
         page.Unmount();
         Assert.False(await Soon(requested));

@@ -76,11 +76,12 @@ public static class ApiIndexGenerator
         EmitFactories(asm, sb);
         EmitModifiers(asm, sb);
         EmitReferenceBuilders(asm, sb);
-        EmitHooks(asm, sb);
-        EmitTheme(asm, sb);
         // Types that moved into the framework-neutral core (spec 901) are still part of the
         // framework's surface: Microsoft.UI.Reactor.dll forwards them and every app gets the core with it.
         var neutralCore = FindNeutralCore(asm);
+        // The core's own extension hooks (spec 907's UseService) are hooks of every Reactor app too.
+        EmitHooks(asm, sb, neutralCore: neutralCore);
+        EmitTheme(asm, sb);
         EmitEnums(asm, sb, neutralCore: neutralCore);
         EmitPublicTypes(asm, sb, neutralCore: neutralCore);
 
@@ -175,7 +176,7 @@ public static class ApiIndexGenerator
     }
 
     [RequiresUnreferencedCode(ReflectionJustification)]
-    static void EmitHooks(Assembly asm, StringBuilder sb, string heading = "Hooks")
+    static void EmitHooks(Assembly asm, StringBuilder sb, string heading = "Hooks", Assembly? neutralCore = null)
     {
         sb.AppendLine($"## {heading} (RenderContext / Component)");
         sb.AppendLine("# Call from Render() / function-component body. Same order every render —");
@@ -192,8 +193,7 @@ public static class ApiIndexGenerator
                  .Select(m => "RenderContext." + FormatMethod(m));
 
         // Extension hooks (UseValidationContext, UseInfiniteResource, UseAnnounce, ...).
-        var extHooks = asm
-            .GetExportedTypes()
+        var extHooks = ExportedTypes(asm, neutralCore)
             .Where(t => t.IsClass && t.IsAbstract && t.IsSealed && !t.IsGenericType)
             .Where(t => !IsObsolete(t))
             .SelectMany(t => t.GetMethods(BindingFlags.Public | BindingFlags.Static | BindingFlags.DeclaredOnly))

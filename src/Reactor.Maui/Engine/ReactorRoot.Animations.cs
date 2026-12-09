@@ -1171,7 +1171,7 @@ public sealed partial class ReactorRoot
     private static bool AnyExitSide(Node node)
     {
         if (node.Exiting) return false;
-        if (node.Kind == NodeKind.Host) return !node.Detached && node.Native is not null && ExitSide(node) is not null;
+        if (node.Kind == NodeKind.Host) return !node.Detached && !node.MovedAway && node.Native is not null && ExitSide(node) is not null;
         foreach (var child in node.Children)
             if (AnyExitSide(child)) return true;
         return false;
@@ -1183,7 +1183,8 @@ public sealed partial class ReactorRoot
         if (node.Exiting) return;
         if (node.Kind == NodeKind.Host)
         {
-            if (!node.Detached) hosts.Add(node);
+            // Spec 907 OW5: a native another node mounts now isn't this exit's to animate.
+            if (!node.Detached && !node.MovedAway) hosts.Add(node);
             return;
         }
         foreach (var child in node.Children) CollectHosts(child, hosts);
@@ -1205,7 +1206,7 @@ public sealed partial class ReactorRoot
         {
             if (candidate.ExitRoots.Contains(host)) continue;
             host.Detached = true;
-            ghost.Ledger.Add(new DetachedNative(host.Native!));
+            ghost.Ledger.Add(new DetachedNative(host));
         }
         var operation = NewOperation(OperationKind.Exit, ctx);
         operation.Ghost = ghost;
@@ -1317,7 +1318,7 @@ public sealed partial class ReactorRoot
         {
             if (ghost.Phase != ExitPhase.Exiting || root.Host.Unmounted) return;
             root.Host.Detached = true;
-            ghost.Ledger.Add(new DetachedNative(root.Host.Native!));
+            ghost.Ledger.Add(new DetachedNative(root.Host));
             // One native sync per parent host per drain (E4).
             if (ghost.ParentHost is { } parentHost) _detachSyncs.Add(parentHost);
         });
@@ -1414,13 +1415,32 @@ public sealed partial class ReactorRoot
             {
                 if (entry.Native is DirectView direct)
                     foreach (var channel in Channels) direct.ClearPresented(channel, remap: false);
-                if (_registry.ReleaseNative is { } release) release(entry.Native);
+                // Spec 907 OW2: a native mounted again since (a move) or owned by the app is not released.
+                if (_registry.ReleaseNative is { } release && MountRecords.MayRelease(entry.Native, entry.Host)) release(entry.Native);
             }
             catch (Exception ex)
             {
                 errors.Add(ex);
             }
         }
+    }
+
+    /// <summary>
+    /// Spec 907 OW5: <paramref name="moved"/>'s native moved to another node while <paramref name="moved"/> plays an exit.
+    /// The moved view stops animating at once; the exit it belongs to ends once the running pass or drain is over, so its
+    /// cleanups run then, and its ledger skips the view (another node owns it, OW2).
+    /// </summary>
+    private void EndExitOf(Node moved)
+    {
+        TeardownSubtree(moved);
+        ExitGhost? ghost = null;
+        for (var node = moved; node is not null && ghost is null; node = node.Parent)
+            if (node.Anim?.Ghost is { Phase: ExitPhase.Exiting } found) ghost = found;
+        if (ghost is null) return;
+        Enqueue(() =>
+        {
+            if (ghost.Phase == ExitPhase.Exiting) FinalizeGhost(ghost, fromAncestor: false);
+        });
     }
 
     /// <summary>E6: an unmount that reaches an exiting node finalizes it (its natives go with the ancestor's).</summary>

@@ -83,5 +83,16 @@ public partial class MainPage : ContentPage
                 Ship.Check(bridges.Count == 0, $"{name}: no bridge", $"{bridges.Count}");
             root.Unmount();
         }
+
+        // Spec 907 RV1/SV: XAML assigned ComponentType, then Props; the view activated at its connection, so the
+        // component's first render (its state initializer) already saw the props, and its service came from the window.
+        var greeter = Ship.Find(Ship.Walk(Hosted).Select(w => w.Node), "greeter") as ILabel;
+        Ship.Check(greeter?.Text == "hello from xaml (first props: from xaml)",
+            "xaml: a ReactorView declared in XAML renders its component with the XAML props and a window service", greeter?.Text ?? "no label");
+        Hosted.Props = "again";
+        await Ship.Settle();
+        greeter = Ship.Find(Ship.Walk(Hosted).Select(w => w.Node), "greeter") as ILabel;
+        Ship.Check(greeter?.Text == "hello again (first props: from xaml)",
+            "xaml: a new Props value re-renders the component with its state kept", greeter?.Text ?? "no label");
     }
 }

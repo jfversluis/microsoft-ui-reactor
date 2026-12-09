@@ -36,6 +36,17 @@ public sealed class OtherTally : Component<TallyProps>
     }
 }
 
+public sealed record Greeting(string Text);
+
+/// <summary>
+/// Reads a service through the core's hook (spec 907 SV7): one source that compiles against both renderers' component
+/// bases, whose shortcut lives on the core's <c>ReactorComponent</c>.
+/// </summary>
+public sealed class ServiceReader : Component<Probe>
+{
+    public override Element Render() => Text(UseService<Greeting>().Text);
+}
+
 public sealed record ArrangementProps(Func<int, Probe, Element> Arrange, Probe Probe);
 
 /// <summary>The root: renders the arrangement for its own phase, whose setter is "phase".</summary>

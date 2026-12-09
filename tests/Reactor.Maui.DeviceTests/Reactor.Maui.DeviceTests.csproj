@@ -41,6 +41,31 @@
     <PackageReference Include="Microsoft.Maui.Controls" />
   </ItemGroup>
 
+  <!-- Spec 907 §2 (4f): the interop characterization (InteropCharacterization*.cs) needs third-party libraries. They are
+       referenced only when the build sets ReactorInterop=true (ReactorInterop=true run.sh ios …), so the default device
+       suite, and every gate that runs it, builds exactly as before. -->
+  <PropertyGroup Condition="'$(ReactorInterop)' == 'true'">
+    <DefineConstants>$(DefineConstants);REACTOR_INTEROP</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(ReactorInterop)' == 'true'">
+    <PackageReference Include="CommunityToolkit.Maui" />
+    <PackageReference Include="Microsoft.AspNetCore.Components.WebView.Maui" />
+    <PackageReference Include="Microsoft.Maui.Controls.Maps" />
+    <PackageReference Include="SkiaSharp.Views.Maui.Controls" />
+    <PackageReference Include="Syncfusion.Maui.Toolkit" />
+    <MauiAsset Include="Interop\web\**" LogicalName="%(RecursiveDir)%(Filename)%(Extension)" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(ReactorInterop)' == 'true' And ($([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'ios' Or $([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'maccatalyst')">
+    <PartialAppManifest Include="Interop\MultiScene.plist" />
+  </ItemGroup>
+  <!-- BlazorWebView's build targets convert static web assets (blazor.webview.js) to MAUI assets, which needs the static web
+       assets SDK the Razor SDK brings. Imported only for the interop build, so the default project stays Microsoft.NET.Sdk. -->
+  <Import Project="Sdk.props" Sdk="Microsoft.NET.Sdk.StaticWebAssets" Condition="'$(ReactorInterop)' == 'true'" />
+  <PropertyGroup Condition="'$(ReactorInterop)' == 'true'">
+    <!-- Its targets need the inferred target framework, so they are imported after the common targets. -->
+    <CustomAfterMicrosoftCommonTargets>$(MSBuildThisFileDirectory)Interop/StaticWebAssets.targets</CustomAfterMicrosoftCommonTargets>
+  </PropertyGroup>
+
 
   <ItemGroup>
     <!-- The style matrix (spec 905 §2.1.12), shared with the headless LayoutStyleMatrixTests. -->

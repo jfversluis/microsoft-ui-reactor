@@ -33,6 +33,42 @@ public sealed class FakeView(string kind)
         Slot = slot;
         return this;
     }
+
+    /// <summary>The strict box this view is a child of, if any (spec 907 OW1).</summary>
+    public FakeView? Parent { get; internal set; }
+
+    /// <summary>A child list that, like Android's <c>ViewGroup</c>, rejects a child that already has another parent.</summary>
+    public ParentedChildren StrictChildren => _strict ??= new ParentedChildren(this);
+    private ParentedChildren? _strict;
+}
+
+public sealed class ParentedChildren(FakeView owner) : System.Collections.ObjectModel.Collection<FakeView>
+{
+    protected override void InsertItem(int index, FakeView item)
+    {
+        if (item.Parent is { } parent && !ReferenceEquals(parent, owner))
+            throw new InvalidOperationException("The specified child already has a parent.");
+        item.Parent = owner;
+        base.InsertItem(index, item);
+    }
+
+    protected override void RemoveItem(int index)
+    {
+        if (ReferenceEquals(this[index].Parent, owner)) this[index].Parent = null;
+        base.RemoveItem(index);
+    }
+
+    protected override void SetItem(int index, FakeView item)
+    {
+        RemoveItem(index);
+        InsertItem(index, item);
+    }
+
+    protected override void ClearItems()
+    {
+        foreach (var item in this) if (ReferenceEquals(item.Parent, owner)) item.Parent = null;
+        base.ClearItems();
+    }
 }
 
 public sealed record BoxElement(params Element?[] Children) : Element;
@@ -44,6 +80,14 @@ public sealed record InputElement(string Value, Action<string>? OnChanged = null
 public sealed record ExplodingElement(string Message) : Element;
 /// <summary>Two groups of children, synchronized as slots (first, then second).</summary>
 public sealed record SlotsElement(Element?[] First, Element?[] Second) : Element;
+
+/// <summary>A box whose child list rejects a child that has another parent, as Android does (spec 907 OW1).</summary>
+public sealed record StrictBoxElement(params Element?[] Children) : Element;
+/// <summary>Mounts the one view it is given, as a descriptor whose <c>create</c> returns a cached view does (spec 907 N7).</summary>
+public sealed record CachedElement(FakeView View) : Element;
+
+/// <summary>Mounts the view it is given and lets the app own it (a retained host, spec 907 OW3); records its claims.</summary>
+public sealed record RetainedElement(FakeView View) : Element;
 
 /// <summary>Hands out its handler's <c>ReportError</c>, as a control with its own async work would use it.</summary>
 public sealed record ReporterElement(Action<Action<Exception>> Expose) : Element;
@@ -59,7 +103,10 @@ public sealed class FakeRenderer
         .Register(new ExplodingHandler())
         .Register(new ReporterHandler(this))
         .Register(new FrameHandler(this))
-        .Register(new SlotsHandler(this));
+        .Register(new SlotsHandler(this))
+        .Register(new StrictBoxHandler(this))
+        .Register(new CachedHandler())
+        .Register(new RetainedHandler(this));
 
     private FakeView Create(string kind)
     {
@@ -76,6 +123,42 @@ public sealed class FakeRenderer
         public IChildrenStrategy<BoxElement, FakeView> Children { get; } =
             ChildrenStrategy.List<BoxElement, FakeView, FakeView>(e => e.Children, v => v.Children);
     }
+
+    private sealed class StrictBoxHandler(FakeRenderer renderer) : IElementHandler<StrictBoxElement, FakeView>
+    {
+        public FakeView Mount(HandlerContext<StrictBoxElement> context, StrictBoxElement element) => renderer.Create("strict");
+        public void Update(HandlerContext<StrictBoxElement> context, StrictBoxElement oldElement, StrictBoxElement newElement, FakeView control) { }
+        public IChildrenStrategy<StrictBoxElement, FakeView> Children { get; } =
+            ChildrenStrategy.List<StrictBoxElement, FakeView, FakeView>(e => e.Children, v => v.StrictChildren);
+    }
+
+    private sealed class CachedHandler : IElementHandler<CachedElement, FakeView>
+    {
+        public FakeView Mount(HandlerContext<CachedElement> context, CachedElement element) => element.View;
+        public void Update(HandlerContext<CachedElement> context, CachedElement oldElement, CachedElement newElement, FakeView control) { }
+        public bool CanUpdate(CachedElement oldElement, CachedElement newElement) => ReferenceEquals(oldElement.View, newElement.View);
+    }
+
+    /// <summary>The claims retained hosts hold, by view: what a MAUI view's disconnect policy would follow (OW6).</summary>
+    public Dictionary<FakeView, int> Claims { get; } = new(ReferenceEqualityComparer.Instance);
+
+    private sealed class RetainedHandler(FakeRenderer renderer) : IElementHandler<RetainedElement, FakeView>, IRetainingHandler
+    {
+        public FakeView Mount(HandlerContext<RetainedElement> context, RetainedElement element) => element.View;
+        public void Update(HandlerContext<RetainedElement> context, RetainedElement oldElement, RetainedElement newElement, FakeView control) { }
+        public bool CanUpdate(RetainedElement oldElement, RetainedElement newElement) => ReferenceEquals(oldElement.View, newElement.View);
+        public bool Retains(Element element) => true;
+        public void Claim(object native, Node node) => renderer.Claims[(FakeView)native] = renderer.Claims.GetValueOrDefault((FakeView)native) + 1;
+        public void Unclaim(object native, Node node)
+        {
+            var view = (FakeView)native;
+            if (--renderer.Claims[view] == 0) renderer.Claims.Remove(view);
+        }
+        public void Leave(object native, Node node) => renderer.Left.Add((FakeView)native);
+    }
+
+    /// <summary>The retained views that left Reactor for good (IRetainingHandler.Leave), in order.</summary>
+    public List<FakeView> Left { get; } = [];
 
     private sealed class TextHandler(FakeRenderer renderer) : IElementHandler<TextElement, FakeView>
     {
@@ -194,11 +277,13 @@ public sealed class TestHost
     public FakeRenderer Renderer { get; } = new();
     public ManualScheduler Scheduler { get; } = new();
     public ReactorRoot Root { get; }
+    public ElementHandlerRegistry Registry { get; }
     public FakeView? RootView { get; private set; }
 
     public TestHost()
     {
-        Root = new ReactorRoot(Renderer.CreateRegistry(), Scheduler, native => RootView = (FakeView?)native);
+        Registry = Renderer.CreateRegistry();
+        Root = new ReactorRoot(Registry, Scheduler, native => RootView = (FakeView?)native);
     }
 
     public TestHost Render(Element element)

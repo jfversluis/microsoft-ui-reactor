@@ -1,6 +1,8 @@
 <?xml version="1.0" encoding="utf-8" ?>
 <ContentPage xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
              xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
+             xmlns:local="clr-namespace:ShipApp"
+             xmlns:reactor="clr-namespace:Microsoft.UI.Reactor.Maui.Hosting;assembly=Microsoft.UI.Reactor.Maui"
              x:Class="ShipApp.MainPage">
     <!-- The plain MAUI oracles, and the two hosts the Reactor trees mount into. -->
     <VerticalStackLayout x:Name="Page">
@@ -10,5 +12,7 @@
         <Grid x:Name="PlainAccent" StyleClass="accent" />
         <ContentView x:Name="ControlsHost" />
         <ContentView x:Name="DirectHost" />
+        <!-- Reactor inside XAML (spec 907 RV1): Props assigned after ComponentType, a service from the window's scope. -->
+        <reactor:ReactorView x:Name="Hosted" ComponentType="{x:Type local:Greeter}" Props="from xaml" />
     </VerticalStackLayout>
 </ContentPage>

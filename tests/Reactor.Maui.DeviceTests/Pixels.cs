@@ -90,7 +90,7 @@ public sealed class Snapshot
         var native = view.Handler?.PlatformView ?? throw new CheckFailedException($"{view.GetType().Name} has no platform view");
 #if IOS || MACCATALYST
         var uiView = (UIKit.UIView)native;
-        var scale = (double)(uiView.Window?.Screen?.Scale ?? UIKit.UIScreen.MainScreen.Scale);
+        var scale = (double)(uiView.Window?.Screen?.Scale ?? AnimPlatform.SceneScreen()?.Scale ?? 1);
         var width = Math.Max(1, (int)Math.Round(uiView.Bounds.Width * scale));
         var height = Math.Max(1, (int)Math.Round(uiView.Bounds.Height * scale));
         var bytes = new byte[width * height * 4];

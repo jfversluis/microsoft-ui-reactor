@@ -256,6 +256,9 @@ internal sealed class ReactorCell : ContentView
     private readonly CellRole _role;
     private ReactorRoot? _root;
 
+    /// <summary>The cell's child root, once it rendered; for tests.</summary>
+    internal ReactorRoot? RootForTests => _root;
+
     public ReactorCell(ItemsHost host, CellRole role = CellRole.Item)
     {
         _host = host;

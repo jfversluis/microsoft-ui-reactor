@@ -340,7 +340,7 @@ public class ElementRefTests
     {
         var cleanups = new List<string>();
         var entry = TypedElementRef.Create<IView>();
-        var page = new ReactorPage(Component<CleanupProbe, CleanupProps>(new(entry, cleanups)));
+        var page = new ReactorPage(Component<CleanupProbe, CleanupProps>(new(entry, cleanups)), services: TestServices.Empty);
         Assert.NotNull(entry.Current);
 
         page.Unmount();

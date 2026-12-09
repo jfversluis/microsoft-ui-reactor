@@ -130,8 +130,9 @@ jobs:
     # an emulator on a hosted macOS runner is too slow to be worth the minutes.
     name: Device tests (${{ matrix.platform }})
     runs-on: xcode-27
-    # Above REACTOR_DEVICE_TEST_TIMEOUT (45 min) plus the workload install and build.
-    timeout-minutes: 75
+    # Above REACTOR_DEVICE_TEST_TIMEOUT (45 min) plus the workload install and build, and on Mac Catalyst the interop
+    # acceptance's own build and run.
+    timeout-minutes: 95
     strategy:
       fail-fast: false
       matrix:
@@ -192,6 +193,18 @@ jobs:
           # local one. PR #25's iOS run hit 1800 s with 338 of 361 fixtures done (all ok): the suite is near
           # the limit, and sharding it is phase 9's (spec 906 §3.8).
           REACTOR_DEVICE_TEST_TIMEOUT: 2700
+
+      - name: Interop acceptance (spec 907 §3.5, a ReactorInterop=true build)
+        # The third-party libraries (BlazorWebView, Syncfusion, Maps) and the multi-scene manifest two windows need are
+        # referenced only by an interop build; the Mac is the one platform where both run unattended.
+        if: matrix.platform == 'maccatalyst' && !cancelled()
+        run: |
+          cp artifacts/device-tests/maccatalyst.tap artifacts/device-tests/maccatalyst-suite.tap 2>/dev/null || true
+          ReactorInterop=true REACTOR_DEVICE_TEST_FILTER='XamlHost_Libraries|Services_TwoWindows' \
+            tests/Reactor.Maui.DeviceTests/run.sh maccatalyst
+          cp artifacts/device-tests/maccatalyst.tap artifacts/device-tests/maccatalyst-interop.tap
+        env:
+          REACTOR_DEVICE_TEST_TIMEOUT: 900
 
       - name: Upload TAP report
         if: always()

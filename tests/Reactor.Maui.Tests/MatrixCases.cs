@@ -46,6 +46,22 @@ public static partial class MatrixCases
 
     public static readonly IReadOnlyList<CoveredClaim> Covered =
     [
+        // Spec 907 §3.6 (4f-1): XamlHost.
+        new(typeof(XamlHostElement), nameof(XamlHostElement.Factory), typeof(XamlHostTests), nameof(XamlHostTests.XH10_TheFactoryForm_IsMountOnce_AndRemountsOnlyForATypeKeyOrKeyChange),
+            "called once per mount, never on update; a delegate change remounts nothing",
+            "remount on a delegate change, call the factory again on update: red (spec 907 §3.6 XH10)"),
+        new(typeof(XamlHostElement), nameof(XamlHostElement.Instance), typeof(XamlHostTests), nameof(XamlHostTests.XH10_TheInstanceForm_KeepsTheSameInstance_AndAnotherInstanceRemounts_TheOldOneDetachedNotReleased),
+            "the same instance kept, another instance remounts, the old one detached, not released, its claim gone",
+            "keep the old instance's claim, release retained views: red (spec 907 §3.6 XH10, OW3)"),
+        new(typeof(XamlHostElement), nameof(XamlHostElement.Updater), typeof(XamlHostTests), nameof(XamlHostTests.XH4_TheUntypedUpdater_RunsAtMount_AndOnEveryRender_EvenForAnEqualElement),
+            "at mount and on every render, as on WinUI (an equal element too)",
+            "skip it for an equal element: red (spec 907 §3.6 XH4, PR #28 H4)"),
+        new(typeof(XamlHostElement), nameof(XamlHostElement.TypeKey), typeof(XamlHostTests), nameof(XamlHostTests.XH10_TheFactoryForm_IsMountOnce_AndRemountsOnlyForATypeKeyOrKeyChange),
+            "a changed key remounts, an unchanged one updates in place",
+            "a CanUpdate that ignores the type key: red (spec 907 §3.6 XH10)"),
+        new(typeof(XamlHostElement), nameof(XamlHostElement.Retain), typeof(XamlHostTests), nameof(XamlHostTests.OW3_Leaf_ARetainedView_IsDetachedNotReleased_ItsPolicyBack_AndAReactorOwnedSiblingIsReleased),
+            "detached, never released, its policy back; a Reactor-owned sibling released",
+            "release retained views, don't set Manual: red (spec 907 §3.6 OW3)"),
         new(typeof(BorderElement), nameof(BorderElement.Content), typeof(VisualsTests), nameof(VisualsTests.Border_Content_IsSetReplacedAndCleared),
             "set, update in place (state kept), replace, clear (unmounted), direct child hosted",
             "content not cleared on null (M25) and a remount on every update (M26): red (spec 904 §4.13)"),

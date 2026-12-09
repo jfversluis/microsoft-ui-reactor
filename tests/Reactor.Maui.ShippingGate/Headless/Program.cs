@@ -99,6 +99,30 @@ public static class Program
                 ?? (tipView is Microsoft.Maui.Controls.BindableObject b ? Microsoft.Maui.Controls.ToolTipProperties.GetText(b) as string : null);
             Ship.Check(deskRoot is Page && tip == "a tip", "headless: a page with a menu bar, a context flyout, a tooltip and a keyboard order renders; the tooltip reads back", $"{deskRoot?.GetType().Name}; {tipView?.GetType().Name}; '{tip}'");
             desktop.Unmount();
+
+            // Spec 907 (4f-1) without a platform: XamlHost's typed form and mount hooks, UseService through an explicit
+            // scope, and a tree without a scope failing loudly rather than falling back.
+            object? ioRoot = null;
+            var interop = new ReactorRoot(DirectHandlers.CreateRegistry(), new Immediate(), native => ioRoot = native);
+            var scope = new ServiceScope(new GreetingProvider(), "headless");
+            int mounts = 0, unmounts = 0;
+            Element Hosted(string text) => ReactorServices.Scope.Provide(scope, VStack(
+                XamlHost(text, static _ => new MauiLabel(), static (l, t) => l.Text = t).OnMount(_ => mounts++).OnUnmount(_ => unmounts++),
+                Component<Greeter>()));
+            interop.Render(Hosted("a"));
+            interop.Render(Hosted("b"));
+            var io = ioRoot as IList<IView>;
+            Ship.Check(io is [MauiLabel { Text: "b" }, ILabel { Text: "hello" }] && mounts == 1,
+                "headless: XamlHost's typed form updates in place (OnMount once) and UseService reads the provided scope",
+                $"{string.Join(",", io?.Select(v => (v as ILabel)?.Text) ?? [])}; mounts {mounts}");
+            interop.Unmount();
+            Ship.Check(unmounts == 1, "headless: unmount runs OnUnmount once", $"{unmounts}");
+            var unscoped = new ReactorRoot(DirectHandlers.CreateRegistry(), new Immediate(), static _ => { });
+            var unscopedErrors = new List<Exception>();
+            unscoped.UnhandledException += unscopedErrors.Add;
+            unscoped.Render(Component<Greeter>());
+            Ship.Check(unscopedErrors is [InvalidOperationException { Message: var message }] && message.Contains("ReactorServices.Default", StringComparison.Ordinal),
+                "headless: UseService without a scope raises the named error (no silent root fallback)", unscopedErrors.FirstOrDefault()?.Message ?? "no error");
         }
         catch (Exception error)
         {
@@ -106,5 +130,15 @@ public static class Program
         }
         Ship.Done();
         return 0;
+    }
+
+    private sealed class GreetingProvider : IServiceProvider
+    {
+        public object? GetService(Type serviceType) => serviceType == typeof(string) ? "hello" : null;
+    }
+
+    private sealed class Greeter : Component
+    {
+        public override Element Render() => Label(UseService<string>());
     }
 }

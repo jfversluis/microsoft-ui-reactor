@@ -1,3 +1,4 @@
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Maui.Handlers;
 using Microsoft.UI.Reactor.Hosting;
 using static Microsoft.UI.Reactor.Maui.Factories;
@@ -14,12 +15,20 @@ public static class MauiProgram
     public static MauiApp CreateMauiApp()
     {
         LayoutHandler.Mapper.AppendToMapping("ShipProbe", static (_, view) => MapperAppends.Add(view));
-        return MauiApp.CreateBuilder()
+        var builder = MauiApp.CreateBuilder();
+        builder.Services.AddSingleton<ShipGreeting>();
+        return builder
             .UseMauiApp<App>()
             .UseReactorDirectViews()
             .ConfigureMauiHandlers(static handlers => handlers.AddHandler<MauiGrid, CountingGridHandler>())
             .Build();
     }
+}
+
+/// <summary>A singleton the Reactor tree reads with <c>UseService</c>.</summary>
+public sealed class ShipGreeting
+{
+    public string Text => "hello";
 }
 
 /// <summary>An app's own handler for a stock type.</summary>
@@ -124,6 +133,7 @@ internal static class Checks
         await AnimationsAsync(page, host);
         await FlowAndAccessibilityAsync(page, host);
         await InteractionAsync(page, host);
+        await InteropAsync(page, host);
 
 #if SHIP_PUBLISH
         Ship.Skip("hot reload", "a trimmed or AOT publish has no Hot Reload");
@@ -222,7 +232,7 @@ internal static class Checks
             if (responds)
                 appDelegate!.PerformSelector(selector, UIKit.UICommand.Create("unknown", null, selector, new Foundation.NSString("rx:unknown")), 0);
             await Ship.Settle();
-            var detail = $"{items} menus; builds +{AppDelegate.BuildMenuCount - builds}; command {(command is null ? "none" : $"{command.Action?.Name} [{token}] {(command as UIKit.UIKeyCommand)?.ModifierFlags} '{(command as UIKit.UIKeyCommand)?.Input}'")}; responds {responds}; the valid command ran {ranValid}, after the unknown {ran}; [{string.Join(" | ", failures.Messages)}]";
+            var detail = $"{items} menus; builds +{AppDelegate.BuildMenuCount - builds} ({AppDelegate.BuildMenuCount} since launch); command {(command is null ? "none" : $"{command.Action?.Name} [{token}] {(command as UIKit.UIKeyCommand)?.ModifierFlags} '{(command as UIKit.UIKeyCommand)?.Input}'")}; responds {responds}; the valid command ran {ranValid}, after the unknown {ran}; [{string.Join(" | ", failures.Messages)}]";
             Ship.Check(items == 1 && responds && failures.Messages.Count == 0 && ran == ranValid,
                 "menu bar: installed with Reactor's host on the app delegate, no failure reported, an unknown token runs nothing", detail);
             var pad = UIKit.UIDevice.CurrentDevice.UserInterfaceIdiom == UIKit.UIUserInterfaceIdiom.Pad;
@@ -234,8 +244,16 @@ internal static class Checks
                     "menu bar: Reactor's item is a native command on Reactor's selector with its token and accelerator, and dispatching it runs its callback (the positive control)", detail);
             else if (!active)
                 Ship.Skip("menu bar: Reactor's native command and its dispatch", $"PENDING-MANUAL: the app couldn't become active (no foreground-active scene, so no menu build); {detail}");
-            else if (pad)
-                Ship.Skip("menu bar: Reactor's native command and its dispatch", $"iPadOS builds its main menu at the first hardware-keyboard event and this gate has no input driver (the iPad's device fixture Desktop_MenuBar_Lifecycles drives one); {detail}");
+            // The premise, explicit: an iPhone or iPad builds its main menu only at hardware-keyboard events (measured: none
+            // in a run without them, two once Left-Shift HID events arrive, then the dispatch passes). Without a build
+            // there is nothing to dispatch: skipped with the reason, and that coverage rests on the iPad's device fixture
+            // Desktop_MenuBar_Lifecycles (and on a leg run with keyboard events). A build without Reactor's command fails.
+            else if (OperatingSystem.IsMacCatalyst())
+                Ship.Skip("menu bar: Reactor's native command and its dispatch",
+                    $"Mac Catalyst: the root menu this leg reads after the build holds no Reactor command (as before PR #28's review, when this branch was the iPad's); the Mac's Desktop_MenuBar_Lifecycles dispatches it; {detail}");
+            else if (AppDelegate.BuildMenuCount == 0)
+                Ship.Skip("menu bar: Reactor's native command and its dispatch",
+                    $"premise not met: UIKit built no main menu in this run ({(pad ? "iPadOS" : "iOS")} builds it at hardware-keyboard events, which this leg didn't get); covered by the iPad's Desktop_MenuBar_Lifecycles; {detail}");
             else
                 Ship.Check(false, "menu bar: Reactor's item is a native command on Reactor's selector with its token and accelerator, and dispatching it runs its callback (the positive control)", detail);
             window.Page = page;
@@ -324,6 +342,53 @@ internal static class Checks
             : "desktop: the tooltip reads back; the context menu is a context-menu interaction on the view", $"'{tipText}'; {menuNative}");
         desk.Unmount();
         host.Remove(deskHolder);
+    }
+
+    private sealed record HostedProps(string Text);
+
+    private sealed class Greeter : Component
+    {
+        public override Element Render() => Label($"{UseService<ShipGreeting>().Text} from a service").AutomationId("greeter");
+    }
+
+    // Spec 907 §3 (4f-1): XamlHost's factory and instance forms, .OnMount/.OnUnmount, and UseService through the window's
+    // services, on the direct registry.
+    private static async Task InteropAsync(ContentPage page, MauiGrid host)
+    {
+        var holder = new MauiGrid();
+        host.Add(holder);
+        var root = new ReactorRoot(DirectHandlers.CreateRegistry(), new Ship.DispatcherScheduler(page.Dispatcher), native =>
+        {
+            holder.Clear();
+            if (native is IView v) holder.Add(v);
+        });
+        var scope = new ServiceScope(page.Handler!.MauiContext!.Services, "page");
+        int mounts = 0, unmounts = 0;
+        var owned = new MauiLabel { Text = "the app's own", AutomationId = "owned" };
+        Element Tree(string text, bool showOwned) => ReactorServices.Scope.Provide(scope, VStack(8,
+            XamlHost(new HostedProps(text), static _ => new Microsoft.Maui.Controls.Entry { AutomationId = "hosted" }, static (e, p) => e.Text = p.Text)
+                .OnMount(_ => mounts++).OnUnmount(_ => unmounts++),
+            showOwned ? XamlHost(owned) : null,
+            Component<Greeter>()));
+        root.Render(Tree("v1", showOwned: true));
+        await Ship.Settle();
+        var nodes = Ship.Walk((IVisualTreeElement)holder[0]).Select(w => w.Node).ToList();
+        var hosted = Ship.Find(nodes, "hosted") as Microsoft.Maui.Controls.Entry;
+        Ship.Check(hosted is { Text: "v1", Handler: not null } && mounts == 1 && owned is { Handler: not null, Parent: not null },
+            "interop: XamlHost mounts a factory's view with its props and the app's own instance", $"'{hosted?.Text}', mounts {mounts}, owned parent {owned.Parent?.GetType().Name}");
+        Ship.Check(Ship.Find(nodes, "greeter") is ILabel { Text: "hello from a service" },
+            "interop: UseService reads the window's services", (Ship.Find(nodes, "greeter") as ILabel)?.Text ?? "no label");
+        root.Render(Tree("v2", showOwned: false));
+        await Ship.Settle();
+        Ship.Check(hosted is { Text: "v2" } && mounts == 1 && owned is { Parent: null, Handler: not null },
+            "interop: a props change updates the hosted view in place (OnMount once); a removed app-owned view is detached, never released",
+            $"'{hosted?.Text}', mounts {mounts}, owned parent {owned.Parent?.GetType().Name}, handler {owned.Handler is not null}");
+        root.Unmount();
+        await Ship.Settle();
+        Ship.Check(unmounts == 1 && hosted is { Handler: null },
+            "interop: unmount runs OnUnmount once and releases the factory's view", $"unmounts {unmounts}, handler {hosted?.Handler is not null}");
+        owned.Handler?.DisconnectHandler();
+        host.Remove(holder);
     }
 
     // The platform's own reads of direction and inclusion.

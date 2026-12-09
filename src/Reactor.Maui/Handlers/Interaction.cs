@@ -104,6 +104,44 @@ internal static class Interaction
         /// <summary>The tap the record belongs to: a tap replaced in one render hands it on, and only its own removal restores.</summary>
         public TapGestureRecognizer? FocusableFor;
         public IDisposable? FocusableWatch;
+
+        /// <summary>A copy of every field (PR #28 N7's snapshot); <c>InteractionStateCopyTests</c> keeps the list complete.</summary>
+        internal State Copy()
+        {
+            var copy = new State();
+            copy.CopyFrom(this);
+            return copy;
+        }
+
+        internal void CopyFrom(State s)
+        {
+            Node = s.Node;
+            Pointer = s.Pointer;
+            Pan = s.Pan;
+            PanPointer = s.PanPointer;
+            Pinch = s.Pinch;
+            Drag = s.Drag;
+            DragRemovalDeferred = s.DragRemovalDeferred;
+            SecondaryPressOpen = s.SecondaryPressOpen;
+            DragSessions = s.DragSessions;
+            Drop = s.Drop;
+            Visit = s.Visit;
+            Holds = s.Holds;
+            Press = s.Press;
+            Hover = s.Hover;
+            PinchSession = s.PinchSession;
+            PanSession = s.PanSession;
+            PendingPan = s.PendingPan;
+            LastPointerPosition = s.LastPointerPosition;
+            PressPosition = s.PressPosition;
+            LegacyPan = s.LegacyPan;
+            Tap = s.Tap;
+            Swipes = s.Swipes;
+            FocusableRecorded = s.FocusableRecorded;
+            Focusable = s.Focusable;
+            FocusableFor = s.FocusableFor;
+            FocusableWatch = s.FocusableWatch;
+        }
     }
 
     /// <summary>
@@ -196,10 +234,21 @@ internal static class Interaction
     internal static bool Dispatching => t_dispatching > 0;
 
     /// <summary>Runs a recognizer change now, or after the running gesture dispatch (see <see cref="Dispatching"/>).</summary>
-    internal static void Mutate(Node node, Action change)
+    internal static void Mutate(Node node, Action change) => Mutate(node, null, change);
+
+    /// <summary>
+    /// <see cref="Mutate(Node, Action)"/> for a change to <paramref name="view"/>: deferred while a takeover of the view
+    /// records, it runs only if that takeover stands (PR #28 J1: a rolled-back takeover's queued change never runs).
+    /// </summary>
+    internal static void Mutate(Node node, View? view, Action change)
     {
-        if (t_dispatching > 0) node.Root.Post(change);
-        else change();
+        if (t_dispatching == 0)
+        {
+            change();
+            return;
+        }
+        if (view is not null && TakeOverJournal.TicketFor(view) is { } ticket) node.Root.Post(() => { if (!ticket.Cancelled) change(); });
+        else node.Root.Post(change);
     }
 
     /// <summary>Marks a gesture or drag callback's dispatch; dispose when it returns.</summary>
@@ -385,13 +434,13 @@ internal static class Interaction
 
     // The closures live in their own methods so that only a deferred change allocates one.
     private static void PostAdd(Node node, View view, IGestureRecognizer recognizer) =>
-        node.Root.Post(() => view.GestureRecognizers.Add(recognizer));
+        Mutate(node, view, () => view.GestureRecognizers.Add(recognizer));
 
     private static void PostRemove(Node node, View view, IGestureRecognizer recognizer) =>
-        node.Root.Post(() => view.GestureRecognizers.Remove(recognizer));
+        Mutate(node, view, () => view.GestureRecognizers.Remove(recognizer));
 
     private static void RemovePointer(Node node, View view, PointerGestureRecognizer pointer, InteractionPort port) =>
-        Mutate(node, () =>
+        Mutate(node, view, () =>
         {
             view.GestureRecognizers.Remove(pointer);
             port.PointerRecognizerRemoved(view);
@@ -449,9 +498,55 @@ internal static class Interaction
     }
 
     internal static void AfterTapRemovedDeferred(Node node, View view, State state, TapGestureRecognizer tap, InteractionPort port) =>
-        Mutate(node, () => AfterTapRemoved(view, state, tap, port));
+        Mutate(node, view, () => AfterTapRemoved(view, state, tap, port));
 
     /// <summary>The view's interaction state, created for any recognizer (ViewApplier's tap and swipes included).</summary>
+    private sealed record Captured(State? State, State? Fields, IGestureRecognizer[] Recognizers);
+
+    /// <summary>The view's interaction state and recognizers before a takeover (PR #28 N7).</summary>
+    internal static object Snapshot(View view)
+    {
+        var state = StateOf(view);
+        return new Captured(state, state?.Copy(), [.. view.GestureRecognizers]);
+    }
+
+    /// <summary>
+    /// A takeover failed (PR #28 N7): the recognizers it added go and those it removed come back (a tap through
+    /// <see cref="AddTap"/>, which records the native's focusability again), and the owner's state is as it was. A context
+    /// menu's long press is the desktop state's.
+    /// </summary>
+    internal static void Restore(Node owner, View view, object? snapshot)
+    {
+        var captured = (Captured)snapshot!;
+        var before = new HashSet<IGestureRecognizer>(captured.Recognizers, ReferenceEqualityComparer.Instance);
+        foreach (var recognizer in view.GestureRecognizers.ToArray())
+            if (recognizer is not LongPressGestureRecognizer && !before.Contains(recognizer)) RemoveRecognizer(owner, view, recognizer);
+        if (captured.State is not { } state)
+        {
+            States.Remove(view);
+            return;
+        }
+        var fields = captured.Fields!;
+        var tapRemoved = fields.Tap is { } tap && !view.GestureRecognizers.Contains(tap);
+        var focusable = (fields.FocusableRecorded, fields.Focusable);
+        state.CopyFrom(fields);
+        States.AddOrUpdate(view, state);
+        var present = new HashSet<IGestureRecognizer>(view.GestureRecognizers, ReferenceEqualityComparer.Instance);
+        foreach (var recognizer in captured.Recognizers)
+        {
+            if (recognizer is LongPressGestureRecognizer || present.Contains(recognizer)) continue;
+            if (tapRemoved && ReferenceEquals(recognizer, fields.Tap)) continue;
+            AddRecognizer(owner, view, recognizer);
+        }
+        if (tapRemoved)
+        {
+            // The removal wrote the recorded focusability back and disposed the watch: the tap records it again.
+            (state.FocusableRecorded, state.Focusable, state.FocusableFor, state.FocusableWatch) = (false, false, null, null);
+            AddTap(owner, view, state, fields.Tap!, InteractionPort.Current);
+            if (!state.FocusableRecorded && focusable.FocusableRecorded) (state.FocusableRecorded, state.Focusable) = focusable;
+        }
+    }
+
     internal static State Track(Node node, View view)
     {
         var state = States.GetValue(view, static _ => new State());
@@ -461,6 +556,10 @@ internal static class Interaction
 
     /// <summary>CX6: whether this view's secondary press for the current click was already delivered.</summary>
     internal static bool SecondaryPressOpen(View view) => StateOf(view) is { SecondaryPressOpen: true };
+
+    /// <summary>The modifiers of the live element that mounts <paramref name="view"/> now, or null (unmounted, exiting, moved).</summary>
+    internal static ViewModifiers? LiveModifiersOf(View? view) =>
+        view is not null && StateOf(view) is { } state ? LiveModifiers(state, view, out _) : null;
 
     private static ViewModifiers? LiveModifiers(State state, View view, out InteractionOwner? owner)
     {

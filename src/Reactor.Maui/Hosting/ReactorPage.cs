@@ -19,15 +19,28 @@ public static class MauiContexts
 /// content page), a <c>Page</c>, a <c>NavigationStack</c>, <c>Tabs</c> or a <c>Flyout</c>. The tree is
 /// unmounted, running every effect cleanup, when the window is destroyed.
 /// </summary>
+/// <remarks>
+/// The tree renders with the window's services (spec 907 SV2): pass <c>CreateWindow</c>'s activation state, and it mounts
+/// at once with MAUI's window scope; without one it mounts when MAUI connects the window (right after
+/// <c>CreateWindow</c> returns), with the window handler's services, or at once with <see cref="ReactorServices.Default"/>.
+/// </remarks>
 public class ReactorWindow : Window
 {
     private readonly ReactorRoot _root;
     private readonly WindowPageSetter _pages;
     private ContentPage? _viewHost;
     private List<Exception>? _destroyingErrors;
+    private Element _declared;
+    private ServiceScope? _scope;
+    private bool _defaultReported;
 
-    public ReactorWindow(Element root, ElementHandlerRegistry? registry = null)
+    /// <summary>A window whose tree mounts when MAUI connects it (or at once with <see cref="ReactorServices.Default"/>).</summary>
+    public ReactorWindow(Element root, ElementHandlerRegistry? registry = null) : this(root, null, registry) { }
+
+    /// <summary>A window whose tree mounts at once with <paramref name="activationState"/>'s services (MAUI's window scope).</summary>
+    public ReactorWindow(Element root, IActivationState? activationState, ElementHandlerRegistry? registry = null)
     {
+        ArgumentNullException.ThrowIfNull(root);
         Page = new Handlers.ReactorContentPage();
         _root = new ReactorRoot(registry ?? MauiHandlers.CreateRegistry(), new MauiRenderScheduler(Dispatcher), SetRootNative);
         _pages = new WindowPageSetter(this, _root.ReportHostError);
@@ -35,8 +48,17 @@ public class ReactorWindow : Window
         // Its queue subscribes to Destroying before the tree does, so a dialog a later Destroying
         // handler requests is settled at once instead of being shown on the dying window.
         DialogQueue.For(this);
-        Render(root);
+        _declared = root;
+        if (activationState?.Context?.Services is { } services) WindowScopes.Set(this, services);
+        HandlerChanged += (_, _) =>
+        {
+            if (Handler is not null && _scope is null) Activate();
+        };
+        Activate();
     }
+
+    /// <summary>The scope the tree was mounted with; null until it mounts. For tests.</summary>
+    internal ServiceScope? Scope => _scope;
 
     internal ReactorRoot Root => _root;
 
@@ -85,7 +107,23 @@ public class ReactorWindow : Window
     }
 
     /// <summary>Re-renders with a new root element, keeping the state of everything that still matches.</summary>
-    public void Render(Element root) => _root.Render(MauiContexts.Window.Provide(this, root));
+    public void Render(Element root)
+    {
+        ArgumentNullException.ThrowIfNull(root);
+        _declared = root;
+        if (_scope is not null) RenderNow();
+        else Activate();
+    }
+
+    // SV3: no tree renders before its scope exists; the hosts' one readiness rule (SV2–SV4).
+    private void Activate()
+    {
+        if (_scope is not null || WindowScopes.Resolve(null, this, this, ref _defaultReported, out _) is not { } scope) return;
+        _scope = scope;
+        RenderNow();
+    }
+
+    private void RenderNow() => _root.Render(ReactorServices.Scope.Provide(_scope, MauiContexts.Window.Provide(this, _declared)));
 
     private void SetRootNative(object? native)
     {
@@ -104,12 +142,21 @@ public class ReactorWindow : Window
 /// A <see cref="ContentPage"/> whose content is a Reactor element tree, for hosting Reactor inside an
 /// existing app (a Shell route, a XAML navigation stack). The root element must render a view.
 /// </summary>
+/// <remarks>
+/// Spec 907 RP1: the tree mounts once the page has services (the <c>services</c> argument or
+/// <see cref="ReactorServices.Default"/> at construction, else its window's when MAUI connects it), unmounts when MAUI
+/// disconnects the page (a pop, a replaced window page; never when it is merely covered), and remounts fresh if MAUI
+/// connects it again. A page that must keep its tree across a pop sets <c>HandlerDisconnectPolicy.Manual</c>.
+/// </remarks>
 public class ReactorPage : ContentPage
 {
     private readonly ReactorRoot _root;
+    private readonly HostedTree _tree;
+    private Element _declared;
 
-    public ReactorPage(Element root, ElementHandlerRegistry? registry = null)
+    public ReactorPage(Element root, ElementHandlerRegistry? registry = null, IServiceProvider? services = null)
     {
+        ArgumentNullException.ThrowIfNull(root);
         _root = new ReactorRoot(
             registry ?? MauiHandlers.CreateRegistry(),
             new MauiRenderScheduler(Dispatcher),
@@ -122,8 +169,19 @@ public class ReactorPage : ContentPage
         _root.ThemeProbe = new WindowThemeProbe(() => Window);
         // A back handler above every view of this tree belongs to this page (spec 903 §5.2).
         _root.HostPage = this;
-        Render(root);
+        _tree = new HostedTree(this, () => _root, services, activateAtConnectionOnly: false)
+        {
+            Wrap = (element, window) => MauiContexts.Page.Provide(this, MauiContexts.Window.Provide(window, element)),
+        };
+        _declared = root;
+        _tree.Show(() => _declared);
     }
+
+    /// <summary>Whether the tree is mounted now; for tests and diagnostics.</summary>
+    internal bool IsMounted => _tree.IsMounted;
+
+    /// <summary>The services the mounted tree was given; for tests.</summary>
+    internal ServiceScope? Scope => _tree.Scope;
 
     /// <summary>A Shell or navigation template that creates a <see cref="ReactorPage"/> for <paramref name="root"/>.</summary>
     public static DataTemplate Template(Func<Element> root, Func<ElementHandlerRegistry>? registry = null) =>
@@ -137,13 +195,18 @@ public class ReactorPage : ContentPage
     }
 
     /// <summary>Re-renders the page with a new root element, keeping the state of everything that still matches.</summary>
-    public void Render(Element root) => _root.Render(MauiContexts.Page.Provide(this, root));
+    public void Render(Element root)
+    {
+        ArgumentNullException.ThrowIfNull(root);
+        _declared = root;
+        _tree.Show(() => _declared);
+    }
 
     /// <summary>
-    /// Unmounts the tree and runs every effect cleanup. Call it when the page is discarded for good,
-    /// not on <c>OnDisappearing</c>, which also fires when the page is merely covered.
+    /// Unmounts the tree and runs every effect cleanup; it stays unmounted until the next <see cref="Render"/>. A page
+    /// MAUI disconnects (popped, or replaced as the window's page) unmounts by itself.
     /// </summary>
-    public void Unmount() => _root.Unmount();
+    public void Unmount() => _tree.Unmount();
 }
 
 internal sealed class MauiRenderScheduler(IDispatcher? dispatcher) : IRenderScheduler

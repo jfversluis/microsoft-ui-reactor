@@ -124,6 +124,26 @@ internal static class Inclusion
     }
 
     private static readonly ConditionalWeakTable<IView, State> States = new();
+
+    private sealed record Captured(State? State, bool? InTree, bool? Excluded);
+
+    /// <summary>The view's inclusion declarations before a takeover (PR #28 N7).</summary>
+    internal static object Snapshot(IView view) =>
+        States.TryGetValue(view, out var state) ? new Captured(state, state.InTree, state.Excluded) : new Captured(null, null, null);
+
+    /// <summary>A takeover failed (PR #28 N7): the owner's inclusion declarations, mapped again.</summary>
+    internal static void Restore(IView view, object? snapshot)
+    {
+        var captured = (Captured)snapshot!;
+        States.TryGetValue(view, out var current);
+        if (captured.State is { } state)
+        {
+            (state.InTree, state.Excluded) = (captured.InTree, captured.Excluded);
+            if (!ReferenceEquals(current, state)) States.AddOrUpdate(view, state);
+        }
+        else if (current is not null) (current.InTree, current.Excluded) = (null, null);
+        if (current is not null || captured.State is not null) Enforce(view);
+    }
     // I2: each native's semantic history, by identity. Born: the seam has seen it since MAUI's connect pass created it,
     // and nothing has written semantics or inclusion into it since. Unknown: first seen partway through its life (created
     // before the seam was installed), so it may already be promoted. Touched: anything has mapped semantics into it or
