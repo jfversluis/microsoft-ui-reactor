@@ -29,6 +29,10 @@ internal sealed class RecordingInteractionPort : InteractionPort
     public override PanSample? NativePan(View view) => NativePanSample;
     public override Point TrackPointer(View view, PointerEventArgs e, bool down) => TrackedVelocity;
     public override void PointerRecognizerRemoved(View view) => PointerRemovals.Add(view);
+    public bool? Buttons;
+    public override bool? ButtonsDown(PointerEventArgs e) => Buttons;
+    public bool GatesDisabled;
+    public override bool GatesDisabledInput => GatesDisabled;
 
     public override bool RequestDragCancel(View view)
     {
@@ -603,6 +607,88 @@ public sealed class InteractionTests : IDisposable
         _port.Tracks = false;
         var plain = Controls().Render(VStack(Label("b").OnPan(seen.Add)));
         Assert.Empty(First(plain).GestureRecognizers.OfType<PointerGestureRecognizer>());
+    }
+
+    [Fact]
+    public void WindowsPan_BeforeAnyPointerMove_EstimatesTheVelocityFromThePress()
+    {
+        _port.Tracks = true; // W48: WinUI's first manipulation comes before the pointer move that caused it
+        var seen = new List<PanGesture>();
+        var host = Controls().Render(VStack(Label("a").OnPan(seen.Add, onBegan: seen.Add)));
+        var label = First(host);
+        var pan = (IPanGestureController)One<PanGestureRecognizer>(label);
+        var helper = One<PointerGestureRecognizer>(label);
+
+        _port.Clock = TimeSpan.FromMilliseconds(1000);
+        helper.SendPointerPressed(label, _ => new Point(4, 4));
+        _port.Clock = TimeSpan.FromMilliseconds(1040);
+        pan.SendPanStarted(label, 1);
+        pan.SendPan(label, 20, 2, 1);
+        pan.SendPan(label, 20, 2, 1);
+        Assert.Equal([GesturePhase.Began, GesturePhase.Changed, GesturePhase.Changed], seen.Select(u => u.Phase));
+        foreach (var update in seen) Assert.Equal(new Point(0.5, 0.05), update.Velocity); // 20 DIP over 40 ms
+
+        // Once the pointer moved, its tracker's velocity is the pan's, even 0 (a pointer that rested).
+        _port.TrackedVelocity = default;
+        helper.SendPointerMoved(label, _ => new Point(24, 6));
+        pan.SendPan(label, 20, 2, 1);
+        Assert.Equal(default, seen[^1].Velocity);
+    }
+
+    [Fact]
+    public void WindowsDisabledAncestor_GatesPointerPanPinchAndDrag_InReactor_AndReEnabledItAllFlows()
+    {
+        // WI3 (Interaction_Matrix on Windows): a TextBlock has no enabled state and MAUI's Windows gestures check it only
+        // for a tap, so Reactor refuses input to a view MAUI reads disabled, through its ancestors.
+        _port.GatesDisabled = true;
+        var calls = new List<string>();
+        var dropped = 0;
+        Element Tree(bool enabled) => VStack(
+            Label("child").OnPointerPressed((_, _) => calls.Add("pressed")).OnPan(_ => calls.Add("pan"))
+                .OnPinch(_ => calls.Add("pinch")).OnDragStart(() => new Card("x")),
+            Label("target").OnDrop<LabelElement, Card>(_ => dropped++)).IsEnabled(enabled);
+        var host = Controls().Render(Tree(false));
+        var stack = host.View<VerticalStackLayout>();
+        var child = (MauiLabel)stack.Children[0];
+        var target = (MauiLabel)stack.Children[1];
+        Assert.False(child.IsEnabled); // MAUI's coercion through the parent
+        void Drive()
+        {
+            One<PointerGestureRecognizer>(child).SendPointerPressed(child, _ => Point.Zero);
+            var pan = (IPanGestureController)One<PanGestureRecognizer>(child);
+            pan.SendPanStarted(child, 1);
+            pan.SendPan(child, 30, 0, 1);
+            pan.SendPanCompleted(child, 1);
+            var pinch = (IPinchGestureController)One<PinchGestureRecognizer>(child);
+            pinch.SendPinchStarted(child, Point.Zero);
+            pinch.SendPinch(child, 1.2, Point.Zero);
+            pinch.SendPinchEnded(child);
+        }
+        Drive();
+        Assert.Empty(calls);
+        var start = Start(child);
+        Assert.True(start.Cancel);
+        var over = new DragEventArgs(new DataPackage());
+        One<DropGestureRecognizer>(target).SendDragOver(over);
+        Assert.Equal(DataPackageOperation.None, over.AcceptedOperation);
+
+        host.Render(Tree(true));
+        Drive();
+        Assert.Equal(["pan", "pinch", "pressed"], calls.Distinct().Order());
+        start = Start(child);
+        Assert.False(start.Cancel);
+        over = new DragEventArgs(start.Data);
+        One<DropGestureRecognizer>(target).SendDragOver(over);
+        Assert.Equal(DataPackageOperation.Copy, over.AcceptedOperation);
+        Complete(child);
+        host.Scheduler.Drain();
+
+        // Where the native refuses by itself (the base port), Reactor doesn't gate.
+        _port.GatesDisabled = false;
+        calls.Clear();
+        host.Render(Tree(false));
+        Drive();
+        Assert.Equal(["pan", "pinch", "pressed"], calls.Distinct().Order());
     }
 
     [Fact]
@@ -1513,6 +1599,55 @@ public sealed class InteractionTests : IDisposable
         pointer.SendPointerEntered(label, _ => Point.Zero);
         pointer.SendPointerMoved(label, _ => Point.Zero);
         Assert.Equal(["A entered", "B entered", "B moved"], calls);
+    }
+
+    [Fact]
+    public void AWindowsMousePressThatLeavesAndReentersAcrossARebind_StaysAsPressOwners_UntilItsButtonIsUp()
+    {
+        // WI3 (Recycle on Windows): the pressed mouse leaves the cell, the cell is rebound, the mouse re-enters it; WinUI
+        // raises Exited and Entered while the button is down, and the press, not the hover, owns those moves.
+        var calls = new List<string>();
+        var host = Controls().Render(CollectionView(new[] { "A", "B" }, i => i,
+            id => Label(id).OnPointerPressed((_, _) => calls.Add($"{id} pressed")).OnPointerMoved((_, _) => calls.Add($"{id} moved"))
+                .OnPointerReleased((_, _) => calls.Add($"{id} released"))) with { ReuseItemTrees = true });
+        var view = host.View<CollectionView>();
+        var cell = (ContentView)view.ItemTemplate.CreateContent();
+        var items = (System.Collections.IList)view.ItemsSource;
+        cell.BindingContext = items[0];
+        host.Scheduler.Drain();
+        var label = (MauiLabel)cell.Content;
+        var pointer = One<PointerGestureRecognizer>(label);
+        _port.Buttons = true;
+        pointer.SendPointerEntered(label, _ => Point.Zero);
+        pointer.SendPointerPressed(label, _ => Point.Zero);
+        pointer.SendPointerExited(label, _ => Point.Zero);
+        cell.BindingContext = items[1];
+        host.Scheduler.Drain();
+        pointer.SendPointerEntered(label, _ => Point.Zero);
+        pointer.SendPointerMoved(label, _ => Point.Zero);
+        pointer.SendPointerReleased(label, _ => Point.Zero);
+        Assert.Equal(["A pressed"], calls);
+
+        // A press released outside the view: the next move with no button down is B's hover.
+        pointer.SendPointerPressed(label, _ => Point.Zero);
+        pointer.SendPointerExited(label, _ => Point.Zero);
+        cell.BindingContext = items[0];
+        host.Scheduler.Drain();
+        _port.Buttons = false;
+        pointer.SendPointerEntered(label, _ => Point.Zero);
+        pointer.SendPointerMoved(label, _ => Point.Zero);
+        Assert.Equal(["A pressed", "B pressed", "A moved"], calls);
+
+        // Where the event doesn't tell (Apple, Android), an exit ends the press as before.
+        _port.Buttons = null;
+        calls.Clear();
+        pointer.SendPointerPressed(label, _ => Point.Zero);
+        pointer.SendPointerExited(label, _ => Point.Zero);
+        cell.BindingContext = items[1];
+        host.Scheduler.Drain();
+        pointer.SendPointerEntered(label, _ => Point.Zero);
+        pointer.SendPointerMoved(label, _ => Point.Zero);
+        Assert.Equal(["A pressed", "B moved"], calls);
     }
 
     [Fact]

@@ -245,11 +245,30 @@ public static partial class Fixtures
     /// (WT4); the trailing button's rect is a passthrough region and a real click there reaches the button, not the caption
     /// (WT5); removal empties the slot and disconnects the bar's handler, and MAUI's default extension stays (WT7).
     /// </summary>
+    /// <summary>Waits for the window's bar to load; on a timeout, says what the portal reached and what failed.</summary>
+    private static async Task BarLoaded(FixtureContext c, string what)
+    {
+        try
+        {
+            await c.WaitFor(() => c.Window.TitleBar is MauiTitleBar { Handler.PlatformView: W.FrameworkElement { IsLoaded: true } }, what);
+        }
+        catch (CheckFailedException)
+        {
+            var bar = c.Window.TitleBar as MauiTitleBar;
+            var holder = TitleBarSlots.HolderOf(c.Window);
+            WNote("WT.diag", $"Window.TitleBar {(c.Window.TitleBar?.GetType().Name ?? "null")}; handler {bar?.Handler?.GetType().Name ?? "none"}; "
+                + $"native {(bar?.Handler?.PlatformView is W.FrameworkElement fe ? $"{fe.GetType().Name} loaded {fe.IsLoaded}" : "none")}; "
+                + $"slot holder {(holder is null ? "none" : holder.Bar is null ? "a portal without a bar" : "a portal with a bar")}; "
+                + $"errors [{string.Join(" | ", c.UnhandledErrors.Select(e => $"{e.GetType().Name}: {e.Message} @ {e.StackTrace?.Split('\n').FirstOrDefault()?.Trim()}"))}]");
+            throw;
+        }
+    }
+
     private static async Task WinTitleBarPortal(FixtureContext c)
     {
         var clicks = new List<string>();
         c.Show(Component<PortalApp, PortalProps>(new("Portal", true, true, clicks)));
-        await c.WaitFor(() => c.Window.TitleBar is MauiTitleBar { Handler.PlatformView: W.FrameworkElement { IsLoaded: true } }, "the title bar to load");
+        await BarLoaded(c, "the title bar to load");
         await c.Settle(600);
         var bar = (MauiTitleBar)c.Window.TitleBar!;
         var native = (W.FrameworkElement)bar.Handler!.PlatformView!;
@@ -329,7 +348,7 @@ public static partial class Fixtures
         {
             // 1. Positive controls: the slot removal's stale rect goes and stays gone (durable repair), the rest stays.
             c.Show(Component<RegionApp, RegionProps>(new(true, true)));
-            await c.WaitFor(() => c.Window.TitleBar is MauiTitleBar { Handler.PlatformView: W.FrameworkElement { IsLoaded: true } }, "the bar to load");
+            await BarLoaded(c, "the bar to load");
             await c.Settle(600);
             var bar = (MauiTitleBar)c.Window.TitleBar!;
             var stale = Proven(bar.TrailingContent ?? throw new CheckFailedException("the bar's trailing slot is empty"));
@@ -670,7 +689,10 @@ public static partial class Fixtures
         await c.Drain();
         flyout = await OpenFlyout(c, target);
         Equal("Copy 2,|,More[Deep 2]", FlyoutItems(flyout), "the next opening reads the new records (CX2)");
-        Equal("", await UiaInvoke(c, copy1, clicks), "the previous presentation's item runs nothing");
+        // CX4: the owner (node, rebinds, handler, native) is unchanged by a render, so an item the user saw runs the record
+        // it showed, not the live one (K-4); only a retired declaration's item runs nothing (below).
+        Equal("copy 1", await UiaInvoke(c, copy1, clicks), "an earlier presentation's item runs the record it showed (CX4, K-4)");
+        var copy2 = flyout.Items.OfType<WC.MenuFlyoutItem>().First();
         flyout.Hide();
         await c.Settle(200);
 
@@ -687,6 +709,7 @@ public static partial class Fixtures
         WNote("WCX.3", $"removed: ContextFlyout {target.ContextFlyout?.GetType().Name ?? "null"}, the default instance {ReferenceEquals(target.ContextFlyout, defaultFlyout)}, local {(target.ReadLocalValue(W.UIElement.ContextFlyoutProperty) == W.DependencyProperty.UnsetValue ? "unset" : "set")}");
         Check(target.ReadLocalValue(W.UIElement.ContextFlyoutProperty) == W.DependencyProperty.UnsetValue, "no prior value: ClearValue (no local value)");
         Check(ReferenceEquals(target.ContextFlyout, defaultFlyout), "WinUI's default flyout instance is back (W24.4)");
+        Equal("", await UiaInvoke(c, copy2, clicks), "a retired declaration's item runs nothing (CX4)");
 
         // A custom prior value comes back.
         var custom = new WC.MenuFlyout();

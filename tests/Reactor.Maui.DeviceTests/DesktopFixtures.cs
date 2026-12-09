@@ -282,7 +282,9 @@ public static partial class Fixtures
                 await c.Drain();
                 await c.Settle(500);
                 Watch(view);
-                foreach (var (from, to) in new[] { (240.0, 480.0), (480.0, 240.0) })
+                // Windows' touch contacts must land on the 240-wide view (W48): the same ×2 and ×0.5 within it.
+                var pairs = windows ? new[] { (80.0, 160.0), (160.0, 80.0) } : new[] { (240.0, 480.0), (480.0, 240.0) };
+                foreach (var (from, to) in pairs)
                 {
                     updates.Clear();
                     beganAt = -1;
@@ -382,6 +384,9 @@ public static partial class Fixtures
                     .Shadow(step >= shadowAt ? new Microsoft.Maui.Controls.Shadow { Radius = 6, Opacity = 0.5f, Brush = Brush.Black } : null)
                     .OnPinch(g =>
                     {
+#if WINDOWS
+                        if (windows) WinIx.Crumb($"Pinch_Dynamic onChanged {g.Scale:0.###}, rendering the view's Scale");
+#endif
                         updates.Add($"C{g.Scale:0.###}@{step}");
                         lastScale = g.Scale;
                         viewScale = g.Scale;
@@ -411,7 +416,9 @@ public static partial class Fixtures
 #if WINDOWS
                 if (windows)
                 {
+                    WinIx.Crumb($"Pinch_Dynamic pinch {from}→{to} starts; view Scale {viewScale}");
                     var winHow = await WinIx.Pinch(view, DesktopPlatform.Frame(view).Center, from, to, 30, 16);
+                    WinIx.Crumb("Pinch_Dynamic pinch injected");
                     await IxUntil(() => updates.Contains("E") || updates.Contains("X"), 4000);
                     await c.Settle(300);
                     log.Add($"{winHow}: [{string.Join(" ", updates)}]");
@@ -425,13 +432,14 @@ public static partial class Fixtures
                 return to / from;
             }
 
-            var factor = await Pinch(240, 480);
+            var (pinchFrom, pinchTo) = windows ? (80.0, 160.0) : (240.0, 480.0);
+            var factor = await Pinch(pinchFrom, pinchTo);
             var tolerance = android ? 0.02 : 0.08;
             Check(Math.Abs(lastScale / factor - 1) <= tolerance, $"with the view's Scale written mid-pinch the reported scale {lastScale:0.###} still tracks the factor {factor:0.###}");
             viewScale = 1;
             c.Render(Tree());
             await c.Settle(400);
-            await Pinch(240, 480);
+            await Pinch(pinchFrom, pinchTo);
             var first = updates.FirstOrDefault(u => u.StartsWith('B'));
             Check(first is not null && double.Parse(first[1..].Split('@')[0], System.Globalization.CultureInfo.InvariantCulture) < 1.3,
                 $"a second pinch starts again at 1 ({first})");
@@ -755,8 +763,20 @@ public static partial class Fixtures
             }
 
             await Run("to the accepting target", accept);
+#if WINDOWS
+            if (DeviceInfo.Platform == DevicePlatform.WinUI)
+            {
+                // WinUI's package, read after MAUI's handler wrote into it; the reader's positive control: a package with text.
+                var control = new global::Windows.ApplicationModel.DataTransfer.DataPackage();
+                control.SetText("x");
+                var seen = DesktopPlatform.DragPackageFormats(control);
+                log.Add($"the reader on a package with text: {seen}");
+                Check(seen == "formats [Text]", $"the package reader sees a text format (positive control: {seen})");
+                restriction = restriction == "package kept" ? DesktopPlatform.DragPackageFormats() : restriction;
+            }
+#endif
             log.Add($"the drag's platform arguments: {restriction}");
-            Check(restriction is "flags 0" or "provider []", $"nothing of the drag leaves the process ({restriction})");
+            Check(restriction is "flags 0" or "provider []" or "formats []", $"nothing of the drag leaves the process ({restriction})");
             Check(ReferenceEquals(dropped, token), "the target receives the source's payload instance");
             Check(events.Count(e => e == "acc:enter") == 1, "OnDragEnter once for the visit");
             Check(ended is [{ CompletedOperation: DragOperations.Move, WasCancelled: false }], "onEnd once, with the committed Move");
@@ -830,7 +850,16 @@ public static partial class Fixtures
             Check(ended is [{ CompletedOperation: DragOperations.None, WasCancelled: true }], "onEnd cancelled: no commit without a drop");
 
             // A target removed by a render mid-session; the next target works.
+            var native = new List<string>();
+            var watches = new List<IDisposable>();
+#if WINDOWS
+            if (DeviceInfo.Platform == DevicePlatform.WinUI)
+                foreach (var (id, name) in new[] { ("ixsrc", "source"), ("ixgone", "gone"), ("ixfinal", "final") })
+                    watches.Add(WinIx.WatchDrag(c.ById<IView>(id), name, native));
+#endif
             await Run("over a target removed mid-session, to the final target", DesktopPlatform.Frame(c.ById<IView>("ixfinal")).Center);
+            foreach (var watch in watches) watch.Dispose();
+            if (native.Count > 0) log.Add($"WinUI's own events: [{string.Join(", ", native)}]");
             var afterRemoval = events.SkipWhile(e => e != "gone:enter").Skip(1).Where(e => e.StartsWith("gone:", StringComparison.Ordinal)).ToList();
             Check(events.Contains("gone:enter"), "the drag entered the target that then went (positive control)");
             Check(afterRemoval.Count == 0, $"no callback on the removed target afterwards ({string.Join(", ", afterRemoval)})");
@@ -1407,7 +1436,8 @@ public static partial class Fixtures
         // A disabled MAUI view on WinUI: a disabled control, or an element MAUI took out of hit testing, up the tree.
         for (var v = A11yPlatform.Outer(view) as Microsoft.UI.Xaml.DependencyObject; v is not null; v = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(v))
             if (v is Microsoft.UI.Xaml.Controls.Control { IsEnabled: false } || v is Microsoft.UI.Xaml.UIElement { IsHitTestVisible: false }) return true;
-        return false;
+        // A TextBlock or a panel has no enabled state on WinUI: the view MAUI reads disabled is gated by Reactor (WI3).
+        return view is View { IsEnabled: false } && Microsoft.UI.Reactor.Maui.Handlers.Interaction.InputDisabled((View)view);
 #else
         return false;
 #endif

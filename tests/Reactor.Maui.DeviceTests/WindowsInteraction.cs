@@ -46,6 +46,47 @@ internal static class WinIx
     public static Task<string> DragAndDrop(IView anyView, Point from, Point to) =>
         Drag(anyView, from, to, steps: 30, stepMs: 30, holdBeforeMoveMs: 150, holdBeforeUpMs: 300);
 
+    /// <summary>A note written straight to the streamed TAP file, so it survives a native crash (0xC000027B leaves no managed note).</summary>
+    public static void Crumb(string text)
+    {
+        var line = $"#   crumb {DateTime.UtcNow:HH:mm:ss.fff} {text}";
+        Console.WriteLine(line);
+        if (Environment.GetEnvironmentVariable("REACTOR_DEVICE_TEST_TAP_FILE") is { Length: > 0 } stream)
+        {
+            try { File.AppendAllText(stream, line + Environment.NewLine); } catch (IOException) { }
+        }
+    }
+
+    /// <summary>WinUI's own drag events on a view's native (handled ones too), as notes: what the platform raised.</summary>
+    public static IDisposable WatchDrag(IView view, string name, List<string> log)
+    {
+        var native = view.Handler?.PlatformView as Microsoft.UI.Xaml.UIElement ?? throw new CheckFailedException($"{name} has no WinUI element");
+        var over = false;
+        var enter = new Microsoft.UI.Xaml.DragEventHandler((_, e) => { over = false; log.Add($"{name} native enter"); });
+        var overHandler = new Microsoft.UI.Xaml.DragEventHandler((_, e) => { if (!over) log.Add($"{name} native over {e.AcceptedOperation}"); over = true; });
+        var leave = new Microsoft.UI.Xaml.DragEventHandler((_, e) => log.Add($"{name} native leave"));
+        var drop = new Microsoft.UI.Xaml.DragEventHandler((_, e) => log.Add($"{name} native drop {e.AcceptedOperation}"));
+        void Completed(Microsoft.UI.Xaml.UIElement sender, Microsoft.UI.Xaml.DropCompletedEventArgs e) => log.Add($"{name} native completed {e.DropResult}");
+        native.AddHandler(Microsoft.UI.Xaml.UIElement.DragEnterEvent, enter, true);
+        native.AddHandler(Microsoft.UI.Xaml.UIElement.DragOverEvent, overHandler, true);
+        native.AddHandler(Microsoft.UI.Xaml.UIElement.DragLeaveEvent, leave, true);
+        native.AddHandler(Microsoft.UI.Xaml.UIElement.DropEvent, drop, true);
+        native.DropCompleted += Completed;
+        return new Unwatch(() =>
+        {
+            native.RemoveHandler(Microsoft.UI.Xaml.UIElement.DragEnterEvent, enter);
+            native.RemoveHandler(Microsoft.UI.Xaml.UIElement.DragOverEvent, overHandler);
+            native.RemoveHandler(Microsoft.UI.Xaml.UIElement.DragLeaveEvent, leave);
+            native.RemoveHandler(Microsoft.UI.Xaml.UIElement.DropEvent, drop);
+            native.DropCompleted -= Completed;
+        });
+    }
+
+    private sealed class Unwatch(Action dispose) : IDisposable
+    {
+        public void Dispose() => dispose();
+    }
+
     public static async Task<string> Pinch(IView anyView, Point center, double fromSpan, double toSpan, int steps, int stepMs, bool vertical = false)
     {
         await WinPinch.Run(Root(anyView), center, fromSpan, toSpan, steps, stepMs, vertical);

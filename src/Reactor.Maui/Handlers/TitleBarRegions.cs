@@ -376,6 +376,7 @@ internal sealed class WindowsTitleBarPlatform : TitleBarPlatform
                 // WinUI's projection throws for an empty set (W18).
                 return [];
             }
+            if (rects is null) return [];
             var result = new RegionRect[rects.Length];
             for (var i = 0; i < rects.Length; i++) result[i] = new RegionRect(rects[i].X, rects[i].Y, rects[i].Width, rects[i].Height);
             return result;

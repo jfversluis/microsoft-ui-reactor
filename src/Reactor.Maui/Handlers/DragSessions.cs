@@ -166,7 +166,7 @@ internal static class DragSessions
     public static void OnDragStarting(View? view, DragStartingEventArgs e)
     {
         using var dispatch = Interaction.Dispatch();
-        if (view is null || Interaction.StateOf(view) is not { } state)
+        if (view is null || Interaction.StateOf(view) is not { } state || Interaction.InputDisabled(view))
         {
             e.Cancel = true;
             return;
@@ -510,6 +510,18 @@ internal static class DragSessions
         if (view is null || Interaction.StateOf(view) is not { } state)
         {
             if (view is null) e.AcceptedOperation = DataPackageOperation.None;
+            return;
+        }
+        if (Interaction.InputDisabled(view))
+        {
+            // WI3: a disabled target is refused natively, with no callback; a visit open when it was disabled goes stale
+            // (as OW3's owner change) and still ends at its leave, drop or terminal.
+            if (state.Visit is { } open)
+            {
+                open.Stale = true;
+                open.Proposal = DragOperations.None;
+            }
+            e.AcceptedOperation = DataPackageOperation.None;
             return;
         }
         var port = InteractionPort.Current;

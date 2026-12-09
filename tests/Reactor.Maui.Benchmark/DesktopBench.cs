@@ -184,6 +184,7 @@ internal static class DesktopBench
             root.Render(Tree());
             await Task.Delay(1500);
             TabOrder.Flush();
+            NativeTabOrder.Writes = 0;
             var writes = new List<int>();
             var recompute = new List<double>();
             var decision = new List<double>();
@@ -228,6 +229,8 @@ internal static class DesktopBench
             emit(Line("order", "reverse200", new
             {
                 owned,
+                // Spec 908 WK1: Windows writes the order on each endpoint (no page order); its writes per reversal.
+                nativeWrites = NativeTabOrder.Writes,
                 hosted = page?.Handler is ReactorPageHandler,
                 candidates = page is not null ? TabOrder.OrderOf(page)?.Candidates.Count ?? 0 : 0,
                 writes = Median(writes.Select(w => (double)w)), bound = 200, passWrites = writes.All(w => w <= 200),
@@ -239,7 +242,82 @@ internal static class DesktopBench
             await Task.Delay(500);
             root.Unmount();
         }
+        // ── Spec 908 PF6 (4g-2): the title bar's portal, and a second window ─
+        {
+            // The title bar's portal in the window: an equal render writes nothing native (gated exactly: 0); a changed
+            // title writes once (the positive control).
+            var window = Application.Current!.Windows[0];
+            var title = "Bench";
+            Element Bar() => VStack(Label("titlebar bench"), TitleBar(title).Subtitle("sub").RightHeader(Button("T")));
+            var root = new ReactorRoot(MauiHandlers.CreateRegistry(), new MauiRenderScheduler(host.Dispatcher), native =>
+            {
+                host.Clear();
+                if (native is View view) host.Add(view);
+            });
+            root.Render(Microsoft.UI.Reactor.Maui.Hosting.MauiContexts.Window.Provide(window, Bar()));
+            await Task.Delay(1000);
+            var equalWrites = new List<int>();
+            var changedWrites = new List<int>();
+            var writes = 0;
+            var regionWrites = TitleBarRegions.Log = [];
+            void Count(object? sender, global::System.ComponentModel.PropertyChangedEventArgs e) => writes++;
+            if (window.TitleBar is Microsoft.Maui.Controls.TitleBar bar)
+            {
+                bar.PropertyChanged += Count;
+                for (var iteration = 0; iteration < warmup + measured; iteration++)
+                {
+                    writes = 0;
+                    regionWrites.Clear();
+                    root.Render(Microsoft.UI.Reactor.Maui.Hosting.MauiContexts.Window.Provide(window, Bar()));
+                    if (iteration >= warmup) equalWrites.Add(writes + regionWrites.Count);
+                    title = $"Bench {iteration}";
+                    writes = 0;
+                    root.Render(Microsoft.UI.Reactor.Maui.Hosting.MauiContexts.Window.Provide(window, Bar()));
+                    if (iteration >= warmup) changedWrites.Add(writes);
+                    await Task.Delay(30);
+                }
+                bar.PropertyChanged -= Count;
+            }
+            TitleBarRegions.Log = null;
+            emit(Line("titlebar", "portal", new
+            {
+                installed = equalWrites.Count > 0,
+                equalWrites = equalWrites.Count > 0 ? equalWrites.Max() : -1,
+                changedWrites = changedWrites.Count > 0 ? Median(changedWrites.Select(w => (double)w)) : double.NaN,
+                pass = equalWrites.Count > 0 && equalWrites.All(w => w == 0) && changedWrites.All(w => w >= 1),
+            }));
+            root.Unmount();
+            host.Clear();
+            await Task.Delay(300);
+        }
+        if (DeviceInfo.Platform == DevicePlatform.WinUI || DeviceInfo.Platform == DevicePlatform.MacCatalyst)
+        {
+            // A second window's open-to-first-render time (reported, not gated): ReactorApp.OpenWindow to the root's effect.
+            var openMs = new List<double>();
+            for (var iteration = 0; iteration < 1 + measured / 3; iteration++)
+            {
+                var clock = Stopwatch.StartNew();
+                var rendered = new TaskCompletionSource<double>();
+                var opened = Microsoft.UI.Reactor.Maui.Hosting.ReactorApp.OpenWindow(
+                    new Microsoft.UI.Reactor.Maui.Hosting.WindowSpec { Title = "bench second", Width = 400, Height = 300 },
+                    () => new FirstRender(() => rendered.TrySetResult(clock.Elapsed.TotalMilliseconds)));
+                var ms = await Task.WhenAny(rendered.Task, Task.Delay(10000)) == rendered.Task ? rendered.Task.Result : double.NaN;
+                if (iteration > 0) openMs.Add(ms);
+                opened.Close();
+                await Task.Delay(800);
+            }
+            emit(Line("window", "open", new { openToFirstRenderMs = Median(openMs), samples = openMs.Count }));
+        }
         emit("REACTOR_BENCH_DONE");
+    }
+
+    private sealed class FirstRender(Action rendered) : Component
+    {
+        public override Element Render()
+        {
+            UseEffect(rendered, Array.Empty<object>());
+            return Label("second window");
+        }
     }
 
     private static string Line(string leg, string key, object summary) =>

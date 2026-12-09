@@ -89,6 +89,19 @@ internal class InteractionPort
     public virtual void PointerRecognizerRemoved(View view) { }
 
     /// <summary>
+    /// Spec 908 WI3: whether a mouse button is still down during a pointer event, or <see langword="null"/> where the
+    /// event doesn't tell (Apple, Android: a touch ends at its exit). On Windows a pressed mouse that leaves the view raises
+    /// <c>Exited</c> and its press goes on (PT5: its moves after a rebind are the press owner's, not the next item's).
+    /// </summary>
+    public virtual bool? ButtonsDown(PointerEventArgs e) => null;
+
+    /// <summary>
+    /// Spec 908 WI3: whether Reactor refuses input to a view MAUI reads disabled, because the native doesn't (Windows).
+    /// Apple's and Android's natives refuse it themselves (<c>UserInteractionEnabled</c>, <c>Enabled</c>).
+    /// </summary>
+    public virtual bool GatesDisabledInput => false;
+
+    /// <summary>
     /// Observes the platform's own end of the drag a source started, a confirmation beside MAUI's <c>DropCompleted</c>
     /// (the primary terminal): Android, the window's <c>ACTION_DRAG_ENDED</c>. <see langword="null"/> on Apple: the drop
     /// side's end (the window observer's <c>sessionDidEnd</c>) comes before UIKit asks the drag interaction's delegate
@@ -833,6 +846,46 @@ internal class InteractionPort
         public override bool TracksPanPointer => true;
 
         public override bool PinchScaleIsRatio => true;
+
+        public override bool GatesDisabledInput => true;
+
+        /// <summary>WI3: the WinUI element the drag started on; WinUI raises the drag's <c>DropCompleted</c> on it.</summary>
+        public override object? DragStartKey(DragStartingEventArgs e) => e.PlatformArgs?.Sender;
+
+        /// <summary>
+        /// WI3: WinUI's own <c>DropCompleted</c> on the element the drag started on, beside MAUI's (the primary terminal).
+        /// MAUI disposes a view's gesture manager when its window goes (an ancestor removed, the drop unmounting the
+        /// source), so MAUI's <c>DropCompleted</c> never comes for such a source; WinUI still raises its own.
+        /// </summary>
+        public override IDisposable? ObserveDragEnd(View source, object? nativeKey, Action ended) =>
+            nativeKey is Microsoft.UI.Xaml.UIElement element ? new WinDropCompletedWatch(element, ended) : null;
+
+        private sealed class WinDropCompletedWatch : IDisposable
+        {
+            private Microsoft.UI.Xaml.UIElement? _element;
+            private readonly Action _ended;
+
+            public WinDropCompletedWatch(Microsoft.UI.Xaml.UIElement element, Action ended)
+            {
+                _element = element;
+                _ended = ended;
+                element.DropCompleted += OnDropCompleted;
+            }
+
+            private void OnDropCompleted(Microsoft.UI.Xaml.UIElement sender, Microsoft.UI.Xaml.DropCompletedEventArgs args) => _ended();
+
+            public void Dispose()
+            {
+                if (_element is null) return;
+                _element.DropCompleted -= OnDropCompleted;
+                _element = null;
+            }
+        }
+
+        public override bool? ButtonsDown(PointerEventArgs e) =>
+            e.PlatformArgs?.PointerRoutedEventArgs?.GetCurrentPoint(null)?.Properties is { } p
+                ? p.IsLeftButtonPressed || p.IsRightButtonPressed || p.IsMiddleButtonPressed
+                : null;
 
         private static readonly global::System.Runtime.CompilerServices.ConditionalWeakTable<View, PointerVelocity> Velocities = new();
 

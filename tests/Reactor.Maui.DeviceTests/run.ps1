@@ -179,6 +179,16 @@ while ($true) {
     else {
         $code = if ($exit -match '^-?\d+$') { '0x{0:X8}' -f [int]$exit } else { $exit }
         $merged.Add("#   the app exited ($code) while this fixture ran: a crash; the run resumes at the next fixture")
+        # A native fail-fast leaves no managed note: Windows' own crash records name the faulting module and the stowed error.
+        try {
+            $since = (Get-Date).AddMinutes(-3)
+            foreach ($evt in @(Get-WinEvent -FilterHashtable @{ LogName = 'Application'; StartTime = $since } -MaxEvents 40 -ErrorAction Stop |
+                    Where-Object { $_.ProviderName -in @('Application Error', '.NET Runtime', 'Windows Error Reporting') } | Select-Object -First 3)) {
+                $text = ($evt.Message -split "`r?`n" | Where-Object { $_.Trim() } | Select-Object -First 25) -join ' | '
+                $merged.Add("#   event log ($($evt.ProviderName) $($evt.Id)): $text")
+            }
+        }
+        catch { $merged.Add("#   event log: none ($($_.Exception.Message))") }
     }
     $crashes++
     if ($crashes -gt $MaxCrashes) { $merged.Add("# run.ps1: more than $MaxCrashes crashes; stopped"); break }

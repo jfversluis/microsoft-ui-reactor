@@ -88,6 +88,8 @@ internal static class Interaction
         public PendingPan? PendingPan;
         public Point LastPointerPosition;
         public Point? PressPosition;
+        /// <summary>When the pan's pointer went down (<see cref="InteractionPort.Now"/>), for WI3's first-update velocity.</summary>
+        public TimeSpan PressTime;
 
         // MAUI's shape of the pan (§3.3.3 PN6): its open sequence's owner, captured at Started (boxed: a view without a
         // pan carries one reference for it).
@@ -134,6 +136,7 @@ internal static class Interaction
             PendingPan = s.PendingPan;
             LastPointerPosition = s.LastPointerPosition;
             PressPosition = s.PressPosition;
+            PressTime = s.PressTime;
             LegacyPan = s.LegacyPan;
             Tap = s.Tap;
             Swipes = s.Swipes;
@@ -179,6 +182,8 @@ internal static class Interaction
         public Point Start;
         public Point Position;
         public Point Velocity;
+        /// <summary>A pointer move reached this session (WI3): until one does, the velocity is estimated from the press.</summary>
+        public bool PointerMoved;
     }
 
     internal sealed class PendingPan(PanSession session, GesturePhase kind, Point translation, Point delta)
@@ -568,6 +573,13 @@ internal static class Interaction
         return owner is null ? null : (state.Node.Element as ViewElement)?.Modifiers;
     }
 
+    /// <summary>
+    /// Spec 908 WI3: a view MAUI reads disabled (its own or an ancestor's <c>IsEnabled</c>, through a bridge too) takes no
+    /// pointer, pan, pinch or drag input where the platform's native doesn't refuse it (Windows: a <c>TextBlock</c> or a
+    /// panel has no enabled state, and MAUI's Windows gestures check it only for a tap).
+    /// </summary>
+    internal static bool InputDisabled(View view) => InteractionPort.Current.GatesDisabledInput && !view.IsEnabled;
+
     // ── Pointer (§3.3.1) ────────────────────────────────────────────────────
 
     private enum PointerKind { Pressed, Moved, Released, Entered, Exited }
@@ -577,6 +589,9 @@ internal static class Interaction
         if (view is null || StateOf(view) is not { } state) return;
         using var dispatch = Dispatch();
         var modifiers = LiveModifiers(state, view, out var owner);
+        // WI3 (Windows): a press that outlived its exit ended outside the view once no button is down.
+        var buttons = kind is PointerKind.Entered or PointerKind.Moved && state.Press is not null ? InteractionPort.Current.ButtonsDown(e) : null;
+        if (buttons == false) state.Press = null;
         // PT5: a sequence belongs to the owner it started under; after a change its events are dropped until the next start.
         switch (kind)
         {
@@ -598,11 +613,13 @@ internal static class Interaction
                 break;
             case PointerKind.Exited:
                 var sequence = state.Hover ?? state.Press;
-                state.Hover = state.Press = null;
+                state.Hover = null;
+                // WI3: a mouse still pressed keeps its press across the exit (WinUI raises no capture-lost for it).
+                if (state.Press is null || InteractionPort.Current.ButtonsDown(e) != true) state.Press = null;
                 if (sequence is { } begun && begun != owner) return;
                 break;
         }
-        if (modifiers is null) return;
+        if (modifiers is null || InputDisabled(view)) return;
         var handler = kind switch
         {
             PointerKind.Pressed => modifiers.OnPointerPressed,
@@ -622,6 +639,12 @@ internal static class Interaction
         using var dispatch = Dispatch();
         var port = InteractionPort.Current;
         var modifiers = LiveModifiers(state, view, out var owner);
+        if (InputDisabled(view))
+        {
+            // WI3: a disabled view's pinch reaches nothing, and one open when it was disabled is retired.
+            if (state.PinchSession is { } disabled) disabled.Retired = true;
+            return;
+        }
         switch (e.Status)
         {
             case GestureStatus.Started:
@@ -701,6 +724,13 @@ internal static class Interaction
     {
         if (view is null || StateOf(view) is not { } state) return;
         using var dispatch = Dispatch();
+        if (InputDisabled(view))
+        {
+            // WI3: a disabled view's pan reaches nothing, and one open when it was disabled is retired.
+            if (state.PanSession is { } disabled) Retire(state, disabled);
+            state.LegacyPan = null;
+            return;
+        }
         var modifiers = LiveModifiers(state, view, out var owner);
         // PN6: MAUI's shape keeps MAUI's phases, within the owner its sequence started under (as WinUI's shape does).
         if (e.StatusType == GestureStatus.Started)
@@ -808,6 +838,13 @@ internal static class Interaction
             session.Position = sample.Position;
             session.Velocity = sample.Velocity;
         }
+        else if (port.TracksPanPointer && !session.PointerMoved && kind is GesturePhase.Began or GesturePhase.Changed)
+        {
+            // WI3 (W48): WinUI raises the manipulation that starts a pan before the pointer move that caused it, so the
+            // first updates have only the press sample: the velocity is the translation over the time since the press.
+            var ms = (port.Now - state.PressTime).TotalMilliseconds;
+            session.Velocity = ms > 0 ? new Point(t.X / ms, t.Y / ms) : default;
+        }
         Deliver(view, state, update, flushed: false);
     }
 
@@ -851,11 +888,16 @@ internal static class Interaction
         var position = e.GetPosition(view) ?? state.LastPointerPosition;
         state.LastPointerPosition = position;
         var velocity = port.TrackPointer(view, e, down);
-        if (down) state.PressPosition = position;
+        if (down)
+        {
+            state.PressPosition = position;
+            state.PressTime = port.Now;
+        }
         if (state.PanSession is { } session)
         {
             session.Position = position;
             session.Velocity = velocity;
+            if (!down) session.PointerMoved = true;
         }
         if (state.PendingPan is { } pending)
         {

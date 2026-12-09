@@ -982,8 +982,21 @@ public static class DesktopPlatform
         return args.GetType().GetProperty("ItemProvider", any)?.GetValue(args) is Foundation.NSItemProvider provider
             ? $"provider [{string.Join(",", provider.RegisteredTypeIdentifiers ?? [])}]"
             : "no provider (MAUI's default: text or a snapshot)";
+#elif WINDOWS
+        // MAUI's Windows handler writes into WinUI's package after the handlers ran: the formats are read once the start
+        // returned (DragPackageFormats), from the package kept here.
+        s_package = args.DragStartingEventArgs.Data;
+        return "package kept";
 #else
         return "headless";
 #endif
     }
+
+#if WINDOWS
+    private static global::Windows.ApplicationModel.DataTransfer.DataPackage? s_package;
+
+    /// <summary>The formats other apps could read from the last drag's WinUI package ("formats []": in process only).</summary>
+    public static string DragPackageFormats(global::Windows.ApplicationModel.DataTransfer.DataPackage? package = null) =>
+        (package ?? s_package) is { } p ? $"formats [{string.Join(",", p.GetView().AvailableFormats.ToArray())}]" : "no package";
+#endif
 }
