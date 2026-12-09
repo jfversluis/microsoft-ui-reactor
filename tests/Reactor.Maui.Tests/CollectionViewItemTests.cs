@@ -9,7 +9,7 @@ using MauiLabel = Microsoft.Maui.Controls.Label;
 namespace Microsoft.UI.Reactor.Maui.Tests;
 
 /// <summary>Captures Reactor's DiagnosticLog warnings whose operation starts with a prefix.</summary>
-internal sealed class WarningListener(string operationPrefix) : EventListener
+internal sealed class WarningListener(string operationPrefix, Func<string, bool>? ignore = null) : EventListener
 {
     private readonly List<string> _warnings = [];
 
@@ -30,7 +30,8 @@ internal sealed class WarningListener(string operationPrefix) : EventListener
     protected override void OnEventWritten(EventWrittenEventArgs e)
     {
         if (e.EventName != "Warning" || e.Payload is not { Count: >= 3 } payload) return;
-        if (payload[1] is string operation && operation.StartsWith(operationPrefix, StringComparison.Ordinal))
+        if (payload[1] is string operation && operation.StartsWith(operationPrefix, StringComparison.Ordinal)
+            && (ignore is null || payload[2] is not string message || !ignore(message)))
             lock (_warnings) _warnings.Add($"{operation}: {payload[2]}");
     }
 }

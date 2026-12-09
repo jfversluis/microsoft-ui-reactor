@@ -75,6 +75,13 @@ internal sealed class StubCarouselPort : ICarouselPort
 /// <summary>Spec 904 §5.4: the carousel's controlled position, with a stub platform.</summary>
 public class CarouselPositionTests
 {
+    // The position warnings of this test's carousel. The fallback's one-time notice ("This platform has no carousel port")
+    // shares the operation name but is logged once per process by whichever test first mounts a carousel without a port,
+    // on that test's thread, so a parallel test's notice could land in this listener (it did once on Windows CI). These
+    // tests' carousels have a stub port and never take the fallback.
+    private static WarningListener PositionWarnings() =>
+        new("CarouselView.Position", static message => message.StartsWith("This platform has no carousel port", StringComparison.Ordinal));
+
     private sealed record AppProps(string[] Items, int Position, List<string> Log, bool Accept, Action<Harness> Expose);
 
     internal sealed class Harness
@@ -464,7 +471,7 @@ public class CarouselPositionTests
     [Fact]
     public void APlatformThatNeverLands_IsAskedThreeTimes_ThenWarned()
     {
-        using var warnings = new WarningListener("CarouselView.Position");
+        using var warnings = PositionWarnings();
         var h = Mount();
         h.Port.AutoLand = false;
         h.SetPosition(3);
@@ -889,7 +896,7 @@ public class CarouselPositionTests
     [Fact]
     public void M4_AfterGivingUp_ATriggerScrollsNothing_UntilANewDeclaration()
     {
-        using var warnings = new WarningListener("CarouselView.Position");
+        using var warnings = PositionWarnings();
         var h = Mount();
         h.Port.AutoLand = false;
         h.SetPosition(3);
@@ -1203,7 +1210,7 @@ public class CarouselPositionTests
     [Fact]
     public void APlatformThatLandsButNeverAligns_IsAskedThreeTimes_ThenWarned()
     {
-        using var warnings = new WarningListener("CarouselView.Position");
+        using var warnings = PositionWarnings();
         var h = Mount();
         h.Port.AutoLand = false;
         h.SetPosition(3);
@@ -1222,7 +1229,7 @@ public class CarouselPositionTests
     [Fact]
     public void V1_AfterGivingUp_AWorkingReplacementView_ProjectsTheDeclaration()
     {
-        using var warnings = new WarningListener("CarouselView.Position");
+        using var warnings = PositionWarnings();
         var h = Mount();
         h.Port.AutoLand = false;
         h.SetPosition(3);
