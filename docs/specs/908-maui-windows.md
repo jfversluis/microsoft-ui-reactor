@@ -1031,7 +1031,10 @@ control shows it, a device fixture with its positive control. The rows after W46
   the handlers once per back (`SystemBack.PageBack`, `RoutesThroughPages` on Windows), then passes the back on to
   MAUI's behaviour. MAUI shows no back button at a root or on a modal: the fixtures drive `IWindow.BackButtonClicked`
   there, and a real click on the title bar's button elsewhere. `WindowsBackTests` (the mutant "asked again by each
-  page MAUI reaches" killed); the six `SystemBack_*` fixtures pass on Windows.
+  page MAUI reaches" killed); the six `SystemBack_*` fixtures pass on Windows. The new overrides aren't compiled for
+  Android: MAUI enables its Android back callback for any page type that overrides `OnBackButtonPressed`
+  (`Page.HasBackButtonPressedOverride`), which took the predictive back-to-home preview from a root without a handler
+  (`SystemBack_PageAndTabsRoots` on the emulator caught it).
 - **`NavigationStack_TwoStacks`** runs on Windows with a variant (`TwoStacksWindows`): W29's modal takes the window's
   content, so the second stack's own push is asserted on its stack, not on screen.
 - **WI3's product fixes** (each Reactor's by Q-3, found by the real-input fixtures):
