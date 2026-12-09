@@ -800,6 +800,27 @@ public static partial class Fixtures
         await c.Settle(300);
         cv.ScrollTo(100, position: ScrollToPosition.Start, animate: true);
         await c.Settle(1000);
+        await AnimCellsBound(c);
+    }
+
+    /// <summary>
+    /// Until the list's cells kept their items from one turn to a later one, so the caller's reads (in its turn) see
+    /// every bind committed. A cell the platform binds in the read's own turn (Mac Catalyst prefetches the next cells in
+    /// idle turns) shows its new item only once Core Animation commits that turn: its presentation layer read there
+    /// still holds the previous item's value (CI: "item 98 0.3", the model 1).
+    /// </summary>
+    private static async Task AnimCellsBound(FixtureContext c)
+    {
+        string Bindings() => string.Join(",", AnimCellViews(c).Select(v => $"{System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(v)}:{AnimItem(v)}").Order());
+        var previous = Bindings();
+        for (var turns = 0; turns < 60; turns++)
+        {
+            await Task.Delay(32);
+            var now = Bindings();
+            if (now == previous) return;
+            previous = now;
+        }
+        throw new CheckFailedException("the list kept rebinding cells for 2 s after the scroll");
     }
 
     private static async Task AnimationCellsMode(FixtureContext c, string variant, bool reuse, List<string> log)
@@ -867,6 +888,7 @@ public static partial class Fixtures
                     continue;
                 }
                 await Task.Delay(700);
+                await AnimCellsBound(c);
                 var wrongViews = rebound.Where(v => Math.Abs(AnimPlatform.Read(v, AnimChannel.Opacity) - 1) > 0.01 || Math.Abs(AnimPlatform.Read(v, AnimChannel.TranslationX)) > 1)
                     .Select(v => $"{AnimItem((IView)v)} {AnimPlatform.Read(v, AnimChannel.Opacity):0.##}/{AnimPlatform.Read(v, AnimChannel.TranslationX):0}").ToList();
                 log.Add($"[{mode}] app-only FadeToAsync/TranslateToAsync on {views.Count} cell views, {(completed ? "completed" : "mid-animation")} ({shownBefore}), then scrolled: {rebound.Count} rebound, not at B's values: [{string.Join(", ", wrongViews)}]; tasks done {tasks.Count(t => t.IsCompleted)}/{tasks.Count}");
