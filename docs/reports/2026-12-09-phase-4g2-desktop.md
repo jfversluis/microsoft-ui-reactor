@@ -1,0 +1,126 @@
+# Phase 4g-2 gate: the desktop window features and desktop input on Windows (spec 908 §5)
+
+4g-2 is the second third of phase 4g. 4g-1 made the MAUI renderer build and pass on Windows; 4g-2 gives it the desktop
+window features and ports 4e-1's and 4e-2's desktop interaction to Windows:
+
+- **Window properties** (WW): `WindowSpec` through `ReactorWindow.Update`, WinUI's names, in DIPs (Q-2 decided by
+  W49).
+- **The title bar** (WT): `TitleBar(...)` as a window portal to `Window.TitleBar`, with WT2's region contract by
+  subtraction, `Restorable` and the durable repair.
+- **Multi-window** (WM): `ReactorApp.OpenWindow`, `ReactorApp.Windows`, `Close()`, `Activate()`.
+- **The menu bar on Windows** (WMB1b's host rule from W47; WMB1–WMB7 otherwise as 4g-1 left them).
+- **Context menus and Tab order on Windows** (WCX1–WCX3 on WinUI's `ContextFlyout`, WK1–WK3 on `TabIndex`/`IsTabStop`,
+  each with WCX2's restore rule); tooltips (WTT1) needed nothing.
+- **Windows' back**: the title bar's back button asks `UseSystemBackButton`'s handlers once per back.
+- **4e-1's interaction on Windows with real input** (WI3): `SendInput` for the mouse, `InputInjector` for touch.
+
+The branch is `maui/phase-04g2-desktop` on #30's head (`4d628be7`, then `adcb534d` merged in). **No WinUI or core
+change**: `git diff 4d628be7 -- src/Reactor src/Reactor.Core` is empty. Shared MAUI renderer code changed (the
+interaction dispatch, drag sessions, `HandlerEvents`), so the four local device suites ran at the final head.
+
+## Premises first
+
+Before coding, the §3 premises 4g-2's rules cite were re-run on `windows-latest` (run `48239116795`: W3–W9, W17, W18,
+W24, W26, W29, W32, 15 of 15 ok). All held. W32 added that `SendInput`'s right click raises nothing on a plain MAUI
+recognizer (its buttons are primary-only) and that a slow `SendInput` drag drives WinUI's drag loop.
+
+The implementation needed W47–W51 (`WindowsCharacterization4.cs`, on demand; spec 908 §5.6 has the table):
+
+- **W47** decided WMB1b's host set: a `NavigationPage` or a Shell, not a Flyout's or a Tabs' `ContentPage`.
+- **W48** decided WI3's pan and pinch: MAUI's Windows pan reports only a translation; WinUI's `Delta.Scale` is the
+  fingers' ratio at any view `Scale`.
+- **W49** decided Q-2: MAUI's window position and size are DIPs at 125 %.
+- **W50, W51** settled `Interaction_DragDrop_Negotiation`'s last case: plain MAUI and Reactor both take the drop after a
+  target is removed mid-drag, so the failure was the fixture's (below).
+
+## Findings, fixes and tests
+
+Every product fix has a headless test that fails without it (the mutant named), and where only a live WinUI control
+shows it, a device fixture whose own mutant fails it on `windows-latest` (§ Mutation checks).
+
+| # | Finding | Fix | Test |
+|---|---|---|---|
+| 1 | WW, WM, WT, WCX, WK, WMB1b and Windows' back didn't exist | built as spec 908 §5, deviations in §5.6 | `WindowFeatureTests` (22), `WindowsDesktopTests`, `WindowsBackTests`; device `Window_Spec_Windows`, `Windows_Second_ReactorWindow`, `TitleBar_Portal_Windows`, `TitleBar_Regions_Windows`, `MenuBar_Windows`, `TabOrder_Windows`, `ContextMenu_Windows`, `SystemBack_*` (6) |
+| 2 | MAUI's Windows pan has no position or velocity (W48) | a pointer recognizer beside the pan feeds `PointerVelocity` (100 ms, DIP/ms) | `WindowsPan_TakesItsPositionAndVelocityFromThePointerThatCameFirst…`, `PointerVelocity_…`; device `Interaction_Pan_Values` |
+| 3 | A pan's first `Changed` read velocity 0: WinUI raises the manipulation before the pointer move (device) | until a move arrives, the translation over the time since the press | `WindowsPan_BeforeAnyPointerMove_EstimatesTheVelocityFromThePress`; device `Interaction_Pan_Values` |
+| 4 | A pinch at view `Scale` 2 reported 1.419 for ×2: Android's inversion applied (W48) | `PinchScaleIsRatio`: MAUI's value is the ratio | `WindowsPinch_TakesMauisValueAsTheRatio_AtAnyScale_AndWithAScaleWrittenMidPinch`; device `Interaction_Pinch_Values` |
+| 5 | With the view's `Scale` written mid-pinch, the first build compounded to 10,476 and crashed the app (`0xC000027B`, `Interaction_Pinch_Dynamic`; found by the new crash breadcrumbs) | the compositor `Scale` doesn't affect `Delta.Scale`: taken as is | the same test (its "written mid-pinch" half); device `Interaction_Pinch_Dynamic` |
+| 6 | A held mouse press that left a list cell and came back after a rebind reached the cell's next item (`Interaction_Recycle`) | a held press keeps its owner across `Exited` (`ButtonsDown`); a press released outside ends at the next event with no button down | `AWindowsMousePressThatLeavesAndReentersAcrossARebind_StaysAsPressOwners_UntilItsButtonIsUp`; device `Interaction_Recycle` |
+| 7 | A disabled ancestor (a direct layout through its bridge too) didn't stop pointer, pan, pinch or drag input: a `TextBlock` has no enabled state, and MAUI's Windows gestures check `IsEnabled` only for a tap (`Interaction_Matrix`) | `GatesDisabledInput`: Reactor refuses input to a view MAUI reads disabled; a disabled drop target refuses natively | `WindowsDisabledAncestor_GatesPointerPanPinchAndDrag_InReactor_AndReEnabledItAllFlows`; device `Interaction_Matrix` |
+| 8 | A drag source whose ancestor was removed, or whose drop unmounted it, never ended its drag: MAUI disposes the gesture manager when the view's window goes (`Interaction_DragDrop_Lease`: no terminal, sessions left) | `ObserveDragEnd`: WinUI's own `DropCompleted` on the element the drag started on | device `Interaction_DragDrop_Lease` (8 cases), `Retained_DragClaims` |
+| 9 | On the direct registry (every platform), a replaced handler's new native got no context flyout or tab order: MAUI sets a direct view's `Handler` before creating its native (`ContextMenu_Windows [direct]`) | `HandlerEvents` reports the change once the native exists | `ADirectViewsHandlerChange_BeforeItsNativeExists_IsReportedOnceItDoes`; device `ContextMenu_Windows [direct]` |
+| 10 | The title-bar fixtures timed out: `GetRegionRects` returned null for an empty set | `Read` treats null as empty | device `TitleBar_Portal_Windows`, `TitleBar_Regions_Windows` |
+| 11 | WT2.6 (disconnect the owner's captured handler) had no failing test: Reactor's unmount disconnects a bar it renders | a direct test through `TitleBarRegions` | `WT2_6_WholeRemoval_DisconnectsTheOwnersCapturedHandler_AndOnlyIfItIsStillTheBars` (both mutants) |
+| 12 | `SystemBackTests` failed on Windows CI: the back route defaults to the OS's | the tests pin Apple's and Android's route; `ResetRouting` | Windows CI's headless job |
+| 13 | `XamlHostTests.N7`'s state-copy oracle had no sample for `TimeSpan` (the new `PressTime`) | a sample | the test itself |
+| 14 | `ContextMenu_Windows` expected an earlier presentation's item to run nothing | CX4 binds an item to the owner and the record it showed: it runs that record; a retired declaration's runs nothing (both asserted) | device `ContextMenu_Windows` |
+| 15 | `Interaction_DragDrop_Negotiation`'s final drop missed on Windows | the column was taller than the test window: the drop point was below its edge (WinUI's leave, then `None`); shorter on Windows, and the fixture checks the drop point is inside the window | device `Interaction_DragDrop_Negotiation`; W50, W51 |
+| 16 | `Interaction_Pinch_Values` and `_Dynamic` reached no view: the contacts were outside the 240-wide view | 80 ↔ 160 on Windows | device |
+| 17 | `Interaction_Recycle`'s drag case: WinUI's list doesn't scroll a cell away under an OLE drag | the drag's rebind replaces the item in place on Windows | device |
+| 18 | `Windows_Second_ReactorWindow` didn't catch "unmount on `Deactivated`" | the first window to the front, the second must keep its tree (positive control: it was deactivated) | device, and its mutant (batch c) |
+| 19 | `Interaction_DragDrop_Reactor` had no Windows readback of what leaves the process | WinUI's package formats read during the drag (`formats []`; positive control: a package with text reads `[Text]`) | device, and its mutant (batch b) |
+
+**Open for the orchestrator** (spec 908 §5.6):
+
+- **`InputTransparent` with MAUI 11.0.0** doesn't reach the `WrapperView` a background puts around a view (fixed
+  upstream in MAUI 11.0.10). `Interaction_Matrix` asserts parity with plain MAUI's same tree there (both
+  `[top pressed]`, for the view and its parent). Options: keep parity until the MAUI bump; a Windows port writing the
+  container's `IsHitTestVisible` under G-14's rule; bump MAUI.
+- **WT1's waiting bar** is an extension: a second bar waits and takes the slot when the first leaves.
+- **WT2's retirement mutant** survives (the guards are redundant: the stale rects are cleared at retirement and the
+  subtraction is idempotent); with every retirement guard off it is killed.
+- **Drag and drop on Windows stays in process without Reactor code**, only because MAUI 11.0.0's `HandleDragStarting`
+  never writes into WinUI's package (`sender is IViewHandler` can't hold). If MAUI fixes that, Reactor needs a Windows
+  restriction; `Interaction_DragDrop_Reactor` would catch it.
+- **MAUI defects, pending approval to file** (§9.4): the drag-package check; the pan's missing position and velocity;
+  `IsEnabled` checked only for taps; `DropCompleted` lost with the view's window; the `InputTransparent` container (fixed
+  upstream).
+
+## Mutation checks
+
+**Headless** (`~/.cache/devruns/4g2/mut/mutate.py`, every mutant at `691b993a`, the final product code; each rebuilds
+the test project and runs its oracle class): **39 mutants, 38 killed, 1 survived** (WT2's retirement guards, above).
+
+| Rule | Mutants (all killed unless noted) |
+|---|---|
+| WT2 | containment attribution; restore over an unknown write; a subtraction making the set restorable; no repair trigger; recursion not suppressed; a repair after retirement, epoch check and unsubscribe off (**survived**, redundant); every retirement guard off; the baseline per bar; A's delayed cleanup writing while B owns |
+| WT2.6, WT1 | the captured handler left connected; one disconnected though it serves another view; clear the slot unconditionally; last mount wins silently |
+| WW, WM | write defaults instead of clearing; re-assert on every render; unmount on `Deactivated` |
+| WCX2, WK | `ClearValue` always; restore over a newer owner; write the default instead of restoring; clean up the current endpoint after a handler change; the base port's page order on Windows |
+| WMB1b, back | no diagnostic; a Flyout counted as a host; asked again by each page MAUI reaches |
+| WI3 | no pan tracking; no first-update estimate; the estimate kept after a move; whole velocity history; Android's inversion on Windows; a written `Scale` taken back out; an exit ends a held press; a press released outside never ends; disabled not gated (pointer, pan, pinch, drag start, drop target); gated on every port |
+| Direct views | a handler change reported before its native exists |
+
+**Device** (spec 908 §7.2 premise 7; product mutants on throwaway branches `mut/4g2-a`, `-b`, `-c`, each aimed at a
+different fixture, run filtered on `windows-latest`): **every targeted fixture failed, for its mutant's reason.**
+
+| Batch (run) | Mutant → the fixture that failed |
+|---|---|
+| a (`48265515260`) | WCX2 `ClearValue` always → `ContextMenu_Windows` ×2 (the custom prior lost); WK3 page order → `TabOrder_Windows` ×2; WMB1b no diagnostic → `MenuBar_Windows` ×2; WW3 re-assert → `Window_Spec_Windows`; WT2 no repair → `TitleBar_Regions_Windows`; WI3 no estimate → `Interaction_Pan_Values` ×2; Android's inversion → `Interaction_Pinch_Values` ×2 (1.417 for 2); an exit ends a held press → `Interaction_Recycle`; no disabled gate → `Interaction_Matrix`; no `DropCompleted` observer → `Interaction_DragDrop_Lease`. **Survived:** "the captured handler left connected" → `TitleBar_Portal_Windows` passed (finding 11; replaced in batch c) |
+| b (`48265519156`) | a direct handler change before its native → `ContextMenu_Windows [direct]`; a written `Scale` taken back out → `Interaction_Pinch_Dynamic` (crash `0xC000027B`); text written into WinUI's package → `Interaction_DragDrop_Reactor` ×2; back not routed through pages → all six `SystemBack_*`. **Survived:** "unmount on `Deactivated`" → `Windows_Second_ReactorWindow` passed (finding 18) |
+| c (`48270937782`) | a proven rect in the view's own coordinates → `TitleBar_Portal_Windows` (0,0 against 570,0); unmount on `Deactivated` → `Windows_Second_ReactorWindow` (cleanup before close) |
+
+## Windows gate
+
+PENDING: filled with the final gate runs.
+
+## Device suites (the four local devices)
+
+PENDING: filled with the final runs.
+
+## Performance
+
+PENDING: filled with the paired benchmark.
+
+## Shipping gate
+
+PENDING.
+
+## Apple CI
+
+PENDING.
+
+## PENDING-MANUAL
+
+A real mouse drag of a window's frame (CI drives the user's resize and move through `AppWindow`), the title bar's drag
+region by hand, a pinch on a Windows touch screen, and WH1 (hot reload with real edits, spec 908 §4.7).
