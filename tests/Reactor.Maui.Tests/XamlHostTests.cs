@@ -869,6 +869,7 @@ public sealed class XamlHostTests : IDisposable
             type == typeof(bool) ? true
             : type == typeof(Point) ? new Point(3, 4)
             : type == typeof(Point?) ? new Point(5, 6)
+            : type == typeof(TimeSpan) ? TimeSpan.FromSeconds(7)
             : type == typeof(IDisposable) ? new MemoryStream()
             : Nullable.GetUnderlyingType(type) is { } underlying ? Activator.CreateInstance(underlying)
             : type.IsArray ? Array.CreateInstance(type.GetElementType()!, 1)

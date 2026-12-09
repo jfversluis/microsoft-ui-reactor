@@ -63,6 +63,9 @@ internal static class SystemBack
 
     [ThreadStatic] private static bool? t_routesThroughPages;
 
+    /// <summary>Test seam: back to the OS's default routing.</summary>
+    internal static void ResetRouting() => t_routesThroughPages = null;
+
     /// <summary>
     /// A Reactor page's <c>OnBackButtonPressed</c> (Windows): the window's handlers first, then <paramref name="passOn"/>
     /// (the page's MAUI behaviour). A page MAUI reaches while a back is being passed on (a navigation page asking its

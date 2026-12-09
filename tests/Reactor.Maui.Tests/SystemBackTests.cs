@@ -97,8 +97,14 @@ public sealed class ReadmeEditor : Component<Action>
 
 // Builds a Shell: shares ShellTests' collection (MAUI's Routing is process-wide).
 [Collection("MauiShell")]
-public class SystemBackTests
+public class SystemBackTests : IDisposable
 {
+    // These model Apple's and Android's back (the window's callback); the Windows route is WindowsBackTests'. The default
+    // follows the OS the headless run is on, so it is pinned here (the Windows CI runner).
+    public SystemBackTests() => SystemBack.RoutesThroughPages = false;
+
+    public void Dispose() => SystemBack.ResetRouting();
+
     private sealed class Shown
     {
         public TestHost Host { get; } = new(MauiHandlers.CreateRegistry());

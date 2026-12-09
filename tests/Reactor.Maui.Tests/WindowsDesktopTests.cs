@@ -112,7 +112,7 @@ public sealed class WindowsDesktopTests : IDisposable
         InteractionPort.Override = null;
         TabOrder.ResetForTests();
         MenuBars.ResetForTests();
-        SystemBack.RoutesThroughPages = false;
+        SystemBack.ResetRouting();
     }
 
     // ── G-14 / WCX2: the restore rule ───────────────────────────────────────
@@ -281,7 +281,7 @@ public sealed class WindowsBackTests : IDisposable
 {
     public WindowsBackTests() => SystemBack.RoutesThroughPages = true;
 
-    public void Dispose() => SystemBack.RoutesThroughPages = false;
+    public void Dispose() => SystemBack.ResetRouting();
 
     private sealed class Shown
     {
