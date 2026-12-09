@@ -54,6 +54,9 @@ internal sealed class DialogQueue
     /// <summary>Whether the queue is waiting for a frame to check again.</summary>
     internal bool WaitingForFrame => _frameScheduled;
 
+    /// <summary>Raised for each occupancy check the queue makes, for tests (spec 908 WD5: the checks a held request survives).</summary>
+    internal static event Action<Window>? Checked;
+
     /// <summary>Whether the window was destroyed (and not created again).</summary>
     internal bool IsDestroyed => _destroyed;
 
@@ -111,6 +114,7 @@ internal sealed class DialogQueue
                 if (_waiting.Count == 0) return;
                 request = _waiting[0];
             }
+            Checked?.Invoke(_window);
             if (Platform.IsDialogShown(_window))
             {
                 _frameScheduled = true;
@@ -144,6 +148,11 @@ internal sealed class DialogQueue
                 {
                     if (ReferenceEquals(_showing, request)) _showing = null;
                 }
+                if (Platform.IsBusy(ex))
+                {
+                    Requeue(request);
+                    return;
+                }
                 request.Fail(ex);
                 continue;
             }
@@ -155,6 +164,27 @@ internal sealed class DialogQueue
                 }), CancellationToken.None,
                 TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
         }
+    }
+
+    /// <summary>
+    /// Spec 908 WD3: the platform's dialog slot was taken by a dialog no check could see yet (a foreign
+    /// <c>ShowAsync</c> in the same turn, W16.2). The request goes back to the head, unanswered, and is released only by a
+    /// later check that finds no dialog shown and a presentation that succeeds.
+    /// </summary>
+    private void Requeue(DialogRequest request)
+    {
+        lock (_gate)
+        {
+            if (!_terminal) _waiting.Insert(0, request);
+        }
+        // A queue that turned terminal meanwhile settles the request with its cancel answer, as every other (PR #29 L2).
+        if (_terminal)
+        {
+            request.Cancel();
+            return;
+        }
+        _frameScheduled = true;
+        if (!Platform.ScheduleFrame(_window, OnFrame)) Terminate();
     }
 
     private void OnFrame()
@@ -185,6 +215,13 @@ internal sealed class DialogQueue
     private void Answered(DialogRequest request, Task<object?> answer)
     {
         if (!ReferenceEquals(_showing, request)) return;
+        if (answer.IsFaulted && answer.Exception!.InnerExceptions.Count == 1 && Platform.IsBusy(answer.Exception.InnerException!))
+        {
+            // The busy failure surfaced through the operation rather than the call: the same rule (WD3).
+            _showing = null;
+            Requeue(request);
+            return;
+        }
         Settle(request, answer);
         // The next dialog waits until this one has been dismissed: the platform's turn after the answer
         // (Android), then no dialog left in the presentation chain (iOS and Mac Catalyst).

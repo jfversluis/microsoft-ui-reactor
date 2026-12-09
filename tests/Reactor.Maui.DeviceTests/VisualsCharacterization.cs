@@ -16,17 +16,35 @@ public static class VisualsPlatform
         UIKit.UIButton button => button.CurrentImage ?? button.ImageView?.Image,
 #elif ANDROID
         Android.Widget.ImageView imageView => imageView.Drawable,
+#elif WINDOWS
+        // MAUI's Windows image is a WinUI Image; its image button is a Button whose content is one.
+        Microsoft.UI.Xaml.Controls.Image image => image.Source,
+        Microsoft.UI.Xaml.Controls.Button button => (button.Content as Microsoft.UI.Xaml.Controls.Image)?.Source,
 #endif
         _ => null,
     };
 
-    /// <summary>The decoded image's size in pixels (iOS: points times scale), or (0, 0).</summary>
+    /// <summary>The native's type and, on Windows, its visual descendants' types and image sources (for failure notes).</summary>
+    public static string DescribeNative(object native)
+    {
+#if WINDOWS
+        if (native is Microsoft.UI.Xaml.DependencyObject root)
+            return string.Join(", ", WinUITree.Walk(root).Take(12).Select(d => d is Microsoft.UI.Xaml.Controls.Image i ? $"Image({i.Source?.GetType().Name ?? "no source"})" : d.GetType().Name));
+#endif
+        return native.GetType().Name;
+    }
+
+    /// <summary>The decoded image's size in pixels (iOS: points times scale; Windows: the bitmap's pixels), or (0, 0).</summary>
     public static (int Width, int Height) PlatformImageSize(IView view) => PlatformImage(view) switch
     {
 #if IOS || MACCATALYST
         UIKit.UIImage image => ((int)Math.Round(image.Size.Width * image.CurrentScale), (int)Math.Round(image.Size.Height * image.CurrentScale)),
 #elif ANDROID
         Android.Graphics.Drawables.Drawable drawable => (drawable.IntrinsicWidth, drawable.IntrinsicHeight),
+#elif WINDOWS
+        // A bitmap's pixel size is known once it decodes (0 before); MAUI draws a font image into a Win2D surface.
+        Microsoft.UI.Xaml.Media.Imaging.BitmapSource bitmap => (bitmap.PixelWidth, bitmap.PixelHeight),
+        Microsoft.Graphics.Canvas.UI.Xaml.CanvasImageSource canvas => ((int)canvas.SizeInPixels.Width, (int)canvas.SizeInPixels.Height),
 #endif
         _ => (0, 0),
     };
@@ -75,7 +93,7 @@ public static partial class Fixtures
         c.ShowNative(grid);
         await NativeLoaded(c, grid);
 
-        var shot = Snapshot.Capture(grid);
+        var shot = (await Snapshot.CaptureAsync(grid));
         Console.WriteLine($"# frames: grid {Platform.WindowFrame(grid)} top {Platform.WindowFrame(top)} bottom {Platform.WindowFrame(bottom)} native {(grid.Handler?.PlatformView)?.GetType().Name}");
         Console.WriteLine($"# pixels: {shot.Describe()}; top {shot.At(0.5, 0.3)}, bottom {shot.At(0.5, 0.7)}, margin {shot.At(0.05, 0.05)}");
         shot.Expect(0.5, 0.3, Colors.Red, "top half");
@@ -85,7 +103,7 @@ public static partial class Fixtures
 
         top.Color = Colors.Lime;
         await c.Settle(200);
-        var after = Snapshot.Capture(grid);
+        var after = (await Snapshot.CaptureAsync(grid));
         after.Expect(0.5, 0.3, Colors.Lime, "top half after its color changed");
         after.Expect(0.5, 0.7, Colors.Blue, "bottom half, unchanged");
     }
@@ -117,23 +135,23 @@ public static partial class Fixtures
         host.Add(path);
         c.ShowNative(host);
         await NativeLoaded(c, path);
-        var original = Pattern(Snapshot.Capture(host));
+        var original = Pattern((await Snapshot.CaptureAsync(host)));
         Console.WriteLine($"# path frames: host {Platform.WindowFrame(host)} path {Platform.WindowFrame(path)}");
 
         path.RenderTransform = new RotateTransform(90, 50, 50);
         await c.Settle(200);
-        var rotated = Pattern(Snapshot.Capture(host));
+        var rotated = Pattern((await Snapshot.CaptureAsync(host)));
 
         path.ClearValue(MauiPath.RenderTransformProperty);
         await c.Settle(200);
-        var plainClear = Pattern(Snapshot.Capture(host));
+        var plainClear = Pattern((await Snapshot.CaptureAsync(host)));
 
         path.RenderTransform = new RotateTransform(90, 50, 50);
         await c.Settle(200);
         path.RenderTransform = new MatrixTransform();
         path.ClearValue(MauiPath.RenderTransformProperty);
         await c.Settle(200);
-        var identityThenClear = Pattern(Snapshot.Capture(host));
+        var identityThenClear = Pattern((await Snapshot.CaptureAsync(host)));
 
         Console.WriteLine($"# path transform: original [{original}], rotated [{rotated}], plain clear [{plainClear}], identity then clear [{identityThenClear}]");
         Check(original != rotated, $"the rotation changes the drawing (positive control): {original} vs {rotated}");
@@ -190,7 +208,7 @@ public static partial class Fixtures
         var outer = Platform.WindowFrame(border);
         var inner = Platform.WindowFrame(content);
         Console.WriteLine($"# border: frame {outer}, content {inner}; inset left {inner.X - outer.X:0.##}, top {inner.Y - outer.Y:0.##}, right {outer.Right - inner.Right:0.##}, bottom {outer.Bottom - inner.Bottom:0.##}");
-        var shot = Snapshot.Capture(border);
+        var shot = (await Snapshot.CaptureAsync(border));
         Console.WriteLine($"# border: stroke sample {shot.At(0.5, 0.01)}, padding sample {shot.At(0.5, 0.09)}, content {shot.At(0.5, 0.5)}");
         Check(inner.X > outer.X && inner.Width < outer.Width, "the content is inset");
     }

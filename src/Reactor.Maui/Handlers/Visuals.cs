@@ -307,12 +307,19 @@ internal static class PathData
     /// <summary>
     /// Clears the transform the platform drawable keeps. Not through the property: a write inside the
     /// notification that cleared it (an identity transform, then a clear) reached the property but not the
-    /// drawable on any of the three platforms (spec 904 §4.13).
+    /// drawable on any of the three platforms (spec 904 §4.13), nor on Windows (spec 908 WP1).
     /// </summary>
     private static void ResetDrawnTransform(MauiPath path)
     {
         DrawnTransformReset?.Invoke(path);
-#if IOS || MACCATALYST || ANDROID
+#if WINDOWS
+        // Spec 908 WP1: MAUI's Windows shapes draw in a Win2D graphics view.
+        if (path.Handler?.PlatformView is Microsoft.Maui.Graphics.Win2D.W2DGraphicsView view && view.Drawable is ShapeDrawable drawable)
+        {
+            drawable.UpdateRenderTransform(null);
+            view.Invalidate();
+        }
+#elif IOS || MACCATALYST || ANDROID
         if (path.Handler?.PlatformView is Microsoft.Maui.Platform.MauiShapeView view && view.Drawable is ShapeDrawable drawable)
         {
             drawable.UpdateRenderTransform(null);

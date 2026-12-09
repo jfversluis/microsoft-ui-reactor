@@ -45,6 +45,8 @@ internal class InteractionPort
         return new ApplePort();
 #elif ANDROID
         return new AndroidPort();
+#elif WINDOWS
+        return new WindowsPort();
 #else
         return new InteractionPort();
 #endif
@@ -417,7 +419,7 @@ internal class InteractionPort
 
         public override void EnsureDragObserver(View view) => WindowDropObserver.Ensure(Outer(view)?.Window);
 
-        private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<View, object> Prepared = new();
+        private static readonly global::System.Runtime.CompilerServices.ConditionalWeakTable<View, object> Prepared = new();
 
         public override void PrepareDragAndDrop(View view)
         {
@@ -456,7 +458,7 @@ internal class InteractionPort
         /// </summary>
         private sealed class WindowDropObserver : UIKit.UIDropInteractionDelegate
         {
-            private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<UIKit.UIWindow, Installed> Windows = new();
+            private static readonly global::System.Runtime.CompilerServices.ConditionalWeakTable<UIKit.UIWindow, Installed> Windows = new();
             private static readonly List<WeakReference<UIKit.UIWindow>> s_installed = [];
 
             internal static bool Enabled = true;
@@ -785,10 +787,49 @@ internal class InteractionPort
     }
 #endif
 
+#if WINDOWS
+    /// <summary>
+    /// Spec 908 WMB6–WMB7: the menu bar's dispatch guards on Windows. WinUI keeps a covered page's and an inactive
+    /// window's menu items alive and invocable (W17.3, W17.7), so the base port's <see langword="true"/> would run them.
+    /// </summary>
+    private sealed class WindowsPort : InteractionPort
+    {
+        private static bool _ambiguousSaid;
+
+        /// <summary>WMB6: as Apple's, through the system back's walk (Shell, navigation, flyout, tabs, modals).</summary>
+        public override bool IsCurrentPage(Page page)
+        {
+            if (page.Handler is null || page.Window is not { } window) return false;
+            var top = window.Navigation.ModalStack.LastOrDefault() ?? window.Page;
+            return PageVisibility.Shows(top, page);
+        }
+
+        /// <summary>WMB7: the page's window is the one window WinUI last activated and hasn't deactivated.</summary>
+        public override bool InKeyWindow(Page page)
+        {
+            if (page.Window?.Handler?.PlatformView is not Microsoft.UI.Xaml.Window native) return false;
+            var natives = new List<object>();
+            foreach (var window in Application.Current?.Windows ?? [])
+                if (window.Handler?.PlatformView is Microsoft.UI.Xaml.Window n)
+                {
+                    WindowsActivation.Track(n);
+                    natives.Add(n);
+                }
+            var owner = WindowsActivation.Log.Owner(natives);
+            if (owner is null && natives.Count > 1 && !_ambiguousSaid)
+            {
+                _ambiguousSaid = true;
+                Trace.TraceWarning("Reactor: a menu-bar command ran nothing: no single window is active (spec 908 WMB7).");
+            }
+            return ReferenceEquals(owner, native);
+        }
+    }
+#endif
+
 #if ANDROID
     private sealed class AndroidPort : InteractionPort
     {
-        private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<View, global::Android.Views.VelocityTracker> Trackers = new();
+        private static readonly global::System.Runtime.CompilerServices.ConditionalWeakTable<View, global::Android.Views.VelocityTracker> Trackers = new();
 
         private static global::Android.Views.View? Outer(IView view) =>
             view.Handler is IViewHandler handler ? (handler.ContainerView ?? handler.PlatformView) as global::Android.Views.View : null;
@@ -827,7 +868,7 @@ internal class InteractionPort
 
         public override void EnsureDragObserver(View view) => RootDragTracker.For(WindowRoot(Outer(view)));
 
-        private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<View, object> Prepared = new();
+        private static readonly global::System.Runtime.CompilerServices.ConditionalWeakTable<View, object> Prepared = new();
 
         public override void PrepareDragAndDrop(View target)
         {
@@ -1037,7 +1078,7 @@ internal class InteractionPort
         /// </summary>
         private sealed class RootDragTracker : Java.Lang.Object, global::Android.Views.View.IOnDragListener
         {
-            private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<global::Android.Views.View, RootDragTracker> Roots = new();
+            private static readonly global::System.Runtime.CompilerServices.ConditionalWeakTable<global::Android.Views.View, RootDragTracker> Roots = new();
             private readonly List<Action> _ended = [];
 
             public static bool Has(global::Android.Views.View root) => Roots.TryGetValue(root, out _);
@@ -1118,7 +1159,7 @@ internal sealed class NativeIdentity(object native, nint handle)
 
     public override bool Equals(object? obj) => obj is NativeIdentity other && ReferenceEquals(Native, other.Native);
 
-    public override int GetHashCode() => System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(Native);
+    public override int GetHashCode() => global::System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(Native);
 
     public override string ToString() => $"native 0x{Handle:x}";
 }

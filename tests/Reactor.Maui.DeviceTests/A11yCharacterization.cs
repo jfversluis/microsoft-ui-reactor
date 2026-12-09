@@ -45,11 +45,13 @@ public static partial class Fixtures
         variant == "direct" ? DirectHandlers.CreateRegistry() : MauiHandlers.CreateRegistry();
 
     /// <summary>The horizontal extent of dark ink (text) in a view's snapshot, as fractions of its width.</summary>
+    private static int s_inkSaved;
+
     private static string A11yInk(IView view)
     {
         try
         {
-            var s = Snapshot.Capture(view);
+            var s = Snapshot.Capture(view, slot: true);
             int first = -1, last = -1;
             for (var x = 0; x < s.Width; x++)
                 for (var y = 0; y < s.Height; y += 2)
@@ -62,11 +64,17 @@ public static partial class Fixtures
                         break;
                     }
                 }
-            return first < 0 ? "no ink" : $"ink {(double)first / s.Width:0.00}–{(double)last / s.Width:0.00}";
+            // Invariant: A11ySide parses it back, and the locale pass runs the app in Arabic (its decimal separator is '٫').
+            var reading = first < 0 ? "no ink" : string.Create(System.Globalization.CultureInfo.InvariantCulture, $"ink {(double)first / s.Width:0.00}–{(double)last / s.Width:0.00}");
+            // Windows: the first few readings that can't name a side are saved for inspection (the ink spanned the whole
+            // label on CI, as if the capture held something else).
+            if (OperatingSystem.IsWindows() && (first < 0 || ((double)first / s.Width <= 0.5 && (double)last / s.Width >= 0.5)) && s_inkSaved < 12)
+                s.SaveForInspection($"ink-{++s_inkSaved}-{(view.AutomationId is { Length: > 0 } id ? id : (view as ILabel)?.Text?.Replace(' ', '_'))}");
+            return reading;
         }
         catch (Exception e)
         {
-            return "ink: " + e.GetType().Name;
+            return "ink: " + e.GetType().Name + ": " + e.Message;
         }
     }
 
@@ -74,10 +82,11 @@ public static partial class Fixtures
     private static string A11ySide(IView view)
     {
         var ink = A11yInk(view);
-        if (!ink.StartsWith("ink ", StringComparison.Ordinal) || ink.Split('–') is not [var a, var b]) return "?";
+        // The reading is kept with an unknown or mixed side, so a failure shows what the instrument saw.
+        if (!ink.StartsWith("ink ", StringComparison.Ordinal) || ink.Split('–') is not [var a, var b]) return $"?({ink})";
         var first = double.Parse(a[4..], System.Globalization.CultureInfo.InvariantCulture);
         var last = double.Parse(b, System.Globalization.CultureInfo.InvariantCulture);
-        return first > 0.5 ? "right" : last < 0.5 ? "left" : "mixed";
+        return first > 0.5 ? "right" : last < 0.5 ? "left" : $"mixed({ink})";
     }
 
     /// <summary>Each child's left edge relative to its container's, in window units.</summary>

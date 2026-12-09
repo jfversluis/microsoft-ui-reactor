@@ -67,7 +67,7 @@ public class ReactorWindow : Window
         _destroyingErrors = null;
         if (held is null)
         {
-            if (teardown is not null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(teardown).Throw();
+            if (teardown is not null) global::System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(teardown).Throw();
             return;
         }
         if (teardown is not null) held.Add(teardown);

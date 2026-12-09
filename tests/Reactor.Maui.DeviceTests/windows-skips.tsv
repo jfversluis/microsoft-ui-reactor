@@ -1,0 +1,84 @@
+# Spec 908 WR2: the skips a Windows gate run accepts, one per line: fixture name, class, and a substring of the reason
+# the fixture must give. Classes: not-applicable (the feature or premise doesn't exist on Windows), deferred-4g-2,
+# deferred-4g-3 (a product port the split assigns later), pending-4g-1 (a Windows instrument, driver or premise 4g-1
+# owes; a gate run refuses these, so the 4g-1 gate can't pass while one is left). Any other skip fails a gate run.
+Dialogs_AForeignAlertTitledTheSame_IsNotTakenForTheQueuesOwn	not-applicable	WinUI shows one ContentDialog at a time
+SystemBack_HandlerRunsBeforeTheNavigationHost	deferred-4g-2	Windows' title-bar back reaches UseSystemBackButton in 4g-2
+SystemBack_AtTheRoot_AHandlerKeepsTheApp_AndWithoutOneTheDefaultRuns	deferred-4g-2	Windows' title-bar back reaches UseSystemBackButton in 4g-2
+SystemBack_HandleOverload_ConsumesABackTheGuardRefuses	deferred-4g-2	Windows' title-bar back reaches UseSystemBackButton in 4g-2
+SystemBack_PageAndTabsRoots_TheCallbackIsEnabledOnlyWithAHandler	deferred-4g-2	Windows' title-bar back reaches UseSystemBackButton in 4g-2
+SystemBack_RealKeyOnAModal_AsksTheModalThenTheRoot_AndPopsWhenUnhandled	deferred-4g-2	Windows' title-bar back reaches UseSystemBackButton in 4g-2
+SystemBack_RealKeyInAShell_AsksTheHandlerOnce_BeforeShellsGuardedBack	deferred-4g-2	Windows' title-bar back reaches UseSystemBackButton in 4g-2
+Gate_CollectionView_BatchCompletionOrder	not-applicable	UIKit batch updates only
+Characterize_FlyoutPage_Rotation_SplitOnLandscape	not-applicable	rotation is characterized on
+Characterize_FlyoutPage_Rotation_Default	not-applicable	rotation is characterized on
+Characterize_FlyoutPage_Rotation_SplitOnPortrait	not-applicable	rotation is characterized on
+Characterize_FlyoutPage_Rotation_Split	not-applicable	rotation is characterized on
+Characterize_FlyoutPage_Rotation_Popover	not-applicable	rotation is characterized on
+Characterize_FlyoutElement_Rotation_SplitOnLandscape	not-applicable	rotation is characterized on
+Characterize_FlyoutElement_Rotation_Default	not-applicable	rotation is characterized on
+Characterize_Orientation_DeviceKvc	not-applicable	rotation is characterized on
+FlyoutPage_SplitRotated [controls]	not-applicable	rotation is characterized on
+FlyoutPage_SplitRotated [direct]	not-applicable	rotation is characterized on
+Android_Defaults [controls]	not-applicable	Android's theme-derived defaults
+Android_Defaults [direct]	not-applicable	Android's theme-derived defaults
+Android_RepairHook [controls]	not-applicable	Android's repair hook
+Android_RepairHook [direct]	not-applicable	Android's repair hook
+Interaction_Pointer_Events [controls]	deferred-4g-2	Windows' pointer, pan, pinch and drag drivers are 4g-2's
+Interaction_Pinch_Values [controls]	deferred-4g-2	Windows' pointer, pan, pinch and drag drivers are 4g-2's
+Interaction_Pan_Values [controls]	deferred-4g-2	Windows' pointer, pan, pinch and drag drivers are 4g-2's
+Interaction_DragDrop_Reactor [controls]	deferred-4g-2	Windows' pointer, pan, pinch and drag drivers are 4g-2's
+Interaction_Pointer_Events [direct]	deferred-4g-2	Windows' pointer, pan, pinch and drag drivers are 4g-2's
+Interaction_Pinch_Values [direct]	deferred-4g-2	Windows' pointer, pan, pinch and drag drivers are 4g-2's
+Interaction_Pan_Values [direct]	deferred-4g-2	Windows' pointer, pan, pinch and drag drivers are 4g-2's
+Interaction_DragDrop_Reactor [direct]	deferred-4g-2	Windows' pointer, pan, pinch and drag drivers are 4g-2's
+Interaction_Pinch_Dynamic	deferred-4g-2	Windows' pointer, pan, pinch and drag drivers are 4g-2's
+Interaction_DragDrop_Negotiation	deferred-4g-2	Windows' pointer, pan, pinch and drag drivers are 4g-2's
+Interaction_DragDrop_Lease	deferred-4g-2	Windows' pointer, pan, pinch and drag drivers are 4g-2's
+Interaction_Recycle	deferred-4g-2	Windows' pointer, pan, pinch and drag drivers are 4g-2's
+Interaction_Matrix	deferred-4g-2	Windows' pointer, pan, pinch and drag drivers are 4g-2's
+Interaction_DropTarget_Roots	not-applicable	Android's window-root end-of-drag
+Desktop_ContextMenu_Apple [controls]	not-applicable	Apple's context menus
+Desktop_ContextMenu_Apple [direct]	not-applicable	Apple's context menus
+Desktop_DragLift_Apple	not-applicable	the iPhone and iPad (Mac Catalyst has no drag driver
+Desktop_ContextMenu_Android	not-applicable	Android's context menus
+Desktop_MenuBar_Lifecycles	not-applicable	Apple's menu bar
+Desktop_TabOrder_Apple	not-applicable	Mac Catalyst (the iPad
+Desktop_TabOrder_iPad	not-applicable	the iPad
+Desktop_TabOrder_Android	not-applicable	Android's keyboard order
+Interaction_DragDrop_WindowObserver	not-applicable	Apple's window observer only
+Flow_Locale [controls]	not-applicable	W46
+Flow_Locale [direct]	not-applicable	W46
+Gate_CarouselView_ItemsBarrier	deferred-4g-3	deferred to 4g-3
+Gate_CarouselView_RestDetection	deferred-4g-3	deferred to 4g-3
+Gate_CarouselView_ShownGeometry	deferred-4g-3	deferred to 4g-3
+CarouselView_Swipe [controls]	deferred-4g-3	deferred to 4g-3
+CarouselView_LongHold [controls]	deferred-4g-3	deferred to 4g-3
+CarouselView_DeclaredChange [controls]	deferred-4g-3	deferred to 4g-3
+CarouselView_ItemsChange [controls]	deferred-4g-3	deferred to 4g-3
+CarouselView_Accessibility [controls]	deferred-4g-3	deferred to 4g-3
+CarouselView_RefScrollTo [controls]	deferred-4g-3	deferred to 4g-3
+CarouselView_Loop [controls]	deferred-4g-3	deferred to 4g-3
+CarouselView_Fling [controls]	deferred-4g-3	deferred to 4g-3
+CarouselView_Geometry [controls]	deferred-4g-3	deferred to 4g-3
+CarouselView_Swipe [direct]	deferred-4g-3	deferred to 4g-3
+CarouselView_LongHold [direct]	deferred-4g-3	deferred to 4g-3
+CarouselView_DeclaredChange [direct]	deferred-4g-3	deferred to 4g-3
+CarouselView_ItemsChange [direct]	deferred-4g-3	deferred to 4g-3
+CarouselView_Accessibility [direct]	deferred-4g-3	deferred to 4g-3
+CarouselView_RefScrollTo [direct]	deferred-4g-3	deferred to 4g-3
+CarouselView_Loop [direct]	deferred-4g-3	deferred to 4g-3
+CarouselView_Fling [direct]	deferred-4g-3	deferred to 4g-3
+CarouselView_Geometry [direct]	deferred-4g-3	deferred to 4g-3
+SwipeView_Threshold [controls]	not-applicable	MAUI's Windows SwipeView leaves the threshold to WinUI's SwipeControl
+SwipeView_Threshold [direct]	not-applicable	MAUI's Windows SwipeView leaves the threshold to WinUI's SwipeControl
+NavigationStack_TwoStacks_ShareTheWindowsModalStack	deferred-4g-2	deferred to 4g-2: MAUI's Windows modal takes the window's content (W29)
+Animation_ReducedMotion [controls]	not-applicable	MAUI's Windows ticker never sees a motion change made while the app runs
+Animation_ReducedMotion [direct]	not-applicable	MAUI's Windows ticker never sees a motion change made while the app runs
+Theme_SystemAppearance	not-applicable	MAUI's Windows app announces no system theme change made while it runs
+Theme_ForcedTheme	not-applicable	MAUI's Windows app announces no system theme change made while it runs
+SwipeView_ContentItems [controls]	not-applicable	MAUI's Windows SwipeView maps only menu items
+SwipeView_ContentItems [direct]	not-applicable	MAUI's Windows SwipeView maps only menu items
+Gate_RadioButton_NestedWrite_IsDelayed	not-applicable	B112
+Transition_TornDown [controls]	not-applicable	the collection oracle's positive control failed
+Transition_TornDown [direct]	not-applicable	the collection oracle's positive control failed

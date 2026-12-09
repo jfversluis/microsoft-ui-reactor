@@ -72,6 +72,12 @@ internal interface IDialogPlatform
 
     /// <summary>Runs <paramref name="next"/> once the answered dialog has been dismissed, as far as the platform tells.</summary>
     void AfterAnswer(Window window, Action next);
+
+    /// <summary>
+    /// Whether <paramref name="error"/>, from a presentation, means the platform's dialog slot was taken (WinUI's one
+    /// <c>ContentDialog</c> per XAML root, spec 908 WD3): the request is kept and presented later, never failed.
+    /// </summary>
+    bool IsBusy(Exception error);
 }
 
 /// <summary>MAUI's page dialogs, and the platform's view of what is on screen (spec 903 §5.1).</summary>
@@ -86,6 +92,11 @@ internal sealed class MauiDialogPlatform : IDialogPlatform
     // when the next dialog may be shown.
     public Task<object?> Present(Page presenter, DialogContent content)
     {
+#if WINDOWS
+        // Spec 908 WD2: alerts and prompts through MAUI's public Windows dialog types, presented here so the busy
+        // exception WinUI throws synchronously (W16.2) reaches the queue instead of MAUI's async void handler.
+        if (content is AlertContent or PromptContent) return WindowsDialogs.Present(presenter, content);
+#endif
 #if IOS || MACCATALYST
         // The alerts already on screen aren't the queue's: only its own alert holds the next one back.
         // MAUI presents from a turn it posts on the main thread; the queue snapshots the chain in the turn
@@ -131,8 +142,19 @@ internal sealed class MauiDialogPlatform : IDialogPlatform
             return result();
         }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
 
+    public bool IsBusy(Exception error) =>
+#if WINDOWS
+        WindowsDialogs.IsBusy(error);
+#else
+        false;
+#endif
+
     public bool IsDialogShown(Window window)
     {
+#if WINDOWS
+        // Spec 908 WD1: WinUI allows one ContentDialog per XAML root, the queue's own or anyone's.
+        return WindowsDialogs.AnyShown(window);
+#else
 #if IOS || MACCATALYST
         // The queue's own last alert, until UIKit has finished dismissing it (it is in the window's
         // presentation chain until then). An alert the app or the system shows outside the queue never
@@ -140,6 +162,7 @@ internal sealed class MauiDialogPlatform : IDialogPlatform
         if (Tracking.TryGetValue(window, out var tracking)) return tracking.IsOwnShown();
 #endif
         return false;
+#endif
     }
 
 #if IOS || MACCATALYST
@@ -233,7 +256,7 @@ internal sealed class MauiDialogPlatform : IDialogPlatform
         }
     }
 
-    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Window, AlertTracking> Tracking = new();
+    private static readonly global::System.Runtime.CompilerServices.ConditionalWeakTable<Window, AlertTracking> Tracking = new();
 
     private static IEnumerable<UIKit.UIAlertController> AlertsIn(Window window)
     {

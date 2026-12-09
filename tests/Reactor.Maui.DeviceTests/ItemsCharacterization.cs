@@ -69,6 +69,21 @@ public static partial class ItemsPlatform
             if (child.Activated) selected.Add($"0:{recycler.GetChildAdapterPosition(child)}");
         }
         return string.Join(",", selected.Order());
+#elif WINDOWS
+        // MAUI 11's Windows CollectionView is WinUI's ItemsView (MauiItemsView, W23.0); older handlers a ListViewBase.
+        var platform = (view as IView)?.Handler?.PlatformView as Microsoft.UI.Xaml.DependencyObject;
+        if (platform is null) return "<no native view>";
+        var items = platform as Microsoft.UI.Xaml.Controls.ItemsView ?? WinUITree.Walk(platform).OfType<Microsoft.UI.Xaml.Controls.ItemsView>().FirstOrDefault();
+        if (items is not null)
+        {
+            // MAUI's Items2 source is a WinUI ICollectionView, an IList<object> in the projection (W23.1).
+            if (items.ItemsSource is IList<object> source) return string.Join(",", items.SelectedItems.Select(i => $"0:{source.IndexOf(i)}").Order());
+            if (items.ItemsSource is global::System.Collections.IList plain) return string.Join(",", items.SelectedItems.Select(i => $"0:{plain.IndexOf(i)}").Order());
+            return $"<unreadable source {items.ItemsSource?.GetType().Name}>";
+        }
+        var list = platform as Microsoft.UI.Xaml.Controls.ListViewBase ?? WinUITree.Walk(platform).OfType<Microsoft.UI.Xaml.Controls.ListViewBase>().FirstOrDefault();
+        if (list is null) return "<no native view>";
+        return string.Join(",", list.SelectedItems.Select(i => $"0:{list.Items.IndexOf(i)}").Order());
 #else
         return "<unsupported>";
 #endif
@@ -125,12 +140,14 @@ public static partial class Fixtures
 
     private static T Apply<T>(this T value, Action<T> configure) { configure(value); return value; }
 
+    private sealed class NestedWriteLoopException() : Exception("the nested radio-button writes did not settle");
+
     private static string Virtual(MauiCollectionView list) => list.SelectionMode == SelectionMode.Multiple
         ? string.Join("+", list.SelectedItems.Cast<object>())
         : list.SelectedItem?.ToString() ?? "-";
 
     private static async Task<string> SelectionCase(FixtureContext c, string name, SelectionMode mode,
-        Func<MauiCollectionView, ObservableCollection<string>, WriteLog, Task> run, string? expectedEvents = null)
+        Func<MauiCollectionView, ObservableCollection<string>, WriteLog, Task> run, string? expectedEvents = null, string? windowsLate = null)
     {
         var items = new ObservableCollection<string>(["a", "b", "c", "d", "e"]);
         var log = new WriteLog();
@@ -140,6 +157,16 @@ public static partial class Fixtures
         await Task.Yield();
         var row = $"{name}: events [{string.Join("; ", log.Events)}], virtual {Virtual(list)}, native {ItemsPlatform.NativeSelection(list)}";
         Note(row);
+#if WINDOWS
+        // Spec 908 B109/WSel1: on Windows MAUI clears a removed item's selection a turn after the removal. That case is
+        // plain MAUI's ordering (Reactor's declared path is gated by CollectionView_DeclaredSelection_LateEcho_Windows);
+        // its events are asserted exactly, so the late one must be the one expected.
+        if (windowsLate is not null)
+        {
+            Equal(windowsLate, string.Join("; ", log.Events), $"the events on Windows ({name})");
+            return row;
+        }
+#endif
         Check(log.Late == 0, $"a SelectionChanged caused by a write arrived after the write returned: {row}");
         // Positive witness: the writes did raise the events the gate is about, inside the writes.
         if (expectedEvents is not null) Equal(expectedEvents, string.Join("; ", log.Events), $"the events ({name})");
@@ -216,7 +243,7 @@ public static partial class Fixtures
             log.Write(() => list.SelectedItem = "b");
             await c.Settle(200);
             log.Write(() => items.Remove("b"));
-        });
+        }, windowsLate: "in selection b; LATE selection ");
     }
 
     /// <summary>
@@ -338,8 +365,16 @@ public static partial class Fixtures
         await c.Settle(200);
 
         // B's handler unchecks A; A's handler checks C; C's handler unchecks B, whose setter is active.
+        // Spec 908 B112: on Windows the nested writes never settled (the UI thread never returned). Each handler stops the
+        // cascade by throwing once it has run far more often than the sequence needs, so a loop ends the fixture instead
+        // of the process; the throw unwinds through MAUI's setters to the outer write.
+        void Bound()
+        {
+            if (events.Count > 200) throw new NestedWriteLoopException();
+        }
         b.CheckedChanged += (_, e) =>
         {
+            Bound();
             depth++;
             events.Add($"b {e.Value} (depth {depth})");
             if (e.Value) a.IsChecked = false;
@@ -348,6 +383,7 @@ public static partial class Fixtures
         };
         a.CheckedChanged += (_, e) =>
         {
+            Bound();
             depth++;
             events.Add($"a {e.Value} (depth {depth})");
             if (!e.Value) cRadio.IsChecked = true;
@@ -355,6 +391,7 @@ public static partial class Fixtures
         };
         cRadio.CheckedChanged += (_, e) =>
         {
+            Bound();
             depth++;
             events.Add($"c {e.Value} (depth {depth})");
             if (e.Value)
@@ -365,10 +402,25 @@ public static partial class Fixtures
             depth--;
         };
 
-        b.IsChecked = true;
+        var looped = false;
+        try
+        {
+            b.IsChecked = true;
+        }
+        catch (NestedWriteLoopException)
+        {
+            looped = true;
+        }
         events.Add("outer write returned");
         await c.Settle();
-        Note(string.Join(" | ", events));
+        Note(string.Join(" | ", events.Take(40)) + (events.Count > 40 ? $" | … {events.Count} events" : ""));
+        if (looped)
+        {
+            // Plain MAUI's, not Reactor's path (spec 908 WM2'): reported only where it was measured.
+            Check(OperatingSystem.IsWindows(), $"the nested writes settle on this platform: they looped ({events.Count} events)");
+            // Spec 904's gate-4 checks below need the writes to settle, so on Windows they can't run: a skip, inventoried.
+            throw new SkipException($"B112: plain MAUI's Windows radio buttons re-raise the nested writes without end ({events.Count} events; upstream issue pending approval, spec 908 §9.4)");
+        }
         var falseAt = events.IndexOf("b False (depth 1)");
         var returnsAt = events.FindIndex(e => e.StartsWith("b True handler returns", StringComparison.Ordinal));
         var outerAt = events.IndexOf("outer write returned");

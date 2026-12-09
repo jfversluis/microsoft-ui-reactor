@@ -63,7 +63,7 @@ public sealed class ListDemo : Component
 
     public override Element Render()
     {
-        var (contacts, update) = UseReducer<IReadOnlyList<Contact>>([.. Page(1, 40)]);
+        var (contacts, update) = UseReducer<IReadOnlyList<Contact>>((Contact[])[.. Page(1, 40)]);
         var (selected, setSelected) = UseState<string?>(null);
 
         var list = CollectionView(contacts, c => c.Id.ToString(), contact =>
@@ -76,13 +76,13 @@ public sealed class ListDemo : Component
             SelectedKey = selected,
             OnSelectionChanged = keys => setSelected(keys.Count > 0 ? keys[0] : null),
             RemainingItemsThreshold = 5,
-            OnRemainingItemsThresholdReached = () => update(list => list.Count >= 200 ? list : [.. list, .. Page(list.Count + 1, 20)]),
+            OnRemainingItemsThresholdReached = () => update(list => list.Count >= 200 ? list : (Contact[])[.. list, .. Page(list.Count + 1, 20)]),
         };
 
         return Grid("auto,auto,*", "*",
             Label(selected is null ? "Nothing selected" : $"Selected contact {selected}").AutomationId("SelectedLabel").Margin(0, 0, 0, 8),
             HStack(8,
-                Button("Shuffle", () => update(list => [.. list.OrderBy(_ => Random.Shared.Next())])).AutomationId("ShuffleButton"),
+                Button("Shuffle", () => update(list => (Contact[])[.. list.OrderBy(_ => Random.Shared.Next())])).AutomationId("ShuffleButton"),
                 Button("Clear selection", () => setSelected(null)).AutomationId("ClearSelectionButton"),
                 Label($"{contacts.Count} loaded").VerticalOptions(LayoutOptions.Center).AutomationId("LoadedLabel")).Grid(1, 0),
             list.Grid(2, 0));

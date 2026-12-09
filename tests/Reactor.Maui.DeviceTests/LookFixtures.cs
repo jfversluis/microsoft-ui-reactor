@@ -24,6 +24,7 @@ public static partial class Fixtures
         .. Renderers.Select(r => new Fixture($"Theme_LiteralWins [{r.Name}]", c => ThemeLiteralWins(c, r.Create()), 60)),
         new("Theme_Divergence", ThemeDivergenceFixture, 60),
         new("Theme_Eligibility [direct]", ThemeEligibility, 60),
+        .. Renderers.Select(r => new Fixture($"Theme_SwitchBeforeAttach [{r.Name}]", c => ThemeSwitchBeforeAttach(c, r.Create()), 60)),
         new("Styles_Parity", StylesParity, 60),
         new("Styles_Scopes", StylesScopes, 60),
         .. Renderers.Select(r => new Fixture($"Spacing_Presence [{r.Name}]", c => SpacingPresence(c, r.Create()), 60)),
@@ -278,11 +279,69 @@ public static partial class Fixtures
             await c.Settle(400);
             Application.Current!.UserAppTheme = AppTheme.Light;
             await c.Settle(400);
+            try
+            {
+                await c.WaitFor(() => c.TryFind<IView>(v => v.AutomationId == "elig-themed") is not null, "'elig-themed' on screen after the switches", 3000);
+            }
+            catch (CheckFailedException)
+            {
+                static string Dump(IVisualTreeElement e, int depth) => depth > 6 ? "…" :
+                    $"{e.GetType().Name}{(e is IView { AutomationId: { Length: > 0 } id } ? ":" + id : "")}" +
+                    (e.GetVisualChildren().Count == 0 ? "" : "(" + string.Join(", ", e.GetVisualChildren().Select(ch => Dump(ch, depth + 1))) + ")");
+                Note($"after the switches: the mounted view {themed.GetType().Name} (handler {themed.Handler is not null}, parent {(themed as Microsoft.Maui.Controls.Element)?.Parent?.GetType().Name ?? "none"}, id '{themed.AutomationId}'); " +
+                    $"window page {c.Window.Page?.GetType().Name}: {(c.Window.Page is IVisualTreeElement page ? Dump(page, 0) : "-")}; errors [{string.Join(" | ", c.UnhandledErrors.Select(e => e.ToString().Replace("\r", "").Replace("\n", " ⏎ ")))}]");
+                throw;
+            }
             Check(ReferenceEquals(themed, c.ById<IView>("elig-themed")), "identity across switches");
             c.Render(Tree(ElementStyles.Empty.Add(Button("").Background(gradient))));
             await c.Settle(300);
+            await c.WaitFor(() => c.TryFind<IView>(v => v.AutomationId == "elig-late") is not null, "'elig-late' on screen after the late style", 3000);
             var replaced = c.ById<IView>("elig-late");
             Check(replaced is MauiButton && !ReferenceEquals(replaced, late), "a late style needing Controls replaced the button");
+        }
+        finally
+        {
+            await Restore(c, original);
+        }
+    }
+
+    /// <summary>
+    /// Spec 908 WTh1 (W45): the theme switched in the turn a tree mounts for a page the window hasn't shown yet. A themed
+    /// background that needs MAUI's wrapper is applied (on Windows once the native loads: MAUI's wrapper setup throws for a
+    /// native in a panel outside the live tree), with no error and the view kept.
+    /// </summary>
+    private static async Task ThemeSwitchBeforeAttach(FixtureContext c, ElementHandlerRegistry registry)
+    {
+        var original = await StartLight(c);
+        try
+        {
+            // A page other than the fixtures' own, so the tree mounts for a page the window shows only at its next layout.
+            c.Pages.Set(new ContentPage { Content = new MauiLabel { Text = "elsewhere" } });
+            await c.Settle(300);
+            c.UnhandledErrors.Clear();
+            var gradient = new LinearGradientBrush([new GradientStop(Colors.Red, 0), new GradientStop(Colors.Blue, 1)]);
+            c.Show(VStack(4, Label("themed").Background(AppThemeValue.Of<Brush>(null!, gradient)).AutomationId("attach-themed"), Label("plain")), registry);
+            var mounted = c.TryFind<IView>(v => v.AutomationId == "attach-themed");
+            Check(mounted is not null, "the themed label mounted in the show's turn");
+#if WINDOWS
+            var outer = mounted!.Handler is IViewHandler h ? (h.ContainerView ?? h.PlatformView) as Microsoft.UI.Xaml.FrameworkElement : null;
+            var detached = outer is { IsLoaded: false };
+#endif
+            Application.Current!.UserAppTheme = AppTheme.Dark;
+#if WINDOWS
+            // The premise (positive control): the native isn't live yet, so the patch waits for it; without it the fixture
+            // would prove nothing (PR #29 M6).
+            Check(detached, "the themed label's native is outside the live tree at the switch (the premise)");
+            Check(c.RootForTests!.ThemeWaitingForLoad > 0, "the detached native's patch waits for its load");
+#endif
+            await c.Settle(600);
+            Equal(0, c.UnhandledErrors.Count, $"errors: {string.Join(" | ", c.UnhandledErrors.Select(e => e.GetType().Name + " " + e.Message))}");
+            var themed = await Loaded<IView>(c, "attach-themed");
+            Check(ReferenceEquals(themed, mounted), "the view is the one mounted (kept)");
+            Check((themed as VisualElement)?.Background is LinearGradientBrush, $"the Dark background applied: {(themed as VisualElement)?.Background?.GetType().Name ?? "none"}");
+#if WINDOWS
+            Equal(0, c.RootForTests!.ThemeWaitingForLoad, "no patch still waiting");
+#endif
         }
         finally
         {
@@ -759,6 +818,16 @@ public static partial class Fixtures
             if (rig.Clicks[0] > before[0]) got.Add("back");
             if (rig.Clicks[2] > before[2]) got.Add("E");
             return got.Count == 0 ? "none" : string.Join("+", got);
+#elif WINDOWS
+            // A real click (SendInput) at the target's center; which buttons it reached, as on Android.
+            var before = rig.Clicks.ToArray();
+            await WinInput.Click((Microsoft.UI.Xaml.FrameworkElement)target.Handler!.PlatformView!);
+            await c.Settle(350);
+            var got = new List<string>();
+            if (rig.Clicks[1] > before[1]) got.Add("B");
+            if (rig.Clicks[0] > before[0]) got.Add("back");
+            if (rig.Clicks[2] > before[2]) got.Add("E");
+            return got.Count == 0 ? "none" : string.Join("+", got);
 #else
             await Task.CompletedTask;
             return "n/a";
@@ -992,6 +1061,10 @@ public static partial class Fixtures
     /// font warning: the captured count equals plain MAUI's for the same families (whose capture is checked by a line
     /// logged through the app's logger factory).
     /// </summary>
+    // The larger width difference between a view and a default-face one over two samples.
+    private static double FaceDifference(IView view, IView reference) =>
+        new[] { "WWWW iiii", "Registered alias" }.Max(sample => Math.Abs(LookPlatform.TextWidth(view, sample) - LookPlatform.TextWidth(reference, sample)));
+
     private static async Task FontsEvidence(FixtureContext c, ElementHandlerRegistry registry)
     {
         string[] families = ["OpenSansRegular", "OpenSans-Regular.ttf", "sans-serif", "sans-serif-medium", "NoSuchFont4d"];
@@ -1002,7 +1075,7 @@ public static partial class Fixtures
         var decisions = new List<string>();
         FontEvidence.DecidedForTests = (family, resolved) => decisions.Add($"{family}→{resolved ?? "null"}");
         var deferredBefore = FontEvidence.DeferredForTests;
-        static int FontWarnings() => CapturedLogs.Lines.Count(l => l.Contains("font", StringComparison.OrdinalIgnoreCase) && !l.Contains("ReactorLook", StringComparison.Ordinal));
+        static List<string> FontWarningLines() => [.. CapturedLogs.Lines.Where(l => l.Contains("font", StringComparison.OrdinalIgnoreCase) && !l.Contains("ReactorLook", StringComparison.Ordinal))];
         try
         {
             CapturedLogs.Clear();
@@ -1013,11 +1086,18 @@ public static partial class Fixtures
             // missing family is spelled apart from Reactor's.
             var plain = new MauiStack { Spacing = 4 };
             foreach (var family in families) plain.Add(new MauiLabel { Text = family, FontFamily = family == "NoSuchFont4d" ? "NoSuchFont4dPlain" : family });
+            // The face's positive control: plain MAUI's alias and default labels, measured as they render.
+            var plainAlias = new MauiLabel { Text = "Registered alias", FontFamily = "OpenSansRegular" };
+            var plainDefaultFace = new MauiLabel { Text = "Registered alias" };
+            plain.Add(plainAlias);
+            plain.Add(plainDefaultFace);
             CapturedLogs.Clear();
             c.ShowNative(plain);
             await NativeLoaded(c, (View)plain[^1]);
             await c.Settle(300);
-            var plainWarnings = FontWarnings();
+            var plainLines = FontWarningLines();
+            var plainWarnings = plainLines.Count;
+            Note($"plain MAUI: the alias {LookPlatform.Font(plainAlias)} measures {FaceDifference(plainAlias, plainDefaultFace)} from the default face");
             c.Unmount();
             await c.Settle(200);
 
@@ -1031,18 +1111,42 @@ public static partial class Fixtures
             var alias = c.ById<IView>("font-0");
             var fileName = c.ById<IView>("font-1");
             var plainDefault = c.ById<IView>("font-default");
-            var reactorWarnings = FontWarnings();
+            var reactorLines = FontWarningLines();
+            var reactorWarnings = reactorLines.Count;
             var missing = c.ById<IView>($"font-{families.Length - 1}");
             Note($"decisions [{string.Join(", ", decisions)}], deferred {FontEvidence.DeferredForTests - deferredBefore}");
             Note($"the missing family's view: {missing.GetType().Name}, platform {missing.Handler?.PlatformView?.GetType().Name}, font {LookPlatform.Font(missing)}");
             Note($"alias {LookPlatform.Font(alias)} ({LookPlatform.TextWidth(alias, "Registered alias"):0.0}), file name {LookPlatform.Font(fileName)}, default {LookPlatform.Font(plainDefault)} ({LookPlatform.TextWidth(plainDefault, "Registered alias"):0.0}); reports [{string.Join(" | ", reports)}]; MAUI font warnings: plain {plainWarnings}, Reactor {reactorWarnings}");
             // The face, by name (Open Sans and the system face measure almost alike on some strings: 102.3 vs 102.2 on iOS).
             Check(LookPlatform.Font(alias) != LookPlatform.Font(plainDefault), "the registered alias renders its face");
-            Check(Math.Abs(LookPlatform.TextWidth(alias, "WWWW iiii") - LookPlatform.TextWidth(plainDefault, "WWWW iiii")) > 0.5, "and measures as its face");
+            var difference = FaceDifference(alias, plainDefault);
+            Note($"the alias measures {difference} from the default face");
+            // Two samples: a face can measure almost like the system's on one string (Open Sans and Apple's system face on
+            // "Registered alias", 102.3 vs 102.2 on iOS; Open Sans and Segoe UI Variable on "WWWW iiii" on Windows).
+            Check(difference > 0.5, "and measures as its face");
             Equal(LookPlatform.Font(alias), LookPlatform.Font(fileName), "the file name renders the alias's face");
             Check(!reports.Any(r => r.Contains("sans-serif", StringComparison.Ordinal)), "the system aliases, weight-suffixed included, aren't reported");
             Check(!reports.Any(r => r.Contains("OpenSans", StringComparison.Ordinal)), "registered spellings aren't reported");
-            Equal(plainWarnings, reactorWarnings, "Reactor adds no MAUI font warning");
+            if (OperatingSystem.IsWindows())
+            {
+                // Windows' MAUI warns for names the plain run already warned for (sans-serif and the rest), so the counts
+                // differ by MAUI's cache, not Reactor: each of Reactor's warnings must be one plain MAUI gave for the same
+                // name, as a multiset (a warning given twice needs two), with the missing family spelled apart for plain
+                // MAUI (PR #29 L14).
+                var plainLeft = plainLines.Select(l => l.Replace("NoSuchFont4dPlain", "NoSuchFont4d", StringComparison.Ordinal))
+                    .GroupBy(l => l).ToDictionary(g => g.Key, g => g.Count());
+                var added = new List<string>();
+                foreach (var line in reactorLines)
+                {
+                    if (plainLeft.TryGetValue(line, out var left) && left > 0) plainLeft[line] = left - 1;
+                    else added.Add(line);
+                }
+                Check(added.Count == 0, $"Reactor adds no MAUI font warning: [{string.Join(" | ", added)}] (plain {plainWarnings}, Reactor {reactorWarnings})");
+            }
+            else
+            {
+                Equal(plainWarnings, reactorWarnings, "Reactor adds no MAUI font warning");
+            }
 #if IOS || MACCATALYST
             Equal(1, reports.Count(r => r.Contains("NoSuchFont4d")), "a missing family: a definite report");
 #elif ANDROID

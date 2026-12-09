@@ -12,6 +12,20 @@ public static partial class ItemsPlatform
 
     private static Android.Views.View? ItemView(IView list, int position) =>
         Recycler(list)?.FindViewHolderForAdapterPosition(position)?.ItemView;
+#elif WINDOWS
+    private static Microsoft.UI.Xaml.Controls.ItemsView? WinItems(IView list) => list.Handler?.PlatformView switch
+    {
+        Microsoft.UI.Xaml.Controls.ItemsView items => items,
+        Microsoft.UI.Xaml.DependencyObject root => WinUITree.Walk(root).OfType<Microsoft.UI.Xaml.Controls.ItemsView>().FirstOrDefault(),
+        _ => null,
+    };
+
+    /// <summary>The realized container of the item at <paramref name="index"/> (MAUI 11's Windows list: an ItemsView's repeater).</summary>
+    private static Microsoft.UI.Xaml.Controls.ItemContainer? WinContainer(IView list, int index) =>
+        WinItems(list) is { } items && WinUITree.Walk(items).OfType<Microsoft.UI.Xaml.Controls.ItemsRepeater>().FirstOrDefault() is { } repeater
+            ? repeater.TryGetElement(index) as Microsoft.UI.Xaml.Controls.ItemContainer
+                ?? (repeater.TryGetElement(index) is Microsoft.UI.Xaml.DependencyObject e ? WinUITree.Walk(e).OfType<Microsoft.UI.Xaml.Controls.ItemContainer>().FirstOrDefault() : null)
+            : null;
 #endif
 
     /// <summary>
@@ -28,6 +42,11 @@ public static partial class ItemsPlatform
         return true;
 #elif ANDROID
         return ItemView(list, index)?.PerformClick() ?? false;
+#elif WINDOWS
+        // The native list's own selection, the path a click on the item takes into MAUI, once the item is realized.
+        if (WinContainer(list, index) is null || WinItems(list) is not { } items) return false;
+        items.Select(index);
+        return true;
 #else
         return false;
 #endif
@@ -43,6 +62,11 @@ public static partial class ItemsPlatform
         return native.Frame.Height > 0;
 #elif ANDROID
         return view.Handler?.PlatformView is Android.Views.View { IsShown: true, IsAttachedToWindow: true, Height: > 0 };
+#elif WINDOWS
+        if (view.Handler?.PlatformView is not Microsoft.UI.Xaml.FrameworkElement { IsLoaded: true, XamlRoot: not null, ActualHeight: > 0 } native) return false;
+        for (Microsoft.UI.Xaml.DependencyObject? v = native; v is not null; v = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(v))
+            if (v is Microsoft.UI.Xaml.UIElement { Visibility: Microsoft.UI.Xaml.Visibility.Collapsed } or Microsoft.UI.Xaml.UIElement { Opacity: 0 }) return false;
+        return true;
 #else
         return false;
 #endif
@@ -60,6 +84,28 @@ public static partial class ItemsPlatform
 #elif ANDROID
         if (ItemView(list, index) is not { } view) return "no cell";
         return view.Background is null ? "none" : "shown";
+#elif WINDOWS
+        // WinUI's ItemContainer draws its selection with a template part; "shown" when it is selected and that part is drawn.
+        if (WinContainer(list, index) is not { } container) return "no cell";
+        if (!container.IsSelected) return "none";
+        // MAUI's Windows list suppresses the selection visuals by making the container's selected brushes transparent
+        // (CollectionViewHandler2.Windows UpdateVisualStates), not by hiding the parts: the selection parts and the common
+        // visual (which fills a selected container's background) are drawn when they show and a brush has any opacity.
+        var parts = WinUITree.Walk(container).OfType<Microsoft.UI.Xaml.FrameworkElement>()
+            .Where(e => e.Name.Contains("Selection", StringComparison.OrdinalIgnoreCase) || e.Name == "PART_CommonVisual").ToList();
+        if (parts.Count == 0) return "unknown (no selection part)";
+        static bool Opaque(Microsoft.UI.Xaml.Media.Brush? brush) => brush is Microsoft.UI.Xaml.Media.SolidColorBrush { Color.A: > 0 } solid && solid.Opacity > 0
+            || brush is not null and not Microsoft.UI.Xaml.Media.SolidColorBrush;
+        static IEnumerable<Microsoft.UI.Xaml.Media.Brush?> Brushes(Microsoft.UI.Xaml.FrameworkElement e) => e switch
+        {
+            Microsoft.UI.Xaml.Controls.Border b => [b.Background, b.BorderBrush],
+            Microsoft.UI.Xaml.Shapes.Shape shape => [shape.Fill, shape.Stroke],
+            Microsoft.UI.Xaml.Controls.Panel panel => [panel.Background],
+            Microsoft.UI.Xaml.Controls.Control control => [control.Background, control.BorderBrush],
+            _ => [],
+        };
+        return parts.Any(e => e.Visibility == Microsoft.UI.Xaml.Visibility.Visible && e.Opacity > 0 && e.ActualWidth > 0 && Brushes(e).Any(Opaque))
+            ? "shown" : "none";
 #else
         return "unsupported";
 #endif
@@ -81,6 +127,10 @@ public static partial class ItemsPlatform
         view.GetLocationInWindow(a);
         parent.GetLocationInWindow(b);
         return (a[0] - b[0]) / Density(view);
+#elif WINDOWS
+        return content is Microsoft.UI.Xaml.UIElement view && swipe.Handler?.PlatformView is Microsoft.UI.Xaml.UIElement parent
+            ? view.TransformToVisual(parent).TransformPoint(default).X
+            : double.NaN;
 #else
         return double.NaN;
 #endif
@@ -127,6 +177,12 @@ public static partial class ItemsPlatform
             Send(Android.Views.MotionEventActions.Move, x + (float)(dx * density) * i / steps);
         }
         Send(Android.Views.MotionEventActions.Up, x + (float)(dx * density));
+#elif WINDOWS
+        // WinUI's SwipeControl swipes for touch only: an injected touch drag across its middle.
+        var element = (Microsoft.UI.Xaml.FrameworkElement)native;
+        var y = element.ActualHeight / 2;
+        var x = element.ActualWidth / 2;
+        await WinTouch.Drag(element, [new Point(x, y)], [new Point(x + dx, y)]);
 #else
         await Task.CompletedTask;
 #endif
@@ -139,6 +195,13 @@ public static partial class ItemsPlatform
         if (radio.Handler?.PlatformView is Android.Widget.CompoundButton native)
         {
             native.PerformClick();
+            return;
+        }
+#elif WINDOWS
+        // WinUI's radio button checks itself on a click: its automation peer's selection, as a click runs it.
+        if (radio.Handler?.PlatformView is Microsoft.UI.Xaml.Controls.RadioButton native)
+        {
+            new Microsoft.UI.Xaml.Automation.Peers.RadioButtonAutomationPeer(native).Select();
             return;
         }
 #endif
@@ -161,6 +224,12 @@ public static partial class ItemsPlatform
         var result = $"label={info.ContentDescription ?? info.Text ?? "-"}; class={info.ClassName}; checkable={info.Checkable}; checked={info.Checked}";
 #pragma warning restore CA1422
         return result;
+#elif WINDOWS
+        if (view.Handler?.PlatformView is not Microsoft.UI.Xaml.UIElement native) return "<no view>";
+        var peer = Microsoft.UI.Xaml.Automation.Peers.FrameworkElementAutomationPeer.CreatePeerForElement(native);
+        if (peer is null) return "<no peer>";
+        var selection = peer.GetPattern(Microsoft.UI.Xaml.Automation.Peers.PatternInterface.SelectionItem) as Microsoft.UI.Xaml.Automation.Provider.ISelectionItemProvider;
+        return $"label={(peer.GetName() is { Length: > 0 } name ? name : "-")}; role={peer.GetAutomationControlType()}; checked={(selection is null ? "-" : selection.IsSelected.ToString())}";
 #else
         return "unsupported";
 #endif
@@ -210,6 +279,26 @@ public static partial class ItemsPlatform
             at = next;
         }
         return string.Join(" | ", runs);
+#elif WINDOWS
+        if (label.Handler?.PlatformView is not Microsoft.UI.Xaml.Controls.TextBlock native || native.Inlines.Count == 0) return "<none>";
+        var runs = new List<string>();
+        void Add(Microsoft.UI.Xaml.Documents.Inline inline, bool underline)
+        {
+            switch (inline)
+            {
+                case Microsoft.UI.Xaml.Documents.Run run:
+                    var brush = run.Foreground as Microsoft.UI.Xaml.Media.SolidColorBrush;
+                    var hex = brush is null ? "-" : $"{brush.Color.R:X2}{brush.Color.G:X2}{brush.Color.B:X2}";
+                    var lined = underline || (run.TextDecorations & global::Windows.UI.Text.TextDecorations.Underline) != 0;
+                    runs.Add($"'{run.Text}' size={run.FontSize:0} color={hex}{(lined ? " underline" : "")}");
+                    break;
+                case Microsoft.UI.Xaml.Documents.Span span:
+                    foreach (var child in span.Inlines) Add(child, underline || span is Microsoft.UI.Xaml.Documents.Underline);
+                    break;
+            }
+        }
+        foreach (var inline in native.Inlines) Add(inline, false);
+        return string.Join(" | ", runs);
 #else
         return "unsupported";
 #endif
@@ -257,6 +346,9 @@ public static partial class ItemsPlatform
         await Task.Delay(30);
         using (var e = Android.Views.MotionEvent.Obtain(down, Android.OS.SystemClock.UptimeMillis(), Android.Views.MotionEventActions.Up, x, y, 0)!)
             root.DispatchTouchEvent(e);
+#elif WINDOWS
+        // A real click at the point (spec 908 WI1); MAUI's Windows label hit-tests its spans from the pointer.
+        await WinInput.Click((Microsoft.UI.Xaml.FrameworkElement)label.Handler!.PlatformView!, point);
 #else
         // MAUI's own tap dispatch, over every recognizer its gesture manager installed on the label (the
         // label's own and the spans' child recognizers), as a UITapGestureRecognizer firing at the point

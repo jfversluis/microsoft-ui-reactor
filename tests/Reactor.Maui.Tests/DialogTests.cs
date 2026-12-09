@@ -45,6 +45,22 @@ internal sealed class FakeDialogPlatform : IDialogPlatform
 
     public bool IsDialogShown(Window window) => NativeShown;
 
+    /// <summary>Spec 908 WD3: WinUI's busy failure (another ContentDialog has the slot).</summary>
+    public sealed class BusyException() : Exception("busy");
+
+    /// <summary>Runs inside the next busy check (a window destroyed while the queue handles the failure).</summary>
+    public Action? DuringBusyCheck { get; set; }
+
+    public bool IsBusy(Exception error)
+    {
+        if (DuringBusyCheck is { } during)
+        {
+            DuringBusyCheck = null;
+            during();
+        }
+        return error is BusyException;
+    }
+
     private Action? _resume;
 
     public bool WaitForNavigation(Window window, Action resume)
@@ -300,6 +316,75 @@ public class DialogTests
         Assert.Equal("next", h.Platform.Titles);
         h.Platform.Answer(true);
         Assert.True(await Soon(next));
+    }
+
+    [Fact]
+    public async Task WD3_ABusyPresentation_IsHeldAcrossChecks_ThenShownOnce_WhenTheForeignDialogCloses()
+    {
+        var h = new Harness();
+        var dialogs = h.Dialogs();
+        var checks = 0;
+        Action<Window> count = _ => checks++;
+        DialogQueue.Checked += count;
+        try
+        {
+            // A foreign ShowAsync in the same turn: no check sees it, the presentation throws busy (W16.2), and the
+            // foreign dialog is on screen from the next frame (W16.3).
+            h.Platform.OnPresent = () => h.Platform.NativeShown = true;
+            h.Platform.Throw = new FakeDialogPlatform.BusyException();
+            var answer = dialogs.Alert("held", null, "Yes", "No");
+            Assert.Empty(h.Platform.Presented);
+            var before = checks;
+            for (var i = 0; i < 5; i++) h.Platform.RunFrame();
+            Assert.Equal(5, checks - before); // every scheduled check ran, and each saw the foreign dialog
+            Assert.Empty(h.Platform.Presented); // the fake asserts nothing is presented over a shown dialog
+            Assert.False(answer.IsCompleted);
+
+            h.Platform.Dismiss(); // the foreign dialog closes
+            Assert.Equal("held", h.Platform.Titles); // shown once
+            h.Platform.Answer(true);
+            Assert.True(await Soon(answer));
+        }
+        finally
+        {
+            DialogQueue.Checked -= count;
+        }
+    }
+
+    [Fact]
+    public async Task WD3_ABusyPresentation_OnAQueueThatTurnedTerminal_IsSettledWithTheCancelAnswer()
+    {
+        // PR #29 L2: the requeue found the queue terminal (the window destroyed while the failure was handled) and
+        // dropped the request: its task never completed.
+        var h = new Harness();
+        var dialogs = h.Dialogs();
+        h.Platform.Throw = new FakeDialogPlatform.BusyException();
+        h.Platform.DuringBusyCheck = () => Destroy(h.Window);
+        var answer = dialogs.Alert("held", null, "Yes", "No");
+        Assert.False(await Soon(answer));
+        Assert.Empty(h.Platform.Presented);
+    }
+
+    [Fact]
+    public async Task WD3_ABusyFailureOfTheOperation_IsHeldToo_AndAnotherFailureStillFails()
+    {
+        var h = new Harness();
+        var dialogs = h.Dialogs();
+        var answer = dialogs.Alert("held", null, "Yes", "No");
+        h.Platform.FailAnswer(new FakeDialogPlatform.BusyException());
+        h.Platform.NativeShown = true; // the foreign dialog that took the slot
+        h.Platform.RunFrame();
+        Assert.False(answer.IsCompleted);
+        Assert.Single(h.Platform.Presented);
+        h.Platform.Dismiss();
+        Assert.Equal("held,held", h.Platform.Titles); // presented again once the slot is free
+        h.Platform.Answer(false);
+        Assert.False(await Soon(answer));
+
+        // Positive control: any other failure settles with the cancel answer, as before.
+        h.Platform.Dismiss();
+        h.Platform.Throw = new InvalidOperationException("no alerts here");
+        Assert.False(await Soon(dialogs.Alert("fails", null, "Yes", "No")));
     }
 
     [Fact]

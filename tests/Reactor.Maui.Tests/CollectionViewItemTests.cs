@@ -994,3 +994,16 @@ public class TemplateErrorTests
         Assert.IsNotType<CollectionView>(host.RootView, exactMatch: false);
     }
 }
+
+public class ItemBoxTests
+{
+    [Fact]
+    public void AnItemBox_ReadsAsItsItem()
+    {
+        // Spec 908 WIB1: WinUI names a list's item container after the data item's text (MAUI's ElementWrapper), so the
+        // box reads as the item it carries, not a record printout; and as nothing for a null item.
+        Assert.Equal("alpha", new ItemBox("k", "alpha").ToString());
+        Assert.Equal("42", new ItemBox("k", 42).ToString());
+        Assert.Equal("", new ItemBox("k", null).ToString());
+    }
+}

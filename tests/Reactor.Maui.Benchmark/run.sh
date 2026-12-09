@@ -8,7 +8,7 @@
 # REACTOR_BENCH_MODE=anchor compares rows as components with and without a pass-through anchor
 # per component (spec 901 §5) instead of the two renderers; output then goes to <platform>-anchor.*.
 #
-# REACTOR_BENCH_WARMUP, _MEASURED, _SHORT_REPEAT, _PREFIX, _INJECT_NS and _INJECT_BYTES reach the app (see BenchmarkPage).
+# REACTOR_BENCH_WARMUP, _MEASURED, _SHORT_REPEAT, _PREFIX, _INJECT_NS, _INJECT_BYTES and _LOOK_LEGS reach the app (see BenchmarkPage).
 # REACTOR_BENCH_APP_ID builds and runs under another application id, so two builds (a baseline and a candidate)
 # can be installed side by side; REACTOR_BENCH_NO_BUILD=1 launches the installed app without building or
 # installing (paired.py alternates them); REACTOR_BENCH_NAME overrides the output name.
@@ -17,7 +17,7 @@
 # ({"kind":"ENV"|"RESULT", ...}). Fails if the run reports an error or does not finish.
 set -euo pipefail
 
-platform="${1:?usage: run.sh maccatalyst|ios|android [device]}"
+platform="${1:?usage: run.sh maccatalyst|ios|android|windows [device]}"
 device="${2:-}"
 here="$(cd "$(dirname "$0")" && pwd)"
 root="$(cd "$here/../.." && pwd)"
@@ -40,7 +40,7 @@ case "$platform" in
     # The universal bundle; the per-architecture one in a RID folder is not validly signed.
     app="$(ls -d "$here"/bin/Release/net11.0-maccatalyst/*.app | head -1)"
     with_timeout open -W -n "$app" --stderr "$log" --env "REACTOR_BENCH_MODE=${REACTOR_BENCH_MODE:-}" \
-      --env "REACTOR_BENCH_WARMUP=${REACTOR_BENCH_WARMUP:-}" --env "REACTOR_BENCH_MEASURED=${REACTOR_BENCH_MEASURED:-}" --env "REACTOR_BENCH_INJECT_NS=${REACTOR_BENCH_INJECT_NS:-}" --env "REACTOR_BENCH_INJECT_BYTES=${REACTOR_BENCH_INJECT_BYTES:-}" --env "REACTOR_BENCH_PREFIX=${REACTOR_BENCH_PREFIX:-}" --env "REACTOR_BENCH_SHORT_REPEAT=${REACTOR_BENCH_SHORT_REPEAT:-}" &
+      --env "REACTOR_BENCH_WARMUP=${REACTOR_BENCH_WARMUP:-}" --env "REACTOR_BENCH_MEASURED=${REACTOR_BENCH_MEASURED:-}" --env "REACTOR_BENCH_INJECT_NS=${REACTOR_BENCH_INJECT_NS:-}" --env "REACTOR_BENCH_INJECT_BYTES=${REACTOR_BENCH_INJECT_BYTES:-}" --env "REACTOR_BENCH_PREFIX=${REACTOR_BENCH_PREFIX:-}" --env "REACTOR_BENCH_SHORT_REPEAT=${REACTOR_BENCH_SHORT_REPEAT:-}" --env "REACTOR_BENCH_LOOK_LEGS=${REACTOR_BENCH_LOOK_LEGS:-}" &
     opener=$!
     until grep -qE "REACTOR_BENCH_(DONE|ERROR)" "$log" 2>/dev/null; do
       kill -0 "$opener" 2>/dev/null || break
@@ -63,7 +63,7 @@ case "$platform" in
     fi
     SIMCTL_CHILD_REACTOR_BENCH_MODE="${REACTOR_BENCH_MODE:-}" SIMCTL_CHILD_REACTOR_BENCH_WARMUP="${REACTOR_BENCH_WARMUP:-}" \
       SIMCTL_CHILD_REACTOR_BENCH_MEASURED="${REACTOR_BENCH_MEASURED:-}" SIMCTL_CHILD_REACTOR_BENCH_INJECT_NS="${REACTOR_BENCH_INJECT_NS:-}" \
-      SIMCTL_CHILD_REACTOR_BENCH_INJECT_BYTES="${REACTOR_BENCH_INJECT_BYTES:-}" SIMCTL_CHILD_REACTOR_BENCH_PREFIX="${REACTOR_BENCH_PREFIX:-}" SIMCTL_CHILD_REACTOR_BENCH_SHORT_REPEAT="${REACTOR_BENCH_SHORT_REPEAT:-}" xcrun simctl launch --console-pty --terminate-running-process "$device" "$app_id" > "$log" 2>&1 &
+      SIMCTL_CHILD_REACTOR_BENCH_INJECT_BYTES="${REACTOR_BENCH_INJECT_BYTES:-}" SIMCTL_CHILD_REACTOR_BENCH_PREFIX="${REACTOR_BENCH_PREFIX:-}" SIMCTL_CHILD_REACTOR_BENCH_SHORT_REPEAT="${REACTOR_BENCH_SHORT_REPEAT:-}" SIMCTL_CHILD_REACTOR_BENCH_LOOK_LEGS="${REACTOR_BENCH_LOOK_LEGS:-}" xcrun simctl launch --console-pty --terminate-running-process "$device" "$app_id" > "$log" 2>&1 &
     launcher=$!
     deadline=$((SECONDS + timeout_seconds))
     until grep -qE "REACTOR_BENCH_(DONE|ERROR)" "$log" 2>/dev/null || (( SECONDS > deadline )); do sleep 5; done
@@ -92,11 +92,31 @@ case "$platform" in
       ${REACTOR_BENCH_INJECT_NS:+-e REACTOR_BENCH_INJECT_NS "$REACTOR_BENCH_INJECT_NS"} \
       ${REACTOR_BENCH_INJECT_BYTES:+-e REACTOR_BENCH_INJECT_BYTES "$REACTOR_BENCH_INJECT_BYTES"} \
       ${REACTOR_BENCH_PREFIX:+-e REACTOR_BENCH_PREFIX "$REACTOR_BENCH_PREFIX"} \
+      ${REACTOR_BENCH_LOOK_LEGS:+-e REACTOR_BENCH_LOOK_LEGS "$REACTOR_BENCH_LOOK_LEGS"} \
       ${REACTOR_BENCH_SHORT_REPEAT:+-e REACTOR_BENCH_SHORT_REPEAT "$REACTOR_BENCH_SHORT_REPEAT"} > /dev/null
     deadline=$((SECONDS + timeout_seconds))
     until "${adb_cmd[@]}" logcat -d -s DOTNET:I | grep -qE "REACTOR_BENCH_(DONE|ERROR)" || (( SECONDS > deadline )); do sleep 10; done
     "${adb_cmd[@]}" logcat -d -s DOTNET:I > "$log"
     "${adb_cmd[@]}" shell am force-stop "$app_id"
+    ;;
+  windows)
+    # Spec 908 §7.3: the unpackaged Release app on the runner's desktop (Git Bash). Each worktree has its own build, so
+    # the application id isn't needed to keep a baseline and a candidate apart. (ls fails for the patterns that don't
+    # match; under pipefail that ended the script silently, hence `|| true`.)
+    tfm=net11.0-windows10.0.19041.0
+    [[ -n "$no_build" ]] || dotnet build "$project" -f "$tfm" -c Release -p:Platform=x64
+    exe="$(ls "$here"/bin/x64/Release/"$tfm"/*/Reactor.Maui.Benchmark.exe "$here"/bin/x64/Release/"$tfm"/Reactor.Maui.Benchmark.exe "$here"/bin/Release/"$tfm"/*/Reactor.Maui.Benchmark.exe 2>/dev/null | head -1 || true)"
+    [[ -n "$exe" ]] || { echo "No benchmark executable under $here/bin." >&2; exit 2; }
+    with_timeout "$exe" > "$log" 2>&1 &
+    runner=$!
+    until grep -qE "REACTOR_BENCH_(DONE|ERROR)" "$log" 2>/dev/null; do
+      kill -0 "$runner" 2>/dev/null || break
+      sleep 5
+    done
+    sleep 1
+    kill "$runner" 2>/dev/null || true
+    taskkill //F //IM Reactor.Maui.Benchmark.exe > /dev/null 2>&1 || true
+    wait "$runner" 2>/dev/null || true
     ;;
   *)
     echo "Unknown platform '$platform'." >&2
@@ -106,7 +126,8 @@ esac
 
 perl -ne 'print qq({"kind":"$1",) . substr($2, 1) . "\n" if /REACTOR_BENCH_(ENV|RESULT) (\{.*\})\s*$/' "$log" > "$out/$name.jsonl"
 if grep -q "REACTOR_BENCH_ERROR" "$log" || ! grep -q "REACTOR_BENCH_DONE" "$log"; then
-  echo "Benchmark failed or did not finish on $platform; see $log." >&2
+  echo "Benchmark failed or did not finish on $platform; see $log. Its tail:" >&2
+  tail -20 "$log" >&2 || true
   exit 1
 fi
 cat "$out/$name.jsonl"

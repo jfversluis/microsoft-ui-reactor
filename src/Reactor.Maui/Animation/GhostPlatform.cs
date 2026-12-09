@@ -32,6 +32,16 @@ internal static class GhostPlatform
             view.ImportantForAccessibility = global::Android.Views.ImportantForAccessibility.NoHideDescendants;
             (view.Parent as global::Android.Views.View)?.SendAccessibilityEvent(global::Android.Views.Accessibility.EventTypes.WindowContentChanged);
         }
+#elif WINDOWS
+        // Spec 908: WinUI has no subtree hide (a Raw element's children are lifted into the nearest included ancestor's
+        // view), so the whole subtree goes Raw, as the inclusion port isolates an exiting view after MAUI's mapping.
+        if ((native as IView)?.Handler is IViewHandler handler && (handler.ContainerView ?? handler.PlatformView) is Microsoft.UI.Xaml.UIElement view)
+        {
+            Inclusion.Port.Isolate(view);
+            if (Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(view) is Microsoft.UI.Xaml.UIElement parent
+                && Microsoft.UI.Xaml.Automation.Peers.FrameworkElementAutomationPeer.FromElement(parent) is { } peer)
+                peer.RaiseAutomationEvent(Microsoft.UI.Xaml.Automation.Peers.AutomationEvents.StructureChanged);
+        }
 #endif
     }
 
@@ -54,6 +64,15 @@ internal static class GhostPlatform
 #elif ANDROID
         if ((native as IView)?.Handler is IViewHandler handler && (handler.ContainerView ?? handler.PlatformView) is global::Android.Views.View view)
             return view.HasFocus || view.FindFocus() is not null;
+        return false;
+#elif WINDOWS
+        // The focused element (a text box's inner parts included) within the native's visual subtree.
+        if ((native as IView)?.Handler is IViewHandler handler && (handler.ContainerView ?? handler.PlatformView) is Microsoft.UI.Xaml.UIElement { XamlRoot: { } root } view)
+        {
+            for (var node = Microsoft.UI.Xaml.Input.FocusManager.GetFocusedElement(root) as Microsoft.UI.Xaml.DependencyObject; node is not null;
+                 node = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(node))
+                if (ReferenceEquals(node, view)) return true;
+        }
         return false;
 #else
         return false;
@@ -83,6 +102,24 @@ internal static class GhostPlatform
             focused.ClearFocus();
             var imm = (global::Android.Views.InputMethods.InputMethodManager?)focused.Context?.GetSystemService(global::Android.Content.Context.InputMethodService);
             imm?.HideSoftInputFromWindow(focused.WindowToken, global::Android.Views.InputMethods.HideSoftInputFlags.None);
+        }
+#elif WINDOWS
+        // A focused platform element the views' Unfocus didn't move (a text box's inner part, a native child) is left by
+        // moving focus out of the subtree: WinUI has no "no focus", so the next focusable element after it takes it.
+        if (FocusInside(native) && (native as IView)?.Handler is IViewHandler handler
+            && (handler.ContainerView ?? handler.PlatformView) is Microsoft.UI.Xaml.UIElement { XamlRoot: { } root } subtree)
+        {
+            var next = Microsoft.UI.Xaml.Input.FocusManager.FindNextElement(Microsoft.UI.Xaml.Input.FocusNavigationDirection.Next,
+                new Microsoft.UI.Xaml.Input.FindNextElementOptions { SearchRoot = root.Content });
+            if (next is Microsoft.UI.Xaml.UIElement target && !IsWithin(target, subtree))
+                target.Focus(Microsoft.UI.Xaml.FocusState.Programmatic);
+        }
+
+        static bool IsWithin(Microsoft.UI.Xaml.DependencyObject? node, Microsoft.UI.Xaml.DependencyObject ancestor)
+        {
+            for (; node is not null; node = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(node))
+                if (ReferenceEquals(node, ancestor)) return true;
+            return false;
         }
 #endif
     }

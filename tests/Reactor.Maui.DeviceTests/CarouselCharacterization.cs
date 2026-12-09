@@ -504,6 +504,16 @@ public static partial class CarouselPlatform
         link.AddToRunLoop(Foundation.NSRunLoop.Main, Foundation.NSRunLoopMode.Common);
 #elif ANDROID
         global::Android.Views.Choreographer.Instance!.PostFrameCallback(new FrameDone(done));
+#elif WINDOWS
+        // XAML's per-frame event; a disconnected session may stop rendering, so a frame also ends after 250 ms.
+        EventHandler<object>? rendering = null;
+        rendering = (_, _) =>
+        {
+            Microsoft.UI.Xaml.Media.CompositionTarget.Rendering -= rendering;
+            done.TrySetResult();
+        };
+        Microsoft.UI.Xaml.Media.CompositionTarget.Rendering += rendering;
+        _ = Task.Delay(250).ContinueWith(_ => done.TrySetResult(), TaskScheduler.Default);
 #else
         done.TrySetResult();
 #endif

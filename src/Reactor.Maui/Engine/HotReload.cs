@@ -1,4 +1,4 @@
-[assembly: System.Reflection.Metadata.MetadataUpdateHandler(typeof(Microsoft.UI.Reactor.Hosting.HotReload))]
+[assembly: global::System.Reflection.Metadata.MetadataUpdateHandler(typeof(Microsoft.UI.Reactor.Hosting.HotReload))]
 
 namespace Microsoft.UI.Reactor.Hosting;
 

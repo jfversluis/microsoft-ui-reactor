@@ -113,7 +113,7 @@ public static class ChildrenStrategy
         where TControl : class
         where TChild : class
     {
-        public IReadOnlyList<Element?> GetChildren(TElement element) => [getChild(element)];
+        public IReadOnlyList<Element?> GetChildren(TElement element) => (Element?[])[getChild(element)];
 
         public void Sync(TControl control, IReadOnlyList<object> natives)
         {

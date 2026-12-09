@@ -102,6 +102,21 @@ public static partial class Fixtures
 
     private static async Task EchoCoerced(FixtureContext c, ElementHandlerRegistry registry)
     {
+        // Spec 908 WE2: the entry shows what MAUI's handler shows for the same writes; Reactor doesn't truncate. On
+        // Windows MAUI's entry keeps a longer text written after it loaded (W13), so the expectation is plain MAUI's,
+        // read first through the same instrument, and the fixture still asserts that nothing is reported.
+        var expectedEntry = "abc";
+#if WINDOWS
+        var plain = new Microsoft.Maui.Controls.Entry { Text = "ab", MaxLength = 3 };
+        c.ShowNative(new VerticalStackLayout { plain });
+        await c.WaitFor(() => plain.Handler?.PlatformView is not null && plain.IsLoaded, "plain MAUI's entry to load");
+        await c.Settle(300);
+        plain.Text = "abcdef";
+        await c.Settle(600);
+        expectedEntry = Platform.Text(plain);
+        Console.WriteLine($"#   plain MAUI: '{plain.Text}' / '{expectedEntry}'");
+        Equal(expectedEntry, plain.Text, "plain MAUI's entry and its native agree");
+#endif
         var log = new EchoLog();
         c.Show(Component<EchoApp, EchoProps>(new(log, Coerced)), registry);
         var entry = await Loaded<IEntry>(c, "entry");
@@ -118,7 +133,7 @@ public static partial class Fixtures
             await c.Settle(600);
             var shown = $"slider {slider.Value}, stepper {stepper.Value}, entry '{entry.Text}' / '{Platform.Text(entry)}', picker {picker.SelectedIndex}";
             Console.WriteLine($"#   phase {phase}: {shown}; calls [{string.Join(", ", log.Calls)}]");
-            Equal("slider 1, stepper 100, entry 'abc' / 'abc', picker 3", shown, $"phase {phase}: the coerced values");
+            Equal($"slider 1, stepper 100, entry '{expectedEntry}' / '{expectedEntry}', picker 3", shown, $"phase {phase}: the coerced values");
             Check(log.Calls.Count == 0, $"phase {phase}: a coerced write reports nothing, got [{string.Join(", ", log.Calls)}]");
         }
         Check(c.UnhandledErrors.Count == 0, $"no unhandled errors, got {string.Join("; ", c.UnhandledErrors.Select(e => e.Message))}");
@@ -155,7 +170,9 @@ public static partial class Fixtures
         await c.WaitFor(() => Platform.Text(entry) == "fixed" && !Platform.IsOn(toggle) && !check.IsChecked
             && Math.Abs(slider.Value - 0.2) < 1e-9 && picker.SelectedIndex == 1, "every control to return to its declared value");
         await c.Settle(400);
-        Equal("entry typed, switch True, check True, slider 0.9, picker 3", string.Join(", ", log.Calls), "each input is reported once, restores are not");
+        // Spec 908 WE1: each input is reported once; the order across controls is the platform's (Windows raises the
+        // entry's change after the synchronous controls').
+        Equal("check True, entry typed, picker 3, slider 0.9, switch True", string.Join(", ", log.Calls.Order(StringComparer.Ordinal)), "each input is reported once, restores are not");
         Equal("fixed", Platform.Text(entry), "the platform field after settling");
         Check(!Platform.IsOn(toggle), "the platform switch after settling");
     }
@@ -178,8 +195,14 @@ public static partial class Fixtures
         var slider = c.ById<ISlider>("slider");
         await c.Settle(300);
 
-        // Positive control: the same input, while mounted, is reported.
+        // Positive control: the same input, while mounted, is reported. On Windows typed into the native box, where input
+        // comes from: a write to the direct entry's virtual text alone leaves the native box behind it, which WE4 then
+        // rightly reads as text in flight (spec 908).
+#if WINDOWS
+        Platform.Type(entry, "before");
+#else
         entry.Text = "before";
+#endif
         await c.Settle(300);
         Equal("entry before", string.Join(", ", log.Calls), "input while mounted");
         log.Calls.Clear();

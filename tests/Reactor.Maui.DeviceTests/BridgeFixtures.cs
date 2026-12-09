@@ -44,6 +44,8 @@ public static partial class Fixtures
         UIKit.UIView native => native.Subviews.Length,
 #elif ANDROID
         Android.Views.ViewGroup native => native.ChildCount,
+#elif WINDOWS
+        Microsoft.UI.Xaml.Controls.Panel native => native.Children.Count,
 #endif
         _ => -1,
     };
@@ -117,6 +119,10 @@ public static partial class Fixtures
         var now = Android.OS.SystemClock.UptimeMillis();
         using (var down = Android.Views.MotionEvent.Obtain(now, now, Android.Views.MotionEventActions.Down, x, y, 0)!) decor.DispatchTouchEvent(down);
         using (var up = Android.Views.MotionEvent.Obtain(now, now + 60, Android.Views.MotionEventActions.Up, x, y, 0)!) decor.DispatchTouchEvent(up);
+        await c.Settle(350);
+#elif WINDOWS
+        // A real click at the native's centre (SendInput, spec 908 WI1).
+        await WinInput.Click((Microsoft.UI.Xaml.FrameworkElement)target.Handler!.PlatformView!);
         await c.Settle(350);
 #else
         await Task.CompletedTask;
@@ -276,6 +282,8 @@ public static partial class Fixtures
         c.Show(tree(false), registry);
         var entry = await Loaded<MauiEntry>(c, entryId);
         var layout = (Layout)entry.Parent;
+        // Settled first: on Windows a text box loaded in this turn refuses programmatic focus (Ref_FocusFromAnEvent).
+        await c.Settle(300);
         entry.Focus();
         await c.WaitFor(() => entry.IsFocused, "the entry to focus", 3000);
         entry.CursorPosition = 2;

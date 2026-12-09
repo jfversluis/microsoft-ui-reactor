@@ -14,6 +14,15 @@ public static class Platform
         UIKit.UITextView textView => textView.Text,
 #elif ANDROID
         Android.Widget.TextView textView => textView.Text,
+#elif WINDOWS
+        Microsoft.UI.Xaml.Controls.TextBlock block => block.Text,
+        Microsoft.Maui.Platform.MauiPasswordTextBox { IsPassword: true } password => password.Password,
+        Microsoft.UI.Xaml.Controls.TextBox box => box.Text,
+        // A picker shows its selected item's display text (MAUI's ComboBox items are the display strings).
+        Microsoft.UI.Xaml.Controls.ComboBox combo => combo.SelectedItem?.ToString() ?? "",
+        // A button's text is a text block in its content.
+        Microsoft.UI.Xaml.Controls.Button button => button.Content as string
+            ?? WinUITree.Walk(button).OfType<Microsoft.UI.Xaml.Controls.TextBlock>().Select(t => t.Text).FirstOrDefault(t => t.Length > 0),
 #endif
         null => throw new CheckFailedException($"{view.GetType().Name} has no platform view"),
         var other => throw new CheckFailedException($"cannot read text from a {other.GetType().Name}"),
@@ -32,6 +41,12 @@ public static class Platform
 #elif ANDROID
             case Android.Widget.EditText edit:
                 edit.Text = text;
+                break;
+#elif WINDOWS
+            // The text box raises TextChanged, the path a keystroke's edit takes to the handler. (Not in the turn the
+            // box loads: WinUI raises nothing for a text written then, W25.1; fixtures settle first, as a user can.)
+            case Microsoft.UI.Xaml.Controls.TextBox box:
+                box.Text = text;
                 break;
 #endif
             default:
@@ -53,6 +68,10 @@ public static class Platform
             case Android.Widget.CompoundButton native:
                 native.Checked = on;
                 break;
+#elif WINDOWS
+            case Microsoft.UI.Xaml.Controls.ToggleSwitch native:
+                native.IsOn = on;
+                break;
 #endif
             default:
                 throw new CheckFailedException($"cannot toggle a {view.GetType().Name}");
@@ -66,6 +85,8 @@ public static class Platform
         UIKit.UISwitch native => native.On,
 #elif ANDROID
         Android.Widget.CompoundButton native => native.Checked,
+#elif WINDOWS
+        Microsoft.UI.Xaml.Controls.ToggleSwitch native => native.IsOn,
 #endif
         var other => throw new CheckFailedException($"cannot read a {other?.GetType().Name ?? "missing"} switch"),
     };
@@ -92,6 +113,9 @@ public static class Platform
             case Android.Views.View native:
                 var density = native.Context?.Resources?.DisplayMetrics?.Density ?? 1;
                 return new Size(native.Width / density, native.Height / density);
+#elif WINDOWS
+            case Microsoft.UI.Xaml.FrameworkElement native:
+                return new Size(native.ActualWidth, native.ActualHeight);
 #endif
             default:
                 throw new CheckFailedException($"{view.GetType().Name} has no platform view");
@@ -101,7 +125,14 @@ public static class Platform
     /// <summary>The native view's frame in window coordinates, in device-independent units.</summary>
     public static Rect WindowFrame(IView view)
     {
-        switch (View(view))
+#if WINDOWS
+        // The view's box: MAUI wraps a view with a background (a label's included) in a WrapperView, which is arranged at
+        // the view's frame; the text block inside sits at its flow's start, so under RTL its own bounds are elsewhere.
+        var subject = view.Handler is IViewHandler handler ? handler.ContainerView ?? handler.PlatformView : null;
+#else
+        var subject = View(view);
+#endif
+        switch (subject)
         {
 #if IOS || MACCATALYST
             case UIKit.UIView native:
@@ -113,6 +144,13 @@ public static class Platform
                 var location = new int[2];
                 native.GetLocationInWindow(location);
                 return new Rect(location[0] / density, location[1] / density, native.Width / density, native.Height / density);
+#elif WINDOWS
+            case Microsoft.UI.Xaml.FrameworkElement native when native.XamlRoot?.Content is { } content:
+                var bounds = WinUITree.Bounds(native, content);
+                return new Rect(bounds.X, bounds.Y, bounds.Width, bounds.Height);
+            // Not in a window yet (its first load hasn't run): nothing laid out, as a detached view reads elsewhere.
+            case Microsoft.UI.Xaml.FrameworkElement:
+                return Rect.Zero;
 #endif
             default:
                 throw new CheckFailedException($"{view.GetType().Name} has no platform view");
@@ -186,6 +224,8 @@ public static class Platform
         // A hidden tab's or covered page's view can stay attached; only one on screen has a visible rectangle.
         return page.Handler?.PlatformView is Android.Views.View { IsAttachedToWindow: true, IsShown: true, Width: > 0 } view
             && view.GetGlobalVisibleRect(new Android.Graphics.Rect());
+#elif WINDOWS
+        return page.Handler?.PlatformView is Microsoft.UI.Xaml.FrameworkElement { IsLoaded: true, ActualWidth: > 0, Visibility: Microsoft.UI.Xaml.Visibility.Visible };
 #else
         return page.IsLoaded;
 #endif
@@ -237,6 +277,10 @@ public static class Platform
 #elif ANDROID
         // MAUI hides the toolbar by collapsing its app bar to no height.
         if (Find<AndroidX.AppCompat.Widget.Toolbar>(Root()) is { } toolbar) return toolbar is { IsShown: true, Height: > 0 };
+#elif WINDOWS
+        // MAUI's Windows Shell shows its navigation bar as a MauiToolbar, collapsed to hide it.
+        if (WinContent(page) is { } root && WinUITree.Walk(root).OfType<Microsoft.Maui.Platform.MauiToolbar>().FirstOrDefault() is { } bar)
+            return bar.Visibility == Microsoft.UI.Xaml.Visibility.Visible && bar.ActualHeight > 0;
 #endif
         return null;
     }
@@ -250,10 +294,24 @@ public static class Platform
 #elif ANDROID
         // MAUI removes the bottom navigation view to hide it.
         return Find<Google.Android.Material.BottomNavigation.BottomNavigationView>(Root()) is { IsShown: true, Height: > 0 };
+#elif WINDOWS
+        // MAUI's Windows Shell shows a TabBar's tabs as the shell item's NavigationView pane at the top, and hides them by
+        // switching the pane to LeftMinimal (ShellItemHandler.Windows UpdateTabBarVisibility).
+        Microsoft.Maui.Controls.Element? item = page;
+        while (item is not null and not ShellItem) item = item.Parent;
+        if (item is ShellItem { Handler.PlatformView: Microsoft.UI.Xaml.Controls.NavigationView navigation })
+            return navigation.IsPaneVisible && navigation.PaneDisplayMode == Microsoft.UI.Xaml.Controls.NavigationViewPaneDisplayMode.Top
+                && navigation.MenuItems.Count + (navigation.MenuItemsSource is System.Collections.ICollection items ? items.Count : 0) > 0;
+        return null;
 #else
         return null;
 #endif
     }
+
+#if WINDOWS
+    private static Microsoft.UI.Xaml.UIElement? WinContent(Page page) =>
+        (page.Window?.Handler?.PlatformView as Microsoft.UI.Xaml.Window)?.Content;
+#endif
 
     /// <summary>The bars the platform has, for a failure message.</summary>
     public static string Describe()

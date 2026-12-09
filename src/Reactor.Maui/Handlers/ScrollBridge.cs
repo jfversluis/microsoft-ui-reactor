@@ -38,7 +38,7 @@ internal sealed class ReactorScrollView : MauiScrollView, IScrollView
 /// </summary>
 internal sealed class ScrollBridge
 {
-    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<MauiScrollView, ScrollBridge> Foreign = new();
+    private static readonly global::System.Runtime.CompilerServices.ConditionalWeakTable<MauiScrollView, ScrollBridge> Foreign = new();
 
     /// <summary>
     /// A bound above the longest scroll the platform animates, after which a request whose finish never
@@ -101,9 +101,23 @@ internal sealed class ScrollBridge
 
     /// <summary>
     /// Whether overlapping animated requests each produce their own finish. Set from the per-platform
-    /// characterization (spec 904 §2.15): all three platforms produce one per request.
+    /// characterization: Apple and Android produce one per request (spec 904 §2.15); WinUI one for the whole overlap,
+    /// in every shape measured (spec 908 W20, WSB1).
     /// </summary>
-    internal static bool FinishesAccumulate { get; set; } = true;
+    internal static bool FinishesAccumulate
+    {
+        get => t_finishesAccumulateOverride ??
+#if WINDOWS
+            false;
+#else
+            true;
+#endif
+        set => t_finishesAccumulateOverride = value;
+    }
+
+    [ThreadStatic] private static bool? t_finishesAccumulateOverride;
+
+    internal static void ResetFinishesAccumulateForTests() => t_finishesAccumulateOverride = null;
 
     /// <summary>How many finishes are still expected from requests MAUI dispatched; for tests.</summary>
     internal int ExpectedFinishes => _expectedFinishes;
@@ -133,7 +147,7 @@ internal sealed class ScrollBridge
             _expectedFinishes = Math.Min(_expectedFinishes, expectedBefore);
             if (ReferenceEquals(_request, request)) _request = null;
             request.TrySetResult(false);
-            System.Diagnostics.Trace.TraceError($"Reactor: a ScrollToAsync request failed: {ex}");
+            global::System.Diagnostics.Trace.TraceError($"Reactor: a ScrollToAsync request failed: {ex}");
             return request.Task;
         }
         finally
@@ -274,7 +288,11 @@ internal sealed class ScrollBridge
             return 1 / metrics.Density;
 #elif IOS || MACCATALYST
         if (scrollView.Handler?.PlatformView is global::UIKit.UIView view)
-            return 1 / (view.Window?.Screen ?? global::UIKit.UIScreen.MainScreen).Scale;
+        {
+            // The view's own scale (its trait collection), not UIScreen.MainScreen, which the iOS 26 SDK obsoletes (CA1422).
+            var scale = view.Window?.Screen?.Scale ?? view.TraitCollection.DisplayScale;
+            return scale > 0 ? 1 / scale : 1;
+        }
 #endif
         return 1;
     }

@@ -66,8 +66,10 @@ only if it misses in both runs.
 """
 import argparse
 import json
+import math
 import os
 import statistics
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -93,15 +95,37 @@ def launch(args, arm, out_dir, index, build):
     if not build:
         env["REACTOR_BENCH_NO_BUILD"] = "1"
     command = [str(worktree / "tests/Reactor.Maui.Benchmark/run.sh"), args.platform] + ([args.device] if args.device else [])
+    if os.name == "nt":
+        # Windows (spec 908 §7.3): run.sh through Git Bash. A bare "bash" resolves to System32's WSL launcher on the
+        # runner (no distribution installed), so the bash running this job is named explicitly.
+        bash = os.environ.get("REACTOR_BASH") or shutil.which("bash", path=r"C:\Program Files\Git\bin") or "bash"
+        command = [bash] + command
     for attempt in range(2):
         result = subprocess.run(command, env=env, cwd=worktree, capture_output=True, text=True)
         produced = worktree / "artifacts/maui-bench" / f"paired-{args.platform}.jsonl"
         if result.returncode == 0 and produced.exists():
             target = out_dir / "runs" / f"{index:02d}-{arm}.jsonl"
-            target.write_text(produced.read_text())
+            target.write_text(produced.read_text(), encoding="utf-8")
+            try:
+                read(target)
+            except InvalidSample as invalid:
+                print(f"  {arm} discarded (attempt {attempt + 1}): {invalid}", flush=True)
+                continue
             return target
         print(f"  {arm} launch failed (attempt {attempt + 1}):\n{result.stdout[-2000:]}\n{result.stderr[-2000:]}", flush=True)
     sys.exit(f"{arm} failed twice")
+
+
+class InvalidSample(Exception):
+    """A value impossible for its metric (spec 908 PF3): the run is discarded and repeated, never analyzed."""
+
+
+def valid(key, value):
+    """Spec 908 PF3, per metric: a time of real work is finite and above zero (a 1,000-row scenario can't take zero
+    ticks); an allocation is finite and at least zero (zero is a real value: an equal render allocates nothing)."""
+    if not isinstance(value, (int, float)) or math.isnan(value) or math.isinf(value) or value < 0:
+        return False
+    return value > 0 if not key.endswith("/alloc") else True
 
 
 def read(path):
@@ -112,7 +136,11 @@ def read(path):
             continue
         for registry in ("controls", "direct"):
             for metric, field in METRICS.items():
-                values[f"{record['scenario']}/{registry}/{metric}"] = record[registry][field]
+                key = f"{record['scenario']}/{registry}/{metric}"
+                value = record[registry][field]
+                if not valid(key, value):
+                    raise InvalidSample(f"{path}: {key} = {value!r}")
+                values[key] = value
     return values
 
 
@@ -137,6 +165,24 @@ def analyze(quads):
     rows, gate, negative = [], True, True
     for key in keys:
         floor = key.endswith("/alloc")
+        if floor and min(q["B"][key] for q in quads) == 0:
+            # Spec 908 PF4: a baseline that can be zero gets an absolute tolerance, never a ratio. The zero-allocation
+            # contract's floor is 0 KB: any allocation the candidate adds fails; the injection must exceed it.
+            def lowest(qs, arm):
+                return min(q[arm][key] for q in qs)
+            effect = lowest(quads, "C") - lowest(quads, "B")
+            noise = abs(lowest(quads, "B2") - lowest(quads, "B"))
+            tolerance = 2 * noise
+            odd, even = quads[0::2], quads[1::2]
+            bvb = len(quads) >= 2 and all(lowest(test, "B2") - lowest(test, "B") <= 2 * abs(lowest(train, "B2") - lowest(train, "B"))
+                                          for train, test in ((odd, even), (even, odd)))
+            injected = lowest(quads, "X") - lowest(quads, "B2")
+            rows.append(dict(metric=key, effect=effect, noise=noise, tolerance=tolerance, passes=effect <= tolerance,
+                             baselineVsBaseline=bvb, injected=injected, injectedFails=injected > tolerance,
+                             injectionAdequate=injected > 3 * tolerance + noise, reachable=reachable(key), absolute=True))
+            gate &= effect <= tolerance
+            negative &= bvb
+            continue
         if floor:
             effect = floor_ratio(quads, "C", "B", key)
             noise = abs(floor_ratio(quads, "B2", "B", key))
@@ -284,7 +330,7 @@ def summarize_look(path):
         lines += ["", f"Android resolver: first pass {cold:.2f} ms over {cold_n} registered views ({cold_us:.2f} µs each, bound 5), "
                   f"later median {warm:.2f} ms over {warm_n} ({warm_us:.2f} µs each, bound 2), {resolver['firstBuilt']} references "
                   f"built first: {'✅' if passes else '❌'}"]
-    Path(path).with_suffix(".gate.json").write_text(json.dumps(dict(rows=rows, gatePasses=ok), indent=1))
+    Path(path).with_suffix(".gate.json").write_text(json.dumps(dict(rows=rows, gatePasses=ok), indent=1), encoding="utf-8")
     return "\n".join(lines) + "\n", ok
 
 
@@ -413,7 +459,7 @@ def summarize_anim(path):
             lines.append(f"- **missing:** {metric}")
     ok = all(r["passes"] for r in rows)
     lines += ["", f"**Premise 8 (animations): {'passes' if ok else 'FAILS'}.** Two runs combine under rule 1 with --combine on their .gate.json.", ""]
-    Path(path).with_suffix(".gate.json").write_text(json.dumps(dict(rows=rows, gatePasses=ok), indent=1))
+    Path(path).with_suffix(".gate.json").write_text(json.dumps(dict(rows=rows, gatePasses=ok), indent=1), encoding="utf-8")
     return "\n".join(lines), ok
 
 
@@ -453,7 +499,47 @@ def combine(first, second):
     return "\n".join(lines) + "\n", ok
 
 
+def summarize_desktop(path):
+    """Spec 906 §7.7 premise 7 (spec 908 PF6 on Windows): the desktop mode's gated rows, one run."""
+    rows = {}
+    for line in Path(path).read_text(encoding="utf-8").splitlines():
+        record = json.loads(line)
+        if record.get("kind") == "RESULT":
+            rows[f"{record['leg']}/{record['key']}"] = record["summary"]
+    lines = [f"# {Path(path).stem}: premise 7 (desktop)", ""]
+    gates = {}
+    if (r := rows.get("menubar/replacement")) is not None:
+        lines.append(f"- menu-bar replacement: Reactor {r['reactorMs']:.2f} ms, {r['reactorBytes']:.0f} B against the hand-built MAUI "
+                     f"comparator's {r['mauiMs']:.2f} ms, {r['mauiBytes']:.0f} B; bounds {r['timeBound']:.2f} ms, {r['bytesBound']:.0f} B; "
+                     f"time {'pass' if r['passTime'] else 'FAIL'}, bytes {'pass' if r['passBytes'] else 'FAIL'}")
+        gates["menubar/time"] = r["passTime"]
+        gates["menubar/bytes"] = r["passBytes"]
+    if (r := rows.get("menubar/equal")) is not None:
+        lines.append(f"- an equal render: {r['equalBytes']:.0f} B, the counter's floor {r['floor']:.0f} B: {'pass' if r['pass'] else 'FAIL'}")
+        gates["menubar/equal"] = r["pass"]
+    if (r := rows.get("contextmenu/presentation")) is not None:
+        lines.append(f"- context-menu presentation: {json.dumps(r)}")
+    if (r := rows.get("order/reverse200")) is not None:
+        lines.append(f"- keyboard order, 200 reversed (reported): owned {r['owned']}, writes {r['writes']:.0f} "
+                     f"(bound {r['bound']}), recompute {r['recomputeMs']:.2f} ms")
+        gates["order/writes"] = r["passWrites"]
+    if "menubar/time" not in gates:
+        lines.append("- the menu-bar rows are missing: the run is incomplete")
+        gates["menubar/missing"] = False
+    return lines, gates
+
+
 def main():
+    if len(sys.argv) == 4 and sys.argv[1] == "--combine-desktop":
+        # Rule 1: a row fails only when it misses in both runs.
+        (l1, g1), (l2, g2) = summarize_desktop(sys.argv[2]), summarize_desktop(sys.argv[3])
+        failed = [k for k in sorted(set(g1) | set(g2)) if not g1.get(k, False) and not g2.get(k, False)]
+        print("\n".join(l1 + [""] + l2 + ["", f"verdict under rule 1: {'FAIL: ' + ', '.join(failed) if failed else 'pass'}"]))
+        return 1 if failed else 0
+    if len(sys.argv) == 3 and sys.argv[1] == "--desktop":
+        lines, gates = summarize_desktop(sys.argv[2])
+        print("\n".join(lines))
+        return 0 if all(gates.values()) else 1
     if len(sys.argv) == 4 and sys.argv[1] == "--combine":
         text, ok = combine(sys.argv[2], sys.argv[3])
         print(text)
@@ -467,19 +553,19 @@ def main():
                  for index in range(warmups, warmups + pairs)]
         summary = analyze(quads)
         summary.update({k: earlier[k] for k in ("platform", "device", "pairs", "warmups", "injectNs", "injectBytes") if k in earlier})
-        (run / "summary.reanalyzed.json").write_text(json.dumps(summary, indent=1))
+        (run / "summary.reanalyzed.json").write_text(json.dumps(summary, indent=1), encoding="utf-8")
         text = markdown(earlier.get("platform", run.name), summary, pairs)
-        (run / "summary.reanalyzed.md").write_text(text)
+        (run / "summary.reanalyzed.md").write_text(text, encoding="utf-8")
         print(text)
         return 0 if summary["gatePasses"] else 1
     if len(sys.argv) == 3 and sys.argv[1] == "--anim":
         text, ok = summarize_anim(sys.argv[2])
-        Path(sys.argv[2]).with_suffix(".gate.md").write_text(text)
+        Path(sys.argv[2]).with_suffix(".gate.md").write_text(text, encoding="utf-8")
         print(text)
         return 0 if ok else 1
     if len(sys.argv) == 3 and sys.argv[1] == "--look":
         text, ok = summarize_look(sys.argv[2])
-        Path(sys.argv[2]).with_suffix(".gate.md").write_text(text)
+        Path(sys.argv[2]).with_suffix(".gate.md").write_text(text, encoding="utf-8")
         print(text)
         return 0 if ok else 1
     if len(sys.argv) == 3 and sys.argv[1] == "--mixed":
@@ -488,8 +574,8 @@ def main():
         text += "\n| scenario | native operations (mixed) | equal to all-Controls | max inserts at one index |\n|---|---|---|---|\n"
         text += "".join(f"| {s} | {o['mixed']} | {'✅' if o['equal'] else '❌'} | {o['maxInsertsAtOneIndex']} |\n" for s, o in summary["operations"].items())
         out = Path(sys.argv[2]).with_suffix(".gate.md")
-        out.write_text(text)
-        Path(sys.argv[2]).with_suffix(".gate.json").write_text(json.dumps(summary, indent=1))
+        out.write_text(text, encoding="utf-8")
+        Path(sys.argv[2]).with_suffix(".gate.json").write_text(json.dumps(summary, indent=1), encoding="utf-8")
         print(text)
         return 0 if summary["gatePasses"] else 1
     parser = argparse.ArgumentParser()
@@ -521,8 +607,8 @@ def main():
     summary = analyze(quads)
     summary.update(platform=args.platform, device=args.device, pairs=args.pairs, warmups=args.warmups,
                    injectNs=args.inject_ns, injectBytes=args.inject_bytes)
-    (out_dir / "summary.json").write_text(json.dumps(summary, indent=1))
-    (out_dir / "summary.md").write_text(markdown(args.platform, summary, args.pairs))
+    (out_dir / "summary.json").write_text(json.dumps(summary, indent=1), encoding="utf-8")
+    (out_dir / "summary.md").write_text(markdown(args.platform, summary, args.pairs), encoding="utf-8")
     print(markdown(args.platform, summary, args.pairs))
     return 0 if summary["gatePasses"] else 1
 

@@ -68,7 +68,7 @@ internal static class FontEvidence
             ReferenceEquals(a.Manager, b.Manager) && a.Family.AsSpan().Trim().Equals(b.Family.AsSpan().Trim(), StringComparison.OrdinalIgnoreCase);
 
         public int GetHashCode((object Manager, string Family) key) =>
-            HashCode.Combine(System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(key.Manager),
+            HashCode.Combine(global::System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(key.Manager),
                 string.GetHashCode(key.Family.AsSpan().Trim(), StringComparison.OrdinalIgnoreCase));
     }
 
@@ -196,7 +196,7 @@ internal static class FontEvidence
         var message = definite
             ? $"The font family '{family}' isn't registered (MauiAppBuilder.ConfigureFonts) or installed; the system font is used instead."
             : $"The font family '{family}' isn't registered or an asset, and the view renders the system font: it probably fell back.";
-        LookReports.Once($"Font:{System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(key.Manager)}:{Normalize(family)}", "FontFamily", message);
+        LookReports.Once($"Font:{(global::System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(key.Manager))}:{Normalize(family)}", "FontFamily", message);
     }
 
     /// <summary>

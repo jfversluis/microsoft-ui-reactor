@@ -94,9 +94,12 @@ public abstract class DirectView : IView, IVisualTreeElement, IToolTipElement
     public Thickness Margin { get; private set; }
     public double Width { get; private set; } = Dimension.Unset;
     public double Height { get; private set; } = Dimension.Unset;
-    public double MinimumWidth { get; private set; } = Dimension.Minimum;
+    // Spec 908 WDM1: an undeclared minimum is Unset (NaN), as a Controls view reports it: MAUI's Windows mapper writes a
+    // set minimum as the native's local MinHeight/MinWidth, and a 0 there overrode the control's theme minimum (a WinUI
+    // ProgressBar laid out 0 high, W39). Android resolves Unset to 0, so nothing changes there; iOS reads it in its frame.
+    public double MinimumWidth { get; private set; } = Dimension.Unset;
     public double MaximumWidth { get; private set; } = Dimension.Maximum;
-    public double MinimumHeight { get; private set; } = Dimension.Minimum;
+    public double MinimumHeight { get; private set; } = Dimension.Unset;
     public double MaximumHeight { get; private set; } = Dimension.Maximum;
 
     public Rect Frame { get; set; }
@@ -286,8 +289,8 @@ public abstract class DirectView : IView, IVisualTreeElement, IToolTipElement
         measure |= Set(Margin, n.Margin ?? default, v => Margin = v, nameof(IView.Margin));
         measure |= Set(Width, n.Width ?? Dimension.Unset, v => Width = v, nameof(IView.Width));
         measure |= Set(Height, n.Height ?? Dimension.Unset, v => Height = v, nameof(IView.Height));
-        measure |= Set(MinimumWidth, n.MinWidth ?? Dimension.Minimum, v => MinimumWidth = v, nameof(IView.MinimumWidth));
-        measure |= Set(MinimumHeight, n.MinHeight ?? Dimension.Minimum, v => MinimumHeight = v, nameof(IView.MinimumHeight));
+        measure |= Set(MinimumWidth, n.MinWidth ?? Dimension.Unset, v => MinimumWidth = v, nameof(IView.MinimumWidth));
+        measure |= Set(MinimumHeight, n.MinHeight ?? Dimension.Unset, v => MinimumHeight = v, nameof(IView.MinimumHeight));
         measure |= Set(MaximumWidth, n.MaxWidth ?? Dimension.Maximum, v => MaximumWidth = v, nameof(IView.MaximumWidth));
         measure |= Set(MaximumHeight, n.MaxHeight ?? Dimension.Maximum, v => MaximumHeight = v, nameof(IView.MaximumHeight));
         measure |= Set(HorizontalLayoutAlignment, ToAlignment(n.HorizontalOptions), v => HorizontalLayoutAlignment = v, null);

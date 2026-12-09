@@ -200,7 +200,7 @@ public static class ViewElementExtensions
     /// MAUI's pan: every <c>PanGestureRecognizer</c> update, as MAUI reports it. It takes precedence over WinUI's
     /// <c>.OnPan(Action&lt;PanGesture&gt;, …)</c> for every call that binds to both (spec 906 §3.2, R1).
     /// </summary>
-    [System.Runtime.CompilerServices.OverloadResolutionPriority(1)]
+    [global::System.Runtime.CompilerServices.OverloadResolutionPriority(1)]
     public static T OnPan<T>(this T element, Action<PanUpdatedEventArgs> onPan) where T : ViewElement =>
         Modify(element, m => m with { OnPan = onPan });
 

@@ -28,7 +28,20 @@ public static partial class Fixtures
     private static async Task<IView> Sized(FixtureContext c, string id)
     {
         var view = await Loaded<IView>(c, id);
-        await c.WaitFor(() => view.Frame.Width > 0 && view.Frame.Height > 0, $"'{id}' to be laid out");
+        try
+        {
+            await c.WaitFor(() => view.Frame.Width > 0 && view.Frame.Height > 0, $"'{id}' to be laid out");
+        }
+        catch (CheckFailedException)
+        {
+#if WINDOWS
+            var native = view.Handler?.PlatformView as Microsoft.UI.Xaml.FrameworkElement;
+            Console.WriteLine($"#   '{id}' at the timeout: {view.GetType().Name} frame {view.Frame}, desired {view.DesiredSize}; native {native?.GetType().Name} desired {native?.DesiredSize}, actual {native?.ActualWidth}x{native?.ActualHeight}, min height {native?.MinHeight}, loaded {native?.IsLoaded}");
+#else
+            Console.WriteLine($"#   '{id}' at the timeout: {view.GetType().Name} frame {view.Frame}, desired {view.DesiredSize}");
+#endif
+            throw;
+        }
         await c.Settle(250);
         return view;
     }
@@ -61,27 +74,27 @@ public static partial class Fixtures
         const double topEdge = 4 / H;
         foreach (var id in new[] { "rect", "ellipse", "round" })
         {
-            var shot = Snapshot.Capture(await Sized(c, id));
+            var shot = (await Snapshot.CaptureAsync(await Sized(c, id)));
             shot.Expect(0.5, 0.5, Colors.Blue, $"{id} fill");
             shot.Expect(0.5, topEdge, Colors.Red, $"{id} stroke");
         }
-        Snapshot.Capture(await Sized(c, "rect")).Expect(0.02, 0.02, Colors.Red, "the rectangle's corner (positive control for the corners below)");
-        Snapshot.Capture(await Sized(c, "ellipse")).Expect(0.03, 0.03, Clear, "outside the ellipse");
-        Snapshot.Capture(await Sized(c, "round")).Expect(0.02, 0.02, Clear, "outside the rounded corner");
+        (await Snapshot.CaptureAsync(await Sized(c, "rect"))).Expect(0.02, 0.02, Colors.Red, "the rectangle's corner (positive control for the corners below)");
+        (await Snapshot.CaptureAsync(await Sized(c, "ellipse"))).Expect(0.03, 0.03, Clear, "outside the ellipse");
+        (await Snapshot.CaptureAsync(await Sized(c, "round"))).Expect(0.02, 0.02, Clear, "outside the rounded corner");
 
         foreach (var id in new[] { "polygon", "path" })
         {
-            var shot = Snapshot.Capture(await Sized(c, id));
+            var shot = (await Snapshot.CaptureAsync(await Sized(c, id)));
             shot.Expect(0.25, 0.25, Colors.Blue, $"{id} fill inside the triangle");
             shot.Expect(0.5, topEdge, Colors.Red, $"{id} stroke on the triangle's top edge");
             shot.Expect(0.85, 0.85, Clear, $"{id} outside the triangle");
         }
 
         // Open shapes: the stroke only.
-        var line = Snapshot.Capture(await Sized(c, "line"));
+        var line = (await Snapshot.CaptureAsync(await Sized(c, "line")));
         line.Expect(0.5, 0.5, Colors.Red, "on the line");
         line.Expect(0.5, 0.15, Clear, "beside the line");
-        var polyline = Snapshot.Capture(await Sized(c, "polyline"));
+        var polyline = (await Snapshot.CaptureAsync(await Sized(c, "polyline")));
         polyline.Expect(22 / W, 0.5, Colors.Red, "on the polyline's first segment");
         polyline.Expect(0.5, 0.85, Clear, "inside the open polyline (nothing fills it)");
 
@@ -102,18 +115,18 @@ public static partial class Fixtures
         var black = Rgba.Of(Colors.Black);
 
         // Uniform: a 60 x 60 triangle centered in 120 x 60 (x from 30 to 90).
-        var uniform = Snapshot.Capture(await Sized(c, "uniform"));
+        var uniform = (await Snapshot.CaptureAsync(await Sized(c, "uniform")));
         uniform.Expect(0.1, 0.1, Clear, "uniform: left of the centered triangle");
         uniform.Expect(0.3, 0.15, black, "uniform: inside the triangle's top-left corner");
         uniform.Expect(0.7, 0.8, Clear, "uniform: the triangle's empty half");
 
         // Fill: stretched over the whole box.
-        var fill = Snapshot.Capture(await Sized(c, "fill"));
+        var fill = (await Snapshot.CaptureAsync(await Sized(c, "fill")));
         fill.Expect(0.1, 0.1, black, "fill: the top-left corner");
         fill.Expect(0.9, 0.9, Clear, "fill: the empty bottom-right corner");
 
         // None: the geometry's own 10 x 10 extent.
-        var none = Snapshot.Capture(await Sized(c, "none"));
+        var none = (await Snapshot.CaptureAsync(await Sized(c, "none")));
         none.Expect(0.03, 0.05, black, "none: inside the 10-point triangle");
         none.Expect(0.3, 0.3, Clear, "none: beyond the geometry's extent");
     }
@@ -169,7 +182,7 @@ public static partial class Fixtures
         c.Show(Component<UpdatingShapes>(), registry);
         var ellipse = await Sized(c, "ellipse");
         var platformEllipse = Platform.View(ellipse);
-        Snapshot.Capture(ellipse).Expect(0.5, 0.5, Colors.Blue, "the first fill");
+        (await Snapshot.CaptureAsync(ellipse)).Expect(0.5, 0.5, Colors.Blue, "the first fill");
 
         // Samples along the top edge's outer half: all stroke when solid, stroke and gaps when dashed.
         static (int Stroke, int Other) TopEdge(Snapshot shot)
@@ -186,21 +199,21 @@ public static partial class Fixtures
             $"TL {Dark(s.At(0.15, 0.15))} TR {Dark(s.At(0.85, 0.15))} BL {Dark(s.At(0.15, 0.85))} BR {Dark(s.At(0.85, 0.85))}";
         static string Dark(Rgba p) => p.A > 0.5 && p.R < 0.5 ? "fill" : "empty";
 
-        var solid = TopEdge(Snapshot.Capture(await Sized(c, "dashed")));
-        var original = Pattern(Snapshot.Capture(await Sized(c, "rotated")));
-        var styledOriginal = Pattern(Snapshot.Capture(await Sized(c, "styled")));
-        var classedAtMount = Pattern(Snapshot.Capture(await Sized(c, "classed")));
+        var solid = TopEdge((await Snapshot.CaptureAsync(await Sized(c, "dashed"))));
+        var original = Pattern((await Snapshot.CaptureAsync(await Sized(c, "rotated"))));
+        var styledOriginal = Pattern((await Snapshot.CaptureAsync(await Sized(c, "styled"))));
+        var classedAtMount = Pattern((await Snapshot.CaptureAsync(await Sized(c, "classed"))));
         Check(classedAtMount != original, $"the class style's rotation is drawn at mount: {classedAtMount}");
         Check(solid.Other == 0, $"a solid stroke covers the edge: {solid}");
 
         UpdatingShapes.SetStep!(1);
-        await c.WaitFor(() => Snapshot.Capture(ellipse).At(0.5, 0.5).Distance(Rgba.Of(Colors.Green)) <= Snapshot.Tolerance, "the new fill to be drawn");
+        await c.WaitForAsync(async () => (await Snapshot.CaptureAsync(ellipse)).At(0.5, 0.5).Distance(Rgba.Of(Colors.Green)) <= Snapshot.Tolerance, "the new fill to be drawn");
         Check(ReferenceEquals(platformEllipse, Platform.View(c.ById<IView>("ellipse"))), "the ellipse was updated in place");
         await c.Settle(250);
-        var dashed = TopEdge(Snapshot.Capture(c.ById<IView>("dashed")));
-        var rotated = Pattern(Snapshot.Capture(c.ById<IView>("rotated")));
-        var styledRotated = Pattern(Snapshot.Capture(c.ById<IView>("styled")));
-        var classedCalm = Pattern(Snapshot.Capture(c.ById<IView>("classed")));
+        var dashed = TopEdge((await Snapshot.CaptureAsync(c.ById<IView>("dashed"))));
+        var rotated = Pattern((await Snapshot.CaptureAsync(c.ById<IView>("rotated"))));
+        var styledRotated = Pattern((await Snapshot.CaptureAsync(c.ById<IView>("styled"))));
+        var classedCalm = Pattern((await Snapshot.CaptureAsync(c.ById<IView>("classed"))));
         Console.WriteLine($"# update in place: classed path {classedAtMount} -> {classedCalm}");
         Equal(original, classedCalm, "swapping the class on the first update draws the path untransformed");
         Check(styledRotated != styledOriginal, $"the style's rotation is drawn: {styledOriginal} -> {styledRotated}");
@@ -209,9 +222,9 @@ public static partial class Fixtures
 
         UpdatingShapes.SetStep!(2);
         await c.Settle(400);
-        var cleared = TopEdge(Snapshot.Capture(c.ById<IView>("dashed")));
-        var restored = Pattern(Snapshot.Capture(c.ById<IView>("rotated")));
-        var styledRestored = Pattern(Snapshot.Capture(c.ById<IView>("styled")));
+        var cleared = TopEdge((await Snapshot.CaptureAsync(c.ById<IView>("dashed"))));
+        var restored = Pattern((await Snapshot.CaptureAsync(c.ById<IView>("rotated"))));
+        var styledRestored = Pattern((await Snapshot.CaptureAsync(c.ById<IView>("styled"))));
         Console.WriteLine($"# update in place: styled path {styledOriginal} -> {styledRotated} -> {styledRestored}");
         Equal(styledOriginal, styledRestored, "removing the style that provided the transform draws the path untransformed");
         Console.WriteLine($"# update in place: dash solid {solid}, dashed {dashed}, cleared {cleared}; path {original} -> {rotated} -> {restored}");
@@ -219,13 +232,13 @@ public static partial class Fixtures
         Equal(original, restored, "clearing the transform draws the path untransformed (MAUI would keep the rotation)");
 
         // Outside any render: the path's parent gets resources whose "spin" doesn't rotate.
-        var resourced = Pattern(Snapshot.Capture(c.ById<IView>("resourced")));
+        var resourced = Pattern((await Snapshot.CaptureAsync(c.ById<IView>("resourced"))));
         Check(resourced != original, $"the class style's rotation is drawn: {resourced}");
         var plainSpin = new Style(typeof(Microsoft.Maui.Controls.Shapes.Path)) { Class = "spin" };
         plainSpin.Setters.Add(new Setter { Property = Microsoft.Maui.Controls.Shapes.Path.FillProperty, Value = Colors.Black });
         c.ById<ContentView>("resourced-parent").Resources = new ResourceDictionary { plainSpin };
         await c.Settle(400);
-        var resourcesReplaced = Pattern(Snapshot.Capture(c.ById<IView>("resourced")));
+        var resourcesReplaced = Pattern((await Snapshot.CaptureAsync(c.ById<IView>("resourced"))));
         Console.WriteLine($"# update in place: parent resources replaced {resourced} -> {resourcesReplaced}");
         Equal(original, resourcesReplaced, "replacing the parent's resources draws the path untransformed");
     }
@@ -253,29 +266,29 @@ public static partial class Fixtures
     private static async Task GradientsRender(FixtureContext c, ElementHandlerRegistry registry)
     {
         c.Show(Component<Gradients>(), registry);
-        var linear = Snapshot.Capture(await Sized(c, "linear"));
+        var linear = (await Snapshot.CaptureAsync(await Sized(c, "linear")));
         var (red, blue) = (Rgba.Of(Colors.Red), Rgba.Of(Colors.Blue));
         Console.WriteLine($"# gradients: linear top {linear.At(0.5, 0.02)}, middle {linear.At(0.5, 0.5)}, bottom {linear.At(0.5, 0.98)}");
         linear.Expect(0.5, 0.02, red, "the linear gradient's start");
         linear.Expect(0.5, 0.98, blue, "the linear gradient's end");
         linear.Expect(0.5, 0.5, red.Mix(blue, 0.5), "halfway", tolerance: 0.12);
 
-        var radial = Snapshot.Capture(await Sized(c, "radial"));
+        var radial = (await Snapshot.CaptureAsync(await Sized(c, "radial")));
         Console.WriteLine($"# gradients: radial center {radial.At(0.25, 0.25)}, far corner {radial.At(0.98, 0.98)}, near the center {radial.At(0.35, 0.25)}");
         radial.Expect(0.25, 0.25, Colors.White, "the radial gradient's center (0.25, 0.25)");
         radial.Expect(0.98, 0.98, Colors.Black, "beyond the radius");
 
-        var stroke = Snapshot.Capture(await Sized(c, "stroke"));
+        var stroke = (await Snapshot.CaptureAsync(await Sized(c, "stroke")));
         var (top, bottom) = (stroke.At(0.5, 0.05), stroke.At(0.5, 0.95));
         Console.WriteLine($"# gradients: border stroke top {top}, bottom {bottom}");
         Check(top.R > top.B + 0.3 && bottom.B > bottom.R + 0.3, $"the border's gradient stroke runs from red to blue: top {top}, bottom {bottom}");
 
-        var stack = Snapshot.Capture(await Sized(c, "stack"));
+        var stack = (await Snapshot.CaptureAsync(await Sized(c, "stack")));
         stack.Expect(0.02, 0.5, red, "a stack's horizontal gradient, left");
         stack.Expect(0.98, 0.5, blue, "a stack's horizontal gradient, right");
 
         Gradients.SetChanged!(true);
-        await c.WaitFor(() => Snapshot.Capture(c.ById<IView>("linear")).At(0.5, 0.02).Distance(Rgba.Of(Colors.Lime)) <= Snapshot.Tolerance,
+        await c.WaitForAsync(async () => (await Snapshot.CaptureAsync(c.ById<IView>("linear"))).At(0.5, 0.02).Distance(Rgba.Of(Colors.Lime)) <= Snapshot.Tolerance,
             "the changed first stop to be drawn");
     }
 
@@ -295,8 +308,8 @@ public static partial class Fixtures
         foreach (var (inset, side) in new[] { (inner.X - outer.X, "left"), (inner.Y - outer.Y, "top"), (outer.Right - inner.Right, "right"), (outer.Bottom - inner.Bottom, "bottom") })
             Close(16, inset, $"the content's {side} inset (padding 10 + stroke 6)");
 
-        Snapshot.Capture(border).Expect(0.01, 0.01, Colors.Red, "a square corner is stroke (positive control)");
-        var rounded = Snapshot.Capture(await Sized(c, "rounded"));
+        (await Snapshot.CaptureAsync(border)).Expect(0.01, 0.01, Colors.Red, "a square corner is stroke (positive control)");
+        var rounded = (await Snapshot.CaptureAsync(await Sized(c, "rounded")));
         rounded.Expect(0.01, 0.01, Clear, "outside the rounded corner");
         rounded.Expect(0.5, 0.01, Colors.Red, "the rounded border's top edge");
     }
@@ -322,6 +335,18 @@ public static partial class Fixtures
             Label($"render {Props.Renders}"));
     }
 
+    // Whether plain MAUI draws a font image here (its own Image, the fixture's glyph and size), shown apart and removed.
+    private static async Task<bool> PlainFontImageDraws(FixtureContext c)
+    {
+        var plain = new Microsoft.Maui.Controls.Image { Source = new FontImageSource { Glyph = "A", Size = 30, Color = Colors.Black }, WidthRequest = 40, HeightRequest = 40 };
+        c.ShowNative(new ContentView { Content = plain });
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        while (VisualsPlatform.PlatformImage(plain) is null && clock.ElapsedMilliseconds < 3000) await Task.Delay(50);
+        var draws = VisualsPlatform.PlatformImage(plain) is not null;
+        Console.WriteLine($"#   plain MAUI's font image: {(draws ? "drawn" : "none after 3 s")}");
+        return draws;
+    }
+
     private static async Task ImageEqualSource(FixtureContext c, ElementHandlerRegistry registry)
     {
         var pngs = new Dictionary<string, byte[]> { ["red"] = TestPng.Solid(24, 12, 220, 20, 20), ["green"] = TestPng.Solid(30, 10, 20, 200, 20) };
@@ -330,19 +355,39 @@ public static partial class Fixtures
         Element Screen(string glyph, int renders) =>
             Component<ImageScreen, (string, string, int, Func<Stream>)>((key, glyph, renders, () => { Interlocked.Increment(ref opens); return new MemoryStream(pngs[key]); }));
 
+        // The font image's positive control: plain MAUI's image of a glyph, before the screen. Where plain MAUI draws none
+        // either (the Windows runner), the font image's checks are recorded and the streams' still gate.
+        var fonts = await PlainFontImageDraws(c);
+        // Only Windows' runner is known to draw none (spec 908); anywhere else a plain font image that isn't drawn is the
+        // instrument failing, not a reason to drop the checks (PR #29 M5).
+        if (!fonts && !OperatingSystem.IsWindows()) throw new CheckFailedException("plain MAUI's font image wasn't drawn (the font image's positive control)");
         c.Show(Screen("A", 0), registry);
         var stream = await Sized(c, "stream");
         var font = await Sized(c, "font");
         var button = await Sized(c, "button");
         await c.WaitFor(() => VisualsPlatform.PlatformImageSize(stream) == (24, 12) && VisualsPlatform.PlatformImageSize(button) == (24, 12),
             "both stream images to decode");
-        await c.WaitFor(() => VisualsPlatform.PlatformImage(font) is not null, "the font image");
+        if (fonts)
+        {
+            try
+            {
+                await c.WaitFor(() => VisualsPlatform.PlatformImage(font) is not null, "the font image");
+            }
+            catch (CheckFailedException)
+            {
+                var native = font.Handler?.PlatformView;
+                Console.WriteLine($"#   the font image at the timeout: platform {native?.GetType().FullName ?? "none"}, readback {VisualsPlatform.PlatformImage(font)?.GetType().FullName ?? "null"}, " +
+                    $"descendants [{(native is null ? "" : VisualsPlatform.DescribeNative(native))}], loading {(font as Microsoft.Maui.Controls.Image)?.IsLoading}");
+                throw;
+            }
+        }
+        else Console.WriteLine($"#   NOT-CHECKED (Windows: plain MAUI draws no font image here either): the font image's checks are recorded (Reactor's {(VisualsPlatform.PlatformImage(font) is null ? "none" : "drawn")})");
         await c.Settle();
         var atMount = Volatile.Read(ref opens);
         var (streamImage, fontImage, buttonImage) = (VisualsPlatform.PlatformImage(stream), VisualsPlatform.PlatformImage(font), VisualsPlatform.PlatformImage(button));
         Console.WriteLine($"# images: opened {atMount} at mount, decoded {VisualsPlatform.PlatformImageSize(stream)}, font image {VisualsPlatform.PlatformImageSize(font)}");
         Check(atMount > 0, "the streams were opened (positive witness)");
-        Check(VisualsPlatform.PlatformImageSize(font).Width > 0, "the font image was drawn (positive witness)");
+        if (fonts) Check(VisualsPlatform.PlatformImageSize(font).Width > 0, "the font image was drawn (positive witness)");
 
         for (var i = 1; i <= 3; i++) c.Render(Screen("A", i));
         await c.WaitFor(() => Platform.Text(c.Find<ILabel>(l => l.Text == "render 3")) == "render 3", "the third re-render");
@@ -350,14 +395,14 @@ public static partial class Fixtures
         Equal(atMount, Volatile.Read(ref opens), "opens after three re-renders with equal sources");
         Check(ReferenceEquals(streamImage, VisualsPlatform.PlatformImage(stream)), "the stream image wasn't reloaded");
         Check(ReferenceEquals(buttonImage, VisualsPlatform.PlatformImage(button)), "the image button's image wasn't reloaded");
-        Check(ReferenceEquals(fontImage, VisualsPlatform.PlatformImage(font)), "the font image wasn't reloaded");
+        if (fonts) Check(ReferenceEquals(fontImage, VisualsPlatform.PlatformImage(font)), "the font image wasn't reloaded");
 
         // Positive controls: a new key and a new glyph are new images.
         key = "green";
         c.Render(Screen("B", 4));
         await c.WaitFor(() => Volatile.Read(ref opens) > atMount, "the new key's stream to be opened");
         await c.WaitFor(() => VisualsPlatform.PlatformImageSize(stream) == (30, 10), "the new key's image to decode");
-        await c.WaitFor(() => !ReferenceEquals(fontImage, VisualsPlatform.PlatformImage(font)) && VisualsPlatform.PlatformImage(font) is not null, "the new glyph's image");
+        if (fonts) await c.WaitFor(() => !ReferenceEquals(fontImage, VisualsPlatform.PlatformImage(font)) && VisualsPlatform.PlatformImage(font) is not null, "the new glyph's image");
         await c.WaitFor(() => VisualsPlatform.PlatformImageSize(button) == (30, 10), "the image button's new image");
     }
 }

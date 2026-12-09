@@ -95,6 +95,9 @@ public static partial class Fixtures
         var bar = (Android.Widget.ProgressBar)native!;
         // MAUI's filter is on the drawable container's current child (the animated vector).
         return (bar.Visibility == Android.Views.ViewStates.Visible, FilterColor(bar.IndeterminateDrawable?.Current));
+#elif WINDOWS
+        var ring = (Microsoft.UI.Xaml.Controls.ProgressRing)native!;
+        return (ring.IsActive && ring.Visibility == Microsoft.UI.Xaml.Visibility.Visible, WinBrushColor(ring.Foreground));
 #else
         throw new CheckFailedException("unsupported platform");
 #endif
@@ -122,6 +125,9 @@ public static partial class Fixtures
         var bar = (Android.Widget.ProgressBar)native!;
         // The filled part as drawn (MAUI sets a tint list but clears a color filter).
         return (bar.Progress / 10000.0, Snapshot.Capture(view).At(0.1, 0.5));
+#elif WINDOWS
+        var bar = (Microsoft.UI.Xaml.Controls.ProgressBar)native!;
+        return (bar.Maximum > 0 ? bar.Value / bar.Maximum : bar.Value, WinBrushColor(bar.Foreground));
 #else
         throw new CheckFailedException("unsupported platform");
 #endif
@@ -134,6 +140,9 @@ public static partial class Fixtures
         return ((Microsoft.Maui.Platform.MauiCheckBox)native!).CheckBoxTintColor is { } color ? Rgba.Of(color) : null;
 #elif ANDROID
         return TintColor(AndroidX.Core.Widget.CompoundButtonCompat.GetButtonTintList((Android.Widget.CompoundButton)native!));
+#elif WINDOWS
+        // MAUI's Windows check box takes a color as its checked-fill resources (CheckBoxExtensions.UpdateForeground).
+        return WinResourceColor((Microsoft.UI.Xaml.FrameworkElement)native!, "CheckBoxCheckBackgroundFillChecked");
 #else
         throw new CheckFailedException("unsupported platform");
 #endif
@@ -152,10 +161,22 @@ public static partial class Fixtures
             AndroidX.AppCompat.Widget.SwitchCompat compat => (DrawnColor(compat.TrackDrawable), DrawnColor(compat.ThumbDrawable)),
             _ => throw new CheckFailedException($"an unexpected switch: {native?.GetType().Name}"),
         };
+#elif WINDOWS
+        // MAUI's Windows switch takes its colors as resources (SwitchExtensions.UpdateTrackColor, UpdateThumbColor).
+        var toggle = (Microsoft.UI.Xaml.FrameworkElement)native!;
+        return (WinResourceColor(toggle, "ToggleSwitchFillOn"), WinResourceColor(toggle, "ToggleSwitchKnobFillOn"));
 #else
         throw new CheckFailedException("unsupported platform");
 #endif
     }
+
+#if WINDOWS
+    private static Rgba? WinBrushColor(Microsoft.UI.Xaml.Media.Brush? brush) =>
+        brush is Microsoft.UI.Xaml.Media.SolidColorBrush solid ? new Rgba(solid.Color.R / 255.0, solid.Color.G / 255.0, solid.Color.B / 255.0, solid.Color.A / 255.0 * solid.Opacity) : null;
+
+    private static Rgba? WinResourceColor(Microsoft.UI.Xaml.FrameworkElement element, string key) =>
+        element.Resources.TryGetValue(key, out var value) ? WinBrushColor(value as Microsoft.UI.Xaml.Media.Brush) : null;
+#endif
 
     private static void SameColor(Rgba? expected, Rgba? actual, string what) =>
         Check(expected is null ? actual is null : actual is { } a && a.Distance(expected.Value) <= 0.1, $"{what}: expected {Read(expected)}, read {Read(actual)}");
@@ -214,11 +235,12 @@ public static partial class Fixtures
 
     /// <summary>
     /// Reactor completes the color clear on its own bars only: a plain MAUI bar in the same app keeps
-    /// MAUI's behavior (on Android the cleared color stays drawn; the positive control for the scoping).
+    /// MAUI's behavior (on Android and Windows the cleared color stays drawn, W10.3; the positive control for the
+    /// scoping, spec 908 WPB1).
     /// </summary>
     private static async Task PlainProgressBar(FixtureContext c)
     {
-        if (!OperatingSystem.IsAndroid()) throw new SkipException("the clear Reactor completes is Android's");
+        if (!OperatingSystem.IsAndroid() && !OperatingSystem.IsWindows()) throw new SkipException("the clear Reactor completes is Android's and Windows'");
         var bar = new Microsoft.Maui.Controls.ProgressBar { Progress = 0.7, ProgressColor = Colors.Red, WidthRequest = 200, HorizontalOptions = LayoutOptions.Start };
         c.ShowNative(new VerticalStackLayout { Padding = new Thickness(16, 120, 16, 16), Children = { bar } });
         await c.WaitFor(() => bar.Handler?.PlatformView is not null && bar.Width > 0, "the plain bar to be laid out");
@@ -288,7 +310,7 @@ public static partial class Fixtures
         c.Show(Tree(), registry);
         var view = await Sized(c, "canvas");
         await c.WaitFor(() => drawable.Draws > 0, "the first draw");
-        Snapshot.Capture(view).Expect(0.5, 0.5, Colors.Red, "the first drawing");
+        (await Snapshot.CaptureAsync(view)).Expect(0.5, 0.5, Colors.Red, "the first drawing");
 
         // Nothing redraws by itself (the positive control for the redraw below).
         await c.Settle(500);
@@ -300,7 +322,7 @@ public static partial class Fixtures
         c.Render(Tree());
         await c.WaitFor(() => drawable.Draws > before, "a redraw after the render");
         await c.Settle(200);
-        Snapshot.Capture(view).Expect(0.5, 0.5, Colors.Blue, "the drawable's current color");
+        (await Snapshot.CaptureAsync(view)).Expect(0.5, 0.5, Colors.Blue, "the drawable's current color");
     }
 
     // ── FlexLayout and AbsoluteLayout ───────────────────────────────────────
@@ -479,7 +501,13 @@ public static partial class Fixtures
     private static async Task FlyoutSplit(FixtureContext c, ElementHandlerRegistry registry)
     {
         if (DeviceInfo.Idiom == DeviceIdiom.Phone) throw new SkipException("phones never split (FlyoutPage_IsPresented)");
-        foreach (var behavior in new[] { FlyoutLayoutBehavior.Split, FlyoutLayoutBehavior.SplitOnPortrait })
+        // MAUI's orientation-scoped split follows its Window.GetOrientation: the window's shape on Windows (width against
+        // height), the main display's orientation elsewhere (Mac Catalyst reads portrait). The second behavior is the one
+        // that splits in that orientation.
+        var landscape = OperatingSystem.IsWindows() ? c.Window.Width > c.Window.Height : DeviceDisplay.Current.MainDisplayInfo.Orientation == DisplayOrientation.Landscape;
+        var orientationSplit = landscape ? FlyoutLayoutBehavior.SplitOnLandscape : FlyoutLayoutBehavior.SplitOnPortrait;
+        Console.WriteLine($"# window {c.Window.Width}x{c.Window.Height}, display {DeviceDisplay.Current.MainDisplayInfo.Orientation}: the orientation-scoped split is {orientationSplit}");
+        foreach (var behavior in new[] { FlyoutLayoutBehavior.Split, orientationSplit })
         {
             var reports = new List<bool>();
             var context = new FixtureContext(c.Window);

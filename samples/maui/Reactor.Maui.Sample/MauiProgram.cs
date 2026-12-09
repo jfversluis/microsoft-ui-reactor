@@ -23,6 +23,9 @@ public sealed class App : Application
         // REACTOR_RENDERER=direct renders primitives and layouts as direct views (MAUI Core
         // interfaces, no Controls objects); pages, lists and the rest stay on Controls.
         var direct = Environment.GetEnvironmentVariable("REACTOR_RENDERER") == "direct";
+        // Spec 908 WH1: the hot-reload job runs the probe instead of the gallery.
+        if (Environment.GetEnvironmentVariable("REACTOR_HOTRELOAD_PROBE") is { Length: > 0 })
+            return new ReactorWindow(Microsoft.UI.Reactor.Maui.Factories.Component<HotReloadProbe>()) { Title = "Hot reload probe" };
         return new ReactorWindow(
             Microsoft.UI.Reactor.Maui.Factories.Component<GalleryApp>(),
             direct ? DirectHandlers.CreateRegistry() : null)

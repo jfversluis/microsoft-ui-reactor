@@ -285,6 +285,8 @@ public static partial class Fixtures
             var width = shell.Window?.Width ?? double.NaN;
             var visible = view.IsShown && frame.Width > 0 && frame.Right > 1 && frame.X < width;
             return visible ? $"yes at x {frame.X:0}" : $"no (x {frame.X:0}, shown {view.IsShown})";
+#elif WINDOWS
+            return WinHit.Shown((Microsoft.UI.Xaml.FrameworkElement)header.Handler.PlatformView, Platform.WindowFrame(header).X);
 #else
             return "unknown platform";
 #endif

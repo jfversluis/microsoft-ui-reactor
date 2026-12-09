@@ -315,6 +315,12 @@ internal sealed class PlatformFlowPort : IFlowPort
     public FlowDirection? Resolved(IView view) => view.Handler?.PlatformView is global::Android.Views.View native
         ? native.LayoutDirection == global::Android.Views.LayoutDirection.Rtl ? FlowDirection.RightToLeft : FlowDirection.LeftToRight
         : null;
+#elif WINDOWS
+    // XAML's FlowDirection inherits through the visual tree: a native's value is its effective direction, a direct
+    // view's included (it has no Controls EffectiveFlowDirection).
+    public FlowDirection? Resolved(IView view) => (view.Handler is IViewHandler handler ? handler.ContainerView ?? handler.PlatformView : null) is Microsoft.UI.Xaml.FrameworkElement native
+        ? native.FlowDirection == Microsoft.UI.Xaml.FlowDirection.RightToLeft ? FlowDirection.RightToLeft : FlowDirection.LeftToRight
+        : null;
 #else
     public FlowDirection? Resolved(IView view) => view is IVisualElementController controller ? (controller.EffectiveFlowDirection & EffectiveFlowDirection.RightToLeft) != 0 ? FlowDirection.RightToLeft : FlowDirection.LeftToRight : null;
 #endif
