@@ -803,16 +803,19 @@ public static partial class Fixtures
         {
             IxRequireDragDriver();
             var showFirst = true;
+            // Windows' test window is shorter than the column at 80 a target: the final target's center fell below its
+            // edge, so the drop landed outside the window (WinUI's leave, then None). The column is shorter there.
+            var h = DeviceInfo.Platform == DevicePlatform.WinUI ? 56 : 80;
             Element Tree() => VStack(12,
                 Label("drag me").AutomationId("ixsrc").Width(200).Height(60).BackgroundColor(MColors.LightBlue)
                     .OnDragStart(() => new IxToken("x"), onEnd: ended.Add),
-                Label("rejects").AutomationId("ixrej").Width(200).Height(80).BackgroundColor(MColors.Pink)
+                Label("rejects").AutomationId("ixrej").Width(200).Height(h).BackgroundColor(MColors.Pink)
                     .OnDragEnter(_ => events.Add("rej:enter")).OnDragOver(a => a.AcceptedOperation = DragOperations.None).OnDrop(_ => events.Add("rej:drop")),
-                Label("accepts on hover").AutomationId("ixhover").Width(200).Height(80).BackgroundColor(MColors.LightGreen)
+                Label("accepts on hover").AutomationId("ixhover").Width(200).Height(h).BackgroundColor(MColors.LightGreen)
                     .OnDragEnter(_ => events.Add("hover:enter")).OnDragLeave(_ => events.Add("hover:leave")).OnDrop(_ => events.Add("hover:drop")),
-                Label("blank").AutomationId("ixblank").Width(200).Height(80),
+                Label("blank").AutomationId("ixblank").Width(200).Height(h),
                 showFirst
-                    ? Label("removed mid-session").AutomationId("ixgone").Width(200).Height(80).BackgroundColor(MColors.Yellow)
+                    ? Label("removed mid-session").AutomationId("ixgone").Width(200).Height(h).BackgroundColor(MColors.Yellow)
                         .OnDragEnter(_ =>
                         {
                             events.Add("gone:enter");
@@ -820,8 +823,8 @@ public static partial class Fixtures
                             MainThread.BeginInvokeOnMainThread(() => c.Render(Tree()));
                         })
                         .OnDragOver(_ => events.Add("gone:over")).OnDrop(_ => events.Add("gone:drop"))
-                    : Label("(removed)").Width(200).Height(80).WithKey("removed"),
-                Label("final").AutomationId("ixfinal").Width(200).Height(80).BackgroundColor(MColors.LightGreen)
+                    : Label("(removed)").Width(200).Height(h).WithKey("removed"),
+                Label("final").AutomationId("ixfinal").Width(200).Height(h).BackgroundColor(MColors.LightGreen)
                     .OnDragEnter(_ => events.Add("final:enter")).OnDrop<LabelElement, IxToken>(_ => events.Add("final:drop"))).Padding(20);
             c.Show(Tree(), MauiHandlers.CreateRegistry());
             var source = await Loaded<IView>(c, "ixsrc");
@@ -830,6 +833,11 @@ public static partial class Fixtures
             {
                 events.Clear();
                 ended.Clear();
+#if WINDOWS
+                // The driver's own precondition: a drop point outside the window is no drop on a target.
+                if (DeviceInfo.Platform == DevicePlatform.WinUI && to.Y >= WinIx.Root(source).ActualHeight)
+                    throw new CheckFailedException($"{name}: the drop point {IxP(to)} is below the window's content ({WinIx.Root(source).ActualHeight:0})");
+#endif
                 await IxDragTo(source, DesktopPlatform.Frame(source).Center, to);
                 await IxUntil(() => ended.Count > 0, 20000);
                 await c.Settle(500);
