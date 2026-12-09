@@ -1853,7 +1853,27 @@ the same fixtures (§4.6.4).
 
 #### 4.6.4 Devices, benchmarks, shipping gate
 
-(Filled at the final head.)
+- **Headless (Release):** `Reactor.Maui.Tests` 2481/2481, `Reactor.Maui.Engine.Tests` 92/92. **Release build**
+  (`Reactor.Maui.slnx`, split restore and build): 0 warnings, 0 errors. No change to `src/Reactor.Core` or `src/Reactor`.
+- **Windows gate** (`maui-windows.yml`, gate mode): the default suite **341 passed, 79 skipped (all inventoried), 0
+  failed** (`1..420`: 4f-1 + 4g-1's 415 and 4f-2's five) and the new interop leg **2 passed, 1 skipped
+  (`Behaviors_Toolkit_StatusBar`, inventoried `not-applicable`), 0 failed**, in dispatch `48246307765` (`5fc7604f`), pull
+  request `48277777536` and push `48277765040` (`4c85f830`). The build job's Release build and headless suites passed in
+  each.
+- **Apple CI** (`maui.yml`): at `4c85f830`, after #30's limit change (4200 s), **green**: Mac Catalyst 360/60/0 and its
+  interop leg 10/1/0 (4f-1's libraries and 4f-2's toolkit fixtures; `Behaviors_Toolkit_StatusBar` skips there), iOS
+  350/70/0 (`48277777492`). At `d8d2c4c3` (`48248912659`): attempt 1 had one Mac failure, `Animation_CellsReuse
+  [controls]` ("a tween survived a retirement or rebind: item 98 0.3"; no 4f-2 code runs in that fixture: it declares no
+  behavior and no HybridWebView, and without a declared behavior the changed engine lines only look up an empty table), which
+  passed in attempts 2 and 3 and in every later run; attempt 2 was stopped by the old 2700 s limit (382 of 420, not
+  counted); attempt 3 green, Mac 360/60/0.
+- **The behaviors leg** (§4.5's budget, `REACTOR_BENCH_MODE=interop` with `ReactorBenchToolkit=true`, 3 runs each, every
+  sample verified on both sides): mount ratio 0.998, 0.885, 0.895 (Android) and 1.012, 1.001, 1.000 (iPhone); update-all
+  1.045, 0.832, 1.088 (Android) and 0.728, 0.989, 0.977 (iPhone); bound 1.25: **pass, 6/6**. `.Behavior` allocates less
+  than the hand-written rows (mount 3.14 MB vs 3.18 MB, update-all 692 KB vs 777 KB per 3 renders, Android).
+- **Paired renderers gate** (Android, 9 quadruplets against #30's `2cee7b18d`, the default injection): **every candidate
+  metric passes**, the injection is adequate on every reachable metric; the baseline-vs-baseline control missed once, on
+  UpdateOne/controls (layout, render), so rule 1 gives that leg exactly one rerun (below).
 
 #### 4.6.5 Known limitations
 
