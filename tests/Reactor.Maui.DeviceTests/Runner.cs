@@ -197,6 +197,8 @@ public static class Runner
         {
             var fixture = fixtures[i];
             if (!string.IsNullOrEmpty(current)) File.WriteAllText(current, $"{i + 1}\t{fixture.Name}");
+            // For a host that supervises the app (run.sh on Mac Catalyst): not a TAP line, so the report leaves it out.
+            Console.WriteLine($"REACTOR-FIXTURE-START {i + 1} {fixture.TimeoutSeconds} {fixture.Name}");
             var context = new FixtureContext(window);
             var clock = Stopwatch.StartNew();
             string? failure = null;

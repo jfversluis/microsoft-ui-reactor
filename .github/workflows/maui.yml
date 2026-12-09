@@ -210,6 +210,8 @@ jobs:
         if: matrix.platform == 'maccatalyst' && !cancelled()
         run: |
           cp artifacts/device-tests/maccatalyst.tap artifacts/device-tests/maccatalyst-suite.tap 2>/dev/null || true
+          # The suite's log, segments and hang samples: the interop run below starts a new report in the same folder.
+          mkdir -p artifacts/device-tests/suite && cp artifacts/device-tests/maccatalyst* artifacts/device-tests/suite/ 2>/dev/null || true
           ReactorInterop=true REACTOR_DEVICE_TEST_FILTER='XamlHost_Libraries|Services_TwoWindows' \
             tests/Reactor.Maui.DeviceTests/run.sh maccatalyst
           cp artifacts/device-tests/maccatalyst.tap artifacts/device-tests/maccatalyst-interop.tap
