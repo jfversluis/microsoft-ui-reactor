@@ -1042,12 +1042,13 @@ control shows it, a device fixture with its positive control. The rows after W46
     position and the velocity (`PointerVelocity`, 100 ms, DIP/ms). WinUI raises the manipulation that starts a pan
     before its pointer move, so until a move arrives the velocity is the translation over the time since the press
     (the first `Changed` read 0 on the device). A sample repeated at one timestamp (one move raised to two listeners)
-    is one sample, and the two newest samples always count, so a move after a pause counts over the pause. A mouse
+    is one sample, a sample that didn't move is none, both pointer paths read WinUI's one point, and the two newest
+    samples always count, so a move after a pause counts over the pause. A mouse
     that leaves the view during a pan raises no more pointer events on it (no capture) while the manipulation goes on,
     so while a pan runs Windows follows its pointer on the window's content (`FollowPanPointer`, handled moves too),
     let go at the pan's end, its removal, or the next move after its owner changed (gate runs read 0 for the last
-    updates). Mutants: no tracking; no estimate; the estimate kept after a move; a repeated timestamp kept; 0 after a
-    pause; the pointer not followed; the follow never let go.
+    updates). Mutants: no tracking; no estimate; the estimate kept after a move; a repeated timestamp kept; a sample
+    without movement kept; 0 after a pause; the pointer not followed; the follow never let go.
   - *Pinch* (`PinchScaleIsRatio`): MAUI passes WinUI's `Delta.Scale`, the fingers' ratio, which the element's
     compositor `Scale` doesn't affect: taken as is. Taking a written `Scale` back out (the first build) compounded to
     a `Scale` of 10,476 and a crash (`0xC000027B`) in `Interaction_Pinch_Dynamic`. Mutants: Android's inversion; a
@@ -1096,6 +1097,9 @@ control shows it, a device fixture with its positive control. The rows after W46
   every retirement guard off the mutant is killed (`WT2_TheWindowsDestroying_DropsTheRecord_AndItsRepair`). The two
   further WT2 regressions §5.2 asked for (the original baseline across a replacement after Reactor's own subtraction;
   a delayed cleanup sharing the new owner's rect by value) are headless tests.
+- **Open: a residual in `Interaction_Pan_Values [direct]`.** One update of its 8 × 75 ms drag reads velocity 0 in
+  about one full gate-mode run in five; never in isolation (40 traced drags on a diagnostic branch, 320 updates) and
+  never `[controls]`. The fixture's check stands; the report has the runs and the next step.
 - **Q-2 decided: DIPs** (W49). `ManualPosition` ships in DIPs.
 - **`windows-skips.tsv`:** every `deferred-4g-2` row is removed (the six `SystemBack_*`, `NavigationStack_TwoStacks`,
   the 13 `Interaction_*` and `Retained_DragClaims`); the fixtures run on Windows.

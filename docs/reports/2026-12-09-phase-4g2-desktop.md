@@ -60,7 +60,7 @@ shows it, a device fixture whose own mutant fails it on `windows-latest` (§ Mut
 | 17 | `Interaction_Recycle`'s drag case: WinUI's list doesn't scroll a cell away under an OLE drag | the drag's rebind replaces the item in place on Windows | device |
 | 18 | `Windows_Second_ReactorWindow` didn't catch "unmount on `Deactivated`" | the first window to the front, the second must keep its tree (positive control: it was deactivated) | device, and its mutant (batch c) |
 | 19 | `Interaction_DragDrop_Reactor` had no Windows readback of what leaves the process | WinUI's package formats read during the drag (`formats []`; positive control: a package with text reads `[Text]`) | device, and its mutant (batch b) |
-| 20 | Two gate runs' `Interaction_Pan_Values [direct]` read velocity 0 for an update or two: WinUI raised one move to two listeners (one timestamp, leaving two samples at one time after a stall), and the mouse left the view during the pan, where it raised no more pointer events (no capture) while the manipulation went on, so the last updates kept a stale position | a sample repeated at one time is one sample, and the two newest always count; while a pan runs, Windows follows its pointer on the window's content (`FollowPanPointer`, handled moves too), let go at the pan's end, its removal or the next move after its owner changed | `PointerVelocity_ASampleRepeatedAtOneTime_IsOneSample_AndAfterAPauseTheMoveCountsOverThePause`, `WindowsPan_FollowsItsPointerOutsideTheView_WhileItRuns_AndLetsGoAtItsEnd` (four mutants); device `Interaction_Pan_Values` |
+| 20 | Two gate runs' `Interaction_Pan_Values [direct]` read velocity 0 for an update or two: WinUI raised one move to two listeners (one timestamp, leaving two samples at one time after a stall), and the mouse left the view during the pan, where it raised no more pointer events (no capture) while the manipulation went on, so the last updates kept a stale position | a sample repeated at one time is one sample, a sample that didn't move is none, both pointer paths read WinUI's one point (MAUI's `GetPosition(null)` needn't share its origin), and the two newest samples always count; while a pan runs, Windows follows its pointer on the window's content (`FollowPanPointer`, handled moves too), let go at the pan's end, its removal or the next move after its owner changed | `PointerVelocity_ASampleRepeatedAtOneTime_IsOneSample_AndAfterAPauseTheMoveCountsOverThePause`, `WindowsPan_FollowsItsPointerOutsideTheView_WhileItRuns_AndLetsGoAtItsEnd` (four mutants); device `Interaction_Pan_Values` |
 | 21 | Android's `SystemBack_PageAndTabsRoots_TheCallbackIsEnabledOnlyWithAHandler` failed on the emulator: MAUI enables its back callback for any page type that overrides `OnBackButtonPressed` (`Page.HasBackButtonPressedOverride`), and 4g-2's new overrides on Reactor's content, tabbed and flyout pages and `ReactorPage` took Android's predictive back-to-home preview from a root with no handler | those overrides are compiled everywhere but Android (Windows needs them; Android routes the back through its own callback) | device `SystemBack_PageAndTabsRoots` on Android (the failing run is its mutant) |
 
 **Open for the orchestrator** (spec 908 §5.6):
@@ -82,8 +82,8 @@ shows it, a device fixture whose own mutant fails it on `windows-latest` (§ Mut
 ## Mutation checks
 
 **Headless** (`~/.cache/devruns/4g2/mut/mutate.py`; each mutant rebuilds the test project and runs its oracle class):
-every mutant at `691b993a`, then finding 20's five (the velocity tracker's three, the pan's follow's two): **43 mutants,
-42 killed, 1 survived** (WT2's retirement guards, above).
+every mutant at `691b993a`, then finding 20's six (the velocity tracker's four, the pan's follow's two): **44 mutants,
+43 killed, 1 survived** (WT2's retirement guards, above).
 
 | Rule | Mutants (all killed unless noted) |
 |---|---|
@@ -92,7 +92,7 @@ every mutant at `691b993a`, then finding 20's five (the velocity tracker's three
 | WW, WM | write defaults instead of clearing; re-assert on every render; unmount on `Deactivated` |
 | WCX2, WK | `ClearValue` always; restore over a newer owner; write the default instead of restoring; clean up the current endpoint after a handler change; the base port's page order on Windows |
 | WMB1b, back | no diagnostic; a Flyout counted as a host; asked again by each page MAUI reaches |
-| WI3 | no pan tracking; no first-update estimate; the estimate kept after a move; whole velocity history; a repeated timestamp kept as a second sample; 0 after a pause; the pointer not followed outside the view; the follow never let go; Android's inversion on Windows; a written `Scale` taken back out; an exit ends a held press; a press released outside never ends; disabled not gated (pointer, pan, pinch, drag start, drop target); gated on every port |
+| WI3 | no pan tracking; no first-update estimate; the estimate kept after a move; whole velocity history; a repeated timestamp kept as a second sample; a sample without movement kept; 0 after a pause; the pointer not followed outside the view; the follow never let go; Android's inversion on Windows; a written `Scale` taken back out; an exit ends a held press; a press released outside never ends; disabled not gated (pointer, pan, pinch, drag start, drop target); gated on every port |
 | Direct views | a handler change reported before its native exists |
 
 **Device** (spec 908 §7.2 premise 7; product mutants on throwaway branches `mut/4g2-a`, `-b`, `-c`, each aimed at a
@@ -124,8 +124,24 @@ The runs before it, each read:
 | `378db072` | `48285444366`, `48285461222`, `48285476767` | two 367 / 58 / 0; one 366 / 58 / 1: `Interaction_Pan_Values [direct]`, the pointer outside the view (finding 20's second cause) |
 
 After finding 21 (Android-only code), the pull request's run at `7f9c14f5` (`48354312446`, merged with #30's head then)
-passed 369 / 58 / 0 and the push run (`48354295512`) 367 / 58 / 0. PENDING: three gate runs at the merged head
-`7f5b23bd` (`48364130199`, `48364151193`, `48364170539`).
+passed 369 / 58 / 0 and the push run (`48354295512`) 367 / 58 / 0.
+
+**At the merged head** (#30's `f9b537c8` in, 369 fixtures pass where 367 did: #30's `Inclusion_MovedOut` ×2):
+
+| Commit | Runs | Result |
+|---|---|---|
+| `7f5b23bd` | gates `48364130199`, `48364151193`, `48364170539`; PR `48364146977`; push `48364130426` | 369 / 58 / 0 four times; `48364130199` 368 / 58 / 1 (`Interaction_Pan_Values [direct]`, one update at 0); `48364170539` 368 / 58 / 1 (`Transition_EnterExit [controls]`, "0 frames between start and rest": 4g-1's known stall row) |
+| `730ff9cc` | (superseded: the next commit came first) | — |
+| **`3791a3a6`** (final code) | gates **`48382976642`, `48382995629`, `48383016266`**; PR **`48382993157`** | **369 / 58 / 0, four times**, gate mode |
+| `3791a3a6` | push `48382974766` | 368 / 58 / 1: `Interaction_Pan_Values [direct]`, one update of eight at 0 |
+
+**A residual, open:** `Interaction_Pan_Values [direct]` reads velocity 0 for one update of its 8 × 75 ms drag in about one
+full gate-mode run in five (`378db072`, `7f5b23bd`, `3791a3a6`), never `[controls]`. Finding 20's three mechanisms are
+fixed and each mutation-checked; the fourth isn't found. In isolation it doesn't happen: two filtered runs on a
+diagnostic branch (`diag/4g2-pan`: `48394814237`, `48394833095`) drove the drag 40 times with every sample traced, 320
+updates, none below 0.2 DIP/ms; and no move without movement was seen in any run (`WinIx.CountStillMoves`, 0 each time;
+its positive control is still owed). So it is a full-suite state or timing interaction on the hosted VM. The fixture's
+check is kept (not weakened); the next step is the trace seam (diagnostic branch) in a full gate run.
 
 Finding 20's fix was verified by its mechanism, not by green runs: run `48293481903` logs the pan's last positions going
 on to 300 (the view's edge is 240; before the fix they stopped at 281) with every velocity non-zero.
@@ -146,8 +162,9 @@ The skips include 4g-2's Windows-only fixtures (`Window_Spec_Windows`, `TitleBar
 `TabOrder_Windows`, `ContextMenu_Windows`, `Windows_Second_ReactorWindow`), which skip off Windows by design. Finding
 21's fix compiles away on every platform but Android, so the Apple and Windows binaries at `7f9c14f5` are `4a8a9e69`'s.
 
-PENDING: the four suites again at the merged head `7f5b23bd` (#30's `f9b537c8`, with its MF1/MF2 product fix), queued
-behind another agent's lock.
+**At the merged head `7f5b23bd`** (#30's `f9b537c8` with its MF1/MF2 product fix): Mac Catalyst **356 / 71 / 0**, iPhone
+**369 / 58 / 0**, iPad **381 / 46 / 0**, Android **373 / 54 / 0** (19:20–21:47). After it only Windows' velocity
+tracker changed (`3791a3a6`), which no other platform runs.
 
 ## Performance
 
@@ -208,7 +225,8 @@ At `7f9c14f5` (the snapshot, packed fresh: `0.0.0-ship.20261209182318`), under `
 | C# Android | 24 / 24 |
 | trimmed Android | 22 / 22 |
 
-PENDING: again at the merged head `7f5b23bd`.
+**Again at the merged head `7f5b23bd`** (packed fresh, `0.0.0-ship.20261209214711`): the same 9 legs, every one exit 0,
+`failures=0`, 0 IL warnings (21:47–21:52).
 
 ## Apple CI
 
@@ -218,7 +236,8 @@ PENDING: again at the merged head `7f5b23bd`.
 |---|---|---|---|---|
 | `4a8a9e69` | `48293481340` | ✅ | 354 / 70 / 1: `Animation_CellsReuse [direct]` (item 98 at 0.3); its rerun 354 / 70 / 1 (item 99) | 344 / 80 / 1: `CollectionView_RefsInItemComponents_FollowTheirCells [controls]` (the CI simulator recycled no cell, 4g-1's known row); its rerun **345 / 80 / 0** |
 | **`bb8b172c`** | `48321420819` | ✅ | **355 / 70 / 0**, interop leg 5 / 5 | 344 / 80 / 1: `Transition_EnterExit [controls]` (opacity NaN at 250 ms, 4g-1's known iOS CI row); its rerun **345 / 80 / 0** |
-| `7f5b23bd` (merged head) | PENDING | | | |
+| `7f5b23bd` (merged head) | `48364146912` | ✅ | **357 / 70 / 0**, interop 5 / 5 | **347 / 80 / 0** |
+| `3791a3a6` (final code) | `48382993236` | PENDING | | |
 
 `Animation_CellsReuse [direct]` on the CI Mac: 2 failures in 3 full runs on this branch against none in #30's 7 (a
 tween's dimmed 0.3 on a cell rebound to item 98 or 99). 4g-2 changes no code that runs in it (a direct label in a
