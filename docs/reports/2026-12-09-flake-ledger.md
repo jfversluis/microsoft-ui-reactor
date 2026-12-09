@@ -5,16 +5,17 @@ This ledger covers every device-test fixture that failed in one CI attempt and p
 ## Summary
 
 - **41 fixtures** (grouped by name, all three CI platforms) failed in one attempt and passed in another on the same code. Most of the Windows entries came from the two days `maui-windows.yml` was being brought up (4g-1). Those were fixed as they appeared, and none has failed since. The ranked table below shows each fixture's passes since its last failure.
-- **Recurring flakes still active before this round:** four, all on the Apple jobs whose reruns prompted this work. Each is root-caused and fixed on `maui/flake-fixes`. Each fix is mutation-checked on both Apple platforms and repeated at least 40 times on CI on its platform, and on the other Apple platform too except `Animation_CellsReuse`.
+- **Recurring flakes still active before this round:** three fixture flakes and the Mac Catalyst job stall, all on the Apple jobs whose reruns prompted this work. The three fixture flakes are root-caused and fixed on `maui/flake-fixes`. Each fix is mutation-checked on both Apple platforms and repeated at least 40 times on CI on its platform, and on the other Apple platform too except `Animation_CellsReuse`. The stall is root-caused to the hang mechanism (section 4); its trigger is identified but not yet fixed, and the run now fails fast on it with a main-thread sample.
 
   | Fixture | Platform | CI failures | Mechanism | Kind |
   |---|---|---|---|---|
   | `CollectionView_RefsInItemComponents_FollowTheirCells` | iOS | 14 of 78 runs | UIKit doesn't promise to recycle cells under large non-animated jumps | fixture premise (plain-MAUI behaviour) |
   | `Animation_CellsReuse` | Mac Catalyst | 2 (6 of 100 on repeat) | presentation layer read in the turn a prefetched cell was rebound | fixture instrument timing |
   | `Transition_EnterExit`, `Animate_RenderMidTween` | iOS | 2 runs (2 of 60 on repeat) | `Task.Delay` continuations run late on the CI simulator while the UI thread animates on time | fixture timing assumption |
-  | `ScrollView_ScrollToAnElement_Superseded` | iOS | 1 (known) | same as the row above | fixture timing assumption |
+  | Mac Catalyst job stall | Mac Catalyst | 8 jobs killed at the suite limit | a managed exception during a Core Animation layout becomes an NSException; AppKit's handler traps and CoreCLR resumes the trap, so the UI thread spins | product/runtime (section 4); the run now fails fast |
 
-- **No Reactor product bug** was behind any of them. On each failing view, the product state was right: the model layer, the virtual view, the refs and the ghost's lifetime. In each case, the instrument or the premise was wrong.
+- **No Reactor product bug** was behind the three fixture flakes. On each failing view, the product state was right: the model layer, the virtual view, the refs and the ghost's lifetime. In each case, the instrument or the premise was wrong.
+- **Open:** `ScrollView_ScrollToAnElement_Superseded` (iOS, 2 of 59) and `MenuBar_RetainedTokens_Windows [direct]`'s residual failure (1 of 67). See "Not resolved".
 
 ## Sources and method
 
@@ -55,7 +56,7 @@ UIKit keeps the cells of earlier positions realized and reuses them only now and
 
 This is the platform's behaviour, not Reactor's. Recycling on large programmatic jumps isn't something UIKit promises, so the fixture's premise was wrong. The characterization is `Diag_PlainMaui_CollectionView{Jumps,Steps,Animated}_Reuse` on `maui/diag-flakes` (jobs 148314557500 and 148314557341 for iOS jumps, 148331623997 for iOS, 148331624016 for Mac Catalyst). It is recorded as **pending upstream approval**: nothing has been filed.
 
-**Fix** (b80ed6246). After the jumps, the fixture steps back eight items (less than a screen) at a time until a cell was recycled and a tree unmounted. The positive control and the oracles (an unmounted tree's ref is released; a live tree's ref names the label showing its item) are unchanged. The fixture notes how many steps it needed.
+**Fix** (f192c3008). After the jumps, the fixture steps back eight items (less than a screen) at a time until a cell was recycled and a tree unmounted. The positive control and the oracles (an unmounted tree's ref is released; a live tree's ref names the label showing its item) are unchanged. The fixture notes how many steps it needed.
 
 **Mutation.** With refs not released at unmount (`DiagMutant`, `ReactorRoot.Unmount` skips `ReleaseRef`), the fixture fails "item 0: an unmounted tree's ref is released". That happened 3 of 3 on iOS and 3 of 3 on Mac Catalyst (run 48317614777).
 
@@ -65,13 +66,13 @@ This is the platform's behaviour, not Reactor's. Recycling on large programmatic
 
 A layer's presentation follows a model change only after Core Animation commits the turn. A read in the same turn still sees the previous item's value. Nothing survived the rebind: Reactor's driver wrote nothing to that view after it.
 
-**Fix** (e9c0a6afb). The fixture reads the cells only after a turn in which no cell changed item (`AnimCellsBound`), so every bind they show is committed. It still reads the presentation layer, and the oracle is unchanged.
+**Fix** (fbc8a5195). The fixture reads the cells only after a turn in which no cell changed item (`AnimCellsBound`), so every bind they show is committed. It still reads the presentation layer, and the oracle is unchanged.
 
 **Mutation.** With a rebind that stops no tween (`BeginRebind` and the rebind's `PlanChannels` abort skipped), both variants fail "a tween survived a retirement or rebind: item 103 0.48, …". That happened 3 of 3 on iOS and 3 of 3 on Mac Catalyst.
 
 ### 3. Late `Task.Delay` continuations on the iOS simulator CI
 
-This cluster covers `Transition_EnterExit`, `Animate_RenderMidTween` and `ScrollView_ScrollToAnElement_Superseded`.
+This cluster covers `Transition_EnterExit` and `Animate_RenderMidTween`.
 
 **Mechanism.** Reproduced 2 times in 60 (job 148314665936). The exit's ghost finalized on time at 513 ms, which shows the UI thread and MAUI's ticker kept time. The read meant for "250 ms", after `await Task.Delay(250)`, found the ghost already gone (opacity NaN). In 106 of 145 exit reads, the opacity at the "250 ms" read was 0.29–0.31, which a linear 500 ms fade reaches at about 350 ms. So the continuation is typically about 100 ms late, and late enough to miss a 500 ms exit in about 2% of fixtures.
 
@@ -79,13 +80,11 @@ The CI failures fit the same pattern:
 
 - `Transition_EnterExit`: opacity 0 at "250 ms" with cleanup at 541 ms, and NaN with cleanup at 516 ms.
 - `Animate_RenderMidTween`: no presentation change in the 300 ms after the renders. The late delay before the renders had let its 1200 ms tween end.
-- `ScrollView_ScrollToAnElement_Superseded`: the first scroll had finished before the second request, made "50 ms" later, so it returned True.
 
-**Fixes** (2b7e50f92, d94130b83). Each fixture now waits on the platform's own progress:
+**Fixes** (f1f734585, 2093b9af9). Each fixture now waits on the platform's own progress:
 
 - **The exit:** starts from rest, once the subject's enter (the same fade) has ended. It is read once its presented opacity leaves the rest value, and its end once the ghost finalized. The exit is 1500 ms long, so the polls' own lateness stays inside it.
 - **The renders:** made once the tween is a tenth of the way down a 3000 ms tween. Presentation changes are counted over 18 presented frames.
-- **The second scroll:** requested from the first scroll's own `Scrolled` event, on the thread that advances and finishes it. A positive control checks that it ran.
 
 The oracles are unchanged.
 
@@ -95,7 +94,6 @@ The oracles are unchanged.
 |---|---|
 | No exits | "the exit is playing at 3 ms (opacity NaN)" |
 | Every commit stops running tweens | "the tween kept moving after the renders" |
-| A superseded scroll reports True | "the superseded scroll's result: expected False, got True" |
 
 ### Repeat-run evidence
 
@@ -105,7 +103,9 @@ All repeat runs are dispatches of `maui.yml` on `maui/diag-flakes`, with the dia
 - **d3418d068:** `Transition_EnterExit`.
 - **470af00e2:** the extra `CollectionView_RefsInItemComponents` run.
 
-The fixed fixtures' code is the same as on `maui/flake-fixes`; the diagnostics add a separate characterization fixture, run inputs and mutants. `maui/flake-fixes` was then rebased onto b26c0e6ff, the base's latest head, which touches none of these fixtures. The mutants are compiled in only from 470af00e2 on, and are off unless `mutants=1`.
+An earlier version of this round also changed `ScrollView_ScrollToAnElement_Superseded`, on the assumption that the first scroll had finished before the late second request. The merge agent's be6df88d2 recorded the opposite on CI: in the failing runs the first scroll was still in flight. That change was withdrawn; the fixture is open (see "Not resolved").
+
+The fixed fixtures' code is the same as on `maui/flake-fixes`; the diagnostics add a separate characterization fixture, run inputs and mutants. `maui/flake-fixes` was then rebased onto be6df88d2, the base's latest head, which touches none of these fixtures. The mutants are compiled in only from 470af00e2 on, and are off unless `mutants=1`.
 
 
 | Fixture | iOS | Mac Catalyst |
@@ -117,19 +117,64 @@ The fixed fixtures' code is the same as on `maui/flake-fixes`; the diagnostics a
 | `Transition_EnterExit [direct]` | **40/40** | **40/40** |
 | `Animate_RenderMidTween [controls]` | **40/40** (run 48316517811) | **40/40** (run 48316530195) |
 | `Animate_RenderMidTween [direct]` | **40/40** | **40/40** |
-| `ScrollView_ScrollToAnElement_Superseded [controls]` | **40/40** (run 48316517811) | **40/40** (run 48316530195) |
-| `ScrollView_ScrollToAnElement_Superseded [direct]` | **40/40** | **40/40** |
 
 The polls' own lateness shows in the new exit reads. On iOS, the first read of a moving exit came 78–621 ms after the render, with a mean of 105 ms; 2 of 400 reads came after 500 ms, the old exit's length. On Mac Catalyst, reads came at 79–177 ms. In `Animate_RenderMidTween`, 15–17 of the 18 frames after the renders changed.
+
+### 4. The Mac Catalyst job stall
+
+**Symptom.** The Mac Catalyst device job stops making progress and is killed at the suite limit (1800, 2700, now 4200 s). In a normal job, wall time exceeds the fixtures' own durations by about 15 s; in the stalled jobs the gap was 990–1,594 s. The runner's per-fixture limit runs on the app's UI thread, so it never fired: the UI thread itself had stopped.
+
+| Job | Run#attempt | SHA | Frozen in | Fixtures done |
+|---|---|---|---|---|
+| 144158340845 | 47079201538#1 | 59440fe8e | `Flow_Walk [controls]` | 308 |
+| 145847601457 | 47575450867#1 | 6b067c182 | `Flow_Walk [controls]` | 325 |
+| 147432358348 | 48053328906#1 | 4a184e014 | `Flow_Walk [controls]` | 361 |
+| 147955375700 | 48201596558#1 | 922985c16 | `Inclusion_DelegateChain [direct]` | 391 |
+| 148145310010 | 48248912659#2 | d8d2c4c35 | `Flow_Walk [controls]` | 382 |
+| 148160974859 | 48262896967#1 | adcb534d1 | `Inclusion_DelegateChain [direct]` | 391 |
+| 148452718811 | 48345650114#1 | f9b537c81 | `Inclusion_DelegateChain [direct]` | 391 |
+| 148548977432 (diagnostics) | 48372683875 | c54333683 | `Flow_Walk [controls]` | 377 |
+
+**Not the runner's power settings.** A monitor on `maui/diag-flakes` logged the display, idle time, screensaver and power assertions every 20 s. The runner image has `sleep 0`, and display sleep is already held off by an assertion (`addonsd`). At every stall the display was awake and online, and no screensaver ran. A run with display sleep forced to 1 minute passed, as did one with `caffeinate -dimsu`. `caffeinate`, `pmset` and `NSAppSleepDisabled` would change nothing, so none was added.
+
+**The mechanism.** A focused sequence (`Flow_Layouts|Flow_Walk|Inclusion_Readback|Inclusion_DelegateChain`) froze in 2 of 2 copies, in the first `Inclusion_DelegateChain [direct]`; `Flow_Layouts|Flow_Walk` alone froze in 1 of 3. A `sample` of the frozen app (job 148609738015, `Flow_Walk [controls]`) shows the main thread in every one of 871 samples in:
+
+`CFRunLoop observer → +[CATransaction NS_setFlushesWithDisplayLink] block → +[NSApplication _crashOnException:] → PAL_DispatchExceptionWrapper → PAL_DispatchException → HandleHardwareException → …`
+
+So an exception was raised during Core Animation's commit (a layout callback), reached AppKit's commit observer, and AppKit's `_crashOnException:` trapped to crash the app. CoreCLR's Mach exception handler intercepts the trap as a hardware exception and resumes it, so the trap repeats forever and the app neither crashes nor progresses. The exception from layout is a managed one marshaled to Objective-C: spec 905 §4.12 (deviation 9, open item 1) saw the same hang at the same fixture and attributed it to a `TemplatedCell2` managed peer queued for finalization while its native cell's content was still being laid out (`MauiView.LayoutSubviews` → the safe-area walk → `Superview`), which fails to marshal because `TemplatedCell2` has no native-handle constructor. The test app now logs every managed exception marshaled to Objective-C (`REACTOR-MARSHALED-EXCEPTION`), and the next stall, on PR #33's own run (job 148680439642, `Inclusion_DelegateChain [direct]`), confirmed it exactly:
+
+```
+ObjCRuntime.RuntimeException: Failed to marshal the Objective-C object 0x766efd9800 (type: Microsoft_Maui_Controls_Handlers_Items2_TemplatedCell2).
+Could not find an existing managed instance for this object, nor was it possible to create a new managed instance
+(because the type 'Microsoft.Maui.Controls.Handlers.Items2.TemplatedCell2' does not have a constructor that takes one NativeHandle argument).
+  at ObjCRuntime.Runtime.GetNSObject[T](IntPtr ptr, Boolean owns)
+  at UIKit.UIView.get_Superview()
+  at Microsoft.Maui.Platform.ViewExtensions.GetParent(UIView view)
+  at Microsoft.Maui.Platform.ViewExtensions.FindParent(UIView view, Func`2 searchExpression)
+  at Microsoft.Maui.Platform.SafeAreaInsetsExtensions.ResolveParentBlockedEdges(...)
+  at Microsoft.Maui.Platform.MauiView.GetAdjustedSafeAreaInsets()
+  at Microsoft.Maui.Platform.MauiView.ValidateSafeArea()
+  at Microsoft.Maui.Platform.MauiView.LayoutSubviews()
+  at Microsoft.Maui.Platform.ContentView.LayoutSubviews()
+```
+
+The chain is entirely MAUI's and the runtime's: a list's cell (`TemplatedCell2`) whose managed peer was collected is still the native superview of its content, Core Animation lays that content out, MAUI's safe-area walk asks for the superview, the runtime can't re-wrap the cell, the exception reaches AppKit's commit observer, and the app spins instead of crashing. The hang sample from the same job shows the same `_crashOnException:` frames.
+
+**Fail fast** (d78a2f001). `run.sh` now supervises the Mac Catalyst app. A fixture still running 90 s after its own limit is a hang: the main thread is sampled into `maccatalyst-hang-<n>.txt`, the app is ended, the fixture is reported `not ok` with the sample's innermost frames and the last marshaled exception, and the app starts again at the next fixture. Any hang fails the run, in minutes instead of 70. The suite limit now ends the app itself (it used to end only `open`, leaving the frozen app running into the interop step). Checked locally with stub processes (hang, no hang, the suite limit) and on CI (on PR #33's own Mac Catalyst job (148680439642, run 48409383271) `Inclusion_DelegateChain [direct]` hung; the supervisor reported it 222 s after the fixture started (its limit 120 s) with the `_crashOnException:` frames and the marshaled exception, restarted at fixture 393, and the suite finished (356 passed, 1 failed, 1 hang) 38 minutes after launch instead of running into the 70-minute limit. A focused copy without a hang (148680995606) produced an unchanged report).
+
+**Proposed fix, not landed.**
+1. Confirmed above.
+2. Upstream, MAUI's `TemplatedCell2` (and `ItemsViewCell2`) need a `NativeHandle` constructor so the runtime can re-wrap a live native cell whose managed peer was collected (pending upstream approval; nothing filed). In Reactor, a list's unmount on Apple platforms can keep its cells' managed peers reachable until the native collection view has released its cells, so no peer is collected while its cell can still be laid out. Characterize first with a plain MAUI `CollectionView` under the same sequence.
+3. Independently, the test app can set `ObjCRuntime.Runtime.MarshalManagedException`'s mode to abort, so any such exception crashes at once instead of spinning, and the supervisor's restart handles it as a crash.
 
 ## Ranked ledger
 
 | # | Fixture | Platform | Count | Confirmed (rerun/same SHA) | First → last | Passes since (fails) | Failure message (most common) | Status | Root cause |
 |---|---|---|---|---|---|---|---|---|---|
 | 1 | `Transition_TornDown` | windows | 18 | 3 | 12-07 → 12-08 | 107 (0) | tween: the native wasn't collected after the unmount | resolved (not applicable) | GC-based oracle: Reactor's views weren't collected on Windows after earlier fixtures with real input (W40/W43). Marked not-applicable on Windows in the skip inventory (6d7e0a3e7). |
-| 2 | `CollectionView_RefsInItemComponents_FollowTheirCells` | ios | 14 | 1 | 11-26 → 12-09 | 0 (0) | at least one cell was recycled for another item | **fixed here** (b80ed6246) | Fixture premise. Four non-animated jumps don't always make UIKit recycle: a failing run keeps every cell realized (87 trees in 87 cells). Plain MAUI's list recycles nothing under the same jumps (iOS: 0 of 68 runs). The fixture now steps back less than a screen at a time until a cell is recycled. |
+| 2 | `CollectionView_RefsInItemComponents_FollowTheirCells` | ios | 14 | 1 | 11-26 → 12-09 | 0 (0) | at least one cell was recycled for another item | **fixed here** (f192c3008) | Fixture premise. Four non-animated jumps don't always make UIKit recycle: a failing run keeps every cell realized (87 trees in 87 cells). Plain MAUI's list recycles nothing under the same jumps (iOS: 0 of 68 runs). The fixture now steps back less than a screen at a time until a cell is recycled. |
 | 3 | `NavigationHost_PlatformBackTheGuardRefuses_PushesThePageBack` | windows | 11 | 0 | 12-07 → 12-07 | 115 (0) | timed out after 10000 ms waiting for the page pushed back (home,detail) | resolved during 4g-1 bring-up | Windows: a refused pop pushed the page back before the page had unloaded. Fixed in ac0a55dc4 (WN2). |
-| 4 | `MenuBar_RetainedTokens_Windows` | windows | 8 | 5 | 12-07 → 12-08 | 59 (0) | a's accelerator by SendInput fires once: SendInput Ctrl+K: inserted 4 of 4 (error 0); clicks [] | resolved | Fixed in 70528e86e. The fixture invoked the item through an automation peer it constructed itself; after a GC, WinUI's accelerator invoked through the element's cached peer and ran nothing. |
+| 4 | `MenuBar_RetainedTokens_Windows` | windows | 8 | 5 | 12-07 → 12-08 | 59 (0) | a's accelerator by SendInput fires once: SendInput Ctrl+K: inserted 4 of 4 (error 0); clicks [] | resolved, then 1 residual (open) | Fixed in 70528e86e (the accelerator invoked through a constructed peer after a GC). One residual failure since, at another step (gate run 48336812069): see "Not resolved". |
 | 5 | `Dialogs_RequestedFromABackgroundThread_IsShownOnce` | windows | 6 | 3 | 12-07 → 12-08 | 76 (0) | native dialogs on screen at once: expected <1>, got <0> | resolved | The dialog sampler's count. Fixed in 7dd7c0828, 5417c4603 and 0e6447903: the dialog is counted where it's found ready, and the sampler survives a readback that throws. |
 | 6 | `Interaction_Pan_Values` | windows | 5 | 2 | 12-09 → 12-09 | 6 (0) | every Changed velocity is in DIP per millisecond: X within [0.05, 1.0], \|Y\| below 0.05 (points per second would be 1000× out) | in active 4g-2 development | Fixed in 378db072b (a pointer sample repeated at one time counts once) and 4a8a9e69c (the pan follows the pointer outside the view). These are a phase under construction on maui/phase-04g2-desktop, not merged into 04fg-merge. |
 | 7 | `Interaction_Pinch_Dynamic` | windows | 5 | 1 | 12-09 → 12-09 | 21 (0) | the pinch across the scroll axis reaches the target inside a scroll view, and the scroll offset is unchanged | in active 4g-2 development | Crashes (0xC000027B) and scroll-axis readings while 4g-2 was being built. Fixed in a84279de5 (Pinch_Dynamic's Windows spans throughout). The fixture is on maui/phase-04g2-desktop. |
@@ -140,25 +185,25 @@ The polls' own lateness shows in the new exit reads. On iOS, the first read of a
 | 12 | `CarouselView_Fallback_NoPort` | windows | 3 | 1 | 12-07 → 12-08 | 106 (0) | timed out after 5000 ms waiting for the accepted change shown and declared | no failures since 12-08 03:46 | Timeouts while Windows support was being brought up, the last on 2e7c4ec8e, a SHA that also passed. Hypothesis: the same MAUI initial-position scroll race that 2744545d6 fixed for RefScrollTo; it hasn't recurred. |
 | 13 | `Animate_Channels` | windows | 3 | 0 | 12-07 → 12-08 | 105 (0) | Rotation: the end value: expected 90 ± 0.5, got 78.12 | resolved during 4g-1 bring-up | End values read before the tween ended on Windows. Fixed by 820f28f84 and 3b1391a1e (W36 premises) and ac0a55dc4 (tween ends read past stalls). |
 | 14 | `NavigationStack_UnmountedStacksBuriedModal_IsDismissedWhenUncovered` | windows | 3 | 0 | 12-07 → 12-07 | 119 (0) | timed out after 5000 ms waiting for the TabbedPage to load | resolved during 4g-1 bring-up | Timed out waiting for the TabbedPage on Windows on 12-07. |
-| 15 | `Animation_CellsReuse` | maccatalyst | 2 | 1 | 12-09 → 12-09 | 0 (0) | [ReuseItemTrees] a tween survived a retirement or rebind: item 98 0.3 | **fixed here** (e9c0a6afb) | Instrument timing. The list rebinds a cell, prefetched in an idle turn, in the read's own turn. The presentation layer only follows the model after Core Animation commits that turn, so it still shows the previous item's 0.3 while the model is 1. Once in view, the cell presents 1. The fixture now reads after a turn with no rebinds. |
+| 15 | `Animation_CellsReuse` | maccatalyst | 2 | 1 | 12-09 → 12-09 | 0 (0) | [ReuseItemTrees] a tween survived a retirement or rebind: item 98 0.3 | **fixed here** (fbc8a5195) | Instrument timing. The list rebinds a cell, prefetched in an idle turn, in the read's own turn. The presentation layer only follows the model after Core Animation commits that turn, so it still shows the previous item's 0.3 while the model is 1. Once in view, the cell presents 1. The fixture now reads after a turn with no rebinds. |
 | 16 | `CarouselView_RefScrollTo` | maccatalyst | 2 | 1 | 11-28 → 12-09 | 12 (0) | the ref command is reported once: expected <3>, got <> | resolved | Fixed in 2744545d6. |
 | 17 | `Dialogs_OnAModalOpenedAfterAnEarlierDialog_IsShownOnItPromptly` | ios | 2 | 0 | 11-26 → 11-26 | 82 (0) | timed out after 5000 ms waiting for the native dialog to be shown | resolved (product fix during 4b-3) | Fixed in c1c2c9210, 16ee594aa and d5b53b715: the queue now holds its own alert strongly and settles which alert it is right after presentation. |
 | 18 | `Dialogs_RequestedDuringANavigation_WaitForIt` | ios | 2 | 0 | 11-26 → 11-26 | 82 (0) | timed out after 5000 ms waiting for the native dialog to be shown | resolved (product fix during 4b-3) | Same as the row above. |
 | 19 | `Dialogs_RequestedFromABackgroundThread_IsShownOnce` | ios | 2 | 0 | 11-26 → 11-26 | 82 (0) | timed out after 5000 ms waiting for the native dialog to be shown | resolved (product fix during 4b-3) | Same as the row above. |
 | 20 | `Dialogs_TwoQueued_AreNeverShownAtOnce` | ios | 2 | 0 | 11-26 → 11-26 | 82 (0) | timed out after 5000 ms waiting for the second dialog to be shown | resolved (product fix during 4b-3) | Same as the row above. |
-| 21 | `Transition_EnterExit` | ios | 2 | 0 | 12-07 → 12-08 | 22 (0) | VStack: the exit is playing at 250 ms (opacity 0) | **fixed here** (2b7e50f92) | Wall-clock read. On the iOS simulator CI a `Task.Delay` continuation usually runs about 100 ms late and sometimes more than 260 ms late, while the UI thread animates on time. The ghost finalized at 513 ms and the read meant for 250 ms found it gone. The exit is now read on the platform's own progress. |
+| 21 | `Transition_EnterExit` | ios | 2 | 0 | 12-07 → 12-08 | 22 (0) | VStack: the exit is playing at 250 ms (opacity 0) | **fixed here** (f1f734585) | Wall-clock read. On the iOS simulator CI a `Task.Delay` continuation usually runs about 100 ms late and sometimes more than 260 ms late, while the UI thread animates on time. The ghost finalized at 513 ms and the read meant for 250 ms found it gone. The exit is now read on the platform's own progress. |
 | 22 | `Characterize_Win_W9_TabOrder` | windows | 2 | 0 | 12-08 → 12-08 | 23 (0) | programmatic keyboard focus took (positive control for the traversal) | on-demand characterization | Programmatic focus positive control on 12-08 during PR #29's SYSTEM-mode restructure (a452194fd..ccb70123a). This is not part of the default suite. |
 | 23 | `CollectionView_OverlappingSelection_User` | windows | 2 | 0 | 12-07 → 12-07 | 119 (0) | exactly the user's selection, and no report from the repair: expected <b>, got <> | resolved during 4g-1 bring-up | Same as CollectionView_EnterNone. |
 | 24 | `SwipeView_OpenCloseThroughARef` | windows | 2 | 0 | 12-08 → 12-08 | 100 (0) | timed out after 5000 ms waiting for it to close again | resolved | Fixed in a1ea1f83f: the close now waits for the left reveal to rest first, because WinUI ignores a close while it settles. |
 | 25 | `Gate_CarouselView_RestDetection` | ios | 1 | 1 | 12-06 → 12-06 | 37 (0) | the animation passed through several distinct offsets before landing (1; positive witness: it moved frame by frame) | single | Saw 1 distinct offset during the animation (CarouselView animation sampling). It has 1 failure in 63 runs. |
 | 26 | `NavigationStack_TwoStacks_ShareTheWindowsModalStack` | ios | 1 | 1 | 11-25 → 11-25 | 111 (0) | timed out after 5000 ms waiting for the second stack to load | single | Seen once, on 11-25. |
-| 27 | `ScrollView_ScrollToAnElement_Superseded` | ios | 1 | 1 | 12-09 → 12-09 | 14 (0) | the superseded scroll's result: expected <False>, got <True> | **fixed here** (2b7e50f92) | Same mechanism as Transition_EnterExit on iOS: the second request came 50 ms after the first by `Task.Delay`, and the first scroll had already finished. The second request is now made from the first scroll's own Scrolled event. |
+| 27 | `ScrollView_ScrollToAnElement_Superseded` | ios | 1 | 1 | 12-09 → 12-09 | 14 (0) | the superseded scroll's result: expected <False>, got <True> | open | Not the late delay: be6df88d2 recorded the first scroll still in flight in the failing runs. See "Not resolved". |
 | 28 | `Animation_ThemeMidTween` | windows | 1 | 1 | 12-08 → 12-08 | 67 (0) | the themed opacity didn't animate under its host's configuration (2 mid-way frames) | resolved | Fixed in adcb534d1. |
 | 29 | `Entry_InputBeforeRender` | windows | 1 | 1 | 12-08 → 12-08 | 63 (0) | each real keystroke reported once and answered: [laterab], field 'LATERAB' | single | Keystrokes were reported in the wrong order ([laterab]). Hypothesis: a SendInput batch interleaved with a render. Seen once. |
 | 30 | `Flow_Layouts` | windows | 1 | 1 | 12-08 → 12-08 | 98 (0) | a flip to RTL equals a fresh RTL mount: | single since bring-up | One same-SHA failure on 12-08 (6cbed8a5c). |
 | 31 | `Flow_Walk` | windows | 1 | 1 | 12-08 → 12-08 | 80 (0) | every realized cell takes the clear: every on-screen row reads left, and there is one: right ×10 | single since bring-up | One same-SHA failure on 12-08 (f90afc717). |
 | 32 | `Shell_FlyoutBehaviors_DeclaredOpen` | windows | 1 | 1 | 12-09 → 12-09 | 16 (0) | Locked to Flyout: settled as expected (no (x -320, hit nothing), presented True, reports []) | single (known) | Locked to Flyout: presented True with an offset of -320, so the pane was still animating out. Hypothesis: the check doesn't wait for WinUI's pane transition to settle. Seen once, on 4g-2. |
-| 33 | `Animate_RenderMidTween` | ios | 1 | 0 | 12-08 → 12-08 | 22 (0) | the tween kept moving after the renders | **fixed here** (2b7e50f92) | Same mechanism as Transition_EnterExit on iOS. In the same run, a late delay before the renders let the 1200 ms tween end, so no frame changed afterwards. |
+| 33 | `Animate_RenderMidTween` | ios | 1 | 0 | 12-08 → 12-08 | 22 (0) | the tween kept moving after the renders | **fixed here** (f1f734585) | Same mechanism as Transition_EnterExit on iOS. In the same run, a late delay before the renders let the 1200 ms tween end, so no frame changed afterwards. |
 | 34 | `Border_Geometry` | ios | 1 | 0 | 12-03 → 12-03 | 45 (0) | timed out after 30 s | single | Hit the 30 s fixture limit once, on 12-03 (911b424fe), in the same run as CollectionView_SelectionInItems_Recycling. Not seen since. |
 | 35 | `CollectionView_SelectionInItems_Recycling` | ios | 1 | 0 | 12-03 → 12-03 | 45 (0) | a cell instance showed two different items (identity witness) | single | Identity witness: one cell showed two items, once on 12-03 (911b424fe), in a slow run. Not seen since. |
 | 36 | `WebView_CommandsThroughARef` | ios | 1 | 0 | 11-27 → 11-27 | 64 (0) | timed out after 10000 ms waiting for page 1 to load; events: [+0 ms show page 1 (web view page 3 in this process); +46 ms web view loaded] | resolved | Fixed in 4465b9cbf: every new web view's first page now waits for a WebContent process launch, not only the first. |
@@ -183,7 +228,7 @@ These were root-caused and fixed by the phase agents, and the ranked table above
 
 ## Failures that aren't fixture flakes
 
-- **The suite's time limit.** In 9 jobs, the run was stopped at REACTOR_DEVICE_TEST_TIMEOUT before it finished. All passed what they ran. a9fa7e775 raised the limit to 4200 s; sharding is phase 9's.
+- **The suite's time limit.** In 9 jobs, the run was stopped at REACTOR_DEVICE_TEST_TIMEOUT before it finished, and all passed what they ran. iOS job 145660252777 was slow: its fixtures' own durations add up to within a minute of its 1800 s limit. iOS job 145737304728 left 205 s unaccounted, after `Inclusion_DelegateChain [direct]`, and the Windows one wasn't analysed; both may be slow or frozen. a9fa7e775 raised the limit to 4200 s, and sharding is phase 9's. The six Mac Catalyst jobs were not slow: each froze (section 4).
 
   | Started | Job | Run#attempt | Job ID | SHA | Branch | Limit (s) |
   |---|---|---|---|---|---|---|
@@ -199,7 +244,23 @@ These were root-caused and fixed by the phase agents, and the ranked table above
 
 - **Mac Catalyst with Reduce Motion on (12-02).** In 3 runs on `maui/phase-04d2-animations` (7aca00e57, 65d94a164, da2128e65), every animation fixture failed together: `Animate_*`, `Transition_EnterExit`, `Ghost_Isolation`, `Animation_Cells(Reuse)`, `Animation_ThemeMidTween` and `Animation_Ports`. The runner image turns Reduce Motion on. 06ea1cd09 added the "Turn Reduce Motion off" step and the fixtures' skip when animations are off. These were environment failures, not flakes.
 
-## Not resolved: single occurrences and fixtures outside these CI jobs
+## Not resolved
+
+### `MenuBar_RetainedTokens_Windows [direct]`'s residual failure (Windows, 1 of 67 since 70528e86e)
+
+Gate run 48336812069 at b26c0e6ff: "b pushed over a: SendInput Ctrl+J … clicks []", on the full default suite. About 740 runs on `maui/diag-flakes` (`maui-windows.yml` with `repeat`/`diag` inputs) didn't reproduce it, and ruled out:
+
+- a stale accelerator from an earlier fixture taking the key (all earlier fixtures' menu items held alive: 60 of 60 pass);
+- the item's automation peer being collected (forced GCs at three points in the fixture: 120 of 120);
+- `ProgressColor_Clears_Windows`' theme flip just before it, and the gate's neighbour sequence from `ReactorPage_Lifecycle` to `Items_ContainerNames_Windows` (320 of 320).
+
+Every failure before 70528e86e was at the reactivation step (Ctrl+K); the residual one is the first at the "b pushed over a" step (Ctrl+J), and only in a full gate run. WinUI processes global accelerators only when the key's route left it unhandled, and with the thread's own modifier state at that moment (`KeyboardInputProcessor`, `GetKeyStateForCurrentThread`). The foreground window and the focused element that f9b537c81 now logs with the failure should tell those cases apart on the next occurrence.
+
+### `ScrollView_ScrollToAnElement_Superseded` (iOS, 2 of 59)
+
+be6df88d2's diagnostic shows the first scroll still in flight when the second was issued in the failing runs, yet the first's result was True. `ScrollBridge.Start` supersedes the current request (result False) before dispatching, so a True result means the first request wasn't the bridge's current one when the second started. Hypothesis: an element-mode request parked for geometry or replayed (`OnRequested`) takes a path where the first request's task isn't the one `Supersede` resolves. Needs a trace of `_request` and the parking paths on the failing run.
+
+### Single occurrences and fixtures outside these CI jobs
 
 | Fixture | Where | Seen | Hypothesis (not verified) |
 |---|---|---|---|
