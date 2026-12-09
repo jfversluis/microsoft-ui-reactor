@@ -24,9 +24,10 @@ public static class DesktopPlatform
     /// <summary>Whether the host can answer this platform's requests (iOS with the host driver; Android always, through run.sh).</summary>
     public static bool HostInput => HostIos || DeviceInfo.Platform == DevicePlatform.Android;
 
-    /// <summary>The skip reason without a host driver; on Windows the drivers are 4g-2's (spec 908 §8, WI3).</summary>
+    /// <summary>The skip reason without a host driver. Windows has WI3's in-process drivers (spec 908 4g-2): a fixture that
+    /// still skips with this there names no inventoried reason, so a gate run refuses it.</summary>
     public static string NoHostInput => DeviceInfo.Platform == DevicePlatform.WinUI
-        ? "Windows' pointer, pan, pinch and drag drivers are 4g-2's (spec 908 WI3)"
+        ? "no Windows driver for this input (spec 908 WI3)"
         : "no host input driver (iOS: REACTOR_HOST_GESTURES=1)";
 
     public static bool IsPad => DeviceInfo.Idiom == DeviceIdiom.Tablet && DeviceInfo.Platform == DevicePlatform.iOS;

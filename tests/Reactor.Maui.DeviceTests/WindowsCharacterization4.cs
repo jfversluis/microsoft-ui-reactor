@@ -8,6 +8,7 @@ using CMenuBarItem = Microsoft.Maui.Controls.MenuBarItem;
 using CMenuFlyoutItem = Microsoft.Maui.Controls.MenuFlyoutItem;
 using MColors = Microsoft.Maui.Graphics.Colors;
 #if WINDOWS
+using DataPackageOperation = Microsoft.Maui.Controls.DataPackageOperation;
 using W = Microsoft.UI.Xaml;
 using WC = Microsoft.UI.Xaml.Controls;
 #endif
@@ -182,7 +183,7 @@ public static partial class Fixtures
 
     private static async Task WinTargetRemovedMidDrag(FixtureContext c)
     {
-        async Task<string> Run(bool remove, bool synchronously = false, bool keepHandler = false)
+        async Task<string> Run(bool remove, bool synchronously = false, bool keepHandler = false, bool goneRejects = false)
         {
             var events = new List<string>();
             var native = new List<string>();
@@ -195,9 +196,10 @@ public static partial class Fixtures
             var gone = Box("removed mid-session", MColors.Yellow, 80);
             var goneDrop = new DropGestureRecognizer();
             var removed = false;
-            goneDrop.DragOver += (_, _) =>
+            goneDrop.DragOver += (_, e) =>
             {
                 events.Add("gone over");
+                if (goneRejects) e.AcceptedOperation = DataPackageOperation.None;
                 if (!remove || removed) return;
                 removed = true;
                 void Remove()
@@ -242,6 +244,49 @@ public static partial class Fixtures
         WNote("W50.4", $"the same with the removed target's handler kept (Manual, as Reactor's visit lease): {held}");
         var heldPosted = await Run(remove: true, keepHandler: true);
         WNote("W50.5", $"the handler kept, the removal posted: {heldPosted}");
+        var rejectsRemoved = await Run(remove: true, synchronously: true, goneRejects: true);
+        WNote("W50.6", $"the removed target rejects (None) as it goes, as Reactor's stale visit does: {rejectsRemoved}");
+        var rejects = await Run(remove: false, goneRejects: true);
+        WNote("W50.7", $"over a rejecting target (None), not removed, then the drop on the next: {rejects}");
+
+        // The same paths with Reactor's own source and targets (Negotiation's last case, part by part).
+        foreach (var (name, reject, removeIt) in new[] { ("over a rejecting target", true, false), ("over a target removed by its enter", false, true), ("over a plain target", false, false) })
+        {
+            var events = new List<string>();
+            var native = new List<string>();
+            var shown = true;
+            Element Tree() => VStack(12,
+                Label("drag me").AutomationId("w51-src").Width(200).Height(60).BackgroundColor(MColors.LightBlue)
+                    .OnDragStart(() => "x", onEnd: e => events.Add($"end {e.CompletedOperation}")),
+                shown
+                    ? Label("middle").AutomationId("w51-mid").Width(200).Height(80).BackgroundColor(MColors.Yellow)
+                        .OnDragEnter(_ =>
+                        {
+                            events.Add("mid:enter");
+                            if (!removeIt) return;
+                            shown = false;
+                            c.Render(Tree());
+                        })
+                        .OnDragOver(a => { if (reject) a.AcceptedOperation = Microsoft.UI.Reactor.Input.DragOperations.None; })
+                        .OnDrop(_ => events.Add("mid:drop"))
+                    : Label("(removed)").Width(200).Height(80).WithKey("removed"),
+                Label("final").AutomationId("w51-final").Width(200).Height(80).BackgroundColor(MColors.LightGreen)
+                    .OnDragEnter(_ => events.Add("final:enter")).OnDragLeave(_ => events.Add("final:leave"))
+                    .OnDrop(_ => events.Add("final:drop"))).Padding(20);
+            c.Unmount(keepWindowPage: true);
+            c.Show(Tree(), MauiHandlers.CreateRegistry());
+            await c.WaitFor(() => c.TryFind<IView>(v => v.AutomationId == "w51-final") is { Handler.PlatformView: W.FrameworkElement { IsLoaded: true } }, "W51's tree");
+            await c.Settle(500);
+            var source = c.ById<IView>("w51-src");
+            var final = c.ById<IView>("w51-final");
+            using (WinIx.WatchDrag(final, "final", native))
+            {
+                await WinIx.DragAndDrop(source, DesktopPlatform.Frame(source).Center, DesktopPlatform.Frame(final).Center);
+                await IxUntil(() => events.Any(e => e.StartsWith("end", StringComparison.Ordinal)), 8000);
+                await c.Settle(500);
+            }
+            WNote("W51", $"Reactor, {name}, then the drop on the next: [{string.Join(", ", events)}]; WinUI's [{string.Join(", ", native)}]");
+        }
         Check(control.Contains("final drop", StringComparison.Ordinal), "without the removal the final target takes the drop (positive control)");
     }
 #endif

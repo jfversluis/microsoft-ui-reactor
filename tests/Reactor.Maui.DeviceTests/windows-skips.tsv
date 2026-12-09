@@ -18,20 +18,6 @@ Android_Defaults [controls]	not-applicable	Android's theme-derived defaults
 Android_Defaults [direct]	not-applicable	Android's theme-derived defaults
 Android_RepairHook [controls]	not-applicable	Android's repair hook
 Android_RepairHook [direct]	not-applicable	Android's repair hook
-Interaction_Pointer_Events [controls]	deferred-4g-2	Windows' pointer, pan, pinch and drag drivers are 4g-2's
-Interaction_Pinch_Values [controls]	deferred-4g-2	Windows' pointer, pan, pinch and drag drivers are 4g-2's
-Interaction_Pan_Values [controls]	deferred-4g-2	Windows' pointer, pan, pinch and drag drivers are 4g-2's
-Interaction_DragDrop_Reactor [controls]	deferred-4g-2	Windows' pointer, pan, pinch and drag drivers are 4g-2's
-Interaction_Pointer_Events [direct]	deferred-4g-2	Windows' pointer, pan, pinch and drag drivers are 4g-2's
-Interaction_Pinch_Values [direct]	deferred-4g-2	Windows' pointer, pan, pinch and drag drivers are 4g-2's
-Interaction_Pan_Values [direct]	deferred-4g-2	Windows' pointer, pan, pinch and drag drivers are 4g-2's
-Interaction_DragDrop_Reactor [direct]	deferred-4g-2	Windows' pointer, pan, pinch and drag drivers are 4g-2's
-Interaction_Pinch_Dynamic	deferred-4g-2	Windows' pointer, pan, pinch and drag drivers are 4g-2's
-Interaction_DragDrop_Negotiation	deferred-4g-2	Windows' pointer, pan, pinch and drag drivers are 4g-2's
-Interaction_DragDrop_Lease	deferred-4g-2	Windows' pointer, pan, pinch and drag drivers are 4g-2's
-Interaction_Recycle	deferred-4g-2	Windows' pointer, pan, pinch and drag drivers are 4g-2's
-Interaction_Matrix	deferred-4g-2	Windows' pointer, pan, pinch and drag drivers are 4g-2's
-Retained_DragClaims	deferred-4g-2	Windows' pointer, pan, pinch and drag drivers are 4g-2's
 Interaction_DropTarget_Roots	not-applicable	Android's window-root end-of-drag
 Desktop_ContextMenu_Apple [controls]	not-applicable	Apple's context menus
 Desktop_ContextMenu_Apple [direct]	not-applicable	Apple's context menus
