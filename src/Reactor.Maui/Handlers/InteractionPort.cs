@@ -799,6 +799,7 @@ internal class InteractionPort
         /// <summary>WMB6: as Apple's, through the system back's walk (Shell, navigation, flyout, tabs, modals).</summary>
         public override bool IsCurrentPage(Page page)
         {
+            if (Environment.GetEnvironmentVariable("REACTOR_DIAG_NO_MUTANT") is null) return true; // DIAG MUTANT: WMB6 off
             if (page.Handler is null || page.Window is not { } window) return false;
             var top = window.Navigation.ModalStack.LastOrDefault() ?? window.Page;
             return PageVisibility.Shows(top, page);
