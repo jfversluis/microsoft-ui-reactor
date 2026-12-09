@@ -1412,8 +1412,8 @@ internal static class KeyWindow
 /// <summary>
 /// A pointer's velocity from its recent samples (spec 908 WI3, Windows' pan): the displacement over the samples of the last
 /// <see cref="Window"/> milliseconds divided by their time span, in DIP per millisecond (spec 906 PN5's unit). Older
-/// samples are dropped, but the two newest always count: after a pause the velocity is the move over the pause, and a
-/// pointer that didn't move reads 0. Samples at one timestamp (WinUI raising one move to two listeners) are one sample.
+/// samples are dropped, but the two newest always count: after a pause the velocity is the move over the pause. Samples
+/// at one timestamp (WinUI raising one move to two listeners) are one sample, and a sample that didn't move is none.
 /// </summary>
 internal sealed class PointerVelocity
 {
@@ -1426,9 +1426,12 @@ internal sealed class PointerVelocity
 
     public void Add(double timeMs, Point at)
     {
-        // A second sample at the newest one's time replaces it: two samples at one time would leave a zero span (the
-        // device's Interaction_Pan_Values read 0 for one update after a stall dropped the older samples).
+        // A second sample at the newest one's time replaces it (one move raised to two listeners), and a sample at the
+        // newest one's position is no sample: WinUI raises a move without movement when what is under a resting pointer
+        // changes (a render). Either would leave the window with no movement in it, and the velocity 0 (the device's
+        // Interaction_Pan_Values read 0 for an update in gate runs).
         if (_samples.Count > 0 && _samples[^1].Time == timeMs) _samples[^1] = (timeMs, at);
+        else if (_samples.Count > 0 && _samples[^1].At == at) return;
         else _samples.Add((timeMs, at));
         var drop = 0;
         while (_samples.Count - drop > 2 && timeMs - _samples[drop].Time > Window) drop++;

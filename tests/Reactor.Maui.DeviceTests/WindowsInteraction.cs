@@ -90,6 +90,23 @@ internal static class WinIx
         });
     }
 
+    /// <summary>Counts the window content's pointer moves (handled too) at the previous move's position.</summary>
+    public static IDisposable CountStillMoves(IView anyView, out Func<int> count)
+    {
+        var root = Root(anyView);
+        var still = 0;
+        global::Windows.Foundation.Point? last = null;
+        var handler = new Microsoft.UI.Xaml.Input.PointerEventHandler((_, e) =>
+        {
+            var at = e.GetCurrentPoint(null).Position;
+            if (last == at) still++;
+            last = at;
+        });
+        root.AddHandler(Microsoft.UI.Xaml.UIElement.PointerMovedEvent, handler, true);
+        count = () => still;
+        return new Unwatch(() => root.RemoveHandler(Microsoft.UI.Xaml.UIElement.PointerMovedEvent, handler));
+    }
+
     private sealed class Unwatch(Action dispose) : IDisposable
     {
         public void Dispose() => dispose();

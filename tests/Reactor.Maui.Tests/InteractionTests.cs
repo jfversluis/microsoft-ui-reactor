@@ -748,7 +748,7 @@ public sealed class InteractionTests : IDisposable
     }
 
     [Fact]
-    public void PointerVelocity_IsTheDisplacementOverTheLast100Ms_InDipPerMillisecond_AndAStopReadsZero()
+    public void PointerVelocity_IsTheDisplacementOverTheLast100Ms_InDipPerMillisecond_AndAMoveWithoutMovementIsNoSample()
     {
         var tracker = new PointerVelocity();
         Assert.Equal(default, tracker.Velocity);
@@ -758,9 +758,12 @@ public sealed class InteractionTests : IDisposable
         // Older samples don't count: a direction change shows within the window.
         tracker.Add(1000 + 9 * 75, new Point(10 + 7 * 18.75, 50));
         Assert.True(tracker.Velocity.X < 0);
-        // A pointer that rested longer than the window reads still.
-        tracker.Add(1000 + 9 * 75 + 400, new Point(10 + 7 * 18.75, 50));
-        Assert.Equal(0, tracker.Velocity.X, 3);
+        // A move without movement (WinUI raises one when what is under a resting pointer changes) is no sample; the next
+        // move after the rest counts over the rest.
+        tracker.Add(1000 + 9 * 75 + 30, new Point(10 + 7 * 18.75, 50));
+        Assert.True(tracker.Velocity.X < 0);
+        tracker.Add(1000 + 9 * 75 + 400, new Point(10 + 7 * 18.75 + 40, 50));
+        Assert.Equal(40 / 400.0, tracker.Velocity.X, 6);
         tracker.Clear();
         Assert.Equal(default, tracker.Velocity);
     }
@@ -776,6 +779,8 @@ public sealed class InteractionTests : IDisposable
         tracker.Add(1250, new Point(19, 0)); // a stall: 250 ms to the next move
         tracker.Add(1250, new Point(19, 0)); // the same move, a second listener
         Assert.Equal(19 / 250.0, tracker.Velocity.X, 6);
+        tracker.Add(1250, new Point(20, 0)); // one time, a later position: the newest sample, never a zero span
+        Assert.Equal(20 / 250.0, tracker.Velocity.X, 6);
         // Steady moves after it: the window's samples again.
         tracker.Add(1325, new Point(38, 0));
         tracker.Add(1400, new Point(57, 0));

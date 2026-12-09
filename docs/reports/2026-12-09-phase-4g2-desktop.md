@@ -14,7 +14,8 @@ window features and ports 4e-1's and 4e-2's desktop interaction to Windows:
 - **Windows' back**: the title bar's back button asks `UseSystemBackButton`'s handlers once per back.
 - **4e-1's interaction on Windows with real input** (WI3): `SendInput` for the mouse, `InputInjector` for touch.
 
-The branch is `maui/phase-04g2-desktop` on #30's head (`4d628be7`, then `adcb534d` merged in). **No WinUI or core
+The branch is `maui/phase-04g2-desktop` on #30's head (`4d628be7`; #30's later heads `adcb534d`, `2b0d6ab6` and
+`f9b537c8` merged in as it moved). **No WinUI or core
 change**: `git diff 4d628be7 -- src/Reactor src/Reactor.Core` is empty. Shared MAUI renderer code changed (the
 interaction dispatch, drag sessions, `HandlerEvents`), so the four local device suites ran at the final head.
 
@@ -105,7 +106,7 @@ different fixture, run filtered on `windows-latest`): **every targeted fixture f
 
 ## Windows gate
 
-**At the final code `4a8a9e69`** the dispatched gate runs `48293495563`, `48293511657` and `48293527014`, and the pull
+**At `4a8a9e69`** (4g-2's final Windows code: finding 21, after it, compiles away on Windows) the dispatched gate runs `48293495563`, `48293511657` and `48293527014`, and the pull
 request's run `48293481231`, each pass in gate mode: **367 passed, 58 skipped (all inventoried), 0 failed, no crash or
 hang** (`mode: … gate True, filter ''`), the build job's Release build and headless tests on Windows green in each. The
 default suite grew from 4g-1's 389 fixtures to 425; the 58 skips are the not-applicable rows and 4g-3's carousel rows:
@@ -122,23 +123,31 @@ The runs before it, each read:
 | `ebeb41a8` | PR run `48275558765` | 367 / 58 / 0 |
 | `378db072` | `48285444366`, `48285461222`, `48285476767` | two 367 / 58 / 0; one 366 / 58 / 1: `Interaction_Pan_Values [direct]`, the pointer outside the view (finding 20's second cause) |
 
+After finding 21 (Android-only code), the pull request's run at `7f9c14f5` (`48354312446`, merged with #30's head then)
+passed 369 / 58 / 0 and the push run (`48354295512`) 367 / 58 / 0. PENDING: three gate runs at the merged head
+`7f5b23bd` (`48364130199`, `48364151193`, `48364170539`).
+
 Finding 20's fix was verified by its mechanism, not by green runs: run `48293481903` logs the pan's last positions going
 on to 300 (the view's edge is 240; before the fix they stopped at 281) with every velocity non-zero.
 
 ## Device suites (the four local devices)
 
-At `4a8a9e69` (the final code: after it only docs and #30's `maui.yml` changed), under `BENCH_EXCLUSIVE`, from a snapshot
-worktree:
+Under `BENCH_EXCLUSIVE`, from a snapshot worktree. At `4a8a9e69` (4g-2's product code then; after it only docs, #30's
+`maui.yml`, and finding 21's Android-only change), and Android again at `7f9c14f5` with finding 21's fix:
 
 | Device | 4g-2 |
 |---|---|
-| Mac Catalyst | **354 passed, 71 skipped, 0 failed** (frames rendered: the animation fixtures ran) |
-| iPhone FBB64EA5 | **367, 58, 0** |
-| iPad 222A93E8 | **379, 46, 0** |
-| Android emulator-5560 | PENDING |
+| Mac Catalyst | **354 passed, 71 skipped, 0 failed** at `4a8a9e69` (frames rendered: the animation fixtures ran) |
+| iPhone FBB64EA5 | **367, 58, 0** at `4a8a9e69` |
+| iPad 222A93E8 | **379, 46, 0** at `4a8a9e69` |
+| Android emulator-5560 | 370, 54, **1** at `4a8a9e69`: `SystemBack_PageAndTabsRoots_TheCallbackIsEnabledOnlyWithAHandler` (finding 21); **371, 54, 0** at `7f9c14f5` |
 
 The skips include 4g-2's Windows-only fixtures (`Window_Spec_Windows`, `TitleBar_*_Windows`, `MenuBar_Windows`,
-`TabOrder_Windows`, `ContextMenu_Windows`, `Windows_Second_ReactorWindow`), which skip off Windows by design.
+`TabOrder_Windows`, `ContextMenu_Windows`, `Windows_Second_ReactorWindow`), which skip off Windows by design. Finding
+21's fix compiles away on every platform but Android, so the Apple and Windows binaries at `7f9c14f5` are `4a8a9e69`'s.
+
+PENDING: the four suites again at the merged head `7f5b23bd` (#30's `f9b537c8`, with its MF1/MF2 product fix), queued
+behind another agent's lock.
 
 ## Performance
 
@@ -184,7 +193,22 @@ styled Mount and Reverse rows included. **Both rows are the baseline's too**, me
 
 ## Shipping gate
 
-PENDING.
+At `7f9c14f5` (the snapshot, packed fresh: `0.0.0-ship.20261209182318`), under `BENCH_EXCLUSIVE`, with
+`REACTOR_SHIP_PUBLISH=1` for the NativeAOT and trimmed legs: **all 9 legs exit 0 with `failures=0` and 0 IL warnings**:
+
+| Leg | Checks |
+|---|--:|
+| pack | ✅ |
+| headless | 12 / 12 |
+| C# Mac Catalyst | 24 / 24 |
+| XAML Mac Catalyst | 14 / 14 |
+| C# iPhone | 24 / 24 |
+| NativeAOT Mac Catalyst | 22 / 22 |
+| NativeAOT iPhone | 22 / 22 |
+| C# Android | 24 / 24 |
+| trimmed Android | 22 / 22 |
+
+PENDING: again at the merged head `7f5b23bd`.
 
 ## Apple CI
 
@@ -193,7 +217,8 @@ PENDING.
 | Head | Run | Build | Mac Catalyst | iOS |
 |---|---|---|---|---|
 | `4a8a9e69` | `48293481340` | ✅ | 354 / 70 / 1: `Animation_CellsReuse [direct]` (item 98 at 0.3); its rerun 354 / 70 / 1 (item 99) | 344 / 80 / 1: `CollectionView_RefsInItemComponents_FollowTheirCells [controls]` (the CI simulator recycled no cell, 4g-1's known row); its rerun **345 / 80 / 0** |
-| **`bb8b172c`** (final) | `48321420819` | ✅ | **355 / 70 / 0**, interop leg 5 / 5 | 344 / 80 / 1: `Transition_EnterExit [controls]` (opacity NaN at 250 ms, 4g-1's known iOS CI row); PENDING its rerun |
+| **`bb8b172c`** | `48321420819` | ✅ | **355 / 70 / 0**, interop leg 5 / 5 | 344 / 80 / 1: `Transition_EnterExit [controls]` (opacity NaN at 250 ms, 4g-1's known iOS CI row); its rerun **345 / 80 / 0** |
+| `7f5b23bd` (merged head) | PENDING | | | |
 
 `Animation_CellsReuse [direct]` on the CI Mac: 2 failures in 3 full runs on this branch against none in #30's 7 (a
 tween's dimmed 0.3 on a cell rebound to item 98 or 99). 4g-2 changes no code that runs in it (a direct label in a

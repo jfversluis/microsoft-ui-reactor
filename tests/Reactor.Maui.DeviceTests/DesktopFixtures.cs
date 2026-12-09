@@ -578,9 +578,14 @@ public static partial class Fixtures
 #if WINDOWS
                 else if (windows)
                 {
-                    // Spec 908 WI3: the mouse by SendInput (W48).
+                    // Spec 908 WI3: the mouse by SendInput (W48). The window's moves that didn't move (WinUI raises one when what
+                    // is under a resting pointer changes) are counted: PointerVelocity drops them.
                     var start = DesktopPlatform.Frame(target).Center;
-                    how = await WinIx.Drag(target, start, new Point(start.X + dx, start.Y + dy), steps, stepMs);
+                    using (WinIx.CountStillMoves(target, out var still))
+                    {
+                        how = await WinIx.Drag(target, start, new Point(start.X + dx, start.Y + dy), steps, stepMs);
+                        how += $"; moves without movement {still()}";
+                    }
                 }
 #endif
                 else
