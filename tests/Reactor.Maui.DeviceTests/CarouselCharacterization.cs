@@ -21,6 +21,7 @@ public static partial class Fixtures
         new("Characterize_Carousel_Writes", CarouselWrites, 90, OnDemand: true),
         new("Characterize_Carousel_Accessibility", CarouselAccessibility, 90, OnDemand: true),
         new("Characterize_Carousel_ScrollTo", CarouselScrollTo, 90, OnDemand: true),
+        new("Characterize_Carousel_ScrollAfterInitialPosition", CarouselScrollAfterInitialPosition, 120, OnDemand: true),
         new("Characterize_Carousel_ItemsChange", CarouselItemsChange, 120, OnDemand: true),
         new("Characterize_Carousel_ItemsChangeThenProject", CarouselItemsChangeThenProject, 300, OnDemand: true),
         new("Characterize_Carousel_ItemsChangeThenPostedProject", CarouselItemsChangeThenPostedProject, 300, OnDemand: true),
@@ -242,6 +243,29 @@ public static partial class Fixtures
             log.Mark("settled");
             log.Dump($"{name} → position {carousel.Position}, current {carousel.CurrentItem}, {CarouselPlatform.State(carousel)}");
         }
+    }
+
+    // Plain MAUI (merge report 2026-12-09): an animated ScrollTo issued right after CV2's InitialPositionSet flips, and one
+    // issued after DrainInitialPosition's barrier, alternately; where each comes to rest.
+    private static async Task CarouselScrollAfterInitialPosition(FixtureContext c)
+    {
+#if IOS || MACCATALYST
+        for (var k = 0; k < 6; k++)
+        {
+            var carousel = PlainCarousel(5, false, null);
+            c.ShowNative(new VerticalStackLayout { Children = { carousel } });
+            await c.WaitFor(() => carousel.Handler?.PlatformView is not null && CarouselPlatform.InitialPositionSet(carousel), "CV2's initial position", 5000);
+            var when = "right after the flip";
+            if (k % 2 == 1) when = await CarouselPlatform.DrainInitialPosition(carousel) ?? "";
+            carousel.ScrollTo(3, position: ScrollToPosition.Center, animate: true);
+            await CarouselPlatform.WaitAtRest(carousel, 5000);
+            await c.Settle(800);
+            Note($"ScrollTo(3, animate) {when}: position {carousel.Position}, current {carousel.CurrentItem}, {CarouselPlatform.State(carousel)}");
+        }
+#else
+        await Task.CompletedTask;
+        throw new SkipException("CV2's deferred initial position is iOS and Mac Catalyst's");
+#endif
     }
 
     private static async Task CarouselItemsChange(FixtureContext c)
@@ -490,6 +514,40 @@ public static partial class CarouselPlatform
         }
     }
 
+    /// <summary>
+    /// The premise of a command to a carousel just shown: MAUI's own initial-position scrolls have all run. MAUI's iOS and
+    /// Mac Catalyst carousel (CV2, <c>CarouselViewController2.UpdateInitialPosition</c>) schedules one per layout pass until
+    /// its <c>InitialPositionSet</c> flips (<c>Task.Delay(100)</c>, then the main thread), and each scrolls to
+    /// <c>Position</c> without re-checking the flag: a scroll commanded after the flip but before the last of them runs is
+    /// undone, with no frame showing it (merge report 2026-12-09). This waits for the flip, then for a barrier through the
+    /// same timer and main queue scheduled after it, so every block scheduled before the flip has run. Null where MAUI has
+    /// no such deferral (Android, Windows).
+    /// </summary>
+    public static Task<string?> DrainInitialPosition(IView carousel)
+    {
+#if IOS || MACCATALYST
+        return Drain();
+
+        async Task<string?> Drain()
+        {
+            var clock = Stopwatch.StartNew();
+            while (!InitialPositionSet(carousel))
+            {
+                if (clock.ElapsedMilliseconds > 5000) throw new CheckFailedException("MAUI's carousel never set its initial position");
+                await NextFrame();
+            }
+            var flipped = clock.ElapsedMilliseconds;
+            var barrier = new TaskCompletionSource();
+            _ = Task.Delay(150).ContinueWith(_ => MainThread.BeginInvokeOnMainThread(() => barrier.TrySetResult()), TaskScheduler.Default);
+            await barrier.Task;
+            await NextFrame();
+            return $"MAUI's initial position set after {flipped} ms, its pending scrolls drained after {clock.ElapsedMilliseconds} ms";
+        }
+#else
+        return Task.FromResult<string?>(null);
+#endif
+    }
+
     /// <summary>Completes on the next display frame (CADisplayLink, Choreographer).</summary>
     public static Task NextFrame()
     {
@@ -546,6 +604,22 @@ public static partial class CarouselPlatform
     /// for the runner to put back.
     /// </summary>
     public static Task EnableAccessibilityRuntime() => A11yPlatform.EnableAccessibilityRuntime();
+
+    /// <summary>MAUI's CV2 <c>InitialPositionSet</c> (internal): read through its getter, failing loudly if MAUI renames it.</summary>
+    public static bool InitialPositionSet(IView carousel)
+    {
+        var handler = carousel.Handler ?? throw new CheckFailedException("the carousel has no handler");
+        const System.Reflection.BindingFlags any = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public
+            | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.DeclaredOnly;
+        object? controller = null;
+        for (var type = handler.GetType(); type is not null && controller is null; type = type.BaseType)
+            controller = type.GetProperty("Controller", any)?.GetValue(handler);
+        if (controller is null) throw new CheckFailedException($"no controller on {handler.GetType().Name}");
+        for (var type = controller.GetType(); type is not null; type = type.BaseType)
+            if (type.GetMethod("get_InitialPositionSet", any) is { } getter)
+                return (bool)getter.Invoke(controller, null)!;
+        throw new CheckFailedException($"no InitialPositionSet on {controller.GetType().Name}");
+    }
 
     private static IEnumerable<UIKit.UIView> Walk(UIKit.UIView root)
     {

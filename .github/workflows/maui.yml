@@ -130,9 +130,9 @@ jobs:
     # an emulator on a hosted macOS runner is too slow to be worth the minutes.
     name: Device tests (${{ matrix.platform }})
     runs-on: xcode-27
-    # Above REACTOR_DEVICE_TEST_TIMEOUT (45 min) plus the workload install and build, and on Mac Catalyst the interop
-    # acceptance's own build and run.
-    timeout-minutes: 95
+    # Above REACTOR_DEVICE_TEST_TIMEOUT (70 min) plus the workload install and build, and on Mac Catalyst the interop
+    # acceptance's own build and run (its own 15 min limit).
+    timeout-minutes: 130
     strategy:
       fail-fast: false
       matrix:
@@ -197,8 +197,10 @@ jobs:
         env:
           # From launch to the end of the suite; the hosted simulator is several times slower than a
           # local one. PR #25's iOS run hit 1800 s with 338 of 361 fixtures done (all ok): the suite is near
-          # the limit, and sharding it is phase 9's (spec 906 §3.8).
-          REACTOR_DEVICE_TEST_TIMEOUT: 2700
+          # the limit, and sharding it is phase 9's (spec 906 §3.8). Raised from 2700 when the merged 4f-1 + 4g-1 suite
+          # (415 fixtures, more with 4f-2) passed it on Mac Catalyst. This only buys time: the real fix is sharding the
+          # suite across jobs, a phase 9 item.
+          REACTOR_DEVICE_TEST_TIMEOUT: 4200
 
       - name: Interop acceptance (spec 907 §3.5, §4.5, a ReactorInterop=true build)
         # The third-party libraries (BlazorWebView, Syncfusion, Maps, CommunityToolkit) and the multi-scene manifest two windows need are

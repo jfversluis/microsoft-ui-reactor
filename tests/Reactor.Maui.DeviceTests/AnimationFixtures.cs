@@ -1045,7 +1045,9 @@ public static partial class Fixtures
             Check(double.IsNaN(advanced) || (advanced >= -2 && advanced <= gap + 20), $"the tween's progress moved {advanced:0} ms across a {gap:0} ms frame gap");
             Close(0, await AnimEnd(subject, AnimChannel.Opacity, 0, 0.01), "the tween ends at its target", 0.01);
             Check(themedMid >= 3, $"the themed opacity didn't animate under its host's configuration ({themedMid} mid-way frames)");
-            Close(0.4, AnimPlatform.Read(themedOpacity, AnimChannel.Opacity), "the themed opacity ends at the dark value", 0.01);
+            // Read at its end, not at the tween's nominal end: under load the 600 ms tween ends after the 700 ms the sampler
+            // ran (Mac Catalyst, 4f-1's report and the merge report 2026-12-09: 0.48 read, 55 mid-way frames).
+            Close(0.4, await AnimEnd(themedOpacity, AnimChannel.Opacity, 0.4, 0.01), "the themed opacity ends at the dark value", 0.01);
             Check(color is { } col && col.Distance(Rgba.Of(blue)) < 0.05, $"the themed labels switched: {LookPlatform.Describe(color)}");
             Equal(0, c.UnhandledErrors.Count, "errors");
         }
