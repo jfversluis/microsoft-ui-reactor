@@ -71,7 +71,7 @@ case "$platform" in
       segment="$out/maccatalyst.segment-$from.log"
       # NSLog writes Console output to stderr. open -W waits for the app to exit.
       open -W -n "$app" --stderr "$segment" --env "REACTOR_DEVICE_TEST_FILTER=${REACTOR_DEVICE_TEST_FILTER:-}" \
-        --env "REACTOR_DEVICE_TEST_FROM=$from" &
+        --env "REACTOR_DEVICE_TEST_FROM=$from" --env "REACTOR_DEVICE_TEST_REPEAT=${REACTOR_DEVICE_TEST_REPEAT:-}" &
       opener=$!
       current=""; current_since=$SECONDS; segment_since=$SECONDS; hung=""; timed_out=""; warned=""
       while kill -0 "$opener" 2>/dev/null; do

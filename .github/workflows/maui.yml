@@ -27,6 +27,20 @@ on:
     branches: [main]
     paths: *maui-paths
   workflow_dispatch:
+    # Diagnostics (maui/diag-flakes only, not for merge): focused repeat runs of device-test fixtures.
+    inputs:
+      filter:
+        description: "Fixture filter (REACTOR_DEVICE_TEST_FILTER)"
+        default: ""
+      repeat:
+        description: "Times the selected fixtures run in one app process (REACTOR_DEVICE_TEST_REPEAT)"
+        default: "1"
+      platforms:
+        description: "Comma-separated device-test platforms (maccatalyst, ios)"
+        default: "maccatalyst,ios"
+      copies:
+        description: "Identical device-test jobs per platform"
+        default: "1"
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
@@ -36,8 +50,27 @@ permissions:
   contents: read
 
 jobs:
+  plan:
+    name: Plan
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+    steps:
+      - id: plan
+        env:
+          PLATFORMS: ${{ inputs.platforms || 'maccatalyst,ios' }}
+          COPIES: ${{ inputs.copies || '1' }}
+        run: |
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import json, os
+          platforms = [p.strip() for p in os.environ["PLATFORMS"].split(",") if p.strip()]
+          copies = max(1, int(os.environ["COPIES"]))
+          print("matrix=" + json.dumps({"include": [{"platform": p, "copy": c} for p in platforms for c in range(1, copies + 1)]}))
+          PY
+
   build-and-test:
     name: Build and test (macOS)
+    if: github.event_name != 'workflow_dispatch' || inputs.filter == ''
     runs-on: xcode-27
     # Raised from 60: the Release build plus headless suites now take 39-60+ minutes on the hosted runner (4f-2's runs hit
     # 60 in the Release build after headless passed). Splitting the job is a phase-9 item, like the device-suite sharding.
@@ -130,15 +163,15 @@ jobs:
     # The fixtures in tests/Reactor.Maui.DeviceTests mount trees through the real platform
     # handlers and print TAP. Android runs locally (tests/Reactor.Maui.DeviceTests/run.sh android);
     # an emulator on a hosted macOS runner is too slow to be worth the minutes.
-    name: Device tests (${{ matrix.platform }})
+    name: Device tests (${{ matrix.platform }}) ${{ matrix.copy }}
+    needs: plan
     runs-on: xcode-27
     # Above REACTOR_DEVICE_TEST_TIMEOUT (70 min) plus the workload install and build, and on Mac Catalyst the interop
     # acceptance's own build and run (its own 15 min limit).
     timeout-minutes: 130
     strategy:
       fail-fast: false
-      matrix:
-        platform: [maccatalyst, ios]
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -197,6 +230,8 @@ jobs:
       - name: Run device tests
         run: tests/Reactor.Maui.DeviceTests/run.sh ${{ matrix.platform }}
         env:
+          REACTOR_DEVICE_TEST_FILTER: ${{ inputs.filter }}
+          REACTOR_DEVICE_TEST_REPEAT: ${{ inputs.repeat }}
           # From launch to the end of the suite; the hosted simulator is several times slower than a
           # local one. PR #25's iOS run hit 1800 s with 338 of 361 fixtures done (all ok): the suite is near
           # the limit, and sharding it is phase 9's (spec 906 §3.8). Raised from 2700 when the merged 4f-1 + 4g-1 suite
@@ -207,7 +242,7 @@ jobs:
       - name: Interop acceptance (spec 907 §3.5, a ReactorInterop=true build)
         # The third-party libraries (BlazorWebView, Syncfusion, Maps) and the multi-scene manifest two windows need are
         # referenced only by an interop build; the Mac is the one platform where both run unattended.
-        if: matrix.platform == 'maccatalyst' && !cancelled()
+        if: matrix.platform == 'maccatalyst' && !cancelled() && (github.event_name != 'workflow_dispatch' || inputs.filter == '')
         run: |
           cp artifacts/device-tests/maccatalyst.tap artifacts/device-tests/maccatalyst-suite.tap 2>/dev/null || true
           # The suite's log, segments and hang samples: the interop run below starts a new report in the same folder.
@@ -222,5 +257,5 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: device-tests-${{ matrix.platform }}
+          name: device-tests-${{ matrix.platform }}-${{ matrix.copy }}
           path: artifacts/device-tests

@@ -167,6 +167,8 @@ public static class Runner
                 ? !f.OnDemand
                 : filter.Split('|').Any(part => part.Length > 0 && f.Name.Contains(part, StringComparison.OrdinalIgnoreCase)))
             .ToList();
+        if (int.TryParse(Environment.GetEnvironmentVariable("REACTOR_DEVICE_TEST_REPEAT"), out var repeat) && repeat > 1)
+            fixtures = [.. Enumerable.Range(0, repeat).SelectMany(_ => fixtures)];
         var report = new List<string>();
         // Spec 908 (4g): a host that can't read the app's console (a WinUI app launched into another session)
         // names a file that each line is appended to as it is emitted, so a crash keeps the report so far.
