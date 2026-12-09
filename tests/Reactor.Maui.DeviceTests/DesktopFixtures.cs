@@ -568,7 +568,9 @@ public static partial class Fixtures
             await c.Settle(500);
 
             var pointerSamples = "";
+#if WINDOWS
             var stillControlDone = false;
+#endif
             async Task Drag(double dx, double dy, int steps, int stepMs)
             {
                 updates.Clear();

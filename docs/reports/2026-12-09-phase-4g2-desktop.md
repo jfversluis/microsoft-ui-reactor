@@ -104,6 +104,13 @@ different fixture, run filtered on `windows-latest`): **every targeted fixture f
 | b (`48265519156`) | a direct handler change before its native → `ContextMenu_Windows [direct]`; a written `Scale` taken back out → `Interaction_Pinch_Dynamic` (crash `0xC000027B`); text written into WinUI's package → `Interaction_DragDrop_Reactor` ×2; back not routed through pages → all six `SystemBack_*`. **Survived:** "unmount on `Deactivated`" → `Windows_Second_ReactorWindow` passed (finding 18) |
 | c (`48270937782`) | a proven rect in the view's own coordinates → `TitleBar_Portal_Windows` (0,0 against 570,0); unmount on `Deactivated` → `Windows_Second_ReactorWindow` (cleanup before close) |
 
+**What ran where (review T4).** Spec 908 §7.1 lists more device mutants than these three batches ran. Not run on a
+device yet: WW2 (write the default instead of clearing), WM4, WMB2, WMB4, WK1, WK2, WCX1, WT5, and WT2's restore over an
+unknown write, containment, baseline per bar and a retired owner writing. WT2's four are killed headless only
+(`WindowFeatureTests`, the WT2 rows above); WM3's "unmount twice", WM4 and WMB4 have no headless mutant in the table
+above either. These are owed (the journal's resume steps), and until they run this report claims device mutation only
+for the rows in the batch table.
+
 ## Windows gate
 
 **At `4a8a9e69`** (4g-2's final Windows code: finding 21, after it, compiles away on Windows) the dispatched gate runs `48293495563`, `48293511657` and `48293527014`, and the pull
@@ -245,6 +252,49 @@ reused cell, with `.Animate`: no interaction, window, title-bar or handler-event
 the four `Animation_Cells*` fixtures passed on both (`48312444958` this branch, `48312482202` #30), the final head's
 full run passes it, and the local Mac passes it. Recorded as a timing-dependent failure of a rebound cell's tween retirement on
 the hosted Mac, for phase 9's flake work; not fixed here.
+
+## PR review of #32 (pr-review: 7 Claude dimensions and a gpt-6.1-sol cross-check)
+
+0 critical, 0 high, 21 medium, 14 low. Fixed at `cd8c21b4` (merged with #30's `be6df88d` as `a857ceba`). Every
+product fix has a headless test that fails without it; the mutant column is the headless mutation run (one mutant
+per fix, applied to the product line, the oracle class rebuilt and run).
+
+| Finding | Fix | Test (mutant → result) |
+|---|---|---|
+| M1 the size written before old bounds relax (Windows clamps it, never re-applied) | `WindowSpecWriter.Apply` writes in two passes: relaxing bounds (cleared, a lowered minimum, a raised maximum), then the size and position, then tightening bounds | `WW_BoundsThatRelaxAreWrittenBeforeTheSize_AndBoundsThatTightenAfterIt` (all bounds after the size → KILLED); device `Window_Spec_Windows` WW.6/WW.7 (lower the minimum and shrink, raise the maximum and grow) |
+| M2 a target disabled after its accepted drag-over still dropped and committed | `OnDrop` refuses when `InputDisabled`; the post-enter re-check counts it too | `WindowsDisabledAfterAnAcceptedDragOver_TheDropRunsNothingAndCommitsNothing` (KILLED); `WindowsATargetItsOwnEnterDisabled_IsStale_AndItsDropRunsNothing` (re-check without `InputDisabled` → KILLED) |
+| M3 `OpenWindow` had no registry: a second window always rendered with Controls | optional `ElementHandlerRegistry? registry = null` on both overloads, never inherited | `WM_OpenWindow_RendersWithTheRegistryItIsGiven_AndControlsWithoutOne` (registry dropped → KILLED) |
+| M4 install/remove cycles leaked a native `RegionsChanged` handler and a `Destroying` handler | the record keeps its `Destroying` handler and removes it in `Drop`; Windows' `Source` attaches `RegionsChanged` only while `Changed` has a subscriber | `WT_InstallRemoveCycles_LeaveNoRegionOrDestroyingSubscriptionBehind` (handler kept → KILLED); the native half compiles on Windows and runs in `TitleBar_Regions_Windows` |
+| M5 a pan held still, then released, ended with its earlier velocity | `PointerVelocity` keeps the latest time even for a sample without movement; resting past its 100 ms window is velocity 0; the follow also sees the release | `PointerVelocity_APointerHeldStillLongerThanTheWindow_IsAtRest_AndItsReleaseEndsAtZero` (KILLED) |
+| M6 another touch or the mouse moved the pan | the press's pointer owns the tracker (`Press`, `Add(pointer, …)`); `TrackPointer` returns null for another pointer and `Interaction` ignores it; the follow filters by it | `PointerVelocity_ThePressesPointerOwnsTheTracker_AndAnotherPointersSamplesAreRefused` (KILLED); `WindowsPan_AnotherPointersEvent_DoesNotMoveThePan` (refusal ignored → KILLED) |
+| M7 Windows' focus endpoint ignored KA4 | `WindowsFocus.Endpoint`: no layout, content host or scroll view (shared `FocusEndpoints.IsContainer`, also used by Apple and Android); a `SearchBar`'s `AutoSuggestBox` text box, re-resolved at the native's `Loaded` | `KA4_ALayoutAContentHostOrAScrollView_IsNeverAFocusEndpoint_AControlIs` (no container excluded → KILLED; dropping only `IScrollView` is an equivalent mutant: MAUI's `IScrollView` is an `IContentView`); device `TabOrder_Windows` WK.5 (the Windows call site) |
+| M8 `.Icon(string)` always `FromFile`; `.Icon(null)` bound to the string overload | `.Icon(string?)` reads as `Image(string)` (`http`/`https` → `FromUri`), null shows none | `WT_IconFromAString_IsReadAsImageReadsIt_AndIconNullClearsIt` (always `FromFile` → KILLED; null as a file → KILLED). A first attempt with `OverloadResolutionPriority` made the string overload unreachable (MAUI's implicit `string → ImageSource`); its mutant survived and showed it |
+| M9 `ManualPosition` without WinUI's `StartPosition` | `WindowSpec.StartPosition` (`Default`, `Manual`, WinUI's values) and WinUI's invariant in `Validate` | `WW_AnInconsistentSpec_IsRefused` (invariant off → KILLED), with a positive control |
+| M10 read `ManipulationDelta` instead | evaluated, **not adopted** in 4g-2: reasons in spec 908 §5.6.1 and beside W48; the first candidate if T5's trace points at the pointer samples | — |
+| T1 InputTransparent parity passed with two lost clicks | positive control: plain MAUI's tap reached its top view | device `Interaction_Matrix` (Windows) |
+| T2 the Shell back fell back to a programmatic back | the button is required (34 of 34 gate runs clicked it); the modal and root cases keep the programmatic driver (no button exists there) | device `SystemBack_RealKeyInAShell` |
+| T3 TitleBar_Regions case 4 never saw B's rect present | positive control before B's removal | device `TitleBar_Regions_Windows` |
+| T4 device mutants listed in §7.1 but not run | not run tonight (no local device runs during the pause); the report now says what ran where (Mutation checks) | owed: the journal's resume steps |
+| T5 the Pan_Values residual's cause unknown | the failure message carries the drag's window pointer samples (ms, DIPs, pointer id); a logged positive control for `CountStillMoves` | device `Interaction_Pan_Values` |
+| D1 Mac Catalyst and iPad window properties and multi-window claimed with Windows-only evidence | README, CHANGELOG and spec 902 rows 88–89: ✅ on Windows, 🟡 unverified on Mac Catalyst and iPad, `UIApplicationSupportsMultipleScenes` named | — |
+| D2 "moves are reported through `UseWindowSize`" | a size only; a move isn't reported (README, `WindowSpec` doc, spec 902) | — |
+| D3 `TitleBarElement`'s doc said removal restores the pre-bar regions | reworded to WT2's subtraction | — |
+| D4 4g-1's CHANGELOG said context menus, Tab order and the title bar were missing | points at 4g-2 | — |
+| D5 "real touch" overstated | injected input named; a touch screen's pinch, the drag region and the frame drag PENDING-MANUAL; the pan residual named (README, CHANGELOG) | — |
+| L1 `display_scale` interpolated into pwsh | `type: choice` and passed through `env` | — |
+| L2 a redundant `maui/phase-04g2*` trigger | removed (`maui/phase-04g*` matches it) | — |
+| L3 NaN in the bench's JSON | null for a missing sample; `paired.py` prints it | — |
+| L4 a dead IL2072 suppression | removed | Release build |
+| L5 Apple's `_lookedAgainFor` retry duplicates the `HandlerEvents` deferral | **kept**: only the handler-change path is deferred by `HandlerEvents`; the retry also covers the constructor's first `Install`, when a direct view's handler can be set before its native exists. Removing it changes Apple behaviour, which needs the local device suites (none tonight) | — |
+| L6 `WindowSpecWriter.Text`/`Number` duplicate `Props.Set` | **deferred** (a refactor; M1 reshaped the writer tonight) | — |
+| L7, L8 a second CWT for `ToolbarChecked`; `NativeTabOrder` state beside `Desktop.State` | **deferred** (refactors of gated code, no behaviour change) | — |
+| L9 three run-once disposables | one shared `ActionDisposable` (the three 4g-2 classes replaced) | — |
+| L10 NoIcon, window-icon inheritance, `IsDragRegion` not listed | listed as gaps in the README | — |
+| L11 the back-key wording | "when none handles it, the stack goes back"; no back at a root or modal (README, spec 902 row 85) | — |
+| L12 spec 902 row 119 didn't name the pan residual | named | — |
+| L13 `UseSystemBackButton`'s doc said Windows was 4g-only | the title bar's back button named | — |
+| L14 spec 908's status line and premise 7 | updated; premise 7's manual rows are a checklist | — |
+| also: `Window_Spec_Windows` assumed scale 1 | expected pixels are DIPs × the window's scale | device `Window_Spec_Windows` |
 
 ## PENDING-MANUAL
 
