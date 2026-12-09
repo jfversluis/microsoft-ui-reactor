@@ -64,4 +64,71 @@ public sealed class ReadmeInteropSnippetTests
         stepper.Value = 3;
         Assert.Equal([3.0], changes);
     }
+
+    // ── 4f-2 (spec 907 §4) ──────────────────────────────────────────────────
+
+    // Stand-ins with the toolkit's names and members (the headless tests don't reference CommunityToolkit.Maui; the real
+    // behaviors run in the device fixtures Behaviors_Toolkit*).
+    public sealed class IconTintColorBehavior : Behavior<View>
+    {
+        public Color? TintColor { get; set; }
+    }
+
+    public sealed class TextValidationBehavior : Behavior<View>
+    {
+        public string? RegexPattern { get; set; }
+        public Style? InvalidStyle { get; set; }
+    }
+
+    [Fact]
+    public void TheBehaviorSnippets_AttachOnce_AndTheUpdateFollowsTheDeclaredValue()
+    {
+        var invalid = new Style(typeof(Entry));
+        Element Tree(Color tint, string text, Action<string> setText) => VStack(
+            Image("icon.png")
+                .Behavior(() => new IconTintColorBehavior(), b => b.TintColor = tint),
+            Entry(text, setText)
+                .Behavior(() => new TextValidationBehavior { RegexPattern = "^#(?:[0-9a-fA-F]{3}){1,2}$", InvalidStyle = invalid },
+                    key: "hex"));
+        var host = new TestHost(MauiHandlers.CreateRegistry()).Render(Tree(Colors.Red, "", _ => { }));
+        var stack = (IList<IView>)host.RootView!;
+        var tint = Assert.IsType<IconTintColorBehavior>(Assert.Single(((Image)stack[0]).Behaviors));
+        var validation = Assert.IsType<TextValidationBehavior>(Assert.Single(((Entry)stack[1]).Behaviors));
+        Assert.Equal(Colors.Red, tint.TintColor);
+        Assert.Same(invalid, validation.InvalidStyle);
+
+        host.Render(Tree(Colors.Blue, "#fff", _ => { }));
+        Assert.Same(tint, Assert.Single(((Image)stack[0]).Behaviors));
+        Assert.Same(validation, Assert.Single(((Entry)stack[1]).Behaviors));
+        Assert.Equal(Colors.Blue, tint.TintColor);
+    }
+
+    public sealed class HybridScreen : Component
+    {
+        public static string? Last;
+
+        public override Element Render()
+        {
+            var (last, setLast) = UseState("");
+            Last = last;
+            var web = UseElementRef<HybridWebView>();
+            return VStack(
+                Button("Ping", () => web.Current?.SendRawMessage("ping")),
+                HybridWebView("wwwroot", onRawMessage: message => setLast(message))
+                    .Ref(web)
+                    .Height(400));
+        }
+    }
+
+    [Fact]
+    public void TheHybridWebViewSnippet_ReportsThePagesMessageIntoState()
+    {
+        var host = new TestHost(MauiHandlers.CreateRegistry()).Render(Component<HybridScreen>());
+        var web = Assert.IsType<HybridWebView>(((IList<IView>)host.RootView!)[1]);
+        Assert.Equal(400, web.HeightRequest);
+        ((IHybridWebView)web).RawMessageReceived("pong");
+        host.Scheduler.Drain();
+        Assert.Equal("pong", HybridScreen.Last);
+    }
 }
+

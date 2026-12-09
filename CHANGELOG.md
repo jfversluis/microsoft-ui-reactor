@@ -196,7 +196,7 @@ Conventions for contributors:
   `XamlHost(props, ctx => …, (view, props) => …)` gives native events the current owner's props (`ctx.Props`) and
   epoch-bound tickets for deferred work (`ctx.Capture()`), so a recycled cell never delivers an old item's event to the
   new one, and `ctx.CreateReactorView(…)` nests a tree that inherits the host's contexts and services.
-  `.OnMount(view => …)` and `.OnUnmount(view => …)` run once per native view (the place to add a behavior once).
+  `.OnMount(view => …)` and `.OnUnmount(view => …)` run once per native view.
   `ReactorView` hosts a tree inside XAML (`ComponentType`, `ComponentFactory`, `Props`; it activates at its first
   handler connection, so every XAML-assigned property is in place; `Props` is bindable, and `ComponentType` is a plain
   property, as on WinUI, so a component named only in XAML survives trimming and NativeAOT). `UseService<T>()` and `UseOptionalService<T>()`
@@ -206,6 +206,18 @@ Conventions for contributors:
   Built with `Reactor.Maui.slnx` and tested in `.github/workflows/maui.yml`, including a
   device tier that runs on the real platform controls. Apart from the animation and input types' moves to
   the shared core (below) and the services types (next entry), it doesn't change the WinUI packages.
+
+- **MAUI renderer: behaviors, HybridWebView, hot-reload state migration (spec 907 §4, §6).** `.Behavior(create, update,
+  key)` attaches a MAUI behavior to a view, and `Page(...).Behavior(...)` to a page: created once per native view and
+  never by a render, updated in place on every render, identified by its key (or its type and place among the element's
+  unkeyed ones of that type), and detached when the view leaves Reactor (after `.OnUnmount`, before the release), which
+  MAUI alone never does for a plain `Behavior`; the app's own behaviors are never touched. `HybridWebView(hybridRoot,
+  defaultFile, onRawMessage)` is MAUI's `HybridWebView`, with the page's raw messages reported after the platform's
+  callback to the item that owns the view (a message raised before a recycled cell's rebind reaches neither item) and
+  `.Ref(ElementRef<HybridWebView>)` for its methods. A hot-reload edit now migrates state whose value is of an edited
+  type to the type's new shape before the re-render (spec 049 §6, WinUI's rule). CommunityToolkit's Toast and Snackbar
+  need no API; on Windows the toolkit makes them opt-in (`SetShouldEnableSnackbarOnWindows`). BlazorWebView goes
+  through `XamlHost` (documented).
 
 - **Services in the shared core: new public API in `Microsoft.UI.Reactor.Core`, which WinUI ships (spec 907 SV7).**
   `ServiceScope`, `ReactorServices` (`Scope`, `Default`) and the `UseService<T>()` / `UseOptionalService<T>()` hooks
