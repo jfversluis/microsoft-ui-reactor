@@ -21,9 +21,10 @@ internal sealed record TitleBarProps(
 /// </summary>
 /// <remarks>
 /// <para>At most one Reactor title bar shows per window: a second one mounted while the first is live waits, with one
-/// diagnostic, and takes the window's slot when the first goes away. Removing the bar (or one of its slots) leaves the
-/// window's passthrough regions as they were before it, except what an app wrote meanwhile (WT2; see the README's
-/// Windows section for the residuals).</para>
+/// diagnostic, and takes the window's slot when the first goes away. Removing the bar (or one of its slots) removes the
+/// passthrough regions Reactor proved were its own, by exact value, and nothing else; the regions from before the bar come
+/// back as a whole only when nobody else wrote the set meanwhile (WT2's ownership by subtraction; see the README's Windows
+/// section for the residuals).</para>
 /// <para>WinUI's back button, pane toggle, height option, drag-region refresh and caption theme aren't on this record:
 /// MAUI's <c>TitleBar</c> has none of them (WT6).</para>
 /// </remarks>
@@ -75,8 +76,14 @@ public static class TitleBarExtensions
 
     public static TitleBarElement RightHeader(this TitleBarElement element, Element? rightHeader) => element with { RightHeader = rightHeader };
 
+    /// <summary>The icon; <see langword="null"/> shows none.</summary>
     public static TitleBarElement Icon(this TitleBarElement element, ImageSource? icon) => element with { Icon = icon };
 
-    /// <summary>The icon from an image file (MAUI's <c>ImageSource.FromFile</c>).</summary>
-    public static TitleBarElement Icon(this TitleBarElement element, string file) => element with { Icon = ImageSource.FromFile(file) };
+    /// <summary>
+    /// The icon from a string, read as <c>Image(string)</c> reads it: an absolute <c>http</c>/<c>https</c> URI is
+    /// downloaded (<c>ImageSource.FromUri</c>), anything else is an image file (<c>ImageSource.FromFile</c>).
+    /// <c>.Icon(null)</c> binds here (a string is more specific than an <see cref="ImageSource"/>) and shows none.
+    /// </summary>
+    public static TitleBarElement Icon(this TitleBarElement element, string? source) =>
+        element with { Icon = source is null ? null : Factories.ToImageSource(source) };
 }

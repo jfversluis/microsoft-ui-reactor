@@ -921,9 +921,10 @@ internal static class Interaction
         if (view is null || StateOf(view) is not { } state) return;
         using var dispatch = Dispatch();
         var port = InteractionPort.Current;
+        // Review M6: another pointer's event (a second touch, the mouse) is not the pan's.
+        if (port.TrackPointer(view, e, down) is not { } velocity) return;
         var position = e.GetPosition(view) ?? state.LastPointerPosition;
         state.LastPointerPosition = position;
-        var velocity = port.TrackPointer(view, e, down);
         if (down)
         {
             state.PressPosition = position;

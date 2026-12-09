@@ -353,19 +353,22 @@ Conventions for contributors:
   gated mode. Windows-specific behaviour: Reactor's dialogs wait while any `ContentDialog` is open in the window and
   present through MAUI's public dialog types; a covered page's or an inactive window's menu-bar items don't run; a
   declared accessibility exclusion hides the whole subtree (WinUI has no subtree hide); a theme change before a page is
-  on screen applies once its views load. Not yet on Windows: context menus, the keyboard order and the title bar (4g-2),
-  and the carousel's port (4g-3, `Position` fallback until then). Hot reload with real edits is verified by hand only.
+  on screen applies once its views load. Context menus, the keyboard order and the title bar came to Windows in 4g-2
+  (below); the carousel's port is 4g-3 (`Position` fallback until then). Hot reload with real edits is verified by hand only.
   The package published from macOS doesn't carry the Windows assets yet (spec 908 §7.4).
 
 - **The MAUI renderer's window features and desktop input on Windows (spec 908 §5, phase 4g-2).** WinUI's shapes:
   `TitleBar(title)` with `Subtitle`, `Icon`, `Content`, `LeftHeader` and `RightHeader`, anywhere in a window's tree,
   shown as its window's title bar (one per window; removing it takes out only the caption regions it caused);
-  `WindowSpec` (title, size, minimum, maximum, position, in device-independent units) through `ReactorWindow.Update`;
-  `ReactorApp.OpenWindow`, `ReactorApp.Windows`, `ReactorWindow.Close()` and `Activate()` (Windows, Mac Catalyst, an
-  iPad with multiple windows). On Windows: context menus on WinUI's own `ContextFlyout` and the keyboard order on
-  `TabIndex`/`IsTabStop`, each restoring the previous value when removed; the title bar's back button asks
-  `UseSystemBackButton`'s handlers; pointer, pan, pinch and drag and drop verified with real mouse and touch input,
-  a pan's position and velocity read from the pointer.
+  `WindowSpec` (title, size, minimum, maximum, `StartPosition` and `ManualPosition`, in device-independent units)
+  through `ReactorWindow.Update`; `ReactorApp.OpenWindow` (with an optional registry), `ReactorApp.Windows`,
+  `ReactorWindow.Close()` and `Activate()` (verified on Windows; Mac Catalyst and an iPad with multiple scenes take
+  MAUI's path, unverified by Reactor's device suites). On Windows: context menus on WinUI's own `ContextFlyout` and the
+  keyboard order on `TabIndex`/`IsTabStop`, each restoring the previous value when removed; the title bar's back button
+  asks `UseSystemBackButton`'s handlers; pointer, pan, pinch and drag and drop verified with injected mouse and touch
+  input (`SendInput`, `InputInjector`), a pan's position and velocity read from its own pointer. A real touch screen's
+  pinch, the title bar's drag region and dragging the frame are PENDING-MANUAL, and one pan-velocity residual is open
+  (`Interaction_Pan_Values [direct]`, about one full gate run in five).
 
 ### Changed
 

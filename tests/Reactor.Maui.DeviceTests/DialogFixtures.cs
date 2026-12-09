@@ -1237,7 +1237,9 @@ public static partial class Fixtures
         log.Entries.Clear();
 
         log.Handles.Add("detail");
-        var how = await WinPressBack(c, requireButton: false);
+        // Review T2: after a push MAUI's Shell shows the title bar's back button (34 of 34 gate runs clicked it), so the
+        // real click is required, never a silent programmatic back.
+        var how = await WinPressBack(c, requireButton: true);
         await c.Settle(600);
         Console.WriteLine($"#   back in a Shell ({how}): [{string.Join(",", log.Entries)}]");
         Equal("back:detail", string.Join(",", log.Entries), "the page's handler, once, handling the back");
@@ -1245,7 +1247,7 @@ public static partial class Fixtures
 
         log.Entries.Clear();
         log.Handles.Clear();
-        await WinPressBack(c, requireButton: false);
+        await WinPressBack(c, requireButton: true);
         await c.WaitFor(() => shell.CurrentPage is { Title: "home" } page && Platform.IsDisplayed(page), "Shell's guarded back");
         await c.Settle();
         Equal("back:detail,guard:detail", string.Join(",", log.Entries), "the handler, then the guard, once each");

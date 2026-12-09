@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using Microsoft.UI.Reactor.Core;
+using Microsoft.UI.Reactor.Hosting;
 
 namespace Microsoft.UI.Reactor.Maui.Hosting;
 
@@ -11,12 +12,13 @@ namespace Microsoft.UI.Reactor.Maui.Hosting;
 /// (on Windows the client area is the frame's borders smaller).
 /// </summary>
 /// <remarks>
-/// <para>Applied by <see cref="ReactorWindow.Update"/> and <see cref="ReactorApp.OpenWindow(WindowSpec, Func{Component})"/>,
-/// which diff it against the window's previous spec and write only what changed (WW7). A user's resize or move is
-/// reported (<c>UseWindowSize</c>) and never written back unless the declaration changes (WW3). MAUI enforces the
-/// minimum and maximum itself (WW4).</para>
-/// <para>Platforms (WW6): Windows honours every property; Mac Catalyst the size, minimum and maximum (not the position);
-/// iOS and Android ignore window properties.</para>
+/// <para>Applied by <see cref="ReactorWindow.Update"/> and <see cref="ReactorApp.OpenWindow(WindowSpec, Func{Component}, ElementHandlerRegistry?)"/>,
+/// which diff it against the window's previous spec and write only what changed (WW7), bounds that relax before the size
+/// and bounds that tighten after it. A user's resize is reported by <c>UseWindowSize</c> (a size; a move isn't reported),
+/// and neither a resize nor a move is written back unless the declaration changes (WW3). MAUI enforces the minimum and
+/// maximum itself (WW4).</para>
+/// <para>Platforms (WW6): verified on Windows, which honours every property. Mac Catalyst's MAUI window takes the size,
+/// minimum and maximum (not the position), unverified by Reactor's device suites; iOS and Android ignore them.</para>
 /// </remarks>
 public sealed record WindowSpec
 {
@@ -44,12 +46,23 @@ public sealed record WindowSpec
     /// <summary>The maximum height (MAUI's <see cref="Window.MaximumHeight"/>).</summary>
     public double? MaxHeight { get; init; }
 
-    /// <summary>The top-left position (MAUI's <see cref="Window.X"/> and <see cref="Window.Y"/>); Windows only.</summary>
+    /// <summary>
+    /// Where the window opens (WinUI's <c>StartPosition</c>, review M9): <see cref="WindowStartPosition.Default"/> lets the
+    /// platform place it; <see cref="WindowStartPosition.Manual"/> places it at <see cref="ManualPosition"/>, which must be
+    /// set exactly when this is <c>Manual</c> (WinUI's invariant, so one spelling works on both renderers).
+    /// </summary>
+    public WindowStartPosition StartPosition { get; init; } = WindowStartPosition.Default;
+
+    /// <summary>
+    /// The top-left position (MAUI's <see cref="Window.X"/> and <see cref="Window.Y"/>) when <see cref="StartPosition"/> is
+    /// <see cref="WindowStartPosition.Manual"/>, in device-independent units; Windows only.
+    /// </summary>
     public (double X, double Y)? ManualPosition { get; init; }
 
     /// <summary>
-    /// Throws when the spec is inconsistent: a non-positive or non-finite size, a negative minimum, or a maximum below its
-    /// minimum (WinUI's rules, spec 036 §4.1).
+    /// Throws when the spec is inconsistent: a non-positive or non-finite size, a negative minimum, a maximum below its
+    /// minimum, or a <see cref="ManualPosition"/> without <see cref="WindowStartPosition.Manual"/> or the reverse (WinUI's
+    /// rules, spec 036 §4.1).
     /// </summary>
     public void Validate()
     {
@@ -75,7 +88,21 @@ public sealed record WindowSpec
             throw new ArgumentException($"WindowSpec.MaxHeight ({maxH}) is below MinHeight ({minH}).");
         if (ManualPosition is { } p && (!double.IsFinite(p.X) || !double.IsFinite(p.Y)))
             throw new ArgumentOutOfRangeException(nameof(ManualPosition), p, "WindowSpec.ManualPosition must be finite.");
+        if (StartPosition == WindowStartPosition.Manual && ManualPosition is null)
+            throw new ArgumentException("WindowSpec.ManualPosition must be set when StartPosition == Manual.", nameof(ManualPosition));
+        if (StartPosition != WindowStartPosition.Manual && ManualPosition is not null)
+            throw new ArgumentException("WindowSpec.ManualPosition must be null unless StartPosition == Manual.", nameof(ManualPosition));
     }
+}
+
+/// <summary>Where a window opens (WinUI's <c>WindowStartPosition</c>, with its values; the subset MAUI's window can honour).</summary>
+public enum WindowStartPosition
+{
+    /// <summary>The platform places the window.</summary>
+    Default = 0,
+
+    /// <summary>At <see cref="WindowSpec.ManualPosition"/>; both are set together.</summary>
+    Manual = 4,
 }
 
 /// <summary>
@@ -94,14 +121,29 @@ internal static class WindowSpecWriter
     {
         if (previous == next) return;
         Text(window, Window.TitleProperty, previous.Title, next.Title);
-        Number(window, Window.WidthProperty, previous.Width, next.Width);
-        Number(window, Window.HeightProperty, previous.Height, next.Height);
-        Number(window, Window.MinimumWidthProperty, previous.MinWidth, next.MinWidth);
-        Number(window, Window.MinimumHeightProperty, previous.MinHeight, next.MinHeight);
-        Number(window, Window.MaximumWidthProperty, previous.MaxWidth, next.MaxWidth);
-        Number(window, Window.MaximumHeightProperty, previous.MaxHeight, next.MaxHeight);
-        Number(window, Window.XProperty, previous.ManualPosition?.X, next.ManualPosition?.X);
-        Number(window, Window.YProperty, previous.ManualPosition?.Y, next.ManualPosition?.Y);
+        // The bounds that relax go first and the ones that tighten last: the platform clamps a size written while an old
+        // bound still holds it (a lowered minimum with a smaller size), and doesn't re-apply it once the bound goes.
+        for (var pass = 0; pass < 2; pass++)
+        {
+            var relaxing = pass == 0;
+            Bound(window, Window.MinimumWidthProperty, previous.MinWidth, next.MinWidth, minimum: true, relaxing);
+            Bound(window, Window.MinimumHeightProperty, previous.MinHeight, next.MinHeight, minimum: true, relaxing);
+            Bound(window, Window.MaximumWidthProperty, previous.MaxWidth, next.MaxWidth, minimum: false, relaxing);
+            Bound(window, Window.MaximumHeightProperty, previous.MaxHeight, next.MaxHeight, minimum: false, relaxing);
+            if (!relaxing) break;
+            Number(window, Window.WidthProperty, previous.Width, next.Width);
+            Number(window, Window.HeightProperty, previous.Height, next.Height);
+            Number(window, Window.XProperty, previous.ManualPosition?.X, next.ManualPosition?.X);
+            Number(window, Window.YProperty, previous.ManualPosition?.Y, next.ManualPosition?.Y);
+        }
+    }
+
+    /// <summary>Writes a minimum or maximum in its pass: one that relaxes (cleared, a lower minimum, a higher maximum) or tightens.</summary>
+    private static void Bound(Window window, BindableProperty property, double? previous, double? next, bool minimum, bool relaxing)
+    {
+        if (previous == next) return;
+        var relaxes = next is not { } n || previous is { } p && (minimum ? n < p : n > p);
+        if (relaxes == relaxing) Number(window, property, previous, next);
     }
 
     private static void Text(Window window, BindableProperty property, string? previous, string? next)

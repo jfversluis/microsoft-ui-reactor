@@ -19,6 +19,8 @@ internal sealed class FakeRegions : IRegionSource
 
     public event Action? Changed;
 
+    public int Subscribers => Changed?.GetInvocationList().Length ?? 0;
+
     public RegionRect[] Read() => [.. _rects];
 
     /// <summary>Reactor's write (through <see cref="IRegionSource"/>).</summary>
@@ -95,7 +97,7 @@ public sealed class WindowFeatureTests : IDisposable
     public void WW_DeclaredValuesAreWrittenOnce_AnEqualSpecWritesNothing_AndAChangeWritesOnlyItself()
     {
         var window = Window(Label("x"));
-        var spec = new WindowSpec { Title = "Editor", Width = 800, Height = 600, MinWidth = 400, MaxHeight = 900, ManualPosition = (10, 20) };
+        var spec = new WindowSpec { Title = "Editor", Width = 800, Height = 600, MinWidth = 400, MaxHeight = 900, StartPosition = WindowStartPosition.Manual, ManualPosition = (10, 20) };
         window.Update(spec);
         Assert.Equal(7, WindowSpecWriter.Writes);
         Assert.Equal(("Editor", 800d, 600d, 400d, 900d, 10d, 20d), (window.Title, window.Width, window.Height, window.MinimumWidth, window.MaximumHeight, window.X, window.Y));
@@ -107,6 +109,32 @@ public sealed class WindowFeatureTests : IDisposable
         window.Update(spec with { Title = "Editor 2" });
         Assert.Equal(1, WindowSpecWriter.Writes); // positive control: a changed title writes
         Assert.Equal("Editor 2", window.Title);
+    }
+
+    [Fact]
+    public void WW_BoundsThatRelaxAreWrittenBeforeTheSize_AndBoundsThatTightenAfterIt()
+    {
+        // The platform clamps a size written while an old bound still holds it and doesn't re-apply it once the bound
+        // goes (review M1): a lowered minimum with a smaller size, a raised maximum with a larger one.
+        var window = Window(Label("x"));
+        var order = new List<string>();
+        window.PropertyChanged += (_, e) => { if (e.PropertyName is { } name && name != "Page") order.Add(name); };
+        window.Update(new WindowSpec { Width = 800, Height = 600, MinWidth = 600, MaxHeight = 700 });
+        order.Clear();
+        window.Update(new WindowSpec { Width = 400, Height = 900, MinWidth = 300, MaxHeight = 1000 });
+        Assert.Equal(["MinimumWidth", "MaximumHeight", "Width", "Height"], order);
+
+        // A bound that tightens (new, a higher minimum, a lower maximum) comes after the size.
+        order.Clear();
+        window.Update(new WindowSpec { Width = 500, Height = 600, MinWidth = 450, MaxHeight = 650 });
+        Assert.Equal(["Width", "Height", "MinimumWidth", "MaximumHeight"], order);
+        order.Clear();
+        window.Update(new WindowSpec { Width = 500, Height = 600, MinWidth = 450, MaxHeight = 650, MaxWidth = 700 });
+        Assert.Equal(["MaximumWidth"], order);
+        // A cleared bound relaxes.
+        order.Clear();
+        window.Update(new WindowSpec { Width = 300, Height = 600 });
+        Assert.Equal(["MinimumWidth", "MaximumWidth", "MaximumHeight", "Width"], order);
     }
 
     [Fact]
@@ -127,7 +155,7 @@ public sealed class WindowFeatureTests : IDisposable
     public void WW_TheUsersResizeAndMove_AreKept_UntilTheDeclarationChanges()
     {
         var window = Window(Label("x"));
-        var spec = new WindowSpec { Width = 800, Height = 600, ManualPosition = (10, 20) };
+        var spec = new WindowSpec { Width = 800, Height = 600, StartPosition = WindowStartPosition.Manual, ManualPosition = (10, 20) };
         window.Update(spec);
         // The platform reports the user's resize and move (MAUI's FrameChanged, W3.8).
         ((IWindow)window).FrameChanged(new Rect(200, 210, 640, 480));
@@ -148,7 +176,12 @@ public sealed class WindowFeatureTests : IDisposable
         var window = Window(Label("x"));
         Assert.Throws<ArgumentOutOfRangeException>(() => window.Update(new WindowSpec { Width = 0 }));
         Assert.Throws<ArgumentException>(() => window.Update(new WindowSpec { MinWidth = 500, MaxWidth = 400 }));
+        // Review M9: WinUI's invariant, so one spelling works on both renderers.
+        Assert.Throws<ArgumentException>(() => window.Update(new WindowSpec { ManualPosition = (10, 20) }));
+        Assert.Throws<ArgumentException>(() => window.Update(new WindowSpec { StartPosition = WindowStartPosition.Manual }));
         Assert.Equal(WindowSpec.Empty, window.Spec);
+        window.Update(new WindowSpec { StartPosition = WindowStartPosition.Manual, ManualPosition = (10, 20) }); // positive control
+        Assert.Equal((10d, 20d), (window.X, window.Y));
     }
 
     // ── WM: opening, closing, epochs ────────────────────────────────────────
@@ -189,6 +222,32 @@ public sealed class WindowFeatureTests : IDisposable
         Assert.Equal(["mount"], log);
         ((IWindow)window).Destroying();
         Assert.Equal(["mount", "cleanup"], log);
+    }
+
+    [Fact]
+    public void WT_IconFromAString_IsReadAsImageReadsIt_AndIconNullClearsIt()
+    {
+        // Review M8: .Icon(string) always used FromFile (a URL failed), and .Icon(null) was ambiguous.
+        var web = TitleBar("t").Icon("https://example.com/app.png");
+        Assert.Equal(new Uri("https://example.com/app.png"), Assert.IsType<UriImageSource>(web.Icon).Uri);
+        Assert.Equal("app.png", Assert.IsType<FileImageSource>(TitleBar("t").Icon("app.png").Icon).File);
+        Assert.Null(web.Icon(null).Icon);
+    }
+
+    [Fact]
+    public void WM_OpenWindow_RendersWithTheRegistryItIsGiven_AndControlsWithoutOne()
+    {
+        // Review M3: a second window always rendered with Controls; a direct app's windows need its registry.
+        ReactorApp.SupportsMultipleWindows = () => true;
+        ReactorApp.OpenOverride = (app, window) =>
+        {
+            window.Parent = app;
+            ((ReactorWindow)window).ConnectForTests(TestServices.Empty);
+        };
+        var direct = ReactorApp.OpenWindow(new WindowSpec(), _ => Label("direct"), Microsoft.UI.Reactor.Maui.Direct.DirectHandlers.CreateRegistry());
+        Assert.IsType<DirectViewHost>(((ContentPage)direct.Page!).Content); // a direct root, wrapped for the page
+        var controls = ReactorApp.OpenWindow(new WindowSpec(), _ => Label("controls"));
+        Assert.IsType<Label>(((ContentPage)controls.Page!).Content); // positive control: no registry is Controls
     }
 
     [Fact]
@@ -348,6 +407,26 @@ public sealed class WindowFeatureTests : IDisposable
         var regions = new FakeRegions(initial);
         _platform.Windows[window] = regions;
         return (window, regions);
+    }
+
+    [Fact]
+    public void WT_InstallRemoveCycles_LeaveNoRegionOrDestroyingSubscriptionBehind()
+    {
+        // Review M4: each cycle used to leave a Changed handler on the native source and one on window.Destroying.
+        var (window, regions) = RegionWindow(Prior);
+        var destroying = typeof(Window).GetField("Destroying", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
+        int DestroyingHandlers() => ((Delegate?)destroying.GetValue(window))?.GetInvocationList().Length ?? 0;
+        var before = DestroyingHandlers();
+        for (var i = 0; i < 5; i++)
+        {
+            var bar = Bar(T);
+            TitleBarRegions.Install(window, bar);
+            Assert.Equal(1, regions.Subscribers); // positive control: an installed bar listens
+            Assert.Equal(before + 1, DestroyingHandlers());
+            TitleBarRegions.Remove(window, bar);
+        }
+        Assert.Equal(0, regions.Subscribers);
+        Assert.Equal(before, DestroyingHandlers());
     }
 
     private MauiTitleBar Bar(RegionRect trailing, string text = "T")

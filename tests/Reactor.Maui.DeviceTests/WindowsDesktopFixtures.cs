@@ -85,32 +85,34 @@ public static partial class Fixtures
     private static async Task WinWindowSpec(FixtureContext c)
     {
         var sizes = new List<string>();
-        var spec = new WindowSpec { Title = "WW spec", Width = 700, Height = 520, MinWidth = 600, MinHeight = 400, ManualPosition = (90, 80) };
+        var spec = new WindowSpec { Title = "WW spec", Width = 700, Height = 520, MinWidth = 600, MinHeight = 400, StartPosition = WindowStartPosition.Manual, ManualPosition = (90, 80) };
         var window = await OpenAndLoad(c, spec, () => new SizeProbe(sizes), "the spec window");
         try
         {
             var app = ((W.Window)window.Handler!.PlatformView!).AppWindow;
             var scale = ((W.Window)window.Handler!.PlatformView!).Content.XamlRoot.RasterizationScale;
+            // Expected pixels are the declared DIPs × the window's scale (WW5, Q-2), so the fixture holds under display_scale.
+            int Px(double dip) => (int)Math.Round(dip * scale);
             WNote("WW.1", $"opened: {AppWindowState(app)} (scale {scale}); MAUI {window.Width}x{window.Height} at {window.X},{window.Y}");
             Equal("WW spec", app.Title, "the declared title on AppWindow (positive control: MAUI's own read back)");
-            Equal((700, 520), (app.Size.Width, app.Size.Height), "the declared outer size, at scale 1");
-            Equal((90, 80), (app.Position.X, app.Position.Y), "the declared position, at scale 1");
+            Equal((Px(700), Px(520)), (app.Size.Width, app.Size.Height), "the declared outer size, in DIPs × scale");
+            Equal((Px(90), Px(80)), (app.Position.X, app.Position.Y), "the declared position, in DIPs × scale");
 
             // WW4: MAUI enforces the minimum; a platform resize below it is clamped (W3.4).
-            app.Resize(new global::Windows.Graphics.SizeInt32(400, 300));
+            app.Resize(new global::Windows.Graphics.SizeInt32(Px(400), Px(300)));
             await c.Settle(500);
             WNote("WW.2", $"platform resize to 400x300 under the minimum: {AppWindowState(app)}");
-            Equal((600, 400), (app.Size.Width, app.Size.Height), "the declared minimum holds");
+            Equal((Px(600), Px(400)), (app.Size.Width, app.Size.Height), "the declared minimum holds");
 
             // WW2: the minimum no longer declared is cleared, so the same resize holds (W3.7).
             WindowSpecWriter.Writes = 0;
             window.Update(spec with { MinWidth = null, MinHeight = null });
             Equal(2, WindowSpecWriter.Writes, "only the two minimums written (cleared)");
             Check(!window.IsSet(Microsoft.Maui.Controls.Window.MinimumWidthProperty), "the undeclared minimum is cleared, not written as a default");
-            app.Resize(new global::Windows.Graphics.SizeInt32(400, 300));
+            app.Resize(new global::Windows.Graphics.SizeInt32(Px(400), Px(300)));
             await c.Settle(500);
             WNote("WW.3", $"the minimum cleared, then the same resize: {AppWindowState(app)}");
-            Equal((400, 300), (app.Size.Width, app.Size.Height), "a cleared minimum frees the platform");
+            Equal((Px(400), Px(300)), (app.Size.Width, app.Size.Height), "a cleared minimum frees the platform");
 
             // WW3: the user's resize and move (AppWindow's path) are reported, and an update that doesn't change the size
             // or position writes neither back.
@@ -128,6 +130,22 @@ public static partial class Fixtures
             WNote("WW.5", $"after equal and title-only updates: {AppWindowState(app)}");
             Equal("WW renamed", app.Title, "the changed title");
             Equal((640, 480, 150, 140), (app.Size.Width, app.Size.Height, app.Position.X, app.Position.Y), "the user's size and position are never fought");
+
+            // Review M1: a bound that relaxes is written before the size it allows; one that tightens after it.
+            var tight = spec with { Title = "WW renamed", MinWidth = 600, MinHeight = 400 };
+            window.Update(tight);
+            await c.Settle(400);
+            window.Update(tight with { MinWidth = 300, MinHeight = 200, Width = 350, Height = 250 });
+            await c.Settle(500);
+            WNote("WW.6", $"the minimum lowered and the size shrunk in one update: {AppWindowState(app)}");
+            Equal((Px(350), Px(250)), (app.Size.Width, app.Size.Height), "a lowered minimum doesn't clamp the smaller size written with it");
+            var capped = tight with { MinWidth = 300, MinHeight = 200, Width = 350, Height = 250, MaxWidth = 500, MaxHeight = 400 };
+            window.Update(capped);
+            await c.Settle(400);
+            window.Update(capped with { MaxWidth = 900, MaxHeight = 700, Width = 800, Height = 600 });
+            await c.Settle(500);
+            WNote("WW.7", $"the maximum raised and the size grown in one update: {AppWindowState(app)}");
+            Equal((Px(800), Px(600)), (app.Size.Width, app.Size.Height), "a raised maximum doesn't clamp the larger size written with it");
         }
         finally
         {
@@ -431,6 +449,8 @@ public static partial class Fixtures
             Equal(0, log.Count, "A's delayed cleanup writes no region (B owns the record)");
             Check(ReferenceEquals(c.Window.TitleBar, b), "A's cleanup leaves B in the slot");
             ForeignWrite(c.Window, inside);
+            // Review T3's positive control: B's rect is in the set before its removal, so "subtracted" below is a change.
+            Check(bRect is { } present && Holds(Passthrough(c.Window), present), $"B's rect {bRect} is in the set before B's removal (positive control): {Show(Passthrough(c.Window))}");
             TitleBarRegions.Remove(c.Window, b);
             await c.Settle(300);
             WNote("WT2.6", $"A {aRect} → B {bRect} → none: {Show(Passthrough(c.Window))}; Reactor's writes [{string.Join("; ", log)}]");
@@ -636,6 +656,31 @@ public static partial class Fixtures
         Equal(7, Endpoint(c, "order-d").TabIndex, "a custom prior TabIndex comes back (W24.7)");
         Check(Equals(c0.ReadLocalValue(WC.Control.IsEnabledProperty), enabledLocal), "IsEnabled's local value (MAUI's) untouched");
         Equal("a -> b -> c -> d -> a", Traversal(c, "order-a", 4), "reading order again after removal");
+
+        // KA4 (review M7): a search bar's endpoint is its AutoSuggestBox's text box; a scroll view (a WinUI Control) is none.
+        c.Render(VStack(
+            SearchBar("", _ => { }).AutomationId("order-search").TabIndex(5).Width(200),
+            ScrollView(Label("scrolled")).AutomationId("order-scroll").TabIndex(6).Height(40)));
+        await c.WaitFor(() => c.TryFind<IView>(v => v.AutomationId == "order-search")?.Handler?.PlatformView is WC.AutoSuggestBox { IsLoaded: true }, "the search bar to load");
+        await c.Settle(300);
+        var search = (WC.AutoSuggestBox)c.ById<IView>("order-search").Handler!.PlatformView!;
+        var inner = Descendants(search).OfType<WC.TextBox>().FirstOrDefault() ?? throw new CheckFailedException("the AutoSuggestBox has no text box");
+        var scroller = (W.DependencyObject)c.ById<IView>("order-scroll").Handler!.PlatformView!;
+        WNote("WK.5", $"search: inner TextBox {inner.TabIndex}, AutoSuggestBox local {(search.ReadLocalValue(WC.Control.TabIndexProperty) == W.DependencyProperty.UnsetValue ? "unset" : "set")}; scroll view {scroller.GetType().Name} local {(scroller.ReadLocalValue(WC.Control.TabIndexProperty) == W.DependencyProperty.UnsetValue ? "unset" : "set")}");
+        await c.WaitFor(() => inner.TabIndex == 5, "the search bar's TabIndex on its inner text box (KA4)");
+        Check(search.ReadLocalValue(WC.Control.TabIndexProperty) == W.DependencyProperty.UnsetValue, "the AutoSuggestBox itself is not the endpoint");
+        Check(scroller.ReadLocalValue(WC.Control.TabIndexProperty) == W.DependencyProperty.UnsetValue, "a scroll view's ScrollViewer is not an endpoint (KA4)");
+    }
+
+    private static IEnumerable<W.DependencyObject> Descendants(W.DependencyObject parent)
+    {
+        var count = W.Media.VisualTreeHelper.GetChildrenCount(parent);
+        for (var i = 0; i < count; i++)
+        {
+            var child = W.Media.VisualTreeHelper.GetChild(parent, i);
+            yield return child;
+            foreach (var nested in Descendants(child)) yield return nested;
+        }
     }
 
     // ── WCX: the context flyout on WinUI's own ContextFlyout ────────────────

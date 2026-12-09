@@ -288,7 +288,7 @@ internal static class DesktopBench
             {
                 installed = equalWrites.Count > 0,
                 equalWrites = equalWrites.Count > 0 ? equalWrites.Max() : -1,
-                changedWrites = changedWrites.Count > 0 ? Median(changedWrites.Select(w => (double)w)) : double.NaN,
+                changedWrites = changedWrites.Count > 0 ? Median(changedWrites.Select(w => (double)w)) : (double?)null, // JSON has no NaN
                 pass = equalWrites.Count > 0 && equalWrites.All(w => w == 0) && changedWrites.All(w => w >= 1),
             }));
             root.Unmount();
@@ -306,12 +306,13 @@ internal static class DesktopBench
                 var opened = Microsoft.UI.Reactor.Maui.Hosting.ReactorApp.OpenWindow(
                     new Microsoft.UI.Reactor.Maui.Hosting.WindowSpec { Title = "bench second", Width = 400, Height = 300 },
                     () => new FirstRender(() => rendered.TrySetResult(clock.Elapsed.TotalMilliseconds)));
-                var ms = await Task.WhenAny(rendered.Task, Task.Delay(10000)) == rendered.Task ? rendered.Task.Result : double.NaN;
-                if (iteration > 0) openMs.Add(ms);
+                // A window that never rendered is a missing sample, not NaN (JsonSerializer refuses NaN).
+                var ms = await Task.WhenAny(rendered.Task, Task.Delay(10000)) == rendered.Task ? rendered.Task.Result : (double?)null;
+                if (iteration > 0 && ms is { } sample) openMs.Add(sample);
                 opened.Close();
                 await Task.Delay(800);
             }
-            emit(Line("window", "open", new { openToFirstRenderMs = Median(openMs), samples = openMs.Count }));
+            emit(Line("window", "open", new { openToFirstRenderMs = openMs.Count > 0 ? Median(openMs) : (double?)null, samples = openMs.Count }));
         }
 #endif
         emit("REACTOR_BENCH_DONE");

@@ -27,7 +27,8 @@ internal sealed class RecordingInteractionPort : InteractionPort
     public override bool TracksPanPointer => Tracks;
     public override bool PinchScaleIsRatio => Ratio;
     public override PanSample? NativePan(View view) => NativePanSample;
-    public override Point TrackPointer(View view, PointerEventArgs e, bool down) => TrackedVelocity;
+    public bool ForeignPointer;
+    public override Point? TrackPointer(View view, PointerEventArgs e, bool down) => ForeignPointer ? null : TrackedVelocity;
     public override void PointerRecognizerRemoved(View view) => PointerRemovals.Add(view);
     public bool? Buttons;
     public override bool? ButtonsDown(PointerEventArgs e) => Buttons;
@@ -748,6 +749,59 @@ public sealed class InteractionTests : IDisposable
     }
 
     [Fact]
+    public void WindowsDisabledAfterAnAcceptedDragOver_TheDropRunsNothingAndCommitsNothing()
+    {
+        // Review M2: the disabled gate stopped DragOver; a drop after the last accepted over still ran and committed.
+        _port.GatesDisabled = true;
+        var dropped = 0;
+        DragEndContext? ended = null;
+        Element Tree(bool enabled) => VStack(
+            Label("source").OnDragStart(() => new Card("x"), onEnd: e => ended = e),
+            Label("target").OnDrop<LabelElement, Card>(_ => dropped++).IsEnabled(enabled));
+        var host = Controls().Render(Tree(true));
+        var stack = host.View<VerticalStackLayout>();
+        var (source, target) = ((MauiLabel)stack.Children[0], (MauiLabel)stack.Children[1]);
+        var start = Start(source);
+        var over = new DragEventArgs(start.Data);
+        One<DropGestureRecognizer>(target).SendDragOver(over);
+        Assert.Equal(DataPackageOperation.Copy, over.AcceptedOperation); // positive control: accepted while enabled
+        host.Render(Tree(false));
+        One<DropGestureRecognizer>(target).SendDrop(new DropEventArgs(start.Data.View));
+        Complete(source);
+        host.Scheduler.Drain();
+        Assert.Equal(0, dropped);
+        Assert.Equal(new DragEndContext(DragOperations.None, true), ended);
+    }
+
+    [Fact]
+    public void WindowsATargetItsOwnEnterDisabled_IsStale_AndItsDropRunsNothing()
+    {
+        // Review M2's low half: the enter can render its target disabled; the post-enter re-check counts it.
+        _port.GatesDisabled = true;
+        var dropped = 0;
+        var enabled = true;
+        DragEndContext? ended = null;
+        TestHost? host = null;
+        Element Tree() => VStack(
+            Label("source").OnDragStart(() => new Card("x"), onEnd: e => ended = e),
+            Label("target").OnDrop<LabelElement, Card>(_ => dropped++)
+                .OnDragEnter(_ => { if (enabled) { enabled = false; host!.Render(Tree()); } }).IsEnabled(enabled));
+        host = Controls().Render(Tree());
+        var stack = host.View<VerticalStackLayout>();
+        var (source, target) = ((MauiLabel)stack.Children[0], (MauiLabel)stack.Children[1]);
+        var start = Start(source);
+        var over = new DragEventArgs(start.Data);
+        One<DropGestureRecognizer>(target).SendDragOver(over);
+        Assert.False(enabled); // the enter ran and disabled its target
+        Assert.Equal(DataPackageOperation.None, over.AcceptedOperation);
+        One<DropGestureRecognizer>(target).SendDrop(new DropEventArgs(start.Data.View));
+        Complete(source);
+        host.Scheduler.Drain();
+        Assert.Equal(0, dropped);
+        Assert.Equal(new DragEndContext(DragOperations.None, true), ended);
+    }
+
+    [Fact]
     public void PointerVelocity_IsTheDisplacementOverTheLast100Ms_InDipPerMillisecond_AndAMoveWithoutMovementIsNoSample()
     {
         var tracker = new PointerVelocity();
@@ -785,6 +839,63 @@ public sealed class InteractionTests : IDisposable
         tracker.Add(1325, new Point(38, 0));
         tracker.Add(1400, new Point(57, 0));
         Assert.Equal(19 / 75.0, tracker.Velocity.X, 6);
+    }
+
+    [Fact]
+    public void PointerVelocity_APointerHeldStillLongerThanTheWindow_IsAtRest_AndItsReleaseEndsAtZero()
+    {
+        // Review M5: a pan that stopped and was released later reported its earlier velocity at Ended.
+        var tracker = new PointerVelocity();
+        tracker.Press(1, 1000, new Point(0, 0));
+        for (var i = 1; i <= 6; i++) tracker.Add(1, 1000 + i * 16, new Point(i * 8, 0));
+        tracker.Add(1, 1096 + 60, new Point(48, 0)); // still within the window after the last move: the move's velocity
+        Assert.Equal(0.5, tracker.Velocity.X, 3);
+        tracker.Add(1, 1096 + 150, new Point(48, 0)); // the release, 150 ms after the last move
+        Assert.Equal(default, tracker.Velocity);
+        tracker.Add(1, 1096 + 200, new Point(68, 0)); // a move after the rest counts over the rest again
+        Assert.Equal(20 / 200.0, tracker.Velocity.X, 6);
+    }
+
+    [Fact]
+    public void PointerVelocity_ThePressesPointerOwnsTheTracker_AndAnotherPointersSamplesAreRefused()
+    {
+        // Review M6: a second touch or the mouse overwrote the pan's velocity (and, through the follow, its position).
+        var tracker = new PointerVelocity();
+        tracker.Press(7, 1000, new Point(0, 0));
+        Assert.True(tracker.Add(7, 1016, new Point(16, 0)));
+        Assert.False(tracker.Add(9, 1024, new Point(500, 300)));
+        Assert.Equal(1, tracker.Velocity.X, 6);
+        Assert.Equal(0, tracker.Velocity.Y, 6);
+        Assert.True(tracker.Add(null, 1032, new Point(32, 0))); // an event without an id (no native args) is not refused
+        tracker.Press(9, 2000, new Point(500, 300)); // a new press is the new owner
+        Assert.False(tracker.Add(7, 2016, new Point(0, 0)));
+    }
+
+    [Fact]
+    public void WindowsPan_AnotherPointersEvent_DoesNotMoveThePan()
+    {
+        // Review M6, through Interaction: a pointer event the port refuses leaves the pan's position and velocity alone.
+        _port.Tracks = true;
+        _port.TrackedVelocity = new Point(1, 0);
+        var seen = new List<PanGesture>();
+        var host = Controls().Render(VStack(Label("a").OnPan(seen.Add, onEnded: seen.Add)));
+        var label = First(host);
+        var pan = (IPanGestureController)One<PanGestureRecognizer>(label);
+        var helper = One<PointerGestureRecognizer>(label);
+        helper.SendPointerPressed(label, _ => new Point(10, 10));
+        pan.SendPanStarted(label, 1);
+        helper.SendPointerMoved(label, _ => new Point(30, 10));
+        pan.SendPan(label, 20, 0, 1);
+        Assert.Equal((new Point(30, 10), new Point(1, 0)), (seen[^1].Position, seen[^1].Velocity));
+        _port.ForeignPointer = true;
+        _port.TrackedVelocity = new Point(-9, -9);
+        helper.SendPointerMoved(label, _ => new Point(400, 300));
+        pan.SendPan(label, 21, 0, 1);
+        Assert.Equal((new Point(30, 10), new Point(1, 0)), (seen[^1].Position, seen[^1].Velocity));
+        _port.ForeignPointer = false; // positive control: the press's pointer still moves it
+        helper.SendPointerMoved(label, _ => new Point(32, 10));
+        pan.SendPan(label, 22, 0, 1);
+        Assert.Equal((new Point(32, 10), new Point(-9, -9)), (seen[^1].Position, seen[^1].Velocity));
     }
 
     [Fact]

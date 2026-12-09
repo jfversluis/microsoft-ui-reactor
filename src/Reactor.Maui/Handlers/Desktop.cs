@@ -452,3 +452,17 @@ internal static class HandlerEvents
         }
     }
 }
+
+/// <summary>KA4's shared half: a layout, a content host or a scroll view is never a focus endpoint (it holds other views).</summary>
+internal static class FocusEndpoints
+{
+    public static bool IsContainer(IView view) => view is Microsoft.Maui.ILayout or IContentView or IScrollView;
+}
+
+/// <summary>Runs its action once, at the first <see cref="Dispose"/> (review L9: one class for every unsubscription).</summary>
+internal sealed class ActionDisposable(Action dispose) : IDisposable
+{
+    private Action? _dispose = dispose;
+
+    public void Dispose() => Interlocked.Exchange(ref _dispose, null)?.Invoke();
+}

@@ -31,8 +31,8 @@ on:
     # branch runs both the default suite and the characterization (the matrix below).
     # TEMPORARY (the 4f-1 + 4g-1 merge line, PR "MAUI: merge 4f-1 (interop) and 4g-1 (Windows) lines"): remove
     # 'maui/phase-04fg*' before merging into main. Its pushes run the default suite only.
-    # TEMPORARY (4g-2, spec 908 §5): 'maui/phase-04g2*' — remove before merging into main.
-    branches: [main, 'maui/phase-04g*', 'maui/phase-04fg*', 'maui/phase-04g2*']
+    # 4g-2's branches (maui/phase-04g2*) are already matched by 'maui/phase-04g*' (no entry of their own).
+    branches: [main, 'maui/phase-04g*', 'maui/phase-04fg*']
     paths: *maui-windows-paths
   workflow_dispatch:
     inputs:
@@ -86,9 +86,11 @@ on:
         required: false
         default: false
       display_scale:
-        description: "Diagnostic (spec 908 Q-2): set the display to this scale in percent (e.g. 150) before the app starts"
+        description: "Diagnostic (spec 908 Q-2): set the display to this scale in percent before the app starts"
+        type: choice
         required: false
-        default: ''
+        options: ['none', '125', '150', '175', '200']
+        default: 'none'
       gate:
         description: "Gate mode: exit codes, done marker and TAP cardinality must agree, animations and an input desktop must be effective, and every skip must be in windows-skips.tsv with an accepted class"
         type: boolean
@@ -399,9 +401,11 @@ jobs:
         run: tests/Reactor.Maui.DeviceTests/AnimationEffects.ps1 -Require:($env:GATE -eq 'true')
 
       - name: Display scale (Q-2, diagnostic)
-        if: github.event_name == 'workflow_dispatch' && inputs.display_scale != ''
+        if: github.event_name == 'workflow_dispatch' && inputs.display_scale != 'none' && inputs.display_scale != ''
         shell: pwsh
-        run: tests/Reactor.Maui.DeviceTests/DisplayScale.ps1 -Percent ([int]'${{ inputs.display_scale }}')
+        env:
+          DISPLAY_SCALE: ${{ inputs.display_scale }}
+        run: tests/Reactor.Maui.DeviceTests/DisplayScale.ps1 -Percent ([int]$env:DISPLAY_SCALE)
 
       - name: Run device tests
         shell: pwsh

@@ -425,7 +425,7 @@ public static partial class Factories
     public static IndicatorViewElement IndicatorView(int count, int position, Action<int>? onPositionChanged = null) =>
         new(count, position, onPositionChanged);
 
-    private static ImageSource ToImageSource(string source) =>
+    internal static ImageSource ToImageSource(string source) =>
         Uri.TryCreate(source, UriKind.Absolute, out var uri) && (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps)
             ? ImageSource.FromUri(uri)
             : ImageSource.FromFile(source);

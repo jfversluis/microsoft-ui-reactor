@@ -90,20 +90,27 @@ internal static class WinIx
         });
     }
 
-    /// <summary>Counts the window content's pointer moves (handled too) at the previous move's position.</summary>
-    public static IDisposable CountStillMoves(IView anyView, out Func<int> count)
+    /// <summary>
+    /// Counts the window content's pointer moves (handled too) at the previous move's position, and keeps every move as
+    /// <c>ms:x,y#id</c> (WinUI's timestamp in ms, window DIPs, the pointer's id) for a failure's trace (review T5).
+    /// </summary>
+    public static IDisposable CountStillMoves(IView anyView, out Func<int> count, out Func<string> samples)
     {
         var root = Root(anyView);
         var still = 0;
+        var trace = new List<string>();
         global::Windows.Foundation.Point? last = null;
         var handler = new Microsoft.UI.Xaml.Input.PointerEventHandler((_, e) =>
         {
-            var at = e.GetCurrentPoint(null).Position;
+            var point = e.GetCurrentPoint(null);
+            var at = point.Position;
             if (last == at) still++;
             last = at;
+            trace.Add(FormattableString.Invariant($"{point.Timestamp / 1000.0:0.#}:{at.X:0.#},{at.Y:0.#}#{point.PointerId}"));
         });
         root.AddHandler(Microsoft.UI.Xaml.UIElement.PointerMovedEvent, handler, true);
         count = () => still;
+        samples = () => string.Join(" ", trace);
         return new Unwatch(() => root.RemoveHandler(Microsoft.UI.Xaml.UIElement.PointerMovedEvent, handler));
     }
 

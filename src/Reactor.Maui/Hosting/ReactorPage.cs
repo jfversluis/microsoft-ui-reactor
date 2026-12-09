@@ -35,7 +35,7 @@ public class ReactorWindow : Window
     private bool _defaultReported;
 
     /// <summary>A window whose tree mounts when MAUI connects it (or at once with <see cref="ReactorServices.Default"/>).</summary>
-    public ReactorWindow(Element root, ElementHandlerRegistry? registry = null) : this(root, null, registry) { }
+    public ReactorWindow(Element root, ElementHandlerRegistry? registry = null) : this(root, (IActivationState?)null, registry) { }
 
     /// <summary>A window whose tree mounts at once with <paramref name="activationState"/>'s services (MAUI's window scope).</summary>
     public ReactorWindow(Element root, IActivationState? activationState, ElementHandlerRegistry? registry = null)
@@ -43,9 +43,9 @@ public class ReactorWindow : Window
     {
     }
 
-    /// <summary>A window with <paramref name="spec"/>'s properties (spec 908 WW1), as <see cref="ReactorApp.OpenWindow(WindowSpec, Func{Component})"/> opens it.</summary>
-    internal ReactorWindow(Element root, WindowSpec spec)
-        : this(root, null, null, spec ?? throw new ArgumentNullException(nameof(spec)))
+    /// <summary>A window with <paramref name="spec"/>'s properties (spec 908 WW1), as <see cref="ReactorApp.OpenWindow(WindowSpec, Func{Component}, ElementHandlerRegistry?)"/> opens it.</summary>
+    internal ReactorWindow(Element root, WindowSpec spec, ElementHandlerRegistry? registry)
+        : this(root, null, registry, spec ?? throw new ArgumentNullException(nameof(spec)))
     {
     }
 

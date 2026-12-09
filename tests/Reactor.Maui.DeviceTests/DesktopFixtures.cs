@@ -567,6 +567,8 @@ public static partial class Fixtures
             target = await Loaded<IView>(c, "ixpan");
             await c.Settle(500);
 
+            var pointerSamples = "";
+            var stillControlDone = false;
             async Task Drag(double dx, double dy, int steps, int stepMs)
             {
                 updates.Clear();
@@ -581,10 +583,22 @@ public static partial class Fixtures
                     // Spec 908 WI3: the mouse by SendInput (W48). The window's moves that didn't move (WinUI raises one when what
                     // is under a resting pointer changes) are counted: PointerVelocity drops them.
                     var start = DesktopPlatform.Frame(target).Center;
-                    using (WinIx.CountStillMoves(target, out var still))
+                    using (WinIx.CountStillMoves(target, out var still, out var samples))
                     {
                         how = await WinIx.Drag(target, start, new Point(start.X + dx, start.Y + dy), steps, stepMs);
                         how += $"; moves without movement {still()}";
+                        pointerSamples = samples();
+                        if (!stillControlDone)
+                        {
+                            // Review T5's positive control for the count: the same counter, with the pointer resting, sees a
+                            // move without movement when SendInput moves it to where it already is (logged, not gated: a
+                            // count of 0 above is a measurement only when this reads above 0).
+                            stillControlDone = true;
+                            var before = still();
+                            await WinIx.Hover(target, [new Point(start.X + dx, start.Y + dy), new Point(start.X + dx, start.Y + dy)], 60);
+                            await c.Settle(150);
+                            log.Add($"positive control (CountStillMoves): {still() - before} moves without movement from two SendInput moves to the resting point");
+                        }
                     }
                 }
 #endif
@@ -685,8 +699,11 @@ public static partial class Fixtures
             var velocities = updates.Where(u => u.G.Phase == GesturePhase.Changed).Select(u => u.G.Velocity).ToList();
             log.Add($"velocities (DIP/ms): {string.Join(" ", velocities.Select(IxP))}");
             Check(velocities.Count > 2, "the pan reported changes");
-            Check(velocities.All(v => v.X is >= 0.05 and <= 1.0 && Math.Abs(v.Y) < 0.05),
-                "every Changed velocity is in DIP per millisecond: X within [0.05, 1.0], |Y| below 0.05 (points per second would be 1000× out)");
+            var velocityOk = velocities.All(v => v.X is >= 0.05 and <= 1.0 && Math.Abs(v.Y) < 0.05);
+            // Review T5: a failing run carries the window's pointer samples of that drag (WinUI's ms, DIPs, pointer id).
+            Check(velocityOk,
+                "every Changed velocity is in DIP per millisecond: X within [0.05, 1.0], |Y| below 0.05 (points per second would be 1000× out)"
+                + (velocityOk || pointerSamples.Length == 0 ? "" : $"; velocities {string.Join(" ", velocities.Select(IxP))}; pointer samples {pointerSamples}"));
         }
         finally
         {
@@ -1334,6 +1351,9 @@ public static partial class Fixtures
                     // parity with plain MAUI's same tree: Reactor adds no interception of its own.
                     var plain = await PlainMauiTransparency(c, Tap, on);
                     log.Add($"KNOWN MAUI 11.0.0 (InputTransparent misses the container on Windows): plain MAUI's same tree [{plain}]");
+                    // Review T1's positive control: the tap reached a view (the bug's, the top one), so equal outcomes aren't
+                    // two lost clicks.
+                    Check(plain.Contains("top pressed", StringComparison.Ordinal), $"InputTransparent on the {on}: plain MAUI's tap reached its top view, the 11.0.0 bug (positive control; got [{plain}])");
                     Check(plain == string.Join(", ", events), $"InputTransparent on the {on}: Reactor's outcome equals plain MAUI's ({plain})");
                     continue;
                 }

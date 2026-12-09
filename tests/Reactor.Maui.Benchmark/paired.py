@@ -534,7 +534,9 @@ def summarize_desktop(path):
                      f"(gated exactly: 0), a changed title's {r['changedWrites']}: {'pass' if r['pass'] else 'FAIL'}")
         gates["titlebar/equal"] = r["pass"]
     if (r := rows.get("window/open")) is not None:
-        lines.append(f"- a second window's open-to-first-render (spec 908 PF6, reported): {r['openToFirstRenderMs']:.1f} ms over {r['samples']} opens")
+        open_ms = r['openToFirstRenderMs']
+        lines.append(f"- a second window's open-to-first-render (spec 908 PF6, reported): "
+                     f"{'no window rendered' if open_ms is None else f'{open_ms:.1f} ms'} over {r['samples']} opens")
     if "menubar/time" not in gates:
         lines.append("- the menu-bar rows are missing: the run is incomplete")
         gates["menubar/missing"] = False

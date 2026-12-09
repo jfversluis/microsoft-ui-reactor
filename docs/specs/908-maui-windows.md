@@ -5,10 +5,11 @@ iPadOS and Android only, and its WinUI-backed MAUI target has never been compile
 what Windows breaks, and adds the desktop window features spec 902 assigns to it: the title bar, window properties,
 a second window, and the menu bar on Windows. It stacks on 4e-2's gated head (`861ebb59`).
 
-**Status: revision 4, with 4g-1 as built (§0.5).** 4g-1 is implemented on this branch and its Windows default suite
-passes in gate mode on `windows-latest` (report: `docs/reports/2026-12-08-phase-4g1-windows.md`). WT2 (4g-2) is
-revised here (§0.4) for its own confirmation before any 4g-2 code. Revision 3 changed only WT2's attribution (§0.3);
-everything else is revision 2's.
+**Status: revision 4, with 4g-1 (§0.5) and 4g-2 (§0.6, §5.6) as built.** 4g-1's and 4g-2's Windows default suites
+pass in gate mode on `windows-latest` (reports: `docs/reports/2026-12-08-phase-4g1-windows.md`,
+`docs/reports/2026-12-09-phase-4g2-desktop.md`), with one open 4g-2 residual (`Interaction_Pan_Values [direct]`,
+§5.6). WT2 was revised (§0.4) and confirmed before any 4g-2 code. Revision 3 changed only WT2's attribution (§0.3);
+everything else is revision 2's. 4g-3 (the carousel's port) is next.
 
 **Revision 2 status, kept for the record.** Revision 0 was reviewed by two model families, who approved G-1 to
 G-9 in direction and the 4g-1 → 4g-2 → 4g-3 split, and raised six blockers and nine further items; revision 1 resolved
@@ -734,8 +735,10 @@ reservation, so the barrier is the presentation itself.
 ### 5.1 Window properties (WW) ⟨W3⟩
 
 - **WW1. WinUI's names.** A MAUI-side `WindowSpec` record (in `Microsoft.UI.Reactor.Maui.Hosting`): `Title`, `Width`,
-  `Height`, `MinWidth`, `MinHeight`, `MaxWidth`, `MaxHeight`, `ManualPosition`, with WinUI's meanings (DIPs; `null`
-  is "not declared"). `ReactorWindow.Update(WindowSpec)` diffs it, as WinUI's (spec 054 G3); `ReactorApp.OpenWindow`
+  `Height`, `MinWidth`, `MinHeight`, `MaxWidth`, `MaxHeight`, `StartPosition`, `ManualPosition`, with WinUI's meanings
+  (DIPs; `null` is "not declared"). *As built (review M9):* `StartPosition` has WinUI's `Default` and `Manual` (the
+  positions MAUI's window can honour; WinUI's centring values aren't offered) and WinUI's invariant, `ManualPosition`
+  set exactly when it is `Manual`, so one spelling works on both renderers. `ReactorWindow.Update(WindowSpec)` diffs it, as WinUI's (spec 054 G3); `ReactorApp.OpenWindow`
   takes one (WM1). `Width`/`Height` are the **outer** size on Windows, as MAUI's (W3.2: the client is 16×8 smaller).
 - **WW2. Declared values are owned.** A declared value is written to MAUI's `Window` on change only; an undeclared one
   is **cleared** (`ClearValue`), so MAUI's default returns, and clearing frees the platform (W3.7–W3.8). *Mutant:* write
@@ -1009,7 +1012,7 @@ control shows it, a device fixture with its positive control. The rows after W46
 | Row | Measure | Result |
 |---|---|---|
 | **W47** Menu-bar hosts | a page's `MenuBarItems` under each host | shown in a `NavigationPage`, a Shell, a `FlyoutPage` whose detail is a `NavigationPage` and a `TabbedPage` child that is one; **not** on a bare page, a `FlyoutPage`'s `ContentPage` detail or a `TabbedPage`'s `ContentPage` child (the toolbar host is the navigation page's) |
-| **W48** Injected input on MAUI's recognizers | `SendInput` and `InputInjector` against Reactor's and MAUI's recognizers | a right click reaches Reactor's pointer as `Secondary`; a `SendInput` pan raises many `Running` updates, WinUI's `ManipulationDelta` velocity ≈ 0.25 DIP/ms for an 8 × 75 ms drag; MAUI's pan reports only a translation; a pinch's `Delta.Scale` is the fingers' own ratio, **at any view `Scale`**: Android's inversion (PI2) applied on Windows gave 1.419 for ×2 at `Scale` 2 |
+| **W48** Injected input on MAUI's recognizers | `SendInput` and `InputInjector` against Reactor's and MAUI's recognizers | a right click reaches Reactor's pointer as `Secondary`; a `SendInput` pan raises many `Running` updates, WinUI's `ManipulationDelta` velocity ≈ 0.25 DIP/ms for an 8 × 75 ms drag; MAUI's pan reports only a translation; a pinch's `Delta.Scale` is the fingers' own ratio, **at any view `Scale`**: Android's inversion (PI2) applied on Windows gave 1.419 for ×2 at `Scale` 2. *Review M10 (evaluated, not adopted in 4g-2; §5.6.1):* the pan keeps the pointer path, now owned by the press's pointer and at rest after 100 ms still; reading `ManipulationDelta` stays the first candidate for the open residual |
 | **W49** Q-2 | the window's position and size at a scaled display (the workflow's `display_scale`; 125 %, DPI 120) | MAUI's `X`, `Y`, `Width`, `Height` are DIPs: `X = 100` put the `AppWindow` at 125 px, an `AppWindow.Move` to 300 px read back as `X = 240` |
 | **W50** A drop target removed mid-drag (plain MAUI) | the target under the drag removed (posted; inside its own `DragOver`; its handler kept, as Reactor's visit lease; rejecting as it goes), then a drop on the next | the next target takes the drop in every variant (positive control: no removal) |
 | **W51** The same with Reactor's source and targets | over a rejecting target, over a target its own enter renders away, over a plain one | the next target takes the drop in each: Negotiation's failure was the fixture's drop point, below the test window (below) |
@@ -1103,8 +1106,41 @@ control shows it, a device fixture with its positive control. The rows after W46
 - **Q-2 decided: DIPs** (W49). `ManualPosition` ships in DIPs.
 - **`windows-skips.tsv`:** every `deferred-4g-2` row is removed (the six `SystemBack_*`, `NavigationStack_TwoStacks`,
   the 13 `Interaction_*` and `Retained_DragClaims`); the fixtures run on Windows.
-- **PENDING-MANUAL** (§7.2 premise 7): a real mouse drag of a window's frame (the user's resize and move are driven
-  by `AppWindow` on CI), the title bar's drag region by hand, a pinch on a Windows touch screen, and WH1.
+- **PENDING-MANUAL** (§7.2 premise 7, a checklist there): a real mouse drag of a window's frame (the user's resize and
+  move are driven by `AppWindow` on CI), the title bar's drag region by hand, a pinch on a Windows touch screen, and WH1.
+
+#### 5.6.1 After the PR review (pr-review of PR #32)
+
+The review's product findings changed these rules' as-built behaviour; each has a headless test that fails without it
+(the report's review table has the mutants):
+
+- **WW (M1).** `WindowSpecWriter` writes in two passes: bounds that relax (a cleared bound, a lowered minimum, a raised
+  maximum) before `Width`, `Height` and the position, and bounds that tighten after them. Windows clamps a size written
+  while an old bound still holds it and never re-applies it.
+- **WW1 (M9).** `StartPosition` (above).
+- **WM1 (M3).** `OpenWindow(spec, root, registry = null)`: the window renders with the given registry, Controls' without
+  one; a window never takes another's implicitly (a direct app's second window used to render with Controls).
+- **WT2 (M4).** The record's `window.Destroying` handler is removed when the record drops, and Windows' region source
+  attaches its native `RegionsChanged` handler only while the record listens: install/remove cycles left one of each.
+- **WI3 drop (M2).** A target disabled after its last accepted drag-over refuses the drop (no callback, no commit), and
+  the post-enter re-check counts a target disabled by its own enter.
+- **WI3 pan (M5, M6).** `PointerVelocity` is owned by the press's pointer (another touch's or the mouse's samples are
+  refused, by `TrackPointer` and by the window-wide follow), and a pointer that rested longer than its 100 ms window
+  has velocity 0, so a pan held still and then released ends at rest; the follow also sees the release outside the view.
+- **WK1 (M7).** KA4 on Windows: a layout, a content host or a scroll view (a `ScrollViewer` is a WinUI `Control`) is
+  never an endpoint; a search bar's endpoint is its `AutoSuggestBox`'s text box, re-resolved at the native's `Loaded`
+  (the template's part appears then). The container rule is shared by the three ports (`FocusEndpoints.IsContainer`).
+- **WT (M8).** `.Icon(string)` reads its string as `Image(string)` (an `http`/`https` URI or a file); `.Icon(null)`
+  binds to the `ImageSource?` overload.
+- **M10, evaluated and not adopted in 4g-2** (recorded beside W48 too). Reading WinUI's `ManipulationDelta`
+  (`Position`, `Velocities.Linear`) on MAUI's container instead of a pointer recognizer would make the manipulation the
+  single source of the pan's samples. It isn't adopted now because (a) M5 and M6 fix the two defects the review proved
+  in the pointer path, with headless oracles; (b) the manipulation handlers belong to MAUI's gesture manager, which
+  sets the container's `ManipulationMode` and is disposed with the view's window, so Reactor would subscribe to a
+  native it doesn't own, whose identity changes with a `WrapperView`, the coupling the pointer path already pays once;
+  (c) the residual's cause is unproven (it never reproduced in isolation), so the switch can't be shown to fix it, and
+  it needs a device spike on CI that didn't fit the review window. It stays the first candidate if the residual's trace
+  (T5) points at the pointer samples.
 
 ## 6. Follow-ups carried into 4g-1
 
@@ -1200,8 +1236,12 @@ assertion retries):
 6. **Hot reload:** WH1 on the CI runner (its session is active); the IDE path PENDING-MANUAL. *Waived in 4g-1 by Q-4:*
    the runner's `dotnet watch` applies no edit, so WH1 is PENDING-MANUAL as a whole and the headless hot-reload tests
    are the automated evidence (§7.4).
-7. **4g-2:** every §7.1 fixture with its mutant failing; manual rows (a real mouse drag of the window, the title bar's
-   drag region by hand, a pinch on a touch screen) PENDING-MANUAL with a checklist.
+7. **4g-2:** every §7.1 fixture with its mutant failing (as run: §5.6 and the report's mutant tables, which say which
+   ran on a device and which headless only); the manual rows are PENDING-MANUAL, as a checklist:
+   - [ ] a real mouse drag of a window's frame (the user's resize and move; CI drives them through `AppWindow`);
+   - [ ] the title bar's drag region dragged by hand (WT5's drag half);
+   - [ ] a pinch on a Windows touch screen (CI injects touch through `InputInjector`);
+   - [ ] WH1, hot reload with real edits (Q-4).
 8. **WinUI unchanged** except `Gestures.cs`'s doc comment; the API index byte-identical.
 
 ### 7.3 Performance on Windows (rewritten in revision 1)

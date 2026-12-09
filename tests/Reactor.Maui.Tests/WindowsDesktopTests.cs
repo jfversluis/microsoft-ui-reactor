@@ -118,6 +118,20 @@ public sealed class WindowsDesktopTests : IDisposable
     // ── G-14 / WCX2: the restore rule ───────────────────────────────────────
 
     [Fact]
+    public void KA4_ALayoutAContentHostOrAScrollView_IsNeverAFocusEndpoint_AControlIs()
+    {
+        // Review M7: Windows took any WinUI Control as the endpoint, a ScrollView's ScrollViewer too; every port now asks this.
+        Assert.True(FocusEndpoints.IsContainer(new Microsoft.Maui.Controls.ScrollView()));
+        Assert.True(FocusEndpoints.IsContainer(new Microsoft.Maui.Controls.Border()));
+        Assert.True(FocusEndpoints.IsContainer(new Microsoft.Maui.Controls.ContentView()));
+        Assert.True(FocusEndpoints.IsContainer(new Microsoft.Maui.Controls.Grid()));
+        Assert.False(FocusEndpoints.IsContainer(new Microsoft.Maui.Controls.Entry()));
+        Assert.False(FocusEndpoints.IsContainer(new Microsoft.Maui.Controls.SearchBar()));
+        Assert.False(FocusEndpoints.IsContainer(new Microsoft.Maui.Controls.Button()));
+    }
+
+
+    [Fact]
     public void WCX2_NoPriorValue_IsClearedBack_ACustomPriorIsWrittenBack_ANewerOwnerIsLeft()
     {
         var values = new FakeNativeValues();

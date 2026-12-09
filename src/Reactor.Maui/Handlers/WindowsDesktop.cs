@@ -32,26 +32,60 @@ internal sealed class WinUIValues : INativeValuePort
         var target = (WDependencyObject)native;
         var key = (WDependencyProperty)property;
         var token = target.RegisterPropertyChangedCallback(key, (_, _) => changed());
-        return new Unregister(() => target.UnregisterPropertyChangedCallback(key, token));
-    }
-
-    private sealed class Unregister(Action dispose) : IDisposable
-    {
-        private Action? _dispose = dispose;
-
-        public void Dispose()
-        {
-            var dispose = _dispose;
-            _dispose = null;
-            dispose?.Invoke();
-        }
+        return new ActionDisposable(() => target.UnregisterPropertyChangedCallback(key, token));
     }
 }
 
-/// <summary>WK1's endpoint on Windows: the view's own native when it is a control (an entry's text box, a button).</summary>
+/// <summary>
+/// WK1's endpoint on Windows, as KA4 (review M7): the view's own native when it is a control (an entry's text box, a
+/// button), never a layout's, a content host's or a scroll view's (a <c>ScrollViewer</c> is a control too); a search bar's
+/// is its <c>AutoSuggestBox</c>'s text box, the element that holds focus (null until its template applies; the endpoint's
+/// watch re-resolves it at the native's <c>Loaded</c>).
+/// </summary>
 internal static class WindowsFocus
 {
-    public static object? Endpoint(IView view) => view.Handler?.PlatformView as WControl;
+    public static object? Endpoint(IView view)
+    {
+        if (FocusEndpoints.IsContainer(view) || view.Handler?.PlatformView is not WControl control) return null;
+        return control is Microsoft.UI.Xaml.Controls.AutoSuggestBox search ? FirstTextBox(search) : control;
+    }
+
+    private static Microsoft.UI.Xaml.Controls.TextBox? FirstTextBox(WDependencyObject parent)
+    {
+        var count = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetChildrenCount(parent);
+        for (var i = 0; i < count; i++)
+        {
+            var child = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetChild(parent, i);
+            if (child is Microsoft.UI.Xaml.Controls.TextBox box) return box;
+            if (FirstTextBox(child) is { } nested) return nested;
+        }
+        return null;
+    }
+
+    /// <summary>The endpoint can change without a handler change: a templated control's part appears at its <c>Loaded</c>.</summary>
+    public static IDisposable Watch(IView view, Action changed)
+    {
+        Microsoft.UI.Xaml.FrameworkElement? hooked = null;
+        void Loaded(object sender, Microsoft.UI.Xaml.RoutedEventArgs e) => changed();
+        void Hook()
+        {
+            if (hooked is not null) hooked.Loaded -= Loaded;
+            hooked = view.Handler?.PlatformView as Microsoft.UI.Xaml.FrameworkElement;
+            if (hooked is not null) hooked.Loaded += Loaded;
+        }
+        Hook();
+        var handler = HandlerEvents.Subscribe(view, () =>
+        {
+            Hook();
+            changed();
+        });
+        return new ActionDisposable(() =>
+        {
+            handler.Dispose();
+            if (hooked is not null) hooked.Loaded -= Loaded;
+            hooked = null;
+        });
+    }
 }
 
 /// <summary>

@@ -64,6 +64,7 @@ internal static class TitleBarRegions
         public bool InWrite;
         public Action? Unsubscribe;
         public IDisposable? Connection;
+        public EventHandler? Destroyed;
     }
 
     private static readonly ConditionalWeakTable<Window, Record> Records = new();
@@ -105,12 +106,8 @@ internal static class TitleBarRegions
         {
             record = new Record(window);
             Records.Add(window, record);
-            void Destroyed(object? sender, EventArgs e)
-            {
-                window.Destroying -= Destroyed;
-                Drop(record);
-            }
-            window.Destroying += Destroyed;
+            record.Destroyed = (_, _) => Drop(record);
+            window.Destroying += record.Destroyed;
             Connect(record);
         }
         else if (record.Owner is { } previous && !ReferenceEquals(previous, bar))
@@ -243,6 +240,9 @@ internal static class TitleBarRegions
         Retire(record);
         record.Connection?.Dispose();
         record.Connection = null;
+        // Review M4: the record's handlers go with it, so install/remove cycles don't accumulate subscriptions.
+        if (record.Destroyed is { } destroyed) record.Window.Destroying -= destroyed;
+        record.Destroyed = null;
         if (Records.TryGetValue(record.Window, out var live) && ReferenceEquals(live, record)) Records.Remove(record.Window);
     }
 
@@ -336,33 +336,44 @@ internal sealed class WindowsTitleBarPlatform : TitleBarPlatform
             if (window.Handler is not null) connected();
         }
         window.HandlerChanged += Changed;
-        return new Unsubscribe(() => window.HandlerChanged -= Changed);
-    }
-
-    private sealed class Unsubscribe(Action dispose) : IDisposable
-    {
-        public void Dispose() => dispose();
+        return new ActionDisposable(() => window.HandlerChanged -= Changed);
     }
 
     private sealed class Source : IRegionSource
     {
         private readonly Microsoft.UI.Input.InputNonClientPointerSource _source;
+        private Action? _changed;
 
-        public Source(Microsoft.UI.WindowId id)
+        public Source(Microsoft.UI.WindowId id) => _source = Microsoft.UI.Input.InputNonClientPointerSource.GetForWindowId(id);
+
+        /// <summary>
+        /// The native <c>RegionsChanged</c> handler is attached while <see cref="Changed"/> has a subscriber and detached
+        /// with the last one (review M4): the record's unsubscription releases the native source's reference too.
+        /// </summary>
+        public event Action? Changed
         {
-            _source = Microsoft.UI.Input.InputNonClientPointerSource.GetForWindowId(id);
-            _source.RegionsChanged += (_, e) =>
+            add
             {
-                foreach (var kind in e.ChangedRegions)
-                {
-                    if (kind != Microsoft.UI.Input.NonClientRegionKind.Passthrough) continue;
-                    Changed?.Invoke();
-                    return;
-                }
-            };
+                if (_changed is null && value is not null) _source.RegionsChanged += OnRegionsChanged;
+                _changed += value;
+            }
+            remove
+            {
+                if (_changed is null) return;
+                _changed -= value;
+                if (_changed is null) _source.RegionsChanged -= OnRegionsChanged;
+            }
         }
 
-        public event Action? Changed;
+        private void OnRegionsChanged(Microsoft.UI.Input.InputNonClientPointerSource sender, Microsoft.UI.Input.NonClientRegionsChangedEventArgs e)
+        {
+            foreach (var kind in e.ChangedRegions)
+            {
+                if (kind != Microsoft.UI.Input.NonClientRegionKind.Passthrough) continue;
+                _changed?.Invoke();
+                return;
+            }
+        }
 
         public RegionRect[] Read()
         {
