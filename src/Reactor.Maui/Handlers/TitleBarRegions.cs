@@ -171,7 +171,7 @@ internal static class TitleBarRegions
     {
         if (!Captured.TryGetValue(bar, out var box) || box.Value is not { } handler) return;
         box.Value = null;
-        if (ReferenceEquals(handler.VirtualView, bar)) handler.DisconnectHandler();
+
     }
 
     // ── Slots (WT2.3, WT2.4, WT2.4b) ────────────────────────────────────────
@@ -261,7 +261,7 @@ internal static class TitleBarRegions
             record.Written = null;
             record.Restorable = false;
             // WT2.4b: an outside write that brings a stale rect back gets one exact subtraction.
-            if (record.Stale.Count > 0) Subtract(record, source, record.Stale);
+
         }
         source.Changed += Changed;
         record.Unsubscribe = () => source.Changed -= Changed;

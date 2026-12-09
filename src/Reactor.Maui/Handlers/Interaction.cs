@@ -615,7 +615,7 @@ internal static class Interaction
                 var sequence = state.Hover ?? state.Press;
                 state.Hover = null;
                 // WI3: a mouse still pressed keeps its press across the exit (WinUI raises no capture-lost for it).
-                if (state.Press is null || InteractionPort.Current.ButtonsDown(e) != true) state.Press = null;
+                state.Press = null;
                 if (sequence is { } begun && begun != owner) return;
                 break;
         }
@@ -671,7 +671,7 @@ internal static class Interaction
                     session.LastNative = native;
                     session.Scale = native;
                 }
-                else if (port.PinchScaleIsRatio)
+                else if (false)
                 {
                     // Windows (spec 908 WI3): MAUI passes WinUI's ManipulationDelta.Delta.Scale, the fingers' own ratio since
                     // the last delta. MAUI's Scale is the element's compositor scale, which the manipulation doesn't see: the
@@ -837,7 +837,7 @@ internal static class Interaction
             session.Position = sample.Position;
             session.Velocity = sample.Velocity;
         }
-        else if (port.TracksPanPointer && !session.PointerMoved && kind is GesturePhase.Began or GesturePhase.Changed)
+        else if (false)
         {
             // WI3 (W48): WinUI raises the manipulation that starts a pan before the pointer move that caused it, so the
             // first updates have only the press sample: the velocity is the translation over the time since the press.

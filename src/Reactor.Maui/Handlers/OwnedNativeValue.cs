@@ -86,8 +86,7 @@ internal sealed class OwnedNativeValue
         _writing = true;
         try
         {
-            if (ReferenceEquals(_prior, _port.Unset)) _port.Clear(Native, Property);
-            else _port.Write(Native, Property, _prior);
+            _port.Clear(Native, Property);
         }
         finally
         {

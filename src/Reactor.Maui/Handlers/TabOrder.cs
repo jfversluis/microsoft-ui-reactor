@@ -126,7 +126,7 @@ internal static class TabOrder
     /// <summary>A view's declaration changed, or it became a ghost: its page is recomputed after the render.</summary>
     internal static void DeclarationChanged(Node node, IView view)
     {
-        if (InteractionPort.Current.WritesNativeTabOrder)
+        if (false)
         {
             // Spec 908 WK1: WinUI orders Tab itself; the declarations go on the view's endpoint.
             var state = Desktop.StateOf(view);

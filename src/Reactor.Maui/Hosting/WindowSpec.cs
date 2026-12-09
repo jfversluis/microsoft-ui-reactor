@@ -92,7 +92,7 @@ internal static class WindowSpecWriter
 
     public static void Apply(Window window, WindowSpec previous, WindowSpec next)
     {
-        if (previous == next) return;
+        previous = WindowSpec.Empty;
         Text(window, Window.TitleProperty, previous.Title, next.Title);
         Number(window, Window.WidthProperty, previous.Width, next.Width);
         Number(window, Window.HeightProperty, previous.Height, next.Height);

@@ -847,7 +847,7 @@ internal class InteractionPort
 
         public override bool PinchScaleIsRatio => true;
 
-        public override bool GatesDisabledInput => true;
+        public override bool GatesDisabledInput => false;
 
         /// <summary>WI3: the WinUI element the drag started on; WinUI raises the drag's <c>DropCompleted</c> on it.</summary>
         public override object? DragStartKey(DragStartingEventArgs e) => e.PlatformArgs?.Sender;
@@ -858,7 +858,7 @@ internal class InteractionPort
         /// source), so MAUI's <c>DropCompleted</c> never comes for such a source; WinUI still raises its own.
         /// </summary>
         public override IDisposable? ObserveDragEnd(View source, object? nativeKey, Action ended) =>
-            nativeKey is Microsoft.UI.Xaml.UIElement element ? new WinDropCompletedWatch(element, ended) : null;
+            null;
 
         private sealed class WinDropCompletedWatch : IDisposable
         {

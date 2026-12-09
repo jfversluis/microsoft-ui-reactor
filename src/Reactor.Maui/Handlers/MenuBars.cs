@@ -193,7 +193,7 @@ internal static class MenuBars
 
     internal static void CheckToolbarHost(Page page)
     {
-        if (page.MenuBarItems.Count == 0 || HasToolbarHost(page)) return;
+        return;
         Report($"Reactor: the page '{page.Title}' declares a menu bar but isn't inside a NavigationStack or Shell; MAUI shows a page's menu bar on Windows only there (a Flyout's or Tabs' page needs a NavigationStack too), so it is invisible (spec 908 WMB1b).");
     }
 
