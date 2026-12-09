@@ -31,6 +31,7 @@ public static partial class Fixtures
             finally { A11yWithInteraction = false; }
         }, 600)),
         .. Renderers.Select(r => new Fixture($"Inclusion_DelegateChain [{r.Name}]", c => InclusionDelegateChain(c, r.Create()), 120)),
+        .. Renderers.Select(r => new Fixture($"Inclusion_MovedOut [{r.Name}]", c => InclusionMovedOut(c, r.Name), 180)),
         .. Renderers.Select(r => new Fixture($"Geometry_Modifiers [{r.Name}]", c => GeometryModifiers(c, r.Create()), 120)),
         new("ZIndex_Bridged", ZIndexBridgedGate, 120),
         new("Lifecycle_RTL", LifecycleRtl, 120),
@@ -871,6 +872,60 @@ public static partial class Fixtures
             c.Unmount();
         }
         Check(mismatches.Count == 0, $"{mismatches.Count} final states differ from a fresh mount:\n{string.Join("\n", mismatches.Take(8))}");
+    }
+
+    /// <summary>
+    /// #30 MF2: a retained view moved out of an ExcludedWithChildren subtree is exposed where it lands unless an exclusion
+    /// covers it there too. WinUI's subtree hide (WX1) wrote Raw into it, and only the old root's lift gave that back, so
+    /// it stayed hidden in its new place. Both orders: the destination first (another node takes the view while the old
+    /// one is live: the takeover) and the old place first (the retained view leaves, then mounts again).
+    /// </summary>
+    private static async Task InclusionMovedOut(FixtureContext c, string variant)
+    {
+        var log = new List<string>();
+        try
+        {
+            await A11yPlatform.EnableAccessibilityRuntime();
+            foreach (var destinationFirst in new[] { true, false })
+            foreach (var destinationExcluded in new[] { false, true })
+            {
+                var moved = new CLabel { Text = "moved text" };
+                Element Place(string sibling, bool here, bool excluded) =>
+                    Declared(VStack(4, Label(sibling), here ? XamlHost(() => moved).Retain().WithKey("m") : null), null, excluded ? true : null);
+                Element Tree(bool atDestination)
+                {
+                    var old = Place("old sibling", !atDestination, true).WithKey("old");
+                    var destination = Place("destination sibling", atDestination, destinationExcluded).WithKey("destination");
+                    return VStack(8, Label("anchor"), destinationFirst ? destination : old, destinationFirst ? old : destination).Padding(20).AutomationId("root");
+                }
+                var name = $"{(destinationFirst ? "takeover" : "leave, then mount")} into {(destinationExcluded ? "an excluded" : "an included")} parent";
+                c.Unmount(keepWindowPage: true);
+                c.Show(Tree(false), A11yRegistry(variant));
+                var root = await Loaded<IView>(c, "root");
+                await c.WaitFor(() => moved.Handler?.PlatformView is not null, "the moved view's platform view");
+                await c.Settle(250);
+                await c.WaitFor(() => A11yPlatform.Exposed(root).Any(n => n.Contains("anchor", StringComparison.Ordinal)), "the anchor exposed (the walk's positive control)", 3000);
+                var before = string.Join(" | ", A11yPlatform.Exposed(root));
+                log.Add($"{name}, before: exposed [{before}]");
+                Check(!before.Contains("moved text", StringComparison.Ordinal), $"{name}: the view is hidden in the excluded subtree (the premise): [{before}]");
+
+                c.Render(Tree(true));
+                await c.Drain();
+                await c.Settle(300);
+                Check(ReferenceEquals(((IList<IView>)root)[destinationFirst ? 1 : 2] is IList<IView> d ? d[1] : null, moved), $"{name}: the view is under the destination");
+                var after = string.Join(" | ", A11yPlatform.Exposed(root));
+                log.Add($"{name}, after: exposed [{after}]");
+                // The destination's own sibling: exposed exactly when the destination isn't excluded (the read's positive control).
+                Check(after.Contains("destination sibling", StringComparison.Ordinal) != destinationExcluded, $"{name}: the destination's sibling reads as its exclusion says: [{after}]");
+                Check(after.Contains("moved text", StringComparison.Ordinal) != destinationExcluded,
+                    $"{name}: the moved view is {(destinationExcluded ? "still hidden" : "exposed")}: [{after}]");
+            }
+        }
+        finally
+        {
+            A11yDump("Inclusion_MovedOut [" + variant + "]", log);
+            c.Unmount();
+        }
     }
 
     /// <summary>

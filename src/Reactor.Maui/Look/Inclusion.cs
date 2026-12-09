@@ -38,6 +38,12 @@ internal interface IInclusionPort
 
     /// <summary>A ghost's isolation (spec 905 §3.4.5 E9), written again whenever its native maps semantics (AX7).</summary>
     void Isolate(object native);
+
+    /// <summary>
+    /// A native that left its place (a retained one detached, or another node took it; #30 MF2): the hides its former
+    /// ancestors' exclusions wrote into its subtree follow where it is now. Only WinUI writes such hides (WX1).
+    /// </summary>
+    void Moved(IView view) { }
 }
 
 /// <summary>A handler that reports MAUI's connect pass itself (the headless tests' stubs).</summary>
@@ -130,6 +136,9 @@ internal static class Inclusion
     /// <summary>The view's inclusion declarations before a takeover (PR #28 N7).</summary>
     internal static object Snapshot(IView view) =>
         States.TryGetValue(view, out var state) ? new Captured(state, state.InTree, state.Excluded) : new Captured(null, null, null);
+
+    /// <summary>A native left its place (#30 MF2): see <see cref="IInclusionPort.Moved"/>.</summary>
+    internal static void Moved(IView view) => Port.Moved(view);
 
     /// <summary>A takeover failed (PR #28 N7): the owner's inclusion declarations, mapped again.</summary>
     internal static void Restore(IView view, object? snapshot)
@@ -618,6 +627,11 @@ internal sealed class PlatformInclusionPort : IInclusionPort
             fe.LayoutUpdated -= onLayout;
             s_rehide.Remove(fe);
         }
+    }
+
+    public void Moved(IView view)
+    {
+        if (((view.Handler as IViewHandler)?.ContainerView ?? view.Handler?.PlatformView) is Microsoft.UI.Xaml.UIElement outer) s_hide.Reconcile(outer);
     }
 
     private static readonly ConditionalWeakTable<Microsoft.UI.Xaml.FrameworkElement, object> s_isolated = new();
