@@ -3,12 +3,6 @@
 # deferred-4g-3 (a product port the split assigns later), pending-4g-1 (a Windows instrument, driver or premise 4g-1
 # owes; a gate run refuses these, so the 4g-1 gate can't pass while one is left). Any other skip fails a gate run.
 Dialogs_AForeignAlertTitledTheSame_IsNotTakenForTheQueuesOwn	not-applicable	WinUI shows one ContentDialog at a time
-SystemBack_HandlerRunsBeforeTheNavigationHost	deferred-4g-2	Windows' title-bar back reaches UseSystemBackButton in 4g-2
-SystemBack_AtTheRoot_AHandlerKeepsTheApp_AndWithoutOneTheDefaultRuns	deferred-4g-2	Windows' title-bar back reaches UseSystemBackButton in 4g-2
-SystemBack_HandleOverload_ConsumesABackTheGuardRefuses	deferred-4g-2	Windows' title-bar back reaches UseSystemBackButton in 4g-2
-SystemBack_PageAndTabsRoots_TheCallbackIsEnabledOnlyWithAHandler	deferred-4g-2	Windows' title-bar back reaches UseSystemBackButton in 4g-2
-SystemBack_RealKeyOnAModal_AsksTheModalThenTheRoot_AndPopsWhenUnhandled	deferred-4g-2	Windows' title-bar back reaches UseSystemBackButton in 4g-2
-SystemBack_RealKeyInAShell_AsksTheHandlerOnce_BeforeShellsGuardedBack	deferred-4g-2	Windows' title-bar back reaches UseSystemBackButton in 4g-2
 Gate_CollectionView_BatchCompletionOrder	not-applicable	UIKit batch updates only
 Characterize_FlyoutPage_Rotation_SplitOnLandscape	not-applicable	rotation is characterized on
 Characterize_FlyoutPage_Rotation_Default	not-applicable	rotation is characterized on
@@ -73,7 +67,6 @@ CarouselView_Fling [direct]	deferred-4g-3	deferred to 4g-3
 CarouselView_Geometry [direct]	deferred-4g-3	deferred to 4g-3
 SwipeView_Threshold [controls]	not-applicable	MAUI's Windows SwipeView leaves the threshold to WinUI's SwipeControl
 SwipeView_Threshold [direct]	not-applicable	MAUI's Windows SwipeView leaves the threshold to WinUI's SwipeControl
-NavigationStack_TwoStacks_ShareTheWindowsModalStack	deferred-4g-2	deferred to 4g-2: MAUI's Windows modal takes the window's content (W29)
 Animation_ReducedMotion [controls]	not-applicable	MAUI's Windows ticker never sees a motion change made while the app runs
 Animation_ReducedMotion [direct]	not-applicable	MAUI's Windows ticker never sees a motion change made while the app runs
 Theme_SystemAppearance	not-applicable	MAUI's Windows app announces no system theme change made while it runs

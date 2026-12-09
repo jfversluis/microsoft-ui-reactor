@@ -316,8 +316,9 @@ internal static class Interaction
             state.PendingPan = null;
         }
 
-        // Android pairs WinUI's pan with the pointer event of the same touch (PN3).
-        var wantsPanPointer = n.Pan is not null && port.PairsPanWithPointer;
+        // Android pairs WinUI's pan with the pointer event of the same touch (PN3); Windows tracks the pointer for the pan's
+        // position and velocity (spec 908 WI3: MAUI's Windows pan carries neither).
+        var wantsPanPointer = n.Pan is not null && (port.PairsPanWithPointer || port.TracksPanPointer);
         if (wantsPanPointer && state.PanPointer is null)
         {
             var helper = new PointerGestureRecognizer { Buttons = ButtonsMask.Primary };
@@ -646,6 +647,15 @@ internal static class Interaction
                     ratio = session.LastNative == 0 ? 1 : native / session.LastNative;
                     session.LastNative = native;
                     session.Scale = native;
+                }
+                else if (port.PinchScaleIsRatio)
+                {
+                    // Windows (spec 908 WI3): MAUI passes WinUI's ManipulationDelta.Delta.Scale, the fingers' own ratio since
+                    // the last delta, in the view's coordinates: only a Scale the app wrote since then is taken back out.
+                    var viewScale = ViewScale(view);
+                    ratio = e.Scale * (session.LastViewScale == 0 ? 1 : viewScale / session.LastViewScale);
+                    session.LastViewScale = viewScale;
+                    session.Scale *= ratio;
                 }
                 else
                 {

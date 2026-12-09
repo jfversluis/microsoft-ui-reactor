@@ -121,6 +121,45 @@ public static partial class Fixtures
                 PendingManual("Interaction_Pointer_Events: Mac hover (Entered, Moved, Exited) and a primary click with a real pointer");
                 return;
             }
+#if WINDOWS
+            // Spec 908 WI3: the mouse by SendInput into the app's own window (W2, W32).
+            if (OperatingSystem.IsWindows())
+            {
+                events.Clear();
+                var clicked = await WinIx.Click(view, inside);
+                await IxUntil(() => events.Any(e => e.Kind == "Released"), 3000);
+                await c.Settle(300);
+                log.Add($"{clicked} at {IxP(expected)} → {Take()}");
+                var winPress = events.FirstOrDefault(e => e.Kind == "Pressed");
+                var winRelease = events.FirstOrDefault(e => e.Kind == "Released");
+                Check(winPress is { Generation: "second", Button: ButtonsMask.Primary }, "a real click raises the current element's OnPointerPressed (primary)");
+                IxNear(expected, winPress!.At, "the press's view-local position");
+                IxNear(expected, winRelease?.At, "the release's view-local position");
+                Check(events.All(e => e.Generation == "second"), "no event reaches the first element");
+
+                await WinIx.Hover(view, [new Point(frame.X - 30, frame.Bottom + 80)]);
+                await c.Settle(200);
+                events.Clear();
+                var winPath = Enumerable.Range(0, 12).Select(i => new Point(frame.X - 30 + i * 30, frame.Center.Y)).ToList();
+                var hovered = await WinIx.Hover(view, winPath);
+                await c.Settle(500);
+                log.Add($"hover across: {hovered} → {Take()}");
+                var winEntered = events.FirstOrDefault(e => e.Kind == "Entered");
+                Check(winEntered is not null, "a hovering pointer raises OnPointerEntered");
+                IxNear(IxLocal(view, winPath.First(p => frame.Contains(p))), winEntered!.At, "Entered at the first point inside", 3);
+                Check(events.Any(e => e.Kind == "Moved") && events.Last().Kind == "Exited", "hover moves, then OnPointerExited");
+
+                events.Clear();
+                var rightClicked = await WinIx.Click(view, inside, right: true);
+                await IxUntil(() => events.Any(e => e.Kind == "Pressed"), 3000);
+                await c.Settle(400);
+                log.Add($"{rightClicked} → {Take()}");
+                var winSecondary = events.FirstOrDefault(e => e.Kind == "Pressed");
+                Check(winSecondary is { Button: ButtonsMask.Secondary }, "a secondary click reaches OnPointerPressed with the secondary button");
+                IxNear(expected, winSecondary!.At, "the secondary press's position");
+                return;
+            }
+#endif
             if (!DesktopPlatform.HostInput) throw new SkipException(DesktopPlatform.NoHostInput);
 
             if (DesktopPlatform.HostIos)
@@ -233,7 +272,8 @@ public static partial class Fixtures
                 PendingManual("Interaction_Pinch_Values: a Mac trackpad pinch (spec 906 §6 question 3)");
                 throw new SkipException("no pinch driver on Mac Catalyst");
             }
-            if (!DesktopPlatform.HostInput) throw new SkipException(DesktopPlatform.NoHostInput);
+            var windows = DeviceInfo.Platform == DevicePlatform.WinUI;
+            if (!DesktopPlatform.HostInput && !windows) throw new SkipException(DesktopPlatform.NoHostInput);
             c.Show(Tree(1), IxRegistry(registry));
             var view = await Loaded<IView>(c, "reactor-pinch-target");
             foreach (var scale in new[] { 1.0, 2.0 })
@@ -261,6 +301,15 @@ public static partial class Fixtures
                         factor = startedAt >= 0 && spans.TryGetValue(startedAt, out var startSpan) && spans.TryGetValue(lastRunningAt, out var endSpan)
                             ? endSpan / startSpan : double.NaN;
                     }
+#if WINDOWS
+                    else if (windows)
+                    {
+                        // Spec 908 WI3: two InputInjector contacts about the view's center (W48).
+                        factor = to / from;
+                        how = await WinIx.Pinch(view, DesktopPlatform.Frame(view).Center, from, to, 30, 16);
+                        await IxUntil(() => updates.Any(u => u.Phase == GesturePhase.Ended), 4000);
+                    }
+#endif
                     else
                     {
                         factor = to / from;
@@ -307,7 +356,8 @@ public static partial class Fixtures
         try
         {
             if (DeviceInfo.Platform == DevicePlatform.MacCatalyst) throw new SkipException("no pinch driver on Mac Catalyst");
-            if (!DesktopPlatform.HostInput) throw new SkipException(DesktopPlatform.NoHostInput);
+            var windows = DeviceInfo.Platform == DevicePlatform.WinUI;
+            if (!DesktopPlatform.HostInput && !windows) throw new SkipException(DesktopPlatform.NoHostInput);
             var android = DeviceInfo.Platform == DevicePlatform.Android;
             var height = android ? 560 : 240;
 
@@ -358,6 +408,16 @@ public static partial class Fixtures
                     log.Add($"{how}: [{string.Join(" ", updates)}]");
                     return startedAt >= 0 && spans.TryGetValue(startedAt, out var s0) ? to / s0 : double.NaN;
                 }
+#if WINDOWS
+                if (windows)
+                {
+                    var winHow = await WinIx.Pinch(view, DesktopPlatform.Frame(view).Center, from, to, 30, 16);
+                    await IxUntil(() => updates.Contains("E") || updates.Contains("X"), 4000);
+                    await c.Settle(300);
+                    log.Add($"{winHow}: [{string.Join(" ", updates)}]");
+                    return to / from;
+                }
+#endif
                 var ok = DesktopPlatform.HostPinch(to / from, to > from ? 1.5 : -1.5);
                 await IxUntil(() => updates.Contains("E") || updates.Contains("X"), 10000);
                 await c.Settle(300);
@@ -492,7 +552,8 @@ public static partial class Fixtures
                 PendingManual("Interaction_Pan_Values: a Mac drag with a real pointer");
                 throw new SkipException("no pan driver on Mac Catalyst (injected drags reach no recognizer, I10)");
             }
-            if (!DesktopPlatform.HostInput) throw new SkipException(DesktopPlatform.NoHostInput);
+            var windows = DeviceInfo.Platform == DevicePlatform.WinUI;
+            if (!DesktopPlatform.HostInput && !windows) throw new SkipException(DesktopPlatform.NoHostInput);
             var android = DeviceInfo.Platform == DevicePlatform.Android;
             c.Show(Tree(40, PanAxis.Both), IxRegistry(registry));
             target = await Loaded<IView>(c, "ixpan");
@@ -506,6 +567,14 @@ public static partial class Fixtures
                 Interaction.t_flushedPans = 0;
                 string how;
                 if (android) how = await A11yPlatform.SyntheticDrag(c.Window, target, dx, dy, steps, stepMs);
+#if WINDOWS
+                else if (windows)
+                {
+                    // Spec 908 WI3: the mouse by SendInput (W48).
+                    var start = DesktopPlatform.Frame(target).Center;
+                    how = await WinIx.Drag(target, start, new Point(start.X + dx, start.Y + dy), steps, stepMs);
+                }
+#endif
                 else
                 {
                     var from = DesktopPlatform.Frame(target).Center;
@@ -620,16 +689,23 @@ public static partial class Fixtures
         public override string ToString() => Name;
     }
 
-    private static Task<bool> IxDragTo(IView source, Point from, Point to)
+    private static async Task<bool> IxDragTo(IView source, Point from, Point to)
     {
-        var requested = DeviceInfo.Platform == DevicePlatform.Android
+#if WINDOWS
+        // Spec 908 WI3: SendInput's button down, held, slow moves and up drive WinUI's drag loop (W32.7).
+        Console.WriteLine($"#   drag {IxP(from)} → {IxP(to)}: {await WinIx.DragAndDrop(source, from, to)}");
+        return true;
+#else
+        await Task.CompletedTask;
+        return DeviceInfo.Platform == DevicePlatform.Android
             ? DesktopPlatform.HostDragAndDrop(source, from, to, 2500)
             : DesktopPlatform.HostLongDrag(source, from, to, 1200, 900);
-        return Task.FromResult(requested);
+#endif
     }
 
     private static void IxRequireDragDriver()
     {
+        if (DeviceInfo.Platform == DevicePlatform.WinUI) return;
         if (DeviceInfo.Platform == DevicePlatform.MacCatalyst)
         {
             PendingManual("drag and drop on Mac Catalyst with a real pointer");
@@ -891,7 +967,8 @@ public static partial class Fixtures
         try
         {
             if (DeviceInfo.Platform == DevicePlatform.MacCatalyst) throw new SkipException("no pan, pinch or drag driver on Mac Catalyst");
-            if (!DesktopPlatform.HostInput) throw new SkipException(DesktopPlatform.NoHostInput);
+            var windows = DeviceInfo.Platform == DevicePlatform.WinUI;
+            if (!DesktopPlatform.HostInput && !windows) throw new SkipException(DesktopPlatform.NoHostInput);
             var android = DeviceInfo.Platform == DevicePlatform.Android;
             var items = Enumerable.Range(0, 40).Select(i => i == 0 ? "A" : $"I{i}").ToArray();
             var shown = items;
@@ -966,8 +1043,11 @@ public static partial class Fixtures
             // A pan open across the rebind: nothing reaches the item the cell shows next, and A's stop.
             var row = await Mount("pan");
             if (android) await A11yPlatform.SyntheticDrag(c.Window, row, 150, 0, 20, 30);
+#if WINDOWS
+            else if (windows) await WinIx.Drag(row, DesktopPlatform.Frame(row).Center, new Point(DesktopPlatform.Frame(row).Center.X + 150, DesktopPlatform.Frame(row).Center.Y), 30, 40);
+#endif
             else A11yPlatform.HostDrag(row, 150, 1200);
-            await c.Settle(android ? 1500 : 4000);
+            await c.Settle(android || windows ? 1500 : 4000);
             var now = RowText(row);
             log.Add($"pan across a rebind: A's native now shows '{now}'; [{string.Join(", ", calls)}]");
             Check(rebound && now != "row A", $"the touched cell was recycled and rebound to another item (positive control; it shows '{now}')");
@@ -1092,7 +1172,8 @@ public static partial class Fixtures
         var events = new List<string>();
         try
         {
-            if (!DesktopPlatform.HostInput && DeviceInfo.Platform != DevicePlatform.MacCatalyst) throw new SkipException(DesktopPlatform.NoHostInput);
+            var windows = DeviceInfo.Platform == DevicePlatform.WinUI;
+            if (!DesktopPlatform.HostInput && DeviceInfo.Platform != DevicePlatform.MacCatalyst && !windows) throw new SkipException(DesktopPlatform.NoHostInput);
             var mac = DeviceInfo.Platform == DevicePlatform.MacCatalyst;
             async Task Tap(IView view, Point at)
             {
@@ -1102,8 +1183,30 @@ public static partial class Fixtures
                     await Task.Delay(80);
                     DesktopPlatform.MacMouse(c.Window, DesktopPlatform.RightUp, at);
                 }
+#if WINDOWS
+                else if (windows)
+                {
+                    // Spec 908 WI3: a real click by SendInput; a disabled or covered view may leave it unanswered.
+                    await WinIx.Click(view, at);
+                    await c.Settle(400);
+                    return;
+                }
+#endif
                 else DesktopPlatform.HostTap(view, at);
                 await c.Settle(1200);
+            }
+            async Task PanDrag(IView view, double dx, int moveMs)
+            {
+#if WINDOWS
+                if (windows)
+                {
+                    var from = DesktopPlatform.Frame(view).Center;
+                    await WinIx.Drag(view, from, new Point(from.X + dx, from.Y), 20, moveMs / 20);
+                    return;
+                }
+#endif
+                A11yPlatform.HostDrag(view, dx, moveMs);
+                await Task.CompletedTask;
             }
             // A tap that must land (a positive control): one that reached nothing is the driver's (a late or lost
             // touch), retried with its reason logged, never an assertion retried.
@@ -1133,7 +1236,7 @@ public static partial class Fixtures
             if (!mac)
             {
                 var terminals = DragSessions.Terminals;
-                A11yPlatform.HostDrag(child, 120, 600);
+                await PanDrag(child, 120, 600);
                 await c.Settle(2500);
                 await IxDragTo(child, DesktopPlatform.Frame(child).Center, new Point(DesktopPlatform.Frame(child).Center.X, DesktopPlatform.Frame(child).Bottom + 150));
                 await c.Settle(5000);
@@ -1153,7 +1256,7 @@ public static partial class Fixtures
             {
                 // The disabled case's drag and pan, re-enabled: the same drivers reach the recognizers (positive controls).
                 events.Clear();
-                A11yPlatform.HostDrag(child, 120, 600);
+                await PanDrag(child, 120, 600);
                 await c.Settle(2500);
                 var terminals = DragSessions.Terminals;
                 await IxDragTo(child, DesktopPlatform.Frame(child).Center, new Point(DesktopPlatform.Frame(child).Center.X, DesktopPlatform.Frame(child).Bottom + 150));
@@ -1300,6 +1403,11 @@ public static partial class Fixtures
         return false;
 #elif ANDROID
         return A11yPlatform.Outer(view) is Android.Views.View { Enabled: false };
+#elif WINDOWS
+        // A disabled MAUI view on WinUI: a disabled control, or an element MAUI took out of hit testing, up the tree.
+        for (var v = A11yPlatform.Outer(view) as Microsoft.UI.Xaml.DependencyObject; v is not null; v = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(v))
+            if (v is Microsoft.UI.Xaml.Controls.Control { IsEnabled: false } || v is Microsoft.UI.Xaml.UIElement { IsHitTestVisible: false }) return true;
+        return false;
 #else
         return false;
 #endif

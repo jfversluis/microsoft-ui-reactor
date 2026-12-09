@@ -453,12 +453,53 @@ public static partial class Fixtures
         }
     }
 
+    private sealed record TwoStacksWindowsProps(Action<int> Dismissed, bool SecondGrows);
+
+    /// <summary>Windows' variant: the second stack's declaration changes while the first stack's modal covers the window.</summary>
+    private sealed class TwoStacksWindows : Component<TwoStacksWindowsProps>
+    {
+        public override Element Render()
+        {
+            var (tab, setTab) = UseState(0);
+            Element[] second = Props.SecondGrows
+                ? [Page("second", Label("second")).WithKey("second"), Page("second 2", Label("second 2")).WithKey("second 2")]
+                : [Page("second", Label("second")).WithKey("second")];
+            return Tabs(tab, setTab,
+                NavigationStack([Page("first", Label("first"))]) with
+                {
+                    Title = "First",
+                    Modals = [Page("sheet", Label("sheet"))],
+                    OnModalDismissed = Props.Dismissed,
+                },
+                NavigationStack(second) with { Title = "Second" });
+        }
+    }
+
     private static async Task TwoStacksShareModals(FixtureContext c)
     {
         if (OperatingSystem.IsWindows())
-            // Deferred, not inapplicable (PR #29 L18): two stacks share the window's modal stack on Windows too; what is
-            // missing is a way to make the second one reconcile while the first one's modal covers it.
-            throw new SkipException("deferred to 4g-2: MAUI's Windows modal takes the window's content (W29): a tab beneath it never loads, so the second stack can't reconcile under the first stack's modal");
+        {
+            // PR #29 L18, 4g-2: MAUI's Windows modal takes the window's content (W29), so a tab beneath it never loads; the
+            // second stack still reconciles there (its navigator runs on each declaration, loaded or not). The variant makes
+            // it reconcile a change while the first stack's modal is up, and proves it did (its stack grew: the positive
+            // control), then checks the shared modal stack is left alone.
+            var dismissed = new List<int>();
+            c.Show(Component<TwoStacksWindows, TwoStacksWindowsProps>(new(dismissed.Add, false)));
+            await c.WaitFor(() => c.Window.Page is TabbedPage { Handler: not null }, "the TabbedPage to be the window's page");
+            await c.WaitFor(() => c.Window.Navigation.ModalStack.Count == 1 && c.Window.Navigation.ModalStack[0].IsLoaded, "the first stack's modal", 8000);
+            await c.Settle();
+            var windowTabs = (TabbedPage)c.Window.Page!;
+            var secondStack = (Microsoft.UI.Reactor.Maui.Handlers.ReactorNavigationPage)windowTabs.Children[1];
+            Console.WriteLine($"#   second stack before: [{string.Join(",", secondStack.Navigation.NavigationStack.Select(p => p.Title))}], loaded {secondStack.IsLoaded}");
+            c.Render(Component<TwoStacksWindows, TwoStacksWindowsProps>(new(dismissed.Add, true)));
+            await c.WaitFor(() => secondStack.Navigation.NavigationStack.Count == 2 && secondStack.Navigator.IsIdle, "the second stack to reconcile its change under the modal", 10000);
+            await c.Settle(1000);
+            Console.WriteLine($"#   second stack after: [{string.Join(",", secondStack.Navigation.NavigationStack.Select(p => p.Title))}], loaded {secondStack.IsLoaded}");
+            Equal(1, c.Window.Navigation.ModalStack.Count, "modals shown");
+            Equal("sheet", c.Window.Navigation.ModalStack[0].Title, "the modal");
+            Equal(0, dismissed.Count, "dismissals reported");
+            return;
+        }
         var dismissals = new List<int>();
         c.Show(Component<TwoStacks, Action<int>>(dismissals.Add));
         var tabs = await LoadedPage<TabbedPage>(c);

@@ -60,11 +60,24 @@ internal class InteractionPort
         dispatcher?.DispatchDelayed(delay, work);
     }
 
+    /// <summary>
+    /// Spec 908 WI3: whether MAUI's pinch scale is already the fingers' ratio since the last update (Windows: WinUI's
+    /// <c>ManipulationDelta.Delta.Scale</c>), so PI2's inversion of Android's <c>1 + (r − 1)·k</c> doesn't apply.
+    /// </summary>
+    public virtual bool PinchScaleIsRatio => false;
+
     /// <summary>UIKit's cumulative pinch scale (Apple), or <see langword="null"/> to invert MAUI's values (PI2).</summary>
     public virtual double? NativePinchScale(View view) => null;
 
     /// <summary>Whether a pan update waits for the pointer event of the same touch (Android, PN3).</summary>
     public virtual bool PairsPanWithPointer => false;
+
+    /// <summary>
+    /// Spec 908 WI3: whether the pan's position and velocity come from a pointer recognizer of Reactor's beside it, fed to
+    /// <see cref="TrackPointer"/> (Windows: MAUI's pan reports only its translation). Unlike Android's pairing (PN3), each
+    /// pan update is delivered at once with the latest pointer sample: WinUI raises the pointer event first.
+    /// </summary>
+    public virtual bool TracksPanPointer => false;
 
     /// <summary>The native pan recognizer's location and velocity (Apple), or <see langword="null"/>.</summary>
     public virtual PanSample? NativePan(View view) => null;
@@ -817,6 +830,25 @@ internal class InteractionPort
         /// <summary>WCX1: Reactor's WinUI <c>MenuFlyout</c> as the native's <c>ContextFlyout</c>, restored by WCX2's rule.</summary>
         public override IDisposable? InstallContextMenu(IView view, ContextMenuHost host) => new WindowsContextMenu(view, host);
 
+        public override bool TracksPanPointer => true;
+
+        public override bool PinchScaleIsRatio => true;
+
+        private static readonly global::System.Runtime.CompilerServices.ConditionalWeakTable<View, PointerVelocity> Velocities = new();
+
+        /// <summary>WI3: the pointer's velocity in DIP per millisecond, in window coordinates (the view's own movement isn't the pointer's).</summary>
+        public override Point TrackPointer(View view, PointerEventArgs e, bool down)
+        {
+            if (e.GetPosition(null) is not { } at) return default;
+            var time = e.PlatformArgs?.PointerRoutedEventArgs?.GetCurrentPoint(null) is { } point
+                ? point.Timestamp / 1000.0
+                : Stopwatch.GetElapsedTime(s_start).TotalMilliseconds;
+            var tracker = Velocities.GetValue(view, static _ => new PointerVelocity());
+            if (down) tracker.Clear();
+            tracker.Add(time, at);
+            return tracker.Velocity;
+        }
+
         public override bool WritesNativeTabOrder => true;
 
         public override bool MenuBarNeedsToolbarHost => true;
@@ -1281,5 +1313,40 @@ internal static class KeyWindow
         }
         if (active > 0) return active == 1 ? activeOnly : null;
         return count == 1 ? only : null;
+    }
+}
+
+/// <summary>
+/// A pointer's velocity from its recent samples (spec 908 WI3, Windows' pan): the displacement over the samples of the last
+/// <see cref="Window"/> milliseconds divided by their time span, in DIP per millisecond (spec 906 PN5's unit). A sample
+/// older than the window is dropped, so a pointer that stopped reads 0.
+/// </summary>
+internal sealed class PointerVelocity
+{
+    /// <summary>How far back the estimate looks, in milliseconds (Android's tracker uses about 100 ms).</summary>
+    internal const double Window = 100;
+
+    private readonly Queue<(double Time, Point At)> _samples = new();
+
+    public void Clear() => _samples.Clear();
+
+    public void Add(double timeMs, Point at)
+    {
+        _samples.Enqueue((timeMs, at));
+        while (_samples.Count > 2 && timeMs - _samples.Peek().Time > Window) _samples.Dequeue();
+    }
+
+    public Point Velocity
+    {
+        get
+        {
+            if (_samples.Count < 2) return default;
+            var first = _samples.Peek();
+            var last = default((double Time, Point At));
+            foreach (var sample in _samples) last = sample;
+            var span = last.Time - first.Time;
+            if (span <= 0 || span > Window * 2) return default;
+            return new Point((last.At.X - first.At.X) / span, (last.At.Y - first.At.Y) / span);
+        }
     }
 }

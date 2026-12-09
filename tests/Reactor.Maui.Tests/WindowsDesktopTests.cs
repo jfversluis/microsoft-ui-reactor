@@ -254,6 +254,15 @@ public sealed class WindowsDesktopTests : IDisposable
         Assert.True(MenuBars.HasToolbarHost(page)); // positive control: the walk finds the host
         MenuBars.CheckToolbarHost(page);
         Assert.Empty(said);
+
+        // W47: a Flyout's or Tabs' own page shows no menu bar on Windows; one inside a NavigationStack there does.
+        var flyout = new TestHost(MauiHandlers.CreateRegistry()).Render(Flyout(Page("menu", Label("m")), Page("detail", Label("d")).MenuBar(Menu("File", MenuItem("Open"))), false));
+        var detail = flyout.View<FlyoutPage>().Detail;
+        Assert.False(MenuBars.HasToolbarHost(detail));
+        MenuBars.CheckToolbarHost(detail);
+        Assert.Single(said);
+        var tabs = new TestHost(MauiHandlers.CreateRegistry()).Render(Tabs(0, null, NavigationStack([Page("tab", Label("t")).MenuBar(Menu("File", MenuItem("Open")))])));
+        Assert.True(MenuBars.HasToolbarHost(((NavigationPage)tabs.View<TabbedPage>().Children[0]).RootPage));
     }
 
     [Fact]

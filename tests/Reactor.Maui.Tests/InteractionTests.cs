@@ -10,6 +10,8 @@ internal sealed class RecordingInteractionPort : InteractionPort
 {
     public double? NativeScale;
     public bool Pairs;
+    public bool Tracks;
+    public bool Ratio;
     public PanSample? NativePanSample;
     public Point TrackedVelocity;
     public TimeSpan Clock;
@@ -22,6 +24,8 @@ internal sealed class RecordingInteractionPort : InteractionPort
     public override void Delay(TimeSpan delay, Action work) => Delays.Add((delay, work));
     public override double? NativePinchScale(View view) => NativeScale;
     public override bool PairsPanWithPointer => Pairs;
+    public override bool TracksPanPointer => Tracks;
+    public override bool PinchScaleIsRatio => Ratio;
     public override PanSample? NativePan(View view) => NativePanSample;
     public override Point TrackPointer(View view, PointerEventArgs e, bool down) => TrackedVelocity;
     public override void PointerRecognizerRemoved(View view) => PointerRemovals.Add(view);
@@ -386,6 +390,40 @@ public sealed class InteractionTests : IDisposable
         Assert.Equal(new PinchGesture(1, 1, changed[^1].Center, GesturePhase.Ended, false), seen[^1]);
     }
 
+    [Theory]
+    [InlineData(1.0)]
+    [InlineData(2.0)]
+    public void WindowsPinch_TakesMauisValueAsTheRatio_AtAnyScale_AndTakesBackAScaleWrittenMidPinch(double k)
+    {
+        _port.Ratio = true; // spec 908 WI3: MAUI passes WinUI's Delta.Scale
+        var seen = new List<PinchGesture>();
+        var host = Controls().Render(VStack(Label("a").Scale(k).OnPinch(seen.Add, onBegan: seen.Add, onEnded: seen.Add)));
+        var label = First(host);
+        var pinch = (IPinchGestureController)One<PinchGestureRecognizer>(label);
+        double[] ratios = [1.10, 1.20, 0.90];
+        pinch.SendPinchStarted(label, new Point(0.5, 0.5));
+        // WinUI measures in the view's coordinates: with the view's scale S now and S' at the previous delta, its value is
+        // r·S'/S; k (the Scale at Started) plays no part, unlike Android's.
+        var previous = label.Scale;
+        var write = 3.0;
+        foreach (var r in ratios)
+        {
+            var now = label.Scale;
+            pinch.SendPinch(label, r * previous / now, new Point(0.5, 0.25));
+            previous = now;
+            label.Scale = write++;
+        }
+        var changed = seen.Where(g => g.Phase == GesturePhase.Changed).ToArray();
+        Assert.Equal(3, changed.Length);
+        for (var i = 0; i < ratios.Length; i++)
+        {
+            Assert.Equal(ratios[i], changed[i].ScaleDelta, 9);
+            Assert.Equal(ratios.Take(i + 1).Aggregate(1.0, (x, y) => x * y), changed[i].Scale, 9);
+        }
+        pinch.SendPinchEnded(label);
+        Assert.Equal(new PinchGesture(1, 1, changed[^1].Center, GesturePhase.Ended, false), seen[^1]);
+    }
+
     [Fact]
     public void ApplePinch_ReadsUIKitsCumulativeScale_AndItsRatios_NotMauisDifferences()
     {
@@ -534,6 +572,55 @@ public sealed class InteractionTests : IDisposable
         helper.SendPointerReleased(label, _ => new Point(34, 6));
         Assert.Equal((GesturePhase.Ended, new Point(34, 6)), (seen[^1].Phase, seen[^1].Position));
         Assert.Equal(1, Interaction.t_flushedPans);
+    }
+
+    [Fact]
+    public void WindowsPan_TakesItsPositionAndVelocityFromThePointerThatCameFirst_AndDeliversEachUpdateAtOnce()
+    {
+        _port.Tracks = true; // spec 908 WI3: WinUI raises the pointer event before MAUI's pan of the same move
+        var seen = new List<PanGesture>();
+        var host = Controls().Render(VStack(Label("a").OnPan(seen.Add, onEnded: seen.Add)));
+        var label = First(host);
+        var pan = (IPanGestureController)One<PanGestureRecognizer>(label);
+        var helper = One<PointerGestureRecognizer>(label);
+
+        helper.SendPointerPressed(label, _ => new Point(4, 4));
+        pan.SendPanStarted(label, 1);
+        _port.TrackedVelocity = new Point(0.25, 0);
+        helper.SendPointerMoved(label, _ => new Point(24, 5));
+        Assert.Empty(seen); // a pointer move alone delivers nothing
+        pan.SendPan(label, 20, 0, 1);
+        var first = Assert.Single(seen); // at once, not held for a later pointer event (Android's PN3)
+        Assert.Equal((new Point(24, 5), new Point(4, 4), new Point(0.25, 0)), (first.Position, first.StartPosition, first.Velocity));
+
+        _port.TrackedVelocity = new Point(0.3, 0.01);
+        helper.SendPointerMoved(label, _ => new Point(34, 6));
+        pan.SendPan(label, 30, 1, 1);
+        Assert.Equal((new Point(34, 6), new Point(0.3, 0.01)), (seen[^1].Position, seen[^1].Velocity));
+        Assert.Equal(0, host.Scheduler.Pending);
+
+        // Without the tracking (the base port), no pointer recognizer exists and the velocity is 0 (README's old gap).
+        _port.Tracks = false;
+        var plain = Controls().Render(VStack(Label("b").OnPan(seen.Add)));
+        Assert.Empty(First(plain).GestureRecognizers.OfType<PointerGestureRecognizer>());
+    }
+
+    [Fact]
+    public void PointerVelocity_IsTheDisplacementOverTheLast100Ms_InDipPerMillisecond_AndAStopReadsZero()
+    {
+        var tracker = new PointerVelocity();
+        Assert.Equal(default, tracker.Velocity);
+        for (var i = 0; i <= 8; i++) tracker.Add(1000 + i * 75, new Point(10 + i * 18.75, 50));
+        Assert.Equal(0.25, tracker.Velocity.X, 3);
+        Assert.Equal(0, tracker.Velocity.Y, 3);
+        // Older samples don't count: a direction change shows within the window.
+        tracker.Add(1000 + 9 * 75, new Point(10 + 7 * 18.75, 50));
+        Assert.True(tracker.Velocity.X < 0);
+        // A pointer that rested longer than the window reads still.
+        tracker.Add(1000 + 9 * 75 + 400, new Point(10 + 7 * 18.75, 50));
+        Assert.Equal(0, tracker.Velocity.X, 3);
+        tracker.Clear();
+        Assert.Equal(default, tracker.Velocity);
     }
 
     [Fact]
