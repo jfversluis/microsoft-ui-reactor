@@ -114,7 +114,7 @@ public sealed class ReadmeInteropSnippetTests
             var web = UseElementRef<HybridWebView>();
             return VStack(
                 Button("Ping", () => web.Current?.SendRawMessage("ping")),
-                HybridWebView("wwwroot", onRawMessage: message => setLast(message))
+                HybridWebView("wwwroot", onRawMessageReceived: message => setLast(message))
                     .Ref(web)
                     .Height(400));
         }

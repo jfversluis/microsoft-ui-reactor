@@ -171,11 +171,11 @@ public static partial class Factories
 
     /// <summary>
     /// MAUI's <c>HybridWebView</c> (spec 907 §4.2) over the app package's <paramref name="hybridRoot"/> folder (a
-    /// <c>MauiAsset</c>), starting at <paramref name="defaultFile"/>; <paramref name="onRawMessage"/> receives the page's raw
+    /// <c>MauiAsset</c>), starting at <paramref name="defaultFile"/>; <paramref name="onRawMessageReceived"/> receives the page's raw
     /// messages. Give it a size or a filling slot: it has no intrinsic height.
     /// </summary>
-    public static HybridWebViewElement HybridWebView(string hybridRoot = "wwwroot", string defaultFile = "index.html", Action<string>? onRawMessage = null) =>
-        new(hybridRoot, defaultFile, onRawMessage);
+    public static HybridWebViewElement HybridWebView(string hybridRoot = "wwwroot", string defaultFile = "index.html", Action<string>? onRawMessageReceived = null) =>
+        new(hybridRoot, defaultFile, onRawMessageReceived);
 
     // ── Input ───────────────────────────────────────────────────────────────
 

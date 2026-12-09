@@ -76,7 +76,7 @@ public sealed class LookInventoryTests
             "ShellElement.OnFlyoutIsPresentedChanged", "ShellElement.OnSelectedChanged", "ShellMenuItemElement.OnClick",
             "SliderElement.OnDragCompleted", "SliderElement.OnValueChanged", "StepperElement.OnValueChanged",
             "SwipeViewElement.OnSwipeChanging", "SwipeViewElement.OnSwipeEnded", "SwipeViewElement.OnSwipeStarted", "SwitchElement.OnToggled",
-            "TabsElement.OnSelectedIndexChanged", "TimePickerElement.OnTimeSelected", "WebViewElement.OnNavigated", "WebViewElement.OnNavigating", "HybridWebViewElement.OnRawMessage",
+            "TabsElement.OnSelectedIndexChanged", "TimePickerElement.OnTimeSelected", "WebViewElement.OnNavigated", "WebViewElement.OnNavigating", "HybridWebViewElement.OnRawMessageReceived",
             "Modifiers.OnPan", "Modifiers.OnSwipe", "Modifiers.OnTap", "Modifiers.TapCount",
             "Modifiers.OnPointerPressed", "Modifiers.OnPointerMoved", "Modifiers.OnPointerReleased", "Modifiers.OnPointerEntered",
             "Modifiers.OnPointerExited", "Modifiers.Pinch", "Modifiers.Pan", "Modifiers.DragSource", "Modifiers.DropTarget",

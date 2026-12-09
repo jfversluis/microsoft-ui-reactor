@@ -6,7 +6,7 @@
   behavior created once per native view and never by a render, updated in place, identified by its key (or its type and
   its place among the element's unkeyed ones of that type), detached when the view leaves Reactor (after `.OnUnmount`,
   before the release; MAUI alone never detaches a plain `Behavior`), the app's own behaviors untouched.
-- **`HybridWebView(hybridRoot, defaultFile, onRawMessage)`** (HW1–HW5): MAUI's control through a `ControlDescriptor`, its
+- **`HybridWebView(hybridRoot, defaultFile, onRawMessageReceived)`** (HW1–HW5): MAUI's control through a `ControlDescriptor`, its
   root and start file written once (a change remounts), the page's raw messages reported after the platform's callback
   under XH6's epoch rule (a message raised before a recycled cell's rebind reaches neither item), `.Ref` for its methods.
 - **Toast, Snackbar and BlazorWebView: no API, documented** (TS1–TS3, §4.3), with the Windows difference measured.
@@ -40,10 +40,11 @@ as §2 records it** (`~/.cache/devruns/4f2/runs/char-*.tap`). On Windows (`maui-
 
 ## Tests
 
-- **Headless (Release):** `Reactor.Maui.Tests` 2452 → **2481** (`BehaviorTests` 17, `HybridWebViewTests` 7,
-  `HotReloadMigrationTests` 3, README snippets 2), `Reactor.Maui.Engine.Tests` **92**. The element census and look
+- **Headless:** `Reactor.Maui.Tests` 2452 → 2481 → **2489** after PR #31's review (`BehaviorTests` 24,
+  `HybridWebViewTests` 7, `HotReloadMigrationTests` 4, README snippets 2), `Reactor.Maui.Engine.Tests` **92**. The element census and look
   inventory claim `HybridWebViewElement`'s three properties.
-- **Headless mutants: 21/21 killed** (spec 907 §4.6.3's table; `~/.cache/devruns/4f2/mut/mutants.log`).
+- **Headless mutants: 21/21 killed**, and the review fixes' **8/8** (spec 907 §4.6.3; `~/.cache/devruns/4f2/mut/mutants.log`,
+  `mutants-review.log`).
 - **Device fixtures** (spec 907 §4.6.2 item 9): `Behavior_Late`, `HybridWebView_Messages` (both registries) and
   `HybridWebView_Retained` in the default suite on every platform; `Behaviors_Toolkit` (both registries),
   `Behaviors_Toolkit_StatusBar`, `Alerts_Toolkit_Toast`, `Alerts_Toolkit_Snackbar` (both registries) in interop builds.
@@ -51,15 +52,54 @@ as §2 records it** (`~/.cache/devruns/4f2/runs/char-*.tap`). On Windows (`maui-
 
 ## Performance
 
-(Filled at the final head.)
+No WinUI or core path changed, so there is nothing to attribute there.
 
-## Shipping gate
+- **The behaviors leg** (spec 907 §4.5's budget; interop mode with `ReactorBenchToolkit=true`; 200 rows each with one
+  `IconTintColorBehavior` whose color changes every render, `.Behavior` against `.OnMount` + `.Set`; every sample
+  verified on both sides): 3 runs each on Android and the iPhone, mount 0.885–1.012×, update-all 0.728–1.088×, bound
+  1.25×: **6/6 pass**; `.Behavior` allocates less (Android mount 3.14 against 3.18 MB). Positive control (the candidate's
+  update writing nothing): every sample failed the read-back and the run failed; it first threw serializing NaN medians,
+  fixed in the harness (`df8fc0c7`); its rerun is owed with the final chain.
+- **Paired renderers gate** (Android, against #30's `2cee7b18d`): the full run (9 quadruplets) passes every candidate
+  metric with the injection adequate; the baseline control missed UpdateOne/controls layout and render once; the rule-1
+  rerun (focused UpdateOne, 15 quadruplets) passed those, every candidate metric again, and missed only
+  UpdateOne/direct/layout (which passed in the first run). No metric missed twice: **pass**.
 
-(Filled at the final head.)
+## Gate evidence (so far; the final head is owed)
 
-## Gate evidence
+| Check | Result |
+|---|---|
+| Release build `Reactor.Maui.slnx` | 0 warnings, 0 errors (at `5fc7604f`; rerun at the review head, below) |
+| Headless | 2489/2489 and 92/92 |
+| Windows gate | 341/79/0 (`1..420`) + interop leg 2/1/0, three runs: `48246307765`, `48277777536`, `48277765040` |
+| Apple CI | `48277777492` at `4c85f830`: Mac 360/60/0 + interop 10/1/0, iOS 350/70/0 |
+| Local devices at `df8fc0c7` (signal, not gate evidence: #30 then moved to MF1/MF2) | Android 376/44/0 + interop 9/1/0; iPhone 372/48/0 + interop 10/0/0. The iPad, Mac and shipping gate were stopped by the orchestrator to give #30 the lock |
+| Shipping gate (T3) | owed at the final head |
 
-(Filled at the final head.)
+## PR #31's review: finding → fix → test
+
+0 critical, 0 high, 14 medium, 9 low (seven Claude dimensions, a gpt-6.1-sol cross-check; both families confirmed M1–M3).
+
+| # | Finding | Fix | Test (mutant) |
+|---|---|---|---|
+| M1 | Behaviors weren't updated when the modifiers object is shared (`template with { … }`): the reconcile sat inside the applier's equal-modifiers shortcut | Reconciled outside it, still not on a take-back | `M1_SharedModifiers_StillRunTheUpdate_…` (RM1) |
+| M2 | A failed first mount of an app-owned view left its behaviors attached (no journal; the native never assigned) | `ReactorBehaviors.BeginMount`/`EndMount`: a failed first mount restores the view's Reactor behaviors as they were | `M2_AFailedFirstMountOfAnAppOwnedView_…`: a throwing hook, a factory that throws, one returning null, an update that throws (RM2, RM2b) |
+| M3 | A hot-reload flush could render a realized cell's root before that root's own pass migrated it | Each pass migrates its root and every root below it first; a shared set migrates each context once | `ARealizedCellTheParentsFlushRenders_SeesMigratedState_…` with a positive control that the cell rendered in the list's pass (RM3) |
+| M4 | The migration wasn't behind WinUI's runtime gate at the call, so "trimmed under NativeAOT" was false | `MetadataUpdater.IsSupported && …` at the call in the pass; `TypesToMigrate` removed; tests use an internal entry no app reaches | `WithoutTheRuntimesMetadataUpdates_APassMigratesNothing_…` (RM4); trimming itself: the shipping gate's AOT legs (T3, owed) |
+| M5 | A failed takeover restored the instances but not the takeover's `update` writes to an identity both share | The undo re-runs the owner's declaration | `M5_AFailedTakeOver_GivesASharedIdentityTheOwnersValuesBack` (RM5) |
+| M6 | `OnRawMessage` should be named after the event before it ships | `OnRawMessageReceived` / `onRawMessageReceived` (README, CHANGELOG, spec 902, snippets, shipping gate, fixtures) | compile; the HW tests |
+| M7 | Windows Toast/Snackbar weren't visible in the gate | Decision (a) + inventory: in the interop leg, skipping on Windows, three `not-applicable` rows | the next Windows gate run |
+| D1 | XML docs said "whenever the element differs" | "on every render that reaches the element, in place" | — |
+| D2 | `HybridWebViewElement`'s doc recommended `.Retain()` | the instance form `XamlHost(webView)` | — |
+| D3 | "replaced" for an unkeyed insertion was imprecise | spec 907 §4.6.2 item 3 and the README say what happens to each instance | `BH1_AnUnkeyedInsertion…` |
+| D4 | Spec 902 claimed ✅ before §4.6.4 was filled | 🟡 4f-2, the Windows limitation named | — |
+| T1 | No test for a page behavior dropped by a render | added | `T1_…` (RT1) |
+| T2 | No test for a factory that throws or returns null, or an update that throws | covered by M2's theory | M2's four cases |
+| T3 | The shipping gate's new checks not run at the head | owed at the final head (resume step) | — |
+| L1–L3 | Raw messages as untrusted input; a recycled cell's page keeps script state; Android raises raw messages off the UI thread | README; `EpochReports`' doc | — |
+| L4–L7 | BlazorWebView's instance form; Windows wording; §9 "not reproduced without Reactor"; §6 marked as built | spec 907 | — |
+| L8 | The census row attributed HW-M4 to the wrong test | corrected | — |
+| L9 | A comment cited "N1" for delegate equality | cites §2.2.1's equal re-render | — |
 
 ## Decisions
 

@@ -57,13 +57,13 @@ public sealed class HybridWebViewTests
     public void HW1_ARawMessage_IsReportedAfterThePlatformsCallback_ToTheDeclarationCurrentThen()
     {
         var log = new List<string>();
-        var host = Host().Render(VStack(HybridWebView(onRawMessage: m => log.Add("first " + m))));
+        var host = Host().Render(VStack(HybridWebView(onRawMessageReceived: m => log.Add("first " + m))));
         var view = Web(host);
 
         PageSends(view, "hello");
         Assert.Empty(log); // posted, not inside the platform's callback
         // A render between the raise and the delivery: the same owner (the same item), so its current declaration gets it.
-        host.Render(VStack(HybridWebView(onRawMessage: m => log.Add("second " + m))));
+        host.Render(VStack(HybridWebView(onRawMessageReceived: m => log.Add("second " + m))));
         host.Scheduler.Drain();
         Assert.Equal(["second hello"], log);
     }
@@ -72,7 +72,7 @@ public sealed class HybridWebViewTests
     public void HW1_AMessageRaisedBeforeARebind_ReachesNeitherItem_AndOneRaisedAfter_ReachesTheNewItem()
     {
         var log = new List<string>();
-        Element Tree(string item) => VStack(HybridWebView(onRawMessage: m => log.Add($"{item}: {m}")));
+        Element Tree(string item) => VStack(HybridWebView(onRawMessageReceived: m => log.Add($"{item}: {m}")));
         var host = Host().Render(Tree("item 1"));
         var view = Web(host);
 
@@ -91,7 +91,7 @@ public sealed class HybridWebViewTests
     [Fact]
     public void HW1_AThrowingCallback_GoesToTheErrorBoundary_NotTheDispatcher()
     {
-        var host = Host().Render(VStack(ErrorBoundary(HybridWebView(onRawMessage: m => throw new InvalidOperationException("bad " + m)),
+        var host = Host().Render(VStack(ErrorBoundary(HybridWebView(onRawMessageReceived: m => throw new InvalidOperationException("bad " + m)),
             e => Label("fallback: " + e.Message))));
         PageSends(Web(host), "message");
         host.Scheduler.Drain();
@@ -104,7 +104,7 @@ public sealed class HybridWebViewTests
         var log = new List<string>();
         var errors = new List<Exception>();
         var web = TypedElementRef.Create<MauiHybridWebView>();
-        var host = Host().Render(VStack(HybridWebView(onRawMessage: log.Add).Ref(web)));
+        var host = Host().Render(VStack(HybridWebView(onRawMessageReceived: log.Add).Ref(web)));
         host.Root.UnhandledException += errors.Add;
         var view = Web(host);
         Assert.Same(view, web.Current);
@@ -118,7 +118,7 @@ public sealed class HybridWebViewTests
         Assert.Null(web.Current);
 
         // The positive control: the same instrument delivers to a mounted view.
-        host.Render(VStack(HybridWebView(onRawMessage: log.Add)));
+        host.Render(VStack(HybridWebView(onRawMessageReceived: log.Add)));
         PageSends(Web(host), "mounted");
         host.Scheduler.Drain();
         Assert.Equal(["mounted"], log);

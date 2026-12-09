@@ -86,7 +86,7 @@ public static partial class Fixtures
     // ── HybridWebView_Messages (H1 through the element; HW1, HW3, HW5) ──────
 
     /// <summary>
-    /// The element over the test app's <c>hybrid</c> root: the page's ready message reaches <c>onRawMessage</c>; a .NET →
+    /// The element over the test app's <c>hybrid</c> root: the page's ready message reaches <c>onRawMessageReceived</c>; a .NET →
     /// JS → .NET echo through the ref's <c>SendRawMessage</c>; <c>EvaluateJavaScriptAsync</c> through the ref; a render that
     /// swaps the callback routes the next echo to the new one only; removed, the ref is released and a send to the removed
     /// view raises nothing and reports nothing (positive control: the echoes before); shown again, a new page loads.
@@ -99,14 +99,14 @@ public static partial class Fixtures
         bool Has(List<string> log, string message) { lock (log) return log.Contains(message); }
         string Dump(List<string> log) { lock (log) return string.Join(", ", log); }
         Element Tree(List<string> log, bool shown) => VStack(8, Label("hw").AutomationId("hw-top"),
-            shown ? HybridWebView("hybrid", onRawMessage: m => { lock (log) log.Add(m); }).Height(200).Ref(web).AutomationId("hw-web") : null);
+            shown ? HybridWebView("hybrid", onRawMessageReceived: m => { lock (log) log.Add(m); }).Height(200).Ref(web).AutomationId("hw-web") : null);
         c.Show(Tree(first, true), HostRegistry(variant));
-        await c.WaitFor(() => Has(first, "ready"), "the page's ready message through onRawMessage", 20000);
+        await c.WaitFor(() => Has(first, "ready"), "the page's ready message through onRawMessageReceived", 20000);
         var view = web.Current!;
         Check(view is not null, "the ref is bound to the mounted view");
 
         view!.SendRawMessage("ping");
-        await c.WaitFor(() => Has(first, "echo:ping"), "the echo through onRawMessage", 8000);
+        await c.WaitFor(() => Has(first, "echo:ping"), "the echo through onRawMessageReceived", 8000);
         var sum = await view.EvaluateJavaScriptAsync("add(2, 3)");
         Equal("5", sum, "EvaluateJavaScriptAsync('add(2, 3)') through the ref");
 

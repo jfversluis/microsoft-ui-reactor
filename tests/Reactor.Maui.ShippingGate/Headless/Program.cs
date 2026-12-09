@@ -132,7 +132,7 @@ public static class Program
             var raw = new List<string>();
             Element Behaved(string text) => VStack(
                 Label("behaved").Behavior(() => probe, b => b.Text = text),
-                HybridWebView("wwwroot", onRawMessage: raw.Add));
+                HybridWebView("wwwroot", onRawMessageReceived: raw.Add));
             behaviors.Render(Behaved("a"));
             behaviors.Render(Behaved("b"));
             var bh = bhRoot as IList<IView>;

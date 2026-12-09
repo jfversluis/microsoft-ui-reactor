@@ -212,7 +212,7 @@ Conventions for contributors:
   never by a render, updated in place on every render, identified by its key (or its type and place among the element's
   unkeyed ones of that type), and detached when the view leaves Reactor (after `.OnUnmount`, before the release), which
   MAUI alone never does for a plain `Behavior`; the app's own behaviors are never touched. `HybridWebView(hybridRoot,
-  defaultFile, onRawMessage)` is MAUI's `HybridWebView`, with the page's raw messages reported after the platform's
+  defaultFile, onRawMessageReceived)` is MAUI's `HybridWebView`, with the page's raw messages reported after the platform's
   callback to the item that owns the view (a message raised before a recycled cell's rebind reaches neither item) and
   `.Ref(ElementRef<HybridWebView>)` for its methods. A hot-reload edit now migrates state whose value is of an edited
   type to the type's new shape before the re-render (spec 049 §6, WinUI's rule). CommunityToolkit's Toast and Snackbar

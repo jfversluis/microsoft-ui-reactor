@@ -97,13 +97,13 @@ public sealed record GraphicsViewElement(IDrawable Drawable) : ViewElement;
 /// <summary>
 /// MAUI's <c>HybridWebView</c> (spec 907 §4.2): web content from the app package's <see cref="HybridRoot"/>, starting at
 /// <see cref="DefaultFile"/>. MAUI loads the root once, so a changed <see cref="HybridRoot"/> or <see cref="DefaultFile"/>
-/// mounts a new view (HW1). <see cref="OnRawMessage"/> receives the page's <c>window.HybridWebView.SendRawMessage</c>
+/// mounts a new view (HW1). <see cref="OnRawMessageReceived"/> receives the page's <c>window.HybridWebView.SendRawMessage</c>
 /// messages, after the platform's callback and only for the item that owns the view when it runs (spec 907 XH6). For
 /// <c>SendRawMessage</c>, <c>EvaluateJavaScriptAsync</c> and <c>InvokeJavaScriptAsync</c> attach
 /// <c>.Ref(ElementRef&lt;HybridWebView&gt;)</c>; for <c>SetInvokeJavaScriptTarget</c> use <c>.OnMount</c> (HW2). Removed and
 /// shown again, the page loads again; host the app's own instance with <c>XamlHost(webView)</c> to keep one page across removals (HW4).
 /// </summary>
-public sealed record HybridWebViewElement(string HybridRoot = "wwwroot", string DefaultFile = "index.html", Action<string>? OnRawMessage = null) : ViewElement;
+public sealed record HybridWebViewElement(string HybridRoot = "wwwroot", string DefaultFile = "index.html", Action<string>? OnRawMessageReceived = null) : ViewElement;
 
 /// <summary>
 /// A web view. <see cref="Url"/> is the source the app requests, not the page the view shows: it is

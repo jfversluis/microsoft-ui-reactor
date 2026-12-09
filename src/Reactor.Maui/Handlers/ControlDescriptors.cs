@@ -67,7 +67,7 @@ internal static class ControlDescriptors
             .Initial(static e => e.HybridRoot, static (v, root) => v.HybridRoot = root)
             .Initial(static e => e.DefaultFile, static (v, file) => v.DefaultFile = file)
             .Event(static (context, v) => v.RawMessageReceived += (_, e) => EpochReports.Post(context, e.Message ?? "",
-                static (element, message) => element.OnRawMessage?.Invoke(message)))
+                static (element, message) => element.OnRawMessageReceived?.Invoke(message)))
             .WithCanUpdate(static (a, b) => a.HybridRoot == b.HybridRoot && a.DefaultFile == b.DefaultFile);
 
     public static ControlDescriptor<CheckBoxElement, MauiCheckBox> CheckBox() =>

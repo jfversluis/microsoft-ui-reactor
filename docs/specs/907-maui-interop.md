@@ -1794,13 +1794,15 @@ callbacks and effects) does not hold in Reactor's unpackaged test app; Reactor h
    Blazor component's state) across removals only if it returns the app's instance; the README, the element's doc and
    the fixture use the instance form, `XamlHost(webView)`
    (`HybridWebView_Retained`: the page's script state survives a removal and a re-show, no new `ready`).
-8. **Hot reload (§6).** Each root's hot-reload pass migrates its own live contexts (component, function and memo nodes)
-   before it renders, inside the pass flag the core's migration requires; a nested root (a cell, a `XamlHost`'s nested
-   tree) is its own root and migrates in its own pass. The updated types are captured with each posted pass (no shared
-   static state). `HotReload.TypesToMigrate` gives none without `MetadataUpdater.IsSupported` (the reflection-bearing
-   migration is then unreachable, and trimmed under NativeAOT as on WinUI, spec 049 §8) or for a whole-assembly reload.
-   No change to the core: the WinUI path (`HotReloadService.UpdatedTypes`) is untouched. MAUI has no source map, so
-   there is nothing to invalidate.
+8. **Hot reload (§6).** Each root's hot-reload pass migrates, before it renders and inside the pass flag the core's
+   migration requires, its own live contexts (component, function and memo nodes) **and those of every root below it** (a
+   realized cell, a `XamlHost`'s nested tree), which its flush can render synchronously before their own pass runs (PR #31
+   M3); one set shared by the reload's passes migrates each context once. The migration's call sits behind WinUI's gate,
+   `MetadataUpdater.IsSupported` (PR #31 M4: a feature switch the trimmer folds under NativeAOT, so the
+   reflection-bearing migration is removed there, as `ReactorHost.MigrateHotReloadState` is on WinUI; the shipping gate's
+   AOT legs are the check, owed at the final head). Tests drive the same pass through an internal entry that bypasses
+   only the gate, which no app reaches. No change to the core: the WinUI path (`HotReloadService.UpdatedTypes`) is
+   untouched. MAUI has no source map, so there is nothing to invalidate.
 9. **The device fixtures, by name.** `Behaviors_Toolkit [controls|direct]` (B2–B4) and `Behaviors_Toolkit_StatusBar` (B5;
    iOS and Android, skipped elsewhere: CA1416); `Behavior_Late [controls|direct]`; `HybridWebView_Messages
    [controls|direct]` and `HybridWebView_Retained` (HW4); `Alerts_Toolkit_Toast` (T1) and `Alerts_Toolkit_Snackbar
@@ -1816,11 +1818,28 @@ callbacks and effects) does not hold in Reactor's unpackaged test app; Reactor h
 11. **The shipping gate's consumers** gained `.Behavior` and `HybridWebView` checks (headless; the published C# app).
 12. **`run.ps1 -Interop`** (and the workflow's `interop` input) builds the Windows device app with
     `ReactorInterop=true`, which the premise check and the gate's interop leg need.
+13. **PR #31's review** (seven Claude dimensions, a gpt-6.1-sol cross-check; 0 critical, 0 high, 14 medium, 9 low), fixed
+    in `5432837b` and the rename after it:
+    - **M1:** behaviors are reconciled outside the applier's equal-modifiers shortcut, so `template with { … }` (one
+      modifiers object) still runs the updates (item 1's rule).
+    - **M2:** a first mount that attaches behaviors and then fails (its hook, a later factory that throws or returns
+      null, an update that throws) takes back what it attached (`ReactorBehaviors.BeginMount`/`EndMount`): an app-owned
+      view outlives the failed mount.
+    - **M5:** a failed takeover's undo re-runs the owner's declaration after restoring the instances, so an identity both
+      declarations share gets the owner's values back.
+    - **M6: `OnRawMessage` is `OnRawMessageReceived`** (and the factory's `onRawMessageReceived`), before it ships:
+      MAUI's `RawMessageReceived`, WinUI's `OnWebMessageReceived`. §4.2's signature is the approved design; this is the
+      shipped name.
+    - **M7:** Windows' Toast/Snackbar decision (§4.7).
+    - **M3, M4:** item 8. **D1–D4, T1–T3** and the lows: the docs (BH1's "replaced", item 3; the element's and README's
+      `XamlHost(webView)`; spec 902's rows 🟡 until §4.6.4 is filled; raw messages are untrusted input; a recycled cell's
+      page keeps its script state; Android raises raw messages off the UI thread), and tests (a page behavior dropped by a
+      render, failed mounts). T3 (the shipping gate at the head) is owed at the final head.
 
 #### 4.6.3 Tests and mutants
 
-Headless (Release): `Reactor.Maui.Tests` 2452 → **2481** (`BehaviorTests` 17, `HybridWebViewTests` 7,
-`HotReloadMigrationTests` 3, two README snippet tests), `Reactor.Maui.Engine.Tests` 92. Changed existing tests: the
+Headless (Release): `Reactor.Maui.Tests` 2452 → 2481 → **2489** after PR #31's review (`BehaviorTests` 24,
+`HybridWebViewTests` 7, `HotReloadMigrationTests` 4, two README snippet tests), `Reactor.Maui.Engine.Tests` 92. Changed existing tests: the
 element census and the look inventory claim `HybridWebViewElement`'s three properties.
 
 Each mutant applied alone in the working tree, `Reactor.Maui.Tests` rebuilt and the three 4f-2 classes run
@@ -1848,7 +1867,16 @@ Each mutant applied alone in the working tree, `Reactor.Maui.Tests` rebuilt and 
 | HR-M1 no migration | killed | `APassWithAnEditedType_…` |
 | HR-M2 the root node only | killed | `APassWithAnEditedType_…` |
 | HR-M3 migrated outside the pass flag | killed | `APassWithAnEditedType_…` |
-| HR-M4 types without a live runtime | killed | `TheTypesToMigrate_…` |
+| HR-M4 types without a live runtime | killed | `TheTypesToMigrate_…`, removed with M4's fix (the gate moved to the call: RM4 below) |
+| **PR #31's review fixes** (`mut/mutants-review.log`) | | |
+| RM1 behaviors back inside the equal-modifiers shortcut | killed | `M1_SharedModifiers_StillRunTheUpdate_…` |
+| RM2 no first-mount record | killed | `M2_AFailedFirstMountOfAnAppOwnedView_…` (4 cases) |
+| RM2b a failed first mount restores nothing | killed | `M2_…` |
+| RM5 the owner's update not re-run after an undo | killed | `M5_AFailedTakeOver_GivesASharedIdentityTheOwnersValuesBack` |
+| RT1 a dropped page behavior not reconciled | killed | `T1_APageBehaviorDroppedByARender_…` |
+| RM3 migrate only the pass's own root | killed | `ARealizedCellTheParentsFlushRenders_SeesMigratedState_…` |
+| RM4 no runtime gate at the call | killed | `WithoutTheRuntimesMetadataUpdates_APassMigratesNothing_…` |
+| BM3 again, on the fixed tree | killed | BH3 (three tests) |
 
 Device mutants (iPhone, interop build, each in a copy of the tree; `runs/dmut/`): **DM1** no detach at unmount:
 `Behavior_Late` ×2 ("the plain behavior to detach at the removal" timed out) and `Behaviors_Toolkit` ×2 (3 behaviors

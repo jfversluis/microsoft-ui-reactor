@@ -292,8 +292,8 @@ return VStack(
 
 ### HybridWebView
 
-`HybridWebView(hybridRoot, defaultFile, onRawMessage)` is MAUI's `HybridWebView` (spec 907 §4.2): web content from the
-app package's `hybridRoot` folder (a `MauiAsset`, `wwwroot` by default), starting at `defaultFile`. `onRawMessage`
+`HybridWebView(hybridRoot, defaultFile, onRawMessageReceived)` is MAUI's `HybridWebView` (spec 907 §4.2): web content from the
+app package's `hybridRoot` folder (a `MauiAsset`, `wwwroot` by default), starting at `defaultFile`. `onRawMessageReceived`
 receives the page's `window.HybridWebView.SendRawMessage(...)` messages after the platform's callback, and only for the
 item that owns the view when it runs: a message raised before a recycled cell shows another item reaches neither item.
 MAUI loads the root once, so changing `hybridRoot` or `defaultFile` mounts a new view. Call the view
@@ -304,7 +304,7 @@ target once in `.OnMount(v => ((HybridWebView)v).SetInvokeJavaScriptTarget(…))
 var web = UseElementRef<HybridWebView>();
 return VStack(
     Button("Ping", () => web.Current?.SendRawMessage("ping")),
-    HybridWebView("wwwroot", onRawMessage: message => setLast(message))
+    HybridWebView("wwwroot", onRawMessageReceived: message => setLast(message))
         .Ref(web)
         .Height(400));
 ```
