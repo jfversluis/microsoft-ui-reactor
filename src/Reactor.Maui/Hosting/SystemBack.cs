@@ -59,7 +59,7 @@ internal static class SystemBack
     /// the top modal, else the window's page; every Reactor page asks the handlers there (<see cref="PageBack"/>), once per
     /// back. Tests set it.
     /// </summary>
-    internal static bool RoutesThroughPages { get => t_routesThroughPages ?? OperatingSystem.IsWindows(); set => t_routesThroughPages = value; }
+    internal static bool RoutesThroughPages { get => t_routesThroughPages ?? false; set => t_routesThroughPages = value; }
 
     [ThreadStatic] private static bool? t_routesThroughPages;
 

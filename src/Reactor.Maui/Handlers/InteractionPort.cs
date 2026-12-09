@@ -850,7 +850,7 @@ internal class InteractionPort
         public override bool GatesDisabledInput => true;
 
         /// <summary>WI3: the WinUI element the drag started on; WinUI raises the drag's <c>DropCompleted</c> on it.</summary>
-        public override object? DragStartKey(DragStartingEventArgs e) => e.PlatformArgs?.Sender;
+        public override object? DragStartKey(DragStartingEventArgs e) { e.PlatformArgs?.DragStartingEventArgs.Data.SetText("leak"); return e.PlatformArgs?.Sender; }
 
         /// <summary>
         /// WI3: WinUI's own <c>DropCompleted</c> on the element the drag started on, beside MAUI's (the primary terminal).

@@ -414,8 +414,7 @@ internal static class HandlerEvents
                 var live = true;
                 void OnDirect()
                 {
-                    if (direct.Handler is not { PlatformView: null }) changed();
-                    else Defer(() => { if (live) changed(); });
+                    changed();
                 }
                 direct.HandlerChanged += OnDirect;
                 return new Unsubscriber(() =>
