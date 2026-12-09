@@ -449,11 +449,11 @@ public static partial class Fixtures
                 viewScale = 1;
                 c.Render(Tree());
                 await c.Settle(400);
-                await Pinch(240, 480, cancelAt: 20);
+                await Pinch(pinchFrom, pinchTo, cancelAt: 20);
                 // MAUI's Android handler reports a cancelled pinch as completed (its detector's end): MAUI's semantics.
                 log.Add($"ACTION_CANCEL mid-pinch ends the pinch with {(updates.Contains("X") ? "onCancelled" : updates.Contains("E") ? "onEnded (MAUI reports Completed)" : "nothing")}");
                 Check(updates.Contains("X") || updates.Contains("E"), "ACTION_CANCEL mid-pinch ends the session");
-                await Pinch(240, 480);
+                await Pinch(pinchFrom, pinchTo);
                 var again = updates.FirstOrDefault(u => u.StartsWith('B'));
                 Check(again is not null && double.Parse(again[1..], System.Globalization.CultureInfo.InvariantCulture) < 1.3, $"the pinch after a cancel starts at 1 ({again})");
 
@@ -465,7 +465,7 @@ public static partial class Fixtures
                 await c.Settle(400);
                 try
                 {
-                    await Pinch(240, 480);
+                    await Pinch(pinchFrom, pinchTo);
                     var after = updates.Where(u => u.StartsWith('C') && int.Parse(u.Split('@')[1], System.Globalization.CultureInfo.InvariantCulture) > shadowAt).ToList();
                     log.Add($"shadow added at step {shadowAt}: {after.Count} changes after it, ended at step {endedAt}; container {A11yPlatform.Types(view)}");
                     Check(updates.Any(u => u.StartsWith('C')), "the pinch ran before the shadow (positive control)");
@@ -490,7 +490,7 @@ public static partial class Fixtures
                 viewScale = 1;
                 c.Render(Tree());
                 await c.Settle(400);
-                await Pinch(240, 480);
+                await Pinch(pinchFrom, pinchTo);
                 Check(updates.Contains("E"), "the next pinch works");
             }
 
@@ -512,7 +512,7 @@ public static partial class Fixtures
             {
                 // Pinned arbitration: fingers moving along the scroll axis are the scroll view's (it intercepts the
                 // vertical moves and scrolls); a pinch across the axis is the target's.
-                await Pinch(240, 480);
+                await Pinch(pinchFrom, pinchTo);
                 log.Add($"in a vertical ScrollView, a vertical pinch: [{string.Join(" ", updates)}]; scroll {before} → {scroll.ScrollY}");
                 await scroll.ScrollToAsync(0, 0, false);
                 await c.Settle(500);
@@ -522,7 +522,7 @@ public static partial class Fixtures
                 await IxUntil(() => updates.Contains("E"), 3000);
                 await c.Settle(300);
             }
-            else await Pinch(240, 480);
+            else await Pinch(pinchFrom, pinchTo);
             log.Add($"in a vertical ScrollView{(android ? ", a horizontal pinch" : "")}: [{string.Join(" ", updates)}]; scroll {before} → {scroll.ScrollY}");
             Check(updates.Contains("E") && Math.Abs(scroll.ScrollY - before) < 1, "the pinch across the scroll axis reaches the target inside a scroll view, and the scroll offset is unchanged");
         }

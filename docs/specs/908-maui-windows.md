@@ -990,6 +990,103 @@ there, and Reactor's ports exist only for Apple and Android.
   (a later write raises nothing in Reactor's record).
 - **WK3. Mutant for the port:** the base port on Windows (today's) → `TabOrder_Windows` sees reading order.
 
+### 5.6 4g-2 as built
+
+4g-2 is implemented on branch `maui/phase-04g2-desktop` (base `maui/phase-04fg-merge` at `4d628be7`). The §3 premises
+it cites were confirmed on `windows-latest` before coding (run `48239116795`: W3–W9, W17, W18, W24, W26, W29, W32, 15 of
+15). Every rule landed with a headless test whose mutant was checked (the report's table) or, where only a live WinUI
+control shows it, a device fixture with its positive control. The rows after W46 are the characterizations 4g-2 needed
+(`WindowsCharacterization4.cs`, on demand).
+
+**Characterization after W46:**
+
+| Row | Measure | Result |
+|---|---|---|
+| **W47** Menu-bar hosts | a page's `MenuBarItems` under each host | shown in a `NavigationPage`, a Shell, a `FlyoutPage` whose detail is a `NavigationPage` and a `TabbedPage` child that is one; **not** on a bare page, a `FlyoutPage`'s `ContentPage` detail or a `TabbedPage`'s `ContentPage` child (the toolbar host is the navigation page's) |
+| **W48** Injected input on MAUI's recognizers | `SendInput` and `InputInjector` against Reactor's and MAUI's recognizers | a right click reaches Reactor's pointer as `Secondary`; a `SendInput` pan raises many `Running` updates, WinUI's `ManipulationDelta` velocity ≈ 0.25 DIP/ms for an 8 × 75 ms drag; MAUI's pan reports only a translation; a pinch's `Delta.Scale` is the fingers' own ratio, **at any view `Scale`**: Android's inversion (PI2) applied on Windows gave 1.419 for ×2 at `Scale` 2 |
+| **W49** Q-2 | the window's position and size at a scaled display (the workflow's `display_scale`; 125 %, DPI 120) | MAUI's `X`, `Y`, `Width`, `Height` are DIPs: `X = 100` put the `AppWindow` at 125 px, an `AppWindow.Move` to 300 px read back as `X = 240` |
+| **W50** A drop target removed mid-drag (plain MAUI) | the target under the drag removed (posted; inside its own `DragOver`; its handler kept, as Reactor's visit lease; rejecting as it goes), then a drop on the next | the next target takes the drop in every variant (positive control: no removal) |
+| **W51** The same with Reactor's source and targets | over a rejecting target, over a target its own enter renders away, over a plain one | the next target takes the drop in each: Negotiation's failure was the fixture's drop point, below the test window (below) |
+
+**Deviations from §5, each with its reason (open to the orchestrator):**
+
+- **WT1, a waiting second bar** (extension). §5.2 says a second mount is ignored with one diagnostic. Built: it waits
+  (ignored while the first holds the slot, one diagnostic per window) and **takes the slot when the first leaves**,
+  in joining order. A page transition can mount the new page's bar before the old one's unmounts; ignoring it for good
+  would leave the window without a bar. `WT1_ASecondBar_WaitsWithOneDiagnostic_AndTakesTheSlotWhenTheFirstGoes`;
+  the mutant "last mount wins silently" is killed.
+- **WMB1b's host set** (W47). The rule named "a `NavigationStack`, Shell or Flyout"; MAUI shows the bar only through a
+  navigation page's toolbar or a Shell, so a Flyout's or a Tabs' page needs a `NavigationStack` too. The diagnostic
+  and `HasToolbarHost` follow W47 (`NavigationPage` or `Shell` above the page). Mutant "a Flyout counted as a host"
+  killed.
+- **Windows' back** (the title bar's back button, `SystemBack_*` deferred from 4g-1). MAUI routes `NavigationView`'s
+  `BackRequested` to `IWindow.BackButtonClicked`, then to the top modal's or the window page's
+  `SendBackButtonPressed`. Every Reactor page (`ReactorPage`, content, navigation, tabbed and flyout pages, Shell) asks
+  the handlers once per back (`SystemBack.PageBack`, `RoutesThroughPages` on Windows), then passes the back on to
+  MAUI's behaviour. MAUI shows no back button at a root or on a modal: the fixtures drive `IWindow.BackButtonClicked`
+  there, and a real click on the title bar's button elsewhere. `WindowsBackTests` (the mutant "asked again by each
+  page MAUI reaches" killed); the six `SystemBack_*` fixtures pass on Windows.
+- **`NavigationStack_TwoStacks`** runs on Windows with a variant (`TwoStacksWindows`): W29's modal takes the window's
+  content, so the second stack's own push is asserted on its stack, not on screen.
+- **WI3's product fixes** (each Reactor's by Q-3, found by the real-input fixtures):
+  - *Pan* (`TracksPanPointer`): MAUI's Windows pan reports only a translation; a pointer recognizer beside it gives the
+    position and the velocity (`PointerVelocity`, 100 ms, DIP/ms). WinUI raises the manipulation that starts a pan
+    before its pointer move, so until a move arrives the velocity is the translation over the time since the press
+    (the first `Changed` read 0 on the device). Mutants: no tracking; no estimate; the estimate kept after a move.
+  - *Pinch* (`PinchScaleIsRatio`): MAUI passes WinUI's `Delta.Scale`, the fingers' ratio, which the element's
+    compositor `Scale` doesn't affect: taken as is. Taking a written `Scale` back out (the first build) compounded to
+    a `Scale` of 10,476 and a crash (`0xC000027B`) in `Interaction_Pinch_Dynamic`. Mutants: Android's inversion; a
+    written `Scale` taken back out.
+  - *Pointer* (PT5 on a mouse): WinUI raises `Exited` and `Entered` while a mouse button is held; a held press keeps
+    its owner across the exit (`ButtonsDown`), so a rebound cell's next item gets none of its moves
+    (`Interaction_Recycle`); a press released outside ends at the next event with no button down. Mutants killed.
+  - *Disabled* (`GatesDisabledInput`): a `TextBlock` or a panel has no enabled state on WinUI and MAUI's Windows
+    gestures check `IsEnabled` only for a tap, so a disabled ancestor (a direct layout through its bridge too) didn't
+    stop pointer, pan, pinch or drag input. Reactor refuses input to a view MAUI reads disabled on Windows; a disabled
+    drop target refuses natively, with no callback. `Interaction_Matrix`'s "native reads disabled" check reads MAUI's
+    coerced `IsEnabled` and the gate there. Mutants (pointer, pan, pinch, drag start, drop target, gated on every port)
+    killed.
+  - *A source's end* (`ObserveDragEnd`): MAUI disposes a view's gesture manager when its window goes, so MAUI's
+    `DropCompleted` never came for a source whose ancestor was removed or whose drop unmounted it
+    (`Interaction_DragDrop_Lease`: no terminal, sessions left). Reactor also observes WinUI's own `DropCompleted` on the
+    element the drag started on (`DragStartKey`); the terminal latches once.
+- **Direct views' handler changes, on every platform.** MAUI's `ToHandler` sets a direct view's `Handler` before the
+  handler's `SetVirtualView` creates its native (a Controls element's setter connects first), so a replaced handler's
+  new native never got Reactor's context flyout or tab order (`ContextMenu_Windows [direct]`). `HandlerEvents` reports
+  such a change once the native exists (posted). `ADirectViewsHandlerChange_BeforeItsNativeExists_IsReportedOnceItDoes`;
+  mutant killed.
+- **Drag and drop stays in process on Windows without Reactor code.** MAUI 11.0.0's `HandleDragStarting` writes text, a
+  link or a bitmap into WinUI's package only when `sender is IViewHandler`, which a `UIElement` sender never is, so
+  nothing leaves the process (a MAUI defect, §9.4). `Interaction_DragDrop_Reactor` reads the package's formats during
+  the drag (`formats []`; positive control: a package with text reads `[Text]`); after a drop the target's OLE feedback
+  (`Paste Succeeded`) is on it, which isn't the source's data.
+- **`InputTransparent` under MAUI 11.0.0** (open): MAUI makes only the platform view transparent, not the
+  `WrapperView` a background puts around it (fixed upstream in MAUI 11.0.10, `MapInputTransparentToContainer`), so
+  the view beneath doesn't take the tap. `Interaction_Matrix` asserts parity with plain MAUI's same tree on MAUI
+  < 11.0.10 (both `[top pressed]`, for the view and for its parent). Options: keep parity until the MAUI bump;
+  write the container's `IsHitTestVisible` from Reactor (G-14's restore rule, a Windows port); bump MAUI.
+- **Fixture corrections, not product changes:** `ContextMenu_Windows` expected an earlier presentation's item to run
+  nothing; CX4 binds an item to the owner (unchanged by a render) and the record it showed, so it runs that record, and
+  only a retired declaration's item runs nothing (both asserted). `Interaction_Pinch_Values` and `_Dynamic` pinch
+  within the 240-wide view on Windows (80 ↔ 160). `Interaction_DragDrop_Negotiation`'s column is shorter on Windows
+  (56 a target): at 80 the final target's center was below the test window, so the drop landed outside it (WinUI's
+  leave, then `None`); the fixture now checks the drop point is inside the window. `Interaction_Recycle`'s drag rebinds
+  its cell in place on Windows (WinUI's list didn't scroll the cell away under an OLE drag). The headless
+  `SystemBackTests` pin the Apple and Android route (the default follows the OS, and CI runs them on Windows).
+- **Instruments:** `run.ps1` records Windows' own crash events after a crash; fixtures can leave breadcrumbs in the
+  streamed TAP file (`WinIx.Crumb`), which found the pinch's compounding; `WinIx.WatchDrag` logs WinUI's own drag
+  events on a view's container.
+- **WT2's retirement mutant** "a repair after retirement (the epoch check and the unsubscription off)" survives: at
+  retirement the stale rects are cleared too, and the subtraction is idempotent, so the guards are redundant; with
+  every retirement guard off the mutant is killed (`WT2_TheWindowsDestroying_DropsTheRecord_AndItsRepair`). The two
+  further WT2 regressions §5.2 asked for (the original baseline across a replacement after Reactor's own subtraction;
+  a delayed cleanup sharing the new owner's rect by value) are headless tests.
+- **Q-2 decided: DIPs** (W49). `ManualPosition` ships in DIPs.
+- **`windows-skips.tsv`:** every `deferred-4g-2` row is removed (the six `SystemBack_*`, `NavigationStack_TwoStacks`,
+  the 13 `Interaction_*` and `Retained_DragClaims`); the fixtures run on Windows.
+- **PENDING-MANUAL** (§7.2 premise 7): a real mouse drag of a window's frame (the user's resize and move are driven
+  by `AppWindow` on CI), the title bar's drag region by hand, a pinch on a Windows touch screen, and WH1.
+
 ## 6. Follow-ups carried into 4g-1
 
 ### 6.1 WinUI's `PanGesture` documentation
@@ -1314,14 +1411,14 @@ must), `47879202082` (W25), `47881169150` (W23 with its native readback; the fal
 - **Analyzers** (decided): WAN1 in 4g-1; the DSL analyzers on MAUI's factories in phase 9's audit.
 - **Window opening** (decided): WinUI's names (`ReactorApp.OpenWindow`, `ReactorWindow.Update/Close/Activate`), WM1.
 
-### 9.3 Questions (Q-1 and Q-3 decided in the review of revision 0, Q-4 to Q-6 in 4g-1's; Q-2 pending)
+### 9.3 Questions (Q-1 and Q-3 decided in the review of revision 0, Q-4 to Q-6 in 4g-1's, Q-2 in 4g-2)
 
 - **Q-1 (decided): no `MaxLength` truncation by Reactor** (B3, W13.1). Reactor shows MAUI's value; the fixture expects
   the platform's (WE2); the MAUI difference is to be filed upstream (pending approval).
-- **Q-2 (PENDING): DIPs above 100% scaling.** The hosted runner is 96 DPI (W1.5), so W3 can't tell whether MAUI's
-  `X`/`Y` are DIPs or pixels on Windows. WW5 states DIPs as the contract; the measurement needs a scaled display (the
-  per-monitor scale set on the runner before launch, if the image allows, or a Dev Box run once a user signs in), and
-  4g-2's `ManualPosition` ships only after it.
+- **Q-2 (decided in 4g-2: DIPs).** The hosted runner is 96 DPI (W1.5), so W3 couldn't tell whether MAUI's `X`/`Y` are
+  DIPs or pixels on Windows. W49 measured it with the display scaled on the runner (the workflow's `display_scale`,
+  125 %, DPI 120): `X = 100` put the `AppWindow` at 125 px and a move to 300 px read back as `X = 240`. MAUI's position
+  and size are DIPs, and `ManualPosition` ships in DIPs (WW5).
 - **Q-3 (decided): Reactor fixes what it causes.** Where Reactor's own write or premise produces the defect, Reactor
   fixes it on Windows (WT2's regions after its bar, WRB1's width for its template, WSB1's finish premise, WE4's and
   WSel2's lost input, WCar2's reported reset, WPB1's color); MAUI's own defects that Reactor doesn't cause are to be filed upstream (pending approval) and documented (§9.4), never
@@ -1377,6 +1474,12 @@ must), `47879202082` (W25), `47881169150` (W23 with its native readback; the fal
 - A text box loaded in the same turn refuses programmatic focus on Windows.
 - An app launched in a right-to-left language isn't mirrored on Windows: the managed `EffectiveFlowDirection` is right
   to left, the window chrome mirrors, the XAML content doesn't (W46).
+- 4g-2: MAUI 11.0.0's Windows `HandleDragStarting` never writes the drag's text, link or bitmap into WinUI's package
+  (its `sender is IViewHandler` check can't hold for a `UIElement`); MAUI's Windows pan reports no position or velocity
+  (W48); MAUI's Windows gesture manager checks `IsEnabled` only for a tap, so a disabled `Label` (or a view under a
+  disabled layout) still raises pointer, pan, pinch and drag events; MAUI disposes a view's gesture manager when its
+  window goes, so a drag source removed mid-drag never gets `DropCompleted`; `InputTransparent` misses the
+  `WrapperView` on MAUI 11.0.0 (fixed upstream in 11.0.10).
 
 ## 10. Out of scope
 

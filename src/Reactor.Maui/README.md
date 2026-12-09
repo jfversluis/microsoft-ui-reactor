@@ -1315,21 +1315,28 @@ runs the device suite on it in gate mode (`.github/workflows/maui-windows.yml`).
 - **Dialogs**: WinUI shows one `ContentDialog` per window. Reactor's dialogs wait while any
   `ContentDialog` is open in the window (yours included) and show once it closes.
 - **The menu bar** shows only on a page inside a `NavigationStack` (or Shell): MAUI's Windows menu bar lives in the
-  navigation toolbar, so a bare `Page(...).MenuBar(...)` shows nothing. A covered page's or an inactive window's menu
+  navigation toolbar, so a bare `Page(...).MenuBar(...)` shows nothing, and neither does a Flyout's or a Tabs' page
+  unless it is in a `NavigationStack` (Reactor says so once in the log). A covered page's or an inactive window's menu
   items and accelerators don't run.
-- **Context menus and the keyboard order** (`.WithContextFlyout`, `.TabIndex`, `.IsTabStop`) have no effect on Windows
-  yet (4g-2); tooltips work.
+- **Context menus** (`.WithContextFlyout`) are WinUI's own: Reactor's `MenuFlyout` on the view's `ContextFlyout`,
+  opened by a right click (and WinUI's other context requests), built from the records each time it opens. Removing
+  it brings back what the view had before (a text block's copy menu, or a flyout of your own); a flyout someone else
+  set meanwhile is left alone.
+- **The keyboard order** (`.TabIndex`, `.IsTabStop`) is written to WinUI's `TabIndex` and `IsTabStop` on each view's
+  focus target (an entry's text box), and Tab follows WinUI's order; removing a declaration restores the previous
+  values. Tooltips work.
+- **Pointer, pan, pinch and drag and drop** work with a mouse and touch. MAUI's Windows pan reports only a
+  translation: Reactor reads the position and the velocity from the pointer. Reactor refuses input to a view MAUI reads
+  disabled (WinUI's text blocks and panels have no enabled state). With MAUI 11.0.0, `InputTransparent` on a view with
+  a background doesn't let a click through to the view beneath (fixed in MAUI 11.0.10), as in plain MAUI.
 - **Carousels** fall back to MAUI's `Position` (see Carousels).
 - **Right to left**: a translation and a rotation follow the flow direction under RTL on Windows (+30 moves left, a
   rotation turns counter-clockwise), as plain MAUI's do there; on the other platforms they are physical.
 - **Swipe views**: MAUI's Windows swipe view maps no `SwipeItemView`, so an item with `Content` shows as its text and
   icon there (said once in the log); WinUI decides the reveal distance (`Threshold` has no effect), and opening one from
   code through a ref (`Open`) does nothing.
-- **Pointer, pan, pinch and drag and drop** haven't been verified with real input on Windows yet (4g-2), and
-  `PanGesture.Velocity` is 0 there until then.
-- **The title bar, window properties and a second window** come in 4g-2 (spec 908 §5). WinUI's title-bar properties
-  that MAUI's `TitleBar` lacks (the back button, the pane toggle, the height option, drag-region refresh, the theme)
-  won't be on it (spec 908 WT6).
+- **The title bar, window properties and a second window**: see Window properties, more windows and the title bar.
+  The title bar's back button reaches `UseSystemBackButton` (see The back key).
 
 ## Hot reload
 
