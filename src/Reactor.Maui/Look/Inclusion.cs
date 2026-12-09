@@ -631,7 +631,8 @@ internal sealed class PlatformInclusionPort : IInclusionPort
 
     public void Moved(IView view)
     {
-        if (((view.Handler as IViewHandler)?.ContainerView ?? view.Handler?.PlatformView) is Microsoft.UI.Xaml.UIElement outer) s_hide.Reconcile(outer);
+        // MUTANT (#30 MF2 device check): the Windows port ignores moves.
+        _ = view;
     }
 
     private static readonly ConditionalWeakTable<Microsoft.UI.Xaml.FrameworkElement, object> s_isolated = new();
