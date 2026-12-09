@@ -680,10 +680,28 @@ public static partial class Fixtures
             await c.Drain();
             await c.Settle(400);
             // A real finger is sampled every frame: Android's tracker treats a 40 ms gap as a stop.
+            if (windows)
+            {
+                // DIAG: the 8 x 75 ms drag ten times, each with its own trace, to catch the intermittent 0.
+                for (var round = 1; round <= 10; round++)
+                {
+                    PointerVelocity.Trace = [];
+                    await Drag(150, 0, 8, 75);
+                    var vs = updates.Where(u => u.G.Phase == GesturePhase.Changed).Select(u => u.G.Velocity).ToList();
+                    log.Add($"DIAG round {round}: [{string.Join(" ", vs.Select(IxP))}]" + (vs.Any(v => v.X < 0.05) ? $" TRACE [{string.Join(" | ", PointerVelocity.Trace)}]" : ""));
+                    c.Render(Tree(0, PanAxis.Both));
+                    await c.Drain();
+                    await c.Settle(300);
+                }
+                PointerVelocity.Trace = [];
+            }
             if (android) await Drag(150, 0, 37, 16);
             else await Drag(150, 0, 8, 75);
             var velocities = updates.Where(u => u.G.Phase == GesturePhase.Changed).Select(u => u.G.Velocity).ToList();
             log.Add($"velocities (DIP/ms): {string.Join(" ", velocities.Select(IxP))}");
+            if (PointerVelocity.Trace is { } trace && velocities.Any(v => v.X < 0.05))
+                log.Add($"the pan's samples (a velocity below 0.05): [{string.Join(" | ", trace)}]");
+            PointerVelocity.Trace = null;
             Check(velocities.Count > 2, "the pan reported changes");
             Check(velocities.All(v => v.X is >= 0.05 and <= 1.0 && Math.Abs(v.Y) < 0.05),
                 "every Changed velocity is in DIP per millisecond: X within [0.05, 1.0], |Y| below 0.05 (points per second would be 1000× out)");

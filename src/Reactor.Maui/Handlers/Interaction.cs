@@ -881,6 +881,7 @@ internal static class Interaction
             var ms = (port.Now - state.PressTime).TotalMilliseconds;
             session.Velocity = ms > 0 ? new Point(t.X / ms, t.Y / ms) : default;
         }
+        PointerVelocity.Trace?.Add($"emit {kind} {t.X:0.#} v {session.Velocity.X:0.###} moved {session.PointerMoved}");
         Deliver(view, state, update, flushed: false);
     }
 

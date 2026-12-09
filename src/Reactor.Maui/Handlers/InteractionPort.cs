@@ -917,6 +917,7 @@ internal class InteractionPort
             var tracker = Velocities.GetValue(view, static _ => new PointerVelocity());
             if (down) tracker.Clear();
             tracker.Add(time, at);
+            PointerVelocity.Trace?.Add($"{(down ? "down" : "pointer")} {time:0.0} {at.X:0.#} -> {tracker.Velocity.X:0.###}");
             return tracker.Velocity;
         }
 
@@ -933,6 +934,7 @@ internal class InteractionPort
             {
                 var inWindow = e.GetCurrentPoint(null);
                 tracker.Add(inWindow.Timestamp / 1000.0, new Point(inWindow.Position.X, inWindow.Position.Y));
+                PointerVelocity.Trace?.Add($"window {inWindow.Timestamp / 1000.0:0.0} {inWindow.Position.X:0.#} -> {tracker.Velocity.X:0.###}");
                 var inView = e.GetCurrentPoint(native).Position;
                 moved(new Point(inView.X, inView.Y), tracker.Velocity);
             });
@@ -1431,6 +1433,9 @@ internal sealed class PointerVelocity
     internal const double Window = 100;
 
     private readonly List<(double Time, Point At)> _samples = [];
+
+    /// <summary>Test seam (device): each sample the Windows pan's paths fed and the velocity after it.</summary>
+    [ThreadStatic] internal static List<string>? Trace;
 
     public void Clear() => _samples.Clear();
 
