@@ -85,6 +85,10 @@ on:
         type: boolean
         required: false
         default: false
+      display_scale:
+        description: "Diagnostic (spec 908 Q-2): set the display to this scale in percent (e.g. 150) before the app starts"
+        required: false
+        default: ''
       gate:
         description: "Gate mode: exit codes, done marker and TAP cardinality must agree, animations and an input desktop must be effective, and every skip must be in windows-skips.tsv with an accepted class"
         type: boolean
@@ -393,6 +397,11 @@ jobs:
         # the app checks again in its own session.
         shell: pwsh
         run: tests/Reactor.Maui.DeviceTests/AnimationEffects.ps1 -Require:($env:GATE -eq 'true')
+
+      - name: Display scale (Q-2, diagnostic)
+        if: github.event_name == 'workflow_dispatch' && inputs.display_scale != ''
+        shell: pwsh
+        run: tests/Reactor.Maui.DeviceTests/DisplayScale.ps1 -Percent ([int]'${{ inputs.display_scale }}')
 
       - name: Run device tests
         shell: pwsh
