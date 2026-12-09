@@ -182,7 +182,7 @@ public static partial class Fixtures
 
     private static async Task WinTargetRemovedMidDrag(FixtureContext c)
     {
-        async Task<string> Run(bool remove)
+        async Task<string> Run(bool remove, bool synchronously = false)
         {
             var events = new List<string>();
             var native = new List<string>();
@@ -200,13 +200,16 @@ public static partial class Fixtures
                 events.Add("gone over");
                 if (!remove || removed) return;
                 removed = true;
-                c.Window.Dispatcher.Dispatch(() =>
+                void Remove()
                 {
                     var at = stack.IndexOf(gone);
                     stack.RemoveAt(at);
                     stack.Insert(at, Box("(removed)", MColors.Transparent, 80));
                     events.Add("gone removed");
-                });
+                }
+                // Inside the target's own drag event (as a Reactor callback's synchronous render does), or posted after it.
+                if (synchronously) Remove();
+                else c.Window.Dispatcher.Dispatch(Remove);
             };
             gone.GestureRecognizers.Add(goneDrop);
             var final = Box("final", MColors.LightGreen, 80);
@@ -230,7 +233,9 @@ public static partial class Fixtures
         var control = await Run(remove: false);
         WNote("W50.1", $"plain MAUI, no target removed (positive control): {control}");
         var removedRun = await Run(remove: true);
-        WNote("W50.2", $"plain MAUI, the target under the drag removed mid-session, then a drop on the next: {removedRun}");
+        WNote("W50.2", $"plain MAUI, the target under the drag removed mid-session (posted), then a drop on the next: {removedRun}");
+        var inside = await Run(remove: true, synchronously: true);
+        WNote("W50.3", $"plain MAUI, the target removed inside its own DragOver, then a drop on the next: {inside}");
         Check(control.Contains("final drop", StringComparison.Ordinal), "without the removal the final target takes the drop (positive control)");
     }
 #endif

@@ -184,7 +184,9 @@ internal static class DesktopBench
             root.Render(Tree());
             await Task.Delay(1500);
             TabOrder.Flush();
+#if REACTOR_HAS_4G2
             NativeTabOrder.Writes = 0;
+#endif
             var writes = new List<int>();
             var recompute = new List<double>();
             var decision = new List<double>();
@@ -229,8 +231,10 @@ internal static class DesktopBench
             emit(Line("order", "reverse200", new
             {
                 owned,
+#if REACTOR_HAS_4G2
                 // Spec 908 WK1: Windows writes the order on each endpoint (no page order); its writes per reversal.
                 nativeWrites = NativeTabOrder.Writes,
+#endif
                 hosted = page?.Handler is ReactorPageHandler,
                 candidates = page is not null ? TabOrder.OrderOf(page)?.Candidates.Count ?? 0 : 0,
                 writes = Median(writes.Select(w => (double)w)), bound = 200, passWrites = writes.All(w => w <= 200),
@@ -242,6 +246,7 @@ internal static class DesktopBench
             await Task.Delay(500);
             root.Unmount();
         }
+#if REACTOR_HAS_4G2
         // ── Spec 908 PF6 (4g-2): the title bar's portal, and a second window ─
         {
             // The title bar's portal in the window: an equal render writes nothing native (gated exactly: 0); a changed
@@ -308,9 +313,11 @@ internal static class DesktopBench
             }
             emit(Line("window", "open", new { openToFirstRenderMs = Median(openMs), samples = openMs.Count }));
         }
+#endif
         emit("REACTOR_BENCH_DONE");
     }
 
+#if REACTOR_HAS_4G2
     private sealed class FirstRender(Action rendered) : Component
     {
         public override Element Render()
@@ -319,6 +326,7 @@ internal static class DesktopBench
             return Label("second window");
         }
     }
+#endif
 
     private static string Line(string leg, string key, object summary) =>
         $"REACTOR_BENCH_RESULT {JsonSerializer.Serialize(new Dictionary<string, object> { ["leg"] = leg, ["key"] = key, ["summary"] = summary })}";
