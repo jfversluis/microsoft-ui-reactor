@@ -39,7 +39,9 @@ jobs:
   build-and-test:
     name: Build and test (macOS)
     runs-on: xcode-27
-    timeout-minutes: 60
+    # Raised from 60: the Release build plus headless suites now take 39-60+ minutes on the hosted runner (4f-2's runs hit
+    # 60 in the Release build after headless passed). Splitting the job is a phase-9 item, like the device-suite sharding.
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
