@@ -1126,12 +1126,20 @@ The review's product findings changed these rules' as-built behaviour; each has 
   attaches its native `RegionsChanged` handler only while the record listens: install/remove cycles left one of each.
 - **WI3 drop (M2).** A target disabled after its last accepted drag-over refuses the drop (no callback, no commit), and
   the post-enter re-check counts a target disabled by its own enter.
-- **WI3 pan (M5, M6).** `PointerVelocity` is owned by the press's pointer (another touch's or the mouse's samples are
-  refused, by `TrackPointer` and by the window-wide follow), and a pointer that rested longer than its 100 ms window
-  has velocity 0, so a pan held still and then released ends at rest; the follow also sees the release outside the view.
+- **WI3 pan (M5, M6).** `PointerVelocity` is owned by the press's pointer from its press to its release (verification
+  round 1: another pointer's press, moves and release are refused meanwhile, by `TrackPointer` and by the window-wide
+  follow, instead of a second press taking the pan over; the owner's release, on either path, ends the ownership), and
+  a pointer that rested longer than its 100 ms window has velocity 0, so a pan held still and then released ends at
+  rest; the follow also sees the release outside the view. A move without movement reports nothing through the follow
+  and leaves the last move's velocity on `TrackPointer` (verification T5: one arriving more than 100 ms into a stall
+  read 0 once M5 made a rest count).
 - **WK1 (M7).** KA4 on Windows: a layout, a content host or a scroll view (a `ScrollViewer` is a WinUI `Control`) is
   never an endpoint; a search bar's endpoint is its `AutoSuggestBox`'s text box, re-resolved at the native's `Loaded`
   (the template's part appears then). The container rule is shared by the three ports (`FocusEndpoints.IsContainer`).
+  Verification M7, measured (run `48645207622`): the `AutoSuggestBox`'s `TabFocusNavigation` is `Local`, so the inner
+  text box's `TabIndex` orders only inside it and Tab went `s3 → s1 → search` against the declared `s3 → search → s1`.
+  The port names a `TabIndex` scope around the endpoint (`TabIndexScope`: the `AutoSuggestBox`), which takes the
+  declared `TabIndex` too, by WCX2's rule; `TabOrder_Windows` asserts the traversal.
 - **WT (M8).** `.Icon(string)` reads its string as `Image(string)` (an `http`/`https` URI or a file); `.Icon(null)`
   binds to the `ImageSource?` overload.
 - **M10, evaluated and not adopted in 4g-2** (recorded beside W48 too). Reading WinUI's `ManipulationDelta`
@@ -1145,9 +1153,13 @@ The review's product findings changed these rules' as-built behaviour; each has 
 - **T5: the residual's cause.** Gate runs `48413934207`, `48413954360` and `48415636501` failed `Interaction_Pan_Values
   [direct]` with the new trace: one 75 ms `SendInput` step 434, 484 and 525 ms late; the speeds over those steps
   (0.044, 0.039 and 0.034 DIP/ms) are below the band `[0.05, 1.0]`, and the one update below the band in each run
-  came right after the stall. The fixture now holds an update below the band to a stall's own displacement over its
-  time, from the window's samples (within 25 %), at most one such update per stall; without a stall the band stands
-  as before. Recorded as a CI input-timing artefact, not a product defect: the velocity is correct.
+  came right after the stall. Recorded as a CI input-timing artefact, not a product defect: the velocity is correct.
+  The oracle, as revised by verification round 1: the fixture traces the window's presses, moves and releases; a stall
+  is a step between two **moving** samples of the pan's **own** pointer (press to release) longer than 225 ms, with
+  a speed above 0; each update below the band is matched **one-to-one** to a stall, **arriving at its late step** (the
+  window had recorded the move before it or the late move itself), with its X velocity within **±25 %** of the stall's
+  speed. Without a stall the band stands as before. A deliberate stall (step 6 of 8 sent 450 ms late) is the oracle's
+  positive control on every run; the mutant "velocity 0 after a pause" fails it (`mut/4g2-i`).
 
 ## 6. Follow-ups carried into 4g-1
 

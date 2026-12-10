@@ -104,17 +104,24 @@ different fixture, run filtered on `windows-latest`): **every targeted fixture f
 | b (`48265519156`) | a direct handler change before its native → `ContextMenu_Windows [direct]`; a written `Scale` taken back out → `Interaction_Pinch_Dynamic` (crash `0xC000027B`); text written into WinUI's package → `Interaction_DragDrop_Reactor` ×2; back not routed through pages → all six `SystemBack_*`. **Survived:** "unmount on `Deactivated`" → `Windows_Second_ReactorWindow` passed (finding 18) |
 | c (`48270937782`) | a proven rect in the view's own coordinates → `TitleBar_Portal_Windows` (0,0 against 570,0); unmount on `Deactivated` → `Windows_Second_ReactorWindow` (cleanup before close) |
 
-**What ran where (review T4).** Spec 908 §7.1 lists more device mutants than these three batches ran. Not run on a
-device yet: WW2 (write the default instead of clearing), WM4, WMB2, WMB4, WK1, WK2, WCX1, WT5, and WT2's restore over an
-unknown write, containment, baseline per bar and a retired owner writing. WT2's four are killed headless only
-(`WindowFeatureTests`, the WT2 rows above). Headless, after the review: WM3's "unmount twice" at `Destroying`
-**survives as an equivalent mutant** (`ReactorRoot.Unmount` returns at once when it has no tree, so a second call runs
-no cleanup; "unmount on `Deactivated`" is the WM3 mutant that discriminates, killed on the device in batch c); WM4's
-"a destroyed window's title-bar record kept" is **killed** (`WT2_TheWindowsDestroying_DropsTheRecord_AndItsRepair`);
-WMB4: dropping either retirement guard alone survives (a retired build's tokens leave the live table *and* the build
-is marked retired, each enough), dropping both is **killed** by six `MenuBarTests`. The device mutants above are
-owed (the journal's resume steps), and until they run this report claims device mutation only for the rows in the
-batch table.
+**T4: the remaining §7.1 device mutants** (after the PR review, on the final code `0e8cf118`; throwaway branches
+`mut/4g2-d` … `mut/4g2-i`, each run filtered to its target fixtures on `windows-latest`):
+
+| Branch (run) | Mutant → the fixture that failed, and why |
+|---|---|
+| d (`48648542160`) | WW2 write the default instead of clearing → `Window_Spec_Windows` ("the undeclared minimum is cleared, not written as a default"); WM4 key by index (`InKeyWindow` takes `Application.Windows[0]`) → `Windows_Second_ReactorWindow` ("the second window's command, once": got nothing); WMB2 the Apple-only `Disabled` → `MenuBar_Windows` ×2 ("the disabled record's WinUI item is disabled"); WK1 the pre-KA4 endpoint (any `Control`) → `TabOrder_Windows` ×2 (the search bar's inner text box never gets its `TabIndex`); WCX1 items built once → `ContextMenu_Windows` ×2 ("the next opening reads the new records": got `Copy 1`); WT2 restore over an unknown write → `TitleBar_Regions_Windows` (the foreign rect lost at the whole removal) |
+| e (`48648562261`) | WMB4 a retired build's token live → `MenuBar_Windows` ×2 ("the retired build's item runs nothing": got `copy 1`); WK2 write `0`/`true` instead of restoring → `TabOrder_Windows` ×2 ("no prior: WinUI's default comes back"); WT5 Reactor subtracting its live bar's rects → `TitleBar_Portal_Windows` ("MAUI's passthrough set holds the trailing button's rect") |
+| f (`48648580180`) | WK2 touch `IsEnabled` → `TabOrder_Windows` ×2 ("IsEnabled's local value (MAUI's) untouched"); WT2 containment attribution (a rect inside the bar's band taken for MAUI's) → `TitleBar_Regions_Windows` ("the foreign rect survives Reactor's subtraction") |
+| g (`48648598174`) | WT2 the baseline captured per bar → **survived** (`TitleBar_Regions_Windows` passed). Not discriminable on a device: MAUI's own install of each bar writes the window's set (W18.2), so the set is never `Restorable` when a bar is removed and no baseline, per bar or per window, is ever written there. Killed headless (`WT2_AThenBThenNone_…`, `WT2_BInheritsTheOriginalBaseline_…`), where a set can stay Reactor's own |
+| h (`48648615832`) | WT2 a retired owner's cleanup writing → `TitleBar_Regions_Windows` ("A's delayed cleanup writes no region": got 1 write) |
+| i (`48648634409`) | verification T5's oracle: velocity 0 after a pause past the window (`MoveVelocity`) → `Interaction_Pan_Values` ×2 (the deliberate stall's update "0 at move 6 → no stall") |
+
+Headless, after the review: WM3's "unmount twice" at `Destroying` **survives as an equivalent mutant**
+(`ReactorRoot.Unmount` returns at once when it has no tree, so a second call runs no cleanup; "unmount on `Deactivated`"
+is the WM3 mutant that discriminates, killed on the device in batch c); WM4's "a destroyed window's title-bar record
+kept" is **killed** (`WT2_TheWindowsDestroying_DropsTheRecord_AndItsRepair`); WMB4: dropping either retirement guard
+alone survives (a retired build's tokens leave the live table *and* the build is marked retired, each enough),
+dropping both is **killed** by six `MenuBarTests` and on the device (branch e).
 
 ## Windows gate
 
@@ -331,6 +338,18 @@ per fix, applied to the product line, the oracle class rebuilt and run).
 | L14 spec 908's status line and premise 7 | updated; premise 7's manual rows are a checklist | — |
 | also: `Window_Spec_Windows` assumed scale 1 | expected pixels are DIPs × the window's scale | device `Window_Spec_Windows` |
 | also: `PageTests.ABackGesture_IsReportedAndAccepted` failed once in the Windows CI build job (`48413934207`), first seen | it read MAUI's stack before its unawaited `PopAsync` finished: the wait covers both; the assertions are unchanged (a pop that never happens still fails them) | headless |
+
+## Verification round 1 (both families, on `1b7019c0`)
+
+M1–M5, M7–M9 and T1–T3 confirmed fixed and the M10 rejection accepted. The remaining items, fixed at `4efc9b74` and
+`0e8cf118`:
+
+| Finding | Fix | Test (mutant → result) |
+|---|---|---|
+| M6 partial: every press cleared the tracker and replaced its owner, so a second contact's press took the pan over | `PointerVelocity.Press` refuses another pointer's press while the owner is down; the owner's `Release` (the release path of `TrackPointer`, now told it is a release, and the follow's `PointerReleased`) ends the ownership; the Windows fallback without a position returns 0, as Android's | `PointerVelocity_ThePressesPointerOwnsTheTracker_UntilItsRelease_AndAnotherPointersPressAndMovesAreRefused` (A press → pan → B press → both move: A stays, B refused; after A's release a new press takes it). Mutants: B's press accepted → KILLED; the release keeps the owner → KILLED; B's release accepted → KILLED. A separate `_down` flag turned out redundant with the owner (its mutant survived) and was removed |
+| T5 oracle not sound: a non-relative tolerance below 0.04, a stall speed of 0 accepting velocity 0, stalls reusable, no timing, stalls from still samples and other pointers | the fixture traces presses, moves and releases (`PointerTrace`); stalls come only from moving samples of the pan's own pointer between its press and release, with speed > 0; each update below the band is matched one-to-one to a stall, arriving at its late step, within ±25 % of its speed; a deliberate stall (step 6 sent 450 ms late) is the positive control on every run | device: the deliberate stall matched on both registries (run `48645207622`: `0.034 at move 6 → stall 6 (526 ms, 0.034)`); the mutant "velocity 0 after a pause" fails it on both (`mut/4g2-i`, `48648634409`: "0 at move 6 → no stall"); the gate at the final code below |
+| T5 also: a move without movement more than 100 ms into a stall reported velocity 0 through the follow (since M5) | the follow reports nothing for a still sample; `TrackPointer` leaves the last move's velocity (`MoveVelocity`) for one | `PointerVelocity_AMoveWithoutMovement_LeavesTheMovesVelocity_EvenPastTheWindow` (a still sample reported as a move → KILLED) |
+| M7 low: WK.5 checked where the value lands, not the traversal | `TabOrder_Windows` declares s3 (1), search (2), s1 (3) against reading order and asserts Tab's traversal. Measured (`48645207622`): `s3 → s1 → search`, because the `AutoSuggestBox`'s `TabFocusNavigation` is `Local`. Fix: the port's `TabIndexScope` (the `AutoSuggestBox`) takes the declared `TabIndex` too, restored by WCX2's rule | `WK1_ATabIndexScopeAroundTheEndpoint_TakesTheTabIndexToo_AndIsRestoredByTheSameRule` (no scope write → KILLED; a scope that goes away keeps Reactor's value → KILLED); device `TabOrder_Windows` (the traversal, gate runs below) |
 
 ## PENDING-MANUAL
 

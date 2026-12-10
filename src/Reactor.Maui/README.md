@@ -1334,12 +1334,14 @@ runs the device suite on it in gate mode (`.github/workflows/maui-windows.yml`).
   it brings back what the view had before (a text block's copy menu, or a flyout of your own); a flyout someone else
   set meanwhile is left alone.
 - **The keyboard order** (`.TabIndex`, `.IsTabStop`) is written to WinUI's `TabIndex` and `IsTabStop` on each view's
-  focus target (an entry's text box, a search bar's inner text box; never a layout, a content host or a scroll view),
+  focus target (an entry's text box, a search bar's inner text box and its `AutoSuggestBox`, whose own `TabIndex`
+  places it among its siblings; never a layout, a content host or a scroll view),
   and Tab follows WinUI's order; removing a declaration restores the previous values. Tooltips work.
 - **Pointer, pan, pinch and drag and drop** work with the mouse and touch input CI injects (`SendInput`,
   `InputInjector`). A real touch screen's pinch, dragging by the title bar's drag region and dragging the window frame
   are PENDING-MANUAL. MAUI's Windows pan reports only a translation: Reactor reads the position and the velocity from
-  the pan's own pointer (another touch or the mouse doesn't move it), and a pointer held still longer than 100 ms
+  the pan's own pointer from its press to its release (another touch or the mouse doesn't move it or take it over),
+  and a pointer held still longer than 100 ms
   before its release ends at velocity 0 (the velocity is the pointer's own over its last 100 ms, or over a pause, the
   move over the pause). Reactor refuses input to a view MAUI reads
   disabled (WinUI's text blocks and panels have no enabled state). With MAUI 11.0.0, `InputTransparent` on a view with
