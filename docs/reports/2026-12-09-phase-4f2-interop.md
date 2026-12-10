@@ -59,22 +59,31 @@ No WinUI or core path changed, so there is nothing to attribute there.
   verified on both sides): 3 runs each on Android and the iPhone, mount 0.885–1.012×, update-all 0.728–1.088×, bound
   1.25×: **6/6 pass**; `.Behavior` allocates less (Android mount 3.14 against 3.18 MB). Positive control (the candidate's
   update writing nothing): every sample failed the read-back and the run failed; it first threw serializing NaN medians,
-  fixed in the harness (`df8fc0c7`); its rerun is owed with the final chain.
+  fixed in the harness (`df8fc0c7`); the rerun at `39bd07c6` reports `samples 0`, `pass: false`, 44 verify failures.
 - **Paired renderers gate** (Android, against #30's `2cee7b18d`): the full run (9 quadruplets) passes every candidate
   metric with the injection adequate; the baseline control missed UpdateOne/controls layout and render once; the rule-1
   rerun (focused UpdateOne, 15 quadruplets) passed those, every candidate metric again, and missed only
   UpdateOne/direct/layout (which passed in the first run). No metric missed twice: **pass**.
 
-## Gate evidence (so far; the final head is owed)
+## Gate evidence (final, code at `39bd07c6`)
 
 | Check | Result |
 |---|---|
-| Release build `Reactor.Maui.slnx` | 0 warnings, 0 errors (at `5fc7604f` and `ef5750e3`) |
-| Headless | 2495/2495 and 92/92 (Release, at `ef5750e3`, #30's `be6df88d` merged) |
-| Windows gate | before the review: 341/79/0 (`1..420`) + interop leg 2/1/0 (`48246307765`, `48277777536`, `48277765040`); at `ef5750e3`: **343/79/0 + interop leg 2 passed, 4 skipped** (StatusBar and the three Alerts, inventoried; the console mangles `§`, the inventory's ASCII prefix matched) (`48413898406`) |
-| Apple CI | `48277777492` at `4c85f830`: Mac 360/60/0 + interop 10/1/0, iOS 350/70/0; `48413913538` at `ef5750e3`: Mac 362/60/0 + interop 10/1/0, iOS 352/70/0 (attempt 2; attempt 1's `Transition_EnterExit [direct]` is the iOS CI flake 4g-2 records too) |
-| Local devices at `df8fc0c7` (signal, not gate evidence: #30 then moved to MF1/MF2) | Android 376/44/0 + interop 9/1/0; iPhone 372/48/0 + interop 10/0/0. The iPad, Mac and shipping gate were stopped by the orchestrator to give #30 the lock |
-| Shipping gate (T3) | owed at the final head |
+| Release build `Reactor.Maui.slnx` | 0 warnings, 0 errors |
+| Headless (Release) | `Reactor.Maui.Tests` 2499/2499, `Reactor.Maui.Engine.Tests` 92/92 |
+| Android emulator-5560 | **378 / 44 / 0**; interop leg 9 / 1 / 0 (Maps: no key, Q5) |
+| iPhone FBB64EA5 | **374 / 48 / 0**; interop leg 10 / 0 / 0 |
+| iPad 222A93E8 | **386 / 36 / 0**; interop leg 10 / 0 / 0 |
+| Mac Catalyst (local) | interop leg 10 / 1 / 0. The full suite is not run locally (the orchestrator's decision): it hangs on MAUI's TemplatedCell2 defect, which predates 4f-2 (#33). Apple CI's Mac job is the evidence |
+| Windows gate (`48643884628`, gate mode) | **343 / 79 / 0** (`1..422`); interop leg 2 passed, 4 skipped (inventoried), 0 failed |
+| Apple CI (`48643884851`) | Mac Catalyst **362 / 60 / 0** + interop 10 / 1 / 0 (no time-out): the Mac evidence. iOS 351 / 70 / 1 in both attempts: `CollectionView_RefsInItemComponents_FollowTheirCells [controls]`, the known CI-simulator premise flake ("recycled cells 0"), not counted (the iPhone and iPad local suites are the iOS evidence). `Build and test (macOS)` hit its 60-minute limit in both attempts during the Release build, after the headless steps passed (2499, 92): environmental, not counted (the local Release build is). Earlier run `48413913538` at `ef5750e3`: all green |
+| Shipping gate (14 legs, `REACTOR_SHIP_PUBLISH=1`) | **14/14 pass, 0 IL warnings** in every leg (NativeAOT iPhone and Mac, trimmed Android); the 4f-2 checks pass in every leg (T3) |
+| `Animation_CellsReuse` ×5 (Mac) | 10/10 on this branch, 10/10 on #30's `d286bbbc` |
+| Behaviors benchmark | 6/6 pass; positive control: every sample rejected, `pass: false`, run failed (the oracle works) |
+| Paired renderers gate (Android) | passes under rule 1 (no metric missed twice) |
+
+Open: the 4f-1 `hosts/mount` comparison missed once (1.40× against 1.10) in the positive control's run, after six passes;
+its one rule-1 rerun is owed when the lock is free. No 4f-2 code is on that path (`ReactorView` against `ReactorPage`).
 
 ## PR #31's review: finding → fix → test
 
@@ -97,7 +106,7 @@ No WinUI or core path changed, so there is nothing to attribute there.
 | M5-create-only (verification) | A create-only owner keeps the takeover's update writes after a failed takeover's rollback; replaying `create` would break identity | Documented: known limitation L-4 (spec 907 §3.8.6, §4.6.5) | `L4_AFailedTakeOver_RestoresASharedBehaviorsValuesOnlyThroughTheOwnersUpdate` pins both cases |
 | T1 | No test for a page behavior dropped by a render | added | `T1_…` (RT1) |
 | T2 | No test for a factory that throws or returns null, or an update that throws | covered by M2's theory | M2's four cases |
-| T3 | The shipping gate's new checks not run at the head | owed at the final head (resume step) | — |
+| T3 | The shipping gate's new checks not run at the head | run at the final head | 14/14 legs, 0 IL warnings, the 4f-2 checks green in each |
 | L1–L3 | Raw messages as untrusted input; a recycled cell's page keeps script state; Android raises raw messages off the UI thread | README; `EpochReports`' doc | — |
 | L4–L7 | BlazorWebView's instance form; Windows wording; §9 "not reproduced without Reactor"; §6 marked as built | spec 907 | — |
 | L8 | The census row attributed HW-M4 to the wrong test | corrected | — |

@@ -1897,39 +1897,64 @@ the same fixtures (§4.6.4).
 
 #### 4.6.4 Devices, benchmarks, shipping gate
 
-- **Headless (Release):** `Reactor.Maui.Tests` 2481/2481, `Reactor.Maui.Engine.Tests` 92/92. **Release build**
-  (`Reactor.Maui.slnx`, split restore and build): 0 warnings, 0 errors. No change to `src/Reactor.Core` or `src/Reactor`.
-- **Windows gate** (`maui-windows.yml`, gate mode): the default suite **341 passed, 79 skipped (all inventoried), 0
-  failed** (`1..420`: 4f-1 + 4g-1's 415 and 4f-2's five) and the new interop leg **2 passed, 1 skipped
-  (`Behaviors_Toolkit_StatusBar`, inventoried `not-applicable`), 0 failed**, in dispatch `48246307765` (`5fc7604f`), pull
-  request `48277777536` and push `48277765040` (`4c85f830`). The build job's Release build and headless suites passed in
-  each.
-- **Apple CI** (`maui.yml`): at `4c85f830`, after #30's limit change (4200 s), **green**: Mac Catalyst 360/60/0 and its
-  interop leg 10/1/0 (4f-1's libraries and 4f-2's toolkit fixtures; `Behaviors_Toolkit_StatusBar` skips there), iOS
-  350/70/0 (`48277777492`). At `d8d2c4c3` (`48248912659`): attempt 1 had one Mac failure, `Animation_CellsReuse
-  [controls]` ("a tween survived a retirement or rebind: item 98 0.3"; no 4f-2 code runs in that fixture: it declares no
-  behavior and no HybridWebView, and without a declared behavior the changed engine lines only look up an empty table), which
-  passed in attempts 2 and 3 and in every later run; attempt 2 was stopped by the old 2700 s limit (382 of 420, not
-  counted); attempt 3 green, Mac 360/60/0.
-- **The behaviors leg** (§4.5's budget, `REACTOR_BENCH_MODE=interop` with `ReactorBenchToolkit=true`, 3 runs each, every
-  sample verified on both sides): mount ratio 0.998, 0.885, 0.895 (Android) and 1.012, 1.001, 1.000 (iPhone); update-all
-  1.045, 0.832, 1.088 (Android) and 0.728, 0.989, 0.977 (iPhone); bound 1.25: **pass, 6/6**. `.Behavior` allocates less
-  than the hand-written rows (mount 3.14 MB vs 3.18 MB, update-all 692 KB vs 777 KB per 3 renders, Android).
-- **Paired renderers gate** (Android, 9 quadruplets against #30's `2cee7b18d`, the default injection): **every candidate
-  metric passes**, the injection is adequate on every reachable metric; the baseline-vs-baseline control missed once, on
-  UpdateOne/controls (layout, render), so rule 1 gives that leg exactly one rerun. **The rerun** (focused UpdateOne, 15
-  quadruplets, X = 3 µs and 128 B per projection, 4f-1's shape): every candidate metric passes, X adequate on every
-  reachable metric; UpdateOne/controls layout and render pass the control; its one control miss is UpdateOne/direct/layout
-  (noise s 33.7%; X can't reach layout), which passed in the first run. **No metric missed twice: the gate passes under
-  rule 1.**
-- **The behaviors leg's positive control** (the candidate's `update` writing nothing, in a copy of the tree): every sample
-  failed the read-back and the run failed (`run.sh` exit 1), first by throwing while serializing the empty comparison's NaN
-  medians; the harness now reports such a comparison (NaN, `pass: false`) instead (`df8fc0c7`). Its rerun is owed with
-  the final chain.
-- **Owed at the final head** (after merging #30's head with MF1/MF2; the orchestrator moved the lock to #30's r6): the four
-  local device suites with their interop legs, the 14-leg shipping gate (`REACTOR_SHIP_PUBLISH=1`), the positive control's
-  rerun, and 5× `Animation_CellsReuse` on this branch and #30's head. Signal from `df8fc0c7` (not gate evidence): see the
-  4f-2 report.
+**The final gate (code at `39bd07c6`: PR #31's review and verification fixes, #30 merged up to `d286bbbc`).** Every local
+run held `BENCH_EXCLUSIVE`; builds and headless tests ran at background QoS.
+
+- **Headless (Release):** `Reactor.Maui.Tests` **2499/2499**, `Reactor.Maui.Engine.Tests` **92/92**. **Release build**
+  (`Reactor.Maui.slnx`, split restore and build): **0 warnings, 0 errors**. No change to `src/Reactor.Core` or
+  `src/Reactor`.
+- **Local devices** (default suites, plain builds, iOS with the host gestures driver; each followed by its interop leg in a
+  `ReactorInterop=true` build: `XamlHost_Libraries`, `Behaviors_Toolkit`, `Alerts_Toolkit`; on the Mac also
+  `Services_TwoWindows`):
+
+  | Device | Default suite | Interop leg |
+  |---|---|---|
+  | Android emulator-5560 | **378 passed, 44 skipped, 0 failed** | **9 / 1 / 0** (`XamlHost_Libraries_Map`: no Maps key, Q5) |
+  | iPhone FBB64EA5 | **374 / 48 / 0** | **10 / 0 / 0** |
+  | iPad 222A93E8 | **386 / 36 / 0** | **10 / 0 / 0** |
+  | Mac Catalyst | not run locally (below) | **10 / 1 / 0** (`Behaviors_Toolkit_StatusBar`: iOS and Android only) |
+
+  **The local Mac Catalyst full suite was skipped** by the orchestrator's decision: on this Mac it hangs in
+  `Flow_Walk`/`Inclusion_DelegateChain` on MAUI's TemplatedCell2 defect, which predates 4f-2 (#30's `a9fa7e77` hangs too;
+  the merge report's bisect) and whose mitigation is #33. **Apple CI's Mac job is the Mac evidence** (below).
+- **Windows gate** (gate mode, pull request run `48643884628` at `39bd07c6`): default suite **343 passed, 79 skipped (all
+  inventoried), 0 failed**; interop leg **2 passed, 4 skipped** (`Behaviors_Toolkit_StatusBar` and the three
+  `Alerts_Toolkit_*`, inventoried `not-applicable`), 0 failed. Earlier: `48413898406` at `ef5750e3`, the same counts.
+- **Apple CI** (`maui.yml`, `48643884851` at `39bd07c6`): Mac Catalyst **362 / 60 / 0** and its interop leg **10 / 1 / 0**
+  (within the 4200 s limit, no time-out). iOS attempt 1: 351 / 70 / 1, `CollectionView_RefsInItemComponents_FollowTheirCells
+  [controls]` ("at least one cell was recycled for another item", the CI simulator's known flake, recorded on 4e-2, 4g-1
+  and the merge line; no 4f-2 code runs in it); attempt 2 (`--failed`): the same fixture, the same signature ("item trees 87, recycled cells 0, unmounted trees 0": the
+  scroll recycled no cell, so the fixture's premise wasn't met; 14 earlier occurrences in the flake ledger, recorded on
+  sync 1, 4g-1 and the merge line). **iOS CI is not counted as evidence here**; the iPhone and iPad local suites are (the
+  fixture passes in both). **The `Build and test (macOS)` job hit its 60-minute limit in both attempts**, in the Release
+  build of `Reactor.Maui.slnx` after the headless steps (2499 and 92 passed, no warning or error logged before the
+  cut); its earlier passes took 39 and 52 minutes, so the job outgrew its limit as the device job did. Not counted as
+  evidence; the local Release build (0 warnings, 0 errors) is.
+  Earlier: `48413913538` at `ef5750e3`, green (Mac 362/60/0 + 10/1/0, iOS 352/70/0 on attempt 2).
+- **Shipping gate** (14 legs, `REACTOR_SHIP_PUBLISH=1` legs included: NativeAOT on the iPhone and Mac Catalyst, trimmed
+  Android; packages from `39bd07c6`): **all 14 pass, 0 IL warnings in every leg** (pack; headless 14/14; C# iPhone 28/28
+  and NativeAOT 26/26; XAML 14/14 everywhere; C# Android 27/27 and trimmed 25/25; C# Mac 27/27 and NativeAOT 25/25). The
+  consumers' 4f-2 checks pass in every leg: `.Behavior` attaches once and updates in place, unmount detaches it, the
+  `HybridWebView` element mounts MAUI's control with its handler, a raw message reaches the callback (headless). This is
+  T3, and M4's trimming claim: the NativeAOT legs publish with the migration behind `MetadataUpdater.IsSupported` and
+  report 0 IL warnings.
+- **`Animation_CellsReuse`** (Apple CI attempt 1's Mac failure at `d8d2c4c3`), 5 runs on the Mac on this branch and on #30's
+  `d286bbbc`: **10/10 and 10/10** (both variants each run). Not reproduced; with its later CI passes, a load flake.
+- **The behaviors leg** (§4.5's budget): 6/6 runs pass (mount 0.885–1.012×, update-all 0.728–1.088×; Android and iPhone,
+  `d8d2c4c3`'s code; the review fixes since don't touch the behavior update path's cost: M1 moves the reconcile out of the
+  shortcut, which the leg's distinct modifiers never took). **Its positive control** (the candidate's update writing
+  nothing, `39bd07c6`'s harness): **every sample rejected by the read-back** (`samples 0`, `pass: false` on mount and
+  update-all, 44 verify failures, `run.sh` exit 1): the leg's oracle catches a broken update. In that same run the 4f-1
+  `hosts/mount` comparison (`ReactorView` against `ReactorPage`, no 4f-2 code) read 1.40× against its 1.10 bound, a single
+  miss (it passed 6/6 before at 0.70–1.06×); rule 1 gives it one rerun, owed when the lock is free (the run followed the
+  shipping gate on the same emulator).
+- **Paired renderers gate** (Android, against #30's `2cee7b18d`): the full run passes every candidate metric with the
+  injection adequate; the baseline control missed UpdateOne/controls layout and render once. **The rule-1 rerun**
+  (focused UpdateOne, 15 quadruplets, X = 3 µs and 128 B per projection, 4f-1's shape): every candidate metric passes, X
+  adequate on every reachable metric; its one control miss is UpdateOne/direct/layout (noise s 33.7%; X can't reach
+  layout), which passed in the first run. **No metric missed twice: the gate passes under rule 1.** #30's later product
+  changes (MF1/MF2) are its own, measured on #30.
+- **Signal from `df8fc0c7`** (before the review, not gate evidence): Android 376/44/0 + 9/1/0, iPhone 372/48/0 + 10/0/0.
 
 #### 4.6.5 Known limitations
 
