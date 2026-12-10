@@ -37,6 +37,22 @@ public static partial class Fixtures
         Note($"held {contents.Count} item contents in {cells.Count} cells");
         Check(cells.Count >= 5, $"the list realized its cells (positive control): {cells.Count}");
 
+        // While mounted: every cell the list ever realized is still Reactor's (it re-renders and re-flows them), so none
+        // may lose its peer, including cells the platform let go of (a measurement cell, one a layout change discarded).
+        var registered = RegisteredContents(c);
+        var mountedFailures = new List<string>();
+        for (var turn = 0; turn < 10; turn++)
+        {
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+            GC.Collect();
+            foreach (var content in registered)
+                if (WalkUp(content) is { } failure) mountedFailures.Add($"turn {turn}: {failure}");
+            await c.Settle(50);
+        }
+        Note($"while mounted: {registered.Count} registered cells, {registered.Count(v => v.Window is null)} outside the window, {mountedFailures.Count} walks failed");
+        Check(mountedFailures.Count == 0, $"no walk up from a mounted list's cell reaches a cell that can't be marshaled: {mountedFailures.FirstOrDefault()}");
+
         c.Unmount();
         var (dead, failures, turns) = await ReleaseAndWalk(c, contents, cells);
         Note($"after {turns} collections: {dead}/{cells.Count} cell peers collected, {failures.Count} walks failed");
@@ -115,6 +131,11 @@ public static partial class Fixtures
         }
         return ([.. contents.Values], [.. cells.Values]);
     }
+
+    /// <summary>The native views of every cell the list's host registered, on screen or not.</summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static List<UIKit.UIView> RegisteredContents(FixtureContext c) =>
+        [.. c.Find<Microsoft.UI.Reactor.Maui.Handlers.ReactorCollectionView>().Host.Cells.Select(cell => cell.Handler?.PlatformView).OfType<UIKit.UIView>()];
 
     /// <summary>
     /// Collects once per turn until every cell's peer is gone, walking up from each content right after each collection:
