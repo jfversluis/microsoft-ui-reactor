@@ -28,7 +28,8 @@ public static partial class Fixtures
 #if IOS || MACCATALYST
         var items = Enumerable.Range(0, 60).Select(i => $"cell {i}").ToList();
         var list = CollectionView(items, s => s, s => Label(s).TextColor(MColors.Black).Height(40)).Height(400) with { Header = Label("cell header").Height(40) };
-        c.Show(VStack(list).Padding(10), registry);
+        Element Tree(FlowDirection? direction) => direction is { } d ? VStack(list).Padding(10).FlowDirection(d) : VStack(list).Padding(10);
+        c.Show(Tree(null), registry);
         await c.WaitFor(() => c.TryFind<IView>(v => v is ILabel { Text: "cell 0" } && v.Handler is not null) is not null, "cell 0");
         await c.Settle(300);
         c.Find<MauiCollectionView>().ScrollTo(30, position: ScrollToPosition.Start, animate: false);
@@ -38,7 +39,17 @@ public static partial class Fixtures
         Check(cells.Count >= 5, $"the list realized its cells (positive control): {cells.Count}");
 
         // While mounted: every cell the list ever realized is still Reactor's (it re-renders and re-flows them), so none
-        // may lose its peer, including cells the platform let go of (a measurement cell, one a layout change discarded).
+        // may lose its peer, including cells the platform let go of. A live list's direction flip and scrolls (as in
+        // Flow_Walk, where the stall was) make the platform let go of cells while the list keeps their content.
+        var view = c.Find<MauiCollectionView>();
+        foreach (var (direction, row) in new (FlowDirection?, int)[] { (FlowDirection.RightToLeft, 59), (null, 0), (FlowDirection.RightToLeft, 45), (null, 10) })
+        {
+            c.Render(Tree(direction));
+            await c.Drain();
+            await c.Settle(300);
+            view.ScrollTo(row, position: ScrollToPosition.Start, animate: true);
+            await c.Settle(700);
+        }
         var registered = RegisteredContents(c);
         var mountedFailures = new List<string>();
         for (var turn = 0; turn < 10; turn++)
