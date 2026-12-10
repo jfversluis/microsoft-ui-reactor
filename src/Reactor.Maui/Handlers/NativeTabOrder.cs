@@ -109,6 +109,9 @@ internal static class NativeTabOrder
 
     private static void ReleaseValues(Entry entry)
     {
+#if WINDOWS
+        (entry.Endpoint as Microsoft.UI.Xaml.Controls.Control)?.ClearValue(Microsoft.UI.Xaml.Controls.Control.IsEnabledProperty);
+#endif
         entry.Index?.Release();
         entry.Stop?.Release();
         entry.ScopeIndex?.Release();

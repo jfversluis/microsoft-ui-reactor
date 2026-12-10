@@ -280,6 +280,10 @@ internal static class TitleBarRegions
             next.RemoveAt(at);
             removed = true;
         }
+        var band = 0;
+        foreach (var r in rects) band = Math.Max(band, r.Y + r.Height);
+        for (var i = next.Count - 1; i >= 0; i--)
+            if (next[i].Width > 0 && next[i].Y + next[i].Height <= band) { next.RemoveAt(i); removed = true; }
         if (!removed) return false;
         Write(record, source, [.. next]);
         return true;
