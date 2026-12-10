@@ -203,7 +203,7 @@ internal static class TitleBarRegions
     /// <summary>Whole-bar removal of <paramref name="bar"/> from <paramref name="window"/> (WT2.6).</summary>
     public static void Remove(Window window, MauiTitleBar bar)
     {
-        if (!Records.TryGetValue(window, out var record) || !ReferenceEquals(record.Owner, bar))
+        if (!Records.TryGetValue(window, out var record))
         {
             // A retired owner's delayed cleanup: only its own captured handler goes; no region is written.
             if (ReferenceEquals(window.TitleBar, bar)) window.TitleBar = null;
