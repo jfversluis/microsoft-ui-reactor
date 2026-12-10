@@ -674,6 +674,9 @@ public static partial class Fixtures
         static string Local(W.DependencyObject o, W.DependencyProperty p) => o.ReadLocalValue(p) == W.DependencyProperty.UnsetValue ? "unset" : $"{o.GetValue(p)}";
         WNote("WK.5", $"search: inner TextBox TabIndex {inner.TabIndex}; AutoSuggestBox TabIndex local {Local(search, WC.Control.TabIndexProperty)}, IsTabStop {search.IsTabStop}, TabFocusNavigation {search.TabFocusNavigation}; scroll view {scroller.GetType().Name} TabIndex local {Local(scroller, WC.Control.TabIndexProperty)}");
         await c.WaitFor(() => inner.TabIndex == 2, "the search bar's TabIndex on its inner text box (KA4)");
+        // Verification M7, measured (run 48645207622): the AutoSuggestBox's TabFocusNavigation is Local, so its own TabIndex
+        // places the search bar among its siblings; Reactor writes it there too.
+        Equal(2, search.TabIndex, "the search bar's TabIndex on its AutoSuggestBox too (its TabFocusNavigation scopes the inner one)");
         Check(scroller.ReadLocalValue(WC.Control.TabIndexProperty) == W.DependencyProperty.UnsetValue, "a scroll view's ScrollViewer is not an endpoint (KA4)");
         var names = new Dictionary<object, string>(ReferenceEqualityComparer.Instance)
         {

@@ -223,6 +223,13 @@ internal class InteractionPort
     /// <summary>KO3: calls <paramref name="changed"/> when the view's handler (so its endpoint) changes, until disposed.</summary>
     public virtual IDisposable WatchEndpoint(IView view, Action changed) => HandlerEvents.Subscribe(view, changed);
 
+    /// <summary>
+    /// Spec 908 WK1 (verification M7): a native around <paramref name="endpoint"/> whose own <c>TabIndex</c> places it among
+    /// its siblings (WinUI's <c>TabFocusNavigation = Local</c> scopes the endpoint's to inside it: a search bar's
+    /// <c>AutoSuggestBox</c>), or <see langword="null"/>. Reactor writes the declared <c>TabIndex</c> there too.
+    /// </summary>
+    public virtual object? TabIndexScope(IView view, object endpoint) => null;
+
     public virtual int ReadNextFocus(object endpoint) => TabOrder.NoId;
 
     public virtual void WriteNextFocus(object endpoint, int id) { }
@@ -979,6 +986,9 @@ internal class InteractionPort
         public override object? FocusEndpoint(IView view) => WindowsFocus.Endpoint(view);
 
         public override IDisposable WatchEndpoint(IView view, Action changed) => WindowsFocus.Watch(view, changed);
+
+        public override object? TabIndexScope(IView view, object endpoint) =>
+            view.Handler?.PlatformView is Microsoft.UI.Xaml.Controls.AutoSuggestBox box && !ReferenceEquals(box, endpoint) ? box : null;
 
         /// <summary>WMB6: as Apple's, through the system back's walk (Shell, navigation, flyout, tabs, modals).</summary>
         public override bool IsCurrentPage(Page page)

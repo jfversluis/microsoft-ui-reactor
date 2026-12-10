@@ -85,6 +85,10 @@ public sealed class WindowsDesktopTests : IDisposable
             return endpoint;
         }
 
+        public readonly Dictionary<IView, object> Scopes = new(ReferenceEqualityComparer.Instance);
+
+        public override object? TabIndexScope(IView view, object endpoint) => Scopes.TryGetValue(view, out var scope) ? scope : null;
+
         public override IDisposable WatchEndpoint(IView view, Action changed)
         {
             EndpointWatches[view] = changed;
@@ -208,6 +212,34 @@ public sealed class WindowsDesktopTests : IDisposable
         Assert.Same(FakeNativeValues.UnsetMarker, _port.Values.ReadLocal(a, "TabIndex"));
         Assert.Same(FakeNativeValues.UnsetMarker, _port.Values.ReadLocal(c, "TabIndex")); // a removed view's endpoint too
         Assert.DoesNotContain(_port.Values.Writes, w => w.Contains("IsEnabled", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void WK1_ATabIndexScopeAroundTheEndpoint_TakesTheTabIndexToo_AndIsRestoredByTheSameRule()
+    {
+        // Verification M7: WinUI's TabFocusNavigation=Local scopes a search bar's inner text box's TabIndex to its
+        // AutoSuggestBox (TabOrder_Windows, run 48645207622: s3 -> s1 -> search); the scope takes the TabIndex too.
+        var host = new TestHost(MauiHandlers.CreateRegistry());
+        host.Render(Component<OrderApp, OrderProps>(new(null, null, false)));
+        var entryA = host.View<VerticalStackLayout>()[0];
+        var scope = new NamedNative("a's scope");
+        _port.Scopes[entryA] = scope;
+        _port.Values.Write(scope, "TabIndex", 4); // a prior on the scope
+        host.Render(Component<OrderApp, OrderProps>(new(9, null, false)));
+        Assert.Equal(9, _port.Values.ReadLocal(_port.FocusEndpoint(entryA)!, "TabIndex"));
+        Assert.Equal(9, _port.Values.ReadLocal(scope, "TabIndex"));
+        host.Render(Component<OrderApp, OrderProps>(new(2, null, false)));
+        Assert.Equal(2, _port.Values.ReadLocal(scope, "TabIndex"));
+        host.Render(Component<OrderApp, OrderProps>(new(null, null, false)));
+        Assert.Equal(4, _port.Values.ReadLocal(scope, "TabIndex")); // the prior comes back
+
+        // A scope that goes away (the template replaced) is restored at once; the endpoint keeps the declaration.
+        host.Render(Component<OrderApp, OrderProps>(new(6, null, false)));
+        Assert.Equal(6, _port.Values.ReadLocal(scope, "TabIndex"));
+        _port.Scopes.Remove(entryA);
+        _port.EndpointWatches[entryA]();
+        Assert.Equal(4, _port.Values.ReadLocal(scope, "TabIndex"));
+        Assert.Equal(6, _port.Values.ReadLocal(_port.FocusEndpoint(entryA)!, "TabIndex"));
     }
 
     [Fact]

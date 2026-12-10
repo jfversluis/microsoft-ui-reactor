@@ -9,7 +9,9 @@ namespace Microsoft.UI.Reactor.Maui.Handlers;
 /// that takes focus, inside any wrapper; KA4's rule) and needs none of the KA/KO machinery. Each write is an
 /// <see cref="OwnedNativeValue"/> (WK2, WCX2's rule): the prior local value is restored at removal, on the recorded
 /// endpoint, only while Reactor still owns it. A new endpoint (a handler change) gets the declarations and the old one is
-/// restored. Reactor never writes the endpoint's <c>IsEnabled</c> (MAUI's mapper owns it, W24.6).
+/// restored. Reactor never writes the endpoint's <c>IsEnabled</c> (MAUI's mapper owns it, W24.6). Where WinUI scopes the
+/// endpoint's <c>TabIndex</c> to a control around it (<c>TabFocusNavigation = Local</c>: a search bar's
+/// <c>AutoSuggestBox</c>), the <c>TabIndex</c> goes on that scope too, by the same rule (verification M7).
 /// </summary>
 internal static class NativeTabOrder
 {
@@ -21,6 +23,8 @@ internal static class NativeTabOrder
         public object? Endpoint;
         public OwnedNativeValue? Index;
         public OwnedNativeValue? Stop;
+        public object? Scope;
+        public OwnedNativeValue? ScopeIndex;
         public IDisposable? Watch;
     }
 
@@ -74,6 +78,15 @@ internal static class NativeTabOrder
         if (endpoint is null) return;
         entry.Index = Apply(port, endpoint, port.TabIndexProperty!, entry.Index, entry.TabIndex is { } index ? index : null);
         entry.Stop = Apply(port, endpoint, port.IsTabStopProperty!, entry.Stop, entry.IsTabStop is { } stop ? stop : null);
+        var scope = port.TabIndexScope(entry.View, endpoint);
+        if (!ReferenceEquals(scope, entry.Scope))
+        {
+            entry.ScopeIndex?.Release();
+            entry.ScopeIndex = null;
+            entry.Scope = scope;
+        }
+        if (scope is not null)
+            entry.ScopeIndex = Apply(port, scope, port.TabIndexProperty!, entry.ScopeIndex, entry.TabIndex is { } scoped ? scoped : null);
     }
 
     private static OwnedNativeValue? Apply(InteractionPort port, object endpoint, object property, OwnedNativeValue? owned, object? value)
@@ -98,8 +111,11 @@ internal static class NativeTabOrder
     {
         entry.Index?.Release();
         entry.Stop?.Release();
+        entry.ScopeIndex?.Release();
         entry.Index = null;
         entry.Stop = null;
+        entry.ScopeIndex = null;
+        entry.Scope = null;
         entry.Endpoint = null;
     }
 }
