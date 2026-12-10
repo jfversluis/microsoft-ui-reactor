@@ -116,6 +116,7 @@ internal static class TitleBarRegions
             // Written go, and its repair handler with them). A's later cleanup finds it isn't the owner and writes nothing.
             Retire(record);
             ByBar.Remove(previous);
+            if (record.Source is not null) { record.BaselineCaptured = false; CaptureBaseline(record); }
         }
         record.Owner = bar;
         record.Epoch++;
