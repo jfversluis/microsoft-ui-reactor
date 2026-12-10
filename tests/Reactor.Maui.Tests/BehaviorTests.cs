@@ -425,5 +425,44 @@ public sealed class BehaviorTests : IDisposable
         Assert.Empty(page.Behaviors);
         Assert.Equal(1, probe.Detached);
     }
+
+    [Theory]
+    [InlineData("createThrows")]
+    [InlineData("updateThrows")]
+    public void M2_AFailedPageMount_DetachesThePageBehaviorsAttachedBeforeTheFailure(string failure)
+    {
+        var first = new PageProbe();
+        var page = Page("p", Label("x")).Behavior(() => first, key: "first");
+        page = failure == "createThrows"
+            ? page.Behavior<PageProbe>(() => throw new InvalidOperationException("failed"), key: "second")
+            : page.Behavior(() => new PageProbe(), _ => throw new InvalidOperationException("failed"), key: "second");
+        var host = Host().Render(ErrorBoundary(page, e => Label("fallback: " + e.Message)));
+
+        Assert.Equal("fallback: failed", host.View<MauiLabel>().Text);
+        Assert.Equal(1, first.Attached); // the positive control: it was attached before the failure
+        Assert.Equal(1, first.Detached);
+    }
+
+    // ── Known limitation L-4 (spec 907 §3.8.6, §4.6.5) ──────────────────────
+
+    [Theory]
+    [InlineData(true)]   // the owner declares an update: the rollback gives its values back (M5)
+    [InlineData(false)]  // the owner configures the behavior only in create: the takeover's update writes stay (L-4)
+    public void L4_AFailedTakeOver_RestoresASharedBehaviorsValuesOnlyThroughTheOwnersUpdate(bool ownerUpdates)
+    {
+        var shared = new MauiLabel();
+        var probe = new Probe { Tag = "owner" };
+        var owner = ownerUpdates
+            ? XamlHost(shared).Behavior(() => probe, b => b.Tag = "owner", key: "k")
+            : XamlHost(shared).Behavior(() => probe, key: "k");
+        Host().Render(VStack(owner));
+
+        new TestHost(MauiHandlers.CreateRegistry()).Render(VStack(ErrorBoundary(
+            XamlHost(shared).Behavior(() => new Probe(), p => p.Tag = "takeover", key: "k").OnMount(_ => throw new InvalidOperationException("failed")),
+            e => Label("fallback: " + e.Message))));
+
+        Assert.Same(probe, Assert.Single(shared.Behaviors)); // identity kept either way: create is never replayed
+        Assert.Equal(ownerUpdates ? "owner" : "takeover", probe.Tag);
+    }
 }
 

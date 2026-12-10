@@ -1629,6 +1629,12 @@ the iPad's skip, names itself. The gate's iPhone C# legs now run with the keyboa
   `ClearValue` takes it back when the owner had not set the property; a value the owner had set can't be written back.
   Listed for filing (§9).
 - **L-3 (fixed, item 23):** without a boundary, a failed root's own pass-end failures went out before its error.
+- **L-4 (4f-2, PR #31's verification): after a failed cross-root takeover, a shared behavior configured only by its
+  owner's `create` keeps values the takeover's `update` wrote; an owner `update` restores them.** The rollback keeps the
+  behavior's identity (the same instance, never re-created, since `create` would replace it) and re-runs the owner's
+  declaration, whose `update` is the only thing that can write the owner's values again. Confined to a takeover that
+  failed, from another live owner, of a behavior both declarations identify the same way. Pinned by
+  `BehaviorTests.L4_AFailedTakeOver_RestoresASharedBehaviorsValuesOnlyThroughTheOwnersUpdate`.
 
 #### 3.8.5 PENDING-MANUAL
 
@@ -1826,7 +1832,10 @@ callbacks and effects) does not hold in Reactor's unpackaged test app; Reactor h
       null, an update that throws) takes back what it attached (`ReactorBehaviors.BeginMount`/`EndMount`): an app-owned
       view outlives the failed mount.
     - **M5:** a failed takeover's undo re-runs the owner's declaration after restoring the instances, so an identity both
-      declarations share gets the owner's values back.
+      declarations share gets the owner's values back through the owner's `update`; a create-only owner keeps the
+      takeover's writes (L-4, §3.8.6, from the verification round).
+    - **M2 for pages** (the verification round): a page mount takes the same failed-mount record as a view's, so a page
+      whose later behavior factory or update throws doesn't keep the behaviors attached before it.
     - **M6: `OnRawMessage` is `OnRawMessageReceived`** (and the factory's `onRawMessageReceived`), before it ships:
       MAUI's `RawMessageReceived`, WinUI's `OnWebMessageReceived`. §4.2's signature is the approved design; this is the
       shipped name.
@@ -1838,7 +1847,8 @@ callbacks and effects) does not hold in Reactor's unpackaged test app; Reactor h
 
 #### 4.6.3 Tests and mutants
 
-Headless (Release): `Reactor.Maui.Tests` 2452 → 2481 → **2489** after PR #31's review (`BehaviorTests` 24,
+Headless (Release): `Reactor.Maui.Tests` 2452 → 2481 → 2489 after PR #31's review → **2499** with #30's MF1/MF2 and the
+verification round (`BehaviorTests` 28,
 `HybridWebViewTests` 7, `HotReloadMigrationTests` 4, two README snippet tests), `Reactor.Maui.Engine.Tests` 92. Changed existing tests: the
 element census and the look inventory claim `HybridWebViewElement`'s three properties.
 
@@ -1877,6 +1887,7 @@ Each mutant applied alone in the working tree, `Reactor.Maui.Tests` rebuilt and 
 | RM3 migrate only the pass's own root | killed | `ARealizedCellTheParentsFlushRenders_SeesMigratedState_…` |
 | RM4 no runtime gate at the call | killed | `WithoutTheRuntimesMetadataUpdates_APassMigratesNothing_…` |
 | BM3 again, on the fixed tree | killed | BH3 (three tests) |
+| RM2p page mounts without the failed-mount record (verification round) | killed | `M2_AFailedPageMount_…` (`mut/mutants-verify.log`) |
 
 Device mutants (iPhone, interop build, each in a copy of the tree; `runs/dmut/`): **DM1** no detach at unmount:
 `Behavior_Late` ×2 ("the plain behavior to detach at the removal" timed out) and `Behaviors_Toolkit` ×2 (3 behaviors
@@ -1924,8 +1935,11 @@ the same fixtures (§4.6.4).
 
 - **Toast and Snackbar on Windows** (§4.7): unverified in an unpackaged app; a packaged app's measurement is phase 9's.
 - **BH8** is a documented collision rule, not code: a property both Reactor and a behavior write is the app's to avoid.
-- **A behavior's `update` that throws** is the element's render error (as a modifier's); the behaviors already attached
-  stay, the rest of the declaration isn't applied.
+- **A behavior's factory or `update` that throws** is the element's render error (as a modifier's). On a first mount (a
+  view or a page) the behaviors attached before it are taken back (PR #31 M2); on an update, those already attached stay
+  and the rest of the declaration isn't applied.
+- **L-4** (§3.8.6): after a failed cross-root takeover, a shared behavior configured only by its owner's `create` keeps
+  values the takeover's `update` wrote; an owner `update` restores them.
 
 ### 4.7 Windows: where 4f-2's rules differ
 

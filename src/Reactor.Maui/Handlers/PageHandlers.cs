@@ -25,6 +25,9 @@ internal sealed class PageHandler : Reactor.Hosting.IElementHandler<PageElement,
         // A page the app removes is unmounted before the platform pops it, so its Disappearing
         // isn't reported: its component may already have run its cleanups (spec 901 §14).
         page.Disappearing += (_, _) => context.Live?.OnDisappearing?.Invoke();
+        // PR #31 M2 (verification): the views' failed-mount bookkeeping, so a page whose later behavior factory or update
+        // throws doesn't keep the behaviors attached before it (the engine never gets the page, so teardown can't).
+        if (element.Behaviors is not null) ReactorBehaviors.BeginMount(context.Node, page);
         Apply(context, page, null, element);
         return page;
     }

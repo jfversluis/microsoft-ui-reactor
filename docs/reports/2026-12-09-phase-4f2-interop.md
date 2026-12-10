@@ -93,6 +93,8 @@ No WinUI or core path changed, so there is nothing to attribute there.
 | D2 | `HybridWebViewElement`'s doc recommended `.Retain()` | the instance form `XamlHost(webView)` | — |
 | D3 | "replaced" for an unkeyed insertion was imprecise | spec 907 §4.6.2 item 3 and the README say what happens to each instance | `BH1_AnUnkeyedInsertion…` |
 | D4 | Spec 902 claimed ✅ before §4.6.4 was filled | 🟡 4f-2, the Windows limitation named | — |
+| M2-page (verification) | Page mounts bypassed `ViewApplier`, so a page whose later behavior factory or update threw kept the earlier ones attached | The page handler takes the same failed-mount record | `M2_AFailedPageMount_…` (RM2p) |
+| M5-create-only (verification) | A create-only owner keeps the takeover's update writes after a failed takeover's rollback; replaying `create` would break identity | Documented: known limitation L-4 (spec 907 §3.8.6, §4.6.5) | `L4_AFailedTakeOver_RestoresASharedBehaviorsValuesOnlyThroughTheOwnersUpdate` pins both cases |
 | T1 | No test for a page behavior dropped by a render | added | `T1_…` (RT1) |
 | T2 | No test for a factory that throws or returns null, or an update that throws | covered by M2's theory | M2's four cases |
 | T3 | The shipping gate's new checks not run at the head | owed at the final head (resume step) | — |
