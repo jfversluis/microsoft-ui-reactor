@@ -1535,7 +1535,7 @@ internal sealed class PointerVelocity
             if (_samples.Count < 2) return default;
             var (first, last) = (_samples[0], _samples[^1]);
             var span = last.Time - first.Time;
-            if (span <= 0) return default;
+            if (span <= 0 || span > Window) return default;
             return new Point((last.At.X - first.At.X) / span, (last.At.Y - first.At.Y) / span);
         }
     }
