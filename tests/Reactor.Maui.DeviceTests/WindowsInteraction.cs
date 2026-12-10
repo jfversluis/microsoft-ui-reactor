@@ -36,10 +36,10 @@ internal static class WinIx
         return $"SendInput hover, {count} moves";
     }
 
-    public static async Task<string> Drag(IView anyView, Point from, Point to, int steps, int stepMs, int holdBeforeMoveMs = 0, int holdBeforeUpMs = 0)
+    public static async Task<string> Drag(IView anyView, Point from, Point to, int steps, int stepMs, int holdBeforeMoveMs = 0, int holdBeforeUpMs = 0, int stallAtStep = 0, int stallMs = 0)
     {
-        await WinInput.Drag(Root(anyView), from, to, steps, stepMs, holdBeforeUpMs, holdBeforeMoveMs);
-        return $"SendInput drag in {steps}x{stepMs} ms";
+        await WinInput.Drag(Root(anyView), from, to, steps, stepMs, holdBeforeUpMs, holdBeforeMoveMs, stallAtStep, stallMs);
+        return $"SendInput drag in {steps}x{stepMs} ms" + (stallAtStep > 0 ? $", step {stallAtStep} {stallMs} ms late" : "");
     }
 
     /// <summary>A drag and drop: the left button down on the source, held, slow moves to the target, held, released (W32.7).</summary>
@@ -90,29 +90,8 @@ internal static class WinIx
         });
     }
 
-    /// <summary>
-    /// Counts the window content's pointer moves (handled too) at the previous move's position, and keeps every move as
-    /// <c>ms:x,y#id</c> (WinUI's timestamp in ms, window DIPs, the pointer's id) for a failure's trace (review T5).
-    /// </summary>
-    public static IDisposable CountStillMoves(IView anyView, out Func<int> count, out Func<string> samples)
-    {
-        var root = Root(anyView);
-        var still = 0;
-        var trace = new List<string>();
-        global::Windows.Foundation.Point? last = null;
-        var handler = new Microsoft.UI.Xaml.Input.PointerEventHandler((_, e) =>
-        {
-            var point = e.GetCurrentPoint(null);
-            var at = point.Position;
-            if (last == at) still++;
-            last = at;
-            trace.Add(FormattableString.Invariant($"{point.Timestamp / 1000.0:0.#}:{at.X:0.#},{at.Y:0.#}#{point.PointerId}"));
-        });
-        root.AddHandler(Microsoft.UI.Xaml.UIElement.PointerMovedEvent, handler, true);
-        count = () => still;
-        samples = () => string.Join(" ", trace);
-        return new Unwatch(() => root.RemoveHandler(Microsoft.UI.Xaml.UIElement.PointerMovedEvent, handler));
-    }
+    /// <summary>Records the window content's pointer presses, moves and releases (handled ones too) while it is live.</summary>
+    public static PointerTrace TracePointer(IView anyView) => new(Root(anyView));
 
     private sealed class Unwatch(Action dispose) : IDisposable
     {
@@ -123,6 +102,87 @@ internal static class WinIx
     {
         await WinPinch.Run(Root(anyView), center, fromSpan, toSpan, steps, stepMs, vertical);
         return $"InputInjector pinch {fromSpan:0}→{toSpan:0} in {steps}x{stepMs} ms";
+    }
+}
+
+/// <summary>
+/// The window content's pointer events during a drag (review T5, verification T5): each press (<c>P</c>), move (<c>M</c>)
+/// and release (<c>R</c>) with WinUI's timestamp in ms, its window position in DIPs and its pointer id.
+/// </summary>
+internal sealed class PointerTrace : IDisposable
+{
+    public readonly record struct Sample(char Kind, double Ms, double X, double Y, uint Id);
+
+    /// <summary>A step of the pan's own pointer that took longer than the stall bound: its late sample is move <see cref="Move"/>.</summary>
+    public readonly record struct Stall(int Move, double FromMs, double ToMs, double SpeedX);
+
+    private readonly Microsoft.UI.Xaml.UIElement _root;
+    private readonly Microsoft.UI.Xaml.Input.PointerEventHandler _pressed, _moved, _released;
+
+    public List<Sample> Samples { get; } = [];
+
+    public PointerTrace(Microsoft.UI.Xaml.UIElement root)
+    {
+        _root = root;
+        Microsoft.UI.Xaml.Input.PointerEventHandler Record(char kind) => (_, e) =>
+        {
+            var p = e.GetCurrentPoint(null);
+            Samples.Add(new(kind, p.Timestamp / 1000.0, p.Position.X, p.Position.Y, p.PointerId));
+        };
+        (_pressed, _moved, _released) = (Record('P'), Record('M'), Record('R'));
+        root.AddHandler(Microsoft.UI.Xaml.UIElement.PointerPressedEvent, _pressed, true);
+        root.AddHandler(Microsoft.UI.Xaml.UIElement.PointerMovedEvent, _moved, true);
+        root.AddHandler(Microsoft.UI.Xaml.UIElement.PointerReleasedEvent, _released, true);
+    }
+
+    /// <summary>The pan's own pointer's samples from its press to its release; each move flagged if it moved.</summary>
+    private List<(Sample S, bool Moved)> Owned()
+    {
+        var result = new List<(Sample, bool)>();
+        var press = Samples.FindIndex(s => s.Kind == 'P');
+        if (press < 0) return result;
+        var owner = Samples[press].Id;
+        Sample? last = null;
+        for (var i = press; i < Samples.Count; i++)
+        {
+            var s = Samples[i];
+            if (s.Id != owner) continue;
+            var moved = s.Kind == 'M' && last is { } l && (l.X != s.X || l.Y != s.Y);
+            result.Add((s, moved));
+            if (s.Kind == 'P' || moved) last = s;
+            if (s.Kind == 'R') break;
+        }
+        return result;
+    }
+
+    /// <summary>The pan's own pointer's moves that moved, recorded so far.</summary>
+    public int OwnerMoves => Owned().Count(o => o.Moved);
+
+    /// <summary>Moves of the pan's own pointer at its last position (WinUI raises one when what is under a resting pointer changes).</summary>
+    public int StillMoves => Owned().Count(o => o.S.Kind == 'M' && !o.Moved);
+
+    /// <summary>The stalls: steps between consecutive moving samples (from the press) longer than <paramref name="stallMs"/>, moving right.</summary>
+    public List<Stall> Stalls(double stallMs)
+    {
+        var stalls = new List<Stall>();
+        var moving = Owned().Where(o => o.S.Kind == 'P' || o.Moved).Select(o => o.S).ToList();
+        for (var k = 1; k < moving.Count; k++)
+        {
+            var dt = moving[k].Ms - moving[k - 1].Ms;
+            var dx = moving[k].X - moving[k - 1].X;
+            if (dt > stallMs && dx > 0) stalls.Add(new(k, moving[k - 1].Ms, moving[k].Ms, dx / dt));
+        }
+        return stalls;
+    }
+
+    public override string ToString() =>
+        string.Join(" ", Samples.Select(s => FormattableString.Invariant($"{s.Kind}{s.Ms:0.#}:{s.X:0.#},{s.Y:0.#}#{s.Id}")));
+
+    public void Dispose()
+    {
+        _root.RemoveHandler(Microsoft.UI.Xaml.UIElement.PointerPressedEvent, _pressed);
+        _root.RemoveHandler(Microsoft.UI.Xaml.UIElement.PointerMovedEvent, _moved);
+        _root.RemoveHandler(Microsoft.UI.Xaml.UIElement.PointerReleasedEvent, _released);
     }
 }
 #endif

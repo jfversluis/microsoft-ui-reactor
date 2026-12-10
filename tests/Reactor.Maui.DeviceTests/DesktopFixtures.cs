@@ -43,29 +43,35 @@ public static partial class Fixtures
 
     private static string IxP(Point p) => $"{p.X:0.#},{p.Y:0.#}";
 
+#if WINDOWS
     /// <summary>
-    /// The speeds (|Δx| / Δt, DIP per ms) of the steps of a recorded pointer trace (<c>ms:x,y#id</c> entries) that took
-    /// longer than <paramref name="stallMs"/>: an injected drag's stalls.
+    /// Verification T5: the updates below the unit band, each matched one-to-one to a stall of the pan's own pointer (a
+    /// step between two of its moving samples, from its press to its release, longer than <paramref name="stallMs"/>,
+    /// moving right): the update arrived at the stall's late step (the trace held the move before it or the late move
+    /// itself) and its X velocity is the stall's own speed within ±25 % (the speed is above 0, so 0 never matches).
     /// </summary>
-    private static List<double> IxStallSpeeds(string samples, double stallMs)
+    private static (bool Ok, int Matched, string Note) IxMatchStalls(PointerTrace trace, List<(Point V, int Moves)> below, double stallMs)
     {
-        var points = new List<(double T, double X)>();
-        foreach (var entry in samples.Split(' ', StringSplitOptions.RemoveEmptyEntries))
+        var stalls = trace.Stalls(stallMs);
+        var used = new bool[stalls.Count];
+        var matched = 0;
+        var notes = new List<string>();
+        foreach (var (v, moves) in below)
         {
-            var colon = entry.IndexOf(':');
-            var comma = entry.IndexOf(',', colon + 1);
-            if (colon < 0 || comma < 0) continue;
-            points.Add((double.Parse(entry[..colon], System.Globalization.CultureInfo.InvariantCulture),
-                double.Parse(entry[(colon + 1)..comma], System.Globalization.CultureInfo.InvariantCulture)));
+            var hit = -1;
+            for (var j = 0; j < stalls.Count && hit < 0; j++)
+            {
+                var st = stalls[j];
+                if (!used[j] && st.SpeedX > 0 && (moves == st.Move || moves == st.Move - 1) && Math.Abs(v.X - st.SpeedX) <= 0.25 * st.SpeedX) hit = j;
+            }
+            notes.Add(FormattableString.Invariant($"{v.X:0.###} at move {moves} → {(hit < 0 ? "no stall" : $"stall {stalls[hit].Move} ({stalls[hit].ToMs - stalls[hit].FromMs:0} ms, {stalls[hit].SpeedX:0.###})")}"));
+            if (hit < 0) return (false, matched, string.Join("; ", notes));
+            used[hit] = true;
+            matched++;
         }
-        var speeds = new List<double>();
-        for (var i = 1; i < points.Count; i++)
-        {
-            var dt = points[i].T - points[i - 1].T;
-            if (dt > stallMs) speeds.Add(Math.Abs(points[i].X - points[i - 1].X) / dt);
-        }
-        return speeds;
+        return (true, matched, FormattableString.Invariant($"stalls [{string.Join(" ", stalls.Select(st => $"move {st.Move} {st.ToMs - st.FromMs:0} ms {st.SpeedX:0.###}"))}]; below the band [{string.Join("; ", notes)}]"));
     }
+#endif
 
     private static Point? IxAt(PointerEventArgs e, object sender) => e.GetPosition(sender as MElement);
 
@@ -567,10 +573,14 @@ public static partial class Fixtures
         // MAUI's own shape on the same recognizer records every platform step, gated or not: the oracle for onBegan's delta.
         var raw = new List<double>();
         var rawAtBegan = new List<double>();
+        // Verification T5: the pan's own pointer's moving samples the window had recorded at each update (-1: no trace).
+        var updateMoves = new List<int>();
+        Func<int> traceMoves = () => -1;
         void Add(PanGesture g)
         {
             if (g.Phase == GesturePhase.Began) rawAtBegan = [.. raw];
             updates.Add((g, target is null ? default : IxWindow(target, g.Position), clock.ElapsedMilliseconds));
+            updateMoves.Add(traceMoves());
         }
         Element Tree(double minimum, PanAxis axis, double scale = 1) => VStack(
             Label("pan").AutomationId("ixpan").Width(300).Height(160).BackgroundColor(MColors.LightBlue).Scale(scale)
@@ -591,13 +601,13 @@ public static partial class Fixtures
             target = await Loaded<IView>(c, "ixpan");
             await c.Settle(500);
 
-            var pointerSamples = "";
 #if WINDOWS
-            var stillControlDone = false;
+            PointerTrace? lastTrace = null;
 #endif
-            async Task Drag(double dx, double dy, int steps, int stepMs)
+            async Task Drag(double dx, double dy, int steps, int stepMs, int stallAtStep = 0, int stallMs = 0)
             {
                 updates.Clear();
+                updateMoves.Clear();
                 raw.Clear();
                 rawAtBegan.Clear();
                 Interaction.t_flushedPans = 0;
@@ -606,26 +616,12 @@ public static partial class Fixtures
 #if WINDOWS
                 else if (windows)
                 {
-                    // Spec 908 WI3: the mouse by SendInput (W48). The window's moves that didn't move (WinUI raises one when what
-                    // is under a resting pointer changes) are counted: PointerVelocity drops them.
+                    // Spec 908 WI3: the mouse by SendInput (W48), with the window's pointer events traced (verification T5).
                     var start = DesktopPlatform.Frame(target).Center;
-                    using (WinIx.CountStillMoves(target, out var still, out var samples))
-                    {
-                        how = await WinIx.Drag(target, start, new Point(start.X + dx, start.Y + dy), steps, stepMs);
-                        how += $"; moves without movement {still()}";
-                        pointerSamples = samples();
-                        if (!stillControlDone)
-                        {
-                            // Review T5's positive control for the count: the same counter, with the pointer resting, sees a
-                            // move without movement when SendInput moves it to where it already is (logged, not gated: a
-                            // count of 0 above is a measurement only when this reads above 0).
-                            stillControlDone = true;
-                            var before = still();
-                            await WinIx.Hover(target, [new Point(start.X + dx, start.Y + dy), new Point(start.X + dx, start.Y + dy)], 60);
-                            await c.Settle(150);
-                            log.Add($"positive control (CountStillMoves): {still() - before} moves without movement from two SendInput moves to the resting point");
-                        }
-                    }
+                    lastTrace?.Dispose();
+                    var trace = lastTrace = WinIx.TracePointer(target);
+                    traceMoves = () => trace.OwnerMoves;
+                    how = await WinIx.Drag(target, start, new Point(start.X + dx, start.Y + dy), steps, stepMs, stallAtStep: stallAtStep, stallMs: stallMs);
                 }
 #endif
                 else
@@ -635,6 +631,14 @@ public static partial class Fixtures
                 }
                 await IxUntil(() => updates.Any(u => u.G.Phase is GesturePhase.Ended or GesturePhase.Cancelled), 8000);
                 await c.Settle(300);
+#if WINDOWS
+                if (lastTrace is { } traced)
+                {
+                    traced.Dispose();
+                    traceMoves = () => -1;
+                    how += $"; moves without movement {traced.StillMoves}";
+                }
+#endif
                 log.Add($"drag {dx},{dy} in {steps}×{stepMs} ms: {how}; flushed {Interaction.t_flushedPans}\n      {Trace()}");
                 // PN3: at most the drag's last update lacks a paired pointer event (it came after the last step).
                 if (android) Check(Interaction.t_flushedPans <= 1, $"at most one update per drag is flushed without its pointer event ({Interaction.t_flushedPans})");
@@ -722,23 +726,42 @@ public static partial class Fixtures
             // A real finger is sampled every frame: Android's tracker treats a 40 ms gap as a stop.
             if (android) await Drag(150, 0, 37, 16);
             else await Drag(150, 0, 8, 75);
-            var velocities = updates.Where(u => u.G.Phase == GesturePhase.Changed).Select(u => u.G.Velocity).ToList();
-            log.Add($"velocities (DIP/ms): {string.Join(" ", velocities.Select(IxP))}");
-            Check(velocities.Count > 2, "the pan reported changes");
-            // Review T5, the residual's cause (Windows gate runs 48413934207, 48413954360): the injected drag sometimes
-            // stalls, one 75 ms step arriving 430–480 ms late, and the pointer's true velocity over the stall (19 DIP in
-            // 434 ms, 0.044) is below the unit band. An update below the band is held instead to the stall's own
-            // displacement over its time, from the window's samples (a differential oracle), at most one per stall.
-            var stalls = IxStallSpeeds(pointerSamples, 3 * 75);
-            bool AtAStallsSpeed(Point v) => stalls.Any(speed => Math.Abs(v.X - speed) <= Math.Max(0.01, 0.25 * speed));
-            var belowBand = velocities.Where(v => v.X < 0.05).ToList();
-            var velocityOk = velocities.All(v => v.X <= 1.0 && Math.Abs(v.Y) < 0.05) && belowBand.All(AtAStallsSpeed) && belowBand.Count <= stalls.Count;
-            if (belowBand.Count > 0 && velocityOk)
-                log.Add($"injected-drag stalls at {string.Join(" ", stalls.Select(v => v.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture)))} DIP/ms: {belowBand.Count} update(s) at the stall's own speed");
-            // A failing run carries the window's pointer samples of that drag (WinUI's ms, DIPs, pointer id).
-            Check(velocityOk,
-                "every Changed velocity is in DIP per millisecond: X within [0.05, 1.0] or, after an injected-drag stall, the stall's own speed; |Y| below 0.05 (points per second would be 1000× out)"
-                + (velocityOk || pointerSamples.Length == 0 ? "" : $"; velocities {string.Join(" ", velocities.Select(v => FormattableString.Invariant($"{v.X:0.###},{v.Y:0.###}")))}; pointer samples {pointerSamples}"));
+            CheckVelocities("");
+#if WINDOWS
+            if (windows)
+            {
+                // Verification T5's positive control: a deliberate stall (step 6 of 8 sent 450 ms late) must produce an
+                // update held to the stall's own speed; a velocity 0 there (the residual's symptom) fails it.
+                await Drag(150, 0, 8, 75, stallAtStep: 6, stallMs: 450);
+                var matched = CheckVelocities("with a deliberate stall: ");
+                Check(matched >= 1, $"with a deliberate stall: an update at the stall is held to the stall's own speed (positive control; matched {matched})");
+            }
+#endif
+
+            int CheckVelocities(string what)
+            {
+                var changed = Enumerable.Range(0, updates.Count).Where(i => updates[i].G.Phase == GesturePhase.Changed).ToList();
+                var velocities = changed.Select(i => updates[i].G.Velocity).ToList();
+                log.Add($"{what}velocities (DIP/ms): {string.Join(" ", velocities.Select(v => FormattableString.Invariant($"{v.X:0.###},{v.Y:0.###}")))}");
+                Check(velocities.Count > 2, $"{what}the pan reported changes");
+                var bandOk = velocities.All(v => v.X <= 1.0 && Math.Abs(v.Y) < 0.05);
+                var below = changed.Where(i => updates[i].G.Velocity.X < 0.05).Select(i => (updates[i].G.Velocity, updateMoves[i])).ToList();
+                // Review T5 and its verification: the injected drag sometimes stalls on the runner (one 75 ms step 430–525 ms
+                // late), and the pointer's true speed over the stall is below the band. Such an update is matched one-to-one,
+                // by when it arrived and by value, to a stall of the pan's own pointer (IxMatchStalls); none may be left over.
+                var (stallsOk, matched, note) = (below.Count == 0, 0, "");
+#if WINDOWS
+                if (windows && lastTrace is { } tr) (stallsOk, matched, note) = IxMatchStalls(tr, below, 3 * 75);
+#endif
+                if (below.Count > 0) log.Add($"{what}{note}");
+                Check(bandOk && stallsOk,
+                    $"{what}every Changed velocity is in DIP per millisecond: X within [0.05, 1.0] or, at an injected-drag stall, that stall's own speed; |Y| below 0.05 (points per second would be 1000× out)"
+#if WINDOWS
+                    + (bandOk && stallsOk ? "" : $"; {note}; pointer trace {lastTrace}")
+#endif
+                    );
+                return matched;
+            }
         }
         finally
         {

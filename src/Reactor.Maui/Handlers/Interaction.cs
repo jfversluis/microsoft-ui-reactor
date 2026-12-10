@@ -332,7 +332,7 @@ internal static class Interaction
             var helper = new PointerGestureRecognizer { Buttons = ButtonsMask.Primary };
             helper.PointerPressed += static (s, e) => OnPanPointer(ViewOf(s), e, down: true);
             helper.PointerMoved += static (s, e) => OnPanPointer(ViewOf(s), e, down: false);
-            helper.PointerReleased += static (s, e) => OnPanPointer(ViewOf(s), e, down: false);
+            helper.PointerReleased += static (s, e) => OnPanPointer(ViewOf(s), e, down: false, released: true);
             state.PanPointer = helper;
             AddRecognizer(node, view, helper);
         }
@@ -916,13 +916,13 @@ internal static class Interaction
         }
     }
 
-    private static void OnPanPointer(View? view, PointerEventArgs e, bool down)
+    private static void OnPanPointer(View? view, PointerEventArgs e, bool down, bool released = false)
     {
         if (view is null || StateOf(view) is not { } state) return;
         using var dispatch = Dispatch();
         var port = InteractionPort.Current;
         // Review M6: another pointer's event (a second touch, the mouse) is not the pan's.
-        if (port.TrackPointer(view, e, down) is not { } velocity) return;
+        if (port.TrackPointer(view, e, down, released) is not { } velocity) return;
         var position = e.GetPosition(view) ?? state.LastPointerPosition;
         state.LastPointerPosition = position;
         if (down)

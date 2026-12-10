@@ -28,7 +28,7 @@ internal sealed class RecordingInteractionPort : InteractionPort
     public override bool PinchScaleIsRatio => Ratio;
     public override PanSample? NativePan(View view) => NativePanSample;
     public bool ForeignPointer;
-    public override Point? TrackPointer(View view, PointerEventArgs e, bool down) => ForeignPointer ? null : TrackedVelocity;
+    public override Point? TrackPointer(View view, PointerEventArgs e, bool down, bool released = false) => ForeignPointer ? null : TrackedVelocity;
     public override void PointerRecognizerRemoved(View view) => PointerRemovals.Add(view);
     public bool? Buttons;
     public override bool? ButtonsDown(PointerEventArgs e) => Buttons;
@@ -850,25 +850,47 @@ public sealed class InteractionTests : IDisposable
         for (var i = 1; i <= 6; i++) tracker.Add(1, 1000 + i * 16, new Point(i * 8, 0));
         tracker.Add(1, 1096 + 60, new Point(48, 0)); // still within the window after the last move: the move's velocity
         Assert.Equal(0.5, tracker.Velocity.X, 3);
-        tracker.Add(1, 1096 + 150, new Point(48, 0)); // the release, 150 ms after the last move
+        Assert.True(tracker.Release(1, 1096 + 150, new Point(48, 0))); // the release, 150 ms after the last move
         Assert.Equal(default, tracker.Velocity);
         tracker.Add(1, 1096 + 200, new Point(68, 0)); // a move after the rest counts over the rest again
         Assert.Equal(20 / 200.0, tracker.Velocity.X, 6);
     }
 
     [Fact]
-    public void PointerVelocity_ThePressesPointerOwnsTheTracker_AndAnotherPointersSamplesAreRefused()
+    public void PointerVelocity_ThePressesPointerOwnsTheTracker_UntilItsRelease_AndAnotherPointersPressAndMovesAreRefused()
     {
-        // Review M6: a second touch or the mouse overwrote the pan's velocity (and, through the follow, its position).
+        // Review M6 and its verification: a second contact's press used to clear the tracker and take the pan over.
         var tracker = new PointerVelocity();
-        tracker.Press(7, 1000, new Point(0, 0));
-        Assert.True(tracker.Add(7, 1016, new Point(16, 0)));
-        Assert.False(tracker.Add(9, 1024, new Point(500, 300)));
-        Assert.Equal(1, tracker.Velocity.X, 6);
-        Assert.Equal(0, tracker.Velocity.Y, 6);
-        Assert.True(tracker.Add(null, 1032, new Point(32, 0))); // an event without an id (no native args) is not refused
-        tracker.Press(9, 2000, new Point(500, 300)); // a new press is the new owner
-        Assert.False(tracker.Add(7, 2016, new Point(0, 0)));
+        Assert.True(tracker.Press(7, 1000, new Point(0, 0))); // A
+        Assert.Equal(PointerSample.Moved, tracker.Add(7, 1016, new Point(16, 0))); // the pan runs on A
+        Assert.False(tracker.Press(9, 1020, new Point(500, 300))); // B presses while A is down: refused
+        Assert.Equal(PointerSample.Refused, tracker.Add(9, 1024, new Point(520, 310))); // both move
+        Assert.Equal(PointerSample.Moved, tracker.Add(7, 1032, new Point(32, 0)));
+        Assert.Equal(PointerSample.Refused, tracker.Add(9, 1040, new Point(540, 320)));
+        Assert.Equal((1d, 0d), (tracker.Velocity.X, tracker.Velocity.Y)); // A's samples only: 32 DIP in 32 ms
+        Assert.False(tracker.Release(9, 1044, new Point(540, 320))); // B's release isn't A's
+        Assert.Equal(PointerSample.Still, tracker.Add(7, 1048, new Point(32, 0))); // A at rest: it tells the time only
+        Assert.Equal(PointerSample.Moved, tracker.Add(null, 1050, new Point(34, 0))); // an event without an id isn't refused
+        Assert.True(tracker.Release(7, 1060, new Point(34, 0))); // A's release ends its ownership
+        Assert.Equal(PointerSample.Moved, tracker.Add(9, 1070, new Point(560, 330))); // no owner now: B's move isn't refused
+        Assert.True(tracker.Press(9, 2000, new Point(500, 300))); // positive control: after it, a new press takes it
+        Assert.Equal(PointerSample.Refused, tracker.Add(7, 2016, new Point(0, 0)));
+        Assert.Equal(PointerSample.Moved, tracker.Add(9, 2016, new Point(516, 300)));
+    }
+
+    [Fact]
+    public void PointerVelocity_AMoveWithoutMovement_LeavesTheMovesVelocity_EvenPastTheWindow()
+    {
+        // Verification T5: a move without movement more than 100 ms into a stall used to report velocity 0 (through the
+        // follow); it is Still, and the velocity as of the last move is unchanged. Velocity itself still tells the rest.
+        var tracker = new PointerVelocity();
+        tracker.Press(1, 1000, new Point(0, 0));
+        tracker.Add(1, 1075, new Point(19, 0));
+        Assert.Equal(PointerSample.Still, tracker.Add(1, 1300, new Point(19, 0)));
+        Assert.Equal(19 / 75.0, tracker.MoveVelocity.X, 6);
+        Assert.Equal(default, tracker.Velocity);
+        Assert.Equal(PointerSample.Moved, tracker.Add(1, 1525, new Point(38, 0))); // the late step: the move over the stall
+        Assert.Equal(19 / 450.0, tracker.Velocity.X, 6);
     }
 
     [Fact]

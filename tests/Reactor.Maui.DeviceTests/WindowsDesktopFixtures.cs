@@ -658,18 +658,37 @@ public static partial class Fixtures
         Equal("a -> b -> c -> d -> a", Traversal(c, "order-a", 4), "reading order again after removal");
 
         // KA4 (review M7): a search bar's endpoint is its AutoSuggestBox's text box; a scroll view (a WinUI Control) is none.
+        // Reading order s1, search, s3; the declared order s3 (1), search (2), s1 (3): Tab must follow the declaration
+        // through the search bar (verification M7: where the value lands isn't enough; WinUI's TabFocusNavigation=Local
+        // could scope the inner text box's TabIndex to the AutoSuggestBox).
         c.Render(VStack(
-            SearchBar("", _ => { }).AutomationId("order-search").TabIndex(5).Width(200),
+            Entry("", _ => { }).AutomationId("order-s1").TabIndex(3).Width(160),
+            SearchBar("", _ => { }).AutomationId("order-search").TabIndex(2).Width(200),
+            Entry("", _ => { }).AutomationId("order-s3").TabIndex(1).Width(160),
             ScrollView(Label("scrolled")).AutomationId("order-scroll").TabIndex(6).Height(40)));
         await c.WaitFor(() => c.TryFind<IView>(v => v.AutomationId == "order-search")?.Handler?.PlatformView is WC.AutoSuggestBox { IsLoaded: true }, "the search bar to load");
         await c.Settle(300);
         var search = (WC.AutoSuggestBox)c.ById<IView>("order-search").Handler!.PlatformView!;
         var inner = Descendants(search).OfType<WC.TextBox>().FirstOrDefault() ?? throw new CheckFailedException("the AutoSuggestBox has no text box");
         var scroller = (W.DependencyObject)c.ById<IView>("order-scroll").Handler!.PlatformView!;
-        WNote("WK.5", $"search: inner TextBox {inner.TabIndex}, AutoSuggestBox local {(search.ReadLocalValue(WC.Control.TabIndexProperty) == W.DependencyProperty.UnsetValue ? "unset" : "set")}; scroll view {scroller.GetType().Name} local {(scroller.ReadLocalValue(WC.Control.TabIndexProperty) == W.DependencyProperty.UnsetValue ? "unset" : "set")}");
-        await c.WaitFor(() => inner.TabIndex == 5, "the search bar's TabIndex on its inner text box (KA4)");
-        Check(search.ReadLocalValue(WC.Control.TabIndexProperty) == W.DependencyProperty.UnsetValue, "the AutoSuggestBox itself is not the endpoint");
+        static string Local(W.DependencyObject o, W.DependencyProperty p) => o.ReadLocalValue(p) == W.DependencyProperty.UnsetValue ? "unset" : $"{o.GetValue(p)}";
+        WNote("WK.5", $"search: inner TextBox TabIndex {inner.TabIndex}; AutoSuggestBox TabIndex local {Local(search, WC.Control.TabIndexProperty)}, IsTabStop {search.IsTabStop}, TabFocusNavigation {search.TabFocusNavigation}; scroll view {scroller.GetType().Name} TabIndex local {Local(scroller, WC.Control.TabIndexProperty)}");
+        await c.WaitFor(() => inner.TabIndex == 2, "the search bar's TabIndex on its inner text box (KA4)");
         Check(scroller.ReadLocalValue(WC.Control.TabIndexProperty) == W.DependencyProperty.UnsetValue, "a scroll view's ScrollViewer is not an endpoint (KA4)");
+        var names = new Dictionary<object, string>(ReferenceEqualityComparer.Instance)
+        {
+            [Endpoint(c, "order-s1")] = "s1", [inner] = "search", [Endpoint(c, "order-s3")] = "s3",
+        };
+        Endpoint(c, "order-s3").Focus(W.FocusState.Keyboard);
+        var path = new List<string> { "s3" };
+        for (var i = 0; i < 3; i++)
+        {
+            W.Input.FocusManager.TryMoveFocus(W.Input.FocusNavigationDirection.Next, new W.Input.FindNextElementOptions { SearchRoot = NativeWindow(c.Window).Content.XamlRoot.Content });
+            var focused = W.Input.FocusManager.GetFocusedElement(NativeWindow(c.Window).Content.XamlRoot);
+            path.Add(focused is not null && names.TryGetValue(focused, out var name) ? name : focused?.GetType().Name ?? "none");
+        }
+        WNote("WK.6", $"TryMoveFocus(Next) through the search bar: {string.Join(" -> ", path)}");
+        Equal("s3 -> search -> s1 -> s3", string.Join(" -> ", path), "Tab follows the declared order through the search bar's text box (KA4)");
     }
 
     private static IEnumerable<W.DependencyObject> Descendants(W.DependencyObject parent)
