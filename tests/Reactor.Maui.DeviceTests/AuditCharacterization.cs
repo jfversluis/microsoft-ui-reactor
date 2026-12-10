@@ -150,6 +150,9 @@ public static partial class Fixtures
             for (UIKit.UIView? v = contentView; v is not null; v = v.Superview)
                 if (v.Layer.AnimationKeys is { Length: > 0 } keys) animating.Add($"{v.Class.Name}[{string.Join(",", keys)}]");
             return $"no (x {frame.X:0}, hit {string.Join(" < ", chain)}; window {window.Bounds.Width:0}x{window.Bounds.Height:0}; flyout root in window {flyoutRoot.Window is not null}, frame {flyoutRoot.ConvertRectToView(flyoutRoot.Bounds, null)}; animating [{string.Join(" ", animating)}])";
+#elif WINDOWS
+            // MAUI's Windows flyout is a NavigationView's pane: shown when the window's hit test at the content lands in it.
+            return WinHit.Shown((Microsoft.UI.Xaml.FrameworkElement)content.Handler.PlatformView, frame.X);
 #else
             return $"unknown platform (x {frame.X:0})";
 #endif
@@ -198,6 +201,19 @@ public static partial class Fixtures
             return Task.FromResult($"toggle sent, events inside the call {log.Events.Count - before}, presented {page.IsPresented}");
         }
         return Task.FromResult("no toggle button in the detail's navigation bar");
+#elif WINDOWS
+        // The pane toggle button's action: the NavigationView opens or closes its pane (a user's click on it).
+        if (page.Handler?.PlatformView is Microsoft.UI.Xaml.DependencyObject root
+            && (root as Microsoft.UI.Xaml.Controls.NavigationView ?? WinUITree.Walk(root).OfType<Microsoft.UI.Xaml.Controls.NavigationView>().FirstOrDefault()) is { } navigation)
+        {
+            if (WinUITree.Walk(navigation).OfType<Microsoft.UI.Xaml.Controls.Button>().FirstOrDefault(b => b.Name == "TogglePaneButton" && b.Visibility == Microsoft.UI.Xaml.Visibility.Visible) is { } toggle
+                && navigation.IsPaneOpen != open)
+                new Microsoft.UI.Xaml.Automation.Peers.ButtonAutomationPeer(toggle).Invoke();
+            else
+                navigation.IsPaneOpen = open;
+            return Task.FromResult($"pane {(navigation.IsPaneOpen ? "open" : "closed")}, events inside the call {log.Events.Count - before}, presented {page.IsPresented}");
+        }
+        return Task.FromResult("no NavigationView");
 #else
         return Task.FromResult("unsupported");
 #endif
@@ -224,7 +240,8 @@ public static partial class Fixtures
     /// <summary>Mac Catalyst: the window resized to portrait and back, with Default and SplitOnLandscape.</summary>
     private static async Task FlyoutWindowShape(FixtureContext c)
     {
-        if (DeviceInfo.Platform != DevicePlatform.MacCatalyst) throw new SkipException("only Mac Catalyst windows can be resized from code");
+        if (DeviceInfo.Platform != DevicePlatform.MacCatalyst && DeviceInfo.Platform != DevicePlatform.WinUI)
+            throw new SkipException("only Mac Catalyst and Windows windows can be resized from code");
         var window = c.Window;
         var (width, height) = (window.Width, window.Height);
         try
@@ -728,6 +745,22 @@ public static partial class Fixtures
                 // MAUI disposes the menu's previous items when it rebuilds the menu.
                 items.Add(new(menuItem.TitleFormatted?.ToString() ?? "", () =>
                     menuItem.Handle == IntPtr.Zero ? "disposed" : menu.PerformIdentifierAction(id, 0) ? "performed" : "not performed"));
+            }
+        }
+#elif WINDOWS
+        // MAUI's Windows toolbar: a CommandBar in the MauiToolbar, primary and secondary commands as AppBarButtons.
+        if ((page.Window?.Handler?.PlatformView as Microsoft.UI.Xaml.Window)?.Content is { } content
+            && WinUITree.Walk(content).OfType<Microsoft.Maui.Platform.MauiToolbar>().FirstOrDefault() is { } toolbar
+            && WinUITree.Walk(toolbar).OfType<Microsoft.UI.Xaml.Controls.CommandBar>().FirstOrDefault() is { } bar)
+        {
+            foreach (var command in bar.PrimaryCommands.Concat(bar.SecondaryCommands).OfType<Microsoft.UI.Xaml.Controls.AppBarButton>())
+            {
+                var captured = command;
+                items.Add(new(command.Label ?? "", () =>
+                {
+                    new Microsoft.UI.Xaml.Automation.Peers.AppBarButtonAutomationPeer(captured).Invoke();
+                    return "invoked";
+                }));
             }
         }
 #endif

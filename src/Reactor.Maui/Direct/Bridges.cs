@@ -136,7 +136,7 @@ internal sealed class ReactorBridge : ControlsLayout, IVisualTreeElement
         {
             // Never into MAUI's own walk, which would stop disconnecting the rest of the tree.
             LastDisconnectError = ex;
-            System.Diagnostics.Trace.TraceError($"Reactor: disconnecting a bridged direct view failed: {ex}");
+            global::System.Diagnostics.Trace.TraceError($"Reactor: disconnecting a bridged direct view failed: {ex}");
         }
     }
 
@@ -155,7 +155,7 @@ internal sealed class ReactorBridge : ControlsLayout, IVisualTreeElement
     // a bridge is represented by that bridge.
     IReadOnlyList<IVisualTreeElement> IVisualTreeElement.GetVisualChildren() =>
         Presented is IVisualTreeElement presented
-            ? [.. presented.GetVisualChildren().Select(static child => child is DirectView { Bridge: { } bridge } ? bridge : child)]
+            ? (IVisualTreeElement[])[.. presented.GetVisualChildren().Select(static child => child is DirectView { Bridge: { } bridge } ? bridge : child)]
             : [];
 
     IVisualTreeElement? IVisualTreeElement.GetVisualParent() => Parent;
@@ -182,7 +182,7 @@ internal sealed class ReactorBridge : ControlsLayout, IVisualTreeElement
 /// </summary>
 internal static class LookReports
 {
-    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, byte> Seen = new();
+    private static readonly global::System.Collections.Concurrent.ConcurrentDictionary<string, byte> Seen = new();
 
     /// <summary>Called with the operation and message of each report; for tests.</summary>
     internal static Action<string, string>? Observer { get; set; }

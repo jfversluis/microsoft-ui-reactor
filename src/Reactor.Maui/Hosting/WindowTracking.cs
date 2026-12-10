@@ -34,7 +34,7 @@ internal static class WindowTracking
             attached = target;
             if (target is not null) attach(target);
         }
-        void Changed(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+        void Changed(object? sender, global::System.ComponentModel.PropertyChangedEventArgs e)
         {
             if (e.PropertyName == VisualElement.WindowProperty.PropertyName) Sync();
         }

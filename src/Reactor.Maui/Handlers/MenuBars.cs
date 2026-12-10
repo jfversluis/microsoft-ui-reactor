@@ -62,7 +62,7 @@ internal static class MenuBars
         public Build Build { get; } = build;
     }
 
-    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Page, PageState> Pages = new();
+    private static readonly global::System.Runtime.CompilerServices.ConditionalWeakTable<Page, PageState> Pages = new();
     [ThreadStatic] private static Dictionary<string, Entry>? t_live;
     [ThreadStatic] private static long t_generation;
     [ThreadStatic] private static long t_token;

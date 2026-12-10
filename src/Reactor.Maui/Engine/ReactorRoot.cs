@@ -223,7 +223,7 @@ public sealed partial class ReactorRoot
         // nearest mounted ancestor is a candidate when it is a boundary.
         if (!mounted.Unmounted) HandleChildError(owner, error, mounted);
         else if (UnhandledException is { } handler) handler(error);
-        else System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(error).Throw();
+        else global::System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(error).Throw();
     });
 
     // Posted, like child-root errors, so it never runs inside the handler code that reported it.
@@ -487,7 +487,7 @@ public sealed partial class ReactorRoot
                     break;
 
                 case NodeKind.Provider:
-                    ReconcileChildren(node, [((ContextProviderElement)element).Child]);
+                    ReconcileChildren(node, (Element?[])[((ContextProviderElement)element).Child]);
                     break;
 
                 case NodeKind.Boundary:
@@ -495,7 +495,7 @@ public sealed partial class ReactorRoot
                     break;
 
                 case NodeKind.Styles:
-                    ReconcileChildren(node, [((StylesElement)element).Child]);
+                    ReconcileChildren(node, (Element?[])[((StylesElement)element).Child]);
                     break;
 
                 case NodeKind.Component:
@@ -533,6 +533,8 @@ public sealed partial class ReactorRoot
                     if (MountRecords.Claim(node) is { } previous)
                     {
                         MoveFrom(previous);
+                        // #30 MF2: once the pass placed it, the moved native's accessibility hides follow its new ancestors.
+                        if (node.Native is IView movedView) (_movedViews ??= []).Add(movedView);
                         // V2: a handler that applies modifiers handed over in its mount (ViewApplier.Apply, before the
                         // declaration's configuration and hooks); for one that doesn't, what the previous owner applied
                         // is taken back here.
@@ -608,7 +610,7 @@ public sealed partial class ReactorRoot
                 // Styles equal by value (built again inside a render) restyle nothing (§2.7 rule 3).
                 if (!((StylesElement)previous).Styles.Equals(((StylesElement)next).Styles))
                     Restyle(node.Scope!, ((StylesElement)next).Styles);
-                ReconcileChildren(node, [((StylesElement)next).Child]);
+                ReconcileChildren(node, (Element?[])[((StylesElement)next).Child]);
                 break;
 
             case NodeKind.Component:
@@ -667,7 +669,7 @@ public sealed partial class ReactorRoot
         foreach (var reader in readers)
             if (reader.Root == this && !reader.Unmounted && !reader.Exiting) reader.Dirty = true;
 
-        ReconcileChildren(node, [next.Child]);
+        ReconcileChildren(node, (Element?[])[next.Child]);
 
         // Readers below a component that skipped re-rendering were not reached by the descent. They
         // render in the commit that is already running, with the rest of the batch, so host
@@ -690,13 +692,13 @@ public sealed partial class ReactorRoot
         var element = (ErrorBoundaryElement)boundary.Element;
         if (boundary.Error is { } error)
         {
-            ReconcileChildren(boundary, [element.Fallback(error)]);
+            ReconcileChildren(boundary, (Element?[])[element.Fallback(error)]);
             return;
         }
 
         try
         {
-            ReconcileChildren(boundary, [element.Child]);
+            ReconcileChildren(boundary, (Element?[])[element.Child]);
         }
         catch (Exception ex)
         {
@@ -719,7 +721,7 @@ public sealed partial class ReactorRoot
         }
         ReportSecondary(errors, error);
         // A throwing fallback propagates to the next boundary up.
-        ReconcileChildren(boundary, [((ErrorBoundaryElement)boundary.Element).Fallback(error)]);
+        ReconcileChildren(boundary, (Element?[])[((ErrorBoundaryElement)boundary.Element).Fallback(error)]);
     }
 
     /// <summary>
@@ -744,7 +746,7 @@ public sealed partial class ReactorRoot
                 origin = ancestor;
             }
         }
-        System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(error).Throw();
+        global::System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(error).Throw();
         return null!;
     }
 
@@ -790,7 +792,7 @@ public sealed partial class ReactorRoot
 
         if (node.Element is MemoElement memo) node.MemoDependencies = memo.Dependencies;
         node.RenderedElement = rendered;
-        ReconcileChildren(node, [(Element?)rendered]);
+        ReconcileChildren(node, (Element?[])[(Element?)rendered]);
         if (context.HasPendingEffects) _effectQueue.Add(node);
     }
 
@@ -1061,6 +1063,8 @@ public sealed partial class ReactorRoot
         TeardownTweens(node);
 
         node.HookContext?.RunCleanupsIsolated(errors.Add);
+        // A wait for the native's load goes with the node whether or not it is still enrolled (PR #29 R2).
+        node.Root.TopRoot.CancelThemeAtLoad(node);
         if (node.ThemeEnrolled)
         {
             node.Root.TopRoot._themed.Remove(node);
@@ -1130,8 +1134,10 @@ public sealed partial class ReactorRoot
             if (!node.MovedAway)
             {
                 DetachFromNativeParent(node);
-                // It leaves Reactor (another node didn't take it): what Reactor wrote and subscribed is taken back.
+                // It leaves Reactor (another node didn't take it): what Reactor wrote and subscribed is taken back, and so are
+                // the accessibility hides its former ancestors' exclusions wrote into it (#30 MF2).
                 node.Handler!.Retaining!.Leave(native, node);
+                if (native is IView left) Maui.Inclusion.Moved(left);
             }
         }
         catch (Exception ex)
@@ -1296,7 +1302,7 @@ public sealed partial class ReactorRoot
     /// </summary>
     private static void ReportPassEndErrors(List<(ReactorRoot Root, List<Exception> Errors)> failed)
     {
-        System.Runtime.ExceptionServices.ExceptionDispatchInfo? thrown = null;
+        global::System.Runtime.ExceptionServices.ExceptionDispatchInfo? thrown = null;
         foreach (var (root, errors) in failed)
         {
             try
@@ -1305,7 +1311,7 @@ public sealed partial class ReactorRoot
             }
             catch (Exception ex)
             {
-                thrown ??= System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(ex);
+                thrown ??= global::System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(ex);
             }
         }
         thrown?.Throw();
@@ -1314,8 +1320,26 @@ public sealed partial class ReactorRoot
     // Failures that happened beside a primary error this pass already reported (J3: a failed takeover's undo).
     private List<Exception>? _secondaryErrors;
 
+    // Natives another node took this pass (#30 MF2), reconciled with their new ancestors' exclusions at the pass end.
+    private List<IView>? _movedViews;
+
     private void EndPassNow(ref List<Exception>? errors)
     {
+        if (_movedViews is { } moved)
+        {
+            _movedViews = null;
+            foreach (var view in moved)
+            {
+                try
+                {
+                    Maui.Inclusion.Moved(view);
+                }
+                catch (Exception ex)
+                {
+                    (errors ??= []).Add(ex);
+                }
+            }
+        }
         if (_secondaryErrors is { } secondary)
         {
             _secondaryErrors = null;
@@ -1358,7 +1382,7 @@ public sealed partial class ReactorRoot
             handler(errors.Count == 1 ? errors[0] : new AggregateException("Several unmount hooks or releases failed.", errors));
             return;
         }
-        foreach (var error in errors) System.Diagnostics.Trace.TraceError($"Reactor: an unmount hook or a release failed: {error}");
+        foreach (var error in errors) global::System.Diagnostics.Trace.TraceError($"Reactor: an unmount hook or a release failed: {error}");
     }
 
     // Apart from ReleaseRemoved, which runs every pass: the page callback's closure captures this method's parameters, and
@@ -1399,7 +1423,7 @@ public sealed partial class ReactorRoot
         catch (Exception ex)
         {
             if (UnhandledException is { } handler) handler(ex);
-            else System.Diagnostics.Trace.TraceError($"Reactor: releasing a removed control failed: {ex}");
+            else global::System.Diagnostics.Trace.TraceError($"Reactor: releasing a removed control failed: {ex}");
         }
     }
 
@@ -1416,7 +1440,7 @@ public sealed partial class ReactorRoot
         if (errors.Count == 0) return;
         var error = errors.Count == 1 ? errors[0] : new AggregateException("Several effect cleanups or handlers failed while unmounting.", errors);
         if (UnhandledException is { } handler) handler(error);
-        else System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(error).Throw();
+        else global::System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(error).Throw();
     }
 
     /// <summary>
@@ -1429,7 +1453,7 @@ public sealed partial class ReactorRoot
         foreach (var error in errors)
         {
             if (UnhandledException is { } handler) handler(error);
-            else System.Diagnostics.Trace.TraceError($"Reactor: cleanup failed while handling '{primary.Message}': {error}");
+            else global::System.Diagnostics.Trace.TraceError($"Reactor: cleanup failed while handling '{primary.Message}': {error}");
         }
     }
 
@@ -1446,7 +1470,7 @@ public sealed partial class ReactorRoot
     internal void ReportUnhandled(Exception error)
     {
         if (UnhandledException is { } handler) handler(error);
-        else System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(error).Throw();
+        else global::System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(error).Throw();
     }
 
     /// <summary>The root native control this tree last handed to its host (a window's page, for example).</summary>
@@ -1462,7 +1486,7 @@ public sealed partial class ReactorRoot
     private void FailRoot(Exception error)
     {
         // Already escaped this root (rethrown, or thrown by its handler): let it go on, not fail the root again.
-        if (Rethrown(error)) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(error).Throw();
+        if (Rethrown(error)) global::System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(error).Throw();
         _dirty.Clear();
         _effectQueue.Clear();
         _restoreQueue.Clear();
@@ -1500,7 +1524,7 @@ public sealed partial class ReactorRoot
         else
         {
             _rethrown = reported;
-            System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(reported).Throw();
+            global::System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(reported).Throw();
         }
     }
 
@@ -1543,7 +1567,7 @@ public sealed partial class ReactorRoot
         foreach (var child in host.Children) CollectNatives(child, scratch);
         var last = host.Synced as List<object>;
         IReadOnlyList<object> natives = last is not null && SameNatives(last, scratch) ? last
-            : scratch.Count == 0 ? [] : new List<object>(scratch);
+            : scratch.Count == 0 ? (object[])[] : new List<object>(scratch);
         scratch.Clear();
         host.Handler!.SyncChildren(host.Native!, natives);
         host.Synced = natives.Count == 0 ? null : natives;
@@ -1570,6 +1594,10 @@ public sealed partial class ReactorRoot
     private static void MoveFrom(Node previous)
     {
         previous.MovedAway = true;
+        // Its look is no longer its to patch (#30 MF1): no theme pass, and no wait for the native's load (WTh1), writes the
+        // previous owner's projection into the view another node mounts now.
+        SetThemeEnrolled(previous, false);
+        previous.Root.TopRoot.CancelThemeAtLoad(previous);
         DetachFromNativeParent(previous);
         // OW5: a view moved out of an exit stops animating there, and that exit ends at once: its cleanups run, and its
         // ledger no longer releases the view (another node owns it).
@@ -1804,7 +1832,7 @@ public sealed partial class ReactorRoot
     internal static void InjectProjectionCost(long nanoseconds, int bytes)
     {
         nanoseconds = Math.Clamp(nanoseconds, 0, MaxInjectedNanoseconds);
-        s_injectedTicks = checked(nanoseconds * System.Diagnostics.Stopwatch.Frequency / 1_000_000_000);
+        s_injectedTicks = checked(nanoseconds * global::System.Diagnostics.Stopwatch.Frequency / 1_000_000_000);
         s_injectedBytes = Math.Clamp(bytes, 0, MaxInjectedBytes);
         s_injected = s_injectedTicks != 0 || s_injectedBytes != 0;
     }
@@ -1815,8 +1843,8 @@ public sealed partial class ReactorRoot
     private static void SpinInjected()
     {
         if (s_injectedBytes > 0) GC.KeepAlive(new byte[s_injectedBytes]);
-        var until = System.Diagnostics.Stopwatch.GetTimestamp() + s_injectedTicks;
-        while (System.Diagnostics.Stopwatch.GetTimestamp() < until) { }
+        var until = global::System.Diagnostics.Stopwatch.GetTimestamp() + s_injectedTicks;
+        while (global::System.Diagnostics.Stopwatch.GetTimestamp() < until) { }
     }
 
     // A projection's values before any copy (spec 905 §2.14 premise 6 (ii)); one list per thread, reused.
@@ -1866,7 +1894,12 @@ public sealed partial class ReactorRoot
     {
         if (themed == node.ThemeEnrolled) return;
         if (themed) node.Root.TopRoot._themed.Add(node);
-        else node.Root.TopRoot._themed.Remove(node);
+        else
+        {
+            node.Root.TopRoot._themed.Remove(node);
+            // No longer themed: a patch waiting for the native's load has nothing to apply (PR #29 R2).
+            node.Root.TopRoot.CancelThemeAtLoad(node);
+        }
         node.ThemeEnrolled = themed;
     }
 
@@ -2124,7 +2157,7 @@ public sealed partial class ReactorRoot
     /// transaction settles.
     /// </summary>
     // Created apart from AfterApplied: a lambda there capturing the node would allocate its closure on every call.
-    private static System.ComponentModel.PropertyChangedEventHandler EnabledWatchHandler(Node node) =>
+    private static global::System.ComponentModel.PropertyChangedEventHandler EnabledWatchHandler(Node node) =>
         (_, e) => { if (e.PropertyName == VisualElement.IsEnabledProperty.PropertyName) node.Root.OnInputChanged(node); };
 
     private void AfterApplied(Node node)
@@ -2225,6 +2258,8 @@ public sealed partial class ReactorRoot
     /// </summary>
     private bool PatchLook(Node node, object native, bool skipUnchanged = false, bool? knownDisabled = null)
     {
+        // A node another one took the native from patches nothing into it (#30 MF1): restyle, enabling and theme passes alike.
+        if (node.MovedAway) return false;
         var root = node.Root;
         var previous = node.Applied ?? node.Element;
         bool wasEnabled = node.EffectiveEnabled, wasTransparent = node.EffectiveTransparent;
@@ -2441,13 +2476,13 @@ public sealed partial class ReactorRoot
         ThemePassCount++;
         if (AndroidDefaults.Current is { } defaults)
         {
-            var start = System.Diagnostics.Stopwatch.GetTimestamp();
+            var start = global::System.Diagnostics.Stopwatch.GetTimestamp();
             var hosts = _defaultHosts;
             _defaultHosts = new List<Node>(hosts.Count);
             _releasedDefaultHosts = 0;
             foreach (var node in hosts)
             {
-                if (!node.DefaultsRegistered || node.Unmounted) continue;
+                if (!node.DefaultsRegistered || node.Unmounted || node.MovedAway) continue;
                 _defaultHosts.Add(node);
                 try
                 {
@@ -2458,12 +2493,20 @@ public sealed partial class ReactorRoot
                     node.Root.HandleChildError(node, ex);
                 }
             }
-            defaults.AddPassTicks(System.Diagnostics.Stopwatch.GetTimestamp() - start);
+            defaults.AddPassTicks(global::System.Diagnostics.Stopwatch.GetTimestamp() - start);
         }
         foreach (var node in _themed.ToArray())
         {
             // Liveness before each write: a node unmounted by an error boundary earlier in this pass is skipped.
-            if (node.Unmounted || node.Exiting || node.Native is not { } native || node.ThemeGeneration >= target.Generation) continue;
+            if (node.Unmounted || node.Exiting || node.MovedAway || node.Native is not { } native || node.ThemeGeneration >= target.Generation) continue;
+            // WTh1: a native in a panel outside the live tree, whose themed values can give or take MAUI's wrapper, takes its
+            // patch when it loads (MAUI's Windows wrapper setup throws there). Every other patch stays in this pass's frame.
+            // The port's check first: off Windows it is a constant false, so the binding lookup isn't paid (PR #29 R5).
+            if (DetachedPanel.Port.Holds(native) && ThemesWrapper(node))
+            {
+                DeferThemeToLoad(node, native);
+                continue;
+            }
             try
             {
                 PatchLook(node, native);
@@ -2476,6 +2519,62 @@ public sealed partial class ReactorRoot
             }
         }
     }
+
+    private readonly Dictionary<Node, (object Native, IDisposable Wait)> _themeAtLoad = [];
+
+    /// <summary>
+    /// WTh1: <paramref name="node"/>'s theme patch, once its native loads, against the theme then, in a transaction whose
+    /// exit applies a theme change that arrived meanwhile (PR #29 M17); skipped if the node left or a later pass already
+    /// patched it. One wait per node, cancelled when the node unmounts or its native is replaced (PR #29 M2).
+    /// </summary>
+    private void DeferThemeToLoad(Node node, object native)
+    {
+        if (_themeAtLoad.TryGetValue(node, out var waiting))
+        {
+            if (ReferenceEquals(waiting.Native, native)) return;
+            waiting.Wait.Dispose();
+        }
+        _themeAtLoad[node] = (native, DetachedPanel.Port.WhenLoaded(native, () =>
+        {
+            if (!_themeAtLoad.TryGetValue(node, out var current) || !ReferenceEquals(current.Native, native)) return;
+            _themeAtLoad.Remove(node);
+            // MovedAway: another node mounts the native now (#30 MF1; the native is the same object, so identity alone can't tell).
+            if (node.Unmounted || node.Exiting || node.MovedAway || !ReferenceEquals(node.Native, native) || node.ThemeGeneration >= Theme.Read().Generation) return;
+            EnterTransaction();
+            try
+            {
+                PatchLook(node, native);
+            }
+            catch (Exception ex) when (!node.Root.Rethrown(ex))
+            {
+                node.Root.HandleChildError(node, ex);
+            }
+            finally
+            {
+                ExitTransaction();
+            }
+        }));
+    }
+
+    /// <summary>Cancels a node's wait for its native's load (WTh1), at its unmount or un-enrolment.</summary>
+    private void CancelThemeAtLoad(Node node)
+    {
+        if (_themeAtLoad.Remove(node, out var waiting)) waiting.Wait.Dispose();
+    }
+
+    // Whether a theme change can change a property MAUI's Windows handlers decide their wrapper by (the background, the
+    // shadow, the clip): a binding on the declaration, or on its style entry or Disabled variant.
+    private static bool ThemesWrapper(Node node)
+    {
+        static bool Any(Element? source) => source?.ThemeBindings is { Count: > 0 } bindings && bindings.Keys.Any(static p =>
+            p.ControlsProperty == VisualElement.BackgroundProperty || p.ControlsProperty == VisualElement.BackgroundColorProperty
+            || p.ControlsProperty == VisualElement.ShadowProperty || p.ControlsProperty == VisualElement.ClipProperty);
+        var entry = node.NearestScope?.Scope!.For(node.Element.GetType());
+        return Any(node.Element) || Any(entry?.Style) || Any(entry?.Disabled);
+    }
+
+    /// <summary>Nodes whose theme patch waits for their native to load; for tests.</summary>
+    internal int ThemeWaitingForLoad => _themeAtLoad.Count;
 
     private void EnsureAccess()
     {

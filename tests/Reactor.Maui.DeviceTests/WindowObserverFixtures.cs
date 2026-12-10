@@ -85,7 +85,7 @@ public static partial class Fixtures
             if (DeviceInfo.Platform == DevicePlatform.MacCatalyst || !DesktopPlatform.HostInput)
             {
                 PendingManual("Apple's window observer with real drags on Mac Catalyst");
-                throw new SkipException(DeviceInfo.Platform == DevicePlatform.MacCatalyst ? "no drag driver on Mac Catalyst (I4b)" : "no host input driver (iOS: REACTOR_HOST_GESTURES=1)");
+                throw new SkipException(DeviceInfo.Platform == DevicePlatform.MacCatalyst ? "no drag driver on Mac Catalyst (I4b)" : DesktopPlatform.NoHostInput);
             }
             var retries = 0;
             var observerOn = false;

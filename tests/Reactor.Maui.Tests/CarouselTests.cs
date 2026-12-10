@@ -75,6 +75,13 @@ internal sealed class StubCarouselPort : ICarouselPort
 /// <summary>Spec 904 §5.4: the carousel's controlled position, with a stub platform.</summary>
 public class CarouselPositionTests
 {
+    // The position warnings of this test's carousel. The fallback's one-time notice ("This platform has no carousel port")
+    // shares the operation name but is logged once per process by whichever test first mounts a carousel without a port,
+    // on that test's thread, so a parallel test's notice could land in this listener (it did once on Windows CI). These
+    // tests' carousels have a stub port and never take the fallback.
+    private static WarningListener PositionWarnings() =>
+        new("CarouselView.Position", static message => message.StartsWith("This platform has no carousel port", StringComparison.Ordinal));
+
     private sealed record AppProps(string[] Items, int Position, List<string> Log, bool Accept, Action<Harness> Expose);
 
     internal sealed class Harness
@@ -464,7 +471,7 @@ public class CarouselPositionTests
     [Fact]
     public void APlatformThatNeverLands_IsAskedThreeTimes_ThenWarned()
     {
-        using var warnings = new WarningListener("CarouselView.Position");
+        using var warnings = PositionWarnings();
         var h = Mount();
         h.Port.AutoLand = false;
         h.SetPosition(3);
@@ -889,7 +896,7 @@ public class CarouselPositionTests
     [Fact]
     public void M4_AfterGivingUp_ATriggerScrollsNothing_UntilANewDeclaration()
     {
-        using var warnings = new WarningListener("CarouselView.Position");
+        using var warnings = PositionWarnings();
         var h = Mount();
         h.Port.AutoLand = false;
         h.SetPosition(3);
@@ -1203,7 +1210,7 @@ public class CarouselPositionTests
     [Fact]
     public void APlatformThatLandsButNeverAligns_IsAskedThreeTimes_ThenWarned()
     {
-        using var warnings = new WarningListener("CarouselView.Position");
+        using var warnings = PositionWarnings();
         var h = Mount();
         h.Port.AutoLand = false;
         h.SetPosition(3);
@@ -1222,7 +1229,7 @@ public class CarouselPositionTests
     [Fact]
     public void V1_AfterGivingUp_AWorkingReplacementView_ProjectsTheDeclaration()
     {
-        using var warnings = new WarningListener("CarouselView.Position");
+        using var warnings = PositionWarnings();
         var h = Mount();
         h.Port.AutoLand = false;
         h.SetPosition(3);
@@ -1434,6 +1441,7 @@ public class CarouselPositionTests
         var host = new TestHost(MauiHandlers.CreateRegistry()).Render(Carousel(1));
         var view = host.View<ReactorCarouselView>();
         Assert.Equal(1, view.Position);
+        view.SettleFallback();
 
         host.Render(Carousel(3));
         host.Scheduler.Drain();
@@ -1444,6 +1452,55 @@ public class CarouselPositionTests
         host.Scheduler.Drain();
         Assert.Equal(["4"], log);
         Assert.Equal(3, view.Position); // refused: restored
+    }
+}
+
+/// <summary>Spec 908 WCar2: MAUI's load-time reset isn't input.</summary>
+public class CarouselFallbackLoadTests
+{
+    [Fact]
+    public void WCar2_AResetBeforeTheListSettles_IsNotReported_AndTheDeclaredPositionIsWrittenBack()
+    {
+        var log = new List<string>();
+        var host = new TestHost(MauiHandlers.CreateRegistry()).Render(
+            CarouselView(["a", "b", "c", "d", "e"], k => k, k => Label(k), 1, p => log.Add($"{p}")));
+        var view = host.View<ReactorCarouselView>();
+        Assert.Equal(1, view.Position);
+
+        view.Position = 0; // MAUI's Windows carousel resetting the declared position while it loads (W11.1)
+        host.Scheduler.Drain();
+        Assert.Empty(log);
+        Assert.Equal(0, view.Position);
+
+        view.SettleFallback(); // loaded and laid out
+        host.Scheduler.Drain();
+        Assert.Equal(1, view.Position); // the declaration is back
+        Assert.Empty(log); // written in the echo scope: nothing reported
+
+        view.Position = 3; // positive control: a change after settling is the user's, reported once
+        host.Scheduler.Drain();
+        Assert.Equal(["3"], log);
+    }
+
+    [Fact]
+    public void WCar2_AfterAnUnload_TheNextLoadsResetIsNotReportedEither()
+    {
+        // PR #29 L1: a list unloaded and loaded again (or given a new handler) is reset by MAUI again.
+        var log = new List<string>();
+        var host = new TestHost(MauiHandlers.CreateRegistry()).Render(
+            CarouselView(["a", "b", "c", "d", "e"], k => k, k => Label(k), 2, p => log.Add($"{p}")));
+        var view = host.View<ReactorCarouselView>();
+        view.SettleFallback();
+        host.Scheduler.Drain();
+
+        view.UnsettleFallback(); // unloaded
+        view.Position = 0; // the reset of the next load
+        host.Scheduler.Drain();
+        Assert.Empty(log);
+        view.SettleFallback();
+        host.Scheduler.Drain();
+        Assert.Equal(2, view.Position);
+        Assert.Empty(log);
     }
 }
 

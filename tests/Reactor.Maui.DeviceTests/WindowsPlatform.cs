@@ -1,0 +1,701 @@
+#if WINDOWS
+using System.Runtime.CompilerServices;
+using Microsoft.Maui.Controls;
+using MauiCarouselView = Microsoft.Maui.Controls.CarouselView;
+using WDependencyObject = Microsoft.UI.Xaml.DependencyObject;
+using WScrollViewer = Microsoft.UI.Xaml.Controls.ScrollViewer;
+using WTextBlock = Microsoft.UI.Xaml.Controls.TextBlock;
+
+namespace Reactor.Maui.DeviceTests;
+
+/// <summary>The WinUI visual tree below an element, breadth first (spec 908, 4g).</summary>
+internal static class WinUITree
+{
+    /// <summary>
+    /// A rectangle in <paramref name="element"/>'s space mapped into <paramref name="to"/>'s (null: the window's content),
+    /// as the box around its four mapped corners. A right-to-left element's transform mirrors (its origin is its top-right
+    /// corner), and a box from the corners holds whatever the transform is.
+    /// </summary>
+    internal static global::Windows.Foundation.Rect Bounds(Microsoft.UI.Xaml.UIElement element, global::Windows.Foundation.Rect rect, Microsoft.UI.Xaml.UIElement? to = null)
+    {
+        var transform = element.TransformToVisual(to);
+        var corners = new[]
+        {
+            transform.TransformPoint(new global::Windows.Foundation.Point(rect.Left, rect.Top)),
+            transform.TransformPoint(new global::Windows.Foundation.Point(rect.Right, rect.Top)),
+            transform.TransformPoint(new global::Windows.Foundation.Point(rect.Left, rect.Bottom)),
+            transform.TransformPoint(new global::Windows.Foundation.Point(rect.Right, rect.Bottom)),
+        };
+        double left = corners.Min(p => p.X), top = corners.Min(p => p.Y), right = corners.Max(p => p.X), bottom = corners.Max(p => p.Y);
+        return new global::Windows.Foundation.Rect(left, top, right - left, bottom - top);
+    }
+
+    internal static global::Windows.Foundation.Rect Bounds(Microsoft.UI.Xaml.FrameworkElement element, Microsoft.UI.Xaml.UIElement? to = null) =>
+        Bounds(element, new global::Windows.Foundation.Rect(0, 0, element.ActualWidth, element.ActualHeight), to);
+
+    internal static IEnumerable<WDependencyObject> Walk(WDependencyObject root)
+    {
+        var pending = new Queue<WDependencyObject>();
+        pending.Enqueue(root);
+        while (pending.Count > 0)
+        {
+            var next = pending.Dequeue();
+            yield return next;
+            var count = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetChildrenCount(next);
+            for (var i = 0; i < count; i++) pending.Enqueue(Microsoft.UI.Xaml.Media.VisualTreeHelper.GetChild(next, i));
+        }
+    }
+}
+
+/// <summary>
+/// Spec 908 (4g): the carousel fixtures' Windows readback, through the WinUI ScrollViewer MAUI's Windows
+/// handler pages the items with. In-process pointer input isn't ported yet: the drags skip, saying so.
+/// </summary>
+public static partial class CarouselPlatform
+{
+    public const string Input = "none on Windows yet: in-process pointer injection is 4g-1's (spec 908 WI1)";
+
+    public static readonly string[] AccessibilityActions = [];
+
+    private sealed class Motion
+    {
+        public bool Manipulating;
+        public bool Intermediate;
+    }
+
+    private static readonly ConditionalWeakTable<WScrollViewer, Motion> s_motion = new();
+
+    /// <summary>The scroll viewer that pages the items, tracked so <see cref="Moving"/> can tell a manipulation.</summary>
+    public static WScrollViewer Scroller(IView carousel)
+    {
+        var root = carousel.Handler?.PlatformView as WDependencyObject ?? throw new CheckFailedException("no platform view");
+        var scroller = WinUITree.Walk(root).OfType<WScrollViewer>().FirstOrDefault()
+            ?? throw new CheckFailedException($"no ScrollViewer under {root.GetType().FullName}");
+        s_motion.GetValue(scroller, Track);
+        return scroller;
+    }
+
+    private static Motion Track(WScrollViewer scroller)
+    {
+        var motion = new Motion();
+        scroller.DirectManipulationStarted += (_, _) => motion.Manipulating = true;
+        scroller.DirectManipulationCompleted += (_, _) => motion.Manipulating = false;
+        scroller.ViewChanged += (_, e) => motion.Intermediate = e.IsIntermediate;
+        return motion;
+    }
+
+    private static bool Moving(MauiCarouselView carousel)
+    {
+        var motion = s_motion.GetValue(Scroller(carousel), Track);
+        return motion.Manipulating || motion.Intermediate;
+    }
+
+    private static double OffsetValue(MauiCarouselView carousel) => Scroller(carousel).HorizontalOffset;
+
+    public static string State(MauiCarouselView carousel)
+    {
+        if (carousel.Handler?.PlatformView is null) return "no view";
+        var s = Scroller(carousel);
+        var motion = s_motion.GetValue(s, Track);
+        return $"native manip {(motion.Manipulating ? 1 : 0)} intermediate {(motion.Intermediate ? 1 : 0)} offset {s.HorizontalOffset:0.#} of {s.ScrollableWidth:0.#}";
+    }
+
+    /// <summary>The text of the text block nearest the viewport's center.</summary>
+    public static string Centered(MauiCarouselView carousel)
+    {
+        // Before MAUI's list applies its template there is no scroll viewer yet: nothing is centered.
+        if (carousel.Handler?.PlatformView is not WDependencyObject root || !WinUITree.Walk(root).OfType<WScrollViewer>().Any()) return "-";
+        var s = Scroller(carousel);
+        var center = s.ViewportWidth / 2;
+        // Only the items' text: once the pointer has been over the list (a real click nearby), the scroll bars show,
+        // and their arrow glyphs are text blocks too.
+        var bars = WinUITree.Walk(s).OfType<Microsoft.UI.Xaml.Controls.Primitives.ScrollBar>().SelectMany(b => WinUITree.Walk(b)).ToHashSet();
+        return WinUITree.Walk(s).OfType<WTextBlock>()
+            .Where(t => t.ActualWidth > 0 && !bars.Contains(t))
+            .Select(t => (Text: t.Text, Mid: t.TransformToVisual(s).TransformPoint(default).X + t.ActualWidth / 2))
+            .OrderBy(x => Math.Abs(x.Mid - center))
+            .Select(x => x.Text ?? "")
+            .FirstOrDefault() ?? "-";
+    }
+
+    public static string Describe(IView carousel)
+    {
+        var root = carousel.Handler?.PlatformView as WDependencyObject;
+        if (root is null) return "no platform view";
+        return root.GetType().FullName + ": " + string.Join("; ", WinUITree.Walk(root).OfType<WScrollViewer>().Select(s =>
+            $"{s.GetType().Name} viewport {s.ViewportWidth:0}x{s.ViewportHeight:0} extent {s.ExtentWidth:0} snap {s.HorizontalSnapPointsType}"));
+    }
+
+    public static Task Drag(MauiCarouselView carousel, Fixtures.Drag drag, Action<string> mark, Func<Task>? duringHold, bool allowSimulated = false) =>
+        throw new SkipException("Windows: in-process pointer input, which 4g-1 ports (spec 908 WI1)");
+
+    public static Task EnableAccessibilityRuntime() => Task.CompletedTask;
+
+    public static string Accessibility(MauiCarouselView carousel, string action) =>
+        throw new SkipException("Windows: the carousel's UI Automation scroll actions aren't characterized yet (spec 908)");
+
+    public static string IndicatorState(IndicatorView indicator) =>
+        indicator.Handler?.PlatformView?.GetType().FullName ?? "no platform view";
+
+    /// <summary>
+    /// A real click (SendInput, spec 908 WI1) on MAUI's Windows indicator dot for <paramref name="page"/>: the dot's
+    /// PointerPressed sets the position. Started here and finished within the caller's settle (about 90 ms).
+    /// </summary>
+    public static string TapIndicator(IndicatorView indicator, int page)
+    {
+        var root = indicator.Handler?.PlatformView as WDependencyObject ?? throw new CheckFailedException("the indicator has no platform view");
+        var dot = WinUITree.Walk(root).OfType<Microsoft.UI.Xaml.Shapes.Shape>().FirstOrDefault(s => s.Tag is int tag && tag == page)
+            ?? throw new CheckFailedException($"no indicator dot tagged {page}: {string.Join(",", WinUITree.Walk(root).OfType<Microsoft.UI.Xaml.Shapes.Shape>().Select(s => s.Tag))}");
+        async void Click()
+        {
+            try
+            {
+                await WinInput.Click(dot);
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"#   the indicator click failed: {ex.GetType().Name}: {ex.Message}");
+            }
+        }
+        Click();
+        return "windows SendInput click on the dot";
+    }
+}
+#endif
+
+#if WINDOWS
+/// <summary>Win32 probes for the Windows characterization (spec 908 W1, W2): session, desktop, input injection.</summary>
+internal static partial class WinNative
+{
+    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+    internal struct POINT { public int X; public int Y; }
+
+    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+    internal struct MOUSEINPUT { public int dx; public int dy; public uint mouseData; public uint dwFlags; public uint time; public nint dwExtraInfo; }
+
+    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+    internal struct KEYBDINPUT { public ushort wVk; public ushort wScan; public uint dwFlags; public uint time; public nint dwExtraInfo; }
+
+    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Explicit)]
+    internal struct InputUnion { [System.Runtime.InteropServices.FieldOffset(0)] public MOUSEINPUT mi; [System.Runtime.InteropServices.FieldOffset(0)] public KEYBDINPUT ki; }
+
+    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+    internal struct INPUT { public uint type; public InputUnion u; }
+
+    internal const uint INPUT_MOUSE = 0, INPUT_KEYBOARD = 1;
+    internal const uint MOUSEEVENTF_MOVE = 0x1, MOUSEEVENTF_LEFTDOWN = 0x2, MOUSEEVENTF_LEFTUP = 0x4, MOUSEEVENTF_ABSOLUTE = 0x8000, MOUSEEVENTF_VIRTUALDESK = 0x4000;
+    internal const uint KEYEVENTF_KEYUP = 0x2;
+
+    [System.Runtime.InteropServices.DllImport("user32.dll", SetLastError = true)]
+    internal static extern uint SendInput(uint count, INPUT[] inputs, int size);
+
+    [System.Runtime.InteropServices.DllImport("user32.dll", SetLastError = true)]
+    internal static extern bool GetCursorPos(out POINT point);
+
+    [System.Runtime.InteropServices.DllImport("user32.dll", SetLastError = true)]
+    internal static extern bool SetCursorPos(int x, int y);
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    internal static extern nint GetForegroundWindow();
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern uint GetWindowThreadProcessId(nint hwnd, out uint processId);
+
+    /// <summary>Whether the foreground window is one of this process's (where injected keys go).</summary>
+    internal static bool ForegroundIsOurs()
+    {
+        var front = GetForegroundWindow();
+        return front != 0 && GetWindowThreadProcessId(front, out var pid) != 0 && pid == (uint)Environment.ProcessId;
+    }
+
+    /// <summary>
+    /// Brings <paramref name="hwnd"/> to the front and confirms it is there before any input is injected (PR #29 L11):
+    /// SendInput goes to whatever window is in front, so input is never sent while another window is. Not in front, the
+    /// check is skipped (a gate run fails an uninventoried skip).
+    /// </summary>
+    internal static async Task RequireFront(nint hwnd, string what)
+    {
+        if (GetForegroundWindow() != hwnd) SetForegroundWindow(hwnd);
+        for (var i = 0; i < 50 && GetForegroundWindow() != hwnd; i++) await Task.Delay(20);
+        if (GetForegroundWindow() != hwnd)
+            throw new SkipException($"the test window isn't in the foreground (0x{GetForegroundWindow():X} is); {what} not injected");
+    }
+
+    [System.Runtime.InteropServices.DllImport("user32.dll", SetLastError = true)]
+    private static extern bool SystemParametersInfo(uint action, uint param, nint value, uint winIni);
+
+    private const string Personalize = @"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize";
+    private static int? s_originalLightTheme;
+
+    [System.Runtime.InteropServices.DllImport("user32.dll", SetLastError = true, CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+    private static extern nint SendMessageTimeout(nint hwnd, uint msg, nint wParam, string lParam, uint flags, uint timeout, out nint result);
+
+    /// <summary>The user's app theme (AppsUseLightTheme), then WM_SETTINGCHANGE "ImmersiveColorSet", as Settings sends it.</summary>
+    internal static void SetAppsUseLightTheme(bool light)
+    {
+        using var key = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(Personalize);
+        s_originalLightTheme ??= key.GetValue("AppsUseLightTheme") is int value ? value : 1;
+        key.SetValue("AppsUseLightTheme", light ? 1 : 0, Microsoft.Win32.RegistryValueKind.DWord);
+        SendMessageTimeout(0xFFFF, 0x001A, 0, "ImmersiveColorSet", 0x2, 2000, out _);
+    }
+
+    /// <summary>Puts back the app theme the run found, if a fixture changed it.</summary>
+    internal static void RestoreAppsUseLightTheme()
+    {
+        if (s_originalLightTheme is not { } original) return;
+        SetAppsUseLightTheme(original != 0);
+    }
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern nint GetDC(nint hwnd);
+    [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern int ReleaseDC(nint hwnd, nint dc);
+    [System.Runtime.InteropServices.DllImport("gdi32.dll")] private static extern nint CreateCompatibleDC(nint dc);
+    [System.Runtime.InteropServices.DllImport("gdi32.dll")] private static extern nint CreateCompatibleBitmap(nint dc, int width, int height);
+    [System.Runtime.InteropServices.DllImport("gdi32.dll")] private static extern nint SelectObject(nint dc, nint obj);
+    [System.Runtime.InteropServices.DllImport("gdi32.dll")] private static extern bool BitBlt(nint dest, int x, int y, int width, int height, nint source, int sx, int sy, uint rop);
+    [System.Runtime.InteropServices.DllImport("gdi32.dll")] private static extern bool DeleteObject(nint obj);
+    [System.Runtime.InteropServices.DllImport("gdi32.dll")] private static extern bool DeleteDC(nint dc);
+    [System.Runtime.InteropServices.DllImport("gdi32.dll")] private static extern int GetDIBits(nint dc, nint bitmap, uint start, uint lines, byte[] bits, ref BITMAPINFOHEADER info, uint usage);
+
+    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+    private struct BITMAPINFOHEADER
+    {
+        public uint biSize; public int biWidth; public int biHeight; public ushort biPlanes; public ushort biBitCount;
+        public uint biCompression; public uint biSizeImage; public int biXPelsPerMeter; public int biYPelsPerMeter;
+        public uint biClrUsed; public uint biClrImportant;
+    }
+
+    /// <summary>The desktop's composed pixels (BGRA, top-down) of a screen rectangle: BitBlt from the screen DC.</summary>
+    internal static byte[] CaptureScreen(int x, int y, int width, int height)
+    {
+        var screen = GetDC(0);
+        var memory = CreateCompatibleDC(screen);
+        var bitmap = CreateCompatibleBitmap(screen, width, height);
+        var old = SelectObject(memory, bitmap);
+        try
+        {
+            if (!BitBlt(memory, 0, 0, width, height, screen, x, y, 0x00CC0020 | 0x40000000)) throw new CheckFailedException("BitBlt from the screen failed");
+            SelectObject(memory, old);
+            var info = new BITMAPINFOHEADER
+            {
+                biSize = (uint)System.Runtime.InteropServices.Marshal.SizeOf<BITMAPINFOHEADER>(),
+                biWidth = width, biHeight = -height, biPlanes = 1, biBitCount = 32,
+            };
+            var bits = new byte[width * height * 4];
+            if (GetDIBits(memory, bitmap, 0, (uint)height, bits, ref info, 0) == 0) throw new CheckFailedException("GetDIBits failed");
+            return bits;
+        }
+        finally
+        {
+            DeleteObject(bitmap);
+            DeleteDC(memory);
+            ReleaseDC(0, screen);
+        }
+    }
+
+    private static bool? s_originalClientAreaAnimation;
+
+    /// <summary>
+    /// The user's "Animation effects" (SPI_SETCLIENTAREAANIMATION), updated and broadcast. The value the run found is
+    /// kept the first time, and <see cref="RestoreClientAreaAnimation"/> puts it back (PR #29 L12).
+    /// </summary>
+    internal static bool SetClientAreaAnimation(bool on)
+    {
+        s_originalClientAreaAnimation ??= ClientAreaAnimation();
+        return SystemParametersInfo(0x1043, 0, on ? 1 : 0, 0x1 | 0x2);
+    }
+
+    /// <summary>Puts back the "Animation effects" the run found, if a fixture changed it; what was restored, or null.</summary>
+    internal static bool? RestoreClientAreaAnimation()
+    {
+        if (s_originalClientAreaAnimation is not { } original) return null;
+        SystemParametersInfo(0x1043, 0, original ? 1 : 0, 0x1 | 0x2);
+        return original;
+    }
+
+    /// <summary>SPI_GETCLIENTAREAANIMATION: the user's "Animation effects" as the system holds it.</summary>
+    internal static bool? ClientAreaAnimation()
+    {
+        var value = System.Runtime.InteropServices.Marshal.AllocHGlobal(4);
+        try
+        {
+            System.Runtime.InteropServices.Marshal.WriteInt32(value, -1);
+            if (!SystemParametersInfo(0x1042, 0, value, 0)) return null;
+            return System.Runtime.InteropServices.Marshal.ReadInt32(value) != 0;
+        }
+        finally
+        {
+            System.Runtime.InteropServices.Marshal.FreeHGlobal(value);
+        }
+    }
+
+    /// <summary>The Personalize key's AppsUseLightTheme as the registry holds it.</summary>
+    internal static int? AppsUseLightTheme()
+    {
+        using var key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(Personalize);
+        return key?.GetValue("AppsUseLightTheme") as int?;
+    }
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    internal static extern bool SetForegroundWindow(nint hwnd);
+
+    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+    private struct RECT { public int Left, Top, Right, Bottom; }
+
+    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+    private struct WINDOWINFO
+    {
+        public uint cbSize; public RECT rcWindow; public RECT rcClient; public uint dwStyle; public uint dwExStyle; public uint dwWindowStatus;
+        public uint cxWindowBorders; public uint cyWindowBorders; public ushort atomWindowType; public ushort wCreatorVersion;
+    }
+
+    [System.Runtime.InteropServices.DllImport("user32.dll", SetLastError = true)]
+    private static extern bool GetWindowInfo(nint hwnd, ref WINDOWINFO info);
+
+    /// <summary>
+    /// A point in the window's client area, physical left-to-right pixels (as XAML's coordinates scaled), to the screen.
+    /// Not user32's ClientToScreen: MAUI mirrors a right-to-left window's layout (WS_EX_LAYOUTRTL), which mirrors client
+    /// coordinates, while XAML's stay physical (W42). The client rectangle in screen coordinates isn't mirrored.
+    /// </summary>
+    internal static bool ClientToScreen(nint hwnd, ref POINT point)
+    {
+        var info = new WINDOWINFO { cbSize = (uint)System.Runtime.InteropServices.Marshal.SizeOf<WINDOWINFO>() };
+        if (!GetWindowInfo(hwnd, ref info)) return false;
+        point.X += info.rcClient.Left;
+        point.Y += info.rcClient.Top;
+        return true;
+    }
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    internal static extern int GetSystemMetrics(int index);
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    internal static extern uint GetDpiForWindow(nint hwnd);
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern nint WindowFromPoint(POINT point);
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    internal static extern nint GetWindowLongPtr(nint hwnd, int index);
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern nint GetAncestor(nint hwnd, uint flags);
+
+    /// <summary>
+    /// Whether the screen shows the element's whole box: its four corners (inset 2 px) are on the screen and the
+    /// app's window is the one there (a window taller than the runner's screen lays rows out below its bottom, and the
+    /// runner's console can cover the window's lower part).
+    /// </summary>
+    internal static bool ShowsWhole(Microsoft.UI.Xaml.FrameworkElement element, global::Windows.Foundation.Rect? box = null)
+    {
+        if (element.XamlRoot is not { } root) return false;
+        var hwnd = WinInput.WindowOf(element);
+        var scale = root.RasterizationScale;
+        var b = box ?? WinUITree.Bounds(element);
+        if (b.Width <= 4 || b.Height <= 4) return false;
+        foreach (var (x, y) in new[] { (b.Left + 2, b.Top + 2), (b.Right - 2, b.Top + 2), (b.Left + 2, b.Bottom - 2), (b.Right - 2, b.Bottom - 2) })
+        {
+            var p = new POINT { X = (int)Math.Round(x * scale), Y = (int)Math.Round(y * scale) };
+            ClientToScreen(hwnd, ref p);
+            if (p.X < 0 || p.Y < 0 || p.X >= GetSystemMetrics(0) || p.Y >= GetSystemMetrics(1)) return false;
+            if (GetAncestor(WindowFromPoint(p), 2) != hwnd) return false;
+        }
+        return true;
+    }
+
+    [System.Runtime.InteropServices.DllImport("user32.dll", SetLastError = true)]
+    internal static extern nint OpenInputDesktop(uint flags, bool inherit, uint access);
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    internal static extern bool CloseDesktop(nint desktop);
+
+    [System.Runtime.InteropServices.DllImport("wtsapi32.dll", SetLastError = true)]
+    internal static extern bool WTSQuerySessionInformationW(nint server, int session, int infoClass, out nint buffer, out int bytes);
+
+    [System.Runtime.InteropServices.DllImport("wtsapi32.dll")]
+    internal static extern void WTSFreeMemory(nint memory);
+
+    /// <summary>The session's connect state (WTS_CONNECTSTATE_CLASS): Active, Disconnected, …</summary>
+    internal static string SessionState()
+    {
+        string[] names = ["Active", "Connected", "ConnectQuery", "Shadow", "Disconnected", "Idle", "Listen", "Reset", "Down", "Init"];
+        if (!WTSQuerySessionInformationW(0, -1, 8, out var buffer, out _)) return $"unknown (error {System.Runtime.InteropServices.Marshal.GetLastWin32Error()})";
+        try
+        {
+            var state = System.Runtime.InteropServices.Marshal.ReadInt32(buffer);
+            return state >= 0 && state < names.Length ? names[state] : state.ToString();
+        }
+        finally
+        {
+            WTSFreeMemory(buffer);
+        }
+    }
+
+    internal static INPUT Mouse(uint flags, int dx = 0, int dy = 0) => new() { type = INPUT_MOUSE, u = new() { mi = new() { dx = dx, dy = dy, dwFlags = flags } } };
+
+    internal static INPUT Key(ushort vk, bool up) => new() { type = INPUT_KEYBOARD, u = new() { ki = new() { wVk = vk, dwFlags = up ? KEYEVENTF_KEYUP : 0 } } };
+
+    /// <summary>Sends <paramref name="inputs"/>; returns how many were inserted and the last error.</summary>
+    internal static (uint Sent, int Error) Send(params INPUT[] inputs)
+    {
+        // Keys and buttons go to the window in front: never sent unless it is this app's (PR #29 L11). A plain move (the
+        // pointer parked away from the window) is sent anywhere.
+        const uint moveOnly = MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK;
+        if (inputs.Any(i => i.type == INPUT_KEYBOARD || i.type == INPUT_MOUSE && (i.u.mi.dwFlags & ~moveOnly) != 0) && !ForegroundIsOurs())
+            throw new SkipException($"no window of the test app is in the foreground (0x{GetForegroundWindow():X} is); input not injected");
+        var sent = SendInput((uint)inputs.Length, inputs, System.Runtime.InteropServices.Marshal.SizeOf<INPUT>());
+        return (sent, System.Runtime.InteropServices.Marshal.GetLastWin32Error());
+    }
+
+    /// <summary>An absolute move to a screen pixel, in SendInput's normalized virtual-desktop coordinates.</summary>
+    internal static INPUT MoveTo(int x, int y)
+    {
+        int left = GetSystemMetrics(76), top = GetSystemMetrics(77), width = GetSystemMetrics(78), height = GetSystemMetrics(79);
+        return Mouse(MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK,
+            (int)Math.Round((x - left) * 65535.0 / Math.Max(1, width - 1)), (int)Math.Round((y - top) * 65535.0 / Math.Max(1, height - 1)));
+    }
+}
+
+/// <summary>
+/// Real input into the app's own window on Windows (spec 908 WI1, G-7): SendInput moves, clicks, drags, wheels and keys,
+/// at points given in an element's DIPs. The window is brought to the foreground and confirmed there first (else the check
+/// is skipped, L11); an input that isn't inserted fails the check, never passes silently.
+/// </summary>
+internal static class WinInput
+{
+    internal const uint MOUSEEVENTF_RIGHTDOWN = 0x8, MOUSEEVENTF_RIGHTUP = 0x10, MOUSEEVENTF_WHEEL = 0x800;
+
+    /// <summary>The screen pixel of <paramref name="local"/> (DIPs in <paramref name="element"/>).</summary>
+    internal static WinNative.POINT ScreenPoint(Microsoft.UI.Xaml.UIElement element, Point local)
+    {
+        var root = element.XamlRoot ?? throw new CheckFailedException("the element isn't in a XAML root");
+        var window = WindowOf(element);
+        var at = element.TransformToVisual(null).TransformPoint(new global::Windows.Foundation.Point(local.X, local.Y));
+        var point = new WinNative.POINT { X = (int)Math.Round(at.X * root.RasterizationScale), Y = (int)Math.Round(at.Y * root.RasterizationScale) };
+        WinNative.ClientToScreen(window, ref point);
+        return point;
+    }
+
+    internal static nint WindowOf(Microsoft.UI.Xaml.UIElement element)
+    {
+        foreach (var w in Application.Current?.Windows ?? [])
+            if (w.Handler?.PlatformView is Microsoft.UI.Xaml.Window native && ReferenceEquals(native.Content?.XamlRoot, element.XamlRoot))
+                return WinRT.Interop.WindowNative.GetWindowHandle(native);
+        throw new CheckFailedException("no window holds the element");
+    }
+
+    private static Task Foreground(Microsoft.UI.Xaml.UIElement element) => WinNative.RequireFront(WindowOf(element), "pointer input");
+
+    // Keys go to the focused element of the window in front: it must be this app's (PR #29 L11).
+    private static void RequireOwnFront(string what)
+    {
+        if (!WinNative.ForegroundIsOurs())
+            throw new SkipException($"no window of the test app is in the foreground (0x{WinNative.GetForegroundWindow():X} is); {what} not injected");
+    }
+
+    private static void Sent((uint Sent, int Error) result, int expected, string what)
+    {
+        if (result.Sent != expected) throw new CheckFailedException($"SendInput inserted {result.Sent} of {expected} for {what} (error {result.Error})");
+    }
+
+    /// <summary>A left click at <paramref name="local"/> (default: the element's center).</summary>
+    internal static async Task Click(Microsoft.UI.Xaml.FrameworkElement element, Point? local = null, bool right = false)
+    {
+        await Foreground(element);
+        var p = ScreenPoint(element, local ?? new Point(element.ActualWidth / 2, element.ActualHeight / 2));
+        Sent(WinNative.Send(WinNative.MoveTo(p.X, p.Y)), 1, "a move");
+        await Task.Delay(30);
+        var (down, up) = right ? (MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP) : (WinNative.MOUSEEVENTF_LEFTDOWN, WinNative.MOUSEEVENTF_LEFTUP);
+        Sent(WinNative.Send(WinNative.Mouse(down)), 1, "a button down");
+        await Task.Delay(30);
+        Sent(WinNative.Send(WinNative.Mouse(up)), 1, "a button up");
+        await Task.Delay(30);
+    }
+
+    /// <summary>A left-button drag from <paramref name="from"/> to <paramref name="to"/> (DIPs in the element), in steps.</summary>
+    internal static async Task Drag(Microsoft.UI.Xaml.UIElement element, Point from, Point to, int steps = 12, int stepMs = 16, int holdBeforeUpMs = 0, int holdBeforeMoveMs = 0)
+    {
+        await Foreground(element);
+        var a = ScreenPoint(element, from);
+        Sent(WinNative.Send(WinNative.MoveTo(a.X, a.Y)), 1, "a move");
+        await Task.Delay(30);
+        Sent(WinNative.Send(WinNative.Mouse(WinNative.MOUSEEVENTF_LEFTDOWN)), 1, "a button down");
+        if (holdBeforeMoveMs > 0) await Task.Delay(holdBeforeMoveMs);
+        for (var i = 1; i <= steps; i++)
+        {
+            await Task.Delay(stepMs);
+            var p = ScreenPoint(element, new Point(from.X + (to.X - from.X) * i / steps, from.Y + (to.Y - from.Y) * i / steps));
+            Sent(WinNative.Send(WinNative.MoveTo(p.X, p.Y)), 1, "a drag move");
+        }
+        if (holdBeforeUpMs > 0) await Task.Delay(holdBeforeUpMs);
+        Sent(WinNative.Send(WinNative.Mouse(WinNative.MOUSEEVENTF_LEFTUP)), 1, "a button up");
+        await Task.Delay(30);
+    }
+
+    /// <summary>A left press held for <paramref name="ms"/> at <paramref name="local"/>, then released.</summary>
+    internal static async Task Hold(Microsoft.UI.Xaml.UIElement element, Point local, int ms)
+    {
+        await Press(element, local);
+        await Task.Delay(ms);
+        Release();
+        await Task.Delay(30);
+    }
+
+    /// <summary>A move to <paramref name="local"/> and the left button down there (left down until <see cref="Release"/>).</summary>
+    internal static async Task Press(Microsoft.UI.Xaml.UIElement element, Point local)
+    {
+        await MoveTo(element, local);
+        Sent(WinNative.Send(WinNative.Mouse(WinNative.MOUSEEVENTF_LEFTDOWN)), 1, "a button down");
+    }
+
+    internal static void Release() => Sent(WinNative.Send(WinNative.Mouse(WinNative.MOUSEEVENTF_LEFTUP)), 1, "a button up");
+
+    /// <summary>A pointer move onto <paramref name="local"/> with no button (hover).</summary>
+    internal static async Task MoveTo(Microsoft.UI.Xaml.UIElement element, Point local)
+    {
+        await Foreground(element);
+        var p = ScreenPoint(element, local);
+        Sent(WinNative.Send(WinNative.MoveTo(p.X, p.Y)), 1, "a move");
+        await Task.Delay(30);
+    }
+
+    /// <summary>A mouse wheel turn over the element's center; positive scrolls up.</summary>
+    internal static async Task Wheel(Microsoft.UI.Xaml.FrameworkElement element, int delta)
+    {
+        await MoveTo(element, new Point(element.ActualWidth / 2, element.ActualHeight / 2));
+        Sent(WinNative.Send(WinNative.Mouse(MOUSEEVENTF_WHEEL, 0, 0) with { u = new() { mi = new() { mouseData = unchecked((uint)delta), dwFlags = MOUSEEVENTF_WHEEL } } }), 1, "a wheel");
+        await Task.Delay(30);
+    }
+
+    /// <summary>Text typed as Unicode key events (KEYEVENTF_UNICODE), one character at a time, into the focused element.</summary>
+    internal static async Task TypeText(string text)
+    {
+        const uint unicode = 0x4;
+        RequireOwnFront("text");
+        foreach (var ch in text)
+        {
+            WinNative.INPUT Char(bool up) => new() { type = WinNative.INPUT_KEYBOARD, u = new() { ki = new() { wScan = ch, dwFlags = unicode | (up ? WinNative.KEYEVENTF_KEYUP : 0) } } };
+            Sent(WinNative.Send(Char(false), Char(true)), 2, $"the character '{ch}'");
+            await Task.Delay(40);
+        }
+    }
+
+    /// <summary>Keys pressed and released in order; modifiers held around <paramref name="vk"/>.</summary>
+    internal static async Task Key(ushort vk, params ushort[] modifiers)
+    {
+        RequireOwnFront($"key 0x{vk:X2}");
+        var inputs = new List<WinNative.INPUT>();
+        foreach (var m in modifiers) inputs.Add(WinNative.Key(m, false));
+        inputs.Add(WinNative.Key(vk, false));
+        inputs.Add(WinNative.Key(vk, true));
+        foreach (var m in modifiers.Reverse()) inputs.Add(WinNative.Key(m, true));
+        Sent(WinNative.Send([.. inputs]), inputs.Count, $"key 0x{vk:X2}");
+        await Task.Delay(30);
+    }
+}
+
+/// <summary>
+/// Touch into the app's own window (spec 908 WI1): <c>InputInjector</c>'s touch injection, which an unpackaged app may
+/// use (W2.5). For what WinUI handles for touch only: a swipe control's swipe, a pinch, a pull to refresh.
+/// </summary>
+internal static class WinTouch
+{
+    private static Windows.UI.Input.Preview.Injection.InjectedInputTouchInfo Info(uint id, WinNative.POINT p, Windows.UI.Input.Preview.Injection.InjectedInputPointerOptions options) => new()
+    {
+        Contact = new Windows.UI.Input.Preview.Injection.InjectedInputRectangle { Left = 2, Right = 2, Top = 2, Bottom = 2 },
+        PointerInfo = new Windows.UI.Input.Preview.Injection.InjectedInputPointerInfo
+        {
+            PointerId = id,
+            PointerOptions = options,
+            PixelLocation = new Windows.UI.Input.Preview.Injection.InjectedInputPoint { PositionX = p.X, PositionY = p.Y },
+        },
+        Pressure = 1.0,
+        TouchParameters = Windows.UI.Input.Preview.Injection.InjectedInputTouchParameters.Pressure | Windows.UI.Input.Preview.Injection.InjectedInputTouchParameters.Contact,
+    };
+
+    /// <summary>One or more contacts moving together from <paramref name="from"/> to <paramref name="to"/> (DIPs in the element).</summary>
+    internal static async Task Drag(Microsoft.UI.Xaml.UIElement element, Point[] from, Point[] to, int steps = 12, int stepMs = 16, int holdBeforeUpMs = 0)
+    {
+        var injector = Windows.UI.Input.Preview.Injection.InputInjector.TryCreate() ?? throw new CheckFailedException("InputInjector.TryCreate returned null");
+        await WinNative.RequireFront(WinInput.WindowOf(element), "touch input");
+        injector.InitializeTouchInjection(Windows.UI.Input.Preview.Injection.InjectedInputVisualizationMode.None);
+        try
+        {
+            const Windows.UI.Input.Preview.Injection.InjectedInputPointerOptions Contact =
+                Windows.UI.Input.Preview.Injection.InjectedInputPointerOptions.InRange | Windows.UI.Input.Preview.Injection.InjectedInputPointerOptions.InContact;
+            WinNative.POINT At(int i, double t) => WinInput.ScreenPoint(element, new Point(from[i].X + (to[i].X - from[i].X) * t, from[i].Y + (to[i].Y - from[i].Y) * t));
+            injector.InjectTouchInput([.. from.Select((_, i) => Info((uint)i + 1, At(i, 0), Windows.UI.Input.Preview.Injection.InjectedInputPointerOptions.PointerDown | Contact | Windows.UI.Input.Preview.Injection.InjectedInputPointerOptions.New))]);
+            for (var step = 1; step <= steps; step++)
+            {
+                await Task.Delay(stepMs);
+                injector.InjectTouchInput([.. from.Select((_, i) => Info((uint)i + 1, At(i, (double)step / steps), Windows.UI.Input.Preview.Injection.InjectedInputPointerOptions.Update | Contact))]);
+            }
+            if (holdBeforeUpMs > 0)
+            {
+                // Held still: repeated updates at the end, so the release carries no velocity.
+                for (var held = 0; held < holdBeforeUpMs; held += stepMs)
+                {
+                    await Task.Delay(stepMs);
+                    injector.InjectTouchInput([.. from.Select((_, i) => Info((uint)i + 1, At(i, 1), Windows.UI.Input.Preview.Injection.InjectedInputPointerOptions.Update | Contact))]);
+                }
+            }
+            injector.InjectTouchInput([.. from.Select((_, i) => Info((uint)i + 1, At(i, 1), Windows.UI.Input.Preview.Injection.InjectedInputPointerOptions.PointerUp))]);
+            await Task.Delay(30);
+        }
+        finally
+        {
+            injector.UninitializeTouchInjection();
+        }
+    }
+}
+
+/// <summary>Spec 908 WI1: a two-contact pinch about a centre, the contacts on one axis.</summary>
+internal static class WinPinch
+{
+    /// <summary>Contacts <paramref name="startSpan"/> apart moving to <paramref name="endSpan"/> (DIPs), along X or Y.</summary>
+    internal static Task Run(Microsoft.UI.Xaml.UIElement element, Point center, double startSpan, double endSpan, int steps = 20, int stepMs = 16, bool vertical = false)
+    {
+        Point At(double span, int sign) => vertical ? new Point(center.X, center.Y + sign * span / 2) : new Point(center.X + sign * span / 2, center.Y);
+        return WinTouch.Drag(element, [At(startSpan, -1), At(startSpan, 1)], [At(endSpan, -1), At(endSpan, 1)], steps, stepMs);
+    }
+}
+
+/// <summary>Windows hit testing (spec 908 WI1's readbacks): what the window's top hit-testable element is at a point.</summary>
+internal static class WinHit
+{
+    private static Microsoft.UI.Xaml.UIElement? Root(Microsoft.UI.Xaml.UIElement element)
+    {
+        foreach (var w in Application.Current?.Windows ?? [])
+            if (w.Handler?.PlatformView is Microsoft.UI.Xaml.Window native && ReferenceEquals(native.Content?.XamlRoot, element.XamlRoot))
+                return native.Content;
+        return element.XamlRoot?.Content;
+    }
+
+    internal static bool IsWithin(Microsoft.UI.Xaml.DependencyObject? node, Microsoft.UI.Xaml.DependencyObject root)
+    {
+        for (; node is not null; node = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(node))
+            if (ReferenceEquals(node, root)) return true;
+        return false;
+    }
+
+    /// <summary>The topmost hit-testable element at <paramref name="local"/> (DIPs in <paramref name="element"/>), searched from the window's content.</summary>
+    internal static Microsoft.UI.Xaml.UIElement? Top(Microsoft.UI.Xaml.UIElement element, Point local)
+    {
+        if (Root(element) is not { } root) return null;
+        var at = element.TransformToVisual(root).TransformPoint(new global::Windows.Foundation.Point(local.X, local.Y));
+        var scale = element.XamlRoot?.RasterizationScale ?? 1;
+        // Host coordinates are the root's, in DIPs scaled by the rasterization scale for the window.
+        return Microsoft.UI.Xaml.Media.VisualTreeHelper.FindElementsInHostCoordinates(
+            new global::Windows.Foundation.Point(at.X * scale, at.Y * scale), root, includeAllElements: false).FirstOrDefault()
+            ?? Microsoft.UI.Xaml.Media.VisualTreeHelper.FindElementsInHostCoordinates(at, root, includeAllElements: false).FirstOrDefault();
+    }
+
+    /// <summary>"yes at x …" when the window's top element at the element's center is inside it, else why not.</summary>
+    internal static string Shown(Microsoft.UI.Xaml.FrameworkElement element, double x)
+    {
+        if (element.XamlRoot is null || !element.IsLoaded) return $"no (detached, x {x:0})";
+        var hit = Top(element, new Point(element.ActualWidth / 2, element.ActualHeight / 2));
+        if (hit is not null && (IsWithin(hit, element) || IsWithin(element, hit) && hit is not Microsoft.UI.Xaml.Controls.Panel)) return $"yes at x {x:0}";
+        return $"no (x {x:0}, hit {hit?.GetType().Name ?? "nothing"})";
+    }
+}
+#endif

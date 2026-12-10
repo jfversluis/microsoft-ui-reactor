@@ -110,10 +110,18 @@ case "$command" in
     diagnostics="$(grep -oE "(warning|error) REACTOR_[A-Z0-9_]+" "$dir/build.log" | sort | uniq -c || true)"
     echo "Reactor diagnostics in the consumer build: ${diagnostics:-none}"
     grep -q "REACTOR_ANIM_003" "$dir/build.log" || { echo "SHIP-CHECK FAIL analyzers: the packed REACTOR_ANIM_003 didn't fire on AnalyzerProbe.cs" >&2; exit 1; }
-    if grep -oE "(warning|error) REACTOR_[A-Z0-9_]+" "$dir/build.log" | grep -qv REACTOR_ANIM_003; then
+    # Spec 908 WAN1: the hook rules on a MAUI component: REACTOR_HOOKS_001 exactly on the conditional hook, none on the
+    # clean component (the negative control; the build log names the file and line).
+    hooks="$(grep -oE "AnalyzerProbe\.cs\([0-9]+,[0-9]+\): (warning|error) REACTOR_HOOKS_001" "$dir/build.log" | sort -u || true)"
+    [[ -n "$hooks" ]] || { echo "SHIP-CHECK FAIL analyzers: the packed REACTOR_HOOKS_001 didn't fire on the MAUI component's conditional hook" >&2; exit 1; }
+    clean_line="$(grep -n "class AnalyzerProbeClean" "$dir/AnalyzerProbe.cs" | cut -d: -f1)"
+    if echo "$hooks" | awk -F'[(,]' -v from="$clean_line" '$2 > from' | grep -q .; then
+      echo "SHIP-CHECK FAIL analyzers: REACTOR_HOOKS_001 fired on the clean component" >&2; exit 1
+    fi
+    if grep -oE "(warning|error) REACTOR_[A-Z0-9_]+" "$dir/build.log" | grep -vE "REACTOR_ANIM_003|REACTOR_HOOKS_001" | grep -q .; then
       echo "SHIP-CHECK FAIL analyzers: another Reactor diagnostic fired on the consumer" >&2; exit 1
     fi
-    echo "SHIP-CHECK ok analyzers: the packed REACTOR_ANIM_003 fires on an async lambda, and nothing else fires"
+    echo "SHIP-CHECK ok analyzers: the packed REACTOR_ANIM_003 fires on an async lambda, REACTOR_HOOKS_001 on a MAUI component's conditional hook (not on its clean twin), and nothing else fires"
     dotnet run --project "$dir/ShipHeadless.csproj" -c Release --no-build | tee "$dir/run.log"
     verdict "$dir/run.log"
     ;;

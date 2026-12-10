@@ -37,8 +37,65 @@ public static partial class Fixtures
             new($"CarouselView_Fling [{r.Name}]", c => CarouselFling(c, r.Create()), 90),
             new($"CarouselView_Geometry [{r.Name}]", c => CarouselGeometry(c, r.Create()), 60),
             new($"IndicatorView_Controlled [{r.Name}]", c => IndicatorControlled(c, r.Create()), 60),
+            new($"CarouselView_Fallback_NoPort [{r.Name}]", c => CarouselFallback(c, r.Create()), 60),
         }),
     ];
+
+    /// <summary>
+    /// Spec 908 (4g-1), spec 904 §5.13: where no carousel port exists (Windows until 4g-3) the handler falls back to MAUI's
+    /// own <c>Position</c>: a declared change is written in the echo scope and reports nothing; a change MAUI makes (the
+    /// path a user's swipe takes into MAUI) is reported once, and a refusal is restored. The rows a port answers
+    /// (rest, drags, geometry) are 4g-3's.
+    /// </summary>
+    // Not a constant at the call site, so the other platforms' builds see no unreachable code.
+    private static bool HasCarouselPort() => CarouselPorts.IsSupported;
+
+    private static async Task CarouselFallback(FixtureContext c, ElementHandlerRegistry registry)
+    {
+        if (HasCarouselPort()) throw new SkipException("the fallback runs only where no carousel port exists (Windows until 4g-3)");
+        var state = new CarouselState { Accept = true };
+        c.Show(Component<CarouselApp, CarouselProps>(new(state, Pages, 1)), registry);
+        var view = (ReactorCarouselView)await Loaded<IView>(c, "carousel");
+        Check(view.Controller.Port is null, "no port on this platform (the fallback's premise)");
+        // Positive control for the readback: the declared item is found at the center, marked current.
+        try
+        {
+            await c.WaitFor(() => CarouselPlatform.Centered(view) == "p1 *", "the declared position shown natively", 10000);
+        }
+        finally
+        {
+            Note($"at mount: centered '{CarouselPlatform.Centered(view)}', MAUI Position {view.Position}, reports [{string.Join(",", state.Reports)}], {CarouselPlatform.Describe(view)}");
+        }
+        await c.Settle(500);
+        Equal("", string.Join(",", state.Reports), "nothing reported at mount");
+        state.SetPosition(3);
+        await c.WaitFor(() => CarouselPlatform.Centered(view) == "p3 *", "the declared change shown natively");
+        await c.Settle(500);
+        Equal("", string.Join(",", state.Reports), "a declared change reports nothing (written in the echo scope)");
+        Equal(3, view.Position, "MAUI's Position after the declared change");
+        // A change MAUI makes outside Reactor's write, as its Windows handler does for a swipe.
+        view.Position = 2;
+        await c.WaitFor(() => state.Reports.Count >= 1, "MAUI's change to be reported");
+        await c.Settle(500);
+        Equal("2", string.Join(",", state.Reports), "MAUI's change reported once");
+        // Reactor's part: the accepted position is declared (its item renders as current). Scrolling the native to a
+        // Position set on MAUI's view directly is MAUI's handler's without a port: once on CI its Windows carousel stayed
+        // on the previous item with Position 2 (WCar4, the port's in 4g-3), so the centered item is recorded.
+        await c.WaitFor(() => c.TryFind<Microsoft.Maui.ILabel>(l => l.Text == "p2 *") is not null && view.Position == 2, "the accepted change declared");
+        await c.Settle(500);
+        Note($"accepted: centered '{CarouselPlatform.Centered(view)}', MAUI Position {view.Position}, {CarouselPlatform.State(view)}");
+        state.Accept = false;
+        view.Position = 4;
+        await c.WaitFor(() => state.Reports.Count >= 2, "the refused change to be reported");
+        await c.Settle(800);
+        Equal("2,4", string.Join(",", state.Reports), "the refused change reported once");
+        Equal(2, view.Position, "refused: MAUI's Position restored to the declared one");
+        // Without a port the native is MAUI's handler's: its Windows handler doesn't scroll back to a Position restored
+        // while its own animated scroll to the refused one is in flight (spec 908 WCar3). Bringing the native back is the
+        // port's (4g-3, CarouselView_RefusedSwipe); here it is recorded, not asserted.
+        await c.Settle(1500);
+        Note($"refused: centered '{CarouselPlatform.Centered(view)}' with MAUI's Position {view.Position} (WCar3, the port's in 4g-3)");
+    }
 
     private static readonly string[] Pages = ["p0", "p1", "p2", "p3", "p4"];
 
@@ -80,13 +137,19 @@ public static partial class Fixtures
     }
 
     private static async Task<(ReactorCarouselView View, CarouselState State)> ShowCarouselApp(
-        FixtureContext c, ElementHandlerRegistry registry, bool accept = true, int position = 0, string[]? items = null, bool loop = false, Thickness? peek = null, double spacing = 0)
+        FixtureContext c, ElementHandlerRegistry registry, bool accept = true, int position = 0, string[]? items = null, bool loop = false, Thickness? peek = null, double spacing = 0,
+        bool settle = true)
     {
+        // Spec 908: these rows read the carousel's platform port, which Windows gets in 4g-3; its fallback is
+        // CarouselView_Fallback_NoPort's.
+        if (!HasCarouselPort()) throw new SkipException("deferred to 4g-3: needs the carousel's Windows port (spec 908 WCar); the fallback is CarouselView_Fallback_NoPort's");
         var state = new CarouselState { Accept = accept };
         c.Show(Component<CarouselApp, CarouselProps>(new(state, items ?? Pages, position, loop, peek, spacing)), registry);
         var view = (ReactorCarouselView)await Loaded<IView>(c, "carousel");
         await c.WaitFor(() => view.Controller.Port?.Sample() is not null, "the carousel's cells to be laid out", 10000);
-        await CarouselSettled(c, view);
+        // Where MAUI defers its initial position (iOS, Mac Catalyst), a command is the fixture's only after that work ran.
+        var drained = await CarouselPlatform.DrainInitialPosition(view);
+        if (settle || drained is null) await CarouselSettled(c, view);
         return (view, state);
     }
 
@@ -431,7 +494,9 @@ public static partial class Fixtures
     {
         foreach (var accept in new[] { true, false })
         {
-            var (view, state) = await ShowCarouselApp(c, registry, accept);
+            // As early as a command can be the app's: on iOS and Mac Catalyst right after MAUI's initial-position scrolls
+            // (CarouselPlatform.DrainInitialPosition), while Reactor's post-mount poll may still run.
+            var (view, state) = await ShowCarouselApp(c, registry, accept, settle: false);
             state.Ref.Current!.ScrollTo(3, position: ScrollToPosition.Center, animate: true);
             await CarouselSettled(c, view);
             Note($"ref ScrollTo(3), {(accept ? "accepted" : "refused")}: reports [{string.Join(",", state.Reports)}], shown {ShownKey(view)}");

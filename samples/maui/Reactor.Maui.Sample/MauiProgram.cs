@@ -24,6 +24,9 @@ public sealed class App : Application
         // interfaces, no Controls objects); pages, lists and the rest stay on Controls.
         var direct = Environment.GetEnvironmentVariable("REACTOR_RENDERER") == "direct";
         // The activation state carries MAUI's window scope: the tree mounts at once with its services (spec 907 SV2).
+        // Spec 908 WH1: the hot-reload job runs the probe instead of the gallery.
+        if (Environment.GetEnvironmentVariable("REACTOR_HOTRELOAD_PROBE") is { Length: > 0 })
+            return new ReactorWindow(Microsoft.UI.Reactor.Maui.Factories.Component<HotReloadProbe>(), activationState) { Title = "Hot reload probe" };
         return new ReactorWindow(
             Microsoft.UI.Reactor.Maui.Factories.Component<GalleryApp>(),
             activationState,

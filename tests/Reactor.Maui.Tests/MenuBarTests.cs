@@ -20,9 +20,16 @@ public sealed class MenuBarTests : IDisposable
         /// <summary>V3: the app's scenes, by their key window (Apple's port reads these natively).</summary>
         public List<KeyWindow.Candidate>? Scenes;
 
-        public override bool InKeyWindow(Page page) => Scenes is { } scenes
+        /// <summary>Spec 908 WMB7: Windows' rule, each window's latest activation by object.</summary>
+        public WindowActivationLog? Activation;
+
+        public override bool InKeyWindow(Page page) => Activation is { } log
+            ? page.Window is { } window && ReferenceEquals(log.Owner(AllWindows), window)
+            : Scenes is { } scenes
             ? ReferenceEquals(Handlers.KeyWindow.Owner(scenes), page.Window)
             : KeyWindow is null || ReferenceEquals(page.Window, KeyWindow);
+
+        public List<object> AllWindows = [];
 
         public override bool EnsureMenuBarHost(Page page, out string reason)
         {
@@ -334,6 +341,63 @@ public sealed class MenuBarTests : IDisposable
         Assert.Empty(runs);
         MenuBars.Dispatch(Item(first, 0, 0).Token);
         Assert.Equal(["one"], runs);
+    }
+
+    [Fact]
+    public void WMB7_OnlyTheActiveWindowsTokenRuns_AndActivationIsFollowedByObject()
+    {
+        var runs = new List<string>();
+        var (_, first) = Show(Menu("File", MenuItem("One", () => runs.Add("one"))));
+        var (_, second) = Show(Menu("File", MenuItem("Two", () => runs.Add("two"))));
+        var w1 = new Microsoft.Maui.Controls.Window(first);
+        var w2 = new Microsoft.Maui.Controls.Window(second);
+        var log = new WindowActivationLog();
+        _port.Activation = log;
+        _port.AllWindows = [w1, w2];
+        void Both()
+        {
+            MenuBars.Dispatch(Item(first, 0, 0).Token);
+            MenuBars.Dispatch(Item(second, 0, 0).Token);
+        }
+        // W17.6: the second window activated, the first deactivated: only the second's command runs.
+        log.Record(w1, false);
+        log.Record(w2, true);
+        Both();
+        Assert.Equal(["two"], runs);
+        // W17.10: the first reactivated (and the second deactivated): only the first's (positive control both ways).
+        runs.Clear();
+        log.Record(w2, false);
+        log.Record(w1, true);
+        Both();
+        Assert.Equal(["one"], runs);
+        // Neither active (another app in front), or both claiming it: nothing runs (fail closed).
+        runs.Clear();
+        log.Record(w1, false);
+        Both();
+        log.Record(w1, true);
+        log.Record(w2, true);
+        Both();
+        Assert.Empty(runs);
+        // A window the log never saw doesn't count: the only tracked, active one owns the keyboard.
+        var untracked = new WindowActivationLog();
+        untracked.Record(w1, true);
+        _port.Activation = untracked;
+        Both();
+        Assert.Equal(["one"], runs);
+    }
+
+    [Fact]
+    public void WMB6_ACoveredPagesRetainedToken_RunsNothing_UntilItsPageIsCurrentAgain()
+    {
+        var runs = new List<string>();
+        var (_, page) = Show(Menu("Edit", MenuItem("Copy", () => runs.Add("copy"))));
+        var token = Item(page, 0, 0).Token;
+        _port.PageShown = false;
+        MenuBars.Dispatch(token);
+        Assert.Empty(runs);
+        _port.PageShown = true;
+        MenuBars.Dispatch(token);
+        Assert.Equal(["copy"], runs);
     }
 
     [Fact]

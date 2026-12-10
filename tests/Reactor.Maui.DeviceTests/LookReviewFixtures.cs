@@ -45,7 +45,19 @@ public static partial class Fixtures
     /// </summary>
     private static async Task LayoutsStyleMatrix(FixtureContext c, ElementHandlerRegistry registry, bool direct)
     {
+        // Only on Windows, where the matrix crashed the process (spec 908 B300): the case reached, written before it runs.
+        static void Starting(string what)
+        {
+            if (DeviceInfo.Platform == DevicePlatform.WinUI) Console.WriteLine($"#   matrix: {what}");
+        }
         var stage = new DeviceMatrixStage(c);
+        // B300: on Windows plain MAUI ends the process on two of the AbsoluteLayout kind's styled cases (C5's nested layout,
+        // R1's sibling): MAUI's AbsoluteLayoutManager arranges a child with a size that a padding style made stale and
+        // negative, and LayoutPanel.ArrangeOverride throws (an unhandled layout exception, 0xC000027B; the stock
+        // candidate, no Reactor). Only those cases aren't run there, for any candidate, and they are counted below.
+        static string? WindowsCrash(string kind, string name) =>
+            OperatingSystem.IsWindows() && kind == "AbsoluteLayout" && (name.StartsWith("C5 ", StringComparison.Ordinal) || name.StartsWith("R1 ", StringComparison.Ordinal))
+                ? "plain MAUI's Windows AbsoluteLayout throws on this case (B300)" : null;
         var roots = new List<ReactorRoot>();
         Layout ThroughRegistry(string kind)
         {
@@ -60,10 +72,12 @@ public static partial class Fixtures
         {
             foreach (var kind in LayoutStyleMatrix.Kinds)
             {
-                var stock = await LayoutStyleMatrix.Read(stage, kind, () => LayoutStyleMatrix.Stock(kind));
-                var reactor = await LayoutStyleMatrix.Read(stage, kind, () => ThroughRegistry(kind));
+                var stock = await LayoutStyleMatrix.Read(stage, kind, () => LayoutStyleMatrix.Stock(kind), name => Starting($"{kind} stock {name}"), WindowsCrash);
+                var reactor = await LayoutStyleMatrix.Read(stage, kind, () => ThroughRegistry(kind), name => Starting($"{kind} reactor {name}"), WindowsCrash);
                 var differs = LayoutStyleMatrix.Mismatches(stock, reactor);
-                Note($"{kind}: {stock.Count} cases, {differs.Count} differ from stock{(differs.Count == 0 ? "" : ": " + string.Join("; ", differs))}");
+                var notRun = stock.Where(r => r.Reading.StartsWith("n/a: ", StringComparison.Ordinal)).Select(r => r.Case.Split(' ')[0]).ToList();
+                Note($"{kind}: {stock.Count} cases, {differs.Count} differ from stock{(differs.Count == 0 ? "" : ": " + string.Join("; ", differs))}" +
+                    (notRun.Count == 0 ? "" : $"; not run (B300): {notRun.Count} [{string.Join(", ", notRun)}]"));
                 Equal(0, differs.Count, $"{kind}: cases differing from stock");
                 if (kind != LayoutStyleMatrix.Kinds[0]) continue;
                 var subclass = LayoutStyleMatrix.Mismatches(stock, await LayoutStyleMatrix.Read(stage, kind, () => LayoutStyleMatrix.PlainSubclass(kind)));
@@ -87,10 +101,24 @@ public static partial class Fixtures
     /// </summary>
     private static async Task<bool> SystemAppearance(string target, Func<bool> observed, int timeoutMs = 12000)
     {
+#if WINDOWS
+        // Windows: the app sets the user's app theme itself (spec 908), as Settings does: the Personalize key, then the
+        // broadcast MAUI's window listens to. RestoreSystemAppearance puts the run's original back.
+        WinNative.SetAppsUseLightTheme(target == "light");
+#else
         Console.WriteLine($"REACTOR-LOOK-TOGGLE-SYSTEM {target}");
+#endif
         var clock = Stopwatch.StartNew();
         while (!observed() && clock.ElapsedMilliseconds < timeoutMs) await Task.Delay(16);
         return observed();
+    }
+
+    /// <summary>Windows: the user's app theme as the run found it (SystemAppearance changes it); elsewhere nothing.</summary>
+    private static void RestoreSystemAppearance()
+    {
+#if WINDOWS
+        WinNative.RestoreAppsUseLightTheme();
+#endif
     }
 
     /// <summary>
@@ -140,6 +168,10 @@ public static partial class Fixtures
                 {
                     if (!await SystemAppearance(to == AppTheme.Dark ? "dark" : "light", () => app.RequestedTheme == to))
                     {
+                        // Windows: the apps theme changes (WinUI's theme follows), but MAUI neither announces it nor reads it
+                        // back in step (no UISettings change event reaches the app, W36.3).
+                        if (round == 0 && OperatingSystem.IsWindows())
+                            throw new SkipException("MAUI's Windows app announces no system theme change made while it runs (W36.3)");
                         if (round == 0) throw new SkipException("no host flipped the system appearance (REACTOR-LOOK-TOGGLE-SYSTEM)");
                         throw new CheckFailedException("the host didn't flip the appearance back");
                     }
@@ -160,6 +192,7 @@ public static partial class Fixtures
         {
             LookReports.Observer = null;
             app.UserAppTheme = original;
+            RestoreSystemAppearance();
             c.Unmount();
             await c.Settle(300);
         }
@@ -188,6 +221,9 @@ public static partial class Fixtures
             c.Show(VStack(Label("forced").TextColor(ThemedRedBlue).AutomationId("forced-label")), DirectHandlers.CreateRegistry());
             var label = await Loaded<IView>(c, "forced-label");
             c.RootForTests!.ThemeProbe = new WindowThemeProbe(() => c.Window);
+            // Windows: MAUI announces no system theme change made while the app runs (W36.3), so the sequence can't run.
+            if (OperatingSystem.IsWindows())
+                throw new SkipException("MAUI's Windows app announces no system theme change made while it runs (W36.3)");
             if (app.RequestedTheme != AppTheme.Dark && !await SystemAppearance("dark", () => app.RequestedTheme == AppTheme.Dark))
                 throw new SkipException("no host flipped the system appearance (REACTOR-LOOK-TOGGLE-SYSTEM)");
             await c.Settle(600);
@@ -218,6 +254,8 @@ public static partial class Fixtures
             Equal(1, reports.Count, "the stale platform theme is reported once");
             Check(reports[0].Contains("platform appearance is Light", StringComparison.Ordinal), "as the platform's appearance");
 #else
+            // The flip's positive control: unforced, MAUI reads the system's Light.
+            Equal(AppTheme.Light, app.RequestedTheme, "the system went light (the flip's positive control)");
             Equal(0, events.Count, "Android announces nothing (RequestedTheme was already Light)");
             Check(shown!.Value.Distance(Rgba.Of(LightRed)) < 0.05, "Reactor's view shows Light");
             Equal(0, reports.Count, "nothing to report");
@@ -227,6 +265,7 @@ public static partial class Fixtures
         {
             LookReports.Observer = null;
             app.UserAppTheme = original;
+            RestoreSystemAppearance();
             c.Unmount();
             await c.Settle(300);
         }

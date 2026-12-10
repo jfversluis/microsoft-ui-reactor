@@ -1,0 +1,411 @@
+name: MAUI (Windows)
+
+# Reactor for .NET MAUI on WinUI-backed Windows (spec 908, phase 4g). Separate from maui.yml, whose jobs run on macOS:
+# the Windows TFM is added only on Windows, so nothing else compiles it. Builds the MAUI projects for
+# net11.0-windows10.0.19041.0 in Release (warnings are errors there), runs the headless MAUI tests on Windows, and runs
+# the device suite through tests/Reactor.Maui.DeviceTests/run.ps1 in the runner's interactive session. A dispatch can
+# pick fixtures with `filter` (run.ps1's -Filter, e.g. Characterize_Win for the on-demand characterization).
+
+on:
+  pull_request:
+    paths: &maui-windows-paths
+      - 'src/Reactor.Core/**'
+      - 'src/Reactor.Maui/**'
+      - 'src/Reactor.Analyzers/**'
+      - 'src/Reactor.Maui.Packaging.props'
+      - 'tests/Reactor.Maui.Engine.Tests/**'
+      - 'tests/Reactor.Maui.Tests/**'
+      - 'tests/Reactor.Maui.Benchmark/**'
+      - 'tests/Reactor.Maui.DeviceTests/**'
+      - 'tests/Reactor.Maui.DeviceTests.Shadow/**'
+      - 'tests/Reactor.Maui.HotReload/**'
+      - 'samples/maui/**'
+      - 'Reactor.Maui.slnx'
+      - 'Directory.Build.props'
+      - 'Directory.Build.targets'
+      - 'Directory.Packages.props'
+      - 'global.json'
+      - '.github/workflows/maui-windows.yml'
+  push:
+    # 4g's branches too: a dispatch needs the workflow on the default branch, so until it lands there a push to a 4g
+    # branch runs both the default suite and the characterization (the matrix below).
+    # TEMPORARY (the 4f-1 + 4g-1 merge line, PR "MAUI: merge 4f-1 (interop) and 4g-1 (Windows) lines"): remove
+    # 'maui/phase-04fg*' before merging into main. Its pushes run the default suite only.
+    branches: [main, 'maui/phase-04g*', 'maui/phase-04fg*']
+    paths: *maui-windows-paths
+  workflow_dispatch:
+    inputs:
+      filter:
+        description: "Fixture filter (substrings joined by |); empty runs the default suite"
+        required: false
+        default: ''
+      timeout:
+        description: "Seconds for the whole device run (REACTOR_DEVICE_TEST_TIMEOUT)"
+        required: false
+        default: '4800'
+      build:
+        description: "Run the Release build and headless tests too"
+        type: boolean
+        required: false
+        default: true
+      perf:
+        description: "Only run the Windows paired benchmark (spec 908 §7.3): the baseline below against this ref, one harness"
+        type: boolean
+        required: false
+        default: false
+      perf_baseline:
+        description: "The baseline's product revision (PF1: 4e-2's head with WC1)"
+        required: false
+        default: '49cd9c11'
+      app_locale:
+        description: "Launch the app in this language for the selected fixtures (run.ps1 -AppLocale, e.g. ar)"
+        required: false
+        default: ''
+      perf_arm:
+        description: "With perf: the product the anim and look budgets run on (candidate: this ref; baseline: perf_baseline with this ref's harness; both: the anim leg on both, interleaved)"
+        required: false
+        default: 'candidate'
+      perf_modes:
+        description: "With perf: the benchmark modes the budgets step runs (anim, look, desktop)"
+        required: false
+        default: 'anim look'
+      perf_paired:
+        description: "With perf: run the paired renderers comparison (off: only the anim and look budgets)"
+        type: boolean
+        required: false
+        default: true
+      hotreload:
+        description: "Only run the hot-reload check (spec 908 WH1)"
+        type: boolean
+        required: false
+        default: false
+      docs:
+        description: "Only regenerate docs/guide on Windows (DocPipeline compile) and upload the diff as a patch (spec 908 §6.1)"
+        type: boolean
+        required: false
+        default: false
+      gate:
+        description: "Gate mode: exit codes, done marker and TAP cardinality must agree, animations and an input desktop must be effective, and every skip must be in windows-skips.tsv with an accepted class"
+        type: boolean
+        required: false
+        default: false
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+  DOTNET_NOLOGO: '1'
+  # As ci.yml: the audit runs, and an unreachable vulnerability feed (NU1900) stays a warning under warnings-as-errors.
+  WarningsNotAsErrors: NU1900
+
+jobs:
+  docs:
+    # Spec 908 §6.1: the WinUI doc fix's generated pages are compiled on Windows (the pipeline builds the WinUI library);
+    # the patch is applied to the branch by hand.
+    name: Docs compile (Windows)
+    if: github.event_name == 'workflow_dispatch' && inputs.docs
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Setup .NET
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: |
+            10.0.x
+            11.0.x
+      - name: Compile docs
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          dotnet run --project tools/Reactor.DocPipeline -- compile --no-screenshots --ci 2>&1 | Tee-Object -FilePath docs-compile.log
+          if ($LASTEXITCODE -ne 0) { Write-Error "docs compile failed (exit $LASTEXITCODE)."; exit 1 }
+          git --no-pager diff --stat
+          git diff --binary > docs.patch
+          "patch bytes: $((Get-Item docs.patch).Length)"
+      - name: Upload the patch
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: docs-patch
+          path: |
+            docs.patch
+            docs-compile.log
+
+  perf:
+    # Spec 908 §7.3 PF1-PF5: both arms built in Release on this runner from their own product revisions with the same
+    # measurement harness (the candidate's tests/Reactor.Maui.Benchmark copied over the baseline's), interleaved in
+    # paired.py's rotated quadruplets (B, C, B2, X), samples validated per metric, tolerances from B against B2.
+    name: Paired benchmark (Windows)
+    if: github.event_name == 'workflow_dispatch' && inputs.perf
+    runs-on: windows-latest
+    timeout-minutes: 330
+    env:
+      # The runner's console code page can't print the summaries' ✅ and ≥.
+      PYTHONUTF8: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - name: Setup .NET
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: |
+            10.0.x
+            11.0.x
+      - name: Install the maui-windows workload
+        run: dotnet workload install maui-windows
+      - name: The baseline, with this ref's harness (PF1)
+        shell: bash
+        env:
+          BASELINE: ${{ inputs.perf_baseline }}
+        run: |
+          git worktree add ../base "$BASELINE"
+          rm -rf ../base/tests/Reactor.Maui.Benchmark
+          cp -R tests/Reactor.Maui.Benchmark ../base/tests/
+          echo "baseline product $(git -C ../base rev-parse HEAD); candidate $(git rev-parse HEAD); harness $(git log -1 --format=%H -- tests/Reactor.Maui.Benchmark)"
+          echo "runner: $(wmic cpu get name 2>/dev/null | sed -n 2p)"
+      - name: Paired run
+        if: inputs.perf_paired
+        shell: bash
+        run: python tests/Reactor.Maui.Benchmark/paired.py windows --baseline ../base --pairs 9
+      # PF2's other modes on the candidate: the animation budgets (spec 905 §3.8 premise 8) and the look budgets (§2.14
+      # premise 6), each Reactor against MAUI's own in the same run, each run twice and combined under rule 1.
+      - name: Animation effects on (the anim bench needs motion)
+        if: success() || failure()
+        shell: pwsh
+        run: tests/Reactor.Maui.DeviceTests/AnimationEffects.ps1 -Require
+      - name: Animation and look budgets
+        if: success() || failure()
+        shell: bash
+        env:
+          # The look leg's 1,000-row trees take longer than run.sh's default 20 minutes on the runner.
+          REACTOR_BENCH_TIMEOUT: '5400'
+          ARM: ${{ inputs.perf_arm || 'candidate' }}
+          MODES: ${{ inputs.perf_modes || 'anim look' }}
+        run: |
+          out=artifacts/maui-bench; mkdir -p $out
+          if [[ "$ARM" == both ]]; then
+            # The anim leg on both arms, interleaved on this one runner (baseline, candidate, baseline, candidate), so a
+            # difference between the arms isn't a difference between machines.
+            for tree in ../base .; do
+              dotnet build $tree/tests/Reactor.Maui.Benchmark/Reactor.Maui.Benchmark.csproj -f net11.0-windows10.0.19041.0 -c Release -p:Platform=x64 -nologo -v:q
+            done
+            export REACTOR_BENCH_NO_BUILD=1
+            for run in 1 2; do
+              for arm in baseline candidate; do
+                tree=.; [[ $arm == baseline ]] && tree=../base
+                name=windows-pair-$arm-anim-$run
+                REACTOR_BENCH_MODE=anim REACTOR_BENCH_NAME=$name bash $tree/tests/Reactor.Maui.Benchmark/run.sh windows > /dev/null || exit 1
+                [[ "$tree" == . ]] || cp $tree/artifacts/maui-bench/$name.* $out/
+                python tests/Reactor.Maui.Benchmark/paired.py --anim $out/$name.jsonl || true
+              done
+            done
+            exit 0
+          fi
+          # The baseline arm runs the same harness (copied over it above) on the baseline's product.
+          tree=.; [[ "$ARM" == baseline ]] && tree=../base
+          dotnet build $tree/tests/Reactor.Maui.Benchmark/Reactor.Maui.Benchmark.csproj -f net11.0-windows10.0.19041.0 -c Release -p:Platform=x64 -nologo -v:q
+          export REACTOR_BENCH_NO_BUILD=1
+          status=0
+          for mode in $MODES; do
+            for run in 1 2; do
+              name=windows-$ARM-$mode-$run
+              REACTOR_BENCH_MODE=$mode REACTOR_BENCH_NAME=$name bash $tree/tests/Reactor.Maui.Benchmark/run.sh windows > /dev/null || status=1
+              [[ "$tree" == . ]] || cp $tree/artifacts/maui-bench/$name.* $out/
+              python tests/Reactor.Maui.Benchmark/paired.py --$mode $out/$name.jsonl || true
+            done
+            if [[ $mode == desktop ]]; then
+              python tests/Reactor.Maui.Benchmark/paired.py --combine-desktop $out/windows-$ARM-desktop-1.jsonl $out/windows-$ARM-desktop-2.jsonl || status=1
+            else
+              python tests/Reactor.Maui.Benchmark/paired.py --combine $out/windows-$ARM-$mode-1.gate.json $out/windows-$ARM-$mode-2.gate.json || status=1
+            fi
+          done
+          exit $status
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: maui-bench-windows
+          path: artifacts/maui-bench/
+
+  hotreload:
+    # Spec 908 WH1: a real edit under dotnet watch, applied to the running app with its state kept. PENDING-MANUAL: on the
+    # hosted runner dotnet watch launches the app and its agent connects, but reports "No managed code changes to apply"
+    # for a method-body edit to the running project's file (runs 47939713389, 47948349003), so the job is diagnostic:
+    # it runs and uploads its log, and doesn't fail the workflow. The automated evidence is the headless hot-reload tests;
+    # the real edit is verified by hand (Visual Studio on the Dev Box once it is unparked, and dotnet watch on a Windows desktop).
+    name: Hot reload (Windows, diagnostic)
+    # Dispatch-only (PR #29 L8): diagnostic, and known not to apply edits on the hosted runner.
+    if: github.event_name == 'workflow_dispatch' && inputs.hotreload
+    continue-on-error: true
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Setup .NET
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: |
+            10.0.x
+            11.0.x
+      - name: Install the maui-windows workload
+        run: dotnet workload install maui-windows
+      - name: Hot reload with a real edit
+        shell: pwsh
+        run: tests/Reactor.Maui.HotReload/run.ps1
+      - name: Upload the logs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: hotreload-windows
+          path: artifacts/hotreload/
+
+  build:
+    name: Build (Windows, Release) and headless tests
+    if: github.event_name != 'workflow_dispatch' || (inputs.build && !inputs.docs && !inputs.perf && !inputs.hotreload)
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          # .NET 11 SDK builds (global.json); the .NET 10 runtime runs the net10.0 shared core's consumers.
+          dotnet-version: |
+            10.0.x
+            11.0.x
+
+      - name: Install the maui-windows workload
+        run: dotnet workload install maui-windows
+
+      - name: Build for Windows (Release)
+        # One project at a time with -f: a solution build would also build the Android target, and a global
+        # TargetFrameworks would leak into the net10.0 core. Release treats warnings as errors (Directory.Build.props),
+        # so the Windows-only diagnostics (spec 908 C1, C1a) fail here.
+        shell: pwsh
+        run: |
+          $projects = @(
+            'src/Reactor.Maui/Reactor.Maui.csproj',
+            'tests/Reactor.Maui.DeviceTests.Shadow/Reactor.Maui.DeviceTests.Shadow.csproj',
+            'tests/Reactor.Maui.DeviceTests/Reactor.Maui.DeviceTests.csproj',
+            'tests/Reactor.Maui.Benchmark/Reactor.Maui.Benchmark.csproj',
+            'samples/maui/Reactor.Maui.Sample/Reactor.Maui.Sample.csproj')
+          foreach ($p in $projects) {
+            Write-Host "::group::$p"
+            dotnet build $p -c Release -f net11.0-windows10.0.19041.0
+            $code = $LASTEXITCODE
+            Write-Host "::endgroup::"
+            if ($code -ne 0) { throw "$p failed to build for Windows ($code)." }
+          }
+
+      - name: Pack for Windows (the package's Windows assets)
+        # PR #29 M11: the package published from the macOS pack has no Windows assets. This packs the frameworks the runner
+        # can build and asserts the net11.0-windows10.0.19041.0 assets (NuGet's folder: lib/net11.0-windows10.0.19041, the
+        # trailing .0 normalized away); merging the two packs into one package is phase 9's.
+        shell: pwsh
+        run: |
+          dotnet pack src/Reactor.Maui/Reactor.Maui.csproj -c Release -o artifacts/pack-windows -p:ReactorMauiWindowsPack=true -p:Version=0.0.0-windows
+          if ($LASTEXITCODE -ne 0) { throw "dotnet pack failed ($LASTEXITCODE)" }
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $package = Get-ChildItem artifacts/pack-windows -Filter 'Microsoft.UI.Reactor.Maui.*.nupkg' | Where-Object { $_.Name -notlike '*.snupkg' } | Select-Object -First 1
+          if (-not $package) { throw 'no Microsoft.UI.Reactor.Maui package was packed' }
+          $entries = [IO.Compression.ZipFile]::OpenRead($package.FullName).Entries.FullName
+          $entries | Where-Object { $_ -like 'lib/*' } | ForEach-Object { "  $_" }
+          foreach ($required in 'lib/net11.0-windows10.0.19041/Microsoft.UI.Reactor.Maui.dll', 'lib/net11.0/Microsoft.UI.Reactor.Maui.dll') {
+            if ($entries -notcontains $required) { throw "the package has no $required" }
+          }
+          "the package carries the Windows assets"
+
+      - name: The device run's verdict (RunGate.Tests.ps1)
+        # Spec 908 WR2: every fail-open path of the Windows run's verdict fails it, and a complete passing run passes.
+        shell: pwsh
+        run: tests/Reactor.Maui.DeviceTests/RunGate.Tests.ps1
+
+      - name: Headless tests (Reactor.Maui.Tests)
+        run: dotnet test tests/Reactor.Maui.Tests/Reactor.Maui.Tests.csproj -c Release
+
+      - name: Headless tests (Reactor.Maui.Engine.Tests)
+        if: ${{ !cancelled() }}
+        run: dotnet test tests/Reactor.Maui.Engine.Tests/Reactor.Maui.Engine.Tests.csproj -c Release
+
+  device-tests:
+    name: Device tests (Windows, ${{ matrix.suite }})
+    if: github.event_name != 'workflow_dispatch' || (!inputs.docs && !inputs.perf && !inputs.hotreload)
+    runs-on: windows-latest
+    # Above the device run's limit (80 min: the suite runs slower here than on the Mac runner) plus the workload
+    # install and build.
+    timeout-minutes: 110
+    strategy:
+      fail-fast: false
+      matrix:
+        # default: the default suite (every automatic run); characterization: spec 908's W-rows and 4e's in-process
+        # I-rows (a push to a 4g branch, besides the default); selected: a dispatch's filter (empty: the default suite).
+        suite: ${{ fromJSON(github.event_name == 'workflow_dispatch' && '["selected"]' || github.event_name == 'push' && startsWith(github.ref_name, 'maui/phase-04g') && '["default","characterization"]' || '["default"]') }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: |
+            10.0.x
+            11.0.x
+
+      - name: Install the maui-windows workload
+        run: dotnet workload install maui-windows
+
+      - name: The session the app will run in
+        # run.ps1 launches in the current session; from session 0 it needs a logged-on user. Logged for the evidence
+        # (spec 908 E-rows): the session, its desktop and the display.
+        shell: pwsh
+        run: |
+          "session $((Get-Process -Id $PID).SessionId); user $env:USERNAME; explorer $(@(Get-Process explorer -ErrorAction SilentlyContinue).Count)"
+          Add-Type -AssemblyName System.Windows.Forms
+          [System.Windows.Forms.Screen]::AllScreens | ForEach-Object { "screen $($_.Bounds) primary $($_.Primary)" }
+
+      - name: The run's mode
+        # Spec 908 WR2 (revision 2): one decision for every step, made by RunGate.ps1's tested Get-RunMode: every
+        # automatic run (pull request, push) is a gate unless it is the characterization; a dispatch only when asked.
+        id: mode
+        shell: pwsh
+        env:
+          SUITE: ${{ matrix.suite }}
+          GATE_INPUT: ${{ inputs.gate }}
+          FILTER_INPUT: ${{ inputs.filter }}
+        run: |
+          . tests/Reactor.Maui.DeviceTests/RunGate.ps1
+          $mode = Get-RunMode -EventName $env:GITHUB_EVENT_NAME -Suite $env:SUITE -GateInput $env:GATE_INPUT -FilterInput $env:FILTER_INPUT
+          "mode: event $env:GITHUB_EVENT_NAME, suite $env:SUITE, gate $($mode.Gate), filter '$($mode.Filter)'"
+          "gate=$(if ($mode.Gate) { 'true' } else { 'false' })" >> $env:GITHUB_OUTPUT
+          "filter=$($mode.Filter)" >> $env:GITHUB_OUTPUT
+
+      - name: Turn animation effects on
+        env:
+          GATE: ${{ steps.mode.outputs.gate != 'false' && 'true' || 'false' }}
+        # One script for this job and the perf job (PR #29 L7). A gate run can't pass with reduced motion (spec 908 WR2):
+        # the app checks again in its own session.
+        shell: pwsh
+        run: tests/Reactor.Maui.DeviceTests/AnimationEffects.ps1 -Require:($env:GATE -eq 'true')
+
+      - name: Run device tests
+        shell: pwsh
+        run: tests/Reactor.Maui.DeviceTests/run.ps1 -Filter "$env:FILTER" -TimeoutSeconds ([int]$env:TIMEOUT) -Gate:($env:GATE -eq 'true')
+        env:
+          FILTER: ${{ steps.mode.outputs.filter }}
+          TIMEOUT: ${{ inputs.timeout || '4800' }}
+          GATE: ${{ steps.mode.outputs.gate != 'false' && 'true' || 'false' }}
+          REACTOR_APP_LOCALE: ${{ inputs.app_locale || '' }}
+
+      - name: Upload TAP report and logs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: device-tests-windows-${{ matrix.suite }}
+          path: artifacts/device-tests/
+          if-no-files-found: warn

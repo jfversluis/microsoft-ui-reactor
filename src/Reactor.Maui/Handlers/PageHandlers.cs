@@ -124,7 +124,7 @@ internal sealed class PageHandler : Reactor.Hosting.IElementHandler<PageElement,
     private sealed class PageChildren : ISlottedChildrenStrategy<PageElement, ContentPage>
     {
         public IReadOnlyList<Element?> GetChildren(PageElement element) =>
-            element.TitleView is null ? [element.Content] : [element.Content, element.TitleView];
+            element.TitleView is null ? (Element?[])[element.Content] : (Element?[])[element.Content, element.TitleView];
 
         public void SyncSlots(PageElement element, ContentPage page, IReadOnlyList<IReadOnlyList<object>> slots)
         {
@@ -211,7 +211,70 @@ internal sealed class StackNavigator(NavigationPage navigationPage) : INativeSta
 
     // Pages the platform popped that may still be listed in MAUI's stacks, with when.
     private readonly List<(Page Page, long At)> _platformPops = [];
+
+    // Modals of this stack that someone else (the user, another stack's code) is popping: from MAUI's ModalPopping until
+    // its ModalPopped, held by object. MAUI removes the modal from its stack before the platform's pop, and on Windows the
+    // navigation page loads again inside that pop (the window's content swaps back): run then, the navigator saw the
+    // still-declared modal missing and pushed it back, and the user's dismissal was lost (spec 908 B365, W29). While one
+    // is in flight the modals wait; ModalPopped decides (the user's pop reported, a refusal restored).
+    private readonly List<(Page Page, long At)> _modalPopsInFlight = [];
     private bool _recheckScheduled;
+
+    // Spec 908 WN2 (B30): MAUI disconnects a popped page's handlers when the page unloads (Page.SendNavigatedFrom:
+    // OnUnloaded(DisconnectHandlers)). On Windows the popped page unloads after a refusal has already pushed it back, so
+    // the disconnect landed on the page shown again: no handler, nothing displayed. A page to push back that MAUI's stack
+    // no longer lists but that is still loaded waits for its unload (a turn after it, so MAUI's own handler has run), held
+    // by object, with the platform timeout as the bound.
+    private (Page Page, long At)? _awaitingUnload;
+
+    /// <summary>Whether a popped page is pushed back only after it unloads (Windows); tests set it.</summary>
+    internal bool WaitsForPoppedPageUnload { get; set; } = OperatingSystem.IsWindows();
+
+    /// <summary>Whether a page is still loaded; tests replace it (headless pages never load).</summary>
+    internal Func<Page, bool> IsStillLoaded { get; set; } = static page => page.IsLoaded;
+
+    /// <summary>Runs its action a turn after the page unloads; tests replace it.</summary>
+    internal Action<Page, Action> WhenUnloaded { get; set; } = static (page, unloaded) =>
+    {
+        void OnUnloaded(object? sender, EventArgs e)
+        {
+            page.Unloaded -= OnUnloaded;
+            page.Dispatcher.Dispatch(unloaded);
+        }
+        page.Unloaded += OnUnloaded;
+    };
+
+    /// <summary>The clock of the unload wait's bound; tests replace it.</summary>
+    internal Func<long> Now { get; set; } = static () => Environment.TickCount64;
+
+    /// <summary>The page a push back waits on to unload (WN2); for tests.</summary>
+    internal Page? AwaitingUnload => _awaitingUnload?.Page;
+
+    // A push of a page MAUI popped and hasn't unloaded yet waits for the unload (WN2); null when the push can run now.
+    private bool MustAwaitUnload(Page page, IReadOnlyList<Page> actual)
+    {
+        if (!WaitsForPoppedPageUnload || actual.Contains(page) || !IsStillLoaded(page)) return false;
+        var now = Now();
+        if (_awaitingUnload is { } waiting && ReferenceEquals(waiting.Page, page))
+        {
+            if (now - waiting.At > PlatformPopTimeoutMs)
+            {
+                // The bound ends this wait: a later pop of the same page waits for its own unload (PR #29 L3).
+                _awaitingUnload = null;
+                return false;
+            }
+            ScheduleRecheck();
+            return true;
+        }
+        _awaitingUnload = (page, now);
+        WhenUnloaded(page, () =>
+        {
+            if (_awaitingUnload is { } current && ReferenceEquals(current.Page, page)) _awaitingUnload = null;
+            Run();
+        });
+        ScheduleRecheck();
+        return true;
+    }
 
     /// <summary>Receives failures of the asynchronous navigation work.</summary>
     public Action<Exception>? OnError { get; set; }
@@ -240,7 +303,18 @@ internal sealed class StackNavigator(NavigationPage navigationPage) : INativeSta
     public void NotePlatformPop(Page page) => _platformPops.Add((page, Environment.TickCount64));
 
     /// <summary>A modal left the window's stack, whoever popped it.</summary>
-    public void ForgetModal(Page modal) => _ownedModals.Forget(modal);
+    public void ForgetModal(Page modal)
+    {
+        _ownedModals.Forget(modal);
+        _modalPopsInFlight.RemoveAll(p => ReferenceEquals(p.Page, modal));
+    }
+
+    /// <summary>MAUI's <c>ModalPopping</c>: a pop of one of this stack's modals that this navigator didn't start.</summary>
+    public void NoteModalPopping(Page modal)
+    {
+        if (_stopped || !_ownedModals.Contains(modal) || ReferenceEquals(modal, _ownedModals.Popping)) return;
+        _modalPopsInFlight.Add((modal, Environment.TickCount64));
+    }
 
     /// <summary>True when no reconcile is running, including a platform operation started before <see cref="Stop"/>.</summary>
     public bool IsIdle => !_running;
@@ -388,13 +462,14 @@ internal sealed class StackNavigator(NavigationPage navigationPage) : INativeSta
             // Pages below the top go without animation; the top one pops, or is replaced by a push.
             if (common < actual.Count - 1) return Sync(() => navigation.RemovePage(actual[common]));
             var animated = _animated;
-            return common == desired.Count
-                ? () => navigationPage.PopAsync(Started(animated))
-                : () => navigationPage.PushAsync(desired[common], Started(animated));
+            if (common == desired.Count) return () => navigationPage.PopAsync(Started(animated));
+            if (MustAwaitUnload(desired[common], actual)) return null;
+            return () => navigationPage.PushAsync(desired[common], Started(animated));
         }
         if (common < desired.Count)
         {
             var animated = _animated;
+            if (MustAwaitUnload(desired[common], actual)) return null;
             return () => navigationPage.PushAsync(desired[common], Started(animated));
         }
 
@@ -405,6 +480,17 @@ internal sealed class StackNavigator(NavigationPage navigationPage) : INativeSta
     {
         // Modals need the page to be in a window.
         if (navigationPage.Window is null) return null;
+        if (_modalPopsInFlight.Count > 0)
+        {
+            // A pop MAUI cancelled (or whose ModalPopped never came) stops holding the modals after the platform timeout.
+            var now = Environment.TickCount64;
+            _modalPopsInFlight.RemoveAll(p => now - p.At > PlatformPopTimeoutMs);
+            if (_modalPopsInFlight.Count > 0)
+            {
+                ScheduleRecheck();
+                return null;
+            }
+        }
         var stack = navigation.ModalStack;
         var actual = _ownedModals.In(stack);
         var common = 0;
@@ -437,6 +523,7 @@ internal sealed class ReactorNavigationPage : NavigationPage
 {
     public StackNavigator Navigator = null!;
     public EventHandler<ModalPoppedEventArgs>? ModalPoppedHandler;
+    public EventHandler<ModalPoppingEventArgs>? ModalPoppingHandler;
     public Action<Page>? ReportPopped;
 
     /// <summary>Set while a <c>NavigationHost</c> renders this stack.</summary>
@@ -486,7 +573,12 @@ internal sealed class NavigationStackHandler : Reactor.Hosting.IElementHandler<N
             context.Live?.OnModalDismissed?.Invoke(remaining);
             context.RestoreAfterEvent();
         };
-        if (Application.Current is { } app) app.ModalPopped += page.ModalPoppedHandler;
+        page.ModalPoppingHandler = (_, e) => navigator.NoteModalPopping(e.Modal);
+        if (Application.Current is { } app)
+        {
+            app.ModalPopped += page.ModalPoppedHandler;
+            app.ModalPopping += page.ModalPoppingHandler;
+        }
         element.HostBinding?.Attach(context.Node, page);
         Apply(page, null, element);
         return page;
@@ -494,7 +586,11 @@ internal sealed class NavigationStackHandler : Reactor.Hosting.IElementHandler<N
 
     public void Unmount(ReactorNavigationPage control)
     {
-        if (Application.Current is { } app && control.ModalPoppedHandler is { } handler) app.ModalPopped -= handler;
+        if (Application.Current is { } app)
+        {
+            if (control.ModalPoppedHandler is { } popped) app.ModalPopped -= popped;
+            if (control.ModalPoppingHandler is { } popping) app.ModalPopping -= popping;
+        }
         control.ReportPopped = null;
         control.HostBinding?.Detach(control);
         control.Navigator.Stop();
@@ -527,7 +623,7 @@ internal sealed class NavigationStackHandler : Reactor.Hosting.IElementHandler<N
 
     private sealed class StackChildren : ISlottedChildrenStrategy<NavigationStackElement, ReactorNavigationPage>
     {
-        public IReadOnlyList<Element?> GetChildren(NavigationStackElement element) => [.. element.Pages, .. element.Modals];
+        public IReadOnlyList<Element?> GetChildren(NavigationStackElement element) => (Element?[])[.. element.Pages, .. element.Modals];
 
         public void SyncSlots(NavigationStackElement element, ReactorNavigationPage control, IReadOnlyList<IReadOnlyList<object>> slots)
         {
@@ -607,7 +703,7 @@ internal sealed class TabsHandler : Reactor.Hosting.IElementHandler<TabsElement,
             control.Syncing = true;
             try
             {
-                ChildrenStrategy.SyncList(control.Children, [.. slots.SelectMany(static s => s).Select(NavigationStackHandler.AsPage)]);
+                ChildrenStrategy.SyncList(control.Children, (object[])[.. slots.SelectMany(static s => s).Select(NavigationStackHandler.AsPage)]);
             }
             finally
             {
@@ -726,7 +822,7 @@ internal sealed class FlyoutHandler : Reactor.Hosting.IElementHandler<FlyoutElem
 
     private sealed class FlyoutChildren : ISlottedChildrenStrategy<FlyoutElement, ReactorFlyoutPage>
     {
-        public IReadOnlyList<Element?> GetChildren(FlyoutElement element) => [element.Flyout, element.Detail];
+        public IReadOnlyList<Element?> GetChildren(FlyoutElement element) => (Element?[])[element.Flyout, element.Detail];
 
         public void SyncSlots(FlyoutElement element, ReactorFlyoutPage control, IReadOnlyList<IReadOnlyList<object>> slots)
         {

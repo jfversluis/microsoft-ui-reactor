@@ -109,7 +109,7 @@ internal static class CarouselPorts
             if (OffsetScroll(index, animate)) return;
             view.ScrollTo(index, position: ScrollToPosition.Center, animate: animate);
             _pendingIndex = index;
-            _pendingSince = System.Diagnostics.Stopwatch.GetTimestamp();
+            _pendingSince = global::System.Diagnostics.Stopwatch.GetTimestamp();
         }
 
         // UIKit animates setContentOffset toward the offset the port computed: pending until the scroller
@@ -119,7 +119,7 @@ internal static class CarouselPorts
             get
             {
                 if (_pendingOffset is null && _pendingIndex < 0) return false;
-                var done = System.Diagnostics.Stopwatch.GetElapsedTime(_pendingSince) > ScrollBridge.SettleBound
+                var done = global::System.Diagnostics.Stopwatch.GetElapsedTime(_pendingSince) > ScrollBridge.SettleBound
                     || _watched is { Tracking: true }
                     || (_pendingOffset is { } offset
                         ? _watched is null || Math.Abs(_watched.ContentOffset.X - offset) <= 0.5
@@ -147,7 +147,7 @@ internal static class CarouselPorts
             if (animate)
             {
                 _pendingOffset = target;
-                _pendingSince = System.Diagnostics.Stopwatch.GetTimestamp();
+                _pendingSince = global::System.Diagnostics.Stopwatch.GetTimestamp();
             }
             return true;
         }
@@ -248,7 +248,7 @@ internal static class CarouselPorts
         public void ScrollTo(int index, bool animate)
         {
             _pending = true;
-            _pendingSince = System.Diagnostics.Stopwatch.GetTimestamp();
+            _pendingSince = global::System.Diagnostics.Stopwatch.GetTimestamp();
             view.ScrollTo(index, position: ScrollToPosition.Center, animate: animate);
         }
 
@@ -261,7 +261,7 @@ internal static class CarouselPorts
             {
                 if (!_pending) return false;
                 _pending = Recycler() is { } rv
-                    && System.Diagnostics.Stopwatch.GetElapsedTime(_pendingSince) <= ScrollBridge.SettleBound
+                    && global::System.Diagnostics.Stopwatch.GetElapsedTime(_pendingSince) <= ScrollBridge.SettleBound
                     && rv.ScrollState != AndroidX.RecyclerView.Widget.RecyclerView.ScrollStateDragging
                     && (rv.GetLayoutManager()?.IsSmoothScrolling == true || rv.IsLayoutRequested || rv.IsComputingLayout
                         || rv.ScrollState == AndroidX.RecyclerView.Widget.RecyclerView.ScrollStateSettling);

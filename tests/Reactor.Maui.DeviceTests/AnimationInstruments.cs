@@ -56,6 +56,22 @@ public static class AnimPlatform
             AnimChannel.Scale => native.ScaleX,
             _ => native.Rotation,
         };
+#elif WINDOWS
+        // MAUI's Windows transforms are a RenderTransform about the anchor (RenderTransformOrigin) and the opacity
+        // property (TransformationExtensions): the transform maps the origin to the translation and the x unit to the
+        // scaled, rotated axis. One value: Tweener writes the property each tick (no presentation layer).
+        if (Native(view) is not Microsoft.UI.Xaml.UIElement native) return double.NaN;
+        if (channel == AnimChannel.Opacity) return native.Opacity;
+        if (native.RenderTransform is not { } transform)
+            return channel switch { AnimChannel.Scale => 1, _ => 0 };
+        var p0 = transform.TransformPoint(new global::Windows.Foundation.Point(0, 0));
+        var p1 = transform.TransformPoint(new global::Windows.Foundation.Point(1, 0));
+        return channel switch
+        {
+            AnimChannel.TranslationX => p0.X,
+            AnimChannel.Scale => Math.Sqrt((p1.X - p0.X) * (p1.X - p0.X) + (p1.Y - p0.Y) * (p1.Y - p0.Y)),
+            _ => Math.Atan2(p1.Y - p0.Y, p1.X - p0.X) * 180 / Math.PI,
+        };
 #else
         return double.NaN;
 #endif
@@ -76,6 +92,8 @@ public static class AnimPlatform
         return (Native(view) as Android.Views.View)?.Context?.Resources?.DisplayMetrics?.Density ?? 1;
 #elif IOS || MACCATALYST
         return (double)((Native(view) as UIKit.UIView)?.Window?.Screen?.Scale ?? SceneScreen()?.Scale ?? 1);
+#elif WINDOWS
+        return (Native(view) as Microsoft.UI.Xaml.UIElement)?.XamlRoot?.RasterizationScale ?? 1;
 #else
         return 1;
 #endif
@@ -280,11 +298,35 @@ public sealed class AnimSampler : IDisposable
         {
         }
     }
+#elif WINDOWS
+    // Spec 908 (4g): XAML's per-frame event, with the frame's own rendering time.
+    private readonly EventHandler<object> _rendering;
+
+    public AnimSampler(Func<double[]> read, Func<long> seq, float? preferredFps = null)
+    {
+        _read = read;
+        _seq = seq;
+        _rendering = (_, e) =>
+        {
+            if (_stopped) return;
+            var ts = e is Microsoft.UI.Xaml.Media.RenderingEventArgs r ? r.RenderingTime.TotalMilliseconds : AnimClock.Ms;
+            FrameTimes.Add(ts);
+            if (Recording) Frames.Add(new AnimFrame(FrameTimes.Count, ts, AnimClock.Ms, _seq(), _read()));
+        };
+        Microsoft.UI.Xaml.Media.CompositionTarget.Rendering += _rendering;
+    }
+
+    public void Dispose()
+    {
+        _stopped = true;
+        Microsoft.UI.Xaml.Media.CompositionTarget.Rendering -= _rendering;
+    }
 #else
     public AnimSampler(Func<double[]> read, Func<long> seq, float? preferredFps = null)
     {
         _read = read;
         _seq = seq;
+        _ = _stopped;
     }
 
     public void Dispose() => _stopped = true;

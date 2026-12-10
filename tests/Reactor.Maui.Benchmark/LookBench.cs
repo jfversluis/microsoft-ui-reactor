@@ -45,6 +45,8 @@ internal static class BenchTiming
         view.Arrange(new Rect(Point.Zero, bounds));
 #if IOS || MACCATALYST
         (host.Handler?.PlatformView as UIKit.UIView)?.LayoutIfNeeded();
+#elif WINDOWS
+        (host.Handler?.PlatformView as Microsoft.UI.Xaml.UIElement)?.UpdateLayout();
 #endif
         return size;
     }
@@ -122,8 +124,8 @@ internal static class BenchTiming
             Collections: renderCollections + GC.CollectionCount(0) - layoutCollectionsBefore)
         {
             LayoutCollections = GC.CollectionCount(0) - layoutCollectionsBefore,
-            LayoutRepeats = [layoutMs],
-            RenderCollectionRepeats = [renderCollections],
+            LayoutRepeats = (double[])[layoutMs],
+            RenderCollectionRepeats = (int[])[renderCollections],
         };
         if (region && System.Runtime.GCSettings.LatencyMode == System.Runtime.GCLatencyMode.NoGCRegion) GC.EndNoGCRegion();
         return sample;
@@ -143,8 +145,8 @@ internal static class BenchTiming
         RenderAllocatedBytes = Math.Min(best.RenderAllocatedBytes, next.RenderAllocatedBytes),
         Collections = Math.Max(best.Collections, next.Collections),
         LayoutCollections = Math.Max(best.LayoutCollections, next.LayoutCollections),
-        LayoutRepeats = [.. best.LayoutRepeats, .. next.LayoutRepeats],
-        RenderCollectionRepeats = [.. best.RenderCollectionRepeats, .. next.RenderCollectionRepeats],
+        LayoutRepeats = (double[])[.. best.LayoutRepeats, .. next.LayoutRepeats],
+        RenderCollectionRepeats = (int[])[.. best.RenderCollectionRepeats, .. next.RenderCollectionRepeats],
     };
 
     public static double Median(IEnumerable<double> values)
@@ -233,6 +235,10 @@ internal static class LookBench
         await Task.Delay(300);
         var warmup = BenchTiming.Iterations("REACTOR_BENCH_WARMUP", 2);
         var measured = BenchTiming.Iterations("REACTOR_BENCH_MEASURED", 7);
+        // REACTOR_BENCH_LOOK_LEGS=styled|switch runs one leg (both by default): PR #29 R5 measures the theme switch alone.
+        var legs = Environment.GetEnvironmentVariable("REACTOR_BENCH_LOOK_LEGS");
+        var runStyled = string.IsNullOrEmpty(legs) || legs.Contains("styled", StringComparison.Ordinal);
+        var runSwitch = string.IsNullOrEmpty(legs) || legs.Contains("switch", StringComparison.Ordinal);
         void SetRoot(object? native)
         {
             host.Clear();
@@ -242,7 +248,7 @@ internal static class LookBench
         // 1. Styled and themed against literal, both registries, interleaved.
         var results = new Dictionary<string, List<BenchTiming.Sample>>();
         string[] scenarios = ["Mount", "UpdateAll", "Reverse"];
-        for (var iteration = 0; iteration < warmup + measured; iteration++)
+        for (var iteration = 0; runStyled && iteration < warmup + measured; iteration++)
             foreach (var (registryName, registry) in new[] { ("controls", (Func<ElementHandlerRegistry>)MauiHandlers.CreateRegistry), ("direct", DirectHandlers.CreateRegistry) })
                 foreach (var scenario in scenarios)
                     // Three arms in a rotated order: the styled tree, the literal tree, and the literal tree again
@@ -285,7 +291,7 @@ internal static class LookBench
         // 2. A theme switch: Reactor's styled tree (each registry) against MAUI's AppThemeBinding over the same views.
         var switches = new Dictionary<string, List<(double Total, double Resolver)>>();
         var resolver = new List<(int Round, double Ms, int Built, int Registered)>();
-        for (var iteration = 0; iteration < warmup + measured; iteration++)
+        for (var iteration = 0; runSwitch && iteration < warmup + measured; iteration++)
             foreach (var arm in iteration % 2 == 0 ? new[] { "maui", "controls", "direct" } : ["direct", "controls", "maui"])
             {
                 status.Text = $"switch {iteration + 1}/{warmup + measured}: {arm}";
@@ -557,7 +563,7 @@ internal static class ProbeBench
             var directInsert = Bytes(() => layout.Insert(0, direct));
             var bridge = Bytes(() => ReactorBridge.Create(new DirectLabel()));
             var direct2 = new DirectLabel();
-            var sync = Bytes(() => BridgeTopology.SyncLayout(layout, [direct2, .. layout.Cast<object>()]));
+            var sync = Bytes(() => BridgeTopology.SyncLayout(layout, (object[])[direct2, .. layout.Cast<object>()]));
             var natives = layout.Cast<object>().ToList();
             var resync = Bytes(() => BridgeTopology.SyncLayout(layout, natives));
             // Attaching a built layout (handler creation for the whole tree): all Controls, and one direct view first.

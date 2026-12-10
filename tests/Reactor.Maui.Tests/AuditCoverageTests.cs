@@ -230,4 +230,69 @@ public class RadioIndicatorTests
         host.Render(RadioButton("text", false) with { IsIndicatorVisible = false });
         Assert.Null(host.View<MauiRadioButton>().ControlTemplate);
     }
+
+    /// <summary>
+    /// Spec 908 WRB1 (PR #29 L4): where the style has a minimum width, a content-only radio button gets Reactor's 0; the
+    /// indicator returning withdraws it (the theme's minimum is back), and an app's declared minimum is never touched.
+    /// </summary>
+    [Fact]
+    public void RadioContentOnly_ZeroMinimum_IsReactorsOwn_AndGoesWithTheIndicator()
+    {
+        RadioButtonHandler.StyleHasMinimumWidth = true;
+        try
+        {
+            var host = new TestHost(MauiHandlers.CreateRegistry()).Render(RadioButton(Label("card"), false) with { IsIndicatorVisible = false });
+            var view = host.View<MauiRadioButton>();
+            Assert.True(view.IsSet(VisualElement.MinimumWidthRequestProperty));
+            Assert.Equal(0, view.MinimumWidthRequest);
+
+            host.Render(RadioButton(Label("card"), false));
+            Assert.False(host.View<MauiRadioButton>().IsSet(VisualElement.MinimumWidthRequestProperty));
+
+            // R6: text content (the native template) doesn't keep Reactor's 0 either.
+            host.Render(RadioButton(Label("card"), false) with { IsIndicatorVisible = false });
+            Assert.Equal(0, host.View<MauiRadioButton>().MinimumWidthRequest);
+            host.Render(RadioButton("text", false) with { IsIndicatorVisible = false });
+            Assert.False(host.View<MauiRadioButton>().IsSet(VisualElement.MinimumWidthRequestProperty));
+
+            // The app's minimum stays the app's, with or without the indicator.
+            host.Render((RadioButton(Label("card"), false) with { IsIndicatorVisible = false }).MinSize(width: 40));
+            Assert.Equal(40, host.View<MauiRadioButton>().MinimumWidthRequest);
+            host.Render(RadioButton(Label("card"), false).MinSize(width: 40));
+            Assert.Equal(40, host.View<MauiRadioButton>().MinimumWidthRequest);
+
+            // Positive control: where the style has none, Reactor writes nothing.
+            RadioButtonHandler.StyleHasMinimumWidth = false;
+            var plain = new TestHost(MauiHandlers.CreateRegistry()).Render(RadioButton(Label("card"), false) with { IsIndicatorVisible = false });
+            Assert.False(plain.View<MauiRadioButton>().IsSet(VisualElement.MinimumWidthRequestProperty));
+        }
+        finally
+        {
+            RadioButtonHandler.ResetStyleMinimumForTests();
+        }
+    }
+
+    /// <summary>
+    /// Spec 908 WDM1: a direct view without a declared minimum reports it Unset, as a Controls view does (MAUI's Windows
+    /// mapper writes a set minimum over the control's theme minimum); a declared one is reported, and clearing it unsets
+    /// it again.
+    /// </summary>
+    [Fact]
+    public void ADirectViewsUndeclaredMinimum_IsUnset_AsAControlsViews()
+    {
+        var host = new TestHost(DirectHandlers.CreateRegistry()).Render(ProgressBar(0.4));
+        host.Scheduler.Drain();
+        var bar = (IView)host.View<DirectProgressBar>();
+        var controls = (IView)new Microsoft.Maui.Controls.ProgressBar();
+        Assert.True(double.IsNaN(controls.MinimumHeight), "the Controls premise: an unset minimum is Unset");
+        Assert.True(double.IsNaN(bar.MinimumHeight) && double.IsNaN(bar.MinimumWidth));
+
+        host.Render(ProgressBar(0.4).MinSize(10, 6));
+        host.Scheduler.Drain();
+        Assert.Equal((6.0, 10.0), (bar.MinimumHeight, bar.MinimumWidth));
+
+        host.Render(ProgressBar(0.4));
+        host.Scheduler.Drain();
+        Assert.True(double.IsNaN(bar.MinimumHeight) && double.IsNaN(bar.MinimumWidth));
+    }
 }

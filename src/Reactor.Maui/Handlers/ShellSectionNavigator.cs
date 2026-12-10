@@ -423,7 +423,7 @@ internal sealed class ShellSectionNavigator : INativeStack
             if (section.Stack.Count == back.Depth && !section.Stack.Contains(back.Departing) && !_stopped && !_detached)
             {
                 // The declaration follows the platform at once, so nothing pushes the page back.
-                _pages = [.. _pages.Take(back.Depth)];
+                _pages = (Page[])[.. _pages.Take(back.Depth)];
                 Binding?.CommitBack(back.Approval);
             }
             else
@@ -686,7 +686,7 @@ internal sealed class ShellSectionNavigator : INativeStack
         {
             // The declaration follows the platform at once, so nothing pushes the page back before the
             // model's next render.
-            _pages = [.. _pages.Take(back.Depth)];
+            _pages = (Page[])[.. _pages.Take(back.Depth)];
             Binding?.CommitBack(back.Approval);
         }
         else
@@ -738,6 +738,13 @@ internal interface IShellTransitions
 
     /// <summary>Whether the platform is running a transition for <paramref name="departing"/>'s navigation stack.</summary>
     bool InProgress(Page departing);
+
+    /// <summary>
+    /// Spec 908 WS1: whether a section the user just selected must settle before the Shell selects another (Windows),
+    /// and when it has: <paramref name="settled"/> runs once its page has loaded and a turn has passed (W31.7–W31.9), or
+    /// after the platform's timeout. Returns false where nothing is held (Apple, Android).
+    /// </summary>
+    bool WhenArrived(Page page, Action settled);
 }
 
 /// <summary>The platform's turns and transitions.</summary>
@@ -780,6 +787,39 @@ internal sealed class PlatformShellTransitions(IDispatcher? dispatcher) : IShell
         return false;
 #endif
     }
+
+    public bool WhenArrived(Page page, Action settled)
+    {
+#if WINDOWS
+        // MAUI's Windows ShellSectionHandler finishes the section's navigation when its frame's content has loaded, after
+        // the page's own Loaded (W31: at Loaded still pending, a turn later idle). A page that never loads again (already
+        // shown) settles at the timeout.
+        if ((dispatcher ?? Application.Current?.Dispatcher) is not { } queue) return false;
+        var done = false;
+        void Settle()
+        {
+            if (done) return;
+            done = true;
+            page.Loaded -= OnLoaded;
+            settled();
+        }
+        void OnLoaded(object? sender, EventArgs e)
+        {
+            page.Loaded -= OnLoaded;
+            queue.DispatchDelayed(TimeSpan.FromMilliseconds(16), Settle);
+        }
+        page.Loaded += OnLoaded;
+        queue.DispatchDelayed(TimeSpan.FromMilliseconds(ArrivalTimeoutMs), Settle);
+        return true;
+#else
+        _ = page;
+        _ = settled;
+        return false;
+#endif
+    }
+
+    /// <summary>How long a held selection waits for the arriving page at most (WS1).</summary>
+    internal const int ArrivalTimeoutMs = 1000;
 
 #if IOS || MACCATALYST
     private static UIKit.IUIViewControllerTransitionCoordinator? Coordinator(Page departing) =>

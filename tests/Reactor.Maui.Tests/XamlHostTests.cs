@@ -1007,5 +1007,48 @@ public sealed class XamlHostTests : IDisposable
         Assert.Equal("take-over failed", aggregate.InnerExceptions[0].Message);
         Assert.Contains(aggregate.InnerExceptions, e => e.Message == "restore failed");
     }
-}
+    // ── #30 MF2: the inclusion port hears a native that moved or left ─────────────────────────────────────────────────
 
+    private sealed class MovedPort : IInclusionPort
+    {
+        public readonly List<IView> Moved = [];
+        public InclusionFlags Read(object native) => default;
+        public void Write(object native, InclusionFlags flags) { }
+        public bool CanReadIntrinsic(object native) => true;
+        public InclusionFlags DocumentedDefault(object native) => default;
+        public void UnwindSemanticDelegate(object native) { }
+        public void ApplyDeclared(object native, bool? inTree, bool? excluded) { }
+        public void Isolate(object native) { }
+        void IInclusionPort.Moved(IView view) => Moved.Add(view);
+    }
+
+    [Fact]
+    public void MF2_AViewAnotherRootTakes_AndARetainedViewThatLeaves_AreReportedOnceEach_AnUpdateIsNot()
+    {
+        var port = new MovedPort();
+        var previous = Inclusion.Port;
+        Inclusion.Port = port;
+        try
+        {
+            var shared = new MauiLabel();
+            var a = Host().Render(VStack(XamlHost(shared)));
+            a.Render(VStack(XamlHost(shared).Margin(3)));
+            Assert.Empty(port.Moved); // a mount and an update move nothing
+
+            var b = Host().Render(VStack(XamlHost(shared)));
+            Assert.Same(shared, Stack(b)[0]);
+            Assert.Equal([shared], port.Moved);
+
+            port.Moved.Clear();
+            var kept = new MauiLabel();
+            var c = Host().Render(VStack(XamlHost(() => kept).Retain()));
+            c.Render(VStack());
+            Assert.Null(kept.Parent);
+            Assert.Equal([kept], port.Moved);
+        }
+        finally
+        {
+            Inclusion.Port = previous;
+        }
+    }
+}

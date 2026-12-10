@@ -169,7 +169,7 @@ internal sealed class CarouselPositionController
     }
 
     /// <summary>The clock (Stopwatch timestamps): the watchdog on the port's pending signal reads it; tests replace it.</summary>
-    internal Func<long> Ticks { get; set; } = System.Diagnostics.Stopwatch.GetTimestamp;
+    internal Func<long> Ticks { get; set; } = global::System.Diagnostics.Stopwatch.GetTimestamp;
 
     // Witnesses for tests and fixtures.
     internal CarouselMotion Motion => _motion;
@@ -268,7 +268,7 @@ internal sealed class CarouselPositionController
     // scroll started (a watchdog of the controller's own, whatever the port says).
     private bool OwnPending(ICarouselPort port) =>
         _motion == CarouselMotion.OwnProjecting
-        && System.Diagnostics.Stopwatch.GetElapsedTime(_ownSince, Ticks()) <= ScrollBridge.SettleBound
+        && global::System.Diagnostics.Stopwatch.GetElapsedTime(_ownSince, Ticks()) <= ScrollBridge.SettleBound
         && port.ScrollPending;
 
     // ── At a verified rest ───────────────────────────────────────────────────

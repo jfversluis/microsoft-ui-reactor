@@ -39,7 +39,9 @@ jobs:
   build-and-test:
     name: Build and test (macOS)
     runs-on: xcode-27
-    timeout-minutes: 60
+    # Raised from 60: the Release build plus headless suites now take 39-60+ minutes on the hosted runner (4f-2's runs hit
+    # 60 in the Release build after headless passed). Splitting the job is a phase-9 item, like the device-suite sharding.
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -130,9 +132,9 @@ jobs:
     # an emulator on a hosted macOS runner is too slow to be worth the minutes.
     name: Device tests (${{ matrix.platform }})
     runs-on: xcode-27
-    # Above REACTOR_DEVICE_TEST_TIMEOUT (45 min) plus the workload install and build, and on Mac Catalyst the interop
-    # acceptance's own build and run.
-    timeout-minutes: 95
+    # Above REACTOR_DEVICE_TEST_TIMEOUT (70 min) plus the workload install and build, and on Mac Catalyst the interop
+    # acceptance's own build and run (its own 15 min limit).
+    timeout-minutes: 130
     strategy:
       fail-fast: false
       matrix:
@@ -181,18 +183,26 @@ jobs:
         # effects"), so MAUI's ticker reports animations disabled and every tween lands at once; the animation fixtures
         # then skip. The hosted runner is ephemeral, so the setting isn't restored. (The iOS simulator has its own
         # setting, off by default.)
+        # Spec 908 §6.2: the universalaccess key alone doesn't reach what UIKit reports at run time. The accessibility
+        # domain UIKit reads is written too and its change notification posted, so a running preferences daemon
+        # re-reads it; the app logs the effective value (the skip reason names it), and the step logs both keys.
         run: |
           defaults write com.apple.universalaccess reduceMotion -bool false \
             || echo "::warning::couldn't turn Reduce Motion off; the animation fixtures will skip"
-          echo "reduceMotion: $(defaults read com.apple.universalaccess reduceMotion 2>&1)"
+          defaults write com.apple.Accessibility ReduceMotionEnabled -bool false || true
+          notifyutil -p com.apple.accessibility.reduce.motion.status || true
+          echo "universalaccess reduceMotion: $(defaults read com.apple.universalaccess reduceMotion 2>&1)"
+          echo "Accessibility ReduceMotionEnabled: $(defaults read com.apple.Accessibility ReduceMotionEnabled 2>&1)"
 
       - name: Run device tests
         run: tests/Reactor.Maui.DeviceTests/run.sh ${{ matrix.platform }}
         env:
           # From launch to the end of the suite; the hosted simulator is several times slower than a
           # local one. PR #25's iOS run hit 1800 s with 338 of 361 fixtures done (all ok): the suite is near
-          # the limit, and sharding it is phase 9's (spec 906 §3.8).
-          REACTOR_DEVICE_TEST_TIMEOUT: 2700
+          # the limit, and sharding it is phase 9's (spec 906 §3.8). Raised from 2700 when the merged 4f-1 + 4g-1 suite
+          # (415 fixtures, more with 4f-2) passed it on Mac Catalyst. This only buys time: the real fix is sharding the
+          # suite across jobs, a phase 9 item.
+          REACTOR_DEVICE_TEST_TIMEOUT: 4200
 
       - name: Interop acceptance (spec 907 §3.5, a ReactorInterop=true build)
         # The third-party libraries (BlazorWebView, Syncfusion, Maps) and the multi-scene manifest two windows need are

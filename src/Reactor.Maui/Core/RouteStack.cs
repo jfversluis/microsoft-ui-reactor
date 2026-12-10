@@ -9,7 +9,7 @@ public sealed record RouteStack<T>(IReadOnlyList<T> Items, Action<Func<IReadOnly
     public T Top => Items[^1];
     public int Count => Items.Count;
 
-    public void Push(T item) => Update(items => [.. items, item]);
+    public void Push(T item) => Update(items => (T[])[.. items, item]);
 
     /// <summary>Removes the top item. The root is never removed.</summary>
     public void Pop() => Update(static items => items.Count > 1 ? items.Take(items.Count - 1).ToArray() : items);

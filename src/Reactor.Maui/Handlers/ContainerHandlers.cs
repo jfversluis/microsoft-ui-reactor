@@ -162,6 +162,26 @@ internal sealed class SwipeSide
 
 internal sealed class SwipeViewHandler : ViewHandler<SwipeViewElement, ReactorSwipeView>
 {
+    [ThreadStatic] private static bool? t_contentItemsOverride;
+
+    /// <summary>
+    /// Whether the platform's swipe view shows a content item (MAUI's <c>SwipeItemView</c>). MAUI's Windows swipe view maps
+    /// only <c>SwipeItem</c>s (spec 908 W33), so there a content item would vanish; it's shown as its text instead, said
+    /// once (PR #29 M15). Tests replace it.
+    /// </summary>
+    internal static bool ShowsContentItems
+    {
+        get => t_contentItemsOverride ??
+#if WINDOWS
+            false;
+#else
+            true;
+#endif
+        set => t_contentItemsOverride = value;
+    }
+
+    internal static void ResetContentItemsForTests() => t_contentItemsOverride = null;
+
     private static readonly Func<SwipeViewElement, SwipeItemData[]>[] Data =
         [static e => e.LeftItems, static e => e.RightItems, static e => e.TopItems, static e => e.BottomItems];
 
@@ -208,7 +228,7 @@ internal sealed class SwipeViewHandler : ViewHandler<SwipeViewElement, ReactorSw
             var index = i;
             var item = data[i];
             Microsoft.Maui.Controls.ISwipeItem created;
-            if (item.Content is { } content)
+            if (item.Content is { } content && ShowsContentItems)
             {
                 var itemView = new SwipeItemView();
                 SemanticProperties.SetDescription(itemView, item.Text);
@@ -220,6 +240,9 @@ internal sealed class SwipeViewHandler : ViewHandler<SwipeViewElement, ReactorSw
             }
             else
             {
+                if (item.Content is not null)
+                    Direct.LookReports.Once("SwipeContentItems", "SwipeView",
+                        "This platform's MAUI swipe view shows no content items (SwipeItemView), so a content item shows as its text and icon (spec 908 W33).");
                 var swipeItem = new SwipeItem { Text = item.Text, IconImageSource = item.Icon };
                 if (item.BackgroundColor is { } color) swipeItem.BackgroundColor = color;
                 swipeItem.Invoked += (_, _) => Invoke(context, view, side, index, swipeItem);
@@ -250,8 +273,9 @@ internal sealed class SwipeViewHandler : ViewHandler<SwipeViewElement, ReactorSw
         for (var i = 0; i < a.Length; i++)
         {
             if ((a[i].Content is null) != (b[i].Content is null) || a[i].Text != b[i].Text) return false;
-            // A content item shows its content, not a color or an icon, so those don't rebuild it.
-            if (b[i].Content is null && (!Equals(a[i].BackgroundColor, b[i].BackgroundColor) || !Props.SameImage(a[i].Icon, b[i].Icon)))
+            // A content item shows its content, not a color or an icon, so those don't rebuild it, except where the
+            // platform shows it as a text item, with its icon and color (PR #29 R4).
+            if ((b[i].Content is null || !ShowsContentItems) && (!Equals(a[i].BackgroundColor, b[i].BackgroundColor) || !Props.SameImage(a[i].Icon, b[i].Icon)))
                 return false;
         }
         return true;

@@ -31,6 +31,12 @@ public static class LookPlatform
 #elif ANDROID
             case Android.Widget.TextView text:
                 return Of(text.CurrentTextColor);
+#elif WINDOWS
+            // Spec 908: the brush WinUI draws the text with (a theme brush resolves to its current color).
+            case Microsoft.UI.Xaml.Controls.TextBlock text:
+                return Of(text.Foreground);
+            case Microsoft.UI.Xaml.Controls.Control control:
+                return Of(control.Foreground);
 #endif
             default:
                 return null;
@@ -54,6 +60,11 @@ public static class LookPlatform
 #elif ANDROID
             case Android.Widget.TextView text:
                 return Describe(text.Typeface, text.TextSize / Density(text));
+#elif WINDOWS
+            case Microsoft.UI.Xaml.Controls.TextBlock text:
+                return $"{text.FontFamily?.Source} {text.FontWeight.Weight} {text.FontSize:0.#}px";
+            case Microsoft.UI.Xaml.Controls.Control control:
+                return $"{control.FontFamily?.Source} {control.FontWeight.Weight} {control.FontSize:0.#}px";
 #endif
             default:
                 return "-";
@@ -73,6 +84,12 @@ public static class LookPlatform
 #elif ANDROID
             case Android.Widget.TextView text:
                 return text.Paint!.MeasureText(sample) / Density(text);
+#elif WINDOWS
+            // WinUI's own text measurement in the view's font: a detached TextBlock with the same font, measured.
+            case Microsoft.UI.Xaml.Controls.TextBlock text:
+                return Width(text.FontFamily, text.FontSize, text.FontWeight, text.FontStyle, sample);
+            case Microsoft.UI.Xaml.Controls.Control control:
+                return Width(control.FontFamily, control.FontSize, control.FontWeight, control.FontStyle, sample);
 #endif
             default:
                 return double.NaN;
@@ -87,6 +104,9 @@ public static class LookPlatform
 #if IOS || MACCATALYST
             case UIKit.UIView native:
                 return $"trait {native.TraitCollection.UserInterfaceStyle}, window override {native.Window?.OverrideUserInterfaceStyle}";
+#elif WINDOWS
+            case Microsoft.UI.Xaml.FrameworkElement native:
+                return $"actual theme {native.ActualTheme}, requested {native.RequestedTheme}";
 #elif ANDROID
             case Android.Views.View native:
                 var mode = native.Context?.Resources?.Configuration?.UiMode & Android.Content.Res.UiMode.NightMask;
@@ -112,6 +132,9 @@ public static class LookPlatform
 #elif ANDROID
         var native = manager?.GetTypeface(font);
         return $"registrar '{registered}', manager {Describe(native, size)}";
+#elif WINDOWS
+        var native = manager?.GetFontFamily(font);
+        return $"registrar '{registered}', manager {native?.Source ?? "null"}";
 #else
         return $"registrar '{registered}'";
 #endif
@@ -129,6 +152,17 @@ public static class LookPlatform
 
     private static double Width(UIKit.UIFont font, string sample) =>
         new Foundation.NSAttributedString(sample, new UIKit.UIStringAttributes { Font = font }).Size.Width;
+#elif WINDOWS
+    private static Rgba? Of(Microsoft.UI.Xaml.Media.Brush? brush) => brush is Microsoft.UI.Xaml.Media.SolidColorBrush solid
+        ? new Rgba(solid.Color.R / 255.0, solid.Color.G / 255.0, solid.Color.B / 255.0, solid.Color.A / 255.0 * solid.Opacity)
+        : null;
+
+    private static double Width(Microsoft.UI.Xaml.Media.FontFamily family, double size, global::Windows.UI.Text.FontWeight weight, global::Windows.UI.Text.FontStyle style, string sample)
+    {
+        var probe = new Microsoft.UI.Xaml.Controls.TextBlock { Text = sample, FontFamily = family, FontSize = size, FontWeight = weight, FontStyle = style };
+        probe.Measure(new global::Windows.Foundation.Size(double.PositiveInfinity, double.PositiveInfinity));
+        return probe.DesiredSize.Width;
+    }
 #elif ANDROID
     private static Rgba Of(int argb) =>
         new(((argb >> 16) & 0xFF) / 255.0, ((argb >> 8) & 0xFF) / 255.0, (argb & 0xFF) / 255.0, ((argb >> 24) & 0xFF) / 255.0);
@@ -254,6 +288,21 @@ public static partial class Fixtures
                 Android.Views.Choreographer.Instance!.PostFrameCallback(this);
             }
         }
+#elif WINDOWS
+        // XAML's per-frame callback (spec 908): raised before each frame XAML renders.
+        public FrameWatch(Action onFrame)
+        {
+            _onFrame = onFrame;
+            Microsoft.UI.Xaml.Media.CompositionTarget.Rendering += OnRendering;
+        }
+
+        public void Dispose()
+        {
+            _stopped = true;
+            Microsoft.UI.Xaml.Media.CompositionTarget.Rendering -= OnRendering;
+        }
+
+        private void OnRendering(object? sender, object e) => Tick();
 #else
         public FrameWatch(Action onFrame) => _onFrame = onFrame;
 
