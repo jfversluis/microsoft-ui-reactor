@@ -1,0 +1,152 @@
+using System.Runtime.CompilerServices;
+using Microsoft.UI.Reactor.Core;
+using Microsoft.UI.Reactor.Hosting;
+using Microsoft.UI.Reactor.Maui;
+using static Microsoft.UI.Reactor.Maui.Factories;
+using static Reactor.Maui.DeviceTests.FixtureContext;
+using MauiCollectionView = Microsoft.Maui.Controls.CollectionView;
+using MauiLabel = Microsoft.Maui.Controls.Label;
+using MColors = Microsoft.Maui.Graphics.Colors;
+
+namespace Reactor.Maui.DeviceTests;
+
+// Spec 905 §4.12, the Mac Catalyst hang: a released list's cell whose managed peer is collected while the native cell
+// still lives can't be marshaled again (MAUI's cells have no handle constructor), so a layout pass over content still
+// under it throws from MAUI's safe-area walk (`UIView.Superview`), inside AppKit's commit observer, which spins. These
+// fixtures hold a released list's item content, collect until every cell's peer is gone, and walk up from the content in
+// the same turn as each collection, before the peers' native release runs: the walk MAUI's `ValidateSafeArea` makes.
+public static partial class Fixtures
+{
+    private static IEnumerable<Fixture> CellReleaseFixtures() =>
+    [
+        .. Renderers.Select(r => new Fixture($"CollectionView_Released_ContentLeavesItsCells [{r.Name}]", c => ReleasedContent(c, r.Create()), 60)),
+        new("Characterize_CV2_ReleasedCell_ContentWalk", ReleasedContentNative, 60, OnDemand: true),
+    ];
+
+    private static async Task ReleasedContent(FixtureContext c, ElementHandlerRegistry registry)
+    {
+#if IOS || MACCATALYST
+        var items = Enumerable.Range(0, 60).Select(i => $"cell {i}").ToList();
+        var list = CollectionView(items, s => s, s => Label(s).TextColor(MColors.Black).Height(40)).Height(400) with { Header = Label("cell header").Height(40) };
+        c.Show(VStack(list).Padding(10), registry);
+        await c.WaitFor(() => c.TryFind<IView>(v => v is ILabel { Text: "cell 0" } && v.Handler is not null) is not null, "cell 0");
+        await c.Settle(300);
+        c.Find<MauiCollectionView>().ScrollTo(30, position: ScrollToPosition.Start, animate: false);
+        await c.Settle(300);
+        var (contents, cells) = CellContents(c);
+        Note($"held {contents.Count} item contents in {cells.Count} cells");
+        Check(cells.Count >= 5, $"the list realized its cells (positive control): {cells.Count}");
+
+        c.Unmount();
+        var (dead, failures, turns) = await ReleaseAndWalk(c, contents, cells);
+        Note($"after {turns} collections: {dead}/{cells.Count} cell peers collected, {failures.Count} walks failed");
+        foreach (var f in failures.Distinct().Take(4)) Note("  " + f);
+        Check(dead == cells.Count, $"every released cell's managed peer was collected while its content lived (the premise): {dead}/{cells.Count}");
+        Check(failures.Count == 0, $"no walk up from a released list's content reaches a cell that can't be marshaled: {failures.FirstOrDefault()}");
+        GC.KeepAlive(contents);
+#else
+        await Task.CompletedTask;
+        throw new SkipException("only iOS and Mac Catalyst's cells are native objects with managed peers");
+#endif
+    }
+
+    /// <summary>Plain MAUI: the same release and walk over a CollectionView whose app still holds its item content.</summary>
+    private static async Task ReleasedContentNative(FixtureContext c)
+    {
+#if IOS || MACCATALYST
+        var list = new MauiCollectionView
+        {
+            ItemsSource = Enumerable.Range(0, 60).Select(i => $"cell {i}").ToList(),
+            ItemTemplate = new DataTemplate(() =>
+            {
+                var label = new MauiLabel { TextColor = MColors.Black, HeightRequest = 40 };
+                label.SetBinding(MauiLabel.TextProperty, ".");
+                return new ContentView { Content = label };
+            }),
+            Header = new MauiLabel { Text = "cell header", HeightRequest = 40 },
+            HeightRequest = 400,
+        };
+        c.ShowNative(list);
+        await c.WaitFor(() => c.TryFind<IView>(v => v is ILabel { Text: "cell 0" } && v.Handler is not null) is not null, "cell 0");
+        await c.Settle(300);
+        list.ScrollTo(30, position: ScrollToPosition.Start, animate: false);
+        await c.Settle(300);
+        var (contents, cells) = CellContents(c);
+        Check(cells.Count >= 5, $"the list realized its cells (positive control): {cells.Count}");
+        list = null;
+
+        c.ShowNative(new MauiLabel { Text = "released" });
+        var (dead, failures, turns) = await ReleaseAndWalk(c, contents, cells);
+        Note($"plain MAUI: held {contents.Count} contents in {cells.Count} cells; after {turns} collections {dead} cell peers collected, " +
+            $"{failures.Count} walks failed to marshal the cell");
+        foreach (var f in failures.Distinct().Take(4)) Note("  " + f);
+        Check(dead > 0, $"cell peers were collected while their content lived (instrument): {dead}");
+        GC.KeepAlive(contents);
+#else
+        await Task.CompletedTask;
+        throw new SkipException("only iOS and Mac Catalyst's cells are native objects with managed peers");
+#endif
+    }
+
+#if IOS || MACCATALYST
+    /// <summary>
+    /// Each realized cell's content (the view in the cell's content view: the one whose layout pass the hang's stack
+    /// shows, which the native cell keeps alive while it holds it), and weak references to the cells' managed peers.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static (List<UIKit.UIView> Contents, List<WeakReference> Cells) CellContents(FixtureContext c)
+    {
+        var contents = new Dictionary<nint, UIKit.UIView>();
+        var cells = new Dictionary<nint, WeakReference>();
+        foreach (var label in c.FindAll<IView>(v => v is ILabel { Text: { } t } && t.StartsWith("cell ", StringComparison.Ordinal) && v.Handler?.PlatformView is UIKit.UIView))
+        {
+            UIKit.UIView? content = null, below = (UIKit.UIView)label.Handler!.PlatformView!, up = below.Superview;
+            while (up is not null and not UIKit.UICollectionViewCell)
+            {
+                content = below;
+                below = up;
+                up = up.Superview;
+            }
+            if (up is not UIKit.UICollectionViewCell cell || content is null) continue;
+            contents.TryAdd(content.Handle, content);
+            cells.TryAdd(cell.Handle, new WeakReference(cell));
+        }
+        return ([.. contents.Values], [.. cells.Values]);
+    }
+
+    /// <summary>
+    /// Collects once per turn until every cell's peer is gone, walking up from each content right after each collection:
+    /// a peer collected while its native cell lives has its native release queued for a later turn, so this walk is in
+    /// the window a layout pass at the turn's end would be.
+    /// </summary>
+    private static async Task<(int Dead, List<string> Failures, int Turns)> ReleaseAndWalk(FixtureContext c, List<UIKit.UIView> contents, List<WeakReference> cells)
+    {
+        var failures = new List<string>();
+        var turn = 0;
+        for (; turn < 200; turn++)
+        {
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+            GC.Collect();
+            foreach (var content in contents)
+                if (WalkUp(content) is { } failure) failures.Add($"turn {turn}: {failure}");
+            if (cells.All(w => !w.IsAlive)) break;
+            await c.Settle(50);
+        }
+        return (cells.Count(w => !w.IsAlive), failures, turn + 1);
+    }
+
+    private static string? WalkUp(UIKit.UIView view)
+    {
+        try
+        {
+            for (var up = view.Superview; up is not null; up = up.Superview) { }
+            return null;
+        }
+        catch (Exception error)
+        {
+            return $"{error.GetType().Name}: {error.Message.Split('\n')[0][..Math.Min(220, error.Message.Split('\n')[0].Length)]}";
+        }
+    }
+#endif
+}

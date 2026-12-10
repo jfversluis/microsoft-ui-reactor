@@ -36,6 +36,7 @@ public static partial class Fixtures
         .. ControlRefFixtures(),
         .. ItemsCharacterizationFixtures(),
         .. ItemsFixtures(),
+        .. CellReleaseFixtures(),
         .. VisualsCharacterizationFixtures(),
         .. VisualsFixtures(),
         .. AuditCharacterizationFixtures(),

@@ -682,6 +682,36 @@ public class NativeSelectionVerificationTests
     }
 }
 
+/// <summary>Spec 905 §4.12: a released list's item content leaves its platform cells while every cell's peer lives.</summary>
+public class ReleasedCellContentTests
+{
+    [Theory]
+    [InlineData("controls")]
+    [InlineData("direct")]
+    public void AListsUnmount_ReleasesEveryRealizedCellAndSlot_BeforeItsTreeUnmounts(string registry)
+    {
+        var list = CollectionView(new[] { "a", "b", "c" }, k => k, k => Label(k)) with { Header = Label("header"), Footer = Label("footer") };
+        var host = new TestHost(registry == "direct" ? DirectHandlers.CreateRegistry() : MauiHandlers.CreateRegistry()).Render(list);
+        var view = host.View<CollectionView>();
+        var cells = Enumerable.Range(0, 3).Select(i => Cells.Realize(view, i)).ToArray();
+        var (header, footer) = (view.Header, view.Footer);
+        var released = new List<(View View, bool Mounted)>();
+        CellContent.ReleasedForTests = v => released.Add((v, v is not ContentView cell || cell.Content is not null));
+        try
+        {
+            host.Root.Unmount();
+        }
+        finally
+        {
+            CellContent.ReleasedForTests = null;
+        }
+        Assert.Equal(cells.ToHashSet<View>(), released.Take(3).Select(r => r.View).ToHashSet());
+        Assert.Equal([header!, footer!], released.Skip(3).Select(r => r.View).ToArray());
+        Assert.All(released, r => Assert.True(r.Mounted, "a cell's content leaves while its tree is still mounted"));
+        Assert.All(cells, c => Assert.Null(c.Content));
+    }
+}
+
 /// <summary>Spec 904 §3.4: layouts, slots, threshold, grouping and ScrollToKey.</summary>
 public class CollectionViewFeatureTests
 {

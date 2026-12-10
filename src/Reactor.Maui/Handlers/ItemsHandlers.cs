@@ -250,8 +250,44 @@ internal sealed class ItemsHost
     public void UnmountAll()
     {
         Stopped = true;
-        foreach (var cell in _cells) cell.Unmount();
+        foreach (var cell in _cells)
+        {
+            CellContent.Release(cell);
+            cell.Unmount();
+        }
         _cells.Clear();
+    }
+}
+
+/// <summary>
+/// iOS and Mac Catalyst: a released list's item content leaves its platform cells before its trees unmount (spec 905
+/// §4.12). Once the list lets go of a cell, the native cell is owned only by its managed peer; the GC can collect that
+/// peer while the native release it queues hasn't run yet, and MAUI's cells (<c>TemplatedCell2</c> and its
+/// supplementary views) have no handle constructor, so they can't be marshaled again. A layout pass over content still
+/// under such a cell then throws from MAUI's safe-area walk (<c>UIView.Superview</c>), and on Mac Catalyst the
+/// exception lands in AppKit's commit observer, which spins. Taken out here, while every peer is alive, the content's
+/// walk ends at itself.
+/// </summary>
+internal static class CellContent
+{
+    /// <summary>Sees each view released, before the platform detach; for tests.</summary>
+    [ThreadStatic] internal static Action<View>? ReleasedForTests;
+
+    public static void Release(View? view)
+    {
+        if (view is null) return;
+        ReleasedForTests?.Invoke(view);
+#if IOS || MACCATALYST
+        if (view.Handler?.PlatformView is not UIKit.UIView native) return;
+        // What leaves is the view in the cell's content view: MAUI can wrap ours (a header's GeneralWrapperView).
+        UIKit.UIView? content = null;
+        for (UIKit.UIView? below = native, up = native.Superview; up is not null; content = below, below = up, up = up.Superview)
+        {
+            if (up is not UIKit.UICollectionViewCell) continue;
+            content?.RemoveFromSuperview();
+            return;
+        }
+#endif
     }
 }
 
@@ -358,6 +394,7 @@ internal sealed class ReactorCell : ContentView
 internal sealed class SlotRoot(ItemsHost host, Action<View?> assign)
 {
     private ReactorRoot? _root;
+    private View? _view;
 
     public void Render(Element? element)
     {
@@ -366,16 +403,18 @@ internal sealed class SlotRoot(ItemsHost host, Action<View?> assign)
             if (_root is null) return;
             _root.Unmount();
             _root = null;
-            assign(null);
+            assign(_view = null);
             return;
         }
         if (host.Stopped) return;
-        _root ??= host.CreateRoot(native => assign(native is null ? null : Props.AsView(native)));
+        _root ??= host.CreateRoot(native => assign(_view = native is null ? null : Props.AsView(native)));
         _root.Render(element);
     }
 
+    /// <summary>The list's unmount: a header or footer sits in a platform cell too (see <see cref="CellContent"/>).</summary>
     public void Unmount()
     {
+        CellContent.Release(_view);
         _root?.Unmount();
         _root = null;
     }
