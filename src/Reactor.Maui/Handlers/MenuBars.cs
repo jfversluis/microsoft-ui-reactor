@@ -310,9 +310,6 @@ internal static class MenuBars
     {
         if (state.Live is not { } build) return;
         state.Live = null;
-        build.Retired = true;
-        if (t_live is { } live)
-            foreach (var token in build.Tokens) live.Remove(token);
     }
 
     /// <summary>The page's native was released: its build's tokens leave the live table and a held replacement is dropped.</summary>

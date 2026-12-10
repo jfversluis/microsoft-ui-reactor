@@ -260,6 +260,13 @@ internal static class TitleBarRegions
             if (record.Epoch != epoch || record.Owner is null) return;
             record.Written = null;
             record.Restorable = false;
+            if (record.Owner is { } liveBar)
+            {
+                var mine = new List<RegionRect>();
+                foreach (var slot in new[] { liveBar.LeadingContent, liveBar.Content, liveBar.TrailingContent })
+                    if (slot is not null && Platform.Prove(slot) is { } r) mine.Add(r);
+                Subtract(record, source, mine);
+            }
             // WT2.4b: an outside write that brings a stale rect back gets one exact subtraction.
             if (record.Stale.Count > 0) Subtract(record, source, record.Stale);
         }
