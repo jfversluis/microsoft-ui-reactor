@@ -69,10 +69,10 @@ No WinUI or core path changed, so there is nothing to attribute there.
 
 | Check | Result |
 |---|---|
-| Release build `Reactor.Maui.slnx` | 0 warnings, 0 errors (at `5fc7604f`; rerun at the review head, below) |
-| Headless | 2489/2489 and 92/92 |
-| Windows gate | 341/79/0 (`1..420`) + interop leg 2/1/0, three runs: `48246307765`, `48277777536`, `48277765040` |
-| Apple CI | `48277777492` at `4c85f830`: Mac 360/60/0 + interop 10/1/0, iOS 350/70/0 |
+| Release build `Reactor.Maui.slnx` | 0 warnings, 0 errors (at `5fc7604f` and `ef5750e3`) |
+| Headless | 2495/2495 and 92/92 (Release, at `ef5750e3`, #30's `be6df88d` merged) |
+| Windows gate | before the review: 341/79/0 (`1..420`) + interop leg 2/1/0 (`48246307765`, `48277777536`, `48277765040`); at `ef5750e3`: **343/79/0 + interop leg 2 passed, 4 skipped** (StatusBar and the three Alerts, inventoried; the console mangles `§`, the inventory's ASCII prefix matched) (`48413898406`) |
+| Apple CI | `48277777492` at `4c85f830`: Mac 360/60/0 + interop 10/1/0, iOS 350/70/0; `48413913538` at `ef5750e3`: Mac 362/60/0 + interop 10/1/0, iOS 352/70/0 (attempt 2; attempt 1's `Transition_EnterExit [direct]` is the iOS CI flake 4g-2 records too) |
 | Local devices at `df8fc0c7` (signal, not gate evidence: #30 then moved to MF1/MF2) | Android 376/44/0 + interop 9/1/0; iPhone 372/48/0 + interop 10/0/0. The iPad, Mac and shipping gate were stopped by the orchestrator to give #30 the lock |
 | Shipping gate (T3) | owed at the final head |
 
