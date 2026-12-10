@@ -73,9 +73,11 @@ public static partial class Fixtures
         await c.Settle(300);
         var (contents, cells) = CellContents(c);
         Check(cells.Count >= 5, $"the list realized its cells (positive control): {cells.Count}");
-        list = null;
 
+        // Removed and disconnected, as MAUI does for a popped page's content (and Reactor for an unmounted list).
         c.ShowNative(new MauiLabel { Text = "released" });
+        list.DisconnectHandlers();
+        list = null!;
         var (dead, failures, turns) = await ReleaseAndWalk(c, contents, cells);
         Note($"plain MAUI: held {contents.Count} contents in {cells.Count} cells; after {turns} collections {dead} cell peers collected, " +
             $"{failures.Count} walks failed to marshal the cell");
