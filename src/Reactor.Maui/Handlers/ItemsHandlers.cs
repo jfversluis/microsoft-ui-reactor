@@ -256,7 +256,23 @@ internal sealed class ItemsHost
             cell.Unmount();
         }
         _cells.Clear();
+#if IOS || MACCATALYST
+        _shells.Clear();
+#endif
     }
+
+#if IOS || MACCATALYST
+    // Each realized cell's native cell, held while the list is mounted (see CellContent): a cell the platform let go of
+    // (a measurement cell, one a layout change discarded) can't lose its managed peer while its content is still ours.
+    private readonly Dictionary<ReactorCell, Foundation.NSObject> _shells = [];
+
+    internal void Hold(ReactorCell cell)
+    {
+        if (Stopped || cell.Handler?.PlatformView is not UIKit.UIView native) return;
+        var (shell, _) = NativeCell.Find(native.Handle);
+        if (shell != IntPtr.Zero && ObjCRuntime.Runtime.TryGetNSObject(shell) is { } peer) _shells[cell] = peer;
+    }
+#endif
 }
 
 /// <summary>
@@ -265,8 +281,9 @@ internal sealed class ItemsHost
 /// peer while the native release it queues hasn't run yet, and MAUI's cells (<c>TemplatedCell2</c> and its
 /// supplementary views) have no handle constructor, so they can't be marshaled again. A layout pass over content still
 /// under such a cell then throws from MAUI's safe-area walk (<c>UIView.Superview</c>), and on Mac Catalyst the
-/// exception lands in AppKit's commit observer, which spins. Taken out here, while every peer is alive, the content's
-/// walk ends at itself.
+/// exception lands in AppKit's commit observer, which spins. While the list is mounted, it holds each realized cell's
+/// peer (<see cref="ItemsHost.Hold"/>); at its unmount the content is taken out of its cell, so the content's walk ends
+/// at itself once the list lets go.
 /// </summary>
 internal static class CellContent
 {
@@ -278,18 +295,41 @@ internal static class CellContent
         if (view is null) return;
         ReleasedForTests?.Invoke(view);
 #if IOS || MACCATALYST
+        // By handle: a cell let go of before the unmount may have lost its managed peer, and marshaling it would throw.
         if (view.Handler?.PlatformView is not UIKit.UIView native) return;
-        // What leaves is the view in the cell's content view: MAUI can wrap ours (a header's GeneralWrapperView).
-        UIKit.UIView? content = null;
-        for (UIKit.UIView? below = native, up = native.Superview; up is not null; content = below, below = up, up = up.Superview)
-        {
-            if (up is not UIKit.UICollectionViewCell) continue;
-            content?.RemoveFromSuperview();
-            return;
-        }
+        var (_, content) = NativeCell.Find(native.Handle);
+        if (content != IntPtr.Zero) NativeCell.RemoveFromSuperview(content);
 #endif
     }
 }
+
+#if IOS || MACCATALYST
+/// <summary>A view's platform cell, read by handle, so a cell without a managed peer is never marshaled.</summary>
+internal static class NativeCell
+{
+    [System.Runtime.InteropServices.DllImport("/usr/lib/libobjc.dylib", EntryPoint = "objc_msgSend")]
+    private static extern IntPtr Send(IntPtr receiver, IntPtr selector);
+
+    [System.Runtime.InteropServices.DllImport("/usr/lib/libobjc.dylib", EntryPoint = "objc_msgSend")]
+    private static extern byte Send(IntPtr receiver, IntPtr selector, IntPtr argument);
+
+    private static readonly IntPtr s_superview = ObjCRuntime.Selector.GetHandle("superview");
+    private static readonly IntPtr s_removeFromSuperview = ObjCRuntime.Selector.GetHandle("removeFromSuperview");
+    private static readonly IntPtr s_isKindOfClass = ObjCRuntime.Selector.GetHandle("isKindOfClass:");
+    private static readonly IntPtr s_cellClass = ObjCRuntime.Class.GetHandle(typeof(UIKit.UICollectionViewCell));
+
+    /// <summary>The nearest collection-view cell above <paramref name="view"/>, and the view in that cell's content view.</summary>
+    public static (IntPtr Cell, IntPtr Content) Find(IntPtr view)
+    {
+        IntPtr content = IntPtr.Zero, below = view;
+        for (var up = Send(view, s_superview); up != IntPtr.Zero; content = below, below = up, up = Send(up, s_superview))
+            if (Send(up, s_isKindOfClass, s_cellClass) != 0) return (up, content);
+        return (IntPtr.Zero, IntPtr.Zero);
+    }
+
+    public static void RemoveFromSuperview(IntPtr view) => Send(view, s_removeFromSuperview);
+}
+#endif
 
 /// <summary>A cell of a virtualized list. Its content is a child Reactor tree rendering the cell's item or group.</summary>
 internal sealed class ReactorCell : ContentView
@@ -374,6 +414,9 @@ internal sealed class ReactorCell : ContentView
         if (rebind) _root.RenderRebind(element);
         else _root.Render(element);
         if (Handler is not null) FlowRepair.AfterCellBind(this);
+#if IOS || MACCATALYST
+        _host.Hold(this);
+#endif
     }
 
     protected override void OnHandlerChanged()
