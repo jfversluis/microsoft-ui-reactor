@@ -226,7 +226,6 @@ internal static class MenuBars
                     {
                         Token = token,
                         Disabled = !data.IsEnabled,
-                        IsEnabled = data.IsEnabled,
                         Text = data.Text,
                         IconFile = IconFileOf(data),
                     };

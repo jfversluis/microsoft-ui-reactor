@@ -1015,7 +1015,7 @@ internal class InteractionPort
                 _ambiguousSaid = true;
                 Trace.TraceWarning("Reactor: a menu-bar command ran nothing: no single window is active (spec 908 WMB7).");
             }
-            return ReferenceEquals(owner, native);
+            return natives.Count > 0 && ReferenceEquals(natives[0], native);
         }
     }
 #endif

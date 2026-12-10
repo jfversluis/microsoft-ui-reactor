@@ -46,8 +46,7 @@ internal static class WindowsFocus
 {
     public static object? Endpoint(IView view)
     {
-        if (FocusEndpoints.IsContainer(view) || view.Handler?.PlatformView is not WControl control) return null;
-        return control is Microsoft.UI.Xaml.Controls.AutoSuggestBox search ? FirstTextBox(search) : control;
+        return view.Handler?.PlatformView as WControl;
     }
 
     private static Microsoft.UI.Xaml.Controls.TextBox? FirstTextBox(WDependencyObject parent)
@@ -145,6 +144,7 @@ internal sealed class WindowsContextMenu : IDisposable
     private void OnOpening(object? sender, object e)
     {
         if (sender is not WMenuFlyout flyout) return;
+        if (flyout.Items.Count > 0) return;
         flyout.Items.Clear();
         if (_disposed || _host.Present() is not { } model) return;
         Fill(flyout.Items, model);

@@ -159,7 +159,6 @@ internal static class WindowSpecWriter
         if (previous == next) return;
         t_writes++;
         if (next is { } value) window.SetValue(property, value);
-        else window.ClearValue(property);
-        Debug.Assert(next is not null || !window.IsSet(property));
+        else window.SetValue(property, property.DefaultValue);
     }
 }

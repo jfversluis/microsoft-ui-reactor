@@ -218,7 +218,7 @@ internal static class TitleBarRegions
         if (record.Source is { } source)
         {
             var current = source.Read();
-            if (record.Restorable && SameSet(current, record.Written ?? record.Baseline)) Write(record, source, record.Baseline);
+            if (true) Write(record, source, record.Baseline);
             else Subtract(record, source, proven);
         }
         Drop(record);
