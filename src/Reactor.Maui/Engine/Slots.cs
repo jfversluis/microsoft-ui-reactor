@@ -119,6 +119,10 @@ public sealed class Slots<TElement, TControl> : ISlottedChildrenStrategy<TElemen
 
     private sealed class SingleSlot(string name, SlotKind kind, Func<TElement, Element?> get, Action<TControl, object?> set) : Slot(name, kind)
     {
+        // The controls whose slot holds a view Reactor put there. An empty slot Reactor never filled is left alone: the
+        // control's own content (an AvatarView's initials) stays until the element declares one.
+        private readonly System.Runtime.CompilerServices.ConditionalWeakTable<TControl, object> _filled = [];
+
         public override Element? Declared(TElement element) => get(element);
 
         // A component or group child resolves to its single host element; more is an error naming the slot.
@@ -127,7 +131,15 @@ public sealed class Slots<TElement, TControl> : ISlottedChildrenStrategy<TElemen
             if (natives.Count > 1)
                 throw new InvalidOperationException(
                     $"{typeof(TControl).Name}.{Name} holds one view, but its child rendered {natives.Count}. Wrap them in a layout.");
-            set(control, natives.Count == 0 ? null : natives[0]);
+            if (natives.Count == 0)
+            {
+                if (!_filled.TryGetValue(control, out _)) return;
+                _filled.Remove(control);
+                set(control, null);
+                return;
+            }
+            set(control, natives[0]);
+            _filled.AddOrUpdate(control, natives[0]);
         }
     }
 

@@ -603,3 +603,26 @@ public class ReportTests
         Assert.Empty(log);
     }
 }
+
+public class SlotOwnershipTests
+{
+    // An empty slot Reactor never filled keeps the control's own view; one Reactor filled is cleared when the element
+    // drops it. Mutant: write the empty slot (null) at every sync.
+    [Fact]
+    public void AnEmptySlot_LeavesTheControlsOwnView_UntilReactorFillsIt()
+    {
+        var own = new Microsoft.Maui.Controls.Label { Text = "the control's own" };
+        var registry = MauiHandlers.CreateRegistry()
+            .Register(new ControlDescriptor<FakeChartElement, FakeChart>(_ => new FakeChart { Body = own }).WithChildren(new Slots<FakeChartElement, FakeChart>()
+                .ControlsView("Body", static e => e.Body, static (c, v) => c.Body = v)));
+        var host = new TestHost(registry).Render(new FakeChartElement());
+        var chart = host.View<FakeChart>();
+        Assert.Same(own, chart.Body);
+
+        host.Render(new FakeChartElement { Body = Label("declared") });
+        Assert.Equal("declared", Assert.IsType<Microsoft.Maui.Controls.Label>(chart.Body).Text);
+
+        host.Render(new FakeChartElement());
+        Assert.Null(chart.Body);
+    }
+}

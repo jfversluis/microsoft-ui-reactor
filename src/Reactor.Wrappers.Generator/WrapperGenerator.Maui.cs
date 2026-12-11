@@ -63,9 +63,12 @@ public sealed partial class WrapperGenerator
     private static bool DerivesFromName(ITypeSymbol type, string fqn)
     {
         for (var t = type; t is not null; t = t.BaseType)
-            if (t.ToDisplayString() == fqn) return true;
+            if (NameOf(t) == fqn) return true;
         return false;
     }
+
+    // A type's name without its nullable annotation (a `View?` property is a View slot).
+    private static string NameOf(ITypeSymbol type) => type.WithNullableAnnotation(NullableAnnotation.None).ToDisplayString();
 
     private static bool IsMauiCompilation(Compilation compilation) =>
         compilation.GetTypeByMetadataName(MauiView) is not null &&
@@ -200,8 +203,6 @@ public sealed partial class WrapperGenerator
         var events = new List<MauiEvent>();
         var seen = new HashSet<string>(System.StringComparer.Ordinal);
         var seenEvents = new HashSet<string>(System.StringComparer.Ordinal);
-        var controlledEvents = new HashSet<string>(System.StringComparer.Ordinal);
-        foreach (var kv in controlled) if (kv.Value.Event is { } e) controlledEvents.Add(e);
 
         foreach (var type in chain)
         {
@@ -219,11 +220,14 @@ public sealed partial class WrapperGenerator
                 if (e.IsStatic || e.DeclaredAccessibility != Accessibility.Public || IsObsolete(e)) continue;
                 if (!seenEvents.Add(e.Name)) continue;
                 if (!Wanted(e.Name) || reserved.Contains("On" + e.Name) || authorDeclared.Contains("On" + e.Name)) continue;
-                // The controlled value's event reports through On{P}Changed, unless [WrapEvent] asks for it too.
-                if (controlledEvents.Contains(e.Name) && !eventArgs.ContainsKey(e.Name)) continue;
                 if (ClassifyMauiEvent(e, eventArgs, Ignored, element) is { } info) events.Add(info);
             }
         }
+
+        // A controlled value's event reports through On{P}Changed: it is a callback of its own only when [WrapEvent] asks
+        // and the name doesn't collide.
+        events.RemoveAll(e => members.Any(m => m.Kind == MauiKind.Controlled && m.EventName == e.Name)
+            && (!eventArgs.ContainsKey(e.Name) || members.Any(m => m.Kind == MauiKind.Controlled && m.Name + "Changed" == e.Name)));
 
         // Annotations naming nothing that was surfaced.
         foreach (var kv in controlled)
@@ -329,7 +333,7 @@ public sealed partial class WrapperGenerator
         var isTemplate = DerivesFromName(type, "Microsoft.Maui.Controls.DataTemplate");
         if (templates.ContainsKey(p.Name))
         {
-            if (!settable || !isTemplate || type.ToDisplayString() != "Microsoft.Maui.Controls.DataTemplate") return null;
+            if (!settable || !isTemplate || NameOf(type) != "Microsoft.Maui.Controls.DataTemplate") return null;
             member.Kind = MauiKind.Template;
             member.ElementType = "global::System.Func<object?, global::Microsoft.UI.Reactor.Core.Element?>?";
             return member;
@@ -346,7 +350,7 @@ public sealed partial class WrapperGenerator
             member.ElementType = "global::Microsoft.UI.Reactor.Core.Element?";
             return member;
         }
-        if (type.ToDisplayString() == "Microsoft.Maui.IView")
+        if (NameOf(type) == "Microsoft.Maui.IView")
         {
             member.Kind = MauiKind.ViewSlot;
             member.ElementType = "global::Microsoft.UI.Reactor.Core.Element?";
@@ -393,7 +397,7 @@ public sealed partial class WrapperGenerator
     {
         for (var t = p.ContainingType; t is not null; t = t.BaseType)
             foreach (var f in t.GetMembers(p.Name + "Property").OfType<IFieldSymbol>())
-                if (f.IsStatic && f.DeclaredAccessibility == Accessibility.Public && f.Type.ToDisplayString() == "Microsoft.Maui.Controls.BindableProperty")
+                if (f.IsStatic && f.DeclaredAccessibility == Accessibility.Public && NameOf(f.Type) == "Microsoft.Maui.Controls.BindableProperty")
                     return $"{t.ToDisplayString(MauiFqn)}.{f.Name}";
         return null;
     }
@@ -422,7 +426,7 @@ public sealed partial class WrapperGenerator
     {
         args = null;
         if (delegateType is not INamedTypeSymbol d) return false;
-        if (d.ToDisplayString() == "System.EventHandler") return true;
+        if (NameOf(d) == "System.EventHandler") return true;
         if (d.OriginalDefinition.ToDisplayString() == "System.EventHandler<TEventArgs>")
         {
             args = d.TypeArguments[0];
@@ -476,7 +480,7 @@ public sealed partial class WrapperGenerator
         return info;
     }
 
-    private static bool IsUninterestingMauiArgs(ITypeSymbol args) => args.ToDisplayString() == "System.EventArgs";
+    private static bool IsUninterestingMauiArgs(ITypeSymbol args) => NameOf(args) == "System.EventArgs";
 
     /// <summary>
     /// WG5's two-way default, readable only for a target compiled from source: <c>BindableProperty.Create</c> given
