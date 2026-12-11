@@ -149,20 +149,31 @@ N/A: "restore by `ClearValue`". The scroll viewer's root is never written, so th
 
 ## Windows gate
 
-**The final code is `3532c2016`.** Its gate runs `48876617935` and `48876653621` both have **405 passed, 37 skipped,
-0 failed**, in gate mode: no crash or hang, `REACTOR-DEVICE-TESTS-DONE exit=0`, the Release build and headless job green.
-The third run, `48876636598`, has 404 / 37 / 1: `Interaction_Recycle`, 4g-2's OLE drag from a rebound cell, where the
-drop received nothing.
+**The final code is `3532c2016`.** The docs heads `36a5c7f87` and `1050e448f` have the same `src` and `tests`. Three gate
+runs at that code have **405 passed, 37 skipped, 0 failed**, in gate mode: `48876617935`, `48876653621` and
+`48885650473`. Each had no crash or hang, `REACTOR-DEVICE-TESTS-DONE exit=0`, and the Release build and headless job
+green.
+
+Three more runs at the same code each failed outside the gate's clean bar:
+
+- `48876636598`: 404 / 37 / 1, `Interaction_Recycle`. This is 4g-2's OLE drag from a rebound cell, and the drop received
+  nothing.
+- `48885633096`: 404 / 37 / 1, `Interaction_Pinch_Dynamic`. The gesture split.
+- The pull request's default-suite run `48885789587`: 403 / 37 / 2.
+  - `Entry_InputBeforeRender [controls]`: a keystroke.
+  - `CarouselView_LayoutChange_Windows [controls]`: residual R4, below.
 
 - **The skip count dropped from 4g-2's 58 to 37:** the 21 `deferred-4g-3` rows now pass. Every remaining skip is
   inventoried, and the gate fails closed otherwise.
 - **The total is 442 against 4g-2's 427**, with 17 new Windows fixtures and the fallback fixture retired.
-- **All 40 carousel fixtures pass in every gate run since `0e91d9c87`, six of six.**
+- **All 40 carousel fixtures passed in every gate-mode run since `0e91d9c87`, eight of eight.** The pull request's
+  default-suite run had one carousel failure, R4.
 
 The other failures were all in fixtures that 4g-3 doesn't touch, and they are runner flakes:
 
 | Head | Runs | Result |
 |---|---|---|
+| `36a5c7f87` (docs; the final code) | `48885650473`, `48885633096`, PR `48885789587` | 405/37/0, 404/37/1 (`Interaction_Pinch_Dynamic`), 403/37/2 (`Entry_InputBeforeRender [controls]`, **`CarouselView_LayoutChange_Windows [controls]`**: R4) |
 | `3532c2016` (final) | `48876617935`, `48876653621`, `48876636598` | 405/37/0, 405/37/0, 404/37/1 (`Interaction_Recycle`) |
 | `0e91d9c87` (AB17) | `48873580033`, `48873618851`, `48873600343` | 405/37/0, 405/37/0, 402/37/3 (`Transition_EnterExit [direct]`, `Interaction_Pinch_Values [direct]`, `Entry_InputBeforeRender [controls]`) |
 | `f65d81b43` (AB16, AB14's chase, AB18) | `48858760912`, `48858780973`, `48858798828` | 404/37/1 (`Interaction_Pinch_Values [direct]`), 403/37/2 (the same, plus **`CarouselView_Load_Windows [direct]`**: finding 12), 404/37/1 (`Transition_EnterExit [controls]`) |
@@ -178,7 +189,7 @@ The other failures were all in fixtures that 4g-3 doesn't touch, and they are ru
 None runs code that 4g-3 changed: the only Windows product change outside the carousel is the handler registration for
 `ReactorCarouselView`.
 
-**The pinch was measured against the base.** It failed in 5 of 12 gate runs on this branch against none of 4g-2's base
+**The pinch was measured against the base.** It failed in 6 of 14 gate runs on this branch against none of 4g-2's base
 gates `48855305159` and `48855325395` (369 / 58 / 0 both), so it was run alone (`filter=Interaction_Pinch`):
 
 - **the base `fa02bb0f`:** failed 1 in 3, with the same split (`48871088414`; `48871120665` and `48871153898` passed);
@@ -253,7 +264,7 @@ else in the look leg passes: Mount, Reverse, direct UpdateAll, and the theme swi
 |---|---|---|---|---|
 | `428de5888` | `48821295883` | cancelled at its 90-minute timeout: the runner spent 74 minutes linking one `maccatalyst-x64` device-test build | **357 / 85 / 0**, interop 5 / 5 | **347 / 95 / 0** |
 | `4770cf3bd` | `48850109634` | ✅ | 356 / 85 / 1: `Animation_CellsReuse [controls]` (item 99 at 0.3, 4g-2's known CI Mac row). Its rerun: **357 / 85 / 0**, interop 5 / 5 | **347 / 95 / 0** |
-| ⟨final⟩ | ⟨run⟩ | | | |
+| **`3532c2016`** (the final code) | `48876674086` | ✅ | **357 / 85 / 0**, interop 5 / 5 | 346 / 95 / 1: `CollectionView_RefsInItemComponents_FollowTheirCells [controls]` (the CI simulator recycled no cell, 4g-1's known row). Its rerun: **347 / 95 / 0** |
 
 ## Release build and headless
 
@@ -279,6 +290,20 @@ Spec 908 §5.7's "Upstream (MAUI) issues found":
 
 ## Open for the orchestrator
 
+- **Residual R4: a swipe forward right after `Loop` is turned on at runtime can bounce once.**
+  - **What happens:** MAUI rebuilds its item source for WCP8's refresh and leaves the list at the start of its loop range.
+    There, the panel's estimated extent can stop a swipe 132 DIPs past the item, so it snaps back. In the PR's run
+    `48885789587`, two swipes both bounced, at 1306 and 1324. In every other run the swipe passed, at 1416–1633, so the
+    rate is 1 failure in about 65 runs of the fixture.
+  - **What was tried:** recentring the list in its loop range at the barrier, the way MAUI's own creation places it (W63).
+    It was tried in `b97ad369b` and reverted.
+    - Realizing the middle item made the panel re-estimate its extent and anchor repeatedly. The controller took the shift
+      for input and reported 3 (runs `48893918436`, `48893932312`).
+    - Its fixture assertion ("the list sits away from its loop range's ends") did discriminate: the run without the
+      recentre failed it, at index 9 of 655,360 (`48893958299`).
+  - **Status:** the fixture is unchanged. A runtime `Loop` toggle is rare, plain MAUI ignores it entirely (WCP8's premise),
+    and the declared item and the reports stay correct. Only the first swipe's travel is short. Phase 9 or MAUI's own fix
+    of the panel's estimate.
 - **m22** survives as explained above. AB4 is kept as a latency measure. Removing it would be the alternative.
 - **Finding 13** (above): one lost nested `CurrentItem` command in gate `48846178239`. It is traced now and hasn't
   recurred.
