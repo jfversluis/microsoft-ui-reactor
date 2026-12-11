@@ -2237,9 +2237,30 @@ No premise failed.
     **Pending approval.** `Map.Pins` keeps `Move` (WG7c); on iPhone and Mac MAUI's `Map` clears a moved pin's `Parent`
     (§9). Alternative: a per-slot `Move = false` that syncs by `RemoveAt` + `Insert`.
 
+20. **A host's unmount empties its collection slots in one sync** (`ReactorRoot.ClearCollectionSlots`), so its items leave
+    the control's collection as §5.2's "its unmount only removes it from the collection" says, in one pass rather than
+    one per item (children unmount first). Found by the shipping gate's headless check on Apple CI (`48736585239`);
+    `WrapperSlotTests.CollectionSlot_TheHostsUnmount_EmptiesTheCollection_Once` (M23).
+
 #### 5.5.3 Tests and mutants
 
-⟨5.5.3⟩
+- **Generator** (`tests/Reactor.Maui.Wrappers.Tests`, 130): `WinUICorpusTests` (96 WinUI inputs whose goldens #31's
+  generator recorded: the WinUI emitter's output byte-identical, diagnostics included); `MauiSnapshotTests` (the ten
+  acceptance declarations, snapshots under `Snapshots/`); `MauiGeneratorTests` (WG2, WG5, WG7a–d, WG10, WG11, the
+  diagnostics); `ReadmeWrapperSnippetTests` (the README's declarations compile against the real packages). A one-off
+  differential run of the 209 WinUI generator and analyzer tests against #31's generator and this one gave the same
+  results, 129 generated files and 8 diagnostics byte-identical (a one-character emitter mutant: 206 lines differ).
+- **Engine** (`tests/Reactor.Maui.Tests/WrapperEngineTests.cs`): `WrapperSlotTests` (12: WG7a's Controls subtree, WG7b's
+  host view, WG7c's keyed `Insert`/`RemoveAt`/`Move` on the existing collection with the minimal move count, the
+  non-visual placement error), `SharedRegistrationTests` (3), `ArmedEchoTests` (9), `AfterParentTests` (6),
+  `ReportTests` (2), `SlotOwnershipTests` (1), `HeldHandlerTests` (2, with the positive control that an unheld lambda
+  is lost).
+- **Devices** (`WrapperFixtures.Libraries.cs`, `ReactorInterop=true`): `Wrappers_Segmented`, `_TextInputLayout`,
+  `_Shimmer` and `_Expander` on both registries, `_Chart`, `_Canvas`, `_Map`, `_Avatar`; the shipping gate's apps use
+  generated wrappers on both registries (`Shared/Wrappers.cs`).
+- **Mutants** (headless, each in a copy; `~/.cache/devruns/4f3/mut/results.md`): M1–M15, M16b, M17–M23 and G1–G7
+  killed; M16 (no ownership check when the parent arrives) survives as an equivalent mutant: the unmount's cancel already
+  removes a retired native's pending writes, so the check is defense in depth. Device mutants DM1–DM6 in the report.
 
 #### 5.5.4 Devices, benchmarks, shipping gate
 

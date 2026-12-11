@@ -1192,6 +1192,19 @@ public sealed partial class ReactorRoot
             if (!node.MovedAway && node.Applied is Maui.ViewElement { Modifiers: { } m } && (m.OnUnmount is not null || m.Behaviors is not null)
                 && native is View view)
                 (node.Root._unmountHooks ??= []).Add((node, view, m.OnUnmount));
+            // Spec 907 §5.2: a non-visual item's unmount takes it out of its collection. Its host's own unmount (its items'
+            // first) empties each collection slot once, rather than once per item.
+            if (!node.MovedAway && node.Synced is SyncedSlots synced)
+            {
+                try
+                {
+                    ClearCollectionSlots(node, synced);
+                }
+                catch (Exception ex)
+                {
+                    errors.Add(ex);
+                }
+            }
             // The handler's unmount (a descriptor's WithUnmount) is the native's, so it doesn't run for a node another one took
             // the native from (PR #28 H3).
             if (!node.MovedAway)
@@ -1699,6 +1712,21 @@ public sealed partial class ReactorRoot
 
     /// <summary>A slotted host's last synchronization: the element it was given with its slot groups (spec 907 OW1).</summary>
     private sealed record SyncedSlots(Element Element, List<IReadOnlyList<object>> Slots);
+
+    private static void ClearCollectionSlots(Node host, SyncedSlots synced)
+    {
+        if (host.Handler!.Slots is not { } layout) return;
+        List<IReadOnlyList<object>>? slots = null;
+        for (var i = 0; i < synced.Slots.Count; i++)
+        {
+            if (synced.Slots[i].Count == 0 || layout.SlotAt(i).Kind != SlotKind.Collection) continue;
+            slots ??= new List<IReadOnlyList<object>>(synced.Slots);
+            slots[i] = Array.Empty<object>();
+        }
+        if (slots is null) return;
+        host.Handler.SyncSlots(synced.Element, host.Native!, slots);
+        host.Synced = synced with { Slots = slots };
+    }
 
     /// <summary>
     /// OW1: <paramref name="previous"/>'s native is being mounted by another node. The previous node stops placing it, and

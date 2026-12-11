@@ -153,6 +153,19 @@ public class WrapperSlotTests
         Assert.Empty(series);
     }
 
+    // §5.2: a non-visual item's unmount takes it out of its collection, the host's own unmount included (in one sync, not
+    // one per item). Mutant: no clear at the host's unmount (the items stay in the discarded chart's Series).
+    [Fact]
+    public void CollectionSlot_TheHostsUnmount_EmptiesTheCollection_Once()
+    {
+        var host = new TestHost(Registry(direct: false)).Render(VStack(Chart(S("a"), S("b"), S("c"))));
+        var series = Assert.IsType<FakeChart>(Assert.IsType<VerticalStackLayout>(host.RootView)[0]).Series;
+        series.Ops.Clear();
+        host.Root.Unmount();
+        Assert.Empty(series);
+        Assert.Equal(["RemoveAt 2", "RemoveAt 1", "RemoveAt 0"], series.Ops);
+    }
+
     // §5.2's engine contract: an ObjectElement outside a collection slot is an error naming it. Mutant: drop the check
     // (the series would mount under a layout, or as the root, without an error).
     [Fact]
