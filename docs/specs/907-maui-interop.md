@@ -2448,11 +2448,15 @@ Revision 1's two remaining questions were decided with the approval of revision 
   fix it.
 - **dotnet/maui (Maps), found in 4f-3:** `Map.PinsOnCollectionChanged` sets `Parent` on the `NewItems` and then clears it
   on the `OldItems`, so an `ObservableCollection.Move` on a connected map's `Pins` leaves the moved pin's `Parent` `null`
-  (plain MAUI, `Characterize_Iop_X4b_MapPinMove`, iPhone and Mac); `RemoveAt` + `Insert` keeps it. Clearing first would
-  fix it.
-- **dotnet/maui (Maps, Windows), found in 4f-3:** removing a pin from a connected `Map` crashes the app (0xC000027B,
-  X4b, `maui-windows.yml` runs `48730194121`, `48732142262`). On the runner `MoveToRegion` also shows no visible region
-  (an observation).
+  (iPhone and Mac; X4b in a Reactor root, and **X4c without one**: a plain page holding the map,
+  `Characterize_Iop_X4c_PlainMapPins`); `RemoveAt` + `Insert` keeps it. Clearing first would fix it. Reactor's `Map`
+  declarations reorder by `RemoveAt` + `Insert` (`[WrapCollection(Move = false)]`).
+- **dotnet/maui (Maps, Windows), found in 4f-3:** changing a connected `Map`'s `Pins` crashes the app (0xC000027B).
+  **It reproduces without Reactor** (X4c, a plain page with no Reactor root): after an `Insert` in the middle, a
+  `RemoveAt` crashes (`maui-windows.yml` run `48883300136`); on a map with no insert, a `RemoveAt` passed and an
+  `ObservableCollection.Move` crashed (run `48879722682`). X4b in a Reactor root crashed at the same `RemoveAt` after an
+  insert (runs `48730194121`, `48732142262`). A disconnected map's pins can be removed (`Wrappers_Map`'s removal of the
+  map, Windows gate). On the runner `MoveToRegion` also shows no visible region (an observation).
 - **Syncfusion.Maui.Toolkit, found in 4f-3:** `SfShimmer` casts its `CustomView`'s children to `View` when it draws
   (`ShimmerDrawable.DrawCustomViewChildren`), so any `IView` that isn't one crashes the draw (`InvalidCastException`).
 - **CommunityToolkit.Maui, found in 4f-3:** `Expander` declares `Header` and `Content` as `IView` but displays only a
