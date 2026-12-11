@@ -295,8 +295,10 @@ public static partial class Fixtures
             }
         }
 
-        // Retired before the reveal: unmounted, and separately its handler replaced.
-        foreach (var how in new[] { "unmounted", "handler replaced" })
+        // Retired before the reveal: unmounted, and separately the port retired in place (the path a handler replacement and
+        // an owner change take: MAUI's own handler, disconnected with its list still in the tree, throws from its scroll
+        // handler, run 48788311009, so the replacement isn't forced from outside).
+        foreach (var how in new[] { "unmounted", "the port retired" })
         {
             CarouselPlacementSeams.Reset();
             CarouselPlacementSeams.HoldReveal = true;
@@ -310,11 +312,7 @@ public static partial class Fixtures
                 var sv = port.ScrollViewer!;
                 Equal(0.0, sv.Opacity, $"{how}: hidden before the retirement (positive control)");
                 if (how == "unmounted") c.Unmount();
-                else
-                {
-                    view.Handler!.DisconnectHandler();
-                    view.Handler = null;
-                }
+                else port.Dispose();
                 CarouselPlacementSeams.Reset();
                 Equal(1.0, sv.Opacity, $"{how}: the old native's opacity restored");
                 Check(sv.IsHitTestVisible && sv.IsEnabled, $"{how}: hit test and focus restored on the old native");
@@ -741,6 +739,7 @@ public static partial class Fixtures
 
     private static async Task WinCarouselLayoutChange(FixtureContext c, ElementHandlerRegistry registry)
     {
+        CarouselPlacementSeams.Trace = true;
         var state = new CarouselState { Accept = true };
         Action<bool> setLoop = null!;
         Action<double> setSpacing = null!;
@@ -760,6 +759,7 @@ public static partial class Fixtures
         Equal(0, state.Reports.Count, "Loop on: nothing reported");
         await CarouselPlatform.Drag(view, new Drag(-240, 400, 200), _ => { }, null);
         await CarouselSettled(c, view);
+        Note($"Loop on, a swipe from the last item: reports [{string.Join(",", state.Reports)}], shown {ShownKey(view)}; trace {WinTrace(view, 20)}");
         Equal("0", string.Join(",", state.Reports), "Loop on: a swipe from the last item shows item 0");
         Equal("p0", ShownKey(view), "Loop on: item 0");
         state.Reports.Clear();
@@ -783,8 +783,10 @@ public static partial class Fixtures
         {
             var (view, state) = await ShowCarouselApp(c, registry, accept);
             var list = (WC.ListViewBase)view.Handler!.PlatformView!;
+            var keys = new List<string>();
+            list.AddHandler(W.UIElement.KeyDownEvent, new Microsoft.UI.Xaml.Input.KeyEventHandler((_, e) => keys.Add($"{e.Key}{(e.Handled ? " handled" : "")} on {e.OriginalSource?.GetType().Name}")), true);
             var shown = (WC.ListViewItem)list.ContainerFromIndex(0);
-            shown.Focus(W.FocusState.Keyboard);
+            var focused = shown.Focus(W.FocusState.Keyboard);
             await c.Drain();
             await WinInput.Key(0x27); // Right
             // The list brings the next item into view about 400 ms after the key (W60.17).
@@ -794,7 +796,7 @@ public static partial class Fixtures
             }
             catch (CheckFailedException)
             {
-                Note($"Right: focus on {WinFocused(list)?.GetType().Name}; {CarouselPlatform.State(view)}");
+                Note($"Right: focus {focused} on {WinFocused(list)?.GetType().Name}; keys [{string.Join(", ", keys)}]; {CarouselPlatform.State(view)}; trace {WinTrace(view, 12)}");
                 throw;
             }
             await CarouselSettled(c, view);

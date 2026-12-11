@@ -20,12 +20,63 @@ public static partial class Fixtures
     [
         new("Characterize_Win_W70_OwnedWrites", WinOwnedWrites, 360, OnDemand: true),
         new("Characterize_Win_W71_SubtreeIsolation", WinSubtreeIsolation, 240, OnDemand: true),
+        new("Characterize_Win_W72_MausScrollToLanding", WinMausScrollToLanding, 240, OnDemand: true),
     ];
 
 #if !WINDOWS
+    private static Task WinMausScrollToLanding(FixtureContext c) => WinOnly();
     private static Task WinOwnedWrites(FixtureContext c) => WinOnly();
     private static Task WinSubtreeIsolation(FixtureContext c) => WinOnly();
 #else
+    // ── W72: where MAUI's own ScrollTo lands (plain MAUI, no Reactor) ────────────
+
+    private static async Task WinMausScrollToLanding(FixtureContext c)
+    {
+        async Task<string> Land(string what, Action<MauiCarouselView> act, Action<MauiCarouselView>? before = null)
+        {
+            c.Unmount();
+            var view = new MauiCarouselView { ItemsSource = WPages, ItemTemplate = new DataTemplate(() => { var l = new CLabel(); l.SetBinding(CLabel.TextProperty, "."); return l; }) };
+            WinShape(view, false, 0, 0);
+            before?.Invoke(view);
+            c.ShowNative(new VerticalStackLayout { Children = { new CLabel { Text = "W72" }, view } });
+            await c.WaitFor(() => view.Handler?.PlatformView is W.FrameworkElement { IsLoaded: true } && WinUITree.Walk((W.DependencyObject)view.Handler.PlatformView).OfType<WC.ScrollViewer>().Any(), "the carousel to load", 10000);
+            await c.Settle(800);
+            var sv = WinUITree.Walk((W.DependencyObject)view.Handler!.PlatformView!).OfType<WC.ScrollViewer>().First();
+            var finals = new List<string>();
+            EventHandler<WC.ScrollViewerViewChangedEventArgs> changed = (_, e) => { if (!e.IsIntermediate) finals.Add($"{sv.HorizontalOffset:0.#}"); };
+            sv.ViewChanged += changed;
+            act(view);
+            await c.Settle(1800);
+            sv.ViewChanged -= changed;
+            var result = $"{what}: rests at {sv.HorizontalOffset:0.#} (item {sv.HorizontalOffset / sv.ViewportWidth:0.##}), MAUI Position {view.Position}, final changes [{string.Join(",", finals)}]";
+            WNote("W72", result);
+            return result;
+        }
+        for (var i = 1; i <= 3; i++) await Land($"72.1 r{i} ScrollTo(4, animated) at rest on 0", v => v.ScrollTo(4, position: ScrollToPosition.Center, animate: true));
+        for (var i = 1; i <= 3; i++) await Land($"72.2 r{i} Position = 4 at rest on 0", v => v.Position = 4);
+        for (var i = 1; i <= 3; i++)
+        {
+            var once = false;
+            await Land($"72.3 r{i} Position = 2, its CurrentItemChanged writing CurrentItem = p4 (nested)", v => v.Position = 2, v => v.CurrentItemChanged += (_, _) =>
+            {
+                if (once || !Equals(v.CurrentItem, "p2")) return;
+                once = true;
+                v.CurrentItem = "p4";
+            });
+        }
+        for (var i = 1; i <= 3; i++)
+        {
+            var once = false;
+            await Land($"72.4 r{i} Position = 2, its PositionChanged writing Position = 4 (nested)", v => v.Position = 2, v => v.PositionChanged += (_, e) =>
+            {
+                if (once || e.CurrentPosition != 2) return;
+                once = true;
+                v.Position = 4;
+            });
+        }
+        c.Unmount();
+    }
+
     // ── W70 ─────────────────────────────────────────────────────────────────────
 
     /// <summary>Who made a Position or CurrentItem change, by structure only (the prototype of revision 8's WCP2).</summary>
