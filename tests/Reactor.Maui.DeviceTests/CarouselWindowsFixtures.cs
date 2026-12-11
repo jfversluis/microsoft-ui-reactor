@@ -296,6 +296,47 @@ public static partial class Fixtures
             }
         }
 
+        // A UI thread stalled past the bound as the placement starts (run 48858780973: 730 ms): the bound waits for frames, so
+        // the placement completes on its own (no expiry) and no visible frame shows another item.
+        {
+            CarouselPlacementSeams.Reset();
+            CarouselPlacementSeams.Trace = true;
+            var stalled = false;
+            try
+            {
+                var state = new CarouselState { Accept = true };
+                MauiCarouselView? found = null;
+                using var frames = new WinCarouselFrames(() => found ??= c.TryFind<MauiCarouselView>(v => v.AutomationId == "carousel"));
+                CarouselPlacementSeams.OnPlacementStart = () =>
+                {
+                    CarouselPlacementSeams.OnPlacementStart = null;
+                    Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread().TryEnqueue(() =>
+                    {
+                        stalled = true;
+                        global::System.Threading.Thread.Sleep(700);
+                    });
+                };
+                c.Show(Component<CarouselApp, CarouselProps>(new(state, Pages, 3)), registry);
+                var view = (ReactorCarouselView)await Loaded<IView>(c, "carousel");
+                found = view;
+                await c.WaitFor(() => view.Controller.Port is WinUICarouselPort { Ready: true }, "a stall: the placement to reveal", 10000);
+                await CarouselSettled(c, view);
+                frames.Dispose();
+                var port = WinPortOf(view);
+                var visible = frames.Visible.ToList();
+                Note($"a stall of 700 ms at the placement's start: expiries {port.Expiries}; frames {frames.Describe()}; trace {WinTrace(view, 20)}");
+                Check(stalled, "a stall: the UI thread was stalled (positive control)");
+                Equal(0, port.Expiries, "a stall: the placement completed without the bound");
+                Check(visible.Count > 0, "a stall: a visible frame was sampled (positive control)");
+                Check(visible.All(k => k == "p3"), $"a stall: every visible frame shows the declared item ({string.Join(",", visible.Distinct())})");
+            }
+            finally
+            {
+                CarouselPlacementSeams.Reset();
+                c.Unmount();
+            }
+        }
+
         // Retired before the reveal: unmounted, and separately the port retired in place (the path a handler replacement and
         // an owner change take: MAUI's own handler, disconnected with its list still in the tree, throws from its scroll
         // handler, run 48788311009, so the replacement isn't forced from outside).

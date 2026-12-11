@@ -207,6 +207,9 @@ internal static class CarouselPlacementSeams
     /// <summary>Ports created while set keep a trace of their steps (<see cref="WinUICarouselPort.Trace"/>).</summary>
     public static bool Trace;
 
+    /// <summary>Runs as a placement starts (a test stalls the UI thread from here).</summary>
+    public static Action? OnPlacementStart;
+
     public static void Reset()
     {
         HoldReveal = false;
@@ -214,6 +217,7 @@ internal static class CarouselPlacementSeams
         NeverBound = false;
         JumpOffByPages = 0;
         NoLayout = false;
+        OnPlacementStart = null;
     }
 }
 
@@ -226,6 +230,8 @@ internal sealed class WinUICarouselPort : ICarouselPort, IDisposable
 {
     internal const int WatchdogFrames = 30;
     internal static readonly TimeSpan WatchdogTime = TimeSpan.FromMilliseconds(500);
+    private static readonly TimeSpan WatchdogRecheck = TimeSpan.FromMilliseconds(50);
+    private const int WatchdogMinFrames = 3;
     private static readonly TimeSpan s_barrierBound = TimeSpan.FromMilliseconds(500);
     private static readonly TimeSpan s_frameFallback = TimeSpan.FromMilliseconds(250);
 
@@ -653,6 +659,7 @@ internal sealed class WinUICarouselPort : ICarouselPort, IDisposable
             PlacementJump(sv, declared * pitch + JumpError(pitch, 0), declared);
         if (!CarouselPlacementSeams.NoLayout) _list.LayoutUpdated += OnPlacementLayout;
         StartWatchdog();
+        CarouselPlacementSeams.OnPlacementStart?.Invoke();
     }
 
     private static double JumpError(double pitch, int jump) =>
@@ -780,7 +787,19 @@ internal sealed class WinUICarouselPort : ICarouselPort, IDisposable
         if (++_watchdogFrames >= WatchdogFrames) Expire();
     }
 
-    private void OnWatchdogTimer(Microsoft.UI.Dispatching.DispatcherQueueTimer sender, object e) => Expire();
+    // The 500 ms bound counts while frames flow: a UI thread stalled past it (run 48858780973: 730 ms, the placement's
+    // layout pass delayed with it) fired the bound in the same burst as that pass and revealed the item before for two
+    // frames. Nothing renders during a stall, so nothing waits to be shown; the bound waits for a few frames first.
+    private void OnWatchdogTimer(Microsoft.UI.Dispatching.DispatcherQueueTimer sender, object e)
+    {
+        if (_watchdogFrames < WatchdogMinFrames)
+        {
+            sender.Interval = WatchdogRecheck;
+            sender.Start();
+            return;
+        }
+        Expire();
+    }
 
     private void Expire()
     {
