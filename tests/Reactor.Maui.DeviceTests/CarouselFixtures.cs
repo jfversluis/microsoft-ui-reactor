@@ -207,6 +207,16 @@ public static partial class Fixtures
                 var centered = CarouselPlatform.Centered(view).Replace(" *", "", StringComparison.Ordinal);
                 Note($"loop {loop}, peek {peek?.Left ?? 0}, declared {target}: shown {ShownKey(view)} (aligned {ShownAligned(view)}, sample {view.Controller.Port?.Sample()}, scrolls {view.Controller.Projections}), the platform's centered label {centered}, {CarouselPlatform.State(view)}{PortTrace(view, 8)}");
                 Equal(Pages[target], ShownKey(view), "the shown item is the declared one");
+#if WINDOWS
+                if (centered != Pages[target])
+                {
+                    // Diagnostic (run 48821190708): whether the centred cell's text lags its container's item, and for how long.
+                    Note($"centred label {centered} differs: {CarouselPlatform.CellsInView(view)}");
+                    await Task.Delay(1000);
+                    await CarouselSettled(c, view);
+                    Note($"a second later: centred label {CarouselPlatform.Centered(view)}, shown {ShownKey(view)}: {CarouselPlatform.CellsInView(view)}");
+                }
+#endif
                 Equal(Pages[target], centered, "the platform centers the same item");
                 // Centered; on Android an edge item with peek as far as the list scrolls (MAUI decorates its
                 // outer side more, so its view rests a few points off center, where a swipe rests too).

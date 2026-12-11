@@ -246,6 +246,7 @@ internal sealed class WinUICarouselPort : ICarouselPort, IDisposable
     private Microsoft.UI.Dispatching.DispatcherQueueTimer? _landingTimer;
     private int _appRetries;
     private (int Index, bool Animate)? _deferredApp;
+    private bool _barrierPending;
     private bool _disposed;
 
     // ── The initial placement (WCP6) ──
@@ -509,10 +510,12 @@ internal sealed class WinUICarouselPort : ICarouselPort, IDisposable
     internal bool AppScroll(int index, bool animate)
     {
         if (_disposed || _sv is not { } sv) return false;
-        if (_view.Publishing && _ready)
+        if ((_view.Publishing || _barrierPending) && _ready)
         {
             // An app's request made inside Reactor's publication (its items-source subscriber, before MAUI's handler of the
-            // change): MAUI's handling would cut its scroll short (run 48798156162). It runs at the barrier's completion.
+            // change): MAUI's handling would cut its scroll short (run 48798156162). After it, before the barrier's completion,
+            // the list hasn't laid the change out: a scroll measured there lands on another item (run 48821210667). Either
+            // runs at the barrier's completion, measured on the laid-out list.
             Log($"the app's scroll to {index} waits for the publication's barrier");
             _deferredApp = (index, animate);
             return true;
@@ -550,6 +553,7 @@ internal sealed class WinUICarouselPort : ICarouselPort, IDisposable
         {
             if (done) return;
             done = true;
+            _barrierPending = false;
             timer?.Stop();
             if (fromTimer) global::System.Diagnostics.Debug.WriteLine("Reactor carousel: the items barrier completed from its 500 ms bound");
             _list.UpdateLayout();
@@ -584,6 +588,7 @@ internal sealed class WinUICarouselPort : ICarouselPort, IDisposable
                 HideUntilLanded(held);
         }
         if (!queue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () => Complete(false))) return false;
+        _barrierPending = true;
         timer = queue.CreateTimer();
         timer.Interval = s_barrierBound;
         timer.IsRepeating = false;

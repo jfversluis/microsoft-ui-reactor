@@ -118,6 +118,23 @@ public static partial class CarouselPlatform
             .FirstOrDefault() ?? "-";
     }
 
+    /// <summary>Diagnostic: the containers in view, by the list's index for each, their data and their text.</summary>
+    public static string CellsInView(MauiCarouselView carousel)
+    {
+        var s = Scroller(carousel);
+        var list = WinUITree.Walk((WDependencyObject)carousel.Handler!.PlatformView!).OfType<Microsoft.UI.Xaml.Controls.ListViewBase>().FirstOrDefault();
+        if (list?.ItemsPanelRoot is not { } panel) return "no panel";
+        return string.Join("; ", panel.Children.OfType<Microsoft.UI.Xaml.Controls.ListViewItem>()
+            .Select(item => (Item: item, Left: item.TransformToVisual(s).TransformPoint(default).X))
+            .Where(x => x.Left + x.Item.ActualWidth > 0 && x.Left < s.ViewportWidth)
+            .Select(x =>
+            {
+                var text = string.Join("/", WinUITree.Walk(x.Item).OfType<WTextBlock>().Select(t => t.Text));
+                var data = x.Item.DataContext?.ToString() ?? "null";
+                return $"#{list.IndexFromContainer(x.Item)} at {x.Left:0.#} data {data} text {text}";
+            }));
+    }
+
     public static string Describe(IView carousel)
     {
         var root = carousel.Handler?.PlatformView as WDependencyObject;
