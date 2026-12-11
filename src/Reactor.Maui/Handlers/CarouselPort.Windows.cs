@@ -786,6 +786,7 @@ internal sealed class WinUICarouselPort : ICarouselPort, IDisposable
             }
         }
         // From the keyboard (an arrow, Tab), not the app's own Focus call.
+        if (container is not null) Log($"focus on item {_list.IndexFromContainer(container)} ({container.FocusState}), from {e.NewFocusedElement?.GetType().Name}");
         if (container is null || ItemsControl(container) is not { } owner || !ReferenceEquals(owner, _list)
             || container.FocusState is W.FocusState.Unfocused or W.FocusState.Programmatic || container.ActualWidth <= 0) return;
         var left = container.TransformToVisual(sv).TransformPoint(default).X;
