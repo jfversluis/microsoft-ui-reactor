@@ -57,6 +57,13 @@ public static partial class Fixtures
 
     private static string WinCentredKey(MauiCarouselView view) => CarouselPlatform.Centered(view).Replace(" *", "", StringComparison.Ordinal);
 
+    // The port's trace (spec 908 §5.7's diagnostics: placement steps, barrier completions, projections, manipulations).
+    private static string WinTrace(ReactorCarouselView view, int last = 40) =>
+        view.Controller.Port is WinUICarouselPort { Trace: { } trace } ? string.Join(" | ", trace.TakeLast(last)) : "(no trace)";
+
+    private static string WinOwnersTrace(ReactorCarouselView view) =>
+        view.Owners.Trace is { } trace ? string.Join(" ", trace.TakeLast(30).Select(t => $"{t.Property}={(t.Value is ItemBox b ? b.Key : t.Value)}:{t.Owner}")) : "(no owners trace)";
+
     /// <summary>Every rendered frame from now: whether the list is isolated (hidden) and the item centred.</summary>
     private sealed class WinCarouselFrames : IDisposable
     {
@@ -140,6 +147,7 @@ public static partial class Fixtures
     {
         var cases = new (bool Loop, int Position)[] { (true, 0), (true, 1), (true, 3), (true, 4), (false, 0), (false, 3), (false, 4) };
         var summary = new List<string>();
+        CarouselPlacementSeams.Trace = true;
         foreach (var peek in new[] { 0, 40 })
         {
             foreach (var (loop, position) in cases)
@@ -158,7 +166,7 @@ public static partial class Fixtures
                 var wrong = visible.Where(k => k != expected).ToList();
                 var label = $"loop {loop}, position {position}, peek {peek}";
                 summary.Add($"{label}: hidden {frames.Frames.Count(f => f.Hidden)}, visible {visible.Count}, wrong [{string.Join(",", wrong)}], jumps {WinPortOf(view).PlacementJumps}, expiries {WinPortOf(view).Expiries}");
-                Note($"{label}: frames {frames.Describe()}; shown {ShownKey(view)} aligned {ShownAligned(view)}; reports [{string.Join(",", state.Reports)}]");
+                Note($"{label}: frames {frames.Describe()}; shown {ShownKey(view)} aligned {ShownAligned(view)}; reports [{string.Join(",", state.Reports)}]; trace {WinTrace(view, 30)}");
                 Check(visible.Count > 0, $"{label}: a visible frame was sampled (positive control)");
                 Equal(0, wrong.Count, $"{label}: no visible frame shows another item or none ({string.Join(",", wrong)})");
                 Equal(expected, ShownKey(view), $"{label}: the declared item at rest");
@@ -337,15 +345,19 @@ public static partial class Fixtures
             ("append", 2, [.. Pages, "new"], 2),
             ("replace all", 3, ["y0", "y1", "y2"], 1),
         };
+        CarouselPlacementSeams.Trace = true;
         foreach (var (name, at, items, declared) in cases)
         {
             var (view, state) = await ShowCarouselApp(c, registry, position: at);
             var expected = items[declared];
             var publications = view.Controller.Publications;
             var after = new List<string>();
+            var centred = new List<string>();
             EventHandler<object> rendering = (_, _) =>
             {
-                if (view.Controller.Publications > publications) after.Add(ShownKey(view));
+                if (view.Controller.Publications <= publications) return;
+                after.Add(ShownKey(view));
+                centred.Add(WinCentredKey(view));
             };
             W.Media.CompositionTarget.Rendering += rendering;
             try
@@ -359,9 +371,10 @@ public static partial class Fixtures
                 W.Media.CompositionTarget.Rendering -= rendering;
             }
             await CarouselSettled(c, view);
-            Note($"{name}: frames after the publication [{string.Join(",", after)}], at rest {ShownKey(view)}, reports [{string.Join(",", state.Reports)}], projections {view.Controller.Projections}");
-            Equal(expected, after[0], $"{name}: the first rendered frame after the change is the declared item");
-            Check(after.All(k => k == expected), $"{name}: every frame after it too ({string.Join(",", after.Distinct())})");
+            Note($"{name}: frames after the publication: sampled [{string.Join(",", after)}], centred text [{string.Join(",", centred)}], at rest {ShownKey(view)}, reports [{string.Join(",", state.Reports)}], projections {view.Controller.Projections}; trace {WinTrace(view, 12)}");
+            // What the frame shows: the item centred on screen (the port's sample is null while MAUI rebinds a cell).
+            Equal(expected, centred[0], $"{name}: the first rendered frame after the change shows the declared item");
+            Check(centred.All(k => k == expected), $"{name}: every frame after it too ({string.Join(",", centred.Distinct())})");
             Equal(expected, ShownKey(view), $"{name}: at rest");
             Equal(0, state.Reports.Count, $"{name}: nothing reported");
             c.Unmount();
@@ -413,7 +426,11 @@ public static partial class Fixtures
     private static async Task OwnCallCase(FixtureContext c, ElementHandlerRegistry registry, bool accept, string name, int target, string expectedReport, string expectedShown,
         Action<ReactorCarouselView, Func<bool>> install)
     {
+        CarouselPlacementSeams.Trace = true;
         var (view, state) = await ShowCarouselApp(c, registry, accept);
+        view.Owners.Trace = [];
+        var requests = new List<string>();
+        view.ScrollToRequested += (_, e) => requests.Add($"{e.Index}{(e.IsAnimated ? "a" : "")}");
         var armed = false;
         var fired = 0;
         install(view, () =>
@@ -440,7 +457,7 @@ public static partial class Fixtures
             W.Media.CompositionTarget.Rendering -= rendering;
         }
         var label = $"{(accept ? "accepted" : "refused")} {name}";
-        Note($"{label}: fired {fired}, reports [{string.Join(",", state.Reports)}], shown {ShownKey(view)}, frames [{string.Join(",", keys.Distinct())}], app commands {view.Controller.AppCommands}, replays {view.Controller.Replays}, owners skipped MAUI {view.Owners.MauiSkipped} Reactor {view.Owners.ReactorSkipped}");
+        Note($"{label}: fired {fired}, reports [{string.Join(",", state.Reports)}], shown {ShownKey(view)}, frames [{string.Join(",", keys.Distinct())}], app commands {view.Controller.AppCommands}, replays {view.Controller.Replays}, owners skipped MAUI {view.Owners.MauiSkipped} Reactor {view.Owners.ReactorSkipped}; requests [{string.Join(",", requests)}]; owners {WinOwnersTrace(view)}; trace {WinTrace(view, 16)}");
         Equal(1, fired, $"{label}: the app's handler ran inside Reactor's setter (positive control)");
         Equal(expectedReport, string.Join(",", state.Reports), $"{label}: reported once");
         Equal(expectedShown, ShownKey(view), $"{label}: where it rests");
@@ -580,6 +597,7 @@ public static partial class Fixtures
             // Position = 4 from an app Scrolled handler installed from HandlerChanging, during a foreign scroll.
             {
                 var once = false;
+                CarouselPlacementSeams.Trace = true;
                 var (view, state, hooks) = await ShowQuiet(c, registry, accept, h => h.OnHandlerChanging = v => v.Scrolled += (_, _) =>
                 {
                     if (once || !QuietArmed) return;
@@ -590,9 +608,17 @@ public static partial class Fixtures
                 try
                 {
                     WinForeignScroll(view);
-                    await CarouselSettled(c, view);
-                    await c.Settle(300);
-                    await CarouselSettled(c, view);
+                    try
+                    {
+                        await CarouselSettled(c, view);
+                        await c.Settle(300);
+                        await CarouselSettled(c, view);
+                    }
+                    catch (CheckFailedException)
+                    {
+                        Note($"{label}: the Scrolled case didn't settle: {CarouselPlatform.State(view)}; trace {WinTrace(view, 30)}");
+                        throw;
+                    }
                 }
                 finally
                 {
@@ -652,7 +678,9 @@ public static partial class Fixtures
             foreach (var (what, key) in new[] { ("another item", "p4"), ("the item MAUI's handler then picks", "p3") })
             {
                 var fired = false;
+                CarouselPlacementSeams.Trace = true;
                 var (view, state, hooks) = await ShowQuiet(c, registry, accept);
+                view.Owners.Trace = [];
                 state.SetPosition(2);
                 await c.Drain();
                 await CarouselSettled(c, view);
@@ -669,7 +697,7 @@ public static partial class Fixtures
                 await c.Settle(300);
                 await CarouselSettled(c, view);
                 var expectedReport = key == "p4" ? "3" : "2";
-                Note($"{label}: CurrentItem = {key} ({what}) from an items-source subscriber before MAUI's: ran {fired}, reports [{string.Join(",", state.Reports)}], shown {ShownKey(view)}");
+                Note($"{label}: CurrentItem = {key} ({what}) from an items-source subscriber before MAUI's: ran {fired}, reports [{string.Join(",", state.Reports)}], shown {ShownKey(view)}; owners {WinOwnersTrace(view)}; trace {WinTrace(view, 16)}");
                 Check(fired, $"{label}: the app's items-source subscriber ran (positive control)");
                 Equal(key == "p4" ? expectedReport : "", string.Join(",", state.Reports), $"{label}: CurrentItem = {key} ({what}): reported");
                 Equal(accept || key == "p3" ? key : "p3", ShownKey(view), $"{label}: CurrentItem = {key} ({what}): rests");
@@ -759,6 +787,16 @@ public static partial class Fixtures
             shown.Focus(W.FocusState.Keyboard);
             await c.Drain();
             await WinInput.Key(0x27); // Right
+            // The list brings the next item into view about 400 ms after the key (W60.17).
+            try
+            {
+                await c.WaitFor(() => state.Reports.Count > 0, "the key's move to be reported", 3000);
+            }
+            catch (CheckFailedException)
+            {
+                Note($"Right: focus on {WinFocused(list)?.GetType().Name}; {CarouselPlatform.State(view)}");
+                throw;
+            }
             await CarouselSettled(c, view);
             await c.Settle(300);
             await CarouselSettled(c, view);
@@ -817,7 +855,7 @@ public static partial class Fixtures
             [.. (WAuto.Peers.FrameworkElementAutomationPeer.CreatePeerForElement(list)?.GetChildren() ?? []).Select(p => p.GetName())];
 
         // Positive control: MAUI's own carousel names each item after its wrapper type (W55.0).
-        var plain = new MauiCarouselView { ItemsSource = Pages, HeightRequest = 200, WidthRequest = 300 };
+        var plain = new MauiCarouselView { ItemsSource = Pages, HeightRequest = 200, WidthRequest = 300, ItemTemplate = new DataTemplate(() => { var l = new Microsoft.Maui.Controls.Label(); l.SetBinding(Microsoft.Maui.Controls.Label.TextProperty, "."); return l; }) };
         c.ShowNative(new VerticalStackLayout { Children = { plain } });
         await c.WaitFor(() => plain.Handler?.PlatformView is W.FrameworkElement { IsLoaded: true }, "the plain carousel to load", 10000);
         await c.Settle(500);

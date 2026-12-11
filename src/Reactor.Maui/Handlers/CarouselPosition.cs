@@ -560,9 +560,17 @@ internal sealed class CarouselPositionController
         // rest. OwnProjecting and AwaitingAnswer: their rest or answer decides.
         if (_motion == CarouselMotion.Resting || (_motion == CarouselMotion.Watching && !_input))
         {
-            _motion = CarouselMotion.Resting;
             _rest = Unknown;
-            Decide(port.Sample());
+            if (port.Sample() is not { } sample)
+            {
+                // Nothing laid out yet (the items rebuilt, a layout change): the first verified rest decides, unreported.
+                _motion = CarouselMotion.Watching;
+                _input = false;
+                ArmPoll();
+                return;
+            }
+            _motion = CarouselMotion.Resting;
+            Decide(sample);
         }
     }
 

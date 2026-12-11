@@ -184,6 +184,9 @@ internal static class CarouselPlacementSeams
     /// <summary>The port's layout handler is never attached (layout "stops" for the placement).</summary>
     public static bool NoLayout;
 
+    /// <summary>Ports created while set keep a trace of their steps (<see cref="WinUICarouselPort.Trace"/>).</summary>
+    public static bool Trace;
+
     public static void Reset()
     {
         HoldReveal = false;
@@ -227,12 +230,25 @@ internal sealed class WinUICarouselPort : ICarouselPort, IDisposable
     private Microsoft.UI.Dispatching.DispatcherQueueTimer? _watchdogTimer;
     private bool _watchdogOnFrames;
     private int _layoutPasses;
+    private double? _placementTarget;
+    private readonly long _created = global::System.Diagnostics.Stopwatch.GetTimestamp();
+
+    /// <summary>The port's steps, when <see cref="CarouselPlacementSeams.Trace"/> was set at its creation (device tests).</summary>
+    internal List<string>? Trace { get; }
+
+    private void Log(string what)
+    {
+        if (Trace is not { Count: < 600 } trace) return;
+        var ms = global::System.Diagnostics.Stopwatch.GetElapsedTime(_created).TotalMilliseconds;
+        trace.Add($"{ms:0}ms {what}");
+    }
 
     public WinUICarouselPort(ReactorCarouselView view, ReactorCarouselViewHandler handler, WC.ListViewBase list)
     {
         _view = view;
         _handler = handler;
         _list = list;
+        if (CarouselPlacementSeams.Trace) Trace = [];
         view.Owners.Neutralizing = () => !_disposed && (Placing || _projection is { Superseded: false } && _own.Target is not null);
         list.ContainerContentChanging += OnContainerContentChanging;
         if (handler.ScrollViewer is { } found) Attach(found);
@@ -274,6 +290,7 @@ internal sealed class WinUICarouselPort : ICarouselPort, IDisposable
 
     private void OnManipulationStarted(object? sender, object e)
     {
+        Log("manipulation started");
         _motion.ManipulationStarted();
         _own.ManipulationStarted();
         _onInteraction?.Invoke();
@@ -281,6 +298,7 @@ internal sealed class WinUICarouselPort : ICarouselPort, IDisposable
 
     private void OnManipulationCompleted(object? sender, object e)
     {
+        Log("manipulation completed");
         _motion.ManipulationCompleted();
         _onInteraction?.Invoke();
     }
@@ -293,6 +311,7 @@ internal sealed class WinUICarouselPort : ICarouselPort, IDisposable
 
     private void OnViewChanged(object? sender, WC.ScrollViewerViewChangedEventArgs e)
     {
+        if (!e.IsIntermediate) Log($"view changed (final) at {_sv?.HorizontalOffset:0.#}");
         _motion.ViewChanged(e.IsIntermediate);
         _own.ViewChanged(e.IsIntermediate);
         // The projection landed: MAUI's Scrolled answers again (it reads the target, which its Position already holds).
@@ -338,7 +357,7 @@ internal sealed class WinUICarouselPort : ICarouselPort, IDisposable
         if (bestBox is null) return null;
         var index = _view.Host.Items.IndexOf(bestBox);
         if (index < 0) return null;
-        return new CarouselSample(index, Math.Abs(bestDistance) < 1, bestDistance, _motion.Moving, _motion.UserDragging);
+        return new CarouselSample(index, Math.Abs(bestDistance) < CarouselPaging.AlignTolerance(sv.HorizontalOffset), bestDistance, _motion.Moving, _motion.UserDragging);
     }
 
     // The nearest item container above a cell's platform view, inside this list.
@@ -367,10 +386,12 @@ internal sealed class WinUICarouselPort : ICarouselPort, IDisposable
         _view.Owners.OwnSet(MauiWriteOwners.Position, index, () => _view.Position = index);
         if (!call.TryIssue())
         {
+            Log($"scroll to {index} superseded by the app's command to {call.AppIndex}: withheld");
             _projection = null;
             _own.Cancel();
             return;
         }
+        Log($"scroll to {index} ({(animate ? "animated" : "jump")}) from {shown.Shown}@{shown.Offset:0.#}: offset {sv.HorizontalOffset:0.#} -> {target:0.#}{(call.Replay ? " (the app's, re-issued)" : "")}");
         sv.ChangeView(target, null, null, !animate);
     }
 
@@ -397,9 +418,11 @@ internal sealed class WinUICarouselPort : ICarouselPort, IDisposable
             timer?.Stop();
             if (fromTimer) global::System.Diagnostics.Debug.WriteLine("Reactor carousel: the items barrier completed from its 500 ms bound");
             _list.UpdateLayout();
+            Log($"barrier completes{(fromTimer ? " (from its bound)" : "")}: sample {Sample()}, offset {_sv?.HorizontalOffset:0.#}");
             completion();
             // A jump issued by the completion applies before the next frame.
             _list.UpdateLayout();
+            Log($"after the completion: sample {Sample()}, offset {_sv?.HorizontalOffset:0.#}");
         }
         if (!queue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () => Complete(false))) return false;
         timer = queue.CreateTimer();
@@ -445,8 +468,9 @@ internal sealed class WinUICarouselPort : ICarouselPort, IDisposable
         _placement = new CarouselPlacement();
         _layoutPasses = 0;
         Isolate(sv);
+        Log($"placement starts: declared {Declared()}, loop {_view.Loop}, offset {sv.HorizontalOffset:0.#}, viewport {sv.ViewportWidth:0.#}");
         if (!_view.Loop && Declared() is { } declared && Pitch(sv) is var pitch && pitch > 0)
-            sv.ChangeView(declared * pitch + JumpError(pitch, 0), null, null, true);
+            PlacementJump(sv, declared * pitch + JumpError(pitch, 0));
         if (!CarouselPlacementSeams.NoLayout) _list.LayoutUpdated += OnPlacementLayout;
         StartWatchdog();
     }
@@ -493,24 +517,37 @@ internal sealed class WinUICarouselPort : ICarouselPort, IDisposable
             Reveal();
             return;
         }
+        // A jump on its way: its layout pass isn't there yet (a jump measured from it would overshoot).
+        if (_placementTarget is { } pending && Math.Abs(sv.HorizontalOffset - pending) > 0.5 && sv.ScrollableWidth >= pending - 0.5) return;
+        _placementTarget = null;
         var pitch = Pitch(sv);
-        var (index, distance, bound) = Centred(sv, declared);
-        switch (placement.Step(index, distance, bound, declared, Count, _view.Loop, pitch))
+        var (index, distance, bound, text) = Centred(sv, declared);
+        var step = placement.Step(index, distance, bound, declared, Count, _view.Loop, pitch, CarouselPaging.AlignTolerance(sv.HorizontalOffset));
+        Log($"layout: offset {sv.HorizontalOffset:0.#}, centred {index} '{text}' at {distance:0.#}, bound {bound} -> {step}");
+        switch (step)
         {
             case PlacementStep.Reveal:
                 if (!CarouselPlacementSeams.HoldReveal) Reveal();
                 break;
             case PlacementStep.Jump:
-                sv.ChangeView(sv.HorizontalOffset + placement.Jump + JumpError(pitch, placement.Jumps), null, null, true);
+                PlacementJump(sv, sv.HorizontalOffset + placement.Jump + JumpError(pitch, placement.Jumps));
                 break;
         }
     }
 
+    private void PlacementJump(WC.ScrollViewer sv, double target)
+    {
+        target = Math.Clamp(target, 0, Math.Max(0, sv.ScrollableWidth));
+        _placementTarget = target;
+        Log($"placement jump to {target:0.#}");
+        sv.ChangeView(target, null, null, true);
+    }
+
     // The container nearest the viewport's centre: its item index (from the list's index, modulo the count when looping),
     // its distance, and whether its cell is bound to the declared item.
-    private (int Index, double Distance, bool Bound) Centred(WC.ScrollViewer sv, int declared)
+    private (int Index, double Distance, bool Bound, string? Text) Centred(WC.ScrollViewer sv, int declared)
     {
-        if (_list.ItemsPanelRoot is not { } panel || sv.ViewportWidth <= 0) return (-1, 0, false);
+        if (_list.ItemsPanelRoot is not { } panel || sv.ViewportWidth <= 0) return (-1, 0, false, null);
         var centre = sv.ViewportWidth / 2;
         WC.ListViewItem? best = null;
         var bestDistance = double.MaxValue;
@@ -524,10 +561,10 @@ internal sealed class WinUICarouselPort : ICarouselPort, IDisposable
                 best = container;
             }
         }
-        if (best is null) return (-1, 0, false);
+        if (best is null) return (-1, 0, false, null);
         var raw = _list.IndexFromContainer(best);
         var count = Count;
-        if (raw < 0 || count == 0) return (-1, 0, false);
+        if (raw < 0 || count == 0) return (-1, 0, false, null);
         var index = _view.Loop ? raw % count : raw;
         var bound = false;
         if (!CarouselPlacementSeams.NeverBound && declared < count)
@@ -543,7 +580,8 @@ internal sealed class WinUICarouselPort : ICarouselPort, IDisposable
                 }
             }
         }
-        return (index, bestDistance, bound);
+        var text = Trace is null ? null : $"{raw}: " + string.Join("/", Microsoft.UI.Reactor.Maui.Handlers.WinUITreeText.Texts(best));
+        return (index, bestDistance, bound, text);
     }
 
     private void StartWatchdog()
@@ -598,6 +636,7 @@ internal sealed class WinUICarouselPort : ICarouselPort, IDisposable
 
     private void Reveal()
     {
+        Log($"reveal at offset {_sv?.HorizontalOffset:0.#}");
         StopWatchdog();
         _list.LayoutUpdated -= OnPlacementLayout;
         if (_placement is { } placement) _lastJumps = placement.Jumps;
@@ -648,6 +687,30 @@ internal sealed class WinUICarouselPort : ICarouselPort, IDisposable
             sv.ViewChanging -= OnViewChanging;
             sv.ViewChanged -= OnViewChanged;
             if (_offsetToken >= 0) sv.UnregisterPropertyChangedCallback(WC.ScrollViewer.HorizontalOffsetProperty, _offsetToken);
+        }
+    }
+}
+#endif
+
+#if WINDOWS
+/// <summary>The texts under a native (the port's trace).</summary>
+internal static class WinUITreeText
+{
+    public static IEnumerable<string> Texts(W.DependencyObject root)
+    {
+        var pending = new Stack<W.DependencyObject>();
+        pending.Push(root);
+        var found = 0;
+        while (pending.Count > 0 && found < 4)
+        {
+            var node = pending.Pop();
+            if (node is WC.TextBlock { Text: { Length: > 0 } text })
+            {
+                found++;
+                yield return text;
+            }
+            var count = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetChildrenCount(node);
+            for (var i = count - 1; i >= 0; i--) pending.Push(Microsoft.UI.Xaml.Media.VisualTreeHelper.GetChild(node, i));
         }
     }
 }

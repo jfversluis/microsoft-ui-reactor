@@ -114,6 +114,16 @@ public static partial class Fixtures
         }
     }
 
+    private static double WindowsAlignTolerance(ReactorCarouselView view)
+    {
+#if WINDOWS
+        return CarouselPaging.AlignTolerance(CarouselPlatform.Scroller(view).HorizontalOffset);
+#else
+        _ = view;
+        return 1;
+#endif
+    }
+
     private static string ShownKey(ReactorCarouselView view) =>
         view.Controller.Port?.Sample() is { } s && s.Shown < view.Host.Items.Count ? view.Host.Items[s.Shown].Key : "-";
 
@@ -187,7 +197,10 @@ public static partial class Fixtures
                 // outer side more, so its view rests a few points off center, where a swipe rests too).
                 var offset = Math.Abs(view.Controller.Port!.Sample()!.Value.Offset);
                 var edge = OperatingSystem.IsAndroid() && peek is not null && !loop && (target == 0 || target == Pages.Length - 1);
-                Check(offset < (edge ? 8 : 1), $"centered (off by {offset:0.#})");
+                // Windows' scroll viewer keeps its offset in single precision; MAUI's looping list sits near 9.8e7 DIPs, where
+                // offsets are 8 DIPs apart (spec 908 §5.7 as built): centred as closely as the platform can place it.
+                var tolerance = edge ? 8 : WindowsAlignTolerance(view);
+                Check(offset < tolerance, $"centered (off by {offset:0.#}, tolerance {tolerance:0.#})");
                 // That rest is final: another look at it (a MAUI event) scrolls nothing.
                 var projections = view.Controller.Projections;
                 view.Controller.OnTrigger();

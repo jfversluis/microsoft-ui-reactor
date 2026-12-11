@@ -210,6 +210,20 @@ internal static class CarouselPaging
     public static double Target(double offset, int shown, double shownDistance, int index, int count, bool loop, double pitch, double scrollable) =>
         Math.Clamp(offset + Steps(shown, index, count, loop) * pitch + shownDistance, 0, Math.Max(0, scrollable));
 
+    /// <summary>
+    /// How close to the centre counts as aligned at <paramref name="offset"/>: 1 DIP, or WinUI's scroll offset resolution where
+    /// it is coarser. The scroll viewer keeps its offset in single precision, and MAUI's looping list starts at the middle of
+    /// 655,360 virtual items (about 9.8e7 DIPs), where consecutive offsets are 8 DIPs apart: an item there can't be centred
+    /// closer than that.
+    /// </summary>
+    public static double AlignTolerance(double offset)
+    {
+        var magnitude = Math.Abs(offset);
+        if (magnitude < 1 << 24) return 1;
+        var ulp = Math.Pow(2, Math.Floor(Math.Log2(magnitude)) - 23);
+        return Math.Max(1, ulp + 0.5);
+    }
+
     /// <summary>MAUI's Windows pitch: the viewport less both peeks (the spacing is the container's padding inside it).</summary>
     public static double Pitch(double viewport, double peekLeft, double peekRight) => viewport - peekLeft - peekRight;
 }
@@ -314,6 +328,9 @@ internal sealed class CarouselPlacement(int maxJumps = 3)
 
     public bool SawRightButUnbound { get; private set; }
 
+    /// <summary>The last step found the declared item centred but its content not bound.</summary>
+    public bool LastUnbound { get; private set; }
+
     /// <param name="centredIndex">The centred container's item index (looping: the virtual index modulo the count); -1 for none.</param>
     /// <param name="distance">That container's centre's distance from the viewport's centre.</param>
     /// <param name="bound">Its cell is bound to the declared item.</param>
@@ -321,14 +338,17 @@ internal sealed class CarouselPlacement(int maxJumps = 3)
     /// <param name="count">The published items.</param>
     /// <param name="loop">Whether the list loops (the shorter way round).</param>
     /// <param name="pitch">The distance between item centres.</param>
-    public PlacementStep Step(int centredIndex, double distance, bool bound, int declared, int count, bool loop, double pitch)
+    /// <param name="tolerance">How close counts as centred (<see cref="CarouselPaging.AlignTolerance"/>).</param>
+    public PlacementStep Step(int centredIndex, double distance, bool bound, int declared, int count, bool loop, double pitch, double tolerance = 1)
     {
+        LastUnbound = false;
         if (centredIndex < 0 || count <= 0 || pitch <= 0) return PlacementStep.Wait;
         var steps = CarouselPaging.Steps(centredIndex, declared, count, loop);
-        if (steps == 0 && Math.Abs(distance) < 1)
+        if (steps == 0 && Math.Abs(distance) < tolerance)
         {
             if (bound) return PlacementStep.Reveal;
             SawRightButUnbound = true;
+            LastUnbound = true;
             return PlacementStep.Wait;
         }
         if (Jumps >= maxJumps) return PlacementStep.Wait;
@@ -339,5 +359,5 @@ internal sealed class CarouselPlacement(int maxJumps = 3)
 
     /// <summary>The expiry's case for its diagnostic.</summary>
     public string ExpiryCase(bool layoutSeenSinceLastStep) =>
-        !layoutSeenSinceLastStep ? "layout stopped" : Jumps >= maxJumps ? "jumps exhausted" : SawRightButUnbound ? "never bound" : "layout stopped";
+        !layoutSeenSinceLastStep ? "layout stopped" : LastUnbound ? "never bound" : Jumps >= maxJumps ? "jumps exhausted" : "layout stopped";
 }

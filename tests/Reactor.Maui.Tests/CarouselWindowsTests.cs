@@ -291,6 +291,16 @@ public class CarouselWindowsLogicTests
     public void Pitch_IsTheViewportLessBothPeeks() => Assert.Equal(220, CarouselPaging.Pitch(300, 40, 40));
 
     [Fact]
+    public void AlignTolerance_IsOneDip_ExceptWhereSinglePrecisionOffsetsAreCoarser()
+    {
+        Assert.Equal(1, CarouselPaging.AlignTolerance(1200));
+        Assert.Equal(1, CarouselPaging.AlignTolerance(16_000_000));
+        // MAUI's looping list starts near 9.8e7 DIPs: single-precision offsets there are 8 DIPs apart.
+        Assert.Equal(8.5, CarouselPaging.AlignTolerance(98_304_736));
+        Assert.True(CarouselPaging.AlignTolerance(98_304_736) > 4.05); // the misalignment measured on CI (run 48784764981)
+    }
+
+    [Fact]
     public void Motion_AHeldManipulationIsUserDragging_InertiaIsNot_AJumpIsNotMoving()
     {
         var m = new ScrollViewerMotion();
@@ -341,8 +351,8 @@ public class CarouselWindowsLogicTests
         Assert.Equal(900, p.Jump);
         // The right container, centred, its content still the recycled one: wait, don't jump.
         Assert.Equal(PlacementStep.Wait, p.Step(3, 0.4, bound: false, declared: 3, count: 5, loop: false, pitch: 300));
+        Assert.Equal("never bound", p.ExpiryCase(layoutSeenSinceLastStep: true)); // the case an expiry now would name
         Assert.Equal(PlacementStep.Reveal, p.Step(3, 0.4, bound: true, declared: 3, count: 5, loop: false, pitch: 300));
-        Assert.Equal("never bound", p.ExpiryCase(layoutSeenSinceLastStep: true));
     }
 
     [Fact]
@@ -479,6 +489,23 @@ public class CarouselControllerWindowsTests
         h.View.Controller.OnTrigger();
         obsolete();
         Assert.Equal(scrolls, h.Port.Scrolls.Count);
+        Assert.Empty(h.Log);
+    }
+
+    [Fact]
+    public void WCP7e_ACompletionWithNothingLaidOut_ProjectsAtTheFirstRest_Unreported()
+    {
+        // A layout change rebuilds MAUI's item source: at the completion no cell is laid out yet. The first verified rest
+        // projects the declaration (a Decide on nothing would leave the list at item 0, with no poll to look again).
+        var h = Published();
+        h.Port.Laid = false;
+        h.Port.CompleteBarrier();
+        Assert.Empty(h.Port.Scrolls);
+        Assert.True(h.View.Controller.Polling);
+        h.Port.Laid = true;
+        h.Port.Shown = 0;
+        h.Settle();
+        Assert.Equal([(2, false)], h.Port.Scrolls);
         Assert.Empty(h.Log);
     }
 

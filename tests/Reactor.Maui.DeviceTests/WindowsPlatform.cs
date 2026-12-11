@@ -140,8 +140,11 @@ public static partial class CarouselPlatform
         var injector = global::Windows.UI.Input.Preview.Injection.InputInjector.TryCreate() ?? throw new CheckFailedException("InputInjector.TryCreate returned null");
         await WinNative.RequireFront(WinInput.WindowOf(element), "touch input");
         var y = element.ActualHeight / 2;
-        var from = new Point(element.ActualWidth / 2 - drag.Dx / 2, y);
-        var to = new Point(element.ActualWidth / 2 + drag.Dx / 2, y);
+        // Across the centre, or from the far edge when the drag is longer than the carousel (a long fling's contact must
+        // start on it; it may leave it on the way).
+        var startX = Math.Abs(drag.Dx) <= element.ActualWidth - 20 ? element.ActualWidth / 2 - drag.Dx / 2 : drag.Dx < 0 ? element.ActualWidth - 10 : 10;
+        var from = new Point(startX, y);
+        var to = new Point(startX + drag.Dx, y);
         const global::Windows.UI.Input.Preview.Injection.InjectedInputPointerOptions Contact =
             global::Windows.UI.Input.Preview.Injection.InjectedInputPointerOptions.InRange | global::Windows.UI.Input.Preview.Injection.InjectedInputPointerOptions.InContact;
         global::Windows.UI.Input.Preview.Injection.InjectedInputTouchInfo Info(Point local, global::Windows.UI.Input.Preview.Injection.InjectedInputPointerOptions options)
@@ -184,6 +187,16 @@ public static partial class CarouselPlatform
             }
             if (duringHold is not null)
             {
+                // The content follows the contact a few frames behind: held until it stands still under the finger, so the
+                // hold's work sees a carousel that only its own effect could move.
+                var still = 0;
+                var last = s.HorizontalOffset;
+                await Held(() =>
+                {
+                    still = Math.Abs(s.HorizontalOffset - last) < 0.5 ? still + 1 : 0;
+                    last = s.HorizontalOffset;
+                    return still >= 4 || clock.ElapsedMilliseconds > 600;
+                });
                 if (!motion.Manipulating) throw new CheckFailedException("the touch's manipulation closed before the hold's work: that work wouldn't run under a held finger");
                 var work = duringHold();
                 await Held(() => work.IsCompleted);
