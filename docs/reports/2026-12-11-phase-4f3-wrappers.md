@@ -19,6 +19,8 @@ PR #34 (`maui/phase-04f3-wrappers`), based on PR #31 (`maui/phase-04f2-interop2`
   `ReactorTemplates` (WG7d). The descriptors share their entries (`DescriptorEntries.cs`).
 - **Packaging:** `Microsoft.UI.Reactor.Maui` ships the generator in `analyzers/dotnet/cs` and the attributes in `lib/`.
 - **Docs:** the README's "Third-party controls: generated wrappers"; spec 907 §5.5; spec 902 rows 66 and 137; the CHANGELOG.
+- **After the device findings:** WG7a's subtree rule, WG7b's host-view bridge, `HeldHandlers` (WG8) and the
+  host's collection clear after its release (spec 907 §5.5.2 items 16–20).
 
 ## Premises (spec 907 §5.5.1)
 
@@ -47,11 +49,70 @@ is settable; `Map.Pins` is the getter-only collection); the rule is unaffected.
 
 ## Tests and mutants
 
-⟨tests⟩
+Headless at `4254935f`: `Reactor.Maui.Tests` 2533/0, `Reactor.Maui.Engine.Tests` 92/0, `Reactor.Maui.Wrappers.Tests`
+130/0 (the 96-input WinUI corpus byte-identical, 10 snapshots, generator rules, the README's declarations); the WinUI
+generator and analyzer tests in `ci.yml`'s Unit Tests (run `48773871539`, green). A differential run of the 209 WinUI
+generator and analyzer tests on #31's generator and this one: identical results, 129 files and 8 diagnostics
+byte-identical (positive control: a one-character emitter mutant changes 206 lines).
+
+| Mutant | Oracle | Result |
+|---|---|---|
+| M1 collection contents replaced (Clear + re-add) | `WrapperSlotTests` | killed |
+| M2 no `Move` on an `ObservableCollection` | `WrapperSlotTests` | killed |
+| M3 the `ObjectElement` placement check dropped | `WrapperSlotTests` | killed |
+| M4 WG7a: the child chooses its backend | `WrapperSlotTests` | killed |
+| M5 WG4: a lookup cached forever | `SharedRegistrationTests` | killed |
+| M6 WG4: the shared table before the root's own | `SharedRegistrationTests` | killed |
+| M7 WG6: a blacklist of the last written value | `ArmedEchoTests` | killed |
+| M8 WG6: a write-scope-only rule | `ArmedEchoTests` | killed |
+| M9 WG6: a match that isn't consumed | `ArmedEchoTests` | killed |
+| M10 WG6: an arm that survives a rebind | `ArmedEchoTests` | killed |
+| M11 WG6: a write that changes nothing arms | `ArmedEchoTests` | killed |
+| M12 WG11: written at mount | `AfterParentTests` | killed |
+| M13 WG11: every value replayed | `AfterParentTests` | killed |
+| M14 WG11: the handler kept | `AfterParentTests` | killed |
+| M15 WG11: a throw into the `ParentChanged` callback | `AfterParentTests` | killed |
+| M16 WG11: no ownership check at the parent | `AfterParentTests` | **survives: equivalent** (the unmount's cancel already removes a retired native's writes; the check is defense in depth) |
+| M16b WG11: an epoch a rebind ends | `AfterParentTests` | killed |
+| M17 WG8: an off-thread report run at once | `ReportTests` | killed |
+| M18 an empty slot written every sync | `SlotOwnershipTests` | killed |
+| M19 WG7a: only the slot's child is Controls | `WrapperSlotTests` | killed |
+| M20 WG7b: a direct view set as itself | `WrapperSlotTests` | killed |
+| M21 WG8: handlers not held | `HeldHandlerTests` | killed |
+| M22 the slotted-host count never raised | `WrapperSlotTests` | killed |
+| M23 the host's unmount leaves its items | `WrapperSlotTests` | killed |
+| M24 the collection emptied before the release | `WrapperSlotTests` | killed |
+| G1 the WinUI emitter changed by one character | `WinUICorpusTests` | killed (80 of 97) |
+| G2 a `View` property surfaced as a value | `MauiSnapshotTests` | killed |
+| G3 slot types read with their nullable annotation | `MauiGeneratorTests` | killed |
+| G4 WG5's two-way default not reported | `MauiGeneratorTests` | killed |
+| G5 WG10: a non-deferred `After` kept | `MauiGeneratorTests` | killed |
+| G6 `[WrapCollection]` ignored | `MauiSnapshotTests` | killed (compile) |
+| G7 the generator subscribes without `Hold` | `MauiSnapshotTests` | killed (compile) |
+| DM1–DM6 (devices) | the `Wrappers_` fixtures | all killed (spec 907 §5.5.4) |
 
 ## Gate evidence
 
-⟨gate⟩
+Code head `4254935f` (later commits docs only).
+
+| Gate | Result |
+|---|---|
+| Release `Reactor.Maui.slnx` (`restore -p:Configuration=Release`, `build --no-restore -c Release`; restored through nuget.org's v2 feed while `api.nuget.org` was unreachable from this Mac) | 0 warnings, 0 errors (at `e05cbba2`; Apple CI's macOS build at `4254935f`) |
+| `Reactor.slnx` Release, Unit Tests (WinUI generator tests), Selftests, Packaged, AOT, E2E (`ci.yml`) | green: `48773871539` |
+| Headless | Maui 2533/0, Engine 92/0, Wrappers 130/0 |
+| Android | 378/44/0; interop 21/2/0 |
+| iPhone | 374/48/0; interop 23/0/0 |
+| iPad | 386/36/0; interop 23/0/0 |
+| Mac Catalyst | 362/60/0; interop 23/1/0 |
+| Windows gate ×3 (`48773933717`, `48773959453`, `48773984186`) | 343/79/0 and interop 14/5/0 each, no crash or hang |
+| MAUI (Windows) PR run | green: `48773871744` |
+| Shipping gate, 14 legs incl. `REACTOR_SHIP_PUBLISH=1` | 0 failures, 0 IL warnings |
+| Apple CI (`48773871460`) | build and test (macOS) green; Mac 362/60/0 + interop 23/1/0; iOS ⟨apple⟩ |
+
+Flakes seen on the way, none in the wrapper code: iPhone `Interaction_DragDrop_Reactor [controls]` and iPad
+`Desktop_ToolTip_Readback [controls]` once each at `e05cbba2` under parallel load (clean at `4254935f`; isolated reruns
+⟨reruns⟩); Apple CI iOS `Dialogs_Prompt_ReportsTheTextTyped` and `CollectionView_RefsInItemComponents_FollowTheirCells
+[controls]` (known CI-simulator flakes, re-run); a local Mac run at `e05cbba2` hung on MAUI's `TemplatedCell2` (PR #33).
 
 ## Performance
 

@@ -2267,7 +2267,32 @@ No premise failed.
 
 #### 5.5.4 Devices, benchmarks, shipping gate
 
-⟨5.5.4⟩
+At the code head `4254935f` (`~/.cache/devruns/4f3/runs/final3`, `BENCH_EXCLUSIVE`):
+
+| Platform | Default suite | Interop leg (`ReactorInterop=true`, `Wrappers_` included) |
+|---|---|---|
+| Android (emulator-5560) | 378 / 44 skipped / 0 failed | 21 / 2 / 0 (`Wrappers_Map` and `XamlHost_Libraries_Map`: PENDING-MANUAL without a key) |
+| iPhone | 374 / 48 / 0 | 23 / 0 / 0 |
+| iPad | 386 / 36 / 0 | 23 / 0 / 0 |
+| Mac Catalyst | 362 / 60 / 0 | 23 / 1 / 0 |
+| Windows (`maui-windows.yml`, `gate=true`, ×3: `48773933717`, `48773959453`, `48773984186`) | 343 / 79 / 0 each | 14 / 5 / 0 each, no crash or hang (`Wrappers_Map` checks mount and insert, then skips, item 19) |
+
+- **The Wrappers_ fixtures on all five platforms**: Segmented, TextInputLayout, Shimmer and Expander on both registries,
+  Chart, Canvas, Map, Avatar. SkiaSharp, Syncfusion and the toolkit run on Windows too.
+- **Device mutants** (iPhone unless named, each killed by its fixture's oracle): DM1 a write-scope-only echo rule
+  (`Wrappers_Segmented`: the late echo reported), DM2 the deferred writes written at mount (Android: the segmented
+  control never loads), DM3 WG7a's child choosing its backend (`Wrappers_TextInputLayout [direct]`), DM4 an empty slot
+  written (`Wrappers_Avatar`), DM5 a direct view set as itself in an `IView` slot (`Wrappers_Expander [direct]`: the
+  header never displayed), DM6 handlers not held (`Wrappers_Expander [controls]`: the user's change lost after a
+  collection).
+- **Shipping gate** (`REACTOR_SHIP_PUBLISH=1` legs included, at `4254935f`): 14 legs, 0 failures, 0 IL warnings; the
+  apps' generated wrappers check mount, update, the user's change and the unmount on both registries, trimmed and
+  NativeAOT included.
+- **Benchmark.** The spec sets no generated-wrapper bound. The paired Android renderers gate against #31's head
+  (`777cea4e`) ⟨perf⟩.
+- **Mac Catalyst:** a first local full run (at `e05cbba2`) hung in `Inclusion_DelegateChain [direct]` on MAUI's
+  `TemplatedCell2` marshal failure (the known hang; mitigation in PR #33, not on this base); the run at `4254935f`
+  completed.
 
 #### 5.5.5 Known limitations and PENDING-MANUAL
 
