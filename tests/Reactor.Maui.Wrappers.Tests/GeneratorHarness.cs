@@ -3,6 +3,7 @@ using System.Runtime.Loader;
 using System.Text;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.UI.Reactor.Wrappers.Generator;
 
 namespace Microsoft.UI.Reactor.Maui.Wrappers.Tests;
@@ -57,6 +58,10 @@ internal static class GeneratorHarness
             sb.Append("=== ").Append(Path.GetFileName(t.FilePath)).Append('\n').Append(t.GetText().ToString().Replace("\r\n", "\n"));
         return sb.ToString();
     }
+
+    /// <summary>The diagnostics of the generator project's analyzers over <paramref name="compilation"/>.</summary>
+    public static System.Collections.Immutable.ImmutableArray<Diagnostic> Analyze(Compilation compilation, params Microsoft.CodeAnalysis.Diagnostics.DiagnosticAnalyzer[] analyzers) =>
+        compilation.WithAnalyzers([.. analyzers]).GetAnalyzerDiagnosticsAsync().GetAwaiter().GetResult();
 
     /// <summary>The errors and warnings of the generated code itself, compiled with its inputs.</summary>
     public static string[] GeneratedCodeProblems(Compilation output) => output.GetDiagnostics()

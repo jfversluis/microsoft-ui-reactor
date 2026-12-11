@@ -46,6 +46,14 @@ public class MauiGeneratorTests
                 public event CustomHandler? Custom;
                 public void Raise() { ValueChosen?.Invoke(this, new(1)); Pinged?.Invoke(this, System.EventArgs.Empty); CountChanged?.Invoke(this, 1); Custom?.Invoke(this, 1); }
             }
+            public class Meter : View
+            {
+                public static readonly BindableProperty LevelProperty = BindableProperty.Create(nameof(Level), typeof(int), typeof(Meter));
+                public int Level { get => (int)GetValue(LevelProperty); set => SetValue(LevelProperty, value); }
+                public event System.EventHandler<int>? LevelChosen;
+                public event System.EventHandler? LevelChanged;
+                public void Raise() { LevelChosen?.Invoke(this, 1); LevelChanged?.Invoke(this, System.EventArgs.Empty); }
+            }
             public class Marker : Element
             {
                 public static readonly BindableProperty LabelProperty = BindableProperty.Create(nameof(Label), typeof(string), typeof(Marker));
@@ -76,6 +84,7 @@ public class MauiGeneratorTests
     [InlineData("[GenerateReactorWrapper(typeof(Lib.Marker))] public partial record GaugeElement;")]
     [InlineData("[GenerateReactorObject(typeof(Lib.Gauge))] public partial record GaugeElement;")]
     [InlineData("[GenerateReactorObject(typeof(string))] public partial record GaugeElement;")]
+    [InlineData("[GenerateReactorWrapper(typeof(string))] public partial record GaugeElement;")]
     public void AnUnsupportedTarget_IsREACTORGEN001_NamingTheBases(string declaration)
     {
         var (result, source, _) = Generate(declaration);
@@ -143,26 +152,134 @@ public class MauiGeneratorTests
         Assert.DoesNotContain("REACTORGEN032", Ids(result));
     }
 
+    // Review M3: an annotation naming something that doesn't exist, or a property that can't be surfaced as asked, is an
+    // error naming the part that failed; a WinUI-only annotation is REACTORGEN032 (a warning). One diagnostic each.
     [Fact]
-    public void AnAnnotationNamingNothingUsable_IsREACTORGEN032()
+    public void AnAnnotationNamingSomethingThatDoesntFit_IsREACTORGEN033_NamingThePart()
     {
         var (result, _, _) = Generate("""
             [GenerateReactorWrapper(typeof(Lib.Gauge))]
             [WrapCollection("Count")]
             [WrapTemplate("Title")]
-            [WrapControlled("Value", Event = "NoSuchEvent")]
+            [WrapControlled("Value", ChangedEvent = "NoSuchEvent")]
+            [WrapControlled("NoSuchProperty")]
+            [WrapInitial("Nothing")]
+            [WrapAfterParent("Missing")]
             [WrapContent("Body")]
             public partial record GaugeElement;
             """);
-        Assert.Equal(4, result.Diagnostics.Count(d => d.Id == "REACTORGEN032"));
-        Assert.Contains(result.Diagnostics, d => d.GetMessage().Contains("WrapContent", StringComparison.Ordinal) && d.GetMessage().Contains("WinUI", StringComparison.Ordinal));
+        string Message(string part) => Assert.Single(result.Diagnostics, d => d.Id == "REACTORGEN033" && d.GetMessage().Contains(part, StringComparison.Ordinal)).GetMessage();
+        Assert.Contains("isn't a readable collection", Message("WrapCollection(\"Count\")"));
+        Assert.Contains("isn't a settable DataTemplate", Message("WrapTemplate(\"Title\")"));
+        Assert.Contains("has no public event 'NoSuchEvent'", Message("WrapControlled(\"Value\")"));
+        Assert.Contains("has no public property 'NoSuchProperty'", Message("WrapControlled(\"NoSuchProperty\")"));
+        Assert.Contains("has no public property 'Nothing'", Message("WrapInitial"));
+        Assert.Contains("has no public property 'Missing'", Message("WrapAfterParent"));
+        Assert.Equal(6, result.Diagnostics.Count(d => d.Id == "REACTORGEN033"));
+        Assert.All(result.Diagnostics.Where(d => d.Id == "REACTORGEN033"), d => Assert.Equal(DiagnosticSeverity.Error, d.Severity));
+        var winUIOnly = Assert.Single(result.Diagnostics, d => d.Id == "REACTORGEN032");
+        Assert.Contains("WrapContent", winUIOnly.GetMessage());
+    }
+
+    // [WrapOneWay] naming no settable property is REACTORGEN006's (the analyzer), not also REACTORGEN033's; one naming a
+    // property the record declares itself is the generator's.
+    [Fact]
+    public void AnUnknownWrapOneWay_IsLeftToTheAnalyzer_AndAnUnsurfacedOne_IsREACTORGEN033()
+    {
+        Assert.DoesNotContain("REACTORGEN033", Ids(Generate("[GenerateReactorWrapper(typeof(Lib.Gauge))][WrapOneWay(\"Nothing\")] public partial record GaugeElement;").Result));
+        var declared = Generate("[GenerateReactorWrapper(typeof(Lib.Gauge))][WrapOneWay(\"HostPage\")] public partial record GaugeElement { public string? HostPage { get; init; } }");
+        Assert.Contains("isn't surfaced", Assert.Single(declared.Result.Diagnostics, d => d.Id == "REACTORGEN033").GetMessage());
+    }
+
+    // Review L1: After names a surfaced member; anything else is REACTORGEN033, and no string reaches the output.
+    [Fact]
+    public void AfterNamingNoMember_IsREACTORGEN033_AndIsntEmitted()
+    {
+        var (result, source, problems) = Generate("[GenerateReactorWrapper(typeof(Lib.Gauge))][WrapAfterParent(\"Value\", After = \"x\\\") + \\\"\")] public partial record GaugeElement;");
+        NoProblems(problems);
+        Assert.Contains("isn't a surfaced member", Assert.Single(result.Diagnostics, d => d.Id == "REACTORGEN033").GetMessage());
+        Assert.Contains(".AfterParent(\"Value\")", source);
+        Assert.DoesNotContain("after:", source);
+    }
+
+    // Review M2, M4: the WinUI mode's arguments set on a MAUI target are REACTORGEN032.
+    [Fact]
+    public void WinUIOnlyArguments_OnAMauiTarget_AreREACTORGEN032()
+    {
+        var (result, _, _) = Generate("""
+            [GenerateReactorWrapper(typeof(Lib.Gauge), GenerateModifiers = false, RegisterAssembly = true)]
+            [WrapControlled("Value", ChangedEvent = "ValueChosen", Arg = "NewValue", Deferred = true)]
+            [WrapControlled("Count", Events = new[] { "CountChanged" })]
+            [WrapEvent("Pinged", Enables = "Count")]
+            public partial record GaugeElement;
+            """);
+        var messages = result.Diagnostics.Where(d => d.Id == "REACTORGEN032").Select(d => d.GetMessage()).ToList();
+        Assert.Equal(5, messages.Count);
+        Assert.Contains(messages, m => m.StartsWith("GenerateModifiers", StringComparison.Ordinal));
+        Assert.Contains(messages, m => m.StartsWith("RegisterAssembly", StringComparison.Ordinal));
+        Assert.Contains(messages, m => m.Contains("Deferred applies to WinUI", StringComparison.Ordinal));
+        Assert.Contains(messages, m => m.Contains("Events applies to WinUI", StringComparison.Ordinal));
+        Assert.Contains(messages, m => m.Contains("Enables applies to WinUI", StringComparison.Ordinal));
+    }
+
+    // Review M2: the MAUI mode's annotations on a WinUI target are REACTORGEN034, and the WinUI output is the same as
+    // without them (the positive control: the same input without them generates the source compared).
+    [Fact]
+    public void MauiOnlyAnnotations_OnAWinUITarget_AreREACTORGEN034_AndChangeNoOutput()
+    {
+        var input = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "WinUICorpus", Directory.GetFiles(Path.Combine(AppContext.BaseDirectory, "WinUICorpus"), "068-*.cs").Select(Path.GetFileName).Single()!));
+        var annotated = input.Replace(
+            "[Microsoft.UI.Reactor.Wrappers.WrapControlled(\"IsOn\", ChangedEvent = \"Toggled\")]",
+            "[Microsoft.UI.Reactor.Wrappers.WrapControlled(\"IsOn\", ChangedEvent = \"Toggled\", Arg = \"X\")][Microsoft.UI.Reactor.Wrappers.WrapCollection(\"A\")][Microsoft.UI.Reactor.Wrappers.WrapTemplate(\"B\")][Microsoft.UI.Reactor.Wrappers.WrapInitial(\"C\")][Microsoft.UI.Reactor.Wrappers.WrapAfterParent(\"D\")]")
+            .Replace("GenerateReactorWrapper(typeof(App.Toggle))", "GenerateReactorWrapper(typeof(App.Toggle), InheritanceCutoff = typeof(object))");
+        Assert.NotEqual(input, annotated);
+        var (plain, _) = GeneratorHarness.Run(GeneratorHarness.Compilation([input], GeneratorHarness.WinUI));
+        var (marked, _) = GeneratorHarness.Run(GeneratorHarness.Compilation([annotated], GeneratorHarness.WinUI));
+        Assert.Equal(6, marked.Diagnostics.Count(d => d.Id == "REACTORGEN034"));
+        Assert.DoesNotContain("REACTORGEN034", Ids(plain));
+        static string Files(GeneratorDriverRunResult r) => string.Join("\n", r.GeneratedTrees.Select(t => $"=== {Path.GetFileName(t.FilePath)}\n{t.GetText()}"));
+        Assert.NotEmpty(plain.GeneratedTrees);
+        Assert.Equal(Files(plain), Files(marked));
+    }
+
+    // Review M1: an explicit one-way or mount-only annotation wins over the {P}/{P}Changed pairing.
+    [Fact]
+    public void WrapOneWayAndWrapInitial_WinOverThePropertyChangedPair()
+    {
+        var oneWay = Generate("[GenerateReactorWrapper(typeof(Lib.Gauge))][WrapOneWay(\"Count\")] public partial record GaugeElement;");
+        NoProblems(oneWay.Problems);
+        Assert.Contains(".Property(global::Lib.Gauge.CountProperty, static e => e.Count)", oneWay.Source);
+        Assert.DoesNotContain("ControlledArmed<int>", oneWay.Source);
+        var initial = Generate("[GenerateReactorWrapper(typeof(Lib.Gauge))][WrapInitial(\"Count\")] public partial record GaugeElement;");
+        NoProblems(initial.Problems);
+        Assert.Contains(".Initial(static e => e.Count, static (c, v) => { if (v is { } x) c.Count = x; })", initial.Source);
+        Assert.DoesNotContain("ControlledArmed<int>", initial.Source);
+    }
+
+    // Review M5: a controlled P whose event is another one, beside an event named {P}Changed: one OnPChanged, no CS0102.
+    [Fact]
+    public void AnotherPropertyChangedEvent_BesideAControlledValue_IsntSurfaced()
+    {
+        var (result, source, problems) = Generate("[GenerateReactorWrapper(typeof(Lib.Meter))][WrapControlled(\"Level\", ChangedEvent = \"LevelChosen\")] public partial record MeterElement;", "MeterElement.Maui.g.cs");
+        NoProblems(problems);
+        Assert.Single(System.Text.RegularExpressions.Regex.Matches(source, @"OnLevelChanged \{ get; init; \}"));
+        Assert.Contains(result.Diagnostics, d => d.Id == "REACTORGEN032" && d.GetMessage().Contains("LevelChanged", StringComparison.Ordinal));
+    }
+
+    // Review M6: [WrapCollection(Move = false)] reaches the slot.
+    [Fact]
+    public void ACollectionWithoutMove_IsEmittedSo()
+    {
+        var (_, source, problems) = Generate("[GenerateReactorWrapper(typeof(Lib.Gauge))][WrapCollection(\"Items\", Move = false)] public partial record GaugeElement;");
+        NoProblems(problems);
+        Assert.Contains(".Collection<global::Lib.Item>(\"Items\", static e => e.Items, static c => c.Items, move: false)", source);
     }
 
     // WG5 and WG6: an annotated controlled value with its event's value, armed; else read back.
     [Fact]
     public void AControlledValue_IsArmed_WithTheEventsValue_OrTheControlsReadBack()
     {
-        var (_, source, problems) = Generate("[GenerateReactorWrapper(typeof(Lib.Gauge))][WrapControlled(\"Value\", Event = \"ValueChosen\", Value = \"NewValue\")] public partial record GaugeElement;");
+        var (_, source, problems) = Generate("[GenerateReactorWrapper(typeof(Lib.Gauge))][WrapControlled(\"Value\", ChangedEvent = \"ValueChosen\", Arg = \"NewValue\")] public partial record GaugeElement;");
         NoProblems(problems);
         Assert.Contains(".ControlledArmed<int?>(", source);
         // WG8: held for the control's lifetime (a weak event would drop the lambda).
@@ -172,16 +289,18 @@ public class MauiGeneratorTests
         // The controlled value's event reports through On{P}Changed, not a second callback.
         Assert.DoesNotContain("OnValueChosen", source);
 
-        var readBack = Generate("[GenerateReactorWrapper(typeof(Lib.Gauge))][WrapControlled(\"Value\", Event = \"Pinged\")] public partial record GaugeElement;").Source;
+        var readBack = Generate("[GenerateReactorWrapper(typeof(Lib.Gauge))][WrapControlled(\"Value\", ChangedEvent = \"Pinged\")] public partial record GaugeElement;").Source;
         Assert.Contains("__c.Pinged += global::Microsoft.UI.Reactor.Maui.Handlers.HeldHandlers.Hold(__c, new global::System.EventHandler((_, _) => __report(__c.Value)))", readBack);
     }
 
     [Fact]
-    public void AControlledValue_WhoseEventValueDoesntConvert_IsREACTORGEN032()
+    public void AControlledValue_WhoseArgIsMissingOrDoesntConvert_IsREACTORGEN033()
     {
-        var (result, source, _) = Generate("[GenerateReactorWrapper(typeof(Lib.Gauge))][WrapControlled(\"Value\", Event = \"ValueChosen\", Value = \"Note\")] public partial record GaugeElement;");
-        Assert.Contains("REACTORGEN032", Ids(result));
+        var (result, source, _) = Generate("[GenerateReactorWrapper(typeof(Lib.Gauge))][WrapControlled(\"Value\", ChangedEvent = \"ValueChosen\", Arg = \"Note\")] public partial record GaugeElement;");
+        Assert.Contains("doesn't convert to 'Value'", Assert.Single(result.Diagnostics, d => d.Id == "REACTORGEN033").GetMessage());
         Assert.DoesNotContain("ControlledArmed<int?>", source);
+        var missing = Generate("[GenerateReactorWrapper(typeof(Lib.Gauge))][WrapControlled(\"Value\", ChangedEvent = \"ValueChosen\", Arg = \"Nope\")] public partial record GaugeElement;");
+        Assert.Contains("'ValueArgs' has no public property 'Nope'", Assert.Single(missing.Result.Diagnostics, d => d.Id == "REACTORGEN033").GetMessage());
     }
 
     // WinUI's {P}/{P}Changed pairing stays as the fallback.
@@ -203,7 +322,7 @@ public class MauiGeneratorTests
         Assert.Equal(DiagnosticSeverity.Info, d.Severity);
         Assert.Contains("Gauge.Title", d.GetMessage());
         Assert.Contains(".Property(global::Lib.Gauge.TitleProperty, static e => e.Title)", source);
-        var annotated = Generate("[GenerateReactorWrapper(typeof(Lib.Gauge))][WrapControlled(\"Title\", Event = \"Pinged\")] public partial record GaugeElement;");
+        var annotated = Generate("[GenerateReactorWrapper(typeof(Lib.Gauge))][WrapControlled(\"Title\", ChangedEvent = \"Pinged\")] public partial record GaugeElement;");
         Assert.DoesNotContain("REACTORGEN030", Ids(annotated.Result));
     }
 

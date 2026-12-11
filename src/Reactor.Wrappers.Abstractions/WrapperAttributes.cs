@@ -102,11 +102,17 @@ namespace Microsoft.UI.Reactor.Wrappers
 
         /// <summary>The collection property.</summary>
         public string Property { get; }
+
+        /// <summary>Whether a reorder uses <c>ObservableCollection.Move</c> (default). Set <see langword="false"/> for a
+        /// collection whose owner mishandles a move (MAUI's <c>Map.Pins</c> clears a moved pin's <c>Parent</c>): a
+        /// reorder is then <c>RemoveAt</c> and <c>Insert</c>.</summary>
+        public bool Move { get; set; } = true;
     }
 
     /// <summary>.NET MAUI targets (spec 907 WG7d): surfaces the <c>DataTemplate</c> member <c>property</c> as a
-    /// Reactor render function of the item (<c>Func&lt;object, Element&gt;</c>), through spec 904's item-template
-    /// machinery. Template members are excluded otherwise.</summary>
+    /// Reactor render function of the item (<c>Func&lt;object, Element&gt;</c>). Each templated view is a child tree
+    /// of the element (contexts, services and error boundaries above it apply) and unmounts with it. Template members
+    /// are excluded otherwise.</summary>
     [global::System.AttributeUsage(global::System.AttributeTargets.Class | global::System.AttributeTargets.Struct, AllowMultiple = true)]
     public sealed class WrapTemplateAttribute : global::System.Attribute
     {
@@ -225,7 +231,7 @@ namespace Microsoft.UI.Reactor.Wrappers
         /// <summary>The control property to treat as controlled (two-way).</summary>
         public string Property { get; }
 
-        /// <summary>The single change event to bind to. Defaults to <c>{Property}Changed</c> when null. Ignored when <see cref="Events"/> is set.</summary>
+        /// <summary>The single change event to bind to. Defaults to <c>{Property}Changed</c> when null. Ignored when <see cref="Events"/> is set. On .NET MAUI targets, the event that reports the user's change (spec 907 WG5).</summary>
         public string? ChangedEvent { get; set; }
 
         /// <summary>Multiple change events that jointly signal the two-way value (e.g. <c>Checked</c> + <c>Unchecked</c>). When set, the value is read back from the control property after any of them fire. Takes precedence over <see cref="ChangedEvent"/>.</summary>
@@ -241,13 +247,10 @@ namespace Microsoft.UI.Reactor.Wrappers
         /// declared events without requiring this flag.</summary>
         public bool Deferred { get; set; }
 
-        /// <summary>.NET MAUI targets (spec 907 WG5): the event that reports the user's change of the value. WinUI
-        /// targets use <see cref="ChangedEvent"/>.</summary>
-        public string? Event { get; set; }
-
-        /// <summary>.NET MAUI targets (spec 907 WG5): the property of <see cref="Event"/>'s arguments that holds the
-        /// new value (<c>NewIndex</c>); when unset, the control's property is read back.</summary>
-        public string? Value { get; set; }
+        /// <summary>.NET MAUI targets (spec 907 WG5): the property of <see cref="ChangedEvent"/>'s arguments that holds
+        /// the new value (<c>NewIndex</c>), as <see cref="WrapEventAttribute.Arg"/> names one; when unset, the control's
+        /// property is read back. WinUI targets report it (REACTORGEN034).</summary>
+        public string? Arg { get; set; }
     }
 
     /// <summary>Surfaces the control property <c>controlProperty</c> under the friendly

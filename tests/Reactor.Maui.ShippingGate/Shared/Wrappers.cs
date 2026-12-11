@@ -40,7 +40,7 @@ public class ShipMark : Microsoft.Maui.Controls.Element
 }
 
 [GenerateReactorWrapper(typeof(ShipGauge))]
-[WrapControlled("Level", Event = "LevelChosen")]
+[WrapControlled("Level", ChangedEvent = "LevelChosen")]
 [WrapCollection("Marks")]
 public partial record ShipGaugeElement;
 

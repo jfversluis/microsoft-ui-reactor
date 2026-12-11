@@ -24,7 +24,7 @@ namespace Reactor.Maui.DeviceTests.Wrappers;
 
 /// <summary>WG5, WG6, WG11: the selection is controlled; the items and the selection wait for the first parent (X2, X2b).</summary>
 [GenerateReactorWrapper(typeof(SfSegmentedControl))]
-[WrapControlled(nameof(SegmentedType.SelectedIndex), Event = nameof(SegmentedType.SelectionChanged), Value = nameof(Syncfusion.Maui.Toolkit.SegmentedControl.SelectionChangedEventArgs.NewIndex))]
+[WrapControlled(nameof(SegmentedType.SelectedIndex), ChangedEvent = nameof(SegmentedType.SelectionChanged), Arg = nameof(Syncfusion.Maui.Toolkit.SegmentedControl.SelectionChangedEventArgs.NewIndex))]
 [WrapAfterParent(nameof(SegmentedType.ItemsSource))]
 [WrapAfterParent(nameof(SegmentedType.SelectedIndex), After = nameof(SegmentedType.ItemsSource))]
 public partial record SegmentedElement;
@@ -52,7 +52,7 @@ public partial record CanvasElement;
 
 /// <summary>WG7c over a getter-only collection: the map's pins.</summary>
 [GenerateReactorWrapper(typeof(Map))]
-[WrapCollection(nameof(MapControl.Pins))]
+[WrapCollection(nameof(MapControl.Pins), Move = false)]
 public partial record MapViewElement;
 
 /// <summary>A non-visual target: a child of <see cref="MapViewElement.Pins"/>.</summary>
@@ -61,7 +61,7 @@ public partial record PinElement;
 
 /// <summary>WG7b: Header and Content are IView slots; IsExpanded is controlled through ExpandedChanged.</summary>
 [GenerateReactorWrapper(typeof(Expander))]
-[WrapControlled(nameof(ExpanderType.IsExpanded), Event = nameof(ExpanderType.ExpandedChanged), Value = nameof(ExpandedChangedEventArgs.IsExpanded))]
+[WrapControlled(nameof(ExpanderType.IsExpanded), ChangedEvent = nameof(ExpanderType.ExpandedChanged), Arg = nameof(ExpandedChangedEventArgs.IsExpanded))]
 public partial record ExpanderElement;
 
 [GenerateReactorWrapper(typeof(AvatarView))]

@@ -128,7 +128,22 @@ public sealed partial class WrapperGenerator : IIncrementalGenerator
         InitializeSourceMap(context, models);
     }
 
-    private static WrapperModel? BuildModel(GeneratorAttributeSyntaxContext ctx, CancellationToken _, bool descriptorOnly)
+    private static WrapperModel? BuildModel(GeneratorAttributeSyntaxContext ctx, CancellationToken ct, bool descriptorOnly)
+    {
+        var model = BuildModelCore(ctx, ct, descriptorOnly);
+        // Review M2: .NET MAUI-only annotations on a WinUI target are reported; the WinUI output is unchanged.
+        if (model is null || ctx.TargetSymbol is not INamedTypeSymbol element) return model;
+        var attr = ctx.Attributes.FirstOrDefault();
+        if (attr?.ConstructorArguments.FirstOrDefault().Value is not INamedTypeSymbol control) return model;
+        var compilation = ctx.SemanticModel.Compilation;
+        if (IsMauiTarget(control) || (IsMauiCompilation(compilation) && !IsValidTarget(control, compilation))) return model;
+        var mauiOnly = MauiOnlyAnnotations(element, attr, control);
+        if (mauiOnly.IsEmpty) return model;
+        var existing = model.PairingDiagnostics.IsDefault ? ImmutableArray<Diagnostic>.Empty : model.PairingDiagnostics;
+        return model with { PairingDiagnostics = existing.AddRange(mauiOnly) };
+    }
+
+    private static WrapperModel? BuildModelCore(GeneratorAttributeSyntaxContext ctx, CancellationToken _, bool descriptorOnly)
     {
         if (ctx.TargetSymbol is not INamedTypeSymbol element) return null;
         var attr = ctx.Attributes.FirstOrDefault();
@@ -215,7 +230,7 @@ public sealed partial class WrapperGenerator : IIncrementalGenerator
                 control.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat)));
         }
 
-        var autoDiscover = true;
+        var (autoDiscover, include, exclude) = CommonOptions(attr);
         // Descriptor-only records default to built-in WinUI controls, whose metadata the
         // framework already loads; a third-party descriptor opts in with RegisterAssembly = true.
         var registerAssembly = !descriptorOnly;
@@ -223,18 +238,13 @@ public sealed partial class WrapperGenerator : IIncrementalGenerator
         var clearValueOnUnset = false;
         var generateModifiers = !descriptorOnly && WrapperModifiers.Enabled(attr);
         var objectMode = ObjectModeAuto;
-        ImmutableHashSet<string> include = ImmutableHashSet<string>.Empty;
-        ImmutableHashSet<string> exclude = ImmutableHashSet<string>.Empty;
         foreach (var na in attr.NamedArguments)
         {
             switch (na.Key)
             {
-                case "AutoDiscover" when na.Value.Value is bool b: autoDiscover = b; break;
                 case "RegisterAssembly" when na.Value.Value is bool ra: registerAssembly = ra; registerAssemblyExplicit = true; break;
                 case "ClearValueOnUnset" when na.Value.Value is bool cv: clearValueOnUnset = cv; break;
                 case "ObjectProperties" when na.Value.Value is int om: objectMode = om; break;
-                case "Include": include = ToStringSet(na.Value); break;
-                case "Exclude": exclude = ToStringSet(na.Value); break;
             }
         }
 
@@ -253,15 +263,8 @@ public sealed partial class WrapperGenerator : IIncrementalGenerator
             {
                 if (!SymbolEqualityComparer.Default.Equals(a.AttributeClass, wcSymbol)) continue;
                 if (a.ConstructorArguments.Length < 1 || a.ConstructorArguments[0].Value is not string prop) continue;
-                string? changedEvent = null;
-                string[]? eventList = null;
-                foreach (var na in a.NamedArguments)
-                {
-                    if (na.Key == "ChangedEvent" && na.Value.Value is string ce) changedEvent = ce;
-                    else if (na.Key == "Events" && !na.Value.Values.IsDefaultOrEmpty)
-                        eventList = na.Value.Values.Select(v => v.Value as string).Where(s => s is not null).Select(s => s!).ToArray();
-                    else if (na.Key == "Deferred" && na.Value.Value is bool df && df) deferredControlled.Add(prop);
-                }
+                var (changedEvent, eventList, deferred, _, _) = ParseControlled(a);
+                if (deferred) deferredControlled.Add(prop);
                 // Events[] takes precedence; else single ChangedEvent; else convention (null).
                 overrides[prop] = eventList is { Length: > 0 } ? eventList
                     : changedEvent is not null ? new[] { changedEvent }
@@ -779,6 +782,43 @@ public sealed partial class WrapperGenerator : IIncrementalGenerator
         for (INamedTypeSymbol? t = type; t is not null; t = t.ContainingType)
             if (t.DeclaredAccessibility != Accessibility.Public) return false;
         return true;
+    }
+
+    /// <summary>The options every wrapper attribute shares, in both modes (review M9).</summary>
+    private static (bool AutoDiscover, ImmutableHashSet<string> Include, ImmutableHashSet<string> Exclude) CommonOptions(AttributeData attr)
+    {
+        var (autoDiscover, include, exclude) = (true, ImmutableHashSet<string>.Empty, ImmutableHashSet<string>.Empty);
+        foreach (var na in attr.NamedArguments)
+        {
+            switch (na.Key)
+            {
+                case "AutoDiscover" when na.Value.Value is bool b: autoDiscover = b; break;
+                case "Include": include = ToStringSet(na.Value); break;
+                case "Exclude": exclude = ToStringSet(na.Value); break;
+            }
+        }
+        return (autoDiscover, include, exclude);
+    }
+
+    /// <summary>A <c>[WrapControlled]</c>'s named arguments, in both modes (review M9).</summary>
+    private static (string? ChangedEvent, string[]? Events, bool Deferred, bool DeferredSet, string? Arg) ParseControlled(AttributeData a)
+    {
+        string? changedEvent = null, arg = null;
+        string[]? events = null;
+        bool deferred = false, deferredSet = false;
+        foreach (var na in a.NamedArguments)
+        {
+            if (na.Key == "ChangedEvent" && na.Value.Value is string ce) changedEvent = ce;
+            else if (na.Key == "Events" && !na.Value.Values.IsDefaultOrEmpty)
+                events = na.Value.Values.Select(v => v.Value as string).Where(s => s is not null).Select(s => s!).ToArray();
+            else if (na.Key == "Deferred" && na.Value.Value is bool df)
+            {
+                deferredSet = true;
+                deferred = df;
+            }
+            else if (na.Key == "Arg" && na.Value.Value is string ar) arg = ar;
+        }
+        return (changedEvent, events, deferred, deferredSet, arg);
     }
 
     private static ImmutableHashSet<string> ToStringSet(TypedConstant tc)

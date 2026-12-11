@@ -800,21 +800,34 @@ control's type, and the build adds its properties, `On{Event}` callbacks, a fact
 handler that registers itself on both registries the first time the element type is used.
 
 ```csharp
+using Microsoft.Maui.Devices.Sensors;
 using Microsoft.UI.Reactor.Wrappers;
+using Syncfusion.Maui.Toolkit.Charts;
+using ChartType = Syncfusion.Maui.Toolkit.Charts.SfCircularChart;
+using MapControl = Microsoft.Maui.Controls.Maps.Map;
+using PinType = Microsoft.Maui.Controls.Maps.Pin;
 using SegmentedType = Syncfusion.Maui.Toolkit.SegmentedControl.SfSegmentedControl;
 
 [GenerateReactorWrapper(typeof(SegmentedType))]
-[WrapControlled(nameof(SegmentedType.SelectedIndex), Event = nameof(SegmentedType.SelectionChanged), Value = "NewIndex")]
+[WrapControlled(nameof(SegmentedType.SelectedIndex), ChangedEvent = nameof(SegmentedType.SelectionChanged), Arg = "NewIndex")]
 [WrapAfterParent(nameof(SegmentedType.ItemsSource))]
 [WrapAfterParent(nameof(SegmentedType.SelectedIndex), After = nameof(SegmentedType.ItemsSource))]
 public partial record SegmentedElement;
 
-[GenerateReactorWrapper(typeof(SfCircularChart))]
-[WrapCollection(nameof(SfCircularChart.Series))]
+[GenerateReactorWrapper(typeof(ChartType))]
+[WrapCollection(nameof(ChartType.Series))]
 public partial record CircularChartElement;
 
 [GenerateReactorObject(typeof(DoughnutSeries))]
 public partial record DoughnutSeriesElement;
+
+// MAUI's Map clears a moved pin's Parent on ObservableCollection.Move: reorder its pins by RemoveAt + Insert.
+[GenerateReactorWrapper(typeof(MapControl))]
+[WrapCollection(nameof(MapControl.Pins), Move = false)]
+public partial record MapViewElement;
+
+[GenerateReactorObject(typeof(PinType))]
+public partial record PinElement;
 
 // In a component:
 SegmentedElement.SfSegmentedControl(itemsSource: segments, selectedIndex: index, onSelectedIndexChanged: i => setIndex(i ?? 0))
@@ -822,6 +835,10 @@ SegmentedElement.SfSegmentedControl(itemsSource: segments, selectedIndex: index,
 CircularChartElement.SfCircularChart(series: [
     DoughnutSeriesElement.DoughnutSeries(itemsSource: data, xBindingPath: "Name", yBindingPath: "Value") with { Key = "sales" },
 ]).Height(200)
+
+MapViewElement.Map(pins: [
+    PinElement.Pin(label: "Amsterdam", location: new Location(52.37, 4.89)).Ref(amsterdam) with { Key = "ams" },
+]).Height(240)
 ```
 
 - **What is surfaced.** Every bindable property declared below MAUI's `View`, `Layout`, `ContentView` and `TemplatedView`
@@ -842,7 +859,7 @@ CircularChartElement.SfCircularChart(series: [
   wraps a `BindableObject` that isn't a view (a series, a pin) as an `ObjectElement`, which can only be a child of such a
   collection.
 - **Controlled values.** Third-party controls don't follow WinUI's `{P}`/`{P}Changed` naming, so a value the user changes
-  is annotated: `[WrapControlled("SelectedIndex", Event = "SelectionChanged", Value = "NewIndex")]`. Reactor's own
+  is annotated: `[WrapControlled("SelectedIndex", ChangedEvent = "SelectionChanged", Arg = "NewIndex")]`. Reactor's own
   writes are never reported, whether the control raises the event inside the write (Android) or after it (iOS); the
   user's changes are, each time (choosing a value Reactor wrote before included). A `null` value leaves the selection to
   the control.
@@ -850,8 +867,10 @@ CircularChartElement.SfCircularChart(series: [
   parent (Syncfusion's segmented control throws on Android otherwise), and `After` orders the deferred writes.
 - **Templates** (`DataTemplate` members) are left out unless `[WrapTemplate("ItemTemplate")]` asks for them; the element
   then takes a render function of the item. Pass a cached (static) function: a new one replaces the template.
-- An attribute on the record names things in the record's scope, where the factory is named after the control: in
-  `nameof(...)`, name the control through an alias (`using SegmentedType = …;`) or a fully qualified name.
+- An attribute on the record names things in the record's scope, where the factory is named after the control and each
+  surfaced property is a member: in `nameof(...)`, name the control through an alias (`using SegmentedType = …;`) or a
+  fully qualified name, and pick an alias no surfaced property shares (`Map` has a `MapType` property, hence
+  `MapControl`).
 - The generated code uses no reflection, so wrappers work in trimmed and NativeAOT apps. A view without an intrinsic
   size (`SKCanvasView`, `Map`) needs a size, as with `XamlHost`. Maps on Android needs a Google Maps API key: without
   one the app crashes in the Maps SDK.

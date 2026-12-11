@@ -46,9 +46,13 @@ public class MauiSnapshotTests
             .Where(f => f.EndsWith(".Maui.g.cs", StringComparison.Ordinal)).Select(f => f[..^".Maui.g.cs".Length]).Order(StringComparer.Ordinal));
         var problems = GeneratorHarness.GeneratedCodeProblems(output);
         Assert.True(problems.Length == 0, string.Join("\n", problems));
-        // The compile oracle can fail: a broken input is reported (the positive control).
-        var broken = GeneratorHarness.Run(output.AddSyntaxTrees(Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree.ParseText(
-            "namespace X; partial record SegmentedElement { }", GeneratorHarness.Parse, path: "Broken.g.cs", cancellationToken: TestContext.Current.CancellationToken))).Output;
-        Assert.NotEmpty(broken.GetDiagnostics(TestContext.Current.CancellationToken).Where(d => d.Severity == DiagnosticSeverity.Error));
+        // Review M19, the positive controls of the filter itself: an error in a generated (.g.cs) tree is reported, and the
+        // same error in an input tree is not (it is the input's, which the test doesn't own).
+        Microsoft.CodeAnalysis.SyntaxTree Broken(string path) => Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree.ParseText(
+            "internal static class BrokenOne { static int X = \"not an int\"; }", GeneratorHarness.Parse, path: path, cancellationToken: TestContext.Current.CancellationToken);
+        Assert.Contains(GeneratorHarness.GeneratedCodeProblems(output.AddSyntaxTrees(Broken("Broken.g.cs"))), p => p.Contains("CS0029", StringComparison.Ordinal));
+        var brokenInput = output.AddSyntaxTrees(Broken("BrokenInput.cs"));
+        Assert.Contains(brokenInput.GetDiagnostics(TestContext.Current.CancellationToken), d => d.Id == "CS0029");
+        Assert.Empty(GeneratorHarness.GeneratedCodeProblems(brokenInput));
     }
 }

@@ -34,7 +34,7 @@ public sealed partial class WrapperGenerator
     private static readonly DiagnosticDescriptor MauiTwoWayDefault = new(
         id: "REACTORGEN030",
         title: "Two-way bindable property without [WrapControlled]",
-        messageFormat: "'{0}.{1}' binds two-way by default; it is surfaced as a one-way value. Add [WrapControlled(\"{1}\", Event = …)] to report the user's changes.",
+        messageFormat: "'{0}.{1}' binds two-way by default; it is surfaced as a one-way value. Add [WrapControlled(\"{1}\", ChangedEvent = …)] to report the user's changes.",
         category: "Reactor.Wrappers",
         defaultSeverity: DiagnosticSeverity.Info,
         isEnabledByDefault: true);
@@ -55,17 +55,29 @@ public sealed partial class WrapperGenerator
         defaultSeverity: DiagnosticSeverity.Warning,
         isEnabledByDefault: true);
 
+    private static readonly DiagnosticDescriptor MauiUnknownName = new(
+        id: "REACTORGEN033",
+        title: "MAUI wrapper annotation names something that doesn't exist",
+        messageFormat: "{0}",
+        category: "Reactor.Wrappers",
+        defaultSeverity: DiagnosticSeverity.Error,
+        isEnabledByDefault: true);
+
+    private static readonly DiagnosticDescriptor MauiOnlyOnWinUI = new(
+        id: "REACTORGEN034",
+        title: ".NET MAUI wrapper annotation on a WinUI target",
+        messageFormat: "{0} applies to .NET MAUI targets; '{1}' is a WinUI target, so it has no effect (spec 907 §5)",
+        category: "Reactor.Wrappers",
+        defaultSeverity: DiagnosticSeverity.Warning,
+        isEnabledByDefault: true);
+
     private static readonly SymbolDisplayFormat MauiFqn = SymbolDisplayFormat.FullyQualifiedFormat;
 
     /// <summary>Whether <paramref name="type"/> derives from MAUI's <c>BindableObject</c> (the mode is chosen per target).</summary>
     internal static bool IsMauiTarget(ITypeSymbol type) => DerivesFromName(type, MauiBindableObject);
 
-    private static bool DerivesFromName(ITypeSymbol type, string fqn)
-    {
-        for (var t = type; t is not null; t = t.BaseType)
-            if (NameOf(t) == fqn) return true;
-        return false;
-    }
+    // The WinUI mode's name-based test (DerivesFrom), given a name without its global:: prefix.
+    private static bool DerivesFromName(ITypeSymbol type, string fqn) => DerivesFrom(type, "global::" + fqn);
 
     // A type's name without its nullable annotation (a `View?` property is a View slot).
     private static string NameOf(ITypeSymbol type) => type.WithNullableAnnotation(NullableAnnotation.None).ToDisplayString();
@@ -99,18 +111,19 @@ public sealed partial class WrapperGenerator
         void Ignored(AttributeData a, string message) => diagnostics.Add(Diagnostic.Create(MauiAnnotationIgnored, AttrLocation(a), message));
 
         // ── Options and annotations (the WinUI mode's vocabulary, spec 058) ─────────────────────────
-        var autoDiscover = true;
+        var (autoDiscover, include, exclude) = CommonOptions(attr);
         INamedTypeSymbol? cutoff = null;
-        var include = ImmutableHashSet<string>.Empty;
-        var exclude = ImmutableHashSet<string>.Empty;
         foreach (var na in attr.NamedArguments)
         {
             switch (na.Key)
             {
-                case "AutoDiscover" when na.Value.Value is bool b: autoDiscover = b; break;
-                case "Include": include = ToStringSet(na.Value); break;
-                case "Exclude": exclude = ToStringSet(na.Value); break;
                 case "InheritanceCutoff" when na.Value.Value is INamedTypeSymbol c: cutoff = c; break;
+                // Review M4: the WinUI mode's options, explicitly set on a MAUI target, do nothing.
+                case "GenerateModifiers":
+                case "ObjectProperties":
+                case "RegisterAssembly":
+                    Ignored(attr, $"{na.Key} applies to WinUI targets; '{targetName}' is a .NET MAUI target (spec 907 §5)");
+                    break;
             }
         }
 
@@ -121,6 +134,7 @@ public sealed partial class WrapperGenerator
         var templates = new Dictionary<string, AttributeData>();
         var afterParent = new Dictionary<string, (string? After, AttributeData Attr)>();
         var eventArgs = new Dictionary<string, string[]?>();
+        var noMove = new HashSet<string>(System.StringComparer.Ordinal);
         foreach (var a in element.GetAttributes())
         {
             var name = a.AttributeClass?.ToDisplayString();
@@ -129,17 +143,19 @@ public sealed partial class WrapperGenerator
             switch (name.Substring("Microsoft.UI.Reactor.Wrappers.".Length))
             {
                 case "WrapControlledAttribute" when first is not null:
-                    string? ev = null, value = null;
-                    foreach (var na in a.NamedArguments)
-                    {
-                        if ((na.Key == "Event" || na.Key == "ChangedEvent") && na.Value.Value is string e) ev = e;
-                        else if (na.Key == "Value" && na.Value.Value is string v) value = v;
-                    }
-                    controlled[first] = (ev, value, a);
+                {
+                    var parsed = ParseControlled(a);
+                    if (parsed.Events is not null || parsed.DeferredSet)
+                        Ignored(a, $"[WrapControlled(\"{first}\")]: {(parsed.Events is not null ? "Events" : "Deferred")} applies to WinUI targets; '{targetName}' is a .NET MAUI target: name one ChangedEvent (spec 907 WG5)");
+                    controlled[first] = (parsed.ChangedEvent, parsed.Arg, a);
                     break;
+                }
                 case "WrapOneWayAttribute" when first is not null: oneWay[first] = a; break;
                 case "WrapInitialAttribute" when first is not null: initial[first] = a; break;
-                case "WrapCollectionAttribute" when first is not null: collections[first] = a; break;
+                case "WrapCollectionAttribute" when first is not null:
+                    collections[first] = a;
+                    if (a.NamedArguments.Any(na => na.Key == "Move" && na.Value.Value is false)) noMove.Add(first);
+                    break;
                 case "WrapTemplateAttribute" when first is not null: templates[first] = a; break;
                 case "WrapAfterParentAttribute" when first is not null:
                     string? after = null;
@@ -157,6 +173,8 @@ public sealed partial class WrapperGenerator
                             multi = na.Value.Values.Select(x => x.Value as string).Where(x => x is not null).Select(x => x!).ToArray();
                     }
                     eventArgs[first] = multi ?? (single is null ? null : new[] { single });
+                    if (a.NamedArguments.Any(na => na.Key == "Enables"))
+                        Ignored(a, $"[WrapEvent(\"{first}\")]: Enables applies to WinUI targets; '{targetName}' is a .NET MAUI target (spec 907 §5)");
                     break;
                 case "WrapContentAttribute":
                 case "WrapElementSlotAttribute":
@@ -201,6 +219,7 @@ public sealed partial class WrapperGenerator
 
         var members = new List<MauiMember>();
         var events = new List<MauiEvent>();
+        var controlErrors = new Dictionary<string, string>(System.StringComparer.Ordinal);
         var seen = new HashSet<string>(System.StringComparer.Ordinal);
         var seenEvents = new HashSet<string>(System.StringComparer.Ordinal);
 
@@ -212,7 +231,7 @@ public sealed partial class WrapperGenerator
                 if (!seen.Add(p.Name)) continue; // the nearest declaration wins (a `new` re-declaration)
                 if (!Wanted(p.Name)) continue;
                 if (reserved.Contains(p.Name)) continue;
-                var member = ClassifyMauiMember(p, target, compilation, collections, templates, oneWay, initial, controlled, Ignored, diagnostics);
+                var member = ClassifyMauiMember(p, target, compilation, collections, templates, oneWay, initial, controlled, controlErrors);
                 if (member is not null) members.Add(member);
             }
             foreach (var e in type.GetMembers().OfType<IEventSymbol>())
@@ -228,20 +247,43 @@ public sealed partial class WrapperGenerator
         // and the name doesn't collide.
         events.RemoveAll(e => members.Any(m => m.Kind == MauiKind.Controlled && m.EventName == e.Name)
             && (!eventArgs.ContainsKey(e.Name) || members.Any(m => m.Kind == MauiKind.Controlled && m.Name + "Changed" == e.Name)));
+        // Review M5: another event named {P}Changed for a controlled P (its event is ChangedEvent) would take the controlled
+        // value's callback name.
+        foreach (var e in events.Where(e => members.Any(m => m.Kind == MauiKind.Controlled && m.Name + "Changed" == e.Name)).ToList())
+        {
+            events.Remove(e);
+            diagnostics.Add(Diagnostic.Create(MauiAnnotationIgnored, controlled.TryGetValue(e.Name.Substring(0, e.Name.Length - "Changed".Length), out var c) ? AttrLocation(c.Attr) : location,
+                $"'{targetName}.{e.Name}' isn't surfaced: its callback On{e.Name} is the controlled value's; use [WrapEvent] on another name or Exclude it"));
+        }
 
-        // Annotations naming nothing that was surfaced.
+        // Review M3: an annotation naming something that doesn't exist is an error naming the part that failed; one that
+        // names a property the mode can't surface as asked is too.
+        void Unknown(AttributeData a, string message) => diagnostics.Add(Diagnostic.Create(MauiUnknownName, AttrLocation(a), message));
+        string NotSurfaced(string kind, string name) => FindProperty(target, name) is null
+            ? $"{kind}: '{targetName}' has no public property '{name}'"
+            : $"{kind}: '{targetName}.{name}' isn't surfaced (declared at or above the InheritanceCutoff, excluded, or the record declares it)";
         foreach (var kv in controlled)
             if (!members.Any(m => m.Name == kv.Key && m.Kind == MauiKind.Controlled))
-                Ignored(kv.Value.Attr, $"[WrapControlled(\"{kv.Key}\")] names no settable, readable property of '{targetName}' below its cutoff, or its event and value don't fit");
+                Unknown(kv.Value.Attr, controlErrors.TryGetValue(kv.Key, out var why) ? $"[WrapControlled(\"{kv.Key}\")]: {why}" : NotSurfaced($"[WrapControlled(\"{kv.Key}\")]", kv.Key));
         foreach (var kv in collections)
             if (!members.Any(m => m.Name == kv.Key && m.Kind == MauiKind.Collection))
-                Ignored(kv.Value, $"[WrapCollection(\"{kv.Key}\")] names no collection property (IList<T> of a class) of '{targetName}'");
+                Unknown(kv.Value, FindProperty(target, kv.Key) is { } found && members.All(m => m.Name != kv.Key) && Wanted(kv.Key)
+                    ? $"[WrapCollection(\"{kv.Key}\")]: '{targetName}.{kv.Key}' isn't a readable collection (IList<T> of a class)"
+                    : NotSurfaced($"[WrapCollection(\"{kv.Key}\")]", kv.Key));
         foreach (var kv in templates)
             if (!members.Any(m => m.Name == kv.Key && m.Kind == MauiKind.Template))
-                Ignored(kv.Value, $"[WrapTemplate(\"{kv.Key}\")] names no settable DataTemplate property of '{targetName}'");
-        foreach (var kv in oneWay.Concat(initial))
+                Unknown(kv.Value, FindProperty(target, kv.Key) is not null && Wanted(kv.Key)
+                    ? $"[WrapTemplate(\"{kv.Key}\")]: '{targetName}.{kv.Key}' isn't a settable DataTemplate"
+                    : NotSurfaced($"[WrapTemplate(\"{kv.Key}\")]", kv.Key));
+        foreach (var kv in initial)
             if (!members.Any(m => m.Name == kv.Key))
-                Ignored(kv.Value, $"'{kv.Key}' names no settable property of '{targetName}' below its cutoff");
+                Unknown(kv.Value, FindProperty(target, kv.Key) is { SetMethod: null } || FindProperty(target, kv.Key) is { SetMethod.DeclaredAccessibility: not Accessibility.Public }
+                    ? $"[WrapInitial(\"{kv.Key}\")]: '{targetName}.{kv.Key}' has no public setter"
+                    : NotSurfaced($"[WrapInitial(\"{kv.Key}\")]", kv.Key));
+        // [WrapOneWay] naming no public settable property is REACTORGEN006's (WrapOneWayAnalyzer): one diagnostic per mistake.
+        foreach (var kv in oneWay)
+            if (!members.Any(m => m.Name == kv.Key) && FindProperty(target, kv.Key) is { SetMethod.DeclaredAccessibility: Accessibility.Public })
+                Unknown(kv.Value, NotSurfaced($"[WrapOneWay(\"{kv.Key}\")]", kv.Key));
 
         // WG11 with WG10's check: a dependency must itself be deferred.
         foreach (var kv in afterParent)
@@ -249,11 +291,17 @@ public sealed partial class WrapperGenerator
             var member = members.FirstOrDefault(m => m.Name == kv.Key && m.Kind is MauiKind.Value or MauiKind.Controlled or MauiKind.OneWay or MauiKind.Initial or MauiKind.Template);
             if (member is null)
             {
-                Ignored(kv.Value.Attr, $"[WrapAfterParent(\"{kv.Key}\")] names no surfaced value of '{targetName}'");
+                Unknown(kv.Value.Attr, NotSurfaced($"[WrapAfterParent(\"{kv.Key}\")]", kv.Key));
                 continue;
             }
             var after = kv.Value.After;
-            if (after is not null && !afterParent.ContainsKey(after))
+            if (after is not null && !members.Any(m => m.Name == after))
+            {
+                // Review L1: After names a member of the element, never an arbitrary string.
+                Unknown(kv.Value.Attr, $"[WrapAfterParent(\"{kv.Key}\", After = \"{after}\")]: '{after}' isn't a surfaced member of '{targetName}'");
+                after = null;
+            }
+            else if (after is not null && !afterParent.ContainsKey(after))
             {
                 diagnostics.Add(Diagnostic.Create(MauiAfterParentDependency, AttrLocation(kv.Value.Attr), kv.Key, after));
                 after = null;
@@ -261,6 +309,7 @@ public sealed partial class WrapperGenerator
             member.AfterParent = true;
             member.After = after;
         }
+        foreach (var m in members.Where(m => m.Kind == MauiKind.Collection && noMove.Contains(m.Name))) m.NoMove = true;
 
         // WG5/WG10: a two-way default without an annotation is reported, never inferred.
         foreach (var m in members.Where(m => m.Kind == MauiKind.Value && m.TwoWayDefault))
@@ -270,6 +319,35 @@ public sealed partial class WrapperGenerator
         var source = EmitMaui(ns, element.Name, target.Name, target.ToDisplayString(MauiFqn), visual, members, events);
         return WrapperModel.Ok($"{element.Name}.Maui.g.cs", source) with { PairingDiagnostics = diagnostics.ToImmutable() };
     }
+
+    /// <summary>REACTORGEN034: the .NET MAUI mode's attributes and arguments on a WinUI target (review M2).</summary>
+    private static ImmutableArray<Diagnostic> MauiOnlyAnnotations(INamedTypeSymbol element, AttributeData attr, INamedTypeSymbol control)
+    {
+        var found = ImmutableArray.CreateBuilder<Diagnostic>();
+        var name = control.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat);
+        Location? At(AttributeData a) => a.ApplicationSyntaxReference?.GetSyntax().GetLocation() ?? element.Locations.FirstOrDefault();
+        if (attr.NamedArguments.Any(na => na.Key == "InheritanceCutoff"))
+            found.Add(Diagnostic.Create(MauiOnlyOnWinUI, At(attr), "InheritanceCutoff", name));
+        foreach (var a in element.GetAttributes())
+        {
+            var fqn = a.AttributeClass?.ToDisplayString();
+            switch (fqn)
+            {
+                case "Microsoft.UI.Reactor.Wrappers.WrapCollectionAttribute":
+                case "Microsoft.UI.Reactor.Wrappers.WrapTemplateAttribute":
+                case "Microsoft.UI.Reactor.Wrappers.WrapInitialAttribute":
+                case "Microsoft.UI.Reactor.Wrappers.WrapAfterParentAttribute":
+                    found.Add(Diagnostic.Create(MauiOnlyOnWinUI, At(a), $"[{a.AttributeClass!.Name.Replace("Attribute", "")}]", name));
+                    break;
+                case "Microsoft.UI.Reactor.Wrappers.WrapControlledAttribute" when a.NamedArguments.Any(na => na.Key == "Arg"):
+                    found.Add(Diagnostic.Create(MauiOnlyOnWinUI, At(a), "[WrapControlled(Arg = …)]", name));
+                    break;
+            }
+        }
+        return found.ToImmutable();
+    }
+
+    private static string Literal(string value) => SymbolDisplay.FormatLiteral(value, quote: true);
 
     private static bool IsObsolete(ISymbol symbol) =>
         symbol.GetAttributes().Any(a => a.AttributeClass?.ToDisplayString() == "System.ObsoleteAttribute");
@@ -293,6 +371,7 @@ public sealed partial class WrapperGenerator
         public bool TwoWayDefault;
         public bool AfterParent;
         public string? After;
+        public bool NoMove;                  // a collection slot reordered by RemoveAt + Insert
     }
 
     private sealed class MauiEvent
@@ -313,8 +392,7 @@ public sealed partial class WrapperGenerator
         Dictionary<string, AttributeData> oneWay,
         Dictionary<string, AttributeData> initial,
         Dictionary<string, (string? Event, string? Value, AttributeData Attr)> controlled,
-        System.Action<AttributeData, string> ignored,
-        ImmutableArray<Diagnostic>.Builder diagnostics)
+        Dictionary<string, string> controlErrors)
     {
         var type = p.Type;
         var typeFqn = type.WithNullableAnnotation(NullableAnnotation.NotAnnotated).ToDisplayString(MauiFqn);
@@ -366,12 +444,23 @@ public sealed partial class WrapperGenerator
 
         if (controlled.TryGetValue(p.Name, out var c))
         {
-            if (!readable) return null;
-            if (!ResolveControlledEvent(target, p, c.Event, c.Value, compilation, member)) return null;
+            if (!readable)
+            {
+                controlErrors[p.Name] = $"'{target.Name}.{p.Name}' has no public getter to read back";
+                return null;
+            }
+            if (ResolveControlledEvent(target, p, c.Event, c.Value, compilation, member) is { } error)
+            {
+                controlErrors[p.Name] = error;
+                return null;
+            }
             member.Kind = MauiKind.Controlled;
             member.Bindable = bindable;
             return member;
         }
+        // Review M1: an explicit one-way or mount-only annotation wins over the {P}Changed pairing.
+        if (bindable is not null && initial.ContainsKey(p.Name)) { member.Kind = MauiKind.Initial; member.Bindable = bindable; return member; }
+        if (bindable is not null && oneWay.ContainsKey(p.Name)) { member.Kind = MauiKind.Value; member.Bindable = bindable; return member; }
         if (bindable is not null)
         {
             // WinUI's {P}/{P}Changed pairing stays as a fallback (WG5): read back from the control.
@@ -384,7 +473,7 @@ public sealed partial class WrapperGenerator
                 member.EventHasArgs = true;
                 return member;
             }
-            member.Kind = initial.ContainsKey(p.Name) ? MauiKind.Initial : MauiKind.Value;
+            member.Kind = MauiKind.Value;
             member.Bindable = bindable;
             member.TwoWayDefault = IsTwoWayDefault(target, p.Name + "Property");
             return member;
@@ -438,19 +527,33 @@ public sealed partial class WrapperGenerator
         return false;
     }
 
-    private static bool ResolveControlledEvent(INamedTypeSymbol target, IPropertySymbol p, string? eventName, string? value, Compilation compilation, MauiMember member)
+    /// <summary>Resolves a controlled value's event and argument; the error naming what failed, or <see langword="null"/>.</summary>
+    private static string? ResolveControlledEvent(INamedTypeSymbol target, IPropertySymbol p, string? eventName, string? arg, Compilation compilation, MauiMember member)
     {
-        var ev = FindMauiEvent(target, eventName ?? p.Name + "Changed");
-        if (ev is null || !IsEventHandler(ev.Type, out var args)) return false;
+        var name = eventName ?? p.Name + "Changed";
+        var ev = FindMauiEvent(target, name);
+        if (ev is null) return $"'{target.Name}' has no public event '{name}'{(eventName is null ? " (name one with ChangedEvent)" : "")}";
+        if (!IsEventHandler(ev.Type, out var args)) return $"'{target.Name}.{name}' isn't an EventHandler or EventHandler<T>";
         member.EventName = ev.Name;
         member.EventDelegateFqn = ev.Type.WithNullableAnnotation(NullableAnnotation.NotAnnotated).ToDisplayString(MauiFqn);
         member.EventHasArgs = args is not null;
-        if (value is null) return true;
-        if (args is null) return false;
-        var argProperty = AllProperties(args).FirstOrDefault(a => a.Name == value && a.GetMethod is { DeclaredAccessibility: Accessibility.Public });
-        if (argProperty is null || !compilation.ClassifyConversion(argProperty.Type, p.Type).IsImplicit) return false;
-        member.EventValue = value;
-        return true;
+        if (arg is null) return null;
+        if (args is null) return $"Arg = \"{arg}\": '{target.Name}.{name}' is a plain EventHandler, whose arguments carry no value";
+        var argProperty = AllProperties(args).FirstOrDefault(a => a.Name == arg && a.GetMethod is { DeclaredAccessibility: Accessibility.Public });
+        if (argProperty is null) return $"Arg = \"{arg}\": '{args.Name}' has no public property '{arg}'";
+        if (!compilation.ClassifyConversion(argProperty.Type, p.Type).IsImplicit)
+            return $"Arg = \"{arg}\": '{args.Name}.{arg}' ({argProperty.Type.ToDisplayString()}) doesn't convert to '{p.Name}' ({p.Type.ToDisplayString()})";
+        member.EventValue = arg;
+        return null;
+    }
+
+    /// <summary>A public instance property of <paramref name="type"/> or a base, by name.</summary>
+    private static IPropertySymbol? FindProperty(INamedTypeSymbol type, string name)
+    {
+        for (var t = type; t is not null; t = t.BaseType)
+            foreach (var p in t.GetMembers(name).OfType<IPropertySymbol>())
+                if (!p.IsStatic && !p.IsIndexer && p.DeclaredAccessibility == Accessibility.Public) return p;
+        return null;
     }
 
     private static IEnumerable<IPropertySymbol> AllProperties(ITypeSymbol type)
@@ -610,8 +713,8 @@ public sealed partial class WrapperGenerator
             }
             if (m.AfterParent)
                 sb.AppendLine(m.After is null
-                    ? $"        .AfterParent(\"{m.Name}\")"
-                    : $"        .AfterParent(\"{m.Name}\", after: \"{m.After}\")");
+                    ? $"        .AfterParent({Literal(m.Name)})"
+                    : $"        .AfterParent({Literal(m.Name)}, after: {Literal(m.After)})");
         }
         foreach (var e in events)
         {
@@ -642,7 +745,7 @@ public sealed partial class WrapperGenerator
                         sb.AppendLine($"            .View(\"{s.Name}\", static e => e.{s.Name}, static (c, v) => c.{s.Name} = v!)");
                         break;
                     default:
-                        sb.AppendLine($"            .Collection<{s.ItemFqn}>(\"{s.Name}\", static e => e.{s.Name}, static c => c.{s.Name})");
+                        sb.AppendLine($"            .Collection<{s.ItemFqn}>(\"{s.Name}\", static e => e.{s.Name}, static c => c.{s.Name}{(s.NoMove ? ", move: false" : "")})");
                         break;
                 }
             }
