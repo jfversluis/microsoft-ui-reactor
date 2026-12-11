@@ -252,6 +252,9 @@ internal sealed class AfterParentWrites<TElement, TNative>
             if (!pending.Epoch.OwnsNative) return;
             Write(context, native, pending.Latest, ordered);
         };
+        // A native another mount scheduled first (a view a descriptor creates once and two mounts share) keeps only the
+        // latest mount's writes.
+        if (_pending.TryGetValue(native, out var earlier)) child.ParentChanged -= earlier.Handler;
         _pending.AddOrUpdate(native, pending);
         child.ParentChanged += pending.Handler;
     }
