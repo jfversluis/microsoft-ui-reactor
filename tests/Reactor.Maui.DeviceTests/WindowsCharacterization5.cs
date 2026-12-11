@@ -27,6 +27,11 @@ public static partial class Fixtures
         new("Characterize_Win_W56_CarouselItemsChange", WinCarouselItemsChange, 600, OnDemand: true),
         new("Characterize_Win_W57_CarouselLoop", WinCarouselLoop, 180, OnDemand: true),
         new("Characterize_Win_W58_CarouselGeometry", WinCarouselGeometry, 180, OnDemand: true),
+        // Round 2: MAUI's own scrolls in answer to its Position and CurrentItem (W52-W54) suppressed, as a port could.
+        new("Characterize_Win_W59_QuietLoad", WinQuietLoad, 180, OnDemand: true),
+        new("Characterize_Win_W60_QuietMotion", WinQuietMotion, 420, OnDemand: true),
+        new("Characterize_Win_W61_QuietItemsChange", WinQuietItemsChange, 600, OnDemand: true),
+        new("Characterize_Win_W62_LayoutChanges", WinLayoutChanges, 240, OnDemand: true),
     ];
 
 #if !WINDOWS
@@ -37,6 +42,10 @@ public static partial class Fixtures
     private static Task WinCarouselItemsChange(FixtureContext c) => WinOnly();
     private static Task WinCarouselLoop(FixtureContext c) => WinOnly();
     private static Task WinCarouselGeometry(FixtureContext c) => WinOnly();
+    private static Task WinQuietLoad(FixtureContext c) => WinOnly();
+    private static Task WinQuietMotion(FixtureContext c) => WinOnly();
+    private static Task WinQuietItemsChange(FixtureContext c) => WinOnly();
+    private static Task WinLayoutChanges(FixtureContext c) => WinOnly();
 #else
     private static readonly string[] WPages = ["p0", "p1", "p2", "p3", "p4"];
 
@@ -44,31 +53,67 @@ public static partial class Fixtures
     /// A plain MAUI carousel as Reactor's handler builds it (spec 904 §5.13): Loop off unless asked, a horizontal layout
     /// snapping MandatorySingle to the center, with its spacing and peek; the position set before the handler exists.
     /// </summary>
-    private static MauiCarouselView WinCarouselOf(ObservableCollection<string> items, int position, bool loop = false, double peek = 0, double spacing = 0)
+    private static MauiCarouselView WinCarouselOf(ObservableCollection<string> items, int position, bool loop = false, double peek = 0, double spacing = 0, bool quiet = false)
     {
-        var view = new MauiCarouselView
-        {
-            ItemsSource = items,
-            ItemTemplate = new DataTemplate(() =>
-            {
-                var l = new CLabel { BackgroundColor = MColors.LightBlue, HorizontalTextAlignment = TextAlignment.Center };
-                l.SetBinding(CLabel.TextProperty, ".");
-                return l;
-            }),
-            Loop = loop,
-            PeekAreaInsets = new Thickness(peek, 0),
-            ItemsLayout = new LinearItemsLayout(ItemsLayoutOrientation.Horizontal)
-            {
-                SnapPointsType = SnapPointsType.MandatorySingle,
-                SnapPointsAlignment = SnapPointsAlignment.Center,
-                ItemSpacing = spacing,
-            },
-            HeightRequest = 200,
-            WidthRequest = 300,
-            HorizontalOptions = LayoutOptions.Start,
-        };
+        if (quiet) WinInstallQuiet();
+        var view = quiet ? new WinQuietCarousel() : new MauiCarouselView();
+        view.ItemsSource = items;
+        WinShape(view, loop, peek, spacing);
         view.Position = position;
         return view;
+    }
+
+    private static void WinShape(MauiCarouselView view, bool loop, double peek, double spacing, bool template = true)
+    {
+        if (template) view.ItemTemplate = new DataTemplate(() =>
+        {
+            var l = new CLabel { BackgroundColor = MColors.LightBlue, HorizontalTextAlignment = TextAlignment.Center };
+            l.SetBinding(CLabel.TextProperty, ".");
+            return l;
+        });
+        view.Loop = loop;
+        view.PeekAreaInsets = new Thickness(peek, 0);
+        view.ItemsLayout = new LinearItemsLayout(ItemsLayoutOrientation.Horizontal)
+        {
+            SnapPointsType = SnapPointsType.MandatorySingle,
+            SnapPointsAlignment = SnapPointsAlignment.Center,
+            ItemSpacing = spacing,
+        };
+        view.HeightRequest = 200;
+        view.WidthRequest = 300;
+        view.HorizontalOptions = LayoutOptions.Start;
+    }
+
+    /// <summary>
+    /// A carousel whose handler doesn't scroll in answer to a Position or CurrentItem change MAUI or the fixture makes
+    /// itself: while <see cref="QuietWhen"/> holds, the mapper entries for both are skipped (counted). What a port could do
+    /// to stop MAUI's feedback (W53.1: a programmatic scroll's own Scrolled sets Position, whose mapping scrolls).
+    /// </summary>
+    private sealed class WinQuietCarousel : MauiCarouselView
+    {
+        public Func<bool> QuietWhen = () => true;
+        public int Suppressed;
+        public int Passed;
+    }
+
+    private static bool s_winQuietInstalled;
+
+    private static void WinInstallQuiet()
+    {
+        if (s_winQuietInstalled) return;
+        s_winQuietInstalled = true;
+        foreach (var key in new[] { MauiCarouselView.PositionProperty.PropertyName, MauiCarouselView.CurrentItemProperty.PropertyName })
+        {
+            Microsoft.Maui.Controls.Handlers.Items.CarouselViewHandler.Mapper.ModifyMapping(key, (handler, view, previous) =>
+            {
+                if (view is WinQuietCarousel q)
+                {
+                    if (q.QuietWhen()) { q.Suppressed++; return; }
+                    q.Passed++;
+                }
+                previous?.Invoke(handler, view);
+            });
+        }
     }
 
     /// <summary>
@@ -94,6 +139,12 @@ public static partial class Fixtures
         public int ScrollToRequestsInsideScrolled;
         public int ScrollToRequestsInWrite;
         public int PositionChanges;
+        public bool Ready;
+        public int OffsetCallbacks;
+        public int ViewChangedCount;
+        public int ViewChangingCount;
+        public int ManipulationStarts;
+        public int ScrolledCount;
 
         public WinCarTrace(MauiCarouselView view)
         {
@@ -102,6 +153,7 @@ public static partial class Fixtures
             view.Scrolled += (_, e) =>
             {
                 InScrolled = true;
+                ScrolledCount++;
                 Add($"Scrolled center {e.CenterItemIndex} [{e.FirstVisibleItemIndex}..{e.LastVisibleItemIndex}] off {e.HorizontalOffset:0.#}");
             };
             view.PositionChanged += (_, e) => { PositionChanges++; Add($"PositionChanged {e.PreviousPosition}->{e.CurrentPosition}{Tags()}"); };
@@ -138,6 +190,7 @@ public static partial class Fixtures
             _clock.Restart();
             Frame = 0;
             ScrollToRequests = ScrollToRequestsInsideScrolled = ScrollToRequestsInWrite = PositionChanges = 0;
+            OffsetCallbacks = ViewChangedCount = ViewChangingCount = ManipulationStarts = ScrolledCount = 0;
         }
 
         public WC.ListViewBase List => View.Handler?.PlatformView as WC.ListViewBase ?? throw new CheckFailedException($"no ListViewBase: {View.Handler?.PlatformView?.GetType().FullName}");
@@ -148,17 +201,20 @@ public static partial class Fixtures
             if (Scroller is not null) return Scroller;
             var s = WinUITree.Walk(List).OfType<WC.ScrollViewer>().FirstOrDefault() ?? throw new CheckFailedException("no ScrollViewer yet");
             Scroller = s;
+            s.RegisterPropertyChangedCallback(WC.ScrollViewer.HorizontalOffsetProperty, (_, _) => OffsetCallbacks++);
             s.ViewChanging += (_, e) =>
             {
+                ViewChangingCount++;
                 ViewChangingInFrame++;
                 LastInertial = e.IsInertial;
             };
             s.ViewChanged += (_, e) =>
             {
+                ViewChangedCount++;
                 Intermediate = e.IsIntermediate;
                 Add($"ViewChanged off {s.HorizontalOffset:0.#} intermediate {e.IsIntermediate}{Tags()}");
             };
-            s.DirectManipulationStarted += (_, _) => { Manipulating = true; Add("DirectManipulationStarted"); };
+            s.DirectManipulationStarted += (_, _) => { Manipulating = true; ManipulationStarts++; Add("DirectManipulationStarted"); };
             s.DirectManipulationCompleted += (_, _) => { Manipulating = false; Add("DirectManipulationCompleted"); };
             var list = List;
             list.AddHandler(W.UIElement.PointerPressedEvent, new W.Input.PointerEventHandler((_, e) => Add($"PointerPressed {e.Pointer.PointerDeviceType}")), true);
@@ -235,6 +291,13 @@ public static partial class Fixtures
             return text;
         }
 
+        public string Signals() =>
+            $"signals: ViewChanging {ViewChangingCount}, ViewChanged {ViewChangedCount}, DManip {ManipulationStarts}, HorizontalOffset callbacks {OffsetCallbacks}, Scrolled {ScrolledCount}, PositionChanged {PositionChanges}, ScrollToRequested {ScrollToRequests}"
+            + (View is WinQuietCarousel q ? $", mappings suppressed {q.Suppressed} passed {q.Passed}" : "");
+
+        /// <summary>The offset that centers <paramref name="index"/> by the pitch alone: index × pitch (W58.1, no loop).</summary>
+        public double AbsoluteOffsetOf(int index) => index * (Shown()?.Pitch ?? Attach().ViewportWidth);
+
         public string State()
         {
             var s = Attach();
@@ -266,14 +329,17 @@ public static partial class Fixtures
         return null;
     }
 
-    private static async Task<WinCarTrace> WinShowCarousel(FixtureContext c, ObservableCollection<string> items, int position, bool loop = false, double peek = 0, double spacing = 0, int settleMs = 1200, string? row = null)
+    private static async Task<WinCarTrace> WinShowCarousel(FixtureContext c, ObservableCollection<string> items, int position, bool loop = false, double peek = 0, double spacing = 0, int settleMs = 1200, string? row = null, bool quiet = false)
     {
-        var view = WinCarouselOf(items, position, loop, peek, spacing);
+        var view = WinCarouselOf(items, position, loop, peek, spacing, quiet);
         var trace = new WinCarTrace(view);
+        // Quiet: MAUI's mappings don't scroll for a change inside MAUI's own Scrolled dispatch or the fixture's write.
+        if (view is WinQuietCarousel q) q.QuietWhen = () => trace.InScrolled || trace.InWrite || !trace.Ready;
         c.ShowNative(new VerticalStackLayout { Children = { new CLabel { Text = row ?? "W5x" }, view } });
         await c.WaitFor(() => view.Handler?.PlatformView is W.FrameworkElement { IsLoaded: true } && WinUITree.Walk((W.DependencyObject)view.Handler.PlatformView).OfType<WC.ScrollViewer>().Any(), "the carousel to load", 10000);
         trace.Attach();
         if (settleMs > 0) await trace.Frames(settleMs, untilRest: false);
+        trace.Ready = true;
         return trace;
     }
 
@@ -748,6 +814,289 @@ public static partial class Fixtures
             }
             Check(t.Shown() is not null, "the trace sees the containers (positive control)");
         }
+    }
+    // ── Round 2 (W59-W62): MAUI's answering scrolls suppressed ─────────────────────
+
+    /// <summary>Snaps the scroll viewer to single pages, centered: what the layout declares and MAUI's Windows handler never applies (W52.0).</summary>
+    private static void WinSnap(WinCarTrace t)
+    {
+        var s = t.Attach();
+        s.HorizontalSnapPointsType = WC.SnapPointsType.MandatorySingle;
+        s.HorizontalSnapPointsAlignment = WC.Primitives.SnapPointsAlignment.Center;
+    }
+
+    private static async Task WinQuietLoad(FixtureContext c)
+    {
+        foreach (var (row, position, loop, peek, spacing) in new[] { ("W59.1", 3, false, 0d, 0d), ("W59.2", 3, false, 40d, 8d), ("W59.3", 1, true, 0d, 0d), ("W59.4", 0, false, 0d, 0d) })
+        {
+            c.Unmount();
+            var view = WinCarouselOf(new(WPages), position, loop, peek, spacing, quiet: true);
+            var trace = new WinCarTrace(view);
+            ((WinQuietCarousel)view).QuietWhen = () => trace.InScrolled || trace.InWrite || !trace.Ready;
+            c.ShowNative(new VerticalStackLayout { Children = { new CLabel { Text = row }, view } });
+            var samples = new List<string>();
+            for (var i = 0; i < 90; i++)
+            {
+                await CarouselPlatform.NextFrame();
+                trace.Frame++;
+                if (trace.Scroller is null && view.Handler?.PlatformView is W.FrameworkElement fe && WinUITree.Walk(fe).OfType<WC.ScrollViewer>().Any()) { trace.Attach(); samples.Add($"f{trace.Frame} scroller found"); }
+                if (trace.Scroller is not null)
+                {
+                    var now = trace.Sample();
+                    if (samples.Count == 0 || !samples[^1].EndsWith(now, StringComparison.Ordinal)) samples.Add($"f{trace.Frame} {now}");
+                }
+            }
+            WNote(row, $"quiet load, Position {position} loop {loop} peek {peek} spacing {spacing}: frames [{string.Join(" ", samples)}]; events [{trace.Drain()}]; {trace.Signals()}; {trace.State()}");
+            // Ready: the declared position projected as a port would, a jump measured from the shown container.
+            trace.Ready = true;
+            trace.Restart();
+            trace.Write(() => trace.Scroller!.ChangeView(trace.OffsetOf(position), null, null, true));
+            var frames = await trace.Frames(900);
+            WNote(row, $"then a jump to the declared {position}: frames [{frames}]; events [{trace.Drain()}]; {trace.Signals()}; {trace.State()}");
+        }
+        Check(s_winQuietInstalled, "the quiet mapping is installed (positive control)");
+    }
+
+    private static async Task WinQuietMotion(FixtureContext c)
+    {
+        foreach (var snapped in new[] { false, true })
+        {
+            var tag = snapped ? "snap" : "maui";
+            async Task<WinCarTrace> Fresh(int position = 2, double peek = 0, double spacing = 0)
+            {
+                c.Unmount();
+                var t = await WinShowCarousel(c, new(WPages), position, peek: peek, spacing: spacing, quiet: true, row: "W60");
+                if (snapped) WinSnap(t);
+                // The quiet load leaves MAUI where it was; start every row on the given item, at rest.
+                t.Scroller!.ChangeView(t.OffsetOf(position), null, null, true);
+                await t.Frames(600, untilRest: true);
+                return t;
+            }
+            async Task Act(WinCarTrace t, string row, string what, Func<W.FrameworkElement, Task> act, int afterMs = 2000)
+            {
+                await t.Frames(300, untilRest: true);
+                t.Restart();
+                var done = false;
+                var sampling = t.Frames(30000, () => done);
+                string result = "ok";
+                try { await act(t.List); }
+                catch (Exception ex) when (ex is SkipException or CheckFailedException or InvalidOperationException or System.Runtime.InteropServices.COMException or InvalidCastException or NullReferenceException or ArgumentException)
+                {
+                    result = $"{ex.GetType().Name}: {ex.Message}";
+                }
+                var released = t.Ms;
+                await Task.Delay(afterMs);
+                done = true;
+                var frames = await sampling;
+                var shown = t.Shown();
+                WNote($"{row}.{tag}", $"{what} ({result}; done at {released}ms): rests {shown?.Text}@{shown?.Delta:0.#} (aligned {(shown is { } x && Math.Abs(x.Delta) < 1)}); frames [{frames}]; events [{t.Drain()}]; {t.Signals()}; {t.State()}");
+            }
+            WinCarTrace t;
+            // Projections (the port's candidate: ChangeView from the shown container).
+            t = await Fresh();
+            await Act(t, "W60.1", "ChangeView to item 4, animated", e => { t.Write(() => t.Scroller!.ChangeView(t.OffsetOf(4), null, null, false)); return Task.CompletedTask; });
+            await Act(t, "W60.2", "ChangeView to item 0, animated (four pages)", e => { t.Write(() => t.Scroller!.ChangeView(t.OffsetOf(0), null, null, false)); return Task.CompletedTask; });
+            await Act(t, "W60.3", "ChangeView to item 4, a jump (items not realized)", e => { t.Write(() => t.Scroller!.ChangeView(t.OffsetOf(4), null, null, true)); return Task.CompletedTask; });
+            await Act(t, "W60.4", "two animated ChangeViews in one turn (1, then 2)", e =>
+            {
+                var one = t.OffsetOf(1);
+                var two = t.OffsetOf(2);
+                t.Write(() => { t.Scroller!.ChangeView(one, null, null, false); t.Scroller!.ChangeView(two, null, null, false); });
+                return Task.CompletedTask;
+            });
+            await Act(t, "W60.5", "an animated ChangeView to 0, superseded by one to 3 after 60 ms", async e =>
+            {
+                var three = t.OffsetOf(3);
+                t.Write(() => t.Scroller!.ChangeView(t.OffsetOf(0), null, null, false));
+                await Task.Delay(60);
+                t.Write(() => t.Scroller!.ChangeView(three, null, null, false));
+            });
+            await Act(t, "W60.6", "a ref's ScrollTo(1, animated), outside the write", e => { t.View.ScrollTo(1, position: ScrollToPosition.Center, animate: true); return Task.CompletedTask; });
+            await Act(t, "W60.7", "a ref's Position = 3, outside the write", e => { t.View.Position = 3; return Task.CompletedTask; });
+            // Input.
+            t = await Fresh();
+            await Act(t, "W60.10", "a touch swipe forward", e => WinTouch.Drag(e, [new Point(220, 100)], [new Point(40, 100)], steps: 6, stepMs: 8));
+            t = await Fresh();
+            await Act(t, "W60.11", "a touch drag of 160 DIPs held 2500 ms, released without velocity", e => WinTouch.Drag(e, [new Point(230, 100)], [new Point(70, 100)], steps: 20, stepMs: 20, holdBeforeUpMs: 2500));
+            t = await Fresh();
+            await Act(t, "W60.12", "a slow touch drag of 90 DIPs, held 500 ms, released", e => WinTouch.Drag(e, [new Point(200, 100)], [new Point(110, 100)], steps: 15, stepMs: 30, holdBeforeUpMs: 500));
+            t = await Fresh();
+            await Act(t, "W60.13", "a long touch fling back", e => WinTouch.Drag(e, [new Point(20, 100)], [new Point(280, 100)], steps: 5, stepMs: 8), afterMs: 3000);
+            t = await Fresh(peek: 40, spacing: 8);
+            await Act(t, "W60.14", "peek 40 spacing 8: a touch swipe forward", e => WinTouch.Drag(e, [new Point(220, 100)], [new Point(40, 100)], steps: 6, stepMs: 8));
+            t = await Fresh();
+            await Act(t, "W60.15", "the mouse wheel, one notch down", e => WinInput.Wheel(e, -120));
+            await Act(t, "W60.16", "the horizontal wheel, one notch right", async e =>
+            {
+                await WinInput.MoveTo(e, new Point(e.ActualWidth / 2, e.ActualHeight / 2));
+                const uint hwheel = 0x1000;
+                WinNative.Send(WinNative.Mouse(hwheel) with { u = new() { mi = new() { mouseData = 120, dwFlags = hwheel } } });
+                await Task.Delay(30);
+            });
+            t = await Fresh();
+            await Act(t, "W60.17", "the shown container focused (Keyboard), then Right", async e =>
+            {
+                var shown = t.Shown()!.Value;
+                var container = WinUITree.Walk(e).OfType<WC.ListViewItem>().FirstOrDefault(x => t.List.IndexFromContainer(x) == shown.Virtual);
+                t.Add($"focus {container?.Focus(W.FocusState.Keyboard)}");
+                await Task.Delay(400);
+                await WinInput.Key(0x27);
+            });
+            t = await Fresh();
+            await Act(t, "W60.18", "the scroll bar's thumb dragged 30 DIPs", async e =>
+            {
+                await WinInput.MoveTo(e, new Point(150, 190));
+                await Task.Delay(1200);
+                var thumb = WinUITree.Walk(t.Scroller!).OfType<WC.Primitives.Thumb>().FirstOrDefault(x => x.ActualWidth > 0 && x.ActualWidth < 300)
+                    ?? throw new CheckFailedException("no visible thumb");
+                await WinInput.Drag(thumb, new Point(thumb.ActualWidth / 2, thumb.ActualHeight / 2), new Point(thumb.ActualWidth / 2 + 30, thumb.ActualHeight / 2), steps: 10, stepMs: 20, holdBeforeUpMs: 300);
+            });
+            t = await Fresh(peek: 40);
+            await Act(t, "W60.19", "UIA: the list's Scroll(LargeIncrement)", e =>
+            {
+                var p = (WAuto.Provider.IScrollProvider)WAuto.Peers.FrameworkElementAutomationPeer.CreatePeerForElement(e)!.GetPattern(WAuto.Peers.PatternInterface.Scroll);
+                p.Scroll(WAuto.ScrollAmount.LargeIncrement, WAuto.ScrollAmount.NoAmount);
+                return Task.CompletedTask;
+            });
+            await Act(t, "W60.20", "UIA: the next item's ScrollItem.ScrollIntoView", e =>
+            {
+                var peer = WAuto.Peers.FrameworkElementAutomationPeer.CreatePeerForElement(e)!;
+                var shown = t.Shown()!.Value.Item;
+                ((WAuto.Provider.IScrollItemProvider)peer.GetChildren()[Math.Min(shown + 1, peer.GetChildren().Count - 1)].GetPattern(WAuto.Peers.PatternInterface.ScrollItem)).ScrollIntoView();
+                return Task.CompletedTask;
+            });
+            await Act(t, "W60.21", "UIA: SetScrollPercent(30)", e =>
+            {
+                var p = (WAuto.Provider.IScrollProvider)WAuto.Peers.FrameworkElementAutomationPeer.CreatePeerForElement(e)!.GetPattern(WAuto.Peers.PatternInterface.Scroll);
+                p.SetScrollPercent(30, WAuto.ScrollPatternIdentifiers.NoScroll);
+                return Task.CompletedTask;
+            });
+            // A finger held while a write arrives: the write moves the content under it (W54.12), quiet or not.
+            t = await Fresh();
+            await Act(t, "W60.22", "a touch hold with an animated ChangeView to item 4 during it", async e =>
+            {
+                var drag = WinTouch.Drag(e, [new Point(230, 100)], [new Point(150, 100)], steps: 10, stepMs: 20, holdBeforeUpMs: 2000);
+                await Task.Delay(700);
+                t.Add($"during the hold: {t.Sample()}");
+                t.Write(() => t.Scroller!.ChangeView(t.OffsetOf(4), null, null, false));
+                await Task.Delay(500);
+                t.Add($"after the write: {t.Sample()}");
+                await drag;
+            });
+        }
+        Check(s_winQuietInstalled, "the quiet mapping is installed (positive control)");
+    }
+
+    private static async Task WinQuietItemsChange(FixtureContext c)
+    {
+        var cases = new (string Name, int At, string[] Items, int Declared)[]
+        {
+            ("remove the current", 2, ["p0", "p1", "p3", "p4"], 2),
+            ("remove an earlier", 3, ["p1", "p2", "p3", "p4"], 2),
+            ("insert before", 2, ["new", "p0", "p1", "p2", "p3", "p4"], 3),
+            ("shrink below", 4, ["p0", "p1", "p2"], 2),
+            ("move the current", 2, ["p2", "p0", "p1", "p3", "p4"], 0),
+            ("append", 2, ["p0", "p1", "p2", "p3", "p4", "new"], 2),
+            ("replace all", 3, ["y0", "y1", "y2"], 1),
+        };
+        // The controller's shape: a same-turn jump with the publication, then, at the barrier, a jump again only if the
+        // declared item isn't shown centered. And each half alone.
+        var shapes = new[] { "same-turn jump, then the barrier's check", "same-turn jump only", "barrier jump only" };
+        var summary = new List<string>();
+        foreach (var mode in new[] { ItemsUpdatingScrollMode.KeepItemsInView, ItemsUpdatingScrollMode.KeepScrollOffset })
+        {
+            foreach (var shape in shapes)
+            {
+                foreach (var (name, at, next, declared) in cases)
+                {
+                    c.Unmount();
+                    var items = new ObservableCollection<string>(WPages);
+                    var t = await WinShowCarousel(c, items, at, settleMs: 300, row: "W61", quiet: true);
+                    t.View.ItemsUpdatingScrollMode = mode;
+                    t.Scroller!.ChangeView(t.OffsetOf(at), null, null, true);
+                    await t.Frames(800, untilRest: true);
+                    var start = t.Shown();
+                    var pitch = start?.Pitch ?? 300;
+                    t.Restart();
+                    var expected = next[declared];
+                    var jumps = 0;
+                    t.Write(() =>
+                    {
+                        WinSyncLikeReactor(items, next);
+                        if (shape != "barrier jump only") { t.Scroller!.ChangeView(declared * pitch, null, null, true); jumps++; }
+                    });
+                    var queued = new TaskCompletionSource();
+                    t.List.DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () => queued.TrySetResult());
+                    await queued.Task;
+                    var drainedAt = t.Ms;
+                    var sv = t.Scroller!;
+                    var quiet = 0;
+                    var lastSample = "";
+                    var events = t.Events.Count;
+                    var shownDuring = new List<string>();
+                    for (var i = 0; i < 120 && quiet < 2; i++)
+                    {
+                        t.ViewChangingInFrame = 0;
+                        await CarouselPlatform.NextFrame();
+                        t.Frame++;
+                        var sample = t.Sample();
+                        shownDuring.Add(sample);
+                        quiet = sample == lastSample && t.Events.Count == events && !t.Intermediate && t.ViewChangingInFrame == 0 ? quiet + 1 : 0;
+                        lastSample = sample;
+                        events = t.Events.Count;
+                    }
+                    var barrierAt = t.Ms;
+                    var atBarrier = t.Shown();
+                    if (shape != "same-turn jump only" && (atBarrier is not { } b || b.Text != expected || Math.Abs(b.Delta) >= 1))
+                    {
+                        t.Write(() => sv.ChangeView(t.OffsetOf(declared), null, null, true));
+                        jumps++;
+                    }
+                    var frames = await t.Frames(700);
+                    var end = t.Shown();
+                    var ok = end is { } e && e.Text == expected && Math.Abs(e.Delta) < 1;
+                    var seen = shownDuring.Concat(frames.Split(' ')).Select(f => f.Split(':')[0]).Distinct().ToList();
+                    var flashedFirst = expected != next[0] && seen.Contains(next[0]);
+                    summary.Add($"{mode}/{shape}/{name}: {(ok ? "right" : $"WRONG ({end?.Text}@{end?.Delta:0.#})")}{(flashedFirst ? ", showed the first item" : "")}, jumps {jumps}");
+                    WNote("W61", $"{mode} | {shape} | {name} (from {start?.Text}, declared {expected}): {(ok ? "right" : "WRONG")}; queue drained {drainedAt}ms, quiet {barrierAt}ms, at the barrier {atBarrier?.Text}@{atBarrier?.Delta:0.#}; until the barrier [{string.Join(" ", shownDuring)}]; after [{frames}]; events [{t.Drain()}]; {t.Signals()}; {t.State()}");
+                }
+            }
+        }
+        WNote("W61.summary", string.Join(" | ", summary));
+        Check(summary.Count == 42, "every case ran (positive control)");
+    }
+
+    private static async Task WinLayoutChanges(FixtureContext c)
+    {
+        foreach (var (sub, what, change) in new (string, string, Action<WinCarTrace>)[]
+        {
+            ("1", "PeekAreaInsets 0 → 40", t => t.View.PeekAreaInsets = new Thickness(40, 0)),
+            ("2", "ItemsLayout replaced with ItemSpacing 10", t => WinShape(t.View, t.View.Loop, t.View.PeekAreaInsets.Left, 10, template: false)),
+            ("3", "Loop false → true", t => t.View.Loop = true),
+            ("4", "Loop false → true, then the handler's PeekAreaInsets mapping run (UpdateValue)", t => { t.View.Loop = true; t.View.Handler?.UpdateValue(nameof(MauiCarouselView.PeekAreaInsets)); }),
+            ("5", "ItemSpacing 10 and a container style with its padding, then UpdateValue(PeekAreaInsets)", t =>
+            {
+                WinShape(t.View, t.View.Loop, t.View.PeekAreaInsets.Left, 10, template: false);
+                var style = new W.Style(typeof(WC.ListViewItem));
+                style.Setters.Add(new W.Setter(WC.Control.PaddingProperty, new W.Thickness { Left = 5, Right = 5 }));
+                t.List.ItemContainerStyle = style;
+                t.View.Handler?.UpdateValue(nameof(MauiCarouselView.PeekAreaInsets));
+            }),
+        })
+        {
+            c.Unmount();
+            var t = await WinShowCarousel(c, new(WPages), 3, quiet: true, row: $"W62.{sub}");
+            t.Scroller!.ChangeView(t.OffsetOf(3), null, null, true);
+            await t.Frames(800, untilRest: true);
+            var native = t.View.Handler?.PlatformView;
+            var before = $"padding {t.List.Padding}, containers {string.Join(" ", t.Containers().Select(x => $"{x.Text}[{x.Virtual}]@{x.Delta:0.#}/{x.Width:0.#}"))}, items {t.List.Items.Count}, {t.State()}";
+            t.Restart();
+            t.Write(() => change(t));
+            var frames = await t.Frames(1200);
+            var container = WinUITree.Walk(t.List).OfType<WC.ListViewItem>().FirstOrDefault();
+            WNote($"W62.{sub}", $"{what}: before: {before}; frames [{frames}]; events [{t.Drain()}]; after: same native {ReferenceEquals(native, t.View.Handler?.PlatformView)}, padding {t.List.Padding}, container padding {container?.Padding}, containers {string.Join(" ", t.Containers().Select(x => $"{x.Text}[{x.Virtual}]@{x.Delta:0.#}/{x.Width:0.#}"))}, items {t.List.Items.Count}, {t.Signals()}; {t.State()}");
+        }
+        Check(s_winQuietInstalled, "the quiet mapping is installed (positive control)");
     }
 #endif
 }
