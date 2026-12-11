@@ -1944,10 +1944,25 @@ run held `BENCH_EXCLUSIVE`; builds and headless tests ran at background QoS.
   `d8d2c4c3`'s code; the review fixes since don't touch the behavior update path's cost: M1 moves the reconcile out of the
   shortcut, which the leg's distinct modifiers never took). **Its positive control** (the candidate's update writing
   nothing, `39bd07c6`'s harness): **every sample rejected by the read-back** (`samples 0`, `pass: false` on mount and
-  update-all, 44 verify failures, `run.sh` exit 1): the leg's oracle catches a broken update. In that same run the 4f-1
-  `hosts/mount` comparison (`ReactorView` against `ReactorPage`, no 4f-2 code) read 1.40× against its 1.10 bound, a single
-  miss (it passed 6/6 before at 0.70–1.06×); rule 1 gives it one rerun, owed when the lock is free (the run followed the
-  shipping gate on the same emulator).
+  update-all, 44 verify failures, `run.sh` exit 1): the leg's oracle catches a broken update. **The leg at the final code**,
+  from a clean build (`ce9cc16a`, Android): mount 0.979×, update-all 0.877×, 0 verification failures: pass. (The 02:26
+  rerun's behaviors legs are void: rsync kept the restored source's older mtime, so MSBuild's incremental build kept the
+  positive control's mutant binary; every later bench run deletes `bin`/`obj` first.)
+- **4f-1's `hosts/mount` (`ReactorView` ÷ `ReactorPage` mount, bound 1.10; no 4f-2 code on that path): environmental, not
+  a regression.** It missed at 1.40× (the positive control's run) and again at 1.19× (rule 1's rerun); #30's
+  `04da98a1` missed too (1.24×). Attribution against 4f-1's gated head `57c1119e`, clean Release builds installed side by
+  side on emulator-5560 and interleaved A B A B A B in one session:
+
+  | Measured iterations | 57c1119e (4f-1, gated) | 04da98a1 (#30) |
+  |---|---|---|
+  | 25 (4f-1's interop bench v2 shape, §3.8.4) | 0.994, 1.001, 0.981: pass | 0.982, 0.997, 1.030: pass |
+  | 9 (the bench's default; every miss above ran at 9) | 0.993, **1.106 (miss)**, 1.003 | 1.033, 1.043, 1.014 |
+
+  4f-1's own gated head misses at 9 iterations on this emulator today, and both heads pass at 25. A run's ~5 ms sample
+  lands in one of two timing modes (3.3–4.2 ms or 4.8–5.1 ms; the A/B's sixth run measured 3.39/3.30), and the median of 9
+  can put the two arms in different modes; 25 iterations (4f-1's v2) can't be moved that way by one mode switch.
+  **Measurement note (re-baseline):** `hosts/mount` is a 25-iteration measurement (`REACTOR_BENCH_MEASURED=25`), as 4f-1
+  gated it; a 9-iteration miss alone is not evidence. Its 1.10 bound stands.
 - **Paired renderers gate** (Android, against #30's `2cee7b18d`): the full run passes every candidate metric with the
   injection adequate; the baseline control missed UpdateOne/controls layout and render once. **The rule-1 rerun**
   (focused UpdateOne, 15 quadruplets, X = 3 µs and 128 B per projection, 4f-1's shape): every candidate metric passes, X

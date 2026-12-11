@@ -82,8 +82,17 @@ No WinUI or core path changed, so there is nothing to attribute there.
 | Behaviors benchmark | 6/6 pass; positive control: every sample rejected, `pass: false`, run failed (the oracle works) |
 | Paired renderers gate (Android) | passes under rule 1 (no metric missed twice) |
 
-Open: the 4f-1 `hosts/mount` comparison missed once (1.40× against 1.10) in the positive control's run, after six passes;
-its one rule-1 rerun is owed when the lock is free. No 4f-2 code is on that path (`ReactorView` against `ReactorPage`).
+**4f-1's `hosts/mount` (`ReactorView` ÷ `ReactorPage`, bound 1.10): environmental, not a regression.** It missed at
+1.40× and on its rule-1 rerun at 1.19×, and #30's head missed too (1.24×). Interleaved A/B on one emulator session
+(clean builds side by side): at 25 iterations (4f-1's gated shape) 4f-1's head `57c1119e` reads 0.994 / 1.001 / 0.981
+and #30's `04da98a1` 0.982 / 0.997 / 1.030, all passing; at 9 iterations (where every miss ran) `57c1119e` itself misses
+(1.106) and #30's passes (1.033 / 1.043 / 1.014). The sample time is bimodal (≈3.3–4.2 or 4.8–5.1 ms) and a 9-sample
+median can split the arms across modes. Re-baselined as a measurement note in spec 907 §4.6.4: the leg is measured at 25
+iterations, the 1.10 bound stands. **The behaviors leg at the final code** (clean build, `ce9cc16a`, Android): mount
+0.979×, update-all 0.877×, 0 verification failures; the earlier rerun's behaviors legs were void (a stale mutant binary).
+
+| Apple CI at `ce9cc16a` (`48671988065`) | Build and test green (35 min within the new 90-minute limit; 0 warnings; 2499 and 92); Mac Catalyst 362 / 60 / 0 + interop 10 / 1 / 0; iOS 351 / 70 / 1, the accepted `RefsInItemComponents` premise flake (#33) |
+| Windows gate at `ce9cc16a` (`48671987687`) | 343 / 79 / 0; interop leg 2 passed, 4 skipped (inventoried) |
 
 ## PR #31's review: finding → fix → test
 
