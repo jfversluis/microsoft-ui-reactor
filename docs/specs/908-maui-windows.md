@@ -9,7 +9,7 @@ a second window, and the menu bar on Windows. It stacks on 4e-2's gated head (`8
 pass in gate mode on `windows-latest` (reports: `docs/reports/2026-12-08-phase-4g1-windows.md`,
 `docs/reports/2026-12-09-phase-4g2-desktop.md`); 4g-2's `Interaction_Pan_Values [direct]` residual is explained
 (§5.6.1, T5). WT2 was revised (§0.4) and confirmed before any 4g-2 code. Revision 3 changed only WT2's attribution (§0.3);
-everything else is revision 2's. **4g-3 (the carousel's port) is designed in §5.7 (revision 6, for review), from W52–W66.**
+everything else is revision 2's. **4g-3 (the carousel's port) is designed in §5.7 (revision 7, for review), from W52–W69.**
 
 **Revision 2 status, kept for the record.** Revision 0 was reviewed by two model families, who approved G-1 to
 G-9 in direction and the 4g-1 → 4g-2 → 4g-3 split, and raised six blockers and nine further items; revision 1 resolved
@@ -40,7 +40,7 @@ queue is blocked behind a `runAs: User` task, its earlier queued runs persist, a
 | G-12 (rev 1) | Reactor's content-only radio button is as wide as its content on Windows: Reactor writes `MinimumWidthRequest = 0` for the template it owns, unless the app declared one ⟨W19⟩ | §4.7 WRB1 |
 | G-13 (rev 1) | The scroll bridge's finish accounting is per platform: on Windows overlapping requests produce **one** finish ⟨W20⟩ | §4.7 WSB1 |
 | G-14 (rev 1) | Restoring a native value Reactor wrote (the title bar's regions, the context flyout, Tab order, the progress color) records the prior local value and the exact native at the add and restores only while Reactor still owns the value ⟨W18, W24⟩ | §5.2 WT2, §5.5 WCX2, WK2, §4.7 WPB1 |
-| G-15 (rev 6, for review) | The carousel's Windows port: MAUI's own answering scrolls are skipped for Reactor's carousel, one predicted mapping per answer, by value (never a whole dispatch: app writes inside it keep their scroll), projections go through the `ScrollViewer`, items use `KeepScrollOffset` and a barrier without a same-turn jump, and the portless fallback retires ⟨W52–W66⟩ | §5.7 WCP1–WCP12 |
+| G-15 (rev 7, for review) | The carousel's Windows port: MAUI's own answering scrolls are skipped for Reactor's carousel by value against a prediction Reactor computes from MAUI's inputs (never by who wrote); the list placed at any declaration and isolated until it shows it, projections go through the `ScrollViewer`, items use `KeepScrollOffset` and a barrier without a same-turn jump, and the portless fallback retires ⟨W52–W69⟩ | §5.7 WCP1–WCP12 |
 
 ## 0. What changed and why
 
@@ -174,6 +174,22 @@ Both families accepted Q-WCP5's oracle change and the fallback tests' retirement
 |---|---|---|---|
 | B1 | WCP2's bracket suppressed every mapping inside MAUI's `Scrolled` dispatch and Reactor's writes, so an app's write from code running there (its `Scrolled` handler, a `PositionChanged` or `CurrentItemChanged` handler MAUI raises synchronously) lost its scroll | WCP2 rewritten: one mapping skipped per MAUI answer, **predicted** from what MAUI derived (three shapes) and **matched by value**; frames from notification to mapping; the opener moved to just before MAUI's handler at `HandlerChanging`; Reactor's operations bracketed with `finally`; the echo scope no longer suppresses; residuals R1 (MAUI's own pre-write throw) and R2 (MAUI's stuck `IsBeingSet` after a throwing handler) | W65 (a prototype on MAUI's real handler: the refusal and five acceptances held; W65.4, the one lost, is the order value-matching fixes); MAUI's order and queueing read and measured (W65.8, W65.3, W65.4) |
 | B2 | WCP6's Loop exception rested on Loop at 1, which MAUI places right by coincidence | WCP6 places every declaration: an absolute jump (not looping), jumps by the centred container's **index** (never content), the scroll viewer hidden until the declared item's cell is bound | W64 (MAUI's own looping placement wrong at 3 and 4 and with peek; recycled content stale for a frame), W66 (14 cases, no visible wrong or empty frame) |
+
+
+### 0.9 Revision 7 (the confirmation round of revision 6)
+
+Both families confirmed B2's placement evidence and accepted R1 and R2, and raised:
+
+| # | Finding | Resolution | Evidence |
+|---|---|---|---|
+| B1′ | "The first matching change" isn't provenance: an app `Scrolled` handler installed from `HandlerChanging` (between Reactor's opener and MAUI's), or an app `CollectionChanged` subscriber registered before MAUI's, can make the first change, and value matching against that change proves nothing | WCP2 rewritten: Reactor **computes** MAUI's answer from MAUI's inputs in its own first subscriber (the `Scrolled` arguments MAUI computed from the visible range; MAUI's collection formula on its `Position`, `CurrentItem` and the change; `item(Position)` at load) and skips a `CurrentItem` mapping **only when its value equals that prediction**; no order or adjacency rule remains (the `HandlerChanging` re-subscription is removed). An equal app write (R3) is skipped like MAUI's and isn't reported, by spec 904 rule 4 and rule 3's window limitation; R1 is subsumed by R3; R4 records an app write that changes MAUI's inputs before MAUI runs | W67: the prediction matched MAUI's writes 8 of 8; the `HandlerChanging` handler's other value kept, its equal value skipped; the `CollectionChanged` subscriber's other item kept, its equal item a no-op on screen; W67.4's logged writes, which the formula reproduces |
+| B3 | Opacity alone isn't isolation; the cap rode on `LayoutUpdated` | WCP6: the hidden list is isolated (no drawing, no hit, no focus, no item in the control view) with owned values restored to their recorded priors on reveal, expiry and retirement; the cap is a watchdog on frames and a timer, which releases isolation and readiness and logs | W68 (only `IsEnabled` keeps Tab out; `IsHitTestVisible` moves the hit; the template's `Raw` lost by `ClearValue`), W69.2 (`Raw` on each container takes the items out of the control view; restored exactly) |
+
+Also revised by the evidence: WCP7c's barrier completes in the same callback as MAUI's drained work, so the first
+rendered frame after an items change is the declared item (W69: 14 of 14 with MAUI's collection answers not skipped,
+where revision 5's two quiet frames showed another item, W67.4), and WCP2 keeps skipping MAUI's collection and load
+answers because unskipped they raise `ScrollToRequested` (taken for a ref command) and, at load, defeat the placement
+(W67.5).
 
 ## 1. The phase
 
@@ -1185,7 +1201,7 @@ The review's product findings changed these rules' as-built behaviour; each has 
   speed. Without a stall the band stands as before. A deliberate stall (step 6 of 8 sent 450 ms late) is the oracle's
   positive control on every run; the mutant "velocity 0 after a pause" fails it (`mut/4g2-i`).
 
-### 5.7 4g-3: the carousel's Windows port (WCP) ⟨W11, W52–W66⟩ (revision 6: the design, for review)
+### 5.7 4g-3: the carousel's Windows port (WCP) ⟨W11, W52–W69⟩ (revision 7: the design, for review)
 
 4g-3 gives Windows the carousel port spec 904 §5.4 gives Apple and Android: the platform's resting item is the truth,
 Reactor writes only from a verified rest through the port, publishes items and layout only at rest, and reports the
@@ -1198,8 +1214,11 @@ carousels shaped as Reactor's handler shapes them: Loop off, a horizontal `Linea
 `MandatorySingle` to the center, the element's spacing and peek, 300 × 200, five items). Runs on `windows-latest`:
 **R1** `48746172351` (job `149850222210`, at `3a579341`: W52–W58), **R2** `48749926181` (job `149862890722`, at
 `d69ad378`: W59–W62), **R3** `48752850239` (job `149872714278`, at `dc22afa4`: W63), and for revision 6 (`WindowsCharacterization6.cs`)
-**R4** `48757547453` (job `149888770512`, at `0f2dfafb`: W64, W65) and **R5** `48760291264` (job `149898173883`, at `9189ee36`:
-W66); every row ran and passed its positive control. "Quiet" rows (W59–W63) suppress MAUI's `Position` and `CurrentItem` mappings as WCP2 would; the
+**R4** `48757547453` (job `149888770512`, at `0f2dfafb`: W64, W65), **R5** `48760291264` (job `149898173883`, at `9189ee36`:
+W66), and for revision 7 **R6** `48764406207` (job `149912313461`, at `27506943`: W67, W68) and **R7** `48767113185` (job
+`149921547319`, at `1d26f506`: W69). Every row ran; W67's process crashed (`0xC000027B`) after its last row was logged,
+in its teardown, not yet explained (§5.7's open items); W68's UIA tree walk found no peers even in its positive control, so
+its UIA column is void and W69.2 measures UIA instead. "Quiet" rows (W59–W63) suppress MAUI's `Position` and `CurrentItem` mappings as WCP2 would; the
 others are MAUI as shipped. Frames below are display frames (`CompositionTarget.Rendering`).
 
 | Row | Measure | Result |
@@ -1221,6 +1240,9 @@ others are MAUI as shipped. Frames below are display frames (`CompositionTarget.
 | **W64** Placement at any position (R4) | Loop at 0, 1, 3, 4 and not looping at 3, 4, peek 0 and 40; MAUI's own placement against a port's (an absolute jump at the scroll viewer's `Loaded`, then jumps measured from the shown container until the declared item is centred) | MAUI's own looping placement: right at 0 and 1 without peek; **at 3 and 4 it shows item 1** (+1 of an unset `CurrentItem`'s first item), with peek 40 every position is off centre or wrong. The port's placement ends right in all 12; but **a recycled container shows its previous content for one rendered frame** after a far jump (Loop 3/4, not looping 3/4 without peek: `p0`, `p1` or `p2` where the declared item belongs), and corrections steered by that content overshoot (three jumps) |
 | **W65** A provenance guard (R4) | the frame model (notification, events, mapping) on MAUI's real handler: MAUI's answer to a programmatic scroll; app writes from a `Scrolled` handler before and after MAUI's, nested in `PositionChanged`, nested in `CurrentItemChanged`; an exception from an app handler inside MAUI's dispatch, caught, then same-turn commands; a ref write at rest; the order of one write | MAUI's answers skipped (lands on 3, 65.1); the app's writes kept in 65.2, 65.3, 65.6, 65.7; **65.4 lost** (the app's `CurrentItem = p4`, queued by MAUI behind its own `item(c)`, was applied inside MAUI's `Position` mapping, and the prototype's context rule took it for MAUI's: WCP2's prediction-by-value fixes it); 65.5: after an app handler threw inside MAUI's set of `Position`, **MAUI never applies another `Position` on that view** (its `IsBeingSet` flag is left set; plain MAUI's behaviour, the guard skipped nothing), while `CurrentItem = p2` applies and scrolls; 65.8: notification → `PositionChanged` → mapping |
 | **W66** Placement by index, hidden until bound (R5) | the 14 cases (Loop 0, 1, 3, 4; not looping 0, 3, 4; peek 0 and 40) with WCP6's placement | **right in all 14; no visible frame shows another item or none**; hidden 1–3 frames, 0–2 jumps; the content-bound check waited a frame in the far cases (`content 'p1' not bound yet`) |
+| **W67** An independent prediction (R6) | a guard that reads MAUI's computed centre in the first `Scrolled` subscriber and skips a `CurrentItem` mapping only for the item at it: MAUI's answers; an app `Scrolled` handler installed from `HandlerChanging` writing another value and the predicted one; an app `CollectionChanged` subscriber registered before MAUI's writing another item and the item MAUI then writes; the seven items cases and five placements with MAUI's collection and load answers **not** skipped | MAUI's answers skipped, every MAUI `Position` write in scope equal to the prediction (8 of 8, 67.1); the other value kept (67.2a, lands on 4), the predicted value skipped and the projection rests where it was going (67.2b, R3); the app's `p4` scrolls and stays (67.3a), its `p3` is equal to MAUI's answer and the list stays on `p3` (67.3b); MAUI's writes per case logged (67.4), which WCP2's formula reproduces; with MAUI's collection answers unskipped and revision 6's barrier, "replace all" **shows the first item** before the barrier (67.4); with MAUI's load answer unskipped, one placement in five **never lands** (Position 1: MAUI's asynchronous initial scroll overrides the placement's jumps, 67.5) |
+| **W68** Isolation (R6) | a button, the carousel, a button; Tab from the first button, a hit test at the carousel's centre, per isolation set, then restored | Tab enters a `ListViewItem` with nothing set, with `Opacity 0`, `IsHitTestVisible false` and either `AccessibilityView Raw`; **only `IsEnabled = false` on the scroll viewer keeps focus out** (Tab goes button → button, 68.5, 68.6); `IsHitTestVisible = false` on the scroll viewer moves the hit outside the carousel (68.2+); the scroll viewer's `AccessibilityView` is `Raw` **from its template, as a local value**, and `ClearValue` turns it into `Content` (68.0, 68.1r) |
+| **W69** The barrier before the next frame; UIA (R7) | the seven cases twice, MAUI's collection answers not skipped, a barrier that drains MAUI's work at `Low` priority, lays out, jumps and lays out in one callback; the item peers' control-view, enabled and focusable flags per isolation set | **14 of 14 right, the first rendered frame after the change is the declared item** (69.1); the list's `Raw` alone leaves its five item peers control elements; `Raw` on each realized container takes them out (`n` ×5); the scroll viewer disabled makes them not keyboard-focusable; restoring the recorded priors (the list unset, the scroll viewer `Raw`) brings back exactly the starting state (69.2) |
 
 **Rules** (each with its evidence; the controller and spec 904 §5.4's rules are unchanged unless a rule says so):
 
@@ -1237,73 +1259,75 @@ others are MAUI as shipped. Frames below are display frames (`CompositionTarget.
     on the glass, moving or held still (W54.2's `f` frames through a 2.5 s hold).
   - *Not ready* (`Sample()` null) until the list is loaded, the scroll viewer found with a viewport, the port's initial
     placement done (WCP6), and a realized container maps to a Reactor cell.
-- **WCP2. MAUI's own answering scroll is skipped, identified by prediction, never by context** (revision 6, B1;
-  W52–W54, W59, W60, W65). MAUI's Windows handler answers every `Position` and `CurrentItem` change with a scroll,
-  including the ones it makes itself from the visible range during any scroll; that feedback hijacks programmatic
-  scrolls (W53.1), moves content under a finger (W54.1), undoes the wheel and keys (W54.6, W54.9) and scrambles the load
-  (W52.2–W52.4). Revision 5 skipped the mappings for everything inside a bracket around MAUI's whole `Scrolled`
-  dispatch and inside Reactor's writes; that also skipped an app's write made from code running there (its own
-  `Scrolled` handler, a `PositionChanged` or `CurrentItemChanged` handler MAUI raises synchronously), so the app's scroll
-  was lost. Revision 6 skips **one mapping call per MAUI answer, predicted from what MAUI derived, matched by value**:
+- **WCP2. MAUI's own answering scroll is skipped by an independent prediction, by value only** (revision 7, B1′;
+  revision 6's B1; W52–W54, W59, W60, W65, W67, W69). MAUI's Windows handler answers every `Position` and `CurrentItem`
+  change with a scroll, including the ones it makes itself; that feedback hijacks programmatic scrolls (W53.1), moves
+  content under a finger (W54.1), undoes the wheel and keys (W54.6, W54.9) and scrambles the load (W52.2–W52.4).
+  Revision 5 skipped every mapping inside MAUI's `Scrolled` dispatch and Reactor's writes, which also lost an app's write
+  made from code running there; revision 6 adopted "the first matching change" as MAUI's, which an app's write made in
+  the same place could be (an app `Scrolled` handler installed from `HandlerChanging`, an app `CollectionChanged`
+  subscriber on `ItemsSource` registered before MAUI's). Revision 7 never looks at who made a change:
 
-  *What MAUI does, measured and read.* A `Position` or `CurrentItem` set raises `INotifyPropertyChanged`, then the
+  *What MAUI does* (read and measured). A `Position` or `CurrentItem` set raises `INotifyPropertyChanged`, then the
   property's events (app code), then the handler's mapping (`BindableObject.SetValueActual` 733–775,
-  `Element.OnBindablePropertySet` 694–703; W65.8: notification → `PositionChanged` → mapping). A set of the same
-  property made while it is being set (an app's handler writing `Position` inside `PositionChanged`) is **queued** and
-  applied after the outer set, mapping included, has finished (`SetValueCore` 675–702's `DelayedSetters`; W65.3,
-  W65.4). Only the `CurrentItem` mapping scrolls (`MapCurrentItem` → `UpdateCurrentItem` → `ScrollTo`); the `Position`
-  mapping only sets `CurrentItem` (`UpdatePosition`). MAUI's own answers have exactly three shapes, each a predictable
-  value:
-  1. **In its `Scrolled` handler** (`CarouselScrolled`): `Position := c`, the centre it derived (the event's
-     `CenterItemIndex`), as its first act; its mapping then sets `CurrentItem := item(c)`, whose mapping scrolls.
-  2. **In its collection-change handler** (`OnCollectionItemsSourceChanged`, inside Reactor's publication):
-     `CurrentItem := item(x)` as its first write, then `Position := x` (whose mapping finds `CurrentItem` already
-     `item(x)`: an equal set, no mapping).
-  3. **In its load** (`UpdateInitialPosition` → `UpdatePosition`): `CurrentItem := item(Position)`.
+  `Element.OnBindablePropertySet` 694–703; W65.8); a set of the property already being set is queued until the outer set
+  has finished (`SetValueCore` 675–702; W65.3, W65.4). Only the `CurrentItem` mapping scrolls (`MapCurrentItem` →
+  `UpdateCurrentItem` → `ScrollTo`). MAUI answers in three places, each a value it derives from inputs Reactor can read
+  first:
+  1. **`Scrolled`** (`CarouselScrolled`): `Position := c` with `c` the event's `CenterItemIndex`, which MAUI's
+     `HandleScroll` computed from the panel's visible range and the scroll direction (`GetVisibleIndexes`: the middle of
+     `FirstVisibleIndex`…`LastVisibleIndex`, rounded toward the direction; modulo the count when looping) **before
+     raising the event**; then `CurrentItem := item(c)` in that write's mapping.
+  2. **Collection change** (`OnCollectionItemsSourceChanged`, MAUI 11.0.0 `CarouselViewHandler.Windows.cs` 593–648,
+     under WCP7's `KeepScrollOffset`): `c` from MAUI's `Position`, the index of MAUI's `CurrentItem` in the changed
+     list, the list's count and the change's action and `OldStartingIndex` (the removed-current, removed-first and
+     added branches), then `CurrentItem := item(c)` and `Position := c`. The formula reproduces every write W67.4 logged
+     in the seven cases (both removal branches of "shrink below", the four removals and the insert of "replace all").
+  3. **Load** (`UpdateInitialPosition` → `UpdatePosition`): `CurrentItem := item(Position)`.
 
-  *The rule.* For Reactor's carousel only (one `ModifyMapping` on `CarouselViewHandler.Mapper`'s `Position` and
-  `CurrentItem` entries, passing every other carousel through), the handler keeps a frame per pending change (opened at
-  its `INotifyPropertyChanged` notification, which Reactor subscribes at construction, before anyone; closed by its
-  mapping, so nested changes close first) and a **prediction**, armed by exactly one of:
-  1. the **first** change after the `Scrolled` opener, if it is `Position := c` at the top level (no frame open), where
-     `c` is the event's `CenterItemIndex`: the prediction is `CurrentItem := item(c)` made **inside that `Position`'s
-     mapping**, the first `CurrentItem` change there. The opener is re-subscribed at every `HandlerChanging`, so it
-     runs **immediately before** MAUI's handler (subscribed in `ConnectHandler`): an app's `Scrolled` handler
-     subscribed earlier runs before the opener, one subscribed later after the closer (W65.2, W65.6). Nothing runs
-     between the opener and MAUI's write but MAUI's own guard code;
-  2. inside each collection operation of Reactor's publication (bracketed by Reactor in `try`/`finally`), the **first**
-     change, if it is a `CurrentItem` change at the top level: the prediction is that change itself (nothing but MAUI's
-     handlers runs at the top of Reactor's own operation);
-  3. before the port is ready (WCP6), a `CurrentItem` change at the top level whose value is `item(Position)`.
+  *The prediction is computed by Reactor, from those inputs, before any other subscriber runs*, never adopted from a
+  change: (1) in the handler's own `Scrolled` subscriber, which is the event's first (subscribed in `Create`, before the
+  view exists for anyone else), from the event's `CenterItemIndex`; (2) in the host's own `CollectionChanged`
+  subscriber on the items list, also the first (subscribed when the list is created, before it is `ItemsSource`), from
+  MAUI's `Position` and `CurrentItem` as they stand and the change's arguments; (3) at each mapping before the port is
+  ready, `item(Position)`. Each prediction lives for its scope: (1) the rest of that dispatch (a closer re-subscribed at
+  every `HandlerChanged`, and the next turn as a fallback); (2) Reactor's own collection operation (`try`/`finally`);
+  (3) until the port is ready.
 
-  A prediction is consumed by the first `CurrentItem` mapping it can apply to, and **that mapping is skipped only if the
-  property still holds the predicted value**; it expires at the closer, the next opener, the end of the operation, the
-  port's readiness, or a posted callback (the next turn). Everything else passes: every `Position` mapping, every
-  `CurrentItem` change that isn't the predicted one (an app's write nested in MAUI's events or queued behind MAUI's set
-  has a different value, or comes second), and every write outside these three windows. Reactor's echo scope no longer
-  suppresses anything by itself.
+  *The rule.* In a scope, a `CurrentItem` mapping is skipped **if and only if the property's value equals the
+  prediction's item**; every other mapping passes, `Position` mappings always. Nothing depends on order or adjacency:
+  revision 6's re-subscription of the opener at `HandlerChanging` and its "first change" are removed. With the shape-1
+  prediction read from MAUI's own computed centre, W67.1 matched every MAUI `Position` write in scope (8 of 8) and
+  skipped exactly MAUI's answers (the scroll lands on 3; without a guard on 1, W53.1).
 
-  *Evidence* (W65, MAUI's real Windows handler with a prototype of this frame model; the prototype's one miss is what
-  revision 6's "first `CurrentItem` change, by value" fixes): refused, MAUI's answer during a programmatic scroll 0 → 3:
-  three answers skipped, lands on 3 (W65.1; without the guard it lands on 1, W53.1); accepted, an app's `Scrolled`
-  handler subscribed before connecting (W65.2) or after (W65.6) writing `Position = 4` during that scroll: lands on 4;
-  an app's `PositionChanged` handler nested in MAUI's write setting `Position = 4` (queued by MAUI, then the app's):
-  lands on 4 (W65.3); an app's `CurrentItemChanged` handler nested in MAUI's mapping setting `CurrentItem = p4`: queued
-  by MAUI behind `item(c)` and applied inside MAUI's `Position` mapping, where the prototype's context rule took it for
-  MAUI's (W65.4, rests on 2): revision 6's prediction is one change of value `item(c)`, so `p4` passes (the headless
-  regression reproduces W65.4's exact order); a ref write at rest: lands (W65.7).
+  *What a skipped write would have done.* It would have issued `ScrollTo(item(c))`, the scroll MAUI's own answer issues;
+  skipping it leaves whatever is already moving the carousel (the finger, inertia, Reactor's projection) or, in
+  publication, the barrier's projection (WCP7) in charge, and raises no `ScrollToRequested`.
 
-  *Residuals.* (R1) MAUI's own `Scrolled` handler throwing before its write leaves the window's prediction armed until
-  the closer, the next opener or the next turn; an app write of exactly `Position := c` in that interval has its
-  `CurrentItem` mapping skipped (only MAUI's guard code can throw there). (R2, MAUI's, not Reactor's) an exception
-  thrown by a `PositionChanged` or `CurrentItemChanged` handler leaves that property marked as being set
-  (`SetValueCore` has no `finally`): every later set of it on that view is queued for good, plain MAUI included
-  (W65.5a, W65.5c: `Position = 4` after a caught exception never applies; W65.5b: `CurrentItem`, another property, does
-  and scrolls). Reactor can't repair that; the guard's oracle there is that it skips nothing. Upstream.
+  *R3, an app write that equals the prediction* (W67.2b, W67.3b). An app's `Position` or `CurrentItem` write, made in
+  a scope, whose value is the predicted one, is skipped exactly like MAUI's: no MAUI scroll, no `ScrollToRequested`, so
+  **no report of its own**. What the app sees: in a `Scrolled` scope the motion in progress decides the rest, which is
+  reported once by spec 904 rule 4 if it isn't the declaration (W67.2b: the app wrote the derived centre 1 during
+  Reactor's projection to 2; nothing scrolled to 1; it rested on 2, Reactor's own, unreported); in publication the list
+  already shows the predicted item (`KeepScrollOffset` keeps it, W67.3b) and the barrier projects the declaration over it
+  unreported, which is spec 904 rule 3's accepted window limitation (a motionless jump in the window is overwritten,
+  review 6, decision 4), and the app's write is exactly MAUI's processing of the change; before the port is ready the
+  placement (WCP6) shows `item(Position)`, the state that write asked for. This is correct under spec 904's echo rules:
+  a report is the platform's resting item (rule 4), never a write's value, and a write that leaves the platform where
+  MAUI's own processing would have left it is indistinguishable from that processing (decision 3: no provenance). It
+  replaces revision 6's R1 (a stale opener can now only skip an equal value, which is R3).
 
-  An app's `ScrollTo` (not a mapping) always passes (W60.6) and is input (spec 904 rule 8), as are its `Position` and
-  `CurrentItem` writes. `Position` stays written by Reactor only at mount (rule 1); MAUI's `Scrolled` keeps updating it
-  from the visible range (harmless: the port never reads it).
+  *R4, an app write that changes MAUI's inputs before MAUI's handler runs* (an app `CollectionChanged` subscriber
+  registered before MAUI's that writes `Position` or `CurrentItem`): MAUI then derives its answer from the app's values,
+  which can differ from the prediction made before; that answer passes and scrolls, as in plain MAUI (where MAUI's
+  answer overrides the app's write the same way), and its `ScrollToRequested` is taken for a ref command, so the window
+  holds input and its rest is reported once (W67.3a: the app's `p4`, then MAUI's equal answer, rests on `p4`). A seam
+  counts unpredicted `CurrentItem` mappings in publication scopes: 0 in every suite run (no fixture writes there but
+  the R3/R4 tests).
+
+  *R2 (MAUI's, unchanged)*: after a `PositionChanged` or `CurrentItemChanged` handler throws, MAUI never sets that
+  property on the view again (W65.5). An app's `ScrollTo` (not a mapping) always passes and is input (rule 8), as are
+  its writes of other values. `Position` stays written by Reactor only at mount (rule 1).
 - **WCP3. Projections through the scroll viewer** (W53, W58.1, W59.7, W60.1–5). `ScrollTo(index, animate)` is
   `ChangeView(target, null, null, disableAnimation: !animate)`, the target measured from the shown container: the
   current offset + (index − shown) × pitch + the shown container's offset (Loop: the nearest virtual index for the item,
@@ -1322,28 +1346,41 @@ others are MAUI as shipped. Frames below are display frames (`CompositionTarget.
   handler keeps forwarding MAUI's `Scrolled`, `PositionChanged`, `CurrentItemChanged` and `ScrollToRequested` (rule
   4's triggers). `NextFrame` is a one-shot `CompositionTarget.Rendering`, with a 250 ms timer as its fallback (the
   device runner's frame source does the same: a session that stops rendering mustn't stall the poll).
-- **WCP6. The platform starts at the declared position, whatever it is** (spec 904 rule 1; revision 6, B2: W52,
-  W59, W63, W64, W66). MAUI's load is quiet (WCP2's third prediction) and leaves the list at item 0, or, looping, centres
-  the virtual index `middle + 1 + index(CurrentItem ?? first item)` (`LoopableCollectionView.IndexOf` 39–56), i.e. item 1
-  or one past the current item: right only by coincidence (W64: MAUI's own looping placement is right at 0 and 1
-  without peek, wrong at 3 and 4, wrong at every position with peek 40). The port therefore places **every**
-  declaration, looping or not:
-  1. At the **scroll viewer's `Loaded`** it sets the scroll viewer's `Opacity` to 0 (a template part MAUI never writes;
-     the element's own `Opacity` is on the list, untouched) and, not looping, jumps to the declaration × pitch (W63).
-  2. At each `LayoutUpdated` of the list until revealed: from the **centred container's index** (`IndexFromContainer`,
-     modulo the count when looping), never its content, it jumps the difference × pitch, the shorter way round when
-     looping, at most three jumps; a recycled container shows its previous content for a frame after a far jump (W64:
-     one frame of `p0` or `p1` where `p3` belongs), so content can't steer the jumps.
-  3. It **reveals** (`Opacity` back to 1) once the centred container is the declared item's, centred, **and** its cell
-     is bound to the declared item (the cell's `ItemBox`); then it is ready. A bound of 30 frames reveals anyway, with a
-     diagnostic, and the controller's first rest corrects.
+- **WCP6. The platform starts at the declared position, whatever it is, isolated until it does** (spec 904 rule 1;
+  revision 6, B2; revision 7, B3: W52, W59, W63, W64, W66, W68, W69). MAUI's load answer is skipped (WCP2's third
+  prediction) and leaves the list at item 0, or, looping, centres the virtual index `middle + 1 + index(CurrentItem ??
+  first item)` (`LoopableCollectionView.IndexOf` 39–56): right only by coincidence (W64). The port places **every**
+  declaration, looping or not, with the list **isolated** until it shows it:
+  1. **Isolation** at the scroll viewer's `Loaded`, each write an `OwnedNativeValue` (G-14: the prior local value
+     recorded, restored on the recorded native only while Reactor still owns it), on natives MAUI's mappings don't own:
+     the scroll viewer (a template part) `Opacity = 0` (nothing drawn), `IsHitTestVisible = false` (no pointer: W68.2's
+     hit test lands outside), `IsEnabled = false` (no keyboard focus: Tab skips the carousel, W68.5, and the item peers
+     stop being keyboard-focusable, W69.2); `AutomationProperties.AccessibilityView = Raw` on the list **and on every
+     realized container** (the list alone leaves its item peers in the control view, W69.2), the containers realized
+     while isolated included (the list's `ContainerContentChanging`). Revision 7 needs the recorded prior: the scroll
+     viewer's template sets its `AccessibilityView` to `Raw` locally, and `ClearValue` would turn it into `Content`
+     (W68.0, W68.1r); every restore writes the recorded value back (W69.2: restored exactly).
+  2. **Placement.** Not looping, a jump to the declaration × pitch at the same `Loaded` (W63); then at each
+     `LayoutUpdated` of the list until revealed, from the **centred container's index** (`IndexFromContainer`, modulo the
+     count when looping), never its content, a jump of the difference × pitch, the shorter way round when looping, at
+     most three (W64: a recycled container shows its previous content for a frame after a far jump, so content can't
+     steer).
+  3. **Reveal** once the centred container is the declared item's, centred, **and** its cell is bound to the declared
+     item (the cell's `ItemBox`): every isolation value is released (restored while owned), then the port is ready.
+  4. **The watchdog**, independent of layout: frames counted by a one-shot `CompositionTarget.Rendering` chain, and a
+     `DispatcherQueueTimer` at 500 ms in case rendering stops; whichever reaches its bound first (30 frames, 500 ms)
+     **expires** the placement: the isolation is released, the port becomes ready (the controller's first rest then
+     projects or aligns: a jump, `jumpNext`), and one `DiagnosticLog` warning names the case (`CarouselView.Placement`:
+     never bound, jumps exhausted, layout stopped). It covers a placement whose content never binds, whose three jumps
+     are spent, and a list that stops raising `LayoutUpdated`.
+  5. **Retirement before reveal** (a handler replacement, an unmount, the port's owner changing): the watchdog stops and
+     every isolation value is released on its recorded native while owned (a native already gone needs nothing).
 
-  W66, the 14 cases (Loop at 0, 1, 3 and 4, not looping at 0, 3 and 4, each without and with peek 40): **no visible
-  frame shows another item, and no visible frame is empty**; 1–3 frames hidden (where plain MAUI's first frame is empty
-  anyway), 0–2 jumps. The placement target is the live declaration, unless an app wrote MAUI's `Position` through the
-  ref before the port was ready (WCP2 passes it): then the port places that and the controller treats it as a ref
-  command (input, reported at its first rest), as rule 8 says. Nothing else is reported: the first rest is a new view's
-  (`rest` Unknown, no input).
+  W66 (placement, 14 cases: Loop at 0, 1, 3, 4; not looping at 0, 3, 4; peek 0 and 40): **no visible frame shows another
+  item or none**; 1–3 frames hidden. The target is MAUI's `Position` as it stands at each step: the mounted declaration,
+  or a value an app wrote through the ref before the port was ready (its mapping passes unless it is R3's equal case),
+  which the controller then treats as a ref command (input, reported once at its first rest, rule 8). Nothing else is
+  reported: the first rest is a new view's (`rest` Unknown, no input).
 - **WCP7. Items transactions** (W56, W61).
   - a. **`ItemsUpdatingScrollMode = KeepScrollOffset` on Windows**, set by the handler at creation (the element doesn't
     expose the mode; spec 904 §5.12). MAUI's default scrolls to the first item from inside every change, before any
@@ -1354,10 +1391,16 @@ others are MAUI as shipped. Frames below are display frames (`CompositionTarget.
     Windows, true on iOS, Mac Catalyst and Android, where Android needs it, spec 904 §5.4 rule 3); the controller then
     skips `ApplyTransaction`'s jump and the barrier's completion projects (rest Unknown → *Decide* → a jump, with
     `jumpNext`). This is the one controller change.
-  - c. **The barrier**: a `DispatcherQueue` callback at `Low` priority (after MAUI's deferred work, queued at `Normal`),
-    then frames until two consecutive ones with no scroll-viewer signal, the same sample and nothing intermediate
-    (W61: 30–60 ms); bounded at 60 frames (then it completes, with a trace line). In the window every change of the
-    list's is a jump (W61), so it isn't taken for input (WCP1's *Moving*).
+  - c. **The barrier, before the next frame** (revision 7: W69): a `DispatcherQueue` callback at `Low` priority (after
+    MAUI's deferred work, queued at `Normal`), then a synchronous layout of the list (`UpdateLayout`); the completion
+    runs there, so the controller's jump (*Decide*, `jumpNext`) is issued in the same callback, and the port lays the
+    list out once more after a jump, so it applies before rendering. W69, the seven cases twice with MAUI's collection
+    answers **not** skipped: in all 14 **the first rendered frame after the change already shows the declared item**
+    (the callback ran 3–13 ms after the change, before any frame), nothing moved afterwards in 900 ms. Revision 5's
+    two quiet frames left 30–60 ms of whatever the list showed (W61: y2 in "replace all"; W67.4: the first item, with
+    MAUI's answers unskipped). Bounded: if the callback hasn't run within 500 ms (a `DispatcherQueueTimer`), the barrier
+    completes from the timer, with a trace line. In the window every change of the list's is a jump (W61), so it isn't
+    taken for input (WCP1's *Moving*).
   - d. The list's item transitions (W52.0) animate in composition, not in layout: the geometry is final at once (W61's
     frames), so they're left as MAUI's (Q-WCP2).
 - **WCP8. Layout changes apply on Windows** (W62). MAUI's Windows handler ignores a new `Loop` and a new `ItemsLayout`
@@ -1396,7 +1439,7 @@ others are MAUI as shipped. Frames below are display frames (`CompositionTarget.
 port is split so that its logic is headless-testable: platform-neutral `CarouselPaging` (shown from a list of
 containers, the target offset, Loop's nearest virtual index, aligned), `ScrollViewerMotion` (moving and user-dragging
 from the four events), `OwnScroll` (pending: target, final `ViewChanged`, manipulation, bound) and `QuietFrames` (the
-barrier's frame rule), plus `MauiAnswerGuard` (WCP2's frames and predictions, platform-neutral: the handler feeds it notifications, mapping begin and end, the opener, the closer and Reactor's operations); the WinUI adapter
+barrier's frame rule), plus `MauiAnswerGuard` (WCP2's three predictions and their scopes, platform-neutral: the handler feeds it the `Scrolled` arguments, the collection changes with MAUI's `Position` and `CurrentItem`, the closer, Reactor's operations and readiness, and asks it at each `CurrentItem` mapping), and `PlacementIsolation` (WCP6's owned values, reveal and watchdog, over `INativeValuePort` and a frame/timer clock); the WinUI adapter
 `WinUICarouselPort` (`#if WINDOWS`) only reads and writes the native through them.
 
 **Tests** (each oracle names the mutant that must turn it red; every zero oracle has its positive control):
@@ -1408,8 +1451,11 @@ barrier's frame rule), plus `MauiAnswerGuard` (WCP2's frames and predictions, pl
 | `ScrollViewerMotion` | a held manipulation with no `ViewChanging` is user-dragging; inertia isn't; a non-intermediate change isn't moving; an intermediate one is until the final; a new manipulation resets the inertial flag | user = manipulating; a lone `ViewChanging` counts as motion |
 | `OwnScroll` pending | pending until within 0.5 and a final `ViewChanged`; ended by a manipulation; ended by the bound (an injectable clock); positive control: pending on the frame after the call | pending ends at the call; never ends |
 | `QuietFrames` barrier | completes after two equal, eventless, non-intermediate frames after the low-priority callback; an event restarts the count; bounded at 60 | one frame; no restart on an event |
-| WCP2 guard, refused (`MauiAnswerGuard`, driven in each test in MAUI's measured order: notification, events, mapping; same-property sets queued behind the outer set) | MAUI's answer in each shape is skipped exactly once: the `Scrolled` shape (`Position := c` first after the opener, then `CurrentItem := item(c)` in its mapping), the collection shape (the first `CurrentItem` change in an operation), the load shape (`item(Position)` before ready); positive control, the same sequences with the guard off scroll (the mapping runs) | prediction off (MAUI's answer scrolls) |
-| WCP2 guard, accepted (B1's regressions) | each keeps its scroll, the mapping runs once with the app's value: (a) an app `Scrolled` handler subscribed before connecting, and (b) after, writing `Position = 4` in the dispatch; (c) a `PositionChanged` handler nested in MAUI's write setting `Position = 4` (queued, applied after MAUI's mapping); (d) a `CurrentItemChanged` handler nested in MAUI's mapping setting `CurrentItem = p4` (queued behind `item(c)`, applied inside MAUI's `Position` mapping: W65.4's order); (e) a `CurrentItemChanged` handler nested in MAUI's collection-change write setting `CurrentItem`; (f) an app write from an effect before ready (`Position = 2`: passes, and the placement targets it); (g) an exception thrown by an app handler inside MAUI's `Scrolled` set, caught by the caller, then in the same turn `CurrentItem = item(c)` and `Position = 3` (with MAUI's measured queueing of the stuck property, R2: the guard skips nothing and the `CurrentItem` write scrolls); (h) the same exception, then a posted turn: the prediction is gone; (i) Reactor's operation throwing inside its bracket: the bracket closes (`finally`), a later write passes | a bracket over the whole dispatch (revision 5: (a), (c), (d), (e) lose their scroll); context instead of value ((d) loses it); the opener not moved at `HandlerChanging` ((a) loses it when it writes `c`); no `finally` on the operation's bracket ((i)); no expiry at the next turn ((h)) |
+| WCP2 predictions | shape 1 from a `Scrolled` argument; shape 2 by MAUI's formula on each of W67.4's seven logged sequences (the inputs, the change, the expected `c`: the formula's output equals the logged write in every case and branch: removed-current-last, removed-first, added, none); shape 3 `item(Position)`; each prediction's scope ends at the closer, the next turn, the operation's `finally` (also when the operation throws) and readiness | the formula's branches each mutated (a branch dropped, the post-change index replaced by the pre-change one); no expiry |
+| WCP2 refused (positive control) | MAUI's answer in each shape, its value equal to the prediction: skipped exactly once; with the guard off it maps and scrolls | prediction off |
+| WCP2 accepted (B1, B1′) | each passes, its mapping runs once with the app's value and scrolls: (a) an app `Scrolled` handler subscribed before connecting, (b) after it, (c) **installed from `HandlerChanging`**, each writing `Position = 4` while the prediction is another centre; (d) a `PositionChanged` handler nested in MAUI's write setting `Position = 4` (queued); (e) a `CurrentItemChanged` handler nested in MAUI's mapping setting `CurrentItem = p4` (W65.4's order); (f) an app `CollectionChanged` subscriber **registered before the host's MAUI wrapper** writing `CurrentItem` to an item other than the prediction: scrolls, raises `ScrollToRequested` outside Reactor's scroll, and the controller reports it **once** (window input, reported at the completion); (g) a write before ready of another value; (h) an exception thrown by an app handler inside a `Scrolled` scope, caught, then in the same turn a write of another value | adopting the first change (revision 6: (c) and (f) are skipped when they come first); any order or adjacency rule; skipping by scope instead of value (all lose their scroll) |
+| WCP2 R3 (the equal case) | (i) an app `Scrolled` handler (from `HandlerChanging`) writing `Position = c`, the predicted centre, during Reactor's projection: skipped, no `ScrollToRequested`, nothing reported, the projection rests on its target (W67.2b); (j) an app `CollectionChanged` subscriber before MAUI's writing exactly the predicted item: skipped, no `ScrollToRequested`, the list keeps the predicted item, the barrier projects the declaration, nothing reported (W67.3b); (k) a write before ready equal to `item(Position)`: skipped, the placement shows it | passing the equal value (the controller's report count changes: a `ScrollToRequested` taken for a ref command) |
+| WCP2 R4 | an app `CollectionChanged` subscriber before MAUI's writes `Position`, changing MAUI's inputs so MAUI's answer differs from the prediction: MAUI's answer passes and scrolls (as plain MAUI), the window holds input, the rest is reported once | — (documents the residual; the seam's count is 1 in this test and 0 elsewhere) |
 | WCP7b controller | a port with `JumpsInTheSameTurn = false`: an items transaction issues **no** scroll in its turn; the barrier's completion issues one jump to the declaration, unreported; with `true` (positive control) the same-turn jump is issued, as today; every existing `CarouselPositionTests` case unchanged with `true` | the flag ignored |
 | WCP8 seam | `AfterPublish` runs for a `Loop` or `ItemSpacing` change, inside the echo scope and at rest; not for an items-only or peek-only change; not while moving (the transaction waits) | run on every publication; run outside the scope |
 | WCP10 | the retired tests are removed with the code; the plain-target controller with no port writes `Position` at mount and never reports (a `PositionChanged` raised outside the scope reports nothing) | — |
@@ -1417,8 +1463,9 @@ barrier's frame rule), plus `MauiAnswerGuard` (WCP2's frames and predictions, pl
 | Device (`windows-latest`, both registries where listed) | Oracle | Mutants |
 |---|---|---|
 | The 21 `deferred-4g-3` rows (3 gates; 9 `CarouselView_*` × 2) | spec 904 §5.8's oracles, unchanged, on Windows. Drivers: `CarouselPlatform.Drag` is `InputInjector` touch (a real direct manipulation, W54), its hold re-injecting the contact while the hold's work runs and failing if the manipulation closed before or during it; `Fling` is a touch flick; `Accessibility` is UIA's `ScrollItem.ScrollIntoView` on the peeking neighbour (W55.4); `CarouselView_Swipe`'s positive witness extends to Windows (MAUI raised `PositionChanged` while moving, W60.10). **One oracle per platform** (Q-WCP5): `CarouselView_Geometry`'s item width on Windows is `width − peeks − spacing` (W58.1: MAUI's Windows pitch includes the spacing), its other two oracles unchanged | per rule below |
-| `CarouselView_Load_Windows` (new, both; replaces the load coverage `CarouselView_Fallback_NoPort` had) | W66's 14 cases through Reactor (Loop at 0, 1, 3 and the last; not looping at 0, 3 and the last; each without and with peek 40; spacing 8 on the peek cases): **from the first rendered frame, no visible frame shows another item or none** (frames sampled at `CompositionTarget.Rendering`, the scroll viewer's `Opacity` read with each), aligned at the first rest, nothing reported; positive controls: MAUI's own looping placement at 3 is wrong (a plain carousel in the same run, W64) and the guard skipped MAUI's load answer (a seam count > 0) | WCP6 off (Loop 3 shows item 1; not looping shows item 0); placement steered by content (a stale frame visible or an overshoot); no hiding (a stale frame visible, W64); hiding never lifted (the bound's diagnostic, and the frames stay hidden) |
-| `CarouselView_MauiQuiet_Windows` (new, both) | W53.1's case through Reactor: declared 0 → 3 lands on 3 with one projection (refused: MAUI's answer); during a touch drag no frame moves the offset more than the finger's step (W54.1's jump); accepted, through the ref, each reported once and then refused back to the declaration (and, in an accepting app, kept): `Position = 2` at rest, `Position = 4` from an app `Scrolled` handler installed with `.Set(...)` during a scroll, `Position = 4` from a `PositionChanged` handler nested in MAUI's answer, `CurrentItem = p4` from a `CurrentItemChanged` handler nested in MAUI's mapping (W65.4's order), and `CurrentItem` after an app handler's exception caught around `SendScrolled` in the same turn | WCP2's mutants above; the guard always on (no ref write scrolls) |
+| `CarouselView_Load_Windows` (new, both; replaces the load coverage `CarouselView_Fallback_NoPort` had) | W66's 14 cases through Reactor (Loop at 0, 1, 3 and the last; not looping at 0, 3 and the last; each without and with peek 40; spacing 8 on the peek cases): **from the first rendered frame, no visible frame shows another item or none**, aligned at the first rest, nothing reported. **While hidden** (sampled every frame): the scroll viewer's `Opacity` 0, `IsHitTestVisible` false, `IsEnabled` false; a hit test at the carousel's centre lands outside it; Tab from a button before the carousel lands on the button after it (the hidden period held open by a test seam that delays the reveal); the list's peer and every item peer are out of the control view; **after the reveal**: Tab lands on an item, the item peers are control elements, the hit lands on a cell, and every isolation value is its recorded prior (the scroll viewer's `AccessibilityView` back to `Raw`). Positive controls: MAUI's own looping placement at 3 is wrong (a plain carousel in the same run, W64) and the guard skipped MAUI's load answer (a seam count > 0) | WCP6 off (Loop 3 shows item 1; not looping shows item 0); placement steered by content (a stale frame visible or an overshoot); no isolation, or each of its four parts off (a stale frame visible; the hit lands inside; Tab enters an item; the item peers stay control elements); restore by `ClearValue` (the scroll viewer's view becomes `Content`) |
+| `CarouselView_Placement_Watchdog_Windows` (new, both) | forced through seams: (1) the content never binds (the bound check always false), (2) the jumps exhausted (each jump's target off by a page), (3) layout stops (the port's `LayoutUpdated` handler detached after the first): in each, **at the bound** (30 frames, or 500 ms) the isolation is released to its recorded priors, the port is ready, one diagnostic names the case, and the controller's first rest lands the declared item, nothing reported; (4) **retired before the reveal** (the carousel unmounted, and separately its handler replaced, while hidden): every isolation value restored on the old native, the watchdog stopped (no diagnostic afterwards, no write to the old native after the retirement) | the watchdog driven by `LayoutUpdated` (case 3 never reveals); no release at expiry; readiness kept false at expiry (the controller never recovers); no release at retirement |
+| `CarouselView_MauiQuiet_Windows` (new, both) | W53.1's case through Reactor: declared 0 → 3 lands on 3 with one projection (refused: MAUI's answer); during a touch drag no frame moves the offset more than the finger's step (W54.1's jump); accepted, through the ref, each reported once and then refused back to the declaration (and, in an accepting app, kept): `Position = 2` at rest; `Position = 4` from an app `Scrolled` handler installed **from `HandlerChanging`** during a scroll; `Position = 4` from a `PositionChanged` handler nested in MAUI's answer; `CurrentItem = p4` from a `CurrentItemChanged` handler nested in MAUI's mapping; `CurrentItem` set to another item from an app `CollectionChanged` subscriber **registered before MAUI's** during an items change (reported once at the barrier's completion); R3 through the same two hooks with the predicted value: nothing reported, the carousel where Reactor's projection or the barrier puts it | WCP2's mutants above; the guard always on (no ref write scrolls) |
 | `CarouselView_LayoutChange_Windows` (new, both) | after mount: Loop on (the list's items > the count; a swipe from the last item shows item 0) and `ItemSpacing` 10 (the container's padding 5), each then the declared item shown, nothing reported | WCP8 off |
 | `CarouselView_Keyboard_Windows` (new, both) | the shown item's container focused, Right: `[1]` once, aligned; refused: back | (WCP1's jump-as-input) Moving required for a report |
 | `CarouselView_Wheel_Windows` (new, both) | one notch: nothing reported, realigned to the declaration; three notches past half a page: `[1]` once, aligned (pins WCP4 and Q-WCP1) | alignment skipped (rests between pages) |
@@ -1433,21 +1480,23 @@ barrier's frame rule), plus `MauiAnswerGuard` (WCP2's frames and predictions, pl
 | WCP1 | *Moving* ignores intermediate | `Gate_CarouselView_RestDetection` (uncovered motion); headless `ScrollViewerMotion` |
 | WCP1 | *UserDragging* = manipulating (inertia as a finger) | headless `ScrollViewerMotion`; on the device it is equivalent (a deceleration is input as motion either way), recorded as such |
 | WCP2 | guard off | `CarouselView_MauiQuiet_Windows`'s refused half, `CarouselView_Swipe`, `CarouselView_DeclaredChange`; headless refused |
-| WCP2 | a bracket over the whole dispatch (revision 5) | headless accepted (a), (c), (d), (e); `CarouselView_MauiQuiet_Windows`'s nested halves |
-| WCP2 | prediction by context, not value | headless accepted (d); the device's `CurrentItemChanged` half |
-| WCP2 | opener not re-subscribed at `HandlerChanging` | headless accepted (a) |
+| WCP2 | adopt the first change (revision 6) | headless accepted (c), (f); `CarouselView_MauiQuiet_Windows`'s `HandlerChanging` and `CollectionChanged` halves |
+| WCP2 | no independent prediction (skip by scope, revision 5) | headless accepted (a)–(h) |
+| WCP2 | the collection formula's pre-change index | headless predictions (W67.4's "remove the current", "move the current") |
 | WCP2 | guard always on | `CarouselView_MauiQuiet_Windows`'s accepted half, `CarouselView_RefScrollTo` |
-| WCP2 | no `finally` on the operation's bracket; no expiry at the next turn | headless accepted (i), (h) |
+| WCP2 | no `finally` on the operation's scope; no expiry at the next turn | headless predictions |
 | WCP3 | MAUI's `ScrollTo` instead of `ChangeView` | `Gate_CarouselView_ShownGeometry` (peek: off centre after a jump that animates; dropped scrolls) |
 | WCP3 | never pending | `Gate_CarouselView_RestDetection` |
 | WCP4 | `MandatorySingle` applied | `CarouselView_DeclaredChange` (lands one page short) |
 | WCP5 | no `ViewChanged`/offset watch | equivalent on the device while MAUI raises `Scrolled` for every `ViewChanged` (W60's signals: the counts are equal), so the port's watch is a defence against MAUI's plumbing, recorded as equivalent; headless: the adapter's subscriptions are counted by a seam |
 | WCP6 | no placement | `CarouselView_Load_Windows` (Loop 3, not looping 3) |
 | WCP6 | placement steered by the container's content, not its index | `CarouselView_Load_Windows` (an overshoot, W64's three jumps, or a stale frame) |
-| WCP6 | no hiding | `CarouselView_Load_Windows` (a stale frame, W64) |
+| WCP6 | no isolation (each of `Opacity`, `IsHitTestVisible`, `IsEnabled`, the containers' `Raw`, in turn) | `CarouselView_Load_Windows`'s hidden-state checks |
+| WCP6 | restore by `ClearValue` | `CarouselView_Load_Windows` (the scroll viewer's view after the reveal) |
+| WCP6 | the watchdog on `LayoutUpdated`; no release at expiry; readiness kept at expiry; no release at retirement | `CarouselView_Placement_Watchdog_Windows` (3), (1), (1)–(3), (4); headless `PlacementIsolation` |
 | WCP7a | MAUI's default mode | `Gate_CarouselView_ItemsBarrier`, `CarouselView_ItemsChange` (the first item shows) |
 | WCP7b | same-turn jump on Windows | `CarouselView_ItemsChange` ("replace all": a frame of the first item); headless WCP7b |
-| WCP7c | no low-priority step / one quiet frame | `Gate_CarouselView_ItemsBarrier` |
+| WCP7c | two quiet frames instead of the same callback; no layout after the jump | `CarouselView_ItemsChange` (frames of another item before the projection, W67.4); `Gate_CarouselView_ItemsBarrier` |
 | WCP8 | no refresh | `CarouselView_LayoutChange_Windows` |
 | WCP12 | no names | `CarouselView_ItemNames_Windows` |
 
@@ -1456,8 +1505,9 @@ barrier's frame rule), plus `MauiAnswerGuard` (WCP2's frames and predictions, pl
 1. **Shown is the visual centre** on Windows with peek, spacing and Loop (`Gate_CarouselView_ShownGeometry`; W58).
 2. **Rest detection covers own motion** (`Gate_CarouselView_RestDetection`; W60: intermediate every frame).
 3. **The barrier**: the seven cases land on the declared item with no frame showing the first item (`Gate_CarouselView_ItemsBarrier`; W61's `KeepScrollOffset` row).
-4. **The guard holds for the whole suite**: a seam counts `ScrollToRequested` raised on Reactor carousels inside a mapping the guard predicted (MAUI's answers that escaped): 0 at the end of every Windows run.
-4a. **The first visible frame is the declared item** at every position, looping or not, with and without peek (`CarouselView_Load_Windows`; W66).
+4. **The prediction holds for the whole suite**: a seam counts `CurrentItem` mappings in a scope whose value isn't the prediction and that no test wrote (MAUI's answers that escaped it): 0 at the end of every Windows run.
+4a. **The first visible frame is the declared item** at every position, looping or not, with and without peek, and **the hidden list is isolated** (no hit, no focus, no item in the control view) (`CarouselView_Load_Windows`; W66, W68, W69).
+4b. **The publication's first frame is the declared item** in the seven cases (`Gate_CarouselView_ItemsBarrier`; W69).
 5. **Touch reaches a direct manipulation in the runner's session** (W54, W60: `DirectManipulationStarted` on every drag).
 6. **The Windows gate ×3** in gate mode with **0 `deferred-4g-3` skips**: the 21 rows leave `windows-skips.tsv` as their fixtures pass, the class stays defined with no rows.
 7. **Apple and Android unchanged** (the controller and the handler are shared): full local suites on the iPhone, the iPad and Android, Apple CI's Mac job, and the shipping gate; every `CarouselPositionTests` case passes unchanged.
@@ -1489,6 +1539,14 @@ didn't regress; the carousel's own cost is the sample figure above).
   Windows only, "minus both peeks and the spacing" (MAUI's Windows layout, W58.1). It is a platform fact, not a weaker
   test: the oracle still fails on any other width, and the other two oracles are unchanged.
 - **Q-WCP6. WCP12 in 4g-3 or later** (it is accessibility, not position).
+- **Open item, not a question: W67's teardown crash.** W67's process exited with `0xC000027B` after its last row was
+  logged (R6), in a fixture that leaves a `CompositionTarget.Rendering` handler, plain MAUI carousels mid-scroll and a
+  guard mapping behind; the next fixture ran normally. The implementation's first step reruns W67 alone with crumbs
+  (`WinIx.Crumb`) around its teardown; if Reactor's carousel reproduces it, it is a gate blocker, reported before going on.
+- **Ordering that remains, and why it is safe.** WCP2's two subscribers are each their event's first by construction
+  (made before the view or the list exists for anyone else); correctness doesn't rest on it: a later subscriber that
+  changed MAUI's inputs first can only make MAUI's answer differ from the prediction, which then passes (R4), never make
+  an app's different value be skipped.
 
 **Upstream (MAUI) issues found, to be filed (pending approval; none filed):** the Windows carousel's feedback loop (its
 `Scrolled` sets `Position`, whose mapping scrolls: programmatic scrolls hijacked, content moved under a finger, wheel and
