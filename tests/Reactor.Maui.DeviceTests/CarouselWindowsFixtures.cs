@@ -579,7 +579,9 @@ public static partial class Fixtures
             // Position = 1 during Reactor's projection to 2 (W70.2), and the projection's target during it (W70.3a).
             foreach (var (write, report, shownAccepting, shownRefusing) in new[] { (1, "1", "p1", "p2"), (2, "", "p2", "p2") })
             {
+                CarouselPlacementSeams.Trace = true;
                 var (view, state) = await ShowCarouselApp(c, registry, accept);
+                view.Owners.Trace = [];
                 state.SetPosition(2);
                 await c.Drain(1);
                 await c.WaitFor(() => view.Controller.Motion == CarouselMotion.OwnProjecting, "Reactor's projection under way", 2000);
@@ -588,7 +590,7 @@ public static partial class Fixtures
                 await CarouselSettled(c, view);
                 await c.Settle(300);
                 await CarouselSettled(c, view);
-                Note($"{label}: Position = {write} during the projection to 2: reports [{string.Join(",", state.Reports)}], shown {ShownKey(view)}");
+                Note($"{label}: Position = {write} during the projection to 2: reports [{string.Join(",", state.Reports)}], shown {ShownKey(view)}, app commands {view.Controller.AppCommands}, owners skipped MAUI {view.Owners.MauiSkipped} Reactor {view.Owners.ReactorSkipped}; owners {WinOwnersTrace(view)}; trace {WinTrace(view, 16)}");
                 Equal(report, string.Join(",", state.Reports), $"{label}: Position = {write} during the projection to 2: reported");
                 Equal(accept ? shownAccepting : shownRefusing, ShownKey(view), $"{label}: Position = {write} during the projection to 2: rests");
                 c.Unmount();
