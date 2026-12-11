@@ -827,11 +827,17 @@ public static partial class Fixtures
 
     private static async Task WinQuietLoad(FixtureContext c)
     {
-        foreach (var (row, position, loop, peek, spacing) in new[] { ("W59.1", 3, false, 0d, 0d), ("W59.2", 3, false, 40d, 8d), ("W59.3", 1, true, 0d, 0d), ("W59.4", 0, false, 0d, 0d) })
+        // W59.1-W59.4: quiet from construction (MAUI's initial positioning suppressed too); W59.5-W59.7: only MAUI's
+        // answering scrolls suppressed (inside its Scrolled dispatch), its initial positioning allowed.
+        foreach (var (row, position, loop, peek, spacing, loadQuiet) in new[]
+        {
+            ("W59.1", 3, false, 0d, 0d, true), ("W59.2", 3, false, 40d, 8d, true), ("W59.3", 1, true, 0d, 0d, true), ("W59.4", 0, false, 0d, 0d, true),
+            ("W59.5", 3, false, 0d, 0d, false), ("W59.6", 3, false, 40d, 8d, false), ("W59.7", 1, false, 0d, 0d, false),
+        })
         {
             c.Unmount();
             var view = WinCarouselOf(new(WPages), position, loop, peek, spacing, quiet: true);
-            var trace = new WinCarTrace(view);
+            var trace = new WinCarTrace(view) { Ready = !loadQuiet };
             ((WinQuietCarousel)view).QuietWhen = () => trace.InScrolled || trace.InWrite || !trace.Ready;
             c.ShowNative(new VerticalStackLayout { Children = { new CLabel { Text = row }, view } });
             var samples = new List<string>();
@@ -846,7 +852,7 @@ public static partial class Fixtures
                     if (samples.Count == 0 || !samples[^1].EndsWith(now, StringComparison.Ordinal)) samples.Add($"f{trace.Frame} {now}");
                 }
             }
-            WNote(row, $"quiet load, Position {position} loop {loop} peek {peek} spacing {spacing}: frames [{string.Join(" ", samples)}]; events [{trace.Drain()}]; {trace.Signals()}; {trace.State()}");
+            WNote(row, $"quiet load (MAUI's initial positioning {(loadQuiet ? "suppressed" : "allowed")}), Position {position} loop {loop} peek {peek} spacing {spacing}: frames [{string.Join(" ", samples)}]; events [{trace.Drain()}]; {trace.Signals()}; {trace.State()}");
             // Ready: the declared position projected as a port would, a jump measured from the shown container.
             trace.Ready = true;
             trace.Restart();
