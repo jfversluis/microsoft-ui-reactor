@@ -13,7 +13,7 @@ PR #34 (`maui/phase-04f3-wrappers`), based on PR #31 (`maui/phase-04f2-interop2`
 - **Attributes** (`Reactor.Wrappers.Abstractions`): `GenerateReactorObject`, `WrapCollection`, `WrapTemplate`,
   `WrapInitial`, `WrapAfterParent`; `WrapControlled.Event`/`Value`; `InheritanceCutoff`.
 - **The engine contracts** (`src/Reactor.Maui`): `ObjectElement` and `ObjectDescriptor`; `Slots` (WG7a Controls-view,
-  WG7b view and WG7c collection slots) with the engine's slot rules (a Controls-view slot mounts a direct-capable child as
+  WG7b view and WG7c collection slots) with the engine's slot rules (a Controls-view slot mounts its whole subtree as
   Controls; a non-visual element outside a collection slot is an error naming it); `ElementHandlerRegistry.RegisterShared`
   (WG4); `ControlDescriptor.ControlledArmed` (WG6) and `AfterParent` (WG11); `HandlerContext.Report` (WG8);
   `ReactorTemplates` (WG7d). The descriptors share their entries (`DescriptorEntries.cs`).
@@ -107,16 +107,32 @@ Code head `4254935f` (later commits docs only).
 | Windows gate ×3 (`48773933717`, `48773959453`, `48773984186`) | 343/79/0 and interop 14/5/0 each, no crash or hang |
 | MAUI (Windows) PR run | green: `48773871744` |
 | Shipping gate, 14 legs incl. `REACTOR_SHIP_PUBLISH=1` | 0 failures, 0 IL warnings |
-| Apple CI (`48773871460`) | build and test (macOS) green; Mac 362/60/0 + interop 23/1/0; iOS ⟨apple⟩ |
+| Apple CI (`48818759542`, docs head `3c29483d`, attempt 2) | green: build and test (macOS); iOS 352/70/0; Mac 362/60/0 + interop 23/1/0 |
 
 Flakes seen on the way, none in the wrapper code: iPhone `Interaction_DragDrop_Reactor [controls]` and iPad
-`Desktop_ToolTip_Readback [controls]` once each at `e05cbba2` under parallel load (clean at `4254935f`; isolated reruns
-⟨reruns⟩); Apple CI iOS `Dialogs_Prompt_ReportsTheTextTyped` and `CollectionView_RefsInItemComponents_FollowTheirCells
-[controls]` (known CI-simulator flakes, re-run); a local Mac run at `e05cbba2` hung on MAUI's `TemplatedCell2` (PR #33).
+`Desktop_ToolTip_Readback [controls]` once each at `e05cbba2` under parallel load (clean at `4254935f`; isolated reruns: drag 3/3; tooltip 2/3, then
+interleaved fresh launches 5/5 at the head and 5/5 at #31's head; the fixtures mount no slotted host, so 4f-3's engine
+paths are inert in them); Apple CI at `4254935f`/`3c29483d`: iOS `Dialogs_Prompt_ReportsTheTextTyped`,
+`CollectionView_RefsInItemComponents_FollowTheirCells [controls]` (its "a cell was recycled" premise, ×2),
+`Characterize_StreamImage_LoadCount` and Mac `Gate_CarouselView_RestDetection`, all default-suite fixtures with no
+slotted host, each passing on re-run (`48773871460` attempts 1–4, `48818759542` attempt 1); a local Mac run at
+`e05cbba2` hung on MAUI's `TemplatedCell2` (PR #33's mitigation); the run at `4254935f` completed.
 
 ## Performance
 
-⟨perf⟩
+Paired Android renderers gate against #31's head (`777cea4e`), `tests/Reactor.Maui.Benchmark/paired.py` (11 rotated
+quadruplets B, C, B2, X), under rule 1. The spec sets no generated-wrapper bound; the benchmark's trees use no wrapper,
+so it measures that 4f-3's engine paths cost nothing when no slotted host is mounted (they are gated by a static count).
+
+| Run | Head | Candidate (C vs B) | Injection (X) | B vs B control |
+|---|---|---|---|---|
+| 1 | `4b6389f9` | passes 24/24 | fails adequately on every reachable metric | one miss: Reverse/controls/layout |
+| 2 (the one rerun) | `4254935f` | passes 24/24 | fails adequately on every reachable metric | one miss: Mount/controls/render |
+
+No metric missed twice, the control repeated no miss, and the injection was detected: **pass**. Between the two heads
+only the deferred collection clear changed (a null check per pass end). The injection can't reach the layout metrics
+and `UpdateOne` (listed by `paired.py` as unproven power), as in earlier phases. WinUI and `Reactor.Core` are untouched
+(no file changed under `src/Reactor` or `src/Reactor.Core`); the shared generator's WinUI output is byte-identical.
 
 ## Pending approval
 

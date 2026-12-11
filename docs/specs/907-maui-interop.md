@@ -2289,7 +2289,9 @@ At the code head `4254935f` (`~/.cache/devruns/4f3/runs/final3`, `BENCH_EXCLUSIV
   apps' generated wrappers check mount, update, the user's change and the unmount on both registries, trimmed and
   NativeAOT included.
 - **Benchmark.** The spec sets no generated-wrapper bound. The paired Android renderers gate against #31's head
-  (`777cea4e`) ⟨perf⟩.
+  (`777cea4e`), rule 1: the candidate passes 24/24 in both runs (`4b6389f9`, then `4254935f`), the injection is detected
+  on every reachable metric, and the B-vs-B control missed one metric per run, a different one each time
+  (Reverse/controls/layout, then Mount/controls/render): pass.
 - **Mac Catalyst:** a first local full run (at `e05cbba2`) hung in `Inclusion_DelegateChain [direct]` on MAUI's
   `TemplatedCell2` marshal failure (the known hang; mitigation in PR #33, not on this base); the run at `4254935f`
   completed.
