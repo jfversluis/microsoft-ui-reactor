@@ -262,8 +262,8 @@ internal sealed class ItemsHost
     }
 
 #if IOS || MACCATALYST
-    // Each realized cell's native cell, held while the list is mounted (see CellContent): a cell the platform let go of
-    // (a measurement cell, one a layout change discarded) can't lose its managed peer while its content is still ours.
+    // Each realized cell's native cell, held while the list is mounted (see CellContent): a cell the platform let go
+    // of (discarded while scrolling or after a layout change) can't lose its managed peer while its content is ours.
     private readonly Dictionary<ReactorCell, Foundation.NSObject> _shells = [];
 
     internal void Hold(ReactorCell cell)
