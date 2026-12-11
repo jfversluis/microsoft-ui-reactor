@@ -571,14 +571,7 @@ internal sealed class WinUICarouselPort : ICarouselPort, IDisposable
                 _list.UpdateLayout();
                 if (i == 2 || !_ownJump || _projection is not { Superseded: false } || _own.Target is not { } target || _sv is not { } sv
                     || Math.Abs(sv.HorizontalOffset - target) <= 0.5) break;
-                Log($"the jump stopped at {sv.HorizontalOffset:0.#} short of {target:0.#}: asked again");
-                JumpTo(sv, _ownRaw, target);
-                // Re-measured toward the call's item from where the jump stopped (the panel may have re-estimated).
-                if (_projection is { } call && Sample() is { } landed && Measure() is { } at)
-                {
-                    _own.Start(CarouselPaging.Target(sv.HorizontalOffset, landed.Shown, landed.Offset, call.Target, Count, _view.Loop, Pitch(sv)));
-                    _ownRaw = at.Raw + (int)Math.Round((_own.Target!.Value - sv.HorizontalOffset - landed.Offset) / Pitch(sv));
-                }
+                AskOwnJumpAgain(sv, target);
             }
             Log($"after the completion: sample {Sample()}, offset {_sv?.HorizontalOffset:0.#}");
             // Still short: the panel's estimated end holds the jump until a later pass (run 48818160883, "shrink below": 388
@@ -595,6 +588,19 @@ internal sealed class WinUICarouselPort : ICarouselPort, IDisposable
         timer.Tick += (_, _) => Complete(true);
         timer.Start();
         return true;
+    }
+
+    // The controller's jump, stopped short of its target, asked again; then re-measured toward the call's item from where it
+    // stopped (the panel may have re-estimated its extent).
+    private void AskOwnJumpAgain(WC.ScrollViewer sv, double target)
+    {
+        Log($"the jump stopped at {sv.HorizontalOffset:0.#} short of {target:0.#}: asked again");
+        JumpTo(sv, _ownRaw, target);
+        if (_projection is { } call && Sample() is { } landed && Measure() is { } at)
+        {
+            _own.Start(CarouselPaging.Target(sv.HorizontalOffset, landed.Shown, landed.Offset, call.Target, Count, _view.Loop, Pitch(sv)));
+            _ownRaw = at.Raw + (int)Math.Round((_own.Target!.Value - sv.HorizontalOffset - landed.Offset) / Pitch(sv));
+        }
     }
 
     public void NextFrame(Action callback)
@@ -810,7 +816,26 @@ internal sealed class WinUICarouselPort : ICarouselPort, IDisposable
             _landingTimer.Tick += (_, _) => ReleaseLandingHide("its bound");
             _landingTimer.Start();
         }
+        ChaseStalled();
     }
+
+    // While hidden, the stalled jump is asked again each frame: the panel lets it through once a later pass re-estimates its
+    // extent (run 48830952266: still at 388 at the 500 ms bound when only the controller's next projection asked, at 1.6 s).
+    private void ChaseStalled() => NextFrame(() =>
+    {
+        if (_disposed || _landingHide is null || !_ownJump || _projection is not { Superseded: false } call || _own.Target is not { } target
+            || _sv is not { } sv) return;
+        if (Math.Abs(sv.HorizontalOffset - target) > 0.5)
+        {
+            _list.ItemsPanelRoot?.InvalidateMeasure();
+            sv.InvalidateScrollInfo();
+            _list.UpdateLayout();
+            AskOwnJumpAgain(sv, target);
+            _list.UpdateLayout();
+        }
+        if (Sample() is { Aligned: true } there && there.Shown == call.Target) ReleaseLandingHide("landed");
+        else ChaseStalled();
+    });
 
     private void ReleaseLandingHide(string why)
     {

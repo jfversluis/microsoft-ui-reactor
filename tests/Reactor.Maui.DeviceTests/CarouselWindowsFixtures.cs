@@ -365,7 +365,9 @@ public static partial class Fixtures
             {
                 state.SetItems(items);
                 state.SetPosition(declared);
-                await c.WaitFor(() => after.Count >= 20, $"{name}: frames after the publication", 5000);
+                // Twenty frames, and past a hidden stretch (at most the bound's 30 frames, checked below) to visible ones.
+                await c.WaitFor(() => after.Count >= 20 && centred.Skip(after.Count - 5).All(k => k != "(hidden)") || after.Count >= 60,
+                    $"{name}: frames after the publication", 5000);
             }
             finally
             {
