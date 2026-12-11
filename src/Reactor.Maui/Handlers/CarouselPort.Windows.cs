@@ -569,7 +569,6 @@ internal sealed class WinUICarouselPort : ICarouselPort, IDisposable
             if (fromTimer) global::System.Diagnostics.Debug.WriteLine("Reactor carousel: the items barrier completed from its 500 ms bound");
             _list.UpdateLayout();
             Log($"barrier completes{(fromTimer ? " (from its bound)" : "")}: sample {Sample()}, offset {_sv?.HorizontalOffset:0.#}");
-            RecentreLoop();
             if (_deferredApp is { } app)
             {
                 _deferredApp = null;
@@ -611,28 +610,6 @@ internal sealed class WinUICarouselPort : ICarouselPort, IDisposable
         timer.Start();
         return true;
     }
-
-    // A looping list that MAUI rebuilt (Loop turned on, or its items changed) sits at the start of its loop range, where the
-    // panel's estimated extent stops a swipe forward a little past the item (run 48885789587: 132 DIPs, bounced back) and a
-    // swipe back soon reaches the range's start. MAUI's own creation centres it in the range (W63): the same item in the
-    // middle of the range is jumped to, the same content, before the completion projects from there.
-    private void RecentreLoop()
-    {
-        if (!_view.Loop || _sv is not { } sv || Measure() is not { } at) return;
-        var count = Count;
-        var total = _list.Items.Count;
-        if (count == 0 || total < count * 16) return;
-        var margin = count * 4;
-        if (at.Raw >= margin && at.Raw < total - margin) return;
-        var raw = total / 2 / count * count + at.Index;
-        var pitch = Pitch(sv);
-        Log($"the loop recentred: raw {at.Raw} -> {raw}");
-        JumpTo(sv, raw, raw * pitch);
-        _list.UpdateLayout();
-    }
-
-    /// <summary>The list's own index of the container shown (looping: within the whole loop range).</summary>
-    internal int? ShownRaw => _disposed ? null : Measure()?.Raw;
 
     // The controller's jump, stopped short of its target, asked again; then re-measured toward the call's item from where it
     // stopped (the panel may have re-estimated its extent).
