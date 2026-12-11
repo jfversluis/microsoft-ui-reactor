@@ -238,6 +238,7 @@ internal sealed class WinUICarouselPort : ICarouselPort, IDisposable
     private WC.ScrollViewer? _sv;
     private long _offsetToken = -1;
     private Action? _onInteraction;
+    private W.RoutedEventHandler? _gotFocus;
     private CarouselOwnCall? _projection;
     private bool _ownJump;
     private int _ownRaw = -1;
@@ -276,7 +277,9 @@ internal sealed class WinUICarouselPort : ICarouselPort, IDisposable
         if (CarouselPlacementSeams.Trace) Trace = [];
         view.Owners.Neutralizing = () => !_disposed && (Placing || _projection is { Superseded: false } && _own.Target is not null || _appTarget is not null);
         list.ContainerContentChanging += OnContainerContentChanging;
-        list.GotFocus += OnGotFocus;
+        _gotFocus = OnGotFocus;
+        // The list's items mark the routed event handled: heard with the handled ones too.
+        list.AddHandler(W.UIElement.GotFocusEvent, _gotFocus, true);
         if (handler.ScrollViewer is { } found) Attach(found);
         else handler.ScrollViewerFound += Attach;
     }
@@ -784,7 +787,8 @@ internal sealed class WinUICarouselPort : ICarouselPort, IDisposable
                 break;
             }
         }
-        if (container is not { FocusState: W.FocusState.Keyboard } || container.ActualWidth <= 0) return;
+        // From the keyboard (an arrow, Tab), not the app's own Focus call.
+        if (container is null || container.FocusState is W.FocusState.Unfocused or W.FocusState.Programmatic || container.ActualWidth <= 0) return;
         var left = container.TransformToVisual(sv).TransformPoint(default).X;
         if (left >= -0.5 && left + container.ActualWidth <= sv.ViewportWidth + 0.5) return;
         Log($"keyboard focus on item {_list.IndexFromContainer(container)} out of view: brought into view");
@@ -810,7 +814,7 @@ internal sealed class WinUICarouselPort : ICarouselPort, IDisposable
         StopWatchdog();
         _list.LayoutUpdated -= OnPlacementLayout;
         _list.ContainerContentChanging -= OnContainerContentChanging;
-        _list.GotFocus -= OnGotFocus;
+        if (_gotFocus is not null) _list.RemoveHandler(W.UIElement.GotFocusEvent, _gotFocus);
         _handler.ScrollViewerFound -= Attach;
         if (_placement is not null)
         {

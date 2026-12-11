@@ -1690,6 +1690,36 @@ near the start (W57.5); the looping initial placement centres one past the curre
 `LoopableCollectionView.IndexOf`'s `+ 1`); after a `PositionChanged` or `CurrentItemChanged` handler throws, that property
 is never set again on the view (`BindableObject.SetValueCore` leaves `IsBeingSet`, W65.5; Controls-wide, not the carousel's).
 
+Found in implementation (same status): MAUI's animated `ScrollTo` (jump to the item, measure, jump back, animate by the
+measured distance) lands short or elsewhere when anything moves the list in between, and plain MAUI loses a `CurrentItem`
+written in a `CurrentItemChanged` handler (it rests on the item before; W72); its Windows handler, disconnected while its
+list stays in the tree, throws from its scroll handler (`ItemsViewHandler.HandleScroll`: "PlatformView cannot be null",
+run `48788311009`); a keyboard-focused item's own bring-into-view requests in Reactor's list carry the previously focused
+item's bounds (run `48805320931`; the root cause is open, below).
+
+#### 5.7.1 As built (4g-3)
+
+The rules hold as designed; these are the deviations, each with the evidence that forced it (the device runs are
+`maui-windows.yml` dispatches on `maui/phase-04g3-carousel`; the port keeps a trace when `CarouselPlacementSeams.Trace` is
+set, which the carousel fixtures print).
+
+| # | Rule | As built | Why (evidence) |
+|---|---|---|---|
+| AB1 | WCP1 *Shown* | The container **in view** nearest the viewport's centre, by the list's own index for it (`IndexFromContainer`; looping, modulo the count), not by the cell's `ItemBox`. | A cell keeps a removed item until MAUI rebinds it (8 frames with no sample after a publication) and recycled containers keep stale positions (−15000 DIPs at MAUI's loop offsets): run `48788311009`. MAUI's geometry alone (`v × pitch`) is wrong while the panel estimates its extent and anchors its content (the offset moved 212 DIPs under a centred item, reported twice: run `48792035325`). `Gate_CarouselView_ShownGeometry` checks it against the platform's centred text. |
+| AB2 | WCP1 *Aligned* | Within `max(1, the offset's single-precision step + 0.5)` DIPs. | WinUI keeps the offset in single precision; MAUI's looping list starts near 9.8e7 DIPs, where offsets are 8 DIPs apart: item 4 rested 4.1 off after six projections (run `48784764981`). The gate's oracle uses the same tolerance on Windows; non-looping it is 1. |
+| AB3 | WCP6.2 placement | Steered by the container in view (AB1), a jump waits for its layout pass (the offset unchanged and fewer than two passes since), at most three corrective jumps; a jump past the panel's estimated end realizes its item first (AB4). | Steering by a far container overshot at loop offsets (run `48788311009`, loop position 1 revealed on p0); the 14 cases now reveal with no wrong visible frame (run `48795377937`). |
+| AB4 | WCP3, WCP7c | Targets aren't clamped to `ScrollableWidth`; a jump past it realizes its item (`ScrollIntoView`), then centres its container; the barrier asks the controller's own jump again (twice at most) inside its callback. | The virtualizing panel estimates its extent: "shrink below" stopped at 388 for 600 (run `48788311009`). |
+| AB5 | WCP2, WCP13 | MAUI's `ScrollTo` for an index or an item on Reactor's carousel is served by Reactor's handler through the scroll viewer once the port is ready (`ReactorCarouselViewHandler.ScrollTo` → `WinUICarouselPort.AppScroll`): MAUI's `Scrolled` answers neutralized until it lands, then MAUI's `Position` written to the landed item (MAUI's write, in a bracket). A request made inside Reactor's publication waits for its barrier; one made in an app's `CurrentItem` mapping is resolved through the item (MAUI's index is stale during a collection change). | MAUI's own animated `ScrollTo` landed at 1030 for 1200, at 812 then 600, and at 0 for 900 (run `48788311009`); plain MAUI loses a nested `CurrentItem` write (W72, run `48792035325`). App commands now land where asked (WCP13's (a)–(d) and the MAUI-quiet cases, run `48802336945`). |
+| AB6 | WCP7e | A completion with nothing laid out (no sample) watches: the first verified rest projects, unreported. | A layout change rebuilds MAUI's item source; deciding on nothing left the list at item 0 with no poll (run `48784764981`). Headless `WCP7e_ACompletionWithNothingLaidOut…`. |
+| AB7 | WCP2.5 | MAUI's `Scrolled` is neutralized during the initial placement too. | MAUI's `Position` holds the declaration through the placement's jumps. |
+| AB8 | WCP13.6, WCP2 accepted (g) | An app's command to the declared item is one input and lands there, but isn't reported: the controller reports a rest only where it differs from the declaration (spec 904's rule). | No double report and nothing lost: the carousel is where both asked (`WCP13_AnAppRequestEqualToTheTarget…`; the MAUI-quiet fixture's "the item MAUI's handler then picks"). |
+| AB9 | WCP6.4–6.5 tests | The forced cases: "never bound" (the bound check off), "jumps exhausted" (each jump a page off, alternately), "layout stops" (the port's layout handler never attached); retirement by unmount and by the port's own retirement (the path a handler replacement takes). | Detaching MAUI's handler with its list in the tree throws inside MAUI (above). |
+| AB10 | Seam | No `QuietFrames`: revision 7's WCP7c replaced revision 5's quiet frames; the seam's list kept the old name. | — |
+| AB11 | WCP1 keyboard | A container focused from the keyboard and out of view is brought into view by the port. | Right moved the focus to item 1 while the list's three requests carried item 0's bounds and scrolled nothing; plain MAUI scrolls; the focused container's own request does (run `48805320931`). Open: why Reactor's list issues them so. |
+| AB12 | Device tests | `PositionChanged` and `CurrentItemChanged` app handlers are subscribed on the view after mount (the same event order as `.Set`); `HandlerChanging` and the items-source subscriber through `.Set` at mount, as specified; the nested-write MAUI-quiet cases scroll by a programmatic foreign scroll (W70.4's shape); the touch drag is the no-jump-under-a-finger oracle. | Deterministic drivers. |
+| AB13 | W67 | Its teardown crash (`0xC000027B`) was the fixture's own `LayoutUpdated` handler outliving the case and throwing; guarded, it reran with no crash (run `48778870113`). Not the carousel's. | — |
+
+
 ## 6. Follow-ups carried into 4g-1
 
 ### 6.1 WinUI's `PanGesture` documentation
