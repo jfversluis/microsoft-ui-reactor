@@ -227,6 +227,9 @@ public sealed partial class ReactorRoot
     });
 
     // Posted, like child-root errors, so it never runs inside the handler code that reported it.
+    /// <summary>Whether the caller is on this root's render thread.</summary>
+    internal bool CheckAccess() => _scheduler.CheckAccess();
+
     internal void ReportHandlerError(Node node, Exception error) => _scheduler.Post(() => HandleChildError(node, error));
 
     private bool Rethrown(Exception error) => _rethrown is { } rethrown && ReferenceEquals(rethrown, error);
@@ -588,7 +591,16 @@ public sealed partial class ReactorRoot
                     break;
 
                 case NodeKind.Host:
-                    bool? backend = node.Handler!.HasBackendChoice ? node.DirectBackend = EnvelopeDirect(node, element) : null;
+                    // Spec 907 WG7: the slot of the nearest host this node fills. A non-visual element fills only a
+                    // collection slot; a Controls-view slot mounts a direct-capable child as its Controls form.
+                    var slot = SlotOf(node);
+                    if (element is Maui.ObjectElement && slot.Kind != SlotKind.Collection)
+                        throw new InvalidOperationException(
+                            $"{element.GetType().Name} is a non-visual element ({nameof(Maui.ObjectElement)}): it can only be a child of a collection slot (such as a chart's Series), not "
+                            + (slot.Name.Length > 0 ? slot.Name : NearestHost(node) is { } parentHost ? $"a child of {parentHost.Element.GetType().Name}" : "a root") + ".");
+                    bool? backend = node.Handler!.HasBackendChoice
+                        ? node.DirectBackend = slot.Kind != SlotKind.ControlsView && EnvelopeDirect(node, element)
+                        : null;
                     try
                     {
                         node.Native = node.Handler.Mount(node, _echo, Project(node, element), backend);
@@ -601,6 +613,9 @@ public sealed partial class ReactorRoot
                         throw;
                     }
                     Maui.Handlers.ViewApplier.MountSucceeded(node);
+                    if (slot.Kind == SlotKind.ControlsView && node.Native is not View)
+                        throw new InvalidOperationException(
+                            $"{slot.Name} takes a Controls view, but {element.GetType().Name} has no Controls form (it rendered a {node.Native!.GetType().Name}).");
                     // OW1: an object another live node mounts moves here; it leaves its old parent before this one's sync.
                     if (MountRecords.Claim(node) is { } previous)
                     {
@@ -651,7 +666,7 @@ public sealed partial class ReactorRoot
         var previous = node.Element;
         if (ReferenceEquals(previous, next) && !node.Dirty) return null;
         // Routing (F4): a declaration whose eligibility envelope no longer fits the mounted backend replaces the host.
-        if (node.Kind == NodeKind.Host && node.Handler!.HasBackendChoice && EnvelopeDirect(node, next) != node.DirectBackend)
+        if (node.Kind == NodeKind.Host && node.Handler!.HasBackendChoice && ChooseDirect(node, next) != node.DirectBackend)
             return Replace(node, next);
         // Spec 907 SV5: another ServiceScope object for a subtree mounts it again under it, so nothing keeps an instance
         // resolved from the old scope (in state or an effect). The same object re-provided changes nothing.
@@ -956,6 +971,10 @@ public sealed partial class ReactorRoot
         // An Element?[] is an Element[] at run time; the diff skips the nulls itself.
         var next = elements as Element[] ?? [.. elements!];
         var teardown = new TeardownErrors();
+        // Spec 907 WG7: while a slotted host's children are reconciled, its new declarations decide their slots.
+        var slotted = parent.Kind == NodeKind.Host && parent.Handler!.Slots is not null;
+        var (outerHost, outerElements) = (_slotHost, _slotElements);
+        if (slotted) (_slotHost, _slotElements) = (parent, next);
         try
         {
             ChildReconciler<Element, Node, ChildHost>.Reconcile(
@@ -967,6 +986,10 @@ public sealed partial class ReactorRoot
             // here, alongside the error that is propagating.
             if (teardown.Errors is { } failures) ReportSecondary(failures, primary);
             throw;
+        }
+        finally
+        {
+            if (slotted) (_slotHost, _slotElements) = (outerHost, outerElements);
         }
         parent.ChildElements = next;
         if (teardown.Errors is { } errors) Report(errors);
@@ -2139,6 +2162,38 @@ public sealed partial class ReactorRoot
         return result;
     }
 
+    // The slotted host whose children are being reconciled, and their new declarations (spec 907 WG7).
+    private Node? _slotHost;
+    private Element[]? _slotElements;
+
+    /// <summary>
+    /// The slot of its nearest host that <paramref name="node"/> fills (spec 907 WG7): found by the declaration of the
+    /// host's child on the path to it (the node itself, or the component or group it renders under), among the host's
+    /// declared children. <see cref="SlotKind.Any"/> when the host declares no slots.
+    /// </summary>
+    /// <param name="node">A host node.</param>
+    /// <param name="declared">The node's new declaration during an update, before the node holds it.</param>
+    private (SlotKind Kind, string Name) SlotOf(Node node, Element? declared = null)
+    {
+        var top = node;
+        var host = node.Parent;
+        while (host is not null && host.Kind != NodeKind.Host)
+        {
+            top = host;
+            host = host.Parent;
+        }
+        if (host?.Handler!.Slots is not { } layout) return (SlotKind.Any, "");
+        var children = ReferenceEquals(host, _slotHost) ? _slotElements! : host.ChildElements;
+        var wanted = ReferenceEquals(top, node) && declared is not null ? declared : top.Element;
+        for (var i = 0; i < children.Length; i++)
+            if (ReferenceEquals(children[i], wanted)) return layout.SlotAt(i);
+        return (SlotKind.Any, "");
+    }
+
+    /// <summary>The backend a host with a backend choice takes: the eligibility envelope's, but always Controls in a WG7a slot.</summary>
+    private bool ChooseDirect(Node node, Element declared) =>
+        SlotOf(node, declared).Kind != SlotKind.ControlsView && EnvelopeDirect(node, declared);
+
     private bool _replacing;
 
     /// <summary>How many hosts were replaced for a backend change; for tests.</summary>
@@ -2549,7 +2604,7 @@ public sealed partial class ReactorRoot
             foreach (var node in members.ToArray())
             {
                 if (node.Unmounted || node.Exiting || node.Native is not { } native) continue;
-                if (node.Handler!.HasBackendChoice && EnvelopeDirect(node, node.Element) != node.DirectBackend)
+                if (node.Handler!.HasBackendChoice && ChooseDirect(node, node.Element) != node.DirectBackend)
                 {
                     ReplaceInPlace(node);
                     continue;

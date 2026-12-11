@@ -112,6 +112,19 @@ public sealed partial class WrapperGenerator : IIncrementalGenerator
             if (model.Source is { } src) spc.AddSource(model.HintName!, SourceText.From(src, Encoding.UTF8));
         });
 
+        // Spec 907 §5: the .NET MAUI mode's non-visual targets ([GenerateReactorObject]).
+        var objectModels = context.SyntaxProvider.ForAttributeWithMetadataName(
+            ObjectAttributeFqn,
+            predicate: static (node, _) => node is TypeDeclarationSyntax,
+            transform: static (ctx, ct) => BuildMauiObjectModel(ctx, ct))
+            .Where(static m => m is not null);
+        context.RegisterSourceOutput(objectModels, static (spc, model) =>
+        {
+            if (model!.Diagnostic is { } d) spc.ReportDiagnostic(d);
+            foreach (var pd in model.PairingDiagnostics.IsDefault ? ImmutableArray<Diagnostic>.Empty : model.PairingDiagnostics) spc.ReportDiagnostic(pd);
+            if (model.Source is { } src) spc.AddSource(model.HintName!, SourceText.From(src, Encoding.UTF8));
+        });
+
         InitializeSourceMap(context, models);
     }
 
@@ -124,6 +137,13 @@ public sealed partial class WrapperGenerator : IIncrementalGenerator
 
         var compilation = ctx.SemanticModel.Compilation;
         var elementName = element.Name;
+
+        // Spec 907 §5: a .NET MAUI target takes the MAUI mode (WrapperGenerator.Maui.cs); a WinUI compilation never does.
+        if (IsMauiTarget(control) || (IsMauiCompilation(compilation) && !IsValidTarget(control, compilation)))
+            return descriptorOnly
+                ? WrapperModel.Error(Diagnostic.Create(MauiAnnotationIgnored, element.Locations.FirstOrDefault(),
+                    $"[GenerateReactorDescriptor] applies to WinUI targets; use [GenerateReactorWrapper] for the .NET MAUI target '{control.Name}' (spec 907 §5)"))
+                : BuildMauiModel(element, attr, control, compilation, visual: true);
 
         // [WrapPolymorphic(resolve, Reconcile=, EmptySentinel=)] — decorator-style
         // emission (spec 058 §15 / P5.27): the concrete control type is resolved at

@@ -21,7 +21,8 @@ public sealed class ControlDescriptor<TElement, TView> : Reactor.Hosting.IElemen
     where TView : View
 {
     private readonly Func<TElement, TView> _create;
-    private readonly List<Entry> _entries = [];
+    private readonly List<DescriptorEntry<TElement, TView>> _entries = [];
+    private readonly AfterParentWrites<TElement, TView> _atParent = new();
     private Action<TView>? _unmount;
     private Func<TElement, TElement, bool>? _canUpdate;
 
@@ -44,13 +45,8 @@ public sealed class ControlDescriptor<TElement, TView> : Reactor.Hosting.IElemen
     {
         ArgumentNullException.ThrowIfNull(property);
         ArgumentNullException.ThrowIfNull(get);
-        // A value of the wrong type compiles, and MAUI would drop the write at run time.
-        var valueType = Nullable.GetUnderlyingType(typeof(TValue)) ?? typeof(TValue);
-        if (!property.ReturnType.IsAssignableFrom(valueType))
-            throw new ArgumentException(
-                $"{property.PropertyName} holds {property.ReturnType.Name} values, but the element gives {valueType.Name}.", nameof(get));
-        _entries.Add(new PropertyEntry<TValue>(property, get, comparer ?? EqualityComparer<TValue>.Default));
-        return this;
+        DescriptorChecks.PropertyType<TValue>(property, nameof(get));
+        return Add(new PropertyEntry<TElement, TView, TValue>(property, get, comparer ?? EqualityComparer<TValue>.Default) { Member = property.PropertyName });
     }
 
     /// <summary>Writes a value of the element through <paramref name="set"/> on mount, and again whenever it changes.</summary>
@@ -59,8 +55,7 @@ public sealed class ControlDescriptor<TElement, TView> : Reactor.Hosting.IElemen
     {
         ArgumentNullException.ThrowIfNull(get);
         ArgumentNullException.ThrowIfNull(set);
-        _entries.Add(new OneWayEntry<TValue>(get, set, comparer ?? EqualityComparer<TValue>.Default));
-        return this;
+        return Add(new OneWayEntry<TElement, TView, TValue>(get, set, comparer ?? EqualityComparer<TValue>.Default));
     }
 
     /// <summary>Writes a value of the element once, on mount. Later changes are ignored.</summary>
@@ -68,8 +63,7 @@ public sealed class ControlDescriptor<TElement, TView> : Reactor.Hosting.IElemen
     {
         ArgumentNullException.ThrowIfNull(get);
         ArgumentNullException.ThrowIfNull(set);
-        _entries.Add(new InitialEntry<TValue>(get, set));
-        return this;
+        return Add(new InitialEntry<TElement, TView, TValue>(get, set));
     }
 
     /// <summary>
@@ -98,8 +92,39 @@ public sealed class ControlDescriptor<TElement, TView> : Reactor.Hosting.IElemen
         ArgumentNullException.ThrowIfNull(subscribe);
         ArgumentNullException.ThrowIfNull(callback);
         ArgumentNullException.ThrowIfNull(readBack);
-        _entries.Add(new ControlledEntry<TValue>(get, readBack, set, subscribe, callback, comparer ?? EqualityComparer<TValue>.Default));
-        return this;
+        return Add(new ControlledEntry<TElement, TView, TValue>(get, readBack, set, subscribe, callback, comparer ?? EqualityComparer<TValue>.Default));
+    }
+
+    /// <summary>
+    /// A controlled value whose view may raise its change event for Reactor's own write after the write returns (spec
+    /// 907 WG6; Syncfusion's <c>SelectionChanged</c> on iOS, X2b). Reactor's write arms a one-shot match on the value it
+    /// wrote: the first change event with that value is its echo and is dropped, inside the write or later; the first
+    /// with another value is the user's, is reported, and clears the arm. A write that changes nothing arms nothing, and
+    /// an unmount, rebind or new write discards the arm. Otherwise as <see cref="Controlled{TValue}"/>.
+    /// </summary>
+    /// <param name="declared">Whether the element declares the value; when it doesn't, the view owns it and nothing is written.</param>
+    /// <param name="get">The value the element declares.</param>
+    /// <param name="set">Shows a value. Its change event may be raised inside the write or later.</param>
+    /// <param name="subscribe">Subscribes to the view's change event, reporting the new value.</param>
+    /// <param name="callback">The element's callback for a change, if it has one.</param>
+    /// <param name="readBack">The value the view shows now. A write happens only when it differs from <paramref name="get"/>.</param>
+    /// <param name="comparer">Compares values.</param>
+    public ControlDescriptor<TElement, TView> ControlledArmed<TValue>(
+        Func<TElement, bool> declared,
+        Func<TElement, TValue> get,
+        Action<TView, TValue> set,
+        Action<TView, Action<TValue>> subscribe,
+        Func<TElement, Action<TValue>?> callback,
+        Func<TView, TValue> readBack,
+        IEqualityComparer<TValue>? comparer = null)
+    {
+        ArgumentNullException.ThrowIfNull(declared);
+        ArgumentNullException.ThrowIfNull(get);
+        ArgumentNullException.ThrowIfNull(set);
+        ArgumentNullException.ThrowIfNull(subscribe);
+        ArgumentNullException.ThrowIfNull(callback);
+        ArgumentNullException.ThrowIfNull(readBack);
+        return Add(new ArmedControlledEntry<TElement, TView, TValue>(declared, get, readBack, set, subscribe, callback, comparer ?? EqualityComparer<TValue>.Default));
     }
 
     /// <summary>
@@ -110,7 +135,23 @@ public sealed class ControlDescriptor<TElement, TView> : Reactor.Hosting.IElemen
     public ControlDescriptor<TElement, TView> Event(Action<HandlerContext<TElement>, TView> wire)
     {
         ArgumentNullException.ThrowIfNull(wire);
-        _entries.Add(new EventEntry(wire));
+        return Add(new EventEntry<TElement, TView>(wire));
+    }
+
+    /// <summary>
+    /// Makes the entry added last write first at the view's first non-null <c>Parent</c> instead of at mount (spec 907
+    /// WG11), for a member the control can't take before it has one. The deferred writes run in one turn, each after the
+    /// one <paramref name="after"/> names, with the element's latest value; an unmount before the parent cancels them,
+    /// and a write that throws is reported to the element's error boundaries.
+    /// </summary>
+    /// <param name="member">The member's name, for <paramref name="after"/> and error messages.</param>
+    /// <param name="after">Another deferred member to write first.</param>
+    public ControlDescriptor<TElement, TView> AfterParent(string member, string? after = null)
+    {
+        DescriptorChecks.AfterParent(_entries, member);
+        var entry = _entries[^1];
+        (entry.Member, entry.After, entry.AtParent) = (member, after, true);
+        _atParent.Add(entry);
         return this;
     }
 
@@ -138,103 +179,64 @@ public sealed class ControlDescriptor<TElement, TView> : Reactor.Hosting.IElemen
         return this;
     }
 
+    /// <summary>For tests: whether <paramref name="view"/>'s writes at its first parent are still waiting.</summary>
+    internal bool AwaitsParent(TView view) => _atParent.IsPending(view);
+
+    private ControlDescriptor<TElement, TView> Add(DescriptorEntry<TElement, TView> entry)
+    {
+        _entries.Add(entry);
+        return this;
+    }
+
     TView Reactor.Hosting.IElementHandler<TElement, TView>.Mount(HandlerContext<TElement> context, TElement element)
     {
         var view = _create(element);
-        foreach (var entry in _entries) entry.Mount(view, element);
+        foreach (var entry in _entries) if (!entry.AtParent) entry.Mount(context, view, element);
         ViewApplier.Apply(context, view, null, element.Modifiers, mounting: true);
         foreach (var entry in _entries) entry.Wire(context, view);
+        foreach (var entry in _entries) if (!entry.AtParent) entry.Wired(context, view, element);
+        if (!_atParent.IsEmpty) _atParent.Schedule(context, view, element);
         return view;
     }
 
     void Reactor.Hosting.IElementHandler<TElement, TView>.Update(HandlerContext<TElement> context, TElement oldElement, TElement newElement, TView control)
     {
-        foreach (var entry in _entries) entry.Update(context, control, oldElement, newElement);
+        // WG11: before the parent, a deferred entry waits and writes the latest declaration then.
+        var waiting = !_atParent.IsEmpty && _atParent.Update(control, newElement);
+        foreach (var entry in _entries) if (!(waiting && entry.AtParent)) entry.Update(context, control, oldElement, newElement);
         ViewApplier.Apply(context, control, oldElement.Modifiers, newElement.Modifiers, mounting: false);
     }
 
-    void Reactor.Hosting.IElementHandler<TElement, TView>.Unmount(TView control) => _unmount?.Invoke(control);
+    void Reactor.Hosting.IElementHandler<TElement, TView>.Unmount(TView control)
+    {
+        if (!_atParent.IsEmpty) _atParent.Cancel(control);
+        _unmount?.Invoke(control);
+    }
 
     bool Reactor.Hosting.IElementHandler<TElement, TView>.CanUpdate(TElement oldElement, TElement newElement) =>
         _canUpdate?.Invoke(oldElement, newElement) ?? true;
+}
 
-    private abstract class Entry
+/// <summary>Argument checks the descriptors share.</summary>
+internal static class DescriptorChecks
+{
+    // A value of the wrong type compiles, and MAUI would drop the write at run time.
+    public static void PropertyType<TValue>(BindableProperty property, string parameter)
     {
-        public abstract void Mount(TView view, TElement element);
-        public virtual void Wire(HandlerContext<TElement> context, TView view) { }
-        public virtual void Update(HandlerContext<TElement> context, TView view, TElement oldElement, TElement newElement) { }
+        var valueType = Nullable.GetUnderlyingType(typeof(TValue)) ?? typeof(TValue);
+        if (!property.ReturnType.IsAssignableFrom(valueType))
+            throw new ArgumentException(
+                $"{property.PropertyName} holds {property.ReturnType.Name} values, but the element gives {valueType.Name}.", parameter);
     }
 
-    private sealed class PropertyEntry<TValue>(BindableProperty property, Func<TElement, TValue> get, IEqualityComparer<TValue> comparer) : Entry
+    public static void AfterParent<TElement, TNative>(List<DescriptorEntry<TElement, TNative>> entries, string member)
+        where TElement : Element
+        where TNative : BindableObject
     {
-        public override void Mount(TView view, TElement element)
-        {
-            // Nothing to clear on a new view.
-            if (get(element) is { } value) view.SetValue(property, value);
-        }
-
-        public override void Update(HandlerContext<TElement> context, TView view, TElement oldElement, TElement newElement)
-        {
-            var next = get(newElement);
-            if (comparer.Equals(get(oldElement), next)) return;
-            if (next is null) view.ClearValue(property);
-            else view.SetValue(property, next);
-        }
-    }
-
-    private sealed class OneWayEntry<TValue>(Func<TElement, TValue> get, Action<TView, TValue> set, IEqualityComparer<TValue> comparer) : Entry
-    {
-        public override void Mount(TView view, TElement element) => set(view, get(element));
-
-        public override void Update(HandlerContext<TElement> context, TView view, TElement oldElement, TElement newElement)
-        {
-            var next = get(newElement);
-            if (!comparer.Equals(get(oldElement), next)) set(view, next);
-        }
-    }
-
-    private sealed class InitialEntry<TValue>(Func<TElement, TValue> get, Action<TView, TValue> set) : Entry
-    {
-        public override void Mount(TView view, TElement element) => set(view, get(element));
-    }
-
-    private sealed class ControlledEntry<TValue>(
-        Func<TElement, TValue> get,
-        Func<TView, TValue> read,
-        Action<TView, TValue> write,
-        Action<TView, Action<TValue>> subscribe,
-        Func<TElement, Action<TValue>?> callback,
-        IEqualityComparer<TValue> comparer) : Entry
-    {
-        // Events aren't wired yet, so the initial write reports nothing.
-        public override void Mount(TView view, TElement element)
-        {
-            var value = get(element);
-            if (!comparer.Equals(read(view), value)) write(view, value);
-        }
-
-        public override void Wire(HandlerContext<TElement> context, TView view) =>
-            subscribe(view, value =>
-            {
-                if (context.IsEchoing(view) || context.Live is not { } live) return;
-                callback(live)?.Invoke(value);
-                // Once state settles, the view shows whatever the element then declares.
-                context.RestoreAfterEvent();
-            });
-
-        // Compared with the view, not the old element: the user may have changed it since the last
-        // render. A restore after an input the app refused calls this with the same element twice.
-        public override void Update(HandlerContext<TElement> context, TView view, TElement oldElement, TElement newElement)
-        {
-            var value = get(newElement);
-            if (!comparer.Equals(read(view), value)) context.WriteSuppressed(view, () => write(view, value));
-        }
-    }
-
-    private sealed class EventEntry(Action<HandlerContext<TElement>, TView> wire) : Entry
-    {
-        public override void Mount(TView view, TElement element) { }
-        public override void Wire(HandlerContext<TElement> context, TView view) => wire(context, view);
+        ArgumentException.ThrowIfNullOrEmpty(member);
+        if (entries.Count == 0) throw new InvalidOperationException("AfterParent applies to the entry added last; add one first.");
+        if (entries[^1] is EventEntry<TElement, TNative>) throw new InvalidOperationException("AfterParent applies to a value entry, not an event.");
+        if (entries[^1].AtParent) throw new InvalidOperationException($"The entry added last is already written at the parent ({entries[^1].Member}).");
     }
 }
 

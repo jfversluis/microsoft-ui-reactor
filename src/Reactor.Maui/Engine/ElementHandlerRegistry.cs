@@ -13,6 +13,11 @@ public sealed class ElementHandlerRegistry
 {
     private readonly HandlerTable<IHandlerAdapter> _handlers = new();
 
+    // Spec 907 WG4: the process-wide layer, which a generated wrapper's static constructor registers into. Every registry
+    // consults it after its own registrations. It is a second table with its own generation, so a registration made
+    // after a lookup (a wrapper type first touched in the middle of a render) is seen by the next lookup.
+    private static readonly HandlerTable<IHandlerAdapter> s_shared = new();
+
     /// <summary>
     /// Releases a control Reactor removed, once it is out of the native tree. For MAUI: disconnects
     /// its handlers (<see cref="Maui.Handlers.RemovedViews.Release"/>). Tests replace it.
@@ -51,8 +56,35 @@ public sealed class ElementHandlerRegistry
         return this;
     }
 
+    /// <summary>
+    /// Registers <paramref name="handler"/> for exactly <typeparamref name="TElement"/> in every registry of the process
+    /// (spec 907 WG4), replacing any earlier process-wide one. A generated wrapper's static constructor calls it, so the
+    /// element renders on both registries without any setup. A registry's own registration for the type, exact or for
+    /// derived types, wins over it.
+    /// </summary>
+    public static void RegisterShared<TElement, TControl>(IElementHandler<TElement, TControl> handler)
+        where TElement : Element
+        where TControl : class
+    {
+        ArgumentNullException.ThrowIfNull(handler);
+        s_shared.Set(typeof(TElement), new HandlerAdapter<TElement, TControl>(handler));
+    }
+
+    /// <summary>
+    /// Registers <paramref name="handler"/> in every registry of the process for the element types derived from
+    /// <typeparamref name="TBase"/> (spec 907 WG4); see <see cref="RegisterForDerivedTypes"/> for the lookup order.
+    /// </summary>
+    public static void RegisterSharedForDerivedTypes<TBase, TControl>(IElementHandler<TBase, TControl> handler)
+        where TBase : Element
+        where TControl : class
+    {
+        ArgumentNullException.ThrowIfNull(handler);
+        s_shared.Set(typeof(TBase), new HandlerAdapter<TBase, TControl>(handler), forDerivedTypes: true);
+    }
+
+    // The registry's exact registration, its registrations for derived types, then the process-wide layer's (WG4).
     internal IHandlerAdapter Get(Type elementType) =>
-        _handlers.TryResolve(elementType, out var handler)
+        _handlers.TryResolve(elementType, out var handler) || s_shared.TryResolve(elementType, out handler)
             ? handler
             : throw new InvalidOperationException(
                 $"No handler is registered for {elementType}. Register one on the renderer's ElementHandlerRegistry"
@@ -88,6 +120,9 @@ internal interface IHandlerAdapter
 
     /// <summary>The handler's retained-view hooks (spec 907 OW3), or null for a handler whose views Reactor always owns.</summary>
     IRetainingHandler? Retaining { get; }
+
+    /// <summary>The slots its children strategy declares (spec 907 WG7), or <see langword="null"/>.</summary>
+    ISlotLayout? Slots { get; }
 }
 
 /// <summary>
@@ -150,6 +185,8 @@ internal sealed class HandlerAdapter<TElement, TControl>(IElementHandler<TElemen
     public bool KeepsList => _children is IKeepsChildList { KeepsList: true };
 
     public IRetainingHandler? Retaining { get; } = handler as IRetainingHandler;
+
+    public ISlotLayout? Slots { get; } = handler.Children as ISlotLayout;
 
     public void SyncSlots(Element element, object control, IReadOnlyList<IReadOnlyList<object>> slots) =>
         ((ISlottedChildrenStrategy<TElement, TControl>)_children!).SyncSlots((TElement)element, (TControl)control, slots);

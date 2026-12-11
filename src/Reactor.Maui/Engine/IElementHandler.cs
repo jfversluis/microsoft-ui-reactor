@@ -143,6 +143,38 @@ public readonly struct HandlerContext<TElement> where TElement : Element
     /// element that is current then. A controlled control whose callback did not accept the input
     /// (did not change state) therefore returns to its declared value.
     /// </summary>
+    /// <summary>
+    /// Reports an event of the native through the live element (spec 907 WG8): at once on the render thread (a draw
+    /// callback such as SkiaSharp's <c>PaintSurface</c> must run inside the event), otherwise posted to it and run only
+    /// if the same mount still owns the native then (XH6's epoch: not unmounted, moved, rebound or replaced). Nothing
+    /// runs once the element is unmounted.
+    /// </summary>
+    public void Report(Action<TElement> report)
+    {
+        ArgumentNullException.ThrowIfNull(report);
+        var node = (Node)_live;
+        if (!IsMounted) return;
+        if (node.Root.CheckAccess())
+        {
+            report(Current);
+            return;
+        }
+        var epoch = MountEpoch.Of(node, node.Native);
+        var live = _live;
+        node.Root.Post(() =>
+        {
+            if (!epoch.IsCurrent) return;
+            try
+            {
+                report((TElement)live.Element);
+            }
+            catch (Exception ex)
+            {
+                node.Root.ReportHandlerError(node, ex);
+            }
+        });
+    }
+
     public void RestoreAfterEvent()
     {
         var node = (Node)_live;
@@ -153,4 +185,29 @@ public readonly struct HandlerContext<TElement> where TElement : Element
 internal interface ILiveElement
 {
     Element Element { get; }
+}
+
+/// <summary>
+/// A mount's ownership of its native (spec 907 XH6): the node, its roots' rebind generations and the native. Work
+/// captured under one (an armed echo, a write waiting for a parent, a posted report) runs only while it is current.
+/// </summary>
+internal readonly record struct MountEpoch(Node? Node, long Rebinds, object? Native)
+{
+    public static MountEpoch Of(Node node, object? native)
+    {
+        long rebinds = 0;
+        for (var root = node.Root; root is not null; root = root.ContextParent?.Root) rebinds += root.RebindGeneration;
+        return new MountEpoch(node, rebinds, native);
+    }
+
+    public bool IsCurrent
+    {
+        get
+        {
+            if (Node is not { } node || node.Unmounted || node.Exiting || node.MovedAway) return false;
+            // A native the mount is still creating (the node holds none yet) is the node's own.
+            if (node.Native is { } native && !ReferenceEquals(native, Native)) return false;
+            return Of(node, Native).Rebinds == Rebinds;
+        }
+    }
 }

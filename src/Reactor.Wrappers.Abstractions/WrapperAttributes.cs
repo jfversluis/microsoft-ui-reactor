@@ -53,6 +53,96 @@ namespace Microsoft.UI.Reactor.Wrappers
         /// slots and keeps data ones (<c>CommandParameter</c>, <c>Tag</c>, <c>ItemsSource</c>, …) as
         /// <c>object?</c> values. <c>[WrapOneWay("Prop")]</c> keeps a single property a value.</summary>
         public ObjectPropertyMode ObjectProperties { get; set; }
+
+        /// <summary>.NET MAUI targets (spec 907 WG2): a base class of the control (a vendor base such as
+        /// <c>SfView</c>) whose bindable properties, and those of its own bases, are not surfaced. By default
+        /// every property declared below MAUI's <c>View</c>, <c>Layout</c>, <c>ContentView</c> and
+        /// <c>TemplatedView</c> is. Ignored for WinUI targets.</summary>
+        public global::System.Type? InheritanceCutoff { get; set; }
+    }
+
+    /// <summary>Marks a partial element record for source-generated wrapping of a .NET MAUI <b>non-visual</b>
+    /// target (spec 907 §5.2): a <c>BindableObject</c> that isn't a <c>View</c>, such as a chart's series or a
+    /// map's pin, which an app places in a parent control's collection. The record derives from
+    /// <c>ObjectElement</c> and is rendered by a generated <c>ObjectDescriptor</c>; it can be a child only of a
+    /// <see cref="WrapCollectionAttribute"/> slot. Bindable properties declared below MAUI's <c>Element</c> are
+    /// surfaced.</summary>
+    [global::System.AttributeUsage(global::System.AttributeTargets.Class | global::System.AttributeTargets.Struct, AllowMultiple = false)]
+    public sealed class GenerateReactorObjectAttribute : global::System.Attribute
+    {
+        /// <summary>Marks a partial element record for source-generated wrapping of <paramref name="objectType"/>.</summary>
+        public GenerateReactorObjectAttribute(global::System.Type objectType) { ObjectType = objectType; }
+
+        /// <summary>The non-visual MAUI type to wrap.</summary>
+        public global::System.Type ObjectType { get; }
+
+        /// <summary>When false, only <see cref="Include"/>d members are surfaced. Default true.</summary>
+        public bool AutoDiscover { get; set; } = true;
+
+        /// <summary>Member names to surface when <see cref="AutoDiscover"/> is false.</summary>
+        public string[]? Include { get; set; }
+
+        /// <summary>Member names to drop from auto-discovery.</summary>
+        public string[]? Exclude { get; set; }
+
+        /// <summary>A vendor base (such as <c>ChartSeries</c>) whose properties, and those of its bases, are not
+        /// surfaced (spec 907 WG2).</summary>
+        public global::System.Type? InheritanceCutoff { get; set; }
+    }
+
+    /// <summary>.NET MAUI targets (spec 907 WG7c): makes the control's existing collection <c>property</c> (a
+    /// chart's <c>Series</c>, a map's <c>Pins</c>) a slot of child elements. The collection is never replaced: the
+    /// keyed child diff is applied to it as <c>Insert</c>, <c>RemoveAt</c> and <c>Move</c>. Its children are
+    /// non-visual elements (<see cref="GenerateReactorObjectAttribute"/>) or views.</summary>
+    [global::System.AttributeUsage(global::System.AttributeTargets.Class | global::System.AttributeTargets.Struct, AllowMultiple = true)]
+    public sealed class WrapCollectionAttribute : global::System.Attribute
+    {
+        /// <summary>Surfaces the collection <paramref name="property"/> as a slot of child elements.</summary>
+        public WrapCollectionAttribute(string property) { Property = property; }
+
+        /// <summary>The collection property.</summary>
+        public string Property { get; }
+    }
+
+    /// <summary>.NET MAUI targets (spec 907 WG7d): surfaces the <c>DataTemplate</c> member <c>property</c> as a
+    /// Reactor render function of the item (<c>Func&lt;object, Element&gt;</c>), through spec 904's item-template
+    /// machinery. Template members are excluded otherwise.</summary>
+    [global::System.AttributeUsage(global::System.AttributeTargets.Class | global::System.AttributeTargets.Struct, AllowMultiple = true)]
+    public sealed class WrapTemplateAttribute : global::System.Attribute
+    {
+        /// <summary>Surfaces the template <paramref name="property"/>.</summary>
+        public WrapTemplateAttribute(string property) { Property = property; }
+
+        /// <summary>The template property.</summary>
+        public string Property { get; }
+    }
+
+    /// <summary>.NET MAUI targets (spec 907 WG3): surfaces the CLR-only settable member <c>property</c>, written once
+    /// at mount. (<see cref="WrapOneWayAttribute"/> surfaces one written whenever it changes.)</summary>
+    [global::System.AttributeUsage(global::System.AttributeTargets.Class | global::System.AttributeTargets.Struct, AllowMultiple = true)]
+    public sealed class WrapInitialAttribute : global::System.Attribute
+    {
+        /// <summary>Surfaces <paramref name="property"/>, written at mount only.</summary>
+        public WrapInitialAttribute(string property) { Property = property; }
+
+        /// <summary>The property.</summary>
+        public string Property { get; }
+    }
+
+    /// <summary>.NET MAUI targets (spec 907 WG11): the first write of <c>property</c> waits for the control's first
+    /// non-null <c>Parent</c> (a control that throws when the member is set before it has one). The deferred writes
+    /// run in one turn, each after the member <see cref="After"/> names, with the element's latest value.</summary>
+    [global::System.AttributeUsage(global::System.AttributeTargets.Class | global::System.AttributeTargets.Struct, AllowMultiple = true)]
+    public sealed class WrapAfterParentAttribute : global::System.Attribute
+    {
+        /// <summary>Defers the first write of <paramref name="property"/> to the control's first parent.</summary>
+        public WrapAfterParentAttribute(string property) { Property = property; }
+
+        /// <summary>The deferred member.</summary>
+        public string Property { get; }
+
+        /// <summary>Another <see cref="WrapAfterParentAttribute"/> member written first.</summary>
+        public string? After { get; set; }
     }
 
     /// <summary>How a full wrapper surfaces <c>object</c>-typed control properties that are not the
@@ -150,6 +240,14 @@ namespace Microsoft.UI.Reactor.Wrappers
         /// Composite wrappers instead track each property's native readback and support all
         /// declared events without requiring this flag.</summary>
         public bool Deferred { get; set; }
+
+        /// <summary>.NET MAUI targets (spec 907 WG5): the event that reports the user's change of the value. WinUI
+        /// targets use <see cref="ChangedEvent"/>.</summary>
+        public string? Event { get; set; }
+
+        /// <summary>.NET MAUI targets (spec 907 WG5): the property of <see cref="Event"/>'s arguments that holds the
+        /// new value (<c>NewIndex</c>); when unset, the control's property is read back.</summary>
+        public string? Value { get; set; }
     }
 
     /// <summary>Surfaces the control property <c>controlProperty</c> under the friendly
