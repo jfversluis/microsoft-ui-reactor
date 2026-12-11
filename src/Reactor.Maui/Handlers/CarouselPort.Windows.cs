@@ -432,7 +432,7 @@ internal sealed class WinUICarouselPort : ICarouselPort, IDisposable
             return;
         }
         Log($"{target:0.#} is past the estimated end {sv.ScrollableWidth:0.#}: item {raw} realized first");
-        _list.ScrollIntoView(_list.Items[raw]);
+        _list.ScrollIntoView(_list.Items[raw], WC.ScrollIntoViewAlignment.Leading);
         _list.UpdateLayout();
         if (_list.ContainerFromIndex(raw) is WC.ListViewItem container && container.ActualWidth > 0)
         {
@@ -552,7 +552,12 @@ internal sealed class WinUICarouselPort : ICarouselPort, IDisposable
                     || Math.Abs(sv.HorizontalOffset - target) <= 0.5) break;
                 Log($"the jump stopped at {sv.HorizontalOffset:0.#} short of {target:0.#}: asked again");
                 JumpTo(sv, _ownRaw, target);
-                if (Sample() is { } landed) _own.Start(sv.HorizontalOffset + landed.Offset);
+                // Re-measured toward the call's item from where the jump stopped (the panel may have re-estimated).
+                if (_projection is { } call && Sample() is { } landed && Measure() is { } at)
+                {
+                    _own.Start(CarouselPaging.Target(sv.HorizontalOffset, landed.Shown, landed.Offset, call.Target, Count, _view.Loop, Pitch(sv)));
+                    _ownRaw = at.Raw + (int)Math.Round((_own.Target!.Value - sv.HorizontalOffset - landed.Offset) / Pitch(sv));
+                }
             }
             Log($"after the completion: sample {Sample()}, offset {_sv?.HorizontalOffset:0.#}");
         }

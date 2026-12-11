@@ -536,10 +536,16 @@ public static partial class Fixtures
             Equal(0, state.Reports.Count, "nothing reported");
             Check(view.Owners.Neutralized > 0, "MAUI's Scrolled answer was neutralized during the projection (positive witness)");
 
-            // A touch drag: no frame moves the offset more than the finger's step (W54.1's jump under a finger).
+            // A touch drag: no frame moves the content more than the finger's step (W54.1's jump under a finger). The content,
+            // not the offset: the list's panel re-estimates its extent when a manipulation starts and shifts the offset under
+            // unchanged content (212 DIPs, run 48815434666).
             var sv = CarouselPlatform.Scroller(view);
+            var list = (WC.ListViewBase)view.Handler!.PlatformView!;
             var offsets = new List<double>();
-            EventHandler<object> rendering = (_, _) => offsets.Add(sv.HorizontalOffset);
+            EventHandler<object> rendering = (_, _) =>
+            {
+                if (list.ContainerFromIndex(3) is W.UIElement item) offsets.Add(-item.TransformToVisual(sv).TransformPoint(default).X);
+            };
             W.Media.CompositionTarget.Rendering += rendering;
             try
             {
@@ -551,7 +557,7 @@ public static partial class Fixtures
             }
             var maxStep = offsets.Zip(offsets.Skip(1), (a, b) => Math.Abs(b - a)).DefaultIfEmpty(0).Max();
             var travelled = offsets.Count == 0 ? 0 : offsets.Max() - offsets.Min();
-            Note($"a touch drag of 120 DIPs in 600 ms: largest per-frame offset change {maxStep:0.#}, travelled {travelled:0.#} (offsets {string.Join(",", offsets.Select(o => o.ToString("0", System.Globalization.CultureInfo.InvariantCulture)).Distinct().Take(40))})");
+            Note($"a touch drag of 120 DIPs in 600 ms: largest per-frame content move {maxStep:0.#}, travelled {travelled:0.#}, scroll offset {sv.HorizontalOffset:0.#} (content positions {string.Join(",", offsets.Select(o => o.ToString("0", System.Globalization.CultureInfo.InvariantCulture)).Distinct().Take(40))})");
             Check(travelled >= 60, $"the finger moved the content (positive control: {travelled:0.#} DIPs)");
             Check(maxStep <= 60, $"no frame jumped the content under the finger (largest step {maxStep:0.#})");
             await CarouselSettled(c, view);
