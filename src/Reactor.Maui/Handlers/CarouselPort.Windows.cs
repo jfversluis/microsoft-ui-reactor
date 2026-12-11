@@ -1,0 +1,654 @@
+#if WINDOWS
+using System.Collections.Specialized;
+using Microsoft.UI.Reactor.Core.Diagnostics;
+using MauiCarouselView = Microsoft.Maui.Controls.CarouselView;
+using MauiCarouselHandler = Microsoft.Maui.Controls.Handlers.Items.CarouselViewHandler;
+using W = Microsoft.UI.Xaml;
+using WAutomation = Microsoft.UI.Xaml.Automation;
+using WC = Microsoft.UI.Xaml.Controls;
+
+namespace Microsoft.UI.Reactor.Maui.Handlers;
+
+/// <summary>
+/// Spec 908 WCP2: MAUI's Windows carousel handler, subclassed for Reactor's carousel (registered by <c>UseReactor</c>). Its
+/// three entry points into MAUI's answering code are bracketed by subscriptions made in the statement before and after
+/// MAUI's own, so nothing else can be subscribed in between; its own mapper wraps <c>Position</c> and <c>CurrentItem</c>, so
+/// MAUI's own writes are told apart (<see cref="MauiWriteOwners"/>) and their scroll skipped. During Reactor's projections
+/// MAUI's <c>Scrolled</c> answer is neutralized at its source: the centre its handler reads is -1, for it alone.
+/// </summary>
+internal sealed class ReactorCarouselViewHandler : MauiCarouselHandler
+{
+    private static readonly PropertyMapper<MauiCarouselView, MauiCarouselHandler> s_mapper = new(MauiCarouselHandler.Mapper)
+    {
+        [MauiCarouselView.PositionProperty.PropertyName] = static (h, v) => Map(h, v, MauiWriteOwners.Position, MauiCarouselHandler.MapPosition),
+        [MauiCarouselView.CurrentItemProperty.PropertyName] = static (h, v) => Map(h, v, MauiWriteOwners.CurrentItem, MauiCarouselHandler.MapCurrentItem),
+    };
+
+    private readonly Stack<int> _centres = new();
+    private INotifyCollectionChanged? _source;
+    private WC.ScrollViewer? _scrollViewer;
+
+    public ReactorCarouselViewHandler() : base(s_mapper) { }
+
+    /// <summary>The scroll viewer MAUI found in its list's template; <see langword="null"/> until then.</summary>
+    internal WC.ScrollViewer? ScrollViewer => _scrollViewer;
+
+    /// <summary>MAUI found its scroll viewer (the port waits for it).</summary>
+    internal event Action<WC.ScrollViewer>? ScrollViewerFound;
+
+    private MauiWriteOwners? Owners => (VirtualView as ReactorCarouselView)?.Owners;
+
+    private static void Map(MauiCarouselHandler handler, MauiCarouselView view, string property, Action<MauiCarouselHandler, MauiCarouselView> maui)
+    {
+        if (view is not ReactorCarouselView reactor)
+        {
+            maui(handler, view);
+            return;
+        }
+        var owners = reactor.Owners;
+        var skip = owners.Begin(property, property == MauiWriteOwners.Position ? view.Position : view.CurrentItem);
+        try
+        {
+            if (!skip) maui(handler, view);
+        }
+        finally
+        {
+            owners.End();
+        }
+    }
+
+    private void ScrolledOpen(object? sender, ItemsViewScrolledEventArgs e)
+    {
+        _centres.Push(e.CenterItemIndex);
+        if (Owners is not { } owners) return;
+        owners.OpenBracket();
+        if (owners.Neutralizing())
+        {
+            e.CenterItemIndex = -1;
+            owners.Neutralized++;
+        }
+    }
+
+    private void ScrolledClose(object? sender, ItemsViewScrolledEventArgs e)
+    {
+        if (_centres.Count > 0) e.CenterItemIndex = _centres.Pop();
+        Owners?.CloseBracket();
+    }
+
+    private void SizeOpen(object sender, W.SizeChangedEventArgs e) => Owners?.OpenBracket();
+
+    private void SizeClose(object sender, W.SizeChangedEventArgs e) => Owners?.CloseBracket();
+
+    private void ItemsOpen(object? sender, NotifyCollectionChangedEventArgs e) => Owners?.OpenBracket();
+
+    private void ItemsClose(object? sender, NotifyCollectionChangedEventArgs e) => Owners?.CloseBracket();
+
+    protected override void ConnectHandler(WC.ListViewBase platformView)
+    {
+        if (Owners is { } owners)
+        {
+            owners.Reset();
+            owners.Active = true;
+        }
+        // MAUI's ConnectHandler subscribes Scrolled, then the list's SizeChanged, as its first statements.
+        VirtualView.Scrolled += ScrolledOpen;
+        platformView.SizeChanged += SizeOpen;
+        base.ConnectHandler(platformView);
+        VirtualView.Scrolled += ScrolledClose;
+        platformView.SizeChanged += SizeClose;
+    }
+
+    protected override void DisconnectHandler(WC.ListViewBase platformView)
+    {
+        VirtualView.Scrolled -= ScrolledOpen;
+        VirtualView.Scrolled -= ScrolledClose;
+        platformView.SizeChanged -= SizeOpen;
+        platformView.SizeChanged -= SizeClose;
+        DetachSource();
+        if (_scrollViewer is not null)
+        {
+            _scrollViewer.SizeChanged -= SizeOpen;
+            _scrollViewer.SizeChanged -= SizeClose;
+            _scrollViewer = null;
+        }
+        base.DisconnectHandler(platformView);
+        if (Owners is { } owners)
+        {
+            owners.Active = false;
+            owners.Reset();
+        }
+    }
+
+    protected override void OnScrollViewerFound(WC.ScrollViewer scrollViewer)
+    {
+        // MAUI's subscribes the scroll viewer's SizeChanged inside.
+        scrollViewer.SizeChanged += SizeOpen;
+        base.OnScrollViewerFound(scrollViewer);
+        scrollViewer.SizeChanged += SizeClose;
+        _scrollViewer = scrollViewer;
+        ScrollViewerFound?.Invoke(scrollViewer);
+    }
+
+    protected override W.Data.CollectionViewSource CreateCollectionViewSource()
+    {
+        DetachSource();
+        _source = VirtualView.ItemsSource as INotifyCollectionChanged;
+        // MAUI's template collection subscribes to the items source inside base: the opener just before, the closer after.
+        if (_source is not null) _source.CollectionChanged += ItemsOpen;
+        var result = base.CreateCollectionViewSource();
+        if (_source is not null) _source.CollectionChanged += ItemsClose;
+        return result;
+    }
+
+    private void DetachSource()
+    {
+        if (_source is null) return;
+        _source.CollectionChanged -= ItemsOpen;
+        _source.CollectionChanged -= ItemsClose;
+        _source = null;
+    }
+
+    /// <summary>
+    /// Spec 908 WCP8: MAUI's Windows handler ignores a new <c>Loop</c> and a new spacing after creation. The container style
+    /// carries the spacing (MAUI's <c>GetItemContainerStyle</c> shape), the scroll bars hide for <c>Loop</c> (MAUI's
+    /// <c>UpdateScrollBarVisibilityForLoop</c>), and MAUI's own <c>PeekAreaInsets</c> mapping rebuilds its item source with both.
+    /// </summary>
+    internal void RefreshLayout(bool loop, double spacing)
+    {
+        if (PlatformView is not { } list) return;
+        var half = spacing > 0 ? spacing / 2 : 0;
+        var style = new W.Style(typeof(WC.ListViewItem));
+        style.Setters.Add(new W.Setter(WC.Control.PaddingProperty, new W.Thickness(half, 0, half, 0)));
+        list.ItemContainerStyle = style;
+        if (_scrollViewer is { } sv)
+            sv.HorizontalScrollBarVisibility = loop ? WC.ScrollBarVisibility.Hidden : WC.ScrollBarVisibility.Auto;
+        UpdateValue(MauiCarouselView.PeekAreaInsetsProperty.PropertyName);
+    }
+}
+
+/// <summary>Test seams for the placement's forced cases (spec 908 §5.7, <c>CarouselView_Placement_Watchdog_Windows</c>).</summary>
+internal static class CarouselPlacementSeams
+{
+    /// <summary>Holds the reveal back (the hidden period kept open for a check); the watchdog still runs unless disabled.</summary>
+    public static bool HoldReveal;
+
+    /// <summary>The watchdog off (with <see cref="HoldReveal"/>, the hidden period lasts as long as a test needs).</summary>
+    public static bool NoWatchdog;
+
+    /// <summary>The content never counts as bound.</summary>
+    public static bool NeverBound;
+
+    /// <summary>Each placement jump is off by this many pages.</summary>
+    public static int JumpOffByPages;
+
+    /// <summary>The port's layout handler detaches after its first pass (layout "stops").</summary>
+    public static bool DetachLayoutAfterFirst;
+
+    public static void Reset()
+    {
+        HoldReveal = false;
+        NoWatchdog = false;
+        NeverBound = false;
+        JumpOffByPages = 0;
+        DetachLayoutAfterFirst = false;
+    }
+}
+
+/// <summary>
+/// Spec 908 §5.7: the carousel's Windows port, on the <c>ListViewBase</c> MAUI creates (its <see cref="Owner"/>) and its
+/// <c>ScrollViewer</c>. Projections go through <c>ChangeView</c> (WCP3); the initial placement isolates the list until it shows
+/// the declared item (WCP6); the barrier is a low-priority callback with a layout (WCP7c).
+/// </summary>
+internal sealed class WinUICarouselPort : ICarouselPort, IDisposable
+{
+    internal const int WatchdogFrames = 30;
+    internal static readonly TimeSpan WatchdogTime = TimeSpan.FromMilliseconds(500);
+    private static readonly TimeSpan s_barrierBound = TimeSpan.FromMilliseconds(500);
+    private static readonly TimeSpan s_frameFallback = TimeSpan.FromMilliseconds(250);
+
+    private readonly ReactorCarouselView _view;
+    private readonly ReactorCarouselViewHandler _handler;
+    private readonly WC.ListViewBase _list;
+    private readonly ScrollViewerMotion _motion = new();
+    private readonly OwnScrollPending _own = new(global::System.Diagnostics.Stopwatch.GetTimestamp, ScrollBridge.SettleBound);
+    private readonly List<OwnedNativeValue> _isolation = [];
+    private WC.ScrollViewer? _sv;
+    private long _offsetToken = -1;
+    private Action? _onInteraction;
+    private CarouselOwnCall? _projection;
+    private bool _disposed;
+
+    // ── The initial placement (WCP6) ──
+    private CarouselPlacement? _placement;
+    private bool _ready;
+    private bool _layoutSeen;
+    private bool _subtreeExcluded;
+    private int _watchdogFrames;
+    private Microsoft.UI.Dispatching.DispatcherQueueTimer? _watchdogTimer;
+    private bool _watchdogOnFrames;
+    private int _layoutPasses;
+
+    public WinUICarouselPort(ReactorCarouselView view, ReactorCarouselViewHandler handler, WC.ListViewBase list)
+    {
+        _view = view;
+        _handler = handler;
+        _list = list;
+        view.Owners.Neutralizing = () => !_disposed && (Placing || _projection is { Superseded: false } && _own.Target is not null);
+        list.ContainerContentChanging += OnContainerContentChanging;
+        if (handler.ScrollViewer is { } found) Attach(found);
+        else handler.ScrollViewerFound += Attach;
+    }
+
+    public object? Owner => _view.Handler?.PlatformView;
+
+    public bool JumpsInTheSameTurn => false;
+
+    // Witnesses for the device tests.
+    internal bool Placing => _placement is not null;
+    internal bool Ready => _ready;
+    internal int Expiries { get; private set; }
+    internal string? LastExpiry { get; private set; }
+    internal int PlacementJumps => _placement?.Jumps ?? _lastJumps;
+    private int _lastJumps;
+    internal WC.ScrollViewer? ScrollViewer => _sv;
+
+    private void Attach(WC.ScrollViewer sv)
+    {
+        if (_disposed || ReferenceEquals(sv, _sv)) return;
+        _handler.ScrollViewerFound -= Attach;
+        _sv = sv;
+        sv.DirectManipulationStarted += OnManipulationStarted;
+        sv.DirectManipulationCompleted += OnManipulationCompleted;
+        sv.ViewChanging += OnViewChanging;
+        sv.ViewChanged += OnViewChanged;
+        _offsetToken = sv.RegisterPropertyChangedCallback(WC.ScrollViewer.HorizontalOffsetProperty, OnOffset);
+        if (sv.IsLoaded) BeginPlacement();
+        else sv.Loaded += OnScrollViewerLoaded;
+    }
+
+    private void OnScrollViewerLoaded(object sender, W.RoutedEventArgs e)
+    {
+        ((WC.ScrollViewer)sender).Loaded -= OnScrollViewerLoaded;
+        BeginPlacement();
+    }
+
+    private void OnManipulationStarted(object? sender, object e)
+    {
+        _motion.ManipulationStarted();
+        _own.ManipulationStarted();
+        _onInteraction?.Invoke();
+    }
+
+    private void OnManipulationCompleted(object? sender, object e)
+    {
+        _motion.ManipulationCompleted();
+        _onInteraction?.Invoke();
+    }
+
+    private void OnViewChanging(object? sender, WC.ScrollViewerViewChangingEventArgs e)
+    {
+        _motion.ViewChanging(e.IsInertial);
+        _onInteraction?.Invoke();
+    }
+
+    private void OnViewChanged(object? sender, WC.ScrollViewerViewChangedEventArgs e)
+    {
+        _motion.ViewChanged(e.IsIntermediate);
+        _own.ViewChanged(e.IsIntermediate);
+        // The projection landed: MAUI's Scrolled answers again (it reads the target, which its Position already holds).
+        if (!e.IsIntermediate && _own.Target is { } target && _sv is { } sv && Math.Abs(sv.HorizontalOffset - target) <= 0.5) _projection = null;
+        _onInteraction?.Invoke();
+    }
+
+    private void OnOffset(W.DependencyObject sender, W.DependencyProperty property) => _onInteraction?.Invoke();
+
+    // ── Readings (WCP1) ──────────────────────────────────────────────────────
+
+    private int Count => _view.Host.Items.Count;
+
+    private double Pitch(WC.ScrollViewer sv) =>
+        CarouselPaging.Pitch(sv.ViewportWidth, _view.PeekAreaInsets.Left, _view.PeekAreaInsets.Right);
+
+    public CarouselSample? Sample()
+    {
+        if (_disposed || !_ready || _sv is not { } sv || !_list.IsLoaded || sv.ViewportWidth <= 0) return null;
+        var centre = sv.ViewportWidth / 2;
+        ItemBox? bestBox = null;
+        var bestDistance = double.MaxValue;
+        foreach (var cell in _view.Host.Cells)
+        {
+            if (cell.BindingContext is not ItemBox box || cell.Handler?.PlatformView is not W.FrameworkElement native) continue;
+            if (Container(native) is not { } container || container.ActualWidth <= 0) continue;
+            double distance;
+            try
+            {
+                distance = container.TransformToVisual(sv).TransformPoint(new global::Windows.Foundation.Point(container.ActualWidth / 2, 0)).X - centre;
+            }
+            catch (ArgumentException)
+            {
+                // Not in the scroll viewer's tree (a recycled container that left it).
+                continue;
+            }
+            if (Math.Abs(distance) < Math.Abs(bestDistance))
+            {
+                bestDistance = distance;
+                bestBox = box;
+            }
+        }
+        if (bestBox is null) return null;
+        var index = _view.Host.Items.IndexOf(bestBox);
+        if (index < 0) return null;
+        return new CarouselSample(index, Math.Abs(bestDistance) < 1, bestDistance, _motion.Moving, _motion.UserDragging);
+    }
+
+    // The nearest item container above a cell's platform view, inside this list.
+    private WC.ListViewItem? Container(W.FrameworkElement native)
+    {
+        for (W.DependencyObject? node = native; node is not null; node = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(node))
+        {
+            if (node is WC.ListViewItem item) return item;
+            if (ReferenceEquals(node, _list)) return null;
+        }
+        return null;
+    }
+
+    // ── Projections (WCP3, WCP2.5, WCP13) ────────────────────────────────────
+
+    public void ScrollTo(int index, bool animate, CarouselOwnCall call)
+    {
+        if (_disposed || _sv is not { } sv || Sample() is not { } shown) return;
+        var count = Count;
+        if (index < 0 || index >= count) return;
+        var target = CarouselPaging.Target(sv.HorizontalOffset, shown.Shown, shown.Offset, index, count, _view.Loop, Pitch(sv), sv.ScrollableWidth);
+        // (i) the neutralization armed, tied to the call; (ii) Reactor's Position := target, one Reactor change, its
+        // CurrentItem mapping skipped (app code can run here); (iii) superseded meanwhile: nothing issued; (iv) ChangeView.
+        _projection = call;
+        _own.Start(target);
+        _view.Owners.OwnSet(MauiWriteOwners.Position, index, () => _view.Position = index);
+        if (!call.TryIssue())
+        {
+            _projection = null;
+            _own.Cancel();
+            return;
+        }
+        sv.ChangeView(target, null, null, !animate);
+    }
+
+    public bool ScrollPending
+    {
+        get
+        {
+            if (_projection is { Superseded: true }) _own.Cancel();
+            return _sv is { } sv && _own.Pending(sv.HorizontalOffset);
+        }
+    }
+
+    // ── The barrier (WCP7c) ──────────────────────────────────────────────────
+
+    public bool Barrier(Action completion)
+    {
+        if (_disposed || _list.DispatcherQueue is not { } queue) return false;
+        var done = false;
+        Microsoft.UI.Dispatching.DispatcherQueueTimer? timer = null;
+        void Complete(bool fromTimer)
+        {
+            if (done) return;
+            done = true;
+            timer?.Stop();
+            if (fromTimer) global::System.Diagnostics.Debug.WriteLine("Reactor carousel: the items barrier completed from its 500 ms bound");
+            _list.UpdateLayout();
+            completion();
+            // A jump issued by the completion applies before the next frame.
+            _list.UpdateLayout();
+        }
+        if (!queue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () => Complete(false))) return false;
+        timer = queue.CreateTimer();
+        timer.Interval = s_barrierBound;
+        timer.IsRepeating = false;
+        timer.Tick += (_, _) => Complete(true);
+        timer.Start();
+        return true;
+    }
+
+    public void NextFrame(Action callback)
+    {
+        var done = false;
+        Microsoft.UI.Dispatching.DispatcherQueueTimer? timer = null;
+        EventHandler<object>? rendering = null;
+        void Run()
+        {
+            if (done) return;
+            done = true;
+            W.Media.CompositionTarget.Rendering -= rendering;
+            timer?.Stop();
+            callback();
+        }
+        rendering = (_, _) => Run();
+        W.Media.CompositionTarget.Rendering += rendering;
+        if (_list.DispatcherQueue is { } queue)
+        {
+            timer = queue.CreateTimer();
+            timer.Interval = s_frameFallback;
+            timer.IsRepeating = false;
+            timer.Tick += (_, _) => Run();
+            timer.Start();
+        }
+    }
+
+    public void Watch(Action onInteraction) => _onInteraction = onInteraction;
+
+    // ── The initial placement and its isolation (WCP6) ───────────────────────
+
+    private void BeginPlacement()
+    {
+        if (_disposed || _sv is not { } sv || _placement is not null || _ready) return;
+        _placement = new CarouselPlacement();
+        _layoutPasses = 0;
+        Isolate(sv);
+        if (!_view.Loop && Declared() is { } declared && Pitch(sv) is var pitch && pitch > 0)
+            sv.ChangeView(declared * pitch + JumpError(pitch), null, null, true);
+        _list.LayoutUpdated += OnPlacementLayout;
+        StartWatchdog();
+    }
+
+    private double JumpError(double pitch) => CarouselPlacementSeams.JumpOffByPages * pitch;
+
+    // MAUI's Position as it stands: the mounted declaration, or what an app wrote through the ref before ready.
+    private int? Declared()
+    {
+        var count = Count;
+        return count == 0 ? null : Math.Clamp(_view.Position, 0, count - 1);
+    }
+
+    private void Isolate(WC.ScrollViewer sv)
+    {
+        var values = WinUIValues.Instance;
+        _isolation.Add(OwnedNativeValue.Take(values, sv, W.UIElement.OpacityProperty, 0.0));
+        _isolation.Add(OwnedNativeValue.Take(values, sv, W.UIElement.IsHitTestVisibleProperty, false));
+        _isolation.Add(OwnedNativeValue.Take(values, sv, WC.Control.IsEnabledProperty, false));
+        _isolation.Add(OwnedNativeValue.Take(values, _list, WAutomation.AutomationProperties.AccessibilityViewProperty, WAutomation.Peers.AccessibilityView.Raw));
+        PlatformInclusionPort.ExcludeSubtreeOf(sv);
+        _subtreeExcluded = true;
+    }
+
+    private void ReleaseIsolation()
+    {
+        foreach (var value in _isolation) value.Release();
+        _isolation.Clear();
+        if (_subtreeExcluded && _sv is { } sv)
+        {
+            _subtreeExcluded = false;
+            PlatformInclusionPort.LiftSubtreeOf(sv);
+        }
+    }
+
+    private void OnPlacementLayout(object? sender, object e)
+    {
+        if (_disposed || _placement is not { } placement || _sv is not { } sv) return;
+        _layoutSeen = true;
+        _layoutPasses++;
+        if (CarouselPlacementSeams.DetachLayoutAfterFirst && _layoutPasses >= 1) _list.LayoutUpdated -= OnPlacementLayout;
+        if (Declared() is not { } declared)
+        {
+            Reveal();
+            return;
+        }
+        var pitch = Pitch(sv);
+        var (index, distance, bound) = Centred(sv, declared);
+        switch (placement.Step(index, distance, bound, declared, Count, _view.Loop, pitch))
+        {
+            case PlacementStep.Reveal:
+                if (!CarouselPlacementSeams.HoldReveal) Reveal();
+                break;
+            case PlacementStep.Jump:
+                sv.ChangeView(sv.HorizontalOffset + placement.Jump + JumpError(pitch), null, null, true);
+                break;
+        }
+    }
+
+    // The container nearest the viewport's centre: its item index (from the list's index, modulo the count when looping),
+    // its distance, and whether its cell is bound to the declared item.
+    private (int Index, double Distance, bool Bound) Centred(WC.ScrollViewer sv, int declared)
+    {
+        if (_list.ItemsPanelRoot is not { } panel || sv.ViewportWidth <= 0) return (-1, 0, false);
+        var centre = sv.ViewportWidth / 2;
+        WC.ListViewItem? best = null;
+        var bestDistance = double.MaxValue;
+        foreach (var child in panel.Children)
+        {
+            if (child is not WC.ListViewItem container || container.ActualWidth <= 0) continue;
+            var distance = container.TransformToVisual(sv).TransformPoint(new global::Windows.Foundation.Point(container.ActualWidth / 2, 0)).X - centre;
+            if (Math.Abs(distance) < Math.Abs(bestDistance))
+            {
+                bestDistance = distance;
+                best = container;
+            }
+        }
+        if (best is null) return (-1, 0, false);
+        var raw = _list.IndexFromContainer(best);
+        var count = Count;
+        if (raw < 0 || count == 0) return (-1, 0, false);
+        var index = _view.Loop ? raw % count : raw;
+        var bound = false;
+        if (!CarouselPlacementSeams.NeverBound && declared < count)
+        {
+            var wanted = _view.Host.Items[declared];
+            foreach (var cell in _view.Host.Cells)
+            {
+                if (cell.BindingContext is ItemBox box && Equals(box, wanted) && cell.Handler?.PlatformView is W.FrameworkElement native
+                    && ReferenceEquals(Container(native), best))
+                {
+                    bound = true;
+                    break;
+                }
+            }
+        }
+        return (index, bestDistance, bound);
+    }
+
+    private void StartWatchdog()
+    {
+        if (CarouselPlacementSeams.NoWatchdog) return;
+        _watchdogFrames = 0;
+        _layoutSeen = false;
+        _watchdogOnFrames = true;
+        W.Media.CompositionTarget.Rendering += OnWatchdogFrame;
+        if (_list.DispatcherQueue is { } queue)
+        {
+            _watchdogTimer = queue.CreateTimer();
+            _watchdogTimer.Interval = WatchdogTime;
+            _watchdogTimer.IsRepeating = false;
+            _watchdogTimer.Tick += OnWatchdogTimer;
+            _watchdogTimer.Start();
+        }
+    }
+
+    private void StopWatchdog()
+    {
+        if (_watchdogOnFrames)
+        {
+            _watchdogOnFrames = false;
+            W.Media.CompositionTarget.Rendering -= OnWatchdogFrame;
+        }
+        if (_watchdogTimer is { } timer)
+        {
+            timer.Stop();
+            timer.Tick -= OnWatchdogTimer;
+            _watchdogTimer = null;
+        }
+    }
+
+    private void OnWatchdogFrame(object? sender, object e)
+    {
+        if (++_watchdogFrames >= WatchdogFrames) Expire();
+    }
+
+    private void OnWatchdogTimer(Microsoft.UI.Dispatching.DispatcherQueueTimer sender, object e) => Expire();
+
+    private void Expire()
+    {
+        if (_disposed || _placement is not { } placement) return;
+        var reason = placement.ExpiryCase(_layoutSeen);
+        Expiries++;
+        LastExpiry = reason;
+        DiagnosticLog.Warning(LogCategory.Reactor, "CarouselView.Placement",
+            $"The carousel's initial placement at item {Declared()} didn't complete ({reason}); it is shown as it is, and the controller aligns it at its first rest.");
+        Reveal();
+    }
+
+    private void Reveal()
+    {
+        StopWatchdog();
+        _list.LayoutUpdated -= OnPlacementLayout;
+        if (_placement is { } placement) _lastJumps = placement.Jumps;
+        _placement = null;
+        ReleaseIsolation();
+        _ready = true;
+        _onInteraction?.Invoke();
+    }
+
+    /// <summary>Test seam: ends a held placement now (the reveal it held back).</summary>
+    internal void RevealNow()
+    {
+        if (_placement is not null) Reveal();
+    }
+
+    // ── Item names for UI Automation (WCP12) ─────────────────────────────────
+
+    private static void OnContainerContentChanging(WC.ListViewBase sender, WC.ContainerContentChangingEventArgs e)
+    {
+        if (e.ItemContainer is not { } container) return;
+        var text = (e.Item as Microsoft.Maui.Controls.Platform.ItemTemplateContext)?.Item is ItemBox box ? box.ToString() : null;
+        if (string.IsNullOrEmpty(text)) container.ClearValue(WAutomation.AutomationProperties.NameProperty);
+        else WAutomation.AutomationProperties.SetName(container, text);
+    }
+
+    // ── Retirement (WCP6.5) ──────────────────────────────────────────────────
+
+    /// <summary>A handler replacement, an unmount or a new owner: the watchdog stops, the isolation is released.</summary>
+    public void Dispose()
+    {
+        if (_disposed) return;
+        StopWatchdog();
+        _list.LayoutUpdated -= OnPlacementLayout;
+        _list.ContainerContentChanging -= OnContainerContentChanging;
+        _handler.ScrollViewerFound -= Attach;
+        if (_placement is not null)
+        {
+            _placement = null;
+            ReleaseIsolation();
+        }
+        _disposed = true;
+        _projection = null;
+        if (_sv is { } sv)
+        {
+            sv.Loaded -= OnScrollViewerLoaded;
+            sv.DirectManipulationStarted -= OnManipulationStarted;
+            sv.DirectManipulationCompleted -= OnManipulationCompleted;
+            sv.ViewChanging -= OnViewChanging;
+            sv.ViewChanged -= OnViewChanged;
+            if (_offsetToken >= 0) sv.UnregisterPropertyChangedCallback(WC.ScrollViewer.HorizontalOffsetProperty, _offsetToken);
+        }
+    }
+}
+#endif

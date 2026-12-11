@@ -34,8 +34,9 @@ public static class DirectHandlers
         .Register(Hybrid(new GridHandler(), new ControlsHandlers.GridHandler(), static _ => false));
 
     /// <summary>
-    /// Registers what Reactor needs on either registry: its pages' host (the keyboard order, spec 906 KA2/KO2) and, on Apple
-    /// platforms, its menu-bar items' handler (MB2). <see cref="UseReactorDirectViews"/> calls it.
+    /// Registers what Reactor needs on either registry: its pages' host (the keyboard order, spec 906 KA2/KO2), on Apple
+    /// platforms its menu-bar items' handler (MB2), and on Windows its carousel's handler (spec 908 WCP2).
+    /// <see cref="UseReactorDirectViews"/> calls it.
     /// </summary>
     public static MauiAppBuilder UseReactor(this MauiAppBuilder builder) =>
         builder.ConfigureReactorLifecycle().ConfigureMauiHandlers(static handlers =>
@@ -46,6 +47,10 @@ public static class DirectHandlers
 #endif
             handlers.AddHandler<Handlers.ReactorContentPage, Handlers.ReactorPageHandler>();
             handlers.AddHandler<Hosting.ReactorPage, Handlers.ReactorPageHandler>();
+#if WINDOWS
+            // Spec 908 WCP2: the carousel's Windows handler, which tells MAUI's own writes apart (the port needs it).
+            handlers.AddHandler<Handlers.ReactorCarouselView, Handlers.ReactorCarouselViewHandler>();
+#endif
         });
 
     // Spec 908 WMB7: every window's activation is followed from its creation (the menu bar's active-window guard).

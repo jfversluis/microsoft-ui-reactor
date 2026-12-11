@@ -1,0 +1,343 @@
+namespace Microsoft.UI.Reactor.Maui.Handlers;
+
+/// <summary>Spec 908 WCP2: who made a change of MAUI's carousel <c>Position</c> or <c>CurrentItem</c>.</summary>
+internal enum MauiWriteOwner
+{
+    App,
+    Maui,
+    Reactor,
+}
+
+/// <summary>
+/// Spec 908 WCP2: MAUI's own writes of the carousel's <c>Position</c> and <c>CurrentItem</c> told apart from Reactor's and
+/// the app's by structure. Reactor's carousel handler brackets MAUI's three entry points (its <c>Scrolled</c> handler, the
+/// list's and the scroll viewer's <c>SizeChanged</c>, the items source's collection changes) in MAUI's own statements, so
+/// nothing can run between an opener and MAUI's code. Each change is a frame from its notification (the first
+/// <c>PropertyChanged</c> subscriber) until its mapping closes it (MAUI raises the notification, then the events, then the
+/// mapping); nested changes close first.
+/// <list type="bullet">
+/// <item>MAUI's: inside a bracket, at its top level, the first change of each property.</item>
+/// <item>Reactor's: exactly one change per Reactor setter call, the first top-level change of that property whose value is
+/// the value set (revision 9, B4); a write MAUI queued behind it and drained before the setter returned is the app's.</item>
+/// <item>The first change inside the mapping of a MAUI or Reactor change: the same owner (MAUI's <c>UpdatePosition</c>).</item>
+/// <item>The app's: everything else.</item>
+/// </list>
+/// A <c>CurrentItem</c> mapping (the one that scrolls) is skipped if and only if its change is MAUI's or Reactor's and the
+/// property still holds that change's value; the app's always map.
+/// </summary>
+internal sealed class MauiWriteOwners
+{
+    internal const string Position = "Position";
+    internal const string CurrentItem = "CurrentItem";
+
+    private sealed class Frame(string property, object? value, MauiWriteOwner owner)
+    {
+        public readonly string Property = property;
+        public readonly object? Value = value;
+        public readonly MauiWriteOwner Owner = owner;
+        public bool Mapping;
+        public bool MadeChange;
+    }
+
+    private readonly List<Frame> _frames = [];
+    private readonly HashSet<string> _bracketSeen = [];
+    private int _bracket;
+    private string? _ownProperty;
+    private object? _ownValue;
+    private bool _ownOpen;
+
+    /// <summary>Changes are tracked only while Reactor's handler is connected (each change then has a mapping).</summary>
+    public bool Active { get; set; }
+
+    /// <summary>A Reactor projection is under way: MAUI's <c>Scrolled</c> answer is neutralized (WCP2.5).</summary>
+    public Func<bool> Neutralizing { get; set; } = static () => false;
+
+    // Seams for the suite's ownership premise (spec 908 §5.7 gate premise 4).
+    internal int MauiSkipped { get; private set; }
+    internal int ReactorSkipped { get; private set; }
+    internal int MauiMappedChanged { get; private set; }
+    internal int AppMapped { get; private set; }
+    internal int Neutralized { get; set; }
+
+    /// <summary>The owner each change was given, in order (tests).</summary>
+    internal List<(string Property, object? Value, MauiWriteOwner Owner)>? Trace { get; set; }
+
+    internal bool InBracket => _bracket > 0;
+
+    public void OpenBracket()
+    {
+        _bracket++;
+        _bracketSeen.Clear();
+    }
+
+    public void CloseBracket()
+    {
+        if (_bracket > 0) _bracket--;
+    }
+
+    /// <summary>Reactor's own setter call: its first top-level change of <paramref name="property"/> to <paramref name="value"/> is Reactor's.</summary>
+    public void OwnSet(string property, object? value, Action set)
+    {
+        _ownProperty = property;
+        _ownValue = value;
+        _ownOpen = true;
+        try
+        {
+            set();
+        }
+        finally
+        {
+            // Consumed or not (an equal set makes no change), the token closes with the setter.
+            _ownOpen = false;
+            _ownProperty = null;
+            _ownValue = null;
+        }
+    }
+
+    /// <summary>The property's notification (its first subscriber).</summary>
+    public void Changed(string property, object? value)
+    {
+        if (!Active) return;
+        MauiWriteOwner owner;
+        if (_frames.Count > 0)
+        {
+            var top = _frames[^1];
+            // Inside the mapping of MAUI's or Reactor's change its own first change (MAUI's UpdatePosition) is theirs; a
+            // later one is a write queued behind it. Inside a change's events: the app's.
+            owner = top.Mapping && top.Owner != MauiWriteOwner.App && !top.MadeChange ? top.Owner : MauiWriteOwner.App;
+            if (top.Mapping) top.MadeChange = true;
+        }
+        else if (_ownOpen && _ownProperty == property && Equals(_ownValue, value))
+        {
+            owner = MauiWriteOwner.Reactor;
+            _ownOpen = false;
+        }
+        else if (_bracket > 0 && _bracketSeen.Add(property)) owner = MauiWriteOwner.Maui;
+        else owner = MauiWriteOwner.App;
+        _frames.Add(new Frame(property, value, owner));
+        Trace?.Add((property, value, owner));
+    }
+
+    /// <summary>A mapping starts; returns whether it is skipped (only a <c>CurrentItem</c> mapping can be).</summary>
+    public bool Begin(string property, object? current)
+    {
+        if (!Active) return false;
+        Frame? frame = null;
+        for (var i = _frames.Count - 1; i >= 0; i--)
+        {
+            if (!_frames[i].Mapping && _frames[i].Property == property)
+            {
+                frame = _frames[i];
+                _frames.RemoveRange(i, _frames.Count - i);
+                break;
+            }
+        }
+        // A mapping with no change (MAUI's UpdateValue of the whole view): the app's, never skipped.
+        frame ??= new Frame(property, current, MauiWriteOwner.App);
+        frame.Mapping = true;
+        _frames.Add(frame);
+        if (property != CurrentItem) return false;
+        if (frame.Owner == MauiWriteOwner.App)
+        {
+            AppMapped++;
+            return false;
+        }
+        if (!Equals(current, frame.Value))
+        {
+            MauiMappedChanged++;
+            return false;
+        }
+        if (frame.Owner == MauiWriteOwner.Maui) MauiSkipped++;
+        else ReactorSkipped++;
+        return true;
+    }
+
+    public void End()
+    {
+        for (var i = _frames.Count - 1; i >= 0; i--)
+        {
+            if (_frames[i].Mapping)
+            {
+                _frames.RemoveRange(i, _frames.Count - i);
+                return;
+            }
+        }
+    }
+
+    /// <summary>A new connection: nothing of the previous one is open.</summary>
+    public void Reset()
+    {
+        _frames.Clear();
+        _bracket = 0;
+        _bracketSeen.Clear();
+        _ownOpen = false;
+    }
+}
+
+/// <summary>Spec 908 WCP1, WCP3: the carousel's geometry on Windows (MAUI's list centres item <c>i</c> at <c>i × pitch</c>).</summary>
+internal static class CarouselPaging
+{
+    /// <summary>The candidate nearest the viewport's centre (by the distance of its centre; ties: the first).</summary>
+    public static int Nearest(IReadOnlyList<double> distances)
+    {
+        var best = -1;
+        var bestDistance = double.MaxValue;
+        for (var i = 0; i < distances.Count; i++)
+        {
+            if (Math.Abs(distances[i]) < Math.Abs(bestDistance) - 1e-9)
+            {
+                best = i;
+                bestDistance = distances[i];
+            }
+        }
+        return best;
+    }
+
+    /// <summary>The item difference from <paramref name="from"/> to <paramref name="to"/>, the shorter way round when looping.</summary>
+    public static int Steps(int from, int to, int count, bool loop)
+    {
+        var delta = to - from;
+        if (!loop || count <= 0) return delta;
+        delta = ((delta % count) + count) % count;
+        if (delta > count / 2) delta -= count;
+        return delta;
+    }
+
+    /// <summary>
+    /// The offset that centres <paramref name="index"/>, measured from the shown container: the current offset, plus the
+    /// steps × pitch, plus the shown container's distance from the centre; clamped to the scrollable range.
+    /// </summary>
+    public static double Target(double offset, int shown, double shownDistance, int index, int count, bool loop, double pitch, double scrollable) =>
+        Math.Clamp(offset + Steps(shown, index, count, loop) * pitch + shownDistance, 0, Math.Max(0, scrollable));
+
+    /// <summary>MAUI's Windows pitch: the viewport less both peeks (the spacing is the container's padding inside it).</summary>
+    public static double Pitch(double viewport, double peekLeft, double peekRight) => viewport - peekLeft - peekRight;
+}
+
+/// <summary>
+/// Spec 908 WCP1: motion of the scroll viewer from its four events. <see cref="Moving"/>: a direct manipulation is open, or the
+/// last <c>ViewChanged</c> was intermediate (a lone non-intermediate change is a jump, not motion). <see cref="UserDragging"/>:
+/// a manipulation is open and its last <c>ViewChanging</c> wasn't inertial (a finger on the glass, moving or held still).
+/// </summary>
+internal sealed class ScrollViewerMotion
+{
+    private bool _manipulating;
+    private bool _inertial;
+    private bool _intermediate;
+
+    public bool Moving => _manipulating || _intermediate;
+
+    public bool UserDragging => _manipulating && !_inertial;
+
+    public bool Manipulating => _manipulating;
+
+    public void ManipulationStarted()
+    {
+        _manipulating = true;
+        _inertial = false;
+    }
+
+    public void ManipulationCompleted()
+    {
+        _manipulating = false;
+        _inertial = false;
+    }
+
+    public void ViewChanging(bool isInertial) => _inertial = isInertial;
+
+    public void ViewChanged(bool isIntermediate) => _intermediate = isIntermediate;
+}
+
+/// <summary>
+/// Spec 908 WCP3: the port's own <c>ChangeView</c> is pending from the call until the offset is within 0.5 DIP of its target
+/// and a non-intermediate <c>ViewChanged</c> has arrived, or a manipulation starts, or the bound passes.
+/// </summary>
+internal sealed class OwnScrollPending(Func<long> ticks, TimeSpan bound)
+{
+    private double? _target;
+    private long _since;
+    private bool _finalSeen;
+
+    public double? Target => _target;
+
+    public void Start(double target)
+    {
+        _target = target;
+        _since = ticks();
+        _finalSeen = false;
+    }
+
+    public void Cancel() => _target = null;
+
+    public void ViewChanged(bool isIntermediate)
+    {
+        if (_target is not null && !isIntermediate) _finalSeen = true;
+    }
+
+    public void ManipulationStarted() => _target = null;
+
+    public bool Pending(double offset)
+    {
+        if (_target is not { } target) return false;
+        if (global::System.Diagnostics.Stopwatch.GetElapsedTime(_since, ticks()) > bound || (_finalSeen && Math.Abs(offset - target) <= 0.5))
+        {
+            _target = null;
+            return false;
+        }
+        return true;
+    }
+}
+
+/// <summary>What the initial placement does at a layout pass (spec 908 WCP6.2–6.3).</summary>
+internal enum PlacementStep
+{
+    /// <summary>The declared item is centred and its cell bound: release the isolation.</summary>
+    Reveal,
+
+    /// <summary>Jump by <see cref="CarouselPlacement.Jump"/>.</summary>
+    Jump,
+
+    /// <summary>Nothing to do now (not laid out, or the right container waits for its content).</summary>
+    Wait,
+}
+
+/// <summary>
+/// Spec 908 WCP6.2–6.4: the initial placement, steered by the centred container's index (never its content, which a recycled
+/// container shows stale for a frame), at most three jumps; the reason an expiry gives.
+/// </summary>
+internal sealed class CarouselPlacement(int maxJumps = 3)
+{
+    public int Jumps { get; private set; }
+
+    /// <summary>The offset change of the last <see cref="PlacementStep.Jump"/>.</summary>
+    public double Jump { get; private set; }
+
+    public bool SawRightButUnbound { get; private set; }
+
+    /// <param name="centredIndex">The centred container's item index (looping: the virtual index modulo the count); -1 for none.</param>
+    /// <param name="distance">That container's centre's distance from the viewport's centre.</param>
+    /// <param name="bound">Its cell is bound to the declared item.</param>
+    /// <param name="declared">The declared item (MAUI's <c>Position</c> as it stands).</param>
+    /// <param name="count">The published items.</param>
+    /// <param name="loop">Whether the list loops (the shorter way round).</param>
+    /// <param name="pitch">The distance between item centres.</param>
+    public PlacementStep Step(int centredIndex, double distance, bool bound, int declared, int count, bool loop, double pitch)
+    {
+        if (centredIndex < 0 || count <= 0 || pitch <= 0) return PlacementStep.Wait;
+        var steps = CarouselPaging.Steps(centredIndex, declared, count, loop);
+        if (steps == 0 && Math.Abs(distance) < 1)
+        {
+            if (bound) return PlacementStep.Reveal;
+            SawRightButUnbound = true;
+            return PlacementStep.Wait;
+        }
+        if (Jumps >= maxJumps) return PlacementStep.Wait;
+        Jumps++;
+        Jump = steps * pitch + distance;
+        return PlacementStep.Jump;
+    }
+
+    /// <summary>The expiry's case for its diagnostic.</summary>
+    public string ExpiryCase(bool layoutSeenSinceLastStep) =>
+        !layoutSeenSinceLastStep ? "layout stopped" : Jumps >= maxJumps ? "jumps exhausted" : SawRightButUnbound ? "never bound" : "layout stopped";
+}

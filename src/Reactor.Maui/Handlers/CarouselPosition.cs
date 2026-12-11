@@ -21,8 +21,19 @@ internal interface ICarouselPort
     /// <summary>Reads the platform; <see langword="null"/> while no item cell is laid out.</summary>
     CarouselSample? Sample();
 
-    /// <summary>Scrolls to an item, centered (iOS and Mac Catalyst: the page scroller's offset; Android: MAUI's <c>ItemsView.ScrollTo</c>).</summary>
-    void ScrollTo(int index, bool animate);
+    /// <summary>
+    /// Scrolls to an item, centered (iOS and Mac Catalyst: the page scroller's offset; Android: MAUI's <c>ItemsView.ScrollTo</c>;
+    /// Windows: the scroll viewer's <c>ChangeView</c>). Spec 908 WCP13: a port that raises a <c>ScrollToRequested</c> itself calls
+    /// <see cref="CarouselOwnCall.ExpectRequest"/> in the statement before, and checks <see cref="CarouselOwnCall.Superseded"/> in the
+    /// statement before issuing its native scroll, returning without it when an app command superseded the call.
+    /// </summary>
+    void ScrollTo(int index, bool animate, CarouselOwnCall call);
+
+    /// <summary>
+    /// Spec 908 WCP7b: whether an items transaction projects in its own turn (iOS, Mac Catalyst, Android) or only at its
+    /// barrier's completion (Windows, where a jump in the publication's turn lands before the list has settled).
+    /// </summary>
+    bool JumpsInTheSameTurn { get; }
 
     /// <summary>
     /// The platform says the port's last <see cref="ScrollTo"/> is still on its way: started and not
@@ -40,6 +51,62 @@ internal interface ICarouselPort
 
     /// <summary>Calls <paramref name="onInteraction"/> when the platform's scroller starts or changes an interaction.</summary>
     void Watch(Action onInteraction);
+}
+
+/// <summary>
+/// Spec 908 WCP13: one of the controller's own <see cref="ICarouselPort.ScrollTo"/> calls. It owns at most the one
+/// <c>ScrollToRequested</c> the port raises for it (announced by <see cref="ExpectRequest"/>, matched by index); every other
+/// request is an app command, which supersedes the call: the port withholds the call's native scroll if it hasn't issued it.
+/// </summary>
+internal sealed class CarouselOwnCall
+{
+    internal CarouselOwnCall(int target, bool animate, bool replay)
+    {
+        Target = target;
+        Animate = animate;
+        Replay = replay;
+    }
+
+    public int Target { get; }
+
+    public bool Animate { get; }
+
+    /// <summary>Re-issues an app command (WCP13.4), not a projection of the declaration.</summary>
+    internal bool Replay { get; }
+
+    /// <summary>An app command arrived since the call started: its native scroll must not be issued.</summary>
+    public bool Superseded { get; internal set; }
+
+    internal bool Open { get; set; }
+
+    internal int? Expected { get; private set; }
+
+    internal bool Consumed { get; set; }
+
+    /// <summary>The port issued the call's native scroll.</summary>
+    internal bool Issued { get; private set; }
+
+    /// <summary>
+    /// The port's statement before issuing its native scroll: <see langword="false"/> (issue nothing) once an app command has
+    /// superseded the call; otherwise records that the scroll is issued.
+    /// </summary>
+    public bool TryIssue()
+    {
+        if (Superseded) return false;
+        Issued = true;
+        return true;
+    }
+
+    internal int? AppIndex { get; set; }
+
+    internal bool AppAnimate { get; set; }
+
+    /// <summary>The port raises one <c>ScrollToRequested</c> for <paramref name="index"/> itself (MAUI's <c>ItemsView.ScrollTo</c>).</summary>
+    public void ExpectRequest(int index)
+    {
+        Expected = index;
+        Consumed = false;
+    }
 }
 
 /// <summary>The motion region of the carousel's state machine (spec 904 §5.4).</summary>
@@ -99,7 +166,9 @@ internal sealed class CarouselPositionController
     private long _ownSince;
     private int _reportSeq;
     private bool _reportRan;
-    private bool _inOwnScroll;
+
+    // Spec 908 WCP13: the last own call, current until its projection rests or another replaces it.
+    private CarouselOwnCall? _call;
 
     // A declaration the platform never landed on: not projected again until the declaration or the items change.
     private int? _gaveUpOn;
@@ -174,6 +243,8 @@ internal sealed class CarouselPositionController
     // Witnesses for tests and fixtures.
     internal CarouselMotion Motion => _motion;
     internal int Projections { get; private set; }
+    internal int AppCommands { get; private set; }
+    internal int Replays { get; private set; }
     internal int Publications { get; private set; }
     internal int BarriersIssued { get; private set; }
     internal bool TransactionPending => _deferred;
@@ -233,10 +304,27 @@ internal sealed class CarouselPositionController
         ArmPoll();
     }
 
-    /// <summary>MAUI's <c>ScrollToRequested</c>: outside Reactor's own scroll, a ref's command, which is input.</summary>
-    public void OnScrollToRequested()
+    /// <summary>
+    /// MAUI's <c>ScrollToRequested</c> for <paramref name="index"/> (<see langword="null"/>: an item MAUI doesn't have, which
+    /// it ignores, and so does the controller). Spec 908 WCP13: the one request the current own call announced is the
+    /// call's own; any other is an app command (a ref's <c>ScrollTo</c>, or an app's <c>Position</c> or <c>CurrentItem</c>
+    /// write that MAUI maps to one), which is input and supersedes Reactor's projection.
+    /// </summary>
+    public void OnScrollToRequested(int? index, bool animate)
     {
-        if (_retired || _inOwnScroll) return;
+        if (_retired || index is not { } requested) return;
+        if (_call is { Open: true, Consumed: false, Expected: { } expected } own && expected == requested)
+        {
+            own.Consumed = true;
+            return;
+        }
+        if (_call is { } current && (current.Open || _motion == CarouselMotion.OwnProjecting))
+        {
+            current.Superseded = true;
+            current.AppIndex = requested;
+            current.AppAnimate = animate;
+        }
+        AppCommands++;
         if (_motion == CarouselMotion.Resting) _motion = CarouselMotion.Watching;
         Input();
         ArmPoll();
@@ -416,7 +504,10 @@ internal sealed class CarouselPositionController
         // unless it landed; without a port, the port's arrival does.
         // The same-turn jump makes MAUI's Android carousel skip its deferred correction (its ScrollTo
         // counter), so no frame shows item 0; on iOS the published items already show the right item.
-        if (_declared() is { } target) OwnScroll(target, animate: false);
+        // Spec 908 WCP7b: where a jump in the publication's turn lands before the platform settles (Windows), the
+        // barrier's completion projects instead, from an unknown rest (WCP7e).
+        if (_port is { JumpsInTheSameTurn: false }) _rest = Unknown;
+        else if (_declared() is { } target) OwnScroll(target, animate: false);
         _jumpNext = true;
         IssueBarrier();
     }
@@ -464,9 +555,12 @@ internal sealed class CarouselPositionController
             return;
         }
         // Without input, whatever the platform shows is MAUI's processing: the declaration is projected (a
-        // jump). Motion starting just now is Decide's to see. Watching or OwnProjecting: their rest decides.
-        if (_motion == CarouselMotion.Resting)
+        // jump). Motion starting just now is Decide's to see. Spec 908 WCP7e: a Watching without input (MAUI's own
+        // notifications of the publication) projects now too, instead of reporting the declared item's new index at its
+        // rest. OwnProjecting and AwaitingAnswer: their rest or answer decides.
+        if (_motion == CarouselMotion.Resting || (_motion == CarouselMotion.Watching && !_input))
         {
+            _motion = CarouselMotion.Resting;
             _rest = Unknown;
             Decide(port.Sample());
         }
@@ -489,16 +583,30 @@ internal sealed class CarouselPositionController
         _input = false;
         _ownSince = Ticks();
         Projections++;
-        _inOwnScroll = true;
+        var call = Issue(port, target, animate, replay: false);
+        // Spec 908 WCP13.4: an app command made inside the call, whose own native scroll the port issued after it (MAUI's
+        // handler runs after app subscribers of ScrollToRequested), is issued once more, so the app's target is the last.
+        if (call.Superseded && call.Issued && call.AppIndex is { } app && !_retired && ReferenceEquals(port, _port))
+        {
+            Replays++;
+            Issue(port, app, call.AppAnimate, replay: true);
+        }
+        ArmPoll();
+    }
+
+    private CarouselOwnCall Issue(ICarouselPort port, int target, bool animate, bool replay)
+    {
+        var call = new CarouselOwnCall(target, animate, replay) { Open = true };
+        _call = call;
         try
         {
-            _writeSuppressed(() => port.ScrollTo(target, animate));
+            _writeSuppressed(() => port.ScrollTo(target, animate, call));
         }
         finally
         {
-            _inOwnScroll = false;
+            call.Open = false;
         }
-        ArmPoll();
+        return call;
     }
 
     // ── The poll ─────────────────────────────────────────────────────────────
