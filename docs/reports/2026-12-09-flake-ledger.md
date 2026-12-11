@@ -17,6 +17,7 @@ This ledger covers every device-test fixture that failed in one CI attempt and p
 - **No Reactor product bug** was behind the three fixture flakes. The stall's mitigation is the one product change: Apple lists hold their cells' native cells while mounted, and take their content out of the cells at the unmount. On each failing view, the product state was right: the model layer, the virtual view, the refs and the ghost's lifetime. In each case, the instrument or the premise was wrong.
 - **Open:** `ScrollView_ScrollToAnElement_Superseded` (iOS, 2 of 59), `MenuBar_RetainedTokens_Windows [direct]`'s residual failure (1 of 67), `Echo_CoercedWrites_ShowTheCoercedValue_AndReportNothing [controls]` (Windows, 1 in about 80 runs; it needs the full suite, and a failure now prints its trace). See "Not resolved".
 - **Fixed after the review round:** `Dialogs_Prompt_ReportsTheTextTyped` (iOS, 2 timeouts), root-caused to the process's first software keyboard and fixed in the test app (section 5).
+- **Recorded, not fixed here:** `WrapperCommand_CommandRemovedClearsMetadata` (a known upstream WinUI selftest flake, 3 occurrences), `Characterize_StreamImage_LoadCount` (iOS, 2 in about 205 jobs; a slow off-thread decode, recommended for on-demand), and the macOS build job's long silent link and trim steps (7 jobs hit the limit; the limit is now 150 minutes and the step prints a heartbeat and keeps its binary log). See "Failures that aren't fixture flakes" and "PR #33's CI at f6dd2c5b7".
 
 ## Sources and method
 
@@ -331,6 +332,22 @@ These were root-caused and fixed by the phase agents, and the ranked table above
   | 12-09 08:09 | maccatalyst | 48248912659#2 | 148145310010 | d8d2c4c35 | maui/phase-04f2-interop2 | 2700 |
   | 12-09 08:39 | maccatalyst | 48262896967#1 | 148160974859 | adcb534d1 | maui/phase-04fg-merge | 2700 |
 
+- **Hosted-runner link stalls (the macOS "Build and test" job).** The job sometimes prints nothing for most of an hour inside `dotnet build Reactor.Maui.slnx -c Release`, then hits its time limit. Every silent stretch is in the build step, after "Optimizing assemblies for size" (ILLink) or right after a project's `->` line, which is where trimming, AOT compilation and native linking run without minimal-verbosity output. Measured over every "Build and test (macOS)" job since 11-23, all attempts (296 jobs; 35 skipped, 162 succeeded):
+
+  | Job | Run#attempt | Branch | Date | Silent (min) | Ended (min) | Last line before the silence |
+  |---|---|---|---|---|---|---|
+  | 142428700872 | 46585026013#1 | maui/phase-04d-look | 12-01 | 43 | 60, limit | `Reactor.Maui.DeviceTests ->` |
+  | 148009351353 | 48217608150#1 | maui/phase-04fg-merge | 12-09 | 41 | 61, limit | Optimizing assemblies for size |
+  | 149500547989 | 48643884851#1 | maui/phase-04f2-interop2 | 12-10 | 36 | 61, limit | `Reactor.Maui.Benchmark ->` |
+  | 149542326604 | 48643884851#2 | maui/phase-04f2-interop2 | 12-10 | 41 | 61, limit | Optimizing assemblies for size |
+  | 150095637404 | 48807789372#2 | maui/flake-fixes (#33) | 12-11 | 67 | 90, limit | `Reactor.Maui ->` (android) |
+  | 150110559911 | 48821295883#1 | maui/phase-04g3-carousel | 12-11 | 74 | 90, limit | `Reactor.Maui.DeviceTests ->` (maccatalyst-x64) |
+  | 150136827537 | 48828682732#1 | maui/diag-flakes | 12-11 | 77 | 91, limit | Optimizing assemblies for size |
+
+  - **Count:** 7 jobs hit the limit inside a silent build, 4 at the old 60-minute limit and 3 at 90. Four more cancelled jobs (41–54 min) have expired logs and aren't counted; the others between 41 and 54 min were cancelled by a newer push, with silences of 14–30 min.
+  - **It is a tail, not (as far as the logs show) a hang.** In the 161 successful jobs with logs, the longest silence is 4–26 min until 12-10 (p50 about 12 min). On 12-11, 5 of 21 successful jobs had silences of 53–58 min and still finished, at 76–82 min. All 3 limit hits at 90 were on 12-11 too, when the fork ran the most concurrent Mac jobs. So the same steps run from 10 to 77+ minutes on the hosted runner, and the logs can't tell a very slow step from a hung one.
+  - **What changed (this PR's maui.yml):** the limit is 150 minutes, with a comment citing both runs. The build step now prints a heartbeat every 5 minutes, listing the running linker, trimmer and AOT processes (`illink`, `ld64`, `clang`, `mono-aot-cross`, `ilc`, `r8`/`d8`, `aapt2`, …) with their elapsed times, and passes `-clp:ShowTimestamp` and `-bl`; the binary log is uploaded as `maui-build-binlog` even when the job is cancelled. The next long stretch will show which tool runs and whether its time is growing. Splitting the job stays in phase 9.
+
 - **Mac Catalyst with Reduce Motion on (12-02).** In 3 runs on `maui/phase-04d2-animations` (7aca00e57, 65d94a164, da2128e65), every animation fixture failed together: `Animate_*`, `Transition_EnterExit`, `Ghost_Isolation`, `Animation_Cells(Reuse)`, `Animation_ThemeMidTween` and `Animation_Ports`. The runner image turns Reduce Motion on. 06ea1cd09 added the "Turn Reduce Motion off" step and the fixtures' skip when animations are off. These were environment failures, not flakes.
 
 ## Not resolved
@@ -360,6 +377,19 @@ So it needs the full suite's conditions: 1,200 focused executions didn't reprodu
 ### `ScrollView_ScrollToAnElement_Superseded` (iOS, 2 of 59)
 
 be6df88d2's diagnostic shows the first scroll still in flight when the second was issued in the failing runs, yet the first's result was True. `ScrollBridge.Start` supersedes the current request (result False) before dispatching, so a True result means the first request wasn't the bridge's current one when the second started. Hypothesis: an element-mode request parked for geometry or replayed (`OnRequested`) takes a path where the first request's task isn't the one `Supersede` resolves. Needs a trace of `_request` and the parking paths on the failing run.
+
+### PR #33's CI at f6dd2c5b7: three failures outside this PR's code
+
+- **`WrapperCommand_CommandRemovedClearsMetadata` (WinUI selftest, `AOT Selftests (4/4)`, job 150063105859).** "accessKey=, accelerators=1". This is upstream Reactor's WinUI code (`src/Reactor/Core/CommandBindings.cs`, the selftest from afc51647a, #1805), which this PR doesn't touch. The rerun passed (run 48807789434 attempt 2).
+  - **On the fork:** 1 failure in 98 completed `AOT Selftests (4/4)` jobs since the shard layout arrived (12-05), every attempt counted.
+  - **Upstream** (`microsoft/microsoft-ui-reactor` Actions, every failed selftest job since 12-03): the same message twice on 12-04, in two unrelated Dependabot runs. One was `AOT Selftests (4/4)` (job 145280965864, run 47401474036). The other was `Packaged Selftests (MSIX) (1/3)` (job 145280909099, run 47401458383).
+  - So it is a known upstream flake, 3 occurrences in all.
+  - **Hypothesis, not investigated:** the empty access key shows `ClearButtonCommandMetadata` ran: it clears the access key and removes the accelerator in the same call. The accelerator stayed, so its `RemoveCommandAccelerator` found no entry in `_commandAccelerators`, a `ConditionalWeakTable` keyed on the control's managed projection. That would be a GC-sensitive miss, which fits a ~1% rate. Not fixed here: upstream code, and not a test premise.
+- **`Characterize_StreamImage_LoadCount` (iOS, job 150062920851): "timed out after 5000 ms waiting for the decoded image".** The rerun passed.
+  - **History:** iOS only, 2 failures in about 205 completed iOS device jobs since 11-23 (job 145660252777 on 12-05, and this one). Its iOS durations are wide (p50 1.7–2.1 s, p90 4.5–4.9 s, max 13 s), where Mac Catalyst and Windows take about 1.2 s every time.
+  - **Partial mechanism:** MAUI's stream image source opens and decodes off the UI thread. Isolated on CI, a decode takes 230–380 ms; one isolated run took 2.25 s while the thread pool grew from 2 to 3 threads, and the suite runs with 2–4 pool threads. Hypothesis (not proven): in the full suite the decode waits for a busy, small thread pool, and the tail occasionally passes 5 s. The fixture now logs when it laid out and decoded, and the pool's state at mount and at the decode, so the next occurrence shows whether the pool was saturated.
+  - **Default suite:** it is a plain-MAUI characterization that asserts only that its own instrument works (spec 902 cites it next to `Image_EqualSourceDoesNotReload`, the Reactor fixture, which stays). Recommendation: move it to on-demand, like the other characterizations whose subject isn't Reactor. Not changed here; it's the owner's call.
+- **`Build and test (macOS)` (job 150062920347): no log (BlobNotFound).** Attempt 1 was cancelled after 47 min, and GitHub has no log for it. Attempt 2 (job 150095637404) printed nothing for 67 min after `Reactor.Maui` (android) in the Release build, then hit the 90-minute limit; that is the "hosted-runner link stalls" entry above. Attempt 3 passed in 45 min (job 150158184403).
 
 ### Single occurrences and fixtures outside these CI jobs
 
