@@ -390,6 +390,11 @@ the press but ended only through the pan's lifecycle.
 `PanEnded` at the pan's end stays as the second guard (round 2's mutant still KILLED). The headless tests drive the real
 `PointerVelocity.Track` behind the recording port, which stands in only for the window's events.
 
+At `ec27d949` (the fix): headless 2,516 on the Mac (2,515 pass; the one failure is the known
+`DialogTests.TheReadmeSnippets_AskAndAct` load flake, which passes alone), the Release build 0 warnings and 0 errors,
+and the Windows gate runs `48723595264`, `48723608828` and `48723622222`: **369 passed, 58 skipped, 0 failed, three
+times**, gate mode. Windows-only behind the port, as round 2's.
+
 ## PENDING-MANUAL
 
 A real mouse drag of a window's frame (CI drives the user's resize and move through `AppWindow`), the title bar's drag
