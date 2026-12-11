@@ -73,24 +73,34 @@ case "$platform" in
       open -W -n "$app" --stderr "$segment" --env "REACTOR_DEVICE_TEST_FILTER=${REACTOR_DEVICE_TEST_FILTER:-}" \
         --env "REACTOR_DEVICE_TEST_FROM=$from" &
       opener=$!
-      current=""; current_since=$SECONDS; hung=""; timed_out=""
+      current=""; current_since=$SECONDS; segment_since=$SECONDS; hung=""; timed_out=""; warned=""
       while kill -0 "$opener" 2>/dev/null; do
         sleep 5
         pid="$(perl -ne 'if (/^\d{4}-\d\d-\d\d [\d:.]+ \S+\[(\d+):\d+\]/) { print $1; exit }' "$segment" 2>/dev/null || true)"
+        # Before the app's first line (or if NSLog's prefix changes), the app's process by its executable's path.
+        [[ -n "$pid" ]] || pid="$(pgrep -nf "$app/Contents/MacOS/" 2>/dev/null || true)"
+        if [[ -z "$pid" && -z "$warned" ]] && (( SECONDS - segment_since > 60 )); then
+          warned=1
+          echo "::warning::run.sh: no Mac Catalyst app process found 60 s after its launch; a hang can't be sampled"
+        fi
         if (( SECONDS - launched >= timeout_seconds )); then
           timed_out=1
-          [[ -n "$pid" ]] && kill -9 "$pid" 2>/dev/null
+          [[ -z "$pid" ]] || kill -9 "$pid" 2>/dev/null || true
+          # Without the app's pid, open -W would wait for it; the suite limit ends the opener too.
+          kill "$opener" 2>/dev/null || true
           break
         fi
         # "REACTOR-FIXTURE-START <n> <limit s> <name>", logged by the runner as each fixture starts.
-        start="$(grep -E 'REACTOR-FIXTURE-START [0-9]+ [0-9]+ ' "$segment" 2>/dev/null | tail -1 | sed -E 's/^.*REACTOR-FIXTURE-START //' || true)"
+        start="$(perl -ne 'print "$1\n" if /^\d{4}-\d\d-\d\d [\d:.]+ \S+\[\d+:\d+\] REACTOR-FIXTURE-START (\d+ \d+ .*)$/' "$segment" 2>/dev/null | tail -1 || true)"
         [[ -n "$start" ]] || continue
         n="${start%% *}"; rest="${start#* }"; limit="${rest%% *}"; name="${rest#* }"
+        # Read from the app's log: only numbers reach the arithmetic and the patterns below.
+        [[ "$n" =~ ^[0-9]+$ && "$limit" =~ ^[0-9]+$ ]] || continue
         if [[ "$n" != "$current" ]]; then current="$n"; current_since=$SECONDS; fi
         if ! grep -qE "\] (not )?ok $n - " "$segment" && (( SECONDS - current_since > limit + ${REACTOR_HANG_GRACE:-90} )) && [[ -n "$pid" ]]; then
           hung=1
           sample "$pid" 3 -file "$out/maccatalyst-hang-$n.txt" > /dev/null 2>&1 || true
-          kill -9 "$pid" 2>/dev/null
+          kill -9 "$pid" 2>/dev/null || true
           break
         fi
       done
