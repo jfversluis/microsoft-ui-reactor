@@ -34,6 +34,7 @@ public static partial class Fixtures
         new("Wrappers_Map", WgMap, 120),
         .. new[] { "controls", "direct" }.Select(v => new Fixture($"Wrappers_Expander [{v}]", c => WgExpander(c, v), 90)),
         new("Wrappers_Avatar", WgAvatar, 60),
+        new("Characterize_Iop_X4b_MapPinMove", IopMapPinMove, 90, OnDemand: true),
     ];
 
     /// <summary>A line streamed at once (to the console and the run's TAP file), so a crash shows the last step reached.</summary>
@@ -265,6 +266,41 @@ public static partial class Fixtures
         WgTrace("wg-map: removed");
         Check(pins.Count == 1 && pins[0].Label == "Haarlem" && ReferenceEquals(pins, map.Pins), "two pins removed from the map's own collection");
         Check(Platform.Size(map) is { Width: > 0, Height: > 200 }, $"the map is laid out ({Platform.Size(map)})");
+    }
+
+    /// <summary>
+    /// X4b (4f-3): plain MAUI, no wrapper. A connected Map's pins changed through its own collection, each step streamed (a
+    /// crash ends the app): an insert, a move as RemoveAt + Insert, then ObservableCollection.Move; each pin's Parent after.
+    /// </summary>
+    private static async Task IopMapPinMove(FixtureContext c)
+    {
+        if (DeviceInfo.Platform == DevicePlatform.Android) throw new SkipException("Android's map needs a Google Maps key (X4)");
+        Map? map = null;
+        c.Show(VStack(Label("x4b").AutomationId("x4b-top"), XamlHost(() =>
+        {
+            map = new Map { HeightRequest = 240 };
+            map.Pins.Add(new Pin { Label = "A", Location = new Location(52.37, 4.89) });
+            map.Pins.Add(new Pin { Label = "B", Location = new Location(52.09, 5.12) });
+            return map;
+        })), MauiHandlers.CreateRegistry());
+        await Loaded<IView>(c, "x4b-top");
+        await c.WaitFor(() => map?.Handler?.PlatformView is not null, "the map to connect");
+        await c.Settle(500);
+        string State() => string.Join(", ", map!.Pins.Select(p => $"{p.Label}(parent {(p.Parent is null ? "null" : "map")})"));
+        WgTrace($"x4b: connected ({map!.Handler?.PlatformView?.GetType().Name}): {State()}; Pins is {map.Pins.GetType().Name}");
+        map.Pins.Insert(1, new Pin { Label = "C", Location = new Location(52.38, 4.64) });
+        await c.Settle(500);
+        WgTrace($"x4b: after an insert: {State()}");
+        var a = map.Pins[0];
+        map.Pins.RemoveAt(0);
+        map.Pins.Insert(2, a);
+        await c.Settle(500);
+        WgTrace($"x4b: after a move as RemoveAt + Insert: {State()}");
+        WgTrace("x4b: ObservableCollection.Move(2, 0) next");
+        ((System.Collections.ObjectModel.ObservableCollection<Pin>)map.Pins).Move(2, 0);
+        await c.Settle(800);
+        WgTrace($"x4b: after Move: {State()}");
+        Check(map.Handler is not null, "the map is still connected");
     }
 
     // ── Expander: WG7b and a controlled IsExpanded ──────────────────────────────────────────────────────────
