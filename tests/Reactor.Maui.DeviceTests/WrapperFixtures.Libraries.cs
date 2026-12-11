@@ -292,7 +292,11 @@ public static partial class Fixtures
         await c.Settle(500);
         WgTrace($"x4b: after an insert: {State()}");
         var a = map.Pins[0];
+        WgTrace("x4b: RemoveAt(0) next");
         map.Pins.RemoveAt(0);
+        await c.Settle(500);
+        WgTrace($"x4b: after RemoveAt(0): {State()}; the removed pin's parent {(a.Parent is null ? "null" : "map")}");
+        WgTrace("x4b: Insert(2, the removed pin) next");
         map.Pins.Insert(2, a);
         await c.Settle(500);
         WgTrace($"x4b: after a move as RemoveAt + Insert: {State()}");
