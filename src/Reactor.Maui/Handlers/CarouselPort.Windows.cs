@@ -276,6 +276,7 @@ internal sealed class WinUICarouselPort : ICarouselPort, IDisposable
         if (CarouselPlacementSeams.Trace) Trace = [];
         view.Owners.Neutralizing = () => !_disposed && (Placing || _projection is { Superseded: false } && _own.Target is not null || _appTarget is not null);
         list.ContainerContentChanging += OnContainerContentChanging;
+        list.GotFocus += OnGotFocus;
         if (handler.ScrollViewer is { } found) Attach(found);
         else handler.ScrollViewerFound += Attach;
     }
@@ -763,6 +764,33 @@ internal sealed class WinUICarouselPort : ICarouselPort, IDisposable
         if (_placement is not null) Reveal();
     }
 
+    // ── Keyboard focus (WCP1 as built) ───────────────────────────────────────
+
+    /// <summary>
+    /// An item focused from the keyboard is brought into view, as MAUI's own carousel does (W60.17). In Reactor's carousel the
+    /// list's own requests for it carry the previously focused item's bounds and scroll nothing (run 48805320931: Right moved the
+    /// focus to item 1 with three requests for item 0's bounds; the focused container's own request scrolled it): the port asks
+    /// for the focused container. The scroll is the user's (a jump or an animation: input, reported at its rest).
+    /// </summary>
+    private void OnGotFocus(object sender, W.RoutedEventArgs e)
+    {
+        if (_disposed || !_ready || _sv is not { } sv) return;
+        WC.ListViewItem? container = null;
+        for (var node = e.OriginalSource as W.DependencyObject; node is not null && !ReferenceEquals(node, _list); node = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(node))
+        {
+            if (node is WC.ListViewItem item)
+            {
+                container = item;
+                break;
+            }
+        }
+        if (container is not { FocusState: W.FocusState.Keyboard } || container.ActualWidth <= 0) return;
+        var left = container.TransformToVisual(sv).TransformPoint(default).X;
+        if (left >= -0.5 && left + container.ActualWidth <= sv.ViewportWidth + 0.5) return;
+        Log($"keyboard focus on item {_list.IndexFromContainer(container)} out of view: brought into view");
+        container.StartBringIntoView();
+    }
+
     // ── Item names for UI Automation (WCP12) ─────────────────────────────────
 
     private static void OnContainerContentChanging(WC.ListViewBase sender, WC.ContainerContentChangingEventArgs e)
@@ -782,6 +810,7 @@ internal sealed class WinUICarouselPort : ICarouselPort, IDisposable
         StopWatchdog();
         _list.LayoutUpdated -= OnPlacementLayout;
         _list.ContainerContentChanging -= OnContainerContentChanging;
+        _list.GotFocus -= OnGotFocus;
         _handler.ScrollViewerFound -= Attach;
         if (_placement is not null)
         {
