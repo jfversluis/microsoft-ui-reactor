@@ -147,6 +147,14 @@ public static class Program
         {
             Ship.Error(error);
         }
+        try
+        {
+            ShipWrappers.Run("headless:");
+        }
+        catch (Exception error)
+        {
+            Ship.Error(error);
+        }
         Ship.Done();
         return 0;
     }

@@ -17,6 +17,7 @@ on:
       - 'src/Reactor.Maui.Packaging.props'
       - 'tests/Reactor.Maui.Engine.Tests/**'
       - 'tests/Reactor.Maui.Tests/**'
+      - 'tests/Reactor.Maui.Wrappers.Tests/**'
       - 'tests/Reactor.Maui.Benchmark/**'
       - 'tests/Reactor.Maui.DeviceTests/**'
       - 'tests/Reactor.Maui.DeviceTests.Shadow/**'
@@ -344,6 +345,10 @@ jobs:
       - name: Headless tests (Reactor.Maui.Engine.Tests)
         if: ${{ !cancelled() }}
         run: dotnet test tests/Reactor.Maui.Engine.Tests/Reactor.Maui.Engine.Tests.csproj -c Release
+
+      - name: Headless tests (Reactor.Maui.Wrappers.Tests, spec 907 §5)
+        if: ${{ !cancelled() }}
+        run: dotnet test tests/Reactor.Maui.Wrappers.Tests/Reactor.Maui.Wrappers.Tests.csproj -c Release
 
   device-tests:
     name: Device tests (Windows, ${{ matrix.suite }})

@@ -103,7 +103,7 @@ public sealed class Slots<TElement, TControl> : ISlottedChildrenStrategy<TElemen
 
     void ISlottedChildrenStrategy<TElement, TControl>.SyncSlots(TElement element, TControl control, IReadOnlyList<IReadOnlyList<object>> slots)
     {
-        for (var i = 0; i < _slots.Count; i++) _slots[i].Sync(control, i < slots.Count ? slots[i] : []);
+        for (var i = 0; i < _slots.Count; i++) _slots[i].Sync(control, i < slots.Count ? slots[i] : Array.Empty<object>());
     }
 
     (SlotKind Kind, string Name) ISlotLayout.SlotAt(int index) =>
@@ -121,7 +121,7 @@ public sealed class Slots<TElement, TControl> : ISlottedChildrenStrategy<TElemen
     {
         // The controls whose slot holds a view Reactor put there. An empty slot Reactor never filled is left alone: the
         // control's own content (an AvatarView's initials) stays until the element declares one.
-        private readonly System.Runtime.CompilerServices.ConditionalWeakTable<TControl, object> _filled = [];
+        private readonly global::System.Runtime.CompilerServices.ConditionalWeakTable<TControl, object> _filled = [];
 
         public override Element? Declared(TElement element) => get(element);
 
@@ -234,7 +234,7 @@ internal static class CollectionSync
     /// <summary>The positions in <paramref name="values"/> of one longest strictly increasing subsequence.</summary>
     internal static IEnumerable<int> LongestIncreasingRun(int[] values)
     {
-        if (values.Length == 0) return [];
+        if (values.Length == 0) return Array.Empty<int>();
         var tails = new List<int>();
         var previous = new int[values.Length];
         for (var i = 0; i < values.Length; i++)

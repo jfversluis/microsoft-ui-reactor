@@ -13,6 +13,7 @@ on:
       - 'src/Reactor.Maui.Packaging.props'
       - 'tests/Reactor.Maui.Engine.Tests/**'
       - 'tests/Reactor.Maui.Tests/**'
+      - 'tests/Reactor.Maui.Wrappers.Tests/**'
       - 'tests/Reactor.Maui.Benchmark/**'
       - 'tests/Reactor.Maui.DeviceTests/**'
       - 'tests/Reactor.Maui.DeviceTests.Shadow/**'
@@ -86,6 +87,9 @@ jobs:
 
       - name: Headless renderer tests
         run: dotnet test tests/Reactor.Maui.Tests/Reactor.Maui.Tests.csproj --no-restore -c Release
+
+      - name: Headless wrapper generator tests (spec 907 §5)
+        run: dotnet test tests/Reactor.Maui.Wrappers.Tests/Reactor.Maui.Wrappers.Tests.csproj --no-restore -c Release
 
       - name: Build (Release, all platforms)
         run: dotnet build Reactor.Maui.slnx --no-restore -c Release

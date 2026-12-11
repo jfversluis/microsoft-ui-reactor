@@ -792,6 +792,71 @@ XamlHost(() => new BlazorWebView
 - Reactor disconnects the hosted view at unmount, which disposes the components; shown again, they start over. To keep a
   component's state across removals, host your own instance with `XamlHost(blazorWebView)`.
 
+### Third-party controls: generated wrappers
+
+For a control you use often (Syncfusion's, the toolkit's, SkiaSharp's, Maps), generate a first-class element instead of
+hosting it with `XamlHost`. The package ships the wrapper generator (spec 907 §5): declare a partial record with the
+control's type, and the build adds its properties, `On{Event}` callbacks, a factory named after the control, and a
+handler that registers itself on both registries the first time the element type is used.
+
+```csharp
+using Microsoft.UI.Reactor.Wrappers;
+using SegmentedType = Syncfusion.Maui.Toolkit.SegmentedControl.SfSegmentedControl;
+
+[GenerateReactorWrapper(typeof(SegmentedType))]
+[WrapControlled(nameof(SegmentedType.SelectedIndex), Event = nameof(SegmentedType.SelectionChanged), Value = "NewIndex")]
+[WrapAfterParent(nameof(SegmentedType.ItemsSource))]
+[WrapAfterParent(nameof(SegmentedType.SelectedIndex), After = nameof(SegmentedType.ItemsSource))]
+public partial record SegmentedElement;
+
+[GenerateReactorWrapper(typeof(SfCircularChart))]
+[WrapCollection(nameof(SfCircularChart.Series))]
+public partial record CircularChartElement;
+
+[GenerateReactorObject(typeof(DoughnutSeries))]
+public partial record DoughnutSeriesElement;
+
+// In a component:
+SegmentedElement.SfSegmentedControl(itemsSource: segments, selectedIndex: index, onSelectedIndexChanged: i => setIndex(i ?? 0))
+
+CircularChartElement.SfCircularChart(series: [
+    DoughnutSeriesElement.DoughnutSeries(itemsSource: data, xBindingPath: "Name", yBindingPath: "Value") with { Key = "sales" },
+]).Height(200)
+```
+
+- **What is surfaced.** Every bindable property declared below MAUI's `View`, `Layout`, `ContentView` and `TemplatedView`
+  (the shared modifiers cover MAUI's own), the vendor base's included; `InheritanceCutoff = typeof(SfView)` stops at a
+  vendor base. A property that is `null` in the element leaves the control's default. CLR-only properties are surfaced
+  only with `[WrapOneWay("P")]` (written when it changes) or `[WrapInitial("P")]` (written at mount); `Include`,
+  `Exclude` and `AutoDiscover` work as on WinUI. `EventHandler` and `EventHandler<T>` events become `On{Event}` callbacks
+  (`[WrapEvent("E", Arg = "P")]` passes one of the arguments' properties instead).
+- **Slots, by declared type.** A `View`-typed property (`SfTextInputLayout.Content`, `SfShimmer.CustomView`) takes one
+  element, always mounted as a Controls view, so an `Entry` there is the `Entry` itself on the direct registry too (the
+  layout follows its text). An `IView`-typed one (the toolkit's `Expander.Header`) takes whatever the child renders. A
+  slot you leave empty keeps the control's own content.
+- **Collections.** `[WrapCollection("Series")]` makes an existing collection of the control (a chart's `Series`, a map's
+  `Pins`) a list of child elements. The collection is never replaced: a render inserts, removes and moves items in it
+  (keyed children by key, the rest by position). Its items are usually non-visual: `[GenerateReactorObject(typeof(T))]`
+  wraps a `BindableObject` that isn't a view (a series, a pin) as an `ObjectElement`, which can only be a child of such a
+  collection.
+- **Controlled values.** Third-party controls don't follow WinUI's `{P}`/`{P}Changed` naming, so a value the user changes
+  is annotated: `[WrapControlled("SelectedIndex", Event = "SelectionChanged", Value = "NewIndex")]`. Reactor's own
+  writes are never reported, whether the control raises the event inside the write (Android) or after it (iOS); the
+  user's changes are, each time (choosing a value Reactor wrote before included). A `null` value leaves the selection to
+  the control.
+- **Writes that need a parent.** `[WrapAfterParent("ItemsSource")]` holds a member's first write until the control has a
+  parent (Syncfusion's segmented control throws on Android otherwise), and `After` orders the deferred writes.
+- **Templates** (`DataTemplate` members) are left out unless `[WrapTemplate("ItemTemplate")]` asks for them; the element
+  then takes a render function of the item. Pass a cached (static) function: a new one replaces the template.
+- An attribute on the record names things in the record's scope, where the factory is named after the control: in
+  `nameof(...)`, name the control through an alias (`using SegmentedType = …;`) or a fully qualified name.
+- The generated code uses no reflection, so wrappers work in trimmed and NativeAOT apps. A view without an intrinsic
+  size (`SKCanvasView`, `Map`) needs a size, as with `XamlHost`. Maps on Android needs a Google Maps API key: without
+  one the app crashes in the Maps SDK.
+- Diagnostics: REACTORGEN001 (not a supported target), REACTORGEN030 (info: a source-declared property that binds two-way
+  by default and has no `[WrapControlled]`), REACTORGEN031 (an `After` naming a member that isn't deferred),
+  REACTORGEN032 (an annotation with no effect, such as a WinUI-only one on a MAUI control).
+
 ## Lists
 
 ```csharp
