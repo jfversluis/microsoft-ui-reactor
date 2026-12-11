@@ -839,6 +839,10 @@ public static partial class Fixtures
         Check(list.Items.Count > Pages.Length, $"Loop on: the list loops (items {list.Items.Count})");
         Equal("p4", ShownKey(view), "Loop on: the declared item shown");
         Equal(0, state.Reports.Count, "Loop on: nothing reported");
+        // Centred in the loop range, as MAUI's own creation places a looping list (W63): a swipe either way keeps looping.
+        var raw = WinPortOf(view).ShownRaw ?? -1;
+        Note($"Loop on: the shown item's index in the loop range {raw} of {list.Items.Count}");
+        Check(raw >= Pages.Length * 4 && raw < list.Items.Count - Pages.Length * 4, $"Loop on: the list sits away from its loop range's ends (index {raw} of {list.Items.Count})");
         await CarouselPlatform.Drag(view, new Drag(-240, 400, 200), _ => { }, null);
         await CarouselSettled(c, view);
         Note($"Loop on, a swipe from the last item: reports [{string.Join(",", state.Reports)}], shown {ShownKey(view)}; trace {WinTrace(view, 20)}");
