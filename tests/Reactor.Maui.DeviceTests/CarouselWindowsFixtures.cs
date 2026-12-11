@@ -467,6 +467,9 @@ public static partial class Fixtures
         Equal(1, fired, $"{label}: the app's handler ran inside Reactor's setter (positive control)");
         Equal(expectedReport, string.Join(",", state.Reports), $"{label}: reported once");
         Equal(expectedShown, ShownKey(view), $"{label}: where it rests");
+        // WCP13.4: the superseded projection issues no scroll on Windows, so the controller has nothing to re-issue (a
+        // re-issue would mean the old target's scroll ran over the app's and was then repaired: device mutant m06).
+        Equal(0, view.Controller.Replays, $"{label}: the superseded projection was withheld (no re-issue)");
         if (expectedReport.Length > 0 && accept)
         {
             // Once the app's item showed, no frame headed back to Reactor's superseded target.

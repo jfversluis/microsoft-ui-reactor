@@ -9,7 +9,7 @@ a second window, and the menu bar on Windows. It stacks on 4e-2's gated head (`8
 pass in gate mode on `windows-latest` (reports: `docs/reports/2026-12-08-phase-4g1-windows.md`,
 `docs/reports/2026-12-09-phase-4g2-desktop.md`); 4g-2's `Interaction_Pan_Values [direct]` residual is explained
 (§5.6.1, T5). WT2 was revised (§0.4) and confirmed before any 4g-2 code. Revision 3 changed only WT2's attribution (§0.3);
-everything else is revision 2's. **4g-3 (the carousel's port) is designed in §5.7 (revision 9, for review), from W52–W69.**
+everything else is revision 2's. **4g-3 (the carousel's port) is designed in §5.7 (revision 9, approved by both families), from W52–W72, and built: §5.7.1 lists the deviations (report: `docs/reports/2026-12-11-phase-4g3-carousel.md`).**
 
 **Revision 2 status, kept for the record.** Revision 0 was reviewed by two model families, who approved G-1 to
 G-9 in direction and the 4g-1 → 4g-2 → 4g-3 split, and raised six blockers and nine further items; revision 1 resolved
@@ -40,7 +40,7 @@ queue is blocked behind a `runAs: User` task, its earlier queued runs persist, a
 | G-12 (rev 1) | Reactor's content-only radio button is as wide as its content on Windows: Reactor writes `MinimumWidthRequest = 0` for the template it owns, unless the app declared one ⟨W19⟩ | §4.7 WRB1 |
 | G-13 (rev 1) | The scroll bridge's finish accounting is per platform: on Windows overlapping requests produce **one** finish ⟨W20⟩ | §4.7 WSB1 |
 | G-14 (rev 1) | Restoring a native value Reactor wrote (the title bar's regions, the context flyout, Tab order, the progress color) records the prior local value and the exact native at the add and restores only while Reactor still owns the value ⟨W18, W24⟩ | §5.2 WT2, §5.5 WCX2, WK2, §4.7 WPB1 |
-| G-15 (rev 9, for review) | The carousel's Windows port: MAUI's own writes told apart by structure (Reactor's handler subclass brackets MAUI's entry points in MAUI's own statements) and its answer to Reactor's projections never made, so no app write is skipped, whatever its value, and an app command made during Reactor's own call supersedes it; the list placed at any declaration and isolated, its whole UIA subtree included, until it shows it; a verified input-free barrier completion projects at once, unreported; projections go through the `ScrollViewer`, items use `KeepScrollOffset` and a barrier without a same-turn jump, and the portless fallback retires ⟨W52–W71⟩ | §5.7 WCP1–WCP13 |
+| G-15 (rev 9, approved; built, §5.7.1) | The carousel's Windows port: MAUI's own writes told apart by structure (Reactor's handler subclass brackets MAUI's entry points in MAUI's own statements) and its answer to Reactor's projections never made, so no app write is skipped, whatever its value, and an app command made during Reactor's own call supersedes it; the list placed at any declaration and isolated, its whole UIA subtree included, until it shows it; a verified input-free barrier completion projects at once, unreported; projections go through the `ScrollViewer`, items use `KeepScrollOffset` and a barrier without a same-turn jump, and the portless fallback retires ⟨W52–W71⟩ | §5.7 WCP1–WCP13 |
 
 ## 0. What changed and why
 
@@ -164,7 +164,7 @@ W47–W51, Q-2 decided (DIPs, W49) and the open `InputTransparent` question unde
 
 §5.7 adds the carousel's Windows port, characterized first on `windows-latest` (W52–W63, three runs, all rows
 with their positive controls). Nothing else changes; the one shared-code change is the controller's skip of its
-same-turn jump for a port that says so (WCP7b). The design is for review before any product code.
+same-turn jump for a port that says so (WCP7b). The design was approved before any product code; §5.7.1 records how it was built.
 
 ### 0.8 Revision 6 (the design review of revision 5)
 
@@ -1222,7 +1222,7 @@ The review's product findings changed these rules' as-built behaviour; each has 
   speed. Without a stall the band stands as before. A deliberate stall (step 6 of 8 sent 450 ms late) is the oracle's
   positive control on every run; the mutant "velocity 0 after a pause" fails it (`mut/4g2-i`).
 
-### 5.7 4g-3: the carousel's Windows port (WCP) ⟨W11, W52–W71⟩ (revision 9: the design, for review)
+### 5.7 4g-3: the carousel's Windows port (WCP) ⟨W11, W52–W71⟩ (revision 9: the design, approved; as built in §5.7.1)
 
 4g-3 gives Windows the carousel port spec 904 §5.4 gives Apple and Android: the platform's resting item is the truth,
 Reactor writes only from a verified rest through the port, publishes items and layout only at rest, and reports the
@@ -1716,8 +1716,9 @@ set, which the carousel fixtures print).
 | AB10 | Seam | No `QuietFrames`: revision 7's WCP7c replaced revision 5's quiet frames; the seam's list kept the old name. | — |
 | AB11 | WCP1 keyboard (test) | The keyboard fixture lets the focus's own bring-into-view requests run before pressing Right. | A programmatic `Focus` brings its item into view asynchronously; pressed at once, Right reached item 1 and those late requests took the list back to item 0 (run `48812766812`'s trace: 300 at 155 ms, 0 at 167 ms). A user's focus and key are never that close. |
 | AB12 | Device tests | `PositionChanged` and `CurrentItemChanged` app handlers are subscribed on the view after mount (the same event order as `.Set`); `HandlerChanging` and the items-source subscriber through `.Set` at mount, as specified; the nested-write MAUI-quiet cases scroll by a programmatic foreign scroll (W70.4's shape); the touch drag is the no-jump-under-a-finger oracle, measured on the content (a container's position), not the offset; the wheel's "past half a page" is one event of four notches. | Deterministic drivers: the panel shifts its offset 212 DIPs under unchanged content when a manipulation starts (run `48815434666`), and between separate notches the controller sees a rest short of half a page and aligns it back (run `48818160883`). |
-| AB14 | WCP7c | When the controller's jump is still short after the barrier's asks (the panel's estimated end holding it), the scroll viewer is hidden (an owned `Opacity`, as the placement's) until the projection lands on its item, a manipulation starts, or 500 ms pass. The first-frame fixture judges the visible frames. | "Shrink below" stopped at 388 for 600 through every ask, realizing included, about one run in three (runs `48815434666`, `48818160883`), and its first frame showed the item before. |
+| AB14 | WCP7c | When the controller's jump is still short after the barrier's asks (the panel's estimated end holding it), the scroll viewer is hidden (an owned `Opacity`, as the placement's) and the jump asked again every frame (the panel's measure invalidated first) until it lands on its item, a manipulation starts, or 500 ms pass. The first-frame fixture judges the visible frames and records past a hidden stretch. | "Shrink below" stopped at 388 for 600 through every ask, realizing included, about one run in three (runs `48815434666`, `48818160883`), and its first frame showed the item before. Hidden with only the controller's next projection asking, it was still at 388 at the bound and showed the item before for a second (run `48830952266`); asked every frame, it lands within two frames (run `48834866420`). |
 | AB15 | AB5 | An app's animated scroll that stops short of its item (at the panel's estimated end) is asked again from there, twice at most, as the controller asks its own projections again. | 776 for 1200 (run `48818160883`). |
+| AB16 | AB5, WCP7e | An app's request made after a publication's turn but before its barrier completes waits for the barrier too, as one made inside the publication does (AB5), and is measured on the laid-out list. | Measured before the list laid the change out, a ref's `ScrollTo(1)` in that window landed on item 0 (runs `48821190708`, `48821210667`); deferred, it lands on item 1, reported once (runs `48824893647` on). |
 | AB13 | W67 | Its teardown crash (`0xC000027B`) was the fixture's own `LayoutUpdated` handler outliving the case and throwing; guarded, it reran with no crash (run `48778870113`). Not the carousel's. | — |
 
 
