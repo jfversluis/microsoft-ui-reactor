@@ -238,7 +238,6 @@ internal sealed class WinUICarouselPort : ICarouselPort, IDisposable
     private WC.ScrollViewer? _sv;
     private long _offsetToken = -1;
     private Action? _onInteraction;
-    private W.RoutedEventHandler? _gotFocus;
     private CarouselOwnCall? _projection;
     private bool _ownJump;
     private int _ownRaw = -1;
@@ -277,9 +276,8 @@ internal sealed class WinUICarouselPort : ICarouselPort, IDisposable
         if (CarouselPlacementSeams.Trace) Trace = [];
         view.Owners.Neutralizing = () => !_disposed && (Placing || _projection is { Superseded: false } && _own.Target is not null || _appTarget is not null);
         list.ContainerContentChanging += OnContainerContentChanging;
-        _gotFocus = OnGotFocus;
-        // The list's items mark the routed event handled: heard with the handled ones too.
-        list.AddHandler(W.UIElement.GotFocusEvent, _gotFocus, true);
+        // The list's items mark the routed GotFocus handled: heard from the focus manager.
+        Microsoft.UI.Xaml.Input.FocusManager.GotFocus += OnGotFocus;
         if (handler.ScrollViewer is { } found) Attach(found);
         else handler.ScrollViewerFound += Attach;
     }
@@ -775,11 +773,11 @@ internal sealed class WinUICarouselPort : ICarouselPort, IDisposable
     /// focus to item 1 with three requests for item 0's bounds; the focused container's own request scrolled it): the port asks
     /// for the focused container. The scroll is the user's (a jump or an animation: input, reported at its rest).
     /// </summary>
-    private void OnGotFocus(object sender, W.RoutedEventArgs e)
+    private void OnGotFocus(object? sender, Microsoft.UI.Xaml.Input.FocusManagerGotFocusEventArgs e)
     {
-        if (_disposed || !_ready || _sv is not { } sv) return;
+        if (_disposed || !_ready || _sv is not { } sv || !_list.IsLoaded) return;
         WC.ListViewItem? container = null;
-        for (var node = e.OriginalSource as W.DependencyObject; node is not null && !ReferenceEquals(node, _list); node = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(node))
+        for (var node = e.NewFocusedElement as W.DependencyObject; node is not null && !ReferenceEquals(node, _list); node = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(node))
         {
             if (node is WC.ListViewItem item)
             {
@@ -788,12 +786,15 @@ internal sealed class WinUICarouselPort : ICarouselPort, IDisposable
             }
         }
         // From the keyboard (an arrow, Tab), not the app's own Focus call.
-        if (container is null || container.FocusState is W.FocusState.Unfocused or W.FocusState.Programmatic || container.ActualWidth <= 0) return;
+        if (container is null || ItemsControl(container) is not { } owner || !ReferenceEquals(owner, _list)
+            || container.FocusState is W.FocusState.Unfocused or W.FocusState.Programmatic || container.ActualWidth <= 0) return;
         var left = container.TransformToVisual(sv).TransformPoint(default).X;
         if (left >= -0.5 && left + container.ActualWidth <= sv.ViewportWidth + 0.5) return;
         Log($"keyboard focus on item {_list.IndexFromContainer(container)} out of view: brought into view");
         container.StartBringIntoView();
     }
+
+    private static WC.ItemsControl? ItemsControl(WC.ListViewItem container) => WC.ItemsControl.ItemsControlFromItemContainer(container);
 
     // ── Item names for UI Automation (WCP12) ─────────────────────────────────
 
@@ -814,7 +815,7 @@ internal sealed class WinUICarouselPort : ICarouselPort, IDisposable
         StopWatchdog();
         _list.LayoutUpdated -= OnPlacementLayout;
         _list.ContainerContentChanging -= OnContainerContentChanging;
-        if (_gotFocus is not null) _list.RemoveHandler(W.UIElement.GotFocusEvent, _gotFocus);
+        Microsoft.UI.Xaml.Input.FocusManager.GotFocus -= OnGotFocus;
         _handler.ScrollViewerFound -= Attach;
         if (_placement is not null)
         {
