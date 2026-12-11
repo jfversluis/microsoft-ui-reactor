@@ -300,9 +300,9 @@ public static partial class Fixtures
     }
 
     /// <summary>
-    /// X4c (review M20): plain MAUI, no Reactor root in the window: a connected Map in a plain page, one pin removed, then
-    /// (where that survived) a pin moved by ObservableCollection.Move, each pin's Parent after. Settles whether X4b's
-    /// Windows crash and Apple's Parent loss reproduce without Reactor.
+    /// X4c (review M20): plain MAUI, no Reactor root in the window: a connected Map in a plain page; X4b's steps (a pin
+    /// inserted in the middle, one removed), then a pin moved by ObservableCollection.Move, each pin's Parent after.
+    /// Settles whether X4b's Windows crash and Apple's Parent loss reproduce without Reactor.
     /// </summary>
     private static async Task IopPlainMapPins(FixtureContext c)
     {
@@ -315,6 +315,11 @@ public static partial class Fixtures
         await c.Settle(500);
         string State() => string.Join(", ", map.Pins.Select(p => $"{p.Label}(parent {(p.Parent is null ? "null" : "map")})"));
         WgTrace($"x4c: plain page, no Reactor root; connected ({map.Handler?.PlatformView?.GetType().Name}): {State()}");
+        // X4b's order: an insert in the middle first.
+        WgTrace("x4c: Insert(1, D) next");
+        map.Pins.Insert(1, new Pin { Label = "D", Location = new Location(52.16, 4.49) });
+        await c.Settle(500);
+        WgTrace($"x4c: after Insert(1, D): {State()}");
         WgTrace("x4c: RemoveAt(0) next");
         map.Pins.RemoveAt(0);
         await c.Settle(500);

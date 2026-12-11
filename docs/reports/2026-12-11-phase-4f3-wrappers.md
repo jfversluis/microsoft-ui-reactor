@@ -47,6 +47,47 @@ is settable; `Map.Pins` is the getter-only collection); the rule is unaffected.
 | 12 | Emptied at the unmount, before the release, the collection's removal crashed the Windows gate's `Wrappers_Map` (a connected Windows map, 0xC000027B; runs `48765310707`, `48765335076`, `48765361876`) | emptied at the pass end, after the release (item 20) | the same test (M24), the Windows gate |
 | 13 | MAUI `Map`: a `Move` on connected `Pins` clears the moved pin's `Parent` (iPhone, Mac); removing a pin crashes a Windows app | not Reactor's: §9 pending approval; `Wrappers_Map` on Windows checks mount and insert, then skips (item 19, **pending approval**) | `Characterize_Iop_X4b_MapPinMove` (plain MAUI) |
 
+## Review round (pr-review of `19b67a79`): finding → fix → test → mutant
+
+Decisions (the orchestrator's, final): WG7a's subtree rule and WG7b's host-view bridge approved; the `Map.Pins` move
+question resolved by a per-slot `Move = false` (M6); the Windows `Wrappers_Map` skip stands with a plain-MAUI repro (M20).
+
+| # | Finding | Fix | Test | Mutant |
+|---|---|---|---|---|
+| H1 | One arm per native: two writes before their late echoes reported the first echo as the user's | a FIFO of arms per native within the epoch; an echo consumes up to its first match; no match is reported and drops the arms | `ArmedEchoTests.TwoWrites_BeforeTheirLateEchoes_…`, `ACoalescedEcho_…` | M25 killed |
+| H2 | `[WrapTemplate]` items were standalone top roots: no contexts or services, errors escaped into the control's binding, never unmounted, no runtime test | `ControlDescriptor.Template`/`TemplateEntry`: child roots of the element (`CreateChildRoot`, the cell pattern), guarded render, rebind keeps state, null unmounts, all unmount with the element; `ReactorTemplates` removed | `TemplateSlotTests` (render, context above, rebind state, null, boundary, unmount, null arguments) | M26, M27, M28 killed |
+| H3 | The collection clear ran after `Release` returned, before a loaded view's deferred disconnect | the clear runs when MAUI disconnects the native (`HandlerChanged` to null; at once without a handler), covering `AtNextUnloaded` and page pops | `CollectionReleaseTests.ADeferredRelease_…` (handler connected at no removal); device `Wrappers_Map` records `Handler == null` at each removal | M29 killed |
+| H4 | The deferred clear didn't recheck ownership: a same-native remount lost its collection | `MountRecords.MayRelease(native, host)` at execution, and again at the disconnect; only collection slots, only Reactor's items | `CollectionReleaseTests.ASameNativeRemount_…` | M30 killed |
+| M0 | The README chart used `nameof(SfCircularChart.Series)` (CS0119); the "README" test compiled another file | aliases (`ChartType`, `MapControl`: `Map` has a `MapType` property); the test compiles the README's fenced block through the generator | `TheReadmesBlock_CompilesAsWritten` (positive control: the old line gives CS0119) | built in |
+| M1 | `[WrapOneWay]`/`[WrapInitial]` lost to the `{P}Changed` pairing | checked first | `WrapOneWayAndWrapInitial_WinOverThePropertyChangedPair` | G8 killed |
+| M2 | `Event` duplicated `ChangedEvent`; silent cross-mode annotations | `Event` removed, `Value` → `Arg`; MAUI-only annotations on WinUI → REACTORGEN034 (output unchanged); `Events`/`Deferred` on MAUI → 032 | `MauiOnlyAnnotations_OnAWinUITarget_…`, `WinUIOnlyArguments_OnAMauiTarget_…` | G10 killed |
+| M3 | Typos were warnings; an unresolvable `[WrapControlled]` dropped silently | REACTORGEN033 (error) naming the failing part; `[WrapOneWay]` unknowns left to REACTORGEN006 | `AnAnnotationNamingSomethingThatDoesntFit_…`, `AnUnknownWrapOneWay_…`, `AControlledValue_WhoseArg…` | G9 killed |
+| M4 | WinUI-only named args silently ignored on MAUI | REACTORGEN032 when set; no MAUI fluent modifiers documented, phase-9 item | `WinUIOnlyArguments_OnAMauiTarget_…` | G14 killed |
+| M5 | A controlled P with another event named `{P}Changed` gave a duplicate `OnPChanged` | that event isn't surfaced, REACTORGEN032 | `AnotherPropertyChangedEvent_…` | G11 killed |
+| M6 | `Map.Pins`' `Move` clears the pin's `Parent` | `[WrapCollection(Move = false)]`, used by the `Map` declarations | `CollectionSlot_WithoutMove_…`, `ACollectionWithoutMove_…`, random syncs both ways; device: every pin's `Parent` is the map after a reorder | M31, G13 killed |
+| M7 | The sync removed items Reactor never inserted | per-control set of Reactor's items; others untouched | `CollectionSlot_LeavesTheItemsReactorDidntInsert`, random syncs with foreign items | M32 killed |
+| M8 | The WinUI package's Abstractions gained MAUI-only API silently | CHANGELOG entry (and REACTORGEN034) | — | — |
+| M9 | Re-parsed vocabulary; the spec overstated sharing | `CommonOptions`, `ParseControlled`, `DerivesFrom` shared; spec §5.5.2 item 27 says what's shared | the WinUI corpus (byte-identical) | G1 killed |
+| M10 | `ObjectDescriptor` a near-copy of `ControlDescriptor` | `DescriptorCore` | the descriptor suites | M12, M13 killed |
+| M11 | Hand-written LIS | `ChildReconcilerShared.ComputeLISInto` | random syncs (op count ≤ an O(n²) LIS bound) | M1, M2 killed |
+| M12 | The slot walk on every update once a wrapper mounted | kept (a keyed child can move between slots, so a link fixed at creation can't hold); measured by `REACTOR_BENCH_MODE=wrappers` | — | — |
+| M13 | `MountEpoch` duplicated `XamlHostOwner`; `Report` duplicated `PostReport` | one epoch type; `Report` posts through `PostReport` | `ReportTests.APostedReport_AcrossARebind_RunsNothing` (with a positive control) | M17, M17b killed |
+| M14 | `Report`'s doc inside `RestoreAfterEvent`'s | moved | — | — |
+| M15–M16 | Maps limitations; decisions still "pending" | README, CHANGELOG, spec 902 row 137, spec 907 items 16, 17, 19 "decided" | — | — |
+| M17 | No analyzer-driven test of Include/Exclude on MAUI | `IncludeExclude_OnAMauiTarget_…` | — | — |
+| M18 | No analyzer-driven test of the WinUI-only analyzers on MAUI | a theory over seven analyzers: silent on MAUI, the generator reports; each fires on a WinUI stub (positive control) | `AWinUIOnlyAnalyzer_IsSilentOnAMauiTarget_…` | built in |
+| M19 | The snapshot compile oracle's positive control didn't exercise its filter | a broken `.g.cs` tree is reported; the same error in an input tree is filtered | `TheValidationSet_…` | built in |
+| M20 | X4b ran inside a Reactor root | `Characterize_Iop_X4c_PlainMapPins` (a plain page, no Reactor root) | Windows run ⟨x4c⟩ | — |
+| L1 | `After` emitted unescaped | must name a surfaced member (else 033); literals via `SymbolDisplay.FormatLiteral` | `AfterNamingNoMember_…` (an injection attempt) | G12 killed |
+| L2 | Packaging silently skipped missing files | MSBuild errors; nupkg content checks in `maui.yml` and `maui-windows.yml` | CI pack steps | — |
+| L3 | Stale comments | `Directory.Packages.props`, `maui.yml` | — | — |
+| L4 | No `typeof(string)` wrapper case | added to the REACTORGEN001 theory | — | — |
+| L5 | No randomized sync test | 400 seeded rounds, both move modes | `CollectionSync_RandomSyncs_…` | M1, M31, M32 killed |
+| L6 | `ObjectElement` took no ref | a ref target; `.Ref(ElementRef<TObject>)`; `ElementRef<T>` takes any class | `ObjectRefTests` | M33 killed |
+| L7 | The registry section didn't mention the shared layer | README | — | — |
+
+M16 (no ownership check when the parent arrives) still survives: equivalent, as before.
+
 ## Tests and mutants
 
 Headless at `4254935f`: `Reactor.Maui.Tests` 2533/0, `Reactor.Maui.Engine.Tests` 92/0, `Reactor.Maui.Wrappers.Tests`
