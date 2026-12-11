@@ -5723,11 +5723,17 @@ As §4.3:
 9. **`Flow_Walk`'s Mac Catalyst teardown.** The full gate run hung on Mac Catalyst at the start of the fixture after
    `Flow_Walk [controls]`: Core Animation laid out a cell's content (`MauiView.LayoutSubviews` → the safe-area walk →
    `Superview`) while the cell's `TemplatedCell2` managed peer was already queued for finalization, so the marshal
-   failed and AppKit re-raised it in a loop. Bisected on the device: it reproduces with the flow repairs, the walk's
-   text remap and the inclusion seam each disabled, and with all of them disabled at once, so it isn't 4d-3's code;
-   a near-identical sequence (the same tree, flips, scrolls and teardown, with and without the ink measurement)
-   doesn't reproduce at `0d3f78cc` or at the 4d-3 head, so it is timing (a collection while the unmounted list's cells still had a layout pending). The fixture now collects
-   the unmounted list's cells before the next fixture runs. Open item 1.
+   failed and AppKit re-raised it in a loop. **Root-caused and mitigated after the phase** (PR #33; the flake ledger,
+   `docs/reports/2026-12-09-flake-ledger.md`, section 4). MAUI's list cells (`TemplatedCell2`, its supplementary views)
+   have no `NativeHandle` constructor, so once a cell's peer is collected while the native cell lives, nothing below it
+   can walk up to it. Reactor's content sat in such cells both after a list's unmount and while the list was mounted
+   (cells the platform let go of, which `FlowRepair` and `RenderKept` still touch: why `Flow_Walk` hit it most). On iOS
+   and Mac Catalyst, `ItemsHost` now holds each realized cell's native cell while the list is mounted. At the unmount
+   it takes each cell's content out of its cell, walking by handle and never past its own list. It takes the empty
+   view out of the wrapper MAUI disposes at its teardown. Tests: `ReleasedCellContentTests` (headless),
+   `CollectionView_Released_ContentLeavesItsCells` and `CollectionView_Nested_InnerListsLeaveTheOuterRows` (devices),
+   with mutants for each part; the upstream fix (a handle constructor) is pending approval. The same MAUI crash is spec
+   906 §7.11.4 deviation 15. Open item 1.
 10. **Fixture names.** `Flow_Anchored`'s cases are in `Flow_Layouts`: the anchored views, the frame sampler, and since
     the review round the counts (premise 2: a fresh RTL mount repairs the anchored label at its connect and nothing at
     arrange; a clear writes and invalidates, the positive control; a forced re-arrange runs the arrange check and
@@ -6133,10 +6139,9 @@ run started (load average 335, falling to 6 by its second half).
 
 #### 4.12.8 Open items
 
-1. **The Mac Catalyst teardown race** (deviation 9): a list unmounted on Mac Catalyst can have a cell's content laid
-   out after the cell's managed peer is queued for finalization. It reproduced only under the gate fixture's timing,
-   with 4d-3's code disabled; whether apps hit it, and whether Reactor's cell retirement (spec 904) or MAUI should
-   change, is for a follow-up with a deterministic repro.
+1. **The Mac Catalyst teardown race** (deviation 9): root-caused and mitigated in Reactor (deviation 9, PR #33). What
+   stays open is MAUI's: its list cell types need a `NativeHandle` constructor (pending upstream approval), and a plain
+   MAUI `CollectionView` whose template hosts a Reactor view isn't covered by Reactor's mitigation until then.
 2. **An app handler that owns the `Semantics` key** and was created before the first root isn't covered by the seam
    (deviation 1); the README's escape-hatch note covers writes that bypass the mapping.
 3. §4.10's items 2–8 stand.
