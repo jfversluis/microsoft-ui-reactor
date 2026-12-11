@@ -437,6 +437,13 @@ public static partial class Fixtures
                 var kept = Platform.WindowFrame(c.ById<IView>("a")) == frameA && Platform.WindowFrame(b) == frameB;
                 var countDuring = parent.GetVisualChildren().Count;
                 var cleanedDuring = AnimCleanupProbe.CleanedAt.ContainsKey("x");
+                // Again past the exit's middle: the ghost still holds its place deep into the exit, not only at its start.
+                while (AnimPlatform.Read(subject, AnimChannel.Opacity) > 0.5 && AnimClock.Ms - at < exitMs) await Task.Delay(16);
+                var lateAt = AnimClock.Ms - at;
+                var lateOpacity = AnimPlatform.Read(subject, AnimChannel.Opacity);
+                var keptLate = Platform.WindowFrame(c.ById<IView>("a")) == frameA && Platform.WindowFrame(b) == frameB;
+                var countLate = parent.GetVisualChildren().Count;
+                var cleanedLate = AnimCleanupProbe.CleanedAt.ContainsKey("x");
                 // Until the ghost finalized (its cleanup ran and its native left), then a layout pass for b.
                 while ((!AnimCleanupProbe.CleanedAt.ContainsKey("x") || parent.GetVisualChildren().Count == countBefore) && AnimClock.Ms - at < exitMs + 3000)
                     await Task.Delay(16);
@@ -444,10 +451,13 @@ public static partial class Fixtures
                 var countAfter = parent.GetVisualChildren().Count;
                 var cleanedAfter = AnimCleanupProbe.CleanedAt.TryGetValue("x", out var cleanedAt) ? cleanedAt - at : double.NaN;
                 var bMoved = Platform.WindowFrame(b) != frameB;
-                log.Add($"exit in {layout}: at {readAt:0} ms opacity {midOpacity:0.##}, siblings kept their frames {kept}, children {countBefore} → {countDuring} → {countAfter}, cleanup during {cleanedDuring}, cleanup at {cleanedAfter:0} ms; b moved after {bMoved}");
+                log.Add($"exit in {layout}: at {readAt:0} ms opacity {midOpacity:0.##}, at {lateAt:0} ms {lateOpacity:0.##}, siblings kept their frames {kept}/{keptLate}, children {countBefore} → {countDuring}/{countLate} → {countAfter}, cleanup during {cleanedDuring}/{cleanedLate}, cleanup at {cleanedAfter:0} ms; b moved after {bMoved}");
                 Check(midOpacity is > 0.05 and < 0.95, $"{layout}: the exit is playing at {readAt:0} ms (opacity {midOpacity:0.##})");
-                Check(kept, $"{layout}: the siblings moved during the exit");
+                Check(lateOpacity is > 0.05 and <= 0.5, $"{layout}: the exit is past its middle and still playing at {lateAt:0} ms (opacity {lateOpacity:0.##})");
+                Check(kept && keptLate, $"{layout}: the siblings moved during the exit (at its start {kept}, past its middle {keptLate})");
                 Equal(countBefore, countDuring, $"{layout}: children during the exit");
+                Equal(countBefore, countLate, $"{layout}: children past the exit's middle");
+                Check(!cleanedLate, $"{layout}: the cleanup ran before the exit's middle");
                 Equal(countBefore - 1, countAfter, $"{layout}: children after finalization (one native removed)");
                 Check(!cleanedDuring && cleanedAfter >= exitMs * 0.9, $"{layout}: the cleanup ran at {cleanedAfter:0} ms, not after the exit");
                 Check(layout is "AbsoluteLayout" || bMoved, $"{layout}: positive control: b moves once the ghost leaves");
