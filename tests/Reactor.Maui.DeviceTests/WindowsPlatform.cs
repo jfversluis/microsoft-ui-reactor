@@ -53,11 +53,11 @@ internal static class WinUITree
 /// </summary>
 public static partial class CarouselPlatform
 {
-    public const string Input = "none on Windows yet: in-process pointer injection is 4g-1's (spec 908 WI1)";
+    public const string Input = "InputInjector touch (a real direct manipulation of the list's scroll viewer, spec 908 W54)";
 
     public static readonly string[] AccessibilityActions = [];
 
-    private sealed class Motion
+    internal sealed class Motion
     {
         public bool Manipulating;
         public bool Intermediate;
@@ -126,13 +126,98 @@ public static partial class CarouselPlatform
             $"{s.GetType().Name} viewport {s.ViewportWidth:0}x{s.ViewportHeight:0} extent {s.ExtentWidth:0} snap {s.HorizontalSnapPointsType}"));
     }
 
-    public static Task Drag(MauiCarouselView carousel, Fixtures.Drag drag, Action<string> mark, Func<Task>? duringHold, bool allowSimulated = false) =>
-        throw new SkipException("Windows: in-process pointer input, which 4g-1 ports (spec 908 WI1)");
+    /// <summary>
+    /// Spec 908 §5.7: an InputInjector touch drag across the carousel's centre (a real direct manipulation, W54). With a hold's
+    /// work, the contact is re-injected at the end point while the work runs, and the drag fails if the manipulation closed
+    /// before or during it (the work must run under a held finger); the release then carries no velocity.
+    /// </summary>
+    public static async Task Drag(MauiCarouselView carousel, Fixtures.Drag drag, Action<string> mark, Func<Task>? duringHold, bool allowSimulated = false)
+    {
+        _ = allowSimulated;
+        var s = Scroller(carousel);
+        var motion = s_motion.GetValue(s, Track);
+        var element = (Microsoft.UI.Xaml.FrameworkElement)carousel.Handler!.PlatformView!;
+        var injector = global::Windows.UI.Input.Preview.Injection.InputInjector.TryCreate() ?? throw new CheckFailedException("InputInjector.TryCreate returned null");
+        await WinNative.RequireFront(WinInput.WindowOf(element), "touch input");
+        var y = element.ActualHeight / 2;
+        var from = new Point(element.ActualWidth / 2 - drag.Dx / 2, y);
+        var to = new Point(element.ActualWidth / 2 + drag.Dx / 2, y);
+        const global::Windows.UI.Input.Preview.Injection.InjectedInputPointerOptions Contact =
+            global::Windows.UI.Input.Preview.Injection.InjectedInputPointerOptions.InRange | global::Windows.UI.Input.Preview.Injection.InjectedInputPointerOptions.InContact;
+        global::Windows.UI.Input.Preview.Injection.InjectedInputTouchInfo Info(Point local, global::Windows.UI.Input.Preview.Injection.InjectedInputPointerOptions options)
+        {
+            var p = WinInput.ScreenPoint(element, local);
+            return new()
+            {
+                Contact = new global::Windows.UI.Input.Preview.Injection.InjectedInputRectangle { Left = 2, Right = 2, Top = 2, Bottom = 2 },
+                PointerInfo = new global::Windows.UI.Input.Preview.Injection.InjectedInputPointerInfo
+                {
+                    PointerId = 1,
+                    PointerOptions = options,
+                    PixelLocation = new global::Windows.UI.Input.Preview.Injection.InjectedInputPoint { PositionX = p.X, PositionY = p.Y },
+                },
+                Pressure = 1.0,
+                TouchParameters = global::Windows.UI.Input.Preview.Injection.InjectedInputTouchParameters.Pressure | global::Windows.UI.Input.Preview.Injection.InjectedInputTouchParameters.Contact,
+            };
+        }
+        injector.InitializeTouchInjection(global::Windows.UI.Input.Preview.Injection.InjectedInputVisualizationMode.None);
+        try
+        {
+            injector.InjectTouchInput([Info(from, global::Windows.UI.Input.Preview.Injection.InjectedInputPointerOptions.PointerDown | Contact | global::Windows.UI.Input.Preview.Injection.InjectedInputPointerOptions.New)]);
+            mark("finger down");
+            var steps = Math.Max(4, drag.MoveMs / 16);
+            for (var i = 1; i <= steps; i++)
+            {
+                await Task.Delay(Math.Max(1, drag.MoveMs / steps));
+                var t = (double)i / steps;
+                injector.InjectTouchInput([Info(new Point(from.X + (to.X - from.X) * t, y), global::Windows.UI.Input.Preview.Injection.InjectedInputPointerOptions.Update | Contact)]);
+            }
+            mark($"moved: manipulating {motion.Manipulating}");
+            var clock = Stopwatch.StartNew();
+            async Task Held(Func<bool> until)
+            {
+                while (!until())
+                {
+                    await Task.Delay(16);
+                    injector.InjectTouchInput([Info(to, global::Windows.UI.Input.Preview.Injection.InjectedInputPointerOptions.Update | Contact)]);
+                }
+            }
+            if (duringHold is not null)
+            {
+                if (!motion.Manipulating) throw new CheckFailedException("the touch's manipulation closed before the hold's work: that work wouldn't run under a held finger");
+                var work = duringHold();
+                await Held(() => work.IsCompleted);
+                await work;
+                if (!motion.Manipulating) throw new CheckFailedException($"the touch's manipulation closed during the hold's work (hold {drag.HoldMs} ms)");
+                mark("hold work done under the finger");
+            }
+            await Held(() => clock.ElapsedMilliseconds >= drag.HoldMs);
+            injector.InjectTouchInput([Info(to, global::Windows.UI.Input.Preview.Injection.InjectedInputPointerOptions.PointerUp)]);
+            mark($"finger up at offset {s.HorizontalOffset:0.#}");
+            await Task.Delay(30);
+        }
+        finally
+        {
+            injector.UninitializeTouchInjection();
+        }
+    }
 
     public static Task EnableAccessibilityRuntime() => Task.CompletedTask;
 
-    public static string Accessibility(MauiCarouselView carousel, string action) =>
-        throw new SkipException("Windows: the carousel's UI Automation scroll actions aren't characterized yet (spec 908)");
+    /// <summary>Spec 908 §5.7 (W55.4, W60.20): UI Automation's ScrollItem.ScrollIntoView on the peeking neighbour.</summary>
+    public static string Accessibility(MauiCarouselView carousel, string action)
+    {
+        var list = (Microsoft.UI.Xaml.Controls.ListViewBase)carousel.Handler!.PlatformView!;
+        var peer = Microsoft.UI.Xaml.Automation.Peers.FrameworkElementAutomationPeer.CreatePeerForElement(list)
+            ?? throw new CheckFailedException("the list has no automation peer");
+        var children = peer.GetChildren() ?? throw new CheckFailedException("the list's peer has no children");
+        var shown = carousel is Microsoft.UI.Reactor.Maui.Handlers.ReactorCarouselView reactor && reactor.Controller.Port?.Sample() is { } sample ? sample.Shown : 0;
+        var next = children[Math.Min(shown + 1, children.Count - 1)];
+        var provider = next.GetPattern(Microsoft.UI.Xaml.Automation.Peers.PatternInterface.ScrollItem) as Microsoft.UI.Xaml.Automation.Provider.IScrollItemProvider
+            ?? throw new CheckFailedException($"the next item's peer '{next.GetName()}' has no ScrollItem pattern");
+        provider.ScrollIntoView();
+        return $"UIA ScrollItem.ScrollIntoView on '{next.GetName()}' ({action})";
+    }
 
     public static string IndicatorState(IndicatorView indicator) =>
         indicator.Handler?.PlatformView?.GetType().FullName ?? "no platform view";
