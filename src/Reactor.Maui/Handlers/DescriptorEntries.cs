@@ -248,8 +248,8 @@ internal sealed class AfterParentWrites<TElement, TNative>
             if (child.Parent is null) return;
             child.ParentChanged -= pending.Handler;
             _pending.Remove(native);
-            // A later parent of a retired native writes nothing.
-            if (!pending.Epoch.IsCurrent) return;
+            // A later parent of a retired native writes nothing; a rebound one writes the latest item's values.
+            if (!pending.Epoch.OwnsNative) return;
             Write(context, native, pending.Latest, ordered);
         };
         _pending.AddOrUpdate(native, pending);
@@ -266,7 +266,8 @@ internal sealed class AfterParentWrites<TElement, TNative>
 
     public void Cancel(TNative native)
     {
-        if (!_pending.TryGetValue(native, out var pending)) return;
+        // Only the unmounting mount's own writes: a native another live mount took over keeps that mount's.
+        if (!_pending.TryGetValue(native, out var pending) || pending.Epoch.OwnsNative) return;
         _pending.Remove(native);
         if (native is Microsoft.Maui.Controls.Element child) child.ParentChanged -= pending.Handler;
     }

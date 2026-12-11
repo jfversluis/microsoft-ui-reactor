@@ -200,14 +200,19 @@ internal readonly record struct MountEpoch(Node? Node, long Rebinds, object? Nat
         return new MountEpoch(node, rebinds, native);
     }
 
-    public bool IsCurrent
+    public bool IsCurrent => OwnsNative && Of(Node!, Native).Rebinds == Rebinds;
+
+    /// <summary>
+    /// The mount still owns the native: not unmounted, exiting, moved away or given another native. A rebind (a recycled
+    /// cell showing another item) keeps it: the same mount renders the new item.
+    /// </summary>
+    public bool OwnsNative
     {
         get
         {
             if (Node is not { } node || node.Unmounted || node.Exiting || node.MovedAway) return false;
             // A native the mount is still creating (the node holds none yet) is the node's own.
-            if (node.Native is { } native && !ReferenceEquals(native, Native)) return false;
-            return Of(node, Native).Rebinds == Rebinds;
+            return node.Native is not { } native || ReferenceEquals(native, Native);
         }
     }
 }

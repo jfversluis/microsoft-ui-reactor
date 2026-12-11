@@ -534,6 +534,20 @@ public class AfterParentTests
         Assert.Equal(["Other ", "Items i1", "Mode "], live.Writes);
     }
 
+    // A rebind (a recycled cell showing another item) keeps the mount: the latest item's values are written at the parent.
+    // Mutant: an epoch that a rebind ends (the writes would be dropped).
+    [Fact]
+    public void ARebindBeforeTheParent_WritesTheLatestItemsValues()
+    {
+        var host = Host().Render(new ParentFirstElement { Items = "first item" });
+        var view = host.View<ParentFirstView>();
+        host.Root.RenderRebind(new ParentFirstElement { Items = "second item" });
+        Assert.Same(view, host.RootView);
+        _ = new ContentView { Content = view };
+        Assert.Contains("Items second item", view.Writes);
+        Assert.DoesNotContain("Items first item", view.Writes);
+    }
+
     // A throwing deferred write is reported to the boundaries with the member named; the writes after it are skipped.
     // Mutant: throw into MAUI's ParentChanged callback (the parent assignment below would throw).
     [Fact]
