@@ -2237,10 +2237,13 @@ No premise failed.
     **Pending approval.** `Map.Pins` keeps `Move` (WG7c); on iPhone and Mac MAUI's `Map` clears a moved pin's `Parent`
     (§9). Alternative: a per-slot `Move = false` that syncs by `RemoveAt` + `Insert`.
 
-20. **A host's unmount empties its collection slots in one sync** (`ReactorRoot.ClearCollectionSlots`), so its items leave
-    the control's collection as §5.2's "its unmount only removes it from the collection" says, in one pass rather than
-    one per item (children unmount first). Found by the shipping gate's headless check on Apple CI (`48736585239`);
-    `WrapperSlotTests.CollectionSlot_TheHostsUnmount_EmptiesTheCollection_Once` (M23).
+20. **A host's unmount empties its collection slots in one sync, at the pass end after the release**
+    (`ReactorRoot.ClearCollectionSlots`), so its items leave the control's collection as §5.2's "its unmount only removes
+    it from the collection" says, once per host rather than once per item, and from a disconnected control: emptied
+    before the release, the Windows gate's `Wrappers_Map` crashed (MAUI's pin removal on a connected Windows map, §9;
+    runs `48765310707`, `48765335076`, `48765361876`). Found by the shipping gate's headless check on Apple CI
+    (`48736585239`); `WrapperSlotTests.CollectionSlot_TheHostsUnmount_EmptiesTheCollection_Once_AfterTheRelease` (M23,
+    M24).
 
 #### 5.5.3 Tests and mutants
 
@@ -2258,7 +2261,7 @@ No premise failed.
 - **Devices** (`WrapperFixtures.Libraries.cs`, `ReactorInterop=true`): `Wrappers_Segmented`, `_TextInputLayout`,
   `_Shimmer` and `_Expander` on both registries, `_Chart`, `_Canvas`, `_Map`, `_Avatar`; the shipping gate's apps use
   generated wrappers on both registries (`Shared/Wrappers.cs`).
-- **Mutants** (headless, each in a copy; `~/.cache/devruns/4f3/mut/results.md`): M1–M15, M16b, M17–M23 and G1–G7
+- **Mutants** (headless, each in a copy; `~/.cache/devruns/4f3/mut/results.md`): M1–M15, M16b, M17–M24 and G1–G7
   killed; M16 (no ownership check when the parent arrives) survives as an equivalent mutant: the unmount's cancel already
   removes a retired native's pending writes, so the check is defense in depth. Device mutants DM1–DM6 in the report.
 

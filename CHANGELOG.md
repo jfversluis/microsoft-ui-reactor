@@ -224,13 +224,15 @@ Conventions for contributors:
   generator and its authoring attributes. `[GenerateReactorWrapper(typeof(T))]` on a MAUI view generates a `ViewElement`
   with a `ControlDescriptor`; the new `[GenerateReactorObject(typeof(T))]` wraps a non-visual `BindableObject` (a chart's
   series, a map's pin) as an `ObjectElement` with an `ObjectDescriptor`, a child of a collection slot. Both register
-  themselves on every registry (`ElementHandlerRegistry.RegisterShared`). `View`-typed members are slots whose child is
-  always a Controls view, `IView`-typed ones take any view, `[WrapCollection]` reconciles an existing collection in place
-  (insert, remove, move), `[WrapTemplate]` takes a render function. Controlled values are annotated
+  themselves on every registry (`ElementHandlerRegistry.RegisterShared`). `View`-typed members are slots whose subtree is
+  always Controls views, `IView`-typed ones take any view (a direct one through a Controls host view),
+  `[WrapCollection]` reconciles an existing collection in place (insert, remove, move; the host's unmount empties it),
+  `[WrapTemplate]` takes a render function. Generated event handlers live as long as the control
+  (`HeldHandlers.Hold`), so weak events keep arriving. Controlled values are annotated
   (`[WrapControlled(P, Event = E, Value = A)]`): Reactor's own writes are never reported, whether the control raises its
   event inside the write or after it (`ControlDescriptor.ControlledArmed`); `[WrapAfterParent]` holds a write until the
   control has a parent (`ControlDescriptor.AfterParent`). New public API on the MAUI renderer: `ObjectElement`,
-  `ObjectDescriptor`, `Slots`, `SlotKind`, `ReactorTemplates`, `HandlerContext.Report`, and the members above. The
+  `ObjectDescriptor`, `Slots`, `SlotKind`, `ReactorTemplates`, `HeldHandlers`, `HandlerContext.Report`, and the members above. The
   generator's WinUI output is unchanged (byte-identical); the new attributes and the `InheritanceCutoff`, `Event` and
   `Value` members apply to MAUI targets only.
 

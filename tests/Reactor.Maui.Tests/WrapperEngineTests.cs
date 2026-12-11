@@ -156,14 +156,26 @@ public class WrapperSlotTests
     // §5.2: a non-visual item's unmount takes it out of its collection, the host's own unmount included (in one sync, not
     // one per item). Mutant: no clear at the host's unmount (the items stay in the discarded chart's Series).
     [Fact]
-    public void CollectionSlot_TheHostsUnmount_EmptiesTheCollection_Once()
+    public void CollectionSlot_TheHostsUnmount_EmptiesTheCollection_Once_AfterTheRelease()
     {
-        var host = new TestHost(Registry(direct: false)).Render(VStack(Chart(S("a"), S("b"), S("c"))));
-        var series = Assert.IsType<FakeChart>(Assert.IsType<VerticalStackLayout>(host.RootView)[0]).Series;
+        var registry = Registry(direct: false);
+        var countAtRelease = -1;
+        RecordingCollection? series = null;
+        registry.ReleaseNative = _ => countAtRelease = series!.Count;
+        var host = new TestHost(registry).Render(VStack(Label("a"), Chart(S("a"), S("b"), S("c"))));
+        series = Assert.IsType<FakeChart>(Assert.IsType<VerticalStackLayout>(host.RootView)[1]).Series;
         series.Ops.Clear();
         host.Root.Unmount();
         Assert.Empty(series);
         Assert.Equal(["RemoveAt 2", "RemoveAt 1", "RemoveAt 0"], series.Ops);
+        // After the release: a disconnected control removes no platform items (MAUI's Windows map crashes doing so).
+        Assert.Equal(3, countAtRelease);
+
+        // A host removed by an update empties its collection too.
+        var again = new TestHost(Registry(direct: false)).Render(VStack(Chart(S("a"))));
+        var kept = Assert.IsType<FakeChart>(Assert.IsType<VerticalStackLayout>(again.RootView)[0]).Series;
+        again.Render(VStack());
+        Assert.Empty(kept);
     }
 
     // §5.2's engine contract: an ObjectElement outside a collection slot is an error naming it. Mutant: drop the check

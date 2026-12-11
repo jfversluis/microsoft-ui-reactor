@@ -1193,17 +1193,14 @@ public sealed partial class ReactorRoot
                 && native is View view)
                 (node.Root._unmountHooks ??= []).Add((node, view, m.OnUnmount));
             // Spec 907 §5.2: a non-visual item's unmount takes it out of its collection. Its host's own unmount (its items'
-            // first) empties each collection slot once, rather than once per item.
+            // first) empties each collection slot once, rather than once per item, at the pass end, after the release:
+            // a disconnected control has no platform items to remove (MAUI's Windows map crashes removing a pin, §9).
             if (!node.MovedAway && node.Synced is SyncedSlots synced)
             {
-                try
-                {
-                    ClearCollectionSlots(node, synced);
-                }
-                catch (Exception ex)
-                {
-                    errors.Add(ex);
-                }
+                var root = node.Root;
+                (root._collectionClears ??= []).Add((node, synced));
+                // Its root's pass end runs at this pass's end, whichever root's pass it is.
+                if (!(root.TopRoot._pendingPassEnds ??= []).Contains(root)) root.TopRoot._pendingPassEnds.Add(root);
             }
             // The handler's unmount (a descriptor's WithUnmount) is the native's, so it doesn't run for a node another one took
             // the native from (PR #28 H3).
@@ -1484,23 +1481,43 @@ public sealed partial class ReactorRoot
             _bridged = null;
             ReleaseBridged(bridged, releaseBridged, ref errors);
         }
-        if (_removed is not { Count: > 0 } removed || _registry.ReleaseNative is not { } release) return;
-        _removed = null;
-        foreach (var node in removed)
+        if (_removed is { Count: > 0 } removed && _registry.ReleaseNative is { } release)
         {
-            // A host whose mount threw has no native.
-            if (node.Native is not { } native) continue;
-            if (!MountRecords.MayRelease(native, node)) continue;
-            try
+            _removed = null;
+            foreach (var node in removed)
             {
-                release(native);
+                // A host whose mount threw has no native.
+                if (node.Native is not { } native) continue;
+                if (!MountRecords.MayRelease(native, node)) continue;
+                try
+                {
+                    release(native);
+                }
+                catch (Exception ex)
+                {
+                    (errors ??= []).Add(ex);
+                }
             }
-            catch (Exception ex)
+        }
+        if (_collectionClears is { } clears)
+        {
+            _collectionClears = null;
+            foreach (var (host, synced) in clears)
             {
-                (errors ??= []).Add(ex);
+                try
+                {
+                    ClearCollectionSlots(host, synced);
+                }
+                catch (Exception ex)
+                {
+                    (errors ??= []).Add(ex);
+                }
             }
         }
     }
+
+    // Unmounted hosts whose collection slots empty at the pass end, after the release (spec 907 §5.2).
+    private List<(Node Host, SyncedSlots Synced)>? _collectionClears;
 
     /// <summary>A pass end's failures (hooks, releases), once it finished: to <see cref="UnhandledException"/>, or traced.</summary>
     private void ReportPassEndErrors(List<Exception> errors)
