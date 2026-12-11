@@ -1128,7 +1128,10 @@ The review's product findings changed these rules' as-built behaviour; each has 
   the post-enter re-check counts a target disabled by its own enter.
 - **WI3 pan (M5, M6).** `PointerVelocity` is owned by the press's pointer from its press to its release (verification
   round 1: another pointer's press, moves and release are refused meanwhile, by `TrackPointer` and by the window-wide
-  follow, instead of a second press taking the pan over; the owner's release, on either path, ends the ownership), and
+  follow, instead of a second press taking the pan over; the owner's release, on either path, ends the ownership, and
+  so does the pan's end, completed or canceled, through the port's `PanEnded`, and the owner's `PointerCanceled` while
+  the follow runs (verification round 2: a canceled touch raises no release, and the old touch's id would otherwise
+  refuse every later touch on the view), and
   a pointer that rested longer than its 100 ms window has velocity 0, so a pan held still and then released ends at
   rest; the follow also sees the release outside the view. A move without movement reports nothing through the follow
   and leaves the last move's velocity on `TrackPointer` (verification T5: one arriving more than 100 ms into a stall

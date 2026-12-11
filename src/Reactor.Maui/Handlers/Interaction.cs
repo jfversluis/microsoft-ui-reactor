@@ -802,6 +802,9 @@ internal static class Interaction
                 var session = state.PanSession;
                 state.PanSession = null;
                 EndFollow(session);
+                // Verification round 2: a canceled pan (WinUI's PointerCanceled) raises no release, so the tracker's
+                // ownership ends with the pan itself; else the next touch (a new pointer id) would be refused for good.
+                port.PanEnded(view);
                 if (session is not { Retired: false, Began: true }) return;
                 if (session.Owner != owner)
                 {

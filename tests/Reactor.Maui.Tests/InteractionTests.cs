@@ -28,7 +28,18 @@ internal sealed class RecordingInteractionPort : InteractionPort
     public override bool PinchScaleIsRatio => Ratio;
     public override PanSample? NativePan(View view) => NativePanSample;
     public bool ForeignPointer;
-    public override Point? TrackPointer(View view, PointerEventArgs e, bool down, bool released = false) => ForeignPointer ? null : TrackedVelocity;
+    /// <summary>A real tracker, fed the test's <see cref="Pointer"/> id and clock, as Windows' port feeds its own.</summary>
+    public PointerVelocity? Tracker;
+    public uint Pointer;
+    public override Point? TrackPointer(View view, PointerEventArgs e, bool down, bool released = false)
+    {
+        if (Tracker is not { } tracker) return ForeignPointer ? null : TrackedVelocity;
+        var (time, at) = (Clock.TotalMilliseconds, e.GetPosition(null) ?? default);
+        if (down) return tracker.Press(Pointer, time, at) ? tracker.Velocity : null;
+        if (released) return tracker.Release(Pointer, time, at) ? tracker.Velocity : null;
+        return tracker.Add(Pointer, time, at) == PointerSample.Refused ? null : tracker.Velocity;
+    }
+    public override void PanEnded(View view) => Tracker?.EndOwnership();
     public override void PointerRecognizerRemoved(View view) => PointerRemovals.Add(view);
     public bool? Buttons;
     public override bool? ButtonsDown(PointerEventArgs e) => Buttons;
@@ -876,6 +887,39 @@ public sealed class InteractionTests : IDisposable
         Assert.True(tracker.Press(9, 2000, new Point(500, 300))); // positive control: after it, a new press takes it
         Assert.Equal(PointerSample.Refused, tracker.Add(7, 2016, new Point(0, 0)));
         Assert.Equal(PointerSample.Moved, tracker.Add(9, 2016, new Point(516, 300)));
+    }
+
+    [Fact]
+    public void WindowsPan_CanceledWithoutARelease_EndsTheOwnership_SoTheNextTouchsPressTracks()
+    {
+        // Verification round 2: WinUI's PointerCanceled ends MAUI's pan (Canceled) with no release; the tracker kept the
+        // old touch's id as owner, and every later touch (a new id) was refused for the view's life.
+        _port.Tracks = true;
+        _port.Tracker = new PointerVelocity();
+        var seen = new List<PanGesture>();
+        var host = Controls().Render(VStack(Label("a").OnPan(seen.Add, onEnded: seen.Add, onCancelled: seen.Add)));
+        var label = First(host);
+        var pan = (IPanGestureController)One<PanGestureRecognizer>(label);
+        var helper = One<PointerGestureRecognizer>(label);
+
+        _port.Pointer = 1; // touch A
+        helper.SendPointerPressed(label, _ => new Point(10, 10));
+        pan.SendPanStarted(label, 1);
+        _port.Clock += TimeSpan.FromMilliseconds(16);
+        helper.SendPointerMoved(label, _ => new Point(30, 10));
+        pan.SendPan(label, 20, 0, 1);
+        pan.SendPanCanceled(label, 1); // no PointerReleased follows
+        Assert.Equal(GesturePhase.Cancelled, seen[^1].Phase);
+
+        _port.Pointer = 2; // touch B: a new id
+        _port.Clock += TimeSpan.FromMilliseconds(500);
+        helper.SendPointerPressed(label, _ => new Point(100, 50));
+        pan.SendPanStarted(label, 2);
+        _port.Clock += TimeSpan.FromMilliseconds(16);
+        helper.SendPointerMoved(label, _ => new Point(116, 50));
+        pan.SendPan(label, 16, 0, 2);
+        Assert.Equal((new Point(116, 50), new Point(100, 50)), (seen[^1].Position, seen[^1].StartPosition));
+        Assert.Equal(1, seen[^1].Velocity.X, 6); // B's own samples: 16 DIP in 16 ms
     }
 
     [Fact]

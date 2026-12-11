@@ -363,6 +363,14 @@ M1–M5, M7–M9 and T1–T3 confirmed fixed and the M10 rejection accepted. The
 | T5 also: a move without movement more than 100 ms into a stall reported velocity 0 through the follow (since M5) | the follow reports nothing for a still sample; `TrackPointer` leaves the last move's velocity (`MoveVelocity`) for one | `PointerVelocity_AMoveWithoutMovement_LeavesTheMovesVelocity_EvenPastTheWindow` (a still sample reported as a move → KILLED) |
 | M7 low: WK.5 checked where the value lands, not the traversal | `TabOrder_Windows` declares s3 (1), search (2), s1 (3) against reading order and asserts Tab's traversal. Measured (`48645207622`): `s3 → s1 → search`, because the `AutoSuggestBox`'s `TabFocusNavigation` is `Local`. Fix: the port's `TabIndexScope` (the `AutoSuggestBox`) takes the declared `TabIndex` too, restored by WCX2's rule | `WK1_ATabIndexScopeAroundTheEndpoint_TakesTheTabIndexToo_AndIsRestoredByTheSameRule` (no scope write → KILLED; a scope that goes away keeps Reactor's value → KILLED); device `TabOrder_Windows` (the traversal, gate runs below) |
 
+## Verification round 2 (both families, on `0e8cf118`)
+
+T5's oracle and M7 approved (`TabIndexScope`'s ownership and restore, the oracle's soundness). One blocker, in M6:
+
+| Finding | Fix | Test (mutant → result) |
+|---|---|---|
+| M6's ownership ended only at a release. A touch WinUI cancels (`PointerCanceled`) ends MAUI's pan as `Canceled` with no release, and the follow's release handler is removed with the pan, so the old touch's id stayed the owner: every later touch (a new id) on that view was refused for its life, and the stale press time made the first update's estimate about 0. The mouse (one constant id) was unaffected | the pan's end, completed or canceled, calls the port's new `PanEnded(view)` (Windows: `PointerVelocity.EndOwnership()`; a no-op elsewhere), and the follow also ends the owner's ownership at its `PointerCanceled` | `WindowsPan_CanceledWithoutARelease_EndsTheOwnership_SoTheNextTouchsPressTracks` (a real `PointerVelocity` behind the recording port: A presses, pans, is canceled with no release; B's press is accepted and B's own samples give the position, start and velocity). Mutants: the hook not called → KILLED; `EndOwnership` a no-op → KILLED |
+
 ## PENDING-MANUAL
 
 A real mouse drag of a window's frame (CI drives the user's resize and move through `AppWindow`), the title bar's drag

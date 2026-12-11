@@ -91,6 +91,12 @@ internal class InteractionPort
     public virtual Point? TrackPointer(View view, PointerEventArgs e, bool down, bool released = false) => new Point();
 
     /// <summary>
+    /// The view's pan ended, completed or canceled (Windows: the tracker's pointer ownership ends; a cancellation raises
+    /// no release). A no-op elsewhere.
+    /// </summary>
+    public virtual void PanEnded(View view) { }
+
+    /// <summary>
     /// Spec 908 WI3 (Windows): follows the pointer of a running pan wherever it is in the window, with its position in the
     /// view's coordinates and the tracker's velocity. A mouse that leaves the view during a pan raises no more pointer events
     /// on it (no capture) while the manipulation goes on. <see langword="null"/> where the pan's pointer stays with the
@@ -910,6 +916,11 @@ internal class InteractionPort
         private static readonly global::System.Runtime.CompilerServices.ConditionalWeakTable<View, PointerVelocity> Velocities = new();
 
         /// <summary>WI3: the pointer's velocity in DIP per millisecond, in window coordinates (the view's own movement isn't the pointer's).</summary>
+        public override void PanEnded(View view)
+        {
+            if (Velocities.TryGetValue(view, out var tracker)) tracker.EndOwnership();
+        }
+
         public override Point? TrackPointer(View view, PointerEventArgs e, bool down, bool released = false)
         {
             // WinUI's own point, as FollowPanPointer reads it: one move seen by both is one sample (same time, same place).
@@ -963,12 +974,16 @@ internal class InteractionPort
                 var p = e.GetCurrentPoint(null);
                 if (tracker.Release(p.PointerId, p.Timestamp / 1000.0, new Point(p.Position.X, p.Position.Y))) Report(e);
             });
+            // The owner's cancellation (a touch the system took) ends its ownership too: no release follows it.
+            var canceled = new Microsoft.UI.Xaml.Input.PointerEventHandler((_, e) => tracker.EndOwnership(e.GetCurrentPoint(null).PointerId));
             root.AddHandler(Microsoft.UI.Xaml.UIElement.PointerMovedEvent, move, true);
             root.AddHandler(Microsoft.UI.Xaml.UIElement.PointerReleasedEvent, release, true);
+            root.AddHandler(Microsoft.UI.Xaml.UIElement.PointerCanceledEvent, canceled, true);
             return new ActionDisposable(() =>
             {
                 root.RemoveHandler(Microsoft.UI.Xaml.UIElement.PointerMovedEvent, move);
                 root.RemoveHandler(Microsoft.UI.Xaml.UIElement.PointerReleasedEvent, release);
+                root.RemoveHandler(Microsoft.UI.Xaml.UIElement.PointerCanceledEvent, canceled);
             });
         }
 
@@ -1496,6 +1511,15 @@ internal sealed class PointerVelocity
         Add(timeMs, at);
         _pointer = null;
         return true;
+    }
+
+    /// <summary>
+    /// The ownership ends without a release (the pan ended or was canceled): the next press, any pointer's, takes it. With
+    /// <paramref name="pointer"/>, only if that pointer is the owner.
+    /// </summary>
+    public void EndOwnership(uint? pointer = null)
+    {
+        if (pointer is null || !Foreign(pointer)) _pointer = null;
     }
 
     /// <summary>Adds a sample; returns whether it moved (a new position, or a later position at the newest one's time).</summary>
