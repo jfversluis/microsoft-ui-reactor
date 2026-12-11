@@ -512,7 +512,7 @@ internal static class WinInput
     }
 
     /// <summary>A left-button drag from <paramref name="from"/> to <paramref name="to"/> (DIPs in the element), in steps.</summary>
-    internal static async Task Drag(Microsoft.UI.Xaml.UIElement element, Point from, Point to, int steps = 12, int stepMs = 16, int holdBeforeUpMs = 0, int holdBeforeMoveMs = 0)
+    internal static async Task Drag(Microsoft.UI.Xaml.UIElement element, Point from, Point to, int steps = 12, int stepMs = 16, int holdBeforeUpMs = 0, int holdBeforeMoveMs = 0, int stallAtStep = 0, int stallMs = 0)
     {
         await Foreground(element);
         var a = ScreenPoint(element, from);
@@ -522,7 +522,7 @@ internal static class WinInput
         if (holdBeforeMoveMs > 0) await Task.Delay(holdBeforeMoveMs);
         for (var i = 1; i <= steps; i++)
         {
-            await Task.Delay(stepMs);
+            await Task.Delay(stepMs + (i == stallAtStep ? stallMs : 0)); // a deliberate stall: one step late (T5's control)
             var p = ScreenPoint(element, new Point(from.X + (to.X - from.X) * i / steps, from.Y + (to.Y - from.Y) * i / steps));
             Sent(WinNative.Send(WinNative.MoveTo(p.X, p.Y)), 1, "a drag move");
         }

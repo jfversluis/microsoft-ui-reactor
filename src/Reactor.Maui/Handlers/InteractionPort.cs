@@ -60,20 +60,65 @@ internal class InteractionPort
         dispatcher?.DispatchDelayed(delay, work);
     }
 
+    /// <summary>
+    /// Spec 908 WI3: whether MAUI's pinch scale is already the fingers' ratio since the last update (Windows: WinUI's
+    /// <c>ManipulationDelta.Delta.Scale</c>), so PI2's inversion of Android's <c>1 + (r − 1)·k</c> doesn't apply.
+    /// </summary>
+    public virtual bool PinchScaleIsRatio => false;
+
     /// <summary>UIKit's cumulative pinch scale (Apple), or <see langword="null"/> to invert MAUI's values (PI2).</summary>
     public virtual double? NativePinchScale(View view) => null;
 
     /// <summary>Whether a pan update waits for the pointer event of the same touch (Android, PN3).</summary>
     public virtual bool PairsPanWithPointer => false;
 
+    /// <summary>
+    /// Spec 908 WI3: whether the pan's position and velocity come from a pointer recognizer of Reactor's beside it, fed to
+    /// <see cref="TrackPointer"/> (Windows: MAUI's pan reports only its translation). Unlike Android's pairing (PN3), each
+    /// pan update is delivered at once with the latest pointer sample: WinUI raises the pointer event first.
+    /// </summary>
+    public virtual bool TracksPanPointer => false;
+
     /// <summary>The native pan recognizer's location and velocity (Apple), or <see langword="null"/>.</summary>
     public virtual PanSample? NativePan(View view) => null;
 
-    /// <summary>Feeds a paired pointer event to the velocity tracker; returns the velocity in DIP per millisecond (Android).</summary>
-    public virtual Point TrackPointer(View view, PointerEventArgs e, bool down) => default;
+    /// <summary>
+    /// Feeds a paired pointer event (a press, a move, or with <paramref name="released"/> the release) to the velocity
+    /// tracker; returns the velocity in DIP per millisecond, or <see langword="null"/> when the event isn't the pan's
+    /// pointer's (Windows, review M6: while the press's pointer is down, another touch's press, moves and release, or the
+    /// mouse's, don't move the pan).
+    /// </summary>
+    public virtual Point? TrackPointer(View view, PointerEventArgs e, bool down, bool released = false) => new Point();
+
+    /// <summary>
+    /// The view's pan ended, completed or canceled (Windows: the tracker's pointer ownership ends; a cancellation raises
+    /// no release). A no-op elsewhere.
+    /// </summary>
+    public virtual void PanEnded(View view) { }
+
+    /// <summary>
+    /// Spec 908 WI3 (Windows): follows the pointer of a running pan wherever it is in the window, with its position in the
+    /// view's coordinates and the tracker's velocity. A mouse that leaves the view during a pan raises no more pointer events
+    /// on it (no capture) while the manipulation goes on. <see langword="null"/> where the pan's pointer stays with the
+    /// view (Android's touch) or isn't tracked.
+    /// </summary>
+    public virtual IDisposable? FollowPanPointer(View view, Action<Point, Point> moved) => null;
 
     /// <summary>Reactor removed its pointer recognizer: the Mac's leftover right-click interaction goes too (PT2).</summary>
     public virtual void PointerRecognizerRemoved(View view) { }
+
+    /// <summary>
+    /// Spec 908 WI3: whether a mouse button is still down during a pointer event, or <see langword="null"/> where the
+    /// event doesn't tell (Apple, Android: a touch ends at its exit). On Windows a pressed mouse that leaves the view raises
+    /// <c>Exited</c> and its press goes on (PT5: its moves after a rebind are the press owner's, not the next item's).
+    /// </summary>
+    public virtual bool? ButtonsDown(PointerEventArgs e) => null;
+
+    /// <summary>
+    /// Spec 908 WI3: whether Reactor refuses input to a view MAUI reads disabled, because the native doesn't (Windows).
+    /// Apple's and Android's natives refuse it themselves (<c>UserInteractionEnabled</c>, <c>Enabled</c>).
+    /// </summary>
+    public virtual bool GatesDisabledInput => false;
 
     /// <summary>
     /// Observes the platform's own end of the drag a source started, a confirmation beside MAUI's <c>DropCompleted</c>
@@ -140,6 +185,9 @@ internal class InteractionPort
         return true;
     }
 
+    /// <summary>Spec 908 WMB1b: whether a page's menu bar shows only inside a navigation toolbar's host (Windows).</summary>
+    public virtual bool MenuBarNeedsToolbarHost => false;
+
     /// <summary>CX9: shows the view's menu now (Android's long press and context click: a popup anchored to the view).</summary>
     public virtual void ShowContextMenu(View view, ContextMenuHost host) { }
 
@@ -150,6 +198,21 @@ internal class InteractionPort
 
     /// <summary>KO3: whether the order is written into forward links (Android).</summary>
     public virtual bool WritesForwardLinks => false;
+
+    /// <summary>
+    /// Spec 908 WK1: whether the order is the platform's own, written as each endpoint's native <c>TabIndex</c> and
+    /// <c>IsTabStop</c> (Windows), instead of KA/KO's page orders.
+    /// </summary>
+    public virtual bool WritesNativeTabOrder => false;
+
+    /// <summary>WCX2, WK2: the native property values Reactor records and restores (Windows: dependency properties).</summary>
+    public virtual INativeValuePort? NativeValues => null;
+
+    /// <summary>WK1: the endpoint's native <c>TabIndex</c> property (Windows: <c>Control.TabIndexProperty</c>).</summary>
+    public virtual object? TabIndexProperty => null;
+
+    /// <summary>WK1: the endpoint's native <c>IsTabStop</c> property (Windows: <c>Control.IsTabStopProperty</c>).</summary>
+    public virtual object? IsTabStopProperty => null;
 
     /// <summary>KO3: the endpoint's id, generated when it has none.</summary>
     public virtual int EnsureFocusId(object endpoint) => TabOrder.NoId;
@@ -165,6 +228,13 @@ internal class InteractionPort
 
     /// <summary>KO3: calls <paramref name="changed"/> when the view's handler (so its endpoint) changes, until disposed.</summary>
     public virtual IDisposable WatchEndpoint(IView view, Action changed) => HandlerEvents.Subscribe(view, changed);
+
+    /// <summary>
+    /// Spec 908 WK1 (verification M7): a native around <paramref name="endpoint"/> whose own <c>TabIndex</c> places it among
+    /// its siblings (WinUI's <c>TabFocusNavigation = Local</c> scopes the endpoint's to inside it: a search bar's
+    /// <c>AutoSuggestBox</c>), or <see langword="null"/>. Reactor writes the declared <c>TabIndex</c> there too.
+    /// </summary>
+    public virtual object? TabIndexScope(IView view, object endpoint) => null;
 
     public virtual int ReadNextFocus(object endpoint) => TabOrder.NoId;
 
@@ -544,7 +614,7 @@ internal class InteractionPort
 
         public override object? FocusEndpoint(IView view)
         {
-            if (view is Microsoft.Maui.ILayout or IContentView or IScrollView || view.Handler?.PlatformView is not UIKit.UIView platform) return null;
+            if (FocusEndpoints.IsContainer(view) || view.Handler?.PlatformView is not UIKit.UIView platform) return null;
             if (platform is UIKit.UITextField or UIKit.UITextView) return platform;
             // A control whose text input is inside it (a search bar): its own descendant, never another view's.
             var pending = new Stack<UIKit.UIView>(platform.Subviews);
@@ -796,6 +866,155 @@ internal class InteractionPort
     {
         private static bool _ambiguousSaid;
 
+        /// <summary>WCX1: Reactor's WinUI <c>MenuFlyout</c> as the native's <c>ContextFlyout</c>, restored by WCX2's rule.</summary>
+        public override IDisposable? InstallContextMenu(IView view, ContextMenuHost host) => new WindowsContextMenu(view, host);
+
+        public override bool TracksPanPointer => true;
+
+        public override bool PinchScaleIsRatio => true;
+
+        public override bool GatesDisabledInput => true;
+
+        /// <summary>WI3: the WinUI element the drag started on; WinUI raises the drag's <c>DropCompleted</c> on it.</summary>
+        public override object? DragStartKey(DragStartingEventArgs e) => e.PlatformArgs?.Sender;
+
+        /// <summary>
+        /// WI3: WinUI's own <c>DropCompleted</c> on the element the drag started on, beside MAUI's (the primary terminal).
+        /// MAUI disposes a view's gesture manager when its window goes (an ancestor removed, the drop unmounting the
+        /// source), so MAUI's <c>DropCompleted</c> never comes for such a source; WinUI still raises its own.
+        /// </summary>
+        public override IDisposable? ObserveDragEnd(View source, object? nativeKey, Action ended) =>
+            nativeKey is Microsoft.UI.Xaml.UIElement element ? new WinDropCompletedWatch(element, ended) : null;
+
+        private sealed class WinDropCompletedWatch : IDisposable
+        {
+            private Microsoft.UI.Xaml.UIElement? _element;
+            private readonly Action _ended;
+
+            public WinDropCompletedWatch(Microsoft.UI.Xaml.UIElement element, Action ended)
+            {
+                _element = element;
+                _ended = ended;
+                element.DropCompleted += OnDropCompleted;
+            }
+
+            private void OnDropCompleted(Microsoft.UI.Xaml.UIElement sender, Microsoft.UI.Xaml.DropCompletedEventArgs args) => _ended();
+
+            public void Dispose()
+            {
+                if (_element is null) return;
+                _element.DropCompleted -= OnDropCompleted;
+                _element = null;
+            }
+        }
+
+        public override bool? ButtonsDown(PointerEventArgs e) =>
+            e.PlatformArgs?.PointerRoutedEventArgs?.GetCurrentPoint(null)?.Properties is { } p
+                ? p.IsLeftButtonPressed || p.IsRightButtonPressed || p.IsMiddleButtonPressed
+                : null;
+
+        private static readonly global::System.Runtime.CompilerServices.ConditionalWeakTable<View, PointerVelocity> Velocities = new();
+
+        /// <summary>WI3: the pointer's velocity in DIP per millisecond, in window coordinates (the view's own movement isn't the pointer's).</summary>
+        public override void PanEnded(View view)
+        {
+            if (Velocities.TryGetValue(view, out var tracker)) tracker.EndOwnership();
+        }
+
+        public override Point? TrackPointer(View view, PointerEventArgs e, bool down, bool released = false)
+        {
+            // WinUI's own point, as FollowPanPointer reads it: one move seen by both is one sample (same time, same place).
+            Point at;
+            double time;
+            uint? pointer = null;
+            if (e.PlatformArgs?.PointerRoutedEventArgs?.GetCurrentPoint(null) is { } point)
+            {
+                at = new Point(point.Position.X, point.Position.Y);
+                time = point.Timestamp / 1000.0;
+                pointer = point.PointerId;
+            }
+            else if (e.GetPosition(null) is { } position)
+            {
+                at = position;
+                time = Stopwatch.GetElapsedTime(s_start).TotalMilliseconds;
+            }
+            else return new Point();
+            var tracker = Velocities.GetValue(view, static _ => new PointerVelocity());
+            return tracker.Track(pointer, time, at, down, released, (id, ended) => WatchPressEnd(view, id, ended));
+        }
+
+        /// <summary>
+        /// Verification round 3: the owner's press lasts until its release or cancellation anywhere in the window (handled
+        /// events too), whether or not a pan was recognized (a touch canceled before MAUI's first delta raises no pan end).
+        /// </summary>
+        private static IDisposable? WatchPressEnd(View view, uint pointer, Action ended)
+        {
+            if (view.Handler?.PlatformView is not Microsoft.UI.Xaml.UIElement native || native.XamlRoot?.Content is not Microsoft.UI.Xaml.UIElement root)
+                return null;
+            var handler = new Microsoft.UI.Xaml.Input.PointerEventHandler((_, e) =>
+            {
+                if (e.Pointer.PointerId == pointer) ended();
+            });
+            root.AddHandler(Microsoft.UI.Xaml.UIElement.PointerReleasedEvent, handler, true);
+            root.AddHandler(Microsoft.UI.Xaml.UIElement.PointerCanceledEvent, handler, true);
+            return new ActionDisposable(() =>
+            {
+                root.RemoveHandler(Microsoft.UI.Xaml.UIElement.PointerReleasedEvent, handler);
+                root.RemoveHandler(Microsoft.UI.Xaml.UIElement.PointerCanceledEvent, handler);
+            });
+        }
+
+        /// <summary>
+        /// WI3: the window content's pointer moves, handled ones too, while a pan runs: the same samples as
+        /// <see cref="TrackPointer"/> (one timestamp, one sample) and the ones outside the view.
+        /// </summary>
+        public override IDisposable? FollowPanPointer(View view, Action<Point, Point> moved)
+        {
+            if (view.Handler?.PlatformView is not Microsoft.UI.Xaml.UIElement native || native.XamlRoot?.Content is not Microsoft.UI.Xaml.UIElement root)
+                return null;
+            var tracker = Velocities.GetValue(view, static _ => new PointerVelocity());
+            void Report(Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e) =>
+                moved(new Point(e.GetCurrentPoint(native).Position.X, e.GetCurrentPoint(native).Position.Y), tracker.Velocity);
+            // Review M6: only the pan's pointer moves it; a move without movement reports nothing (verification T5).
+            var move = new Microsoft.UI.Xaml.Input.PointerEventHandler((_, e) =>
+            {
+                var p = e.GetCurrentPoint(null);
+                if (tracker.Add(p.PointerId, p.Timestamp / 1000.0, new Point(p.Position.X, p.Position.Y)) == PointerSample.Moved) Report(e);
+            });
+            // Review M5: its release outside the view counts too, and ends its ownership.
+            var release = new Microsoft.UI.Xaml.Input.PointerEventHandler((_, e) =>
+            {
+                var p = e.GetCurrentPoint(null);
+                if (tracker.Release(p.PointerId, p.Timestamp / 1000.0, new Point(p.Position.X, p.Position.Y))) Report(e);
+            });
+            // The owner's cancellation is the press watch's (TrackPointer's WatchPressEnd), which lives as long as the press.
+            root.AddHandler(Microsoft.UI.Xaml.UIElement.PointerMovedEvent, move, true);
+            root.AddHandler(Microsoft.UI.Xaml.UIElement.PointerReleasedEvent, release, true);
+            return new ActionDisposable(() =>
+            {
+                root.RemoveHandler(Microsoft.UI.Xaml.UIElement.PointerMovedEvent, move);
+                root.RemoveHandler(Microsoft.UI.Xaml.UIElement.PointerReleasedEvent, release);
+            });
+        }
+
+        public override bool WritesNativeTabOrder => true;
+
+        public override bool MenuBarNeedsToolbarHost => true;
+
+        public override INativeValuePort NativeValues => WinUIValues.Instance;
+
+        public override object TabIndexProperty => Microsoft.UI.Xaml.Controls.Control.TabIndexProperty;
+
+        public override object IsTabStopProperty => Microsoft.UI.Xaml.Controls.Control.IsTabStopProperty;
+
+        /// <summary>WK1: the native control that takes focus (the entry's text box, a button, a switch).</summary>
+        public override object? FocusEndpoint(IView view) => WindowsFocus.Endpoint(view);
+
+        public override IDisposable WatchEndpoint(IView view, Action changed) => WindowsFocus.Watch(view, changed);
+
+        public override object? TabIndexScope(IView view, object endpoint) =>
+            view.Handler?.PlatformView is Microsoft.UI.Xaml.Controls.AutoSuggestBox box && !ReferenceEquals(box, endpoint) ? box : null;
+
         /// <summary>WMB6: as Apple's, through the system back's walk (Shell, navigation, flyout, tabs, modals).</summary>
         public override bool IsCurrentPage(Page page)
         {
@@ -836,9 +1055,9 @@ internal class InteractionPort
 
         public override bool PairsPanWithPointer => true;
 
-        public override Point TrackPointer(View view, PointerEventArgs e, bool down)
+        public override Point? TrackPointer(View view, PointerEventArgs e, bool down, bool released = false)
         {
-            if (e.PlatformArgs?.MotionEvent is not { } motion) return default;
+            if (e.PlatformArgs?.MotionEvent is not { } motion) return new Point();
             var tracker = Trackers.GetValue(view, static _ => global::Android.Views.VelocityTracker.Obtain()!);
             if (down) tracker.Clear();
             // Window coordinates: the view's own movement (a translation, an animation) isn't the pointer's.
@@ -902,7 +1121,7 @@ internal class InteractionPort
 
         public override object? FocusEndpoint(IView view)
         {
-            if (view is Microsoft.Maui.ILayout or IContentView or IScrollView || view.Handler?.PlatformView is not global::Android.Views.View platform) return null;
+            if (FocusEndpoints.IsContainer(view) || view.Handler?.PlatformView is not global::Android.Views.View platform) return null;
             // H3: a control whose input is inside it: its first focusable descendant, depth first, never inside another
             // view's content (a MAUI layout or content host below it). A search view is focusable itself but hands focus
             // to its query editor, which is the view that holds focus; any other focusable control (a collection's
@@ -1248,4 +1467,158 @@ internal static class KeyWindow
         if (active > 0) return active == 1 ? activeOnly : null;
         return count == 1 ? only : null;
     }
+}
+
+/// <summary>
+/// A pointer's velocity from its recent samples (spec 908 WI3, Windows' pan): the displacement over the samples of the last
+/// <see cref="Window"/> milliseconds divided by their time span, in DIP per millisecond (spec 906 PN5's unit). Older
+/// samples are dropped, but the two newest always count: after a pause the velocity is the move over the pause. Samples
+/// at one timestamp (WinUI raising one move to two listeners) are one sample, and a sample that didn't move is none, but
+/// it tells the time: a pointer that rested longer than the window has velocity 0 (review M5: a pan held still, then
+/// released, ends at rest). The press's pointer owns the tracker from its press to its release: another pointer's press,
+/// moves and release are refused meanwhile (review M6), and after the release a new press takes it.
+/// </summary>
+internal sealed class PointerVelocity
+{
+    /// <summary>How far back the estimate looks, in milliseconds (Android's tracker uses about 100 ms).</summary>
+    internal const double Window = 100;
+
+    private readonly List<(double Time, Point At)> _samples = [];
+    private double _latest = double.NegativeInfinity;
+    /// <summary>The owner: the pressed pointer, from its press to its release (null: none, or a press without an id).</summary>
+    private uint? _pointer;
+    /// <summary>The platform's watch on the owner's press: its release or cancellation anywhere ends the ownership.</summary>
+    private IDisposable? _pressWatch;
+
+    public void Clear()
+    {
+        _samples.Clear();
+        _latest = double.NegativeInfinity;
+        Disown();
+    }
+
+    private void Disown()
+    {
+        _pointer = null;
+        var watch = _pressWatch;
+        _pressWatch = null;
+        watch?.Dispose();
+    }
+
+    /// <summary>
+    /// A pointer event, as the Windows port feeds it: a press (<paramref name="down"/>), a release or a move. Returns the
+    /// velocity, or null when it isn't the owner's. An accepted press with an id is watched through
+    /// <paramref name="watchPressEnd"/> (the id, the callback to run at its release or cancellation) until the ownership ends,
+    /// so a press whose pan never started, or ended without a release, still lets the next press take it (verification
+    /// round 3).
+    /// </summary>
+    public Point? Track(uint? pointer, double timeMs, Point at, bool down, bool released, Func<uint, Action, IDisposable?>? watchPressEnd)
+    {
+        if (down)
+        {
+            if (!Press(pointer, timeMs, at)) return null;
+            if (pointer is { } id && watchPressEnd is not null) _pressWatch = watchPressEnd(id, () => EndOwnership(id));
+            return Velocity;
+        }
+        if (released) return Release(pointer, timeMs, at) ? Velocity : null;
+        return Add(pointer, timeMs, at) switch
+        {
+            PointerSample.Moved => Velocity,
+            // A move without movement changes nothing (verification T5: one more than 100 ms into a stall read 0).
+            PointerSample.Still => MoveVelocity,
+            _ => null,
+        };
+    }
+
+    private bool Foreign(uint? pointer) => _pointer is { } owner && pointer is { } id && id != owner;
+
+    /// <summary>
+    /// A press: the tracker starts over, owned by <paramref name="pointer"/> (null: any pointer's samples count), unless
+    /// the owner is still down and this is another pointer's press (refused: false).
+    /// </summary>
+    public bool Press(uint? pointer, double timeMs, Point at)
+    {
+        if (Foreign(pointer)) return false;
+        Clear();
+        _pointer = pointer;
+        Add(timeMs, at);
+        return true;
+    }
+
+    /// <summary>Adds a move unless it is another pointer's than the owner's; says whether it moved.</summary>
+    public PointerSample Add(uint? pointer, double timeMs, Point at) =>
+        Foreign(pointer) ? PointerSample.Refused : Add(timeMs, at) ? PointerSample.Moved : PointerSample.Still;
+
+    /// <summary>The owner's release: its sample counts and the ownership ends. Another pointer's is refused (false).</summary>
+    public bool Release(uint? pointer, double timeMs, Point at)
+    {
+        if (Foreign(pointer)) return false;
+        Add(timeMs, at);
+        Disown();
+        return true;
+    }
+
+    /// <summary>
+    /// The ownership ends without a release (the pan ended or was canceled): the next press, any pointer's, takes it. With
+    /// <paramref name="pointer"/>, only if that pointer is the owner.
+    /// </summary>
+    public void EndOwnership(uint? pointer = null)
+    {
+        if (pointer is null || !Foreign(pointer)) Disown();
+    }
+
+    /// <summary>Adds a sample; returns whether it moved (a new position, or a later position at the newest one's time).</summary>
+    public bool Add(double timeMs, Point at)
+    {
+        _latest = Math.Max(_latest, timeMs);
+        // A second sample at the newest one's time replaces it (one move raised to two listeners), and a sample at the
+        // newest one's position is no sample: WinUI raises a move without movement when what is under a resting pointer
+        // changes (a render). Either would leave the window with no movement in it, and the velocity 0 (the device's
+        // Interaction_Pan_Values read 0 for an update in gate runs).
+        bool moved;
+        if (_samples.Count > 0 && _samples[^1].Time == timeMs)
+        {
+            moved = _samples[^1].At != at;
+            _samples[^1] = (timeMs, at);
+        }
+        else if (_samples.Count > 0 && _samples[^1].At == at) return false;
+        else
+        {
+            moved = true;
+            _samples.Add((timeMs, at));
+        }
+        var drop = 0;
+        while (_samples.Count - drop > 2 && timeMs - _samples[drop].Time > Window) drop++;
+        if (drop > 0) _samples.RemoveRange(0, drop);
+        return moved;
+    }
+
+    /// <summary>The velocity, 0 once the pointer has rested longer than <see cref="Window"/> since its last move.</summary>
+    public Point Velocity => _samples.Count > 0 && _latest - _samples[^1].Time > Window ? default : MoveVelocity;
+
+    /// <summary>The velocity over the samples, as of the last move (a rest since then not counted).</summary>
+    public Point MoveVelocity
+    {
+        get
+        {
+            if (_samples.Count < 2) return default;
+            var (first, last) = (_samples[0], _samples[^1]);
+            var span = last.Time - first.Time;
+            if (span <= 0) return default;
+            return new Point((last.At.X - first.At.X) / span, (last.At.Y - first.At.Y) / span);
+        }
+    }
+}
+
+/// <summary>What <see cref="PointerVelocity.Add(uint?, double, Point)"/> made of a sample.</summary>
+internal enum PointerSample
+{
+    /// <summary>Another pointer's than the owner's: not counted.</summary>
+    Refused,
+
+    /// <summary>The owner's, at its last position: it tells the time only.</summary>
+    Still,
+
+    /// <summary>The owner's, moved.</summary>
+    Moved,
 }

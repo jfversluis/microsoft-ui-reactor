@@ -43,6 +43,36 @@ public static partial class Fixtures
 
     private static string IxP(Point p) => $"{p.X:0.#},{p.Y:0.#}";
 
+#if WINDOWS
+    /// <summary>
+    /// Verification T5: the updates below the unit band, each matched one-to-one to a stall of the pan's own pointer (a
+    /// step between two of its moving samples, from its press to its release, longer than <paramref name="stallMs"/>,
+    /// moving right): the update arrived at the stall's late step (the trace held the move before it or the late move
+    /// itself) and its X velocity is the stall's own speed within ±25 % (the speed is above 0, so 0 never matches).
+    /// </summary>
+    private static (bool Ok, int Matched, string Note) IxMatchStalls(PointerTrace trace, List<(Point V, int Moves)> below, double stallMs)
+    {
+        var stalls = trace.Stalls(stallMs);
+        var used = new bool[stalls.Count];
+        var matched = 0;
+        var notes = new List<string>();
+        foreach (var (v, moves) in below)
+        {
+            var hit = -1;
+            for (var j = 0; j < stalls.Count && hit < 0; j++)
+            {
+                var st = stalls[j];
+                if (!used[j] && st.SpeedX > 0 && (moves == st.Move || moves == st.Move - 1) && Math.Abs(v.X - st.SpeedX) <= 0.25 * st.SpeedX) hit = j;
+            }
+            notes.Add(FormattableString.Invariant($"{v.X:0.###} at move {moves} → {(hit < 0 ? "no stall" : $"stall {stalls[hit].Move} ({stalls[hit].ToMs - stalls[hit].FromMs:0} ms, {stalls[hit].SpeedX:0.###})")}"));
+            if (hit < 0) return (false, matched, string.Join("; ", notes));
+            used[hit] = true;
+            matched++;
+        }
+        return (true, matched, FormattableString.Invariant($"stalls [{string.Join(" ", stalls.Select(st => $"move {st.Move} {st.ToMs - st.FromMs:0} ms {st.SpeedX:0.###}"))}]; below the band [{string.Join("; ", notes)}]"));
+    }
+#endif
+
     private static Point? IxAt(PointerEventArgs e, object sender) => e.GetPosition(sender as MElement);
 
     /// <summary>A window point mapped into the view's own (unscaled) coordinates through its presented frame.</summary>
@@ -121,6 +151,45 @@ public static partial class Fixtures
                 PendingManual("Interaction_Pointer_Events: Mac hover (Entered, Moved, Exited) and a primary click with a real pointer");
                 return;
             }
+#if WINDOWS
+            // Spec 908 WI3: the mouse by SendInput into the app's own window (W2, W32).
+            if (OperatingSystem.IsWindows())
+            {
+                events.Clear();
+                var clicked = await WinIx.Click(view, inside);
+                await IxUntil(() => events.Any(e => e.Kind == "Released"), 3000);
+                await c.Settle(300);
+                log.Add($"{clicked} at {IxP(expected)} → {Take()}");
+                var winPress = events.FirstOrDefault(e => e.Kind == "Pressed");
+                var winRelease = events.FirstOrDefault(e => e.Kind == "Released");
+                Check(winPress is { Generation: "second", Button: ButtonsMask.Primary }, "a real click raises the current element's OnPointerPressed (primary)");
+                IxNear(expected, winPress!.At, "the press's view-local position");
+                IxNear(expected, winRelease?.At, "the release's view-local position");
+                Check(events.All(e => e.Generation == "second"), "no event reaches the first element");
+
+                await WinIx.Hover(view, [new Point(frame.X - 30, frame.Bottom + 80)]);
+                await c.Settle(200);
+                events.Clear();
+                var winPath = Enumerable.Range(0, 12).Select(i => new Point(frame.X - 30 + i * 30, frame.Center.Y)).ToList();
+                var hovered = await WinIx.Hover(view, winPath);
+                await c.Settle(500);
+                log.Add($"hover across: {hovered} → {Take()}");
+                var winEntered = events.FirstOrDefault(e => e.Kind == "Entered");
+                Check(winEntered is not null, "a hovering pointer raises OnPointerEntered");
+                IxNear(IxLocal(view, winPath.First(p => frame.Contains(p))), winEntered!.At, "Entered at the first point inside", 3);
+                Check(events.Any(e => e.Kind == "Moved") && events.Last().Kind == "Exited", "hover moves, then OnPointerExited");
+
+                events.Clear();
+                var rightClicked = await WinIx.Click(view, inside, right: true);
+                await IxUntil(() => events.Any(e => e.Kind == "Pressed"), 3000);
+                await c.Settle(400);
+                log.Add($"{rightClicked} → {Take()}");
+                var winSecondary = events.FirstOrDefault(e => e.Kind == "Pressed");
+                Check(winSecondary is { Button: ButtonsMask.Secondary }, "a secondary click reaches OnPointerPressed with the secondary button");
+                IxNear(expected, winSecondary!.At, "the secondary press's position");
+                return;
+            }
+#endif
             if (!DesktopPlatform.HostInput) throw new SkipException(DesktopPlatform.NoHostInput);
 
             if (DesktopPlatform.HostIos)
@@ -233,7 +302,8 @@ public static partial class Fixtures
                 PendingManual("Interaction_Pinch_Values: a Mac trackpad pinch (spec 906 §6 question 3)");
                 throw new SkipException("no pinch driver on Mac Catalyst");
             }
-            if (!DesktopPlatform.HostInput) throw new SkipException(DesktopPlatform.NoHostInput);
+            var windows = DeviceInfo.Platform == DevicePlatform.WinUI;
+            if (!DesktopPlatform.HostInput && !windows) throw new SkipException(DesktopPlatform.NoHostInput);
             c.Show(Tree(1), IxRegistry(registry));
             var view = await Loaded<IView>(c, "reactor-pinch-target");
             foreach (var scale in new[] { 1.0, 2.0 })
@@ -242,7 +312,9 @@ public static partial class Fixtures
                 await c.Drain();
                 await c.Settle(500);
                 Watch(view);
-                foreach (var (from, to) in new[] { (240.0, 480.0), (480.0, 240.0) })
+                // Windows' touch contacts must land on the 240-wide view (W48): the same ×2 and ×0.5 within it.
+                var pairs = windows ? new[] { (80.0, 160.0), (160.0, 80.0) } : new[] { (240.0, 480.0), (480.0, 240.0) };
+                foreach (var (from, to) in pairs)
                 {
                     updates.Clear();
                     beganAt = -1;
@@ -261,6 +333,15 @@ public static partial class Fixtures
                         factor = startedAt >= 0 && spans.TryGetValue(startedAt, out var startSpan) && spans.TryGetValue(lastRunningAt, out var endSpan)
                             ? endSpan / startSpan : double.NaN;
                     }
+#if WINDOWS
+                    else if (windows)
+                    {
+                        // Spec 908 WI3: two InputInjector contacts about the view's center (W48).
+                        factor = to / from;
+                        how = await WinIx.Pinch(view, DesktopPlatform.Frame(view).Center, from, to, 30, 16);
+                        await IxUntil(() => updates.Any(u => u.Phase == GesturePhase.Ended), 4000);
+                    }
+#endif
                     else
                     {
                         factor = to / from;
@@ -307,7 +388,8 @@ public static partial class Fixtures
         try
         {
             if (DeviceInfo.Platform == DevicePlatform.MacCatalyst) throw new SkipException("no pinch driver on Mac Catalyst");
-            if (!DesktopPlatform.HostInput) throw new SkipException(DesktopPlatform.NoHostInput);
+            var windows = DeviceInfo.Platform == DevicePlatform.WinUI;
+            if (!DesktopPlatform.HostInput && !windows) throw new SkipException(DesktopPlatform.NoHostInput);
             var android = DeviceInfo.Platform == DevicePlatform.Android;
             var height = android ? 560 : 240;
 
@@ -332,6 +414,9 @@ public static partial class Fixtures
                     .Shadow(step >= shadowAt ? new Microsoft.Maui.Controls.Shadow { Radius = 6, Opacity = 0.5f, Brush = Brush.Black } : null)
                     .OnPinch(g =>
                     {
+#if WINDOWS
+                        if (windows) WinIx.Crumb($"Pinch_Dynamic onChanged {g.Scale:0.###}, rendering the view's Scale");
+#endif
                         updates.Add($"C{g.Scale:0.###}@{step}");
                         lastScale = g.Scale;
                         viewScale = g.Scale;
@@ -358,6 +443,18 @@ public static partial class Fixtures
                     log.Add($"{how}: [{string.Join(" ", updates)}]");
                     return startedAt >= 0 && spans.TryGetValue(startedAt, out var s0) ? to / s0 : double.NaN;
                 }
+#if WINDOWS
+                if (windows)
+                {
+                    WinIx.Crumb($"Pinch_Dynamic pinch {from}→{to} starts; view Scale {viewScale}");
+                    var winHow = await WinIx.Pinch(view, DesktopPlatform.Frame(view).Center, from, to, 30, 16);
+                    WinIx.Crumb("Pinch_Dynamic pinch injected");
+                    await IxUntil(() => updates.Contains("E") || updates.Contains("X"), 4000);
+                    await c.Settle(300);
+                    log.Add($"{winHow}: [{string.Join(" ", updates)}]");
+                    return to / from;
+                }
+#endif
                 var ok = DesktopPlatform.HostPinch(to / from, to > from ? 1.5 : -1.5);
                 await IxUntil(() => updates.Contains("E") || updates.Contains("X"), 10000);
                 await c.Settle(300);
@@ -365,13 +462,14 @@ public static partial class Fixtures
                 return to / from;
             }
 
-            var factor = await Pinch(240, 480);
+            var (pinchFrom, pinchTo) = windows ? (80.0, 160.0) : (240.0, 480.0);
+            var factor = await Pinch(pinchFrom, pinchTo);
             var tolerance = android ? 0.02 : 0.08;
             Check(Math.Abs(lastScale / factor - 1) <= tolerance, $"with the view's Scale written mid-pinch the reported scale {lastScale:0.###} still tracks the factor {factor:0.###}");
             viewScale = 1;
             c.Render(Tree());
             await c.Settle(400);
-            await Pinch(240, 480);
+            await Pinch(pinchFrom, pinchTo);
             var first = updates.FirstOrDefault(u => u.StartsWith('B'));
             Check(first is not null && double.Parse(first[1..].Split('@')[0], System.Globalization.CultureInfo.InvariantCulture) < 1.3,
                 $"a second pinch starts again at 1 ({first})");
@@ -381,11 +479,11 @@ public static partial class Fixtures
                 viewScale = 1;
                 c.Render(Tree());
                 await c.Settle(400);
-                await Pinch(240, 480, cancelAt: 20);
+                await Pinch(pinchFrom, pinchTo, cancelAt: 20);
                 // MAUI's Android handler reports a cancelled pinch as completed (its detector's end): MAUI's semantics.
                 log.Add($"ACTION_CANCEL mid-pinch ends the pinch with {(updates.Contains("X") ? "onCancelled" : updates.Contains("E") ? "onEnded (MAUI reports Completed)" : "nothing")}");
                 Check(updates.Contains("X") || updates.Contains("E"), "ACTION_CANCEL mid-pinch ends the session");
-                await Pinch(240, 480);
+                await Pinch(pinchFrom, pinchTo);
                 var again = updates.FirstOrDefault(u => u.StartsWith('B'));
                 Check(again is not null && double.Parse(again[1..], System.Globalization.CultureInfo.InvariantCulture) < 1.3, $"the pinch after a cancel starts at 1 ({again})");
 
@@ -397,7 +495,7 @@ public static partial class Fixtures
                 await c.Settle(400);
                 try
                 {
-                    await Pinch(240, 480);
+                    await Pinch(pinchFrom, pinchTo);
                     var after = updates.Where(u => u.StartsWith('C') && int.Parse(u.Split('@')[1], System.Globalization.CultureInfo.InvariantCulture) > shadowAt).ToList();
                     log.Add($"shadow added at step {shadowAt}: {after.Count} changes after it, ended at step {endedAt}; container {A11yPlatform.Types(view)}");
                     Check(updates.Any(u => u.StartsWith('C')), "the pinch ran before the shadow (positive control)");
@@ -422,7 +520,7 @@ public static partial class Fixtures
                 viewScale = 1;
                 c.Render(Tree());
                 await c.Settle(400);
-                await Pinch(240, 480);
+                await Pinch(pinchFrom, pinchTo);
                 Check(updates.Contains("E"), "the next pinch works");
             }
 
@@ -444,7 +542,7 @@ public static partial class Fixtures
             {
                 // Pinned arbitration: fingers moving along the scroll axis are the scroll view's (it intercepts the
                 // vertical moves and scrolls); a pinch across the axis is the target's.
-                await Pinch(240, 480);
+                await Pinch(pinchFrom, pinchTo);
                 log.Add($"in a vertical ScrollView, a vertical pinch: [{string.Join(" ", updates)}]; scroll {before} → {scroll.ScrollY}");
                 await scroll.ScrollToAsync(0, 0, false);
                 await c.Settle(500);
@@ -454,7 +552,7 @@ public static partial class Fixtures
                 await IxUntil(() => updates.Contains("E"), 3000);
                 await c.Settle(300);
             }
-            else await Pinch(240, 480);
+            else await Pinch(pinchFrom, pinchTo);
             log.Add($"in a vertical ScrollView{(android ? ", a horizontal pinch" : "")}: [{string.Join(" ", updates)}]; scroll {before} → {scroll.ScrollY}");
             Check(updates.Contains("E") && Math.Abs(scroll.ScrollY - before) < 1, "the pinch across the scroll axis reaches the target inside a scroll view, and the scroll offset is unchanged");
         }
@@ -475,10 +573,14 @@ public static partial class Fixtures
         // MAUI's own shape on the same recognizer records every platform step, gated or not: the oracle for onBegan's delta.
         var raw = new List<double>();
         var rawAtBegan = new List<double>();
+        // Verification T5: the pan's own pointer's moving samples the window had recorded at each update (-1: no trace).
+        var updateMoves = new List<int>();
+        Func<int> traceMoves = () => -1;
         void Add(PanGesture g)
         {
             if (g.Phase == GesturePhase.Began) rawAtBegan = [.. raw];
             updates.Add((g, target is null ? default : IxWindow(target, g.Position), clock.ElapsedMilliseconds));
+            updateMoves.Add(traceMoves());
         }
         Element Tree(double minimum, PanAxis axis, double scale = 1) => VStack(
             Label("pan").AutomationId("ixpan").Width(300).Height(160).BackgroundColor(MColors.LightBlue).Scale(scale)
@@ -492,20 +594,36 @@ public static partial class Fixtures
                 PendingManual("Interaction_Pan_Values: a Mac drag with a real pointer");
                 throw new SkipException("no pan driver on Mac Catalyst (injected drags reach no recognizer, I10)");
             }
-            if (!DesktopPlatform.HostInput) throw new SkipException(DesktopPlatform.NoHostInput);
+            var windows = DeviceInfo.Platform == DevicePlatform.WinUI;
+            if (!DesktopPlatform.HostInput && !windows) throw new SkipException(DesktopPlatform.NoHostInput);
             var android = DeviceInfo.Platform == DevicePlatform.Android;
             c.Show(Tree(40, PanAxis.Both), IxRegistry(registry));
             target = await Loaded<IView>(c, "ixpan");
             await c.Settle(500);
 
-            async Task Drag(double dx, double dy, int steps, int stepMs)
+#if WINDOWS
+            PointerTrace? lastTrace = null;
+#endif
+            async Task Drag(double dx, double dy, int steps, int stepMs, int stallAtStep = 0, int stallMs = 0)
             {
                 updates.Clear();
+                updateMoves.Clear();
                 raw.Clear();
                 rawAtBegan.Clear();
                 Interaction.t_flushedPans = 0;
                 string how;
                 if (android) how = await A11yPlatform.SyntheticDrag(c.Window, target, dx, dy, steps, stepMs);
+#if WINDOWS
+                else if (windows)
+                {
+                    // Spec 908 WI3: the mouse by SendInput (W48), with the window's pointer events traced (verification T5).
+                    var start = DesktopPlatform.Frame(target).Center;
+                    lastTrace?.Dispose();
+                    var trace = lastTrace = WinIx.TracePointer(target);
+                    traceMoves = () => trace.OwnerMoves;
+                    how = await WinIx.Drag(target, start, new Point(start.X + dx, start.Y + dy), steps, stepMs, stallAtStep: stallAtStep, stallMs: stallMs);
+                }
+#endif
                 else
                 {
                     var from = DesktopPlatform.Frame(target).Center;
@@ -513,6 +631,14 @@ public static partial class Fixtures
                 }
                 await IxUntil(() => updates.Any(u => u.G.Phase is GesturePhase.Ended or GesturePhase.Cancelled), 8000);
                 await c.Settle(300);
+#if WINDOWS
+                if (lastTrace is { } traced)
+                {
+                    traced.Dispose();
+                    traceMoves = () => -1;
+                    how += $"; moves without movement {traced.StillMoves}";
+                }
+#endif
                 log.Add($"drag {dx},{dy} in {steps}×{stepMs} ms: {how}; flushed {Interaction.t_flushedPans}\n      {Trace()}");
                 // PN3: at most the drag's last update lacks a paired pointer event (it came after the last step).
                 if (android) Check(Interaction.t_flushedPans <= 1, $"at most one update per drag is flushed without its pointer event ({Interaction.t_flushedPans})");
@@ -600,11 +726,42 @@ public static partial class Fixtures
             // A real finger is sampled every frame: Android's tracker treats a 40 ms gap as a stop.
             if (android) await Drag(150, 0, 37, 16);
             else await Drag(150, 0, 8, 75);
-            var velocities = updates.Where(u => u.G.Phase == GesturePhase.Changed).Select(u => u.G.Velocity).ToList();
-            log.Add($"velocities (DIP/ms): {string.Join(" ", velocities.Select(IxP))}");
-            Check(velocities.Count > 2, "the pan reported changes");
-            Check(velocities.All(v => v.X is >= 0.05 and <= 1.0 && Math.Abs(v.Y) < 0.05),
-                "every Changed velocity is in DIP per millisecond: X within [0.05, 1.0], |Y| below 0.05 (points per second would be 1000× out)");
+            CheckVelocities("");
+#if WINDOWS
+            if (windows)
+            {
+                // Verification T5's positive control: a deliberate stall (step 6 of 8 sent 450 ms late) must produce an
+                // update held to the stall's own speed; a velocity 0 there (the residual's symptom) fails it.
+                await Drag(150, 0, 8, 75, stallAtStep: 6, stallMs: 450);
+                var matched = CheckVelocities("with a deliberate stall: ");
+                Check(matched >= 1, $"with a deliberate stall: an update at the stall is held to the stall's own speed (positive control; matched {matched})");
+            }
+#endif
+
+            int CheckVelocities(string what)
+            {
+                var changed = Enumerable.Range(0, updates.Count).Where(i => updates[i].G.Phase == GesturePhase.Changed).ToList();
+                var velocities = changed.Select(i => updates[i].G.Velocity).ToList();
+                log.Add($"{what}velocities (DIP/ms): {string.Join(" ", velocities.Select(v => FormattableString.Invariant($"{v.X:0.###},{v.Y:0.###}")))}");
+                Check(velocities.Count > 2, $"{what}the pan reported changes");
+                var bandOk = velocities.All(v => v.X <= 1.0 && Math.Abs(v.Y) < 0.05);
+                var below = changed.Where(i => updates[i].G.Velocity.X < 0.05).Select(i => (updates[i].G.Velocity, updateMoves[i])).ToList();
+                // Review T5 and its verification: the injected drag sometimes stalls on the runner (one 75 ms step 430–525 ms
+                // late), and the pointer's true speed over the stall is below the band. Such an update is matched one-to-one,
+                // by when it arrived and by value, to a stall of the pan's own pointer (IxMatchStalls); none may be left over.
+                var (stallsOk, matched, note) = (below.Count == 0, 0, "");
+#if WINDOWS
+                if (windows && lastTrace is { } tr) (stallsOk, matched, note) = IxMatchStalls(tr, below, 3 * 75);
+#endif
+                if (below.Count > 0) log.Add($"{what}{note}");
+                Check(bandOk && stallsOk,
+                    $"{what}every Changed velocity is in DIP per millisecond: X within [0.05, 1.0] or, at an injected-drag stall, that stall's own speed; |Y| below 0.05 (points per second would be 1000× out)"
+#if WINDOWS
+                    + (bandOk && stallsOk ? "" : $"; {note}; pointer trace {lastTrace}")
+#endif
+                    );
+                return matched;
+            }
         }
         finally
         {
@@ -620,16 +777,23 @@ public static partial class Fixtures
         public override string ToString() => Name;
     }
 
-    private static Task<bool> IxDragTo(IView source, Point from, Point to)
+    private static async Task<bool> IxDragTo(IView source, Point from, Point to)
     {
-        var requested = DeviceInfo.Platform == DevicePlatform.Android
+#if WINDOWS
+        // Spec 908 WI3: SendInput's button down, held, slow moves and up drive WinUI's drag loop (W32.7).
+        Console.WriteLine($"#   drag {IxP(from)} → {IxP(to)}: {await WinIx.DragAndDrop(source, from, to)}");
+        return true;
+#else
+        await Task.CompletedTask;
+        return DeviceInfo.Platform == DevicePlatform.Android
             ? DesktopPlatform.HostDragAndDrop(source, from, to, 2500)
             : DesktopPlatform.HostLongDrag(source, from, to, 1200, 900);
-        return Task.FromResult(requested);
+#endif
     }
 
     private static void IxRequireDragDriver()
     {
+        if (DeviceInfo.Platform == DevicePlatform.WinUI) return;
         if (DeviceInfo.Platform == DevicePlatform.MacCatalyst)
         {
             PendingManual("drag and drop on Mac Catalyst with a real pointer");
@@ -679,8 +843,20 @@ public static partial class Fixtures
             }
 
             await Run("to the accepting target", accept);
+#if WINDOWS
+            if (DeviceInfo.Platform == DevicePlatform.WinUI)
+            {
+                // WinUI's package, read after MAUI's handler wrote into it; the reader's positive control: a package with text.
+                var control = new global::Windows.ApplicationModel.DataTransfer.DataPackage();
+                control.SetText("x");
+                var seen = DesktopPlatform.DragPackageFormats(control);
+                log.Add($"the reader on a package with text: {seen}");
+                Check(seen == "formats [Text]", $"the package reader sees a text format (positive control: {seen})");
+                restriction = restriction == "package kept" ? DesktopPlatform.DragPackageFormats() : restriction;
+            }
+#endif
             log.Add($"the drag's platform arguments: {restriction}");
-            Check(restriction is "flags 0" or "provider []", $"nothing of the drag leaves the process ({restriction})");
+            Check(restriction is "flags 0" or "provider []" or "formats []", $"nothing of the drag leaves the process ({restriction})");
             Check(ReferenceEquals(dropped, token), "the target receives the source's payload instance");
             Check(events.Count(e => e == "acc:enter") == 1, "OnDragEnter once for the visit");
             Check(ended is [{ CompletedOperation: DragOperations.Move, WasCancelled: false }], "onEnd once, with the committed Move");
@@ -707,16 +883,19 @@ public static partial class Fixtures
         {
             IxRequireDragDriver();
             var showFirst = true;
+            // Windows' test window is shorter than the column at 80 a target: the final target's center fell below its
+            // edge, so the drop landed outside the window (WinUI's leave, then None). The column is shorter there.
+            var h = DeviceInfo.Platform == DevicePlatform.WinUI ? 56 : 80;
             Element Tree() => VStack(12,
                 Label("drag me").AutomationId("ixsrc").Width(200).Height(60).BackgroundColor(MColors.LightBlue)
                     .OnDragStart(() => new IxToken("x"), onEnd: ended.Add),
-                Label("rejects").AutomationId("ixrej").Width(200).Height(80).BackgroundColor(MColors.Pink)
+                Label("rejects").AutomationId("ixrej").Width(200).Height(h).BackgroundColor(MColors.Pink)
                     .OnDragEnter(_ => events.Add("rej:enter")).OnDragOver(a => a.AcceptedOperation = DragOperations.None).OnDrop(_ => events.Add("rej:drop")),
-                Label("accepts on hover").AutomationId("ixhover").Width(200).Height(80).BackgroundColor(MColors.LightGreen)
+                Label("accepts on hover").AutomationId("ixhover").Width(200).Height(h).BackgroundColor(MColors.LightGreen)
                     .OnDragEnter(_ => events.Add("hover:enter")).OnDragLeave(_ => events.Add("hover:leave")).OnDrop(_ => events.Add("hover:drop")),
-                Label("blank").AutomationId("ixblank").Width(200).Height(80),
+                Label("blank").AutomationId("ixblank").Width(200).Height(h),
                 showFirst
-                    ? Label("removed mid-session").AutomationId("ixgone").Width(200).Height(80).BackgroundColor(MColors.Yellow)
+                    ? Label("removed mid-session").AutomationId("ixgone").Width(200).Height(h).BackgroundColor(MColors.Yellow)
                         .OnDragEnter(_ =>
                         {
                             events.Add("gone:enter");
@@ -724,8 +903,8 @@ public static partial class Fixtures
                             MainThread.BeginInvokeOnMainThread(() => c.Render(Tree()));
                         })
                         .OnDragOver(_ => events.Add("gone:over")).OnDrop(_ => events.Add("gone:drop"))
-                    : Label("(removed)").Width(200).Height(80).WithKey("removed"),
-                Label("final").AutomationId("ixfinal").Width(200).Height(80).BackgroundColor(MColors.LightGreen)
+                    : Label("(removed)").Width(200).Height(h).WithKey("removed"),
+                Label("final").AutomationId("ixfinal").Width(200).Height(h).BackgroundColor(MColors.LightGreen)
                     .OnDragEnter(_ => events.Add("final:enter")).OnDrop<LabelElement, IxToken>(_ => events.Add("final:drop"))).Padding(20);
             c.Show(Tree(), MauiHandlers.CreateRegistry());
             var source = await Loaded<IView>(c, "ixsrc");
@@ -734,6 +913,11 @@ public static partial class Fixtures
             {
                 events.Clear();
                 ended.Clear();
+#if WINDOWS
+                // The driver's own precondition: a drop point outside the window is no drop on a target.
+                if (DeviceInfo.Platform == DevicePlatform.WinUI && to.Y >= WinIx.Root(source).ActualHeight)
+                    throw new CheckFailedException($"{name}: the drop point {IxP(to)} is below the window's content ({WinIx.Root(source).ActualHeight:0})");
+#endif
                 await IxDragTo(source, DesktopPlatform.Frame(source).Center, to);
                 await IxUntil(() => ended.Count > 0, 20000);
                 await c.Settle(500);
@@ -754,7 +938,16 @@ public static partial class Fixtures
             Check(ended is [{ CompletedOperation: DragOperations.None, WasCancelled: true }], "onEnd cancelled: no commit without a drop");
 
             // A target removed by a render mid-session; the next target works.
+            var native = new List<string>();
+            var watches = new List<IDisposable>();
+#if WINDOWS
+            if (DeviceInfo.Platform == DevicePlatform.WinUI)
+                foreach (var (id, name) in new[] { ("ixsrc", "source"), ("ixgone", "gone"), ("ixfinal", "final") })
+                    watches.Add(WinIx.WatchDrag(c.ById<IView>(id), name, native));
+#endif
             await Run("over a target removed mid-session, to the final target", DesktopPlatform.Frame(c.ById<IView>("ixfinal")).Center);
+            foreach (var watch in watches) watch.Dispose();
+            if (native.Count > 0) log.Add($"WinUI's own events: [{string.Join(", ", native)}]");
             var afterRemoval = events.SkipWhile(e => e != "gone:enter").Skip(1).Where(e => e.StartsWith("gone:", StringComparison.Ordinal)).ToList();
             Check(events.Contains("gone:enter"), "the drag entered the target that then went (positive control)");
             Check(afterRemoval.Count == 0, $"no callback on the removed target afterwards ({string.Join(", ", afterRemoval)})");
@@ -891,7 +1084,8 @@ public static partial class Fixtures
         try
         {
             if (DeviceInfo.Platform == DevicePlatform.MacCatalyst) throw new SkipException("no pan, pinch or drag driver on Mac Catalyst");
-            if (!DesktopPlatform.HostInput) throw new SkipException(DesktopPlatform.NoHostInput);
+            var windows = DeviceInfo.Platform == DevicePlatform.WinUI;
+            if (!DesktopPlatform.HostInput && !windows) throw new SkipException(DesktopPlatform.NoHostInput);
             var android = DeviceInfo.Platform == DevicePlatform.Android;
             var items = Enumerable.Range(0, 40).Select(i => i == 0 ? "A" : $"I{i}").ToArray();
             var shown = items;
@@ -904,7 +1098,9 @@ public static partial class Fixtures
             {
                 if (rebound || from != trigger) return;
                 rebound = true;
-                if (from == "cell target")
+                // Windows: WinUI's list doesn't scroll a cell away under an OLE drag (the drag case kept 'row A' through five
+                // scrolls), so the drag's rebind replaces the item in place too: the same cell shows another item.
+                if (from == "cell target" || (windows && from == "drag"))
                 {
                     // The cell stays under the pointer and shows another item: the first item replaced in place.
                     c.Window.Dispatcher.Dispatch(async () =>
@@ -966,8 +1162,11 @@ public static partial class Fixtures
             // A pan open across the rebind: nothing reaches the item the cell shows next, and A's stop.
             var row = await Mount("pan");
             if (android) await A11yPlatform.SyntheticDrag(c.Window, row, 150, 0, 20, 30);
+#if WINDOWS
+            else if (windows) await WinIx.Drag(row, DesktopPlatform.Frame(row).Center, new Point(DesktopPlatform.Frame(row).Center.X + 150, DesktopPlatform.Frame(row).Center.Y), 30, 40);
+#endif
             else A11yPlatform.HostDrag(row, 150, 1200);
-            await c.Settle(android ? 1500 : 4000);
+            await c.Settle(android || windows ? 1500 : 4000);
             var now = RowText(row);
             log.Add($"pan across a rebind: A's native now shows '{now}'; [{string.Join(", ", calls)}]");
             Check(rebound && now != "row A", $"the touched cell was recycled and rebound to another item (positive control; it shows '{now}')");
@@ -1092,7 +1291,8 @@ public static partial class Fixtures
         var events = new List<string>();
         try
         {
-            if (!DesktopPlatform.HostInput && DeviceInfo.Platform != DevicePlatform.MacCatalyst) throw new SkipException(DesktopPlatform.NoHostInput);
+            var windows = DeviceInfo.Platform == DevicePlatform.WinUI;
+            if (!DesktopPlatform.HostInput && DeviceInfo.Platform != DevicePlatform.MacCatalyst && !windows) throw new SkipException(DesktopPlatform.NoHostInput);
             var mac = DeviceInfo.Platform == DevicePlatform.MacCatalyst;
             async Task Tap(IView view, Point at)
             {
@@ -1102,8 +1302,30 @@ public static partial class Fixtures
                     await Task.Delay(80);
                     DesktopPlatform.MacMouse(c.Window, DesktopPlatform.RightUp, at);
                 }
+#if WINDOWS
+                else if (windows)
+                {
+                    // Spec 908 WI3: a real click by SendInput; a disabled or covered view may leave it unanswered.
+                    await WinIx.Click(view, at);
+                    await c.Settle(400);
+                    return;
+                }
+#endif
                 else DesktopPlatform.HostTap(view, at);
                 await c.Settle(1200);
+            }
+            async Task PanDrag(IView view, double dx, int moveMs)
+            {
+#if WINDOWS
+                if (windows)
+                {
+                    var from = DesktopPlatform.Frame(view).Center;
+                    await WinIx.Drag(view, from, new Point(from.X + dx, from.Y), 20, moveMs / 20);
+                    return;
+                }
+#endif
+                A11yPlatform.HostDrag(view, dx, moveMs);
+                await Task.CompletedTask;
             }
             // A tap that must land (a positive control): one that reached nothing is the driver's (a late or lost
             // touch), retried with its reason logged, never an assertion retried.
@@ -1133,7 +1355,7 @@ public static partial class Fixtures
             if (!mac)
             {
                 var terminals = DragSessions.Terminals;
-                A11yPlatform.HostDrag(child, 120, 600);
+                await PanDrag(child, 120, 600);
                 await c.Settle(2500);
                 await IxDragTo(child, DesktopPlatform.Frame(child).Center, new Point(DesktopPlatform.Frame(child).Center.X, DesktopPlatform.Frame(child).Bottom + 150));
                 await c.Settle(5000);
@@ -1153,7 +1375,7 @@ public static partial class Fixtures
             {
                 // The disabled case's drag and pan, re-enabled: the same drivers reach the recognizers (positive controls).
                 events.Clear();
-                A11yPlatform.HostDrag(child, 120, 600);
+                await PanDrag(child, 120, 600);
                 await c.Settle(2500);
                 var terminals = DragSessions.Terminals;
                 await IxDragTo(child, DesktopPlatform.Frame(child).Center, new Point(DesktopPlatform.Frame(child).Center.X, DesktopPlatform.Frame(child).Bottom + 150));
@@ -1179,7 +1401,21 @@ public static partial class Fixtures
                 await c.Settle(500);
                 await Tap(below, DesktopPlatform.Frame(below).Center);
                 log.Add($"InputTransparent on the {on}: [{string.Join(", ", events)}]");
-                Check(events.Contains("below pressed") && !events.Contains("top pressed"), $"InputTransparent on the {on}: the view beneath takes the input");
+                var beneath = events.Contains("below pressed") && !events.Contains("top pressed");
+                if (!beneath && DeviceInfo.Platform == DevicePlatform.WinUI && MauiBefore(11, 0, 10))
+                {
+                    // MAUI 11.0.0 on Windows makes only the platform view transparent, not the WrapperView a background puts
+                    // around it (fixed upstream in 11.0.10, ViewHandler.MapInputTransparentToContainer). The oracle is then
+                    // parity with plain MAUI's same tree: Reactor adds no interception of its own.
+                    var plain = await PlainMauiTransparency(c, Tap, on);
+                    log.Add($"KNOWN MAUI 11.0.0 (InputTransparent misses the container on Windows): plain MAUI's same tree [{plain}]");
+                    // Review T1's positive control: the tap reached a view (the bug's, the top one), so equal outcomes aren't
+                    // two lost clicks.
+                    Check(plain.Contains("top pressed", StringComparison.Ordinal), $"InputTransparent on the {on}: plain MAUI's tap reached its top view, the 11.0.0 bug (positive control; got [{plain}])");
+                    Check(plain == string.Join(", ", events), $"InputTransparent on the {on}: Reactor's outcome equals plain MAUI's ({plain})");
+                    continue;
+                }
+                Check(beneath, $"InputTransparent on the {on}: the view beneath takes the input");
             }
 
             // 3. Direct ↔ Controls replacement: the recognizers are on the new native, none on the old.
@@ -1292,6 +1528,38 @@ public static partial class Fixtures
 #endif
     }
 
+    private static bool MauiBefore(int major, int minor, int patch)
+    {
+        var info = typeof(Microsoft.Maui.Handlers.ViewHandler).Assembly
+            .GetCustomAttributes(typeof(System.Reflection.AssemblyInformationalVersionAttribute), false)
+            .OfType<System.Reflection.AssemblyInformationalVersionAttribute>().FirstOrDefault()?.InformationalVersion ?? "";
+        var core = info.Split('+', '-')[0];
+        return Version.TryParse(core, out var version) && version < new Version(major, minor, patch);
+    }
+
+    /// <summary>Plain MAUI's tree for Interaction_Matrix's InputTransparent case: a tap on the view beneath, what pressed.</summary>
+    private static async Task<string> PlainMauiTransparency(FixtureContext c, Func<IView, Point, Task> tap, string on)
+    {
+        var events = new List<string>();
+        CLabel Make(string text, Color color, bool transparent)
+        {
+            var label = new CLabel { Text = text, WidthRequest = 220, HeightRequest = 100, BackgroundColor = color, InputTransparent = transparent };
+            var pointer = new PointerGestureRecognizer();
+            pointer.PointerPressed += (_, _) => events.Add($"{text} pressed");
+            label.GestureRecognizers.Add(pointer);
+            return label;
+        }
+        var below = Make("below", MColors.LightGreen, false);
+        var top = Make("top", MColors.Yellow.WithAlpha(0.6f), on == "view");
+        View upper = on == "view" ? top : new Grid { InputTransparent = true, Children = { top } };
+        c.Unmount(keepWindowPage: true);
+        c.ShowNative(new Grid { Padding = 20, Children = { below, upper } });
+        await c.WaitFor(() => below.Handler?.PlatformView is not null, "plain MAUI's labels");
+        await c.Settle(500);
+        await tap(below, DesktopPlatform.Frame(below).Center);
+        return string.Join(", ", events);
+    }
+
     private static bool IxNativeDisabled(IView view)
     {
 #if IOS || MACCATALYST
@@ -1300,6 +1568,12 @@ public static partial class Fixtures
         return false;
 #elif ANDROID
         return A11yPlatform.Outer(view) is Android.Views.View { Enabled: false };
+#elif WINDOWS
+        // A disabled MAUI view on WinUI: a disabled control, or an element MAUI took out of hit testing, up the tree.
+        for (var v = A11yPlatform.Outer(view) as Microsoft.UI.Xaml.DependencyObject; v is not null; v = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(v))
+            if (v is Microsoft.UI.Xaml.Controls.Control { IsEnabled: false } || v is Microsoft.UI.Xaml.UIElement { IsHitTestVisible: false }) return true;
+        // A TextBlock or a panel has no enabled state on WinUI: the view MAUI reads disabled is gated by Reactor (WI3).
+        return view is View { IsEnabled: false } && Microsoft.UI.Reactor.Maui.Handlers.Interaction.InputDisabled((View)view);
 #else
         return false;
 #endif

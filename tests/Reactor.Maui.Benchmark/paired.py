@@ -526,6 +526,17 @@ def summarize_desktop(path):
         lines.append(f"- keyboard order, 200 reversed (reported): owned {r['owned']}, writes {r['writes']:.0f} "
                      f"(bound {r['bound']}), recompute {r['recomputeMs']:.2f} ms")
         gates["order/writes"] = r["passWrites"]
+        if "nativeWrites" in r:
+            lines.append(f"- keyboard order on endpoints (spec 908 WK1, reported): {r['nativeWrites']} writes")
+    if (r := rows.get("titlebar/portal")) is not None:
+        # Spec 908 PF6: an exact count; any write in an equal render fails.
+        lines.append(f"- title-bar portal (spec 908 PF6): installed {r['installed']}, an equal render's native writes {r['equalWrites']} "
+                     f"(gated exactly: 0), a changed title's {r['changedWrites']}: {'pass' if r['pass'] else 'FAIL'}")
+        gates["titlebar/equal"] = r["pass"]
+    if (r := rows.get("window/open")) is not None:
+        open_ms = r['openToFirstRenderMs']
+        lines.append(f"- a second window's open-to-first-render (spec 908 PF6, reported): "
+                     f"{'no window rendered' if open_ms is None else f'{open_ms:.1f} ms'} over {r['samples']} opens")
     if "menubar/time" not in gates:
         lines.append("- the menu-bar rows are missing: the run is incomplete")
         gates["menubar/missing"] = False

@@ -111,6 +111,11 @@ public sealed class LookInventoryTests
         ("accessibility inclusion", [
             "Modifiers.IsInAccessibleTree", "Modifiers.ExcludedWithChildren",
         ]),
+        // Spec 908 §5.2 (4g-2): the window's title bar shows in the caption area; its texts, icon and slots are content.
+        ("window title bar", [
+            "TitleBarElement.Title", "TitleBarElement.Subtitle", "TitleBarElement.Icon", "TitleBarElement.Content",
+            "TitleBarElement.LeftHeader", "TitleBarElement.RightHeader",
+        ]),
         // Spec 907 (4f-1): code run against the native view, and the hosted view's identity and ownership.
         ("interop", [
             "Modifiers.OnMount", "Modifiers.OnUnmount",

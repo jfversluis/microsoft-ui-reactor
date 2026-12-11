@@ -353,9 +353,21 @@ Conventions for contributors:
   gated mode. Windows-specific behaviour: Reactor's dialogs wait while any `ContentDialog` is open in the window and
   present through MAUI's public dialog types; a covered page's or an inactive window's menu-bar items don't run; a
   declared accessibility exclusion hides the whole subtree (WinUI has no subtree hide); a theme change before a page is
-  on screen applies once its views load. Not yet on Windows: context menus, the keyboard order and the title bar (4g-2),
-  and the carousel's port (4g-3, `Position` fallback until then). Hot reload with real edits is verified by hand only.
+  on screen applies once its views load. Context menus, the keyboard order and the title bar came to Windows in 4g-2
+  (below); the carousel's port is 4g-3 (`Position` fallback until then). Hot reload with real edits is verified by hand only.
   The package published from macOS doesn't carry the Windows assets yet (spec 908 §7.4).
+
+- **The MAUI renderer's window features and desktop input on Windows (spec 908 §5, phase 4g-2).** WinUI's shapes:
+  `TitleBar(title)` with `Subtitle`, `Icon`, `Content`, `LeftHeader` and `RightHeader`, anywhere in a window's tree,
+  shown as its window's title bar (one per window; removing it takes out only the caption regions it caused);
+  `WindowSpec` (title, size, minimum, maximum, `StartPosition` and `ManualPosition`, in device-independent units)
+  through `ReactorWindow.Update`; `ReactorApp.OpenWindow` (with an optional registry), `ReactorApp.Windows`,
+  `ReactorWindow.Close()` and `Activate()` (verified on Windows; Mac Catalyst and an iPad with multiple scenes take
+  MAUI's path, unverified by Reactor's device suites). On Windows: context menus on WinUI's own `ContextFlyout` and the
+  keyboard order on `TabIndex`/`IsTabStop`, each restoring the previous value when removed; the title bar's back button
+  asks `UseSystemBackButton`'s handlers; pointer, pan, pinch and drag and drop verified with injected mouse and touch
+  input (`SendInput`, `InputInjector`), a pan's position and velocity read from its own pointer. A real touch screen's
+  pinch, the title bar's drag region and dragging the frame are PENDING-MANUAL.
 
 ### Changed
 
@@ -368,6 +380,10 @@ Conventions for contributors:
   the tree until the next `Render`. `new ReactorWindow(root)` defers its first mount to MAUI's connection of the
   window, right after `CreateWindow` returns; pass `CreateWindow`'s activation state
   (`new ReactorWindow(root, activationState)`) to mount at once with MAUI's window scope.
+
+- **MAUI renderer on Windows: the menu-bar diagnostic follows MAUI's hosts (spec 908 WMB1b, W47).** A page's menu
+  bar shows only inside a `NavigationStack` or Shell; a Flyout's or a Tabs' page needs a `NavigationStack` too, and the
+  one diagnostic now says so.
 
 - **MAUI direct views report an undeclared minimum size as unset, as Controls views do (spec 908 WDM1).** On every
   platform; on Windows a 0 minimum overrode controls' theme minimums (a direct progress bar laid out 0 high).
@@ -688,6 +704,16 @@ Conventions for contributors:
   connected again (a replaced window page shown again) stayed off screen, and a later removal threw "MauiContext should
   have been set on parent": MAUI's disconnect walk skipped the direct view a bridge stands for and disconnected only its
   children. The bridged view is now disconnected with them.
+
+- **MAUI renderer on Windows (spec 908 §5.6, WI3).** A pinch on a view whose `Scale` isn't 1 reported the wrong scale
+  (Android's correction applied); a pan's first update reported velocity 0; a disabled ancestor didn't stop pointer,
+  pan, pinch or drag input on views WinUI can't disable (a label); a drag source removed with its ancestor, or by the
+  drop, never ended its drag; a held mouse press that left a list cell and came back after the cell was rebound reached
+  the cell's next item.
+
+- **MAUI renderer (spec 908 §5.6).** On the direct registry, on every platform, a view whose handler was replaced got
+  no context flyout or keyboard order on its new native: MAUI sets a direct view's handler before creating its native.
+  The change is now applied once the native exists.
 
 - **MAUI renderer on Windows (spec 908 §0.5).** A list's items are named after their text in UI Automation, as plain
   MAUI's are (WIB1; the item box's text changed on every platform); a refused pop's page keeps its handler (WN2); an

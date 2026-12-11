@@ -684,9 +684,32 @@ public static partial class Fixtures
     }
 
 #if WINDOWS
-    // Spec 908 §5.7: MAUI's Windows back (the title bar's back button, IWindow.BackButtonClicked) reaching Reactor's
-    // handlers is a 4g-2 window-chrome port.
-    private const string NoBackKey = "Windows' title-bar back reaches UseSystemBackButton in 4g-2";
+    // Spec 908 (4g-2): Windows' system back is the title bar's back button (the navigation view's BackRequested), which MAUI
+    // routes through IWindow.BackButtonClicked to the top modal, else the window's page; Reactor's pages ask the handlers
+    // there, once per back.
+
+    /// <summary>The window's back button (WinUI's NavigationView's), when MAUI shows it.</summary>
+    private static Microsoft.UI.Xaml.Controls.Button? WinBackButton(Window window) =>
+        WinUITree.Walk(NativeWindow(window).Content).OfType<Microsoft.UI.Xaml.Controls.Button>()
+            .FirstOrDefault(b => b.Name == "NavigationViewBackButton" && b.Visibility == Microsoft.UI.Xaml.Visibility.Visible && b.IsEnabled && b.ActualWidth > 0);
+
+    /// <summary>
+    /// The back as a Windows user gives it: a real click (SendInput) on the title bar's back button when MAUI shows one;
+    /// where MAUI shows none (a root, a modal: MAUI's Windows chrome has no back there) the route that button takes,
+    /// <c>IWindow.BackButtonClicked</c>. Returns the driver used, for the log.
+    /// </summary>
+    private static async Task<string> WinPressBack(FixtureContext c, bool requireButton)
+    {
+        if (WinBackButton(c.Window) is { } button)
+        {
+            await WinInput.Click(button);
+            return "SendInput click on the title bar's back button";
+        }
+        if (requireButton) throw new CheckFailedException("MAUI shows no back button in the window's title bar");
+        var handled = ((IWindow)c.Window).BackButtonClicked();
+        await Task.Yield();
+        return $"IWindow.BackButtonClicked (MAUI shows no back button here) → {handled}";
+    }
 #else
     private const string NoBackKey = "iOS and Mac Catalyst have no back key";
 #endif
@@ -755,6 +778,26 @@ public static partial class Fixtures
         await SettledAt(c, page, "home", "the host's back");
         Equal("back:detail,guard:detail", string.Join(",", log.Entries), "the handler, then the host's guard, once each");
         Equal("home", nav.CurrentRoute, "the handle's route");
+#elif WINDOWS
+        var (nav, page, log) = await ShowBackApp(c, handleOverload: false);
+        nav.Navigate("detail");
+        await SettledAt(c, page, "home,detail", "the push");
+        await c.WaitFor(() => WinBackButton(c.Window) is not null, "MAUI's back button in the title bar");
+        log.Entries.Clear();
+
+        log.Handles.Add("detail");
+        var how = await WinPressBack(c, requireButton: true);
+        await c.Settle(600);
+        Console.WriteLine($"#   back ({how}): [{string.Join(",", log.Entries)}]");
+        Equal("back:detail", string.Join(",", log.Entries), "a handling handler stops the back");
+        Equal("home,detail", string.Join(",", page.Navigation.NavigationStack.Select(p => p.Title)), "the stack");
+
+        log.Entries.Clear();
+        log.Handles.Clear();
+        await WinPressBack(c, requireButton: true);
+        await SettledAt(c, page, "home", "the host's back");
+        Equal("back:detail,guard:detail", string.Join(",", log.Entries), "the handler, then the host's guard, once each");
+        Equal("home", nav.CurrentRoute, "the handle's route");
 #else
         await Task.CompletedTask;
         throw new SkipException(NoBackKey);
@@ -781,6 +824,22 @@ public static partial class Fixtures
         await c.Settle();
         Equal("back:home", string.Join(",", log.Entries), "the root page's handler, unhandled");
         Check(Microsoft.UI.Reactor.Maui.Hosting.SystemBack.HasEnabledCallback(c.Window), "Reactor's callback re-enabled after passing the key on");
+#elif WINDOWS
+        var (_, page, log) = await ShowBackApp(c, handleOverload: false);
+        Check(WinBackButton(c.Window) is null, "MAUI shows no back button at the root (the route its button takes drives the back)");
+        log.Handles.Add("home");
+        Check(((IWindow)c.Window).BackButtonClicked(), "a handling handler handles the back at the root");
+        await c.Settle();
+        Equal("back:home", string.Join(",", log.Entries), "the root page's handler");
+        Check(ReferenceEquals(c.Window.Page, page), "the app keeps its page");
+
+        // Without a handler handling it, the back goes on to MAUI, whose default at the root is nothing on Windows.
+        log.Entries.Clear();
+        log.Handles.Clear();
+        Check(!((IWindow)c.Window).BackButtonClicked(), "unhandled at the root, MAUI's default runs (nothing handles it)");
+        await c.Settle();
+        Equal("back:home", string.Join(",", log.Entries), "the root page's handler, unhandled");
+        Check(ReferenceEquals(c.Window.Page, page), "the app keeps its page");
 #else
         await Task.CompletedTask;
         throw new SkipException(NoBackKey);
@@ -845,6 +904,28 @@ public static partial class Fixtures
                 }
             }
         }
+#elif WINDOWS
+        foreach (var kind in new[] { "page", "tabs" })
+        {
+            foreach (var withHandler in new[] { false, true })
+            {
+                foreach (var handles in withHandler ? new[] { true, false } : new[] { false })
+                {
+                    var what = $"{kind}, {(withHandler ? $"a handler that {(handles ? "handles" : "passes")}" : "no handler")}";
+                    var log = new List<string>();
+                    c.Unmount();
+                    c.Show(Component<RootBackApp, RootBackProps>(new(kind, withHandler, log, handles)));
+                    await c.WaitFor(() => c.Window.Page is { IsLoaded: true } p && (p is ContentPage || p is TabbedPage), $"{what}: the root to load");
+                    await c.Settle();
+                    // MAUI's Windows route for the title bar's back (no button at a root): the top modal, else the window's page.
+                    var handled = ((IWindow)c.Window).BackButtonClicked();
+                    await c.Settle(200);
+                    Equal(withHandler ? "back" : "", string.Join(",", log), $"{what}: handlers asked");
+                    Equal(withHandler && handles, handled, $"{what}: the back handled");
+                    Console.WriteLine($"#   {what}: ok");
+                }
+            }
+        }
 #else
         await Task.CompletedTask;
         throw new SkipException(NoBackKey);
@@ -870,6 +951,27 @@ public static partial class Fixtures
         log.Entries.Clear();
         log.Refuses.Clear();
         BackDispatcher.OnBackPressed();
+        await SettledAt(c, page, "home", "the accepted back");
+        Equal("back:detail,guard:detail", string.Join(",", log.Entries), "the accepted back's handlers");
+#elif WINDOWS
+        var (nav, page, log) = await ShowBackApp(c, handleOverload: true);
+        nav.Navigate("detail");
+        await SettledAt(c, page, "home,detail", "the push");
+        await c.WaitFor(() => WinBackButton(c.Window) is not null, "MAUI's back button in the title bar");
+        log.Entries.Clear();
+        log.Refuses.Add("detail");
+        var pops = 0;
+        page.Popped += (_, _) => pops++;
+        var how = await WinPressBack(c, requireButton: true);
+        await c.Settle(800);
+        Console.WriteLine($"#   refused back ({how}): [{string.Join(",", log.Entries)}]");
+        Equal("back:detail,guard:detail", string.Join(",", log.Entries), "the page's handler, then the handle's guarded back, once");
+        Equal(0, pops, "platform pops for a refused back");
+        Equal("home,detail", string.Join(",", page.Navigation.NavigationStack.Select(p => p.Title)), "the stack after a refused back");
+
+        log.Entries.Clear();
+        log.Refuses.Clear();
+        await WinPressBack(c, requireButton: true);
         await SettledAt(c, page, "home", "the accepted back");
         Equal("back:detail,guard:detail", string.Join(",", log.Entries), "the accepted back's handlers");
 #else
@@ -1034,6 +1136,34 @@ public static partial class Fixtures
         await c.WaitFor(() => c.Window.Navigation.ModalStack.Count == 0, "MAUI to pop the modal");
         await c.Settle();
         Equal("modal,root", string.Join(",", log), "the handlers of an unhandled back, once each");
+#elif WINDOWS
+        var log = new List<string>();
+        var handles = new HashSet<string>();
+        c.Show(Component<ModalBackApp, ModalBackProps>(new(log, handles)));
+        await c.WaitFor(() => c.Window.Navigation.ModalStack.Count == 1 && c.Window.Navigation.ModalStack[0].IsLoaded, "the modal to be shown", 8000);
+        await c.Settle();
+
+        handles.Add("modal");
+        var how = await WinPressBack(c, requireButton: false);
+        await c.Settle();
+        Console.WriteLine($"#   back on the modal ({how}): [{string.Join(",", log)}]");
+        Equal("modal", string.Join(",", log), "the modal's handler, which handles it");
+        Equal(1, c.Window.Navigation.ModalStack.Count, "modals after a handled back");
+
+        log.Clear();
+        handles.Clear();
+        handles.Add("root");
+        await WinPressBack(c, requireButton: false);
+        await c.Settle();
+        Equal("modal,root", string.Join(",", log), "the modal's handler, then the root's, once each");
+        Equal(1, c.Window.Navigation.ModalStack.Count, "modals after a back the root handled");
+
+        log.Clear();
+        handles.Clear();
+        await WinPressBack(c, requireButton: false);
+        await c.WaitFor(() => c.Window.Navigation.ModalStack.Count == 0, "MAUI to pop the modal", 8000);
+        await c.Settle();
+        Equal("modal,root", string.Join(",", log), "the handlers of an unhandled back, once each");
 #else
         await Task.CompletedTask;
         throw new SkipException(NoBackKey);
@@ -1087,6 +1217,37 @@ public static partial class Fixtures
         log.Entries.Clear();
         log.Handles.Clear();
         await PressBack(c, () => log.Entries.Count > 0);
+        await c.WaitFor(() => shell.CurrentPage is { Title: "home" } page && Platform.IsDisplayed(page), "Shell's guarded back");
+        await c.Settle();
+        Equal("back:detail,guard:detail", string.Join(",", log.Entries), "the handler, then the guard, once each");
+        Equal("home", nav.CurrentRoute, "the handle's route");
+#elif WINDOWS
+        var log = new BackLog();
+        NavigationHandle<string>? nav = null;
+        Action<string>? select = null;
+        c.Show(Component<ShellBackApp, ShellBackProps>(new(log, n => nav = n, s => select = s)));
+        var shell = await LoadedPage<Microsoft.Maui.Controls.Shell>(c);
+        await c.Settle();
+        select!("a");
+        await c.WaitFor(() => shell.CurrentPage is { Title: "home" } home && Platform.IsDisplayed(home), "item A");
+        await c.Settle();
+        nav!.Navigate("detail");
+        await c.WaitFor(() => shell.CurrentPage is { Title: "detail" } page && Platform.IsDisplayed(page), "the push");
+        await c.Settle();
+        log.Entries.Clear();
+
+        log.Handles.Add("detail");
+        // Review T2: after a push MAUI's Shell shows the title bar's back button (34 of 34 gate runs clicked it), so the
+        // real click is required, never a silent programmatic back.
+        var how = await WinPressBack(c, requireButton: true);
+        await c.Settle(600);
+        Console.WriteLine($"#   back in a Shell ({how}): [{string.Join(",", log.Entries)}]");
+        Equal("back:detail", string.Join(",", log.Entries), "the page's handler, once, handling the back");
+        Equal("detail", shell.CurrentPage?.Title, "the page shown after a handled back");
+
+        log.Entries.Clear();
+        log.Handles.Clear();
+        await WinPressBack(c, requireButton: true);
         await c.WaitFor(() => shell.CurrentPage is { Title: "home" } page && Platform.IsDisplayed(page), "Shell's guarded back");
         await c.Settle();
         Equal("back:detail,guard:detail", string.Join(",", log.Entries), "the handler, then the guard, once each");

@@ -57,6 +57,8 @@ public static class MauiHandlers
         .Register(new ShellTabHandler())
         .Register(new ShellContentHandler())
         .Register(new ShellSectionStackHandler())
+        // Spec 908 WT1: the window title bar's own child tree (TitleBarComponent renders it, never an app).
+        .Register(new TitleBarHostHandler())
         // Spec 907 XH1: one handler for every XamlHost element type, on both registries (the direct one builds on this).
         .RegisterForDerivedTypes(new XamlHostHandler());
 

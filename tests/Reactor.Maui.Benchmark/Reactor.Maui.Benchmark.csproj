@@ -29,6 +29,9 @@
     <SupportedOSPlatformVersion Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'android'">24.0</SupportedOSPlatformVersion>
     <SupportedOSPlatformVersion Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'windows'">10.0.17763.0</SupportedOSPlatformVersion>
     <TargetPlatformMinVersion Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'windows'">10.0.17763.0</TargetPlatformMinVersion>
+    <!-- Spec 908 PF6 (4g-2): the title-bar and second-window legs need the product's 4g-2 types; this harness is also built
+         over an older baseline product (PF1), which doesn't have them. -->
+    <DefineConstants Condition="Exists('$(MSBuildThisFileDirectory)../../src/Reactor.Maui/Elements/TitleBar.cs')">$(DefineConstants);REACTOR_HAS_4G2</DefineConstants>
   </PropertyGroup>
 
   <ItemGroup>

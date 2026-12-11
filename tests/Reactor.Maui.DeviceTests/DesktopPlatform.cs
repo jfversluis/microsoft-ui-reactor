@@ -24,9 +24,10 @@ public static class DesktopPlatform
     /// <summary>Whether the host can answer this platform's requests (iOS with the host driver; Android always, through run.sh).</summary>
     public static bool HostInput => HostIos || DeviceInfo.Platform == DevicePlatform.Android;
 
-    /// <summary>The skip reason without a host driver; on Windows the drivers are 4g-2's (spec 908 §8, WI3).</summary>
+    /// <summary>The skip reason without a host driver. Windows has WI3's in-process drivers (spec 908 4g-2): a fixture that
+    /// still skips with this there names no inventoried reason, so a gate run refuses it.</summary>
     public static string NoHostInput => DeviceInfo.Platform == DevicePlatform.WinUI
-        ? "Windows' pointer, pan, pinch and drag drivers are 4g-2's (spec 908 WI3)"
+        ? "no Windows driver for this input (spec 908 WI3)"
         : "no host input driver (iOS: REACTOR_HOST_GESTURES=1)";
 
     public static bool IsPad => DeviceInfo.Idiom == DeviceIdiom.Tablet && DeviceInfo.Platform == DevicePlatform.iOS;
@@ -982,8 +983,28 @@ public static class DesktopPlatform
         return args.GetType().GetProperty("ItemProvider", any)?.GetValue(args) is Foundation.NSItemProvider provider
             ? $"provider [{string.Join(",", provider.RegisteredTypeIdentifiers ?? [])}]"
             : "no provider (MAUI's default: text or a snapshot)";
+#elif WINDOWS
+        // MAUI's Windows handler writes into WinUI's package after the handlers ran: the formats are read once the start
+        // returned (DragPackageFormats), from the package kept here.
+        // Read during the drag (the start's dispatch has unwound, MAUI's writes are in): after the drop the target's OLE
+        // feedback ("Paste Succeeded") is on the package too, which isn't the source's data.
+        var package = args.DragStartingEventArgs.Data;
+        s_formats = "no read during the drag";
+        Application.Current?.Dispatcher.Dispatch(() => s_formats = DragPackageFormats(package));
+        return "package kept";
 #else
         return "headless";
 #endif
     }
+
+#if WINDOWS
+    private static string s_formats = "no drag";
+
+    /// <summary>The formats other apps could read from the last drag's WinUI package, read during the drag ("formats []": in process only).</summary>
+    public static string DragPackageFormats() => s_formats;
+
+    /// <summary>The formats other apps could read from <paramref name="package"/>.</summary>
+    public static string DragPackageFormats(global::Windows.ApplicationModel.DataTransfer.DataPackage package) =>
+        $"formats [{string.Join(",", package.GetView().AvailableFormats.ToArray())}]";
+#endif
 }

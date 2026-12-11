@@ -88,6 +88,8 @@ internal static class Interaction
         public PendingPan? PendingPan;
         public Point LastPointerPosition;
         public Point? PressPosition;
+        /// <summary>When the pan's pointer went down (<see cref="InteractionPort.Now"/>), for WI3's first-update velocity.</summary>
+        public TimeSpan PressTime;
 
         // MAUI's shape of the pan (§3.3.3 PN6): its open sequence's owner, captured at Started (boxed: a view without a
         // pan carries one reference for it).
@@ -134,6 +136,7 @@ internal static class Interaction
             PendingPan = s.PendingPan;
             LastPointerPosition = s.LastPointerPosition;
             PressPosition = s.PressPosition;
+            PressTime = s.PressTime;
             LegacyPan = s.LegacyPan;
             Tap = s.Tap;
             Swipes = s.Swipes;
@@ -179,6 +182,10 @@ internal static class Interaction
         public Point Start;
         public Point Position;
         public Point Velocity;
+        /// <summary>A pointer move reached this session (WI3): until one does, the velocity is estimated from the press.</summary>
+        public bool PointerMoved;
+        /// <summary>Windows' follow of the pan's pointer outside the view (WI3), ended with the session.</summary>
+        public IDisposable? Follow;
     }
 
     internal sealed class PendingPan(PanSession session, GesturePhase kind, Point translation, Point delta)
@@ -312,18 +319,21 @@ internal static class Interaction
         {
             RemoveRecognizer(node, view, state.Pan);
             state.Pan = null;
+            EndFollow(state.PanSession);
             state.PanSession = null;
             state.PendingPan = null;
+            port.PanEnded(view); // verification round 3: the recognizer's removal ends the pan, so the ownership too
         }
 
-        // Android pairs WinUI's pan with the pointer event of the same touch (PN3).
-        var wantsPanPointer = n.Pan is not null && port.PairsPanWithPointer;
+        // Android pairs WinUI's pan with the pointer event of the same touch (PN3); Windows tracks the pointer for the pan's
+        // position and velocity (spec 908 WI3: MAUI's Windows pan carries neither).
+        var wantsPanPointer = n.Pan is not null && (port.PairsPanWithPointer || port.TracksPanPointer);
         if (wantsPanPointer && state.PanPointer is null)
         {
             var helper = new PointerGestureRecognizer { Buttons = ButtonsMask.Primary };
             helper.PointerPressed += static (s, e) => OnPanPointer(ViewOf(s), e, down: true);
             helper.PointerMoved += static (s, e) => OnPanPointer(ViewOf(s), e, down: false);
-            helper.PointerReleased += static (s, e) => OnPanPointer(ViewOf(s), e, down: false);
+            helper.PointerReleased += static (s, e) => OnPanPointer(ViewOf(s), e, down: false, released: true);
             state.PanPointer = helper;
             AddRecognizer(node, view, helper);
         }
@@ -567,6 +577,13 @@ internal static class Interaction
         return owner is null ? null : (state.Node.Element as ViewElement)?.Modifiers;
     }
 
+    /// <summary>
+    /// Spec 908 WI3: a view MAUI reads disabled (its own or an ancestor's <c>IsEnabled</c>, through a bridge too) takes no
+    /// pointer, pan, pinch or drag input where the platform's native doesn't refuse it (Windows: a <c>TextBlock</c> or a
+    /// panel has no enabled state, and MAUI's Windows gestures check it only for a tap).
+    /// </summary>
+    internal static bool InputDisabled(View view) => InteractionPort.Current.GatesDisabledInput && !view.IsEnabled;
+
     // ── Pointer (§3.3.1) ────────────────────────────────────────────────────
 
     private enum PointerKind { Pressed, Moved, Released, Entered, Exited }
@@ -576,6 +593,9 @@ internal static class Interaction
         if (view is null || StateOf(view) is not { } state) return;
         using var dispatch = Dispatch();
         var modifiers = LiveModifiers(state, view, out var owner);
+        // WI3 (Windows): a press that outlived its exit ended outside the view once no button is down.
+        var buttons = kind is PointerKind.Entered or PointerKind.Moved && state.Press is not null ? InteractionPort.Current.ButtonsDown(e) : null;
+        if (buttons == false) state.Press = null;
         // PT5: a sequence belongs to the owner it started under; after a change its events are dropped until the next start.
         switch (kind)
         {
@@ -597,11 +617,13 @@ internal static class Interaction
                 break;
             case PointerKind.Exited:
                 var sequence = state.Hover ?? state.Press;
-                state.Hover = state.Press = null;
+                state.Hover = null;
+                // WI3: a mouse still pressed keeps its press across the exit (WinUI raises no capture-lost for it).
+                if (state.Press is null || InteractionPort.Current.ButtonsDown(e) != true) state.Press = null;
                 if (sequence is { } begun && begun != owner) return;
                 break;
         }
-        if (modifiers is null) return;
+        if (modifiers is null || InputDisabled(view)) return;
         var handler = kind switch
         {
             PointerKind.Pressed => modifiers.OnPointerPressed,
@@ -621,6 +643,12 @@ internal static class Interaction
         using var dispatch = Dispatch();
         var port = InteractionPort.Current;
         var modifiers = LiveModifiers(state, view, out var owner);
+        if (InputDisabled(view))
+        {
+            // WI3: a disabled view's pinch reaches nothing, and one open when it was disabled is retired.
+            if (state.PinchSession is { } disabled) disabled.Retired = true;
+            return;
+        }
         switch (e.Status)
         {
             case GestureStatus.Started:
@@ -646,6 +674,14 @@ internal static class Interaction
                     ratio = session.LastNative == 0 ? 1 : native / session.LastNative;
                     session.LastNative = native;
                     session.Scale = native;
+                }
+                else if (port.PinchScaleIsRatio)
+                {
+                    // Windows (spec 908 WI3): MAUI passes WinUI's ManipulationDelta.Delta.Scale, the fingers' own ratio since
+                    // the last delta. MAUI's Scale is the element's compositor scale, which the manipulation doesn't see: the
+                    // ratio is the same at any view Scale, and with one written mid-pinch (Pinch_Values at 2, Pinch_Dynamic).
+                    ratio = e.Scale;
+                    session.Scale *= ratio;
                 }
                 else
                 {
@@ -691,6 +727,15 @@ internal static class Interaction
     {
         if (view is null || StateOf(view) is not { } state) return;
         using var dispatch = Dispatch();
+        if (InputDisabled(view))
+        {
+            // WI3: a disabled view's pan reaches nothing, and one open when it was disabled is retired.
+            if (state.PanSession is { } disabled) Retire(state, disabled);
+            state.LegacyPan = null;
+            // Verification round 3: a pan that ends while its view is disabled still ends the pointer's ownership.
+            if (e.StatusType is GestureStatus.Completed or GestureStatus.Canceled) InteractionPort.Current.PanEnded(view);
+            return;
+        }
         var modifiers = LiveModifiers(state, view, out var owner);
         // PN6: MAUI's shape keeps MAUI's phases, within the owner its sequence started under (as WinUI's shape does).
         if (e.StatusType == GestureStatus.Started)
@@ -711,7 +756,9 @@ internal static class Interaction
                 if (state.PendingPan is { } pending) Deliver(view, state, pending, flushed: true);
                 if (state.PanSession is { Retired: false, Began: true } open && open.Owner == owner)
                     Emit(view, state, open, GesturePhase.Cancelled, open.Last, default, port);
+                EndFollow(state.PanSession);
                 var session = state.PanSession = new PanSession { Owner = owner };
+                Follow(view, state, session, port);
                 if (port.NativePan(view) is { } sample)
                 {
                     session.Start = session.Position = sample.Position;
@@ -725,7 +772,12 @@ internal static class Interaction
             }
             case GestureStatus.Running:
             {
-                var session = state.PanSession ??= new PanSession { Owner = owner, Start = state.PressPosition ?? state.LastPointerPosition };
+                if (state.PanSession is null)
+                {
+                    state.PanSession = new PanSession { Owner = owner, Start = state.PressPosition ?? state.LastPointerPosition };
+                    Follow(view, state, state.PanSession, port);
+                }
+                var session = state.PanSession;
                 if (session.Retired) return;
                 if (session.Owner is null || session.Owner != owner)
                 {
@@ -752,6 +804,10 @@ internal static class Interaction
             {
                 var session = state.PanSession;
                 state.PanSession = null;
+                EndFollow(session);
+                // Verification round 2: a canceled pan (WinUI's PointerCanceled) raises no release, so the tracker's
+                // ownership ends with the pan itself; else the next touch (a new pointer id) would be refused for good.
+                port.PanEnded(view);
                 if (session is not { Retired: false, Began: true }) return;
                 if (session.Owner != owner)
                 {
@@ -765,9 +821,35 @@ internal static class Interaction
         }
     }
 
+    /// <summary>WI3: the pan's pointer, followed outside the view while the session runs (Windows).</summary>
+    private static void Follow(View view, State state, PanSession session, InteractionPort port)
+    {
+        if (!port.TracksPanPointer) return;
+        session.Follow = port.FollowPanPointer(view, (position, velocity) =>
+        {
+            // A session that ended without MAUI's end (its view removed mid-pan) lets go at the next move.
+            if (state.PanSession != session || session.Retired || InteractionOwner.Of(state.Node, view) != session.Owner)
+            {
+                EndFollow(session);
+                return;
+            }
+            session.Position = position;
+            session.Velocity = velocity;
+            session.PointerMoved = true;
+        });
+    }
+
+    private static void EndFollow(PanSession? session)
+    {
+        if (session?.Follow is not { } follow) return;
+        session.Follow = null;
+        follow.Dispose();
+    }
+
     private static void Retire(State state, PanSession session)
     {
         session.Retired = true;
+        EndFollow(session);
         if (state.PendingPan?.Session == session) state.PendingPan = null;
     }
 
@@ -797,6 +879,13 @@ internal static class Interaction
         {
             session.Position = sample.Position;
             session.Velocity = sample.Velocity;
+        }
+        else if (port.TracksPanPointer && !session.PointerMoved && kind is GesturePhase.Began or GesturePhase.Changed)
+        {
+            // WI3 (W48): WinUI raises the manipulation that starts a pan before the pointer move that caused it, so the
+            // first updates have only the press sample: the velocity is the translation over the time since the press.
+            var ms = (port.Now - state.PressTime).TotalMilliseconds;
+            session.Velocity = ms > 0 ? new Point(t.X / ms, t.Y / ms) : default;
         }
         Deliver(view, state, update, flushed: false);
     }
@@ -833,19 +922,25 @@ internal static class Interaction
         }
     }
 
-    private static void OnPanPointer(View? view, PointerEventArgs e, bool down)
+    private static void OnPanPointer(View? view, PointerEventArgs e, bool down, bool released = false)
     {
         if (view is null || StateOf(view) is not { } state) return;
         using var dispatch = Dispatch();
         var port = InteractionPort.Current;
+        // Review M6: another pointer's event (a second touch, the mouse) is not the pan's.
+        if (port.TrackPointer(view, e, down, released) is not { } velocity) return;
         var position = e.GetPosition(view) ?? state.LastPointerPosition;
         state.LastPointerPosition = position;
-        var velocity = port.TrackPointer(view, e, down);
-        if (down) state.PressPosition = position;
+        if (down)
+        {
+            state.PressPosition = position;
+            state.PressTime = port.Now;
+        }
         if (state.PanSession is { } session)
         {
             session.Position = position;
             session.Velocity = velocity;
+            if (!down) session.PointerMoved = true;
         }
         if (state.PendingPan is { } pending)
         {

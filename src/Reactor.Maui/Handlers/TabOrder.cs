@@ -126,6 +126,13 @@ internal static class TabOrder
     /// <summary>A view's declaration changed, or it became a ghost: its page is recomputed after the render.</summary>
     internal static void DeclarationChanged(Node node, IView view)
     {
+        if (InteractionPort.Current.WritesNativeTabOrder)
+        {
+            // Spec 908 WK1: WinUI orders Tab itself; the declarations go on the view's endpoint.
+            var state = Desktop.StateOf(view);
+            NativeTabOrder.Declare(view, state?.TabIndex, state?.IsTabStop);
+            return;
+        }
         (t_pending ??= []).Add((view, node.Root));
         Schedule(node.Root);
     }
@@ -185,6 +192,7 @@ internal static class TabOrder
     /// <summary>A removed native (or a ghost's finalization): its records go back to their natives (KO4), the page relinks.</summary>
     internal static void Released(IView view)
     {
+        NativeTabOrder.Released(view);
         if (t_owned is not { Count: > 0 } owned) return;
         foreach (var order in owned)
         {

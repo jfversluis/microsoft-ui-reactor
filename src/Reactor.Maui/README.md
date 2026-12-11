@@ -546,7 +546,8 @@ runs a later render's callback for B.
 
 ## The back key
 
-`UseSystemBackButton(onBack)` handles Android's back key: return `true` when you handled it.
+`UseSystemBackButton(onBack)` handles Android's back key and the back button in a Windows window's title bar: return
+`true` when you handled it.
 
 ```csharp
 public sealed class Editor : Component<Action>
@@ -574,11 +575,13 @@ public sealed class Editor : Component<Action>
 Only the page on screen is asked (not the pages below it, nor other tabs), along with components
 above every page: the deepest first. When no handler takes the back, it goes on to the
 `NavigationHost` or Shell (a guarded back), then to Android. `UseSystemBackButton(nav)` is WinUI's
-shape: the key goes back in `nav` whenever `nav.CanGoBack`, even if a guard refuses. It is Android
-only (Windows' back button comes later); iOS has no back key, and its back button and swipe go
-through the stack's guards. While a handler is registered, Android doesn't show its "back to home"
-preview animation at the root, because Reactor takes the key first; without one, a `Page` or `Tabs`
-root keeps it.
+shape: the key goes back in `nav` whenever `nav.CanGoBack`, even if a guard refuses. On Windows the
+handlers are asked when the title bar's back button is clicked, once per click; when none handles it,
+the stack goes back. MAUI shows that button only where a stack can go back, so a root page or a
+modal has none and there is no back to ask for there (spec 908). iOS has no back key, and its back button and swipe go through the
+stack's guards. While a handler is registered, Android doesn't show its "back to home" preview
+animation at the root, because Reactor takes the key first; without one, a `Page` or `Tabs` root
+keeps it.
 
 ## Window lifecycle
 
@@ -615,6 +618,55 @@ NavigationStack([Page("Notes", list)]) with
 ```
 
 It isn't applied on Mac Catalyst, where MAUI can't dismiss a sheet; modals stay full screen there.
+
+## Window properties, more windows and the title bar
+
+WinUI's shapes (spec 908 §5):
+
+```csharp
+// The app's first window, from CreateWindow, then its properties:
+var window = new ReactorWindow(Component<App>(), activationState);
+window.Update(new WindowSpec { Title = "Notes", Width = 900, Height = 640, MinWidth = 480, MinHeight = 360 });
+
+// Another window, with its own tree (and, optionally, its own registry):
+var inspector = ReactorApp.OpenWindow(
+    new WindowSpec { Title = "Inspector", Width = 420, Height = 600, StartPosition = WindowStartPosition.Manual, ManualPosition = (40, 40) },
+    () => new Inspector());
+inspector.Close();
+
+// A title bar, anywhere in a window's tree:
+VStack(
+    TitleBar("Notes").Subtitle(file.Name).Icon("app.png")
+        .Content(SearchBar(query, setQuery))
+        .RightHeader(Button("Share", share)),
+    editor);
+```
+
+- **`WindowSpec`**: `Title`, `Width` and `Height` (the window's outer size), `MinWidth`, `MinHeight`, `MaxWidth`,
+  `MaxHeight`, `StartPosition` and `ManualPosition`, all in device-independent units, on Windows above 100% scaling
+  too. As WinUI's, `ManualPosition` is set exactly when `StartPosition` is `Manual`, so one spelling works on both
+  renderers (`Default` and `Manual` are the positions MAUI's window can honour). `null` means not declared: MAUI's
+  default comes back (a removed minimum frees the window). `Update` writes only what changed, lowered minimums and
+  raised maximums before the size and tightened ones after it, so a bound never clamps the new size. `UseWindowSize`
+  reports the user's resize (a size; a move isn't reported), and neither a resize nor a move is undone. Verified on
+  Windows. Mac Catalyst's MAUI window takes the size, minimum and maximum, not the position, but Reactor's device suites
+  don't verify it there yet; iOS and Android ignore them.
+- **More windows**: `ReactorApp.OpenWindow(spec, () => component)` or `(spec, ctx => element)` opens a window with its
+  own tree, `ReactorApp.Windows` lists the open ones, `Close()` unmounts its tree (every effect cleaned up once) and
+  `Activate()` brings it to the front. A window renders with the registry it is given (`OpenWindow(spec, root,
+  DirectHandlers.CreateRegistry())` for the direct renderer), or Controls' without one; it never takes another window's.
+  Verified on Windows. Mac Catalyst and an iPad with multiple windows (the app's `Info.plist` must declare
+  `UIApplicationSupportsMultipleScenes`) take MAUI's path, not yet verified by Reactor's device suites; elsewhere
+  `OpenWindow` throws `PlatformNotSupportedException`.
+- **`TitleBar(...)`** renders nothing in place: its bar becomes its window's `Window.TitleBar`, which MAUI shows on
+  Windows, and follows its page to another window. `Content`, `LeftHeader` and `RightHeader` are Reactor subtrees, and
+  their buttons stay clickable in the caption. One per window: a second waits, with one diagnostic, and shows when the
+  first goes. Removing it clears the window's slot (only if it still holds it) and takes out the caption's clickable
+  regions Reactor's bar caused, leaving every other region; MAUI's install drops regions set before it, and they aren't
+  brought back. WinUI's back button, pane toggle, height option, drag-region refresh and theme aren't on it: MAUI's
+  `TitleBar` has none of them. Nor are WinUI's `NoIcon()`, the window icon a bar without `.Icon(...)` inherits, or an
+  element's `IsDragRegion`. `.Icon(string)` reads its string as `Image(string)` does (an `http`/`https` URI or a file),
+  and `.Icon(null)` shows none.
 
 ## Hosting
 
@@ -1274,21 +1326,34 @@ runs the device suite on it in gate mode (`.github/workflows/maui-windows.yml`).
 - **Dialogs**: WinUI shows one `ContentDialog` per window. Reactor's dialogs wait while any
   `ContentDialog` is open in the window (yours included) and show once it closes.
 - **The menu bar** shows only on a page inside a `NavigationStack` (or Shell): MAUI's Windows menu bar lives in the
-  navigation toolbar, so a bare `Page(...).MenuBar(...)` shows nothing. A covered page's or an inactive window's menu
+  navigation toolbar, so a bare `Page(...).MenuBar(...)` shows nothing, and neither does a Flyout's or a Tabs' page
+  unless it is in a `NavigationStack` (Reactor says so once in the log). A covered page's or an inactive window's menu
   items and accelerators don't run.
-- **Context menus and the keyboard order** (`.WithContextFlyout`, `.TabIndex`, `.IsTabStop`) have no effect on Windows
-  yet (4g-2); tooltips work.
+- **Context menus** (`.WithContextFlyout`) are WinUI's own: Reactor's `MenuFlyout` on the view's `ContextFlyout`,
+  opened by a right click (and WinUI's other context requests), built from the records each time it opens. Removing
+  it brings back what the view had before (a text block's copy menu, or a flyout of your own); a flyout someone else
+  set meanwhile is left alone.
+- **The keyboard order** (`.TabIndex`, `.IsTabStop`) is written to WinUI's `TabIndex` and `IsTabStop` on each view's
+  focus target (an entry's text box, a search bar's inner text box and its `AutoSuggestBox`, whose own `TabIndex`
+  places it among its siblings; never a layout, a content host or a scroll view),
+  and Tab follows WinUI's order; removing a declaration restores the previous values. Tooltips work.
+- **Pointer, pan, pinch and drag and drop** work with the mouse and touch input CI injects (`SendInput`,
+  `InputInjector`). A real touch screen's pinch, dragging by the title bar's drag region and dragging the window frame
+  are PENDING-MANUAL. MAUI's Windows pan reports only a translation: Reactor reads the position and the velocity from
+  the pan's own pointer from its press to its release (another touch or the mouse doesn't move it or take it over),
+  and a pointer held still longer than 100 ms
+  before its release ends at velocity 0 (the velocity is the pointer's own over its last 100 ms, or over a pause, the
+  move over the pause). Reactor refuses input to a view MAUI reads
+  disabled (WinUI's text blocks and panels have no enabled state). With MAUI 11.0.0, `InputTransparent` on a view with
+  a background doesn't let a click through to the view beneath (fixed in MAUI 11.0.10), as in plain MAUI.
 - **Carousels** fall back to MAUI's `Position` (see Carousels).
 - **Right to left**: a translation and a rotation follow the flow direction under RTL on Windows (+30 moves left, a
   rotation turns counter-clockwise), as plain MAUI's do there; on the other platforms they are physical.
 - **Swipe views**: MAUI's Windows swipe view maps no `SwipeItemView`, so an item with `Content` shows as its text and
   icon there (said once in the log); WinUI decides the reveal distance (`Threshold` has no effect), and opening one from
   code through a ref (`Open`) does nothing.
-- **Pointer, pan, pinch and drag and drop** haven't been verified with real input on Windows yet (4g-2), and
-  `PanGesture.Velocity` is 0 there until then.
-- **The title bar, window properties and a second window** come in 4g-2 (spec 908 §5). WinUI's title-bar properties
-  that MAUI's `TitleBar` lacks (the back button, the pane toggle, the height option, drag-region refresh, the theme)
-  won't be on it (spec 908 WT6).
+- **The title bar, window properties and a second window**: see Window properties, more windows and the title bar.
+  The title bar's back button reaches `UseSystemBackButton` (see The back key).
 
 ## Hot reload
 

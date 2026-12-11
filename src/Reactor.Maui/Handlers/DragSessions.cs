@@ -166,7 +166,7 @@ internal static class DragSessions
     public static void OnDragStarting(View? view, DragStartingEventArgs e)
     {
         using var dispatch = Interaction.Dispatch();
-        if (view is null || Interaction.StateOf(view) is not { } state)
+        if (view is null || Interaction.StateOf(view) is not { } state || Interaction.InputDisabled(view))
         {
             e.Cancel = true;
             return;
@@ -512,6 +512,18 @@ internal static class DragSessions
             if (view is null) e.AcceptedOperation = DataPackageOperation.None;
             return;
         }
+        if (Interaction.InputDisabled(view))
+        {
+            // WI3: a disabled target is refused natively, with no callback; a visit open when it was disabled goes stale
+            // (as OW3's owner change) and still ends at its leave, drop or terminal.
+            if (state.Visit is { } open)
+            {
+                open.Stale = true;
+                open.Proposal = DragOperations.None;
+            }
+            e.AcceptedOperation = DataPackageOperation.None;
+            return;
+        }
         var port = InteractionPort.Current;
         // MAUI passes no package (Apple) for a drag it didn't start: guarded, never dereferenced.
         var session = e.Data is { } package ? SessionOf(package.Properties) : null;
@@ -578,7 +590,8 @@ internal static class DragSessions
         {
             Invoke(enter, data, position, allowed, config);
             // The enter may have rendered the target away (or its drop target off): MAUI's one event is WinUI's two.
-            if (SessionOwner.Of(state.Node) != owner || (state.Node.Element as ViewElement)?.Modifiers?.DropTarget is not { } current)
+            if (SessionOwner.Of(state.Node) != owner || Interaction.InputDisabled(view)
+                || (state.Node.Element as ViewElement)?.Modifiers?.DropTarget is not { } current)
             {
                 visit.Stale = true;
                 visit.Proposal = DragOperations.None;
@@ -700,7 +713,8 @@ internal static class DragSessions
         if (session is not null) session.LastActivity = InteractionPort.Current.Now;
         // OW3: a stale visit's drop is refused: no callback, no commit.
         var owner = SessionOwner.Of(state.Node);
-        if (visit.Stale || visit.Owner is null || visit.Owner != owner) return;
+        // WI3: a target disabled after its last accepted drag-over refuses the drop too (review M2).
+        if (visit.Stale || visit.Owner is null || visit.Owner != owner || Interaction.InputDisabled(view)) return;
         if ((state.Node.Element as ViewElement)?.Modifiers?.DropTarget is not { } config) return;
         var allowed = session?.Allowed ?? DragOperations.Copy;
         var data = visit.Data ??= session?.Data ?? DragData.Text(TextOf(e.Data!));

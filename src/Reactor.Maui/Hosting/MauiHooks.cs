@@ -63,8 +63,8 @@ public static class MauiHooks
     public static Dialogs UseDialogs(this RenderContext context) => Dialogs.Use(context);
 
     /// <summary>
-    /// Registers a handler for Android's back key while this component is mounted (spec 903 §5.2;
-    /// Windows' back button in 4g; iOS and Mac Catalyst have no back key). Return true when the
+    /// Registers a handler for Android's back key and the back button of a Windows window's title bar
+    /// while this component is mounted (spec 903 §5.2, spec 908; iOS and Mac Catalyst have no back key). Return true when the
     /// handler handled the back. Only the handlers of the page the user sees, and of components that
     /// render the tree's root page, are asked: deepest
     /// first, then the most recently mounted. When none handles it, the back goes on to the

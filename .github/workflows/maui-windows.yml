@@ -31,6 +31,7 @@ on:
     # branch runs both the default suite and the characterization (the matrix below).
     # TEMPORARY (the 4f-1 + 4g-1 merge line, PR "MAUI: merge 4f-1 (interop) and 4g-1 (Windows) lines"): remove
     # 'maui/phase-04fg*' before merging into main. Its pushes run the default suite only.
+    # 4g-2's branches (maui/phase-04g2*) are already matched by 'maui/phase-04g*' (no entry of their own).
     branches: [main, 'maui/phase-04g*', 'maui/phase-04fg*']
     paths: *maui-windows-paths
   workflow_dispatch:
@@ -84,6 +85,12 @@ on:
         type: boolean
         required: false
         default: false
+      display_scale:
+        description: "Diagnostic (spec 908 Q-2): set the display to this scale in percent before the app starts"
+        type: choice
+        required: false
+        options: ['none', '125', '150', '175', '200']
+        default: 'none'
       gate:
         description: "Gate mode: exit codes, done marker and TAP cardinality must agree, animations and an input desktop must be effective, and every skip must be in windows-skips.tsv with an accepted class"
         type: boolean
@@ -392,6 +399,13 @@ jobs:
         # the app checks again in its own session.
         shell: pwsh
         run: tests/Reactor.Maui.DeviceTests/AnimationEffects.ps1 -Require:($env:GATE -eq 'true')
+
+      - name: Display scale (Q-2, diagnostic)
+        if: github.event_name == 'workflow_dispatch' && inputs.display_scale != 'none' && inputs.display_scale != ''
+        shell: pwsh
+        env:
+          DISPLAY_SCALE: ${{ inputs.display_scale }}
+        run: tests/Reactor.Maui.DeviceTests/DisplayScale.ps1 -Percent ([int]$env:DISPLAY_SCALE)
 
       - name: Run device tests
         shell: pwsh
