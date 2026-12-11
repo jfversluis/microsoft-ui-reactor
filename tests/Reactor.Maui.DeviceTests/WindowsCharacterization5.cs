@@ -32,6 +32,7 @@ public static partial class Fixtures
         new("Characterize_Win_W60_QuietMotion", WinQuietMotion, 420, OnDemand: true),
         new("Characterize_Win_W61_QuietItemsChange", WinQuietItemsChange, 600, OnDemand: true),
         new("Characterize_Win_W62_LayoutChanges", WinLayoutChanges, 240, OnDemand: true),
+        new("Characterize_Win_W63_InitialPosition", WinInitialPosition, 180, OnDemand: true),
     ];
 
 #if !WINDOWS
@@ -46,6 +47,7 @@ public static partial class Fixtures
     private static Task WinQuietMotion(FixtureContext c) => WinOnly();
     private static Task WinQuietItemsChange(FixtureContext c) => WinOnly();
     private static Task WinLayoutChanges(FixtureContext c) => WinOnly();
+    private static Task WinInitialPosition(FixtureContext c) => WinOnly();
 #else
     private static readonly string[] WPages = ["p0", "p1", "p2", "p3", "p4"];
 
@@ -1101,6 +1103,93 @@ public static partial class Fixtures
             var frames = await t.Frames(1200);
             var container = WinUITree.Walk(t.List).OfType<WC.ListViewItem>().FirstOrDefault();
             WNote($"W62.{sub}", $"{what}: before: {before}; frames [{frames}]; events [{t.Drain()}]; after: same native {ReferenceEquals(native, t.View.Handler?.PlatformView)}, padding {t.List.Padding}, container padding {container?.Padding}, containers {string.Join(" ", t.Containers().Select(x => $"{x.Text}[{x.Virtual}]@{x.Delta:0.#}/{x.Width:0.#}"))}, items {t.List.Items.Count}, {t.Signals()}; {t.State()}");
+        }
+        Check(s_winQuietInstalled, "the quiet mapping is installed (positive control)");
+    }
+    /// <summary>
+    /// W63: the declared position placed by a port before the first frame shows anything, with MAUI quiet from construction
+    /// (W59.1): which hook is early enough that no rendered frame shows item 0. Each rendered frame is sampled from the
+    /// first one (CompositionTarget.Rendering), whatever the trace sees.
+    /// </summary>
+    private static async Task WinInitialPosition(FixtureContext c)
+    {
+        foreach (var hook in new[] { "the list's Loaded", "the scroll viewer's Loaded", "the scroll viewer's first SizeChanged", "the list's first LayoutUpdated with a viewport" })
+        {
+            foreach (var (position, loop, peek) in new[] { (3, false, 0d), (3, false, 40d), (1, true, 0d) })
+            {
+                c.Unmount();
+                var view = WinCarouselOf(new(WPages), position, loop, peek, 0, quiet: true);
+                var trace = new WinCarTrace(view);
+                ((WinQuietCarousel)view).QuietWhen = () => trace.InScrolled || trace.InWrite || !trace.Ready;
+                var frames = new List<string>();
+                var placed = "";
+                var done = false;
+                void Place(string why)
+                {
+                    if (placed.Length > 0) return;
+                    var list = (WC.ListViewBase)view.Handler!.PlatformView!;
+                    var sv = WinUITree.Walk(list).OfType<WC.ScrollViewer>().FirstOrDefault();
+                    if (sv is null || sv.ViewportWidth <= 0) return;
+                    var pitch = sv.ViewportWidth - view.PeekAreaInsets.Left - view.PeekAreaInsets.Right;
+                    var target = loop ? double.NaN : position * pitch;
+                    var changed = !loop && sv.ChangeView(target, null, null, true);
+                    placed = $"{why} at {trace.Ms}ms: viewport {sv.ViewportWidth:0}, offset {sv.HorizontalOffset:0.#}, target {target:0.#}, ChangeView {changed}";
+                }
+                EventHandler<object> rendering = (_, _) =>
+                {
+                    if (done) return;
+                    trace.Frame++;
+                    if (view.Handler?.PlatformView is WC.ListViewBase l && WinUITree.Walk(l).OfType<WC.ScrollViewer>().Any())
+                    {
+                        trace.Attach();
+                        var now = trace.Sample();
+                        if (frames.Count == 0 || !frames[^1].EndsWith(now, StringComparison.Ordinal)) frames.Add($"f{trace.Frame} {now}");
+                    }
+                    else if (frames.Count == 0 || frames[^1] != $"no scroller") frames.Add("no scroller");
+                };
+                Microsoft.UI.Xaml.Media.CompositionTarget.Rendering += rendering;
+                view.HandlerChanged += (_, _) =>
+                {
+                    if (view.Handler?.PlatformView is not WC.ListViewBase list) return;
+                    switch (hook)
+                    {
+                        case "the list's Loaded":
+                            list.Loaded += (_, _) => Place("list Loaded");
+                            break;
+                        case "the scroll viewer's Loaded":
+                            list.Loaded += (_, _) =>
+                            {
+                                var sv = WinUITree.Walk(list).OfType<WC.ScrollViewer>().FirstOrDefault();
+                                if (sv is null) { placed = "no scroll viewer at the list's Loaded"; return; }
+                                if (sv.IsLoaded) Place("scroll viewer already loaded");
+                                else sv.Loaded += (_, _) => Place("scroll viewer Loaded");
+                            };
+                            break;
+                        case "the scroll viewer's first SizeChanged":
+                            list.Loaded += (_, _) =>
+                            {
+                                var sv = WinUITree.Walk(list).OfType<WC.ScrollViewer>().FirstOrDefault();
+                                if (sv is null) { placed = "no scroll viewer at the list's Loaded"; return; }
+                                if (sv.ViewportWidth > 0) Place("scroll viewer sized at the list's Loaded");
+                                else sv.SizeChanged += (_, _) => Place("scroll viewer SizeChanged");
+                            };
+                            break;
+                        default:
+                            list.LayoutUpdated += (_, _) => Place("list LayoutUpdated");
+                            break;
+                    }
+                };
+                c.ShowNative(new VerticalStackLayout { Children = { new CLabel { Text = "W63" }, view } });
+                await c.WaitFor(() => view.Handler?.PlatformView is W.FrameworkElement { IsLoaded: true }, "the carousel to load", 10000);
+                await Task.Delay(900);
+                done = true;
+                Microsoft.UI.Xaml.Media.CompositionTarget.Rendering -= rendering;
+                trace.Ready = true;
+                var first = frames.FirstOrDefault(f => f.StartsWith('f')) ?? "-";
+                var expected = WPages[position];
+                var wrongFrames = frames.Where(f => f.StartsWith('f') && !f.Contains($" {expected}:", StringComparison.Ordinal)).ToList();
+                WNote("W63", $"{hook} | Position {position} loop {loop} peek {peek}: placed [{(placed.Length > 0 ? placed : "never")}]; first frame {first}; frames not showing {expected}: {wrongFrames.Count} [{string.Join(" ", wrongFrames)}]; frames [{string.Join(" ", frames)}]; events [{trace.Drain()}]; {(trace.Scroller is null ? "" : trace.State())}");
+            }
         }
         Check(s_winQuietInstalled, "the quiet mapping is installed (positive control)");
     }
