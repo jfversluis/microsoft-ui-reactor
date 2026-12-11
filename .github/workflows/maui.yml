@@ -8,6 +8,8 @@ on:
     paths: &maui-paths
       - 'src/Reactor.Core/**'
       - 'src/Reactor.Maui/**'
+      - 'src/Reactor.Wrappers.Abstractions/**'
+      - 'src/Reactor.Wrappers.Generator/**'
       - 'src/Reactor.Maui.Packaging.props'
       - 'tests/Reactor.Maui.Engine.Tests/**'
       - 'tests/Reactor.Maui.Tests/**'

@@ -12,6 +12,8 @@ on:
       - 'src/Reactor.Core/**'
       - 'src/Reactor.Maui/**'
       - 'src/Reactor.Analyzers/**'
+      - 'src/Reactor.Wrappers.Abstractions/**'
+      - 'src/Reactor.Wrappers.Generator/**'
       - 'src/Reactor.Maui.Packaging.props'
       - 'tests/Reactor.Maui.Engine.Tests/**'
       - 'tests/Reactor.Maui.Tests/**'
@@ -33,7 +35,9 @@ on:
     # 'maui/phase-04fg*' before merging into main. Its pushes run the default suite only.
     # TEMPORARY (4f-2, PR "MAUI phase 4f-2: behaviors, HybridWebView, Toast/Snackbar, alerts, hot-reload gap"): remove
     # 'maui/phase-04f2*' before merging into main. Its pushes run the default suite only.
-    branches: [main, 'maui/phase-04g*', 'maui/phase-04fg*', 'maui/phase-04f2*']
+    # TEMPORARY (4f-3, PR "MAUI phase 4f-3: the MAUI wrapper generator (spec 907 §5)"): remove 'maui/phase-04f3*' before
+    # merging into main. Its pushes run the default suite only.
+    branches: [main, 'maui/phase-04g*', 'maui/phase-04fg*', 'maui/phase-04f2*', 'maui/phase-04f3*']
     paths: *maui-windows-paths
   workflow_dispatch:
     inputs:
