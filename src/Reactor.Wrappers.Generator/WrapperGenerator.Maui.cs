@@ -587,7 +587,7 @@ public sealed partial class WrapperGenerator
                     sb.AppendLine($"        .Initial({get}, static (c, v) => {{ if (v is {{ }} x) c.{m.Name} = x; }})");
                     break;
                 case MauiKind.Template:
-                    sb.AppendLine($"        .OneWay({get}, static (c, v) => c.{m.Name} = v is null ? null : global::Microsoft.UI.Reactor.Maui.Handlers.ReactorTemplates.Create(v))");
+                    sb.AppendLine($"        .Template({get}, static (c, v) => c.{m.Name} = v)");
                     break;
                 case MauiKind.Controlled:
                 {

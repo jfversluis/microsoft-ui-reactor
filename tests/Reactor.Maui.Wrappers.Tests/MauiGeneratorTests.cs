@@ -139,7 +139,7 @@ public class MauiGeneratorTests
         NoProblems(problems);
         Assert.Contains(".Collection<global::Lib.Item>(\"Items\", static e => e.Items, static c => c.Items)", source);
         Assert.Contains("params global::Microsoft.UI.Reactor.Core.Element?[] items", source);
-        Assert.Contains("ReactorTemplates.Create(v)", source);
+        Assert.Contains(".Template(static e => e.ItemTemplate, static (c, v) => c.ItemTemplate = v)", source);
         Assert.DoesNotContain("REACTORGEN032", Ids(result));
     }
 

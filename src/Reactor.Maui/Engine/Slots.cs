@@ -36,6 +36,9 @@ internal interface ISlotLayout
 {
     /// <summary>The kind and name of the slot the declared child at <paramref name="index"/> fills.</summary>
     (SlotKind Kind, string Name) SlotAt(int index);
+
+    /// <summary>Takes the items Reactor put in <paramref name="control"/>'s collection slots out of them; single slots are left.</summary>
+    void ClearCollections(object control);
 }
 
 /// <summary>
@@ -87,17 +90,19 @@ public sealed class Slots<TElement, TControl> : ISlottedChildrenStrategy<TElemen
 
     /// <summary>
     /// A WG7c slot: the children of the control's existing collection <paramref name="collection"/>, which is never
-    /// replaced. A sync applies the minimal steps: removed items are taken out (<c>RemoveAt</c>), new ones inserted, and
-    /// the items that change places moved (<c>Move</c> on an <see cref="ObservableCollection{T}"/>, else <c>RemoveAt</c>
-    /// and <c>Insert</c>), keeping the longest run of items already in order where they are.
+    /// replaced. A sync applies the minimal steps to the items Reactor put there (items the control or the app added stay
+    /// where they are): removed items are taken out (<c>RemoveAt</c>), new ones inserted, and the items that change
+    /// places moved, keeping the longest run of items already in order where they are. A move is <c>Move</c> on an
+    /// <see cref="ObservableCollection{T}"/> unless <paramref name="move"/> is <see langword="false"/>, else
+    /// <c>RemoveAt</c> and <c>Insert</c> (MAUI's <c>Map.Pins</c> clears a moved pin's <c>Parent</c> on a <c>Move</c>).
     /// </summary>
-    public Slots<TElement, TControl> Collection<TItem>(string name, Func<TElement, IReadOnlyList<Element?>> get, Func<TControl, IList<TItem>> collection)
+    public Slots<TElement, TControl> Collection<TItem>(string name, Func<TElement, IReadOnlyList<Element?>> get, Func<TControl, IList<TItem>> collection, bool move = true)
         where TItem : class
     {
         ArgumentNullException.ThrowIfNull(name);
         ArgumentNullException.ThrowIfNull(get);
         ArgumentNullException.ThrowIfNull(collection);
-        _slots.Add(new CollectionSlot<TItem>(name, get, collection));
+        _slots.Add(new CollectionSlot<TItem>(name, get, collection, move));
         return this;
     }
 
@@ -115,6 +120,17 @@ public sealed class Slots<TElement, TControl> : ISlottedChildrenStrategy<TElemen
 
     (SlotKind Kind, string Name) ISlotLayout.SlotAt(int index) =>
         index >= 0 && index < _slots.Count ? (_slots[index].Kind, $"{typeof(TControl).Name}.{_slots[index].Name}") : (SlotKind.Any, "");
+
+    void ISlotLayout.ClearCollections(object control)
+    {
+        if (control is not TControl typed) return;
+        foreach (var slot in _slots) if (slot is ICollectionSlot collection) collection.Clear(typed);
+    }
+
+    private interface ICollectionSlot
+    {
+        void Clear(TControl control);
+    }
 
     private abstract class Slot(string name, SlotKind kind)
     {
@@ -150,9 +166,12 @@ public sealed class Slots<TElement, TControl> : ISlottedChildrenStrategy<TElemen
         }
     }
 
-    private sealed class CollectionSlot<TItem>(string name, Func<TElement, IReadOnlyList<Element?>> get, Func<TControl, IList<TItem>> collection)
-        : Slot(name, SlotKind.Collection) where TItem : class
+    private sealed class CollectionSlot<TItem>(string name, Func<TElement, IReadOnlyList<Element?>> get, Func<TControl, IList<TItem>> collection, bool move)
+        : Slot(name, SlotKind.Collection), ICollectionSlot where TItem : class
     {
+        // The items Reactor put in each control's collection (review M7): only they are removed or moved.
+        private readonly global::System.Runtime.CompilerServices.ConditionalWeakTable<TControl, HashSet<object>> _owned = [];
+
         // One declared child per slot: the children are a group, reconciled among themselves.
         public override Element? Declared(TElement element) =>
             new GroupElement(get(element) is { } children ? children as Element?[] ?? [.. children] : []);
@@ -164,7 +183,15 @@ public sealed class Slots<TElement, TControl> : ISlottedChildrenStrategy<TElemen
                 desired[i] = natives[i] as TItem ?? throw new InvalidOperationException(
                     $"{typeof(TControl).Name}.{Name} holds {typeof(TItem).Name} items, but a child rendered a {natives[i].GetType().Name}.");
             var actual = collection(control) ?? throw new InvalidOperationException($"{typeof(TControl).Name}.{Name} is null.");
-            CollectionSync.Apply(actual, desired);
+            CollectionSync.Apply(actual, desired, _owned.GetValue(control, static _ => new(ReferenceEqualityComparer.Instance)), move);
+        }
+
+        public void Clear(TControl control)
+        {
+            if (!_owned.TryGetValue(control, out var owned) || owned.Count == 0) return;
+            var actual = collection(control);
+            if (actual is null) return;
+            CollectionSync.Apply(actual, Array.Empty<TItem>(), owned, move);
         }
     }
 }
@@ -172,45 +199,63 @@ public sealed class Slots<TElement, TControl> : ISlottedChildrenStrategy<TElemen
 /// <summary>WG7c's sync of an existing collection to the desired items, in the minimal steps (spec 907 §5.2).</summary>
 internal static class CollectionSync
 {
-    public static void Apply<TItem>(IList<TItem> actual, IReadOnlyList<TItem> desired) where TItem : class
+    /// <summary>
+    /// Syncs the items Reactor put in <paramref name="actual"/> (<paramref name="owned"/>, kept up to date) to
+    /// <paramref name="desired"/>. Other items stay where they are; Reactor's keep the longest run already in order and
+    /// the rest move just before the item that follows them, or to the end.
+    /// </summary>
+    public static void Apply<TItem>(IList<TItem> actual, IReadOnlyList<TItem> desired, HashSet<object> owned, bool move = true) where TItem : class
     {
-        // 1. Items no longer declared leave, from the end so the indices of the rest hold.
-        if (actual.Count > 0)
+        // Items someone else took out are no longer Reactor's to place.
+        if (owned.Count > 0) owned.IntersectWith(actual);
+        // 1. Reactor's items no longer declared leave, from the end so the indices of the rest hold.
+        if (owned.Count > 0)
         {
             var keep = new HashSet<object>(ReferenceEqualityComparer.Instance);
             foreach (var item in desired) keep.Add(item);
             for (var i = actual.Count - 1; i >= 0; i--)
-                if (!keep.Contains(actual[i])) actual.RemoveAt(i);
+            {
+                var item = actual[i];
+                if (!owned.Contains(item) || keep.Contains(item)) continue;
+                actual.RemoveAt(i);
+                owned.Remove(item);
+            }
         }
-        if (SameOrder(actual, desired)) return;
-        if (actual.Count == 0)
+        if (InOrder(actual, desired, owned)) return;
+        if (owned.Count == 0)
         {
             // A first sync (or every item replaced): appended in order.
-            foreach (var item in desired) actual.Add(item);
+            foreach (var item in desired)
+            {
+                actual.Add(item);
+                owned.Add(item);
+            }
             return;
         }
 
-        // 2. The items already present that stay where they are: the longest run of them already in the desired order.
+        // 2. Reactor's items already present that stay where they are: the longest run of them already in the desired
+        // order (the core reconciler's LIS; other items are skipped).
         var desiredIndex = new Dictionary<object, int>(ReferenceEqualityComparer.Instance);
         for (var i = 0; i < desired.Count; i++) desiredIndex[desired[i]] = i;
         var order = new int[actual.Count];
-        for (var i = 0; i < order.Length; i++) order[i] = desiredIndex[actual[i]];
+        for (var i = 0; i < order.Length; i++) order[i] = owned.Contains(actual[i]) ? desiredIndex[actual[i]] : -1;
+        var inRun = new bool[actual.Count];
+        Microsoft.UI.Reactor.Core.ChildReconcilerShared.ComputeLISInto(order, order.Length, inRun);
         var stays = new HashSet<object>(ReferenceEqualityComparer.Instance);
-        foreach (var i in LongestIncreasingRun(order)) stays.Add(actual[i]);
-        var present = new HashSet<object>(ReferenceEqualityComparer.Instance);
-        foreach (var item in actual) present.Add(item);
+        for (var i = 0; i < inRun.Length; i++) if (inRun[i]) stays.Add(actual[i]);
 
         // 3. From the end: each item that moves goes right before the item that follows it, already placed; each new
         // item is inserted there.
-        var observable = actual as ObservableCollection<TItem>;
+        var observable = move ? actual as ObservableCollection<TItem> : null;
         for (var i = desired.Count - 1; i >= 0; i--)
         {
             var item = desired[i];
-            if (present.Contains(item) && stays.Contains(item)) continue;
+            if (stays.Contains(item)) continue;
             var anchor = i == desired.Count - 1 ? actual.Count : IndexOf(actual, desired[i + 1]);
-            if (!present.Contains(item))
+            if (!owned.Contains(item))
             {
                 actual.Insert(anchor, item);
+                owned.Add(item);
                 continue;
             }
             var from = IndexOf(actual, item);
@@ -225,40 +270,22 @@ internal static class CollectionSync
         }
     }
 
-    private static bool SameOrder<TItem>(IList<TItem> actual, IReadOnlyList<TItem> desired) where TItem : class
+    // Reactor's items, in the collection's order, are the desired ones.
+    private static bool InOrder<TItem>(IList<TItem> actual, IReadOnlyList<TItem> desired, HashSet<object> owned) where TItem : class
     {
-        if (actual.Count != desired.Count) return false;
-        for (var i = 0; i < desired.Count; i++) if (!ReferenceEquals(actual[i], desired[i])) return false;
-        return true;
+        if (owned.Count != desired.Count) return false;
+        var next = 0;
+        foreach (var item in actual)
+        {
+            if (!owned.Contains(item)) continue;
+            if (!ReferenceEquals(item, desired[next++])) return false;
+        }
+        return next == desired.Count;
     }
 
     private static int IndexOf<TItem>(IList<TItem> list, TItem item) where TItem : class
     {
         for (var i = 0; i < list.Count; i++) if (ReferenceEquals(list[i], item)) return i;
         return -1;
-    }
-
-    /// <summary>The positions in <paramref name="values"/> of one longest strictly increasing subsequence.</summary>
-    internal static IEnumerable<int> LongestIncreasingRun(int[] values)
-    {
-        if (values.Length == 0) return Array.Empty<int>();
-        var tails = new List<int>();
-        var previous = new int[values.Length];
-        for (var i = 0; i < values.Length; i++)
-        {
-            int lo = 0, hi = tails.Count;
-            while (lo < hi)
-            {
-                var mid = (lo + hi) / 2;
-                if (values[tails[mid]] < values[i]) lo = mid + 1;
-                else hi = mid;
-            }
-            previous[i] = lo > 0 ? tails[lo - 1] : -1;
-            if (lo == tails.Count) tails.Add(i);
-            else tails[lo] = i;
-        }
-        var run = new int[tails.Count];
-        for (int k = run.Length - 1, at = tails[^1]; k >= 0; k--, at = previous[at]) run[k] = at;
-        return run;
     }
 }

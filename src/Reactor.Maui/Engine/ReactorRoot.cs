@@ -1193,12 +1193,13 @@ public sealed partial class ReactorRoot
                 && native is View view)
                 (node.Root._unmountHooks ??= []).Add((node, view, m.OnUnmount));
             // Spec 907 §5.2: a non-visual item's unmount takes it out of its collection. Its host's own unmount (its items'
-            // first) empties each collection slot once, rather than once per item, at the pass end, after the release:
-            // a disconnected control has no platform items to remove (MAUI's Windows map crashes removing a pin, §9).
-            if (!node.MovedAway && node.Synced is SyncedSlots synced)
+            // first) empties each collection slot once, rather than once per item, once the release completes
+            // (ClearCollectionsWhenReleased): a disconnected control has no platform items to remove (MAUI's Windows map
+            // crashes removing a pin from a connected map, §9).
+            if (!node.MovedAway && node.Handler!.Slots is not null)
             {
                 var root = node.Root;
-                (root._collectionClears ??= []).Add((node, synced));
+                (root._collectionClears ??= []).Add(node);
                 // Its root's pass end runs at this pass's end, whichever root's pass it is.
                 if (!(root.TopRoot._pendingPassEnds ??= []).Contains(root)) root.TopRoot._pendingPassEnds.Add(root);
             }
@@ -1502,11 +1503,11 @@ public sealed partial class ReactorRoot
         if (_collectionClears is { } clears)
         {
             _collectionClears = null;
-            foreach (var (host, synced) in clears)
+            foreach (var host in clears)
             {
                 try
                 {
-                    ClearCollectionSlots(host, synced);
+                    ClearCollectionsWhenReleased(host);
                 }
                 catch (Exception ex)
                 {
@@ -1516,8 +1517,8 @@ public sealed partial class ReactorRoot
         }
     }
 
-    // Unmounted hosts whose collection slots empty at the pass end, after the release (spec 907 §5.2).
-    private List<(Node Host, SyncedSlots Synced)>? _collectionClears;
+    // Unmounted slotted hosts whose collection slots empty once their release completes (spec 907 §5.2).
+    private List<Node>? _collectionClears;
 
     /// <summary>A pass end's failures (hooks, releases), once it finished: to <see cref="UnhandledException"/>, or traced.</summary>
     private void ReportPassEndErrors(List<Exception> errors)
@@ -1730,19 +1731,37 @@ public sealed partial class ReactorRoot
     /// <summary>A slotted host's last synchronization: the element it was given with its slot groups (spec 907 OW1).</summary>
     private sealed record SyncedSlots(Element Element, List<IReadOnlyList<object>> Slots);
 
-    private static void ClearCollectionSlots(Node host, SyncedSlots synced)
+    /// <summary>
+    /// Empties the collection slots of an unmounted host of the items Reactor put there (spec 907 §5.2), once its release
+    /// completes (review H3): now if its native has no handler, else when MAUI disconnects it, which a loaded view's
+    /// release defers to its <c>Unloaded</c> and a page's to its pop (<see cref="Maui.Handlers.RemovedViews"/>). A native
+    /// another node mounts again by then (a same-native remount, a move) keeps its collections (review H4); single slots
+    /// are left as they are. A native never disconnected (<c>HandlerDisconnectPolicy.Manual</c>, an app that keeps it)
+    /// keeps its items.
+    /// </summary>
+    private static void ClearCollectionsWhenReleased(Node host)
     {
-        if (host.Handler!.Slots is not { } layout) return;
-        List<IReadOnlyList<object>>? slots = null;
-        for (var i = 0; i < synced.Slots.Count; i++)
+        if (host.Native is not { } native || host.Handler!.Slots is not { } layout || !MountRecords.MayRelease(native, host)) return;
+        if (native is Microsoft.Maui.Controls.Element { Handler: not null } connected)
         {
-            if (synced.Slots[i].Count == 0 || layout.SlotAt(i).Kind != SlotKind.Collection) continue;
-            slots ??= new List<IReadOnlyList<object>>(synced.Slots);
-            slots[i] = Array.Empty<object>();
+            void OnHandlerChanged(object? sender, EventArgs e)
+            {
+                if (connected.Handler is not null) return;
+                connected.HandlerChanged -= OnHandlerChanged;
+                if (!MountRecords.MayRelease(native, host)) return;
+                try
+                {
+                    layout.ClearCollections(native);
+                }
+                catch (Exception ex)
+                {
+                    global::System.Diagnostics.Trace.TraceError($"Reactor: emptying a removed control's collections failed: {ex}");
+                }
+            }
+            connected.HandlerChanged += OnHandlerChanged;
+            return;
         }
-        if (slots is null) return;
-        host.Handler.SyncSlots(synced.Element, host.Native!, slots);
-        host.Synced = synced with { Slots = slots };
+        layout.ClearCollections(native);
     }
 
     /// <summary>

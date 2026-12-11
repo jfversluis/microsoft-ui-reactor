@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using Microsoft.UI.Reactor.Core;
 using Microsoft.UI.Reactor.Hosting;
+using Microsoft.UI.Reactor.Input;
 using Microsoft.UI.Reactor.Maui.Direct;
 using Microsoft.UI.Reactor.Maui.Handlers;
 using static Microsoft.UI.Reactor.Maui.Factories;
@@ -46,6 +47,7 @@ public sealed class FakeChart : ContentView
     public IView? Header { get; set; }
     public RecordingCollection Series { get; } = [];
     public RecordingList Plain { get; } = [];
+    public RecordingCollection NoMove { get; } = [];
 }
 
 public sealed record FakeSeriesElement(string Label) : ObjectElement;
@@ -56,6 +58,7 @@ public sealed record FakeChartElement : ViewElement
     public Element? Header { get; init; }
     public Element?[] Series { get; init; } = [];
     public Element?[] Plain { get; init; } = [];
+    public Element?[] NoMove { get; init; } = [];
 }
 
 /// <summary>An element with no Controls form: its handler always renders a direct view.</summary>
@@ -75,7 +78,8 @@ public class WrapperSlotTests
             .ControlsView("Body", static e => e.Body, static (c, v) => c.Body = v)
             .View("Header", static e => e.Header, static (c, v) => c.Header = v)
             .Collection<FakeSeries>("Series", static e => e.Series, static c => c.Series)
-            .Collection<FakeSeries>("Plain", static e => e.Plain, static c => c.Plain)))
+            .Collection<FakeSeries>("Plain", static e => e.Plain, static c => c.Plain)
+            .Collection<FakeSeries>("NoMove", static e => e.NoMove, static c => c.NoMove, move: false)))
         .Register(new DirectOnlyHandler());
 
     private static Element S(string label) => new FakeSeriesElement(label) { Key = label };
@@ -258,13 +262,82 @@ public class WrapperSlotTests
         Assert.Contains("DirectOnlyElement", error.Message);
     }
 
-    [Fact]
-    public void CollectionSync_LongestRun_IsAnIncreasingSubsequence_OfMaximalLength()
+    // Review L5: seeded random syncs over a collection that also holds items Reactor never put there. The oracle is
+    // independent of the implementation: the final order of Reactor's items, the foreign items untouched in their order,
+    // and an operation count no larger than removed + inserted + (kept − an O(n²) longest increasing run).
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void CollectionSync_RandomSyncs_ReachTheDesiredOrder_InAtMostTheMinimalSteps(bool move)
     {
-        int[] values = [3, 0, 1, 4, 2, 5];
-        var run = CollectionSync.LongestIncreasingRun(values).ToArray();
-        Assert.Equal(4, run.Length);
-        for (var i = 1; i < run.Length; i++) Assert.True(values[run[i - 1]] < values[run[i]]);
+        var random = new Random(4243);
+        for (var round = 0; round < 400; round++)
+        {
+            var actual = new RecordingCollection();
+            var owned = new HashSet<object>(ReferenceEqualityComparer.Instance);
+            var pool = Enumerable.Range(0, random.Next(0, 9)).Select(i => new FakeSeries { Label = $"r{i}" }).ToList();
+            var foreign = Enumerable.Range(0, random.Next(0, 4)).Select(i => new FakeSeries { Label = $"f{i}" }).ToList();
+            CollectionSync.Apply(actual, pool.Where(_ => random.Next(2) == 0).OrderBy(_ => random.Next()).ToList(), owned, move);
+            foreach (var f in foreign) actual.Insert(random.Next(actual.Count + 1), f);
+            var foreignOrder = actual.Where(x => !owned.Contains(x)).ToList();
+            var desired = pool.Where(_ => random.Next(3) > 0).OrderBy(_ => random.Next()).ToList();
+            var present = actual.Where(owned.Contains).ToList();
+            var kept = present.Where(desired.Contains).ToList();
+            var removed = present.Count - kept.Count;
+            var inserted = desired.Count(d => !present.Contains(d));
+            var bound = removed + inserted + (kept.Count - LongestIncreasing(kept.Select(k => desired.IndexOf(k)).ToArray())) * (move ? 1 : 2);
+            actual.Ops.Clear();
+            CollectionSync.Apply(actual, desired, owned, move);
+            Assert.Equal(desired, actual.Where(owned.Contains).ToList());
+            Assert.Equal(foreignOrder, actual.Where(x => !owned.Contains(x)).ToList());
+            Assert.True(actual.Ops.Count <= bound, $"round {round}: {actual.Ops.Count} ops > {bound} ({string.Join("; ", actual.Ops)})");
+            if (!move) Assert.DoesNotContain(actual.Ops, op => op.StartsWith("Move", StringComparison.Ordinal));
+        }
+
+        static int LongestIncreasing(int[] values)
+        {
+            var best = new int[values.Length];
+            var max = 0;
+            for (var i = 0; i < values.Length; i++)
+            {
+                best[i] = 1;
+                for (var j = 0; j < i; j++) if (values[j] < values[i]) best[i] = Math.Max(best[i], best[j] + 1);
+                max = Math.Max(max, best[i]);
+            }
+            return max;
+        }
+    }
+
+    // Review M6: a slot declared without Move syncs a reorder by RemoveAt + Insert on an observable collection (MAUI's
+    // Map.Pins clears a moved pin's Parent on a Move). Mutant: the option ignored.
+    [Fact]
+    public void CollectionSlot_WithoutMove_ReordersAnObservableCollection_ByRemoveAtAndInsert()
+    {
+        var host = new TestHost(Registry(direct: false)).Render(new FakeChartElement { NoMove = [S("a"), S("b"), S("c")] });
+        var chart = host.View<FakeChart>();
+        var a = chart.NoMove[0];
+        chart.NoMove.Ops.Clear();
+        host.Render(new FakeChartElement { NoMove = [S("b"), S("c"), S("a")] });
+        Assert.Equal(["b", "c", "a"], chart.NoMove.Select(x => x.Label));
+        Assert.Same(a, chart.NoMove[2]);
+        Assert.Equal(["RemoveAt 0", "Insert 2 a"], chart.NoMove.Ops);
+    }
+
+    // Review M7: items the control or the app put in the collection are neither moved nor removed, by a sync or by the
+    // host's unmount. Mutant: every item treated as Reactor's.
+    [Fact]
+    public void CollectionSlot_LeavesTheItemsReactorDidntInsert()
+    {
+        var host = new TestHost(Registry(direct: false)).Render(VStack(Chart(S("a"), S("b"))));
+        var chart = Assert.IsType<FakeChart>(Assert.IsType<VerticalStackLayout>(host.RootView)[0]);
+        var own = new FakeSeries { Label = "own" };
+        chart.Series.Insert(1, own);
+        host.Render(VStack(Chart(S("b"))));
+        Assert.Equal(["own", "b"], chart.Series.Select(x => x.Label));
+        host.Render(VStack(Chart(S("b"), S("c"))));
+        Assert.Equal(["own", "b", "c"], chart.Series.Select(x => x.Label));
+        host.Root.Unmount();
+        Assert.Equal([own], chart.Series);
     }
 }
 
@@ -342,6 +415,12 @@ public sealed class FakeSegmented : View
     {
         while (_late.TryDequeue(out var value)) SelectionChanged?.Invoke(this, value);
     }
+
+    /// <summary>Drops the queued late events (a control that coalesces them).</summary>
+    public void DropLate() => _late.Clear();
+
+    /// <summary>Raises one late event for a value, as the control's coalesced echo.</summary>
+    public void RaiseLate(int? value) => SelectionChanged?.Invoke(this, value);
 
     /// <summary>The user selects a segment (raised even when it is the current one, which a test needs).</summary>
     public void UserSelect(int? value)
@@ -436,6 +515,42 @@ public class ArmedEchoTests
         view.Flush();
         Assert.Equal([1, 0], log);
         Assert.Equal(0, view.SelectedIndex);
+    }
+
+    // Review H1: two writes before their late echoes arrive are both consumed, in order, and the user's selection after
+    // them is still reported. Mutant: one arm per native (the latest write's), which reports the first late echo.
+    [Fact]
+    public void TwoWrites_BeforeTheirLateEchoes_ReportNothing_AndTheUsersSelectionAfter_Reports()
+    {
+        var (host, view, log) = Mount(late: true);
+        view.Flush();
+        App.Set!(1);
+        host.Scheduler.Drain();
+        App.Set!(2);
+        host.Scheduler.Drain();
+        Assert.Equal(2, view.SelectedIndex);
+        view.Flush();
+        Assert.Empty(log);
+        view.UserSelect(1);
+        Assert.Equal([1], log);
+    }
+
+    // Echoes the control coalesces (only the latest value raised) consume the earlier arms with it.
+    [Fact]
+    public void ACoalescedEcho_ConsumesTheArmsUpToItsMatch()
+    {
+        var (host, view, log) = Mount(late: true);
+        view.Flush();
+        App.Set!(1);
+        host.Scheduler.Drain();
+        App.Set!(2);
+        host.Scheduler.Drain();
+        view.DropLate();
+        view.RaiseLate(2);
+        Assert.Empty(log);
+        // Nothing outstanding: the user choosing 1 (an earlier write's value) reports.
+        view.UserSelect(1);
+        Assert.Equal([1], log);
     }
 
     // A mismatched event is the user's: it reports and clears the arm.
@@ -738,5 +853,179 @@ public class HeldHandlerTests
 
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
         static void Subscribe(WeakEventView view, List<int> log) => view.Pinged += (_, v) => log.Add(v);
+    }
+}
+
+// ── Review H3/H4: a removed host's collections empty when its release completes, and only if it still owns its native ──
+[Collection(nameof(RemovedViewsSeams))]
+public class CollectionReleaseTests
+{
+    private static Element S(string label) => new FakeSeriesElement(label) { Key = label };
+
+    // H3: a loaded control's release waits for its Unloaded; its collection empties after MAUI disconnects it, never
+    // while it is connected (MAUI's Windows map crashes removing a pin from a connected map). Mutant: emptied at the pass
+    // end, whether or not the control is still connected.
+    [Fact]
+    public void ADeferredRelease_EmptiesTheCollection_OnlyOnceTheControlIsDisconnected()
+    {
+        var unloaded = new List<Action>();
+        FakeChart? chart = null;
+        var (isLoaded, atNext) = (RemovedViews.IsLoaded, RemovedViews.AtNextUnloaded);
+        RemovedViews.IsLoaded = view => ReferenceEquals(view, chart) || isLoaded(view);
+        RemovedViews.AtNextUnloaded = (view, action) =>
+        {
+            if (ReferenceEquals(view, chart)) unloaded.Add(action);
+            else atNext(view, action);
+        };
+        try
+        {
+            var host = new TestHost(WrapperSlotTests.Registry(direct: false));
+            host.Render(VStack(Label("x"), new FakeChartElement { Series = [S("a"), S("b")] }));
+            chart = Assert.IsType<FakeChart>(Assert.IsType<VerticalStackLayout>(host.RootView)[1]);
+            var handler = new CountingViewHandler();
+            chart.Handler = handler;
+            handler.SetVirtualView(chart);
+            var connectedAtRemoval = new List<bool>();
+            chart.Series.CollectionChanged += (_, _) => connectedAtRemoval.Add(chart.Handler is not null);
+
+            host.Render(VStack(Label("x")));
+            // The positive control for "nothing yet": the release is pending, and the collection is untouched.
+            Assert.Single(unloaded);
+            Assert.Equal(2, chart.Series.Count);
+
+            unloaded[0]();
+            Assert.Equal(1, handler.Disconnects);
+            Assert.Empty(chart.Series);
+            Assert.Equal([false, false], connectedAtRemoval);
+        }
+        finally
+        {
+            (RemovedViews.IsLoaded, RemovedViews.AtNextUnloaded) = (isLoaded, atNext);
+        }
+    }
+
+    // H4: a remount of the same native in the same pass (a descriptor that hands out one view) keeps the replacement's
+    // collection and single slots. Mutant: no ownership check when the clear runs.
+    [Fact]
+    public void ASameNativeRemount_KeepsTheReplacementsCollection_AndItsSingleSlots()
+    {
+        var shared = new FakeChart();
+        var registry = MauiHandlers.CreateRegistry()
+            .Register(ObjectDescriptor.Create<FakeSeriesElement, FakeSeries>().Property(FakeSeries.LabelProperty, static e => e.Label))
+            .Register(new ControlDescriptor<FakeChartElement, FakeChart>(_ => shared).WithChildren(new Slots<FakeChartElement, FakeChart>()
+                .ControlsView("Body", static e => e.Body, static (c, v) => c.Body = v)
+                .Collection<FakeSeries>("Series", static e => e.Series, static c => c.Series)));
+        var host = new TestHost(registry);
+        host.Render(VStack(new FakeChartElement { Body = Label("one"), Series = [S("a"), S("b")] } with { Key = "1" }));
+        host.Render(VStack(new FakeChartElement { Body = Label("two"), Series = [S("c")] } with { Key = "2" }));
+        Assert.Equal(["c"], shared.Series.Select(x => x.Label));
+        Assert.Equal("two", Assert.IsType<Microsoft.Maui.Controls.Label>(shared.Body).Text);
+    }
+}
+
+// ── Review H2: WG7d's template views are child roots of the element ─────────────────────────────────────
+public sealed class FakeTemplated : ContentView
+{
+    public DataTemplate? ItemTemplate { get; set; }
+}
+
+public sealed record FakeTemplatedElement : ViewElement
+{
+    public Func<object?, Element?>? ItemTemplate { get; init; }
+}
+
+
+public class TemplateSlotTests
+{
+    internal static readonly ControlDescriptor<FakeTemplatedElement, FakeTemplated> Descriptor =
+        ControlDescriptor.Create<FakeTemplatedElement, FakeTemplated>().Template(static e => e.ItemTemplate, static (c, v) => c.ItemTemplate = v);
+
+    private static ElementHandlerRegistry Registry() => MauiHandlers.CreateRegistry().Register(Descriptor);
+
+    private static readonly Func<object?, Element?> Row = static item => item switch
+    {
+        Item i => Component<ItemRow, Item>(i),
+        "throw" => throw new InvalidOperationException("template failed"),
+        _ => null,
+    };
+
+    private static ContentView Realize(FakeTemplated control, object? item)
+    {
+        var view = Assert.IsAssignableFrom<ContentView>(control.ItemTemplate!.CreateContent());
+        view.BindingContext = item;
+        return view;
+    }
+
+    private static string? Text(ContentView view) => (view.Content as Microsoft.Maui.Controls.Label)?.Text;
+
+    // Renders its item, inherits the context provided above the element, keeps state when bound to another item, and
+    // renders nothing for null. Mutant: a standalone top root per view (no context, so the accent reads "none").
+    [Fact]
+    public void ATemplateView_RendersItsItem_WithTheContextAbove_KeepsStateOnARebind_AndNullIsEmpty()
+    {
+        var host = new TestHost(Registry()).Render(Accent.Color.Provide("red", new FakeTemplatedElement { ItemTemplate = Row }));
+        var control = host.View<FakeTemplated>();
+        var view = Realize(control, new Item("a", "A"));
+        Assert.Equal("A red 0", Text(view));
+        ItemRow.SetCount["a"](5);
+        host.Scheduler.Drain();
+        Assert.Equal("A red 5", Text(view));
+        view.BindingContext = new Item("b", "B");
+        Assert.Equal("B red 5", Text(view));
+        view.BindingContext = "nothing";
+        Assert.Null(view.Content);
+    }
+
+    // A throwing template reaches the error boundary above the element instead of escaping into the control's binding.
+    // Mutant: the render called unguarded (it throws out of BindingContext's setter).
+    [Fact]
+    public void AThrowingTemplate_ReachesTheBoundaryAboveTheElement()
+    {
+        var host = new TestHost(Registry()).Render(VStack(ErrorBoundary(new FakeTemplatedElement { ItemTemplate = Row }, e => Label("fallback: " + e.Message))));
+        var control = Assert.IsType<FakeTemplated>(Assert.IsType<VerticalStackLayout>(host.RootView)[0]);
+        var view = Realize(control, "throw");
+        host.Scheduler.Drain();
+        Assert.Null(view.Content);
+        Assert.Equal("fallback: template failed", Assert.IsType<Microsoft.Maui.Controls.Label>(Assert.IsType<VerticalStackLayout>(host.RootView)[0]).Text);
+    }
+
+    // The views' trees unmount with the element; a null item unmounts a view's tree. Mutant: no unmount with the element.
+    [Fact]
+    public void TheTemplateViews_UnmountWithTheElement()
+    {
+        var host = new TestHost(Registry()).Render(VStack(new FakeTemplatedElement { ItemTemplate = Row }));
+        var control = Assert.IsType<FakeTemplated>(Assert.IsType<VerticalStackLayout>(host.RootView)[0]);
+        var (one, two) = (Realize(control, new Item("u1", "U1")), Realize(control, new Item("u2", "U2")));
+        Assert.Equal(2, Descriptor.LiveTemplateViews(control));
+        two.BindingContext = null;
+        Assert.Equal(1, Descriptor.LiveTemplateViews(control));
+        host.Render(VStack());
+        Assert.Equal(0, Descriptor.LiveTemplateViews(control));
+        Assert.Null(one.Content);
+    }
+
+    [Fact]
+    public void Template_RejectsNullArguments()
+    {
+        var descriptor = ControlDescriptor.Create<FakeTemplatedElement, FakeTemplated>();
+        Assert.Throws<ArgumentNullException>(() => descriptor.Template(null!, static (c, v) => c.ItemTemplate = v));
+        Assert.Throws<ArgumentNullException>(() => descriptor.Template(static e => e.ItemTemplate, null!));
+    }
+}
+
+// ── Review L6: a non-visual element's ref ───────────────────────────────────────────────────────────────
+public class ObjectRefTests
+{
+    // Mutant: ObjectElement not a ref target (the ref stays null).
+    [Fact]
+    public void AnObjectElementsRef_NamesItsObject_WhileMounted()
+    {
+        var pin = TypedElementRef.Create<FakeSeries>();
+        var host = new TestHost(WrapperSlotTests.Registry(direct: false));
+        host.Render(new FakeChartElement { Series = [new FakeSeriesElement("a").Ref(pin)] });
+        var chart = host.View<FakeChart>();
+        Assert.Same(chart.Series[0], pin.Current);
+        host.Render(new FakeChartElement());
+        Assert.Null(pin.Current);
     }
 }

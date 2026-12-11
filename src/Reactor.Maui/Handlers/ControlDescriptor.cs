@@ -20,17 +20,13 @@ public sealed class ControlDescriptor<TElement, TView> : Reactor.Hosting.IElemen
     where TElement : ViewElement
     where TView : View
 {
-    private readonly Func<TElement, TView> _create;
-    private readonly List<DescriptorEntry<TElement, TView>> _entries = [];
-    private readonly AfterParentWrites<TElement, TView> _atParent = new();
-    private Action<TView>? _unmount;
-    private Func<TElement, TElement, bool>? _canUpdate;
+    private readonly DescriptorCore<TElement, TView> _core;
 
     /// <param name="create">Creates the view for an element. Don't write the element's values here; entries do.</param>
     public ControlDescriptor(Func<TElement, TView> create)
     {
         ArgumentNullException.ThrowIfNull(create);
-        _create = create;
+        _core = new(create);
     }
 
     /// <summary>How the view hosts child elements, or <see langword="null"/> for a leaf.</summary>
@@ -128,6 +124,22 @@ public sealed class ControlDescriptor<TElement, TView> : Reactor.Hosting.IElemen
     }
 
     /// <summary>
+    /// A <see cref="DataTemplate"/> member whose views render a Reactor element for their item (spec 907 WG7d). Each
+    /// view is a child tree of this element: it inherits the contexts and services above it, its errors reach the error
+    /// boundaries above it, and it unmounts with it. A view bound to another item renders that item on the same tree;
+    /// <paramref name="get"/> returning <see langword="null"/> clears the template. A new render function replaces the
+    /// template, so pass a cached (static) one.
+    /// </summary>
+    /// <param name="get">The element's render function of an item; it may return <see langword="null"/> for nothing.</param>
+    /// <param name="set">Sets the view's template member.</param>
+    public ControlDescriptor<TElement, TView> Template(Func<TElement, Func<object?, Element?>?> get, Action<TView, DataTemplate?> set)
+    {
+        ArgumentNullException.ThrowIfNull(get);
+        ArgumentNullException.ThrowIfNull(set);
+        return Add(new TemplateEntry<TElement, TView>(get, set));
+    }
+
+    /// <summary>
     /// Wires an event of the view, once, after the initial values are written. Invoke the element's
     /// callbacks through <see cref="HandlerContext{TElement}.Live"/>, which is <see langword="null"/>
     /// once the element is unmounted: <c>(context, view) =&gt; view.Completed += (_, _) =&gt; context.Live?.OnCompleted?.Invoke()</c>.
@@ -148,10 +160,7 @@ public sealed class ControlDescriptor<TElement, TView> : Reactor.Hosting.IElemen
     /// <param name="after">Another deferred member to write first.</param>
     public ControlDescriptor<TElement, TView> AfterParent(string member, string? after = null)
     {
-        DescriptorChecks.AfterParent(_entries, member);
-        var entry = _entries[^1];
-        (entry.Member, entry.After, entry.AtParent) = (member, after, true);
-        _atParent.Add(entry);
+        _core.AfterParent(member, after);
         return this;
     }
 
@@ -165,7 +174,7 @@ public sealed class ControlDescriptor<TElement, TView> : Reactor.Hosting.IElemen
     /// <summary>Releases what the view acquired outside the entries, when its element is unmounted.</summary>
     public ControlDescriptor<TElement, TView> WithUnmount(Action<TView> unmount)
     {
-        _unmount = unmount ?? throw new ArgumentNullException(nameof(unmount));
+        _core.Unmounted = unmount ?? throw new ArgumentNullException(nameof(unmount));
         return this;
     }
 
@@ -175,46 +184,40 @@ public sealed class ControlDescriptor<TElement, TView> : Reactor.Hosting.IElemen
     /// </summary>
     public ControlDescriptor<TElement, TView> WithCanUpdate(Func<TElement, TElement, bool> canUpdate)
     {
-        _canUpdate = canUpdate ?? throw new ArgumentNullException(nameof(canUpdate));
+        _core.CanUpdate = canUpdate ?? throw new ArgumentNullException(nameof(canUpdate));
         return this;
     }
 
     /// <summary>For tests: whether <paramref name="view"/>'s writes at its first parent are still waiting.</summary>
-    internal bool AwaitsParent(TView view) => _atParent.IsPending(view);
+    internal bool AwaitsParent(TView view) => _core.AwaitsParent(view);
+
+    /// <summary>For tests: the views <paramref name="view"/>'s templates created that still hold a tree.</summary>
+    internal int LiveTemplateViews(TView view) => _core.LiveTemplateViews(view);
 
     private ControlDescriptor<TElement, TView> Add(DescriptorEntry<TElement, TView> entry)
     {
-        _entries.Add(entry);
+        _core.Add(entry);
         return this;
     }
 
     TView Reactor.Hosting.IElementHandler<TElement, TView>.Mount(HandlerContext<TElement> context, TElement element)
     {
-        var view = _create(element);
-        foreach (var entry in _entries) if (!entry.AtParent) entry.Mount(context, view, element);
+        var view = _core.Create(context, element);
         ViewApplier.Apply(context, view, null, element.Modifiers, mounting: true);
-        foreach (var entry in _entries) entry.Wire(context, view);
-        foreach (var entry in _entries) if (!entry.AtParent) entry.Wired(context, view, element);
-        if (!_atParent.IsEmpty) _atParent.Schedule(context, view, element);
+        _core.Wire(context, view, element);
         return view;
     }
 
     void Reactor.Hosting.IElementHandler<TElement, TView>.Update(HandlerContext<TElement> context, TElement oldElement, TElement newElement, TView control)
     {
-        // WG11: before the parent, a deferred entry waits and writes the latest declaration then.
-        var waiting = !_atParent.IsEmpty && _atParent.Update(control, newElement);
-        foreach (var entry in _entries) if (!(waiting && entry.AtParent)) entry.Update(context, control, oldElement, newElement);
+        _core.Update(context, oldElement, newElement, control);
         ViewApplier.Apply(context, control, oldElement.Modifiers, newElement.Modifiers, mounting: false);
     }
 
-    void Reactor.Hosting.IElementHandler<TElement, TView>.Unmount(TView control)
-    {
-        if (!_atParent.IsEmpty) _atParent.Cancel(control);
-        _unmount?.Invoke(control);
-    }
+    void Reactor.Hosting.IElementHandler<TElement, TView>.Unmount(TView control) => _core.Unmount(control);
 
     bool Reactor.Hosting.IElementHandler<TElement, TView>.CanUpdate(TElement oldElement, TElement newElement) =>
-        _canUpdate?.Invoke(oldElement, newElement) ?? true;
+        _core.UpdatesInPlace(oldElement, newElement);
 }
 
 /// <summary>Argument checks the descriptors share.</summary>

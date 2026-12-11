@@ -11,17 +11,13 @@ public sealed class ObjectDescriptor<TElement, TObject> : Reactor.Hosting.IEleme
     where TElement : ObjectElement
     where TObject : BindableObject
 {
-    private readonly Func<TElement, TObject> _create;
-    private readonly List<DescriptorEntry<TElement, TObject>> _entries = [];
-    private readonly AfterParentWrites<TElement, TObject> _atParent = new();
-    private Action<TObject>? _unmount;
-    private Func<TElement, TElement, bool>? _canUpdate;
+    private readonly DescriptorCore<TElement, TObject> _core;
 
     /// <param name="create">Creates the object for an element. Don't write the element's values here; entries do.</param>
     public ObjectDescriptor(Func<TElement, TObject> create)
     {
         ArgumentNullException.ThrowIfNull(create);
-        _create = create;
+        _core = new(create);
     }
 
     /// <summary>How the object hosts child elements (its view slots or collections), or <see langword="null"/>.</summary>
@@ -73,6 +69,22 @@ public sealed class ObjectDescriptor<TElement, TObject> : Reactor.Hosting.IEleme
         return Add(new ArmedControlledEntry<TElement, TObject, TValue>(declared, get, readBack, set, subscribe, callback, comparer ?? EqualityComparer<TValue>.Default));
     }
 
+    /// <summary>
+    /// A <see cref="DataTemplate"/> member whose views render a Reactor element for their item (spec 907 WG7d). Each
+    /// view is a child tree of this element: it inherits the contexts and services above it, its errors reach the error
+    /// boundaries above it, and it unmounts with it. A view bound to another item renders that item on the same tree;
+    /// <paramref name="get"/> returning <see langword="null"/> clears the template. A new render function replaces the
+    /// template, so pass a cached (static) one.
+    /// </summary>
+    /// <param name="get">The element's render function of an item; it may return <see langword="null"/> for nothing.</param>
+    /// <param name="set">Sets the object's template member.</param>
+    public ObjectDescriptor<TElement, TObject> Template(Func<TElement, Func<object?, Element?>?> get, Action<TObject, DataTemplate?> set)
+    {
+        ArgumentNullException.ThrowIfNull(get);
+        ArgumentNullException.ThrowIfNull(set);
+        return Add(new TemplateEntry<TElement, TObject>(get, set));
+    }
+
     /// <summary>Wires an event of the object, once, after the initial values are written (see <see cref="HandlerContext{TElement}.Report"/>).</summary>
     public ObjectDescriptor<TElement, TObject> Event(Action<HandlerContext<TElement>, TObject> wire)
     {
@@ -83,10 +95,7 @@ public sealed class ObjectDescriptor<TElement, TObject> : Reactor.Hosting.IEleme
     /// <summary>The entry added last writes first at the object's first parent (spec 907 WG11); see <see cref="ControlDescriptor{TElement, TView}.AfterParent"/>.</summary>
     public ObjectDescriptor<TElement, TObject> AfterParent(string member, string? after = null)
     {
-        DescriptorChecks.AfterParent(_entries, member);
-        var entry = _entries[^1];
-        (entry.Member, entry.After, entry.AtParent) = (member, after, true);
-        _atParent.Add(entry);
+        _core.AfterParent(member, after);
         return this;
     }
 
@@ -100,47 +109,37 @@ public sealed class ObjectDescriptor<TElement, TObject> : Reactor.Hosting.IEleme
     /// <summary>Releases what the object acquired outside the entries, when its element is unmounted.</summary>
     public ObjectDescriptor<TElement, TObject> WithUnmount(Action<TObject> unmount)
     {
-        _unmount = unmount ?? throw new ArgumentNullException(nameof(unmount));
+        _core.Unmounted = unmount ?? throw new ArgumentNullException(nameof(unmount));
         return this;
     }
 
     /// <summary>Decides whether a new element can update the object mounted for the old one; <see langword="false"/> remounts it.</summary>
     public ObjectDescriptor<TElement, TObject> WithCanUpdate(Func<TElement, TElement, bool> canUpdate)
     {
-        _canUpdate = canUpdate ?? throw new ArgumentNullException(nameof(canUpdate));
+        _core.CanUpdate = canUpdate ?? throw new ArgumentNullException(nameof(canUpdate));
         return this;
     }
 
     private ObjectDescriptor<TElement, TObject> Add(DescriptorEntry<TElement, TObject> entry)
     {
-        _entries.Add(entry);
+        _core.Add(entry);
         return this;
     }
 
     TObject Reactor.Hosting.IElementHandler<TElement, TObject>.Mount(HandlerContext<TElement> context, TElement element)
     {
-        var native = _create(element);
-        foreach (var entry in _entries) if (!entry.AtParent) entry.Mount(context, native, element);
-        foreach (var entry in _entries) entry.Wire(context, native);
-        foreach (var entry in _entries) if (!entry.AtParent) entry.Wired(context, native, element);
-        if (!_atParent.IsEmpty) _atParent.Schedule(context, native, element);
+        var native = _core.Create(context, element);
+        _core.Wire(context, native, element);
         return native;
     }
 
-    void Reactor.Hosting.IElementHandler<TElement, TObject>.Update(HandlerContext<TElement> context, TElement oldElement, TElement newElement, TObject control)
-    {
-        var waiting = !_atParent.IsEmpty && _atParent.Update(control, newElement);
-        foreach (var entry in _entries) if (!(waiting && entry.AtParent)) entry.Update(context, control, oldElement, newElement);
-    }
+    void Reactor.Hosting.IElementHandler<TElement, TObject>.Update(HandlerContext<TElement> context, TElement oldElement, TElement newElement, TObject control) =>
+        _core.Update(context, oldElement, newElement, control);
 
-    void Reactor.Hosting.IElementHandler<TElement, TObject>.Unmount(TObject control)
-    {
-        if (!_atParent.IsEmpty) _atParent.Cancel(control);
-        _unmount?.Invoke(control);
-    }
+    void Reactor.Hosting.IElementHandler<TElement, TObject>.Unmount(TObject control) => _core.Unmount(control);
 
     bool Reactor.Hosting.IElementHandler<TElement, TObject>.CanUpdate(TElement oldElement, TElement newElement) =>
-        _canUpdate?.Invoke(oldElement, newElement) ?? true;
+        _core.UpdatesInPlace(oldElement, newElement);
 }
 
 /// <summary>Creates <see cref="ObjectDescriptor{TElement, TObject}"/>s.</summary>
