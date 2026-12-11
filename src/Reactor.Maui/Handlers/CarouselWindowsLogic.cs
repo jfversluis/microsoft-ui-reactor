@@ -59,6 +59,11 @@ internal sealed class MauiWriteOwners
     internal int AppMapped { get; private set; }
     internal int Neutralized { get; set; }
 
+    // Spec 908 §5.7 gate premise 4: the same counts over every carousel of the process (the Windows suite's last fixture reads
+    // them): MAUI-owned CurrentItem mappings that ran, against those skipped (the positive control).
+    internal static int SuiteMauiSkipped { get; private set; }
+    internal static int SuiteMauiMappedChanged { get; private set; }
+
     /// <summary>The owner each change was given, in order (tests).</summary>
     internal List<(string Property, object? Value, MauiWriteOwner Owner)>? Trace { get; set; }
 
@@ -145,9 +150,14 @@ internal sealed class MauiWriteOwners
         if (!Equals(current, frame.Value))
         {
             MauiMappedChanged++;
+            if (frame.Owner == MauiWriteOwner.Maui) SuiteMauiMappedChanged++;
             return false;
         }
-        if (frame.Owner == MauiWriteOwner.Maui) MauiSkipped++;
+        if (frame.Owner == MauiWriteOwner.Maui)
+        {
+            MauiSkipped++;
+            SuiteMauiSkipped++;
+        }
         else ReactorSkipped++;
         return true;
     }
@@ -218,29 +228,6 @@ internal static class CarouselPaging
     }
 
     /// <summary>
-    /// The item MAUI's geometry centres at <paramref name="offset"/> (virtual item <c>v</c> at <c>v × pitch</c>, W58.1; looping,
-    /// item <c>v mod count</c>, <c>LoopableCollectionView</c>), with its centre's distance from the viewport's centre. Exact only
-    /// once the list's panel has measured what lies before the offset: it estimates its extent and anchors its content (run
-    /// 48792035325: the offset moved 212 DIPs under a centred item), so the port reads the shown item from the containers in
-    /// view, never from this.
-    /// </summary>
-    public static (int Virtual, int Index, double Distance) Shown(double offset, int count, bool loop, double pitch)
-    {
-        var v = (int)Math.Round(offset / pitch);
-        if (!loop) v = Math.Clamp(v, 0, Math.Max(0, count - 1));
-        var index = loop ? ((v % count) + count) % count : v;
-        return (v, index, v * pitch - offset);
-    }
-
-    /// <summary>The offset the initial placement targets: the declared item's, looping the nearest virtual copy of it.</summary>
-    public static double PlacementTarget(double offset, int declared, int count, bool loop, double pitch)
-    {
-        if (!loop) return declared * pitch;
-        var (v, index, _) = Shown(offset, count, true, pitch);
-        return (v + Steps(index, declared, count, true)) * pitch;
-    }
-
-    /// <summary>
     /// How close to the centre counts as aligned at <paramref name="offset"/>: 1 DIP, or WinUI's scroll offset resolution where
     /// it is coarser. The scroll viewer keeps its offset in single precision, and MAUI's looping list starts at the middle of
     /// 655,360 virtual items (about 9.8e7 DIPs), where consecutive offsets are 8 DIPs apart: an item there can't be centred
@@ -293,8 +280,9 @@ internal sealed class ScrollViewerMotion
 }
 
 /// <summary>
-/// Spec 908 WCP3: the port's own <c>ChangeView</c> is pending from the call until the offset is within 0.5 DIP of its target
-/// and a non-intermediate <c>ViewChanged</c> has arrived, or a manipulation starts, or the bound passes.
+/// Spec 908 WCP3: the port's own <c>ChangeView</c> is pending from the call until the offset is within the offset's resolution
+/// of its target (<see cref="CarouselPaging.AlignTolerance"/>) and a non-intermediate <c>ViewChanged</c> has arrived, or a
+/// manipulation starts, or the bound passes.
 /// </summary>
 internal sealed class OwnScrollPending(Func<long> ticks, TimeSpan bound)
 {
@@ -323,12 +311,123 @@ internal sealed class OwnScrollPending(Func<long> ticks, TimeSpan bound)
     public bool Pending(double offset)
     {
         if (_target is not { } target) return false;
-        if (global::System.Diagnostics.Stopwatch.GetElapsedTime(_since, ticks()) > bound || (_finalSeen && Math.Abs(offset - target) <= 0.5))
+        // Landed within the offset's resolution (a looping list rests up to half its 8-DIP step off, AB2), or bounded.
+        if (global::System.Diagnostics.Stopwatch.GetElapsedTime(_since, ticks()) > bound
+            || (_finalSeen && Math.Abs(offset - target) <= CarouselPaging.AlignTolerance(target)))
         {
             _target = null;
             return false;
         }
         return true;
+    }
+}
+
+/// <summary>What an app's scroll does at a non-intermediate <c>ViewChanged</c> (spec 908 §5.7.1 AB5, AB15).</summary>
+internal enum AppScrollFinal
+{
+    /// <summary>No app scroll is on its way.</summary>
+    None,
+
+    /// <summary>It stopped short on its own path (the panel's estimated end): asked again from there.</summary>
+    AskAgain,
+
+    /// <summary>It is over: landed, asked as often as it may be, moved elsewhere (not its change), or past its bound.</summary>
+    Done,
+}
+
+/// <summary>
+/// Spec 908 §5.7.1 AB5 and AB15, after PR #35's review (H1): the app's scroll the port serves through the scroll viewer, from
+/// its <c>ChangeView</c> until it is over. Only a non-intermediate change on the scroll's own path, short of its target, is
+/// its own stop (asked again, twice at most); a change anywhere else is someone else's (a key, the wheel, UI Automation, a
+/// projection) and ends it, as do a landing, Reactor's own scroll and the bound. A scroll that changes nothing never starts.
+/// </summary>
+internal sealed class AppScrollTarget(Func<long> ticks, TimeSpan bound)
+{
+    internal const int MaxAsks = 2;
+
+    private double _start;
+    private long _since;
+    private int _asks;
+    private double? _target;
+
+    /// <summary>The target while the scroll is on its way (and within its bound).</summary>
+    public double? Target => Expired() ? null : _target;
+
+    public bool Active => Target is not null;
+
+    public int Asks => _asks;
+
+    /// <summary>Starts the scroll from <paramref name="start"/>; <see langword="false"/>: it would change nothing (no start).</summary>
+    public bool Start(double start, double target, double tolerance)
+    {
+        _target = null;
+        if (Math.Abs(target - start) <= tolerance) return false;
+        _start = start;
+        _target = target;
+        _since = ticks();
+        _asks = 0;
+        return true;
+    }
+
+    public void Clear() => _target = null;
+
+    public AppScrollFinal Final(double offset, double tolerance)
+    {
+        if (Target is not { } target)
+        {
+            _target = null;
+            return AppScrollFinal.None;
+        }
+        var travel = target - _start;
+        var moved = offset - _start;
+        var onPathShort = Math.Abs(offset - target) > tolerance && Math.Sign(moved) == Math.Sign(travel) && Math.Abs(moved) < Math.Abs(travel);
+        if (onPathShort && _asks < MaxAsks)
+        {
+            _asks++;
+            return AppScrollFinal.AskAgain;
+        }
+        _target = null;
+        return AppScrollFinal.Done;
+    }
+
+    private bool Expired()
+    {
+        if (_target is null || global::System.Diagnostics.Stopwatch.GetElapsedTime(_since, ticks()) <= bound) return false;
+        _target = null;
+        return true;
+    }
+}
+
+/// <summary>
+/// Spec 908 §5.7.1 after PR #35's review (H2): the port's items barriers, one generation each. Only the newest barrier's
+/// completion closes the window (its deferred app request runs and its hide is released); an older one's, arriving while a
+/// newer barrier is pending, is obsolete for the port as its epoch is for the controller.
+/// </summary>
+internal sealed class PortBarriers
+{
+    private int _generation;
+    private int _pending;
+
+    public bool Pending => _pending != 0;
+
+    public int Issue()
+    {
+        _pending = ++_generation;
+        return _generation;
+    }
+
+    /// <summary>The completion of <paramref name="generation"/>: <see langword="true"/> if it is the newest (the window closes).</summary>
+    public bool Complete(int generation)
+    {
+        if (generation != _pending) return false;
+        _pending = 0;
+        return true;
+    }
+
+    /// <summary>A barrier that couldn't be issued: nothing is pending for it.</summary>
+    public void Withdraw(int generation)
+    {
+        if (generation == _pending) _pending = 0;
     }
 }
 

@@ -151,11 +151,16 @@ internal sealed class ReactorCarouselViewHandler : MauiCarouselHandler
     {
         if (VirtualView is ReactorCarouselView view && view.Controller.Port is WinUICarouselPort port)
         {
-            var index = args.Mode == ScrollToMode.Position ? args.Index : args.Item is ItemBox box ? view.Host.Items.IndexOf(box) : -1;
+            var index = CarouselViewHandler.RequestedIndex(view, args) ?? -1;
+            var item = args.Mode == ScrollToMode.Element ? args.Item as ItemBox : null;
             // MAUI's CurrentItem mapping asks for the item's index in MAUI's own view of the items, which an app's write made
             // during a collection change (before MAUI's handler of it) finds stale: the item's index now.
-            if (view.MappingCurrentItem is ItemBox current && view.Host.Items.IndexOf(current) is var now and >= 0) index = now;
-            if (index >= 0 && port.AppScroll(index, args.IsAnimated)) return Task.CompletedTask;
+            if (view.MappingCurrentItem is ItemBox current && view.Host.Items.IndexOf(current) is var now and >= 0)
+            {
+                index = now;
+                item = current;
+            }
+            if (index >= 0 && port.AppScroll(index, args.IsAnimated, item)) return Task.CompletedTask;
         }
         return base.ScrollTo(args);
     }
@@ -183,6 +188,8 @@ internal sealed class ReactorCarouselViewHandler : MauiCarouselHandler
         if (_scrollViewer is { } sv)
             sv.HorizontalScrollBarVisibility = loop ? WC.ScrollBarVisibility.Hidden : WC.ScrollBarVisibility.Auto;
         UpdateValue(MauiCarouselView.PeekAreaInsetsProperty.PropertyName);
+        // MAUI rebuilt its item source: the port places the list again (WCP-R1).
+        if (VirtualView is ReactorCarouselView { Controller.Port: WinUICarouselPort port }) port.PlaceAgain();
     }
 }
 
@@ -250,19 +257,18 @@ internal sealed class WinUICarouselPort : ICarouselPort, IDisposable
     private Action? _onInteraction;
     private CarouselOwnCall? _projection;
     private bool _ownJump;
-    private int _ownRaw = -1;
-    private double? _appTarget;
+    private readonly AppScrollTarget _app = new(global::System.Diagnostics.Stopwatch.GetTimestamp, ScrollBridge.SettleBound);
     private OwnedNativeValue? _landingHide;
     private bool _barrierHide;
     private Microsoft.UI.Dispatching.DispatcherQueueTimer? _landingTimer;
-    private int _appRetries;
-    private (int Index, bool Animate)? _deferredApp;
-    private bool _barrierPending;
+    private (int Index, ItemBox? Item, bool Animate)? _deferredApp;
+    private readonly PortBarriers _barriers = new();
     private bool _disposed;
 
     // ── The initial placement (WCP6) ──
     private CarouselPlacement? _placement;
     private bool _ready;
+    private bool _replacing;
     private bool _layoutSeen;
     private bool _subtreeExcluded;
     private int _watchdogFrames;
@@ -289,7 +295,11 @@ internal sealed class WinUICarouselPort : ICarouselPort, IDisposable
         _handler = handler;
         _list = list;
         if (CarouselPlacementSeams.Trace) Trace = [];
-        view.Owners.Neutralizing = () => !_disposed && (Placing || _projection is { Superseded: false } && _own.Target is not null || _appTarget is not null);
+        // MAUI's Scrolled answer is neutralized while the placement, a projection or an app's scroll is on its way, each
+        // bounded: a projection by its pending signal (landed within the offset's resolution, or ScrollBridge.SettleBound),
+        // an app's scroll by its own bound (PR #35's review, M1).
+        view.Owners.Neutralizing = () => !_disposed && (Placing || _app.Active
+            || _projection is { Superseded: false } && _sv is { } sv && _own.Pending(sv.HorizontalOffset));
         list.ContainerContentChanging += OnContainerContentChanging;
         if (handler.ScrollViewer is { } found) Attach(found);
         else handler.ScrollViewerFound += Attach;
@@ -332,7 +342,7 @@ internal sealed class WinUICarouselPort : ICarouselPort, IDisposable
     {
         Log("manipulation started");
         ReleaseLandingHide("a manipulation");
-        _appTarget = null;
+        _app.Clear();
         _motion.ManipulationStarted();
         _own.ManipulationStarted();
         _onInteraction?.Invoke();
@@ -360,37 +370,44 @@ internal sealed class WinUICarouselPort : ICarouselPort, IDisposable
         _own.ViewChanged(e.IsIntermediate);
         // The projection (or an app's scroll) landed or stopped: MAUI's Scrolled answers again (it reads the target, which its
         // Position already holds).
-        if (!e.IsIntermediate && _own.Target is { } target && _sv is { } sv && Math.Abs(sv.HorizontalOffset - target) <= 0.5) _projection = null;
-        if (!e.IsIntermediate && _appTarget is { } appTarget && _sv is { } at && Math.Abs(at.HorizontalOffset - appTarget) > 0.5 && _appRetries < 2)
+        // Within the offset's resolution (a looping list rests up to 4 DIPs off, AB2: PR #35's review, M1).
+        if (!e.IsIntermediate && _own.Target is { } target && _sv is { } sv
+            && Math.Abs(sv.HorizontalOffset - target) <= CarouselPaging.AlignTolerance(target)) _projection = null;
+        if (!e.IsIntermediate && _sv is { } at)
         {
-            // An animation to an item the panel hadn't measured stops at its estimated end (run 48818160883: 776 for 1200):
-            // asked again from there, as the controller asks its own projections again.
-            _appRetries++;
-            Log($"the app's scroll stopped at {at.HorizontalOffset:0.#} short of {appTarget:0.#}: asked again");
-            at.ChangeView(appTarget, null, null, false);
-            _onInteraction?.Invoke();
-            return;
-        }
-        if (!e.IsIntermediate && _appTarget is not null)
-        {
-            _appTarget = null;
-            // Landed: MAUI's Position follows, as its own answer would (its write: a top-level change in a bracket). Not
-            // written up front: inside an app's CurrentItem mapping that write would be the app's, and made in the middle of
-            // a collection change it would be in MAUI's stale index space (run 48795377937).
-            if (Measure() is { } landed && _view.Position != landed.Index)
+            switch (_app.Final(at.HorizontalOffset, CarouselPaging.AlignTolerance(at.HorizontalOffset)))
             {
-                _view.Owners.OpenBracket();
-                try
-                {
-                    _view.Position = landed.Index;
-                }
-                finally
-                {
-                    _view.Owners.CloseBracket();
-                }
+                case AppScrollFinal.AskAgain when _app.Target is { } appTarget:
+                    // An animation to an item the panel hadn't measured stops at its estimated end (run 48818160883: 776 for
+                    // 1200): asked again from there, as the controller asks its own projections again.
+                    Log($"the app's scroll stopped at {at.HorizontalOffset:0.#} short of {appTarget:0.#}: asked again");
+                    at.ChangeView(appTarget, null, null, false);
+                    _onInteraction?.Invoke();
+                    return;
+                case AppScrollFinal.Done:
+                    Log($"the app's scroll is over at {at.HorizontalOffset:0.#}");
+                    FollowMauiPosition();
+                    break;
             }
         }
         _onInteraction?.Invoke();
+    }
+
+    // An app's scroll is over: MAUI's Position follows, as its own answer would (its write: a top-level change in a bracket).
+    // Not written up front: inside an app's CurrentItem mapping that write would be the app's, and made in the middle of a
+    // collection change it would be in MAUI's stale index space (run 48795377937).
+    private void FollowMauiPosition()
+    {
+        if (Measure() is not { } landed || _view.Position == landed.Index) return;
+        _view.Owners.OpenBracket();
+        try
+        {
+            _view.Position = landed.Index;
+        }
+        finally
+        {
+            _view.Owners.CloseBracket();
+        }
     }
 
     private void OnOffset(W.DependencyObject sender, W.DependencyProperty property) => _onInteraction?.Invoke();
@@ -401,6 +418,14 @@ internal sealed class WinUICarouselPort : ICarouselPort, IDisposable
 
     private double Pitch(WC.ScrollViewer sv) =>
         CarouselPaging.Pitch(sv.ViewportWidth, _view.PeekAreaInsets.Left, _view.PeekAreaInsets.Right);
+
+    /// <summary>The list's own index of the container shown (looping: within the whole loop range). Device tests.</summary>
+    internal int? ShownRaw => _disposed ? null : Measure()?.Raw;
+
+    /// <summary>The container shown (device tests focus it).</summary>
+    internal WC.ListViewItem? ShownContainer => _disposed ? null : Measure()?.Container;
+
+    internal bool Disposed => _disposed;
 
     public CarouselSample? Sample()
     {
@@ -420,8 +445,8 @@ internal sealed class WinUICarouselPort : ICarouselPort, IDisposable
         var count = Count;
         if (count == 0) return null;
         var width = sv.ViewportWidth;
-        WC.ListViewItem? best = null;
-        var bestDistance = double.MaxValue;
+        var containers = new List<WC.ListViewItem>(8);
+        var distances = new List<double>(8);
         foreach (var child in panel.Children)
         {
             if (child is not WC.ListViewItem container || container.ActualWidth <= 0 || container.Visibility != W.Visibility.Visible) continue;
@@ -435,14 +460,14 @@ internal sealed class WinUICarouselPort : ICarouselPort, IDisposable
                 continue;
             }
             if (left + container.ActualWidth <= 0 || left >= width) continue;
-            var distance = left + container.ActualWidth / 2 - width / 2;
-            if (Math.Abs(distance) < Math.Abs(bestDistance))
-            {
-                bestDistance = distance;
-                best = container;
-            }
+            containers.Add(container);
+            distances.Add(left + container.ActualWidth / 2 - width / 2);
         }
-        if (best is null) return null;
+        // The nearest by CarouselPaging.Nearest (ties: the first in the panel's order; PR #35's review, M6).
+        var nearest = CarouselPaging.Nearest(distances);
+        if (nearest < 0) return null;
+        var best = containers[nearest];
+        var bestDistance = distances[nearest];
         var raw = _list.IndexFromContainer(best);
         if (raw < 0) return null;
         var index = _view.Loop ? raw % count : raw;
@@ -450,25 +475,22 @@ internal sealed class WinUICarouselPort : ICarouselPort, IDisposable
         return (raw, index, bestDistance, best);
     }
 
-    // Centres the list's item `raw` at `target`: directly where the scroll viewer reaches it, else realized first (the panel's
-    // estimated extent can stop a jump short: run 48788311009, "shrink below", 388 for 600), then centred by its container.
-    private void JumpTo(WC.ScrollViewer sv, int raw, double target)
+    // A jump. A target past the panel's estimated end stops short of it: the placement's corrective jumps (WCP6.2), the
+    // barrier's asks and the per-frame chase (AB14) take it the rest of the way. (AB4's realize-first path is removed after PR
+    // #35's review, M11: no oracle told it apart, m22.)
+    private void JumpTo(WC.ScrollViewer sv, double target)
     {
-        if (target <= sv.ScrollableWidth + 0.5 || raw < 0 || raw >= _list.Items.Count || CarouselPlacementSeams.JumpOffByPages != 0)
-        {
-            sv.ChangeView(target, null, null, true);
-            return;
-        }
-        Log($"{target:0.#} is past the estimated end {sv.ScrollableWidth:0.#}: item {raw} realized first");
-        _list.ScrollIntoView(_list.Items[raw], WC.ScrollIntoViewAlignment.Leading);
-        _list.UpdateLayout();
-        if (_list.ContainerFromIndex(raw) is WC.ListViewItem container && container.ActualWidth > 0)
-        {
-            var left = container.TransformToVisual(sv).TransformPoint(default).X;
-            sv.ChangeView(sv.HorizontalOffset + left + container.ActualWidth / 2 - sv.ViewportWidth / 2, null, null, true);
-            return;
-        }
+        if (target > sv.ScrollableWidth + 0.5) Log($"{target:0.#} is past the estimated end {sv.ScrollableWidth:0.#}");
         sv.ChangeView(target, null, null, true);
+    }
+
+    // The offset that centres `index`, measured from the container shown: one walk of the containers (PR #35's review, L4).
+    private double? PlanTarget(WC.ScrollViewer sv, int index, out string from)
+    {
+        from = "";
+        if (_disposed || !_ready || Measure() is not { } m || index < 0 || index >= Count) return null;
+        from = $"{m.Index}@{m.Distance:0.#}";
+        return CarouselPaging.Target(sv.HorizontalOffset, m.Index, m.Distance, index, Count, _view.Loop, Pitch(sv));
     }
 
     // The nearest item container above a cell's platform view, inside this list.
@@ -486,13 +508,12 @@ internal sealed class WinUICarouselPort : ICarouselPort, IDisposable
 
     public void ScrollTo(int index, bool animate, CarouselOwnCall call)
     {
-        if (_disposed || _sv is not { } sv || Sample() is not { } shown || Measure() is not { } m) return;
-        var count = Count;
-        if (index < 0 || index >= count) return;
-        var target = CarouselPaging.Target(sv.HorizontalOffset, shown.Shown, shown.Offset, index, count, _view.Loop, Pitch(sv));
-        var raw = m.Raw + (int)Math.Round((target - sv.HorizontalOffset - shown.Offset) / Pitch(sv));
+        if (_sv is not { } sv || PlanTarget(sv, index, out var from) is not { } target) return;
         // (i) the neutralization armed, tied to the call; (ii) Reactor's Position := target, one Reactor change, its
         // CurrentItem mapping skipped (app code can run here); (iii) superseded meanwhile: nothing issued; (iv) ChangeView.
+        // Reactor's own scroll ends an app's scroll still recorded (PR #35's review, H1); one the app makes inside this call
+        // (WCP13) starts after this.
+        _app.Clear();
         _projection = call;
         _own.Start(target);
         _ownJump = !animate;
@@ -504,10 +525,9 @@ internal sealed class WinUICarouselPort : ICarouselPort, IDisposable
             _own.Cancel();
             return;
         }
-        Log($"scroll to {index} ({(animate ? "animated" : "jump")}) from {shown.Shown}@{shown.Offset:0.#}: offset {sv.HorizontalOffset:0.#} -> {target:0.#}{(call.Replay ? " (the app's, re-issued)" : "")}");
-        _ownRaw = raw;
+        Log($"scroll to {index} ({(animate ? "animated" : "jump")}) from {from}: offset {sv.HorizontalOffset:0.#} -> {target:0.#}{(call.Replay ? " (the app's, re-issued)" : "")}");
         if (animate) sv.ChangeView(target, null, null, false);
-        else JumpTo(sv, raw, target);
+        else JumpTo(sv, target);
     }
 
     /// <summary>
@@ -518,29 +538,40 @@ internal sealed class WinUICarouselPort : ICarouselPort, IDisposable
     /// 1200, 812 then 600, 0 for 900). MAUI's <c>Scrolled</c> answers are neutralized until it lands, as its own
     /// <c>_gotoPosition</c> guard does for its scroll. Returns false where the port can't (not ready): MAUI's own runs.
     /// </summary>
-    internal bool AppScroll(int index, bool animate)
+    internal bool AppScroll(int index, bool animate, ItemBox? item = null)
     {
         if (_disposed || _sv is not { } sv) return false;
-        if ((_view.Publishing || _barrierPending) && _ready)
+        if ((_view.Publishing || _barriers.Pending) && _ready)
         {
             // An app's request made inside Reactor's publication (its items-source subscriber, before MAUI's handler of the
             // change): MAUI's handling would cut its scroll short (run 48798156162). After it, before the barrier's completion,
             // the list hasn't laid the change out: a scroll measured there lands on another item (run 48821210667). Either
             // runs at the barrier's completion, measured on the laid-out list.
+            // An item request waits as its item, resolved at the completion (a later change in the window moves its index:
+            // PR #35's review, M2); an index request as its index.
             Log($"the app's scroll to {index} waits for the publication's barrier");
-            _deferredApp = (index, animate);
+            _deferredApp = (index, item, animate);
             return true;
         }
-        if (Sample() is not { } shown || Measure() is not { } m || index < 0 || index >= Count) return false;
-        var target = CarouselPaging.Target(sv.HorizontalOffset, shown.Shown, shown.Offset, index, Count, _view.Loop, Pitch(sv));
-        var raw = m.Raw + (int)Math.Round((target - sv.HorizontalOffset - shown.Offset) / Pitch(sv));
+        if (PlanTarget(sv, index, out var from) is not { } target) return false;
         _projection = null;
         _own.Cancel();
-        _appTarget = target;
-        _appRetries = 0;
-        Log($"the app's scroll to {index} ({(animate ? "animated" : "jump")}) from {shown.Shown}@{shown.Offset:0.#}: offset {sv.HorizontalOffset:0.#} -> {target:0.#}");
-        if (animate) sv.ChangeView(target, null, null, false);
-        else JumpTo(sv, raw, target);
+        // A scroll that changes nothing (the shown item asked for, at rest) is over at once: no ChangeView is raised for it,
+        // so nothing would end it (PR #35's review, H1).
+        if (!_app.Start(sv.HorizontalOffset, target, CarouselPaging.AlignTolerance(sv.HorizontalOffset)))
+        {
+            Log($"the app's scroll to {index} changes nothing (at {sv.HorizontalOffset:0.#})");
+            FollowMauiPosition();
+            return true;
+        }
+        Log($"the app's scroll to {index} ({(animate ? "animated" : "jump")}) from {from}: offset {sv.HorizontalOffset:0.#} -> {target:0.#}");
+        if (!animate) JumpTo(sv, target);
+        else if (!sv.ChangeView(target, null, null, false))
+        {
+            Log("the app's ChangeView was refused");
+            _app.Clear();
+            FollowMauiPosition();
+        }
         return true;
     }
 
@@ -559,22 +590,30 @@ internal sealed class WinUICarouselPort : ICarouselPort, IDisposable
     {
         if (_disposed || _list.DispatcherQueue is not { } queue) return false;
         var done = false;
-        Microsoft.UI.Dispatching.DispatcherQueueTimer? timer = null;
+        var generation = _barriers.Issue();
         void Complete(bool fromTimer)
         {
             if (done) return;
             done = true;
-            _barrierPending = false;
-            timer?.Stop();
+            // Only the newest barrier closes the port's window (PR #35's review, H2): an older completion, arriving while a
+            // newer barrier is pending, neither runs the deferred request nor releases the hide; the controller ignores it.
+            var current = _barriers.Complete(generation);
             if (fromTimer) global::System.Diagnostics.Debug.WriteLine("Reactor carousel: the items barrier completed from its 500 ms bound");
             _list.UpdateLayout();
             Log($"barrier completes{(fromTimer ? " (from its bound)" : "")}: sample {Sample()}, offset {_sv?.HorizontalOffset:0.#}");
-            if (_deferredApp is { } app)
+            if (current && _deferredApp is { } app)
             {
                 _deferredApp = null;
-                AppScroll(app.Index, app.Animate);
+                var index = app.Item is { } box ? _view.Host.Items.IndexOf(box) : app.Index;
+                if (index >= 0 && index < Count) AppScroll(index, app.Animate);
+                else Log($"the app's deferred scroll to {app.Item?.Key ?? app.Index.ToString(global::System.Globalization.CultureInfo.InvariantCulture)} is gone");
             }
             completion();
+            if (!current)
+            {
+                Log("an older barrier completed (obsolete)");
+                return;
+            }
             // A jump issued by the completion applies before the next frame: laid out, and asked again (at most twice more)
             // while the panel's estimated extent held it short of its target (W69's barrier did the same).
             for (var i = 0; i < 3; i++)
@@ -592,8 +631,11 @@ internal sealed class WinUICarouselPort : ICarouselPort, IDisposable
                 HideUntilLanded(held);
             else if (_barrierHide) ReleaseLandingHide("the barrier completed");
         }
-        if (!queue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () => Complete(false))) return false;
-        _barrierPending = true;
+        if (!queue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () => Complete(false)))
+        {
+            _barriers.Withdraw(generation);
+            return false;
+        }
         // A frame rendered before the completion would show what MAUI's processing left (the list clamped to its new end, a
         // neighbour of the declared item: run 48846178239, "replace all", y2 for two frames while the UI thread was busy for
         // 700 ms): hidden until the completion, which normally runs before any frame (then nothing is ever hidden on screen).
@@ -603,11 +645,7 @@ internal sealed class WinUICarouselPort : ICarouselPort, IDisposable
             _barrierHide = true;
         }
         CarouselPlacementSeams.OnBarrier?.Invoke();
-        timer = queue.CreateTimer();
-        timer.Interval = s_barrierBound;
-        timer.IsRepeating = false;
-        timer.Tick += (_, _) => Complete(true);
-        timer.Start();
+        _view.Dispatcher.DispatchDelayed(s_barrierBound, () => Complete(true));
         return true;
     }
 
@@ -616,37 +654,24 @@ internal sealed class WinUICarouselPort : ICarouselPort, IDisposable
     private void AskOwnJumpAgain(WC.ScrollViewer sv, double target)
     {
         Log($"the jump stopped at {sv.HorizontalOffset:0.#} short of {target:0.#}: asked again");
-        JumpTo(sv, _ownRaw, target);
-        if (_projection is { } call && Sample() is { } landed && Measure() is { } at)
-        {
-            _own.Start(CarouselPaging.Target(sv.HorizontalOffset, landed.Shown, landed.Offset, call.Target, Count, _view.Loop, Pitch(sv)));
-            _ownRaw = at.Raw + (int)Math.Round((_own.Target!.Value - sv.HorizontalOffset - landed.Offset) / Pitch(sv));
-        }
+        JumpTo(sv, target);
+        if (_projection is { } call && PlanTarget(sv, call.Target, out _) is { } replanned) _own.Start(replanned);
     }
 
     public void NextFrame(Action callback)
     {
         var done = false;
-        Microsoft.UI.Dispatching.DispatcherQueueTimer? timer = null;
         EventHandler<object>? rendering = null;
         void Run()
         {
             if (done) return;
             done = true;
             W.Media.CompositionTarget.Rendering -= rendering;
-            timer?.Stop();
             callback();
         }
         rendering = (_, _) => Run();
         W.Media.CompositionTarget.Rendering += rendering;
-        if (_list.DispatcherQueue is { } queue)
-        {
-            timer = queue.CreateTimer();
-            timer.Interval = s_frameFallback;
-            timer.IsRepeating = false;
-            timer.Tick += (_, _) => Run();
-            timer.Start();
-        }
+        _view.Dispatcher.DispatchDelayed(s_frameFallback, Run);
     }
 
     public void Watch(Action onInteraction) => _onInteraction = onInteraction;
@@ -659,9 +684,15 @@ internal sealed class WinUICarouselPort : ICarouselPort, IDisposable
         _placement = new CarouselPlacement();
         _layoutPasses = 0;
         Isolate(sv);
-        Log($"placement starts: declared {Declared()}, loop {_view.Loop}, offset {sv.HorizontalOffset:0.#}, viewport {sv.ViewportWidth:0.#}");
-        if (!_view.Loop && Declared() is { } declared && Pitch(sv) is var pitch && pitch > 0)
-            PlacementJump(sv, declared * pitch + JumpError(pitch, 0), declared);
+        Log($"placement starts{(_replacing ? " again (the list rebuilt)" : "")}: declared {Declared()}, loop {_view.Loop}, offset {sv.HorizontalOffset:0.#}, viewport {sv.ViewportWidth:0.#}");
+        if (Declared() is { } declared && Pitch(sv) is var pitch && pitch > 0)
+        {
+            if (!_view.Loop) PlacementJump(sv, declared * pitch + JumpError(pitch, 0));
+            // A looping list MAUI rebuilt sits at the start of its loop range (WCP-R1): towards the declared item's copy in the
+            // middle, as MAUI's own creation centres it (W63); the panel's estimate stops the jump far inside the range, and
+            // the placement's corrective jumps centre the declared item from there.
+            else if (_replacing && Count > 0) PlacementJump(sv, (_list.Items.Count / 2 / Count * Count + declared) * pitch);
+        }
         if (!CarouselPlacementSeams.NoLayout) _list.LayoutUpdated += OnPlacementLayout;
         StartWatchdog();
         CarouselPlacementSeams.OnPlacementStart?.Invoke();
@@ -670,11 +701,34 @@ internal sealed class WinUICarouselPort : ICarouselPort, IDisposable
     private static double JumpError(double pitch, int jump) =>
         CarouselPlacementSeams.JumpOffByPages * pitch * (jump % 2 == 0 ? 1 : -1);
 
-    // MAUI's Position as it stands: the mounted declaration, or what an app wrote through the ref before ready.
+    // MAUI's Position as it stands: the mounted declaration, or what an app wrote through the ref before ready. Placed again
+    // after a rebuild: the controller's declaration (MAUI's Position may have followed the rebuilt list).
     private int? Declared()
     {
         var count = Count;
-        return count == 0 ? null : Math.Clamp(_view.Position, 0, count - 1);
+        if (count == 0) return null;
+        if (_replacing && _view.Controller.DeclaredPosition is { } declared) return Math.Clamp(declared, 0, count - 1);
+        return Math.Clamp(_view.Position, 0, count - 1);
+    }
+
+    /// <summary>
+    /// Spec 908 WCP8 after PR #35's review (WCP-R1): MAUI rebuilds its item source for a new <c>Loop</c> or spacing and leaves
+    /// the list at the start of its range, its extent re-estimated over several passes and its containers repositioned under
+    /// the offset (W73: the shown item moved between 1 and 4 while nothing scrolled, and a swipe in that window landed on the
+    /// item before). The rebuilt list is placed again as a new one (WCP6: isolated from input, hidden, under the watchdog).
+    /// </summary>
+    internal void PlaceAgain()
+    {
+        if (_disposed || _sv is null || _placement is not null || !_ready) return;
+        Log("the list rebuilt: placed again");
+        _projection = null;
+        _own.Cancel();
+        _app.Clear();
+        _deferredApp = null;
+        ReleaseLandingHide("placed again");
+        _ready = false;
+        _replacing = true;
+        BeginPlacement();
     }
 
     private void Isolate(WC.ScrollViewer sv)
@@ -725,20 +779,19 @@ internal sealed class WinUICarouselPort : ICarouselPort, IDisposable
             case PlacementStep.Reveal:
                 if (!CarouselPlacementSeams.HoldReveal) Reveal();
                 break;
-            case PlacementStep.Jump when measured is { } from:
-                var raw = from.Raw + (int)Math.Round((placement.Jump - from.Distance) / pitch);
-                PlacementJump(sv, offset + placement.Jump + JumpError(pitch, placement.Jumps), raw);
+            case PlacementStep.Jump:
+                PlacementJump(sv, offset + placement.Jump + JumpError(pitch, placement.Jumps));
                 break;
         }
     }
 
-    private void PlacementJump(WC.ScrollViewer sv, double target, int raw = -1)
+    private void PlacementJump(WC.ScrollViewer sv, double target)
     {
         target = Math.Max(0, target);
         _offsetAtJump = sv.HorizontalOffset;
         _jumpPass = _layoutPasses;
         Log($"placement jump to {target:0.#}");
-        JumpTo(sv, raw, target);
+        JumpTo(sv, target);
     }
 
     // The container holds a cell bound to the declared item (its content is current).
@@ -820,6 +873,7 @@ internal sealed class WinUICarouselPort : ICarouselPort, IDisposable
     private void Reveal()
     {
         Log($"reveal at offset {_sv?.HorizontalOffset:0.#}");
+        _replacing = false;
         StopWatchdog();
         _list.LayoutUpdated -= OnPlacementLayout;
         if (_placement is { } placement) _lastJumps = placement.Jumps;

@@ -238,12 +238,34 @@ public class MauiWriteOwnersTests
     }
 
     [Fact]
-    public void ACurrentItemChangedSinceItsChange_IsMapped()
+    public void MausAnswerWhoseValueStillHolds_IsSkipped_PositiveControl()
     {
         var sim = new Sim();
         sim.InBracket(() => sim.View.Position = 3);
         Assert.Equal(0, sim.Owners.MauiMappedChanged);
         Assert.Equal(1, sim.Owners.MauiSkipped);
+    }
+
+    [Fact]
+    public void ACurrentItemChangedSinceMausChange_IsMapped_NotSkipped()
+    {
+        // MAUI's CurrentItem change, and before its mapping runs the property holds another value (a write queued behind it):
+        // the mapping scrolls to what the property holds now.
+        var owners = new MauiWriteOwners { Active = true };
+        owners.OpenBracket();
+        owners.Changed(MauiWriteOwners.CurrentItem, "p3");
+        owners.CloseBracket();
+        Assert.False(owners.Begin(MauiWriteOwners.CurrentItem, "p4"));
+        owners.End();
+        Assert.Equal(1, owners.MauiMappedChanged);
+        Assert.Equal(0, owners.MauiSkipped);
+        // The same change, its value still held: skipped (the guard's positive control).
+        owners.OpenBracket();
+        owners.Changed(MauiWriteOwners.CurrentItem, "p2");
+        owners.CloseBracket();
+        Assert.True(owners.Begin(MauiWriteOwners.CurrentItem, "p2"));
+        owners.End();
+        Assert.Equal(1, owners.MauiSkipped);
     }
 
     [Fact]
@@ -289,27 +311,91 @@ public class CarouselWindowsLogicTests
     }
 
     [Fact]
-    public void Shown_IsTheItemCentredAtTheOffset_ByMausGeometry()
-    {
-        Assert.Equal((3, 3, 0.0), CarouselPaging.Shown(900, 5, false, 300));
-        Assert.Equal((3, 3, -88.0), CarouselPaging.Shown(988, 5, false, 300)); // 88 past item 3's centre
-        Assert.Equal((4, 4, -100.0), CarouselPaging.Shown(1300, 5, false, 300)); // past the end: the last item, 100 short of centre
-        var (v, index, distance) = CarouselPaging.Shown(98_288_996, 5, true, 300);
-        Assert.Equal((327_630, 0), (v, index)); // MAUI's loop middle: virtual 327,630 shows item 0 (CI's trace)
-        Assert.Equal(4, distance, 3);
-    }
-
-    [Fact]
-    public void PlacementTarget_IsTheDeclaredItem_LoopingTheNearestCopy()
-    {
-        Assert.Equal(900, CarouselPaging.PlacementTarget(0, 3, 5, false, 300));
-        // Looping at virtual 327,630 (item 0): item 1 is the next copy, item 4 the previous.
-        Assert.Equal(327_631 * 300.0, CarouselPaging.PlacementTarget(327_630 * 300.0, 1, 5, true, 300));
-        Assert.Equal(327_629 * 300.0, CarouselPaging.PlacementTarget(327_630 * 300.0, 4, 5, true, 300));
-    }
-
-    [Fact]
     public void Pitch_IsTheViewportLessBothPeeks() => Assert.Equal(220, CarouselPaging.Pitch(300, 40, 40));
+
+    // ── PR #35's review, H1: the app's scroll ends ──
+
+    private static (AppScrollTarget Scroll, Func<long> Advance) AppScroll()
+    {
+        long now = 0;
+        var scroll = new AppScrollTarget(() => now, TimeSpan.FromMilliseconds(1000));
+        return (scroll, () => now += global::System.Diagnostics.Stopwatch.Frequency * 2);
+    }
+
+    [Fact]
+    public void H1_AScrollThatChangesNothing_NeverStarts()
+    {
+        var (scroll, _) = AppScroll();
+        Assert.False(scroll.Start(600, 600.4, 1));
+        Assert.False(scroll.Active);
+        Assert.True(scroll.Start(600, 900, 1)); // positive control
+        Assert.True(scroll.Active);
+    }
+
+    [Fact]
+    public void H1_AStopShortOnItsPath_IsAskedAgainTwice_ThenOver()
+    {
+        var (scroll, _) = AppScroll();
+        scroll.Start(0, 1200, 1);
+        Assert.Equal(AppScrollFinal.AskAgain, scroll.Final(776, 1));
+        Assert.Equal(AppScrollFinal.AskAgain, scroll.Final(1000, 1));
+        Assert.Equal(AppScrollFinal.Done, scroll.Final(1100, 1));
+        Assert.False(scroll.Active);
+    }
+
+    [Fact]
+    public void H1_AChangeOffItsPath_IsSomeoneElses_AndEndsIt_WithoutAnAsk()
+    {
+        var (scroll, _) = AppScroll();
+        scroll.Start(600, 600 + 300, 1);
+        Assert.Equal(AppScrollFinal.Done, scroll.Final(300, 1)); // a key moved the list back
+        Assert.Equal(AppScrollFinal.None, scroll.Final(600, 1)); // over: a later change is nobody's to undo
+        scroll.Start(600, 900, 1);
+        Assert.Equal(AppScrollFinal.Done, scroll.Final(1200, 1)); // past the target: not a stop short
+        scroll.Start(600, 900, 1);
+        Assert.Equal(AppScrollFinal.Done, scroll.Final(899.5, 1)); // landed
+    }
+
+    [Fact]
+    public void H1_TheScrollEndsAtItsBound_AndOnClear()
+    {
+        var (scroll, advance) = AppScroll();
+        scroll.Start(0, 1200, 1);
+        advance();
+        Assert.False(scroll.Active);
+        Assert.Equal(AppScrollFinal.None, scroll.Final(776, 1));
+        scroll.Start(0, 1200, 1);
+        scroll.Clear();
+        Assert.Equal(AppScrollFinal.None, scroll.Final(776, 1));
+    }
+
+    // ── PR #35's review, H2: the port's barriers by generation ──
+
+    [Fact]
+    public void H2_OnlyTheNewestBarriersCompletion_ClosesTheWindow()
+    {
+        var barriers = new PortBarriers();
+        var first = barriers.Issue();
+        var second = barriers.Issue();
+        Assert.False(barriers.Complete(first)); // obsolete: the newer one is pending
+        Assert.True(barriers.Pending);
+        Assert.True(barriers.Complete(second));
+        Assert.False(barriers.Pending);
+        Assert.False(barriers.Complete(second)); // once
+    }
+
+    [Fact]
+    public void H2_AWithdrawnBarrier_LeavesNothingPending_ButNotANewerOne()
+    {
+        var barriers = new PortBarriers();
+        var first = barriers.Issue();
+        barriers.Withdraw(first);
+        Assert.False(barriers.Pending);
+        var second = barriers.Issue();
+        barriers.Withdraw(first);
+        Assert.True(barriers.Pending);
+        Assert.True(barriers.Complete(second));
+    }
 
     [Fact]
     public void AlignTolerance_IsOneDip_ExceptWhereSinglePrecisionOffsetsAreCoarser()
@@ -506,19 +592,30 @@ public class CarouselControllerWindowsTests
     }
 
     [Fact]
-    public void WCP7e_AnObsoleteCompletionWhileWatching_DoesNothing()
+    public void WCP7e_AnObsoleteCompletion_ProjectsNothing_AndLeavesTheNewerWindowOpen()
     {
-        var h = Published();
-        h.SetItems(["y", "x", .. Five]); // a second transaction waits for rest... the first window's still open
+        var h = Windows();
+        h.View.Handler = new StubViewHandler();
+        h.View.Controller.Port = h.Port;
+        h.Settle();
+        h.SetItems(["x", .. Five]);
         h.Host.Scheduler.Drain();
+        Assert.Equal(1, h.View.Controller.Publications);
         var obsolete = h.Port.Barriers[0];
         h.Port.Barriers.RemoveAt(0);
+        h.Port.Shown = 3;
+        h.SetItems(["y", "x", .. Five]);
+        h.Host.Scheduler.Drain();
+        Assert.Equal(2, h.View.Controller.Publications); // the second transaction published: the first epoch is obsolete
+        Assert.Single(h.Port.Barriers);
         var scrolls = h.Port.Scrolls.Count;
-        // Make the second transaction current: complete the first only after it published.
-        h.Port.Barriers.Clear();
-        h.View.Controller.OnTrigger();
         obsolete();
         Assert.Equal(scrolls, h.Port.Scrolls.Count);
+        Assert.True(h.View.Controller.BarrierPending);
+        h.Port.CompleteBarrier(); // the current one projects (positive control)
+        Assert.Equal(scrolls + 1, h.Port.Scrolls.Count);
+        Assert.False(h.View.Controller.BarrierPending);
+        h.Settle();
         Assert.Empty(h.Log);
     }
 
@@ -630,6 +727,76 @@ public class CarouselControllerWindowsTests
         h.Settle();
         Assert.Equal(["1"], h.Log);
         Assert.Equal(1, h.Port.Shown);
+    }
+
+    [Fact]
+    public void WCP13_ACommandMadeInsideTheReplay_IsReplayedInTurn_TheNewestCommandIsTheLastNativeScroll()
+    {
+        var h = ForCommands(android: true);
+        // The app redirects 3 → 1 inside Reactor's call, then 1 → 4 inside the replay of its own command (Android's order:
+        // the app's ScrollToRequested subscriber before MAUI's handler issues the call's native scroll).
+        h.Port.During = _ =>
+        {
+            h.View.ScrollTo(1, position: ScrollToPosition.Center, animate: true);
+            h.Port.AppScroll(1);
+            h.Port.During = _ =>
+            {
+                h.View.ScrollTo(4, position: ScrollToPosition.Center, animate: true);
+                h.Port.AppScroll(4);
+            };
+        };
+        h.SetPosition(3);
+        h.Host.Scheduler.Drain();
+        Assert.Equal(["app:1", "own:3", "app:4", "own:1", "own:4"], h.Port.Native);
+        Assert.Equal(2, h.View.Controller.Replays);
+        h.Settle();
+        Assert.Equal(4, h.Port.Shown);
+        Assert.Equal(["4"], h.Log);
+    }
+
+    [Fact]
+    public void WCP13_AHandlerRedirectingForever_IsReplayedAtMostMaxReplaysTimes()
+    {
+        var h = ForCommands(android: true);
+        var next = 1;
+        void Redirect(CarouselOwnCall _)
+        {
+            var to = next;
+            next = next == 1 ? 2 : 1;
+            h.View.ScrollTo(to, position: ScrollToPosition.Center, animate: true);
+            h.Port.AppScroll(to);
+            h.Port.During = Redirect;
+        }
+        h.Port.During = Redirect;
+        h.SetPosition(3);
+        h.Host.Scheduler.Drain();
+        h.Port.During = null;
+        Assert.Equal(CarouselPositionController.MaxReplays, h.View.Controller.Replays);
+    }
+
+    [Fact]
+    public void ARefScrollToByItem_IsAnAppCommand_ReportedOnce()
+    {
+        var h = ForCommands(accept: true);
+        h.View.ScrollTo(h.View.Host.Items[1], position: ScrollToPosition.Center, animate: true);
+        Assert.Equal(1, h.View.Controller.AppCommands);
+        Assert.Equal(CarouselMotion.Watching, h.View.Controller.Motion);
+        h.Port.Shown = 1;
+        h.Settle();
+        Assert.Equal(["1"], h.Log);
+    }
+
+    [Fact]
+    public void WCP13_AnAppRequestByItem_EqualToTheTarget_IsOneInput_NoDoubleReport()
+    {
+        var h = ForCommands(android: true);
+        h.Port.During = _ => h.View.ScrollTo(h.View.Host.Items[3], position: ScrollToPosition.Center, animate: true);
+        h.SetPosition(3);
+        h.Host.Scheduler.Drain();
+        Assert.Equal(1, h.View.Controller.AppCommands);
+        h.Settle();
+        Assert.Equal(3, h.Port.Shown);
+        Assert.Empty(h.Log);
     }
 
     [Fact]

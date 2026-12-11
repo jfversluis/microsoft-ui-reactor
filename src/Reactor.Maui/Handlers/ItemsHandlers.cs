@@ -692,7 +692,7 @@ internal sealed class CarouselViewHandler : ViewHandler<CarouselViewElement, Rea
     }
 
     // The item a ScrollToRequested asks for, by index; null for an item MAUI doesn't have (MAUI ignores it).
-    private static int? RequestedIndex(ReactorCarouselView view, ScrollToRequestEventArgs e)
+    internal static int? RequestedIndex(ReactorCarouselView view, ScrollToRequestEventArgs e)
     {
         if (e.Mode == ScrollToMode.Position) return e.Index;
         return e.Item is ItemBox box && view.Host.Items.IndexOf(box) is var index and >= 0 ? index : null;

@@ -254,6 +254,9 @@ internal sealed class CarouselPositionController
     internal int? OwnTarget => _motion == CarouselMotion.OwnProjecting ? _target : null;
     internal int? GaveUpOn => _gaveUpOn;
 
+    /// <summary>The element's declared position (the port places a rebuilt list at it: spec 908 WCP-R1).</summary>
+    internal int? DeclaredPosition => _declared();
+
     /// <summary>
     /// A commit of the element (not its mount). <paramref name="transaction"/>: the items or layout differ
     /// from the published ones. Only the commit after the pending report ran answers it.
@@ -594,13 +597,19 @@ internal sealed class CarouselPositionController
         var call = Issue(port, target, animate, replay: false);
         // Spec 908 WCP13.4: an app command made inside the call, whose own native scroll the port issued after it (MAUI's
         // handler runs after app subscribers of ScrollToRequested), is issued once more, so the app's target is the last.
-        if (call.Superseded && call.Issued && call.AppIndex is { } app && !_retired && ReferenceEquals(port, _port))
+        // A replay is a call too: a command the app makes inside it (a redirecting handler, Android's and UIKit's fallback
+        // dispatch order) is replayed in turn, up to MaxReplays, so no older native scroll lands after the newest command.
+        for (var replays = 0; replays < MaxReplays && call.Superseded && call.Issued && call.AppIndex is { } app && !_retired
+            && ReferenceEquals(port, _port); replays++)
         {
             Replays++;
-            Issue(port, app, call.AppAnimate, replay: true);
+            call = Issue(port, app, call.AppAnimate, replay: true);
         }
         ArmPoll();
     }
+
+    /// <summary>Spec 908 WCP13.4: how many nested app commands one projection replays (a handler redirecting forever stops).</summary>
+    internal const int MaxReplays = 3;
 
     private CarouselOwnCall Issue(ICarouselPort port, int target, bool animate, bool replay)
     {

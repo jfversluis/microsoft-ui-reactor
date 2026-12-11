@@ -107,6 +107,22 @@ public static partial class CarouselPlatform
         if (carousel.Handler?.PlatformView is not WDependencyObject root || !WinUITree.Walk(root).OfType<WScrollViewer>().Any()) return "-";
         var s = Scroller(carousel);
         var center = s.ViewportWidth / 2;
+        // The item container whose centre is nearest the viewport's, and the text it shows: the container is the item's slot
+        // (the label in it may be narrower and placed anywhere in it; at a looping list's 8-DIP offset resolution a left-
+        // aligned label 4–8 DIPs off put the next item's text nearer the centre: W74, 10 of 50 steps). The port reads the
+        // list's index for the container; this reads what the container shows.
+        if (WinUITree.Walk((WDependencyObject)carousel.Handler!.PlatformView!).OfType<Microsoft.UI.Xaml.Controls.ListViewBase>().FirstOrDefault()?.ItemsPanelRoot is { } panel)
+        {
+            var slot = panel.Children.OfType<Microsoft.UI.Xaml.Controls.ListViewItem>()
+                .Where(item => item.ActualWidth > 0 && item.Visibility == Microsoft.UI.Xaml.Visibility.Visible)
+                .Select(item => (Item: item, Left: item.TransformToVisual(s).TransformPoint(default).X))
+                .Where(x => x.Left + x.Item.ActualWidth > 0 && x.Left < s.ViewportWidth)
+                .OrderBy(x => Math.Abs(x.Left + x.Item.ActualWidth / 2 - center))
+                .Select(x => x.Item)
+                .FirstOrDefault();
+            if (slot is not null)
+                return string.Join("/", WinUITree.Walk(slot).OfType<WTextBlock>().Where(t => t.ActualWidth > 0).Select(t => t.Text ?? "")) is { Length: > 0 } text ? text : "-";
+        }
         // Only the items' text: once the pointer has been over the list (a real click nearby), the scroll bars show,
         // and their arrow glyphs are text blocks too.
         var bars = WinUITree.Walk(s).OfType<Microsoft.UI.Xaml.Controls.Primitives.ScrollBar>().SelectMany(b => WinUITree.Walk(b)).ToHashSet();
@@ -195,6 +211,7 @@ public static partial class CarouselPlatform
             };
         }
         injector.InitializeTouchInjection(global::Windows.UI.Input.Preview.Injection.InjectedInputVisualizationMode.None);
+        var lifted = false;
         try
         {
             injector.InjectTouchInput([Info(from, global::Windows.UI.Input.Preview.Injection.InjectedInputPointerOptions.PointerDown | Contact | global::Windows.UI.Input.Preview.Injection.InjectedInputPointerOptions.New)]);
@@ -208,10 +225,15 @@ public static partial class CarouselPlatform
             }
             mark($"moved: manipulating {motion.Manipulating}");
             var clock = System.Diagnostics.Stopwatch.StartNew();
+            // Bounded (PR #35's review, L1): the hold ends after its deadline whatever its condition, and stops if the window
+            // leaves the front (the contact would land on whatever is there).
+            var holdDeadline = global::System.Diagnostics.Stopwatch.StartNew();
             async Task Held(Func<bool> until)
             {
                 while (!until())
                 {
+                    if (holdDeadline.ElapsedMilliseconds > 10_000) throw new CheckFailedException("the touch's hold passed its 10 s deadline");
+                    await WinNative.RequireFront(WinInput.WindowOf(element), "touch input (held)");
                     await Task.Delay(16);
                     injector.InjectTouchInput([Info(to, global::Windows.UI.Input.Preview.Injection.InjectedInputPointerOptions.Update | Contact)]);
                 }
@@ -237,11 +259,23 @@ public static partial class CarouselPlatform
             }
             await Held(() => clock.ElapsedMilliseconds >= drag.HoldMs);
             injector.InjectTouchInput([Info(to, global::Windows.UI.Input.Preview.Injection.InjectedInputPointerOptions.PointerUp)]);
+            lifted = true;
             mark($"finger up at offset {s.HorizontalOffset:0.#}");
             await Task.Delay(30);
         }
         finally
         {
+            // A failure mid-gesture lifts the contact before injection ends (no contact left down for the next fixture).
+            if (!lifted)
+            {
+                try
+                {
+                    injector.InjectTouchInput([Info(to, global::Windows.UI.Input.Preview.Injection.InjectedInputPointerOptions.PointerUp | global::Windows.UI.Input.Preview.Injection.InjectedInputPointerOptions.Canceled)]);
+                }
+                catch (Exception)
+                {
+                }
+            }
             injector.UninitializeTouchInjection();
         }
     }

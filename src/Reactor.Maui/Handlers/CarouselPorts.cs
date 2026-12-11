@@ -22,11 +22,17 @@ internal static class CarouselPorts
 #elif WINDOWS
         if (view.Handler is ReactorCarouselViewHandler handler && handler.PlatformView is Microsoft.UI.Xaml.Controls.ListViewBase list)
             return new WinUICarouselPort(view, handler, list);
-        if (!s_noHandlerLogged)
+        // Spec 908 §5.7.1 AB19 (PR #35's review, M3): without UseReactor() MAUI resolves its own CarouselViewHandler for
+        // Reactor's carousel. MAUI 11.0.0 can't be told otherwise from the view: a registered handler for a base type wins over
+        // an [ElementHandler] on the subclass (MauiHandlersFactory.GetHandler). So the failure is loud, at the first mount: an
+        // error on the trace listeners (the debugger's output) and the warning on Reactor's event source, once per process.
+        if (view.Handler is not null && !s_noHandlerLogged)
         {
             s_noHandlerLogged = true;
-            Microsoft.UI.Reactor.Core.Diagnostics.DiagnosticLog.Warning(Microsoft.UI.Reactor.Core.Diagnostics.LogCategory.Reactor, "CarouselView.Position",
-                $"The carousel's handler is {view.Handler?.GetType().FullName}, not Reactor's: call UseReactor() on the MauiAppBuilder. Without it the carousel's position is written at mount only, and MAUI's own Windows carousel answers every scroll.");
+            var message = MissingHandlerMessage(view.Handler.GetType().FullName);
+            MissingHandlerReports++;
+            global::System.Diagnostics.Trace.TraceError(message);
+            Microsoft.UI.Reactor.Core.Diagnostics.DiagnosticLog.Warning(Microsoft.UI.Reactor.Core.Diagnostics.LogCategory.Reactor, "CarouselView.Handler", message);
         }
         return null;
 #else
@@ -37,6 +43,15 @@ internal static class CarouselPorts
 
 #if WINDOWS
     private static bool s_noHandlerLogged;
+
+    /// <summary>How often the missing-handler error was raised (device tests).</summary>
+    internal static int MissingHandlerReports { get; private set; }
+
+    /// <summary>Lets a test raise the error again (it is once per process).</summary>
+    internal static void ResetMissingHandlerReport() => s_noHandlerLogged = false;
+
+    internal static string MissingHandlerMessage(string? handlerType) =>
+        $"Reactor's CarouselView on Windows is rendered by {handlerType}, not Reactor's handler: call UseReactor() (or UseReactorDirectViews()) on the MauiAppBuilder. Without it the carousel's position is written at mount only: it never reports a swipe and never follows a declared change.";
 #endif
 
     /// <summary>Spec 908 WCP8: after a publication that changed <c>Loop</c> or the spacing (Windows applies them; a no-op elsewhere).</summary>
