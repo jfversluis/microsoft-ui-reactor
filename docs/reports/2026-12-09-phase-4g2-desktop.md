@@ -376,6 +376,20 @@ gate runs `48717098926`, `48717111855` and `48717124699`: **369 passed, 58 skipp
 The change is Windows-only behind a port hook (a no-op elsewhere), so the local Apple and Android suites at `0e8cf118`
 stand.
 
+## Verification round 3 (both families, on `9ab163bf`)
+
+Claude approved round 2's fix with one low edge case; gpt raised one blocker; both had one root: the ownership began at
+the press but ended only through the pan's lifecycle.
+
+| Finding | Fix | Test (mutant → result) |
+|---|---|---|
+| Blocker: a touch canceled before MAUI's first delta raises no pan event (MAUI isn't panning yet), and the root's `PointerCanceled` listener existed only during a follow, so the old touch stayed the owner | the ownership lives as long as the press: `PointerVelocity.Track` asks the port to watch an accepted press's pointer (Windows: `PointerReleased` and `PointerCanceled` at the window root, handled events too) and ends the ownership at either, unhooking the watch; any other end of the ownership (a release, `EndOwnership`, a new press) unhooks it too. The follow's own cancel handler is gone (the press watch covers it) | `WindowsPan_APressCanceledBeforeAnyPan_EndsTheOwnership_SoTheNextTouchsPressTracks` (A pressed, then its press's cancel, no pan event and no `SendPanCanceled`; B's press accepted and tracking). Mutants: the watch not installed → KILLED; its end a no-op → KILLED; never unhooked → KILLED |
+| Low: a pan canceled while its view is disabled returned before reaching the port | the disabled branch calls `PanEnded` at `Completed`/`Canceled` | `WindowsPan_CanceledWhileItsViewIsDisabled_StillEndsTheOwnership` (the branch's call removed → KILLED) |
+| Low: the recognizer's removal mid-pan skipped `PanEnded` | the removal calls it | `WindowsPan_ItsRecognizerRemovedMidPan_EndsTheOwnership` (the call removed → KILLED) |
+
+`PanEnded` at the pan's end stays as the second guard (round 2's mutant still KILLED). The headless tests drive the real
+`PointerVelocity.Track` behind the recording port, which stands in only for the window's events.
+
 ## PENDING-MANUAL
 
 A real mouse drag of a window's frame (CI drives the user's resize and move through `AppWindow`), the title bar's drag

@@ -322,6 +322,7 @@ internal static class Interaction
             EndFollow(state.PanSession);
             state.PanSession = null;
             state.PendingPan = null;
+            port.PanEnded(view); // verification round 3: the recognizer's removal ends the pan, so the ownership too
         }
 
         // Android pairs WinUI's pan with the pointer event of the same touch (PN3); Windows tracks the pointer for the pan's
@@ -731,6 +732,8 @@ internal static class Interaction
             // WI3: a disabled view's pan reaches nothing, and one open when it was disabled is retired.
             if (state.PanSession is { } disabled) Retire(state, disabled);
             state.LegacyPan = null;
+            // Verification round 3: a pan that ends while its view is disabled still ends the pointer's ownership.
+            if (e.StatusType is GestureStatus.Completed or GestureStatus.Canceled) InteractionPort.Current.PanEnded(view);
             return;
         }
         var modifiers = LiveModifiers(state, view, out var owner);

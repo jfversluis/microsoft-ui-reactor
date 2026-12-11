@@ -940,15 +940,28 @@ internal class InteractionPort
             }
             else return new Point();
             var tracker = Velocities.GetValue(view, static _ => new PointerVelocity());
-            if (down) return tracker.Press(pointer, time, at) ? tracker.Velocity : null;
-            if (released) return tracker.Release(pointer, time, at) ? tracker.Velocity : null;
-            return tracker.Add(pointer, time, at) switch
+            return tracker.Track(pointer, time, at, down, released, (id, ended) => WatchPressEnd(view, id, ended));
+        }
+
+        /// <summary>
+        /// Verification round 3: the owner's press lasts until its release or cancellation anywhere in the window (handled
+        /// events too), whether or not a pan was recognized (a touch canceled before MAUI's first delta raises no pan end).
+        /// </summary>
+        private static IDisposable? WatchPressEnd(View view, uint pointer, Action ended)
+        {
+            if (view.Handler?.PlatformView is not Microsoft.UI.Xaml.UIElement native || native.XamlRoot?.Content is not Microsoft.UI.Xaml.UIElement root)
+                return null;
+            var handler = new Microsoft.UI.Xaml.Input.PointerEventHandler((_, e) =>
             {
-                PointerSample.Moved => tracker.Velocity,
-                // A move without movement changes nothing (verification T5: one more than 100 ms into a stall read 0).
-                PointerSample.Still => tracker.MoveVelocity,
-                _ => null,
-            };
+                if (e.Pointer.PointerId == pointer) ended();
+            });
+            root.AddHandler(Microsoft.UI.Xaml.UIElement.PointerReleasedEvent, handler, true);
+            root.AddHandler(Microsoft.UI.Xaml.UIElement.PointerCanceledEvent, handler, true);
+            return new ActionDisposable(() =>
+            {
+                root.RemoveHandler(Microsoft.UI.Xaml.UIElement.PointerReleasedEvent, handler);
+                root.RemoveHandler(Microsoft.UI.Xaml.UIElement.PointerCanceledEvent, handler);
+            });
         }
 
         /// <summary>
@@ -974,16 +987,13 @@ internal class InteractionPort
                 var p = e.GetCurrentPoint(null);
                 if (tracker.Release(p.PointerId, p.Timestamp / 1000.0, new Point(p.Position.X, p.Position.Y))) Report(e);
             });
-            // The owner's cancellation (a touch the system took) ends its ownership too: no release follows it.
-            var canceled = new Microsoft.UI.Xaml.Input.PointerEventHandler((_, e) => tracker.EndOwnership(e.GetCurrentPoint(null).PointerId));
+            // The owner's cancellation is the press watch's (TrackPointer's WatchPressEnd), which lives as long as the press.
             root.AddHandler(Microsoft.UI.Xaml.UIElement.PointerMovedEvent, move, true);
             root.AddHandler(Microsoft.UI.Xaml.UIElement.PointerReleasedEvent, release, true);
-            root.AddHandler(Microsoft.UI.Xaml.UIElement.PointerCanceledEvent, canceled, true);
             return new ActionDisposable(() =>
             {
                 root.RemoveHandler(Microsoft.UI.Xaml.UIElement.PointerMovedEvent, move);
                 root.RemoveHandler(Microsoft.UI.Xaml.UIElement.PointerReleasedEvent, release);
-                root.RemoveHandler(Microsoft.UI.Xaml.UIElement.PointerCanceledEvent, canceled);
             });
         }
 
@@ -1477,12 +1487,47 @@ internal sealed class PointerVelocity
     private double _latest = double.NegativeInfinity;
     /// <summary>The owner: the pressed pointer, from its press to its release (null: none, or a press without an id).</summary>
     private uint? _pointer;
+    /// <summary>The platform's watch on the owner's press: its release or cancellation anywhere ends the ownership.</summary>
+    private IDisposable? _pressWatch;
 
     public void Clear()
     {
         _samples.Clear();
         _latest = double.NegativeInfinity;
+        Disown();
+    }
+
+    private void Disown()
+    {
         _pointer = null;
+        var watch = _pressWatch;
+        _pressWatch = null;
+        watch?.Dispose();
+    }
+
+    /// <summary>
+    /// A pointer event, as the Windows port feeds it: a press (<paramref name="down"/>), a release or a move. Returns the
+    /// velocity, or null when it isn't the owner's. An accepted press with an id is watched through
+    /// <paramref name="watchPressEnd"/> (the id, the callback to run at its release or cancellation) until the ownership ends,
+    /// so a press whose pan never started, or ended without a release, still lets the next press take it (verification
+    /// round 3).
+    /// </summary>
+    public Point? Track(uint? pointer, double timeMs, Point at, bool down, bool released, Func<uint, Action, IDisposable?>? watchPressEnd)
+    {
+        if (down)
+        {
+            if (!Press(pointer, timeMs, at)) return null;
+            if (pointer is { } id && watchPressEnd is not null) _pressWatch = watchPressEnd(id, () => EndOwnership(id));
+            return Velocity;
+        }
+        if (released) return Release(pointer, timeMs, at) ? Velocity : null;
+        return Add(pointer, timeMs, at) switch
+        {
+            PointerSample.Moved => Velocity,
+            // A move without movement changes nothing (verification T5: one more than 100 ms into a stall read 0).
+            PointerSample.Still => MoveVelocity,
+            _ => null,
+        };
     }
 
     private bool Foreign(uint? pointer) => _pointer is { } owner && pointer is { } id && id != owner;
@@ -1509,7 +1554,7 @@ internal sealed class PointerVelocity
     {
         if (Foreign(pointer)) return false;
         Add(timeMs, at);
-        _pointer = null;
+        Disown();
         return true;
     }
 
@@ -1519,7 +1564,7 @@ internal sealed class PointerVelocity
     /// </summary>
     public void EndOwnership(uint? pointer = null)
     {
-        if (pointer is null || !Foreign(pointer)) _pointer = null;
+        if (pointer is null || !Foreign(pointer)) Disown();
     }
 
     /// <summary>Adds a sample; returns whether it moved (a new position, or a later position at the newest one's time).</summary>
