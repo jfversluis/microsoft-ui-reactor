@@ -91,8 +91,10 @@ median can split the arms across modes. Re-baselined as a measurement note in sp
 iterations, the 1.10 bound stands. **The behaviors leg at the final code** (clean build, `ce9cc16a`, Android): mount
 0.979×, update-all 0.877×, 0 verification failures; the earlier rerun's behaviors legs were void (a stale mutant binary).
 
-| Apple CI at `ce9cc16a` (`48671988065`) | Build and test green (35 min within the new 90-minute limit; 0 warnings; 2499 and 92); Mac Catalyst 362 / 60 / 0 + interop 10 / 1 / 0; iOS 351 / 70 / 1, the accepted `RefsInItemComponents` premise flake (#33) |
-| Windows gate at `ce9cc16a` (`48671987687`) | 343 / 79 / 0; interop leg 2 passed, 4 skipped (inventoried) |
+**CI at `ce9cc16a`** (#30's `04da98a1` merged, the build job's limit raised to 90 minutes):
+- Apple CI `48671988065`: Build and test green (35 minutes; 0 warnings; 2499 and 92); Mac Catalyst 362 / 60 / 0 + interop
+  10 / 1 / 0; iOS 351 / 70 / 1, the accepted `RefsInItemComponents` premise flake (#33 fixes it).
+- Windows gate `48671987687`: 343 / 79 / 0; interop leg 2 passed, 4 skipped (inventoried).
 
 ## PR #31's review: finding → fix → test
 
