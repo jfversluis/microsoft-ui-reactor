@@ -21,6 +21,7 @@ public static partial class Fixtures
         new("Characterize_Win_W66_HiddenPlacement", WinHiddenPlacement, 300, OnDemand: true),
         new("Characterize_Win_W67_IndependentPrediction", WinIndependentPrediction, 420, OnDemand: true),
         new("Characterize_Win_W68_Isolation", WinIsolation, 300, OnDemand: true),
+        new("Characterize_Win_W69_PublicationAndUia", WinPublicationAndUia, 420, OnDemand: true),
     ];
 
 #if !WINDOWS
@@ -29,6 +30,7 @@ public static partial class Fixtures
     private static Task WinHiddenPlacement(FixtureContext c) => WinOnly();
     private static Task WinIndependentPrediction(FixtureContext c) => WinOnly();
     private static Task WinIsolation(FixtureContext c) => WinOnly();
+    private static Task WinPublicationAndUia(FixtureContext c) => WinOnly();
 #else
     // ── W64: placement for any declared position, looping or not ───────────────────
 
@@ -938,6 +940,109 @@ public static partial class Fixtures
             await Measure($"W68.{sub}r", "restored (ClearValue)");
         }
         Check(Uia().Contains("item peers", StringComparison.Ordinal), "the UIA walk ran (positive control)");
+    }
+    // ── W69: the publication's barrier before the next frame, MAUI's collection answers left alone; UIA isolation ────
+
+    private static async Task WinPublicationAndUia(FixtureContext c)
+    {
+        var cases = new (string Name, int At, string[] Items, int Declared)[]
+        {
+            ("remove the current", 2, ["p0", "p1", "p3", "p4"], 2),
+            ("remove an earlier", 3, ["p1", "p2", "p3", "p4"], 2),
+            ("insert before", 2, ["new", "p0", "p1", "p2", "p3", "p4"], 3),
+            ("shrink below", 4, ["p0", "p1", "p2"], 2),
+            ("move the current", 2, ["p2", "p0", "p1", "p3", "p4"], 0),
+            ("append", 2, ["p0", "p1", "p2", "p3", "p4", "new"], 2),
+            ("replace all", 3, ["y0", "y1", "y2"], 1),
+        };
+        var summary = new List<string>();
+        foreach (var round in new[] { 1, 2 })
+        {
+            foreach (var (name, at, next, declared) in cases)
+            {
+                var items = new ObservableCollection<string>(WPages);
+                var (view, t) = await WinShowPredicted(c, items, at);
+                view.ItemsUpdatingScrollMode = ItemsUpdatingScrollMode.KeepScrollOffset;
+                var expected = next[declared];
+                var sv = t.Scroller!;
+                var log = new List<string>();
+                var renderedBefore = new List<string>();
+                var frameSeen = false;
+                EventHandler<object> rendering = (_, _) => { if (!frameSeen) { frameSeen = true; renderedBefore.Add($"first frame after the change: {t.Sample()}"); } };
+                t.Write(() => WinSyncLikeReactor(items, next));
+                Microsoft.UI.Xaml.Media.CompositionTarget.Rendering += rendering;
+                // The barrier: MAUI's deferred work drained (Low priority), the layout forced, then the declared item projected and
+                // the layout forced again, up to three times, all before the next frame if the dispatcher allows.
+                var queued = new TaskCompletionSource();
+                t.List.DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+                {
+                    log.Add($"drained at {t.Ms}ms, a frame rendered since the change: {frameSeen}");
+                    for (var i = 0; i < 3; i++)
+                    {
+                        t.List.UpdateLayout();
+                        if (t.Shown() is { } shown && shown.Item == declared && Math.Abs(shown.Delta) < 1) { log.Add($"at {i}: index right ({shown.Text})"); break; }
+                        var target = t.Shown() is { } s2 ? sv.HorizontalOffset + (declared - s2.Item) * s2.Pitch + s2.Delta : declared * sv.ViewportWidth;
+                        t.Write(() => sv.ChangeView(target, null, null, true));
+                        log.Add($"at {i}: jump to {target:0.#}");
+                    }
+                    t.List.UpdateLayout();
+                    log.Add($"after: {t.Sample()}, a frame rendered by now: {frameSeen}");
+                    queued.TrySetResult();
+                });
+                await queued.Task;
+                var frames = await t.Frames(900);
+                Microsoft.UI.Xaml.Media.CompositionTarget.Rendering -= rendering;
+                var end = t.Shown();
+                var ok = end is { } e && e.Text == expected && Math.Abs(e.Delta) < 1;
+                var seen = frames.Split(' ').Select(f => f.Split(':')[0]).Distinct().ToList();
+                var flashedFirst = expected != next[0] && seen.Contains(next[0]);
+                var other = seen.Where(x => x != expected && x != "-" && x != "?").ToList();
+                summary.Add($"r{round} {name}: {(ok ? "right" : $"WRONG ({end?.Text}@{end?.Delta:0.#})")}{(flashedFirst ? ", showed the first item" : "")}{(other.Count > 0 ? $", other items sampled [{string.Join(",", other)}]" : "")}");
+                WNote("W69.1", $"r{round} {name} (declared {expected}): {(ok ? "right" : "WRONG")}; {string.Join("; ", renderedBefore)}; barrier [{string.Join("; ", log)}]; frames [{frames}]; events [{t.Drain()}]; {t.State()}");
+            }
+        }
+        WNote("W69.1.summary", string.Join(" | ", summary));
+
+        // UIA: which isolation removes the carousel's items from the control view while it is hidden, and what restores it.
+        c.Unmount();
+        var carousel = WinCarouselOf(new(WPages), 1, false, 40, 0);
+        var tr = new WinCarTrace(carousel);
+        c.ShowNative(new VerticalStackLayout { Children = { new Button { Text = "before" }, carousel } });
+        await c.WaitFor(() => carousel.Handler?.PlatformView is W.FrameworkElement { IsLoaded: true }, "the carousel to load", 10000);
+        tr.Attach();
+        await tr.Frames(800, untilRest: true);
+        var list = tr.List;
+        var scroller = tr.Scroller!;
+        string Items()
+        {
+            var peer = Microsoft.UI.Xaml.Automation.Peers.FrameworkElementAutomationPeer.CreatePeerForElement(list);
+            var children = peer?.GetChildren() ?? [];
+            var containers = WinUITree.Walk(list).OfType<WC.ListViewItem>().ToList();
+            var containerPeers = containers.Select(x => Microsoft.UI.Xaml.Automation.Peers.FrameworkElementAutomationPeer.CreatePeerForElement(x)).ToList();
+            return $"list control {peer?.IsControlElement()}; item peers {children.Count}: control [{string.Join(",", children.Select(p => p.IsControlElement() ? "y" : "n"))}] enabled [{string.Join(",", children.Select(p => p.IsEnabled() ? "y" : "n"))}] keyboard-focusable [{string.Join(",", children.Select(p => p.IsKeyboardFocusable() ? "y" : "n"))}]; container peers control [{string.Join(",", containerPeers.Select(p => p?.IsControlElement() == true ? "y" : "n"))}]";
+        }
+        var priorList = list.ReadLocalValue(W.Automation.AutomationProperties.AccessibilityViewProperty);
+        var priorScroller = scroller.ReadLocalValue(W.Automation.AutomationProperties.AccessibilityViewProperty);
+        WNote("W69.2", $"visible: {Items()}; prior local values: list {Describe(priorList)}, scroll viewer {Describe(priorScroller)} (effective {W.Automation.AutomationProperties.GetAccessibilityView(scroller)})");
+        W.Automation.AutomationProperties.SetAccessibilityView(list, W.Automation.Peers.AccessibilityView.Raw);
+        WNote("W69.2", $"list Raw: {Items()}");
+        var containersRaw = WinUITree.Walk(list).OfType<WC.ListViewItem>().ToList();
+        foreach (var x in containersRaw) W.Automation.AutomationProperties.SetAccessibilityView(x, W.Automation.Peers.AccessibilityView.Raw);
+        WNote("W69.2", $"list and each realized container Raw: {Items()}");
+        scroller.IsEnabled = false;
+        WNote("W69.2", $"plus the scroll viewer disabled: {Items()}");
+        scroller.ClearValue(WC.Control.IsEnabledProperty);
+        foreach (var x in containersRaw) x.ClearValue(W.Automation.AutomationProperties.AccessibilityViewProperty);
+        Restore(list, priorList);
+        WNote("W69.2", $"restored from the recorded priors: {Items()}; scroll viewer view {W.Automation.AutomationProperties.GetAccessibilityView(scroller)}");
+        Check(true, "ran");
+
+        static string Describe(object v) => v == W.DependencyProperty.UnsetValue ? "unset" : v?.ToString() ?? "null";
+        static void Restore(W.DependencyObject o, object prior)
+        {
+            if (prior == W.DependencyProperty.UnsetValue) o.ClearValue(W.Automation.AutomationProperties.AccessibilityViewProperty);
+            else o.SetValue(W.Automation.AutomationProperties.AccessibilityViewProperty, prior);
+        }
     }
 #endif
 }
