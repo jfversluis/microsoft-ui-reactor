@@ -242,6 +242,7 @@ internal sealed class WinUICarouselPort : ICarouselPort, IDisposable
     private bool _ownJump;
     private int _ownRaw = -1;
     private double? _appTarget;
+    private (int Index, bool Animate)? _deferredApp;
     private bool _disposed;
 
     // ── The initial placement (WCP6) ──
@@ -491,7 +492,16 @@ internal sealed class WinUICarouselPort : ICarouselPort, IDisposable
     /// </summary>
     internal bool AppScroll(int index, bool animate)
     {
-        if (_disposed || _sv is not { } sv || Sample() is not { } shown || Measure() is not { } m || index < 0 || index >= Count) return false;
+        if (_disposed || _sv is not { } sv) return false;
+        if (_view.Publishing && _ready)
+        {
+            // An app's request made inside Reactor's publication (its items-source subscriber, before MAUI's handler of the
+            // change): MAUI's handling would cut its scroll short (run 48798156162). It runs at the barrier's completion.
+            Log($"the app's scroll to {index} waits for the publication's barrier");
+            _deferredApp = (index, animate);
+            return true;
+        }
+        if (Sample() is not { } shown || Measure() is not { } m || index < 0 || index >= Count) return false;
         var target = CarouselPaging.Target(sv.HorizontalOffset, shown.Shown, shown.Offset, index, Count, _view.Loop, Pitch(sv));
         var raw = m.Raw + (int)Math.Round((target - sv.HorizontalOffset - shown.Offset) / Pitch(sv));
         _projection = null;
@@ -527,6 +537,11 @@ internal sealed class WinUICarouselPort : ICarouselPort, IDisposable
             if (fromTimer) global::System.Diagnostics.Debug.WriteLine("Reactor carousel: the items barrier completed from its 500 ms bound");
             _list.UpdateLayout();
             Log($"barrier completes{(fromTimer ? " (from its bound)" : "")}: sample {Sample()}, offset {_sv?.HorizontalOffset:0.#}");
+            if (_deferredApp is { } app)
+            {
+                _deferredApp = null;
+                AppScroll(app.Index, app.Animate);
+            }
             completion();
             // A jump issued by the completion applies before the next frame: laid out, and asked again (at most twice more)
             // while the panel's estimated extent held it short of its target (W69's barrier did the same).

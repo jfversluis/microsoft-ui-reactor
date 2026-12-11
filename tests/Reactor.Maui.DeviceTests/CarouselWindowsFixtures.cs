@@ -782,9 +782,10 @@ public static partial class Fixtures
     {
         // Positive control: MAUI's own carousel moves to the next item on Right from a focused container (W60.17, from item 2).
         var controls = new List<string>();
-        foreach (var from in new[] { 0, 2 })
+        foreach (var (from, keep) in new[] { (0, false), (0, true) })
         {
             var plain = new MauiCarouselView { ItemsSource = Pages, HeightRequest = 200, WidthRequest = 300, Position = from, ItemTemplate = new DataTemplate(() => { var l = new Microsoft.Maui.Controls.Label(); l.SetBinding(Microsoft.Maui.Controls.Label.TextProperty, "."); return l; }) };
+            if (keep) plain.ItemsUpdatingScrollMode = ItemsUpdatingScrollMode.KeepScrollOffset;
             c.ShowNative(new VerticalStackLayout { Children = { plain } });
             await c.WaitFor(() => plain.Handler?.PlatformView is W.FrameworkElement { IsLoaded: true }, "the plain carousel to load", 10000);
             await c.Settle(800);
@@ -796,15 +797,15 @@ public static partial class Fixtures
             await c.Drain();
             await WinInput.Key(0x27);
             await c.Settle(1200);
-            controls.Add($"from {from}: offset {before:0} -> {plainSv.HorizontalOffset:0}, focus on index {plainList.IndexFromContainer(WinFocused(plainList) as W.DependencyObject ?? plainList)}");
+            controls.Add($"from {from}{(keep ? " with KeepScrollOffset" : "")}: offset {before:0} -> {plainSv.HorizontalOffset:0}, focus on index {plainList.IndexFromContainer(WinFocused(plainList) as W.DependencyObject ?? plainList)}");
             c.Unmount();
         }
         Note($"MAUI's own carousel, Right: {string.Join("; ", controls)}");
 
         foreach (var accept in new[] { true, false })
         {
-            var (view, state) = await ShowCarouselApp(c, registry, accept, position: 2);
-            var start = view.Controller.Port?.Sample()?.Shown ?? 2;
+            var (view, state) = await ShowCarouselApp(c, registry, accept);
+            var start = view.Controller.Port?.Sample()?.Shown ?? 0;
             var list = (WC.ListViewBase)view.Handler!.PlatformView!;
             var keys = new List<string>();
             list.AddHandler(W.UIElement.KeyDownEvent, new Microsoft.UI.Xaml.Input.KeyEventHandler((_, e) => keys.Add($"{e.Key}{(e.Handled ? " handled" : "")} on {e.OriginalSource?.GetType().Name}")), true);
@@ -826,8 +827,8 @@ public static partial class Fixtures
             await c.Settle(300);
             await CarouselSettled(c, view);
             Note($"{(accept ? "accepted" : "refused")} Right from {start}: reports [{string.Join(",", state.Reports)}], shown {ShownKey(view)}, aligned {ShownAligned(view)}");
-            Equal("3", string.Join(",", state.Reports), "Right: reported once");
-            Equal(accept ? "p3" : "p2", ShownKey(view), accept ? "Right: kept" : "Right: refused, back");
+            Equal("1", string.Join(",", state.Reports), "Right: reported once");
+            Equal(accept ? "p1" : "p0", ShownKey(view), accept ? "Right: kept" : "Right: refused, back");
             Check(ShownAligned(view), "aligned");
             c.Unmount();
         }

@@ -616,6 +616,9 @@ internal sealed class ReactorCarouselView : MauiCarouselView
     /// <summary>The item whose <c>CurrentItem</c> mapping is running (Windows: its scroll request is for that item).</summary>
     internal object? MappingCurrentItem { get; set; }
 
+    /// <summary>Reactor is publishing items to MAUI (an app's request made now waits for MAUI's handling of the change).</summary>
+    internal bool Publishing { get; set; }
+
     public ReactorCarouselView()
     {
 #if WINDOWS
@@ -761,7 +764,15 @@ internal sealed class CarouselViewHandler : ViewHandler<CarouselViewElement, Rea
                     ItemSpacing = element.ItemSpacing,
                 };
             }
-            view.Host.Sync(element.Items, element.ItemKey);
+            view.Publishing = true;
+            try
+            {
+                view.Host.Sync(element.Items, element.ItemKey);
+            }
+            finally
+            {
+                view.Publishing = false;
+            }
             // Spec 908 WCP8: where MAUI ignores a new Loop or spacing after creation (Windows), the port applies them.
             if (previous is not null && (previous.Loop != element.Loop || previous.ItemSpacing != element.ItemSpacing))
                 CarouselPorts.AfterPublish(view, element.Loop, element.ItemSpacing);
