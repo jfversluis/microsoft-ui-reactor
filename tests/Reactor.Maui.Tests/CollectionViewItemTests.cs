@@ -685,18 +685,43 @@ public class NativeSelectionVerificationTests
 /// <summary>Spec 905 §4.12: a released list's item content leaves its platform cells while every cell's peer lives.</summary>
 public class ReleasedCellContentTests
 {
+    private sealed class CleanupProbe : Component<(string Name, List<string> Log)>
+    {
+        public override Element Render()
+        {
+            UseEffect(() => () => Props.Log.Add(Props.Name));
+            return Label(Props.Name);
+        }
+    }
+
+    private static Element Probe(string name, List<string> log) => Component<CleanupProbe, (string, List<string>)>((name, log));
+
+    private static (TestHost Host, CollectionView View) Mount(string registry, List<string> log)
+    {
+        var list = CollectionView(new[] { "a", "b", "c" }, k => k, k => Probe(k, log)) with
+        {
+            Header = Probe("header", log),
+            Footer = Probe("footer", log),
+            EmptyView = Probe("empty", log),
+        };
+        var host = new TestHost(registry == "direct" ? DirectHandlers.CreateRegistry() : MauiHandlers.CreateRegistry()).Render(list);
+        return (host, host.View<CollectionView>());
+    }
+
     [Theory]
     [InlineData("controls")]
     [InlineData("direct")]
-    public void AListsUnmount_ReleasesEveryRealizedCellAndSlot_BeforeItsTreeUnmounts(string registry)
+    public void AListsUnmount_ReleasesEveryCellAndSlot_BeforeTheirTreesUnmount_AndTheEmptyViewOnlyFromItsWrapper(string registry)
     {
-        var list = CollectionView(new[] { "a", "b", "c" }, k => k, k => Label(k)) with { Header = Label("header"), Footer = Label("footer") };
-        var host = new TestHost(registry == "direct" ? DirectHandlers.CreateRegistry() : MauiHandlers.CreateRegistry()).Render(list);
-        var view = host.View<CollectionView>();
+        var log = new List<string>();
+        var (host, view) = Mount(registry, log);
         var cells = Enumerable.Range(0, 3).Select(i => Cells.Realize(view, i)).ToArray();
+        host.Scheduler.Drain();
         var (header, footer) = (view.Header, view.Footer);
-        var released = new List<(View View, bool Mounted)>();
-        CellContent.ReleasedForTests = v => released.Add((v, v is not ContentView cell || cell.Content is not null));
+        var empty = view.EmptyView as View;
+        string NameOf(View v) => v == header ? "header" : v == footer ? "footer" : v == empty ? "empty" : ((ItemBox)v.BindingContext).Key;
+        var released = new List<(View View, bool InCell, bool OwnTreeMounted)>();
+        CellContent.ReleasedForTests = (v, inCell) => released.Add((v, inCell, !log.Contains(NameOf(v))));
         try
         {
             host.Root.Unmount();
@@ -706,9 +731,35 @@ public class ReleasedCellContentTests
             CellContent.ReleasedForTests = null;
         }
         Assert.Equal(cells.ToHashSet<View>(), released.Take(3).Select(r => r.View).ToHashSet());
-        Assert.Equal([header!, footer!], released.Skip(3).Select(r => r.View).ToArray());
-        Assert.All(released, r => Assert.True(r.Mounted, "a cell's content leaves while its tree is still mounted"));
-        Assert.All(cells, c => Assert.Null(c.Content));
+        Assert.Equal([header!, footer!, empty!], released.Skip(3).Select(r => r.View).ToArray());
+        // The empty view is in a wrapper in the collection view itself, not in a cell: taking out "the view in its
+        // cell" would walk into a cell of an outer list. Every other view is released as in a cell.
+        Assert.Equal([true, true, true, true, true, false], released.Select(r => r.InCell).ToArray());
+        // Each leaves while its own tree is still mounted: its cleanup hadn't run yet.
+        Assert.All(released, r => Assert.True(r.OwnTreeMounted, "a view leaves its cell before its tree unmounts"));
+        Assert.Equal(["a", "b", "c", "empty", "footer", "header"], log.Order().ToArray());
+    }
+
+    [Theory]
+    [InlineData("controls")]
+    [InlineData("direct")]
+    public void ACellBoundAfterTheUnmount_IsReleased_AndMountsNothing(string registry)
+    {
+        var log = new List<string>();
+        var (host, view) = Mount(registry, log);
+        host.Root.Unmount();
+        var released = new List<View>();
+        CellContent.ReleasedForTests = (v, _) => released.Add(v);
+        try
+        {
+            var late = Cells.Realize(view, 1);
+            Assert.Equal([late], released);
+            Assert.Null(late.Content);
+        }
+        finally
+        {
+            CellContent.ReleasedForTests = null;
+        }
     }
 }
 

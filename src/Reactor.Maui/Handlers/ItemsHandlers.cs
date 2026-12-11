@@ -254,23 +254,24 @@ internal sealed class ItemsHost
         {
             CellContent.Release(cell);
             cell.Unmount();
+#if IOS || MACCATALYST
+            cell.Shell = null;
+#endif
         }
         _cells.Clear();
-#if IOS || MACCATALYST
-        _shells.Clear();
-#endif
     }
 
 #if IOS || MACCATALYST
-    // Each realized cell's native cell, held while the list is mounted (see CellContent): a cell the platform let go
-    // of (discarded while scrolling or after a layout change) can't lose its managed peer while its content is ours.
-    private readonly Dictionary<ReactorCell, Foundation.NSObject> _shells = [];
-
+    /// <summary>
+    /// Holds a realized cell's native cell (its managed peer) while the list is mounted (see <see cref="CellContent"/>):
+    /// the platform can let go of a cell whose content is still Reactor's, which must not lose its peer meanwhile. The
+    /// list already keeps every cell it registered (and its tree) until its unmount; the hold adds the cell around it.
+    /// </summary>
     internal void Hold(ReactorCell cell)
     {
-        if (Stopped || cell.Handler?.PlatformView is not UIKit.UIView native) return;
+        if (Stopped || cell.Shell is not null || cell.Handler?.PlatformView is not UIKit.UIView native) return;
         var (shell, _) = NativeCell.Find(native.Handle);
-        if (shell != IntPtr.Zero && ObjCRuntime.Runtime.TryGetNSObject(shell) is { } peer) _shells[cell] = peer;
+        if (shell != IntPtr.Zero) cell.Shell = ObjCRuntime.Runtime.TryGetNSObject(shell);
     }
 #endif
 }
@@ -282,23 +283,38 @@ internal sealed class ItemsHost
 /// supplementary views) have no handle constructor, so they can't be marshaled again. A layout pass over content still
 /// under such a cell then throws from MAUI's safe-area walk (<c>UIView.Superview</c>), and on Mac Catalyst the
 /// exception lands in AppKit's commit observer, which spins. While the list is mounted, it holds each realized cell's
-/// peer (<see cref="ItemsHost.Hold"/>); at its unmount the content is taken out of its cell, so the content's walk ends
-/// at itself once the list lets go.
+/// peer (<c>ItemsHost.Hold</c>); at its unmount the content is taken out of its cell first, so its walk ends at
+/// itself.
 /// </summary>
 internal static class CellContent
 {
     /// <summary>Sees each view released, before the platform detach; for tests.</summary>
-    [ThreadStatic] internal static Action<View>? ReleasedForTests;
+    [ThreadStatic] internal static Action<View, bool>? ReleasedForTests;
 
-    public static void Release(View? view)
+    /// <param name="view">A cell (its content) or a slot's view; nothing when <see langword="null"/>.</param>
+    /// <param name="inCell">
+    /// False for a view MAUI puts in the collection view itself (the empty view, in a wrapper MAUI disposes at its
+    /// teardown while the wrapper may still be in the hierarchy): only ours leaves that wrapper. A walk to "its cell"
+    /// would find an outer list's.
+    /// </param>
+    public static void Release(View? view, bool inCell = true)
     {
         if (view is null) return;
-        ReleasedForTests?.Invoke(view);
+        ReleasedForTests?.Invoke(view, inCell);
 #if IOS || MACCATALYST
-        // By handle: a cell let go of before the unmount may have lost its managed peer, and marshaling it would throw.
+        if (!inCell)
+        {
+            if (view.Handler?.PlatformView is UIKit.UIView own) NativeCell.RemoveFromSuperview(own.Handle);
+            return;
+        }
+        // By handle: a cell nothing held may have lost its managed peer, and marshaling it would throw.
         if (view.Handler?.PlatformView is not UIKit.UIView native) return;
         var (_, content) = NativeCell.Find(native.Handle);
-        if (content != IntPtr.Zero) NativeCell.RemoveFromSuperview(content);
+        if (content == IntPtr.Zero) return;
+        // Ours leaves MAUI's wrapper too (a header's GeneralWrapperView): a wrapper whose peer goes first would
+        // otherwise be the dead ancestor of our content.
+        if (content != native.Handle) NativeCell.RemoveFromSuperview(native.Handle);
+        NativeCell.RemoveFromSuperview(content);
 #endif
     }
 }
@@ -316,16 +332,32 @@ internal static class NativeCell
     private static readonly IntPtr s_superview = ObjCRuntime.Selector.GetHandle("superview");
     private static readonly IntPtr s_removeFromSuperview = ObjCRuntime.Selector.GetHandle("removeFromSuperview");
     private static readonly IntPtr s_isKindOfClass = ObjCRuntime.Selector.GetHandle("isKindOfClass:");
+    private static readonly IntPtr s_retainCount = ObjCRuntime.Selector.GetHandle("retainCount");
     private static readonly IntPtr s_cellClass = ObjCRuntime.Class.GetHandle(typeof(UIKit.UICollectionViewCell));
+    private static readonly IntPtr s_listClass = ObjCRuntime.Class.GetHandle(typeof(UIKit.UICollectionView));
 
-    /// <summary>The nearest collection-view cell above <paramref name="view"/>, and the view in that cell's content view.</summary>
+    // A list's own content is at most this far below its cell: an item's root in the cell's content view, a header's
+    // or footer's root in MAUI's wrapper there.
+    private const int MaxDepth = 4;
+
+    /// <summary>
+    /// The cell of <paramref name="view"/>'s own list, and the view in that cell's content view. The walk never leaves
+    /// the list: a collection view before any cell (an empty view, a nested list's content) or a cell further up than
+    /// <see cref="MaxDepth"/> is another list's, and the result is none.
+    /// </summary>
     public static (IntPtr Cell, IntPtr Content) Find(IntPtr view)
     {
-        IntPtr content = IntPtr.Zero, below = view;
-        for (var up = Send(view, s_superview); up != IntPtr.Zero; content = below, below = up, up = Send(up, s_superview))
+        IntPtr content = IntPtr.Zero, below = view, up = Send(view, s_superview);
+        for (var depth = 1; up != IntPtr.Zero && depth <= MaxDepth; depth++, content = below, below = up, up = Send(up, s_superview))
+        {
             if (Send(up, s_isKindOfClass, s_cellClass) != 0) return (up, content);
+            if (Send(up, s_isKindOfClass, s_listClass) != 0) break;
+        }
         return (IntPtr.Zero, IntPtr.Zero);
     }
+
+    /// <summary>The native object's retain count: 1 when its managed peer's reference is the only one.</summary>
+    public static nint RetainCount(IntPtr handle) => Send(handle, s_retainCount);
 
     public static void RemoveFromSuperview(IntPtr view) => Send(view, s_removeFromSuperview);
 }
@@ -340,6 +372,11 @@ internal sealed class ReactorCell : ContentView
 
     /// <summary>The cell's child root, once it rendered; for tests.</summary>
     internal ReactorRoot? RootForTests => _root;
+
+#if IOS || MACCATALYST
+    /// <summary>The platform cell this cell's content is in, held while the list is mounted (<see cref="ItemsHost.Hold"/>).</summary>
+    internal Foundation.NSObject? Shell { get; set; }
+#endif
 
     public ReactorCell(ItemsHost host, CellRole role = CellRole.Item)
     {
@@ -370,7 +407,16 @@ internal sealed class ReactorCell : ContentView
     /// <param name="rebind">The cell shows another item on the same tree: an ownership reset (spec 905 §3.4.6).</param>
     public void Render(bool rebind = false)
     {
-        if (_host.Stopped) return;
+        if (_host.Stopped)
+        {
+            // Bound after the list's unmount: nothing holds its cell, so its content leaves the cell now.
+            CellContent.Release(this);
+            return;
+        }
+#if IOS || MACCATALYST
+        // Before the template runs, so a cell whose template throws or whose item retires is held too.
+        _host.Hold(this);
+#endif
         Element? element;
         string key;
         try
@@ -414,9 +460,6 @@ internal sealed class ReactorCell : ContentView
         if (rebind) _root.RenderRebind(element);
         else _root.Render(element);
         if (Handler is not null) FlowRepair.AfterCellBind(this);
-#if IOS || MACCATALYST
-        _host.Hold(this);
-#endif
     }
 
     protected override void OnHandlerChanged()
@@ -434,7 +477,7 @@ internal sealed class ReactorCell : ContentView
 }
 
 /// <summary>A child tree rendered into a CollectionView slot (header, footer or empty view).</summary>
-internal sealed class SlotRoot(ItemsHost host, Action<View?> assign)
+internal sealed class SlotRoot(ItemsHost host, Action<View?> assign, bool inCell = true)
 {
     private ReactorRoot? _root;
     private View? _view;
@@ -454,10 +497,13 @@ internal sealed class SlotRoot(ItemsHost host, Action<View?> assign)
         _root.Render(element);
     }
 
-    /// <summary>The list's unmount: a header or footer sits in a platform cell too (see <see cref="CellContent"/>).</summary>
+    /// <summary>
+    /// The list's unmount: a header or footer sits in a platform cell too (see <see cref="CellContent"/>); the empty
+    /// view sits in a wrapper in the collection view itself, not in a cell (<c>inCell</c> false).
+    /// </summary>
     public void Unmount()
     {
-        CellContent.Release(_view);
+        CellContent.Release(_view, inCell);
         _root?.Unmount();
         _root = null;
     }
@@ -541,7 +587,7 @@ internal sealed class CollectionViewHandler : ViewHandler<CollectionViewElement,
         view.Host = host;
         view.HeaderSlot = new SlotRoot(host, header => view.Header = header);
         view.FooterSlot = new SlotRoot(host, footer => view.Footer = footer);
-        view.EmptySlot = new SlotRoot(host, empty => view.EmptyView = empty);
+        view.EmptySlot = new SlotRoot(host, empty => view.EmptyView = empty, inCell: false);
         view.IsGrouped = element.Groups is not null;
         view.ItemsSource = element.Groups is null ? host.Items : host.Groups;
         view.ItemTemplate = host.CreateDataTemplate();
