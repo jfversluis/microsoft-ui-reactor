@@ -221,6 +221,7 @@ The plain-MAUI characterization: locally, 5 of 33 cells' peers were collected wh
   - Mac Catalyst, CI: PR run 48721231579 and run 48721261141's second copy, 361/60/0 each.
   - iPhone, local: 351/70/0. iOS, CI (PR run 48721231579): 351/70/0.
   - The nested-list fixture, local: 3 runs on the iPhone and 3 on the iPad, 2/2 each.
+  - **One different hang, once.** Run 48721261141's first copy (job 149768177257, the same code plus the dispatch inputs) hung in `Inclusion_Readback [direct]` with no marshaled exception. The main thread was in Core Animation's commit, waiting on the window server for a fence (`_NSCGSTransactionGetEntanglingHandle` → `+[CAFenceHandle newFenceFromDefaultServer]` → `mach_msg`, in 1,585 of 1,585 samples). The runner was slow throughout: `Inclusion_Readback [controls]` took 99 s, and the suite reached fixture 392 only at the 70-minute limit. The supervisor caught it, sampled it and restarted at the next fixture, and the suite limit then ended the run. This is the hosted runner's window server, not the list-cell mechanism, and it hasn't been seen in any other run. It is recorded as a single occurrence.
 
 The test app still sets nothing on `ObjCRuntime.Runtime.MarshalManagedException` beyond logging, so if this mechanism appears elsewhere, the supervisor reports it in minutes with the exception.
 
