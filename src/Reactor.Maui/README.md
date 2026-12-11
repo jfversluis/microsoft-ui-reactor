@@ -114,7 +114,9 @@ var registry = MauiHandlers.CreateRegistry().Register(rating);
 `RegisterForDerivedTypes` covers a family of element records with a non-generic base, such as the
 closed types of a generic `Chip<T> : ChipBase`. A registration for exactly one type wins over it.
 Unlike WinUI's process-wide `ControlRegistry`, where the first registration wins, a MAUI registry
-belongs to the roots you pass it to.
+belongs to the roots you pass it to. Beneath every registry is one process-wide layer,
+`ElementHandlerRegistry.RegisterShared` (and `RegisterSharedForDerivedTypes`), which generated wrappers register
+themselves in: a registry's own registration for a type wins over it.
 
 The direct renderer switches an element to its Controls version when it uses a setting that only
 Controls supports (`.Style()`, `.StyleClass()`, gestures, shadows, clipping, `MaxLines`…), so you
@@ -855,28 +857,41 @@ MapViewElement.Map(pins: [
   in Reactor's own Controls-only containers. A slot you leave empty keeps the control's own content.
 - **Collections.** `[WrapCollection("Series")]` makes an existing collection of the control (a chart's `Series`, a map's
   `Pins`) a list of child elements. The collection is never replaced: a render inserts, removes and moves items in it
-  (keyed children by key, the rest by position). Its items are usually non-visual: `[GenerateReactorObject(typeof(T))]`
-  wraps a `BindableObject` that isn't a view (a series, a pin) as an `ObjectElement`, which can only be a child of such a
-  collection.
+  (keyed children by key, the rest by position), and only the items Reactor put there: items the control or the app
+  added stay where they are. `Move = false` reorders by `RemoveAt` and `Insert` instead of `ObservableCollection.Move`,
+  for a collection whose owner mishandles a move (MAUI's `Map.Pins` loses a moved pin's `Parent`). When the control is
+  removed, its items leave the collection once MAUI has disconnected it. Its items are usually non-visual:
+  `[GenerateReactorObject(typeof(T))]` wraps a `BindableObject` that isn't a view (a series, a pin) as an
+  `ObjectElement`, which can only be a child of such a collection; `.Ref(pinRef)` gives you the object, as a view's ref
+  does.
 - **Controlled values.** Third-party controls don't follow WinUI's `{P}`/`{P}Changed` naming, so a value the user changes
   is annotated: `[WrapControlled("SelectedIndex", ChangedEvent = "SelectionChanged", Arg = "NewIndex")]`. Reactor's own
   writes are never reported, whether the control raises the event inside the write (Android) or after it (iOS); the
-  user's changes are, each time (choosing a value Reactor wrote before included). A `null` value leaves the selection to
-  the control.
+  user's changes are, each time (choosing a value Reactor wrote before included), even when several of Reactor's writes
+  are still waiting for their late events. A `null` value leaves the selection to the control.
 - **Writes that need a parent.** `[WrapAfterParent("ItemsSource")]` holds a member's first write until the control has a
   parent (Syncfusion's segmented control throws on Android otherwise), and `After` orders the deferred writes.
 - **Templates** (`DataTemplate` members) are left out unless `[WrapTemplate("ItemTemplate")]` asks for them; the element
-  then takes a render function of the item. Pass a cached (static) function: a new one replaces the template.
+  then takes a render function of the item. Each templated view is a child tree of the element: contexts and services
+  above it apply, an exception reaches the error boundary above it, and the trees unmount with it; a view the control
+  binds to another item renders it on the same tree. Pass a cached (static) function: a new one replaces the template.
 - An attribute on the record names things in the record's scope, where the factory is named after the control and each
   surfaced property is a member: in `nameof(...)`, name the control through an alias (`using SegmentedType = …;`) or a
   fully qualified name, and pick an alias no surfaced property shares (`Map` has a `MapType` property, hence
   `MapControl`).
 - The generated code uses no reflection, so wrappers work in trimmed and NativeAOT apps. A view without an intrinsic
-  size (`SKCanvasView`, `Map`) needs a size, as with `XamlHost`. Maps on Android needs a Google Maps API key: without
-  one the app crashes in the Maps SDK.
+  size (`SKCanvasView`, `Map`) needs a size, as with `XamlHost`.
+- **Maps.** On Android a `Map` needs a Google Maps API key: without one the app crashes in the Maps SDK, so the generated
+  `Map` wrapper is unverified there (PENDING-MANUAL). On Windows, removing a pin from a map that is shown crashes the app
+  (a .NET MAUI defect): Reactor removes a removed map's pins only after MAUI disconnected it, but a render that removes
+  pins from a shown map meets the crash there.
+- No per-member fluent modifiers are generated for MAUI targets (WinUI's `{Element}Extensions`): set members through
+  the factory or `with`; the shared modifiers (`.Height`, `.Margin`, …) apply.
 - Diagnostics: REACTORGEN001 (not a supported target), REACTORGEN030 (info: a source-declared property that binds two-way
   by default and has no `[WrapControlled]`), REACTORGEN031 (an `After` naming a member that isn't deferred),
-  REACTORGEN032 (an annotation with no effect, such as a WinUI-only one on a MAUI control).
+  REACTORGEN032 (an annotation or argument with no effect, such as a WinUI-only one on a MAUI control), REACTORGEN033
+  (error: an annotation naming a property, event or argument that doesn't exist or can't be surfaced so; the message
+  names the part), REACTORGEN034 (a MAUI-only annotation on a WinUI control).
 
 ## Lists
 

@@ -2004,7 +2004,7 @@ app unpackaged):
 | A. Extend `Reactor.Wrappers.Generator` with a MAUI mode, chosen per target | one attribute vocabulary (`Reactor.Wrappers.Abstractions`, framework-neutral); one source-map interception; spec 058's resolved decisions (partial-fill records Q2, parameterized factories Q6, the static factory host Q1, process-wide registration) carry over | the emitter is WinUI-shaped (53 WinUI-type mentions in `WrapperGenerator.cs`): the MAUI emitter is a second emitter |
 | B. A separate MAUI generator assembly | independent | two attribute surfaces or one shared anyway; duplicated source-map logic; drift |
 
-**A.** Model building (attributes, include and exclude, naming, factory parameters, slots, source map) is shared; emission
+**A.** Model building (attributes, include and exclude, naming, factory parameters, slots, source map) is shared (as built: §5.5.2 item 27); emission
 splits by target (`WrapperGenerator.Maui.cs`). The assembly stays `netstandard2.0`; `Reactor.Maui`'s package carries it in
 `analyzers/dotnet/cs` (as `Reactor.Analyzers`, `Reactor.Maui.csproj` 64–65). The WinUI emitter is unchanged; its output for
 its corpus stays byte-identical.
@@ -2042,7 +2042,7 @@ handler): its unmount only removes it from the collection. Ownership epochs, ref
   (or `RemoveAt` + `Insert` when the collection has no `Move`) on the existing instance, in the minimal steps the core's
   keyed diff yields; unkeyed children reconcile by position.
 - **WG7d. Templates** (`DataTemplate` members) are excluded unless annotated; a `[WrapTemplate]` member takes a Reactor
-  render function through spec 904's item-template machinery.
+  render function through spec 904's item-template machinery (as built: child roots of the element, §5.5.2 item 22).
 
 ### 5.3 Rules
 
@@ -2060,7 +2060,7 @@ handler): its unmount only removes it from the collection. Ownership epochs, ref
   `HandlerTable` caches derived-type lookups with a generation (`HandlerTable.cs` 22–43); the shared layer has its own
   generation, and a root's lookup that fell through to it records both, so a later shared registration invalidates it.
 - **WG5. Controlled values are annotated.** `[WrapControlled(nameof(SelectedIndex), Event = nameof(SelectionChanged),
-  Value = "NewIndex")]`. WinUI's `{P}`/`{P}Changed` pairing stays as a fallback but finds nothing in the validation set
+  Value = "NewIndex")]` (as built: `ChangedEvent` and `Arg`, §5.5.2 item 23). WinUI's `{P}`/`{P}Changed` pairing stays as a fallback but finds nothing in the validation set
   ⟨X1⟩; a two-way default without an annotation is an info diagnostic, never inferred.
 - **WG6. Echoes: an armed, consumable, epoch-bound match** (R3; WinUI's value-diff arm, spec 047 §8.3:
   `ArmExpectedEcho`/`ShouldSuppressEcho`, `ReactorState.PendingEchoMatch`). X2 and X2b show why a write scope isn't
@@ -2202,8 +2202,8 @@ No premise failed.
     `ViewModifiers` apply. The WinUI mode's source map and `{Element}Extensions` are unchanged.
 12. **Release tracking.** `Reactor.Wrappers.Generator` has no `AnalyzerReleases` files: it isn't its own analyzer package
     and its project suppresses `RS2008` (`Reactor.Wrappers.Generator.csproj`). The new ids are listed in the README and
-    here: REACTORGEN030 (info), REACTORGEN031 (warning), REACTORGEN032 (warning); REACTORGEN001 has a MAUI message naming
-    the three bases.
+    here: REACTORGEN030 (info), REACTORGEN031 (warning), REACTORGEN032 (warning), REACTORGEN033 (error), REACTORGEN034
+    (warning); REACTORGEN001 has a MAUI message naming the three bases.
 13. **WG10:** the WinUI-only analyzers (`WrapAlias`, `WrapContent`, `WrapControlled`, `WrapConvert`, `WrapElementSlot`,
     `WrapLifecycle`, and `WrapEvent`'s `Enables` check) skip MAUI targets; the generator reports a WinUI-only attribute on
     a MAUI target as REACTORGEN032, and `[GenerateReactorDescriptor]` (WinUI's descriptor-only mode) too. The
@@ -2220,30 +2220,80 @@ No premise failed.
     `ShimmerDrawable.DrawCustomViewChildren` walks its `CustomView`'s children and casts each to `View`: a direct `Label`
     inside the Controls stack crashed Android at the first draw (`InvalidCastException`, iteration `runs/iter1-android`).
     A static count of live slotted hosts gates the walk, so a tree without a generated wrapper pays nothing
-    (`WrapperSlotTests.ControlsViewSlot_MountsItsWholeSubtree_AsControls`). **Pending approval.** Alternatives: a
+    (`WrapperSlotTests.ControlsViewSlot_MountsItsWholeSubtree_AsControls`). Alternatives considered: a
     per-slot opt-in (`[WrapSlot(Subtree = true)]`), or the child-only rule with a documented "wrap it in a Controls
-    view" note.
+    view" note. **Decided (orchestrator, PR #34 review): approved.**
 17. **WG7b: a direct view goes into an `IView` slot through its host view** (`Props.AsView`, the `DirectViewHost` Reactor's
     Controls-only containers already use), not as itself. The toolkit's `Expander` declares `IView` but handles only a
     `View` (`OnHeaderPropertyChanged`: `newValue is View`), so a direct header was never displayed; the device oracle
-    now checks the header is laid out. The direct view stays direct. **Pending approval.** Alternative: WG7b mounts its
-    child as Controls (WG7a), losing the direct path for `IView` slots that do handle it.
+    now checks the header is laid out. The direct view stays direct. Alternative considered: WG7b mounts its child as
+    Controls (WG7a), losing the direct path for `IView` slots that do handle it. **Decided (PR #34 review): approved.**
 18. **WG8: generated handlers are held for the control's lifetime** (`HeldHandlers.Hold`, a weak table keyed by the
     control). `Expander.ExpandedChanged` is raised through a `WeakEventManager`, which holds a handler weakly: the
     generated lambda was collected and the user's change stopped reaching the element (Windows gate `48736575666`,
     `Wrappers_Expander [controls]`). `HeldHandlerTests` covers it with a positive control that an unheld lambda is lost.
-19. **`Wrappers_Map` on Windows checks the mount and an insert, then skips** (`windows-skips.tsv`, not-applicable):
-    removing a pin from a connected `Map` crashes a Windows app (§9, X4b, runs `48730194121`, `48732142262`).
-    **Pending approval.** `Map.Pins` keeps `Move` (WG7c); on iPhone and Mac MAUI's `Map` clears a moved pin's `Parent`
-    (§9). Alternative: a per-slot `Move = false` that syncs by `RemoveAt` + `Insert`.
+19. **`Wrappers_Map` on Windows checks the mount, an insert and the removal of the map with its pins (emptied after
+    MAUI disconnected it, item 20), then skips** (`windows-skips.tsv`, not-applicable): removing a pin from a connected
+    `Map` crashes a Windows app (§9, X4b, X4c; runs `48730194121`, `48732142262`). **Decided (PR #34 review): the skip
+    stands once a plain-MAUI repro without a Reactor root exists** (`Characterize_Iop_X4c_PlainMapPins`, §9). The `Move`
+    question is resolved by item 24: `[WrapCollection(Move = false)]`, which the `Map` declarations use.
 
-20. **A host's unmount empties its collection slots in one sync, at the pass end after the release**
-    (`ReactorRoot.ClearCollectionSlots`), so its items leave the control's collection as §5.2's "its unmount only removes
-    it from the collection" says, once per host rather than once per item, and from a disconnected control: emptied
-    before the release, the Windows gate's `Wrappers_Map` crashed (MAUI's pin removal on a connected Windows map, §9;
-    runs `48765310707`, `48765335076`, `48765361876`). Found by the shipping gate's headless check on Apple CI
-    (`48736585239`); `WrapperSlotTests.CollectionSlot_TheHostsUnmount_EmptiesTheCollection_Once_AfterTheRelease` (M23,
-    M24).
+20. **A host's unmount empties its collection slots once its release completes** (`ReactorRoot.ClearCollectionsWhenReleased`,
+    review H3, H4), so its items leave the control's collection as §5.2's "its unmount only removes it from the
+    collection" says, once per host rather than once per item, and only from a disconnected control. A release
+    "completes" when MAUI disconnects the native: at once for a view without a handler, at its `Unloaded` for a loaded
+    view (`RemovedViews.Release`'s deferred path), at the pop for a page's content. The clear runs only if the unmounted
+    host still owns its native then (`MountRecords.MayRelease`): a remount of the same native, in the same pass or before
+    the disconnect, keeps the replacement's items. Only the collection slots are touched (`ISlotLayout.ClearCollections`),
+    and only the items Reactor put there (item 25). A native MAUI never disconnects (`HandlerDisconnectPolicy.Manual`, an
+    app that keeps it) keeps its items. Found by the shipping gate's headless check on Apple CI (`48736585239`); emptied
+    before the release, the Windows gate's `Wrappers_Map` crashed (runs `48765310707`, `48765335076`, `48765361876`), and
+    a pass-end clear after `Release` returned (this item's first form) still ran before a loaded view's deferred
+    disconnect (review H3). Tests: `CollectionSlot_TheHostsUnmount_EmptiesTheCollection_Once_AfterTheRelease`,
+    `CollectionReleaseTests` (the deferred release; a same-native remount), the device `Wrappers_Map` recording
+    `Handler == null` at each removal (mutants M23, M29, M30).
+21. **WG6's arms are a queue per native** (review H1). Each write arms its value, in order, within the mount's epoch; a
+    change event consumes the arms up to and including the first that matches it (a control that coalesces its late
+    echoes raises only the last), and one that matches none is the user's: it is reported, and the outstanding arms are
+    dropped. One arm per native (the first form) reported the first of two late echoes when two writes preceded them
+    (`ArmedEchoTests.TwoWrites_BeforeTheirLateEchoes_ReportNothing_AndTheUsersSelectionAfter_Reports`, M25).
+22. **WG7d's template views are child roots of the element** (review H2; `ControlDescriptor.Template`, `TemplateEntry`): as
+    a list's cells, each view renders its item in `HandlerContext.CreateChildRoot`, so contexts and services above the
+    element reach it and its errors reach the element's boundaries; the render function is guarded (a throw goes to the
+    boundary, not into the control's binding); a view rebound to another item renders it on the same tree (state kept);
+    a `null` item unmounts its tree, and every tree unmounts with the element. The first form (`ReactorTemplates.Create`,
+    a standalone `ReactorView` per item) had none of this and is removed (`TemplateSlotTests`, M26–M28).
+23. **Attribute vocabulary** (review M2, M3, M4). `[WrapControlled]` names the event with `ChangedEvent` (the WinUI mode's
+    member; the first form's `Event` synonym is removed) and the argument with `Arg` (as `[WrapEvent]`); `Events` and
+    `Deferred` on a MAUI target, and the WinUI mode's `GenerateModifiers`, `ObjectProperties`, `RegisterAssembly` and
+    `[WrapEvent(Enables)]` when set, are REACTORGEN032. An annotation naming something that doesn't exist, or a property
+    that can't be surfaced as asked, is **REACTORGEN033** (an error naming the failing part); a `[WrapOneWay]` naming no
+    settable property stays REACTORGEN006's (the analyzer), one diagnostic per mistake. The MAUI mode's attributes and
+    arguments on a WinUI target (`[WrapCollection]`, `[WrapTemplate]`, `[WrapInitial]`, `[WrapAfterParent]`,
+    `InheritanceCutoff`, `WrapControlled.Arg`) are **REACTORGEN034** (a warning); the WinUI output is unchanged
+    (`MauiOnlyAnnotations_OnAWinUITarget_AreREACTORGEN034_AndChangeNoOutput`).
+24. **`[WrapCollection(Move = false)]`** (review M6; decision 4): a slot whose owner mishandles `ObservableCollection.Move`
+    syncs a reorder by `RemoveAt` + `Insert` (the run of items in order still stays). The `Map` declarations use it:
+    MAUI's `Map.PinsOnCollectionChanged` clears a moved pin's `Parent` (X4b). The default keeps WG7c's `Move`.
+25. **A collection slot places only the items Reactor put there** (review M7): items the control or the app added
+    (pins from an `ItemsSource`) are never moved or removed, by a sync or by the host's unmount.
+26. **The descriptors share their core and the reconciler's LIS** (review M10, M11): `DescriptorCore` holds the entries,
+    WG11's writes and the order of a mount, an update and an unmount; a control descriptor adds the modifiers. The
+    collection sync uses the core reconciler's `ChildReconcilerShared.ComputeLISInto`.
+27. **What the two modes share** (review M9; §5.1 A's "model building is shared", corrected): the attribute vocabulary and
+    its parsing helpers (`CommonOptions`, `ParseControlled`, `ToStringSet`) and the name-based type tests
+    (`DerivesFrom`); model building is per mode (the WinUI mode's `CollectMembers` and the MAUI mode's
+    `ClassifyMauiMember` classify different member shapes), and emission is per mode. The WinUI corpus guards the WinUI
+    output (byte-identical at the final head).
+28. **XH6's epoch is one type** (review M13): `MountEpoch` replaces `XamlHostOwner` (`XamlHostTicket`, `EpochReports`), and
+    `HandlerContext.Report` posts through `PostReport` with the epoch check.
+29. **WG7a's walk is kept and measured** (review M12): a per-node link fixed at creation can't follow a keyed child that
+    moves between slots (its backend must follow the slot it fills now), so the walk up the slotted ancestors stays,
+    gated by the process-wide count. `REACTOR_BENCH_MODE=wrappers` measures it (§5.5.4).
+30. **Non-visual elements take refs** (review L6): `ObjectElement` is a ref target, `.Ref(ElementRef<TObject>)` binds its
+    object (`ElementRef<T>`'s constraint relaxed from `IView` to a class).
+31. **`After` names a member** (review L1): one naming no surfaced member is REACTORGEN033; the emitted names are C#
+    literals (`SymbolDisplay.FormatLiteral`).
 
 #### 5.5.3 Tests and mutants
 
@@ -2300,9 +2350,13 @@ At the code head `4254935f` (`~/.cache/devruns/4f3/runs/final3`, `BENCH_EXCLUSIV
 
 - **Maps on Android: PENDING-MANUAL** (decision Q5): without a Google Maps key the app crashes in the Maps SDK (X4), so
   `Wrappers_Map` skips on Android, inventoried.
-- Template members (`[WrapTemplate]`) render each item in its own `ReactorView`; a new render function replaces the
-  template, so pass a cached one. No validation-set control needed one (headless only).
+- Template members (`[WrapTemplate]`) render each item in a child root of the element (item 22); a new render function
+  replaces the template, so pass a cached one. No validation-set control needed one (headless only).
 - REACTORGEN030 can't see a referenced assembly's two-way defaults (item 2).
+- **Maps on Windows:** removing a pin from a connected `Map` crashes the app (MAUI, §9); Reactor removes a map's pins only
+  after MAUI disconnected it (item 20), but an app that changes the pins of a shown map on Windows meets MAUI's crash.
+- **No per-member fluent modifiers on MAUI** (item 11, review M4): set members through the factory or `with`; the shared
+  `ViewModifiers` apply. **Phase 9:** emit `{Element}Extensions` for the MAUI mode as the WinUI mode does.
 
 ## 6. The developer loop (L)
 

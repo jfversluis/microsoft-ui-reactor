@@ -780,6 +780,26 @@ public class ReportTests
         host.Scheduler.Drain();
         Assert.Empty(log);
     }
+
+    // XH6's epoch across a rebind (a recycled cell showing another item): the posted report reaches neither the old item
+    // nor the new one. Mutant: the posted report without its epoch check (the new item's callback gets the old event).
+    [Fact]
+    public void APostedReport_AcrossARebind_RunsNothing()
+    {
+        var (before, after) = (new List<int>(), new List<int>());
+        var host = new TestHost(MauiHandlers.CreateRegistry().Register(Descriptor)).Render(new TickingElement { OnTicked = before.Add });
+        var view = host.View<TickingView>();
+        OnAnotherThread(() => view.Tick(2));
+        host.Root.RenderRebind(new TickingElement { OnTicked = after.Add });
+        Assert.Same(view, host.RootView);
+        host.Scheduler.Drain();
+        Assert.Empty(before);
+        Assert.Empty(after);
+        // The positive control: an event after the rebind reaches the new item.
+        OnAnotherThread(() => view.Tick(3));
+        host.Scheduler.Drain();
+        Assert.Equal([3], after);
+    }
 }
 
 public class SlotOwnershipTests

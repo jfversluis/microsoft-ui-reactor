@@ -224,17 +224,25 @@ Conventions for contributors:
   generator and its authoring attributes. `[GenerateReactorWrapper(typeof(T))]` on a MAUI view generates a `ViewElement`
   with a `ControlDescriptor`; the new `[GenerateReactorObject(typeof(T))]` wraps a non-visual `BindableObject` (a chart's
   series, a map's pin) as an `ObjectElement` with an `ObjectDescriptor`, a child of a collection slot. Both register
-  themselves on every registry (`ElementHandlerRegistry.RegisterShared`). `View`-typed members are slots whose subtree is
-  always Controls views, `IView`-typed ones take any view (a direct one through a Controls host view),
-  `[WrapCollection]` reconciles an existing collection in place (insert, remove, move; the host's unmount empties it),
-  `[WrapTemplate]` takes a render function. Generated event handlers live as long as the control
-  (`HeldHandlers.Hold`), so weak events keep arriving. Controlled values are annotated
-  (`[WrapControlled(P, Event = E, Value = A)]`): Reactor's own writes are never reported, whether the control raises its
-  event inside the write or after it (`ControlDescriptor.ControlledArmed`); `[WrapAfterParent]` holds a write until the
-  control has a parent (`ControlDescriptor.AfterParent`). New public API on the MAUI renderer: `ObjectElement`,
-  `ObjectDescriptor`, `Slots`, `SlotKind`, `ReactorTemplates`, `HeldHandlers`, `HandlerContext.Report`, and the members above. The
-  generator's WinUI output is unchanged (byte-identical); the new attributes and the `InheritanceCutoff`, `Event` and
-  `Value` members apply to MAUI targets only.
+  themselves on every registry (`ElementHandlerRegistry.RegisterShared`; a registry's own registration wins).
+  `View`-typed members are slots whose subtree is always Controls views, `IView`-typed ones take any view (a direct one
+  through a Controls host view), `[WrapCollection]` reconciles an existing collection in place (insert, remove, move;
+  `Move = false` reorders by remove and insert; only the items Reactor put there; a removed control's items leave once
+  MAUI disconnected it), `[WrapTemplate]` takes a render function whose views are child trees of the element. Generated
+  event handlers live as long as the control (`HeldHandlers.Hold`), so weak events keep arriving. Controlled values are
+  annotated (`[WrapControlled(P, ChangedEvent = E, Arg = A)]`): Reactor's own writes are never reported, whether the
+  control raises its event inside the write or after it, and however many are outstanding
+  (`ControlDescriptor.ControlledArmed`); `[WrapAfterParent]` holds a write until the control has a parent
+  (`ControlDescriptor.AfterParent`). New public API on the MAUI renderer: `ObjectElement` (with `.Ref(...)`),
+  `ObjectDescriptor`, `Slots`, `SlotKind`, `HeldHandlers`, `HandlerContext.Report`, `ControlDescriptor.Template` and
+  `ObjectDescriptor.Template`, and the members above; `ElementRef<T>` now takes any class (a pin's ref:
+  `ElementRef<Pin>`). New diagnostics: REACTORGEN030–034. Maps: on Android the `Map` wrapper needs a Google Maps key
+  (unverified, PENDING-MANUAL); on Windows, removing a pin from a shown map crashes the app (a .NET MAUI defect).
+- **Wrapper attributes (both renderers): MAUI-only members in `Reactor.Wrappers.Abstractions`.** The package the WinUI
+  renderer bundles gains `[GenerateReactorObject]`, `[WrapCollection]` (`Move`), `[WrapTemplate]`, `[WrapInitial]`,
+  `[WrapAfterParent]`, `GenerateReactorWrapper.InheritanceCutoff` and `WrapControlled.Arg`, for .NET MAUI targets only.
+  On a WinUI target they are reported (REACTORGEN034, a warning) and change nothing: the WinUI generator's output is
+  byte-identical.
 
 - **Services in the shared core: new public API in `Microsoft.UI.Reactor.Core`, which WinUI ships (spec 907 SV7).**
   `ServiceScope`, `ReactorServices` (`Scope`, `Default`) and the `UseService<T>()` / `UseOptionalService<T>()` hooks
