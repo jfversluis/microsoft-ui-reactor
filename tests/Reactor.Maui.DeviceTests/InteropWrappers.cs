@@ -53,9 +53,9 @@ public partial record CanvasElement;
 /// <summary>WG7c over a getter-only collection: the map's pins.</summary>
 [GenerateReactorWrapper(typeof(Map))]
 [WrapCollection(nameof(MapControl.Pins))]
-public partial record MapElement;
+public partial record MapViewElement;
 
-/// <summary>A non-visual target: a child of <see cref="MapElement.Pins"/>.</summary>
+/// <summary>A non-visual target: a child of <see cref="MapViewElement.Pins"/>.</summary>
 [GenerateReactorObject(typeof(Pin))]
 public partial record PinElement;
 

@@ -420,7 +420,7 @@ jobs:
         # 907 §4.7, §9).
         if: ${{ !cancelled() && steps.mode.outputs.filter == '' && matrix.suite != 'characterization' }}
         shell: pwsh
-        run: tests/Reactor.Maui.DeviceTests/run.ps1 -Filter 'Behaviors_Toolkit|Alerts_Toolkit' -TimeoutSeconds 1800 -Gate:($env:GATE -eq 'true') -Interop -ReportName windows-interop
+        run: tests/Reactor.Maui.DeviceTests/run.ps1 -Filter 'Behaviors_Toolkit|Alerts_Toolkit|Wrappers_' -TimeoutSeconds 1800 -Gate:($env:GATE -eq 'true') -Interop -ReportName windows-interop
         env:
           GATE: ${{ steps.mode.outputs.gate != 'false' && 'true' || 'false' }}
 

@@ -12,7 +12,7 @@ public class MauiSnapshotTests
     public static readonly string[] Targets =
     [
         "SegmentedElement", "TextInputLayoutElement", "ShimmerElement", "CircularChartElement", "DoughnutSeriesElement",
-        "CanvasElement", "MapElement", "PinElement", "ExpanderElement", "AvatarElement",
+        "CanvasElement", "MapViewElement", "PinElement", "ExpanderElement", "AvatarElement",
     ];
 
     private static readonly Lazy<(GeneratorDriverRunResult Result, Compilation Output)> Generated = new(() =>
