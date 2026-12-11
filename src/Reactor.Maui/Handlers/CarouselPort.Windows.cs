@@ -243,6 +243,7 @@ internal sealed class WinUICarouselPort : ICarouselPort, IDisposable
     private int _ownRaw = -1;
     private double? _appTarget;
     private OwnedNativeValue? _landingHide;
+    private bool _barrierHide;
     private Microsoft.UI.Dispatching.DispatcherQueueTimer? _landingTimer;
     private int _appRetries;
     private (int Index, bool Animate)? _deferredApp;
@@ -579,9 +580,18 @@ internal sealed class WinUICarouselPort : ICarouselPort, IDisposable
             if (_ownJump && _projection is { Superseded: false } && _own.Target is { } stalled && _sv is { } held
                 && Math.Abs(held.HorizontalOffset - stalled) > 0.5)
                 HideUntilLanded(held);
+            else if (_barrierHide) ReleaseLandingHide("the barrier completed");
         }
         if (!queue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () => Complete(false))) return false;
         _barrierPending = true;
+        // A frame rendered before the completion would show what MAUI's processing left (the list clamped to its new end, a
+        // neighbour of the declared item: run 48846178239, "replace all", y2 for two frames while the UI thread was busy for
+        // 700 ms): hidden until the completion, which normally runs before any frame (then nothing is ever hidden on screen).
+        if (_ready && _placement is null && _landingHide is null && _sv is { } window)
+        {
+            _landingHide = OwnedNativeValue.Take(WinUIValues.Instance, window, W.UIElement.OpacityProperty, 0.0);
+            _barrierHide = true;
+        }
         timer = queue.CreateTimer();
         timer.Interval = s_barrierBound;
         timer.IsRepeating = false;
@@ -805,9 +815,10 @@ internal sealed class WinUICarouselPort : ICarouselPort, IDisposable
 
     private void HideUntilLanded(WC.ScrollViewer sv)
     {
-        if (_landingHide is not null) return;
+        if (_landingHide is not null && !_barrierHide) return;
+        _barrierHide = false;
         Log($"hidden until the projection lands (stalled at {sv.HorizontalOffset:0.#})");
-        _landingHide = OwnedNativeValue.Take(WinUIValues.Instance, sv, W.UIElement.OpacityProperty, 0.0);
+        _landingHide ??= OwnedNativeValue.Take(WinUIValues.Instance, sv, W.UIElement.OpacityProperty, 0.0);
         if (_list.DispatcherQueue is { } queue)
         {
             _landingTimer = queue.CreateTimer();
@@ -841,6 +852,7 @@ internal sealed class WinUICarouselPort : ICarouselPort, IDisposable
     {
         if (_landingHide is not { } hide) return;
         _landingHide = null;
+        _barrierHide = false;
         _landingTimer?.Stop();
         _landingTimer = null;
         hide.Release();

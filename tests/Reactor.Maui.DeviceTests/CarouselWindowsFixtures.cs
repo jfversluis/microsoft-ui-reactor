@@ -641,7 +641,7 @@ public static partial class Fixtures
                 {
                     QuietArmed = false;
                 }
-                Note($"{label}: Position = 4 from a Scrolled handler installed in HandlerChanging: ran {once}, reports [{string.Join(",", state.Reports)}], shown {ShownKey(view)}");
+                Note($"{label}: Position = 4 from a Scrolled handler installed in HandlerChanging: ran {once}, reports [{string.Join(",", state.Reports)}], shown {ShownKey(view)}, app commands {view.Controller.AppCommands}, owners skipped MAUI {view.Owners.MauiSkipped} Reactor {view.Owners.ReactorSkipped}; owners {WinOwnersTrace(view)}; trace {WinTrace(view, 20)}");
                 Check(once, $"{label}: the app's Scrolled handler ran (positive control)");
                 Equal("4", string.Join(",", state.Reports), $"{label}: Position = 4 from a Scrolled handler, reported once");
                 Equal(accept ? "p4" : "p0", ShownKey(view), $"{label}: Position = 4 from a Scrolled handler");
@@ -650,7 +650,9 @@ public static partial class Fixtures
 
             // Position = 4 from a PositionChanged handler nested in MAUI's answer to a foreign scroll.
             {
+                CarouselPlacementSeams.Trace = true;
                 var (view, state) = await ShowCarouselApp(c, registry, accept);
+                view.Owners.Trace = [];
                 var once = false;
                 view.PositionChanged += (_, e) =>
                 {
@@ -662,7 +664,7 @@ public static partial class Fixtures
                 await CarouselSettled(c, view);
                 await c.Settle(300);
                 await CarouselSettled(c, view);
-                Note($"{label}: Position = 4 nested in MAUI's answer: ran {once}, reports [{string.Join(",", state.Reports)}], shown {ShownKey(view)}");
+                Note($"{label}: Position = 4 nested in MAUI's answer: ran {once}, reports [{string.Join(",", state.Reports)}], shown {ShownKey(view)}, app commands {view.Controller.AppCommands}, owners skipped MAUI {view.Owners.MauiSkipped} Reactor {view.Owners.ReactorSkipped}; owners {WinOwnersTrace(view)}; trace {WinTrace(view, 20)}");
                 Check(once, $"{label}: MAUI answered the scroll (positive control)");
                 Equal("4", string.Join(",", state.Reports), $"{label}: Position = 4 nested in MAUI's answer, reported once");
                 Equal(accept ? "p4" : "p0", ShownKey(view), $"{label}: Position = 4 nested in MAUI's answer");
@@ -671,7 +673,9 @@ public static partial class Fixtures
 
             // CurrentItem = p4 from a CurrentItemChanged handler nested in MAUI's mapping (queued behind MAUI's own set).
             {
+                CarouselPlacementSeams.Trace = true;
                 var (view, state) = await ShowCarouselApp(c, registry, accept);
+                view.Owners.Trace = [];
                 var once = false;
                 view.CurrentItemChanged += (_, _) =>
                 {
@@ -683,7 +687,7 @@ public static partial class Fixtures
                 await CarouselSettled(c, view);
                 await c.Settle(300);
                 await CarouselSettled(c, view);
-                Note($"{label}: CurrentItem = p4 nested in MAUI's mapping: ran {once}, reports [{string.Join(",", state.Reports)}], shown {ShownKey(view)}");
+                Note($"{label}: CurrentItem = p4 nested in MAUI's mapping: ran {once}, reports [{string.Join(",", state.Reports)}], shown {ShownKey(view)}, app commands {view.Controller.AppCommands}, owners skipped MAUI {view.Owners.MauiSkipped} Reactor {view.Owners.ReactorSkipped}; owners {WinOwnersTrace(view)}; trace {WinTrace(view, 20)}");
                 Check(once, $"{label}: MAUI's mapping set CurrentItem (positive control)");
                 Equal("4", string.Join(",", state.Reports), $"{label}: CurrentItem = p4 nested in MAUI's mapping, reported once");
                 Equal(accept ? "p4" : "p0", ShownKey(view), $"{label}: CurrentItem = p4 nested in MAUI's mapping");
