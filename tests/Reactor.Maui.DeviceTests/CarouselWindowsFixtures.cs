@@ -809,6 +809,8 @@ public static partial class Fixtures
             var list = (WC.ListViewBase)view.Handler!.PlatformView!;
             var keys = new List<string>();
             list.AddHandler(W.UIElement.KeyDownEvent, new Microsoft.UI.Xaml.Input.KeyEventHandler((_, e) => keys.Add($"{e.Key}{(e.Handled ? " handled" : "")} on {e.OriginalSource?.GetType().Name}")), true);
+            var requests = new List<string>();
+            list.BringIntoViewRequested += (_, e) => requests.Add($"{e.TargetElement?.GetType().Name} {e.TargetRect.X:0},{e.TargetRect.Width:0}{(e.Handled ? " handled" : "")} animate {e.AnimationDesired}");
             var shown = (WC.ListViewItem)list.ContainerFromIndex(start);
             var focused = shown.Focus(W.FocusState.Keyboard);
             await c.Drain();
@@ -820,7 +822,12 @@ public static partial class Fixtures
             }
             catch (CheckFailedException)
             {
-                Note($"Right: focus {focused}, now on index {list.IndexFromContainer(WinFocused(list) as W.DependencyObject ?? list)}; keys [{string.Join(", ", keys)}]; {CarouselPlatform.State(view)}; trace {WinTrace(view, 12)}");
+                var sv = CarouselPlatform.Scroller(view);
+                var now = WinFocused(list);
+                var offset = sv.HorizontalOffset;
+                (now as W.UIElement)?.StartBringIntoView();
+                await c.Settle(800);
+                Note($"Right: focus {focused}, now on index {list.IndexFromContainer(now as W.DependencyObject ?? list)}; keys [{string.Join(", ", keys)}]; bring-into-view requests [{string.Join(", ", requests)}]; BringIntoViewOnFocusChange {WC.ScrollViewer.GetBringIntoViewOnFocusChange(list)}/{sv.BringIntoViewOnFocusChange}; StartBringIntoView on the focused: offset {offset:0} -> {sv.HorizontalOffset:0}; {CarouselPlatform.State(view)}; trace {WinTrace(view, 12)}");
                 throw;
             }
             await CarouselSettled(c, view);
