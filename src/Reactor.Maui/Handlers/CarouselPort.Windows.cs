@@ -242,6 +242,9 @@ internal sealed class WinUICarouselPort : ICarouselPort, IDisposable
     private bool _ownJump;
     private int _ownRaw = -1;
     private double? _appTarget;
+    private OwnedNativeValue? _landingHide;
+    private Microsoft.UI.Dispatching.DispatcherQueueTimer? _landingTimer;
+    private int _appRetries;
     private (int Index, bool Animate)? _deferredApp;
     private bool _disposed;
 
@@ -316,6 +319,7 @@ internal sealed class WinUICarouselPort : ICarouselPort, IDisposable
     private void OnManipulationStarted(object? sender, object e)
     {
         Log("manipulation started");
+        ReleaseLandingHide("a manipulation");
         _appTarget = null;
         _motion.ManipulationStarted();
         _own.ManipulationStarted();
@@ -338,11 +342,23 @@ internal sealed class WinUICarouselPort : ICarouselPort, IDisposable
     private void OnViewChanged(object? sender, WC.ScrollViewerViewChangedEventArgs e)
     {
         if (!e.IsIntermediate) Log($"view changed (final) at {_sv?.HorizontalOffset:0.#}");
+        if (!e.IsIntermediate && _landingHide is not null && _projection is { } landing && Sample() is { Aligned: true } there && there.Shown == landing.Target)
+            ReleaseLandingHide("landed");
         _motion.ViewChanged(e.IsIntermediate);
         _own.ViewChanged(e.IsIntermediate);
         // The projection (or an app's scroll) landed or stopped: MAUI's Scrolled answers again (it reads the target, which its
         // Position already holds).
         if (!e.IsIntermediate && _own.Target is { } target && _sv is { } sv && Math.Abs(sv.HorizontalOffset - target) <= 0.5) _projection = null;
+        if (!e.IsIntermediate && _appTarget is { } appTarget && _sv is { } at && Math.Abs(at.HorizontalOffset - appTarget) > 0.5 && _appRetries < 2)
+        {
+            // An animation to an item the panel hadn't measured stops at its estimated end (run 48818160883: 776 for 1200):
+            // asked again from there, as the controller asks its own projections again.
+            _appRetries++;
+            Log($"the app's scroll stopped at {at.HorizontalOffset:0.#} short of {appTarget:0.#}: asked again");
+            at.ChangeView(appTarget, null, null, false);
+            _onInteraction?.Invoke();
+            return;
+        }
         if (!e.IsIntermediate && _appTarget is not null)
         {
             _appTarget = null;
@@ -507,6 +523,7 @@ internal sealed class WinUICarouselPort : ICarouselPort, IDisposable
         _projection = null;
         _own.Cancel();
         _appTarget = target;
+        _appRetries = 0;
         Log($"the app's scroll to {index} ({(animate ? "animated" : "jump")}) from {shown.Shown}@{shown.Offset:0.#}: offset {sv.HorizontalOffset:0.#} -> {target:0.#}");
         if (animate) sv.ChangeView(target, null, null, false);
         else JumpTo(sv, raw, target);
@@ -560,6 +577,11 @@ internal sealed class WinUICarouselPort : ICarouselPort, IDisposable
                 }
             }
             Log($"after the completion: sample {Sample()}, offset {_sv?.HorizontalOffset:0.#}");
+            // Still short: the panel's estimated end holds the jump until a later pass (run 48818160883, "shrink below": 388
+            // for 600 through every ask). Hidden until the controller's projection lands, so no frame shows another item.
+            if (_ownJump && _projection is { Superseded: false } && _own.Target is { } stalled && _sv is { } held
+                && Math.Abs(held.HorizontalOffset - stalled) > 0.5)
+                HideUntilLanded(held);
         }
         if (!queue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () => Complete(false))) return false;
         timer = queue.CreateTimer();
@@ -768,6 +790,33 @@ internal sealed class WinUICarouselPort : ICarouselPort, IDisposable
         if (_placement is not null) Reveal();
     }
 
+    // ── A publication's stalled jump: hidden until it lands (§5.7.1 AB14) ──────
+
+    private void HideUntilLanded(WC.ScrollViewer sv)
+    {
+        if (_landingHide is not null) return;
+        Log($"hidden until the projection lands (stalled at {sv.HorizontalOffset:0.#})");
+        _landingHide = OwnedNativeValue.Take(WinUIValues.Instance, sv, W.UIElement.OpacityProperty, 0.0);
+        if (_list.DispatcherQueue is { } queue)
+        {
+            _landingTimer = queue.CreateTimer();
+            _landingTimer.Interval = WatchdogTime;
+            _landingTimer.IsRepeating = false;
+            _landingTimer.Tick += (_, _) => ReleaseLandingHide("its bound");
+            _landingTimer.Start();
+        }
+    }
+
+    private void ReleaseLandingHide(string why)
+    {
+        if (_landingHide is not { } hide) return;
+        _landingHide = null;
+        _landingTimer?.Stop();
+        _landingTimer = null;
+        hide.Release();
+        Log($"shown again ({why})");
+    }
+
     // ── Item names for UI Automation (WCP12) ─────────────────────────────────
 
     private static void OnContainerContentChanging(WC.ListViewBase sender, WC.ContainerContentChangingEventArgs e)
@@ -785,6 +834,7 @@ internal sealed class WinUICarouselPort : ICarouselPort, IDisposable
     {
         if (_disposed) return;
         StopWatchdog();
+        ReleaseLandingHide("retired");
         _list.LayoutUpdated -= OnPlacementLayout;
         _list.ContainerContentChanging -= OnContainerContentChanging;
         _handler.ScrollViewerFound -= Attach;

@@ -352,11 +352,13 @@ public static partial class Fixtures
             var publications = view.Controller.Publications;
             var after = new List<string>();
             var centred = new List<string>();
+            var sv = CarouselPlatform.Scroller(view);
             EventHandler<object> rendering = (_, _) =>
             {
                 if (view.Controller.Publications <= publications) return;
                 after.Add(ShownKey(view));
-                centred.Add(WinCentredKey(view));
+                // A frame the port keeps hidden (a stalled jump, §5.7.1 AB14) shows no item: it is recorded, not judged.
+                centred.Add(sv.Opacity > 0 ? WinCentredKey(view) : "(hidden)");
             };
             W.Media.CompositionTarget.Rendering += rendering;
             try
@@ -371,9 +373,12 @@ public static partial class Fixtures
             }
             await CarouselSettled(c, view);
             Note($"{name}: frames after the publication: sampled [{string.Join(",", after)}], centred text [{string.Join(",", centred)}], at rest {ShownKey(view)}, reports [{string.Join(",", state.Reports)}], projections {view.Controller.Projections}; trace {WinTrace(view, 12)}");
-            // What the frame shows: the item centred on screen (the port's sample is null while MAUI rebinds a cell).
-            Equal(expected, centred[0], $"{name}: the first rendered frame after the change shows the declared item");
-            Check(centred.All(k => k == expected), $"{name}: every frame after it too ({string.Join(",", centred.Distinct())})");
+            // What the frame shows: the item centred on screen, in the frames the list is visible.
+            var visible = centred.Where(k => k != "(hidden)").ToList();
+            Check(visible.Count > 0, $"{name}: a visible frame after the change (positive control)");
+            Check(centred.Count(k => k == "(hidden)") <= 30, $"{name}: hidden at most for the bound ({centred.Count(k => k == "(hidden)")} frames)");
+            Equal(expected, visible[0], $"{name}: the first visible frame after the change shows the declared item");
+            Check(visible.All(k => k == expected), $"{name}: every visible frame after it too ({string.Join(",", visible.Distinct())})");
             Equal(expected, ShownKey(view), $"{name}: at rest");
             Equal(0, state.Reports.Count, $"{name}: nothing reported");
             c.Unmount();
@@ -868,19 +873,15 @@ public static partial class Fixtures
             var (view, state) = await ShowCarouselApp(c, registry, accept: true);
             var list = (W.FrameworkElement)view.Handler!.PlatformView!;
             var sv = CarouselPlatform.Scroller(view);
-            var notches = 0;
-            // Past half a page in one gesture (three notches at the runner's wheel step, W54.6; counted, at most six).
-            while (notches < 6 && sv.HorizontalOffset < sv.ViewportWidth / 2 + 1)
-            {
-                await WinInput.Wheel(list, -120);
-                notches++;
-                await CarouselPlatform.NextFrame();
-                await CarouselPlatform.NextFrame();
-            }
+            // Past half a page in one gesture: four notches in one wheel event (between separate notches the controller sees a
+            // rest short of half a page and aligns it back, run 48818160883).
+            var notches = 4;
+            await WinInput.Wheel(list, -120 * notches);
+            await CarouselPlatform.NextFrame();
             await CarouselSettled(c, view);
             await c.Settle(300);
             await CarouselSettled(c, view);
-            Note($"{notches} notches: reports [{string.Join(",", state.Reports)}], shown {ShownKey(view)}, aligned {ShownAligned(view)}");
+            Note($"{notches} notches in one event (offset {sv.HorizontalOffset:0.#} after the gesture): reports [{string.Join(",", state.Reports)}], shown {ShownKey(view)}, aligned {ShownAligned(view)}");
             Equal("1", string.Join(",", state.Reports), "past half a page: reported once");
             Equal("p1", ShownKey(view), "past half a page: the next item, kept");
             Check(ShownAligned(view), "past half a page: aligned");
