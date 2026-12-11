@@ -48,7 +48,7 @@ public class MauiSnapshotTests
         Assert.True(problems.Length == 0, string.Join("\n", problems));
         // The compile oracle can fail: a broken input is reported (the positive control).
         var broken = GeneratorHarness.Run(output.AddSyntaxTrees(Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree.ParseText(
-            "namespace X; partial record SegmentedElement { }", GeneratorHarness.Parse, path: "Broken.g.cs"))).Output;
-        Assert.NotEmpty(broken.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error));
+            "namespace X; partial record SegmentedElement { }", GeneratorHarness.Parse, path: "Broken.g.cs", cancellationToken: TestContext.Current.CancellationToken))).Output;
+        Assert.NotEmpty(broken.GetDiagnostics(TestContext.Current.CancellationToken).Where(d => d.Severity == DiagnosticSeverity.Error));
     }
 }

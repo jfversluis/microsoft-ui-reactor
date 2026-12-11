@@ -36,6 +36,14 @@ public static partial class Fixtures
         new("Wrappers_Avatar", WgAvatar, 60),
     ];
 
+    /// <summary>A line streamed at once (to the console and the run's TAP file), so a crash shows the last step reached.</summary>
+    private static void WgTrace(string line)
+    {
+        Console.WriteLine($"#   {line}");
+        if (Environment.GetEnvironmentVariable("REACTOR_DEVICE_TEST_TAP_FILE") is { Length: > 0 } stream)
+            File.AppendAllText(stream, $"#   {line}{Environment.NewLine}");
+    }
+
     private static ElementHandlerRegistry WrapperRegistry(string variant) =>
         variant == "direct" ? DirectHandlers.CreateRegistry() : MauiHandlers.CreateRegistry();
 
@@ -233,19 +241,28 @@ public static partial class Fixtures
         Element Pin(string label, double lat) => PinElement.Pin(label: label, location: new Location(lat, 4.89)) with { Key = label };
         Element Tree(params Element[] pins) => VStack(Label("map").AutomationId("wg-map-top"),
             MapViewElement.Map(pins: pins).Height(240).AutomationId("wg-map"));
+        WgTrace("wg-map: mounting with two pins");
         c.Show(Tree(Pin("Amsterdam", 52.37), Pin("Utrecht", 52.09)), MauiHandlers.CreateRegistry());
         await Loaded<IView>(c, "wg-map-top");
         var map = c.TryFind<Map>();
         await c.WaitFor(() => map?.Handler?.PlatformView is not null, "the map to connect");
-        var pins = map!.Pins;
+        await c.Settle(500);
+        WgTrace($"wg-map: connected ({map!.Handler?.PlatformView?.GetType().Name}); pins [{string.Join(", ", map.Pins.Select(p => p.Label))}]");
+        var pins = map.Pins;
         Check(pins.Select(p => p.Label).SequenceEqual(["Amsterdam", "Utrecht"]), $"two pins: [{string.Join(", ", pins.Select(p => p.Label))}]");
         var amsterdam = pins[0];
+        WgTrace("wg-map: inserting a pin");
+        c.Render(Tree(Pin("Amsterdam", 52.37), Pin("Haarlem", 52.38), Pin("Utrecht", 52.09)));
+        await c.Settle(500);
+        WgTrace("wg-map: moving a pin");
         c.Render(Tree(Pin("Utrecht", 52.09), Pin("Haarlem", 52.38), Pin("Amsterdam", 52.37)));
-        await c.Settle(300);
+        await c.Settle(500);
         Check(pins.Select(p => p.Label).SequenceEqual(["Utrecht", "Haarlem", "Amsterdam"]) && ReferenceEquals(amsterdam, pins[2]),
             $"a pin added and one moved, the same pin object: [{string.Join(", ", pins.Select(p => p.Label))}]");
+        WgTrace("wg-map: removing two pins");
         c.Render(Tree(Pin("Haarlem", 52.38)));
-        await c.Settle(300);
+        await c.Settle(500);
+        WgTrace("wg-map: removed");
         Check(pins.Count == 1 && pins[0].Label == "Haarlem" && ReferenceEquals(pins, map.Pins), "two pins removed from the map's own collection");
         Check(Platform.Size(map) is { Width: > 0, Height: > 200 }, $"the map is laid out ({Platform.Size(map)})");
     }

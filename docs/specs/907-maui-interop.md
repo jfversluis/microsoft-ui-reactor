@@ -2127,6 +2127,110 @@ dependency order at the first parent, the latest value only, cancelled by an unm
 after it fires and after an unmount, a throwing write reported with the member named; mutants: write at mount, replay
 every value, keep the handler, throw into the callback).
 
+### 5.5 As built (4f-3)
+
+#### 5.5.1 Step 0: the premises, re-checked on five platforms
+
+Before any 4f-3 code, the §2 rows 4f-3's rules cite (X1, X2, X2b, X3, X4, and N3 for XH9's size rule) ran again on #31's
+head (`777cea4e`), in a `ReactorInterop=true` build, under `BENCH_EXCLUSIVE` (`~/.cache/devruns/4f3/runs/char-*.tap`), and
+on Windows through `maui-windows.yml` (run `48719379559`, `Characterize_Iop_X|Characterize_Iop_N3`, interop).
+
+- **Android 10/10, iPhone 11/11, iPad 11/11, Mac Catalyst 11/11, Windows 11/11; every row as §2 records it.** X1: the
+  census unchanged (no `{P}`/`{P}Changed` pair on any target; two-way defaults only `ShowHelperText`, `ExplodeIndex`,
+  `IsVisible`, `Lines`). X2: `SelectedIndex = 2` from code raised `SelectionChanged(2)` inside the write on every platform;
+  the initial selection's event arrived later, outside the write (iOS, iPadOS, Windows after load; the Mac before load,
+  `phase created`; Android never, its in-write event having fired before the handler was subscribed); `SfTextInputLayout.Text`
+  followed an `Entry` that is its content (`'typed'`) and not one wrapped in a `ContentView` (`''`); on Android
+  `ItemsSource` set before a parent still throws `NullReferenceException` (`SegmentViewHelper.GetEffectiveFlowDirection`).
+  X2b: the first-parent write is clean on all five; the selection's event inside the write on Android, outside it
+  (after load) on iOS, iPadOS and Windows, outside it before load on the Mac. X3: with a height `PaintSurface` at mount and
+  after Reactor's height change; without one 0 high and never painted. X4: MapKit mounts, moves to the region and
+  disconnects at removal (iPhone, iPad, Mac); Android not run (it crashes without a key, decision Q5). N3: the collapse
+  in stacks, a star row's size.
+- **Windows, new:** X2's `ItemsSource` before a parent doesn't throw; the selection's late event is iOS's. X4: the map
+  mounts (`MapHandler` over `MapControl`, 752 × 240) and disconnects at removal, but `MoveToRegion` leaves
+  `VisibleRegion` empty (no visible region without a map service key on the runner), so the generated `Map`'s fixture
+  checks its pins, not the region.
+- **A citation corrected, the rule unaffected:** §5.2 says `SfCircularChart.Series` has no setter ⟨X1⟩. It has one
+  (`SeriesProperty` is bindable, and X1's census lists `Series` among the bindable collections, not as getter-only). WG7c
+  never sets a collection, so the rule holds as written; `Map.Pins` is the validation set's getter-only collection.
+
+No premise failed.
+
+#### 5.5.2 Deviations from §5.1–§5.4, with the reason
+
+1. **WG2's vendor-base annotation is a cutoff, and the default includes the vendor bases.** `InheritanceCutoff =
+   typeof(SfView)` (on `[GenerateReactorWrapper]` and `[GenerateReactorObject]`) stops the walk at a vendor base. The
+   default surfaces every property declared below MAUI's `View`, `Layout`, `ContentView`, `TemplatedView` (and the
+   compatibility `Layout`), or below `Element` for a non-visual target, vendor bases included: `DoughnutSeries` needs
+   `ChartSeries`'s `ItemsSource`, `XBindingPath` and `YBindingPath`, and `SfSegmentedControl` `SfView`'s `Padding`.
+2. **WG5's info diagnostic (REACTORGEN030) reads only targets compiled from source.** A two-way default is the
+   `defaultBindingMode` argument of `BindableProperty.Create` in a static initializer; for a referenced assembly that is
+   IL, which a source generator can't read. The validation set is all referenced packages, so it reports none (X1: none
+   of its two-way defaults is a value a port controls). `MauiGeneratorTests.ATwoWayDefault_IsREACTORGEN030_AndStaysOneWay`
+   covers a source target.
+3. **WG5: a controlled value that is `null` in the element leaves the value to the control** (no write, no arm), the
+   meaning of `null` everywhere else in a generated element. MAUI has no `Optional<T>`.
+4. **WG6: the mount's write runs once events are wired, armed** (`DescriptorEntry.Wired`). Every other entry still writes
+   before events are wired. Written before the wiring, Android's in-write event for the mount's write had no subscriber,
+   so its arm outlived it and swallowed the next event with that value (found by
+   `ArmedEchoTests.AWriteThatChangesNothing_ArmsNothing`). Written after, both Android's in-write echo and iOS's late one
+   are consumed.
+5. **WG8: on the render thread a report is synchronous; from another thread it is posted under XH6's epoch** (a rebind
+   drops it). MAUI has no "during layout" signal, and SkiaSharp's `PaintSurface` (raised during a draw) must run inside
+   the event: its surface is only valid there. `HandlerContext.Report(Action<TElement>)` is the public form.
+6. **WG7a/WG7b: an empty single slot that Reactor never filled is left alone.** A slot syncs `null` only after Reactor put
+   a view there; otherwise the control's own content stays (`AvatarView` fills its `Border.Content` with its initials;
+   writing `null` at mount erased them). Found by the `AvatarView` snapshot and `Wrappers_Avatar`.
+7. **WG4 is two tables, not one cache.** `ElementHandlerRegistry.Get` consults the registry's own `HandlerTable` (exact,
+   then derived types) and then the process-wide one (`RegisterShared`, `RegisterSharedForDerivedTypes`). Each table
+   caches its derived-type lookups under its own generation (`HandlerTable.cs` 22–43), and no result is cached across the
+   two, so a registration after a lookup is seen and a root's own registration wins; the core is unchanged.
+8. **WG7c: each collection slot is one declared child** (a group of its children), so keys are per slot and the core's keyed
+   diff matches them within it. The native sync keeps the longest run of items already in order where they are and
+   moves the others (`Move` on an `ObservableCollection<T>`, else `RemoveAt` + `Insert`), so a sync takes
+   present − LIS moves, the minimum; a first sync appends in order. The views a generated wrapper gives a collection slot
+   go in as they are.
+9. **WG11's pending writes belong to the mount, not to its rebind count.** An unmount, a remount or a native another
+   mount took over cancels them (as §5.3 lists); a rebind (a recycled cell showing another item before its first parent)
+   keeps them, and the latest item's values are written (`AfterParentTests.ARebindBeforeTheParent_…`). The unmount
+   cancels only its own mount's writes.
+10. **CLR-only members (`[WrapOneWay]`, `[WrapInitial]`) write only a non-`null` value**, so an undeclared member never
+    overwrites the control's default; such a member can't be cleared back to `null` from Reactor.
+11. **No source map and no per-member fluent modifiers on MAUI.** Reactor.Maui has no `ReactorSourceMap` (spec 010), so the
+    MAUI mode emits no interceptor; the factory (named after the control) and `with` set members, and the shared
+    `ViewModifiers` apply. The WinUI mode's source map and `{Element}Extensions` are unchanged.
+12. **Release tracking.** `Reactor.Wrappers.Generator` has no `AnalyzerReleases` files: it isn't its own analyzer package
+    and its project suppresses `RS2008` (`Reactor.Wrappers.Generator.csproj`). The new ids are listed in the README and
+    here: REACTORGEN030 (info), REACTORGEN031 (warning), REACTORGEN032 (warning); REACTORGEN001 has a MAUI message naming
+    the three bases.
+13. **WG10:** the WinUI-only analyzers (`WrapAlias`, `WrapContent`, `WrapControlled`, `WrapConvert`, `WrapElementSlot`,
+    `WrapLifecycle`, and `WrapEvent`'s `Enables` check) skip MAUI targets; the generator reports a WinUI-only attribute on
+    a MAUI target as REACTORGEN032, and `[GenerateReactorDescriptor]` (WinUI's descriptor-only mode) too. The
+    `Include`/`Exclude` analyzer accepts a MAUI target's event names, which select its callbacks.
+14. **Names.** An attribute on the record binds names in the record's scope, where the factory is named after the control,
+    so `nameof(SfSegmentedControl.SelectedIndex)` names the factory: the README says to name the control through an alias.
+    The tests name the `Map` wrapper `MapViewElement`: `MapElement` is a MAUI Maps type.
+15. **The descriptors share their entries** (`DescriptorEntries.cs`): `ControlDescriptor`'s `Property`, `OneWay`,
+    `Initial`, `Controlled` and `Event` moved there unchanged in behavior, beside `ControlledArmed`, `AfterParent` and the
+    non-visual `ObjectDescriptor`.
+
+#### 5.5.3 Tests and mutants
+
+⟨5.5.3⟩
+
+#### 5.5.4 Devices, benchmarks, shipping gate
+
+⟨5.5.4⟩
+
+#### 5.5.5 Known limitations and PENDING-MANUAL
+
+- **Maps on Android: PENDING-MANUAL** (decision Q5): without a Google Maps key the app crashes in the Maps SDK (X4), so
+  `Wrappers_Map` skips on Android, inventoried.
+- Template members (`[WrapTemplate]`) render each item in its own `ReactorView`; a new render function replaces the
+  template, so pass a cached one. No validation-set control needed one (headless only).
+- REACTORGEN030 can't see a referenced assembly's two-way defaults (item 2).
+
 ## 6. The developer loop (L)
 
 **What works ⟨L1⟩:** on the iOS simulators in Debug the runtime supports metadata updates, Reactor.Maui's handler is

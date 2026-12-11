@@ -220,6 +220,20 @@ Conventions for contributors:
   toolkit in an unpackaged app (spec 907 §4.7). BlazorWebView goes
   through `XamlHost` (documented).
 
+- **MAUI renderer: the wrapper generator's MAUI mode (spec 907 §5).** `Microsoft.UI.Reactor.Maui` now ships the wrapper
+  generator and its authoring attributes. `[GenerateReactorWrapper(typeof(T))]` on a MAUI view generates a `ViewElement`
+  with a `ControlDescriptor`; the new `[GenerateReactorObject(typeof(T))]` wraps a non-visual `BindableObject` (a chart's
+  series, a map's pin) as an `ObjectElement` with an `ObjectDescriptor`, a child of a collection slot. Both register
+  themselves on every registry (`ElementHandlerRegistry.RegisterShared`). `View`-typed members are slots whose child is
+  always a Controls view, `IView`-typed ones take any view, `[WrapCollection]` reconciles an existing collection in place
+  (insert, remove, move), `[WrapTemplate]` takes a render function. Controlled values are annotated
+  (`[WrapControlled(P, Event = E, Value = A)]`): Reactor's own writes are never reported, whether the control raises its
+  event inside the write or after it (`ControlDescriptor.ControlledArmed`); `[WrapAfterParent]` holds a write until the
+  control has a parent (`ControlDescriptor.AfterParent`). New public API on the MAUI renderer: `ObjectElement`,
+  `ObjectDescriptor`, `Slots`, `SlotKind`, `ReactorTemplates`, `HandlerContext.Report`, and the members above. The
+  generator's WinUI output is unchanged (byte-identical); the new attributes and the `InheritanceCutoff`, `Event` and
+  `Value` members apply to MAUI targets only.
+
 - **Services in the shared core: new public API in `Microsoft.UI.Reactor.Core`, which WinUI ships (spec 907 SV7).**
   `ServiceScope`, `ReactorServices` (`Scope`, `Default`) and the `UseService<T>()` / `UseOptionalService<T>()` hooks
   (`ServiceHooks`, and shortcuts on the core's `ReactorComponent`). For WinUI apps: `Component` gains `UseService` and
