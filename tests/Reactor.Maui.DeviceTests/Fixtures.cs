@@ -71,6 +71,7 @@ public static partial class Fixtures
         .. WindowsCharacterization5Fixtures(),
         .. WindowsCharacterization6Fixtures(),
         .. WindowsCharacterization7Fixtures(),
+        .. WindowsCharacterization8Fixtures(),
         .. SessionEndCharacterizationFixtures(),
         .. WindowObserverFixtures(),
         .. InputInFlightFixtures(),

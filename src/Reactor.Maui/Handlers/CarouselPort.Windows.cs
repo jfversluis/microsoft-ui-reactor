@@ -330,7 +330,7 @@ internal sealed class WinUICarouselPort : ICarouselPort, IDisposable
 
     private void OnManipulationStarted(object? sender, object e)
     {
-        Log("manipulation started");
+        Log($"manipulation started at {_sv?.HorizontalOffset:0.#}, extent {_sv?.ExtentWidth:0.#}, scrollable {_sv?.ScrollableWidth:0.#}");
         ReleaseLandingHide("a manipulation");
         _appTarget = null;
         _motion.ManipulationStarted();
@@ -353,7 +353,7 @@ internal sealed class WinUICarouselPort : ICarouselPort, IDisposable
 
     private void OnViewChanged(object? sender, WC.ScrollViewerViewChangedEventArgs e)
     {
-        if (!e.IsIntermediate) Log($"view changed (final) at {_sv?.HorizontalOffset:0.#}");
+        if (!e.IsIntermediate) Log($"view changed (final) at {_sv?.HorizontalOffset:0.#} (scrollable {_sv?.ScrollableWidth:0.#})");
         if (!e.IsIntermediate && _landingHide is not null && _projection is { } landing && Sample() is { Aligned: true } there && there.Shown == landing.Target)
             ReleaseLandingHide("landed");
         _motion.ViewChanged(e.IsIntermediate);
@@ -401,6 +401,9 @@ internal sealed class WinUICarouselPort : ICarouselPort, IDisposable
 
     private double Pitch(WC.ScrollViewer sv) =>
         CarouselPaging.Pitch(sv.ViewportWidth, _view.PeekAreaInsets.Left, _view.PeekAreaInsets.Right);
+
+    /// <summary>The list's own index of the container shown (looping: within the whole loop range).</summary>
+    internal int? ShownRaw => _disposed ? null : Measure()?.Raw;
 
     public CarouselSample? Sample()
     {
@@ -568,7 +571,7 @@ internal sealed class WinUICarouselPort : ICarouselPort, IDisposable
             timer?.Stop();
             if (fromTimer) global::System.Diagnostics.Debug.WriteLine("Reactor carousel: the items barrier completed from its 500 ms bound");
             _list.UpdateLayout();
-            Log($"barrier completes{(fromTimer ? " (from its bound)" : "")}: sample {Sample()}, offset {_sv?.HorizontalOffset:0.#}");
+            Log($"barrier completes{(fromTimer ? " (from its bound)" : "")}: sample {Sample()}, offset {_sv?.HorizontalOffset:0.#}, extent {_sv?.ExtentWidth:0.#}, scrollable {_sv?.ScrollableWidth:0.#}, items {_list.Items.Count}");
             if (_deferredApp is { } app)
             {
                 _deferredApp = null;
