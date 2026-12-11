@@ -40,8 +40,12 @@ jobs:
     name: Build and test (macOS)
     runs-on: xcode-27
     # Raised from 60: the Release build plus headless suites now take 39-60+ minutes on the hosted runner (4f-2's runs hit
-    # 60 in the Release build after headless passed). Splitting the job is a phase-9 item, like the device-suite sharding.
-    timeout-minutes: 90
+    # 60 in the Release build after headless passed). Raised from 90 to 150: the hosted runner sometimes stalls inside one
+    # link or trimming step (#33 run 48807789372 attempt 2: no output for 67 min in the Android trimmed build, cancelled
+    # at 90; 4g-3 run 48821295883: 74 min in one maccatalyst-x64 link, cancelled), while the job normally takes 35-45
+    # minutes; the flake ledger counts them ("hosted-runner link stalls"). The build step's heartbeat names the stalled
+    # tool. Splitting the job is a phase-9 item, like the device-suite sharding.
+    timeout-minutes: 150
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -86,7 +90,30 @@ jobs:
         run: dotnet test tests/Reactor.Maui.Tests/Reactor.Maui.Tests.csproj --no-restore -c Release
 
       - name: Build (Release, all platforms)
-        run: dotnet build Reactor.Maui.slnx --no-restore -c Release
+        # Diagnostics for the link stalls above: every 5 minutes a heartbeat lists the build's running tools with their
+        # elapsed times, and the console lines carry timestamps; the binary log is kept as an artifact, even when the
+        # job is cancelled.
+        run: |
+          mkdir -p artifacts/build
+          ( while sleep 300; do
+              echo "::group::build heartbeat $(date -u +%H:%M:%S)"
+              ps -axo etime=,pid=,command= | grep -E 'illink|ILLink|ld64|/ld |clang|aapt2|r8\.jar|d8\.jar|mono-aot-cross|ilc|actool|ibtool|codesign' \
+                | grep -v grep | cut -c1-220 | head -20 || true
+              echo "::endgroup::"
+            done ) &
+          heartbeat=$!
+          status=0
+          dotnet build Reactor.Maui.slnx --no-restore -c Release -bl:artifacts/build/build.binlog -clp:ShowTimestamp || status=$?
+          kill "$heartbeat" 2>/dev/null || true
+          exit $status
+
+      - name: Upload the build's binary log
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: maui-build-binlog
+          path: artifacts/build
+          if-no-files-found: ignore
 
       - name: Navigation model under Native AOT (spec 903 §2.5)
         run: |
