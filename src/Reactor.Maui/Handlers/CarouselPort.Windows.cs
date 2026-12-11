@@ -210,6 +210,9 @@ internal static class CarouselPlacementSeams
     /// <summary>Runs as a placement starts (a test stalls the UI thread from here).</summary>
     public static Action? OnPlacementStart;
 
+    /// <summary>Runs as an items barrier is issued (a test stalls the UI thread before its completion from here).</summary>
+    public static Action? OnBarrier;
+
     public static void Reset()
     {
         HoldReveal = false;
@@ -218,6 +221,7 @@ internal static class CarouselPlacementSeams
         JumpOffByPages = 0;
         NoLayout = false;
         OnPlacementStart = null;
+        OnBarrier = null;
     }
 }
 
@@ -598,6 +602,7 @@ internal sealed class WinUICarouselPort : ICarouselPort, IDisposable
             _landingHide = OwnedNativeValue.Take(WinUIValues.Instance, window, W.UIElement.OpacityProperty, 0.0);
             _barrierHide = true;
         }
+        CarouselPlacementSeams.OnBarrier?.Invoke();
         timer = queue.CreateTimer();
         timer.Interval = s_barrierBound;
         timer.IsRepeating = false;

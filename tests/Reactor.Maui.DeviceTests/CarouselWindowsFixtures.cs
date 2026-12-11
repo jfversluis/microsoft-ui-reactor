@@ -384,6 +384,9 @@ public static partial class Fixtures
             ("move the current item", 2, ["p2", "p0", "p1", "p3", "p4"], 0),
             ("append", 2, [.. Pages, "new"], 2),
             ("replace all", 3, ["y0", "y1", "y2"], 1),
+            // The UI thread stalled between the publication and its barrier's completion (gate run 48846178239: 700 ms):
+            // frames rendered before the completion are hidden, not MAUI's clamp (y2).
+            ("replace all, stalled before the barrier", 3, ["y0", "y1", "y2"], 1),
         };
         CarouselPlacementSeams.Trace = true;
         foreach (var (name, at, items, declared) in cases)
@@ -402,6 +405,19 @@ public static partial class Fixtures
                 centred.Add(sv.Opacity > 0 ? WinCentredKey(view) : "(hidden)");
             };
             W.Media.CompositionTarget.Rendering += rendering;
+            var stalled = false;
+            if (name.EndsWith("stalled before the barrier", StringComparison.Ordinal))
+            {
+                CarouselPlacementSeams.OnBarrier = () =>
+                {
+                    CarouselPlacementSeams.OnBarrier = null;
+                    Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread().TryEnqueue(() =>
+                    {
+                        stalled = true;
+                        global::System.Threading.Thread.Sleep(300);
+                    });
+                };
+            }
             try
             {
                 state.SetItems(items);
@@ -413,8 +429,10 @@ public static partial class Fixtures
             finally
             {
                 W.Media.CompositionTarget.Rendering -= rendering;
+                CarouselPlacementSeams.OnBarrier = null;
             }
             await CarouselSettled(c, view);
+            if (name.EndsWith("stalled before the barrier", StringComparison.Ordinal)) Check(stalled, $"{name}: the UI thread was stalled (positive control)");
             Note($"{name}: frames after the publication: sampled [{string.Join(",", after)}], centred text [{string.Join(",", centred)}], at rest {ShownKey(view)}, reports [{string.Join(",", state.Reports)}], projections {view.Controller.Projections}; trace {WinTrace(view, 12)}");
             // What the frame shows: the item centred on screen, in the frames the list is visible.
             var visible = centred.Where(k => k != "(hidden)").ToList();
