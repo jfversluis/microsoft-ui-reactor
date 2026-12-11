@@ -371,6 +371,11 @@ T5's oracle and M7 approved (`TabIndexScope`'s ownership and restore, the oracle
 |---|---|---|
 | M6's ownership ended only at a release. A touch WinUI cancels (`PointerCanceled`) ends MAUI's pan as `Canceled` with no release, and the follow's release handler is removed with the pan, so the old touch's id stayed the owner: every later touch (a new id) on that view was refused for its life, and the stale press time made the first update's estimate about 0. The mouse (one constant id) was unaffected | the pan's end, completed or canceled, calls the port's new `PanEnded(view)` (Windows: `PointerVelocity.EndOwnership()`; a no-op elsewhere), and the follow also ends the owner's ownership at its `PointerCanceled` | `WindowsPan_CanceledWithoutARelease_EndsTheOwnership_SoTheNextTouchsPressTracks` (a real `PointerVelocity` behind the recording port: A presses, pans, is canceled with no release; B's press is accepted and B's own samples give the position, start and velocity). Mutants: the hook not called → KILLED; `EndOwnership` a no-op → KILLED |
 
+At `9ab163bf` (the fix): headless 2,513 / 2,513 on the Mac, the Release build 0 warnings and 0 errors, and the Windows
+gate runs `48717098926`, `48717111855` and `48717124699`: **369 passed, 58 skipped, 0 failed, three times**, gate mode.
+The change is Windows-only behind a port hook (a no-op elsewhere), so the local Apple and Android suites at `0e8cf118`
+stand.
+
 ## PENDING-MANUAL
 
 A real mouse drag of a window's frame (CI drives the user's resize and move through `AppWindow`), the title bar's drag
