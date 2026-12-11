@@ -298,7 +298,7 @@ At `7f9c14f5` (the snapshot, packed fresh: `0.0.0-ship.20261209182318`), under `
 | `b761a3ac`, `a857ceba`, `7b5b7d05` | `48403812831`, `48413909099`, `48415598889` | cancelled by the next push each time | | |
 | `1b7019c0` (`206726fd`'s code) | `48430983282` | ✅ | 357 / 70 / 0 + interop 5 / 5 on the rerun (the first attempt hit the 4200 s alarm in `Flow_Walk [controls]`, #30's known frame-starved stall) | 347 / 80 / 0 |
 | `75142e5d` (`0e8cf118`'s code) | `48653774391` | ✅ | **357 / 70 / 0**, interop 5 / 5 | 346 / 80 / 1: `CollectionView_RefsInItemComponents_FollowTheirCells [controls]` (the CI simulator recycled no cell, the known row); its rerun 344 / 80 / 3: the same row, `CollectionView_SelectionInItems_Recycling [direct]` (recycling again) and `Dialogs_Prompt_ReportsTheTextTyped` (a 30 s timeout). None runs 4g-2's changed code; all three pass on the local iPhone and iPad at `0e8cf118` |
-| **this report's head** (`0e8cf118`'s code, #30's CI-only `04da98a1`) | in PR #32's body | | | |
+| **`b079d9ce`** (`0e8cf118`'s code, #30's CI-only `04da98a1`) | `48690180662` | ✅ | **357 / 70 / 0** + interop 5 / 5 on the rerun of its failed job; the first attempt hit the 4200 s alarm stalled in `Characterize_ShellFlyout_LeaveDisabledTiming` (#214; 213 had passed) and its interop leg was cancelled at the job limit, recorded as the CI Mac's known stall | **347 / 80 / 0** on the rerun; the first attempt 346 / 80 / 1, the known `CollectionView_RefsInItemComponents_FollowTheirCells [controls]` row |
 
 `Animation_CellsReuse [direct]` on the CI Mac: 2 failures in 3 full runs on this branch against none in #30's 7 (a
 tween's dimmed 0.3 on a cell rebound to item 98 or 99). 4g-2 changes no code that runs in it (a direct label in a
