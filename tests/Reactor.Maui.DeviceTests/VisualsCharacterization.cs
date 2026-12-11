@@ -171,19 +171,26 @@ public static partial class Fixtures
             HorizontalOptions = LayoutOptions.Start,
             VerticalOptions = LayoutOptions.Start,
         };
+        var clock = global::System.Diagnostics.Stopwatch.StartNew();
         c.ShowNative(image);
         await NativeLoaded(c, image);
+        var laidOut = clock.ElapsedMilliseconds;
         await c.WaitFor(() => VisualsPlatform.PlatformImage(image) is not null, "the decoded image");
+        var decoded = clock.ElapsedMilliseconds;
         await c.Settle();
         var atMount = Volatile.Read(ref opens);
         var size = VisualsPlatform.PlatformImageSize(image);
-        Console.WriteLine($"# stream image: opened {atMount} time(s) at mount; decoded {size.Width}x{size.Height}");
+        Console.WriteLine($"# stream image: opened {atMount} time(s) at mount; decoded {size.Width}x{size.Height}; laid out after {laidOut} ms, decoded after {decoded} ms");
         Check(atMount > 0, "the stream was opened");
         Check(size.Width > 0 && size.Height > 0, "the platform image was decoded");
 
         var first = VisualsPlatform.PlatformImage(image);
         image.Source = ImageSource.FromStream(() => { Interlocked.Increment(ref opens); return new MemoryStream(png); });
+        var swap = clock.ElapsedMilliseconds;
         await c.WaitFor(() => Volatile.Read(ref opens) > atMount, "a new source instance to be opened (positive control)");
+        // Logged, not asserted: when the new instance's platform image arrives (it has replaced the first in every run so far).
+        while (ReferenceEquals(first, VisualsPlatform.PlatformImage(image)) && clock.ElapsedMilliseconds - swap < 10_000) await Task.Delay(16);
+        Console.WriteLine($"# stream image: the new instance's image after {clock.ElapsedMilliseconds - swap} ms");
         await c.Settle();
         Console.WriteLine($"# stream image: a new instance opened {Volatile.Read(ref opens) - atMount} more; new platform image {!ReferenceEquals(first, VisualsPlatform.PlatformImage(image))}");
     }

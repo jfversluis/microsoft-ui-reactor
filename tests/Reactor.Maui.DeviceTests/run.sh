@@ -197,7 +197,7 @@ case "$platform" in
       [[ "$REACTOR_APP_LOCALE" =~ ^[A-Za-z]{2,3}([_-][A-Za-z0-9]{2,8})?$ ]] || { echo "REACTOR_APP_LOCALE must be a language tag" >&2; exit 2; }
       launch_args=(-AppleLanguages "($REACTOR_APP_LOCALE)" -AppleLocale "$REACTOR_APP_LOCALE")
     fi
-    SIMCTL_CHILD_REACTOR_DEVICE_TEST_FILTER="${REACTOR_DEVICE_TEST_FILTER:-}" SIMCTL_CHILD_REACTOR_HOST_GESTURES="${REACTOR_HOST_GESTURES:-}" SIMCTL_CHILD_REACTOR_HOST_MOTION="${REACTOR_HOST_MOTION:-}" \
+    SIMCTL_CHILD_REACTOR_DEVICE_TEST_FILTER="${REACTOR_DEVICE_TEST_FILTER:-}" SIMCTL_CHILD_REACTOR_DEVICE_TEST_REPEAT="${REACTOR_DEVICE_TEST_REPEAT:-}" SIMCTL_CHILD_REACTOR_HOST_GESTURES="${REACTOR_HOST_GESTURES:-}" SIMCTL_CHILD_REACTOR_HOST_MOTION="${REACTOR_HOST_MOTION:-}" \
       with_timeout xcrun simctl launch --console-pty --terminate-running-process "$device" "$app_id" ${launch_args[@]+"${launch_args[@]}"} > "$out/ios.log" 2>&1 || true
     extract_tap < "$out/ios.log" > "$tap"
     ;;
