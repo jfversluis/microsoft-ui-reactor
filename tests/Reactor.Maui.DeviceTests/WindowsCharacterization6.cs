@@ -767,7 +767,9 @@ public static partial class Fixtures
             WC.ScrollViewer? sv = null;
             void Step()
             {
-                if (revealed || sv is not { } s || trace.Shown() is not { } shown) return;
+                // The LayoutUpdated handler outlives the case: after the unmount trace.Shown() threw inside a WinUI event,
+                // a stowed exception that ended the process (0xC000027B, R6). The fixture's fault, not the carousel's.
+                if (done || revealed || sv is not { } s || trace.Shown() is not { } shown) return;
                 if (shown.Item == position && Math.Abs(shown.Delta) < 1)
                 {
                     if (shown.Text != expected) return;
