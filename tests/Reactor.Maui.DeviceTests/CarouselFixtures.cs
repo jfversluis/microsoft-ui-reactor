@@ -215,7 +215,7 @@ public static partial class Fixtures
             }
             return string.Join(" ", seen);
         }
-        port.ScrollTo(2, false);
+        port.ScrollTo(2, false, new CarouselOwnCall(2, false, replay: false));
         Note($"plain jump to 2: {await Frames(30)}");
         state.Tick(1);
         await c.Drain(1);
@@ -226,13 +226,13 @@ public static partial class Fixtures
         await c.Drain(1);
         Note($"declared 2 (IsCurrent moves, no scroll needed): {await Frames(40)}");
         view.Host.RenderRealized();
-        port.ScrollTo(4, true);
+        port.ScrollTo(4, true, new CarouselOwnCall(4, true, replay: false));
         Note($"cells re-rendered and ScrollTo(4) in one turn: {await Frames(60)}");
         view.Host.RenderRealized();
 #if IOS || MACCATALYST
         ((UIKitView)view.Handler!.PlatformView!).LayoutIfNeeded();
 #endif
-        port.ScrollTo(1, true);
+        port.ScrollTo(1, true, new CarouselOwnCall(1, true, replay: false));
         Note($"cells re-rendered, LayoutIfNeeded, ScrollTo(1): {await Frames(60)}");
         await CarouselSettled(c, view);
         var before = view.Controller.Projections;
@@ -244,16 +244,16 @@ public static partial class Fixtures
         var events = new List<string>();
         view.ScrollToRequested += (_, e) => events.Add($"request {e.Index} animate {e.IsAnimated}");
         view.PositionChanged += (_, e) => events.Add($"position {e.CurrentPosition}");
-        view.Controller.Port!.ScrollTo(0, true);
+        view.Controller.Port!.ScrollTo(0, true, new CarouselOwnCall(0, true, replay: false));
         Note($"port ScrollTo(0) outside Reactor: {await Frames(60)}; events [{string.Join("; ", events)}]");
         c.Unmount();
         foreach (var (spacing, peek) in new[] { (8d, (Thickness?)null), (0d, new Thickness(40, 0)), (8d, new Thickness(40, 0)) })
         {
             (view, state) = await ShowCarouselApp(c, MauiHandlers.CreateRegistry(), spacing: spacing, peek: peek);
             port = view.Controller.Port!;
-            port.ScrollTo(2, true);
+            port.ScrollTo(2, true, new CarouselOwnCall(2, true, replay: false));
             Note($"spacing {spacing}, peek {peek?.Left ?? 0}: ScrollTo(2, animate): {await Frames(60)}; MAUI Position {view.Position}; {CarouselPlatform.State(view)}");
-            port.ScrollTo(3, false);
+            port.ScrollTo(3, false, new CarouselOwnCall(3, false, replay: false));
             Note($"spacing {spacing}, peek {peek?.Left ?? 0}: ScrollTo(3, jump): {await Frames(20)}; MAUI Position {view.Position}; {CarouselPlatform.State(view)}");
             view.Position = 1;
             Note($"spacing {spacing}, peek {peek?.Left ?? 0}: Position = 1: {await Frames(40)}; MAUI Position {view.Position}; {CarouselPlatform.State(view)}");

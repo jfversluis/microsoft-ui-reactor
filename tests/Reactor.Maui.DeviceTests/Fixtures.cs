@@ -76,6 +76,7 @@ public static partial class Fixtures
         .. InputInFlightFixtures(),
         .. WindowsGateFixtures(),
         .. WindowsDesktopFixtures(),
+        .. CarouselWindowsFixtures(),
         .. WindowsDialogFixtures(),
         .. A11yFixtures(),
         new("NavigationStack_PushReachesThePlatform_AndBackIsReported", NavigationBack),

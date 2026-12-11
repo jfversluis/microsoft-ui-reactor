@@ -173,7 +173,7 @@ public static partial class CarouselPlatform
                 injector.InjectTouchInput([Info(new Point(from.X + (to.X - from.X) * t, y), global::Windows.UI.Input.Preview.Injection.InjectedInputPointerOptions.Update | Contact)]);
             }
             mark($"moved: manipulating {motion.Manipulating}");
-            var clock = Stopwatch.StartNew();
+            var clock = System.Diagnostics.Stopwatch.StartNew();
             async Task Held(Func<bool> until)
             {
                 while (!until())

@@ -178,11 +178,11 @@ internal static class CarouselPlacementSeams
     /// <summary>The content never counts as bound.</summary>
     public static bool NeverBound;
 
-    /// <summary>Each placement jump is off by this many pages.</summary>
+    /// <summary>Each placement jump lands this many pages off, alternately ahead and behind (the jumps never converge).</summary>
     public static int JumpOffByPages;
 
-    /// <summary>The port's layout handler detaches after its first pass (layout "stops").</summary>
-    public static bool DetachLayoutAfterFirst;
+    /// <summary>The port's layout handler is never attached (layout "stops" for the placement).</summary>
+    public static bool NoLayout;
 
     public static void Reset()
     {
@@ -190,7 +190,7 @@ internal static class CarouselPlacementSeams
         NoWatchdog = false;
         NeverBound = false;
         JumpOffByPages = 0;
-        DetachLayoutAfterFirst = false;
+        NoLayout = false;
     }
 }
 
@@ -446,12 +446,13 @@ internal sealed class WinUICarouselPort : ICarouselPort, IDisposable
         _layoutPasses = 0;
         Isolate(sv);
         if (!_view.Loop && Declared() is { } declared && Pitch(sv) is var pitch && pitch > 0)
-            sv.ChangeView(declared * pitch + JumpError(pitch), null, null, true);
-        _list.LayoutUpdated += OnPlacementLayout;
+            sv.ChangeView(declared * pitch + JumpError(pitch, 0), null, null, true);
+        if (!CarouselPlacementSeams.NoLayout) _list.LayoutUpdated += OnPlacementLayout;
         StartWatchdog();
     }
 
-    private double JumpError(double pitch) => CarouselPlacementSeams.JumpOffByPages * pitch;
+    private static double JumpError(double pitch, int jump) =>
+        CarouselPlacementSeams.JumpOffByPages * pitch * (jump % 2 == 0 ? 1 : -1);
 
     // MAUI's Position as it stands: the mounted declaration, or what an app wrote through the ref before ready.
     private int? Declared()
@@ -487,7 +488,6 @@ internal sealed class WinUICarouselPort : ICarouselPort, IDisposable
         if (_disposed || _placement is not { } placement || _sv is not { } sv) return;
         _layoutSeen = true;
         _layoutPasses++;
-        if (CarouselPlacementSeams.DetachLayoutAfterFirst && _layoutPasses >= 1) _list.LayoutUpdated -= OnPlacementLayout;
         if (Declared() is not { } declared)
         {
             Reveal();
@@ -501,7 +501,7 @@ internal sealed class WinUICarouselPort : ICarouselPort, IDisposable
                 if (!CarouselPlacementSeams.HoldReveal) Reveal();
                 break;
             case PlacementStep.Jump:
-                sv.ChangeView(sv.HorizontalOffset + placement.Jump + JumpError(pitch), null, null, true);
+                sv.ChangeView(sv.HorizontalOffset + placement.Jump + JumpError(pitch, placement.Jumps), null, null, true);
                 break;
         }
     }
