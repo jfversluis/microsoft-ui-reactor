@@ -704,6 +704,14 @@ list shows what the app declares (a refused tap is undone). Multiple selection c
 as a set. On iOS and Mac Catalyst, Reactor also checks the native selection after MAUI's deferred
 batch updates and repairs it, without reporting anything.
 
+**Cells on iOS and Mac Catalyst.** MAUI's list cells can't be re-created from their native object
+once their managed object is collected. So a list keeps every cell the platform created for it,
+with its item's tree, until the list unmounts, including cells the platform discarded while
+scrolling or after a layout change. That count grows with relayout churn (flips, rotations,
+resizes), not with the number of items. At the unmount the list takes each cell's content out of its
+cell. A plain MAUI `CollectionView` whose template hosts a Reactor view isn't covered by this until
+MAUI's cells get a handle constructor (pending upstream).
+
 **Drawing the selection.** Give the template the item's `ItemState` to draw a selected item
 yourself, instead of MAUI's `Selected` visual state. `IsSelected` is the declared selection
 (`None` selects nothing, `Single` compares `SelectedKey`, `Multiple` looks in `SelectedKeys`), so a

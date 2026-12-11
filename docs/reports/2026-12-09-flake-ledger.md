@@ -1,0 +1,593 @@
+# MAUI device tests: flake ledger (2026-12-09)
+
+This ledger covers every device-test fixture that failed in one CI attempt and passed in another on the same code. It ranks them by how often that happened and records the root cause of each recurring one. Root causes found and fixed in this round are on `maui/flake-fixes` (PR "MAUI device tests: root-caused flake fixes"). The repeat runs behind them are on `maui/diag-flakes`, a diagnostics branch that isn't for merge.
+
+## Summary
+
+- **41 fixtures** (grouped by name, all three CI platforms) failed in one attempt and passed in another on the same code. Most of the Windows entries came from the two days `maui-windows.yml` was being brought up (4g-1). Those were fixed as they appeared, and none has failed since. The ranked table below shows each fixture's passes since its last failure.
+- **Recurring flakes still active before this round:** three fixture flakes and the Mac Catalyst job stall, all on the Apple jobs whose reruns prompted this work. The three fixture flakes are root-caused and fixed on `maui/flake-fixes`. Each fix is mutation-checked on both Apple platforms and repeated at least 40 times on CI on its platform, and on the other Apple platform too except `Animation_CellsReuse`. The stall is root-caused to a MAUI defect that Reactor's lists ran into: a list cell whose managed peer was collected while Reactor's content still sat in it. It is mitigated in Reactor (section 4) and fails fast if it ever recurs.
+
+  | Fixture | Platform | CI failures | Mechanism | Kind |
+  |---|---|---|---|---|
+  | `CollectionView_RefsInItemComponents_FollowTheirCells` | iOS | 14 of 78 runs | UIKit doesn't promise to recycle cells under large non-animated jumps | fixture premise (plain-MAUI behaviour) |
+  | `Animation_CellsReuse` | Mac Catalyst | 2 (6 of 100 on repeat) | presentation layer read in the turn a prefetched cell was rebound | fixture instrument timing |
+  | `Transition_EnterExit`, `Animate_RenderMidTween` | iOS | 2 runs (2 of 60 on repeat) | `Task.Delay` continuations run late on the CI simulator while the UI thread animates on time | fixture timing assumption |
+  | Mac Catalyst job stall | Mac Catalyst | 7 CI jobs killed at the suite limit (and 1 diagnostic job) | MAUI's list cells can't be marshaled once their peer is collected; Reactor's content still in such a cell is laid out, and the exception spins in AppKit's commit observer | MAUI defect, mitigated in Reactor (section 4) |
+
+- **No Reactor product bug** was behind the three fixture flakes. The stall's mitigation is the one product change: Apple lists hold their cells' native cells while mounted, and take their content out of the cells at the unmount. On each failing view, the product state was right: the model layer, the virtual view, the refs and the ghost's lifetime. In each case, the instrument or the premise was wrong.
+- **Open:** `ScrollView_ScrollToAnElement_Superseded` (iOS, 2 of 59), `MenuBar_RetainedTokens_Windows [direct]`'s residual failure (1 of 67), `Echo_CoercedWrites_ShowTheCoercedValue_AndReportNothing [controls]` (Windows, 1 in about 80 runs; it needs the full suite, and a failure now prints its trace). See "Not resolved".
+- **Fixed after the review round:** `Dialogs_Prompt_ReportsTheTextTyped` (iOS, 2 timeouts), root-caused to the process's first software keyboard and fixed in the test app (section 5).
+- **Recorded, not fixed here:** `WrapperCommand_CommandRemovedClearsMetadata` (a known upstream WinUI selftest flake, 3 occurrences), `Characterize_StreamImage_LoadCount` (iOS, 2 in about 205 jobs; a slow off-thread decode, recommended for on-demand), and the macOS build job's long silent link and trim steps (7 jobs hit the limit; the limit is now 150 minutes and the step prints a heartbeat and keeps its binary log). See "Failures that aren't fixture flakes" and "PR #33's CI at f6dd2c5b7".
+
+## Sources and method
+
+- **Runs.** The ledger covers every run of `maui.yml`, from 2026-11-23 to 2026-12-09 (166 runs, 176 attempts). It also covers every run of `maui-windows.yml`, from 2026-12-07 to 2026-12-09 (271 runs). That window is that workflow's whole history. All branches and all attempts are included. Jobs come from `actions/runs/<id>/attempts/<n>/jobs`.
+- **After the data cut.** Five later failures that bear on open items (`MenuBar_RetainedTokens_Windows`, `ScrollView_ScrollToAnElement_Superseded`, `Echo_CoercedWrites_ShowTheCoercedValue_AndReportNothing`, and twice `Dialogs_Prompt_ReportsTheTextTyped`) were added by hand from their job logs. For their fixtures, "passes since" isn't counted.
+- **Logs.** 684 device-test job logs were parsed (`Device tests (maccatalyst|ios)` and `Device tests (Windows, …)`); 10 had expired. Each fixture's TAP `ok`/`not ok` result comes from the job log, along with the `#` lines after a `not ok` (the failure message).
+- **Excluded.** Deliberate mutant branches (`mut/*`, `maui/phase-04fg-diag`) and this round's `maui/diag-flakes` (repeat runs and mutants) are left out.
+- **Flake evidence** for each failure, in this order:
+  - **rerun**: a later attempt of the same run passed the fixture.
+  - **same-sha**: another run at the same SHA passed it.
+  - **same-signature**: the same normalized failure message (digits masked) as a rerun or same-sha flake of the fixture.
+  - **same-mechanism**: matches a mechanism reproduced on `maui/diag-flakes`.
+  - **between-passes**: the fixture passed on that branch both before and after the failure.
+
+  Failures with none of these, such as a bug that was fixed and never came back, aren't flakes and aren't listed.
+- **Count.** One count is one job attempt in which the fixture failed. Its `[controls]`/`[direct]` variants count once together. Fixtures are grouped by name without the registry suffix.
+- **Passes since.** For each fixture, the jobs on that platform that ran it after its last flaky failure, counted as passed (failed).
+
+## Root causes and fixes in this round
+
+### 1. `CollectionView_RefsInItemComponents_FollowTheirCells` (iOS, 14 failures, the top Apple flake)
+
+**Symptom.** The check "at least one cell was recycled for another item" failed with 87 trees, 0 recycled and 0 unmounted. Passing runs showed 87 trees with 16 or 25 recycled.
+
+**Mechanism.** The fixture scrolls a 300-item list with four non-animated `ScrollTo` jumps of 60–80 items (several screens each) and expects the platform to have recycled a cell. `maui/diag-flakes` counted the native `UICollectionViewCell`s after each jump on the CI simulator:
+
+| Run | After jump 1 | After jump 2 | After jump 3 | After jump 4 |
+|---|---|---|---|---|
+| Typical passing run (56 of 60) | 32 cells | 32 cells (first screen's 16 reused) | 48 | 71 |
+| Failing run (2 of 60) | 32 cells | 48 cells | 64 | 87 (every cell new) |
+
+UIKit keeps the cells of earlier positions realized and reuses them only now and then. A plain-MAUI `CollectionView` with a templated `Label`, under the same four jumps, rebinds no cell in any iOS run and in only 1 of 10 Mac Catalyst runs:
+
+| Plain-MAUI drive | iOS | Mac Catalyst |
+|---|---|---|
+| 4 jumps (as the fixture) | 0 of 68 runs rebind | 1 of 10 runs rebinds |
+| 8-item steps (under a screen) | 10 of 10 rebind 24+ cells by item 40 | 10 of 10 |
+| 1 animated scroll to the end | 10 of 10 rebind | 10 of 10 |
+
+This is the platform's behaviour, not Reactor's. Recycling on large programmatic jumps isn't something UIKit promises, so the fixture's premise was wrong. The characterization is `Diag_PlainMaui_CollectionView{Jumps,Steps,Animated}_Reuse` on `maui/diag-flakes` (jobs 148314557500 and 148314557341 for iOS jumps, 148331623997 for iOS, 148331624016 for Mac Catalyst). It is recorded as **pending upstream approval**: nothing has been filed.
+
+**Fix** (eb9d19343). After the jumps, the fixture steps back eight items (less than a screen) at a time until a cell was recycled and a tree unmounted. The positive control and the oracles (an unmounted tree's ref is released; a live tree's ref names the label showing its item) are unchanged. The fixture notes how many steps it needed.
+
+Since the fix, the old failure appeared 3 more times, all on branches that don't yet include eb9d19343: #32's `maui/phase-04g2-desktop` (jobs 149536337968 and 149600216948) and #31's `maui/phase-04f2-interop2` (job 149728793949).
+
+**Mutation.** With refs not released at unmount (`DiagMutant`, `ReactorRoot.Unmount` skips `ReleaseRef`), the fixture fails "item 0: an unmounted tree's ref is released". That happened 3 of 3 on iOS and 3 of 3 on Mac Catalyst (run 48317614777).
+
+### 2. `Animation_CellsReuse` (Mac Catalyst, "a tween survived a retirement or rebind: item 98 0.3")
+
+**Mechanism.** Reproduced 6 times in 100 on `maui/diag-flakes` (jobs 148314630460 and 148314630251). On the failing view, the presentation layer was 0.3 while the model layer and the virtual view were 1, item 98's own value. The list had rebound that view from a dimmed item (130, 140, 150 or 170) to item 98 or 99 within 2 ms of the read, in the read's own turn. The cell was a prefetched one, at its estimated height (30, not 44), just outside the list's bounds but listed in `visibleCells` (job 148327890877). Scrolled into view, it presents 1.
+
+A layer's presentation follows a model change only after Core Animation commits the turn. A read in the same turn still sees the previous item's value. Nothing survived the rebind: Reactor's driver wrote nothing to that view after it.
+
+**Fix** (a60761828). The fixture reads the cells only after a turn in which no cell changed item (`AnimCellsBound`), so every bind they show is committed. It still reads the presentation layer, and the oracle is unchanged.
+
+**Mutation.** With a rebind that stops no tween (`BeginRebind` and the rebind's `PlanChannels` abort skipped), both variants fail "a tween survived a retirement or rebind: item 103 0.48, …". That happened 3 of 3 on iOS and 3 of 3 on Mac Catalyst.
+
+### 3. Late `Task.Delay` continuations on the iOS simulator CI
+
+This cluster covers `Transition_EnterExit` and `Animate_RenderMidTween`.
+
+**Mechanism.** Reproduced 2 times in 60 (job 148314665936). The exit's ghost finalized on time at 513 ms, which shows the UI thread and MAUI's ticker kept time. The read meant for "250 ms", after `await Task.Delay(250)`, found the ghost already gone (opacity NaN). In 106 of 145 exit reads, the opacity at the "250 ms" read was 0.29–0.31, which a linear 500 ms fade reaches at about 350 ms. So the continuation is typically about 100 ms late, and late enough to miss a 500 ms exit in about 2% of fixtures.
+
+The CI failures fit the same pattern:
+
+- `Transition_EnterExit`: opacity 0 at "250 ms" with cleanup at 541 ms, and NaN with cleanup at 516 ms.
+- `Animate_RenderMidTween`: no presentation change in the 300 ms after the renders. The late delay before the renders had let its 1200 ms tween end.
+
+**Fixes** (32ac9d59f, e5dc24267). Each fixture now waits on the platform's own progress:
+
+- **The exit:** starts from rest, once the subject's enter (the same fade) has ended. It is read once its presented opacity leaves the rest value, and its end once the ghost finalized. The exit is 1500 ms long, so the polls' own lateness stays inside it.
+- **The renders:** made once the tween is a tenth of the way down a 3000 ms tween. Presentation changes are counted over 18 presented frames.
+
+The oracles are unchanged.
+
+**Mutations.** Each was red 3 of 3 on iOS and on Mac Catalyst (run 48317614777). The "No exits" mutant was rerun on the final exit fixture (run 48329363429): both variants failed 3 of 3 on iOS and 3 of 3 on Mac Catalyst.
+
+| Mutant | Fixture fails with |
+|---|---|
+| No exits | "the exit is playing at 3 ms (opacity NaN)" |
+| Every commit stops running tweens | "the tween kept moving after the renders" |
+
+### Repeat-run evidence
+
+All repeat runs are dispatches of `maui.yml` on `maui/diag-flakes`, with the diagnostics on top of the fixes:
+
+- **181b71d9d:** all fixtures except the final `Transition_EnterExit` change.
+- **d3418d068:** `Transition_EnterExit`.
+- **470af00e2:** the extra `CollectionView_RefsInItemComponents` run.
+
+An earlier version of this round also changed `ScrollView_ScrollToAnElement_Superseded`, on the assumption that the first scroll had finished before the late second request. The merge agent's be6df88d2 recorded the opposite on CI: in the failing runs the first scroll was still in flight. That change was withdrawn; the fixture is open (see "Not resolved").
+
+The fixed fixtures' code is the same as on `maui/flake-fixes`; the diagnostics add a separate characterization fixture, run inputs and mutants. `maui/flake-fixes` was then rebased onto be6df88d2, the base's latest head, which touches none of these fixtures. The mutants are compiled in only from 470af00e2 on, and are off unless `mutants=1`.
+
+
+| Fixture | iOS | Mac Catalyst |
+|---|---|---|
+| `CollectionView_RefsInItemComponents_FollowTheirCells [controls]` | **220/220** (40 in run 48316517811, plus 180 in run 48325397462). In 14 of them the jumps recycled nothing (the old failure) and the steps did, after 3–5 steps. | **40/40** (run 48316530195). The jumps recycled every time. |
+| `Animation_CellsReuse [controls]` | — | **40/40** (run 48316530195) |
+| `Animation_CellsReuse [direct]` | — | **40/40** |
+| `Transition_EnterExit [controls]` | **40/40** (run 48329346387) | **40/40** (run 48329346387) |
+| `Transition_EnterExit [direct]` | **40/40** | **40/40** |
+| `Animate_RenderMidTween [controls]` | **40/40** (run 48316517811) | **40/40** (run 48316530195) |
+| `Animate_RenderMidTween [direct]` | **40/40** | **40/40** |
+
+The polls' own lateness shows in the new exit reads. On iOS, the first read of a moving exit came 78–621 ms after the render, with a mean of 105 ms; 2 of 400 reads came after 500 ms, the old exit's length. On Mac Catalyst, reads came at 79–177 ms. In `Animate_RenderMidTween`, 15–17 of the 18 frames after the renders changed.
+
+### 4. The Mac Catalyst job stall
+
+**Symptom.** The Mac Catalyst device job stops making progress and is killed at the suite limit (1800, 2700, now 4200 s). In a normal job, wall time exceeds the fixtures' own durations by about 15 s; in the stalled jobs the gap was 990–1,594 s. The runner's per-fixture limit runs on the app's UI thread, so it never fired: the UI thread itself had stopped.
+
+| Job | Run#attempt | SHA | Frozen in | Fixtures done |
+|---|---|---|---|---|
+| 144158340845 | 47079201538#1 | 59440fe8e | `Flow_Walk [controls]` | 308 |
+| 145847601457 | 47575450867#1 | 6b067c182 | `Flow_Walk [controls]` | 325 |
+| 147432358348 | 48053328906#1 | 4a184e014 | `Flow_Walk [controls]` | 361 |
+| 147955375700 | 48201596558#1 | 922985c16 | `Inclusion_DelegateChain [direct]` | 391 |
+| 148145310010 | 48248912659#2 | d8d2c4c35 | `Flow_Walk [controls]` | 382 |
+| 148160974859 | 48262896967#1 | adcb534d1 | `Inclusion_DelegateChain [direct]` | 391 |
+| 148452718811 | 48345650114#1 | f9b537c81 | `Inclusion_DelegateChain [direct]` | 391 |
+| 148548977432 (diagnostics) | 48372683875 | c54333683 | `Flow_Walk [controls]` | 377 |
+
+**Not the runner's power settings.** A monitor on `maui/diag-flakes` logged the display, idle time, screensaver and power assertions every 20 s. The runner image has `sleep 0`, and display sleep is already held off by an assertion (`addonsd`). At every stall the display was awake and online, and no screensaver ran. A run with display sleep forced to 1 minute passed, as did one with `caffeinate -dimsu`. `caffeinate`, `pmset` and `NSAppSleepDisabled` would change nothing, so none was added.
+
+**The mechanism.** A focused sequence (`Flow_Layouts|Flow_Walk|Inclusion_Readback|Inclusion_DelegateChain`) froze in 2 of 2 copies, in the first `Inclusion_DelegateChain [direct]`; `Flow_Layouts|Flow_Walk` alone froze in 1 of 3. A `sample` of the frozen app (job 148609738015, `Flow_Walk [controls]`) shows the main thread in every one of 871 samples in:
+
+`CFRunLoop observer → +[CATransaction NS_setFlushesWithDisplayLink] block → +[NSApplication _crashOnException:] → PAL_DispatchExceptionWrapper → PAL_DispatchException → HandleHardwareException → …`
+
+So an exception was raised during Core Animation's commit (a layout callback), reached AppKit's commit observer, and AppKit's `_crashOnException:` trapped to crash the app. CoreCLR's Mach exception handler intercepts the trap as a hardware exception and resumes it, so the trap repeats forever and the app neither crashes nor progresses. The exception from layout is a managed one marshaled to Objective-C: spec 905 §4.12 (deviation 9, open item 1) saw the same hang at the same fixture and attributed it to a `TemplatedCell2` managed peer queued for finalization while its native cell's content was still being laid out (`MauiView.LayoutSubviews` → the safe-area walk → `Superview`), which fails to marshal because `TemplatedCell2` has no native-handle constructor. The test app now logs every managed exception marshaled to Objective-C (`REACTOR-MARSHALED-EXCEPTION`), and the next stall, on PR #33's own run (job 148680439642, `Inclusion_DelegateChain [direct]`), confirmed it exactly:
+
+```
+ObjCRuntime.RuntimeException: Failed to marshal the Objective-C object 0x766efd9800 (type: Microsoft_Maui_Controls_Handlers_Items2_TemplatedCell2).
+Could not find an existing managed instance for this object, nor was it possible to create a new managed instance
+(because the type 'Microsoft.Maui.Controls.Handlers.Items2.TemplatedCell2' does not have a constructor that takes one NativeHandle argument).
+  at ObjCRuntime.Runtime.GetNSObject[T](IntPtr ptr, Boolean owns)
+  at UIKit.UIView.get_Superview()
+  at Microsoft.Maui.Platform.ViewExtensions.GetParent(UIView view)
+  at Microsoft.Maui.Platform.ViewExtensions.FindParent(UIView view, Func`2 searchExpression)
+  at Microsoft.Maui.Platform.SafeAreaInsetsExtensions.ResolveParentBlockedEdges(...)
+  at Microsoft.Maui.Platform.MauiView.GetAdjustedSafeAreaInsets()
+  at Microsoft.Maui.Platform.MauiView.ValidateSafeArea()
+  at Microsoft.Maui.Platform.MauiView.LayoutSubviews()
+  at Microsoft.Maui.Platform.ContentView.LayoutSubviews()
+```
+
+The chain is entirely MAUI's and the runtime's: a list's cell (`TemplatedCell2`) whose managed peer was collected is still the native superview of its content, Core Animation lays that content out, MAUI's safe-area walk asks for the superview, the runtime can't re-wrap the cell, the exception reaches AppKit's commit observer, and the app spins instead of crashing. The hang sample from the same job shows the same `_crashOnException:` frames.
+
+**Fail fast** (ba7a4b2ab). `run.sh` now supervises the Mac Catalyst app. A fixture still running 90 s after its own limit is a hang: the main thread is sampled into `maccatalyst-hang-<n>.txt`, the app is ended, the fixture is reported `not ok` with the sample's innermost frames and the last marshaled exception, and the app starts again at the next fixture. Any hang fails the run, in minutes instead of 70. The suite limit now ends the app itself (it used to end only `open`, leaving the frozen app running into the interop step). Checked locally with stub processes (hang, no hang, the suite limit) and on CI (on PR #33's own Mac Catalyst job (148680439642, run 48409383271) `Inclusion_DelegateChain [direct]` hung; the supervisor reported it 222 s after the fixture started (its limit 120 s) with the `_crashOnException:` frames and the marshaled exception, restarted at fixture 393, and the suite finished (356 passed, 1 failed, 1 hang) 38 minutes after launch instead of running into the 70-minute limit. A focused copy without a hang (148680995606) produced an unchanged report).
+
+**Plain MAUI does the same** (pending upstream approval; nothing filed). `Characterize_CV2_ReleasedCell_ContentWalk` shows a plain MAUI `CollectionView` (CV2) whose app still holds its item content, removed and disconnected, then collected once per turn with a walk up from each content in the same turn (the walk `MauiView.ValidateSafeArea` makes): locally, 5 of 33 cells' peers were collected while their native cells lived, and all 5 walks failed with `Failed to marshal … TemplatedCell2 … does not have a constructor that takes one NativeHandle argument`. The defect is MAUI's: its cell types (`TemplatedCell2`, its supplementary views) can't be re-wrapped from a handle. The upstream fix is a `NativeHandle` constructor on `ItemsViewCell2` and its subclasses.
+
+**Where Reactor's content meets a dead cell.** Two paths, both seen on CI:
+
+1. **After the list unmounts.** The collection view lets go of its cells, each native cell is then owned only by its managed peer, and the GC can collect that peer before the native release it queues has run. Content still in the cell can be laid out in that window.
+2. **While the list is mounted.** The platform also lets go of cells whose content Reactor still holds (cells it discards while scrolling or after a layout change). Reactor keeps their content registered: it re-renders it (`ItemsHost.RenderKept`) and re-flows it (`FlowRepair` visits every registered cell). The first version of the fix walked up from each registered cell at the unmount and, on PR #33's own runs, found such cells already without a peer while the list was still mounted: `Flow_Walk [controls]` and `[direct]` on Mac Catalyst (job 149507914119) and `Lifecycle_RTL` on iOS (job 149507913439). `Flow_Walk` flips a live list's direction, so `FlowRepair` writes to every registered cell, orphaned or not, which fits the stall landing in `Flow_Walk` most often.
+
+**The fix** (0c3760140, 31064c066, in `ItemsHandlers.cs`):
+
+- `ItemsHost.Hold`: while the list is mounted, it holds each realized cell's native cell (its managed peer), captured when the cell renders. No cell Reactor's content sits in can lose its peer while the list is mounted.
+- `CellContent.Release`: at the unmount (`ItemsHost.UnmountAll`, and a header's or footer's slot), the view in each cell's content view is taken out of the cell, while every peer is still held, and the hold is dropped. The walk to the cell is by handle (`superview`, `isKindOfClass:`, `removeFromSuperview` through `objc_msgSend`), so it never marshals a cell.
+
+A strong table from content to cell would not do this: it would close a cycle through the native retains and leak every cell. The hold is the list's own, and ends at its unmount.
+
+**Tests.**
+
+- Headless: `ReleasedCellContentTests` (both registries): the unmount releases every realized cell, the header and the footer, each before its own tree unmounts, and the empty view only from its wrapper. A cell bound after the unmount is released.
+- Device: `CollectionView_Released_ContentLeavesItsCells` (both registries). While mounted, it collects for 10 turns and walks up from every registered cell. After the unmount, it holds the cells' content, collects until every cell's peer is gone (the premise, checked), and walks up in each collection's turn.
+- Mutation checks on `maui/diag-flakes`:
+  - `CellContent.Release` taking nothing out (a496a2a5d): every Reactor execution of the fixture red, 8 of 8 (Mac Catalyst 6, iOS 2), on its own oracle ("no walk up from a released list's content reaches a cell that can't be marshaled": a header's `VerticalSupplementaryView2`).
+  - `ItemsHost.Hold` removed (254e554e8): red in 17 of 20 executions on Mac Catalyst and 2 of 2 on iOS ("no walk up from a mounted list's cell …": `TemplatedCell2`, 3–19 failed walks per red execution). The 3 green ones are runs where the platform kept every cell it let go of alive through the walk.
+  - Headless: `ReleasedCellContentTests` red without the unmount's release, with a slot released after its tree unmounted, with the empty view released as if it were in a cell, and without the late cell's release (each: 2 of 4 tests red).
+
+**Verification.** Baseline: the 7 CI stalls (and the diagnostic one) in the table above, and the merge agent's full local runs at `a9fa7e77`/`be6df88d`, which hung in 2–3 of 3. With the fix:
+
+| Run | Code | Result | Marshal errors | Hangs |
+|---|---|---|--:|--:|
+| Full Mac Catalyst suite, PR #33 (run 48664268179) | 2fe1962df | 359 passed, 60 skipped, 0 failed | 0 | 0 |
+| Full Mac Catalyst suite, PR #33 (run 48673992892) | 724f5c504 | 359 / 60 / 0 | 0 | 0 |
+| Full Mac Catalyst suite ×3 copies (run 48664161768) | a0db0db25 | 359 / 60 / 0 in each | 0 | 0 |
+| Full iOS suite, PR #33 (run 48673992892) | 724f5c504 | 349 / 70 / 0 | 0 | 0 |
+| Full Mac Catalyst suite, 3 local runs (`BENCH_EXCLUSIVE`, 02:30–04:31, about 30 min each) | 724f5c504 | 358 / 61 / 0 in each, one app segment (no restart) | 0 | 0 |
+| The stall sequence `Flow_Layouts\|Flow_Walk\|Inclusion_Readback\|Inclusion_DelegateChain` ×3, 3 copies (run 48664157238) | a0db0db25 | 90 / 90 (it stalled in 2 of 2 copies before the fix) | 0 | 0 |
+| `CollectionView_Released_*`, `Characterize_CV2_*`, `Lifecycle_RTL` ×20 (run 48664151846) | a0db0db25 | Mac Catalyst 80 / 80, iOS 4 / 4 | 0 | 0 |
+| `CollectionView_Released_*` with the live list's flips ×10 (run 48672316828) | 9aa5e4b66 | Mac Catalyst 20 / 20 (14–31 registered cells outside the window per run), iOS 2 / 2 | 0 | 0 |
+
+The marshal-error count is the number of `REACTOR-MARSHALED-EXCEPTION` lines in the job's log or the app's log, which logs every managed exception marshaled to Objective-C. `Flow_Walk` and `Inclusion_DelegateChain`, where every stall landed, passed in all of them.
+
+The plain-MAUI characterization: locally, 5 of 33 cells' peers were collected while their native cells lived, and all 5 walks failed to marshal `TemplatedCell2`. On CI (20 runs, run 48664151846), with the removed list disconnected, 6–19 of about 26 cells' peers were collected per run, but none inside the window (their native release had already run), so 0 walks failed. MAUI's behaviour is therefore shown locally and by the mutants, not by the CI characterization.
+
+**The review round** (PR #33 review: H1, M1–M9, L1–L5; commits 91b535fcf, de88a932a, 42ac150e9, adb420c2f):
+
+- **H1, the release never leaves its own list.** The first version walked up from the content without a bound, so it could match an outer list's cell and blank that row. That happens to an inner list's empty view, which sits in its own collection view, not in a cell. `NativeCell.Find` now stops at a collection view and at four levels. The empty view is released as not being in a cell. `CollectionView_Nested_InnerListsLeaveTheOuterRows` (a list of rows that each hold an inner list, even rows with items and a header, odd rows empty) removes the inner lists, then recycles the outer cells, and counts outer rows whose cell holds nothing. With both guards removed (the previous code), it is red in 6 of 6 executions (2–4 of 4 visible rows blank). Either guard alone leaves no blank row: the bound without the empty view's exception, and the exception without the bound (3 executions per registry each). The `[direct]` hangs in those runs were the pre-existing hang below.
+- **A second, pre-existing hang in nested lists.** The same fixture's `[direct]` copy hung in 6 of 6 executions on #30's code (before any of this PR's list changes). The marshal failure was on `GeneralWrapperView`: MAUI's `ItemsViewController2.Dispose` disposes the empty view's wrapper while it can still be in the hierarchy, and Reactor's empty-view content inside it is laid out. The empty view's own view now leaves that wrapper at the list's unmount, while the wrapper's peer is alive. Without that step, the fixture hangs in 4 of 4 executions. A header's or footer's root likewise leaves MAUI's wrapper before the wrapper leaves its cell.
+- **M1, M3.** A cell is held before its template runs, so a throwing template or a retired item is held too. It is held once (the peer is kept on the `ReactorCell`), and the hold is cleared at the unmount. A cell bound after the unmount is released at once.
+- **M2, deferred.** A sweep that let go of cells the platform had let go of while the list stayed mounted was built and mutation-checked: without it, 12–20 cells were held by the list alone after the churn, in 10 of 10 executions. But unmounting an evicted cell's tree in a detached subtree hit MAUI teardown failures in nested lists (a `NullReferenceException` in `StructuredItemsViewController2.InvalidateLayoutIfItemsMeasureChanged` with its items view gone, and a `LayoutView` marshal), in 3 of 6 executions. So eviction is not in this PR. The bound is the one the list already had: it kept every cell it registered, and that cell's tree, until its unmount. The hold adds the cell around each. The README says so. The fixture's positive control counts the cells only the list's hold keeps: 7–22 per execution.
+- **M4, L1, L4** (`run.sh`). At the suite limit, the supervisor now also ends `open`, and it finds the app by its executable's path when the log has no pid yet. The fixture-start line is parsed anchored to the runner's format, with numbers only, and the kills can't trip `errexit`. `Diag_Supervisor_Hang` (on demand, the hang path's positive control) is reported `not ok 1`, hangs 1, `exit=1`, 24 s after its start with `REACTOR_HANG_GRACE=10`.
+- **M5, L2.** The mounted walk's positive control is above. After the unmount, every held content is checked to have left its cell before the GC walk.
+- **M6.** The headless test now records, at each release, whether that view's own tree has unmounted (a cleanup probe per item, header, footer and empty view). Red with `SlotRoot.Unmount`'s release moved after the unmount, with the empty view released as if it were in a cell, with the late cell's release removed, and with `UnmountAll`'s release removed.
+- **M9.** A header's or footer's supplementary cell isn't held while the list is mounted. Only cells that hold items are. The claim above is about those.
+- **L3.** `Transition_EnterExit` also reads each exit past its middle (opacity at most 0.5): the siblings' frames, the children and the cleanup. An exit that interrupts the enter isn't covered yet.
+- **Focused verification** (local, Mac Catalyst, `BENCH_EXCLUSIVE`): `CollectionView_Released_*`, `CollectionView_Nested_*`, `Lifecycle_RTL` and `Flow_Walk` ×5 in one process: 35 of 35, 0 marshal errors, 0 hangs. Full runs at adb420c2f, all with 0 marshal errors and 0 hangs:
+  - Mac Catalyst, local (`BENCH_EXCLUSIVE`): 3 runs, 360/61/0 each.
+  - Mac Catalyst, CI: PR run 48721231579 and run 48721261141's second copy, 361/60/0 each.
+  - iPhone, local: 351/70/0. iOS, CI (PR run 48721231579): 351/70/0.
+  - The nested-list fixture, local: 3 runs on the iPhone and 3 on the iPad, 2/2 each.
+  - **One different hang, once.** Run 48721261141's first copy (job 149768177257, the same code plus the dispatch inputs) hung in `Inclusion_Readback [direct]` with no marshaled exception. The main thread was in Core Animation's commit, waiting on the window server for a fence (`_NSCGSTransactionGetEntanglingHandle` → `+[CAFenceHandle newFenceFromDefaultServer]` → `mach_msg`, in 1,585 of 1,585 samples). The runner was slow throughout: `Inclusion_Readback [controls]` took 99 s, and the suite reached fixture 392 only at the 70-minute limit. The supervisor caught it, sampled it and restarted at the next fixture, and the suite limit then ended the run. This is the hosted runner's window server, not the list-cell mechanism, and it hasn't been seen in any other run. It is recorded as a single occurrence.
+
+The test app still sets nothing on `ObjCRuntime.Runtime.MarshalManagedException` beyond logging, so if this mechanism appears elsewhere, the supervisor reports it in minutes with the exception.
+
+### 5. `Dialogs_Prompt_ReportsTheTextTyped` (iOS, "timed out after 30 s", 2 jobs)
+
+Two iOS CI timeouts at the fixture's 30 s limit: run 48653774391 attempt 2 (job 149600216948, #32) and run 48703674658 attempt 1 (job 149709331970, #31, a docs-only head whose code passed at ce9cc16a). No step reported anything, because each step's wait is bounded at 10 s with its own message, and the 30 s limit fired first.
+
+**The fixture is slow only on the iOS simulator, and only inside the full suite.** Across 308 CI runs it took 7.5 s at the median on iOS, 13.9 s at p90 and up to 29.6 s; on Mac Catalyst 2.6 s, and on Windows 1.0 s. Isolated on the CI simulator (30 runs, step timings), it took at most 6 s.
+
+**Mechanism** (step timings and keyboard notifications, two full iOS suites on `maui/diag-flakes`, runs 48718106801 and 48724825340). The first prompt is the first time the app shows the software keyboard: the alert's text field becomes first responder. That first bring-up costs seconds, partly on the main thread:
+- "keyboard will show" came 2.8–6.8 s after the prompt was requested, and "did show" at about 9.2 s;
+- the alert wasn't ready until 3.0–8.0 s;
+- setting the text field's text took up to 5.7 s;
+- the first prompt took 9.2–10.2 s in all.
+
+The second prompt in the same fixture, with the keyboard warm, was ready in 0.6 s, its text set in 55–66 ms, and it took 1.2 s in all. Under a loaded runner, the first bring-up stretches past the fixture's whole budget. No fixture before it focuses a text input: the entry fixtures set text without focus.
+
+**Fix** (9e934d191, a premise fix in the test app). Before the first fixture, the iOS runner focuses an off-screen text field, waits for the keyboard to show (30 s at most; none shows with a hardware keyboard), writes the field's text, and hides the keyboard. It reports the timings as a TAP comment (`# keyboard warm-up: …`). The fixture, its oracle and its 30 s limit are unchanged.
+
+**Verification.** Full iOS suites on CI, all 351 passed, 70 skipped, 0 failed. "Without" is the mutant: the same diagnostics branch with the warm-up call removed (`maui/diag-flakes`, d6dd69bad).
+
+| | With the warm-up (20 suites: runs 48747158181 and 48747228275, 10 and 9 copies, and PR run 48747140126) | Without it (6 suites, run 48747178611) | Before the fix, CI history (86 suites) |
+|---|---|---|---|
+| The fixture's duration, min / p50 / max | 2.8 / 3.9 / 7.1 s (p90 6.4 s) | 6.6 / 8.6 / 9.7 s | p50 7.5 s, p90 13.9 s, max 29.6 s, 2 timeouts at 30 s |
+| First prompt ready, min / p50 / max | 0.6 / 1.1 / 3.2 s | 2.0 / 3.2 / 4.7 s | — |
+| First prompt answered and gone | 1.1 / 2.0 / 4.7 s | 4.7 / 6.6 / 7.0 s | — |
+| Setting the first prompt's text | 32 / 94–210 / 754 ms | 1.5 / 2.1 / 2.2 s | up to 5.7 s (the diagnosis runs) |
+| The keyboard's "did show" after the request | 1.1 / 2.0 / 4.7 s | 4.7 / 6.0 / 7.1 s | — |
+
+The warm-up itself took 1.3–2.8 s to show the keyboard (p50 2.2 s) and 0.4–2.4 s to write the field's text, once at launch, outside any fixture's limit. The second prompt's timings didn't change. The diagnostics rows come from step timings on `maui/diag-flakes` (`DIAG-DLG`); the PR run has none. Without the warm-up, the first prompt's timing goes back to the pre-fix distribution. Six mutant suites didn't reach the history's tail (13.9–29.6 s).
+
+## Ranked ledger
+
+| # | Fixture | Platform | Count | Confirmed (rerun/same SHA) | First → last | Passes since (fails) | Failure message (most common) | Status | Root cause |
+|---|---|---|---|---|---|---|---|---|---|
+| 1 | `Transition_TornDown` | windows | 18 | 3 | 12-07 → 12-08 | 107 (0) | tween: the native wasn't collected after the unmount | resolved (not applicable) | GC-based oracle: Reactor's views weren't collected on Windows after earlier fixtures with real input (W40/W43). Marked not-applicable on Windows in the skip inventory (6d7e0a3e7). |
+| 2 | `CollectionView_RefsInItemComponents_FollowTheirCells` | ios | 14 | 1 | 11-26 → 12-09 | 0 (0) | at least one cell was recycled for another item | **fixed here** (eb9d19343) | Fixture premise. Four non-animated jumps don't always make UIKit recycle: a failing run keeps every cell realized (87 trees in 87 cells). Plain MAUI's list recycles nothing under the same jumps (iOS: 0 of 68 runs). The fixture now steps back less than a screen at a time until a cell is recycled. |
+| 3 | `NavigationHost_PlatformBackTheGuardRefuses_PushesThePageBack` | windows | 11 | 0 | 12-07 → 12-07 | 115 (0) | timed out after 10000 ms waiting for the page pushed back (home,detail) | resolved during 4g-1 bring-up | Windows: a refused pop pushed the page back before the page had unloaded. Fixed in ac0a55dc4 (WN2). |
+| 4 | `MenuBar_RetainedTokens_Windows` | windows | 9 | 5 | 12-07 → 12-09 | after the data cut | a's accelerator by SendInput fires once: SendInput Ctrl+K: inserted 4 of 4 (error 0); clicks [] | resolved, then 1 residual (open) | Fixed in 70528e86e (the accelerator invoked through a constructed peer after a GC). One residual failure since, at another step (gate run 48336812069): see "Not resolved". |
+| 5 | `Dialogs_RequestedFromABackgroundThread_IsShownOnce` | windows | 6 | 3 | 12-07 → 12-08 | 76 (0) | native dialogs on screen at once: expected <1>, got <0> | resolved | The dialog sampler's count. Fixed in 7dd7c0828, 5417c4603 and 0e6447903: the dialog is counted where it's found ready, and the sampler survives a readback that throws. |
+| 6 | `Interaction_Pan_Values` | windows | 5 | 2 | 12-09 → 12-09 | 6 (0) | every Changed velocity is in DIP per millisecond: X within [0.05, 1.0], \|Y\| below 0.05 (points per second would be 1000× out) | in active 4g-2 development | Fixed in 378db072b (a pointer sample repeated at one time counts once) and 4a8a9e69c (the pan follows the pointer outside the view). These are a phase under construction on maui/phase-04g2-desktop, not merged into 04fg-merge. |
+| 7 | `Interaction_Pinch_Dynamic` | windows | 5 | 1 | 12-09 → 12-09 | 21 (0) | the pinch across the scroll axis reaches the target inside a scroll view, and the scroll offset is unchanged | in active 4g-2 development | Crashes (0xC000027B) and scroll-axis readings while 4g-2 was being built. Fixed in a84279de5 (Pinch_Dynamic's Windows spans throughout). The fixture is on maui/phase-04g2-desktop. |
+| 8 | `Transition_EnterExit` | windows | 4 | 1 | 12-07 → 12-08 | 87 (0) | enter at the first mount: only 0 frames between start and rest | resolved | The enter fixture saw 0 mid-way frames after a UI-thread stall on the Windows runner. The stall-aware oracle came in with PR #29 L13. |
+| 9 | `CollectionView_EnterNone` | windows | 4 | 0 | 12-07 → 12-07 | 119 (0) | entering None reports nothing: expected <0>, got <1> | resolved during 4g-1 bring-up | Fixed in be99fb3f3 and f8c883cce (WSel2, WSel3): MAUI's late report of a write's native selection is its echo. |
+| 10 | `CollectionView_OverlappingSelection_Programmatic` | windows | 4 | 0 | 12-07 → 12-07 | 119 (0) | programmatic writes report nothing: expected <0>, got <1> | resolved during 4g-1 bring-up | Same as CollectionView_EnterNone (be99fb3f3, f8c883cce). |
+| 11 | `CarouselView_RefScrollTo` | ios | 3 | 2 | 12-09 → 12-09 | 12 (0) | the ref command is reported once: expected <3>, got <> | resolved | Fixed in 2744545d6: a command now waits for MAUI's initial-position scrolls. |
+| 12 | `CarouselView_Fallback_NoPort` | windows | 3 | 1 | 12-07 → 12-08 | 106 (0) | timed out after 5000 ms waiting for the accepted change shown and declared | no failures since 12-08 03:46 | Timeouts while Windows support was being brought up, the last on 2e7c4ec8e, a SHA that also passed. Hypothesis: the same MAUI initial-position scroll race that 2744545d6 fixed for RefScrollTo; it hasn't recurred. |
+| 13 | `Animate_Channels` | windows | 3 | 0 | 12-07 → 12-08 | 105 (0) | Rotation: the end value: expected 90 ± 0.5, got 78.12 | resolved during 4g-1 bring-up | End values read before the tween ended on Windows. Fixed by 820f28f84 and 3b1391a1e (W36 premises) and ac0a55dc4 (tween ends read past stalls). |
+| 14 | `NavigationStack_UnmountedStacksBuriedModal_IsDismissedWhenUncovered` | windows | 3 | 0 | 12-07 → 12-07 | 119 (0) | timed out after 5000 ms waiting for the TabbedPage to load | resolved during 4g-1 bring-up | Timed out waiting for the TabbedPage on Windows on 12-07. |
+| 15 | `ScrollView_ScrollToAnElement_Superseded` | ios | 2 | 2 | 12-09 → 12-09 | after the data cut | the superseded scroll's result: expected <False>, got <True> | open | Not the late delay: be6df88d2 recorded the first scroll still in flight in the failing runs. See "Not resolved". |
+| 16 | `Animation_CellsReuse` | maccatalyst | 2 | 1 | 12-09 → 12-09 | 0 (0) | [ReuseItemTrees] a tween survived a retirement or rebind: item 98 0.3 | **fixed here** (a60761828) | Instrument timing. The list rebinds a cell, prefetched in an idle turn, in the read's own turn. The presentation layer only follows the model after Core Animation commits that turn, so it still shows the previous item's 0.3 while the model is 1. Once in view, the cell presents 1. The fixture now reads after a turn with no rebinds. |
+| 17 | `CarouselView_RefScrollTo` | maccatalyst | 2 | 1 | 11-28 → 12-09 | 12 (0) | the ref command is reported once: expected <3>, got <> | resolved | Fixed in 2744545d6. |
+| 18 | `Dialogs_Prompt_ReportsTheTextTyped` | ios | 2 | 1 | 12-10 → 12-11 | after the data cut | timed out after 30 s | **fixed here** (9e934d191) | The process's first software keyboard (6–9 s, partly on the main thread) landed in the fixture's first prompt; the test app now brings it up once at launch. Section 5. |
+| 19 | `Characterize_Win_W9_TabOrder` | windows | 2 | 0 | 12-08 → 12-08 | 23 (0) | programmatic keyboard focus took (positive control for the traversal) | on-demand characterization | Programmatic focus positive control on 12-08 during PR #29's SYSTEM-mode restructure (a452194fd..ccb70123a). This is not part of the default suite. |
+| 20 | `CollectionView_OverlappingSelection_User` | windows | 2 | 0 | 12-07 → 12-07 | 119 (0) | exactly the user's selection, and no report from the repair: expected <b>, got <> | resolved during 4g-1 bring-up | Same as CollectionView_EnterNone. |
+| 21 | `Dialogs_OnAModalOpenedAfterAnEarlierDialog_IsShownOnItPromptly` | ios | 2 | 0 | 11-26 → 11-26 | 82 (0) | timed out after 5000 ms waiting for the native dialog to be shown | resolved (product fix during 4b-3) | Fixed in c1c2c9210, 16ee594aa and d5b53b715: the queue now holds its own alert strongly and settles which alert it is right after presentation. |
+| 22 | `Dialogs_RequestedDuringANavigation_WaitForIt` | ios | 2 | 0 | 11-26 → 11-26 | 82 (0) | timed out after 5000 ms waiting for the native dialog to be shown | resolved (product fix during 4b-3) | Same as the row above. |
+| 23 | `Dialogs_RequestedFromABackgroundThread_IsShownOnce` | ios | 2 | 0 | 11-26 → 11-26 | 82 (0) | timed out after 5000 ms waiting for the native dialog to be shown | resolved (product fix during 4b-3) | Same as the row above. |
+| 24 | `Dialogs_TwoQueued_AreNeverShownAtOnce` | ios | 2 | 0 | 11-26 → 11-26 | 82 (0) | timed out after 5000 ms waiting for the second dialog to be shown | resolved (product fix during 4b-3) | Same as the row above. |
+| 25 | `SwipeView_OpenCloseThroughARef` | windows | 2 | 0 | 12-08 → 12-08 | 100 (0) | timed out after 5000 ms waiting for it to close again | resolved | Fixed in a1ea1f83f: the close now waits for the left reveal to rest first, because WinUI ignores a close while it settles. |
+| 26 | `Transition_EnterExit` | ios | 2 | 0 | 12-07 → 12-08 | 22 (0) | VStack: the exit is playing at 250 ms (opacity 0) | **fixed here** (32ac9d59f) | Wall-clock read. On the iOS simulator CI a `Task.Delay` continuation usually runs about 100 ms late and sometimes more than 260 ms late, while the UI thread animates on time. The ghost finalized at 513 ms and the read meant for 250 ms found it gone. The exit is now read on the platform's own progress. |
+| 27 | `Animation_ThemeMidTween` | windows | 1 | 1 | 12-08 → 12-08 | 67 (0) | the themed opacity didn't animate under its host's configuration (2 mid-way frames) | resolved | Fixed in adcb534d1. |
+| 28 | `Echo_CoercedWrites_ShowTheCoercedValue_AndReportNothing` | windows | 1 | 1 | 12-10 → 12-10 | after the data cut | phase 1: the coerced values: expected <… entry 'abc' / 'abc' …>, got <… entry 'abcdef' / 'abcdef' …> | open (trace in the fixture) | Not reproduced in 1,200 focused executions (in-process, 240 fresh processes, gate mode); needs the full suite. A failure now prints its trace. See "Not resolved". |
+| 29 | `Entry_InputBeforeRender` | windows | 1 | 1 | 12-08 → 12-08 | 63 (0) | each real keystroke reported once and answered: [laterab], field 'LATERAB' | single | Keystrokes were reported in the wrong order ([laterab]). Hypothesis: a SendInput batch interleaved with a render. Seen once. |
+| 30 | `Flow_Layouts` | windows | 1 | 1 | 12-08 → 12-08 | 98 (0) | a flip to RTL equals a fresh RTL mount: | single since bring-up | One same-SHA failure on 12-08 (6cbed8a5c). |
+| 31 | `Flow_Walk` | windows | 1 | 1 | 12-08 → 12-08 | 80 (0) | every realized cell takes the clear: every on-screen row reads left, and there is one: right ×10 | single since bring-up | One same-SHA failure on 12-08 (f90afc717). |
+| 32 | `Gate_CarouselView_RestDetection` | ios | 1 | 1 | 12-06 → 12-06 | 37 (0) | the animation passed through several distinct offsets before landing (1; positive witness: it moved frame by frame) | single | Saw 1 distinct offset during the animation (CarouselView animation sampling). It has 1 failure in 63 runs. |
+| 33 | `NavigationStack_TwoStacks_ShareTheWindowsModalStack` | ios | 1 | 1 | 11-25 → 11-25 | 111 (0) | timed out after 5000 ms waiting for the second stack to load | single | Seen once, on 11-25. |
+| 34 | `Shell_FlyoutBehaviors_DeclaredOpen` | windows | 1 | 1 | 12-09 → 12-09 | 16 (0) | Locked to Flyout: settled as expected (no (x -320, hit nothing), presented True, reports []) | single (known) | Locked to Flyout: presented True with an offset of -320, so the pane was still animating out. Hypothesis: the check doesn't wait for WinUI's pane transition to settle. Seen once, on 4g-2. |
+| 35 | `Animate_RenderMidTween` | ios | 1 | 0 | 12-08 → 12-08 | 22 (0) | the tween kept moving after the renders | **fixed here** (32ac9d59f) | Same mechanism as Transition_EnterExit on iOS. In the same run, a late delay before the renders let the 1200 ms tween end, so no frame changed afterwards. |
+| 36 | `Border_Geometry` | ios | 1 | 0 | 12-03 → 12-03 | 45 (0) | timed out after 30 s | single | Hit the 30 s fixture limit once, on 12-03 (911b424fe), in the same run as CollectionView_SelectionInItems_Recycling. Not seen since. |
+| 37 | `CollectionView_SelectionInItems_Recycling` | ios | 1 | 0 | 12-03 → 12-03 | 45 (0) | a cell instance showed two different items (identity witness) | single | Identity witness: one cell showed two items, once on 12-03 (911b424fe), in a slow run. Not seen since. |
+| 38 | `Echo_InputAfterUnmount_IsNotReported` | windows | 1 | 0 | 12-07 → 12-07 | 122 (0) | input while mounted: expected <entry before>, got <entry before, entry a> | single, during 4g-1 bring-up | Not seen since. |
+| 39 | `Geometry_Presented` | windows | 1 | 0 | 12-07 → 12-07 | 117 (0) | the tween ends at its target: expected 100 ± 1, got 69.67 | single, during 4g-1 bring-up | Not seen since. |
+| 40 | `Inclusion_Readback_Interaction` | windows | 1 | 0 | 12-08 → 12-08 | 104 (0) | 2 final states differ from a fresh mount: | single, during 4g-1 bring-up | Not seen since. |
+| 41 | `Theme_SameFrame` | windows | 1 | 0 | 12-08 → 12-08 | 105 (0) | Reactor's frame equals MAUI's: expected <0>, got <1> | single, during 4g-1 bring-up | Not seen since. |
+| 42 | `WebView_CommandsThroughARef` | ios | 1 | 0 | 11-27 → 11-27 | 64 (0) | timed out after 10000 ms waiting for page 1 to load; events: [+0 ms show page 1 (web view page 3 in this process); +46 ms web view loaded] | resolved | Fixed in 4465b9cbf: every new web view's first page now waits for a WebContent process launch, not only the first. |
+| 43 | `WebView_Navigations_AreAttemptedAndCompleted` | ios | 1 | 0 | 11-26 → 11-26 | 75 (0) | timed out after 10000 ms waiting for page 1 to load | resolved | Same as WebView_CommandsThroughARef (4465b9cbf). |
+
+## Recurring flakes fixed before this round
+
+These were root-caused and fixed by the phase agents, and the ranked table above cites each fix:
+
+- `MenuBar_RetainedTokens_Windows` (70528e86e: the accelerator invoked through a constructed peer after a GC)
+- `Dialogs_RequestedFromABackgroundThread_IsShownOnce` on Windows (7dd7c0828, 5417c4603, 0e6447903)
+- The iOS dialog queue on 11-26 (c1c2c9210, 16ee594aa, d5b53b715: product fixes in 4b-3)
+- `CarouselView_RefScrollTo` (2744545d6)
+- `Animation_ThemeMidTween` (adcb534d1)
+- `SwipeView_OpenCloseThroughARef` on Windows (a1ea1f83f)
+- The Windows bring-up fixtures (WN2, WSel2, WSel3, W36)
+- `Transition_TornDown` on Windows, now not applicable because the GC oracle's positive control fails there (6d7e0a3e7)
+
+## Failures that aren't fixture flakes
+
+- **The suite's time limit.** In 9 jobs, the run was stopped at REACTOR_DEVICE_TEST_TIMEOUT before it finished, and all passed what they ran. iOS job 145660252777 was slow: its fixtures' own durations add up to within a minute of its 1800 s limit. iOS job 145737304728 left 205 s unaccounted, after `Inclusion_DelegateChain [direct]`, and the Windows one wasn't analysed; both may be slow or frozen. a9fa7e775 raised the limit to 4200 s, and sharding is phase 9's. The six Mac Catalyst jobs here were not slow: each froze. Section 4's table lists them with a seventh from after the data cut (148452718811) and one diagnostic job.
+
+  | Started | Job | Run#attempt | Job ID | SHA | Branch | Limit (s) |
+  |---|---|---|---|---|---|---|
+  | 12-03 09:45 | maccatalyst | 47079201538#1 | 144158340845 | 59440fe8e | maui/phase-04d3-a11y | 1800 |
+  | 12-05 11:39 | ios | 47515575709#1 | 145660252777 | ef3440377 | maui/phase-04e-desktop | 1800 |
+  | 12-05 16:13 | ios | 47540449747#1 | 145737304728 | 2255ce33b | maui/phase-04e-desktop | 1800 |
+  | 12-05 22:11 | maccatalyst | 47575450867#1 | 145847601457 | 6b067c182 | maui/phase-04e-desktop | 2700 |
+  | 12-07 15:20 | Windows, default | 47852908082#1 | 146746041396 | c6394cbbe | maui/phase-04g-windows | 2583 |
+  | 12-08 11:48 | maccatalyst | 48053328906#1 | 147432358348 | 4a184e014 | maui/phase-04f-interop | 2700 |
+  | 12-09 01:05 | maccatalyst | 48201596558#1 | 147955375700 | 922985c16 | maui/phase-04fg-merge | 2700 |
+  | 12-09 08:09 | maccatalyst | 48248912659#2 | 148145310010 | d8d2c4c35 | maui/phase-04f2-interop2 | 2700 |
+  | 12-09 08:39 | maccatalyst | 48262896967#1 | 148160974859 | adcb534d1 | maui/phase-04fg-merge | 2700 |
+
+- **Hosted-runner link stalls (the macOS "Build and test" job).** The job sometimes prints nothing for most of an hour inside `dotnet build Reactor.Maui.slnx -c Release`, then hits its time limit. Every silent stretch is in the build step, after "Optimizing assemblies for size" (ILLink) or right after a project's `->` line, which is where trimming, AOT compilation and native linking run without minimal-verbosity output. Measured over every "Build and test (macOS)" job since 11-23, all attempts (296 jobs; 35 skipped, 162 succeeded):
+
+  | Job | Run#attempt | Branch | Date | Silent (min) | Ended (min) | Last line before the silence |
+  |---|---|---|---|---|---|---|
+  | 142428700872 | 46585026013#1 | maui/phase-04d-look | 12-01 | 43 | 60, limit | `Reactor.Maui.DeviceTests ->` |
+  | 148009351353 | 48217608150#1 | maui/phase-04fg-merge | 12-09 | 41 | 61, limit | Optimizing assemblies for size |
+  | 149500547989 | 48643884851#1 | maui/phase-04f2-interop2 | 12-10 | 36 | 61, limit | `Reactor.Maui.Benchmark ->` |
+  | 149542326604 | 48643884851#2 | maui/phase-04f2-interop2 | 12-10 | 41 | 61, limit | Optimizing assemblies for size |
+  | 150095637404 | 48807789372#2 | maui/flake-fixes (#33) | 12-11 | 67 | 90, limit | `Reactor.Maui ->` (android) |
+  | 150110559911 | 48821295883#1 | maui/phase-04g3-carousel | 12-11 | 74 | 90, limit | `Reactor.Maui.DeviceTests ->` (maccatalyst-x64) |
+  | 150136827537 | 48828682732#1 | maui/diag-flakes | 12-11 | 77 | 91, limit | Optimizing assemblies for size |
+
+  - **Count:** 7 jobs hit the limit inside a silent build, 4 at the old 60-minute limit and 3 at 90. Four more cancelled jobs (41–54 min) have expired logs and aren't counted; the others between 41 and 54 min were cancelled by a newer push, with silences of 14–30 min.
+  - **It is a tail, not (as far as the logs show) a hang.** In the 161 successful jobs with logs, the longest silence is 4–26 min until 12-10 (p50 about 12 min). On 12-11, 5 of 21 successful jobs had silences of 53–58 min and still finished, at 76–82 min. All 3 limit hits at 90 were on 12-11 too, when the fork ran the most concurrent Mac jobs. So the same steps run from 10 to 77+ minutes on the hosted runner, and the logs can't tell a very slow step from a hung one.
+  - **What changed (this PR's maui.yml):** the limit is 150 minutes, with a comment citing both runs. The build step now prints a heartbeat every 5 minutes, listing the running linker, trimmer and AOT processes (`illink`, `ld64`, `clang`, `mono-aot-cross`, `ilc`, `r8`/`d8`, `aapt2`, …) with their elapsed times, and passes `-clp:ShowTimestamp` and `-bl`; the binary log is uploaded as `maui-build-binlog` even when the job is cancelled. The next long stretch will show which tool runs and whether its time is growing. Splitting the job stays in phase 9.
+
+- **Mac Catalyst with Reduce Motion on (12-02).** In 3 runs on `maui/phase-04d2-animations` (7aca00e57, 65d94a164, da2128e65), every animation fixture failed together: `Animate_*`, `Transition_EnterExit`, `Ghost_Isolation`, `Animation_Cells(Reuse)`, `Animation_ThemeMidTween` and `Animation_Ports`. The runner image turns Reduce Motion on. 06ea1cd09 added the "Turn Reduce Motion off" step and the fixtures' skip when animations are off. These were environment failures, not flakes.
+
+## Not resolved
+
+### `MenuBar_RetainedTokens_Windows [direct]`'s residual failure (Windows, 1 of 67 since 70528e86e)
+
+Gate run 48336812069 at b26c0e6ff: "b pushed over a: SendInput Ctrl+J … clicks []", on the full default suite. About 740 runs on `maui/diag-flakes` (`maui-windows.yml` with `repeat`/`diag` inputs) didn't reproduce it, and ruled out:
+
+- a stale accelerator from an earlier fixture taking the key (all earlier fixtures' menu items held alive: 60 of 60 pass);
+- the item's automation peer being collected (forced GCs at three points in the fixture: 120 of 120);
+- `ProgressColor_Clears_Windows`' theme flip just before it, and the gate's neighbour sequence from `ReactorPage_Lifecycle` to `Items_ContainerNames_Windows` (320 of 320).
+
+Every failure before 70528e86e was at the reactivation step (Ctrl+K); the residual one is the first at the "b pushed over a" step (Ctrl+J), and only in a full gate run. WinUI processes global accelerators only when the key's route left it unhandled, and with the thread's own modifier state at that moment (`KeyboardInputProcessor`, `GetKeyStateForCurrentThread`). The foreground window and the focused element that f9b537c81 now logs with the failure should tell those cases apart on the next occurrence.
+
+### `Echo_CoercedWrites_ShowTheCoercedValue_AndReportNothing [controls]` (Windows, 1 in about 80 runs since 157dd6ddf)
+
+PR run 48460526623, job 148859442667, at d286bbbc1, on the full gate suite: phase 1 expected the entry at `'abc'` (MAUI's `MaxLength` truncation of the declared `'abcdef'`) and read `'abcdef' / 'abcdef'` (MAUI's text and the text box's), with nothing reported. Plain MAUI's entry, read first in the same fixture, truncated to `'abc'`. The `[direct]` copy passed in the same run.
+
+The truncation is MAUI's (`ITextInputExtensions.UpdateText`, from the text box's asynchronous `TextChanged`); 4g-1's `CoercedEcho` recognizes it as the echo of Reactor's write. The failure means the truncation never happened after Reactor's write: either the text box raised no `TextChanged` for it, or a later write of `'abcdef'` was not followed by one. Ruled out on `maui/diag-flakes`, with every text change traced (MAUI's and the text box's, with the frames that made them):
+
+- **The text box not loaded yet** (the fixture's `Loaded<IEntry>` waits only for a platform view, and the trace showed the text box not loaded when it returned in 380 of 380 runs): a write made before the load still raised `TextChanged` and MAUI truncated it (`REACTOR_DIAG=echo-early`, 40 of 40). So W13.1's "kept before load" is about text set before the handler maps it, not this.
+- **Repetition in one process:** 720 of 720 passed (`repeat` 150 twice, the whole `Echo_` group 40 times, and the 40 early writes).
+- **A cold process with the suite's first fixtures** (`Counter_` … `Echo_` in 240 fresh app processes, half of them in gate mode): 480 of 480.
+
+So it needs the full suite's conditions: 1,200 focused executions didn't reproduce it. A failure now prints the trace (641004d3c), which will tell the two cases apart on the next occurrence. Hypothesis (not verified): the text box raised no `TextChanged` for Reactor's write, so MAUI never read the text back. Both sides then keep the declared text. Both texts read `'abcdef'`, and the fixture reads `TextBox.Text`, which rules out a write that MAUI skipped (`MauiPasswordTextBox.Password` is still the old text) with a later truncation lost.
+
+### `ScrollView_ScrollToAnElement_Superseded` (iOS, 2 of 59)
+
+be6df88d2's diagnostic shows the first scroll still in flight when the second was issued in the failing runs, yet the first's result was True. `ScrollBridge.Start` supersedes the current request (result False) before dispatching, so a True result means the first request wasn't the bridge's current one when the second started. Hypothesis: an element-mode request parked for geometry or replayed (`OnRequested`) takes a path where the first request's task isn't the one `Supersede` resolves. Needs a trace of `_request` and the parking paths on the failing run.
+
+### PR #33's CI at f6dd2c5b7: three failures outside this PR's code
+
+- **`WrapperCommand_CommandRemovedClearsMetadata` (WinUI selftest, `AOT Selftests (4/4)`, job 150063105859).** "accessKey=, accelerators=1". This is upstream Reactor's WinUI code (`src/Reactor/Core/CommandBindings.cs`, the selftest from afc51647a, #1805), which this PR doesn't touch. The rerun passed (run 48807789434 attempt 2).
+  - **On the fork:** 1 failure in 98 completed `AOT Selftests (4/4)` jobs since the shard layout arrived (12-05), every attempt counted.
+  - **Upstream** (`microsoft/microsoft-ui-reactor` Actions, every failed selftest job since 12-03): the same message twice on 12-04, in two unrelated Dependabot runs. One was `AOT Selftests (4/4)` (job 145280965864, run 47401474036). The other was `Packaged Selftests (MSIX) (1/3)` (job 145280909099, run 47401458383).
+  - So it is a known upstream flake, 3 occurrences in all.
+  - **Hypothesis, not investigated:** the empty access key shows `ClearButtonCommandMetadata` ran: it clears the access key and removes the accelerator in the same call. The accelerator stayed, so its `RemoveCommandAccelerator` found no entry in `_commandAccelerators`, a `ConditionalWeakTable` keyed on the control's managed projection. That would be a GC-sensitive miss, which fits a ~1% rate. Not fixed here: upstream code, and not a test premise.
+- **`Characterize_StreamImage_LoadCount` (iOS, job 150062920851): "timed out after 5000 ms waiting for the decoded image".** The rerun passed.
+  - **History:** iOS only, 2 failures in about 205 completed iOS device jobs since 11-23 (job 145660252777 on 12-05, and this one). Its iOS durations are wide (p50 1.7–2.1 s, p90 4.5–4.9 s, max 13 s), where Mac Catalyst and Windows take about 1.2 s every time.
+  - **Partial mechanism:** MAUI's stream image source opens and decodes off the UI thread. Isolated on CI, a decode takes 230–380 ms; one isolated run took 2.25 s while the thread pool grew from 2 to 3 threads, and the suite runs with 2–4 pool threads. Hypothesis (not proven): in the full suite the decode waits for a busy, small thread pool, and the tail occasionally passes 5 s. The fixture now logs when it laid out and decoded, and the pool's state at mount and at the decode, so the next occurrence shows whether the pool was saturated.
+  - **Default suite:** it is a plain-MAUI characterization that asserts only that its own instrument works (spec 902 cites it next to `Image_EqualSourceDoesNotReload`, the Reactor fixture, which stays). Recommendation: move it to on-demand, like the other characterizations whose subject isn't Reactor. Not changed here; it's the owner's call.
+- **`Build and test (macOS)` (job 150062920347): no log (BlobNotFound).** Attempt 1 was cancelled after 47 min, and GitHub has no log for it. Attempt 2 (job 150095637404) printed nothing for 67 min after `Reactor.Maui` (android) in the Release build, then hit the 90-minute limit; that is the "hosted-runner link stalls" entry above. Attempt 3 passed in 45 min (job 150158184403).
+
+### Single occurrences and fixtures outside these CI jobs
+
+| Fixture | Where | Seen | Hypothesis (not verified) |
+|---|---|---|---|
+| `Shell_FlyoutBehaviors_DeclaredOpen [direct]` | Windows, 4g-2 (dc0549d99) | 1 confirmed | After Locked → Flyout with the flyout declared open, the pane was shown, then 500 ms later back at x −320 with `FlyoutIsPresented` still True. Changing the display mode makes WinUI's NavigationView close its pane in its own visual-state transition, after MAUI's Windows Shell has applied `IsPaneOpen`, so the order of the two decides the result. A plain-MAUI Shell behaviour to characterize. |
+| `CarouselView_Fling [direct]` | Android, under load (local runs only; no Android CI) | known | The fling's velocity comes from the timing of the injected touch samples. Under load, samples arrive coalesced or late and the platform computes a shorter fling. To check: log the input's sample times against `VelocityTracker`'s velocity on a loaded emulator. |
+| `Interaction_DragDrop_Reactor [controls]` | Windows, 4g-2 and mutant branches | 5 (still in development) | The drag is synthesized with SendInput. Under load, WinUI's drag start (a pointer move past the threshold, then `DragStarting`) races the injected moves. The fixture belongs to an unmerged phase that is still changing (4a8a9e69c and its siblings). |
+| `Interaction_Pinch_Dynamic`, `Interaction_Pan_Values` | Windows, 4g-2 | 5 each, fixed in-phase | a84279de5, 378db072b and 4a8a9e69c fixed them. Look again once 4g-2 lands. |
+| `Gate_CarouselView_RestDetection` | iOS | 1 confirmed | Only 1 distinct offset was sampled during the carousel's animation. Likely the same late-continuation sampling as root cause 3. |
+| `NavigationStack_TwoStacks_ShareTheWindowsModalStack` | iOS | 1 confirmed (11-25) | Not seen since. |
+| `Entry_InputBeforeRender [direct]` | Windows | 1 confirmed | Keystrokes were reported out of order (`[laterab]`), so a render seems to have interleaved with a SendInput batch. Not seen since. |
+| `Flow_Walk`, `Flow_Layouts` | Windows | 1 confirmed each | One failure each after bring-up. Not seen since. |
+| `Transition_EnterExit [controls]` | Windows, PR #33 run 48664268155 (2fe1962df) | 1 | "enter at the first mount: only 2 frames between start and rest": 17 frames in 800 ms, the first two 0 and 0.95. The UI thread stalled for just under the fixture's 300 ms "observable" bound, which is where the bound and the tween's length meet. First seen here. |
+| `CarouselView_Fallback_NoPort` | Windows | 3 (last on 12-08) | Timeouts while the platform was being brought up. Possibly MAUI's initial-position scrolls, as in `CarouselView_RefScrollTo`. Not seen since. |
+
+## Tooling
+
+`maui/diag-flakes` isn't for merge. It adds the following to `maui.yml`'s `workflow_dispatch`:
+
+| Input | Effect |
+|---|---|
+| `filter` | Sets `REACTOR_DEVICE_TEST_FILTER`. |
+| `repeat` | Sets `REACTOR_DEVICE_TEST_REPEAT`: the Runner repeats the selected fixtures in one process. |
+| `platforms` | Picks the device-test platforms. |
+| `copies` | Runs that many identical jobs, on separate runners. |
+| `mutants` | Turns on the fixture-scoped `DiagMutant`s, each active only while its own fixture runs. |
+
+`maui-windows.yml` on the same branch adds `repeat` and `diag` (`REACTOR_DIAG`). `diag=fresh:<n>` runs the selection in n fresh app processes (with the gate's mode when `gate=true`).
+
+`run.sh` passes the repeat and mutant variables through. Jobs from a filtered dispatch skip the macOS build job and the interop acceptance step.
+
+## Appendix A: every flaky failure (run, attempt, job, SHA)
+
+| Fixture | Platform | Evidence | Date (UTC) | Run#attempt | Job | SHA | Branch | Variant | Message |
+|---|---|---|---|---|---|---|---|---|---|
+| `Transition_TornDown` | windows | between-passes | 2026-12-07 19:38 | [47901715070#1](https://github.com/jfversluis/microsoft-ui-reactor/actions/runs/47901715070/attempts/1) | 146916138623 | `a009d01f8` | `maui/phase-04g-windows` | [controls] | exit: the native wasn't collected after the unmount |
+| `Transition_TornDown` | windows | same-signature | 2026-12-07 19:38 | [47901715070#1](https://github.com/jfversluis/microsoft-ui-reactor/actions/runs/47901715070/attempts/1) | 146916138623 | `a009d01f8` | `maui/phase-04g-windows` | [direct] | tween: the native wasn't collected after the unmount |
+| `Transition_TornDown` | windows | between-passes | 2026-12-07 20:29 | [47911975410#1](https://github.com/jfversluis/microsoft-ui-reactor/actions/runs/47911975410/attempts/1) | 146951611409 | `f6113bf5c` | `maui/phase-04g-windows` | [controls] | exit: the native wasn't collected after the unmount |
+| `Transition_TornDown` | windows | same-signature | 2026-12-07 20:29 | [47911975410#1](https://github.com/jfversluis/microsoft-ui-reactor/actions/runs/47911975410/attempts/1) | 146951611409 | `f6113bf5c` | `maui/phase-04g-windows` | [direct] | tween: the native wasn't collected after the unmount |
+| `Transition_TornDown` | windows | between-passes | 2026-12-07 20:59 | [47917697653#1](https://github.com/jfversluis/microsoft-ui-reactor/actions/runs/47917697653/attempts/1) | 146972021492 | `dacab8f1b` | `maui/phase-04g-windows` | [controls] | exit: the native wasn't collected after the unmount |
+| `Transition_TornDown` | windows | same-signature | 2026-12-07 20:59 | [47917697653#1](https://github.com/jfversluis/microsoft-ui-reactor/actions/runs/47917697653/attempts/1) | 146972021492 | `dacab8f1b` | `maui/phase-04g-windows` | [direct] | tween: the native wasn't collected after the unmount |
+| `Transition_TornDown` | windows | same-signature | 2026-12-07 21:21 | [47921902972#1](https://github.com/jfversluis/microsoft-ui-reactor/actions/runs/47921902972/attempts/1) | 146986861094 | `036622d40` | `maui/phase-04g-windows` | [controls] | tween: the native wasn't collected after the unmount |
+| `Transition_TornDown` | windows | same-signature | 2026-12-07 21:21 | [47921902972#1](https://github.com/jfversluis/microsoft-ui-reactor/actions/runs/47921902972/attempts/1) | 146986861094 | `036622d40` | `maui/phase-04g-windows` | [direct] | tween: the native wasn't collected after the unmount |
+| `Transition_TornDown` | windows | same-signature | 2026-12-07 21:39 | [47925426992#1](https://github.com/jfversluis/microsoft-ui-reactor/actions/runs/47925426992/attempts/1) | 146999379906 | `f8c883cce` | `maui/phase-04g-windows` | [controls] | tween: the native wasn't collected after the unmount |
+| `Transition_TornDown` | windows | same-signature | 2026-12-07 21:39 | [47925426992#1](https://github.com/jfversluis/microsoft-ui-reactor/actions/runs/47925426992/attempts/1) | 146999379906 | `f8c883cce` | `maui/phase-04g-windows` | [direct] | tween: the native wasn't collected after the unmount |
+| `Transition_TornDown` | windows | same-signature | 2026-12-07 22:04 | [47929952373#1](https://github.com/jfversluis/microsoft-ui-reactor/actions/runs/47929952373/attempts/1) | 147015405034 | `3b1391a1e` | `maui/phase-04g-windows` | [controls] | tween: the native wasn't collected after the unmount |
+| `Transition_TornDown` | windows | same-signature | 2026-12-07 22:04 | [47929952373#1](https://github.com/jfversluis/microsoft-ui-reactor/actions/runs/47929952373/attempts/1) | 147015405034 | `3b1391a1e` | `maui/phase-04g-windows` | [direct] | tween: the native wasn't collected after the unmount |
+| `Transition_TornDown` | windows | same-signature | 2026-12-07 22:06 | [47930464916#1](https://github.com/jfversluis/microsoft-ui-reactor/actions/runs/47930464916/attempts/1) | 147017197285 | `f30197f99` | `maui/phase-04g-windows` | [controls] | tween: the native wasn't collected after the unmount |
+| `Transition_TornDown` | windows | same-signature | 2026-12-07 22:06 | [47930464916#1](https://github.com/jfversluis/microsoft-ui-reactor/actions/runs/47930464916/attempts/1) | 147017197285 | `f30197f99` | `maui/phase-04g-windows` | [direct] | tween: the native wasn't collected after the unmount |
+| `Transition_TornDown` | windows | same-signature | 2026-12-07 22:30 | [47934743400#1](https://github.com/jfversluis/microsoft-ui-reactor/actions/runs/47934743400/attempts/1) | 147032299199 | `9be81f431` | `maui/phase-04g-windows` | [controls] | tween: the native wasn't collected after the unmount |
+| `Transition_TornDown` | windows | same-signature | 2026-12-07 22:30 | [47934743400#1](https://github.com/jfversluis/microsoft-ui-reactor/actions/runs/47934743400/attempts/1) | 147032299199 | `9be81f431` | `maui/phase-04g-windows` | [direct] | tween: the native wasn't collected after the unmount |
+| `Transition_TornDown` | windows | same-signature | 2026-12-07 22:48 | [47937951994#1](https://github.com/jfversluis/microsoft-ui-reactor/actions/runs/47937951994/attempts/1) | 147043523596 | `ac0a55dc4` | `maui/phase-04g-windows` | [controls] | tween: the native wasn't collected after the unmount |
+| `Transition_TornDown` | windows | same-signature | 2026-12-07 22:48 | [47937951994#1](https://github.com/jfversluis/microsoft-ui-reactor/actions/runs/47937951994/attempts/1) | 147043523596 | `ac0a55dc4` | `maui/phase-04g-windows` | [direct] | tween: the native wasn't collected after the unmount |
+| `Transition_TornDown` | windows | same-signature | 2026-12-07 22:51 | [47938420367#1](https://github.com/jfversluis/microsoft-ui-reactor/actions/runs/47938420367/attempts/1) | 147045158618 | `466abb635` | `maui/phase-04g-windows` | [controls] | tween: the native wasn't collected after the unmount |
+| `Transition_TornDown` | windows | same-signature | 2026-12-07 22:51 | [47938420367#1](https://github.com/jfversluis/microsoft-ui-reactor/actions/runs/47938420367/attempts/1) | 147045158618 | `466abb635` | `maui/phase-04g-windows` | [direct] | tween: the native wasn't collected after the unmount |
+| `Transition_TornDown` | windows | same-signature | 2026-12-07 23:08 | [47941272171#1](https://github.com/jfversluis/microsoft-ui-reactor/actions/runs/47941272171/attempts/1) | 147055105294 | `2d99b1608` | `maui/phase-04g-windows` | [controls] | tween: the native wasn't collected after the unmount |
+| `Transition_TornDown` | windows | same-signature | 2026-12-07 23:08 | [47941272171#1](https://github.com/jfversluis/microsoft-ui-reactor/actions/runs/47941272171/attempts/1) | 147055105294 | `2d99b1608` | `maui/phase-04g-windows` | [direct] | tween: the native wasn't collected after the unmount |
+| `Transition_TornDown` | windows | same-signature | 2026-12-07 23:31 | [47945176000#1](https://github.com/jfversluis/microsoft-ui-reactor/actions/runs/47945176000/attempts/1) | 147068673423 | `bd6d46f22` | `maui/phase-04g-windows` | [controls] | tween: the native wasn't collected after the unmount |
+| `Transition_TornDown` | windows | same-signature | 2026-12-07 23:31 | [47945176000#1](https://github.com/jfversluis/microsoft-ui-reactor/actions/runs/47945176000/attempts/1) | 147068673423 | `bd6d46f22` | `maui/phase-04g-windows` | [direct] | tween: the native wasn't collected after the unmount |
+| `Transition_TornDown` | windows | same-signature | 2026-12-07 23:44 | [47947189430#1](https://github.com/jfversluis/microsoft-ui-reactor/actions/runs/47947189430/attempts/1) | 147075621947 | `3e46c2589` | `maui/phase-04g-windows` | [controls] | tween: the native wasn't collected after the unmount |
+| `Transition_TornDown` | windows | same-signature | 2026-12-07 23:44 | [47947189430#1](https://github.com/jfversluis/microsoft-ui-reactor/actions/runs/47947189430/attempts/1) | 147075621947 | `3e46c2589` | `maui/phase-04g-windows` | [direct] | tween: the native wasn't collected after the unmount |
+| `Transition_TornDown` | windows | same-signature | 2026-12-08 00:08 | [47951003909#1](https://github.com/jfversluis/microsoft-ui-reactor/actions/runs/47951003909/attempts/1) | 147088759498 | `a4609a71e` | `maui/phase-04g-windows` | [controls] | tween: the native wasn't collected after the unmount |
+| `Transition_TornDown` | windows | same-signature | 2026-12-08 00:08 | [47951003909#1](https://github.com/jfversluis/microsoft-ui-reactor/actions/runs/47951003909/attempts/1) | 147088759498 | `a4609a71e` | `maui/phase-04g-windows` | [direct] | tween: the native wasn't collected after the unmount |
+| `Transition_TornDown` | windows | same-sha | 2026-12-08 00:52 | [47957697826#1](https://github.com/jfversluis/microsoft-ui-reactor/actions/runs/47957697826/attempts/1) | 147111766139 | `a6091ea0d` | `maui/phase-04g-windows` | [controls] | tween: the native wasn't collected after the unmount |
+| `Transition_TornDown` | windows | same-sha | 2026-12-08 00:52 | [47957697826#1](https://github.com/jfversluis/microsoft-ui-reactor/actions/runs/47957697826/attempts/1) | 147111766139 | `a6091ea0d` | `maui/phase-04g-windows` | [direct] | tween: the native wasn't collected after the unmount |
+| `Transition_TornDown` | windows | same-sha | 2026-12-08 00:52 | [47957709555#1](https://github.com/jfversluis/microsoft-ui-reactor/actions/runs/47957709555/attempts/1) | 147111803311 | `a6091ea0d` | `maui/phase-04g-windows` | [controls] | tween: the native wasn't collected after the unmount |
+| `Transition_TornDown` | windows | same-sha | 2026-12-08 00:52 | [47957709555#1](https://github.com/jfversluis/microsoft-ui-reactor/actions/runs/47957709555/attempts/1) | 147111803311 | `a6091ea0d` | `maui/phase-04g-windows` | [direct] | tween: the native wasn't collected after the unmount |
+| `Transition_TornDown` | windows | same-sha | 2026-12-08 00:53 | [47957734064#1](https://github.com/jfversluis/microsoft-ui-reactor/actions/runs/47957734064/attempts/1) | 147111885637 | `a6091ea0d` | `maui/phase-04g-windows` | [controls] | tween: the native wasn't collected after the unmount |
+| `Transition_TornDown` | windows | same-sha | 2026-12-08 00:53 | [47957734064#1](https://github.com/jfversluis/microsoft-ui-reactor/actions/runs/47957734064/attempts/1) | 147111885637 | `a6091ea0d` | `maui/phase-04g-windows` | [direct] | tween: the native wasn't collected after the unmount |
+| `Transition_TornDown` | windows | same-signature | 2026-12-08 01:08 | [47960046367#1](https://github.com/jfversluis/microsoft-ui-reactor/actions/runs/47960046367/attempts/1) | 147119774422 | `81e3e0ecf` | `maui/phase-04g-windows` | [controls] | tween: the native wasn't collected after the unmount |
+| `Transition_TornDown` | windows | same-signature | 2026-12-08 01:08 | [47960046367#1](https://github.com/jfversluis/microsoft-ui-reactor/actions/runs/47960046367/attempts/1) | 147119774422 | `81e3e0ecf` | `maui/phase-04g-windows` | [direct] | tween: the native wasn't collected after the unmount |
+| `CollectionView_RefsInItemComponents_FollowTheirCells` | ios | same-mechanism | 2026-11-26 15:40 | [45851499145#1](https://github.com/jfversluis/microsoft-ui-reactor/actions/runs/45851499145/attempts/1) | 140018739936 | `a7db2b0cc` | `maui/phase-04c2-items` | [controls] | at least one cell was recycled for another item |
+| `CollectionView_RefsInItemComponents_FollowTheirCells` | ios | same-signature | 2026-11-27 18:18 | [46048482447#1](https://github.com/jfversluis/microsoft-ui-reactor/actions/runs/46048482447/attempts/1) | 140673588850 | `b6bd5bdd2` | `maui/phase-04c3c-audit` | [controls] | at least one cell was recycled for another item |
+| `CollectionView_RefsInItemComponents_FollowTheirCells` | ios | same-mechanism | 2026-11-28 04:58 | [46109960641#1](https://github.com/jfversluis/microsoft-ui-reactor/actions/runs/46109960641/attempts/1) | 140871079295 | `1a8d88c6b` | `maui/phase-04c4-carousel` | [controls] | at least one cell was recycled for another item |
+| `CollectionView_RefsInItemComponents_FollowTheirCells` | ios | same-signature | 2026-12-02 09:39 | [46852659630#1](https://github.com/jfversluis/microsoft-ui-reactor/actions/runs/46852659630/attempts/1) | 143363158919 | `da2128e65` | `maui/phase-04d2-animations` | [controls] | at least one cell was recycled for another item |
+| `CollectionView_RefsInItemComponents_FollowTheirCells` | ios | same-signature | 2026-12-03 14:50 | [47131154899#1](https://github.com/jfversluis/microsoft-ui-reactor/actions/runs/47131154899/attempts/1) | 144340896125 | `8b073ac91` | `maui/phase-04d3-a11y` | [controls] | at least one cell was recycled for another item |
+| `CollectionView_RefsInItemComponents_FollowTheirCells` | ios | same-mechanism | 2026-12-05 11:39 | [47515575709#1](https://github.com/jfversluis/microsoft-ui-reactor/actions/runs/47515575709/attempts/1) | 145660252777 | `ef3440377` | `maui/phase-04e-desktop` | [controls] | at least one cell was recycled for another item |
+| `CollectionView_RefsInItemComponents_FollowTheirCells` | ios | same-mechanism | 2026-12-06 04:15 | [47607313463#1](https://github.com/jfversluis/microsoft-ui-reactor/actions/runs/47607313463/attempts/1) | 145948768846 | `370a66f42` | `maui/sync-upstream-01` | [controls] | at least one cell was recycled for another item |
+| `CollectionView_RefsInItemComponents_FollowTheirCells` | ios | same-signature | 2026-12-07 08:50 | [47784033351#1](https://github.com/jfversluis/microsoft-ui-reactor/actions/runs/47784033351/attempts/1) | 146509680047 | `73613b3e8` | `maui/phase-04e2-menus` | [controls] | at least one cell was recycled for another item |
+| `CollectionView_RefsInItemComponents_FollowTheirCells` | ios | same-signature | 2026-12-08 02:38 | [47972436833#1](https://github.com/jfversluis/microsoft-ui-reactor/actions/runs/47972436833/attempts/1) | 147161592887 | `506bbdcba` | `maui/phase-04g-windows` | [controls] | at least one cell was recycled for another item |
+| `CollectionView_RefsInItemComponents_FollowTheirCells` | ios | same-mechanism | 2026-12-08 23:25 | [48186520027#1](https://github.com/jfversluis/microsoft-ui-reactor/actions/runs/48186520027/attempts/1) | 147902889489 | `c1b43764f` | `maui/phase-04fg-merge` | [controls] | at least one cell was recycled for another item |
+| `CollectionView_RefsInItemComponents_FollowTheirCells` | ios | rerun | 2026-12-09 01:46 | [48204115722#1](https://github.com/jfversluis/microsoft-ui-reactor/actions/runs/48204115722/attempts/1) | 147963754876 | `c6d1bdba3` | `maui/phase-04g-windows` | [controls] | at least one cell was recycled for another item |
+| `CollectionView_RefsInItemComponents_FollowTheirCells` | ios | same-mechanism | 2026-12-09 09:52 | [48275070180#1](https://github.com/jfversluis/microsoft-ui-reactor/actions/runs/48275070180/attempts/1) | 148202876723 | `a9fa7e775` | `maui/phase-04fg-merge` | [controls] | at least one cell was recycled for another item |
+| `CollectionView_RefsInItemComponents_FollowTheirCells` | ios | same-mechanism | 2026-12-09 09:56 | [48275558778#1](https://github.com/jfversluis/microsoft-ui-reactor/actions/runs/48275558778/attempts/1) | 148204278106 | `ebeb41a8a` | `maui/phase-04g2-desktop` | [controls] | at least one cell was recycled for another item |
+| `CollectionView_RefsInItemComponents_FollowTheirCells` | ios | same-mechanism | 2026-12-09 11:41 | [48293481340#1](https://github.com/jfversluis/microsoft-ui-reactor/actions/runs/48293481340/attempts/1) | 148266993956 | `4a8a9e69c` | `maui/phase-04g2-desktop` | [controls] | at least one cell was recycled for another item |
+| `NavigationHost_PlatformBackTheGuardRefuses_PushesThePageBack` | windows | between-passes | 2026-12-07 16:12 | [47863525810#1](https://github.com/jfversluis/microsoft-ui-reactor/actions/runs/47863525810/attempts/1) | 146783647041 | `3e273a910` | `maui/phase-04g-windows` | — | timed out after 10000 ms waiting for the page pushed back (home,detail) |
+| `NavigationHost_PlatformBackTheGuardRefuses_PushesThePageBack` | windows | between-passes | 2026-12-07 17:17 | [47876854042#1](https://github.com/jfversluis/microsoft-ui-reactor/actions/runs/47876854042/attempts/1) | 146830733395 | `12142147c` | `maui/phase-04g-windows` | — | timed out after 10000 ms waiting for the page pushed back (home,detail) |
+| `NavigationHost_PlatformBackTheGuardRefuses_PushesThePageBack` | windows | between-passes | 2026-12-07 18:00 | [47885557525#1](https://github.com/jfversluis/microsoft-ui-reactor/actions/runs/47885557525/attempts/1) | 146861569116 | `d91c025a1` | `maui/phase-04g-windows` | — | timed out after 10000 ms waiting for the page pushed back (home,detail) |
+| `NavigationHost_PlatformBackTheGuardRefuses_PushesThePageBack` | windows | between-passes | 2026-12-07 19:38 | [47901715070#1](https://github.com/jfversluis/microsoft-ui-reactor/actions/runs/47901715070/attempts/1) | 146916138623 | `a009d01f8` | `maui/phase-04g-windows` | — | timed out after 10000 ms waiting for the page pushed back (home,detail) |
+| `NavigationHost_PlatformBackTheGuardRefuses_PushesThePageBack` | windows | between-passes | 2026-12-07 20:29 | [47911975410#1](https://github.com/jfversluis/microsoft-ui-reactor/actions/runs/47911975410/attempts/1) | 146951611409 | `f6113bf5c` | `maui/phase-04g-windows` | — | timed out after 10000 ms waiting for the page pushed back (home,detail) |
+| `NavigationHost_PlatformBackTheGuardRefuses_PushesThePageBack` | windows | between-passes | 2026-12-07 20:59 | [47917697653#1](https://github.com/jfversluis/microsoft-ui-reactor/actions/runs/47917697653/attempts/1) | 146972021492 | `dacab8f1b` | `maui/phase-04g-windows` | — | timed out after 10000 ms waiting for the page pushed back (home,detail) |
+| `NavigationHost_PlatformBackTheGuardRefuses_PushesThePageBack` | windows | between-passes | 2026-12-07 21:21 | [47921902972#1](https://github.com/jfversluis/microsoft-ui-reactor/actions/runs/47921902972/attempts/1) | 146986861094 | `036622d40` | `maui/phase-04g-windows` | — | timed out after 10000 ms waiting for the page pushed back (home,detail) |
+| `NavigationHost_PlatformBackTheGuardRefuses_PushesThePageBack` | windows | between-passes | 2026-12-07 21:39 | [47925426992#1](https://github.com/jfversluis/microsoft-ui-reactor/actions/runs/47925426992/attempts/1) | 146999379906 | `f8c883cce` | `maui/phase-04g-windows` | — | timed out after 10000 ms waiting for the page pushed back (home,detail) |
+| `NavigationHost_PlatformBackTheGuardRefuses_PushesThePageBack` | windows | between-passes | 2026-12-07 22:04 | [47929952373#1](https://github.com/jfversluis/microsoft-ui-reactor/actions/runs/47929952373/attempts/1) | 147015405034 | `3b1391a1e` | `maui/phase-04g-windows` | — | timed out after 10000 ms waiting for the page pushed back (home,detail) |
+| `NavigationHost_PlatformBackTheGuardRefuses_PushesThePageBack` | windows | between-passes | 2026-12-07 22:06 | [47930464916#1](https://github.com/jfversluis/microsoft-ui-reactor/actions/runs/47930464916/attempts/1) | 147017197285 | `f30197f99` | `maui/phase-04g-windows` | — | timed out after 10000 ms waiting for the page pushed back (home,detail) |
+| `NavigationHost_PlatformBackTheGuardRefuses_PushesThePageBack` | windows | between-passes | 2026-12-07 22:30 | [47934743400#1](https://github.com/jfversluis/microsoft-ui-reactor/actions/runs/47934743400/attempts/1) | 147032299199 | `9be81f431` | `maui/phase-04g-windows` | — | timed out after 10000 ms waiting for the page pushed back (home,detail) |
+| `MenuBar_RetainedTokens_Windows` | windows | same-signature | 2026-12-07 22:04 | [47929952373#1](https://github.com/jfversluis/microsoft-ui-reactor/actions/runs/47929952373/attempts/1) | 147015405034 | `3b1391a1e` | `maui/phase-04g-windows` | [controls] | a's accelerator by SendInput fires once: SendInput Ctrl+K: inserted 4 of 4 (error 0); clicks [] |
+| `MenuBar_RetainedTokens_Windows` | windows | same-signature | 2026-12-07 22:06 | [47930464916#1](https://github.com/jfversluis/microsoft-ui-reactor/actions/runs/47930464916/attempts/1) | 147017197285 | `f30197f99` | `maui/phase-04g-windows` | [controls] | a's accelerator by SendInput fires once: SendInput Ctrl+K: inserted 4 of 4 (error 0); clicks [] |
+| `MenuBar_RetainedTokens_Windows` | windows | same-signature | 2026-12-07 22:30 | [47934743400#1](https://github.com/jfversluis/microsoft-ui-reactor/actions/runs/47934743400/attempts/1) | 147032299199 | `9be81f431` | `maui/phase-04g-windows` | [controls] | a's accelerator by SendInput fires once: SendInput Ctrl+K: inserted 4 of 4 (error 0); clicks [] |
+| `MenuBar_RetainedTokens_Windows` | windows | same-sha | 2026-12-08 22:32 | [48177465271#1](https://github.com/jfversluis/microsoft-ui-reactor/actions/runs/48177465271/attempts/1) | 147871197949 | `6780cc5f1` | `maui/phase-04fg-merge` | [controls] | a's accelerator by SendInput fires once: SendInput Ctrl+K: inserted 4 of 4 (error 0); clicks [] |
+| `MenuBar_RetainedTokens_Windows` | windows | same-sha | 2026-12-08 23:13 | [48184581832#1](https://github.com/jfversluis/microsoft-ui-reactor/actions/runs/48184581832/attempts/1) | 147896127965 | `6780cc5f1` | `maui/phase-04fg-merge` | [direct] | a's accelerator by SendInput fires once: SendInput Ctrl+K: inserted 4 of 4 (error 0); clicks [] |
+| `MenuBar_RetainedTokens_Windows` | windows | same-sha | 2026-12-08 23:13 | [48184621596#1](https://github.com/jfversluis/microsoft-ui-reactor/actions/runs/48184621596/attempts/1) | 147896272098 | `6780cc5f1` | `maui/phase-04fg-merge` | [direct] | a's accelerator by SendInput fires once: SendInput Ctrl+K: inserted 4 of 4 (error 0); clicks [] |
+| `MenuBar_RetainedTokens_Windows` | windows | same-sha | 2026-12-08 23:34 | [48187736829#1](https://github.com/jfversluis/microsoft-ui-reactor/actions/runs/48187736829/attempts/1) | 147907143976 | `56aff2ad4` | `maui/phase-04g-windows` | [direct] | a's accelerator by SendInput fires once: SendInput Ctrl+K: inserted 4 of 4 (error 0); clicks [] |
+| `MenuBar_RetainedTokens_Windows` | windows | same-sha | 2026-12-08 23:35 | [48187727716#1](https://github.com/jfversluis/microsoft-ui-reactor/actions/runs/48187727716/attempts/1) | 147907112118 | `56aff2ad4` | `maui/phase-04g-windows` | [direct] | a's accelerator by SendInput fires once: SendInput Ctrl+K: inserted 4 of 4 (error 0); clicks [] |
+| `MenuBar_RetainedTokens_Windows` | windows | between-passes | 2026-12-09 15:28 | [48336812069#1](https://github.com/jfversluis/microsoft-ui-reactor/actions/runs/48336812069/attempts/1) | 148420042555 | `b26c0e6ff` | `maui/phase-04fg-merge` | [direct] | b pushed over a: SendInput Ctrl+J … clicks [] |
+| `Dialogs_RequestedFromABackgroundThread_IsShownOnce` | windows | same-signature | 2026-12-07 16:12 | [47863525810#1](https://github.com/jfversluis/microsoft-ui-reactor/actions/runs/47863525810/attempts/1) | 146783647041 | `3e273a910` | `maui/phase-04g-windows` | — | native dialogs on screen at once: expected <1>, got <0> |
+| `Dialogs_RequestedFromABackgroundThread_IsShownOnce` | windows | same-signature | 2026-12-07 18:00 | [47885557525#1](https://github.com/jfversluis/microsoft-ui-reactor/actions/runs/47885557525/attempts/1) | 146861569116 | `d91c025a1` | `maui/phase-04g-windows` | — | native dialogs on screen at once: expected <1>, got <0> |
+| `Dialogs_RequestedFromABackgroundThread_IsShownOnce` | windows | same-signature | 2026-12-07 22:04 | [47929952373#1](https://github.com/jfversluis/microsoft-ui-reactor/actions/runs/47929952373/attempts/1) | 147015405034 | `3b1391a1e` | `maui/phase-04g-windows` | — | native dialogs on screen at once: expected <1>, got <0> |
+| `Dialogs_RequestedFromABackgroundThread_IsShownOnce` | windows | same-sha | 2026-12-08 19:04 | [48137768516#1](https://github.com/jfversluis/microsoft-ui-reactor/actions/runs/48137768516/attempts/1) | 147730799197 | `122b2694a` | `maui/phase-04g-windows` | — | native dialogs on screen at once: expected <1>, got <0> |
+| `Dialogs_RequestedFromABackgroundThread_IsShownOnce` | windows | same-sha | 2026-12-08 20:06 | [48149939255#1](https://github.com/jfversluis/microsoft-ui-reactor/actions/runs/48149939255/attempts/1) | 147774041247 | `f90afc717` | `maui/phase-04g-windows` | — | native dialogs on screen at once: expected <1>, got <0> |
+| `Dialogs_RequestedFromABackgroundThread_IsShownOnce` | windows | same-sha | 2026-12-08 21:03 | [48160727029#1](https://github.com/jfversluis/microsoft-ui-reactor/actions/runs/48160727029/attempts/1) | 147812191573 | `ccb70123a` | `maui/phase-04g-windows` | — | native dialogs on screen at once (20 samples, 0 readbacks threw): expected <1>, got <0> |
+| `Interaction_Pan_Values` | windows | same-signature | 2026-12-09 06:38 | [48245275397#1](https://github.com/jfversluis/microsoft-ui-reactor/actions/runs/48245275397/attempts/1) | 148102088168 | `9d87f401a` | `maui/phase-04g2-desktop` | [controls] | every Changed velocity is in DIP per millisecond: X within [0.05, 1.0], \|Y\| below 0.05 (points per second would be 1000× out) |
+| `Interaction_Pan_Values` | windows | same-signature | 2026-12-09 06:38 | [48245275397#1](https://github.com/jfversluis/microsoft-ui-reactor/actions/runs/48245275397/attempts/1) | 148102088168 | `9d87f401a` | `maui/phase-04g2-desktop` | [direct] | every Changed velocity is in DIP per millisecond: X within [0.05, 1.0], \|Y\| below 0.05 (points per second would be 1000× out) |
+| `Interaction_Pan_Values` | windows | same-signature | 2026-12-09 06:38 | [48245308703#1](https://github.com/jfversluis/microsoft-ui-reactor/actions/runs/48245308703/attempts/1) | 148102206333 | `9d87f401a` | `maui/phase-04g2-desktop` | [controls] | every Changed velocity is in DIP per millisecond: X within [0.05, 1.0], \|Y\| below 0.05 (points per second would be 1000× out) |
+| `Interaction_Pan_Values` | windows | same-signature | 2026-12-09 06:38 | [48245308703#1](https://github.com/jfversluis/microsoft-ui-reactor/actions/runs/48245308703/attempts/1) | 148102206333 | `9d87f401a` | `maui/phase-04g2-desktop` | [direct] | every Changed velocity is in DIP per millisecond: X within [0.05, 1.0], \|Y\| below 0.05 (points per second would be 1000× out) |
+| `Interaction_Pan_Values` | windows | same-signature | 2026-12-09 08:20 | [48259972517#1](https://github.com/jfversluis/microsoft-ui-reactor/actions/runs/48259972517/attempts/1) | 148151080024 | `44d74a815` | `maui/phase-04g2-desktop` | [direct] | every Changed velocity is in DIP per millisecond: X within [0.05, 1.0], \|Y\| below 0.05 (points per second would be 1000× out) |
+| `Interaction_Pan_Values` | windows | same-sha | 2026-12-09 09:50 | [48274854504#1](https://github.com/jfversluis/microsoft-ui-reactor/actions/runs/48274854504/attempts/1) | 148201848544 | `dc0549d99` | `maui/phase-04g2-desktop` | [direct] | every Changed velocity is in DIP per millisecond: X within [0.05, 1.0], \|Y\| below 0.05 (points per second would be 1000× out) |
+| `Interaction_Pan_Values` | windows | same-sha | 2026-12-09 10:52 | [48285476767#1](https://github.com/jfversluis/microsoft-ui-reactor/actions/runs/48285476767/attempts/1) | 148238871154 | `378db072b` | `maui/phase-04g2-desktop` | [direct] | every Changed velocity is in DIP per millisecond: X within [0.05, 1.0], \|Y\| below 0.05 (points per second would be 1000× out) |
+| `Interaction_Pinch_Dynamic` | windows | same-sha | 2026-12-09 07:34 | [48253085461#1](https://github.com/jfversluis/microsoft-ui-reactor/actions/runs/48253085461/attempts/1) | 148128038851 | `b4353c4c9` | `maui/phase-04g2-desktop` | — | the pinch across the scroll axis reaches the target inside a scroll view, and the scroll offset is unchanged |
+| `Interaction_Pinch_Dynamic` | windows | same-signature | 2026-12-09 07:48 | [48255134285#1](https://github.com/jfversluis/microsoft-ui-reactor/actions/runs/48255134285/attempts/1) | 148134865582 | `098b0eede` | `maui/phase-04g2-desktop` | — | the pinch across the scroll axis reaches the target inside a scroll view, and the scroll offset is unchanged |
+| `Interaction_Pinch_Dynamic` | windows | same-signature | 2026-12-09 08:20 | [48259972517#1](https://github.com/jfversluis/microsoft-ui-reactor/actions/runs/48259972517/attempts/1) | 148151080024 | `44d74a815` | `maui/phase-04g2-desktop` | — | the pinch across the scroll axis reaches the target inside a scroll view, and the scroll offset is unchanged |
+| `Interaction_Pinch_Dynamic` | windows | same-signature | 2026-12-09 08:36 | [48262512066#1](https://github.com/jfversluis/microsoft-ui-reactor/actions/runs/48262512066/attempts/1) | 148159675056 | `9ccba9851` | `maui/phase-04g2-desktop` | — | the pinch across the scroll axis reaches the target inside a scroll view, and the scroll offset is unchanged |
+| `Interaction_Pinch_Dynamic` | windows | same-signature | 2026-12-09 08:36 | [48262512699#1](https://github.com/jfversluis/microsoft-ui-reactor/actions/runs/48262512699/attempts/1) | 148159687519 | `9ccba9851` | `maui/phase-04g2-desktop` | — | the pinch across the scroll axis reaches the target inside a scroll view, and the scroll offset is unchanged |
+| `Transition_EnterExit` | windows | same-signature | 2026-12-07 16:12 | [47863525810#1](https://github.com/jfversluis/microsoft-ui-reactor/actions/runs/47863525810/attempts/1) | 146783647041 | `3e273a910` | `maui/phase-04g-windows` | [controls] | enter at the first mount: only 0 frames between start and rest |
+| `Transition_EnterExit` | windows | same-signature | 2026-12-07 16:12 | [47863525810#1](https://github.com/jfversluis/microsoft-ui-reactor/actions/runs/47863525810/attempts/1) | 146783647041 | `3e273a910` | `maui/phase-04g-windows` | [direct] | enter at the first mount: only 0 frames between start and rest |
+| `Transition_EnterExit` | windows | same-signature | 2026-12-07 17:17 | [47876854042#1](https://github.com/jfversluis/microsoft-ui-reactor/actions/runs/47876854042/attempts/1) | 146830733395 | `12142147c` | `maui/phase-04g-windows` | [controls] | enter at the first mount: only 0 frames between start and rest |
+| `Transition_EnterExit` | windows | same-signature | 2026-12-07 17:17 | [47876854042#1](https://github.com/jfversluis/microsoft-ui-reactor/actions/runs/47876854042/attempts/1) | 146830733395 | `12142147c` | `maui/phase-04g-windows` | [direct] | enter at the first mount: only 0 frames between start and rest |
+| `Transition_EnterExit` | windows | same-signature | 2026-12-07 18:00 | [47885557525#1](https://github.com/jfversluis/microsoft-ui-reactor/actions/runs/47885557525/attempts/1) | 146861569116 | `d91c025a1` | `maui/phase-04g-windows` | [controls] | enter at the first mount: only 0 frames between start and rest |
+| `Transition_EnterExit` | windows | same-signature | 2026-12-07 18:00 | [47885557525#1](https://github.com/jfversluis/microsoft-ui-reactor/actions/runs/47885557525/attempts/1) | 146861569116 | `d91c025a1` | `maui/phase-04g-windows` | [direct] | enter at the first mount: only 0 frames between start and rest |
+| `Transition_EnterExit` | windows | same-sha | 2026-12-08 14:10 | [48078381884#1](https://github.com/jfversluis/microsoft-ui-reactor/actions/runs/48078381884/attempts/1) | 147519402977 | `50660a3ee` | `maui/phase-04g-windows` | [controls] | enter at the first mount: only 0 frames between start and rest |
+| `CollectionView_EnterNone` | windows | between-passes | 2026-12-07 19:38 | [47901715070#1](https://github.com/jfversluis/microsoft-ui-reactor/actions/runs/47901715070/attempts/1) | 146916138623 | `a009d01f8` | `maui/phase-04g-windows` | [controls] | entering None reports nothing: expected <0>, got <1> |
+| `CollectionView_EnterNone` | windows | between-passes | 2026-12-07 19:38 | [47901715070#1](https://github.com/jfversluis/microsoft-ui-reactor/actions/runs/47901715070/attempts/1) | 146916138623 | `a009d01f8` | `maui/phase-04g-windows` | [direct] | entering None reports nothing: expected <0>, got <1> |
+| `CollectionView_EnterNone` | windows | between-passes | 2026-12-07 20:29 | [47911975410#1](https://github.com/jfversluis/microsoft-ui-reactor/actions/runs/47911975410/attempts/1) | 146951611409 | `f6113bf5c` | `maui/phase-04g-windows` | [controls] | entering None reports nothing: expected <0>, got <1> |
+| `CollectionView_EnterNone` | windows | between-passes | 2026-12-07 20:29 | [47911975410#1](https://github.com/jfversluis/microsoft-ui-reactor/actions/runs/47911975410/attempts/1) | 146951611409 | `f6113bf5c` | `maui/phase-04g-windows` | [direct] | entering None reports nothing: expected <0>, got <1> |
+| `CollectionView_EnterNone` | windows | between-passes | 2026-12-07 20:59 | [47917697653#1](https://github.com/jfversluis/microsoft-ui-reactor/actions/runs/47917697653/attempts/1) | 146972021492 | `dacab8f1b` | `maui/phase-04g-windows` | [controls] | entering None reports nothing: expected <0>, got <1> |
+| `CollectionView_EnterNone` | windows | between-passes | 2026-12-07 20:59 | [47917697653#1](https://github.com/jfversluis/microsoft-ui-reactor/actions/runs/47917697653/attempts/1) | 146972021492 | `dacab8f1b` | `maui/phase-04g-windows` | [direct] | entering None reports nothing: expected <0>, got <1> |
+| `CollectionView_EnterNone` | windows | between-passes | 2026-12-07 21:21 | [47921902972#1](https://github.com/jfversluis/microsoft-ui-reactor/actions/runs/47921902972/attempts/1) | 146986861094 | `036622d40` | `maui/phase-04g-windows` | [controls] | entering None reports nothing: expected <0>, got <1> |
+| `CollectionView_EnterNone` | windows | between-passes | 2026-12-07 21:21 | [47921902972#1](https://github.com/jfversluis/microsoft-ui-reactor/actions/runs/47921902972/attempts/1) | 146986861094 | `036622d40` | `maui/phase-04g-windows` | [direct] | entering None reports nothing: expected <0>, got <1> |
+| `CollectionView_OverlappingSelection_Programmatic` | windows | between-passes | 2026-12-07 19:38 | [47901715070#1](https://github.com/jfversluis/microsoft-ui-reactor/actions/runs/47901715070/attempts/1) | 146916138623 | `a009d01f8` | `maui/phase-04g-windows` | [controls] | programmatic writes report nothing: expected <0>, got <1> |
+| `CollectionView_OverlappingSelection_Programmatic` | windows | between-passes | 2026-12-07 19:38 | [47901715070#1](https://github.com/jfversluis/microsoft-ui-reactor/actions/runs/47901715070/attempts/1) | 146916138623 | `a009d01f8` | `maui/phase-04g-windows` | [direct] | programmatic writes report nothing: expected <0>, got <1> |
+| `CollectionView_OverlappingSelection_Programmatic` | windows | between-passes | 2026-12-07 20:29 | [47911975410#1](https://github.com/jfversluis/microsoft-ui-reactor/actions/runs/47911975410/attempts/1) | 146951611409 | `f6113bf5c` | `maui/phase-04g-windows` | [controls] | programmatic writes report nothing: expected <0>, got <1> |
+| `CollectionView_OverlappingSelection_Programmatic` | windows | between-passes | 2026-12-07 20:29 | [47911975410#1](https://github.com/jfversluis/microsoft-ui-reactor/actions/runs/47911975410/attempts/1) | 146951611409 | `f6113bf5c` | `maui/phase-04g-windows` | [direct] | programmatic writes report nothing: expected <0>, got <1> |
+| `CollectionView_OverlappingSelection_Programmatic` | windows | between-passes | 2026-12-07 20:59 | [47917697653#1](https://github.com/jfversluis/microsoft-ui-reactor/actions/runs/47917697653/attempts/1) | 146972021492 | `dacab8f1b` | `maui/phase-04g-windows` | [controls] | programmatic writes report nothing: expected <0>, got <1> |
+| `CollectionView_OverlappingSelection_Programmatic` | windows | between-passes | 2026-12-07 20:59 | [47917697653#1](https://github.com/jfversluis/microsoft-ui-reactor/actions/runs/47917697653/attempts/1) | 146972021492 | `dacab8f1b` | `maui/phase-04g-windows` | [direct] | programmatic writes report nothing: expected <0>, got <1> |
+| `CollectionView_OverlappingSelection_Programmatic` | windows | between-passes | 2026-12-07 21:21 | [47921902972#1](https://github.com/jfversluis/microsoft-ui-reactor/actions/runs/47921902972/attempts/1) | 146986861094 | `036622d40` | `maui/phase-04g-windows` | [controls] | programmatic writes report nothing: expected <0>, got <1> |
+| `CollectionView_OverlappingSelection_Programmatic` | windows | between-passes | 2026-12-07 21:21 | [47921902972#1](https://github.com/jfversluis/microsoft-ui-reactor/actions/runs/47921902972/attempts/1) | 146986861094 | `036622d40` | `maui/phase-04g-windows` | [direct] | programmatic writes report nothing: expected <0>, got <1> |
+| `CarouselView_RefScrollTo` | ios | rerun | 2026-12-09 01:05 | [48201596558#1](https://github.com/jfversluis/microsoft-ui-reactor/actions/runs/48201596558/attempts/1) | 147955375319 | `922985c16` | `maui/phase-04fg-merge` | [controls] | the ref command is reported once: expected <3>, got <> |
+| `CarouselView_RefScrollTo` | ios | same-sha | 2026-12-09 02:43 | [48204115722#2](https://github.com/jfversluis/microsoft-ui-reactor/actions/runs/48204115722/attempts/2) | 147997106207 | `c6d1bdba3` | `maui/phase-04g-windows` | [controls] | the ref command is reported once: expected <3>, got <> |
+| `CarouselView_RefScrollTo` | ios | same-signature | 2026-12-09 04:02 | [48225440081#1](https://github.com/jfversluis/microsoft-ui-reactor/actions/runs/48225440081/attempts/1) | 148035869181 | `dc2b53680` | `maui/phase-04fg-merge` | [controls] | the ref command is reported once: expected <3>, got <> |
+| `CarouselView_Fallback_NoPort` | windows | between-passes | 2026-12-07 23:44 | [47947189430#1](https://github.com/jfversluis/microsoft-ui-reactor/actions/runs/47947189430/attempts/1) | 147075621947 | `3e46c2589` | `maui/phase-04g-windows` | [controls] | timed out after 10000 ms waiting for the declared position shown natively |
+| `CarouselView_Fallback_NoPort` | windows | same-signature | 2026-12-08 03:15 | [47977301207#1](https://github.com/jfversluis/microsoft-ui-reactor/actions/runs/47977301207/attempts/1) | 147177752381 | `153ea02bd` | `maui/phase-04g-windows` | [controls] | timed out after 5000 ms waiting for the accepted change shown and declared |
+| `CarouselView_Fallback_NoPort` | windows | same-sha | 2026-12-08 03:46 | [47981482987#1](https://github.com/jfversluis/microsoft-ui-reactor/actions/runs/47981482987/attempts/1) | 147191574263 | `2e7c4ec8e` | `maui/phase-04g-windows` | [controls] | timed out after 5000 ms waiting for the accepted change shown and declared |
+| `Animate_Channels` | windows | between-passes | 2026-12-07 21:21 | [47921902972#1](https://github.com/jfversluis/microsoft-ui-reactor/actions/runs/47921902972/attempts/1) | 146986861094 | `036622d40` | `maui/phase-04g-windows` | [direct] | Rotation: the end value: expected 90 ± 0.5, got 78.12 |
+| `Animate_Channels` | windows | between-passes | 2026-12-07 21:39 | [47925426992#1](https://github.com/jfversluis/microsoft-ui-reactor/actions/runs/47925426992/attempts/1) | 146999379906 | `f8c883cce` | `maui/phase-04g-windows` | [direct] | TranslationX: the end value: expected 80 ± 1.001, got 64.48 |
+| `Animate_Channels` | windows | between-passes | 2026-12-08 01:58 | [47967025264#1](https://github.com/jfversluis/microsoft-ui-reactor/actions/runs/47967025264/attempts/1) | 147143315276 | `c7353260a` | `maui/phase-04g-windows` | [controls] | TranslationX: only 4 presentation changes: it didn't animate |
+| `NavigationStack_UnmountedStacksBuriedModal_IsDismissedWhenUncovered` | windows | between-passes | 2026-12-07 20:29 | [47911975410#1](https://github.com/jfversluis/microsoft-ui-reactor/actions/runs/47911975410/attempts/1) | 146951611409 | `f6113bf5c` | `maui/phase-04g-windows` | — | timed out after 5000 ms waiting for the TabbedPage to load |
+| `NavigationStack_UnmountedStacksBuriedModal_IsDismissedWhenUncovered` | windows | between-passes | 2026-12-07 20:59 | [47917697653#1](https://github.com/jfversluis/microsoft-ui-reactor/actions/runs/47917697653/attempts/1) | 146972021492 | `dacab8f1b` | `maui/phase-04g-windows` | — | timed out after 5000 ms waiting for the TabbedPage to load |
+| `NavigationStack_UnmountedStacksBuriedModal_IsDismissedWhenUncovered` | windows | between-passes | 2026-12-07 21:21 | [47921902972#1](https://github.com/jfversluis/microsoft-ui-reactor/actions/runs/47921902972/attempts/1) | 146986861094 | `036622d40` | `maui/phase-04g-windows` | — | timed out after 5000 ms waiting for the TabbedPage to load |
+| `ScrollView_ScrollToAnElement_Superseded` | ios | same-sha | 2026-12-09 02:43 | [48204115722#2](https://github.com/jfversluis/microsoft-ui-reactor/actions/runs/48204115722/attempts/2) | 147997106207 | `c6d1bdba3` | `maui/phase-04g-windows` | [direct] | the superseded scroll's result: expected <False>, got <True> |
+| `ScrollView_ScrollToAnElement_Superseded` | ios | rerun | 2026-12-09 17:35 | [48345650114#2](https://github.com/jfversluis/microsoft-ui-reactor/actions/runs/48345650114/attempts/2) | 148516370581 | `f9b537c81` | `maui/phase-04fg-merge` | [direct] | the superseded scroll's result: expected <False>, got <True> |
+| `Animation_CellsReuse` | maccatalyst | rerun | 2026-12-09 07:06 | [48248912659#1](https://github.com/jfversluis/microsoft-ui-reactor/actions/runs/48248912659/attempts/1) | 148114921908 | `d8d2c4c35` | `maui/phase-04f2-interop2` | [controls] | [ReuseItemTrees] a tween survived a retirement or rebind: item 98 0.3 |
+| `Animation_CellsReuse` | maccatalyst | same-mechanism | 2026-12-09 11:43 | [48293481340#1](https://github.com/jfversluis/microsoft-ui-reactor/actions/runs/48293481340/attempts/1) | 148266994006 | `4a8a9e69c` | `maui/phase-04g2-desktop` | [direct] | [ReuseItemTrees] a tween survived a retirement or rebind: item 98 0.3 |
+| `CarouselView_RefScrollTo` | maccatalyst | same-signature | 2026-11-28 04:58 | [46109960641#1](https://github.com/jfversluis/microsoft-ui-reactor/actions/runs/46109960641/attempts/1) | 140871079400 | `1a8d88c6b` | `maui/phase-04c4-carousel` | [controls] | the ref command is reported once: expected <3>, got <> |
+| `CarouselView_RefScrollTo` | maccatalyst | same-sha | 2026-12-09 02:06 | [48201596558#2](https://github.com/jfversluis/microsoft-ui-reactor/actions/runs/48201596558/attempts/2) | 147984868692 | `922985c16` | `maui/phase-04fg-merge` | [controls] | the ref command is reported once: expected <3>, got <> |
+| `Dialogs_Prompt_ReportsTheTextTyped` | ios | same-signature | 2026-12-10 23:36 | [48653774391#2](https://github.com/jfversluis/microsoft-ui-reactor/actions/runs/48653774391/attempts/2) | 149600216948 | `75142e5d8` | `maui/phase-04g2-desktop` | — | timed out after 30 s |
+| `Dialogs_Prompt_ReportsTheTextTyped` | ios | same-sha | 2026-12-11 03:09 | [48703674658#1](https://github.com/jfversluis/microsoft-ui-reactor/actions/runs/48703674658/attempts/1) | 149709331970 | `777cea4e5` | `maui/phase-04f2-interop2` | — | timed out after 30 s |
+| `Characterize_Win_W9_TabOrder` | windows | between-passes | 2026-12-08 13:11 | [48067425522#1](https://github.com/jfversluis/microsoft-ui-reactor/actions/runs/48067425522/attempts/1) | 147480994818 | `dd176b7be` | `maui/phase-04g-windows` | — | programmatic keyboard focus took (positive control for the traversal) |
+| `Characterize_Win_W9_TabOrder` | windows | between-passes | 2026-12-08 20:49 | [48158181197#1](https://github.com/jfversluis/microsoft-ui-reactor/actions/runs/48158181197/attempts/1) | 147803190645 | `7dd7c0828` | `maui/phase-04g-windows` | — | programmatic keyboard focus took (positive control for the traversal) |
+| `CollectionView_OverlappingSelection_User` | windows | between-passes | 2026-12-07 20:59 | [47917697653#1](https://github.com/jfversluis/microsoft-ui-reactor/actions/runs/47917697653/attempts/1) | 146972021492 | `dacab8f1b` | `maui/phase-04g-windows` | [direct] | exactly the user's selection, and no report from the repair: expected <b>, got <> |
+| `CollectionView_OverlappingSelection_User` | windows | between-passes | 2026-12-07 21:21 | [47921902972#1](https://github.com/jfversluis/microsoft-ui-reactor/actions/runs/47921902972/attempts/1) | 146986861094 | `036622d40` | `maui/phase-04g-windows` | [direct] | exactly the user's selection, and no report from the repair: expected <b>, got <> |
+| `Dialogs_OnAModalOpenedAfterAnEarlierDialog_IsShownOnItPromptly` | ios | between-passes | 2026-11-26 03:39 | [45750281834#1](https://github.com/jfversluis/microsoft-ui-reactor/actions/runs/45750281834/attempts/1) | 139676130297 | `49875454b` | `maui/phase-04b3-dialogs` | — | timed out after 5000 ms waiting for the native dialog to be shown |
+| `Dialogs_OnAModalOpenedAfterAnEarlierDialog_IsShownOnItPromptly` | ios | between-passes | 2026-11-26 03:56 | [45752002280#1](https://github.com/jfversluis/microsoft-ui-reactor/actions/runs/45752002280/attempts/1) | 139681915567 | `2876f6b31` | `maui/phase-04b3-dialogs` | — | timed out after 5000 ms waiting for the native dialog to be shown |
+| `Dialogs_RequestedDuringANavigation_WaitForIt` | ios | between-passes | 2026-11-26 03:39 | [45750281834#1](https://github.com/jfversluis/microsoft-ui-reactor/actions/runs/45750281834/attempts/1) | 139676130297 | `49875454b` | `maui/phase-04b3-dialogs` | — | timed out after 5000 ms waiting for the native dialog to be shown |
+| `Dialogs_RequestedDuringANavigation_WaitForIt` | ios | between-passes | 2026-11-26 03:56 | [45752002280#1](https://github.com/jfversluis/microsoft-ui-reactor/actions/runs/45752002280/attempts/1) | 139681915567 | `2876f6b31` | `maui/phase-04b3-dialogs` | — | timed out after 5000 ms waiting for the native dialog to be shown |
+| `Dialogs_RequestedFromABackgroundThread_IsShownOnce` | ios | between-passes | 2026-11-26 03:39 | [45750281834#1](https://github.com/jfversluis/microsoft-ui-reactor/actions/runs/45750281834/attempts/1) | 139676130297 | `49875454b` | `maui/phase-04b3-dialogs` | — | timed out after 5000 ms waiting for the native dialog to be shown |
+| `Dialogs_RequestedFromABackgroundThread_IsShownOnce` | ios | between-passes | 2026-11-26 03:56 | [45752002280#1](https://github.com/jfversluis/microsoft-ui-reactor/actions/runs/45752002280/attempts/1) | 139681915567 | `2876f6b31` | `maui/phase-04b3-dialogs` | — | timed out after 5000 ms waiting for the native dialog to be shown |
+| `Dialogs_TwoQueued_AreNeverShownAtOnce` | ios | between-passes | 2026-11-26 03:39 | [45750281834#1](https://github.com/jfversluis/microsoft-ui-reactor/actions/runs/45750281834/attempts/1) | 139676130297 | `49875454b` | `maui/phase-04b3-dialogs` | — | timed out after 5000 ms waiting for the second dialog to be shown |
+| `Dialogs_TwoQueued_AreNeverShownAtOnce` | ios | between-passes | 2026-11-26 03:56 | [45752002280#1](https://github.com/jfversluis/microsoft-ui-reactor/actions/runs/45752002280/attempts/1) | 139681915567 | `2876f6b31` | `maui/phase-04b3-dialogs` | — | timed out after 5000 ms waiting for the second dialog to be shown |
+| `SwipeView_OpenCloseThroughARef` | windows | between-passes | 2026-12-08 01:08 | [47960046367#1](https://github.com/jfversluis/microsoft-ui-reactor/actions/runs/47960046367/attempts/1) | 147119774422 | `81e3e0ecf` | `maui/phase-04g-windows` | [controls] | timed out after 5000 ms waiting for it to close again |
+| `SwipeView_OpenCloseThroughARef` | windows | between-passes | 2026-12-08 04:57 | [47990427960#1](https://github.com/jfversluis/microsoft-ui-reactor/actions/runs/47990427960/attempts/1) | 147221086242 | `163ad5b2b` | `maui/phase-04g-windows` | [controls] | timed out after 5000 ms waiting for it to close again |
+| `Transition_EnterExit` | ios | same-mechanism | 2026-12-07 19:33 | [47900702881#1](https://github.com/jfversluis/microsoft-ui-reactor/actions/runs/47900702881/attempts/1) | 146913721968 | `81751186f` | `maui/phase-04g-windows` | [controls] | VStack: the exit is playing at 250 ms (opacity 0) |
+| `Transition_EnterExit` | ios | between-passes | 2026-12-08 19:09 | [48137767956#1](https://github.com/jfversluis/microsoft-ui-reactor/actions/runs/48137767956/attempts/1) | 147730797208 | `122b2694a` | `maui/phase-04g-windows` | [controls] | Grid: the exit is playing at 250 ms (opacity NaN) |
+| `Transition_EnterExit` | ios | between-passes | 2026-12-08 19:09 | [48137767956#1](https://github.com/jfversluis/microsoft-ui-reactor/actions/runs/48137767956/attempts/1) | 147730797208 | `122b2694a` | `maui/phase-04g-windows` | [direct] | VStack: the exit is playing at 250 ms (opacity NaN) |
+| `Animation_ThemeMidTween` | windows | same-sha | 2026-12-08 22:46 | [48179867631#1](https://github.com/jfversluis/microsoft-ui-reactor/actions/runs/48179867631/attempts/1) | 147879626056 | `6780cc5f1` | `maui/phase-04fg-merge` | [direct] | the themed opacity didn't animate under its host's configuration (2 mid-way frames) |
+| `Echo_CoercedWrites_ShowTheCoercedValue_AndReportNothing` | windows | rerun | 2026-12-10 02:56 | [48460526623#1](https://github.com/jfversluis/microsoft-ui-reactor/actions/runs/48460526623/attempts/1) | 148859442667 | `d286bbbc1` | `maui/phase-04fg-merge` | [controls] | phase 1: the coerced values: expected <… entry 'abc' / 'abc' …>, got <… entry 'abcdef' / 'abcdef' …> |
+| `Entry_InputBeforeRender` | windows | same-sha | 2026-12-08 23:24 | [48186361657#1](https://github.com/jfversluis/microsoft-ui-reactor/actions/runs/48186361657/attempts/1) | 147902333266 | `aa2f14053` | `maui/phase-04fg-merge` | [direct] | each real keystroke reported once and answered: [laterab], field 'LATERAB' |
+| `Flow_Layouts` | windows | same-sha | 2026-12-08 05:39 | [47995951862#1](https://github.com/jfversluis/microsoft-ui-reactor/actions/runs/47995951862/attempts/1) | 147239222448 | `6cbed8a5c` | `maui/phase-04g-windows` | [controls] | a flip to RTL equals a fresh RTL mount: |
+| `Flow_Walk` | windows | same-sha | 2026-12-08 20:06 | [48149914995#1](https://github.com/jfversluis/microsoft-ui-reactor/actions/runs/48149914995/attempts/1) | 147773940550 | `f90afc717` | `maui/phase-04g-windows` | [controls] | every realized cell takes the clear: every on-screen row reads left, and there is one: right ×10 |
+| `Gate_CarouselView_RestDetection` | ios | rerun | 2026-12-06 03:11 | [47601976206#1](https://github.com/jfversluis/microsoft-ui-reactor/actions/runs/47601976206/attempts/1) | 145932017987 | `d9f7ef0d3` | `maui/phase-04e-desktop` | — | the animation passed through several distinct offsets before landing (1; positive witness: it moved frame by frame) |
+| `NavigationStack_TwoStacks_ShareTheWindowsModalStack` | ios | rerun | 2026-11-25 00:01 | [45514660132#1](https://github.com/jfversluis/microsoft-ui-reactor/actions/runs/45514660132/attempts/1) | 138871186266 | `d3514dce0` | `maui/phase-03a-rehost` | — | timed out after 5000 ms waiting for the second stack to load |
+| `Shell_FlyoutBehaviors_DeclaredOpen` | windows | same-sha | 2026-12-09 09:50 | [48274854504#1](https://github.com/jfversluis/microsoft-ui-reactor/actions/runs/48274854504/attempts/1) | 148201848544 | `dc0549d99` | `maui/phase-04g2-desktop` | [direct] | Locked to Flyout: settled as expected (no (x -320, hit nothing), presented True, reports []) |
+| `Animate_RenderMidTween` | ios | between-passes | 2026-12-08 19:09 | [48137767956#1](https://github.com/jfversluis/microsoft-ui-reactor/actions/runs/48137767956/attempts/1) | 147730797208 | `122b2694a` | `maui/phase-04g-windows` | [controls] | the tween kept moving after the renders |
+| `Border_Geometry` | ios | between-passes | 2026-12-03 18:37 | [47175880918#1](https://github.com/jfversluis/microsoft-ui-reactor/actions/runs/47175880918/attempts/1) | 144501463409 | `911b424fe` | `maui/phase-04d3-a11y` | [controls] | timed out after 30 s |
+| `CollectionView_SelectionInItems_Recycling` | ios | between-passes | 2026-12-03 18:37 | [47175880918#1](https://github.com/jfversluis/microsoft-ui-reactor/actions/runs/47175880918/attempts/1) | 144501463409 | `911b424fe` | `maui/phase-04d3-a11y` | [direct] | a cell instance showed two different items (identity witness) |
+| `Echo_InputAfterUnmount_IsNotReported` | windows | between-passes | 2026-12-07 19:38 | [47901715070#1](https://github.com/jfversluis/microsoft-ui-reactor/actions/runs/47901715070/attempts/1) | 146916138623 | `a009d01f8` | `maui/phase-04g-windows` | [direct] | input while mounted: expected <entry before>, got <entry before, entry a> |
+| `Geometry_Presented` | windows | between-passes | 2026-12-07 22:04 | [47929952373#1](https://github.com/jfversluis/microsoft-ui-reactor/actions/runs/47929952373/attempts/1) | 147015405034 | `3b1391a1e` | `maui/phase-04g-windows` | [controls] | the tween ends at its target: expected 100 ± 1, got 69.67 |
+| `Inclusion_Readback_Interaction` | windows | between-passes | 2026-12-08 02:35 | [47972041203#1](https://github.com/jfversluis/microsoft-ui-reactor/actions/runs/47972041203/attempts/1) | 147160243545 | `a38e9887f` | `maui/phase-04g-windows` | [controls] | 2 final states differ from a fresh mount: |
+| `Theme_SameFrame` | windows | between-passes | 2026-12-08 01:58 | [47967025264#1](https://github.com/jfversluis/microsoft-ui-reactor/actions/runs/47967025264/attempts/1) | 147143315276 | `c7353260a` | `maui/phase-04g-windows` | [controls] | Reactor's frame equals MAUI's: expected <0>, got <1> |
+| `WebView_CommandsThroughARef` | ios | between-passes | 2026-11-27 19:31 | [46057280688#1](https://github.com/jfversluis/microsoft-ui-reactor/actions/runs/46057280688/attempts/1) | 140702720925 | `1d40396a1` | `maui/phase-04c3c-audit` | — | timed out after 10000 ms waiting for page 1 to load; events: [+0 ms show page 1 (web view page 3 in this process); +46 ms web view loaded] |
+| `WebView_Navigations_AreAttemptedAndCompleted` | ios | between-passes | 2026-11-26 11:29 | [45810998151#1](https://github.com/jfversluis/microsoft-ui-reactor/actions/runs/45810998151/attempts/1) | 139878924566 | `726568590` | `maui/phase-04c-controls` | — | timed out after 10000 ms waiting for page 1 to load |

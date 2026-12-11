@@ -24,6 +24,9 @@
 # an app can't inject key events into itself. The desktop-interaction characterization (spec 906) also logs
 # REACTOR-TAP, -HOLD, -KEY, -KEYCOMBO, -DND and -MOUSE, answered here with adb shell input (iOS: host-gestures.py).
 # The TAP report is written to artifacts/device-tests/<platform>.tap.
+# Mac Catalyst: a fixture still running REACTOR_HANG_GRACE (default 90) s after its own limit is a hang (the runner's
+# limit runs on the app's UI thread): the main thread is sampled into maccatalyst-hang-<n>.txt, the fixture reported not
+# ok, and the app started again at the next fixture; any hang fails the run.
 set -euo pipefail
 
 platform="${1:?usage: run.sh maccatalyst|ios|android [device]}"
@@ -55,10 +58,81 @@ case "$platform" in
     dotnet build "$project" -f net11.0-maccatalyst -c Debug
     app="$(ls -d "$here"/bin/Debug/net11.0-maccatalyst/*/*.app | head -1)"
     log="$out/maccatalyst.log"
-    rm -f "$log" # open --stderr appends; a stale report must not count.
-    # NSLog writes Console output to stderr. open -W waits for the app to exit.
-    with_timeout open -W -n "$app" --stderr "$log" --env "REACTOR_DEVICE_TEST_FILTER=${REACTOR_DEVICE_TEST_FILTER:-}" || true
+    # open --stderr appends; a stale report must not count.
+    rm -f "$log" "$out"/maccatalyst.segment-*.log "$out"/maccatalyst-hang-*.txt
+    # The app is supervised: the runner's own per-fixture limit runs on the app's UI thread, so a fixture still running
+    # 90 s after its limit means that thread stopped (CI: the app froze in Flow_Walk and Inclusion_DelegateChain and the
+    # job ran into the suite limit). The main thread is sampled into maccatalyst-hang-<n>.txt, the app is ended, the
+    # fixture is reported not ok with the sample's top frames, and the app starts again at the next fixture
+    # (REACTOR_DEVICE_TEST_FROM).
+    from=1; hangs=0; total=""; launched=$SECONDS
+    : > "$log"
+    while :; do
+      segment="$out/maccatalyst.segment-$from.log"
+      # NSLog writes Console output to stderr. open -W waits for the app to exit.
+      open -W -n "$app" --stderr "$segment" --env "REACTOR_DEVICE_TEST_FILTER=${REACTOR_DEVICE_TEST_FILTER:-}" \
+        --env "REACTOR_DEVICE_TEST_FROM=$from" &
+      opener=$!
+      current=""; current_since=$SECONDS; segment_since=$SECONDS; hung=""; timed_out=""; warned=""
+      while kill -0 "$opener" 2>/dev/null; do
+        sleep 5
+        pid="$(perl -ne 'if (/^\d{4}-\d\d-\d\d [\d:.]+ \S+\[(\d+):\d+\]/) { print $1; exit }' "$segment" 2>/dev/null || true)"
+        # Before the app's first line (or if NSLog's prefix changes), the app's process by its executable's path.
+        [[ -n "$pid" ]] || pid="$(pgrep -nf "$app/Contents/MacOS/" 2>/dev/null || true)"
+        if [[ -z "$pid" && -z "$warned" ]] && (( SECONDS - segment_since > 60 )); then
+          warned=1
+          echo "::warning::run.sh: no Mac Catalyst app process found 60 s after its launch; a hang can't be sampled"
+        fi
+        if (( SECONDS - launched >= timeout_seconds )); then
+          timed_out=1
+          [[ -z "$pid" ]] || kill -9 "$pid" 2>/dev/null || true
+          # Without the app's pid, open -W would wait for it; the suite limit ends the opener too.
+          kill "$opener" 2>/dev/null || true
+          break
+        fi
+        # "REACTOR-FIXTURE-START <n> <limit s> <name>", logged by the runner as each fixture starts.
+        start="$(perl -ne 'print "$1\n" if /^\d{4}-\d\d-\d\d [\d:.]+ \S+\[\d+:\d+\] REACTOR-FIXTURE-START (\d+ \d+ .*)$/' "$segment" 2>/dev/null | tail -1 || true)"
+        [[ -n "$start" ]] || continue
+        n="${start%% *}"; rest="${start#* }"; limit="${rest%% *}"; name="${rest#* }"
+        # Read from the app's log: only numbers reach the arithmetic and the patterns below.
+        [[ "$n" =~ ^[0-9]+$ && "$limit" =~ ^[0-9]+$ ]] || continue
+        if [[ "$n" != "$current" ]]; then current="$n"; current_since=$SECONDS; fi
+        if ! grep -qE "\] (not )?ok $n - " "$segment" && (( SECONDS - current_since > limit + ${REACTOR_HANG_GRACE:-90} )) && [[ -n "$pid" ]]; then
+          hung=1
+          sample "$pid" 3 -file "$out/maccatalyst-hang-$n.txt" > /dev/null 2>&1 || true
+          kill -9 "$pid" 2>/dev/null || true
+          break
+        fi
+      done
+      wait "$opener" 2>/dev/null || true
+      cat "$segment" >> "$log" 2>/dev/null || true
+      [[ -n "$total" ]] || total="$(perl -ne 's/^.*\] //; if (/^1\.\.(\d+)$/) { print $1; exit }' "$segment" 2>/dev/null || true)"
+      if [[ -n "$hung" ]]; then
+        hangs=$((hangs + 1))
+        # The main thread's innermost frames as sample(1) printed them (its call tree's deepest lines).
+        frames="$(awk '/^ *[0-9]+ Thread_[0-9]+.*(DispatchQueue_1|main-thread)/{p=1; next} p && /^ *[0-9]+ Thread_/{exit} p' "$out/maccatalyst-hang-$n.txt" 2>/dev/null \
+          | sed -E 's/^[ +!:|]*[0-9]+ //; s/ +\(in [^)]*\).*$//' | tail -6 | paste -sd ';' - || true)"
+        { echo "not ok $n - $name"
+          echo "#   hang: the app stopped responding (no result $((SECONDS - current_since)) s after the fixture started, its limit $limit s);"
+          echo "#   the main thread's innermost frames: ${frames:-unavailable} (maccatalyst-hang-$n.txt)"
+          exception="$(grep -E 'REACTOR-MARSHALED-EXCEPTION ' "$segment" 2>/dev/null | tail -1 | sed -E 's/^.*REACTOR-MARSHALED-EXCEPTION //' | cut -c1-400 || true)"
+          [[ -z "$exception" ]] || echo "#   the last managed exception that reached Objective-C: $exception"; } >> "$log"
+        echo "Mac Catalyst: $name hung; the app was ended and starts again at the next fixture." >&2
+        if [[ -n "$total" ]] && (( n < total )); then from=$((n + 1)); continue; fi
+      fi
+      break
+    done
     extract_tap < "$log" > "$tap"
+    if (( hangs > 0 )); then
+      # One report from the segments: their headers and plans once, their own tallies and done markers replaced by the
+      # whole run's, which fails.
+      perl -ne 'BEGIN { $h = 0; $p = 0 } next if /^# (passed \d+|REACTOR-DEVICE-TESTS-DONE)/; if (/^# Reactor MAUI device tests on /) { next if $h++ } if (/^1\.\.\d+$/) { next if $p++ } print' "$tap" > "$tap.merged"
+      mv "$tap.merged" "$tap"
+      passed=$(grep -cE '^ok [0-9]+ - ' "$tap" || true); skipped=$(grep -cE '^ok [0-9]+ - .* # SKIP' "$tap" || true)
+      failed=$(grep -cE '^not ok [0-9]+ - ' "$tap" || true)
+      { echo "# passed $((passed - skipped)), skipped $skipped, failed $failed, hangs $hangs"
+        [[ -n "$timed_out" ]] || echo "$done_marker exit=1"; } >> "$tap"
+    fi
     ;;
   ios)
     if [[ -z "$device" ]]; then

@@ -1084,16 +1084,28 @@ public static partial class Fixtures
         c.Show(CollectionView(items, i => i, i => Component<ItemRefRow, ItemRefProps>(new(i, trees))).Ref(list).AutomationId("list"));
         await c.WaitFor(() => trees.Count > 0, "the first cells");
 
+        int Reused() => trees.Where(t => t.Cell is not null).GroupBy(t => t.Cell!, ReferenceEqualityComparer.Instance)
+            .Count(g => g.Select(t => t.Id).Distinct().Count() >= 2);
         foreach (var index in new[] { 60, 140, 220, 299 })
         {
             list.Current!.ScrollTo(index, position: ScrollToPosition.Start, animate: false);
             await c.Settle(400);
         }
+        // Until the list recycled: back toward the start eight items (under a screen) at a time. Jumps of a few screens
+        // don't make the platform recycle every time: on the iOS simulator UIKit kept every cell of those four jumps
+        // realized on 14 of 78 CI runs (87 trees, none recycled), and plain MAUI's list recycled none under them on any
+        // run (maui/diag-flakes); a cell that leaves the screen as another enters is the one the platform reuses.
+        var afterJumps = (Reused(), trees.Count(t => t.Unmounted));
+        var steps = 0;
+        for (var index = 291; index >= 0 && (Reused() == 0 || !trees.Any(t => t.Unmounted)); index -= 8, steps++)
+        {
+            list.Current!.ScrollTo(index, position: ScrollToPosition.Start, animate: false);
+            await c.Settle(100);
+        }
         // Recycling happened: one cell instance rendered at least two items, and item trees unmounted.
-        var reused = trees.Where(t => t.Cell is not null).GroupBy(t => t.Cell!, ReferenceEqualityComparer.Instance)
-            .Count(g => g.Select(t => t.Id).Distinct().Count() >= 2);
+        var reused = Reused();
         var unmounted = trees.Count(t => t.Unmounted);
-        Note($"item trees {trees.Count}, recycled cells {reused}, unmounted trees {unmounted}");
+        Note($"item trees {trees.Count}, recycled cells {reused}, unmounted trees {unmounted} (after the jumps {afterJumps.Item1} and {afterJumps.Item2}; {steps} steps back)");
         Check(reused >= 1, "at least one cell was recycled for another item");
         Check(unmounted >= 1, "at least one item tree unmounted");
 

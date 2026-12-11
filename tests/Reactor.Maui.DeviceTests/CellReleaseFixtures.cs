@@ -1,0 +1,261 @@
+using System.Runtime.CompilerServices;
+using Microsoft.UI.Reactor.Core;
+using Microsoft.UI.Reactor.Hosting;
+using Microsoft.UI.Reactor.Maui;
+using static Microsoft.UI.Reactor.Maui.Factories;
+using static Reactor.Maui.DeviceTests.FixtureContext;
+using MauiCollectionView = Microsoft.Maui.Controls.CollectionView;
+using MauiLabel = Microsoft.Maui.Controls.Label;
+using MColors = Microsoft.Maui.Graphics.Colors;
+
+namespace Reactor.Maui.DeviceTests;
+
+// Spec 905 §4.12, the Mac Catalyst hang: a released list's cell whose managed peer is collected while the native cell
+// still lives can't be marshaled again (MAUI's cells have no handle constructor), so a layout pass over content still
+// under it throws from MAUI's safe-area walk (`UIView.Superview`), inside AppKit's commit observer, which spins. These
+// fixtures hold a released list's item content, collect until every cell's peer is gone, and walk up from the content in
+// the same turn as each collection, before the peers' native release runs: the walk MAUI's `ValidateSafeArea` makes.
+public static partial class Fixtures
+{
+    private static IEnumerable<Fixture> CellReleaseFixtures() =>
+    [
+        .. Renderers.Select(r => new Fixture($"CollectionView_Released_ContentLeavesItsCells [{r.Name}]", c => ReleasedContent(c, r.Create()), 60)),
+        .. Renderers.Select(r => new Fixture($"CollectionView_Nested_InnerListsLeaveTheOuterRows [{r.Name}]", c => NestedLists(c, r.Create()), 60)),
+        new("Characterize_CV2_ReleasedCell_ContentWalk", ReleasedContentNative, 60, OnDemand: true),
+    ];
+
+    /// <summary>
+    /// A list in a list's rows: an inner list's unmount takes out only its own cells' content. Its empty view sits in its
+    /// own collection view, not in a cell, so a walk from it that didn't stop at that list would take the outer row's
+    /// content out of the outer cell and leave the row blank (MAUI re-adds a cell's view only when it has none).
+    /// </summary>
+    private static async Task NestedLists(FixtureContext c, ElementHandlerRegistry registry)
+    {
+#if IOS || MACCATALYST
+        var rows = Enumerable.Range(0, 40).ToList();
+        Element Row(int i, bool inner)
+        {
+            var label = Label($"outer {i}").TextColor(MColors.Black).Height(30);
+            if (!inner) return VStack(label).Height(120);
+            // Even rows' inner lists have items (and a header in a supplementary cell); odd rows' are empty.
+            string[] innerItems = i % 2 == 0 ? [$"inner {i}a", $"inner {i}b"] : [];
+            return VStack(label, CollectionView(innerItems, s => s, s => Label(s).TextColor(MColors.Black).Height(24)).Height(80)
+                with { EmptyView = Label($"empty {i}").TextColor(MColors.Black), Header = Label($"head {i}").TextColor(MColors.Black).Height(24) }).Height(120);
+        }
+        Element Tree(bool inner) => VStack(CollectionView(rows, i => i.ToString(System.Globalization.CultureInfo.InvariantCulture), i => Row(i, inner)).Height(480)).Padding(10);
+        c.Show(Tree(true), registry);
+        await c.WaitFor(() => c.TryFind<IView>(v => v is ILabel { Text: "outer 0" } && v.Handler is not null) is not null, "outer 0");
+        await c.Settle(500);
+        var outer = OuterList(c);
+        var empties = c.FindAll<IView>(v => v is ILabel { Text: { } t } && t.StartsWith("empty ", StringComparison.Ordinal) && v.Handler?.PlatformView is UIKit.UIView { Window: not null }).Count();
+        Check(empties > 0, $"inner lists show their empty views (positive control): {empties}");
+        Check(BlankRows(outer) == 0, $"every outer row has content before (positive control): {BlankRows(outer)} blank");
+
+        // The inner lists unmount while the outer rows stay.
+        c.Render(Tree(false));
+        await c.Drain();
+        await c.Settle(400);
+        var blankAfterRemoval = BlankRows(outer);
+        Note($"inner lists removed: {blankAfterRemoval} blank outer rows of {outer.VisibleCells.Length}");
+
+        // Outer cells recycled: an item's tree, with its inner list, unmounts before the cell's next item mounts.
+        c.Render(Tree(true));
+        await c.Drain();
+        await c.Settle(400);
+        var view = c.Find<MauiCollectionView>();
+        view.ScrollTo(39, position: ScrollToPosition.End, animate: true);
+        await c.Settle(1200);
+        view.ScrollTo(0, position: ScrollToPosition.Start, animate: true);
+        await c.Settle(1200);
+        var blankAfterRecycling = BlankRows(outer);
+        Note($"outer cells recycled: {blankAfterRecycling} blank outer rows of {outer.VisibleCells.Length}");
+        Check(blankAfterRemoval == 0, $"removing the inner lists left every outer row its content: {blankAfterRemoval} blank");
+        Check(blankAfterRecycling == 0, $"recycling the outer cells left every outer row its content: {blankAfterRecycling} blank");
+        c.Unmount();
+#else
+        await Task.CompletedTask;
+        throw new SkipException("only iOS and Mac Catalyst's cells are native objects with managed peers");
+#endif
+    }
+
+    private static async Task ReleasedContent(FixtureContext c, ElementHandlerRegistry registry)
+    {
+#if IOS || MACCATALYST
+        var items = Enumerable.Range(0, 60).Select(i => $"cell {i}").ToList();
+        Element List() => CollectionView(items, s => s, s => Label(s).TextColor(MColors.Black).Height(40)).Height(400) with { Header = Label("cell header").Height(40) };
+        Element Tree(FlowDirection? direction) => direction is { } d ? VStack(List()).Padding(10).FlowDirection(d) : VStack(List()).Padding(10);
+        c.Show(Tree(null), registry);
+        await c.WaitFor(() => c.TryFind<IView>(v => v is ILabel { Text: "cell 0" } && v.Handler is not null) is not null, "cell 0");
+        await c.Settle(300);
+        c.Find<MauiCollectionView>().ScrollTo(30, position: ScrollToPosition.Start, animate: false);
+        await c.Settle(300);
+        var (contents, cells) = CellContents(c);
+        Note($"held {contents.Count} item contents in {cells.Count} cells");
+        Check(cells.Count >= 5, $"the list realized its cells (positive control): {cells.Count}");
+
+        // While mounted: every cell the list ever realized is still Reactor's (it re-renders and re-flows them), so none
+        // may lose its peer, including cells the platform let go of. A live list's direction flip and scrolls (as in
+        // Flow_Walk, where the stall was) make the platform let go of cells while the list keeps their content.
+        var view = c.Find<MauiCollectionView>();
+        foreach (var (direction, row) in new (FlowDirection?, int)[] { (FlowDirection.RightToLeft, 59), (null, 0), (FlowDirection.RightToLeft, 45), (null, 10) })
+        {
+            c.Render(Tree(direction));
+            await c.Drain();
+            await c.Settle(300);
+            view.ScrollTo(row, position: ScrollToPosition.Start, animate: true);
+            await c.Settle(700);
+        }
+        // The positive control: cells the platform let go of whose content is still the list's, so only the list's hold
+        // keeps their peers (a native cell nothing else retains).
+        var host = c.Find<Microsoft.UI.Reactor.Maui.Handlers.ReactorCollectionView>().Host;
+        var heldAlone = host.Cells.Count(cell => cell.Shell is { } shell && Microsoft.UI.Reactor.Maui.Handlers.NativeCell.RetainCount(shell.Handle) <= 1);
+        Note($"{heldAlone} registered cells the platform let go of, held by the list alone");
+        Check(heldAlone > 0, "the platform let go of cells whose content is still the list's (positive control: the churn put peers at risk)");
+        var registered = RegisteredContents(c);
+        var mountedFailures = new List<string>();
+        for (var turn = 0; turn < 10; turn++)
+        {
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+            GC.Collect();
+            foreach (var content in registered)
+                if (WalkUp(content) is { } failure) mountedFailures.Add($"turn {turn}: {failure}");
+            await c.Settle(50);
+        }
+        Note($"while mounted: {registered.Count} registered cells, {registered.Count(v => v.Window is null)} outside the window, {mountedFailures.Count} walks failed");
+        Check(mountedFailures.Count == 0, $"no walk up from a mounted list's cell reaches a cell that can't be marshaled: {mountedFailures.FirstOrDefault()}");
+
+        c.Unmount();
+        var stillIn = contents.Count(v => v.Superview is not null);
+        Check(stillIn == 0, $"the unmount took every held content out of its cell: {stillIn} of {contents.Count} still in one");
+        var (dead, failures, turns) = await ReleaseAndWalk(c, contents, cells);
+        Note($"after {turns} collections: {dead}/{cells.Count} cell peers collected, {failures.Count} walks failed");
+        foreach (var f in failures.Distinct().Take(4)) Note("  " + f);
+        Check(dead == cells.Count, $"every released cell's managed peer was collected while its content lived (the premise): {dead}/{cells.Count}");
+        Check(failures.Count == 0, $"no walk up from a released list's content reaches a cell that can't be marshaled: {failures.FirstOrDefault()}");
+        GC.KeepAlive(contents);
+#else
+        await Task.CompletedTask;
+        throw new SkipException("only iOS and Mac Catalyst's cells are native objects with managed peers");
+#endif
+    }
+
+    /// <summary>Plain MAUI: the same release and walk over a CollectionView whose app still holds its item content.</summary>
+    private static async Task ReleasedContentNative(FixtureContext c)
+    {
+#if IOS || MACCATALYST
+        var list = new MauiCollectionView
+        {
+            ItemsSource = Enumerable.Range(0, 60).Select(i => $"cell {i}").ToList(),
+            ItemTemplate = new DataTemplate(() =>
+            {
+                var label = new MauiLabel { TextColor = MColors.Black, HeightRequest = 40 };
+                label.SetBinding(MauiLabel.TextProperty, ".");
+                return new ContentView { Content = label };
+            }),
+            Header = new MauiLabel { Text = "cell header", HeightRequest = 40 },
+            HeightRequest = 400,
+        };
+        c.ShowNative(list);
+        await c.WaitFor(() => c.TryFind<IView>(v => v is ILabel { Text: "cell 0" } && v.Handler is not null) is not null, "cell 0");
+        await c.Settle(300);
+        list.ScrollTo(30, position: ScrollToPosition.Start, animate: false);
+        await c.Settle(300);
+        var (contents, cells) = CellContents(c);
+        Check(cells.Count >= 5, $"the list realized its cells (positive control): {cells.Count}");
+
+        // Removed and disconnected, as MAUI does for a popped page's content (and Reactor for an unmounted list).
+        c.ShowNative(new MauiLabel { Text = "released" });
+        list.DisconnectHandlers();
+        list = null!;
+        var (dead, failures, turns) = await ReleaseAndWalk(c, contents, cells);
+        Note($"plain MAUI: held {contents.Count} contents in {cells.Count} cells; after {turns} collections {dead} cell peers collected, " +
+            $"{failures.Count} walks failed to marshal the cell");
+        foreach (var f in failures.Distinct().Take(4)) Note("  " + f);
+        Check(dead > 0, $"cell peers were collected while their content lived (instrument): {dead}");
+        GC.KeepAlive(contents);
+#else
+        await Task.CompletedTask;
+        throw new SkipException("only iOS and Mac Catalyst's cells are native objects with managed peers");
+#endif
+    }
+
+#if IOS || MACCATALYST
+    /// <summary>
+    /// Each realized cell's content (the view in the cell's content view: the one whose layout pass the hang's stack
+    /// shows, which the native cell keeps alive while it holds it), and weak references to the cells' managed peers.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static (List<UIKit.UIView> Contents, List<WeakReference> Cells) CellContents(FixtureContext c)
+    {
+        var contents = new Dictionary<nint, UIKit.UIView>();
+        var cells = new Dictionary<nint, WeakReference>();
+        foreach (var label in c.FindAll<IView>(v => v is ILabel { Text: { } t } && t.StartsWith("cell ", StringComparison.Ordinal) && v.Handler?.PlatformView is UIKit.UIView))
+        {
+            UIKit.UIView? content = null, below = (UIKit.UIView)label.Handler!.PlatformView!, up = below.Superview;
+            while (up is not null and not UIKit.UICollectionViewCell)
+            {
+                content = below;
+                below = up;
+                up = up.Superview;
+            }
+            if (up is not UIKit.UICollectionViewCell cell || content is null) continue;
+            contents.TryAdd(content.Handle, content);
+            cells.TryAdd(cell.Handle, new WeakReference(cell));
+        }
+        return ([.. contents.Values], [.. cells.Values]);
+    }
+
+    /// <summary>The outer list's native collection view: the one whose cells hold the "outer" rows.</summary>
+    private static UIKit.UICollectionView OuterList(FixtureContext c)
+    {
+        var label = (UIKit.UIView)c.Find<IView>(v => v is ILabel { Text: "outer 0" } && v.Handler?.PlatformView is UIKit.UIView).Handler!.PlatformView!;
+        for (var up = label.Superview; up is not null; up = up.Superview)
+            if (up is UIKit.UICollectionView list) return list;
+        throw new CheckFailedException("the outer row isn't in a collection view");
+    }
+
+    /// <summary>Visible cells of <paramref name="list"/> whose content view holds nothing: a row whose content was taken out.</summary>
+    private static int BlankRows(UIKit.UICollectionView list) => list.VisibleCells.Count(cell => cell.ContentView.Subviews.Length == 0);
+
+    /// <summary>The native views of every cell the list's host registered, on screen or not.</summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static List<UIKit.UIView> RegisteredContents(FixtureContext c) =>
+        [.. c.Find<Microsoft.UI.Reactor.Maui.Handlers.ReactorCollectionView>().Host.Cells.Select(cell => cell.Handler?.PlatformView).OfType<UIKit.UIView>()];
+
+    /// <summary>
+    /// Collects once per turn until every cell's peer is gone, walking up from each content right after each collection:
+    /// a peer collected while its native cell lives has its native release queued for a later turn, so this walk is in
+    /// the window a layout pass at the turn's end would be.
+    /// </summary>
+    private static async Task<(int Dead, List<string> Failures, int Turns)> ReleaseAndWalk(FixtureContext c, List<UIKit.UIView> contents, List<WeakReference> cells)
+    {
+        var failures = new List<string>();
+        var turn = 0;
+        for (; turn < 200; turn++)
+        {
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+            GC.Collect();
+            foreach (var content in contents)
+                if (WalkUp(content) is { } failure) failures.Add($"turn {turn}: {failure}");
+            if (cells.All(w => !w.IsAlive)) break;
+            await c.Settle(50);
+        }
+        return (cells.Count(w => !w.IsAlive), failures, turn + 1);
+    }
+
+    private static string? WalkUp(UIKit.UIView view)
+    {
+        try
+        {
+            for (var up = view.Superview; up is not null; up = up.Superview) { }
+            return null;
+        }
+        catch (Exception error)
+        {
+            return $"{error.GetType().Name}: {error.Message.Split('\n')[0][..Math.Min(220, error.Message.Split('\n')[0].Length)]}";
+        }
+    }
+#endif
+}

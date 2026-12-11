@@ -83,3 +83,7 @@ SwipeView_ContentItems [direct]	not-applicable	MAUI's Windows SwipeView maps onl
 Gate_RadioButton_NestedWrite_IsDelayed	not-applicable	B112
 Transition_TornDown [controls]	not-applicable	the collection oracle's positive control failed
 Transition_TornDown [direct]	not-applicable	the collection oracle's positive control failed
+CollectionView_Released_ContentLeavesItsCells [controls]	not-applicable	only iOS and Mac Catalyst's cells are native objects with managed peers
+CollectionView_Released_ContentLeavesItsCells [direct]	not-applicable	only iOS and Mac Catalyst's cells are native objects with managed peers
+CollectionView_Nested_InnerListsLeaveTheOuterRows [controls]	not-applicable	only iOS and Mac Catalyst's cells are native objects with managed peers
+CollectionView_Nested_InnerListsLeaveTheOuterRows [direct]	not-applicable	only iOS and Mac Catalyst's cells are native objects with managed peers
