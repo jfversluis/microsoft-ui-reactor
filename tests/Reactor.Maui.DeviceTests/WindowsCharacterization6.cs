@@ -19,12 +19,16 @@ public static partial class Fixtures
         new("Characterize_Win_W64_LoopPlacement", WinLoopPlacement, 300, OnDemand: true),
         new("Characterize_Win_W65_AnswerGuard", WinAnswerGuardProbe, 300, OnDemand: true),
         new("Characterize_Win_W66_HiddenPlacement", WinHiddenPlacement, 300, OnDemand: true),
+        new("Characterize_Win_W67_IndependentPrediction", WinIndependentPrediction, 420, OnDemand: true),
+        new("Characterize_Win_W68_Isolation", WinIsolation, 300, OnDemand: true),
     ];
 
 #if !WINDOWS
     private static Task WinLoopPlacement(FixtureContext c) => WinOnly();
     private static Task WinAnswerGuardProbe(FixtureContext c) => WinOnly();
     private static Task WinHiddenPlacement(FixtureContext c) => WinOnly();
+    private static Task WinIndependentPrediction(FixtureContext c) => WinOnly();
+    private static Task WinIsolation(FixtureContext c) => WinOnly();
 #else
     // ── W64: placement for any declared position, looping or not ───────────────────
 
@@ -536,6 +540,404 @@ public static partial class Fixtures
         }
         WNote("W66.summary", string.Join(" | ", summary));
         Check(summary.Count == cases.Count, "every case ran (positive control)");
+    }
+    // ── W67: MAUI's Scrolled answer predicted independently; its collection and load answers left alone ─────────
+
+    /// <summary>
+    /// Revision 7's guard, prototyped: the first Scrolled subscriber (made at construction, before anyone else can see the
+    /// view) reads the centre MAUI computed from the panel's visible range before raising the event; while that dispatch
+    /// runs, a CurrentItem mapping whose value is the item at that centre is skipped, whoever wrote it. Nothing else is
+    /// skipped: not MAUI's collection-change or load answers, not any other value.
+    /// </summary>
+    private sealed class WinPredictedCarousel : MauiCarouselView
+    {
+        public int? Predicted;
+        public bool Scope;
+        public int Skipped;
+        public int Passed;
+        public int PositionWritesInScope;
+        public int PositionWritesInScopeNotPredicted;
+        public readonly List<string> Log = [];
+
+        public WinPredictedCarousel()
+        {
+            Scrolled += (_, e) =>
+            {
+                Scope = true;
+                Predicted = e.CenterItemIndex;
+                Dispatcher.Dispatch(() => { Scope = false; Predicted = null; });
+            };
+            HandlerChanged += (_, _) =>
+            {
+                Scrolled -= Close;
+                Scrolled += Close;
+            };
+            PropertyChanged += (_, e) =>
+            {
+                if (!Scope || e.PropertyName != PositionProperty.PropertyName) return;
+                PositionWritesInScope++;
+                if (Position != Predicted) { PositionWritesInScopeNotPredicted++; Log.Add($"Position {Position} in scope, predicted {Predicted}"); }
+            };
+        }
+
+        private void Close(object? sender, ItemsViewScrolledEventArgs e) => Scope = false;
+
+        public bool Skip(object? current)
+        {
+            var skip = Scope && Predicted is int c && c >= 0 && ItemsSource is System.Collections.IList l && c < l.Count && Equals(l[c], current);
+            if (skip) Skipped++;
+            else Passed++;
+            Log.Add($"map CurrentItem={current}: {(skip ? "skipped" : "passed")} (scope {Scope}, predicted {Predicted})");
+            return skip;
+        }
+    }
+
+    private static bool s_winPredictedInstalled;
+
+    private static void WinInstallPredicted()
+    {
+        if (s_winPredictedInstalled) return;
+        s_winPredictedInstalled = true;
+        Microsoft.Maui.Controls.Handlers.Items.CarouselViewHandler.Mapper.ModifyMapping(MauiCarouselView.CurrentItemProperty.PropertyName, (handler, view, previous) =>
+        {
+            if (view is WinPredictedCarousel p && p.Skip(p.CurrentItem)) return;
+            previous?.Invoke(handler, view);
+        });
+    }
+
+    private static async Task<(WinPredictedCarousel View, WinCarTrace Trace)> WinShowPredicted(FixtureContext c, ObservableCollection<string> items, int position,
+        Action<WinPredictedCarousel>? beforeShow = null, bool settleTo = true)
+    {
+        WinInstallPredicted();
+        c.Unmount();
+        var view = new WinPredictedCarousel { ItemsSource = items };
+        WinShape(view, false, 0, 0);
+        view.Position = position;
+        beforeShow?.Invoke(view);
+        var trace = new WinCarTrace(view);
+        c.ShowNative(new VerticalStackLayout { Children = { new CLabel { Text = "W67" }, view } });
+        await c.WaitFor(() => view.Handler?.PlatformView is W.FrameworkElement { IsLoaded: true } && WinUITree.Walk((W.DependencyObject)view.Handler.PlatformView).OfType<WC.ScrollViewer>().Any(), "the carousel to load", 10000);
+        trace.Attach();
+        await trace.Frames(900, untilRest: true);
+        if (settleTo)
+        {
+            trace.Scroller!.ChangeView(trace.OffsetOf(position), null, null, true);
+            await trace.Frames(700, untilRest: true);
+        }
+        view.Log.Clear();
+        view.Skipped = view.Passed = view.PositionWritesInScope = view.PositionWritesInScopeNotPredicted = 0;
+        trace.Restart();
+        return (view, trace);
+    }
+
+    private static async Task WinIndependentPrediction(FixtureContext c)
+    {
+        async Task Report(string row, string what, WinPredictedCarousel view, WinCarTrace t, string expected, int ms = 1800)
+        {
+            var frames = await t.Frames(ms);
+            var end = t.Shown();
+            var ok = end is { } e && e.Text == expected && Math.Abs(e.Delta) < 1;
+            WNote(row, $"{what}: {(ok ? "right" : "WRONG")} (expected {expected}, rests {end?.Text}@{end?.Delta:0.#}); skipped {view.Skipped}, passed {view.Passed}; Position writes in scope {view.PositionWritesInScope}, not the prediction {view.PositionWritesInScopeNotPredicted}; log [{string.Join("; ", view.Log.Take(40))}]; frames [{frames}]; events [{t.Drain()}]; {t.Signals()}; {t.State()}");
+        }
+
+        // 67.1 Refused: MAUI's answers during a programmatic scroll; every MAUI Position write in scope equals the prediction.
+        {
+            var (view, t) = await WinShowPredicted(c, new(WPages), 0);
+            t.Write(() => t.Scroller!.ChangeView(t.OffsetOf(3), null, null, false));
+            await Report("W67.1", "ChangeView 0 → 3 (MAUI's answers skipped by the independent prediction)", view, t, "p3");
+            t.Restart();
+            view.Log.Clear();
+            t.Write(() => t.Scroller!.ChangeView(t.OffsetOf(0), null, null, false));
+            await Report("W67.1b", "ChangeView 3 → 0", view, t, "p0");
+        }
+        // 67.2 An app Scrolled handler installed from HandlerChanging (after Reactor's first subscriber, before MAUI's): a different
+        // value (kept) and the predicted value (R3).
+        foreach (var (sub, equal) in new[] { ("2a", false), ("2b", true) })
+        {
+            var fired = false;
+            var (view, t) = await WinShowPredicted(c, new(WPages), 0, v =>
+            {
+                v.HandlerChanging += (_, _) =>
+                {
+                    v.Scrolled += (_, e) =>
+                    {
+                        if (fired || e.CenterItemIndex < 1 || v.Handler is null) return;
+                        fired = true;
+                        v.Position = equal ? e.CenterItemIndex : 4;
+                        v.Log.Add($"app wrote Position {v.Position} from its Scrolled (centre {e.CenterItemIndex})");
+                    };
+                };
+            });
+            t.Write(() => t.Scroller!.ChangeView(t.OffsetOf(2), null, null, false));
+            await Report($"W67.{sub}", equal ? "an app Scrolled handler from HandlerChanging writes the predicted centre during a scroll 0 → 2 (R3)" : "an app Scrolled handler from HandlerChanging writes Position = 4 during a scroll 0 → 2", view, t, equal ? "p2" : "p4");
+        }
+        // 67.3 An app CollectionChanged subscriber on ItemsSource registered before MAUI's: it writes a different item, or the item
+        // MAUI's handler then writes. Publication answers aren't skipped at all in this prototype.
+        foreach (var (sub, same) in new[] { ("3a", false), ("3b", true) })
+        {
+            var items = new ObservableCollection<string>(WPages);
+            WinPredictedCarousel? holder = null;
+            var fired = false;
+            items.CollectionChanged += (_, _) =>
+            {
+                if (fired || holder is null) return;
+                fired = true;
+                holder.CurrentItem = same ? "p3" : "p4";
+                holder.Log.Add($"app wrote CurrentItem {holder.CurrentItem} from CollectionChanged");
+            };
+            var (view, t) = await WinShowPredicted(c, items, 2);
+            view.ItemsUpdatingScrollMode = ItemsUpdatingScrollMode.KeepScrollOffset;
+            holder = view;
+            // Remove the current item (p2): MAUI's answer under KeepScrollOffset writes the item now at 2 (p3).
+            t.Write(() => items.RemoveAt(2));
+            await Report($"W67.{sub}", same ? "an app CollectionChanged subscriber (before MAUI's) writes CurrentItem p3, the item MAUI then writes" : "an app CollectionChanged subscriber (before MAUI's) writes CurrentItem p4", view, t, same ? "p3" : "p4");
+        }
+        // 67.4 The seven items cases with KeepScrollOffset, MAUI's collection answer left alone, a jump at the barrier only.
+        var cases = new (string Name, int At, string[] Items, int Declared)[]
+        {
+            ("remove the current", 2, ["p0", "p1", "p3", "p4"], 2),
+            ("remove an earlier", 3, ["p1", "p2", "p3", "p4"], 2),
+            ("insert before", 2, ["new", "p0", "p1", "p2", "p3", "p4"], 3),
+            ("shrink below", 4, ["p0", "p1", "p2"], 2),
+            ("move the current", 2, ["p2", "p0", "p1", "p3", "p4"], 0),
+            ("append", 2, ["p0", "p1", "p2", "p3", "p4", "new"], 2),
+            ("replace all", 3, ["y0", "y1", "y2"], 1),
+        };
+        var summary = new List<string>();
+        foreach (var (name, at, next, declared) in cases)
+        {
+            var items = new ObservableCollection<string>(WPages);
+            var (view, t) = await WinShowPredicted(c, items, at);
+            view.ItemsUpdatingScrollMode = ItemsUpdatingScrollMode.KeepScrollOffset;
+            var expected = next[declared];
+            var writes = new List<string>();
+            view.PropertyChanged += (_, e) =>
+            {
+                if (e.PropertyName == "CurrentItem") writes.Add($"CurrentItem={view.CurrentItem}");
+                if (e.PropertyName == "Position") writes.Add($"Position={view.Position}");
+            };
+            t.Write(() => WinSyncLikeReactor(items, next));
+            var queued = new TaskCompletionSource();
+            t.List.DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () => queued.TrySetResult());
+            await queued.Task;
+            var sv = t.Scroller!;
+            var quiet = 0;
+            var last = "";
+            var events = t.Events.Count;
+            var during = new List<string>();
+            for (var i = 0; i < 120 && quiet < 2; i++)
+            {
+                t.ViewChangingInFrame = 0;
+                await CarouselPlatform.NextFrame();
+                t.Frame++;
+                var sample = t.Sample();
+                during.Add(sample);
+                quiet = sample == last && t.Events.Count == events && !t.Intermediate && t.ViewChangingInFrame == 0 ? quiet + 1 : 0;
+                last = sample;
+                events = t.Events.Count;
+            }
+            if (t.Shown() is not { } b || b.Text != expected || Math.Abs(b.Delta) >= 1) t.Write(() => sv.ChangeView(t.OffsetOf(declared), null, null, true));
+            var frames = await t.Frames(700);
+            var end = t.Shown();
+            var ok = end is { } e && e.Text == expected && Math.Abs(e.Delta) < 1;
+            var seen = during.Concat(frames.Split(' ')).Select(f => f.Split(':')[0]).Distinct().ToList();
+            var flashedFirst = expected != next[0] && seen.Contains(next[0]);
+            summary.Add($"{name}: {(ok ? "right" : $"WRONG ({end?.Text}@{end?.Delta:0.#})")}{(flashedFirst ? ", showed the first item" : "")}");
+            WNote("W67.4", $"{name} (declared {expected}): {(ok ? "right" : "WRONG")}; MAUI's writes [{string.Join(", ", writes)}]; until the barrier [{string.Join(" ", during)}]; after [{frames}]; skipped {view.Skipped}, passed {view.Passed}; events [{t.Drain()}]; {t.State()}");
+        }
+        WNote("W67.4.summary", string.Join(" | ", summary));
+        // 67.5 Placement (W66's) with MAUI's load answer left alone: does MAUI's own asynchronous initial scroll disturb it?
+        var placements = new List<string>();
+        foreach (var (loop, position, peek) in new[] { (false, 3, 0d), (false, 4, 40d), (true, 3, 0d), (true, 4, 40d), (false, 1, 0d) })
+        {
+            WinInstallPredicted();
+            c.Unmount();
+            var view = new WinPredictedCarousel { ItemsSource = new ObservableCollection<string>(WPages) };
+            WinShape(view, loop, peek, 0);
+            view.Position = position;
+            var trace = new WinCarTrace(view);
+            var expected = WPages[position];
+            var frames = new List<string>();
+            var log = new List<string>();
+            var jumps = 0;
+            var revealed = false;
+            var done = false;
+            WC.ScrollViewer? sv = null;
+            void Step()
+            {
+                if (revealed || sv is not { } s || trace.Shown() is not { } shown) return;
+                if (shown.Item == position && Math.Abs(shown.Delta) < 1)
+                {
+                    if (shown.Text != expected) return;
+                    s.Opacity = 1;
+                    revealed = true;
+                    log.Add($"revealed at {trace.Ms}ms after {jumps} jumps");
+                    return;
+                }
+                if (jumps >= 3) return;
+                var n = WPages.Length;
+                var delta = position - shown.Item;
+                if (loop) { delta = ((delta % n) + n) % n; if (delta > n / 2) delta -= n; }
+                var target = s.HorizontalOffset + delta * shown.Pitch + shown.Delta;
+                trace.Write(() => s.ChangeView(target, null, null, true));
+                jumps++;
+                log.Add($"index {shown.Item}@{shown.Delta:0.#} → {target:0.#}");
+            }
+            EventHandler<object> rendering = (_, _) =>
+            {
+                if (done) return;
+                trace.Frame++;
+                if (view.Handler?.PlatformView is WC.ListViewBase l && WinUITree.Walk(l).OfType<WC.ScrollViewer>().FirstOrDefault() is { } s)
+                {
+                    trace.Attach();
+                    var now = (s.Opacity > 0 ? "" : "(hidden) ") + trace.Sample();
+                    if (frames.Count == 0 || !frames[^1].EndsWith(now, StringComparison.Ordinal)) frames.Add($"f{trace.Frame} {now}");
+                }
+            };
+            Microsoft.UI.Xaml.Media.CompositionTarget.Rendering += rendering;
+            view.HandlerChanged += (_, _) =>
+            {
+                if (view.Handler?.PlatformView is not WC.ListViewBase list) return;
+                list.Loaded += (_, _) =>
+                {
+                    var found = WinUITree.Walk(list).OfType<WC.ScrollViewer>().FirstOrDefault();
+                    if (found is null) return;
+                    sv = found;
+                    void Placed()
+                    {
+                        found.Opacity = 0;
+                        if (!loop)
+                        {
+                            var pitch = found.ViewportWidth - view.PeekAreaInsets.Left - view.PeekAreaInsets.Right;
+                            trace.Write(() => found.ChangeView(position * pitch, null, null, true));
+                        }
+                    }
+                    if (found.IsLoaded) Placed();
+                    else found.Loaded += (_, _) => Placed();
+                    list.LayoutUpdated += (_, _) => Step();
+                };
+            };
+            c.ShowNative(new VerticalStackLayout { Children = { new CLabel { Text = "W67" }, view } });
+            await c.WaitFor(() => view.Handler?.PlatformView is W.FrameworkElement { IsLoaded: true }, "the carousel to load", 10000);
+            for (var i = 0; i < 60 && !revealed; i++) await CarouselPlatform.NextFrame();
+            await Task.Delay(1200);
+            done = true;
+            Microsoft.UI.Xaml.Media.CompositionTarget.Rendering -= rendering;
+            if (!revealed && sv is { } still) still.Opacity = 1;
+            var wrong = frames.Where(f => !f.Contains("(hidden)", StringComparison.Ordinal) && !f.Contains($" {expected}:", StringComparison.Ordinal)).ToList();
+            var end = trace.Shown();
+            var ok = revealed && end is { } e && e.Text == expected && Math.Abs(e.Delta) < 1;
+            placements.Add($"{(loop ? "loop" : "no loop")} {position} peek {peek}: {(ok ? "right" : $"WRONG ({end?.Text}@{end?.Delta:0.#}, revealed {revealed})")}, visible wrong {wrong.Count}");
+            WNote("W67.5", $"{(loop ? "loop" : "no loop")} | Position {position} | peek {peek}, MAUI's load answer allowed: {(ok ? "right" : "WRONG")}; visible frames with another item {wrong.Count} [{string.Join(" ", wrong)}]; log [{string.Join("; ", log)}]; frames [{string.Join(" ", frames)}]; events [{trace.Drain()}]; {(trace.Scroller is null ? "" : trace.State())}");
+        }
+        WNote("W67.5.summary", string.Join(" | ", placements));
+        Check(s_winPredictedInstalled, "the prediction's mapping is installed (positive control)");
+    }
+
+    // ── W68: isolating the hidden list: hit testing, keyboard focus, UI Automation ─────────────────────────
+
+    private static async Task WinIsolation(FixtureContext c)
+    {
+        var before = new Button { Text = "before", AutomationId = "w68-before" };
+        var after = new Button { Text = "after", AutomationId = "w68-after" };
+        var view = WinCarouselOf(new(WPages), 1, false, 40, 0);
+        var trace = new WinCarTrace(view);
+        c.ShowNative(new VerticalStackLayout { Children = { before, view, after } });
+        await c.WaitFor(() => view.Handler?.PlatformView is W.FrameworkElement { IsLoaded: true } && after.Handler?.PlatformView is W.FrameworkElement { IsLoaded: true }, "the page to load", 10000);
+        trace.Attach();
+        await trace.Frames(800, untilRest: true);
+        var list = trace.List;
+        var sv = trace.Scroller!;
+        var root = WinIx.Root(view);
+
+        string Describe(object? o) => o switch
+        {
+            null => "nothing",
+            WC.Button b => $"Button '{b.Content}'",
+            W.FrameworkElement fe when WinHit.IsWithin(fe, list) => $"{fe.GetType().Name} inside the carousel",
+            W.FrameworkElement fe => fe.GetType().Name,
+            _ => o.GetType().Name,
+        };
+
+        async Task<string> Tabs()
+        {
+            var native = (WC.Button)before.Handler!.PlatformView!;
+            native.Focus(W.FocusState.Keyboard);
+            await Task.Delay(150);
+            var path = new List<string> { Describe(W.Input.FocusManager.GetFocusedElement(root.XamlRoot)) };
+            for (var i = 0; i < 3; i++)
+            {
+                await WinInput.Key(0x09);
+                await Task.Delay(150);
+                path.Add(Describe(W.Input.FocusManager.GetFocusedElement(root.XamlRoot)));
+            }
+            return string.Join(" → ", path);
+        }
+
+        string Uia()
+        {
+            var rootPeer = Microsoft.UI.Xaml.Automation.Peers.FrameworkElementAutomationPeer.CreatePeerForElement(root);
+            var listPeer = Microsoft.UI.Xaml.Automation.Peers.FrameworkElementAutomationPeer.CreatePeerForElement(list);
+            var pending = new Queue<Microsoft.UI.Xaml.Automation.Peers.AutomationPeer>();
+            if (rootPeer is not null) pending.Enqueue(rootPeer);
+            int items = 0, controlItems = 0, seen = 0;
+            var listReached = false;
+            while (pending.Count > 0 && seen < 2000)
+            {
+                var p = pending.Dequeue();
+                seen++;
+                if (ReferenceEquals(p, listPeer)) listReached = true;
+                if (p is Microsoft.UI.Xaml.Automation.Peers.ListViewItemDataAutomationPeer or Microsoft.UI.Xaml.Automation.Peers.ListViewItemAutomationPeer)
+                {
+                    items++;
+                    if (p.IsControlElement()) controlItems++;
+                }
+                foreach (var child in p.GetChildren() ?? []) pending.Enqueue(child);
+            }
+            return $"list peer reached {listReached} (control {listPeer?.IsControlElement()}, content {listPeer?.IsContentElement()}, offscreen {listPeer?.IsOffscreen()}); item peers {items} (control elements {controlItems}); list's own children {listPeer?.GetChildren()?.Count}";
+        }
+
+        string Hit()
+        {
+            var top = WinHit.Top(list, new Point(list.ActualWidth / 2, list.ActualHeight / 2));
+            return top is null ? "nothing" : $"{top.GetType().Name}{(WinHit.IsWithin(top, list) ? " inside the carousel" : "")}";
+        }
+
+        async Task Measure(string row, string what)
+        {
+            WNote(row, $"{what}: Tab {await Tabs()}; UIA {Uia()}; hit at the centre {Hit()}; sv opacity {sv.Opacity}, hit-test {sv.IsHitTestVisible}, enabled {sv.IsEnabled}, list view {W.Automation.AutomationProperties.GetAccessibilityView(list)}, sv view {W.Automation.AutomationProperties.GetAccessibilityView(sv)}");
+        }
+
+        void Restore()
+        {
+            sv.ClearValue(W.UIElement.OpacityProperty);
+            sv.ClearValue(W.UIElement.IsHitTestVisibleProperty);
+            sv.ClearValue(WC.Control.IsEnabledProperty);
+            sv.ClearValue(W.Automation.AutomationProperties.AccessibilityViewProperty);
+            list.ClearValue(W.Automation.AutomationProperties.AccessibilityViewProperty);
+            sv.ClearValue(WC.Control.TabNavigationProperty);
+        }
+
+        await Measure("W68.0", "visible, nothing set (positive control: items reachable)");
+        var sets = new (string Sub, string What, Action Apply)[]
+        {
+            ("1", "sv Opacity 0 only", () => sv.Opacity = 0),
+            ("2", "sv Opacity 0, IsHitTestVisible false", () => { sv.Opacity = 0; sv.IsHitTestVisible = false; }),
+            ("3", "2 + the list's AccessibilityView Raw", () => { sv.Opacity = 0; sv.IsHitTestVisible = false; W.Automation.AutomationProperties.SetAccessibilityView(list, W.Automation.Peers.AccessibilityView.Raw); }),
+            ("4", "2 + the scroll viewer's AccessibilityView Raw", () => { sv.Opacity = 0; sv.IsHitTestVisible = false; W.Automation.AutomationProperties.SetAccessibilityView(sv, W.Automation.Peers.AccessibilityView.Raw); }),
+            ("5", "2 + the scroll viewer disabled (IsEnabled false)", () => { sv.Opacity = 0; sv.IsHitTestVisible = false; sv.IsEnabled = false; }),
+            ("6", "5 + both AccessibilityView Raw", () => { sv.Opacity = 0; sv.IsHitTestVisible = false; sv.IsEnabled = false; W.Automation.AutomationProperties.SetAccessibilityView(sv, W.Automation.Peers.AccessibilityView.Raw); W.Automation.AutomationProperties.SetAccessibilityView(list, W.Automation.Peers.AccessibilityView.Raw); }),
+        };
+        foreach (var (sub, what, apply) in sets)
+        {
+            apply();
+            await Task.Delay(100);
+            await Measure($"W68.{sub}", what);
+            Restore();
+            await Task.Delay(100);
+            await Measure($"W68.{sub}r", "restored (ClearValue)");
+        }
+        Check(Uia().Contains("item peers", StringComparison.Ordinal), "the UIA walk ran (positive control)");
     }
 #endif
 }
