@@ -18,11 +18,13 @@ public static partial class Fixtures
     [
         new("Characterize_Win_W64_LoopPlacement", WinLoopPlacement, 300, OnDemand: true),
         new("Characterize_Win_W65_AnswerGuard", WinAnswerGuardProbe, 300, OnDemand: true),
+        new("Characterize_Win_W66_HiddenPlacement", WinHiddenPlacement, 300, OnDemand: true),
     ];
 
 #if !WINDOWS
     private static Task WinLoopPlacement(FixtureContext c) => WinOnly();
     private static Task WinAnswerGuardProbe(FixtureContext c) => WinOnly();
+    private static Task WinHiddenPlacement(FixtureContext c) => WinOnly();
 #else
     // ── W64: placement for any declared position, looping or not ───────────────────
 
@@ -423,6 +425,117 @@ public static partial class Fixtures
             await Report("W65.8", $"the order of one write: {string.Join(" → ", order)}", view, t, "p1");
         }
         Check(s_winGuardInstalled, "the guard's mapping is installed (positive control)");
+    }
+    // ── W66: placement by container index, the list hidden until the declared item's content is bound ─────────
+
+    private static async Task WinHiddenPlacement(FixtureContext c)
+    {
+        var cases = new List<(bool Loop, int Position, double Peek)>();
+        foreach (var peek in new[] { 0d, 40d })
+        {
+            foreach (var position in new[] { 0, 1, 3, 4 }) cases.Add((true, position, peek));
+            foreach (var position in new[] { 0, 3, 4 }) cases.Add((false, position, peek));
+        }
+        var summary = new List<string>();
+        foreach (var (loop, position, peek) in cases)
+        {
+            c.Unmount();
+            var view = WinCarouselOf(new(WPages), position, loop, peek, 0, quiet: true);
+            var trace = new WinCarTrace(view);
+            ((WinQuietCarousel)view).QuietWhen = () => trace.InScrolled || trace.InWrite || !trace.Ready;
+            var expected = WPages[position];
+            var frames = new List<string>();
+            var log = new List<string>();
+            var jumps = 0;
+            var revealed = false;
+            var hiddenFrames = 0;
+            var done = false;
+            WC.ScrollViewer? sv = null;
+
+            // Placement by the container's index (never its content, which a recycled container shows stale for a frame,
+            // W64): the declared index × pitch when not looping, else from the centred container's virtual index, the shorter
+            // way round; revealed once the centred container is the declared item, centred, with its content bound.
+            void Step(string why)
+            {
+                if (revealed || sv is not { } s) return;
+                if (trace.Shown() is not { } shown) return;
+                var n = WPages.Length;
+                if (shown.Item == position && Math.Abs(shown.Delta) < 1)
+                {
+                    if (shown.Text != expected) { log.Add($"{why}: index right, content '{shown.Text}' not bound yet"); return; }
+                    s.Opacity = 1;
+                    revealed = true;
+                    log.Add($"{why}: revealed at {trace.Ms}ms after {jumps} jumps");
+                    return;
+                }
+                if (jumps >= 3) return;
+                var delta = position - shown.Item;
+                if (loop)
+                {
+                    delta = ((delta % n) + n) % n;
+                    if (delta > n / 2) delta -= n;
+                }
+                var target = s.HorizontalOffset + delta * shown.Pitch + shown.Delta;
+                trace.Write(() => s.ChangeView(target, null, null, true));
+                jumps++;
+                log.Add($"{why}: index {shown.Item} [{shown.Virtual}]@{shown.Delta:0.#} → {target:0.#}");
+            }
+
+            EventHandler<object> rendering = (_, _) =>
+            {
+                if (done) return;
+                trace.Frame++;
+                if (view.Handler?.PlatformView is WC.ListViewBase l && WinUITree.Walk(l).OfType<WC.ScrollViewer>().FirstOrDefault() is { } s)
+                {
+                    trace.Attach();
+                    var visible = s.Opacity > 0;
+                    if (!visible) hiddenFrames++;
+                    var now = (visible ? "" : "(hidden) ") + trace.Sample();
+                    if (frames.Count == 0 || !frames[^1].EndsWith(now, StringComparison.Ordinal)) frames.Add($"f{trace.Frame} {now}");
+                }
+            };
+            Microsoft.UI.Xaml.Media.CompositionTarget.Rendering += rendering;
+            view.HandlerChanged += (_, _) =>
+            {
+                if (view.Handler?.PlatformView is not WC.ListViewBase list) return;
+                list.Loaded += (_, _) =>
+                {
+                    var found = WinUITree.Walk(list).OfType<WC.ScrollViewer>().FirstOrDefault();
+                    if (found is null) { log.Add("no scroll viewer at the list's Loaded"); return; }
+                    sv = found;
+                    void Placed()
+                    {
+                        found.Opacity = 0;
+                        if (!loop)
+                        {
+                            var pitch = found.ViewportWidth - view.PeekAreaInsets.Left - view.PeekAreaInsets.Right;
+                            trace.Write(() => found.ChangeView(position * pitch, null, null, true));
+                            log.Add($"scroll viewer loaded at {trace.Ms}ms: hidden, absolute jump to {position * pitch:0.#}");
+                        }
+                        else log.Add($"scroll viewer loaded at {trace.Ms}ms: hidden");
+                    }
+                    if (found.IsLoaded) Placed();
+                    else found.Loaded += (_, _) => Placed();
+                    list.LayoutUpdated += (_, _) => Step("LayoutUpdated");
+                };
+            };
+            c.ShowNative(new VerticalStackLayout { Children = { new CLabel { Text = "W66" }, view } });
+            await c.WaitFor(() => view.Handler?.PlatformView is W.FrameworkElement { IsLoaded: true }, "the carousel to load", 10000);
+            for (var i = 0; i < 60 && !revealed; i++) await CarouselPlatform.NextFrame();
+            await Task.Delay(500);
+            done = true;
+            Microsoft.UI.Xaml.Media.CompositionTarget.Rendering -= rendering;
+            if (!revealed && sv is { } still) still.Opacity = 1;
+            trace.Ready = true;
+            var visibleFrames = frames.Where(f => !f.Contains("(hidden)", StringComparison.Ordinal)).ToList();
+            var wrong = visibleFrames.Where(f => !f.Contains($" {expected}:", StringComparison.Ordinal)).ToList();
+            var end = trace.Shown();
+            var ok = revealed && end is { } e && e.Text == expected && Math.Abs(e.Delta) < 1;
+            summary.Add($"{(loop ? "loop" : "no loop")} {position} peek {peek}: {(ok ? "right" : $"WRONG (revealed {revealed}, {end?.Text}@{end?.Delta:0.#})")}, visible frames with another item {wrong.Count}, hidden frames {hiddenFrames}, jumps {jumps}");
+            WNote("W66", $"{(loop ? "loop" : "no loop")} | Position {position} | peek {peek}: {(ok ? "right" : "WRONG")}; visible frames with another item {wrong.Count} [{string.Join(" ", wrong)}]; hidden frames {hiddenFrames}; log [{string.Join("; ", log)}]; frames [{string.Join(" ", frames)}]; {(trace.Scroller is null ? "" : trace.State())}");
+        }
+        WNote("W66.summary", string.Join(" | ", summary));
+        Check(summary.Count == cases.Count, "every case ran (positive control)");
     }
 #endif
 }
