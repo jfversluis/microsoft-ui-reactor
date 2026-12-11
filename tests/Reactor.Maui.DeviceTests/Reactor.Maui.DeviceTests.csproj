@@ -52,6 +52,12 @@
     <PackageReference Include="Microsoft.Maui.Controls" />
   </ItemGroup>
 
+  <!-- Spec 907 §4.5 (4f-2): HybridWebView_Messages and HybridWebView_Retained run in the default suite on every platform, so
+       the HybridWebView's root (MAUI's own control, no library) is in every build. -->
+  <ItemGroup>
+    <MauiAsset Include="Interop\web\hybrid\**" LogicalName="hybrid/%(RecursiveDir)%(Filename)%(Extension)" />
+  </ItemGroup>
+
   <!-- Spec 907 §2 (4f): the interop characterization (InteropCharacterization*.cs) needs third-party libraries. They are
        referenced only when the build sets ReactorInterop=true (ReactorInterop=true run.sh ios …), so the default device
        suite, and every gate that runs it, builds exactly as before. -->
@@ -64,7 +70,7 @@
     <PackageReference Include="Microsoft.Maui.Controls.Maps" />
     <PackageReference Include="SkiaSharp.Views.Maui.Controls" />
     <PackageReference Include="Syncfusion.Maui.Toolkit" />
-    <MauiAsset Include="Interop\web\**" LogicalName="%(RecursiveDir)%(Filename)%(Extension)" />
+    <MauiAsset Include="Interop\web\wwwroot\**" LogicalName="wwwroot/%(RecursiveDir)%(Filename)%(Extension)" />
   </ItemGroup>
   <ItemGroup Condition="'$(ReactorInterop)' == 'true' And ($([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'ios' Or $([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'maccatalyst')">
     <PartialAppManifest Include="Interop\MultiScene.plist" />

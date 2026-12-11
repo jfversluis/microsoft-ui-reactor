@@ -83,3 +83,7 @@ SwipeView_ContentItems [direct]	not-applicable	MAUI's Windows SwipeView maps onl
 Gate_RadioButton_NestedWrite_IsDelayed	not-applicable	B112
 Transition_TornDown [controls]	not-applicable	the collection oracle's positive control failed
 Transition_TornDown [direct]	not-applicable	the collection oracle's positive control failed
+Behaviors_Toolkit_StatusBar	not-applicable	StatusBarBehavior is iOS and Android only
+Alerts_Toolkit_Toast	not-applicable	CommunityToolkit defect on unpackaged Windows, pending upstream
+Alerts_Toolkit_Snackbar [controls]	not-applicable	CommunityToolkit defect on unpackaged Windows, pending upstream
+Alerts_Toolkit_Snackbar [direct]	not-applicable	CommunityToolkit defect on unpackaged Windows, pending upstream

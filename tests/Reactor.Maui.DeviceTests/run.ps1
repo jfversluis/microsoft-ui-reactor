@@ -45,6 +45,9 @@ param(
     [string]$ReportName = 'windows',
     # The app's language for the run (characterization, e.g. W46's ar); REACTOR_APP_LOCALE.
     [string]$AppLocale = $env:REACTOR_APP_LOCALE,
+    # Builds with ReactorInterop=true: the third-party libraries of spec 907's interop fixtures (run.sh's
+    # ReactorInterop=true). Also read from $env:ReactorInterop.
+    [switch]$Interop = ($env:ReactorInterop -eq 'true'),
     # Internal: the launch's half, which only launches the app and waits for it.
     [string]$LaunchOnly,
     # Internal: the run SYSTEM hands to the user's session, with SYSTEM's parameters (base64 JSON).
@@ -64,13 +67,14 @@ if ($InUserSession) {
     $Filter = $forwarded.Filter; $TimeoutSeconds = [int]$forwarded.TimeoutSeconds; $NoBuild = [bool]$forwarded.NoBuild
     $Configuration = $forwarded.Configuration; $MaxCrashes = [int]$forwarded.MaxCrashes; $StallSeconds = [int]$forwarded.StallSeconds
     $Gate = [bool]$forwarded.Gate; $SkipInventory = $forwarded.SkipInventory; $ReportName = $forwarded.ReportName; $AppLocale = $forwarded.AppLocale
+    $Interop = [bool]$forwarded.Interop
 }
 
 # SYSTEM mode (PR #29 R1, S1-S3): SystemMode.ps1.
 . (Join-Path $here 'SystemMode.ps1')
 $systemArgs = @{
     Forward = [ordered]@{ Filter = $Filter; TimeoutSeconds = $TimeoutSeconds; NoBuild = [bool]$NoBuild; Configuration = $Configuration; MaxCrashes = $MaxCrashes
-        StallSeconds = $StallSeconds; Gate = [bool]$Gate; SkipInventory = $SkipInventory; ReportName = $ReportName; AppLocale = $AppLocale }
+        StallSeconds = $StallSeconds; Gate = [bool]$Gate; SkipInventory = $SkipInventory; ReportName = $ReportName; AppLocale = $AppLocale; Interop = [bool]$Interop }
     Script = $PSCommandPath; Root = $root; Report = (Join-Path $out "$ReportName.tap"); LimitSeconds = $TimeoutSeconds + 1800
 }
 if ($SystemDryRun) { exit (Invoke-SystemMode @systemArgs -DryRun) }
@@ -118,7 +122,10 @@ if ($LaunchOnly) {
 
 New-Item -ItemType Directory -Force $out | Out-Null
 if (-not $NoBuild) {
-    & dotnet build (Join-Path $here 'Reactor.Maui.DeviceTests.csproj') -f $tfm -c $Configuration -nologo -v:m
+    # An array (a one-element if-expression would unroll to a string, which a splat spreads by character).
+    [string[]]$interopArgs = @()
+    if ($Interop) { $interopArgs += '-p:ReactorInterop=true' }
+    & dotnet build (Join-Path $here 'Reactor.Maui.DeviceTests.csproj') -f $tfm -c $Configuration -nologo -v:m $interopArgs
     if ($LASTEXITCODE -ne 0) { throw "The build failed ($LASTEXITCODE)." }
 }
 $app = Find-App

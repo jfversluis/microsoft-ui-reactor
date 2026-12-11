@@ -123,6 +123,25 @@ public static class Program
             unscoped.Render(Component<Greeter>());
             Ship.Check(unscopedErrors is [InvalidOperationException { Message: var message }] && message.Contains("ReactorServices.Default", StringComparison.Ordinal),
                 "headless: UseService without a scope raises the named error (no silent root fallback)", unscopedErrors.FirstOrDefault()?.Message ?? "no error");
+
+            // Spec 907 §4 (4f-2) without a platform: a behavior created once and updated in place, then detached at unmount;
+            // a HybridWebView's raw message reaching its callback through the root's scheduler.
+            object? bhRoot = null;
+            var behaviors = new ReactorRoot(DirectHandlers.CreateRegistry(), new Immediate(), n => bhRoot = n);
+            var probe = new ProbeBehavior();
+            var raw = new List<string>();
+            Element Behaved(string text) => VStack(
+                Label("behaved").Behavior(() => probe, b => b.Text = text),
+                HybridWebView("wwwroot", onRawMessageReceived: raw.Add));
+            behaviors.Render(Behaved("a"));
+            behaviors.Render(Behaved("b"));
+            var bh = bhRoot as IList<IView>;
+            ((IHybridWebView)bh![1]).RawMessageReceived("hello");
+            Ship.Check(probe is { Attached: 1, Text: "b" } && bh[0] is MauiLabel { Behaviors.Count: 1 } && bh[1] is HybridWebView && raw is ["hello"],
+                "headless: .Behavior attaches once and updates in place; HybridWebView reports a raw message",
+                $"attached {probe.Attached}, text '{probe.Text}', raw [{string.Join(",", raw)}]");
+            behaviors.Unmount();
+            Ship.Check(probe.Detached == 1, "headless: unmount detaches the behavior", $"{probe.Detached}");
         }
         catch (Exception error)
         {
@@ -130,6 +149,25 @@ public static class Program
         }
         Ship.Done();
         return 0;
+    }
+
+    private sealed class ProbeBehavior : Behavior<View>
+    {
+        public int Attached;
+        public int Detached;
+        public string Text = "";
+
+        protected override void OnAttachedTo(View bindable)
+        {
+            base.OnAttachedTo(bindable);
+            Attached++;
+        }
+
+        protected override void OnDetachingFrom(View bindable)
+        {
+            Detached++;
+            base.OnDetachingFrom(bindable);
+        }
     }
 
     private sealed class GreetingProvider : IServiceProvider

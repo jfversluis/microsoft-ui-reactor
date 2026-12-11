@@ -143,6 +143,75 @@ internal static class InteropBench
             Result("hosts", "mount", Compare(new() { ["xamlhost"] = hosts["view"], ["label"] = hosts["page"] }, 1.10, out var hostsPass), hostsPass);
         }
 
+#if REACTOR_BENCH_TOOLKIT
+        // ── 200 rows each with one IconTintColorBehavior (spec 907 §4.5) ────
+        // .Behavior against the same rows written by hand: .OnMount adds the behavior (with the color) and .Set writes its
+        // TintColor on every update. Both sides write the same changing color on every render (each generation moves every
+        // row's color), and both are verified after each sample: every row's behavior read back with the declared color.
+        {
+            var glyph = new FontImageSource { Glyph = "\u25CF", FontFamily = "OpenSansRegular", Size = 16, Color = Colors.Black };
+            Color[] palette = [Colors.Red, Colors.Green, Colors.Blue, Colors.Orange, Colors.Purple];
+            Color ColorOf(int row, int generation) => palette[(row + generation) % palette.Length];
+            Element Tinted(string arm, int generation) => VStack([.. Enumerable.Range(0, Rows).Select(i =>
+            {
+                var color = ColorOf(i, generation);
+                var image = Image(glyph).AccessibilityHidden().Width(16).Height(16).WithKey($"{i}");
+                return arm == "behavior"
+                    ? (Element)image.Behavior(() => new CommunityToolkit.Maui.Behaviors.IconTintColorBehavior(), b => b.TintColor = color)
+                    : image
+                        .OnMount(v => v.Behaviors.Add(new CommunityToolkit.Maui.Behaviors.IconTintColorBehavior { TintColor = color }))
+                        .Set<ImageElement, Image>(v => { if (v.Behaviors.Count > 0) ((CommunityToolkit.Maui.Behaviors.IconTintColorBehavior)v.Behaviors[0]).TintColor = color; });
+            })]);
+            bool VerifyTints(ContentView holder, int generation, string arm, string phase)
+            {
+                if (holder.Content is not Layout layout || layout.Count != Rows)
+                {
+                    failures.Add($"{arm} {phase}: {Rows} rows expected");
+                    return false;
+                }
+                for (var i = 0; i < Rows; i++)
+                {
+                    var behaviors = ((Image)layout[i]).Behaviors;
+                    if (behaviors.Count != 1 || behaviors[0] is not CommunityToolkit.Maui.Behaviors.IconTintColorBehavior tint || !Equals(tint.TintColor, ColorOf(i, generation)))
+                    {
+                        failures.Add($"{arm} {phase}: row {i} has {behaviors.Count} behaviors, tint {(behaviors.FirstOrDefault() as CommunityToolkit.Maui.Behaviors.IconTintColorBehavior)?.TintColor}, expected {ColorOf(i, generation)}");
+                        return false;
+                    }
+                }
+                return true;
+            }
+            var bmount = new Dictionary<string, List<(double Ms, long Bytes)>> { ["xamlhost"] = [], ["label"] = [] };
+            var bupdate = new Dictionary<string, List<(double Ms, long Bytes)>> { ["xamlhost"] = [], ["label"] = [] };
+            for (var iteration = 0; iteration < warmup + measured; iteration++)
+            {
+                status.Text = $"interop behaviors {iteration + 1}/{warmup + measured}";
+                foreach (var arm in Rotate(["behavior", "hand"], iteration))
+                {
+                    var key = arm == "behavior" ? "xamlhost" : "label";
+                    var holder = new ContentView();
+                    host.Clear();
+                    host.Add(holder);
+                    var root = new ReactorRoot(MauiHandlers.CreateRegistry(), new MauiRenderScheduler(host.Dispatcher), native => holder.Content = (View?)native);
+                    await BenchTiming.Quiesce();
+                    var (ms, bytes) = Measure(() => root.Render(Tinted(arm, 0)));
+                    await Task.Delay(50);
+                    if (VerifyTints(holder, 0, arm, "mount") && iteration >= warmup) bmount[key].Add((ms, bytes));
+                    for (var generation = 1; generation <= 3; generation++)
+                    {
+                        await BenchTiming.Quiesce();
+                        (ms, bytes) = Measure(() => root.Render(Tinted(arm, generation)));
+                        await Task.Delay(30);
+                        if (VerifyTints(holder, generation, arm, "update") && iteration >= warmup) bupdate[key].Add((ms, bytes));
+                    }
+                    root.Unmount();
+                }
+            }
+            // "xamlhost" is the candidate's slot in Compare (here .Behavior), "label" the comparator's (the hand-written rows).
+            Result("behaviors", "mount", Compare(bmount, 1.25, out var bpass), bpass);
+            Result("behaviors", "update-all", Compare(bupdate, 1.25, out bpass), bpass);
+        }
+#endif
+
         Result("verify", "texts", new { failures = failures.Count, first = failures.Take(5).ToArray(), pass = failures.Count == 0 }, failures.Count == 0);
         // run.sh exits non-zero on an error line: any premise that failed fails the run.
         if (failed.Count > 0) emit($"REACTOR_BENCH_ERROR interop premises failed: {string.Join(", ", failed)}");
@@ -212,8 +281,11 @@ internal static class InteropBench
         _ => null,
     };
 
+    // A comparison whose samples were all rejected by its read-back has NaN medians; it is reported (and fails), not thrown.
+    private static readonly JsonSerializerOptions LineOptions = new() { NumberHandling = System.Text.Json.Serialization.JsonNumberHandling.AllowNamedFloatingPointLiterals };
+
     private static string Line(string leg, string key, object summary) =>
-        $"REACTOR_BENCH_RESULT {JsonSerializer.Serialize(new Dictionary<string, object> { ["leg"] = leg, ["key"] = key, ["summary"] = summary })}";
+        $"REACTOR_BENCH_RESULT {JsonSerializer.Serialize(new Dictionary<string, object> { ["leg"] = leg, ["key"] = key, ["summary"] = summary }, LineOptions)}";
 
     private static string[] Rotate(string[] arms, int by) => [.. arms.Skip(by % arms.Length), .. arms.Take(by % arms.Length)];
 

@@ -41,6 +41,16 @@
     <PackageReference Include="Microsoft.Maui.Controls" />
   </ItemGroup>
 
+  <!-- Spec 907 §4.5 (4f-2): REACTOR_BENCH_MODE=interop's behaviors leg uses CommunityToolkit's IconTintColorBehavior. Only
+       with ReactorBenchToolkit=true (an environment variable reaches MSBuild as a property), so the paired renderers gate
+       builds exactly as before on both arms. -->
+  <PropertyGroup Condition="'$(ReactorBenchToolkit)' == 'true'">
+    <DefineConstants>$(DefineConstants);REACTOR_BENCH_TOOLKIT</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(ReactorBenchToolkit)' == 'true'">
+    <PackageReference Include="CommunityToolkit.Maui" />
+  </ItemGroup>
+
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\Reactor.Maui\Reactor.Maui.csproj" />

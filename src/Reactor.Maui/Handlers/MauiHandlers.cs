@@ -22,6 +22,7 @@ public static class MauiHandlers
         .Register(VisualDescriptors.Path())
         .Register(new GraphicsViewHandler())
         .Register(new WebViewHandler())
+        .Register(ControlDescriptors.HybridWebView())
         .Register(new ButtonHandler())
         .Register(new ImageButtonHandler())
         .Register(new EntryHandler())

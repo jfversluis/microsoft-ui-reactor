@@ -25,6 +25,9 @@ internal sealed class PageHandler : Reactor.Hosting.IElementHandler<PageElement,
         // A page the app removes is unmounted before the platform pops it, so its Disappearing
         // isn't reported: its component may already have run its cleanups (spec 901 §14).
         page.Disappearing += (_, _) => context.Live?.OnDisappearing?.Invoke();
+        // PR #31 M2 (verification): the views' failed-mount bookkeeping, so a page whose later behavior factory or update
+        // throws doesn't keep the behaviors attached before it (the engine never gets the page, so teardown can't).
+        if (element.Behaviors is not null) ReactorBehaviors.BeginMount(context.Node, page);
         Apply(context, page, null, element);
         return page;
     }
@@ -34,6 +37,9 @@ internal sealed class PageHandler : Reactor.Hosting.IElementHandler<PageElement,
         AutomationIds.WarnIfChanged(control, oldElement.AutomationId, newElement.AutomationId, "Page.AutomationId");
         Apply(context, control, oldElement, newElement);
     }
+
+    // Spec 907 BH3: the page's Reactor behaviors are detached when it leaves Reactor (OnDetachingFrom runs).
+    public void Unmount(ContentPage control) => ReactorBehaviors.DetachAll(control);
 
     private static void Apply(HandlerContext<PageElement> context, ContentPage page, PageElement? previous, PageElement next)
     {
@@ -100,6 +106,9 @@ internal sealed class PageHandler : Reactor.Hosting.IElementHandler<PageElement,
                 page.ToolbarItems.Add(item);
             }
         }
+
+        // Spec 907 §4.1: page behaviors, created once per page, updated on every render that reaches the element.
+        if (previous?.Behaviors is not null || next.Behaviors is not null) ReactorBehaviors.Reconcile(page, next.Behaviors, update: true);
     }
 
     // The record's own equality compares the icon by reference (spec 904 §4.6).

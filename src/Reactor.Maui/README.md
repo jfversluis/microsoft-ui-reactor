@@ -290,6 +290,37 @@ return VStack(
     }).Ref(web).Height(400));
 ```
 
+### HybridWebView
+
+`HybridWebView(hybridRoot, defaultFile, onRawMessageReceived)` is MAUI's `HybridWebView` (spec 907 §4.2): web content from the
+app package's `hybridRoot` folder (a `MauiAsset`, `wwwroot` by default), starting at `defaultFile`. `onRawMessageReceived`
+receives the page's `window.HybridWebView.SendRawMessage(...)` messages after the platform's callback, and only for the
+item that owns the view when it runs: a message raised before a recycled cell shows another item reaches neither item.
+MAUI loads the root once, so changing `hybridRoot` or `defaultFile` mounts a new view. Call the view
+(`SendRawMessage`, `EvaluateJavaScriptAsync`, `InvokeJavaScriptAsync`) through a ref, and set a JavaScript-callable
+target once in `.OnMount(v => ((HybridWebView)v).SetInvokeJavaScriptTarget(…))`:
+
+```csharp
+var web = UseElementRef<HybridWebView>();
+return VStack(
+    Button("Ping", () => web.Current?.SendRawMessage("ping")),
+    HybridWebView("wwwroot", onRawMessageReceived: message => setLast(message))
+        .Ref(web)
+        .Height(400));
+```
+
+A message sent to a view Reactor removed is dropped without an error, and the ref is released. Removed and shown again,
+the page loads from scratch; to keep one page (and its script state) across removals, host your own instance with
+`XamlHost(webView)`, which Reactor never disconnects. Like a `WebView`, it has no intrinsic height: size it or give it a
+filling slot.
+
+Treat raw messages as untrusted input (the page can send anything), keep the object you give
+`SetInvokeJavaScriptTarget` narrow (the page can call every public method on it), and don't load untrusted content into
+the hybrid root's origin. In a list with `ReuseItemTrees`, a recycled cell keeps the page and its script state: a
+message raised after the cell shows another item comes from the same page, so tag messages with the item they are
+about (or key the element by item, which mounts a page per item). On Android the platform raises the message off the UI
+thread, so the owner Reactor checks is the one current when the report is posted.
+
 ### The caret and selection
 
 `Entry`'s `CursorPosition` and `SelectionLength` move the caret and the selection when their values
@@ -679,9 +710,87 @@ size or a filling slot, and put third-party content under an `ErrorBoundary`. Fo
 event (an `await`, a timer), take `ctx.Capture()` in the handler and call `TryGetProps` when it runs: it is false
 once a recycled cell shows another item, so the old item's event reaches neither item.
 
-`.OnMount(view => …)` runs once per native view, after the modifiers (the place to add a behavior once; `.Set`
-runs after every render), and `.OnUnmount(view => …)` once when the view leaves Reactor. Like `.Set`, they make an
-element a Controls view on the direct registry.
+`.OnMount(view => …)` runs once per native view, after the modifiers, and `.OnUnmount(view => …)` once when the view
+leaves Reactor. Like `.Set`, they make an element a Controls view on the direct registry.
+
+### Behaviors
+
+`.Behavior(create, update, key)` attaches a MAUI behavior (the toolkit's or your own) to a view, and
+`Page(...).Behavior(...)` to a page (spec 907 §4.1). Don't add behaviors in `.Set`, which runs after every render and
+would add one each time.
+
+```csharp
+Image("icon.png")
+    .Behavior(() => new IconTintColorBehavior(), b => b.TintColor = tint)
+
+Entry(text, setText)
+    .Behavior(() => new TextValidationBehavior { RegexPattern = "^#(?:[0-9a-fA-F]{3}){1,2}$", InvalidStyle = invalid },
+        key: "hex")
+```
+
+- `create` runs once per native view; `update` runs after it (before the behavior is attached) and on every render,
+  so it can read anything (as `XamlHost`'s updater). A behavior is never recreated by a render.
+- Without a `key`, a behavior's identity is its type and its place among the element's unkeyed behaviors of that type.
+  Inserting a second one of a type before an existing one shifts the places: the existing instance (with whatever it
+  set up when it was created) now serves the inserted declaration, and the original declaration gets a new instance.
+  Key behaviors whose position can change.
+- When the view leaves Reactor, each of its Reactor behaviors is removed from `Behaviors` (its `OnDetachingFrom` runs)
+  after `.OnUnmount` and before the view is released. MAUI alone never detaches a plain `Behavior`; a `PlatformBehavior`
+  also detaches at `Unloaded`. Behaviors you add yourself (in `.OnMount`, or a control's own) are never touched.
+- A behavior added by a later render attaches at once, a `PlatformBehavior` with its platform view.
+- In a list with `ReuseItemTrees`, a cell's view keeps its behaviors across items and `update` runs with each item's
+  values. On Android a `PlatformBehavior` still detaches and attaches again as the list recycles the view (MAUI's
+  `Loaded`/`Unloaded`).
+- `.Behavior` makes the element a Controls view on the direct registry.
+- **A property both Reactor and a behavior write is a collision.** Reactor writes a declared property as a local value,
+  so a behavior that changes the view's `Style` (`TextValidationBehavior`'s `InvalidStyle`) can't override it: its
+  style shows only for properties you leave undeclared (declare `TextColor` and the invalid style's color never
+  shows). A behavior that writes a local value itself keeps it until the declaration next changes. Leave such
+  properties undeclared, or show the state from Reactor (read `IsValid` in `update`).
+- Page behaviors: `EventToCommandBehavior` on a page (`Appearing`, `NavigatedTo`) maps to Reactor's page lifecycle
+  (`OnAppearing`, `UseNavigationLifecycle`); on views it works as is. The toolkit's `StatusBarBehavior` (iOS and Android
+  only) doesn't restore the status bar when removed, and shows nothing on Android 15+'s edge-to-edge.
+
+### Toast and Snackbar
+
+CommunityToolkit.Maui's `Toast` and `Snackbar` need no Reactor API: call `Toast.Make(…).Show()` or
+`Snackbar.Make(…).Show()` from an event handler or an effect. Anchor a Snackbar to a Reactor view through a ref:
+
+```csharp
+var anchor = UseElementRef<IView>();
+return VStack(
+    Label("Saved").Ref(anchor),
+    Button("Undo", () => Snackbar.Make("Deleted", undo, "Undo", TimeSpan.FromSeconds(5), anchor: anchor.Current).Show()));
+```
+
+A Snackbar outlives its anchor: if the anchor unmounts while it shows, it stays (no longer beside it on iOS and Mac
+Catalyst) until its duration ends or you call `Dismiss()`, so dismiss it when its anchor goes.
+
+On Windows the toolkit's Toast and Snackbar are Windows App SDK app notifications and opt-in:
+`UseMauiCommunityToolkit(o => o.SetShouldEnableSnackbarOnWindows(true))`, plus the toolkit's `Package.appxmanifest`
+setup for a packaged app; without the opt-in `Make` and `Show` throw. In an unpackaged app (Reactor's Windows test app)
+`Show` still throws inside the toolkit (an `ArgumentNullException` from its notification listing), whether or not the app
+registers for app notifications (measured); a packaged app is unmeasured (spec 907 §4.7).
+
+### BlazorWebView
+
+A `BlazorWebView` goes through `XamlHost`; there's no element for it. The app is a Razor SDK project (as MAUI's Blazor
+template is: BlazorWebView's build needs the static web assets SDK) with `builder.Services.AddMauiBlazorWebView()`, and
+its `HostPage` lives under `wwwroot`.
+
+```csharp
+XamlHost(() => new BlazorWebView
+{
+    HostPage = "wwwroot/index.html",
+    RootComponents = { new RootComponent { Selector = "#app", ComponentType = typeof(Main) } },
+}).Grid(1, 0)
+```
+
+- The components get their scoped services from the web view's own scope (not the window's), and singletons from the
+  app's container. Share state with the Reactor side through a singleton both resolve (`UseService<T>()` and `[Inject]`).
+- `RootComponent.Parameters` are read when the web view starts: changing them later has no effect until it starts again.
+- Reactor disconnects the hosted view at unmount, which disposes the components; shown again, they start over. To keep a
+  component's state across removals, host your own instance with `XamlHost(blazorWebView)`.
 
 ## Lists
 
@@ -1293,7 +1402,10 @@ runs the device suite on it in gate mode (`.github/workflows/maui-windows.yml`).
 ## Hot reload
 
 Reactor registers a .NET Hot Reload handler: after an edit is applied, every live Reactor tree
-re-renders, keeping component state.
+re-renders, keeping component state. State whose value is of a type the edit changed (a record or class you added a
+field to) is migrated to the new shape before the re-render (spec 049 §6, WinUI's rule): fields are copied by name,
+a new field gets its default, a removed one is dropped. A component whose edited `Render` calls different hooks starts
+over with fresh state instead of failing.
 
 On Windows, hot reload hasn't been verified with real edits yet: on the CI runner `dotnet watch` reports "No managed
 code changes to apply" for every edit, so it's owed as a manual check (Visual Studio Hot Reload and `dotnet watch` on a

@@ -204,13 +204,13 @@ jobs:
           # suite across jobs, a phase 9 item.
           REACTOR_DEVICE_TEST_TIMEOUT: 4200
 
-      - name: Interop acceptance (spec 907 §3.5, a ReactorInterop=true build)
-        # The third-party libraries (BlazorWebView, Syncfusion, Maps) and the multi-scene manifest two windows need are
+      - name: Interop acceptance (spec 907 §3.5, §4.5, a ReactorInterop=true build)
+        # The third-party libraries (BlazorWebView, Syncfusion, Maps, CommunityToolkit) and the multi-scene manifest two windows need are
         # referenced only by an interop build; the Mac is the one platform where both run unattended.
         if: matrix.platform == 'maccatalyst' && !cancelled()
         run: |
           cp artifacts/device-tests/maccatalyst.tap artifacts/device-tests/maccatalyst-suite.tap 2>/dev/null || true
-          ReactorInterop=true REACTOR_DEVICE_TEST_FILTER='XamlHost_Libraries|Services_TwoWindows' \
+          ReactorInterop=true REACTOR_DEVICE_TEST_FILTER='XamlHost_Libraries|Services_TwoWindows|Behaviors_Toolkit|Alerts_Toolkit' \
             tests/Reactor.Maui.DeviceTests/run.sh maccatalyst
           cp artifacts/device-tests/maccatalyst.tap artifacts/device-tests/maccatalyst-interop.tap
         env:

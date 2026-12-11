@@ -351,6 +351,25 @@ internal static class Checks
         public override Element Render() => Label($"{UseService<ShipGreeting>().Text} from a service").AutomationId("greeter");
     }
 
+    private sealed class ShipBehavior : Behavior<View>
+    {
+        public int Attached;
+        public int Detached;
+        public string Text = "";
+
+        protected override void OnAttachedTo(View bindable)
+        {
+            base.OnAttachedTo(bindable);
+            Attached++;
+        }
+
+        protected override void OnDetachingFrom(View bindable)
+        {
+            Detached++;
+            base.OnDetachingFrom(bindable);
+        }
+    }
+
     // Spec 907 §3 (4f-1): XamlHost's factory and instance forms, .OnMount/.OnUnmount, and UseService through the window's
     // services, on the direct registry.
     private static async Task InteropAsync(ContentPage page, MauiGrid host)
@@ -365,11 +384,16 @@ internal static class Checks
         var scope = new ServiceScope(page.Handler!.MauiContext!.Services, "page");
         int mounts = 0, unmounts = 0;
         var owned = new MauiLabel { Text = "the app's own", AutomationId = "owned" };
+        var behavior = new ShipBehavior();
         Element Tree(string text, bool showOwned) => ReactorServices.Scope.Provide(scope, VStack(8,
             XamlHost(new HostedProps(text), static _ => new Microsoft.Maui.Controls.Entry { AutomationId = "hosted" }, static (e, p) => e.Text = p.Text)
-                .OnMount(_ => mounts++).OnUnmount(_ => unmounts++),
+                .OnMount(_ => mounts++).OnUnmount(_ => unmounts++)
+                // Spec 907 §4.1 (4f-2): a behavior through .Behavior, once per native, updated in place.
+                .Behavior(() => behavior, b => b.Text = text),
             showOwned ? XamlHost(owned) : null,
-            Component<Greeter>()));
+            Component<Greeter>(),
+            // Spec 907 §4.2 (4f-2): MAUI's HybridWebView through the element, trimmed and NativeAOT-published.
+            HybridWebView("wwwroot").Height(40).AutomationId("hybrid")));
         root.Render(Tree("v1", showOwned: true));
         await Ship.Settle();
         var nodes = Ship.Walk((IVisualTreeElement)holder[0]).Select(w => w.Node).ToList();
@@ -378,15 +402,21 @@ internal static class Checks
             "interop: XamlHost mounts a factory's view with its props and the app's own instance", $"'{hosted?.Text}', mounts {mounts}, owned parent {owned.Parent?.GetType().Name}");
         Ship.Check(Ship.Find(nodes, "greeter") is ILabel { Text: "hello from a service" },
             "interop: UseService reads the window's services", (Ship.Find(nodes, "greeter") as ILabel)?.Text ?? "no label");
+        Ship.Check(Ship.Find(nodes, "hybrid") is HybridWebView { Handler: not null },
+            "interop: the HybridWebView element mounts MAUI's HybridWebView with its handler", Ship.Find(nodes, "hybrid")?.GetType().Name ?? "none");
         root.Render(Tree("v2", showOwned: false));
         await Ship.Settle();
         Ship.Check(hosted is { Text: "v2" } && mounts == 1 && owned is { Parent: null, Handler: not null },
             "interop: a props change updates the hosted view in place (OnMount once); a removed app-owned view is detached, never released",
             $"'{hosted?.Text}', mounts {mounts}, owned parent {owned.Parent?.GetType().Name}, handler {owned.Handler is not null}");
+        Ship.Check(behavior is { Attached: 1, Text: "v2" } && hosted is { Behaviors.Count: 1 },
+            "interop: .Behavior attaches once and updates the behavior in place", $"attached {behavior.Attached}, text '{behavior.Text}'");
         root.Unmount();
         await Ship.Settle();
         Ship.Check(unmounts == 1 && hosted is { Handler: null },
             "interop: unmount runs OnUnmount once and releases the factory's view", $"unmounts {unmounts}, handler {hosted?.Handler is not null}");
+        Ship.Check(behavior.Detached == 1 && hosted is { Behaviors.Count: 0 },
+            "interop: unmount detaches the view's behavior", $"detached {behavior.Detached}");
         owned.Handler?.DisconnectHandler();
         host.Remove(holder);
     }
