@@ -35,6 +35,7 @@ public static partial class Fixtures
         .. new[] { "controls", "direct" }.Select(v => new Fixture($"Wrappers_Expander [{v}]", c => WgExpander(c, v), 90)),
         new("Wrappers_Avatar", WgAvatar, 60),
         new("Characterize_Iop_X4b_MapPinMove", IopMapPinMove, 90, OnDemand: true),
+        new("Characterize_Iop_X4c_PlainMapPins", IopPlainMapPins, 90, OnDemand: true),
     ];
 
     /// <summary>A line streamed at once (to the console and the run's TAP file), so a crash shows the last step reached.</summary>
@@ -257,23 +258,72 @@ public static partial class Fixtures
         await c.Settle(500);
         Check(pins.Select(p => p.Label).SequenceEqual(["Amsterdam", "Haarlem", "Utrecht"]) && ReferenceEquals(amsterdam, pins[0]) && ReferenceEquals(pins, map.Pins),
             $"a pin inserted into the map's own collection: [{string.Join(", ", pins.Select(p => p.Label))}]");
+        if (DeviceInfo.Platform != DevicePlatform.WinUI)
+        {
+            WgTrace("wg-map: moving a pin");
+            c.Render(Tree(Pin("Utrecht", 52.09), Pin("Haarlem", 52.38), Pin("Amsterdam", 52.37)));
+            await c.Settle(500);
+            Check(pins.Select(p => p.Label).SequenceEqual(["Utrecht", "Haarlem", "Amsterdam"]) && ReferenceEquals(amsterdam, pins[2]),
+                $"a pin added and one moved, the same pin object: [{string.Join(", ", pins.Select(p => p.Label))}]");
+            // Review M6: the slot reorders the pins by RemoveAt + Insert (Move = false), so MAUI keeps each pin's Parent
+            // (a Move leaves the moved pin's Parent null, X4b).
+            Check(pins.All(p => ReferenceEquals(p.Parent, map)), $"every pin's Parent is the map after the reorder: [{string.Join(", ", pins.Select(p => $"{p.Label}:{(p.Parent is null ? "null" : "map")}"))}]");
+            WgTrace("wg-map: removing two pins");
+            c.Render(Tree(Pin("Haarlem", 52.38)));
+            await c.Settle(500);
+            WgTrace("wg-map: removed");
+            Check(pins.Count == 1 && pins[0].Label == "Haarlem" && ReferenceEquals(pins, map.Pins), "two pins removed from the map's own collection");
+            Check(Platform.Size(map) is { Width: > 0, Height: > 200 }, $"the map is laid out ({Platform.Size(map)})");
+        }
+
+        // Review H3: the map leaves with its pins, which leave its collection only once MAUI disconnected it (removing a
+        // pin from a connected map crashes a Windows app, §9). Each removal records whether the map was still connected.
+        var connectedAtRemoval = new List<bool>();
+        ((System.Collections.Specialized.INotifyCollectionChanged)pins).CollectionChanged += (_, e) =>
+        {
+            if (e.Action == System.Collections.Specialized.NotifyCollectionChangedAction.Remove) connectedAtRemoval.Add(map.Handler is not null);
+        };
+        var before = pins.Count;
+        WgTrace($"wg-map: removing the map ({before} pins)");
+        c.Render(VStack(Label("map").AutomationId("wg-map-top")));
+        await c.WaitFor(() => pins.Count == 0, "the removed map's pins to leave its collection");
+        WgTrace($"wg-map: pins removed, connected at each removal: [{string.Join(", ", connectedAtRemoval)}]");
+        Check(connectedAtRemoval.Count == before && connectedAtRemoval.All(connected => !connected),
+            $"every pin left after MAUI disconnected the map: [{string.Join(", ", connectedAtRemoval)}]");
         if (DeviceInfo.Platform == DevicePlatform.WinUI)
         {
-            // X4b: plain MAUI's Windows map crashes the app (0xC000027B) when a pin leaves a connected map's Pins, so the
-            // move and removal steps can't run there (spec 907 §5.5.4, §9; inventoried).
-            throw new SkipException("MAUI's Windows map crashes the app when a pin is removed (plain MAUI, X4b); mount and insert checked");
+            // X4b/X4c: plain MAUI's Windows map crashes the app (0xC000027B) when a pin leaves a connected map's Pins, so the
+            // reorder and removal steps can't run there (spec 907 §5.5.4, §9; inventoried). Mount, insert and the removal
+            // after the disconnect are checked.
+            throw new SkipException("MAUI's Windows map crashes the app when a pin is removed from a connected map (plain MAUI, X4c); mount, insert and the removal after disconnect checked");
         }
-        WgTrace("wg-map: moving a pin");
-        c.Render(Tree(Pin("Utrecht", 52.09), Pin("Haarlem", 52.38), Pin("Amsterdam", 52.37)));
+    }
+
+    /// <summary>
+    /// X4c (review M20): plain MAUI, no Reactor root in the window: a connected Map in a plain page, one pin removed, then
+    /// (where that survived) a pin moved by ObservableCollection.Move, each pin's Parent after. Settles whether X4b's
+    /// Windows crash and Apple's Parent loss reproduce without Reactor.
+    /// </summary>
+    private static async Task IopPlainMapPins(FixtureContext c)
+    {
+        if (DeviceInfo.Platform == DevicePlatform.Android) throw new SkipException("Android's map needs a Google Maps key (X4)");
+        var map = new Map { HeightRequest = 240 };
+        foreach (var (label, lat) in new[] { ("A", 52.37), ("B", 52.09), ("C", 52.38) })
+            map.Pins.Add(new Pin { Label = label, Location = new Location(lat, 4.89) });
+        c.ShowNative(new VerticalStackLayout { new Label { Text = "x4c", AutomationId = "x4c-top" }, map });
+        await c.WaitFor(() => map.Handler?.PlatformView is not null, "the map to connect");
         await c.Settle(500);
-        Check(pins.Select(p => p.Label).SequenceEqual(["Utrecht", "Haarlem", "Amsterdam"]) && ReferenceEquals(amsterdam, pins[2]),
-            $"a pin added and one moved, the same pin object: [{string.Join(", ", pins.Select(p => p.Label))}]");
-        WgTrace("wg-map: removing two pins");
-        c.Render(Tree(Pin("Haarlem", 52.38)));
+        string State() => string.Join(", ", map.Pins.Select(p => $"{p.Label}(parent {(p.Parent is null ? "null" : "map")})"));
+        WgTrace($"x4c: plain page, no Reactor root; connected ({map.Handler?.PlatformView?.GetType().Name}): {State()}");
+        WgTrace("x4c: RemoveAt(0) next");
+        map.Pins.RemoveAt(0);
         await c.Settle(500);
-        WgTrace("wg-map: removed");
-        Check(pins.Count == 1 && pins[0].Label == "Haarlem" && ReferenceEquals(pins, map.Pins), "two pins removed from the map's own collection");
-        Check(Platform.Size(map) is { Width: > 0, Height: > 200 }, $"the map is laid out ({Platform.Size(map)})");
+        WgTrace($"x4c: after RemoveAt(0): {State()}");
+        WgTrace("x4c: ObservableCollection.Move(1, 0) next");
+        ((System.Collections.ObjectModel.ObservableCollection<Pin>)map.Pins).Move(1, 0);
+        await c.Settle(500);
+        WgTrace($"x4c: after Move: {State()}");
+        Check(map.Handler is not null, "the map is still connected");
     }
 
     /// <summary>

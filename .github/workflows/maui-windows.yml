@@ -329,7 +329,10 @@ jobs:
           if (-not $package) { throw 'no Microsoft.UI.Reactor.Maui package was packed' }
           $entries = [IO.Compression.ZipFile]::OpenRead($package.FullName).Entries.FullName
           $entries | Where-Object { $_ -like 'lib/*' } | ForEach-Object { "  $_" }
-          foreach ($required in 'lib/net11.0-windows10.0.19041/Microsoft.UI.Reactor.Maui.dll', 'lib/net11.0/Microsoft.UI.Reactor.Maui.dll') {
+          # Spec 907 §5 (review L2): the wrapper generator ships as an analyzer and its attributes beside the renderer.
+          foreach ($required in 'lib/net11.0-windows10.0.19041/Microsoft.UI.Reactor.Maui.dll', 'lib/net11.0/Microsoft.UI.Reactor.Maui.dll',
+                                'lib/net11.0-windows10.0.19041/Reactor.Wrappers.Abstractions.dll', 'lib/net11.0/Reactor.Wrappers.Abstractions.dll',
+                                'analyzers/dotnet/cs/Reactor.Wrappers.Generator.dll') {
             if ($entries -notcontains $required) { throw "the package has no $required" }
           }
           "the package carries the Windows assets"

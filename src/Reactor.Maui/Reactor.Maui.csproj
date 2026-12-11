@@ -82,9 +82,14 @@
     <TargetsForTfmSpecificBuildOutput>$(TargetsForTfmSpecificBuildOutput);_BundleWrappersAbstractions</TargetsForTfmSpecificBuildOutput>
   </PropertyGroup>
   <Target Name="_BundleWrappersAbstractions">
+    <!-- Review L2: a missing file fails the pack rather than shipping a package without it. -->
+    <Error Condition="!Exists('$(TargetDir)Reactor.Wrappers.Abstractions.dll')" Text="Reactor.Wrappers.Abstractions.dll isn't in $(TargetDir); the package would ship without the wrapper attributes." />
     <ItemGroup>
-      <BuildOutputInPackage Include="$(TargetDir)Reactor.Wrappers.Abstractions.dll" Condition="Exists('$(TargetDir)Reactor.Wrappers.Abstractions.dll')" />
+      <BuildOutputInPackage Include="$(TargetDir)Reactor.Wrappers.Abstractions.dll" />
     </ItemGroup>
+  </Target>
+  <Target Name="_CheckWrapperGenerator" BeforeTargets="GenerateNuspec">
+    <Error Condition="!Exists('..\Reactor.Wrappers.Generator\bin\$(Configuration)\netstandard2.0\Reactor.Wrappers.Generator.dll')" Text="The wrapper generator isn't built (..\Reactor.Wrappers.Generator\bin\$(Configuration)\netstandard2.0); the package would ship without it." />
   </Target>
 
   <!-- Pin the Microsoft.UI.Reactor.Core dependency to this exact version ([V], not >= V), as

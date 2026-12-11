@@ -139,15 +139,10 @@ public readonly struct HandlerContext<TElement> where TElement : Element
     }
 
     /// <summary>
-    /// Call after reporting user input: once state has settled, the control is updated with the
-    /// element that is current then. A controlled control whose callback did not accept the input
-    /// (did not change state) therefore returns to its declared value.
-    /// </summary>
-    /// <summary>
     /// Reports an event of the native through the live element (spec 907 WG8): at once on the render thread (a draw
-    /// callback such as SkiaSharp's <c>PaintSurface</c> must run inside the event), otherwise posted to it and run only
-    /// if the same mount still owns the native then (XH6's epoch: not unmounted, moved, rebound or replaced). Nothing
-    /// runs once the element is unmounted.
+    /// callback such as SkiaSharp's <c>PaintSurface</c> must run inside the event), otherwise posted to it (as
+    /// <see cref="PostReport"/>) and run only if the same mount still owns the native then (XH6's epoch: not unmounted,
+    /// moved, rebound or replaced). Nothing runs once the element is unmounted.
     /// </summary>
     public void Report(Action<TElement> report)
     {
@@ -161,20 +156,17 @@ public readonly struct HandlerContext<TElement> where TElement : Element
         }
         var epoch = MountEpoch.Of(node, node.Native);
         var live = _live;
-        node.Root.Post(() =>
+        PostReport(() =>
         {
-            if (!epoch.IsCurrent) return;
-            try
-            {
-                report((TElement)live.Element);
-            }
-            catch (Exception ex)
-            {
-                node.Root.ReportHandlerError(node, ex);
-            }
+            if (epoch.IsCurrent) report((TElement)live.Element);
         });
     }
 
+    /// <summary>
+    /// Call after reporting user input: once state has settled, the control is updated with the
+    /// element that is current then. A controlled control whose callback did not accept the input
+    /// (did not change state) therefore returns to its declared value.
+    /// </summary>
     public void RestoreAfterEvent()
     {
         var node = (Node)_live;
@@ -199,6 +191,10 @@ internal readonly record struct MountEpoch(Node? Node, long Rebinds, object? Nat
         for (var root = node.Root; root is not null; root = root.ContextParent?.Root) rebinds += root.RebindGeneration;
         return new MountEpoch(node, rebinds, native);
     }
+
+    /// <summary>The epoch of <paramref name="node"/>'s mount and its native now, or <see langword="null"/> once it owns none.</summary>
+    public static MountEpoch? Owning(Node node) =>
+        node.Unmounted || node.Exiting || node.MovedAway ? null : Of(node, node.Native);
 
     public bool IsCurrent => OwnsNative && Of(Node!, Native).Rebinds == Rebinds;
 

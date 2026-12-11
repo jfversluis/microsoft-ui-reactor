@@ -38,7 +38,8 @@
          $(MauiVersion) is only defined in projects that set UseMaui. -->
     <PackageVersion Include="Microsoft.Maui.Controls" Version="$(MauiVersion)" />
     <!-- Spec 907 §2 (4f): the interop characterization's libraries, referenced by the device tests only when built with
-         ReactorInterop=true. The versions the ports' MAUI 11 builds resolve; Syncfusion and SkiaSharp ship net10.0 builds. -->
+         ReactorInterop=true, and always by Reactor.Maui.Wrappers.Tests (4f-3's generated wrappers, compiled and run
+         headless against them). The versions the ports' MAUI 11 builds resolve; Syncfusion and SkiaSharp ship net10.0 builds. -->
     <PackageVersion Include="CommunityToolkit.Maui" Version="17.0.0" />
     <PackageVersion Include="Microsoft.AspNetCore.Components.WebView.Maui" Version="$(MauiVersion)" />
     <PackageVersion Include="Microsoft.Maui.Controls.Maps" Version="$(MauiVersion)" />

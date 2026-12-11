@@ -119,6 +119,19 @@ jobs:
           done
           echo "Microsoft.UI.Reactor.Maui depends on Microsoft.UI.Reactor.Core [$version]."
 
+      # Spec 907 §5 (review L2): the wrapper generator ships as an analyzer, and its attributes in every lib folder.
+      - name: Check the package carries the wrapper generator
+        run: |
+          nupkg=$(ls artifacts/packages/Microsoft.UI.Reactor.Maui.[0-9]*.nupkg | head -1)
+          entries=$(unzip -Z1 "$nupkg")
+          echo "$entries" | grep -qx 'analyzers/dotnet/cs/Reactor.Wrappers.Generator.dll' || { echo "::error::no analyzers/dotnet/cs/Reactor.Wrappers.Generator.dll"; exit 1; }
+          libs=$(echo "$entries" | grep '^lib/.*/Microsoft\.UI\.Reactor\.Maui\.dll$' | xargs -n1 dirname)
+          [ -n "$libs" ] || { echo "::error::no lib folders"; exit 1; }
+          for lib in $libs; do
+            echo "$entries" | grep -qx "$lib/Reactor.Wrappers.Abstractions.dll" || { echo "::error::$lib has no Reactor.Wrappers.Abstractions.dll"; exit 1; }
+          done
+          echo "the generator and the attributes are packed ($(echo $libs | wc -w) lib folders)"
+
       # Spec 905 §2.14 premise 10, its cheap half: the packed packages consumed by a fresh net11.0 app outside the
       # repository (no repository props, central versions or feeds; Reactor only from the packed feed).
       - name: Shipping gate (packed packages, headless consumer)
@@ -211,8 +224,9 @@ jobs:
           REACTOR_DEVICE_TEST_TIMEOUT: 4200
 
       - name: Interop acceptance (spec 907 §3.5, §4.5, §5.4, a ReactorInterop=true build)
-        # The third-party libraries (BlazorWebView, Syncfusion, Maps, CommunityToolkit) and the multi-scene manifest two windows need are
-        # referenced only by an interop build; the Mac is the one platform where both run unattended.
+        # The third-party libraries (BlazorWebView, Syncfusion, SkiaSharp, Maps, CommunityToolkit; spec 907 §5's generated
+        # wrappers of them, Wrappers_) and the multi-scene manifest two windows need are referenced only by an interop build;
+        # the Mac is the one platform where both run unattended.
         if: matrix.platform == 'maccatalyst' && !cancelled()
         run: |
           cp artifacts/device-tests/maccatalyst.tap artifacts/device-tests/maccatalyst-suite.tap 2>/dev/null || true
