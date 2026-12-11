@@ -342,7 +342,25 @@ internal sealed class WinUICarouselPort : ICarouselPort, IDisposable
         // The projection (or an app's scroll) landed or stopped: MAUI's Scrolled answers again (it reads the target, which its
         // Position already holds).
         if (!e.IsIntermediate && _own.Target is { } target && _sv is { } sv && Math.Abs(sv.HorizontalOffset - target) <= 0.5) _projection = null;
-        if (!e.IsIntermediate) _appTarget = null;
+        if (!e.IsIntermediate && _appTarget is not null)
+        {
+            _appTarget = null;
+            // Landed: MAUI's Position follows, as its own answer would (its write: a top-level change in a bracket). Not
+            // written up front: inside an app's CurrentItem mapping that write would be the app's, and made in the middle of
+            // a collection change it would be in MAUI's stale index space (run 48795377937).
+            if (Measure() is { } landed && _view.Position != landed.Index)
+            {
+                _view.Owners.OpenBracket();
+                try
+                {
+                    _view.Position = landed.Index;
+                }
+                finally
+                {
+                    _view.Owners.CloseBracket();
+                }
+            }
+        }
         _onInteraction?.Invoke();
     }
 
@@ -407,7 +425,7 @@ internal sealed class WinUICarouselPort : ICarouselPort, IDisposable
     // estimated extent can stop a jump short: run 48788311009, "shrink below", 388 for 600), then centred by its container.
     private void JumpTo(WC.ScrollViewer sv, int raw, double target)
     {
-        if (target <= sv.ScrollableWidth + 0.5 || raw < 0 || raw >= _list.Items.Count)
+        if (target <= sv.ScrollableWidth + 0.5 || raw < 0 || raw >= _list.Items.Count || CarouselPlacementSeams.JumpOffByPages != 0)
         {
             sv.ChangeView(target, null, null, true);
             return;
@@ -479,16 +497,6 @@ internal sealed class WinUICarouselPort : ICarouselPort, IDisposable
         _projection = null;
         _own.Cancel();
         _appTarget = target;
-        // MAUI's ScrollTo commits the position first (PreviousPosition and PreviousItem right at once): MAUI's write.
-        _view.Owners.OpenBracket();
-        try
-        {
-            _view.Position = index;
-        }
-        finally
-        {
-            _view.Owners.CloseBracket();
-        }
         Log($"the app's scroll to {index} ({(animate ? "animated" : "jump")}) from {shown.Shown}@{shown.Offset:0.#}: offset {sv.HorizontalOffset:0.#} -> {target:0.#}");
         if (animate) sv.ChangeView(target, null, null, false);
         else JumpTo(sv, raw, target);
