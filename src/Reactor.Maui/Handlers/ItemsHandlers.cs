@@ -613,6 +613,9 @@ internal sealed class ReactorCarouselView : MauiCarouselView
     /// <summary>Spec 908 WCP2: who made each <c>Position</c> and <c>CurrentItem</c> change (Windows; inactive elsewhere).</summary>
     internal readonly MauiWriteOwners Owners = new();
 
+    /// <summary>The item whose <c>CurrentItem</c> mapping is running (Windows: its scroll request is for that item).</summary>
+    internal object? MappingCurrentItem { get; set; }
+
     public ReactorCarouselView()
     {
 #if WINDOWS

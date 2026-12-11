@@ -83,6 +83,9 @@ public static partial class Fixtures
         FixtureContext c, ElementHandlerRegistry registry, bool accept = true, int position = 0, string[]? items = null, bool loop = false, Thickness? peek = null, double spacing = 0,
         bool settle = true)
     {
+#if WINDOWS
+        CarouselPlacementSeams.Trace = true;
+#endif
         var state = new CarouselState { Accept = accept };
         c.Show(Component<CarouselApp, CarouselProps>(new(state, items ?? Pages, position, loop, peek, spacing)), registry);
         var view = (ReactorCarouselView)await Loaded<IView>(c, "carousel");
@@ -121,6 +124,18 @@ public static partial class Fixtures
 #else
         _ = view;
         return 1;
+#endif
+    }
+
+    /// <summary>Windows: the port's trace (spec 908 §5.7's diagnostics), for a fixture's notes; empty elsewhere.</summary>
+    private static string PortTrace(ReactorCarouselView view, int last = 24)
+    {
+#if WINDOWS
+        return view.Controller.Port is WinUICarouselPort { Trace: { } trace } ? "; trace " + string.Join(" | ", trace.TakeLast(last)) : "";
+#else
+        _ = view;
+        _ = last;
+        return "";
 #endif
     }
 
@@ -165,7 +180,7 @@ public static partial class Fixtures
             if (!landed) longestUnprotected = Math.Max(longestUnprotected, still);
             last = now;
         }
-        Note($"frames: {string.Join(" ", frames)}");
+        Note($"frames: {string.Join(" ", frames)}{PortTrace(view)}");
         Check(landed, "the projection landed on item 3");
         Check(longestUnprotected < 2, $"no stillness on the way the port doesn't cover with its pending scroll (longest {longestUnprotected} frames; two still frames make a rest)");
         Equal(0, uncovered, "the port covers its own scroll's motion (else it would be taken for input)");
@@ -190,7 +205,7 @@ public static partial class Fixtures
                 await c.Drain();
                 await CarouselSettled(c, view);
                 var centered = CarouselPlatform.Centered(view).Replace(" *", "", StringComparison.Ordinal);
-                Note($"loop {loop}, peek {peek?.Left ?? 0}, declared {target}: shown {ShownKey(view)} (aligned {ShownAligned(view)}, sample {view.Controller.Port?.Sample()}, scrolls {view.Controller.Projections}), the platform's centered label {centered}, {CarouselPlatform.State(view)}");
+                Note($"loop {loop}, peek {peek?.Left ?? 0}, declared {target}: shown {ShownKey(view)} (aligned {ShownAligned(view)}, sample {view.Controller.Port?.Sample()}, scrolls {view.Controller.Projections}), the platform's centered label {centered}, {CarouselPlatform.State(view)}{PortTrace(view, 8)}");
                 Equal(Pages[target], ShownKey(view), "the shown item is the declared one");
                 Equal(Pages[target], centered, "the platform centers the same item");
                 // Centered; on Android an edge item with peek as far as the list scrolls (MAUI decorates its
@@ -205,6 +220,7 @@ public static partial class Fixtures
                 var projections = view.Controller.Projections;
                 view.Controller.OnTrigger();
                 await CarouselSettled(c, view);
+                if (projections != view.Controller.Projections) Note($"a further signal projected: {view.Controller.Port?.Sample()}{PortTrace(view, 12)}");
                 Equal(projections, view.Controller.Projections, "a further signal at that rest projects nothing");
             }
             Equal(0, state.Reports.Count, "declared changes report nothing");
@@ -299,7 +315,7 @@ public static partial class Fixtures
                 reportsWhileMoving.AddRange(state.Reports);
             }, allowSimulated: true);
             await CarouselSettled(c, view);
-            Note($"{(accept ? "accepted" : "refused")}: reports while moving [{string.Join(",", reportsWhileMoving)}], MAUI events while moving {mauiEventsWhileMoving}, reports [{string.Join(",", state.Reports)}], shown {ShownKey(view)}");
+            Note($"{(accept ? "accepted" : "refused")}: reports while moving [{string.Join(",", reportsWhileMoving)}], MAUI events while moving {mauiEventsWhileMoving}, reports [{string.Join(",", state.Reports)}], shown {ShownKey(view)}{PortTrace(view, 12)}");
             Equal(0, reportsWhileMoving.Count, "nothing is reported while moving");
             // Android and Windows report Position during a drag (spec 908 W60.10): the check above had something to refuse.
             if (OperatingSystem.IsAndroid() || OperatingSystem.IsWindows()) Check(mauiEventsWhileMoving >= 1, "MAUI raised PositionChanged while moving (positive witness)");
@@ -383,7 +399,7 @@ public static partial class Fixtures
         }, allowSimulated: true);
         Check(shownDuringHold != "p4", $"the declaration isn't projected while the finger holds (shown {shownDuringHold})");
         await CarouselSettled(c, view);
-        Note($"declared 4 during a drag to p2: reports [{string.Join(",", state.Reports)}], shown {ShownKey(view)}");
+        Note($"declared 4 during a drag to p2: reports [{string.Join(",", state.Reports)}], shown {ShownKey(view)}{PortTrace(view)}");
         Equal("2", string.Join(",", state.Reports), "the drag's resting item reported first");
         Equal("p4", ShownKey(view), "then the declaration is projected");
     }
@@ -452,7 +468,7 @@ public static partial class Fixtures
             var (view, state) = await ShowCarouselApp(c, registry, accept, settle: false);
             state.Ref.Current!.ScrollTo(3, position: ScrollToPosition.Center, animate: true);
             await CarouselSettled(c, view);
-            Note($"ref ScrollTo(3), {(accept ? "accepted" : "refused")}: reports [{string.Join(",", state.Reports)}], shown {ShownKey(view)}");
+            Note($"ref ScrollTo(3), {(accept ? "accepted" : "refused")}: reports [{string.Join(",", state.Reports)}], shown {ShownKey(view)}{PortTrace(view)}");
             Equal("3", string.Join(",", state.Reports), "the ref command is reported once");
             Equal(accept ? "p3" : "p0", ShownKey(view), accept ? "kept" : "refused: back at the declaration");
             c.Unmount();
@@ -493,7 +509,7 @@ public static partial class Fixtures
             }
             await CarouselSettled(c, view);
             var centered = CarouselPlatform.Centered(view).Replace(" *", "", StringComparison.Ordinal);
-            Note($"{name}: frames moving after the lift {motionFrames}, reports while moving [{string.Join(",", reportsWhileMoving)}], reports [{string.Join(",", state.Reports)}], shown {ShownKey(view)}, centered {centered}");
+            Note($"{name}: frames moving after the lift {motionFrames}, reports while moving [{string.Join(",", reportsWhileMoving)}], reports [{string.Join(",", state.Reports)}], shown {ShownKey(view)}, centered {centered}{PortTrace(view)}");
             Check(motionFrames > 0, $"{name}: it decelerated after the lift (positive witness)");
             Equal(0, reportsWhileMoving.Count, $"{name}: nothing reported while it decelerates");
             Equal(1, state.Reports.Count, $"{name}: the resting item, once");

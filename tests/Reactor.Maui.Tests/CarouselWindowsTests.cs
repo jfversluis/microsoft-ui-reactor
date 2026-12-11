@@ -284,6 +284,8 @@ public class CarouselWindowsLogicTests
         Assert.Equal(0, CarouselPaging.Target(100, 1, 0, 0, 5, false, 300)); // never below the start
         Assert.Equal(600, CarouselPaging.Target(388, 1, -88, 2, 3, false, 300)); // CI's "shrink below": past an estimated 388
         Assert.Equal(1300, CarouselPaging.Target(1000, 4, 0, 0, 5, true, 300)); // Loop: 4 → 0 is one pitch forward
+        // Loop from a list rebuilt at virtual 0 (item 0): item 4 is one back, off the start: four forward instead.
+        Assert.Equal(1200, CarouselPaging.Target(0, 0, 0, 4, 5, true, 300));
     }
 
     [Fact]
@@ -363,23 +365,27 @@ public class CarouselWindowsLogicTests
     }
 
     [Fact]
-    public void Placement_JumpsToTheTarget_ThenRevealsOnlyOnceThereAndBound()
+    public void Placement_JumpsByTheIndex_ThenRevealsOnlyOnceBound()
     {
         var p = new CarouselPlacement();
-        Assert.Equal(PlacementStep.Jump, p.Step(offset: 0, target: 900, tolerance: 1, jumpPending: false, bound: false));
-        Assert.Equal(PlacementStep.Wait, p.Step(0, 900, 1, jumpPending: true, bound: false)); // its layout pass isn't there yet
-        // There, its content still the recycled one: wait, don't jump.
-        Assert.Equal(PlacementStep.Wait, p.Step(900.4, 900, 1, false, bound: false));
+        Assert.Equal(PlacementStep.Jump, p.Step(centredIndex: 0, distance: 0, bound: false, declared: 3, count: 5, loop: false, pitch: 300));
+        Assert.Equal(900, p.Jump);
+        Assert.Equal(PlacementStep.Wait, p.Step(0, 0, false, 3, 5, false, 300, jumpPending: true)); // its layout pass isn't there yet
+        // The right container, centred, its content still the recycled one: wait, don't jump.
+        Assert.Equal(PlacementStep.Wait, p.Step(3, 0.4, bound: false, declared: 3, count: 5, loop: false, pitch: 300));
         Assert.Equal("never bound", p.ExpiryCase(layoutSeen: true));
-        Assert.Equal(PlacementStep.Reveal, p.Step(900.4, 900, 1, false, bound: true));
+        Assert.Equal(PlacementStep.Reveal, p.Step(3, 0.4, bound: true, declared: 3, count: 5, loop: false, pitch: 300));
     }
 
     [Fact]
-    public void Placement_StopsAfterThreeJumps()
+    public void Placement_Loop_TakesTheShorterWay_AndStopsAfterThreeJumps()
     {
         var p = new CarouselPlacement();
-        for (var i = 0; i < 3; i++) Assert.Equal(PlacementStep.Jump, p.Step(0, 900, 1, false, false));
-        Assert.Equal(PlacementStep.Wait, p.Step(0, 900, 1, false, false));
+        Assert.Equal(PlacementStep.Jump, p.Step(4, 0, false, 0, 5, true, 300));
+        Assert.Equal(300, p.Jump);
+        Assert.Equal(PlacementStep.Jump, p.Step(1, 0, false, 0, 5, true, 300));
+        Assert.Equal(PlacementStep.Jump, p.Step(1, 0, false, 0, 5, true, 300));
+        Assert.Equal(PlacementStep.Wait, p.Step(1, 0, false, 0, 5, true, 300));
         Assert.Equal("jumps exhausted", p.ExpiryCase(true));
         Assert.Equal("layout stopped", p.ExpiryCase(false));
     }
@@ -388,9 +394,13 @@ public class CarouselWindowsLogicTests
     public void Placement_AtLoopOffsets_UsesThePlatformsResolution()
     {
         var p = new CarouselPlacement();
-        var tolerance = CarouselPaging.AlignTolerance(98_288_996);
-        Assert.Equal(PlacementStep.Reveal, p.Step(98_288_996, 98_289_000, tolerance, false, true));
+        Assert.Equal(PlacementStep.Reveal, p.Step(0, 4.05, true, 0, 5, true, 300, CarouselPaging.AlignTolerance(98_288_996)));
+        Assert.Equal(PlacementStep.Jump, new CarouselPlacement().Step(0, 4.05, true, 0, 5, true, 300, tolerance: 1));
     }
+
+    [Fact]
+    public void Placement_NothingLaidOut_Waits() =>
+        Assert.Equal(PlacementStep.Wait, new CarouselPlacement().Step(-1, 0, false, 2, 5, false, 300));
 }
 
 /// <summary>Spec 908 WCP7b, WCP7e, WCP13: the shared controller's changes for the Windows port.</summary>

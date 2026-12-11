@@ -753,7 +753,7 @@ public static partial class Fixtures
         setLoop(true);
         await c.Drain();
         await CarouselSettled(c, view);
-        Note($"Loop on: the list's items {countBefore} → {list.Items.Count}; shown {ShownKey(view)}; reports [{string.Join(",", state.Reports)}]");
+        Note($"Loop on: the list's items {countBefore} → {list.Items.Count}; shown {ShownKey(view)}; reports [{string.Join(",", state.Reports)}]; trace {WinTrace(view, 20)}");
         Check(list.Items.Count > Pages.Length, $"Loop on: the list loops (items {list.Items.Count})");
         Equal("p4", ShownKey(view), "Loop on: the declared item shown");
         Equal(0, state.Reports.Count, "Loop on: nothing reported");
@@ -782,11 +782,14 @@ public static partial class Fixtures
         foreach (var accept in new[] { true, false })
         {
             var (view, state) = await ShowCarouselApp(c, registry, accept);
+            var start = view.Controller.Port?.Sample()?.Shown ?? 0;
             var list = (WC.ListViewBase)view.Handler!.PlatformView!;
             var keys = new List<string>();
             list.AddHandler(W.UIElement.KeyDownEvent, new Microsoft.UI.Xaml.Input.KeyEventHandler((_, e) => keys.Add($"{e.Key}{(e.Handled ? " handled" : "")} on {e.OriginalSource?.GetType().Name}")), true);
-            var shown = (WC.ListViewItem)list.ContainerFromIndex(0);
+            var shown = (WC.ListViewItem)list.ContainerFromIndex(start);
             var focused = shown.Focus(W.FocusState.Keyboard);
+            await c.Drain();
+            Note($"before Right: focus {focused} on {WinFocused(list)?.GetType().Name} (index {list.IndexFromContainer(WinFocused(list) as W.DependencyObject ?? list)}), the next container {(list.ContainerFromIndex(start + 1) is null ? "not realized" : "realized")}");
             await c.Drain();
             await WinInput.Key(0x27); // Right
             // The list brings the next item into view about 400 ms after the key (W60.17).

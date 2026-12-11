@@ -209,15 +209,20 @@ internal static class CarouselPaging
     /// width: a virtualizing panel estimates its extent until it realizes the items there (run 48788311009, "shrink below":
     /// 388 against a real 600), and the scroll viewer clamps a target it can't reach itself.
     /// </summary>
-    public static double Target(double offset, int shown, double shownDistance, int index, int count, bool loop, double pitch) =>
-        Math.Max(0, offset + Steps(shown, index, count, loop) * pitch + shownDistance);
+    public static double Target(double offset, int shown, double shownDistance, int index, int count, bool loop, double pitch)
+    {
+        var target = offset + Steps(shown, index, count, loop) * pitch + shownDistance;
+        // Looping, the shorter way round can run off the start (a list rebuilt at virtual item 0): the other way, then.
+        if (loop && target < -0.5) target += count * pitch;
+        return Math.Max(0, target);
+    }
 
     /// <summary>
-    /// Spec 908 §5.7 as built (WCP1): the item centred at <paramref name="offset"/>, from MAUI's Windows geometry (virtual item
-    /// <c>v</c> centres at <c>v × pitch</c>, W58.1; looping, it shows item <c>v mod count</c>, <c>LoopableCollectionView</c>):
-    /// its index and its centre's distance from the viewport's centre. The realized containers lag the offset after a jump or
-    /// a publication (stale positions, cells still bound to removed items), and at MAUI's loop offsets their transforms are
-    /// off by thousands of DIPs (run 48788311009), so the shown item isn't read from them.
+    /// The item MAUI's geometry centres at <paramref name="offset"/> (virtual item <c>v</c> at <c>v × pitch</c>, W58.1; looping,
+    /// item <c>v mod count</c>, <c>LoopableCollectionView</c>), with its centre's distance from the viewport's centre. Exact only
+    /// once the list's panel has measured what lies before the offset: it estimates its extent and anchors its content (run
+    /// 48792035325: the offset moved 212 DIPs under a centred item), so the port reads the shown item from the containers in
+    /// view, never from this.
     /// </summary>
     public static (int Virtual, int Index, double Distance) Shown(double offset, int count, bool loop, double pitch)
     {
@@ -341,34 +346,44 @@ internal enum PlacementStep
 }
 
 /// <summary>
-/// Spec 908 WCP6.2–6.4 as built: the initial placement jumps to the declared item's offset (absolute, from MAUI's geometry,
-/// never from a container's content or position: both lag a far jump) and reveals once the offset is there and the item's
-/// container holds its cell, bound to the declared item; at most three corrective jumps (MAUI's own initial positioning can
-/// move the list after the first). The case an expiry names follows the last step.
+/// Spec 908 WCP6.2–6.4 as built: the initial placement jumps toward the declared item, measured from the container in view
+/// nearest the centre (by the list's index for it, never its content, which a recycled container shows stale for a frame),
+/// and reveals once that container is the declared item's, centred, and holds its cell bound to the declared item; at most
+/// three corrective jumps. A jump whose layout pass hasn't come yet waits. The case an expiry names follows the last step.
 /// </summary>
 internal sealed class CarouselPlacement(int maxJumps = 3)
 {
     public int Jumps { get; private set; }
 
+    /// <summary>The offset change of the last <see cref="PlacementStep.Jump"/>.</summary>
+    public double Jump { get; private set; }
+
     /// <summary>The last step found the declared item centred but its content not bound.</summary>
     public bool LastUnbound { get; private set; }
 
-    /// <param name="offset">The scroll viewer's offset.</param>
-    /// <param name="target">The declared item's offset (<see cref="CarouselPaging.PlacementTarget"/>).</param>
-    /// <param name="tolerance">How close counts as there (<see cref="CarouselPaging.AlignTolerance"/>).</param>
-    /// <param name="jumpPending">A jump was issued and the offset hasn't moved since (its layout pass isn't there yet).</param>
-    /// <param name="bound">The item's container holds its cell, bound to the declared item.</param>
-    public PlacementStep Step(double offset, double target, double tolerance, bool jumpPending, bool bound)
+    /// <param name="centredIndex">The item of the container in view nearest the centre (looping: the list's index modulo the count); -1 for none.</param>
+    /// <param name="distance">That container's centre's distance from the viewport's centre.</param>
+    /// <param name="bound">It holds its cell, bound to the declared item.</param>
+    /// <param name="declared">The declared item (MAUI's <c>Position</c> as it stands).</param>
+    /// <param name="count">The published items.</param>
+    /// <param name="loop">Whether the list loops (the shorter way round).</param>
+    /// <param name="pitch">The distance between item centres.</param>
+    /// <param name="tolerance">How close counts as centred (<see cref="CarouselPaging.AlignTolerance"/>).</param>
+    /// <param name="jumpPending">A jump was issued and its layout pass hasn't come.</param>
+    public PlacementStep Step(int centredIndex, double distance, bool bound, int declared, int count, bool loop, double pitch, double tolerance = 1, bool jumpPending = false)
     {
         LastUnbound = false;
-        if (Math.Abs(offset - target) <= tolerance)
+        if (jumpPending || centredIndex < 0 || count <= 0 || pitch <= 0) return PlacementStep.Wait;
+        var steps = CarouselPaging.Steps(centredIndex, declared, count, loop);
+        if (steps == 0 && Math.Abs(distance) < tolerance)
         {
             if (bound) return PlacementStep.Reveal;
             LastUnbound = true;
             return PlacementStep.Wait;
         }
-        if (jumpPending || Jumps >= maxJumps) return PlacementStep.Wait;
+        if (Jumps >= maxJumps) return PlacementStep.Wait;
         Jumps++;
+        Jump = steps * pitch + distance;
         return PlacementStep.Jump;
     }
 

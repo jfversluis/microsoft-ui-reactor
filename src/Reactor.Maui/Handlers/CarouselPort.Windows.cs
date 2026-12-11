@@ -47,12 +47,15 @@ internal sealed class ReactorCarouselViewHandler : MauiCarouselHandler
         }
         var owners = reactor.Owners;
         var skip = owners.Begin(property, property == MauiWriteOwners.Position ? view.Position : view.CurrentItem);
+        var outer = reactor.MappingCurrentItem;
+        if (property == MauiWriteOwners.CurrentItem) reactor.MappingCurrentItem = view.CurrentItem;
         try
         {
             if (!skip) maui(handler, view);
         }
         finally
         {
+            reactor.MappingCurrentItem = outer;
             owners.End();
         }
     }
@@ -149,6 +152,9 @@ internal sealed class ReactorCarouselViewHandler : MauiCarouselHandler
         if (VirtualView is ReactorCarouselView view && view.Controller.Port is WinUICarouselPort port)
         {
             var index = args.Mode == ScrollToMode.Position ? args.Index : args.Item is ItemBox box ? view.Host.Items.IndexOf(box) : -1;
+            // MAUI's CurrentItem mapping asks for the item's index in MAUI's own view of the items, which an app's write made
+            // during a collection change (before MAUI's handler of it) finds stale: the item's index now.
+            if (view.MappingCurrentItem is ItemBox current && view.Host.Items.IndexOf(current) is var now and >= 0) index = now;
             if (index >= 0 && port.AppScroll(index, args.IsAnimated)) return Task.CompletedTask;
         }
         return base.ScrollTo(args);
@@ -234,6 +240,7 @@ internal sealed class WinUICarouselPort : ICarouselPort, IDisposable
     private Action? _onInteraction;
     private CarouselOwnCall? _projection;
     private bool _ownJump;
+    private int _ownRaw = -1;
     private double? _appTarget;
     private bool _disposed;
 
@@ -246,8 +253,8 @@ internal sealed class WinUICarouselPort : ICarouselPort, IDisposable
     private Microsoft.UI.Dispatching.DispatcherQueueTimer? _watchdogTimer;
     private bool _watchdogOnFrames;
     private int _layoutPasses;
-    private double? _placementTarget;
     private double? _offsetAtJump;
+    private int _jumpPass;
     private readonly long _created = global::System.Diagnostics.Stopwatch.GetTimestamp();
 
     /// <summary>The port's steps, when <see cref="CarouselPlacementSeams.Trace"/> was set at its creation (device tests).</summary>
@@ -350,12 +357,71 @@ internal sealed class WinUICarouselPort : ICarouselPort, IDisposable
 
     public CarouselSample? Sample()
     {
-        if (_disposed || !_ready || _sv is not { } sv || !_list.IsLoaded || sv.ViewportWidth <= 0) return null;
+        if (_disposed || !_ready || Measure() is not { } m || _sv is not { } sv) return null;
+        return new CarouselSample(m.Index, Math.Abs(m.Distance) < CarouselPaging.AlignTolerance(sv.HorizontalOffset), m.Distance, _motion.Moving, _motion.UserDragging);
+    }
+
+    /// <summary>
+    /// Spec 908 WCP1 as built: of the item containers in view, the one whose centre is nearest the viewport's, by the list's
+    /// own index for it (<c>IndexFromContainer</c>; looping, modulo the count): its index and its centre's distance. Not the
+    /// cells' items (a cell keeps a removed item until MAUI rebinds it), not containers out of view (recycled ones keep stale
+    /// positions), not MAUI's geometry alone (the panel estimates its extent and anchors its content: run 48792035325).
+    /// </summary>
+    private (int Raw, int Index, double Distance, WC.ListViewItem Container)? Measure()
+    {
+        if (_sv is not { } sv || !_list.IsLoaded || sv.ViewportWidth <= 0 || _list.ItemsPanelRoot is not { } panel) return null;
         var count = Count;
-        var pitch = Pitch(sv);
-        if (count == 0 || pitch <= 0) return null;
-        var (_, index, distance) = CarouselPaging.Shown(sv.HorizontalOffset, count, _view.Loop, pitch);
-        return new CarouselSample(index, Math.Abs(distance) < CarouselPaging.AlignTolerance(sv.HorizontalOffset), distance, _motion.Moving, _motion.UserDragging);
+        if (count == 0) return null;
+        var width = sv.ViewportWidth;
+        WC.ListViewItem? best = null;
+        var bestDistance = double.MaxValue;
+        foreach (var child in panel.Children)
+        {
+            if (child is not WC.ListViewItem container || container.ActualWidth <= 0 || container.Visibility != W.Visibility.Visible) continue;
+            double left;
+            try
+            {
+                left = container.TransformToVisual(sv).TransformPoint(default).X;
+            }
+            catch (ArgumentException)
+            {
+                continue;
+            }
+            if (left + container.ActualWidth <= 0 || left >= width) continue;
+            var distance = left + container.ActualWidth / 2 - width / 2;
+            if (Math.Abs(distance) < Math.Abs(bestDistance))
+            {
+                bestDistance = distance;
+                best = container;
+            }
+        }
+        if (best is null) return null;
+        var raw = _list.IndexFromContainer(best);
+        if (raw < 0) return null;
+        var index = _view.Loop ? raw % count : raw;
+        if (index >= count) return null;
+        return (raw, index, bestDistance, best);
+    }
+
+    // Centres the list's item `raw` at `target`: directly where the scroll viewer reaches it, else realized first (the panel's
+    // estimated extent can stop a jump short: run 48788311009, "shrink below", 388 for 600), then centred by its container.
+    private void JumpTo(WC.ScrollViewer sv, int raw, double target)
+    {
+        if (target <= sv.ScrollableWidth + 0.5 || raw < 0 || raw >= _list.Items.Count)
+        {
+            sv.ChangeView(target, null, null, true);
+            return;
+        }
+        Log($"{target:0.#} is past the estimated end {sv.ScrollableWidth:0.#}: item {raw} realized first");
+        _list.ScrollIntoView(_list.Items[raw]);
+        _list.UpdateLayout();
+        if (_list.ContainerFromIndex(raw) is WC.ListViewItem container && container.ActualWidth > 0)
+        {
+            var left = container.TransformToVisual(sv).TransformPoint(default).X;
+            sv.ChangeView(sv.HorizontalOffset + left + container.ActualWidth / 2 - sv.ViewportWidth / 2, null, null, true);
+            return;
+        }
+        sv.ChangeView(target, null, null, true);
     }
 
     // The nearest item container above a cell's platform view, inside this list.
@@ -373,10 +439,11 @@ internal sealed class WinUICarouselPort : ICarouselPort, IDisposable
 
     public void ScrollTo(int index, bool animate, CarouselOwnCall call)
     {
-        if (_disposed || _sv is not { } sv || Sample() is not { } shown) return;
+        if (_disposed || _sv is not { } sv || Sample() is not { } shown || Measure() is not { } m) return;
         var count = Count;
         if (index < 0 || index >= count) return;
         var target = CarouselPaging.Target(sv.HorizontalOffset, shown.Shown, shown.Offset, index, count, _view.Loop, Pitch(sv));
+        var raw = m.Raw + (int)Math.Round((target - sv.HorizontalOffset - shown.Offset) / Pitch(sv));
         // (i) the neutralization armed, tied to the call; (ii) Reactor's Position := target, one Reactor change, its
         // CurrentItem mapping skipped (app code can run here); (iii) superseded meanwhile: nothing issued; (iv) ChangeView.
         _projection = call;
@@ -391,7 +458,9 @@ internal sealed class WinUICarouselPort : ICarouselPort, IDisposable
             return;
         }
         Log($"scroll to {index} ({(animate ? "animated" : "jump")}) from {shown.Shown}@{shown.Offset:0.#}: offset {sv.HorizontalOffset:0.#} -> {target:0.#}{(call.Replay ? " (the app's, re-issued)" : "")}");
-        sv.ChangeView(target, null, null, !animate);
+        _ownRaw = raw;
+        if (animate) sv.ChangeView(target, null, null, false);
+        else JumpTo(sv, raw, target);
     }
 
     /// <summary>
@@ -404,8 +473,9 @@ internal sealed class WinUICarouselPort : ICarouselPort, IDisposable
     /// </summary>
     internal bool AppScroll(int index, bool animate)
     {
-        if (_disposed || _sv is not { } sv || Sample() is not { } shown || index < 0 || index >= Count) return false;
+        if (_disposed || _sv is not { } sv || Sample() is not { } shown || Measure() is not { } m || index < 0 || index >= Count) return false;
         var target = CarouselPaging.Target(sv.HorizontalOffset, shown.Shown, shown.Offset, index, Count, _view.Loop, Pitch(sv));
+        var raw = m.Raw + (int)Math.Round((target - sv.HorizontalOffset - shown.Offset) / Pitch(sv));
         _projection = null;
         _own.Cancel();
         _appTarget = target;
@@ -420,7 +490,8 @@ internal sealed class WinUICarouselPort : ICarouselPort, IDisposable
             _view.Owners.CloseBracket();
         }
         Log($"the app's scroll to {index} ({(animate ? "animated" : "jump")}) from {shown.Shown}@{shown.Offset:0.#}: offset {sv.HorizontalOffset:0.#} -> {target:0.#}");
-        sv.ChangeView(target, null, null, !animate);
+        if (animate) sv.ChangeView(target, null, null, false);
+        else JumpTo(sv, raw, target);
         return true;
     }
 
@@ -457,7 +528,8 @@ internal sealed class WinUICarouselPort : ICarouselPort, IDisposable
                 if (i == 2 || !_ownJump || _projection is not { Superseded: false } || _own.Target is not { } target || _sv is not { } sv
                     || Math.Abs(sv.HorizontalOffset - target) <= 0.5) break;
                 Log($"the jump stopped at {sv.HorizontalOffset:0.#} short of {target:0.#}: asked again");
-                sv.ChangeView(target, null, null, true);
+                JumpTo(sv, _ownRaw, target);
+                if (Sample() is { } landed) _own.Start(sv.HorizontalOffset + landed.Offset);
             }
             Log($"after the completion: sample {Sample()}, offset {_sv?.HorizontalOffset:0.#}");
         }
@@ -507,7 +579,7 @@ internal sealed class WinUICarouselPort : ICarouselPort, IDisposable
         Isolate(sv);
         Log($"placement starts: declared {Declared()}, loop {_view.Loop}, offset {sv.HorizontalOffset:0.#}, viewport {sv.ViewportWidth:0.#}");
         if (!_view.Loop && Declared() is { } declared && Pitch(sv) is var pitch && pitch > 0)
-            PlacementJump(sv, declared * pitch + JumpError(pitch, 0));
+            PlacementJump(sv, declared * pitch + JumpError(pitch, 0), declared);
         if (!CarouselPlacementSeams.NoLayout) _list.LayoutUpdated += OnPlacementLayout;
         StartWatchdog();
     }
@@ -557,37 +629,39 @@ internal sealed class WinUICarouselPort : ICarouselPort, IDisposable
         var pitch = Pitch(sv);
         if (pitch <= 0 || sv.ViewportWidth <= 0) return;
         var offset = sv.HorizontalOffset;
-        var target = CarouselPaging.PlacementTarget(offset, declared, Count, _view.Loop, pitch);
-        // A jump on its way: the offset hasn't moved since it was issued (its layout pass isn't there yet).
-        var pending = _placementTarget is not null && _offsetAtJump is { } before && Math.Abs(offset - before) < 0.5;
-        var bound = Bound(target / pitch, declared);
-        var step = placement.Step(offset, target, CarouselPaging.AlignTolerance(offset), pending, bound);
-        Log($"layout: offset {offset:0.#}, target {target:0.#}, pending {pending}, bound {bound} -> {step}");
+        // A jump on its way: the offset hasn't moved since it was issued, and its layout pass hasn't come (a jump the panel's
+        // estimated extent stopped short is retried at the next pass).
+        var pending = _offsetAtJump is { } before && Math.Abs(offset - before) < 0.5 && _layoutPasses - _jumpPass < 2;
+        if (_offsetAtJump is { } moved && Math.Abs(offset - moved) >= 0.5) _offsetAtJump = null;
+        var measured = Measure();
+        var bound = measured is { } at && Bound(at.Container, declared);
+        var step = placement.Step(measured?.Index ?? -1, measured?.Distance ?? 0, bound, declared, Count, _view.Loop, pitch, CarouselPaging.AlignTolerance(offset), pending);
+        Log($"layout: offset {offset:0.#}, centred {measured?.Raw} ({measured?.Index}) at {measured?.Distance:0.#}, pending {pending}, bound {bound} -> {step}");
         switch (step)
         {
             case PlacementStep.Reveal:
                 if (!CarouselPlacementSeams.HoldReveal) Reveal();
                 break;
-            case PlacementStep.Jump:
-                PlacementJump(sv, target + JumpError(pitch, placement.Jumps));
+            case PlacementStep.Jump when measured is { } from:
+                var raw = from.Raw + (int)Math.Round((placement.Jump - from.Distance) / pitch);
+                PlacementJump(sv, offset + placement.Jump + JumpError(pitch, placement.Jumps), raw);
                 break;
         }
     }
 
-    private void PlacementJump(WC.ScrollViewer sv, double target)
+    private void PlacementJump(WC.ScrollViewer sv, double target, int raw = -1)
     {
         target = Math.Max(0, target);
-        _placementTarget = target;
         _offsetAtJump = sv.HorizontalOffset;
+        _jumpPass = _layoutPasses;
         Log($"placement jump to {target:0.#}");
-        sv.ChangeView(target, null, null, true);
+        JumpTo(sv, raw, target);
     }
 
-    // The container of the virtual item at the target holds a cell bound to the declared item (its content is current).
-    private bool Bound(double virtualIndex, int declared)
+    // The container holds a cell bound to the declared item (its content is current).
+    private bool Bound(WC.ListViewItem container, int declared)
     {
         if (CarouselPlacementSeams.NeverBound || declared >= Count) return false;
-        if (_list.ContainerFromIndex((int)Math.Round(virtualIndex)) is not WC.ListViewItem container) return false;
         var wanted = _view.Host.Items[declared];
         foreach (var cell in _view.Host.Cells)
         {
