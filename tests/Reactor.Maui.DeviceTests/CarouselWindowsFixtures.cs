@@ -813,7 +813,9 @@ public static partial class Fixtures
             list.BringIntoViewRequested += (_, e) => requests.Add($"{e.TargetElement?.GetType().Name} {e.TargetRect.X:0},{e.TargetRect.Width:0}{(e.Handled ? " handled" : "")} animate {e.AnimationDesired}");
             var shown = (WC.ListViewItem)list.ContainerFromIndex(start);
             var focused = shown.Focus(W.FocusState.Keyboard);
-            await c.Drain();
+            // The focus brings its item into view asynchronously: let those requests run before the key, or they land after
+            // the key's move and take it back (run 48812766812: Right reached 300, then item 0's requests returned to 0).
+            await c.Settle(500);
             await WinInput.Key(0x27); // Right
             // The list brings the next item into view about 400 ms after the key (W60.17).
             try

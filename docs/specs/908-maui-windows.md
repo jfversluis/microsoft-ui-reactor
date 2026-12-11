@@ -1694,8 +1694,7 @@ Found in implementation (same status): MAUI's animated `ScrollTo` (jump to the i
 measured distance) lands short or elsewhere when anything moves the list in between, and plain MAUI loses a `CurrentItem`
 written in a `CurrentItemChanged` handler (it rests on the item before; W72); its Windows handler, disconnected while its
 list stays in the tree, throws from its scroll handler (`ItemsViewHandler.HandleScroll`: "PlatformView cannot be null",
-run `48788311009`); a keyboard-focused item's own bring-into-view requests in Reactor's list carry the previously focused
-item's bounds (run `48805320931`; the root cause is open, below).
+run `48788311009`).
 
 #### 5.7.1 As built (4g-3)
 
@@ -1715,7 +1714,7 @@ set, which the carousel fixtures print).
 | AB8 | WCP13.6, WCP2 accepted (g) | An app's command to the declared item is one input and lands there, but isn't reported: the controller reports a rest only where it differs from the declaration (spec 904's rule). | No double report and nothing lost: the carousel is where both asked (`WCP13_AnAppRequestEqualToTheTarget…`; the MAUI-quiet fixture's "the item MAUI's handler then picks"). |
 | AB9 | WCP6.4–6.5 tests | The forced cases: "never bound" (the bound check off), "jumps exhausted" (each jump a page off, alternately), "layout stops" (the port's layout handler never attached); retirement by unmount and by the port's own retirement (the path a handler replacement takes). | Detaching MAUI's handler with its list in the tree throws inside MAUI (above). |
 | AB10 | Seam | No `QuietFrames`: revision 7's WCP7c replaced revision 5's quiet frames; the seam's list kept the old name. | — |
-| AB11 | WCP1 keyboard | A container focused from the keyboard and out of view is brought into view by the port. | Right moved the focus to item 1 while the list's three requests carried item 0's bounds and scrolled nothing; plain MAUI scrolls; the focused container's own request does (run `48805320931`). Open: why Reactor's list issues them so. |
+| AB11 | WCP1 keyboard (test) | The keyboard fixture lets the focus's own bring-into-view requests run before pressing Right. | A programmatic `Focus` brings its item into view asynchronously; pressed at once, Right reached item 1 and those late requests took the list back to item 0 (run `48812766812`'s trace: 300 at 155 ms, 0 at 167 ms). A user's focus and key are never that close. |
 | AB12 | Device tests | `PositionChanged` and `CurrentItemChanged` app handlers are subscribed on the view after mount (the same event order as `.Set`); `HandlerChanging` and the items-source subscriber through `.Set` at mount, as specified; the nested-write MAUI-quiet cases scroll by a programmatic foreign scroll (W70.4's shape); the touch drag is the no-jump-under-a-finger oracle. | Deterministic drivers. |
 | AB13 | W67 | Its teardown crash (`0xC000027B`) was the fixture's own `LayoutUpdated` handler outliving the case and throwing; guarded, it reran with no crash (run `48778870113`). Not the carousel's. | — |
 

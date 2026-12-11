@@ -527,7 +527,11 @@ public class CarouselControllerWindowsTests
     {
         // A layout change rebuilds MAUI's item source: at the completion no cell is laid out yet. The first verified rest
         // projects the declaration (a Decide on nothing would leave the list at item 0, with no poll to look again).
-        var h = Published();
+        var h = Windows();
+        h.SetItems(["x", .. Five]);
+        h.Host.Scheduler.Drain();
+        h.Settle();
+        Assert.False(h.View.Controller.Polling); // nothing watching: only the completion can look again
         h.Port.Laid = false;
         h.Port.CompleteBarrier();
         Assert.Empty(h.Port.Scrolls);
