@@ -124,15 +124,29 @@ public static partial class CarouselPlatform
         var s = Scroller(carousel);
         var list = WinUITree.Walk((WDependencyObject)carousel.Handler!.PlatformView!).OfType<Microsoft.UI.Xaml.Controls.ListViewBase>().FirstOrDefault();
         if (list?.ItemsPanelRoot is not { } panel) return "no panel";
+        var center = s.ViewportWidth / 2;
         return string.Join("; ", panel.Children.OfType<Microsoft.UI.Xaml.Controls.ListViewItem>()
             .Select(item => (Item: item, Left: item.TransformToVisual(s).TransformPoint(default).X))
-            .Where(x => x.Left + x.Item.ActualWidth > 0 && x.Left < s.ViewportWidth)
             .Select(x =>
             {
-                var text = string.Join("/", WinUITree.Walk(x.Item).OfType<WTextBlock>().Select(t => t.Text));
-                var data = x.Item.DataContext?.ToString() ?? "null";
-                return $"#{list.IndexFromContainer(x.Item)} at {x.Left:0.#} data {data} text {text}";
-            }));
+                var texts = string.Join("/", WinUITree.Walk(x.Item).OfType<WTextBlock>().Where(t => t.ActualWidth > 0)
+                    .Select(t => $"{t.Text}@{t.TransformToVisual(s).TransformPoint(default).X + t.ActualWidth / 2 - center:0.#}"));
+                return $"#{list.IndexFromContainer(x.Item)} at {x.Left:0.#} w {x.Item.ActualWidth:0.#} {x.Item.Visibility} op {x.Item.Opacity} texts {texts}";
+            })) + " | near the centre: " + string.Join("; ", WinUITree.Walk(s).OfType<WTextBlock>().Where(t => t.ActualWidth > 0)
+                .Select(t => (Text: t, Mid: t.TransformToVisual(s).TransformPoint(default).X + t.ActualWidth / 2 - center))
+                .Where(x => Math.Abs(x.Mid) < 60)
+                .Select(x =>
+                {
+                    WDependencyObject? p = x.Text;
+                    var chain = new List<string>();
+                    while (p is not null && p != s && chain.Count < 12)
+                    {
+                        p = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(p);
+                        if (p is Microsoft.UI.Xaml.Controls.ListViewItem lvi) { chain.Add($"LVI#{list.IndexFromContainer(lvi)}"); break; }
+                        if (p is Microsoft.UI.Xaml.UIElement u && (u.Visibility != Microsoft.UI.Xaml.Visibility.Visible || u.Opacity < 1)) chain.Add($"{p.GetType().Name}({u.Visibility},{u.Opacity})");
+                    }
+                    return $"{x.Text.Text}@{x.Mid:0.#} [{string.Join(">", chain)}]";
+                }));
     }
 
     public static string Describe(IView carousel)
