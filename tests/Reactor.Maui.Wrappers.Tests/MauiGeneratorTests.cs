@@ -165,13 +165,15 @@ public class MauiGeneratorTests
         var (_, source, problems) = Generate("[GenerateReactorWrapper(typeof(Lib.Gauge))][WrapControlled(\"Value\", Event = \"ValueChosen\", Value = \"NewValue\")] public partial record GaugeElement;");
         NoProblems(problems);
         Assert.Contains(".ControlledArmed<int?>(", source);
-        Assert.Contains("__c.ValueChosen += (_, __a) => __report(__a.NewValue)", source);
+        // WG8: held for the control's lifetime (a weak event would drop the lambda).
+        Assert.Contains("__c.ValueChosen += global::Microsoft.UI.Reactor.Maui.Handlers.HeldHandlers.Hold(__c, new global::System.EventHandler<", source);
+        Assert.Contains("ValueArgs>((_, __a) => __report(__a.NewValue)))", source);
         Assert.Contains("public global::System.Action<int?>? OnValueChanged { get; init; }", source);
         // The controlled value's event reports through On{P}Changed, not a second callback.
         Assert.DoesNotContain("OnValueChosen", source);
 
         var readBack = Generate("[GenerateReactorWrapper(typeof(Lib.Gauge))][WrapControlled(\"Value\", Event = \"Pinged\")] public partial record GaugeElement;").Source;
-        Assert.Contains("__c.Pinged += (_, _) => __report(__c.Value)", readBack);
+        Assert.Contains("__c.Pinged += global::Microsoft.UI.Reactor.Maui.Handlers.HeldHandlers.Hold(__c, new global::System.EventHandler((_, _) => __report(__c.Value)))", readBack);
     }
 
     [Fact]
@@ -189,7 +191,7 @@ public class MauiGeneratorTests
         var source = Generate("[GenerateReactorWrapper(typeof(Lib.Gauge))] public partial record GaugeElement;").Source;
         Assert.Contains(".ControlledArmed<int>(", source);
         Assert.Contains("static e => e.Count.GetValueOrDefault(),", source);
-        Assert.Contains("__c.CountChanged += (_, _) => __report(__c.Count)", source);
+        Assert.Contains("__c.CountChanged += global::Microsoft.UI.Reactor.Maui.Handlers.HeldHandlers.Hold(__c, new global::System.EventHandler<int>((_, _) => __report(__c.Count)))", source);
     }
 
     // WG5/WG10: a two-way default without [WrapControlled] is reported (info), never inferred.

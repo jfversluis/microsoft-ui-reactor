@@ -20,16 +20,16 @@ partial record CanvasElement : global::Microsoft.UI.Reactor.Maui.ViewElement
     public static readonly global::Microsoft.UI.Reactor.Maui.Handlers.ControlDescriptor<CanvasElement, global::SkiaSharp.Views.Maui.Controls.SKCanvasView> Descriptor = new global::Microsoft.UI.Reactor.Maui.Handlers.ControlDescriptor<CanvasElement, global::SkiaSharp.Views.Maui.Controls.SKCanvasView>(static _ => new global::SkiaSharp.Views.Maui.Controls.SKCanvasView())
         .Property(global::SkiaSharp.Views.Maui.Controls.SKCanvasView.IgnorePixelScalingProperty, static e => e.IgnorePixelScaling)
         .Property(global::SkiaSharp.Views.Maui.Controls.SKCanvasView.EnableTouchEventsProperty, static e => e.EnableTouchEvents)
-        .Event(static (context, c) => c.PaintSurface += (_, __a) =>
+        .Event(static (context, c) => c.PaintSurface += global::Microsoft.UI.Reactor.Maui.Handlers.HeldHandlers.Hold(c, new global::System.EventHandler<global::SkiaSharp.Views.Maui.SKPaintSurfaceEventArgs>((_, __a) =>
         {
             if (context.Live?.OnPaintSurface is null) return;
             context.Report(e => e.OnPaintSurface?.Invoke(__a));
-        })
-        .Event(static (context, c) => c.Touch += (_, __a) =>
+        })))
+        .Event(static (context, c) => c.Touch += global::Microsoft.UI.Reactor.Maui.Handlers.HeldHandlers.Hold(c, new global::System.EventHandler<global::SkiaSharp.Views.Maui.SKTouchEventArgs>((_, __a) =>
         {
             if (context.Live?.OnTouch is null) return;
             context.Report(e => e.OnTouch?.Invoke(__a));
-        })
+        })))
         ;
 
     static CanvasElement() => global::Microsoft.UI.Reactor.Hosting.ElementHandlerRegistry.RegisterShared(Descriptor);

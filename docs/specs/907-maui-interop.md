@@ -2215,6 +2215,28 @@ No premise failed.
     `Initial`, `Controlled` and `Event` moved there unchanged in behavior, beside `ControlledArmed`, `AfterParent` and the
     non-visual `ObjectDescriptor`.
 
+16. **WG7a covers the slot's whole subtree, not only its child.** Every host anywhere under a Controls-view slot mounts
+    as Controls (`ReactorRoot.ControlsSlotAbove`); the envelope chooses again below any other slot. `SfShimmer`'s
+    `ShimmerDrawable.DrawCustomViewChildren` walks its `CustomView`'s children and casts each to `View`: a direct `Label`
+    inside the Controls stack crashed Android at the first draw (`InvalidCastException`, iteration `runs/iter1-android`).
+    A static count of live slotted hosts gates the walk, so a tree without a generated wrapper pays nothing
+    (`WrapperSlotTests.ControlsViewSlot_MountsItsWholeSubtree_AsControls`). **Pending approval.** Alternatives: a
+    per-slot opt-in (`[WrapSlot(Subtree = true)]`), or the child-only rule with a documented "wrap it in a Controls
+    view" note.
+17. **WG7b: a direct view goes into an `IView` slot through its host view** (`Props.AsView`, the `DirectViewHost` Reactor's
+    Controls-only containers already use), not as itself. The toolkit's `Expander` declares `IView` but handles only a
+    `View` (`OnHeaderPropertyChanged`: `newValue is View`), so a direct header was never displayed; the device oracle
+    now checks the header is laid out. The direct view stays direct. **Pending approval.** Alternative: WG7b mounts its
+    child as Controls (WG7a), losing the direct path for `IView` slots that do handle it.
+18. **WG8: generated handlers are held for the control's lifetime** (`HeldHandlers.Hold`, a weak table keyed by the
+    control). `Expander.ExpandedChanged` is raised through a `WeakEventManager`, which holds a handler weakly: the
+    generated lambda was collected and the user's change stopped reaching the element (Windows gate `48736575666`,
+    `Wrappers_Expander [controls]`). `HeldHandlerTests` covers it with a positive control that an unheld lambda is lost.
+19. **`Wrappers_Map` on Windows checks the mount and an insert, then skips** (`windows-skips.tsv`, not-applicable):
+    removing a pin from a connected `Map` crashes a Windows app (§9, X4b, runs `48730194121`, `48732142262`).
+    **Pending approval.** `Map.Pins` keeps `Move` (WG7c); on iPhone and Mac MAUI's `Map` clears a moved pin's `Parent`
+    (§9). Alternative: a per-slot `Move = false` that syncs by `RemoveAt` + `Insert`.
+
 #### 5.5.3 Tests and mutants
 
 ⟨5.5.3⟩
@@ -2319,6 +2341,17 @@ Revision 1's two remaining questions were decided with the approval of revision 
   yet reproduced without Reactor (a plain unpackaged MAUI app calling `Toast.Make(...).Show()` is the filing's first
   step); the toolkit documents only the packaged setup. A null check, or a documented packaged-only requirement, would
   fix it.
+- **dotnet/maui (Maps), found in 4f-3:** `Map.PinsOnCollectionChanged` sets `Parent` on the `NewItems` and then clears it
+  on the `OldItems`, so an `ObservableCollection.Move` on a connected map's `Pins` leaves the moved pin's `Parent` `null`
+  (plain MAUI, `Characterize_Iop_X4b_MapPinMove`, iPhone and Mac); `RemoveAt` + `Insert` keeps it. Clearing first would
+  fix it.
+- **dotnet/maui (Maps, Windows), found in 4f-3:** removing a pin from a connected `Map` crashes the app (0xC000027B,
+  X4b, `maui-windows.yml` runs `48730194121`, `48732142262`). On the runner `MoveToRegion` also shows no visible region
+  (an observation).
+- **Syncfusion.Maui.Toolkit, found in 4f-3:** `SfShimmer` casts its `CustomView`'s children to `View` when it draws
+  (`ShimmerDrawable.DrawCustomViewChildren`), so any `IView` that isn't one crashes the draw (`InvalidCastException`).
+- **CommunityToolkit.Maui, found in 4f-3:** `Expander` declares `Header` and `Content` as `IView` but displays only a
+  `View`; its `ExpandedChanged` is a weak event, so a lambda subscribed to it alone is collected.
 - **dotnet/maui (BlazorWebView):** `Microsoft.AspNetCore.Components.WebView.Maui`'s targets fail with MSB4057 in a project
   without the static web assets SDK ⟨W0⟩; a clear error would help.
 

@@ -50,26 +50,26 @@ partial record MapViewElement : global::Microsoft.UI.Reactor.Maui.ViewElement
         .Property(global::Microsoft.Maui.Controls.Maps.Map.MapStyleProperty, static e => e.MapStyle)
         .Property(global::Microsoft.Maui.Controls.Maps.Map.ItemsSourceProperty, static e => e.ItemsSource)
         .Property(global::Microsoft.Maui.Controls.Maps.Map.RegionProperty, static e => e.Region)
-        .Event(static (context, c) => c.MapClicked += (_, __a) =>
+        .Event(static (context, c) => c.MapClicked += global::Microsoft.UI.Reactor.Maui.Handlers.HeldHandlers.Hold(c, new global::System.EventHandler<global::Microsoft.Maui.Controls.Maps.MapClickedEventArgs>((_, __a) =>
         {
             if (context.Live?.OnMapClicked is null) return;
             context.Report(e => e.OnMapClicked?.Invoke(__a));
-        })
-        .Event(static (context, c) => c.ClusterClicked += (_, __a) =>
+        })))
+        .Event(static (context, c) => c.ClusterClicked += global::Microsoft.UI.Reactor.Maui.Handlers.HeldHandlers.Hold(c, new global::System.EventHandler<global::Microsoft.Maui.Controls.Maps.ClusterClickedEventArgs>((_, __a) =>
         {
             if (context.Live?.OnClusterClicked is null) return;
             context.Report(e => e.OnClusterClicked?.Invoke(__a));
-        })
-        .Event(static (context, c) => c.MapLongClicked += (_, __a) =>
+        })))
+        .Event(static (context, c) => c.MapLongClicked += global::Microsoft.UI.Reactor.Maui.Handlers.HeldHandlers.Hold(c, new global::System.EventHandler<global::Microsoft.Maui.Controls.Maps.MapClickedEventArgs>((_, __a) =>
         {
             if (context.Live?.OnMapLongClicked is null) return;
             context.Report(e => e.OnMapLongClicked?.Invoke(__a));
-        })
-        .Event(static (context, c) => c.UserLocationChanged += (_, __a) =>
+        })))
+        .Event(static (context, c) => c.UserLocationChanged += global::Microsoft.UI.Reactor.Maui.Handlers.HeldHandlers.Hold(c, new global::System.EventHandler<global::Microsoft.Maui.Controls.Maps.UserLocationChangedEventArgs>((_, __a) =>
         {
             if (context.Live?.OnUserLocationChanged is null) return;
             context.Report(e => e.OnUserLocationChanged?.Invoke(__a));
-        })
+        })))
         .WithChildren(new global::Microsoft.UI.Reactor.Hosting.Slots<MapViewElement, global::Microsoft.Maui.Controls.Maps.Map>()
             .Collection<global::Microsoft.Maui.Controls.Maps.Pin>("Pins", static e => e.Pins, static c => c.Pins)
         )

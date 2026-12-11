@@ -102,11 +102,11 @@ partial record TextInputLayoutElement : global::Microsoft.UI.Reactor.Maui.ViewEl
         .Property(global::Syncfusion.Maui.Toolkit.TextInputLayout.SfTextInputLayout.HelperLabelStyleProperty, static e => e.HelperLabelStyle)
         .Property(global::Syncfusion.Maui.Toolkit.TextInputLayout.SfTextInputLayout.ErrorLabelStyleProperty, static e => e.ErrorLabelStyle)
         .Property(global::Syncfusion.Maui.Toolkit.SfView.PaddingProperty, static e => e.Padding)
-        .Event(static (context, c) => c.PasswordVisibilityToggled += (_, __a) =>
+        .Event(static (context, c) => c.PasswordVisibilityToggled += global::Microsoft.UI.Reactor.Maui.Handlers.HeldHandlers.Hold(c, new global::System.EventHandler<global::Syncfusion.Maui.Toolkit.TextInputLayout.PasswordVisibilityToggledEventArgs>((_, __a) =>
         {
             if (context.Live?.OnPasswordVisibilityToggled is null) return;
             context.Report(e => e.OnPasswordVisibilityToggled?.Invoke(__a));
-        })
+        })))
         .WithChildren(new global::Microsoft.UI.Reactor.Hosting.Slots<TextInputLayoutElement, global::Syncfusion.Maui.Toolkit.TextInputLayout.SfTextInputLayout>()
             .ControlsView("LeadingView", static e => e.LeadingView, static (c, v) => c.LeadingView = v!)
             .ControlsView("TrailingView", static e => e.TrailingView, static (c, v) => c.TrailingView = v!)

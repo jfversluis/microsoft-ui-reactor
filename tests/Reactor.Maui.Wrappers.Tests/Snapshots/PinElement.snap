@@ -32,16 +32,16 @@ partial record PinElement : global::Microsoft.UI.Reactor.Maui.ObjectElement
         .Property(global::Microsoft.Maui.Controls.Maps.Pin.ClusteringIdentifierProperty, static e => e.ClusteringIdentifier)
         .Property(global::Microsoft.Maui.Controls.Maps.Pin.TypeProperty, static e => e.Type)
         .Property(global::Microsoft.Maui.Controls.Maps.Pin.ImageSourceProperty, static e => e.ImageSource)
-        .Event(static (context, c) => c.MarkerClicked += (_, __a) =>
+        .Event(static (context, c) => c.MarkerClicked += global::Microsoft.UI.Reactor.Maui.Handlers.HeldHandlers.Hold(c, new global::System.EventHandler<global::Microsoft.Maui.Controls.Maps.PinClickedEventArgs>((_, __a) =>
         {
             if (context.Live?.OnMarkerClicked is null) return;
             context.Report(e => e.OnMarkerClicked?.Invoke(__a));
-        })
-        .Event(static (context, c) => c.InfoWindowClicked += (_, __a) =>
+        })))
+        .Event(static (context, c) => c.InfoWindowClicked += global::Microsoft.UI.Reactor.Maui.Handlers.HeldHandlers.Hold(c, new global::System.EventHandler<global::Microsoft.Maui.Controls.Maps.PinClickedEventArgs>((_, __a) =>
         {
             if (context.Live?.OnInfoWindowClicked is null) return;
             context.Report(e => e.OnInfoWindowClicked?.Invoke(__a));
-        })
+        })))
         ;
 
     static PinElement() => global::Microsoft.UI.Reactor.Hosting.ElementHandlerRegistry.RegisterShared(Descriptor);

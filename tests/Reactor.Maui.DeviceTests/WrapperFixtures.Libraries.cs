@@ -338,14 +338,23 @@ public static partial class Fixtures
         await Loaded<IView>(c, "wg-exp-top");
         var expander = c.TryFind<Expander>();
         await c.WaitFor(() => expander?.Handler is not null, "the expander to connect");
-        // WG7b: an IView slot takes the view on its own backend; on the direct registry the label stays direct.
-        Check(variant == "direct" ? expander!.Header is DirectView : expander!.Header is CLabel,
-            $"the header on the {variant} registry: {expander.Header?.GetType().Name}");
+        // WG7b: an IView slot takes the view on its own backend; on the direct registry the label stays direct, in a host
+        // view (the Expander shows only a View). Displayed: it gets a platform view and a size.
+        IView? header = null;
+        await c.WaitFor(() => (header = c.TryFind<IView>(v => v.AutomationId == "wg-exp-header" && (variant == "direct" ? v is DirectView : v is CLabel)))
+            is { Handler.PlatformView: not null, Frame: { Width: > 0, Height: > 0 } }, "the header to be displayed (a platform view, laid out)");
+        Check(variant == "direct" ? expander!.Header is View and not CLabel : ReferenceEquals(expander!.Header, header),
+            $"the header on the {variant} registry: {header!.GetType().Name} in {expander.Header?.GetType().Name}");
         Check(!expander.IsExpanded, "collapsed, as declared");
         WgExpanderScreen.Set!(true);
         await c.WaitFor(() => expander.IsExpanded, "the app's expansion to reach the control");
         await c.Settle(500);
         Check(WgExpanderScreen.Changes.Count == 0, $"Reactor's write isn't reported: [{string.Join(", ", WgExpanderScreen.Changes)}]");
+        // The Expander raises ExpandedChanged through a WeakEventManager: a handler nothing else holds is gone after a
+        // collection (WG8).
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        GC.Collect();
         expander.IsExpanded = false; // the user's change
         await c.WaitFor(() => WgExpanderScreen.Changes.Count > 0, "the user's change to be reported");
         await c.WaitFor(() => c.TryFind<ILabel>(v => v.AutomationId == "wg-exp-top")?.Text == "expanded False", "the app to accept it");

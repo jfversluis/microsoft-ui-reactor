@@ -31,7 +31,7 @@ partial record ExpanderElement : global::Microsoft.UI.Reactor.Maui.ViewElement
             static e => e.IsExpanded is not null,
             static e => e.IsExpanded.GetValueOrDefault(),
             static (c, v) => c.IsExpanded = v,
-            static (__c, __report) => __c.ExpandedChanged += (_, __a) => __report(__a.IsExpanded),
+            static (__c, __report) => __c.ExpandedChanged += global::Microsoft.UI.Reactor.Maui.Handlers.HeldHandlers.Hold(__c, new global::System.EventHandler<global::CommunityToolkit.Maui.Core.ExpandedChangedEventArgs>((_, __a) => __report(__a.IsExpanded))),
             static e => e.OnIsExpandedChanged,
             static c => c.IsExpanded)
         .WithChildren(new global::Microsoft.UI.Reactor.Hosting.Slots<ExpanderElement, global::CommunityToolkit.Maui.Views.Expander>()

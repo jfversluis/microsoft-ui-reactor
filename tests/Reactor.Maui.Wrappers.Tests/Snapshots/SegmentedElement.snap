@@ -58,7 +58,7 @@ partial record SegmentedElement : global::Microsoft.UI.Reactor.Maui.ViewElement
             static e => e.SelectedIndex is not null,
             static e => e.SelectedIndex,
             static (c, v) => c.SelectedIndex = v,
-            static (__c, __report) => __c.SelectionChanged += (_, __a) => __report(__a.NewIndex),
+            static (__c, __report) => __c.SelectionChanged += global::Microsoft.UI.Reactor.Maui.Handlers.HeldHandlers.Hold(__c, new global::System.EventHandler<global::Syncfusion.Maui.Toolkit.SegmentedControl.SelectionChangedEventArgs>((_, __a) => __report(__a.NewIndex))),
             static e => e.OnSelectedIndexChanged,
             static c => c.SelectedIndex)
         .AfterParent("SelectedIndex", after: "ItemsSource")
@@ -79,11 +79,11 @@ partial record SegmentedElement : global::Microsoft.UI.Reactor.Maui.ViewElement
         .Property(global::Syncfusion.Maui.Toolkit.SegmentedControl.SfSegmentedControl.EnableRippleEffectProperty, static e => e.EnableRippleEffect)
         .Property(global::Syncfusion.Maui.Toolkit.SegmentedControl.SfSegmentedControl.SelectionModeProperty, static e => e.SelectionMode)
         .Property(global::Syncfusion.Maui.Toolkit.SfView.PaddingProperty, static e => e.Padding)
-        .Event(static (context, c) => c.Tapped += (_, __a) =>
+        .Event(static (context, c) => c.Tapped += global::Microsoft.UI.Reactor.Maui.Handlers.HeldHandlers.Hold(c, new global::System.EventHandler<global::Syncfusion.Maui.Toolkit.SegmentedControl.SegmentTappedEventArgs>((_, __a) =>
         {
             if (context.Live?.OnTapped is null) return;
             context.Report(e => e.OnTapped?.Invoke(__a));
-        })
+        })))
         ;
 
     static SegmentedElement() => global::Microsoft.UI.Reactor.Hosting.ElementHandlerRegistry.RegisterShared(Descriptor);

@@ -549,6 +549,7 @@ public sealed partial class ReactorRoot
                 break;
             case NodeKind.Host:
                 node.Handler = _registry.Get(element.GetType());
+                if (node.Handler.Slots is not null) Interlocked.Increment(ref s_slottedHosts);
                 node.NearestScope?.Scope!.Join(node);
                 break;
         }
@@ -598,8 +599,11 @@ public sealed partial class ReactorRoot
                         throw new InvalidOperationException(
                             $"{element.GetType().Name} is a non-visual element ({nameof(Maui.ObjectElement)}): it can only be a child of a collection slot (such as a chart's Series), not "
                             + (slot.Name.Length > 0 ? slot.Name : NearestHost(node) is { } parentHost ? $"a child of {parentHost.Element.GetType().Name}" : "a root") + ".");
+                    // The whole subtree of a Controls-view slot is Controls: a control may walk its slot view's children as
+                    // Views (SfShimmer's CustomView).
+                    var controlsSlot = ControlsSlotAbove(node);
                     bool? backend = node.Handler!.HasBackendChoice
-                        ? node.DirectBackend = slot.Kind != SlotKind.ControlsView && EnvelopeDirect(node, element)
+                        ? node.DirectBackend = controlsSlot is null && EnvelopeDirect(node, element)
                         : null;
                     try
                     {
@@ -613,9 +617,9 @@ public sealed partial class ReactorRoot
                         throw;
                     }
                     Maui.Handlers.ViewApplier.MountSucceeded(node);
-                    if (slot.Kind == SlotKind.ControlsView && node.Native is not View)
+                    if (controlsSlot is not null && node.Native is not View && element is not Maui.ObjectElement)
                         throw new InvalidOperationException(
-                            $"{slot.Name} takes a Controls view, but {element.GetType().Name} has no Controls form (it rendered a {node.Native!.GetType().Name}).");
+                            $"{controlsSlot} takes Controls views, but {element.GetType().Name} has no Controls form (it rendered a {node.Native!.GetType().Name}).");
                     // OW1: an object another live node mounts moves here; it leaves its old parent before this one's sync.
                     if (MountRecords.Claim(node) is { } previous)
                     {
@@ -973,8 +977,7 @@ public sealed partial class ReactorRoot
         var teardown = new TeardownErrors();
         // Spec 907 WG7: while a slotted host's children are reconciled, its new declarations decide their slots.
         var slotted = parent.Kind == NodeKind.Host && parent.Handler!.Slots is not null;
-        var (outerHost, outerElements) = (_slotHost, _slotElements);
-        if (slotted) (_slotHost, _slotElements) = (parent, next);
+        if (slotted) (_slotFrames ??= []).Add((parent, next));
         try
         {
             ChildReconciler<Element, Node, ChildHost>.Reconcile(
@@ -989,7 +992,7 @@ public sealed partial class ReactorRoot
         }
         finally
         {
-            if (slotted) (_slotHost, _slotElements) = (outerHost, outerElements);
+            if (slotted) _slotFrames!.RemoveAt(_slotFrames.Count - 1);
         }
         parent.ChildElements = next;
         if (teardown.Errors is { } errors) Report(errors);
@@ -1167,6 +1170,7 @@ public sealed partial class ReactorRoot
         }
         if (node.Kind == NodeKind.Host)
         {
+            if (node.Handler!.Slots is not null) Interlocked.Decrement(ref s_slottedHosts);
             node.NearestScope?.Scope!.Leave(node);
             ReleaseEnabling(node);
             if (node.DefaultsRegistered)
@@ -2162,9 +2166,12 @@ public sealed partial class ReactorRoot
         return result;
     }
 
-    // The slotted host whose children are being reconciled, and their new declarations (spec 907 WG7).
-    private Node? _slotHost;
-    private Element[]? _slotElements;
+    // The slotted hosts whose children are being reconciled, innermost last, with their new declarations (spec 907 WG7).
+    private List<(Node Host, Element[] Elements)>? _slotFrames;
+
+    // Live hosts whose children strategy declares slots, in every root: while there are none (no generated wrapper is
+    // mounted), no host looks for its slot.
+    private static int s_slottedHosts;
 
     /// <summary>
     /// The slot of its nearest host that <paramref name="node"/> fills (spec 907 WG7): found by the declaration of the
@@ -2175,24 +2182,48 @@ public sealed partial class ReactorRoot
     /// <param name="declared">The node's new declaration during an update, before the node holds it.</param>
     private (SlotKind Kind, string Name) SlotOf(Node node, Element? declared = null)
     {
-        var top = node;
-        var host = node.Parent;
-        while (host is not null && host.Kind != NodeKind.Host)
-        {
-            top = host;
-            host = host.Parent;
-        }
-        if (host?.Handler!.Slots is not { } layout) return (SlotKind.Any, "");
-        var children = ReferenceEquals(host, _slotHost) ? _slotElements! : host.ChildElements;
-        var wanted = ReferenceEquals(top, node) && declared is not null ? declared : top.Element;
+        if (Volatile.Read(ref s_slottedHosts) == 0) return (SlotKind.Any, "");
+        var child = node;
+        for (var host = node.Parent; host is not null; child = host, host = host.Parent)
+            if (host.Kind == NodeKind.Host) return SlotAt(host, child, node, declared);
+        return (SlotKind.Any, "");
+    }
+
+    /// <summary>
+    /// WG7a: the Controls-view slot whose subtree <paramref name="node"/> is in (the nearest host's or any host's above it),
+    /// or <see langword="null"/>. Every host in such a subtree is mounted as a Controls view.
+    /// </summary>
+    private string? ControlsSlotAbove(Node node, Element? declared = null)
+    {
+        if (Volatile.Read(ref s_slottedHosts) == 0) return null;
+        var child = node;
+        for (var host = node.Parent; host is not null; child = host, host = host.Parent)
+            if (host.Kind == NodeKind.Host && host.Handler!.Slots is not null && SlotAt(host, child, node, declared) is (SlotKind.ControlsView, var name))
+                return name;
+        return null;
+    }
+
+    // The slot of host's child on the path to node (child is that child node).
+    private (SlotKind Kind, string Name) SlotAt(Node host, Node child, Node node, Element? declared)
+    {
+        if (host.Handler!.Slots is not { } layout) return (SlotKind.Any, "");
+        var children = host.ChildElements;
+        if (_slotFrames is { } frames)
+            for (var i = frames.Count - 1; i >= 0; i--)
+                if (ReferenceEquals(frames[i].Host, host))
+                {
+                    children = frames[i].Elements;
+                    break;
+                }
+        var wanted = ReferenceEquals(child, node) && declared is not null ? declared : child.Element;
         for (var i = 0; i < children.Length; i++)
             if (ReferenceEquals(children[i], wanted)) return layout.SlotAt(i);
         return (SlotKind.Any, "");
     }
 
-    /// <summary>The backend a host with a backend choice takes: the eligibility envelope's, but always Controls in a WG7a slot.</summary>
+    /// <summary>The backend a host with a backend choice takes: the eligibility envelope's, but always Controls in a WG7a slot's subtree.</summary>
     private bool ChooseDirect(Node node, Element declared) =>
-        SlotOf(node, declared).Kind != SlotKind.ControlsView && EnvelopeDirect(node, declared);
+        ControlsSlotAbove(node, declared) is null && EnvelopeDirect(node, declared);
 
     private bool _replacing;
 

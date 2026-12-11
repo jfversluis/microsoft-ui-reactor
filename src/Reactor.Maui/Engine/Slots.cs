@@ -16,7 +16,11 @@ public enum SlotKind
     /// </summary>
     ControlsView,
 
-    /// <summary>WG7b: one child on whatever backend it chooses; a direct view goes in as itself (an <see cref="IView"/> slot).</summary>
+    /// <summary>
+    /// WG7b: one child on whatever backend it chooses (an <see cref="IView"/>-typed slot). A direct view goes in through
+    /// the host view Reactor's Controls-only containers use, because controls that declare <see cref="IView"/> may still
+    /// handle only a <see cref="Microsoft.Maui.Controls.View"/> (the toolkit's <c>Expander</c>).
+    /// </summary>
     View,
 
     /// <summary>
@@ -62,7 +66,10 @@ public sealed class Slots<TElement, TControl> : ISlottedChildrenStrategy<TElemen
         return this;
     }
 
-    /// <summary>A WG7b slot: one child on whatever backend it chooses (an <see cref="IView"/>-typed property).</summary>
+    /// <summary>
+    /// A WG7b slot: one child on whatever backend it chooses (an <see cref="IView"/>-typed property). A direct view is set
+    /// through its host view (a Controls view presenting it), so a control that handles only Controls views shows it.
+    /// </summary>
     public Slots<TElement, TControl> View(string name, Func<TElement, Element?> get, Action<TControl, IView?> set)
     {
         ArgumentNullException.ThrowIfNull(name);
@@ -71,7 +78,7 @@ public sealed class Slots<TElement, TControl> : ISlottedChildrenStrategy<TElemen
         _slots.Add(new SingleSlot(name, SlotKind.View, get, (control, native) => set(control, native switch
         {
             null => null,
-            IView view => view,
+            IView => Maui.Handlers.Props.AsView(native),
             _ => throw new InvalidOperationException(
                 $"{typeof(TControl).Name}.{name} takes a view, but its child rendered a {native.GetType().Name}."),
         })));

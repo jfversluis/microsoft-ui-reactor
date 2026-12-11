@@ -179,13 +179,37 @@ public class WrapperSlotTests
         var chart = host.View<FakeChart>();
         var body = Assert.IsType<MauiEntry>(chart.Body);
         Assert.Equal("body", body.Text);
-        Assert.IsType<DirectEntry>(chart.Header);
+        // WG7b: the direct entry stays direct, in the host view that presents it (a control may handle only Views).
+        var header = Assert.IsAssignableFrom<View>(chart.Header);
+        Assert.IsType<DirectEntry>(HostedDirect(header));
 
         // The backend is the slot's: an update keeps the Controls entry (no replacement).
         host.Render(new FakeChartElement { Body = Entry("body 2"), Header = Entry("header") });
         Assert.Same(body, chart.Body);
         Assert.Equal("body 2", body.Text);
     }
+
+    // WG7a: the whole subtree is Controls (SfShimmer walks its CustomView's children as Views). Mutant: only the slot's
+    // child forced (the stack's label stays direct).
+    [Fact]
+    public void ControlsViewSlot_MountsItsWholeSubtree_AsControls()
+    {
+        var host = new TestHost(Registry(direct: true)).Render(new FakeChartElement
+        {
+            Body = VStack(Label("a"), new FuncElement(_ => HStack(Entry("b")))),
+            Header = VStack(Label("c")),
+        });
+        var chart = host.View<FakeChart>();
+        var stack = Assert.IsType<VerticalStackLayout>(chart.Body);
+        Assert.IsType<Microsoft.Maui.Controls.Label>(stack[0]);
+        Assert.IsType<MauiEntry>(Assert.IsType<HorizontalStackLayout>(stack[1])[0]);
+        // Outside the Controls slot the registry chooses: the header's stack is direct.
+        Assert.IsAssignableFrom<DirectView>(HostedDirect(chart.Header!));
+    }
+
+    // The direct view a Controls host view presents (Props.AsView: a host grid around a bridge).
+    private static DirectView? HostedDirect(IView host) =>
+        Assert.IsType<Microsoft.UI.Reactor.Maui.Direct.ReactorBridge>(Assert.Single(((IVisualTreeElement)host).GetVisualChildren())).Presented;
 
     [Fact]
     public void ControlsViewSlot_AComponentChild_ResolvesToItsHostElement_MountedAsControls()
@@ -638,5 +662,56 @@ public class SlotOwnershipTests
 
         host.Render(new FakeChartElement());
         Assert.Null(chart.Body);
+    }
+}
+
+// ── WG8: handlers held for the control's lifetime ─────────────────────────────────────────────────────────
+/// <summary>A control whose event goes through MAUI's WeakEventManager, as the toolkit's Expander does.</summary>
+public sealed class WeakEventView : View
+{
+    private readonly WeakEventManager _events = new();
+    public event EventHandler<int> Pinged { add => _events.AddEventHandler(value); remove => _events.RemoveEventHandler(value); }
+    public void Ping(int value) => _events.HandleEvent(this, value, nameof(Pinged));
+}
+
+public sealed record WeakEventElement : ViewElement
+{
+    public Action<int>? OnPinged { get; init; }
+}
+
+public class HeldHandlerTests
+{
+    // Mutant: subscribe the lambda without HeldHandlers.Hold (the weak manager loses it at the next collection).
+    [Fact]
+    public void AHandlerSubscribedToAWeakEvent_SurvivesACollection()
+    {
+        var log = new List<int>();
+        var descriptor = ControlDescriptor.Create<WeakEventElement, WeakEventView>()
+            .Event(static (context, c) => c.Pinged += HeldHandlers.Hold(c, new EventHandler<int>((_, v) => context.Report(e => e.OnPinged?.Invoke(v)))));
+        var host = new TestHost(MauiHandlers.CreateRegistry().Register(descriptor)).Render(new WeakEventElement { OnPinged = log.Add });
+        var view = host.View<WeakEventView>();
+        view.Ping(1);
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        GC.Collect();
+        view.Ping(2);
+        Assert.Equal([1, 2], log);
+    }
+
+    // The positive control: an unheld lambda is collected (so the test above can fail).
+    [Fact]
+    public void AnUnheldLambda_IsLostByTheWeakEvent()
+    {
+        var log = new List<int>();
+        var view = new WeakEventView();
+        Subscribe(view, log);
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        GC.Collect();
+        view.Ping(2);
+        Assert.Empty(log);
+
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        static void Subscribe(WeakEventView view, List<int> log) => view.Pinged += (_, v) => log.Add(v);
     }
 }

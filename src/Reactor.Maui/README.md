@@ -829,11 +829,13 @@ CircularChartElement.SfCircularChart(series: [
   vendor base. A property that is `null` in the element leaves the control's default. CLR-only properties are surfaced
   only with `[WrapOneWay("P")]` (written when it changes) or `[WrapInitial("P")]` (written at mount); `Include`,
   `Exclude` and `AutoDiscover` work as on WinUI. `EventHandler` and `EventHandler<T>` events become `On{Event}` callbacks
-  (`[WrapEvent("E", Arg = "P")]` passes one of the arguments' properties instead).
+  (`[WrapEvent("E", Arg = "P")]` passes one of the arguments' properties instead). Handlers live as long as the
+  control, so events raised through a `WeakEventManager` (the toolkit's `Expander.ExpandedChanged`) keep arriving.
 - **Slots, by declared type.** A `View`-typed property (`SfTextInputLayout.Content`, `SfShimmer.CustomView`) takes one
-  element, always mounted as a Controls view, so an `Entry` there is the `Entry` itself on the direct registry too (the
-  layout follows its text). An `IView`-typed one (the toolkit's `Expander.Header`) takes whatever the child renders. A
-  slot you leave empty keeps the control's own content.
+  element, mounted as Controls views all the way down (controls walk such a view's children as Views), so an `Entry`
+  there is the `Entry` itself on the direct registry too (the layout follows its text). An `IView`-typed one (the
+  toolkit's `Expander.Header`) takes whatever the child renders; a direct view goes in through a Controls host view, as
+  in Reactor's own Controls-only containers. A slot you leave empty keeps the control's own content.
 - **Collections.** `[WrapCollection("Series")]` makes an existing collection of the control (a chart's `Series`, a map's
   `Pins`) a list of child elements. The collection is never replaced: a render inserts, removes and moves items in it
   (keyed children by key, the rest by position). Its items are usually non-visual: `[GenerateReactorObject(typeof(T))]`

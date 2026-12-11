@@ -287,6 +287,7 @@ public sealed partial class WrapperGenerator
         public string? Bindable;             // the BindableProperty field, FQN-qualified
         public string? ItemFqn;              // a collection slot's item type
         public string? EventName;            // a controlled value's event
+        public string? EventDelegateFqn;     // its delegate type
         public string? EventValue;           // the event args' property holding the new value
         public bool EventHasArgs;
         public bool TwoWayDefault;
@@ -297,6 +298,7 @@ public sealed partial class WrapperGenerator
     private sealed class MauiEvent
     {
         public string Name = "";
+        public string DelegateFqn = "";
         public string? ArgsFqn;              // null for a plain EventHandler
         public ImmutableArray<string> Projected = ImmutableArray<string>.Empty;
         public ImmutableArray<string> ProjectedTypes = ImmutableArray<string>.Empty;
@@ -378,6 +380,7 @@ public sealed partial class WrapperGenerator
                 member.Kind = MauiKind.Controlled;
                 member.Bindable = bindable;
                 member.EventName = changed.Name;
+                member.EventDelegateFqn = changed.Type.WithNullableAnnotation(NullableAnnotation.NotAnnotated).ToDisplayString(MauiFqn);
                 member.EventHasArgs = true;
                 return member;
             }
@@ -440,6 +443,7 @@ public sealed partial class WrapperGenerator
         var ev = FindMauiEvent(target, eventName ?? p.Name + "Changed");
         if (ev is null || !IsEventHandler(ev.Type, out var args)) return false;
         member.EventName = ev.Name;
+        member.EventDelegateFqn = ev.Type.WithNullableAnnotation(NullableAnnotation.NotAnnotated).ToDisplayString(MauiFqn);
         member.EventHasArgs = args is not null;
         if (value is null) return true;
         if (args is null) return false;
@@ -460,7 +464,7 @@ public sealed partial class WrapperGenerator
     {
         // WG8: EventHandler and EventHandler<T> only.
         if (!IsEventHandler(e.Type, out var args)) return null;
-        var info = new MauiEvent { Name = e.Name };
+        var info = new MauiEvent { Name = e.Name, DelegateFqn = e.Type.WithNullableAnnotation(NullableAnnotation.NotAnnotated).ToDisplayString(MauiFqn) };
         if (args is not null && !IsUninterestingMauiArgs(args)) info.ArgsFqn = args.ToDisplayString(NullableFqnFormat);
         if (eventArgs.TryGetValue(e.Name, out var projected) && projected is { Length: > 0 } && args is not null)
         {
@@ -503,6 +507,7 @@ public sealed partial class WrapperGenerator
     {
         const string Element = "global::Microsoft.UI.Reactor.Core.Element";
         const string Action = "global::System.Action";
+        const string Held = "global::Microsoft.UI.Reactor.Maui.Handlers.HeldHandlers.Hold";
         var baseRecord = visual ? "global::Microsoft.UI.Reactor.Maui.ViewElement" : "global::Microsoft.UI.Reactor.Maui.ObjectElement";
         var descType = visual
             ? $"global::Microsoft.UI.Reactor.Maui.Handlers.ControlDescriptor<{elementName}, {controlFqn}>"
@@ -589,7 +594,8 @@ public sealed partial class WrapperGenerator
                     var valueType = m.TypeFqn + (m.IsValueType ? "" : "?");
                     var declaredValue = m.IsValueType && !m.IsNullableValue ? $"e.{m.Name}.GetValueOrDefault()" : $"e.{m.Name}";
                     var report = m.EventValue is not null ? $"__a.{m.EventValue}" : $"__c.{m.Name}";
-                    var subscribe = $"static (__c, __report) => __c.{m.EventName} += (_, {(m.EventValue is not null ? "__a" : "_")}) => __report({report})";
+                    // WG8: held for the control's lifetime (a WeakEventManager event, the toolkit's, holds a handler weakly).
+                    var subscribe = $"static (__c, __report) => __c.{m.EventName} += {Held}(__c, new {m.EventDelegateFqn}((_, {(m.EventValue is not null ? "__a" : "_")}) => __report({report})))";
                     sb.AppendLine($"        .ControlledArmed<{valueType}>(");
                     sb.AppendLine($"            static e => e.{m.Name} is not null,");
                     sb.AppendLine($"            static e => {declaredValue},");
@@ -614,11 +620,11 @@ public sealed partial class WrapperGenerator
             else if (e.Projected.IsDefaultOrEmpty) invoke = "__a";
             else invoke = string.Join(", ", e.Projected.Select(p => $"__a.{p}"));
             var argsName = e.ArgsFqn is null ? "_" : "__a";
-            sb.AppendLine($"        .Event(static (context, c) => c.{e.Name} += (_, {argsName}) =>");
+            sb.AppendLine($"        .Event(static (context, c) => c.{e.Name} += {Held}(c, new {e.DelegateFqn}((_, {argsName}) =>");
             sb.AppendLine("        {");
             sb.AppendLine($"            if (context.Live?.On{e.Name} is null) return;");
             sb.AppendLine($"            context.Report(e => e.On{e.Name}?.Invoke({invoke}));");
-            sb.AppendLine("        })");
+            sb.AppendLine("        })))");
         }
         var slots = members.Where(m => m.Kind is MauiKind.ControlsSlot or MauiKind.ViewSlot or MauiKind.Collection).ToList();
         if (slots.Count > 0)
