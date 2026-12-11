@@ -125,9 +125,13 @@ dropping both is **killed** by six `MenuBarTests` and on the device (branch e).
 
 ## Windows gate
 
-**Final code after the PR review: `206726fd`.** Gate runs `48423053333`, `48423073354` and `48423092520`, the pull
-request's `48423063511` and the push run `48423054097`: **369 passed, 58 skipped, 0 failed, five times**, gate mode
-(tables below). The history before it follows.
+**Final code after verification round 1: `0e8cf118`** (docs and #30's CI-only `04da98a1` after it). Gate runs
+`48648323740`, `48648349665` and `48648370572`, and at `75142e5d` (the same code, docs) the push run `48653761585` and
+the pull request's `48653774400`: **369 passed, 58 skipped, 0 failed, five times**, gate mode. In each,
+`Interaction_Pan_Values`' deliberate stall was matched on both registries (`0.034` at move 6, 526–527 ms), no natural
+stall occurred, and `TabOrder_Windows` traversed `s3 → search → s1 → s3`. Before it, after the PR review, `206726fd`:
+gate runs `48423053333`, `48423073354`, `48423092520`, PR `48423063511` and push `48423054097`, 369 / 58 / 0 five
+times. The history follows.
 
 **At `4a8a9e69`** (4g-2's final Windows code: finding 21, after it, compiles away on Windows) the dispatched gate runs `48293495563`, `48293511657` and `48293527014`, and the pull
 request's run `48293481231`, each pass in gate mode: **367 passed, 58 skipped (all inventoried), 0 failed, no crash or
@@ -164,7 +168,7 @@ passed 369 / 58 / 0 and the push run (`48354295512`) 367 / 58 / 0.
 |---|---|---|
 | `a857ceba` (review fixes + #30's `be6df88d`) | gates `48413913152`, `48413934207`, `48413954360` | `48413913152` 369 / 58 / 0; the other two 368 / 58 / 1, `Interaction_Pan_Values [direct]`, each with T5's trace showing an injected-drag stall (the residual's cause); `48413934207`'s build job also failed `PageTests.ABackGesture_IsReportedAndAccepted` once (an unawaited pop) |
 | `7b5b7d05` (a CS0219 fix for the other TFMs) | gates `48415615919`, `48415636501`, `48415659114`; PR `48415598852` | 369 / 58 / 0 three times; `48415636501` 368 / 58 / 1, `Interaction_Pan_Values [direct]`, a 525 ms stall in its trace |
-| **`206726fd`** (final code: the stall oracle, the pop wait) | gates **`48423053333`, `48423073354`, `48423092520`**; PR **`48423063511`**; push **`48423054097`** | **369 / 58 / 0, five times**, gate mode; the build job green in each (headless 2,510 and engine 92 on Windows) |
+| `206726fd` (the first stall oracle, the pop wait) | gates **`48423053333`, `48423073354`, `48423092520`**; PR **`48423063511`**; push **`48423054097`** | **369 / 58 / 0, five times**, gate mode; the build job green in each (headless 2,510 and engine 92 on Windows) |
 
 **A residual, open:** `Interaction_Pan_Values [direct]` reads velocity 0 for one update of its 8 × 75 ms drag in about one
 full gate-mode run in five (`378db072`, `7f5b23bd`, `3791a3a6`), never `[controls]`. Finding 20's three mechanisms are
@@ -188,10 +192,12 @@ on to 300 (the view's edge is 240; before the fix they stopped at 281) with ever
 
 ## Device suites (the four local devices)
 
-**Owed at the final code.** The review fixes change shared code (the pan's `PointerVelocity`, `DragSessions.OnDrop`,
-the focus-endpoint rule on Apple and Android, `TitleBar.Icon`, `WindowSpec`, `OpenWindow`), so the four local suites
-and the shipping gate must run again at `206726fd` or later; the machine's lock went to #30's merge agent for the
-night (the journal's resume steps). The results below are at `7f5b23bd`, before the review.
+**At the final code `0e8cf118`** (after the PR review and verification round 1, which changed shared code: the pan's
+`PointerVelocity`, `DragSessions.OnDrop`, the focus-endpoint rule on Apple and Android, `TitleBar.Icon`, `WindowSpec`,
+`OpenWindow`), under `BENCH_EXCLUSIVE` from the snapshot worktree, 23:32–01:24: **iPhone FBB64EA5 369 / 58 / 0, iPad
+222A93E8 381 / 46 / 0, Android emulator-5560 373 / 54 / 0.** The local Mac Catalyst suite was not run, by the
+orchestrator's decision: it hangs on MAUI's pre-existing `TemplatedCell2` defect, which #33 mitigates; Apple CI's Mac
+job is the Mac evidence (below). The results before the review follow.
 
 Under `BENCH_EXCLUSIVE`, from a snapshot worktree. At `4a8a9e69` (4g-2's product code then; after it only docs, #30's
 `maui.yml`, and finding 21's Android-only change), and Android again at `7f9c14f5` with finding 21's fix:
@@ -255,7 +261,11 @@ styled Mount and Reverse rows included. **Both rows are the baseline's too**, me
 
 ## Shipping gate
 
-**Owed at the final code `206726fd`** (with the device suites; the journal's resume steps). Before the review:
+**At the final code `0e8cf118`**, under `BENCH_EXCLUSIVE`, `REACTOR_SHIP_PUBLISH=1` for the NativeAOT and trimmed legs:
+**all 9 legs exit 0, `failures=0` in each, 0 IL warnings** (pack, headless, C# and XAML on Mac Catalyst, C# on the
+iPhone, Mac and iPhone AOT, Android and Android trimmed). One process note: the gate's wait for a running Mac suite
+matched another agent's queued lock request (its arguments name `run.sh maccatalyst`) and stalled after the headless
+leg; the remaining legs ran in the same hold. Before the review:
 
 At `7f9c14f5` (the snapshot, packed fresh: `0.0.0-ship.20261209182318`), under `BENCH_EXCLUSIVE`, with
 `REACTOR_SHIP_PUBLISH=1` for the NativeAOT and trimmed legs: **all 9 legs exit 0 with `failures=0` and 0 IL warnings**:
@@ -286,7 +296,9 @@ At `7f9c14f5` (the snapshot, packed fresh: `0.0.0-ship.20261209182318`), under `
 | `7f5b23bd` (merged head) | `48364146912` | ✅ | **357 / 70 / 0**, interop 5 / 5 | **347 / 80 / 0** |
 | `3791a3a6` (before the review) | `48382993236` | ✅ | cancelled by a docs push | ✅ |
 | `b761a3ac`, `a857ceba`, `7b5b7d05` | `48403812831`, `48413909099`, `48415598889` | cancelled by the next push each time | | |
-| **`206726fd`** (final code) | `48423063512` was queued for the hosted macOS runners and is superseded by the run at this report's own commit (docs only): its id and result are in PR #32's body | | | |
+| `1b7019c0` (`206726fd`'s code) | `48430983282` | ✅ | 357 / 70 / 0 + interop 5 / 5 on the rerun (the first attempt hit the 4200 s alarm in `Flow_Walk [controls]`, #30's known frame-starved stall) | 347 / 80 / 0 |
+| `75142e5d` (`0e8cf118`'s code) | `48653774391` | ✅ | **357 / 70 / 0**, interop 5 / 5 | 346 / 80 / 1: `CollectionView_RefsInItemComponents_FollowTheirCells [controls]` (the CI simulator recycled no cell, the known row); its rerun 344 / 80 / 3: the same row, `CollectionView_SelectionInItems_Recycling [direct]` (recycling again) and `Dialogs_Prompt_ReportsTheTextTyped` (a 30 s timeout). None runs 4g-2's changed code; all three pass on the local iPhone and iPad at `0e8cf118` |
+| **this report's head** (`0e8cf118`'s code, #30's CI-only `04da98a1`) | in PR #32's body | | | |
 
 `Animation_CellsReuse [direct]` on the CI Mac: 2 failures in 3 full runs on this branch against none in #30's 7 (a
 tween's dimmed 0.3 on a cell rebound to item 98 or 99). 4g-2 changes no code that runs in it (a direct label in a
