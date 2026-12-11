@@ -15,7 +15,8 @@ This ledger covers every device-test fixture that failed in one CI attempt and p
   | Mac Catalyst job stall | Mac Catalyst | 7 CI jobs killed at the suite limit (and 1 diagnostic job) | MAUI's list cells can't be marshaled once their peer is collected; Reactor's content still in such a cell is laid out, and the exception spins in AppKit's commit observer | MAUI defect, mitigated in Reactor (section 4) |
 
 - **No Reactor product bug** was behind the three fixture flakes. The stall's mitigation is the one product change: Apple lists hold their cells' native cells while mounted, and take their content out of the cells at the unmount. On each failing view, the product state was right: the model layer, the virtual view, the refs and the ghost's lifetime. In each case, the instrument or the premise was wrong.
-- **Open:** `ScrollView_ScrollToAnElement_Superseded` (iOS, 2 of 59), `MenuBar_RetainedTokens_Windows [direct]`'s residual failure (1 of 67), `Echo_CoercedWrites_ShowTheCoercedValue_AndReportNothing [controls]` (Windows, 1 in about 80 runs; it needs the full suite, and a failure now prints its trace) and `Dialogs_Prompt_ReportsTheTextTyped` (iOS, 2 timeouts: root-caused to the process's first software keyboard, fix proposed). See "Not resolved".
+- **Open:** `ScrollView_ScrollToAnElement_Superseded` (iOS, 2 of 59), `MenuBar_RetainedTokens_Windows [direct]`'s residual failure (1 of 67), `Echo_CoercedWrites_ShowTheCoercedValue_AndReportNothing [controls]` (Windows, 1 in about 80 runs; it needs the full suite, and a failure now prints its trace). See "Not resolved".
+- **Fixed after the review round:** `Dialogs_Prompt_ReportsTheTextTyped` (iOS, 2 timeouts), root-caused to the process's first software keyboard and fixed in the test app (section 5).
 
 ## Sources and method
 
@@ -225,6 +226,34 @@ The plain-MAUI characterization: locally, 5 of 33 cells' peers were collected wh
 
 The test app still sets nothing on `ObjCRuntime.Runtime.MarshalManagedException` beyond logging, so if this mechanism appears elsewhere, the supervisor reports it in minutes with the exception.
 
+### 5. `Dialogs_Prompt_ReportsTheTextTyped` (iOS, "timed out after 30 s", 2 jobs)
+
+Two iOS CI timeouts at the fixture's 30 s limit: run 48653774391 attempt 2 (job 149600216948, #32) and run 48703674658 attempt 1 (job 149709331970, #31, a docs-only head whose code passed at ce9cc16a). No step reported anything, because each step's wait is bounded at 10 s with its own message, and the 30 s limit fired first.
+
+**The fixture is slow only on the iOS simulator, and only inside the full suite.** Across 308 CI runs it took 7.5 s at the median on iOS, 13.9 s at p90 and up to 29.6 s; on Mac Catalyst 2.6 s, and on Windows 1.0 s. Isolated on the CI simulator (30 runs, step timings), it took at most 6 s.
+
+**Mechanism** (step timings and keyboard notifications, two full iOS suites on `maui/diag-flakes`, runs 48718106801 and 48724825340). The first prompt is the first time the app shows the software keyboard: the alert's text field becomes first responder. That first bring-up costs seconds, partly on the main thread:
+- "keyboard will show" came 2.8–6.8 s after the prompt was requested, and "did show" at about 9.2 s;
+- the alert wasn't ready until 3.0–8.0 s;
+- setting the text field's text took up to 5.7 s;
+- the first prompt took 9.2–10.2 s in all.
+
+The second prompt in the same fixture, with the keyboard warm, was ready in 0.6 s, its text set in 55–66 ms, and it took 1.2 s in all. Under a loaded runner, the first bring-up stretches past the fixture's whole budget. No fixture before it focuses a text input: the entry fixtures set text without focus.
+
+**Fix** (9e934d191, a premise fix in the test app). Before the first fixture, the iOS runner focuses an off-screen text field, waits for the keyboard to show (30 s at most; none shows with a hardware keyboard), writes the field's text, and hides the keyboard. It reports the timings as a TAP comment (`# keyboard warm-up: …`). The fixture, its oracle and its 30 s limit are unchanged.
+
+**Verification.** Full iOS suites on CI, all 351 passed, 70 skipped, 0 failed. "Without" is the mutant: the same diagnostics branch with the warm-up call removed (`maui/diag-flakes`, d6dd69bad).
+
+| | With the warm-up (20 suites: runs 48747158181 and 48747228275, 10 and 9 copies, and PR run 48747140126) | Without it (6 suites, run 48747178611) | Before the fix, CI history (86 suites) |
+|---|---|---|---|
+| The fixture's duration, min / p50 / max | 2.8 / 3.9 / 7.1 s (p90 6.4 s) | 6.6 / 8.6 / 9.7 s | p50 7.5 s, p90 13.9 s, max 29.6 s, 2 timeouts at 30 s |
+| First prompt ready, min / p50 / max | 0.6 / 1.1 / 3.2 s | 2.0 / 3.2 / 4.7 s | — |
+| First prompt answered and gone | 1.1 / 2.0 / 4.7 s | 4.7 / 6.6 / 7.0 s | — |
+| Setting the first prompt's text | 32 / 94–210 / 754 ms | 1.5 / 2.1 / 2.2 s | up to 5.7 s (the diagnosis runs) |
+| The keyboard's "did show" after the request | 1.1 / 2.0 / 4.7 s | 4.7 / 6.0 / 7.1 s | — |
+
+The warm-up itself took 1.3–2.8 s to show the keyboard (p50 2.2 s) and 0.4–2.4 s to write the field's text, once at launch, outside any fixture's limit. The second prompt's timings didn't change. The diagnostics rows come from step timings on `maui/diag-flakes` (`DIAG-DLG`); the PR run has none. Without the warm-up, the first prompt's timing goes back to the pre-fix distribution. Six mutant suites didn't reach the history's tail (13.9–29.6 s).
+
 ## Ranked ledger
 
 | # | Fixture | Platform | Count | Confirmed (rerun/same SHA) | First → last | Passes since (fails) | Failure message (most common) | Status | Root cause |
@@ -246,7 +275,7 @@ The test app still sets nothing on `ObjCRuntime.Runtime.MarshalManagedException`
 | 15 | `ScrollView_ScrollToAnElement_Superseded` | ios | 2 | 2 | 12-09 → 12-09 | after the data cut | the superseded scroll's result: expected <False>, got <True> | open | Not the late delay: be6df88d2 recorded the first scroll still in flight in the failing runs. See "Not resolved". |
 | 16 | `Animation_CellsReuse` | maccatalyst | 2 | 1 | 12-09 → 12-09 | 0 (0) | [ReuseItemTrees] a tween survived a retirement or rebind: item 98 0.3 | **fixed here** (a60761828) | Instrument timing. The list rebinds a cell, prefetched in an idle turn, in the read's own turn. The presentation layer only follows the model after Core Animation commits that turn, so it still shows the previous item's 0.3 while the model is 1. Once in view, the cell presents 1. The fixture now reads after a turn with no rebinds. |
 | 17 | `CarouselView_RefScrollTo` | maccatalyst | 2 | 1 | 11-28 → 12-09 | 12 (0) | the ref command is reported once: expected <3>, got <> | resolved | Fixed in 2744545d6. |
-| 18 | `Dialogs_Prompt_ReportsTheTextTyped` | ios | 2 | 1 | 12-10 → 12-11 | after the data cut | timed out after 30 s | root-caused, fix proposed | The process's first software keyboard: its bring-up (6–9 s, partly on the main thread) lands in the first prompt; under load the fixture's 30 s budget runs out. See "Not resolved". |
+| 18 | `Dialogs_Prompt_ReportsTheTextTyped` | ios | 2 | 1 | 12-10 → 12-11 | after the data cut | timed out after 30 s | **fixed here** (9e934d191) | The process's first software keyboard (6–9 s, partly on the main thread) landed in the fixture's first prompt; the test app now brings it up once at launch. Section 5. |
 | 19 | `Characterize_Win_W9_TabOrder` | windows | 2 | 0 | 12-08 → 12-08 | 23 (0) | programmatic keyboard focus took (positive control for the traversal) | on-demand characterization | Programmatic focus positive control on 12-08 during PR #29's SYSTEM-mode restructure (a452194fd..ccb70123a). This is not part of the default suite. |
 | 20 | `CollectionView_OverlappingSelection_User` | windows | 2 | 0 | 12-07 → 12-07 | 119 (0) | exactly the user's selection, and no report from the repair: expected <b>, got <> | resolved during 4g-1 bring-up | Same as CollectionView_EnterNone. |
 | 21 | `Dialogs_OnAModalOpenedAfterAnEarlierDialog_IsShownOnItPromptly` | ios | 2 | 0 | 11-26 → 11-26 | 82 (0) | timed out after 5000 ms waiting for the native dialog to be shown | resolved (product fix during 4b-3) | Fixed in c1c2c9210, 16ee594aa and d5b53b715: the queue now holds its own alert strongly and settles which alert it is right after presentation. |
@@ -327,26 +356,6 @@ The truncation is MAUI's (`ITextInputExtensions.UpdateText`, from the text box's
 - **A cold process with the suite's first fixtures** (`Counter_` … `Echo_` in 240 fresh app processes, half of them in gate mode): 480 of 480.
 
 So it needs the full suite's conditions: 1,200 focused executions didn't reproduce it. A failure now prints the trace (641004d3c), which will tell the two cases apart on the next occurrence. Hypothesis (not verified): the text box raised no `TextChanged` for Reactor's write, so MAUI never read the text back. Both sides then keep the declared text. Both texts read `'abcdef'`, and the fixture reads `TextBox.Text`, which rules out a write that MAUI skipped (`MauiPasswordTextBox.Password` is still the old text) with a later truncation lost.
-
-### `Dialogs_Prompt_ReportsTheTextTyped` (iOS, "timed out after 30 s", 2 jobs): root-caused, fix not landed yet
-
-Two iOS CI timeouts at the fixture's 30 s limit: run 48653774391 attempt 2 (job 149600216948, #32) and run 48703674658 attempt 1 (job 149709331970, #31, a docs-only head whose code passed at ce9cc16a). No step reported anything, because each step's wait is bounded at 10 s with its own message, and the 30 s limit fired first.
-
-**The fixture is slow only on the iOS simulator, and only inside the full suite.** Across 308 CI runs it took 7.5 s at the median on iOS, 13.9 s at p90 and up to 29.6 s; on Mac Catalyst 2.6 s, and on Windows 1.0 s. Isolated on the CI simulator (30 runs, step timings), it took at most 6 s.
-
-**Mechanism** (step timings and keyboard notifications, two full iOS suites on `maui/diag-flakes`, runs 48718106801 and 48724825340). The first prompt is the first time the app shows the software keyboard: the alert's text field becomes first responder. That first bring-up costs seconds, partly on the main thread:
-- "keyboard will show" came 2.8–6.8 s after the prompt was requested, and "did show" at about 9.2 s;
-- the alert wasn't ready until 3.0–8.0 s;
-- setting the text field's text took up to 5.7 s;
-- the first prompt took 9.2–10.2 s in all.
-
-The second prompt in the same fixture, with the keyboard warm, was ready in 0.6 s, its text set in 55–66 ms, and it took 1.2 s in all. Under a loaded runner, the first bring-up stretches past the fixture's whole budget. No fixture before it focuses a text input: the entry fixtures set text without focus.
-
-**Fix (proposed, to land with its own verification).** The premise "a prompt round-trip fits in 30 s" doesn't hold for the process's first keyboard. Two options:
-- pay the first keyboard bring-up once, outside any timed fixture: the iOS test host focuses a text field at launch, waits for "did show", then resigns;
-- or give this fixture a budget that covers its own bounded steps (two prompts × ready 10 s + gone 10 s + result 5 s + none left 10 s).
-
-The oracle stays unchanged either way: the text typed, and a cancelled prompt's null. The first option keeps the 30 s budget meaningful and takes the warm-up cost out of every fixture, so it is the preferred one. It needs ≥20 full-suite iOS repeats and a mutation check (the answer without the text → red) before it lands.
 
 ### `ScrollView_ScrollToAnElement_Superseded` (iOS, 2 of 59)
 
