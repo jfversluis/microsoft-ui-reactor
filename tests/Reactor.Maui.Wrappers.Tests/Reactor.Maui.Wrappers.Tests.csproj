@@ -49,6 +49,8 @@
     <None Include="WinUICorpus\**" CopyToOutputDirectory="PreserveNewest" />
     <None Include="Snapshots\**" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\Reactor.Maui.DeviceTests\InteropWrappers.cs" Link="Acceptance\InteropWrappers.source" CopyToOutputDirectory="PreserveNewest" />
+    <!-- The README whose generated-wrapper block ReadmeWrapperSnippetTests compiles (a CI build maps source paths to /_/). -->
+    <None Include="..\..\src\Reactor.Maui\README.md" Link="Acceptance\README.md" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <!-- The shipped global usings (the package's buildTransitive props). -->

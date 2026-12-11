@@ -18,7 +18,7 @@ public class ReadmeWrapperSnippetTests
     // method whose parameters are the block's free variables.
     private static string ReadmeBlock()
     {
-        var readme = File.ReadAllText(Path.Combine(GeneratorHarness.ProjectDirectory(), "..", "..", "src", "Reactor.Maui", "README.md"));
+        var readme = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Acceptance", "README.md"));
         var section = readme[readme.IndexOf("### Third-party controls: generated wrappers", StringComparison.Ordinal)..];
         var start = section.IndexOf("```csharp\n", StringComparison.Ordinal) + "```csharp\n".Length;
         return section[start..section.IndexOf("```", start, StringComparison.Ordinal)];
