@@ -255,6 +255,14 @@ public static partial class Fixtures
         WgTrace("wg-map: inserting a pin");
         c.Render(Tree(Pin("Amsterdam", 52.37), Pin("Haarlem", 52.38), Pin("Utrecht", 52.09)));
         await c.Settle(500);
+        Check(pins.Select(p => p.Label).SequenceEqual(["Amsterdam", "Haarlem", "Utrecht"]) && ReferenceEquals(amsterdam, pins[0]) && ReferenceEquals(pins, map.Pins),
+            $"a pin inserted into the map's own collection: [{string.Join(", ", pins.Select(p => p.Label))}]");
+        if (DeviceInfo.Platform == DevicePlatform.WinUI)
+        {
+            // X4b: plain MAUI's Windows map crashes the app (0xC000027B) when a pin leaves a connected map's Pins, so the
+            // move and removal steps can't run there (spec 907 §5.5.4, §9; inventoried).
+            throw new SkipException("MAUI's Windows map crashes the app when a pin is removed (plain MAUI, X4b); mount and insert checked");
+        }
         WgTrace("wg-map: moving a pin");
         c.Render(Tree(Pin("Utrecht", 52.09), Pin("Haarlem", 52.38), Pin("Amsterdam", 52.37)));
         await c.Settle(500);
