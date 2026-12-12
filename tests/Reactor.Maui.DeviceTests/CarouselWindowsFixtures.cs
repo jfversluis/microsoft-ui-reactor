@@ -1329,9 +1329,15 @@ public static partial class Fixtures
         Check(visible.All(k => k == "p4"), $"Loop on: every visible frame shows the declared item ({string.Join(",", visible.Distinct())})");
         Equal("p4", ShownKey(view), "Loop on: the declared item shown");
         Equal(0, state.Reports.Count, "Loop on: nothing reported");
-        await CarouselPlatform.Drag(view, new Drag(-240, 400, 200), _ => { }, null);
+        // The swipe after the new carousel settled. The rebuild window a swipe "at once" probed (WCP-R1, W73) is gone with
+        // the remount; a swipe within ~200 ms of a new native's reveal lost its first 100+ DIPs to DirectManipulation's
+        // late start in 2 of 6 gate runs (verification round 2: 49004873610, 49011858618), the touch's, not the port's.
         await CarouselSettled(c, view);
-        Note($"Loop on, a swipe from the last item at once: reports [{string.Join(",", state.Reports)}], shown {ShownKey(view)}; trace {WinTrace(view, 20)}");
+        await c.Settle(300);
+        var marks = new List<string>();
+        await CarouselPlatform.Drag(view, new Drag(-240, 400, 200), marks.Add, null);
+        await CarouselSettled(c, view);
+        Note($"Loop on, a swipe from the last item: reports [{string.Join(",", state.Reports)}], shown {ShownKey(view)}; drag [{string.Join("; ", marks)}]; trace {WinTrace(view, 20)}");
         Equal("0", string.Join(",", state.Reports), "Loop on: a swipe from the last item shows item 0");
         Equal("p0", ShownKey(view), "Loop on: item 0");
         await CarouselPlatform.Drag(view, new Drag(240, 400, 200), _ => { }, null);
