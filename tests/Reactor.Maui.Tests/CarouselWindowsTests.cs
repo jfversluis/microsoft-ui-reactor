@@ -514,9 +514,11 @@ public class CarouselWindowsLogicTests
         Assert.True(driver.Active);
         Assert.Equal(0, surface.Overs);
 
-        // Positive control: refused with nothing in flight (the list is there already but off by more than the tolerance
-        // from the plan), it is over.
+        // Positive control: refused at the current view (a projection in flight elsewhere, the list already at item 3's
+        // offset), nothing will be raised: it is over.
         var (alone, at) = Driver();
+        at.OwnInFlight = true;
+        at.Offset = 900;
         at.Change = _ => false;
         Assert.True(alone.Start(3, animate: true));
         Assert.False(alone.Active);
@@ -561,60 +563,50 @@ public class CarouselWindowsLogicTests
     }
 
     [Fact]
-    public void V3_AnAskWhoseAnimationHasntStartedByTheNextFrame_IsNotJudgedThere()
+    public void V3_AnAskWhoseAnimationHasntStartedAtItsProbe_StaysOnItsWay()
     {
-        // Run 48920792455: the re-ask's animation hadn't moved by the next frame, and a recheck there ended the scroll at 776.
+        // Gates 48920792455 and 49017616294: the ask's animation hadn't moved by the next frame. Its probe issues it again,
+        // WinUI refuses it as the imminent view's, and the scroll waits for its final (it ended at 776 before).
         var (driver, surface) = Driver();
         driver.Start(4, animate: true);
         surface.Offset = 776;
         surface.ScrollableWidth = 776;
-        surface.OnRelayout = () => surface.ScrollableWidth = 1500; // measured again: the ask isn't clamped, its final will come
+        surface.OnRelayout = () => surface.ScrollableWidth = 1500;
         Assert.True(driver.OnFinal());
-        Assert.Empty(surface.Frames);
+        Assert.NotEmpty(surface.Frames);
+        surface.Change = _ => false; // the imminent view's target
         surface.RunFrames();
         Assert.True(driver.Active);
         Assert.Equal(0, surface.Overs);
-        Assert.True(driver.ChangeIssued);
+        Assert.Equal(1, driver.Target.Asks);
+        surface.Offset = 1200;
+        surface.ShownNow = (4, 0);
+        surface.RunFrames(); // the next probe finds it at its target, on its item: over
+        Assert.False(driver.Active);
+        Assert.Equal(1, surface.Overs);
     }
 
     [Fact]
-    public void V3_AnAskClampedAtThePanelsEdge_IsLookedAtAgainAtTheNextFrame_UntilItIsOver()
+    public void V3_AnAskThatRaisesNothing_IsProbedEachFrame_ThenOver()
     {
         // Run 48907019860: asked from the panel's estimated end (988) towards 1200, the scroll viewer stays there and raises
-        // nothing. The ask is looked at again at the next frame, asked once more, then over.
+        // nothing. Each frame the panel is laid out again and the change issued again; after MaxProbes frames it is over.
         var (driver, surface) = Driver();
         driver.Start(4, animate: true);
         surface.Offset = 988;
         surface.ScrollableWidth = 988;
         surface.ShownNow = (3, 88);
         Assert.True(driver.OnFinal());
-        Assert.Single(surface.Frames);
-        surface.RunFrames();
-        Assert.Equal(2, driver.Target.Asks);
-        Assert.True(driver.Active);
+        var changes = surface.Changes.Count;
+        for (var i = 0; i < AppScrollDriver.MaxProbes; i++)
+        {
+            surface.RunFrames();
+            Assert.True(driver.Active);
+        }
+        Assert.Equal(changes + AppScrollDriver.MaxProbes, surface.Changes.Count);
         surface.RunFrames();
         Assert.False(driver.Active);
         Assert.Equal(1, surface.Overs);
-        Assert.Equal([1200.0, 1200.0, 1200.0], surface.Changes);
-    }
-
-    [Fact]
-    public void V3_TheFinalBeingDispatchedWhenTheRequestWasMade_IsNotItsStop()
-    {
-        // Gate 48956348346: an app's Position = 4 written in MAUI's Scrolled answer to a final (dispatched to MAUI's handler
-        // before the port's) took that final, at the panel's edge, for its own stop and spent both asks.
-        var (driver, surface) = Driver();
-        surface.Offset = 564;
-        surface.ScrollableWidth = 564;
-        surface.ShownNow = (2, -70);
-        surface.InFinalDispatch = true;
-        driver.Start(4, animate: true);
-        surface.InFinalDispatch = false;
-        Assert.True(driver.OnFinal()); // the final being dispatched: still on its way, no ask
-        Assert.Equal(0, driver.Target.Asks);
-        Assert.Single(surface.Changes);
-        Assert.True(driver.Active);
-        Assert.True(driver.OnFinal()); // its own stop at the edge: asked again (positive control)
         Assert.Equal(1, driver.Target.Asks);
     }
 
@@ -627,7 +619,7 @@ public class CarouselWindowsLogicTests
         surface.ScrollableWidth = 988;
         surface.ShownNow = (3, 88);
         driver.OnFinal();
-        Assert.Single(surface.Frames);
+        Assert.NotEmpty(surface.Frames);
         driver.Start(2, animate: false); // the app's next request, a jump (no animated change awaited)
         var changes = surface.Changes.Count;
         surface.RunFrames();

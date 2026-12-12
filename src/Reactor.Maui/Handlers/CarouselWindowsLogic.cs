@@ -519,6 +519,9 @@ internal interface IAppScrollSurface
 /// </summary>
 internal sealed class AppScrollDriver(IAppScrollSurface surface, AppScrollTarget target)
 {
+    /// <summary>How many frames an ask that raised nothing is probed (laid out again and issued again) before it is over.</summary>
+    internal const int MaxProbes = 10;
+
     private int _serial;
     private bool _inAsk;
     private bool _changeIssued;
@@ -568,20 +571,64 @@ internal sealed class AppScrollDriver(IAppScrollSurface surface, AppScrollTarget
             surface.ChangeView(offset, false);
             return true;
         }
-        if (surface.ChangeView(offset, true)) _changeIssued = true;
-        else if (inFlight)
-        {
-            // The imminent view's target already: the change in flight lands there, and its final ends this scroll.
-            surface.Log("the app's ChangeView is the imminent view's: on its way");
-        }
-        else
+        if (!Issue(offset, tolerance))
         {
             target.Clear();
-            surface.Log("the app's ChangeView was refused");
+            surface.Log("the app's ChangeView was refused at the current view");
             surface.Over();
         }
         return true;
     }
+
+    // An animated change towards `offset`: false when WinUI refused it as the current view (nothing will be raised).
+    // Refused off the current view, the target is the imminent view's (WinUI's current-or-imminent rule): a change already
+    // on its way there, whose final will come. Accepted or imminent, the change is probed at the next frame: one the scroll
+    // viewer clamped where it is raises nothing (run 48907019860), and one that hasn't started yet raises nothing so far.
+    private bool Issue(double offset, double tolerance)
+    {
+        var issued = surface.ChangeView(offset, true);
+        if (!issued && Math.Abs(surface.Offset - offset) <= tolerance) return false;
+        if (!issued) surface.Log("the app's ChangeView is the imminent view's: on its way");
+        _changeIssued = true;
+        Probe(_serial, 0);
+        return true;
+    }
+
+    // While nothing moves and no final came, the panel is laid out again and the change issued again (re-planned from the
+    // item shown), a frame at a time; a change in flight is refused as the imminent one, so nothing is lost. After MaxProbes
+    // frames without motion the scroll is over where it stands.
+    private void Probe(int serial, int probes) => surface.NextFrame(() =>
+    {
+        if (serial != _serial || !target.Active || !_changeIssued || surface.Moving) return;
+        if (probes >= MaxProbes)
+        {
+            surface.Log($"the app's scroll raised nothing in {MaxProbes} frames: over at {surface.Offset:0.#}");
+            target.Clear();
+            _changeIssued = false;
+            surface.Over();
+            return;
+        }
+        _inAsk = true;
+        try
+        {
+            surface.Relayout();
+        }
+        finally
+        {
+            _inAsk = false;
+        }
+        var offset = surface.Plan(target.Index, out _) ?? target.Target ?? surface.Offset;
+        target.Retarget(surface.Offset, offset);
+        var tolerance = surface.Tolerance(surface.Offset);
+        if (!surface.ChangeView(offset, true) && Math.Abs(surface.Offset - offset) <= tolerance)
+        {
+            // At its target with nothing in flight: judged as a stop.
+            _changeIssued = false;
+            OnFinal();
+            return;
+        }
+        Probe(serial, probes + 1);
+    });
 
     /// <summary>A non-intermediate change: <see langword="true"/> when the app's scroll was asked again (still on its way).</summary>
     public bool OnFinal()
@@ -591,10 +638,15 @@ internal sealed class AppScrollDriver(IAppScrollSurface surface, AppScrollTarget
             _skipFinal = false;
             if (target.Active) return true;
         }
-        _changeIssued = false;
-        if (!target.Active) return false;
+        if (!target.Active)
+        {
+            _changeIssued = false;
+            return false;
+        }
         // A final raised inside the ask's own layout pass is the stop being asked about (run 48920792455).
         if (_inAsk) return true;
+        _changeIssued = false;
+        _serial++;
         var at = surface.Offset;
         var tolerance = surface.Tolerance(at);
         var onItem = surface.Shown() is { } shown && shown.Index == target.Index && Math.Abs(shown.Distance) <= tolerance;
@@ -622,24 +674,11 @@ internal sealed class AppScrollDriver(IAppScrollSurface surface, AppScrollTarget
                 }
                 surface.Log($"the app's scroll stopped at {at:0.#} ({from}), not on item {target.Index}: asked again towards {offset:0.#}");
                 target.Retarget(at, offset);
-                var serial = ++_serial;
-                var issued = surface.ChangeView(offset, true);
-                var now = surface.Offset;
-                var edge = surface.ScrollableWidth;
-                var clamped = issued && Math.Abs(now - edge) <= tolerance && offset > edge + tolerance
-                    || issued && now <= tolerance && offset < -tolerance;
-                if (issued && !clamped)
-                {
-                    _changeIssued = true;
-                    return true;
-                }
-                // Nothing will be raised: refused (the current view, nothing in flight) or clamped where the list is.
-                surface.Log(issued ? $"the ask is clamped at the panel's edge {edge:0.#}: looked at again next frame" : "the ask changes nothing: looked at again next frame");
-                surface.NextFrame(() =>
-                {
-                    if (serial == _serial && target.Active && !surface.Moving && !_changeIssued) OnFinal();
-                });
-                return true;
+                if (Issue(offset, tolerance)) return true;
+                target.Clear();
+                surface.Log($"the app's scroll is over at {at:0.#} (the ask is the current view)");
+                surface.Over();
+                return false;
             case AppScrollFinal.Done:
                 surface.Log($"the app's scroll is over at {at:0.#}");
                 surface.Over();
