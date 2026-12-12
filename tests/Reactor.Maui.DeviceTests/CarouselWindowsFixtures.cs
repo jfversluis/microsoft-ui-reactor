@@ -1060,28 +1060,32 @@ public static partial class Fixtures
             var (view, state) = await ShowCarouselApp(c, registry, accept: true, loop: true);
             var port = WinPortOf(view);
             var sv = CarouselPlatform.Scroller(view);
+            // At 9.8e7 the offset's step is 8 DIPs and a page is 300 (4 mod 8): project the number of pages whose target
+            // offset is off that step (one page from a start on it, two from a start 4 off it), so the projection rests off.
+            var startOffset = sv.HorizontalOffset;
+            var pages = Math.Abs((startOffset + sv.ViewportWidth) % 8) > 0.5 ? 1 : 2;
+            var projectedTarget = startOffset + pages * sv.ViewportWidth;
             var started = Stopwatch.StartNew();
-            state.SetPosition(1);
+            state.SetPosition(pages);
             await c.Drain();
-            await c.WaitFor(() => port.Sample() is { Shown: 1, Aligned: true, Moving: false } && view.Controller.Motion != CarouselMotion.OwnProjecting, "the projection to 1 landed", 3000);
+            await c.WaitFor(() => port.Sample() is { Aligned: true, Moving: false } s && s.Shown == pages && view.Controller.Motion != CarouselMotion.OwnProjecting, $"the projection to {pages} landed", 3000);
             var landedAfter = started.ElapsedMilliseconds;
-            var offAfterProjection = port.Sample()?.Offset ?? double.NaN;
+            var offAfterProjection = sv.HorizontalOffset - projectedTarget;
             sv.ChangeView(sv.HorizontalOffset + sv.ViewportWidth, null, null, false); // a foreign scroll to the next item
             await c.WaitFor(() => state.Reports.Count > 0, "the foreign scroll's rest to be reported", 3000);
             await CarouselSettled(c, view);
             var mauiAfterScroll = view.Position;
-            state.Ref.Current!.Position = 1;
+            state.Ref.Current!.Position = pages;
             await CarouselSettled(c, view);
             await c.Settle(300);
             await CarouselSettled(c, view);
-            Note($"Loop: projected to 1 (landed after {landedAfter} ms, {offAfterProjection:0.#} off at offset {sv.HorizontalOffset:0.#}), a foreign scroll, then the ref's Position = 1: MAUI's Position after the scroll {mauiAfterScroll}; reports [{string.Join(",", state.Reports)}], shown {ShownKey(view)}; trace {WinTrace(view, 16)}");
+            Note($"Loop: projected {pages} page(s) from {startOffset:0.#} to {projectedTarget:0.#} (landed after {landedAfter} ms at {projectedTarget + offAfterProjection:0.#}, {offAfterProjection:0.#} off), a foreign scroll, then the ref's Position = {pages}: MAUI's Position after the scroll {mauiAfterScroll}; reports [{string.Join(",", state.Reports)}], shown {ShownKey(view)}; trace {WinTrace(view, 16)}");
             Check(landedAfter < 1500, $"Loop: the foreign scroll comes inside the pending signal's bound (positive control: {landedAfter} ms)");
-            // One page is 300 DIPs, not a multiple of the 8-DIP offset step at 9.8e7: the projection rests off its target.
-            Check(Math.Abs(offAfterProjection) > 0.5, $"Loop: the projection rests off its target by the offset's resolution (the case's premise: {offAfterProjection:0.#})");
-            Equal("2", state.Reports.FirstOrDefault(), "Loop: the foreign scroll's rest reported");
-            Equal(2, mauiAfterScroll, "Loop: MAUI's Position followed the foreign scroll (its Scrolled answer no longer neutralized)");
-            Equal("2,1", string.Join(",", state.Reports), "Loop: the ref's Position = 1 afterwards is a command, reported once");
-            Equal("p1", ShownKey(view), "Loop: and lands");
+            Check(Math.Abs(offAfterProjection) > 0.5, $"Loop: the projection rests off its target by the offset's resolution (the case's premise: {offAfterProjection:0.#} from {projectedTarget:0.#})");
+            Equal($"{pages + 1}", state.Reports.FirstOrDefault(), "Loop: the foreign scroll's rest reported");
+            Equal(pages + 1, mauiAfterScroll, "Loop: MAUI's Position followed the foreign scroll (its Scrolled answer no longer neutralized)");
+            Equal($"{pages + 1},{pages}", string.Join(",", state.Reports), $"Loop: the ref's Position = {pages} afterwards is a command, reported once");
+            Equal($"p{pages}", ShownKey(view), "Loop: and lands");
             c.Unmount();
         }
     }
