@@ -437,6 +437,28 @@ Release build of `Reactor.Maui.slnx` **0 warnings, 0 errors** (at `6fc3c6cdd`; o
 not (an app's command marks the controller's call superseded before its request reaches the port, while the animation
 still runs: (a0) failed on the healthy code before, `48951299253`).
 
+**Evidence at the final code `258ca791b`** (the heads after it change only docs):
+- **Windows gate ×3:** `48961401172` **413 / 37 / 0**, `48961409636` **413 / 37 / 0**, `48961393116` 412 / 37 / 1
+  (`Transition_EnterExit [direct]`, the known UI-thread-stall flake). All 46 carousel fixtures pass in each; premise 4's
+  fixture reads 342–343 MAUI-owned mappings skipped, 0 run; `RestDetection`'s leading unsampled frames 0.
+  - Earlier heads of this round: `9823250e4` 413/37/0, 411/37/2 (`Animate_RenderMidTween [direct]`, the pinch),
+    412/37/1 (`ItemsChange_FirstFrame [direct]` "shrink below": the stalled jump's chase stopped once, with no trace of
+    why; the chase now logs why it ends, and `FirstFrame` passed 4 of 4 targeted runs and every gate since);
+    `6fc3c6cdd` 412/37/1 ×3: `MauiQuiet [controls]` (the in-dispatch final, fixed above), `Shell_FlyoutBehaviors_DeclaredOpen
+    [direct]` (4g-2's known flake), `Flow_Walk [controls]` (now **2 in 35** saved full Windows runs; not a carousel path).
+- **Device mutants** (`devmut3.py`, filtered to their fixtures): v1a, v2, v2b, s1, ab33 killed; v1b survives on device
+  (headless-killed), as recorded above.
+- **Apple CI** at `9823250e4` (the last shared-code change; only Windows-only code and tests after), `48950113095`:
+  build ✅; Mac Catalyst **357 / 93 / 0**, interop 5 / 5; iOS **347 / 103 / 0**, on the rerun of the known CI rows
+  (`CollectionView_RefsInItemComponents_FollowTheirCells [controls]`, `Animation_CellsReuse [controls]`).
+- **Perf:** the rerun at `a44fedd73` (`48940021373`) passed the candidate on 24 / 24 metrics but its B-vs-B check failed
+  again (`UpdateAll/direct/render`); the second rerun is the paired run at the final code, `48961435355`. The animation
+  leg's direct cell rebind miss (p95 57 µs) didn't recur in either later run; the interleaved both-arms anim run
+  (`48940633122`) passed it on both arms (candidate p95 10.5 and 9.2 µs, baseline 24.3 and 15.2) and failed premise 8 on
+  both arms on other rows (the unanimated rebind's +5% on the baseline), so those misses are the runner's, not 4g-3's.
+- **Local devices and the ship gate** (the shared controller changed, AB33): queued under `BENCH_EXCLUSIVE` behind
+  another agent's hold (until 17:17): iPhone, iPad, Android, the two Android reruns ×3, then the shipping gate.
+
 **Instrument corrections in this round (not weakened oracles):**
 - `MauiQuiet`'s drag oracle ("no frame jumps the content under the finger") sampled past the lift, where the snap
   point's animation moves the content 64 DIPs in a frame (`48945193548`; also r04c's "kill"). It now samples only while
