@@ -1286,8 +1286,8 @@ public static partial class Fixtures
     }
 
     // A swipe on a looping carousel at its ~9.8e7 DIP offsets. DirectManipulation sometimes engaged late and the content
-    // moved under half a page (88–112 DIPs for 240: gates 49011858618, 49017626253), so it aligned back: a swipe that
-    // didn't happen as one. Measured by the content under the finger, it is made again (twice at most) and noted.
+    // moved under half a page (88–128 DIPs for 240: gates 49011858618, 49017626253, 49033461007), so it aligned back to the
+    // same item: a swipe that didn't happen as one. It is made again (twice at most), noted with its travel.
     private static async Task<List<string>> LoopSwipe(FixtureContext c, ReactorCarouselView view, double dx)
     {
         var marks = new List<string>();
@@ -1305,9 +1305,10 @@ public static partial class Fixtures
             await CarouselSettled(c, view);
             var travelled = Math.Abs(lifted - before);
             marks.Add($"travelled {travelled:0}");
-            // Made again only when it moved nothing: the item shown is the one before, and the content moved under half a page.
-            if (ShownKey(view) != shownBefore || !(travelled < sv.ViewportWidth / 2)) break;
-            marks.Add("under half a page, aligned back: made again");
+            // Made again only when it moved nothing: the item shown is the one before. Not by the offset: at these offsets the
+            // panel re-anchors it by millions of DIPs under unchanged content (49033461007: 98.30e6 to 96.50e6).
+            if (ShownKey(view) != shownBefore) break;
+            marks.Add("aligned back to the same item: made again");
         }
         return marks;
     }
