@@ -102,6 +102,8 @@ public sealed class WrapElementSlotAnalyzer : DiagnosticAnalyzer
                 slots.Add(a);
         }
         if (control is null || slots.Count == 0) return;
+        // Spec 907 WG10: a WinUI-only annotation on a .NET MAUI target is the generator's to report (REACTORGEN032).
+        if (WrapperGenerator.IsMauiTarget(control)) return;
 
         foreach (var a in slots.Where(a => a.ConstructorArguments.Length >= 1 && a.ConstructorArguments[0].Value is string))
         {

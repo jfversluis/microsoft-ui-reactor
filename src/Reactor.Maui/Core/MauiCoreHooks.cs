@@ -29,7 +29,7 @@ public static class MauiCoreHooks
         /// Read its <c>Current</c> in event handlers and effects to call the mounted view
         /// (<c>Focus()</c>, <c>ScrollToAsync(...)</c>, a web view's <c>GoBack()</c>).
         /// </summary>
-        public Microsoft.UI.Reactor.Input.ElementRef<T> UseElementRef<T>() where T : class, IView =>
+        public Microsoft.UI.Reactor.Input.ElementRef<T> UseElementRef<T>() where T : class =>
             context.UseMemo(static () => new Microsoft.UI.Reactor.Input.ElementRef<T>(), Array.Empty<object>());
 
         /// <summary>

@@ -98,6 +98,9 @@ public sealed class BenchmarkPage : ContentPage
                     case "interop":
                         await InteropBench.RunAsync(_host, _status, Emit);
                         break;
+                    case "wrappers":
+                        await WrapperBench.RunAsync(_host, _status, Emit);
+                        break;
                     default:
                         await RunAsync();
                         break;

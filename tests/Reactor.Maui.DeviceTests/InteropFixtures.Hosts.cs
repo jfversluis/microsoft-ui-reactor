@@ -32,6 +32,7 @@ public static partial class Fixtures
         new("Services_TwoWindows", SvTwoWindows, 120),
 #if REACTOR_INTEROP
         .. InteropLibraryHostFixtures(),
+        .. WrapperLibraryFixtures(),
 #endif
     ];
 

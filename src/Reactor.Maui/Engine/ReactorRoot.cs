@@ -227,6 +227,9 @@ public sealed partial class ReactorRoot
     });
 
     // Posted, like child-root errors, so it never runs inside the handler code that reported it.
+    /// <summary>Whether the caller is on this root's render thread.</summary>
+    internal bool CheckAccess() => _scheduler.CheckAccess();
+
     internal void ReportHandlerError(Node node, Exception error) => _scheduler.Post(() => HandleChildError(node, error));
 
     private bool Rethrown(Exception error) => _rethrown is { } rethrown && ReferenceEquals(rethrown, error);
@@ -546,6 +549,7 @@ public sealed partial class ReactorRoot
                 break;
             case NodeKind.Host:
                 node.Handler = _registry.Get(element.GetType());
+                if (node.Handler.Slots is not null) Interlocked.Increment(ref s_slottedHosts);
                 node.NearestScope?.Scope!.Join(node);
                 break;
         }
@@ -588,7 +592,19 @@ public sealed partial class ReactorRoot
                     break;
 
                 case NodeKind.Host:
-                    bool? backend = node.Handler!.HasBackendChoice ? node.DirectBackend = EnvelopeDirect(node, element) : null;
+                    // Spec 907 WG7: the slot of the nearest host this node fills. A non-visual element fills only a
+                    // collection slot; a Controls-view slot mounts a direct-capable child as its Controls form.
+                    var slot = SlotOf(node);
+                    if (element is Maui.ObjectElement && slot.Kind != SlotKind.Collection)
+                        throw new InvalidOperationException(
+                            $"{element.GetType().Name} is a non-visual element ({nameof(Maui.ObjectElement)}): it can only be a child of a collection slot (such as a chart's Series), not "
+                            + (slot.Name.Length > 0 ? slot.Name : NearestHost(node) is { } parentHost ? $"a child of {parentHost.Element.GetType().Name}" : "a root") + ".");
+                    // The whole subtree of a Controls-view slot is Controls: a control may walk its slot view's children as
+                    // Views (SfShimmer's CustomView).
+                    var controlsSlot = ControlsSlotAbove(node);
+                    bool? backend = node.Handler!.HasBackendChoice
+                        ? node.DirectBackend = controlsSlot is null && EnvelopeDirect(node, element)
+                        : null;
                     try
                     {
                         node.Native = node.Handler.Mount(node, _echo, Project(node, element), backend);
@@ -601,6 +617,9 @@ public sealed partial class ReactorRoot
                         throw;
                     }
                     Maui.Handlers.ViewApplier.MountSucceeded(node);
+                    if (controlsSlot is not null && node.Native is not View && element is not Maui.ObjectElement)
+                        throw new InvalidOperationException(
+                            $"{controlsSlot} takes Controls views, but {element.GetType().Name} has no Controls form (it rendered a {node.Native!.GetType().Name}).");
                     // OW1: an object another live node mounts moves here; it leaves its old parent before this one's sync.
                     if (MountRecords.Claim(node) is { } previous)
                     {
@@ -649,9 +668,13 @@ public sealed partial class ReactorRoot
     private Node? Update(Node node, Element next)
     {
         var previous = node.Element;
+        // Verification V3: a child of a slotted host that moved into or out of a Controls-view slot (a keyed element, the
+        // same object or not) changes its subtree's backend: mounted again, before the identity shortcut and any
+        // component's skip below could keep the old one (the child diff's skip asks the same, ChildHost.CanSkipUpdate).
+        if (CrossesControlsSlotEdge(node.Parent, previous, next)) return Replace(node, next);
         if (ReferenceEquals(previous, next) && !node.Dirty) return null;
         // Routing (F4): a declaration whose eligibility envelope no longer fits the mounted backend replaces the host.
-        if (node.Kind == NodeKind.Host && node.Handler!.HasBackendChoice && EnvelopeDirect(node, next) != node.DirectBackend)
+        if (node.Kind == NodeKind.Host && node.Handler!.HasBackendChoice && ChooseDirect(node, next) != node.DirectBackend)
             return Replace(node, next);
         // Spec 907 SV5: another ServiceScope object for a subtree mounts it again under it, so nothing keeps an instance
         // resolved from the old scope (in state or an effect). The same object re-provided changes nothing.
@@ -956,6 +979,9 @@ public sealed partial class ReactorRoot
         // An Element?[] is an Element[] at run time; the diff skips the nulls itself.
         var next = elements as Element[] ?? [.. elements!];
         var teardown = new TeardownErrors();
+        // Spec 907 WG7: while a slotted host's children are reconciled, its new declarations decide their slots.
+        var slotted = parent.Kind == NodeKind.Host && parent.Handler!.Slots is not null;
+        if (slotted) (_slotFrames ??= []).Add((parent, next));
         try
         {
             ChildReconciler<Element, Node, ChildHost>.Reconcile(
@@ -967,6 +993,10 @@ public sealed partial class ReactorRoot
             // here, alongside the error that is propagating.
             if (teardown.Errors is { } failures) ReportSecondary(failures, primary);
             throw;
+        }
+        finally
+        {
+            if (slotted) _slotFrames!.RemoveAt(_slotFrames.Count - 1);
         }
         parent.ChildElements = next;
         if (teardown.Errors is { } errors) Report(errors);
@@ -1012,7 +1042,9 @@ public sealed partial class ReactorRoot
         public bool CanUpdate(Element oldElement, Element newElement) => root.CanUpdateInPlace(oldElement, newElement);
 
         // A child whose element is unchanged is skipped, unless it is dirty itself (ResolveDirtyChildIndices).
-        public bool CanSkipUpdate(Element oldElement, Element newElement) => ReferenceEquals(oldElement, newElement);
+        // Verification V3: not when a slotted host's child moved across a Controls-view slot's edge.
+        public bool CanSkipUpdate(Element oldElement, Element newElement) =>
+            ReferenceEquals(oldElement, newElement) && !root.CrossesControlsSlotEdge(parent, oldElement, newElement);
         public bool ForceFullRenderActive => false;
         public bool ForceRenderThroughWrapper(Element newElement) => false;
         public bool HasActiveContextValues => false;
@@ -1144,6 +1176,7 @@ public sealed partial class ReactorRoot
         }
         if (node.Kind == NodeKind.Host)
         {
+            if (node.Handler!.Slots is not null) Interlocked.Decrement(ref s_slottedHosts);
             node.NearestScope?.Scope!.Leave(node);
             ReleaseEnabling(node);
             if (node.DefaultsRegistered)
@@ -1165,6 +1198,17 @@ public sealed partial class ReactorRoot
             if (!node.MovedAway && node.Applied is Maui.ViewElement { Modifiers: { } m } && (m.OnUnmount is not null || m.Behaviors is not null)
                 && native is View view)
                 (node.Root._unmountHooks ??= []).Add((node, view, m.OnUnmount));
+            // Spec 907 §5.2: a non-visual item's unmount takes it out of its collection. Its host's own unmount (its items'
+            // first) empties each collection slot once, rather than once per item, once the release completes
+            // (ClearCollectionsWhenReleased): a disconnected control has no platform items to remove (MAUI's Windows map
+            // crashes removing a pin from a connected map, §9).
+            if (!node.MovedAway && node.Handler!.Slots is not null)
+            {
+                var root = node.Root;
+                (root._collectionClears ??= []).Add(node);
+                // Its root's pass end runs at this pass's end, whichever root's pass it is.
+                if (!(root.TopRoot._pendingPassEnds ??= []).Contains(root)) root.TopRoot._pendingPassEnds.Add(root);
+            }
             // The handler's unmount (a descriptor's WithUnmount) is the native's, so it doesn't run for a node another one took
             // the native from (PR #28 H3).
             if (!node.MovedAway)
@@ -1444,23 +1488,43 @@ public sealed partial class ReactorRoot
             _bridged = null;
             ReleaseBridged(bridged, releaseBridged, ref errors);
         }
-        if (_removed is not { Count: > 0 } removed || _registry.ReleaseNative is not { } release) return;
-        _removed = null;
-        foreach (var node in removed)
+        if (_removed is { Count: > 0 } removed && _registry.ReleaseNative is { } release)
         {
-            // A host whose mount threw has no native.
-            if (node.Native is not { } native) continue;
-            if (!MountRecords.MayRelease(native, node)) continue;
-            try
+            _removed = null;
+            foreach (var node in removed)
             {
-                release(native);
+                // A host whose mount threw has no native.
+                if (node.Native is not { } native) continue;
+                if (!MountRecords.MayRelease(native, node)) continue;
+                try
+                {
+                    release(native);
+                }
+                catch (Exception ex)
+                {
+                    (errors ??= []).Add(ex);
+                }
             }
-            catch (Exception ex)
+        }
+        if (_collectionClears is { } clears)
+        {
+            _collectionClears = null;
+            foreach (var host in clears)
             {
-                (errors ??= []).Add(ex);
+                try
+                {
+                    ClearCollectionsWhenReleased(host);
+                }
+                catch (Exception ex)
+                {
+                    (errors ??= []).Add(ex);
+                }
             }
         }
     }
+
+    // Unmounted slotted hosts whose collection slots empty once their release completes (spec 907 §5.2).
+    private List<Node>? _collectionClears;
 
     /// <summary>A pass end's failures (hooks, releases), once it finished: to <see cref="UnhandledException"/>, or traced.</summary>
     private void ReportPassEndErrors(List<Exception> errors)
@@ -1672,6 +1736,43 @@ public sealed partial class ReactorRoot
 
     /// <summary>A slotted host's last synchronization: the element it was given with its slot groups (spec 907 OW1).</summary>
     private sealed record SyncedSlots(Element Element, List<IReadOnlyList<object>> Slots);
+
+    /// <summary>
+    /// Empties the collection slots of an unmounted host of the items Reactor put there (spec 907 §5.2), once its release
+    /// completes (review H3): now if its native has no handler, else when MAUI disconnects it, which a loaded view's
+    /// release defers to its <c>Unloaded</c> and a page's to its pop (<see cref="Maui.Handlers.RemovedViews"/>). A native
+    /// another node mounts again by then (a same-native remount, a move) keeps its collections (review H4); single slots
+    /// are left as they are. A native never disconnected (<c>HandlerDisconnectPolicy.Manual</c>, an app that keeps it)
+    /// keeps its items.
+    /// </summary>
+    private static void ClearCollectionsWhenReleased(Node host)
+    {
+        if (host.Native is not { } native || host.Handler!.Slots is not { } layout || !MountRecords.MayRelease(native, host)) return;
+        if (native is Microsoft.Maui.Controls.Element { Handler: not null } connected)
+        {
+            void OnHandlerChanged(object? sender, EventArgs e)
+            {
+                if (connected.Handler is not null) return;
+                PendingCollectionClears.Cancel(native);
+                // Equivalent while a claim cancels the wait (verification V5): kept for a release no claim preceded.
+                if (!MountRecords.MayRelease(native, host)) return;
+                try
+                {
+                    layout.ClearCollections(native);
+                }
+                catch (Exception ex)
+                {
+                    global::System.Diagnostics.Trace.TraceError($"Reactor: emptying a removed control's collections failed: {ex}");
+                }
+            }
+            connected.HandlerChanged += OnHandlerChanged;
+            // Verification V6: a mount that claims the native again ends the wait (MountRecords.Claim), so the
+            // subscription doesn't keep this host and its root alive while the native lives on.
+            PendingCollectionClears.Wait(native, () => connected.HandlerChanged -= OnHandlerChanged);
+            return;
+        }
+        layout.ClearCollections(native);
+    }
 
     /// <summary>
     /// OW1: <paramref name="previous"/>'s native is being mounted by another node. The previous node stops placing it, and
@@ -2139,6 +2240,83 @@ public sealed partial class ReactorRoot
         return result;
     }
 
+    // The slotted hosts whose children are being reconciled, innermost last, with their new declarations (spec 907 WG7).
+    private List<(Node Host, Element[] Elements)>? _slotFrames;
+
+    // Live hosts whose children strategy declares slots, in every root: while there are none (no generated wrapper is
+    // mounted), no host looks for its slot.
+    private static int s_slottedHosts;
+
+    /// <summary>
+    /// The slot of its nearest host that <paramref name="node"/> fills (spec 907 WG7): found by the declaration of the
+    /// host's child on the path to it (the node itself, or the component or group it renders under), among the host's
+    /// declared children. <see cref="SlotKind.Any"/> when the host declares no slots.
+    /// </summary>
+    /// <param name="node">A host node.</param>
+    /// <param name="declared">The node's new declaration during an update, before the node holds it.</param>
+    private (SlotKind Kind, string Name) SlotOf(Node node, Element? declared = null)
+    {
+        if (Volatile.Read(ref s_slottedHosts) == 0) return (SlotKind.Any, "");
+        var child = node;
+        for (var host = node.Parent; host is not null; child = host, host = host.Parent)
+            if (host.Kind == NodeKind.Host) return SlotAt(host, child, node, declared);
+        return (SlotKind.Any, "");
+    }
+
+    /// <summary>
+    /// WG7a: the Controls-view slot whose subtree <paramref name="node"/> is in (the nearest host's or any host's above it),
+    /// or <see langword="null"/>. Every host in such a subtree is mounted as a Controls view.
+    /// </summary>
+    private string? ControlsSlotAbove(Node node, Element? declared = null)
+    {
+        if (Volatile.Read(ref s_slottedHosts) == 0) return null;
+        var child = node;
+        for (var host = node.Parent; host is not null; child = host, host = host.Parent)
+            if (host.Kind == NodeKind.Host && host.Handler!.Slots is not null && SlotAt(host, child, node, declared) is (SlotKind.ControlsView, var name))
+                return name;
+        return null;
+    }
+
+    // The slot of host's child on the path to node (child is that child node).
+    private (SlotKind Kind, string Name) SlotAt(Node host, Node child, Node node, Element? declared)
+    {
+        if (host.Handler!.Slots is not { } layout) return (SlotKind.Any, "");
+        var children = host.ChildElements;
+        if (_slotFrames is { } frames)
+            for (var i = frames.Count - 1; i >= 0; i--)
+                if (ReferenceEquals(frames[i].Host, host))
+                {
+                    children = frames[i].Elements;
+                    break;
+                }
+        var wanted = ReferenceEquals(child, node) && declared is not null ? declared : child.Element;
+        for (var i = 0; i < children.Length; i++)
+            if (ReferenceEquals(children[i], wanted)) return layout.SlotAt(i);
+        return (SlotKind.Any, "");
+    }
+
+    // Whether a child of the slotted host whose children are being reconciled, declared at one slot before and another
+    // now, crossed a Controls-view slot's edge.
+    private bool CrossesControlsSlotEdge(Node? parent, Element previous, Element next)
+    {
+        if (_slotFrames is not { Count: > 0 } frames || parent is null || !ReferenceEquals(parent, frames[^1].Host)) return false;
+        var (host, declared) = frames[^1];
+        if (host.Handler!.Slots is not { } layout) return false;
+        int before = IndexOf(host.ChildElements, previous), after = IndexOf(declared, next);
+        if (before < 0 || after < 0 || before == after) return false;
+        return (layout.SlotAt(before).Kind == SlotKind.ControlsView) != (layout.SlotAt(after).Kind == SlotKind.ControlsView);
+
+        static int IndexOf(IReadOnlyList<Element> elements, Element element)
+        {
+            for (var i = 0; i < elements.Count; i++) if (ReferenceEquals(elements[i], element)) return i;
+            return -1;
+        }
+    }
+
+    /// <summary>The backend a host with a backend choice takes: the eligibility envelope's, but always Controls in a WG7a slot's subtree.</summary>
+    private bool ChooseDirect(Node node, Element declared) =>
+        ControlsSlotAbove(node, declared) is null && EnvelopeDirect(node, declared);
+
     private bool _replacing;
 
     /// <summary>How many hosts were replaced for a backend change; for tests.</summary>
@@ -2549,7 +2727,7 @@ public sealed partial class ReactorRoot
             foreach (var node in members.ToArray())
             {
                 if (node.Unmounted || node.Exiting || node.Native is not { } native) continue;
-                if (node.Handler!.HasBackendChoice && EnvelopeDirect(node, node.Element) != node.DirectBackend)
+                if (node.Handler!.HasBackendChoice && ChooseDirect(node, node.Element) != node.DirectBackend)
                 {
                     ReplaceInPlace(node);
                     continue;
@@ -2669,4 +2847,34 @@ public sealed partial class ReactorRoot
         if (!_scheduler.CheckAccess())
             throw new InvalidOperationException("A ReactorRoot can only be rendered or unmounted on its render thread.");
     }
+}
+
+/// <summary>
+/// Unmounted hosts' collection clears waiting for their native's disconnect (spec 907 §5.5.2 item 20), by native: a
+/// mount that claims the native again cancels the wait (verification V6).
+/// </summary>
+internal static class PendingCollectionClears
+{
+    private static readonly global::System.Runtime.CompilerServices.ConditionalWeakTable<object, Action> s_waiting = new();
+
+    // Waits registered and not yet ended: every mount asks (MountRecords.Claim), and pays nothing while there are none.
+    private static int s_count;
+
+    public static void Wait(object native, Action unsubscribe)
+    {
+        Cancel(native);
+        s_waiting.AddOrUpdate(native, unsubscribe);
+        Interlocked.Increment(ref s_count);
+    }
+
+    public static void Cancel(object native)
+    {
+        if (Volatile.Read(ref s_count) == 0 || !s_waiting.TryGetValue(native, out var unsubscribe)) return;
+        s_waiting.Remove(native);
+        Interlocked.Decrement(ref s_count);
+        unsubscribe();
+    }
+
+    /// <summary>For tests: whether a clear waits for <paramref name="native"/>'s disconnect.</summary>
+    internal static bool IsWaiting(object native) => s_waiting.TryGetValue(native, out _);
 }

@@ -97,6 +97,10 @@
          imperatively as the foreign dialog the dialog queue must wait behind (DIALOG_001, spec 908 WD1-WD3); those five
          stay off here. The hook-order rules (HOOKS_001, HOOKS_003) stay on. -->
     <ProjectReference Include="..\..\src\Reactor.Analyzers\Reactor.Analyzers.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
+    <!-- Spec 907 §5 (4f-3): the wrapper generator runs here as the package's analyzer does for a consumer; it generates the
+         validation set's wrappers (InteropWrappers.cs, interop builds). The authoring attributes come from Abstractions. -->
+    <ProjectReference Include="..\..\src\Reactor.Wrappers.Generator\Reactor.Wrappers.Generator.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
+    <ProjectReference Include="..\..\src\Reactor.Wrappers.Abstractions\Reactor.Wrappers.Abstractions.csproj" />
     <!-- Spec 905 J1 candidate (c'): shadow-named projected layouts, characterization only. -->
     <ProjectReference Include="..\Reactor.Maui.DeviceTests.Shadow\Reactor.Maui.DeviceTests.Shadow.csproj" />
   </ItemGroup>

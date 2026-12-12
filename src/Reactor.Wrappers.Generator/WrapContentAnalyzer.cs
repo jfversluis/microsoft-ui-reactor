@@ -51,6 +51,8 @@ public sealed class WrapContentAnalyzer : DiagnosticAnalyzer
                 content = a;
         }
         if (control is null || content is null) return;
+        // Spec 907 WG10: a WinUI-only annotation on a .NET MAUI target is the generator's to report (REACTORGEN032).
+        if (WrapperGenerator.IsMauiTarget(control)) return;
         if (content.ConstructorArguments.Length < 1 || content.ConstructorArguments[0].Value is not string prop) return;
 
         if (SettablePropertyNames(control).Contains(prop)) return;

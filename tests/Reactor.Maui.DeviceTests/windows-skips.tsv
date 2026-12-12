@@ -87,3 +87,4 @@ Behaviors_Toolkit_StatusBar	not-applicable	StatusBarBehavior is iOS and Android 
 Alerts_Toolkit_Toast	not-applicable	CommunityToolkit defect on unpackaged Windows, pending upstream
 Alerts_Toolkit_Snackbar [controls]	not-applicable	CommunityToolkit defect on unpackaged Windows, pending upstream
 Alerts_Toolkit_Snackbar [direct]	not-applicable	CommunityToolkit defect on unpackaged Windows, pending upstream
+Wrappers_Map	not-applicable	MAUI's Windows map crashes the app when a pin is removed

@@ -59,6 +59,7 @@ public sealed class ShipPage : ContentPage
             try
             {
                 await Checks.RunAsync(this, _host);
+                ShipWrappers.Run("app:");
             }
             catch (Exception error)
             {

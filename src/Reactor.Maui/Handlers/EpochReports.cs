@@ -16,10 +16,10 @@ internal static class EpochReports
         where TElement : Element
     {
         var node = context.Node;
-        if (XamlHostOwner.Of(node) is not { } owner) return;
+        if (MountEpoch.Owning(node) is not { } owner) return;
         context.PostReport(() =>
         {
-            if (XamlHostOwner.Of(node) != owner || node.Element is not TElement element) return;
+            if (!owner.IsCurrent || node.Element is not TElement element) return;
             report(element, value);
         });
     }
