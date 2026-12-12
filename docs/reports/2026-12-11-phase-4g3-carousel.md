@@ -161,19 +161,19 @@ Three more runs at the same code each failed outside the gate's clean bar:
 - `48885633096`: 404 / 37 / 1, `Interaction_Pinch_Dynamic`. The gesture split.
 - The pull request's default-suite run `48885789587`: 403 / 37 / 2.
   - `Entry_InputBeforeRender [controls]`: a keystroke.
-  - `CarouselView_LayoutChange_Windows [controls]`: residual R4, below.
+  - `CarouselView_LayoutChange_Windows [controls]`: residual WCP-R1 (was R4), below.
 
 - **The skip count dropped from 4g-2's 58 to 37:** the 21 `deferred-4g-3` rows now pass. Every remaining skip is
   inventoried, and the gate fails closed otherwise.
 - **The total is 442 against 4g-2's 427**, with 17 new Windows fixtures and the fallback fixture retired.
 - **All 40 carousel fixtures passed in every gate-mode run since `0e91d9c87`, eight of eight.** The pull request's
-  default-suite run had one carousel failure, R4.
+  default-suite run had one carousel failure, WCP-R1 (was R4).
 
 The other failures were all in fixtures that 4g-3 doesn't touch, and they are runner flakes:
 
 | Head | Runs | Result |
 |---|---|---|
-| `36a5c7f87` (docs; the final code) | `48885650473`, `48885633096`, PR `48885789587` | 405/37/0, 404/37/1 (`Interaction_Pinch_Dynamic`), 403/37/2 (`Entry_InputBeforeRender [controls]`, **`CarouselView_LayoutChange_Windows [controls]`**: R4) |
+| `36a5c7f87` (docs; the final code) | `48885650473`, `48885633096`, PR `48885789587` | 405/37/0, 404/37/1 (`Interaction_Pinch_Dynamic`), 403/37/2 (`Entry_InputBeforeRender [controls]`, **`CarouselView_LayoutChange_Windows [controls]`**: WCP-R1) |
 | `3532c2016` (final) | `48876617935`, `48876653621`, `48876636598` | 405/37/0, 405/37/0, 404/37/1 (`Interaction_Recycle`) |
 | `0e91d9c87` (AB17) | `48873580033`, `48873618851`, `48873600343` | 405/37/0, 405/37/0, 402/37/3 (`Transition_EnterExit [direct]`, `Interaction_Pinch_Values [direct]`, `Entry_InputBeforeRender [controls]`) |
 | `f65d81b43` (AB16, AB14's chase, AB18) | `48858760912`, `48858780973`, `48858798828` | 404/37/1 (`Interaction_Pinch_Values [direct]`), 403/37/2 (the same, plus **`CarouselView_Load_Windows [direct]`**: finding 12), 404/37/1 (`Transition_EnterExit [controls]`) |
@@ -288,33 +288,124 @@ Spec 908 §5.7's "Upstream (MAUI) issues found":
   ("PlatformView cannot be null").
 - It ignores a new `Loop` and a new spacing after creation (WCP8's premise).
 
+## PR #35 review round (3 high, 13 medium, 10 low)
+
+The review of `3cc476bcb` (7 Claude dimensions, a gpt-6.1-sol cross-check) is fixed on the branch. Each finding has a fix,
+a test that fails without it, and a mutant, except where the table says otherwise. Device mutants ran on throwaway
+branches, filtered to their target fixtures on `windows-latest`. Headless mutants ran with `mutate-review.py`: 11 of 11
+killed. The original 18 headless mutants were rerun at the new code: 18 of 18 killed.
+
+| Finding | Fix | Test | Mutant → result |
+|---|---|---|---|
+| H1 an app's scroll target sticks | `AppScrollTarget`. A scroll that changes nothing never starts. A change off its path is someone else's and ends it. Reactor's own scroll and the bound end it. An ask is re-planned from the item shown, and one the scroll viewer clamps is looked at again. Until it is over, the scroll is motion in the sample (spec AB20) | device `CarouselView_Keyboard_Windows`: `ScrollTo(shown)` at rest, then Right, then a declared change; the scroll's witness and motion. Headless `H1_*` (6) | headless 3 of 3 killed. Device r01c (a no-op starts) **killed** (`48917611593`), r09b (not motion) **killed** (`48913960616`). r02 (own `ScrollTo` leaves it): **equivalent** (below). r10 (asked again with the old target): **survived** (below) |
+| H2 obsolete barrier completions | `PortBarriers` generations: only the newest completion closes the window, runs the deferred request and releases the hide (AB21) | device `ItemsChange_FirstFrame`: overlapping publications, the older barrier first, a stall between. Headless `H2_*` (2) | headless 2 of 2 killed. Device r03 **killed** (`48911377097`: y2 visible before y1) |
+| H3 a command inside a replay lost | replays looped, bounded by `MaxReplays` = 3; WCP13.4's text corrected (AB22) | headless `WCP13_ACommandMadeInsideTheReplay_…` (3 → 1 → 4: the last native scroll is 4, reported once) and `…RedirectingForever_…` | headless 2 of 2 killed (one replay only; the bound + 1) |
+| M1 projections rest within 0.5 DIP | the offset's resolution (`AlignTolerance`), in the port and `OwnScrollPending`; neutralization bounded by the pending signal (AB23) | device `MauiQuiet` Loop case (project, Right, then the ref's `Position` = the old value); headless `M1_…` | headless killed. Device r04 (the port's line alone): equivalent (below). r04f (both, at `82d414e9c`) **killed** (`48926135313`: the foreign scroll's rest never reported) |
+| M2 deferred requests by index | by item, resolved at the completion (AB24) | device `ItemsChange_FirstFrame`: an item request in the window, then an insert before it | r05 **killed** (`48911402138`: p2 for p3) |
+| M3 no `UseReactor()` is silent | MAUI 11.0.0 resolves a base type's registered handler before a subclass's `[ElementHandler]` (`MauiHandlersFactory.GetHandler`), so the view can't pick its handler. The failure is loud instead: an error on the trace listeners naming `UseReactor()`, plus the event-source warning, once per process; README; AB19 | device `CarouselView_MissingHandler_Windows` (MAUI's handler: no port, one error; Reactor's: a port, none) | r08 **killed** (`48911440828`) |
+| M4 docs | README (the Carousels and Windows sections, `UseReactor`'s reasons, Windows-only behaviours, WCP-R1), CHANGELOG (a 4g-3 entry and the stale lines), spec 902 rows 57 and 141, spec 904's superseded notes | — | — |
+| M5 gate premise 4 | `CarouselView_OwnershipPremise_Windows`, the last Windows carousel fixture: the process's MAUI-owned `CurrentItem` mappings skipped and run, over every carousel (AB27) | the fixture: skipped 316–322, run 0, in every run since | — |
+| M6 `Measure` doesn't use `Nearest` | it does (AB25) | `Nearest_*` (headless); device `ShownGeometry` | the first round's m01 (leftmost) is the same oracle |
+| M7 the obsolete-completion test | publishes twice and asserts it; a stale completion scrolls nothing; the window stays open | `WCP7e_AnObsoleteCompletion_ProjectsNothing_AndLeavesTheNewerWindowOpen` | the epoch guard off: killed (3 tests) |
+| M8 item requests had only a negative test | positive by item; WCP13 equal-to-target by item | `ARefScrollToByItem_IsAnAppCommand_ReportedOnce`, `WCP13_AnAppRequestByItem_…` | item requests unresolved: killed (2) |
+| M9 the guard's test asserted its opposite | renamed; the guard driven both ways | `ACurrentItemChangedSinceMausChange_IsMapped_NotSkipped`, `MausAnswerWhoseValueStillHolds_IsSkipped_PositiveControl` | the value guard off: killed |
+| M10 W70.2/W70.3a's write not proven mid-projection | `Equal(OwnProjecting, motionAtWrite)` | device `MauiQuiet` | — |
+| M11 AB4 unkillable | removed (AB4's row) | the placement, barrier and chase oracles cover jumps past the estimate | — |
+| M12 reload and handler replacement untested | a list loaded again is placed again (WinUI reloads it at offset 0, and its rest there read as input: AB26) | device `CarouselView_Reload_Windows`: the same native out of its panel and back, and a real handler replacement on `[controls]` | r06 **killed** (`48911415032`: p0, reported 0) |
+| M13 R4 → WCP-R1 | a list MAUI rebuilt is placed again, isolated (WCP-R1); a looping placement doesn't run off its range's start | device `LayoutChange` (a swipe at the first touchable frame, then back); W73 stress: **0 of 10 bounced** (`48911293888`; before, 2 of 4 on an immediate swipe) | r07 **killed** (`48911428137`) |
+| L1 the touch hold unbounded | a 10 s deadline, the foreground checked every iteration, the contact lifted on failure | — | — |
+| L2 dead `Shown`/`PlacementTarget` | deleted with their tests | — | — |
+| L3 duplicate `RequestedIndex` | the handler reuses `CarouselViewHandler.RequestedIndex` | M8's tests | — |
+| L4 triple target math, double walk | `PlanTarget`: one walk | — | — |
+| L5 one-shot timers | the barrier's bound and `NextFrame`'s fallback through `Dispatcher.DispatchDelayed` | — | — |
+| L6 the MAUI-bump pin | recorded: W70 rerun by hand at a bump | — | — |
+| L7 `Sample()` cost | measured in `CarouselView_Load_Windows`: median **0.04–0.08 ms**, p95 0.06–0.15 ms (the max, 150–254 ms, is a GC or a frame inside one sample) | — | — |
+| L8 R4 collides | renamed WCP-R1 (spec, report, README) | — | — |
+| L9 the watchdog fixture's registry, the `ClearValue` N/A | recorded (AB29) | — | — |
+| L10 status | spec 908's status line, the W range (W52–W75) and §8's row | — | — |
+
+**The three folded findings:**
+- **WCP-R1:** above.
+- **The two `ShownGeometry` misses (W74):** the oracle read the text block nearest the centre. At a looping list's 8-DIP
+  offsets, a left-aligned label sits 145 DIPs left of its container's centre, so the next item's label was nearer in 10
+  of 50 steps while the screen showed the declared item. The oracle now reads the container nearest the centre (AB28).
+  The port was right in every case.
+- **The lost nested `CurrentItem` (W75):** 0 of 20 on both registries. It stays traced (AB29).
+
+**Mutants that don't fail:**
+- **r02 is equivalent.** Reactor's own scroll can't start while an app's scroll is active. The scroll is motion (H1), so
+  no rest is verified, and Windows never replays. The `Clear()` is kept as defence.
+- **r04 is equivalent alone.** The pending signal's tolerance ends the neutralization by itself.
+- **r10 survived.** Re-planning matters only when the panel moves the content under the offset during the scroll. That
+  is timing-dependent: it happened in `48902395071`, before the fix. The decision it feeds, "the target offset with
+  another item there is asked again", is killed headless (`H1_TheTargetOffsetReachedWithAnotherItemThere_IsAskedAgain`).
+
+**Device mutants, all runs:** r01 and r01b (a no-op starts) survived the earlier Keyboard case, which never asked for the
+shown item animated; r01c, after the case gained the animated ask and its witness, killed it. r09 survived the earlier
+`MauiQuiet` case; r09b killed it. r04b survived because the case's projection landed exactly on a start on the 8-DIP
+step; r04c was killed only by the drag oracle (inconclusive) and r04d only by the case's premise (the healthy run
+failed it too, `48919949961`). The case now picks the pages whose target is off the step, and r04e was killed by the
+positive control that the foreign scroll comes inside the bound (the 0.5 DIP landing keeps the controller projecting).
+With the case waiting for the scroll viewer's landing, r04f is killed by the oracle itself.
+
+**Late fixes (after the review's fixes, from the gate runs):**
+- **An app's re-ask spent both asks at one stop** (`48920792455`, `OwnCallCommands [direct]`: `Position` = 4 inside
+  Reactor's 2 reported 3). A final raised inside the ask's own layout pass now counts as the stop being asked about, and
+  the clamp recheck waits 150 ms for a `ViewChanging` instead of one frame (the re-ask's animation hadn't started by the
+  next frame). Timing-dependent (1 of 8 runs), so no device mutant tells it apart; recorded in AB20.
+- **`RestDetection`'s first frame** (`48926147557`): one null sample where a far animation starts (WinUI re-realizes
+  the panel). The fixture used to dereference it with `!` (the earlier nullable crash). It now allows at most 2 leading
+  null frames, which the controller keeps looking past, and still requires every frame sampled once the port has shown
+  one (AB30). This relaxes the old implicit "never null"; the controller's contract is that null is "nothing laid out".
+- **A list loaded again** is hidden at the reload, samples nothing until its first frame, and is placed again only if
+  its offset moved (AB26).
+
+### The review round's evidence
+
+The earlier sections hold the pre-review evidence (`3532c2016`). This round's, at the final head `a44fedd73`:
+
+- **Windows gate** (`gate=true`): `48931639709` **409 / 37 / 0**, `48931660494` **409 / 37 / 0**, `48931650584` 408 / 37 / 1
+  (`Interaction_Pinch_Values [direct]`, the pinch flake that reproduces at the base). All 42 carousel fixtures pass in
+  each; premise 4's fixture reads 322–326 MAUI-owned mappings skipped and 0 run. The Windows Release build and headless
+  job is green in each. 0 `deferred-4g-3` rows remain in `windows-skips.tsv`.
+  - At `82d414e9c`, one run before the `RestDetection` fix: 409 / 37 / 0 (`48926137511`); the other two failed
+    `RestDetection`'s leading null frame (AB30), `Flow_Walk [controls]` once (one cell kept RTL after the clear; not a
+    carousel path, first seen here) and the known `Transition_EnterExit`.
+  - At `ddc4eba50`, before the M1 case's premise fix: only that premise failed (plus one pinch flake).
+- **Apple CI** (`maui.yml`) at `a44fedd73`, run `48931508303`: build ✅, **Mac Catalyst 357 / 89 / 0**, interop 5 / 5,
+  **iOS 347 / 99 / 0**. At `54720c32b` (`48911306325`): the Mac job ran out of its 4,200 s budget twice (425 ok,
+  0 not ok when stopped; the build took most of the budget), and iOS failed only the known
+  `CollectionView_RefsInItemComponents_FollowTheirCells [controls]` CI row (fixed in #33).
+- **Local devices under `BENCH_EXCLUSIVE`** at `54720c32b` (the shared controller's H3 change; only Windows-only code and
+  tests changed after it):
+  - iPhone: **369 / 77 / 0**;
+  - iPad: **381 / 65 / 0**;
+  - Android `emulator-5560`: 371 / 73 / 2: `Entry_Selection_Characterization_Focused [direct]` (a selection reported
+    as 16,0 then 0,0) and `Interaction_DragDrop_Lease` (no terminal after an ancestor's removal). Neither is a carousel
+    path. Their filtered reruns (×3) are queued under the lock, which another agent holds.
+  - shipping gate: **9 / 9 legs `failures=0`**, 0 IL warnings.
+- **Windows paired benchmark** at `54720c32b` (`48911281499`): **the candidate passes all 24 metrics**, but the run's
+  B-vs-B control failed on `Mount/*/render`, so the run doesn't count. The animation leg missed `cell/direct/rebind`
+  per animated host (p95 57 µs against 50) in both runs, and the look leg missed the known controls/UpdateAll render
+  (+19.4% / +16.4%). The benchmark mounts no carousel and none of its source changed. The rerun at `a44fedd73` is
+  `48940021373`.
+- **Headless (Release, Mac):** `Reactor.Maui.Tests` **2,571 / 2,571** (one earlier run had one flaky failure that passed
+  on rerun); `Reactor.Maui.Engine.Tests` **92 / 92**. Mac Release build of `Reactor.Maui.slnx` at `54720c32b`:
+  **0 warnings, 0 errors**.
+
 ## Open for the orchestrator
 
-- **Residual R4: a swipe forward right after `Loop` is turned on at runtime can bounce once.**
-  - **What happens:** MAUI rebuilds its item source for WCP8's refresh and leaves the list at the start of its loop range.
-    There, the panel's estimated extent can stop a swipe 132 DIPs past the item, so it snaps back. In the PR's run
-    `48885789587`, two swipes both bounced, at 1306 and 1324. In every other run the swipe passed, at 1416–1633, so the
-    rate is 1 failure in about 65 runs of the fixture.
-  - **What was tried:** recentring the list in its loop range at the barrier, the way MAUI's own creation places it (W63).
-    It was tried in `b97ad369b` and reverted.
-    - Realizing the middle item made the panel re-estimate its extent and anchor repeatedly. The controller took the shift
-      for input and reported 3 (runs `48893918436`, `48893932312`).
-    - Its fixture assertion ("the list sits away from its loop range's ends") did discriminate: the run without the
-      recentre failed it, at index 9 of 655,360 (`48893958299`).
-  - **Status:** the fixture is unchanged. A runtime `Loop` toggle is rare, plain MAUI ignores it entirely (WCP8's premise),
-    and the declared item and the reports stay correct. Only the first swipe's travel is short. Phase 9 or MAUI's own fix
-    of the panel's estimate.
-- **m22** survives as explained above. AB4 is kept as a latency measure. Removing it would be the alternative.
-- **Finding 13** (above): one lost nested `CurrentItem` command in gate `48846178239`. It is traced now and hasn't
-  recurred.
-- **`Gate_CarouselView_ShownGeometry`** failed in two full carousel runs: once at `428de5888`
-  (`48821190708`) and once at `c7d712a4a` (`48824913222`).
-  - **What failed:** the case was the loop, item 1, after the panel re-anchored the loop by −2.58 M DIPs. The platform's
-    centred text read p2 while the port read p1.
-  - **What the second run's diagnostic showed:** the containers in view were index 327686 at −8 DIPs, reading "p1", and
-    327687 at 288, reading "p2". So the p2 text nearest the centre came from outside them.
-  - **Since then:** the failure didn't recur in the 12 full carousel runs, 3 filtered runs and 12 gate runs that followed.
-    Those runs carried the extended diagnostic (every text near the centre, its container and its hidden ancestors).
-  - **Hypothesis:** a recycled container's stale text, which the oracle's text walk reads. It is unconfirmed.
-
-  The oracle is unchanged.
+- **WCP-R1's residual:** a looping list whose `Loop` is turned on at runtime sits near the start of MAUI's loop range
+  (index ~10 of 655,360). A swipe back reaches the range's start after a couple of cycles.
+  - **What was tried:** recentring twice. At the barrier, the anchoring read as input. Inside the placement, the panel's
+    estimate put the jump at the range's end with its cells unbound until the watchdog.
+  - **Why plain MAUI isn't affected:** it never loops at runtime (W73: it keeps 5 items).
+  - **The remaining option:** MAUI's own creation path, its private `LoopableCollectionView.CenterMode` plus
+    `ScrollIntoView`, through reflection. That is a MAUI-internals dependency, so it is your call.
+- **r10** survives, as explained above.
+- **The re-ask guard (AB20's late fix)** has no killing device mutant: the double stop it guards against came in 1 of 8
+  runs.
+- **Pending:** the perf rerun `48940021373`, and the Android reruns of the two non-carousel failures (queued under the
+  lock).
+- **Upstream:** MAUI's main branch checks a direct `[ElementHandler]` before a base type's registration. At the MAUI
+  bump, the carousel could stop needing `UseReactor()`.
