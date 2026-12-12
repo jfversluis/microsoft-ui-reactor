@@ -918,14 +918,17 @@ public static partial class Fixtures
             var sv = CarouselPlatform.Scroller(view);
             var list = (WC.ListViewBase)view.Handler!.PlatformView!;
             var offsets = new List<double>();
+            // Under the finger only: from the lift on, the snap point's animation moves the content (run 48945193548: 64 DIPs
+            // in the frame after the lift).
+            var fingerUp = false;
             EventHandler<object> rendering = (_, _) =>
             {
-                if (list.ContainerFromIndex(3) is W.UIElement item) offsets.Add(-item.TransformToVisual(sv).TransformPoint(default).X);
+                if (!fingerUp && list.ContainerFromIndex(3) is W.UIElement item) offsets.Add(-item.TransformToVisual(sv).TransformPoint(default).X);
             };
             W.Media.CompositionTarget.Rendering += rendering;
             try
             {
-                await CarouselPlatform.Drag(view, new Drag(-120, 600, 600), _ => { }, null);
+                await CarouselPlatform.Drag(view, new Drag(-120, 600, 600), mark => fingerUp |= mark.StartsWith("finger up", StringComparison.Ordinal), null);
             }
             finally
             {
@@ -1249,19 +1252,34 @@ public static partial class Fixtures
             var (view, state) = await ShowCarouselApp(c, registry, accept: true);
             var port = WinPortOf(view);
             var sv = CarouselPlatform.Scroller(view);
-            state.SetPosition(3);
-            await c.WaitFor(() => port.ScrollPending, "the projection to 3 to start", 3000);
-            await CarouselPlatform.NextFrame();
-            var offsetAtCommand = sv.HorizontalOffset;
-            var shownAtCommand = ShownKey(view);
-            state.Ref.Current!.ScrollTo(0, position: ScrollToPosition.Center, animate: true);
+            // At the first frame the projection is on its way, the app asks for the item centred there (item 0 unless the
+            // animation already passed half a page).
+            int? commanded = null;
+            var offsetAtCommand = double.NaN;
+            EventHandler<object> rendering = (_, _) =>
+            {
+                if (commanded is not null || !port.ScrollPending || port.Sample() is not { } now) return;
+                commanded = now.Shown;
+                offsetAtCommand = sv.HorizontalOffset;
+                state.Ref.Current!.ScrollTo(now.Shown, position: ScrollToPosition.Center, animate: true);
+            };
+            W.Media.CompositionTarget.Rendering += rendering;
+            try
+            {
+                state.SetPosition(3);
+                await c.WaitFor(() => commanded is not null, "the projection to 3 to start", 3000);
+            }
+            finally
+            {
+                W.Media.CompositionTarget.Rendering -= rendering;
+            }
             await CarouselSettled(c, view);
             await c.Settle(300);
             await CarouselSettled(c, view);
-            Note($"(a) ScrollTo(0) the frame after the projection to 3 started (offset {offsetAtCommand:0.#}, shown {shownAtCommand}): reports [{string.Join(",", state.Reports)}], shown {ShownKey(view)}; trace {WinTrace(view, 12)}");
-            Check(offsetAtCommand < sv.ViewportWidth / 2 && shownAtCommand == "p0", $"the command came while item 0 was still centred (positive control: offset {offsetAtCommand:0.#}, {shownAtCommand})");
-            Equal("0", string.Join(",", state.Reports), "(a) the app's command is reported once");
-            Equal("p0", ShownKey(view), "(a) and lands");
+            Note($"(a) ScrollTo({commanded}) at the first frame of the projection to 3 (offset {offsetAtCommand:0.#}): reports [{string.Join(",", state.Reports)}], shown {ShownKey(view)}; trace {WinTrace(view, 12)}");
+            Check(commanded is 0 or 1, $"the command is for an item the projection was leaving (positive control: {commanded} at offset {offsetAtCommand:0.#})");
+            Equal($"{commanded}", string.Join(",", state.Reports), "(a) the app's command is reported once");
+            Equal($"p{commanded}", ShownKey(view), "(a) and lands");
             c.Unmount();
         }
 
@@ -1338,7 +1356,16 @@ public static partial class Fixtures
             {
                 popup.Child = (W.FrameworkElement)reactorView.ToPlatform(context);
                 popup.IsOpen = true;
-                await c.WaitFor(() => state.Ref.Current is ReactorCarouselView { Handler.PlatformView: W.FrameworkElement { IsLoaded: true } }, "the carousel loaded in the popup", 10000);
+                try
+                {
+                    await c.WaitFor(() => state.Ref.Current is ReactorCarouselView { Handler.PlatformView: W.FrameworkElement { IsLoaded: true } }, "the carousel loaded in the popup", 10000);
+                }
+                catch (CheckFailedException)
+                {
+                    var carousel = state.Ref.Current;
+                    Note($"binding {(bound ? "on" : "off")}: popup open {popup.IsOpen}, child loaded {(popup.Child as W.FrameworkElement)?.IsLoaded}, size {(popup.Child as W.FrameworkElement)?.ActualWidth:0}x{(popup.Child as W.FrameworkElement)?.ActualHeight:0}; ReactorView mounted {reactorView.IsMounted}, content {reactorView.Content?.GetType().Name ?? "none"} (handler {reactorView.Content?.Handler?.GetType().Name ?? "none"}); carousel {carousel?.GetType().Name ?? "none"}, its parent {(carousel as Microsoft.Maui.Controls.Element)?.Parent?.GetType().Name ?? "none"}, handler {carousel?.Handler?.GetType().Name ?? "none"}, native {carousel?.Handler?.PlatformView?.GetType().Name ?? "none"} loaded {(carousel?.Handler?.PlatformView as W.FrameworkElement)?.IsLoaded}");
+                    throw;
+                }
                 var view = (ReactorCarouselView)state.Ref.Current!;
                 var handler = view.Handler?.GetType().Name ?? "none";
                 if (!bound)
