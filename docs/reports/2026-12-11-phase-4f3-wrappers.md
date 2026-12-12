@@ -77,7 +77,7 @@ question resolved by a per-slot `Move = false` (M6); the Windows `Wrappers_Map` 
 | M17 | No analyzer-driven test of Include/Exclude on MAUI | `IncludeExclude_OnAMauiTarget_…` | — | — |
 | M18 | No analyzer-driven test of the WinUI-only analyzers on MAUI | a theory over seven analyzers: silent on MAUI, the generator reports; each fires on a WinUI stub (positive control) | `AWinUIOnlyAnalyzer_IsSilentOnAMauiTarget_…` | built in |
 | M19 | The snapshot compile oracle's positive control didn't exercise its filter | a broken `.g.cs` tree is reported; the same error in an input tree is filtered | `TheValidationSet_…` | built in |
-| M20 | X4b ran inside a Reactor root | `Characterize_Iop_X4c_PlainMapPins` (a plain page, no Reactor root) | Windows run ⟨x4c⟩ | — |
+| M20 | X4b ran inside a Reactor root | `Characterize_Iop_X4c_PlainMapPins` (a plain page, no Reactor root): on Windows a `RemoveAt` after a middle `Insert` crashes (`48883300136`), a `Move` alone crashes (`48879722682`); on iPhone and Mac a `Move` clears the pin's `Parent` | the X4c runs | — |
 | L1 | `After` emitted unescaped | must name a surfaced member (else 033); literals via `SymbolDisplay.FormatLiteral` | `AfterNamingNoMember_…` (an injection attempt) | G12 killed |
 | L2 | Packaging silently skipped missing files | MSBuild errors; nupkg content checks in `maui.yml` and `maui-windows.yml` | CI pack steps | — |
 | L3 | Stale comments | `Directory.Packages.props`, `maui.yml` | — | — |
@@ -90,11 +90,14 @@ M16 (no ownership check when the parent arrives) still survives: equivalent, as 
 
 ## Tests and mutants
 
-Headless at `4254935f`: `Reactor.Maui.Tests` 2533/0, `Reactor.Maui.Engine.Tests` 92/0, `Reactor.Maui.Wrappers.Tests`
-130/0 (the 96-input WinUI corpus byte-identical, 10 snapshots, generator rules, the README's declarations); the WinUI
-generator and analyzer tests in `ci.yml`'s Unit Tests (run `48773871539`, green). A differential run of the 209 WinUI
-generator and analyzer tests on #31's generator and this one: identical results, 129 files and 8 diagnostics
-byte-identical (positive control: a one-character emitter mutant changes 206 lines).
+Headless at the final head: `Reactor.Maui.Tests` 2546/0, `Reactor.Maui.Engine.Tests` 92/0, `Reactor.Maui.Wrappers.Tests`
+147/0 (the 96-input WinUI corpus byte-identical at the final head, 10 snapshots, generator and analyzer rules, the
+README's block compiled); the WinUI generator and analyzer tests in `ci.yml`'s Unit Tests (run `48894663592`, green). A
+first-round differential run of the 209 WinUI generator and analyzer tests on #31's generator and this one: identical
+results, 129 files and 8 diagnostics byte-identical (positive control: a one-character emitter mutant changes 206 lines).
+
+Mutants, all re-run against the review round's code (`~/.cache/devruns/4f3/mut/results.md`); the review's are in the
+table above:
 
 | Mutant | Oracle | Result |
 |---|---|---|
@@ -104,9 +107,9 @@ byte-identical (positive control: a one-character emitter mutant changes 206 lin
 | M4 WG7a: the child chooses its backend | `WrapperSlotTests` | killed |
 | M5 WG4: a lookup cached forever | `SharedRegistrationTests` | killed |
 | M6 WG4: the shared table before the root's own | `SharedRegistrationTests` | killed |
-| M7 WG6: a blacklist of the last written value | `ArmedEchoTests` | killed |
+| M7 WG6: arms never consumed (a blacklist) | `ArmedEchoTests` | killed |
 | M8 WG6: a write-scope-only rule | `ArmedEchoTests` | killed |
-| M9 WG6: a match that isn't consumed | `ArmedEchoTests` | killed |
+| M9 WG6: a mismatch keeps the arms | `ArmedEchoTests` | killed |
 | M10 WG6: an arm that survives a rebind | `ArmedEchoTests` | killed |
 | M11 WG6: a write that changes nothing arms | `ArmedEchoTests` | killed |
 | M12 WG11: written at mount | `AfterParentTests` | killed |
@@ -122,46 +125,51 @@ byte-identical (positive control: a one-character emitter mutant changes 206 lin
 | M21 WG8: handlers not held | `HeldHandlerTests` | killed |
 | M22 the slotted-host count never raised | `WrapperSlotTests` | killed |
 | M23 the host's unmount leaves its items | `WrapperSlotTests` | killed |
-| M24 the collection emptied before the release | `WrapperSlotTests` | killed |
 | G1 the WinUI emitter changed by one character | `WinUICorpusTests` | killed (80 of 97) |
 | G2 a `View` property surfaced as a value | `MauiSnapshotTests` | killed |
 | G3 slot types read with their nullable annotation | `MauiGeneratorTests` | killed |
 | G4 WG5's two-way default not reported | `MauiGeneratorTests` | killed |
 | G5 WG10: a non-deferred `After` kept | `MauiGeneratorTests` | killed |
-| G6 `[WrapCollection]` ignored | `MauiSnapshotTests` | killed (compile) |
+| G6 `[WrapCollection]` ignored | `MauiSnapshotTests` | killed (compile: REACTORGEN033) |
 | G7 the generator subscribes without `Hold` | `MauiSnapshotTests` | killed (compile) |
-| DM1–DM6 (devices) | the `Wrappers_` fixtures | all killed (spec 907 §5.5.4) |
+| DM1–DM6 (devices, first round) | the `Wrappers_` fixtures | all killed (spec 907 §5.5.4) |
 
 ## Gate evidence
 
-Code head `4254935f` (later commits docs only).
+Review round. Product code head `ab186631`; the later commits change an on-demand fixture's steps (X4c) and the README
+test's file access (a CI build maps source paths to `/_/`, and a Windows checkout has CRLF), found by the Windows gate.
 
 | Gate | Result |
 |---|---|
-| Release `Reactor.Maui.slnx` (`restore -p:Configuration=Release`, `build --no-restore -c Release`; restored through nuget.org's v2 feed while `api.nuget.org` was unreachable from this Mac) | 0 warnings, 0 errors (at `e05cbba2`; Apple CI's macOS build at `4254935f`) |
-| `Reactor.slnx` Release, Unit Tests (WinUI generator tests), Selftests, Packaged, AOT, E2E (`ci.yml`) | green: `48773871539` |
-| Headless | Maui 2533/0, Engine 92/0, Wrappers 130/0 |
-| Android | 378/44/0; interop 21/2/0 |
-| iPhone | 374/48/0; interop 23/0/0 |
+| Release `Reactor.Maui.slnx` (`restore -p:Configuration=Release`, `build --no-restore -c Release`; restored through nuget.org's v2 feed while `api.nuget.org` was unreachable from this Mac) | 0 warnings, 0 errors at `192436c6` (local); Apple CI's macOS build and the Windows Release build green |
+| `Reactor.slnx` Release, Unit Tests (WinUI generator tests), Selftests, Packaged, AOT, E2E (`ci.yml`) | green: `48894663592` (at `192436c6`) |
+| Headless | Maui 2546/0, Engine 92/0, Wrappers 147/0 |
+| Wrappers_ iteration (with X4c) | 14/14 on Android, iPhone, Mac, iPad |
+| Android | 377/44/1 (`CarouselView_Fling [direct]`; isolated reruns 3/3 on both registries); interop 21/2/0 |
+| iPhone | 369/48/5 (`Interaction_DragDrop_*`, `Interaction_Matrix`, host gestures; isolated reruns 1/3, and interleaved runs at #31's head fail the same way: 1 of 3 clean there, 1 of 4 at the head); interop 23/0/0 |
 | iPad | 386/36/0; interop 23/0/0 |
-| Mac Catalyst | 362/60/0; interop 23/1/0 |
-| Windows gate ×3 (`48773933717`, `48773959453`, `48773984186`) | 343/79/0 and interop 14/5/0 each, no crash or hang |
-| MAUI (Windows) PR run | green: `48773871744` |
-| Shipping gate, 14 legs incl. `REACTOR_SHIP_PUBLISH=1` | 0 failures, 0 IL warnings |
-| Apple CI (`48818759542`, docs head `3c29483d`, attempt 2) | green: build and test (macOS); iOS 352/70/0; Mac 362/60/0 + interop 23/1/0 |
+| Mac Catalyst | 361/61/0 (one more skip: `Desktop_MenuBar_Lifecycles`, the shared Mac's app couldn't become active); interop 23/1/0 |
+| Windows gate ×3 at `192436c6` (`48894710349`, `48894734365`, `48894757199`) | 343/79/0 and interop 14/5/0 each, no crash or hang; Release build and headless green |
+| MAUI (Windows) PR run | green: `48894662801` |
+| Shipping gate at `ab186631`, 14 legs incl. `REACTOR_SHIP_PUBLISH=1` | 0 failures, 0 IL warnings; the package carries the generator and the attributes |
+| Apple CI `48894662899` (at `192436c6`) | green on attempt 3: build and test (macOS); Mac 362/60/0 + interop 23/1/0; iOS 352/70/0. Attempts 1–2: Mac `Animation_CellsReuse [controls]` (the known CI Mac row from 4g-2) and `Inclusion_Readback_Interaction [controls]` (a 600 s timeout), iOS `CollectionView_RefsInItemComponents_FollowTheirCells [controls]` (its recycled-cell premise), default-suite fixtures with no slotted host |
 
-Flakes seen on the way, none in the wrapper code: iPhone `Interaction_DragDrop_Reactor [controls]` and iPad
-`Desktop_ToolTip_Readback [controls]` once each at `e05cbba2` under parallel load (clean at `4254935f`; isolated reruns: drag 3/3; tooltip 2/3, then
-interleaved fresh launches 5/5 at the head and 5/5 at #31's head; the fixtures mount no slotted host, so 4f-3's engine
-paths are inert in them); Apple CI at `4254935f`/`3c29483d`: iOS `Dialogs_Prompt_ReportsTheTextTyped`,
-`CollectionView_RefsInItemComponents_FollowTheirCells [controls]` (its "a cell was recycled" premise, ×2),
-`Characterize_StreamImage_LoadCount` and Mac `Gate_CarouselView_RestDetection`, all default-suite fixtures with no
-slotted host, each passing on re-run (`48773871460` attempts 1–4, `48818759542` attempt 1); a local Mac run at
-`e05cbba2` hung on MAUI's `TemplatedCell2` (PR #33's mitigation); the run at `4254935f` completed.
+First round (at `4254935f`): Android 378/44/0, iPhone 374/48/0, iPad 386/36/0, Mac 362/60/0, interop legs clean,
+Windows gate ×3 green, shipping gate 0/0, Apple CI green (`48818759542`). Flakes then, none in wrapper code: iPhone
+`Interaction_DragDrop_Reactor [controls]` and iPad `Desktop_ToolTip_Readback [controls]` under parallel load (isolated
+reruns 3/3 and, for the tooltip, interleaved fresh launches 5/5 at the head and 5/5 at #31's head); Apple CI's
+`Dialogs_Prompt_ReportsTheTextTyped`, `CollectionView_RefsInItemComponents_FollowTheirCells [controls]`,
+`Characterize_StreamImage_LoadCount`, `Gate_CarouselView_RestDetection`, each passing on re-run; a local Mac run at
+`e05cbba2` hung on MAUI's `TemplatedCell2` (PR #33).
 
 ## Performance
 
-Paired Android renderers gate against #31's head (`777cea4e`), `tests/Reactor.Maui.Benchmark/paired.py` (11 rotated
+**WG7a's walk** (review M12, `REACTOR_BENCH_MODE=wrappers`, 1000 direct labels updated, 9 measured samples per rotated
+arm, every sample read back): Android 6.15 ms with no slotted host, 6.01 ms with a wrapper mounted elsewhere (0.98×),
+6.32 ms inside a wrapper's slot (1.03×); Mac Catalyst 104.6, 104.0 (0.99×) and 102.7 ms (0.98×). The walk costs nothing
+measurable; it stays.
+
+First round. Paired Android renderers gate against #31's head (`777cea4e`), `tests/Reactor.Maui.Benchmark/paired.py` (11 rotated
 quadruplets B, C, B2, X), under rule 1. The spec sets no generated-wrapper bound; the benchmark's trees use no wrapper,
 so it measures that 4f-3's engine paths cost nothing when no slotted host is mounted (they are gated by a static count).
 
@@ -175,18 +183,16 @@ only the deferred collection clear changed (a null check per pass end). The inje
 and `UpdateOne` (listed by `paired.py` as unproven power), as in earlier phases. WinUI and `Reactor.Core` are untouched
 (no file changed under `src/Reactor` or `src/Reactor.Core`); the shared generator's WinUI output is byte-identical.
 
-## Pending approval
+## Decisions and upstream items
 
-Decisions for the orchestrator (implemented as proposed; alternatives in spec 907 §5.5.2):
+Decided in the PR #34 review: WG7a's subtree rule and WG7b's host-view bridge approved; `Map.Pins`' move resolved by
+`[WrapCollection(Move = false)]`; the Windows `Wrappers_Map` skip stands, the crash reproduced without a Reactor root
+(X4c: a plain page; after a middle `Insert`, a `RemoveAt` crashes, run `48883300136`).
 
-- **WG7a's subtree rule** (item 16). Alternatives: a per-slot opt-in, or the child-only rule plus a documented workaround.
-- **WG7b's host-view bridge** (item 17). Alternative: mount an `IView` slot's child as Controls.
-- **`Wrappers_Map` skipped on Windows after mount and insert** (item 19), and **`Move` kept on `Map.Pins`** despite MAUI's
-  parent bug. Alternative: a per-slot `Move = false`.
-
-Upstream (spec 907 §9, never filed): MAUI `Map.PinsOnCollectionChanged` on a `Move`; MAUI Windows pin removal crash
-(and `MoveToRegion` on the runner); Syncfusion `SfShimmer`'s `View` cast; CommunityToolkit `Expander`'s `IView` slots and
-weak `ExpandedChanged`.
+Upstream (spec 907 §9, pending approval, never filed): MAUI `Map.PinsOnCollectionChanged` on a `Move` (reproduced
+without Reactor on iPhone and Mac, X4c); MAUI's Windows map crashing when its pins change while connected (reproduced
+without Reactor, X4c; and `MoveToRegion` on the runner); Syncfusion `SfShimmer`'s `View` cast; CommunityToolkit
+`Expander`'s `IView` slots and weak `ExpandedChanged`.
 
 ## PENDING-MANUAL
 

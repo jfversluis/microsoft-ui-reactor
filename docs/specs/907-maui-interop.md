@@ -2297,54 +2297,55 @@ No premise failed.
 
 #### 5.5.3 Tests and mutants
 
-- **Generator** (`tests/Reactor.Maui.Wrappers.Tests`, 130): `WinUICorpusTests` (96 WinUI inputs whose goldens #31's
-  generator recorded: the WinUI emitter's output byte-identical, diagnostics included); `MauiSnapshotTests` (the ten
-  acceptance declarations, snapshots under `Snapshots/`); `MauiGeneratorTests` (WG2, WG5, WG7a–d, WG10, WG11, the
-  diagnostics); `ReadmeWrapperSnippetTests` (the README's declarations compile against the real packages). A one-off
-  differential run of the 209 WinUI generator and analyzer tests against #31's generator and this one gave the same
-  results, 129 generated files and 8 diagnostics byte-identical (a one-character emitter mutant: 206 lines differ).
-- **Engine** (`tests/Reactor.Maui.Tests/WrapperEngineTests.cs`): `WrapperSlotTests` (12: WG7a's Controls subtree, WG7b's
-  host view, WG7c's keyed `Insert`/`RemoveAt`/`Move` on the existing collection with the minimal move count, the
-  non-visual placement error), `SharedRegistrationTests` (3), `ArmedEchoTests` (9), `AfterParentTests` (6),
-  `ReportTests` (2), `SlotOwnershipTests` (1), `HeldHandlerTests` (2, with the positive control that an unheld lambda
-  is lost).
+- **Generator** (`tests/Reactor.Maui.Wrappers.Tests`, 147): `WinUICorpusTests` (96 WinUI inputs whose goldens #31's
+  generator recorded: the WinUI emitter's output byte-identical, diagnostics included, at the final head);
+  `MauiSnapshotTests` (the ten acceptance declarations; the compile filter's positive controls); `MauiGeneratorTests`
+  (WG1–WG11, REACTORGEN001 and 030–034, the review's M1–M6 and L1); `MauiAnalyzerTests` (the WinUI-only analyzers
+  silent on MAUI targets, each firing on a WinUI stub; Include/Exclude on MAUI); `ReadmeWrapperSnippetTests` (the
+  README's fenced block compiled through the generator, its old CS0119 as the positive control). A one-off differential
+  run of the 209 WinUI generator and analyzer tests against #31's generator gave the same results (129 files and 8
+  diagnostics byte-identical; a one-character emitter mutant: 206 lines differ).
+- **Engine** (`tests/Reactor.Maui.Tests/WrapperEngineTests.cs`): `WrapperSlotTests` (15: WG7a's Controls subtree, WG7b's
+  host view, WG7c's keyed sync on the existing collection with `Move` and without, Reactor's own items only, 400 seeded
+  random syncs against an independent bound, the non-visual placement error), `CollectionReleaseTests` (the deferred
+  release, a same-native remount), `TemplateSlotTests` (4), `SharedRegistrationTests` (3), `ArmedEchoTests` (11),
+  `AfterParentTests` (6), `ReportTests` (3), `SlotOwnershipTests` (1), `HeldHandlerTests` (2), `ObjectRefTests` (1).
 - **Devices** (`WrapperFixtures.Libraries.cs`, `ReactorInterop=true`): `Wrappers_Segmented`, `_TextInputLayout`,
-  `_Shimmer` and `_Expander` on both registries, `_Chart`, `_Canvas`, `_Map`, `_Avatar`; the shipping gate's apps use
-  generated wrappers on both registries (`Shared/Wrappers.cs`).
-- **Mutants** (headless, each in a copy; `~/.cache/devruns/4f3/mut/results.md`): M1–M15, M16b, M17–M24 and G1–G7
-  killed; M16 (no ownership check when the parent arrives) survives as an equivalent mutant: the unmount's cancel already
-  removes a retired native's pending writes, so the check is defense in depth. Device mutants DM1–DM6 in the report.
+  `_Shimmer` and `_Expander` on both registries, `_Chart`, `_Canvas`, `_Map` (pins' `Parent` after a reorder; the map's
+  removal records `Handler == null` at each pin's removal), `_Avatar`; on-demand `Characterize_Iop_X4b_MapPinMove` and
+  `Characterize_Iop_X4c_PlainMapPins` (no Reactor root); the shipping gate's apps use generated wrappers on both
+  registries (`Shared/Wrappers.cs`).
+- **Mutants** (headless, each in a copy; `~/.cache/devruns/4f3/mut/results.md`): M1–M15, M16b, M17, M17b, M18–M33 and
+  G1–G14 killed; M16 (no ownership check when the parent arrives) survives as an equivalent mutant: the unmount's cancel
+  already removes a retired native's pending writes. Device mutants DM1–DM6 killed (§5.5.4).
 
 #### 5.5.4 Devices, benchmarks, shipping gate
 
-At the code head `4254935f` (`~/.cache/devruns/4f3/runs/final3`, `BENCH_EXCLUSIVE`):
+Review round, code head `ab186631` (later commits: an on-demand fixture's steps and the README test's file access):
 
 | Platform | Default suite | Interop leg (`ReactorInterop=true`, `Wrappers_` included) |
 |---|---|---|
-| Android (emulator-5560) | 378 / 44 skipped / 0 failed | 21 / 2 / 0 (`Wrappers_Map` and `XamlHost_Libraries_Map`: PENDING-MANUAL without a key) |
-| iPhone | 374 / 48 / 0 | 23 / 0 / 0 |
+| Android (emulator-5560) | 377 / 44 skipped / 1 failed (`CarouselView_Fling [direct]`, a gesture flake; isolated reruns 3/3) | 21 / 2 / 0 (`Wrappers_Map`, `XamlHost_Libraries_Map`: PENDING-MANUAL without a key) |
+| iPhone | 369 / 48 / 5 (`Interaction_DragDrop_*`, `Interaction_Matrix`: the simulator's drag sessions: interleaved runs at #31's head fail the same way, 1 of 3 clean there and 1 of 4 at the head) | 23 / 0 / 0 |
 | iPad | 386 / 36 / 0 | 23 / 0 / 0 |
-| Mac Catalyst | 362 / 60 / 0 | 23 / 1 / 0 |
-| Windows (`maui-windows.yml`, `gate=true`, ×3: `48773933717`, `48773959453`, `48773984186`) | 343 / 79 / 0 each | 14 / 5 / 0 each, no crash or hang (`Wrappers_Map` checks mount and insert, then skips, item 19) |
+| Mac Catalyst | 361 / 61 / 0 | 23 / 1 / 0 |
+| Windows (`maui-windows.yml`, `gate=true`, ×3 at `192436c6`: `48894710349`, `48894734365`, `48894757199`) | 343 / 79 / 0 each | 14 / 5 / 0 each, no crash or hang |
 
-- **The Wrappers_ fixtures on all five platforms**: Segmented, TextInputLayout, Shimmer and Expander on both registries,
-  Chart, Canvas, Map, Avatar. SkiaSharp, Syncfusion and the toolkit run on Windows too.
-- **Device mutants** (iPhone unless named, each killed by its fixture's oracle): DM1 a write-scope-only echo rule
-  (`Wrappers_Segmented`: the late echo reported), DM2 the deferred writes written at mount (Android: the segmented
-  control never loads), DM3 WG7a's child choosing its backend (`Wrappers_TextInputLayout [direct]`), DM4 an empty slot
-  written (`Wrappers_Avatar`), DM5 a direct view set as itself in an `IView` slot (`Wrappers_Expander [direct]`: the
-  header never displayed), DM6 handlers not held (`Wrappers_Expander [controls]`: the user's change lost after a
-  collection).
-- **Shipping gate** (`REACTOR_SHIP_PUBLISH=1` legs included, at `4254935f`): 14 legs, 0 failures, 0 IL warnings; the
-  apps' generated wrappers check mount, update, the user's change and the unmount on both registries, trimmed and
-  NativeAOT included.
-- **Benchmark.** The spec sets no generated-wrapper bound. The paired Android renderers gate against #31's head
-  (`777cea4e`), rule 1: the candidate passes 24/24 in both runs (`4b6389f9`, then `4254935f`), the injection is detected
-  on every reachable metric, and the B-vs-B control missed one metric per run, a different one each time
-  (Reverse/controls/layout, then Mount/controls/render): pass.
-- **Mac Catalyst:** a first local full run (at `e05cbba2`) hung in `Inclusion_DelegateChain [direct]` on MAUI's
-  `TemplatedCell2` marshal failure (the known hang; mitigation in PR #33, not on this base); the run at `4254935f`
-  completed.
+- **The Wrappers_ iteration** on all four (14/14 each), X4c included: on iPhone and Mac a plain page's map keeps its pins'
+  `Parent` through `RemoveAt` and loses it on `Move` (§9).
+- **Device mutants** (first round, iPhone unless named, each killed by its fixture's oracle): DM1 a write-scope-only echo
+  rule, DM2 the deferred writes at mount (Android), DM3 WG7a's child choosing its backend, DM4 an empty slot written, DM5
+  a direct view set as itself in an `IView` slot, DM6 handlers not held.
+- **Shipping gate** at `ab186631` (`REACTOR_SHIP_PUBLISH=1` legs included): 14 legs, 0 failures, 0 IL warnings; the
+  package carries the generator in `analyzers/dotnet/cs` and the attributes in every `lib/` folder.
+- **WG7a's walk** (`REACTOR_BENCH_MODE=wrappers`, 1000 direct labels updated, 9 measured samples per arm, read back):
+  Android 6.15 ms with no slotted host, 6.01 ms with a wrapper mounted elsewhere (0.98×), 6.32 ms inside a wrapper's slot
+  (1.03×); Mac Catalyst 104.6, 104.0 (0.99×) and 102.7 ms (0.98×).
+- **Benchmark (first round).** The paired Android renderers gate against #31's head (`777cea4e`), rule 1: the candidate
+  passes 24/24 in both runs (`4b6389f9`, then `4254935f`), the injection is detected on every reachable metric, and the
+  B-vs-B control missed one metric per run, a different one each time: pass. The spec sets no generated-wrapper bound.
+- **Mac Catalyst:** a first local full run (at `e05cbba2`) hung on MAUI's `TemplatedCell2` marshal failure (the known
+  hang; mitigation in PR #33); the runs since completed.
 
 #### 5.5.5 Known limitations and PENDING-MANUAL
 
