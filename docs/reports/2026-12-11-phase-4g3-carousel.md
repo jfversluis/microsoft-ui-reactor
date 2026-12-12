@@ -471,18 +471,15 @@ still runs: (a0) failed on the healthy code before, `48951299253`).
 
 ## Open for the orchestrator
 
-- **WCP-R1 (closed in verification round 1 by S1's remount; the entries below are the history):** a looping list whose `Loop` is turned on at
-  runtime sits near the start of MAUI's loop range (index ~10 of 655,360). A swipe back reaches the range's start after
-  a couple of cycles. Documented in the README, the CHANGELOG and spec 908 (WCP-R1, and §9.4's pending upstream issue
-  with its plain-MAUI repro, `48897838224`).
-  - **What was tried:** recentring twice. At the barrier, the anchoring read as input. Inside the placement, the panel's
-    estimate put the jump at the range's end with its cells unbound until the watchdog.
-  - **Why plain MAUI isn't affected:** it never loops at runtime (W73: it keeps 5 items).
-  - **Not taken:** MAUI's own creation path, its private `LoopableCollectionView.CenterMode` plus `ScrollIntoView`,
-    through reflection (a MAUI-internals dependency; declined).
-- **r10** survives, as explained above.
-- **The re-ask guard (AB20's late fix)** has no killing device mutant: the double stop it guards against came in 1 of 8
-  runs.
+- **WCP-R1 is closed** by S1's remount (AB31): the documented limitation is withdrawn from the README, the CHANGELOG and
+  spec 908. Its history (two recentring attempts, the declined reflection into MAUI's `CenterMode`) is in WCP-R1's row.
+  §9.4 keeps the upstream issue (MAUI ignores a runtime `Loop` or spacing; plain-MAUI repro `48897838224`).
+- **AB31 deviates from spec 904 rule 3:** a `Loop` or spacing change remounts at the render, so a gesture in progress on
+  the carousel ends (published at rest otherwise). Your call whether that needs a rule-3 note beyond AB31.
+- **r10 and the re-ask guard are killed headless** now (V3). On device they stay timing-dependent.
+- **v1b survives on device:** WinUI never refused the twin request in practice (the second plan differed as the content
+  moved), so the refusal branch is reachable only headless, where it is killed.
+- **`Flow_Walk [controls]`** failed twice in 35 saved full Windows runs (not a carousel path); in the ledger.
 - **Pending at the time of writing:** the paired perf at the final code (`48961435355`).
-- **Upstream:** MAUI's main branch checks a direct `[ElementHandler]` before a base type's registration. At the MAUI
-  bump, the carousel could stop needing `UseReactor()`.
+- **Upstream:** MAUI's main branch checks a direct `[ElementHandler]` before a base type's registration; AB32 makes
+  `UseReactor()` unnecessary for the carousel already, and the loud error remains its fallback.
