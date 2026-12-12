@@ -1295,6 +1295,7 @@ public static partial class Fixtures
         for (var attempt = 0; attempt < 3; attempt++)
         {
             var before = sv.HorizontalOffset;
+            var shownBefore = ShownKey(view);
             var lifted = double.NaN;
             await CarouselPlatform.Drag(view, new Drag(dx, 400, 200), m =>
             {
@@ -1304,8 +1305,9 @@ public static partial class Fixtures
             await CarouselSettled(c, view);
             var travelled = Math.Abs(lifted - before);
             marks.Add($"travelled {travelled:0}");
-            if (!(travelled < sv.ViewportWidth / 2)) break;
-            marks.Add("under half a page: made again");
+            // Made again only when it moved nothing: the item shown is the one before, and the content moved under half a page.
+            if (ShownKey(view) != shownBefore || !(travelled < sv.ViewportWidth / 2)) break;
+            marks.Add("under half a page, aligned back: made again");
         }
         return marks;
     }
