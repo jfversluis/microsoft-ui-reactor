@@ -456,8 +456,13 @@ still runs: (a0) failed on the healthy code before, `48951299253`).
   leg's direct cell rebind miss (p95 57 µs) didn't recur in either later run; the interleaved both-arms anim run
   (`48940633122`) passed it on both arms (candidate p95 10.5 and 9.2 µs, baseline 24.3 and 15.2) and failed premise 8 on
   both arms on other rows (the unanimated rebind's +5% on the baseline), so those misses are the runner's, not 4g-3's.
-- **Local devices and the ship gate** (the shared controller changed, AB33): queued under `BENCH_EXCLUSIVE` behind
-  another agent's hold (until 17:17): iPhone, iPad, Android, the two Android reruns ×3, then the shipping gate.
+- **Local devices and the ship gate under `BENCH_EXCLUSIVE`** (the shared controller changed, AB33), at `6fc3c6cdd`
+  (shared code as final; bin/obj deleted first):
+  - iPhone **369 / 81 / 0**, iPad **381 / 69 / 0**, Android `emulator-5560` **373 / 77 / 0**;
+  - shipping gate: **9 / 9 legs `failures=0`**, 0 IL warnings;
+  - the review round's two Android failures, filtered ×3 at the head: `Interaction_DragDrop_Lease` 3 / 3 pass;
+    `Entry_Selection_Characterization_Focused [direct]` 2 / 3 (the same "selection reported as 16,0 then 0,0"). **At the
+    base `fa02bb0f` it fails 2 of 6** (`base-entry2`, `base-entry6`): a pre-existing Android flake, not 4g-3's.
 
 **Instrument corrections in this round (not weakened oracles):**
 - `MauiQuiet`'s drag oracle ("no frame jumps the content under the finger") sampled past the lift, where the snap
@@ -478,7 +483,6 @@ still runs: (a0) failed on the healthy code before, `48951299253`).
 - **r10** survives, as explained above.
 - **The re-ask guard (AB20's late fix)** has no killing device mutant: the double stop it guards against came in 1 of 8
   runs.
-- **Pending:** the perf rerun `48940021373`, and the Android reruns of the two non-carousel failures (queued under the
-  lock).
+- **Pending at the time of writing:** the paired perf at the final code (`48961435355`).
 - **Upstream:** MAUI's main branch checks a direct `[ElementHandler]` before a base type's registration. At the MAUI
   bump, the carousel could stop needing `UseReactor()`.
