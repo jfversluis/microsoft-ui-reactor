@@ -1336,7 +1336,7 @@ public static partial class Fixtures
         Equal("p0", ShownKey(view), "Loop on: item 0");
         await CarouselPlatform.Drag(view, new Drag(240, 400, 200), _ => { }, null);
         await CarouselSettled(c, view);
-        Note($"Loop on, a swipe back: reports [{string.Join(",", state.Reports)}], shown {ShownKey(view)}");
+        Note($"Loop on, a swipe back: reports [{string.Join(",", state.Reports)}], shown {ShownKey(view)}; trace {WinTrace(view, 14)}");
         Equal("0,4", string.Join(",", state.Reports), "Loop on: a swipe back from item 0 shows item 4");
         Equal("p4", ShownKey(view), "Loop on: item 4");
         state.SetPosition(0);
