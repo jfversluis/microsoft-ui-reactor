@@ -1243,8 +1243,12 @@ public static partial class Fixtures
             CarouselPlacementSeams.Trace = true;
             var (view, state) = await ShowCarouselApp(c, registry, accept: true);
             var port = WinPortOf(view);
+            // Animated, WinUI refuses the no-op ChangeView (its result ends the scroll); as a jump the result isn't read, so the
+            // scroll's own start rule is what ends it (device mutant r01).
             state.Ref.Current!.ScrollTo(0, position: ScrollToPosition.Center, animate: true);
-            Check(!port.AppScrollActive, "a ScrollTo of the item shown starts no scroll (nothing would end it)");
+            Check(!port.AppScrollActive, "an animated ScrollTo of the item shown starts no scroll (nothing would end it)");
+            state.Ref.Current!.ScrollTo(0, position: ScrollToPosition.Center, animate: false);
+            Check(!port.AppScrollActive, "a jump ScrollTo of the item shown starts no scroll (nothing would end it)");
             await CarouselSettled(c, view);
             var container = port.ShownContainer!;
             container.Focus(W.FocusState.Keyboard);
