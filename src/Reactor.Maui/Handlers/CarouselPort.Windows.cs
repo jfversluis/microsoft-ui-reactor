@@ -113,6 +113,8 @@ internal sealed class ReactorCarouselViewHandler : MauiCarouselHandler
         {
             _scrollViewer.SizeChanged -= SizeOpen;
             _scrollViewer.SizeChanged -= SizeClose;
+            _scrollViewer.ViewChanged -= ViewChangedOpen;
+            _scrollViewer.ViewChanged -= ViewChangedClose;
             _scrollViewer = null;
         }
         base.DisconnectHandler(platformView);
@@ -123,12 +125,21 @@ internal sealed class ReactorCarouselViewHandler : MauiCarouselHandler
         }
     }
 
+    /// <summary>A non-intermediate <c>ViewChanged</c> is being dispatched to MAUI's handler (its Scrolled answer runs inside).</summary>
+    internal bool InFinalDispatch { get; private set; }
+
+    private void ViewChangedOpen(object? sender, WC.ScrollViewerViewChangedEventArgs e) => InFinalDispatch = !e.IsIntermediate;
+
+    private void ViewChangedClose(object? sender, WC.ScrollViewerViewChangedEventArgs e) => InFinalDispatch = false;
+
     protected override void OnScrollViewerFound(WC.ScrollViewer scrollViewer)
     {
-        // MAUI's subscribes the scroll viewer's SizeChanged inside.
+        // MAUI's subscribes the scroll viewer's SizeChanged and ViewChanged inside.
         scrollViewer.SizeChanged += SizeOpen;
+        scrollViewer.ViewChanged += ViewChangedOpen;
         base.OnScrollViewerFound(scrollViewer);
         scrollViewer.SizeChanged += SizeClose;
+        scrollViewer.ViewChanged += ViewChangedClose;
         _scrollViewer = scrollViewer;
         ScrollViewerFound?.Invoke(scrollViewer);
     }
@@ -488,6 +499,8 @@ internal sealed class WinUICarouselPort : ICarouselPort, IDisposable
         // Reactor's change issued and not final, superseded or not (an app's command supersedes the call before its request
         // reaches the port, while the animation still runs: device AppScrollInFlight (a0)).
         public bool OwnInFlight => port._ownIssued;
+
+        public bool InFinalDispatch => port._handler.InFinalDispatch;
 
         public (int Index, double Distance)? Shown() => port.Measure() is { } m ? (m.Index, m.Distance) : null;
 

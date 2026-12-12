@@ -443,6 +443,9 @@ internal interface IAppScrollSurface
     /// <summary>Reactor's own projection is on its way (issued, not landed).</summary>
     bool OwnInFlight { get; }
 
+    /// <summary>A non-intermediate change is being dispatched (MAUI's <c>Scrolled</c> answer, and app code inside it, runs there).</summary>
+    bool InFinalDispatch { get; }
+
     /// <summary>The item shown and its centre's distance from the viewport's, if laid out.</summary>
     (int Index, double Distance)? Shown();
 
@@ -486,6 +489,7 @@ internal sealed class AppScrollDriver(IAppScrollSurface surface, AppScrollTarget
     private int _serial;
     private bool _inAsk;
     private bool _changeIssued;
+    private bool _skipFinal;
 
     public AppScrollTarget Target => target;
 
@@ -501,6 +505,7 @@ internal sealed class AppScrollDriver(IAppScrollSurface surface, AppScrollTarget
     {
         target.Clear();
         _changeIssued = false;
+        _skipFinal = false;
         _serial++;
     }
 
@@ -513,6 +518,9 @@ internal sealed class AppScrollDriver(IAppScrollSurface surface, AppScrollTarget
         var tolerance = surface.Tolerance(at);
         surface.CancelOwn();
         _serial++;
+        // Made inside a final's dispatch (an app's write in MAUI's Scrolled answer to it): that final, reaching the port after
+        // MAUI's handler, is the motion before this scroll, not its stop (gate 48956348346: it spent both asks).
+        _skipFinal = surface.InFinalDispatch;
         if (!inFlight && Math.Abs(offset - at) <= tolerance)
         {
             target.Clear();
@@ -545,6 +553,11 @@ internal sealed class AppScrollDriver(IAppScrollSurface surface, AppScrollTarget
     /// <summary>A non-intermediate change: <see langword="true"/> when the app's scroll was asked again (still on its way).</summary>
     public bool OnFinal()
     {
+        if (_skipFinal)
+        {
+            _skipFinal = false;
+            if (target.Active) return true;
+        }
         _changeIssued = false;
         if (!target.Active) return false;
         // A final raised inside the ask's own layout pass is the stop being asked about (run 48920792455).

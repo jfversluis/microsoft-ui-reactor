@@ -413,6 +413,7 @@ public class CarouselWindowsLogicTests
         public double ScrollableWidth { get; set; } = 1500;
         public bool Moving { get; set; }
         public bool OwnInFlight { get; set; }
+        public bool InFinalDispatch { get; set; }
         public (int Index, double Distance)? ShownNow = (0, 0);
         public Func<int, double?> Planner = index => index * 300;
         public Func<double, bool> Change = _ => true;
@@ -571,6 +572,26 @@ public class CarouselWindowsLogicTests
         Assert.False(driver.Active);
         Assert.Equal(1, surface.Overs);
         Assert.Equal([1200.0, 1200.0, 1200.0], surface.Changes);
+    }
+
+    [Fact]
+    public void V3_TheFinalBeingDispatchedWhenTheRequestWasMade_IsNotItsStop()
+    {
+        // Gate 48956348346: an app's Position = 4 written in MAUI's Scrolled answer to a final (dispatched to MAUI's handler
+        // before the port's) took that final, at the panel's edge, for its own stop and spent both asks.
+        var (driver, surface) = Driver();
+        surface.Offset = 564;
+        surface.ScrollableWidth = 564;
+        surface.ShownNow = (2, -70);
+        surface.InFinalDispatch = true;
+        driver.Start(4, animate: true);
+        surface.InFinalDispatch = false;
+        Assert.True(driver.OnFinal()); // the final being dispatched: still on its way, no ask
+        Assert.Equal(0, driver.Target.Asks);
+        Assert.Single(surface.Changes);
+        Assert.True(driver.Active);
+        Assert.True(driver.OnFinal()); // its own stop at the edge: asked again (positive control)
+        Assert.Equal(1, driver.Target.Asks);
     }
 
     [Fact]
