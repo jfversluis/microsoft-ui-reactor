@@ -414,7 +414,6 @@ internal sealed class WinUICarouselPort : ICarouselPort, IDisposable
     private void OnListUnloaded(object sender, W.RoutedEventArgs e)
     {
         // A re-parent can raise Loaded before the old parent's Unloaded: still in the tree (verification round 2, W4).
-        if (_list.IsLoaded) return;
         _unloaded = true;
         _offsetAtUnload = _sv?.HorizontalOffset;
     }
