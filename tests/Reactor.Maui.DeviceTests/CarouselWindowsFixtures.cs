@@ -68,13 +68,25 @@ public static partial class Fixtures
             var (view, state) = await ShowCarouselApp(c, registry, accept: true, position: 3);
             var native = view.Handler!.PlatformView;
             // The native itself out of its panel and back (either registry's layout: the direct one has no MAUI children).
-            var element = (W.FrameworkElement)native!;
-            var panel = (WC.Panel)Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(element);
-            var index = panel.Children.IndexOf(element);
+            // The nearest panel that holds it, or the wrapper MAUI put around it, as a child.
+            W.UIElement element = (W.FrameworkElement)native!;
+            WC.Panel? panel = null;
+            for (var node = (W.DependencyObject)element; node is not null; node = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(node))
+            {
+                if (Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(node) is WC.Panel holder && node is W.UIElement child && holder.Children.Contains(child))
+                {
+                    panel = holder;
+                    element = child;
+                    break;
+                }
+            }
+            Check(panel is not null, "a panel holds the carousel's native (positive control)");
+            var index = panel!.Children.IndexOf(element);
+            var nativeElement = (W.FrameworkElement)native!;
             var port = WinPortOf(view);
             using var frames = new WinCarouselFrames(() => view);
             panel.Children.RemoveAt(index);
-            await c.WaitFor(() => !element.IsLoaded, "unloaded", 5000);
+            await c.WaitFor(() => !nativeElement.IsLoaded, "unloaded", 5000);
             await c.Settle(300);
             panel.Children.Insert(index, element);
             await c.WaitFor(() => view.Handler?.PlatformView is W.FrameworkElement { IsLoaded: true }, "loaded again", 5000);
@@ -323,6 +335,21 @@ public static partial class Fixtures
                 Check(ShownAligned(view), $"{label}: aligned");
                 Equal(0, state.Reports.Count, $"{label}: nothing reported");
                 Equal(0, WinPortOf(view).Expiries, $"{label}: the placement revealed (no expiry)");
+                if (loop && position == 4 && peek == 40)
+                {
+                    // Spec 908 §5.7's performance premise (PR #35's review, L7): what one Sample() costs at rest (a walk of the
+                    // panel's realized containers, one TransformToVisual each), reported.
+                    var port = WinPortOf(view);
+                    var costs = new List<double>();
+                    for (var i = 0; i < 400; i++)
+                    {
+                        var clock = Stopwatch.StartNew();
+                        _ = port.Sample();
+                        costs.Add(clock.Elapsed.TotalMilliseconds);
+                    }
+                    costs.Sort();
+                    Note($"Sample() at rest ({label}): median {costs[costs.Count / 2]:0.###} ms, p95 {costs[costs.Count * 95 / 100]:0.###} ms, max {costs[^1]:0.###} ms over {costs.Count}");
+                }
                 c.Unmount();
             }
         }

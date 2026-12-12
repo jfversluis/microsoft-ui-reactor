@@ -270,6 +270,7 @@ internal sealed class WinUICarouselPort : ICarouselPort, IDisposable
     private bool _ready;
     private bool _replacing;
     private bool _unloaded;
+    private int _appAsks;
     private bool _layoutSeen;
     private bool _subtreeExcluded;
     private int _watchdogFrames;
@@ -388,34 +389,53 @@ internal sealed class WinUICarouselPort : ICarouselPort, IDisposable
         // Within the offset's resolution (a looping list rests up to 4 DIPs off, AB2: PR #35's review, M1).
         if (!e.IsIntermediate && _own.Target is { } target && _sv is { } sv
             && Math.Abs(sv.HorizontalOffset - target) <= CarouselPaging.AlignTolerance(target)) _projection = null;
-        if (!e.IsIntermediate && _sv is { } at && _app.Active)
-        {
-            var tolerance = CarouselPaging.AlignTolerance(at.HorizontalOffset);
-            var onItem = Measure() is { } shown && shown.Index == _app.Index && Math.Abs(shown.Distance) <= tolerance;
-            switch (_app.Final(at.HorizontalOffset, tolerance, onItem))
-            {
-                case AppScrollFinal.AskAgain:
-                    // An animation to an item the panel hadn't measured stops at its estimated end (run 48818160883: 776 for
-                    // 1200), or the panel anchors its content under the offset meanwhile (W75: the target offset reached,
-                    // another item there): asked again, re-planned from the item shown, as the controller asks its own.
-                    if (PlanTarget(at, _app.Index, out var from) is { } replanned)
-                    {
-                        Log($"the app's scroll stopped at {at.HorizontalOffset:0.#} ({from}), not on item {_app.Index}: asked again towards {replanned:0.#}");
-                        _app.Retarget(at.HorizontalOffset, replanned);
-                        at.ChangeView(replanned, null, null, false);
-                        _onInteraction?.Invoke();
-                        return;
-                    }
-                    _app.Clear();
-                    FollowMauiPosition();
-                    break;
-                case AppScrollFinal.Done:
-                    Log($"the app's scroll is over at {at.HorizontalOffset:0.#}");
-                    FollowMauiPosition();
-                    break;
-            }
-        }
+        if (!e.IsIntermediate && _sv is { } at && _app.Active && OnAppFinal(at)) return;
         _onInteraction?.Invoke();
+    }
+
+    // The app's scroll at a non-intermediate change: true when it was asked again (still on its way).
+    private bool OnAppFinal(WC.ScrollViewer at)
+    {
+        var tolerance = CarouselPaging.AlignTolerance(at.HorizontalOffset);
+        var onItem = Measure() is { } shown && shown.Index == _app.Index && Math.Abs(shown.Distance) <= tolerance;
+        switch (_app.Final(at.HorizontalOffset, tolerance, onItem))
+        {
+            case AppScrollFinal.AskAgain:
+                // An animation to an item the panel hadn't measured stops at its estimated end (run 48818160883: 776 for
+                // 1200), or the panel anchors its content under the offset meanwhile (W75: the target offset reached, another
+                // item there): asked again, re-planned from the item shown, the panel's measure invalidated first (as AB14's
+                // chase does), as the controller asks its own.
+                _list.ItemsPanelRoot?.InvalidateMeasure();
+                at.InvalidateScrollInfo();
+                _list.UpdateLayout();
+                if (PlanTarget(at, _app.Index, out var from) is { } replanned)
+                {
+                    Log($"the app's scroll stopped at {at.HorizontalOffset:0.#} ({from}), not on item {_app.Index}: asked again towards {replanned:0.#}");
+                    _app.Retarget(at.HorizontalOffset, replanned);
+                    var serial = ++_appAsks;
+                    var askedAt = at.HorizontalOffset;
+                    at.ChangeView(replanned, null, null, false);
+                    // A ChangeView the scroll viewer clamps where it already is raises no ViewChanged (run 48907019860: 988,
+                    // the panel's estimated end, for 1200): looked at again at the next frame.
+                    NextFrame(() =>
+                    {
+                        if (!_disposed && serial == _appAsks && _app.Active && _sv is { } sv && !_motion.Moving
+                            && Math.Abs(sv.HorizontalOffset - askedAt) < 0.5 && !OnAppFinal(sv))
+                            _onInteraction?.Invoke();
+                    });
+                    _onInteraction?.Invoke();
+                    return true;
+                }
+                _app.Clear();
+                FollowMauiPosition();
+                return false;
+            case AppScrollFinal.Done:
+                Log($"the app's scroll is over at {at.HorizontalOffset:0.#}");
+                FollowMauiPosition();
+                return false;
+            default:
+                return false;
+        }
     }
 
     // An app's scroll is over: MAUI's Position follows, as its own answer would (its write: a top-level change in a bracket).
@@ -804,7 +824,11 @@ internal sealed class WinUICarouselPort : ICarouselPort, IDisposable
                 if (!CarouselPlacementSeams.HoldReveal) Reveal();
                 break;
             case PlacementStep.Jump:
-                PlacementJump(sv, offset + placement.Jump + JumpError(pitch, placement.Jumps));
+                // Looping, the shorter way round can run off the range's start (a list MAUI rebuilt sits at item 0 of it,
+                // WCP-R1, run 48907008574: stuck at 0 asking for item 4 one back): the other way, then.
+                var jump = placement.Jump;
+                if (_view.Loop && offset + jump < -0.5) jump += Count * pitch;
+                PlacementJump(sv, offset + jump + JumpError(pitch, placement.Jumps));
                 break;
         }
     }

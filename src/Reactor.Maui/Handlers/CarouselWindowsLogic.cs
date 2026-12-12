@@ -400,7 +400,8 @@ internal sealed class AppScrollTarget(Func<long> ticks, TimeSpan bound)
         var travel = target - _start;
         var moved = offset - _start;
         var atTarget = Math.Abs(offset - target) <= tolerance;
-        var onPathShort = !atTarget && Math.Sign(moved) == Math.Sign(travel) && Math.Abs(moved) < Math.Abs(travel);
+        // Short on its own path, or not moved at all (an ask the scroll viewer clamped where it already was).
+        var onPathShort = !atTarget && (Math.Abs(moved) < 0.5 || Math.Sign(moved) == Math.Sign(travel) && Math.Abs(moved) < Math.Abs(travel));
         if ((atTarget || onPathShort) && _asks < MaxAsks)
         {
             _asks++;

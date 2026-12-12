@@ -370,6 +370,17 @@ public class CarouselWindowsLogicTests
     }
 
     [Fact]
+    public void H1_AnAskTheScrollViewerClampedWhereItWas_IsAskedAgain()
+    {
+        // Asked again from the panel's estimated end, the scroll viewer stays there (no movement at all): short, not elsewhere.
+        var (scroll, _) = AppScroll();
+        scroll.Start(0, 1200, 1, index: 4);
+        Assert.Equal(AppScrollFinal.AskAgain, scroll.Final(988, 1, onItem: false));
+        scroll.Retarget(988, 1200);
+        Assert.Equal(AppScrollFinal.AskAgain, scroll.Final(988, 1, onItem: false));
+    }
+
+    [Fact]
     public void H1_TheScrollEndsAtItsBound_AndOnClear()
     {
         var (scroll, advance) = AppScroll();
