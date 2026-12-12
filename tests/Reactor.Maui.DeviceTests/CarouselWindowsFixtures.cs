@@ -1334,6 +1334,12 @@ public static partial class Fixtures
         // late start in 2 of 6 gate runs (verification round 2: 49004873610, 49011858618), the touch's, not the port's.
         await CarouselSettled(c, view);
         await c.Settle(300);
+        await CarouselSettled(c, view);
+        // Settled on its own: MAUI's initial positioning doesn't move it after the reveal (it landed on p0, reported 0, in
+        // every run of bc30f1bde before the fix).
+        Note($"Loop on, settled: reports [{string.Join(",", state.Reports)}], shown {ShownKey(view)}; trace {WinTrace(view, 8)}");
+        Equal("p4", ShownKey(view), "Loop on: still the declared item once settled");
+        Equal(0, state.Reports.Count, "Loop on: nothing reported once settled");
         var marks = new List<string>();
         await CarouselPlatform.Drag(view, new Drag(-240, 400, 200), marks.Add, null);
         await CarouselSettled(c, view);
@@ -1367,6 +1373,11 @@ public static partial class Fixtures
         Check(raw > list.Items.Count / 4 && raw < list.Items.Count * 3 / 4, $"peek 30: the list sits in the middle of its loop range (index {raw} of {list.Items.Count})");
         Check(peekVisible.All(k => k == "p0"), $"peek 30: every visible frame shows the declared item ({string.Join(",", peekVisible.Distinct())})");
         Equal(0, state.Reports.Count, "peek 30: nothing reported");
+        await CarouselSettled(c, view);
+        await c.Settle(300);
+        await CarouselSettled(c, view);
+        Equal("p0", ShownKey(view), "peek 30: still the declared item once settled");
+        Equal(0, state.Reports.Count, "peek 30: nothing reported once settled");
         await CarouselPlatform.Drag(view, new Drag(240, 400, 200), _ => { }, null);
         await CarouselSettled(c, view);
         Note($"peek 30, a swipe back from item 0: reports [{string.Join(",", state.Reports)}], shown {ShownKey(view)}");

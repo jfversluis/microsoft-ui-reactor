@@ -172,6 +172,14 @@ internal sealed class ReactorCarouselViewHandler : MauiCarouselHandler
                 index = now;
                 item = current;
             }
+            // MAUI's own initial positioning (UpdateInitialPosition's ScrollTo for the declared item) while the placement places
+            // that item: the placement's. Served by MAUI's own animated ScrollTo it landed one past it after the reveal (a
+            // looping remount, verification round 2's gates) and its rest read as input.
+            if (index >= 0 && port.Placing && index == port.PlacementDeclared)
+            {
+                port.LogForHandler($"MAUI's scroll to the declared item {index} during the placement: the placement's");
+                return Task.CompletedTask;
+            }
             if (index >= 0 && port.AppScroll(index, args.IsAnimated, item)) return Task.CompletedTask;
         }
         return base.ScrollTo(args);
@@ -386,6 +394,11 @@ internal sealed class WinUICarouselPort : ICarouselPort, IDisposable
 
     // Witnesses for the device tests.
     internal bool Placing => _placement is not null;
+
+    /// <summary>The item the placement places (while placing).</summary>
+    internal int? PlacementDeclared => _placement is null ? null : Declared();
+
+    internal void LogForHandler(string what) => Log(what);
     internal bool Ready => _ready;
     internal int Expiries { get; private set; }
     internal string? LastExpiry { get; private set; }
