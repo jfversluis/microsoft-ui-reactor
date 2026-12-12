@@ -67,13 +67,16 @@ public static partial class Fixtures
             CarouselPlacementSeams.Trace = true;
             var (view, state) = await ShowCarouselApp(c, registry, accept: true, position: 3);
             var native = view.Handler!.PlatformView;
-            var parent = (Microsoft.Maui.Controls.Layout)view.Parent!;
-            var index = parent.Children.IndexOf(view);
+            // The native itself out of its panel and back (either registry's layout: the direct one has no MAUI children).
+            var element = (W.FrameworkElement)native!;
+            var panel = (WC.Panel)Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(element);
+            var index = panel.Children.IndexOf(element);
             var port = WinPortOf(view);
             using var frames = new WinCarouselFrames(() => view);
-            parent.Children.RemoveAt(index);
+            panel.Children.RemoveAt(index);
+            await c.WaitFor(() => !element.IsLoaded, "unloaded", 5000);
             await c.Settle(300);
-            parent.Children.Insert(index, view);
+            panel.Children.Insert(index, element);
             await c.WaitFor(() => view.Handler?.PlatformView is W.FrameworkElement { IsLoaded: true }, "loaded again", 5000);
             await CarouselSettled(c, view);
             await c.Settle(300);
@@ -99,7 +102,14 @@ public static partial class Fixtures
         {
             CarouselPlacementSeams.Trace = true;
             var (view, state) = await ShowCarouselApp(c, registry, accept: true, position: 2);
-            var parent = (Microsoft.Maui.Controls.Layout)view.Parent!;
+            if (view.Parent is not Microsoft.Maui.Controls.Layout parent)
+            {
+                // The direct registry's stack is a direct view: no MAUI layout holds the carousel to take it out and add it
+                // back. The replacement path itself is the carousel's (a Controls view on either registry): [controls] runs it.
+                Note("a handler replacement: not on the direct registry (no MAUI layout holds the carousel)");
+                c.Unmount();
+                return;
+            }
             var index = parent.Children.IndexOf(view);
             var oldPort = WinPortOf(view);
             var oldNative = view.Handler!.PlatformView;
@@ -219,7 +229,8 @@ public static partial class Fixtures
 
         private void Sample()
         {
-            if (_view() is not { Handler.PlatformView: W.DependencyObject root } view) return;
+            // Only a native on screen: one unloaded (out of the tree) shows nothing, whatever its containers' transforms say.
+            if (_view() is not { Handler.PlatformView: W.FrameworkElement { IsLoaded: true } root } view) return;
             if (WinUITree.Walk(root).OfType<WC.ScrollViewer>().FirstOrDefault() is not { } sv) return;
             Frames.Add((sv.Opacity <= 0, WinCentredKey(view)));
         }

@@ -336,10 +336,12 @@ public class CarouselWindowsLogicTests
     public void H1_AStopShortOnItsPath_IsAskedAgainTwice_ThenOver()
     {
         var (scroll, _) = AppScroll();
-        scroll.Start(0, 1200, 1);
-        Assert.Equal(AppScrollFinal.AskAgain, scroll.Final(776, 1));
-        Assert.Equal(AppScrollFinal.AskAgain, scroll.Final(1000, 1));
-        Assert.Equal(AppScrollFinal.Done, scroll.Final(1100, 1));
+        scroll.Start(0, 1200, 1, index: 4);
+        Assert.Equal(AppScrollFinal.AskAgain, scroll.Final(776, 1, onItem: false));
+        scroll.Retarget(776, 1200);
+        Assert.Equal(AppScrollFinal.AskAgain, scroll.Final(1000, 1, onItem: false));
+        scroll.Retarget(1000, 1200);
+        Assert.Equal(AppScrollFinal.Done, scroll.Final(1100, 1, onItem: false));
         Assert.False(scroll.Active);
     }
 
@@ -348,12 +350,23 @@ public class CarouselWindowsLogicTests
     {
         var (scroll, _) = AppScroll();
         scroll.Start(600, 600 + 300, 1);
-        Assert.Equal(AppScrollFinal.Done, scroll.Final(300, 1)); // a key moved the list back
-        Assert.Equal(AppScrollFinal.None, scroll.Final(600, 1)); // over: a later change is nobody's to undo
+        Assert.Equal(AppScrollFinal.Done, scroll.Final(300, 1, onItem: false)); // a key moved the list back
+        Assert.Equal(AppScrollFinal.None, scroll.Final(600, 1, onItem: false)); // over: a later change is nobody's to undo
         scroll.Start(600, 900, 1);
-        Assert.Equal(AppScrollFinal.Done, scroll.Final(1200, 1)); // past the target: not a stop short
+        Assert.Equal(AppScrollFinal.Done, scroll.Final(1200, 1, onItem: false)); // past the target: not a stop short
         scroll.Start(600, 900, 1);
-        Assert.Equal(AppScrollFinal.Done, scroll.Final(899.5, 1)); // landed
+        Assert.Equal(AppScrollFinal.Done, scroll.Final(899.5, 1, onItem: true)); // landed on its item
+    }
+
+    [Fact]
+    public void H1_TheTargetOffsetReachedWithAnotherItemThere_IsAskedAgain()
+    {
+        // The panel anchored its content under the offset while the scroll ran (W75): the offset is the target's, the item
+        // there isn't the scroll's.
+        var (scroll, _) = AppScroll();
+        scroll.Start(98_304_912, 98_304_612, 8.5, index: 2);
+        Assert.Equal(AppScrollFinal.AskAgain, scroll.Final(98_304_608, 8.5, onItem: false));
+        Assert.Equal(AppScrollFinal.Done, scroll.Final(98_304_828, 8.5, onItem: true));
     }
 
     [Fact]
@@ -363,10 +376,10 @@ public class CarouselWindowsLogicTests
         scroll.Start(0, 1200, 1);
         advance();
         Assert.False(scroll.Active);
-        Assert.Equal(AppScrollFinal.None, scroll.Final(776, 1));
+        Assert.Equal(AppScrollFinal.None, scroll.Final(776, 1, onItem: false));
         scroll.Start(0, 1200, 1);
         scroll.Clear();
-        Assert.Equal(AppScrollFinal.None, scroll.Final(776, 1));
+        Assert.Equal(AppScrollFinal.None, scroll.Final(776, 1, onItem: false));
     }
 
     [Fact]

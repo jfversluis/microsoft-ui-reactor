@@ -339,7 +339,9 @@ internal enum AppScrollFinal
 /// Spec 908 §5.7.1 AB5 and AB15, after PR #35's review (H1): the app's scroll the port serves through the scroll viewer, from
 /// its <c>ChangeView</c> until it is over. Only a non-intermediate change on the scroll's own path, short of its target, is
 /// its own stop (asked again, twice at most); a change anywhere else is someone else's (a key, the wheel, UI Automation, a
-/// projection) and ends it, as do a landing, Reactor's own scroll and the bound. A scroll that changes nothing never starts.
+/// projection) and ends it, as do a landing on its item, Reactor's own scroll and the bound. A stop at its target offset
+/// with another item there (the panel anchored its content under the offset meanwhile: W75) is asked again too, re-planned
+/// from the item shown. A scroll that changes nothing never starts.
 /// </summary>
 internal sealed class AppScrollTarget(Func<long> ticks, TimeSpan bound)
 {
@@ -357,8 +359,11 @@ internal sealed class AppScrollTarget(Func<long> ticks, TimeSpan bound)
 
     public int Asks => _asks;
 
+    /// <summary>The item the scroll is for.</summary>
+    public int Index { get; private set; } = -1;
+
     /// <summary>Starts the scroll from <paramref name="start"/>; <see langword="false"/>: it would change nothing (no start).</summary>
-    public bool Start(double start, double target, double tolerance)
+    public bool Start(double start, double target, double tolerance, int index = -1)
     {
         _target = null;
         if (Math.Abs(target - start) <= tolerance) return false;
@@ -366,22 +371,37 @@ internal sealed class AppScrollTarget(Func<long> ticks, TimeSpan bound)
         _target = target;
         _since = ticks();
         _asks = 0;
+        Index = index;
         return true;
+    }
+
+    /// <summary>Asked again from <paramref name="start"/> towards a re-planned <paramref name="target"/>.</summary>
+    public void Retarget(double start, double target)
+    {
+        _start = start;
+        _target = target;
     }
 
     public void Clear() => _target = null;
 
-    public AppScrollFinal Final(double offset, double tolerance)
+    /// <summary>A non-intermediate change at <paramref name="offset"/>; <paramref name="onItem"/>: its item is centred there.</summary>
+    public AppScrollFinal Final(double offset, double tolerance, bool onItem)
     {
         if (Target is not { } target)
         {
             _target = null;
             return AppScrollFinal.None;
         }
+        if (onItem)
+        {
+            _target = null;
+            return AppScrollFinal.Done;
+        }
         var travel = target - _start;
         var moved = offset - _start;
-        var onPathShort = Math.Abs(offset - target) > tolerance && Math.Sign(moved) == Math.Sign(travel) && Math.Abs(moved) < Math.Abs(travel);
-        if (onPathShort && _asks < MaxAsks)
+        var atTarget = Math.Abs(offset - target) <= tolerance;
+        var onPathShort = !atTarget && Math.Sign(moved) == Math.Sign(travel) && Math.Abs(moved) < Math.Abs(travel);
+        if ((atTarget || onPathShort) && _asks < MaxAsks)
         {
             _asks++;
             return AppScrollFinal.AskAgain;

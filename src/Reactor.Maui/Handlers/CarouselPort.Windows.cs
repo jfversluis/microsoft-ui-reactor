@@ -269,6 +269,7 @@ internal sealed class WinUICarouselPort : ICarouselPort, IDisposable
     private CarouselPlacement? _placement;
     private bool _ready;
     private bool _replacing;
+    private bool _recentred;
     private bool _layoutSeen;
     private bool _subtreeExcluded;
     private int _watchdogFrames;
@@ -373,17 +374,27 @@ internal sealed class WinUICarouselPort : ICarouselPort, IDisposable
         // Within the offset's resolution (a looping list rests up to 4 DIPs off, AB2: PR #35's review, M1).
         if (!e.IsIntermediate && _own.Target is { } target && _sv is { } sv
             && Math.Abs(sv.HorizontalOffset - target) <= CarouselPaging.AlignTolerance(target)) _projection = null;
-        if (!e.IsIntermediate && _sv is { } at)
+        if (!e.IsIntermediate && _sv is { } at && _app.Active)
         {
-            switch (_app.Final(at.HorizontalOffset, CarouselPaging.AlignTolerance(at.HorizontalOffset)))
+            var tolerance = CarouselPaging.AlignTolerance(at.HorizontalOffset);
+            var onItem = Measure() is { } shown && shown.Index == _app.Index && Math.Abs(shown.Distance) <= tolerance;
+            switch (_app.Final(at.HorizontalOffset, tolerance, onItem))
             {
-                case AppScrollFinal.AskAgain when _app.Target is { } appTarget:
+                case AppScrollFinal.AskAgain:
                     // An animation to an item the panel hadn't measured stops at its estimated end (run 48818160883: 776 for
-                    // 1200): asked again from there, as the controller asks its own projections again.
-                    Log($"the app's scroll stopped at {at.HorizontalOffset:0.#} short of {appTarget:0.#}: asked again");
-                    at.ChangeView(appTarget, null, null, false);
-                    _onInteraction?.Invoke();
-                    return;
+                    // 1200), or the panel anchors its content under the offset meanwhile (W75: the target offset reached,
+                    // another item there): asked again, re-planned from the item shown, as the controller asks its own.
+                    if (PlanTarget(at, _app.Index, out var from) is { } replanned)
+                    {
+                        Log($"the app's scroll stopped at {at.HorizontalOffset:0.#} ({from}), not on item {_app.Index}: asked again towards {replanned:0.#}");
+                        _app.Retarget(at.HorizontalOffset, replanned);
+                        at.ChangeView(replanned, null, null, false);
+                        _onInteraction?.Invoke();
+                        return;
+                    }
+                    _app.Clear();
+                    FollowMauiPosition();
+                    break;
                 case AppScrollFinal.Done:
                     Log($"the app's scroll is over at {at.HorizontalOffset:0.#}");
                     FollowMauiPosition();
@@ -430,7 +441,9 @@ internal sealed class WinUICarouselPort : ICarouselPort, IDisposable
     public CarouselSample? Sample()
     {
         if (_disposed || !_ready || Measure() is not { } m || _sv is not { } sv) return null;
-        return new CarouselSample(m.Index, Math.Abs(m.Distance) < CarouselPaging.AlignTolerance(sv.HorizontalOffset), m.Distance, _motion.Moving, _motion.UserDragging);
+        // An app's scroll the port serves is motion until it is over (its animation may not move for a frame or two after the
+        // ChangeView, and two still frames would read as a rest on the item it leaves: PR #35's review round, run 48902409585).
+        return new CarouselSample(m.Index, Math.Abs(m.Distance) < CarouselPaging.AlignTolerance(sv.HorizontalOffset), m.Distance, _motion.Moving || _app.Active, _motion.UserDragging);
     }
 
     /// <summary>
@@ -558,7 +571,7 @@ internal sealed class WinUICarouselPort : ICarouselPort, IDisposable
         _own.Cancel();
         // A scroll that changes nothing (the shown item asked for, at rest) is over at once: no ChangeView is raised for it,
         // so nothing would end it (PR #35's review, H1).
-        if (!_app.Start(sv.HorizontalOffset, target, CarouselPaging.AlignTolerance(sv.HorizontalOffset)))
+        if (!_app.Start(sv.HorizontalOffset, target, CarouselPaging.AlignTolerance(sv.HorizontalOffset), index))
         {
             Log($"the app's scroll to {index} changes nothing (at {sv.HorizontalOffset:0.#})");
             FollowMauiPosition();
@@ -688,10 +701,6 @@ internal sealed class WinUICarouselPort : ICarouselPort, IDisposable
         if (Declared() is { } declared && Pitch(sv) is var pitch && pitch > 0)
         {
             if (!_view.Loop) PlacementJump(sv, declared * pitch + JumpError(pitch, 0));
-            // A looping list MAUI rebuilt sits at the start of its loop range (WCP-R1): towards the declared item's copy in the
-            // middle, as MAUI's own creation centres it (W63); the panel's estimate stops the jump far inside the range, and
-            // the placement's corrective jumps centre the declared item from there.
-            else if (_replacing && Count > 0) PlacementJump(sv, (_list.Items.Count / 2 / Count * Count + declared) * pitch);
         }
         if (!CarouselPlacementSeams.NoLayout) _list.LayoutUpdated += OnPlacementLayout;
         StartWatchdog();
@@ -728,6 +737,7 @@ internal sealed class WinUICarouselPort : ICarouselPort, IDisposable
         ReleaseLandingHide("placed again");
         _ready = false;
         _replacing = true;
+        _recentred = false;
         BeginPlacement();
     }
 
@@ -771,6 +781,23 @@ internal sealed class WinUICarouselPort : ICarouselPort, IDisposable
         var pending = _offsetAtJump is { } before && Math.Abs(offset - before) < 0.5 && _layoutPasses - _jumpPass < 2;
         if (_offsetAtJump is { } moved && Math.Abs(offset - moved) >= 0.5) _offsetAtJump = null;
         var measured = Measure();
+        // A looping list MAUI rebuilt sits at the start of its loop range (WCP-R1), where a swipe back soon reaches the range's
+        // start: once the panel's estimate has grown past the start (the rebuild's first passes still carry the old extent,
+        // 1412 for 5 items), a jump towards the declared item's copy in the middle, as MAUI's own creation centres it (W63);
+        // the placement's corrective jumps centre it from wherever the estimate stops the jump.
+        if (_replacing && _view.Loop && !_recentred && measured is { } near && Count is var count and > 0
+            && (near.Raw < count * 4 || near.Raw >= _list.Items.Count - count * 4))
+        {
+            var reach = sv.ScrollableWidth - count * pitch;
+            if (reach < count * 8 * pitch)
+            {
+                Log($"layout: offset {offset:0.#}, centred {near.Raw} ({near.Index}), the estimate {sv.ScrollableWidth:0.#} not grown yet");
+                return;
+            }
+            _recentred = true;
+            PlacementJump(sv, Math.Min((_list.Items.Count / 2 / count * count + declared) * pitch, reach));
+            return;
+        }
         var bound = measured is { } at && Bound(at.Container, declared);
         var step = placement.Step(measured?.Index ?? -1, measured?.Distance ?? 0, bound, declared, Count, _view.Loop, pitch, CarouselPaging.AlignTolerance(offset), pending);
         Log($"layout: offset {offset:0.#}, centred {measured?.Raw} ({measured?.Index}) at {measured?.Distance:0.#}, pending {pending}, bound {bound} -> {step}");
