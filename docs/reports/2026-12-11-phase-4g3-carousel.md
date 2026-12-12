@@ -451,8 +451,18 @@ still runs: (a0) failed on the healthy code before, `48951299253`).
 - **Apple CI** at `9823250e4` (the last shared-code change; only Windows-only code and tests after), `48950113095`:
   build ✅; Mac Catalyst **357 / 93 / 0**, interop 5 / 5; iOS **347 / 103 / 0**, on the rerun of the known CI rows
   (`CollectionView_RefsInItemComponents_FollowTheirCells [controls]`, `Animation_CellsReuse [controls]`).
-- **Perf:** the rerun at `a44fedd73` (`48940021373`) passed the candidate on 24 / 24 metrics but its B-vs-B check failed
-  again (`UpdateAll/direct/render`); the second rerun is the paired run at the final code, `48961435355`. The animation
+- **Perf: the paired gate passes at the final code** (`48961435355`, `258ca791b`): the candidate within T on 24 / 24
+  metrics, B vs B passes, the positive control fails adequately on every reachable metric. Before it, the rerun at
+  `a44fedd73` (`48940021373`) passed the candidate on 24 / 24 but its B-vs-B check failed again (`UpdateAll/direct/render`).
+  - **Look leg:** controls/UpdateAll render missed (+15.8% / +18.8%), the known row, which **the base misses too** in the
+    look-only attribution run on the baseline arm (`48988127256`: +17.0% / +15.8%, repeated miss). direct/UpdateAll
+    render missed the absolute 1.5 ms bound (+1.66 / +1.84 ms, +18.1% / +20.4%); in the look-only candidate run
+    (`48988138017`) it was +1.55 / +1.48 ms (a single miss: passes rule 1) and the baseline +1.13 / +1.28 ms. Its relative
+    overhead is the same band as the earlier passing candidate runs (`48940021373`: +18.7% / +18.3% at +1.37 / +1.39 ms;
+    `48911281499`: +16.2% / +16.5%), so the absolute ms moved with the runner, not the code: the look benchmark mounts no
+    carousel, and nothing on its path changed in this round.
+  - **Animation leg:** cell/controls/unanimated-rebind repeated miss (the rebind over its render +4.7% and +4.2% against a 3% tolerance), a
+    row the baseline arm also misses in the interleaved anim run (`48940633122`: +5.0% / +4.7%). The animation
   leg's direct cell rebind miss (p95 57 µs) didn't recur in either later run; the interleaved both-arms anim run
   (`48940633122`) passed it on both arms (candidate p95 10.5 and 9.2 µs, baseline 24.3 and 15.2) and failed premise 8 on
   both arms on other rows (the unanimated rebind's +5% on the baseline), so those misses are the runner's, not 4g-3's.
@@ -480,6 +490,5 @@ still runs: (a0) failed on the healthy code before, `48951299253`).
 - **v1b survives on device:** WinUI never refused the twin request in practice (the second plan differed as the content
   moved), so the refusal branch is reachable only headless, where it is killed.
 - **`Flow_Walk [controls]`** failed twice in 38 saved full Windows runs (not a carousel path); in the ledger.
-- **Pending at the time of writing:** the paired perf at the final code (`48961435355`).
 - **Upstream:** MAUI's main branch checks a direct `[ElementHandler]` before a base type's registration; AB32 makes
   `UseReactor()` unnecessary for the carousel already, and the loud error remains its fallback.
