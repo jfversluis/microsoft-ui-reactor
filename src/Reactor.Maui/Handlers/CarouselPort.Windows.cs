@@ -510,7 +510,7 @@ internal sealed class WinUICarouselPort : ICarouselPort, IDisposable
 
         // Reactor's change issued and not final, superseded or not (an app's command supersedes the call before its request
         // reaches the port, while the animation still runs: device AppScrollInFlight (a0)).
-        public bool OwnInFlight => port._ownIssued || port.OwnJumpShort;
+        public bool OwnInFlight => port._ownIssued || (port.OwnJumpShort && false);
 
         public bool InFinalDispatch => port._handler.InFinalDispatch;
 
