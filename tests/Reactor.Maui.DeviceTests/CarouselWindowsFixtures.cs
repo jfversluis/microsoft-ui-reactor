@@ -1331,7 +1331,7 @@ public static partial class Fixtures
     private static async Task WinCarouselWithoutUseReactor(FixtureContext c, ElementHandlerRegistry registry)
     {
         // A Reactor tree in a ReactorView whose MAUI context resolves handlers as an app without UseReactor() does, shown in a
-        // WinUI popup over the test page. With the binding, the carousel gets Reactor's handler ahead of MAUI's ToHandler (a
+        // WinUI popup over the test page (no MAUI window: the view is given its services). With the binding, the carousel gets Reactor's handler ahead of MAUI's ToHandler (a
         // port, placed at the declared item, projecting a declared change); with it off (the positive control), MAUI's own.
         c.Show(Label("host").AutomationId("host"));
         var host = await Loaded<IView>(c, "host");
@@ -1346,7 +1346,7 @@ public static partial class Fixtures
             var assigned = CarouselHandlerBinding.Assigned;
             CarouselPlacementSeams.Trace = true;
             var state = new CarouselState { Accept = true };
-            var reactorView = new Microsoft.UI.Reactor.Maui.Hosting.ReactorView(Component<CarouselApp, CarouselProps>(new(state, Pages, 2)), registry)
+            var reactorView = new Microsoft.UI.Reactor.Maui.Hosting.ReactorView(Component<CarouselApp, CarouselProps>(new(state, Pages, 2)), registry, real.Services)
             {
                 WidthRequest = 320,
                 HeightRequest = 260,
