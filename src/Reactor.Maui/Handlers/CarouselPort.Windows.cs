@@ -307,6 +307,7 @@ internal sealed class WinUICarouselPort : ICarouselPort, IDisposable
     private Action? _onInteraction;
     private CarouselOwnCall? _projection;
     private bool _ownJump;
+    private bool _ownIssued;
     private readonly AppScrollDriver _app;
     private OwnedNativeValue? _landingHide;
     private bool _barrierHide;
@@ -436,6 +437,7 @@ internal sealed class WinUICarouselPort : ICarouselPort, IDisposable
     private void OnManipulationStarted(object? sender, object e)
     {
         Log("manipulation started");
+        _ownIssued = false;
         ReleaseLandingHide("a manipulation");
         _app.Clear();
         _motion.ManipulationStarted();
@@ -463,6 +465,7 @@ internal sealed class WinUICarouselPort : ICarouselPort, IDisposable
             ReleaseLandingHide("landed");
         _motion.ViewChanged(e.IsIntermediate);
         _own.ViewChanged(e.IsIntermediate);
+        if (!e.IsIntermediate) _ownIssued = false;
         // The projection (or an app's scroll) landed or stopped: MAUI's Scrolled answers again (it reads the target, which its
         // Position already holds).
         // Within the offset's resolution (a looping list rests up to 4 DIPs off, AB2: PR #35's review, M1).
@@ -482,7 +485,9 @@ internal sealed class WinUICarouselPort : ICarouselPort, IDisposable
 
         public bool Moving => port._motion.Moving;
 
-        public bool OwnInFlight => port._projection is { Superseded: false } && port._sv is { } sv && port._own.Pending(sv.HorizontalOffset);
+        // Reactor's change issued and not final, superseded or not (an app's command supersedes the call before its request
+        // reaches the port, while the animation still runs: device AppScrollInFlight (a0)).
+        public bool OwnInFlight => port._ownIssued;
 
         public (int Index, double Distance)? Shown() => port.Measure() is { } m ? (m.Index, m.Distance) : null;
 
@@ -671,7 +676,8 @@ internal sealed class WinUICarouselPort : ICarouselPort, IDisposable
             return;
         }
         Log($"scroll to {index} ({(animate ? "animated" : "jump")}) from {from}: offset {sv.HorizontalOffset:0.#} -> {target:0.#}{(call.Replay ? " (the app's, re-issued)" : "")}");
-        if (animate) sv.ChangeView(target, null, null, false);
+        // A change WinUI refuses (the current or imminent view) raises no final, so it isn't in flight.
+        if (animate) _ownIssued = sv.ChangeView(target, null, null, false);
         else JumpTo(sv, target);
     }
 
