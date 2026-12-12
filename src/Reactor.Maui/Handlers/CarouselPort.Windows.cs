@@ -737,7 +737,7 @@ internal sealed class WinUICarouselPort : ICarouselPort, IDisposable
             // PR #35's review, M2); an index request as its index.
             Log($"the app's scroll to {index} waits for {(replacing ? "the list placed again" : "the publication's barrier")}");
             // Its kind kept: an item request as its item, an index request as its index (verification round 2, W2).
-            _deferredApp = (index, item, animate);
+            _deferredApp = (index, item ?? (index >= 0 && index < Count ? _view.Host.Items[index] : null), animate);
             return true;
         }
         // Verification round 1, V1: a request that changes nothing ends at once only with nothing in flight (AppScrollDriver).
