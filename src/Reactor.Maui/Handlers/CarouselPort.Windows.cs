@@ -1067,8 +1067,12 @@ internal sealed class WinUICarouselPort : ICarouselPort, IDisposable
     // extent (run 48830952266: still at 388 at the 500 ms bound when only the controller's next projection asked, at 1.6 s).
     private void ChaseStalled() => NextFrame(() =>
     {
-        if (_disposed || _landingHide is null || !_ownJump || _projection is not { Superseded: false } call || _own.Target is not { } target
-            || _sv is not { } sv) return;
+        if (_disposed || _landingHide is null) return;
+        if (!_ownJump || _projection is not { Superseded: false } call || _own.Target is not { } target || _sv is not { } sv)
+        {
+            Log($"the chase ends: own jump {_ownJump}, projection {(_projection is null ? "none" : _projection.Superseded ? "superseded" : "open")}, target {_own.Target:0.#}");
+            return;
+        }
         if (Math.Abs(sv.HorizontalOffset - target) > CarouselPaging.AlignTolerance(target))
         {
             _list.ItemsPanelRoot?.InvalidateMeasure();

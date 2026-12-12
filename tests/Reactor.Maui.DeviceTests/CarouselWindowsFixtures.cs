@@ -654,7 +654,7 @@ public static partial class Fixtures
             }
             await CarouselSettled(c, view);
             if (name.EndsWith("stalled before the barrier", StringComparison.Ordinal)) Check(stalled, $"{name}: the UI thread was stalled (positive control)");
-            Note($"{name}: frames after the publication: sampled [{string.Join(",", after)}], centred text [{string.Join(",", centred)}], at rest {ShownKey(view)}, reports [{string.Join(",", state.Reports)}], projections {view.Controller.Projections}; trace {WinTrace(view, 12)}");
+            Note($"{name}: frames after the publication: sampled [{string.Join(",", after)}], centred text [{string.Join(",", centred)}], at rest {ShownKey(view)}, reports [{string.Join(",", state.Reports)}], projections {view.Controller.Projections}; trace {WinTrace(view, 30)}");
             // What the frame shows: the item centred on screen, in the frames the list is visible.
             var visible = centred.Where(k => k != "(hidden)").ToList();
             Check(visible.Count > 0, $"{name}: a visible frame after the change (positive control)");
