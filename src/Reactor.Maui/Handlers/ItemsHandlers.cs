@@ -729,7 +729,7 @@ internal sealed class CarouselViewHandler : ViewHandler<CarouselViewElement, Rea
     /// </summary>
     public override bool CanUpdate(CarouselViewElement oldElement, CarouselViewElement newElement) =>
         oldElement.Loop == newElement.Loop && oldElement.ItemSpacing == newElement.ItemSpacing
-        && (!newElement.Loop || Equals(oldElement.PeekAreaInsets, newElement.PeekAreaInsets));
+        && true;
 #endif
 
     /// <summary>The declaration clamped to the items: <see langword="null"/> for none.</summary>
