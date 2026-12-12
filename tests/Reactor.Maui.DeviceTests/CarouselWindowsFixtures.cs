@@ -1285,6 +1285,31 @@ public static partial class Fixtures
         }
     }
 
+    // A swipe on a looping carousel at its ~9.8e7 DIP offsets. DirectManipulation sometimes engaged late and the content
+    // moved under half a page (88–112 DIPs for 240: gates 49011858618, 49017626253), so it aligned back: a swipe that
+    // didn't happen as one. Measured by the content under the finger, it is made again (twice at most) and noted.
+    private static async Task<List<string>> LoopSwipe(FixtureContext c, ReactorCarouselView view, double dx)
+    {
+        var marks = new List<string>();
+        var sv = CarouselPlatform.Scroller(view);
+        for (var attempt = 0; attempt < 3; attempt++)
+        {
+            var before = sv.HorizontalOffset;
+            var lifted = double.NaN;
+            await CarouselPlatform.Drag(view, new Drag(dx, 400, 200), m =>
+            {
+                marks.Add(m);
+                if (m.StartsWith("finger up", StringComparison.Ordinal)) lifted = sv.HorizontalOffset;
+            }, null);
+            await CarouselSettled(c, view);
+            var travelled = Math.Abs(lifted - before);
+            marks.Add($"travelled {travelled:0}");
+            if (!(travelled < sv.ViewportWidth / 2)) break;
+            marks.Add("under half a page: made again");
+        }
+        return marks;
+    }
+
     private static async Task WinCarouselLayoutChange(FixtureContext c, ElementHandlerRegistry registry)
     {
         CarouselPlacementSeams.Trace = true;
@@ -1335,20 +1360,17 @@ public static partial class Fixtures
         await CarouselSettled(c, view);
         await c.Settle(300);
         await CarouselSettled(c, view);
-        // Settled on its own: MAUI's initial positioning doesn't move it after the reveal (it landed on p0, reported 0, in
-        // every run of bc30f1bde before the fix).
+        // Settled on its own, nothing moved it off the declared item after the reveal (the panel re-anchors its offset about
+        // 150 ms after a remount's reveal, under the same item).
         Note($"Loop on, settled: reports [{string.Join(",", state.Reports)}], shown {ShownKey(view)}; trace {WinTrace(view, 8)}");
         Equal("p4", ShownKey(view), "Loop on: still the declared item once settled");
         Equal(0, state.Reports.Count, "Loop on: nothing reported once settled");
-        var marks = new List<string>();
-        await CarouselPlatform.Drag(view, new Drag(-240, 400, 200), marks.Add, null);
-        await CarouselSettled(c, view);
+        var marks = await LoopSwipe(c, view, -240);
         Note($"Loop on, a swipe from the last item: reports [{string.Join(",", state.Reports)}], shown {ShownKey(view)}; drag [{string.Join("; ", marks)}]; trace {WinTrace(view, 20)}");
         Equal("0", string.Join(",", state.Reports), "Loop on: a swipe from the last item shows item 0");
         Equal("p0", ShownKey(view), "Loop on: item 0");
-        await CarouselPlatform.Drag(view, new Drag(240, 400, 200), _ => { }, null);
-        await CarouselSettled(c, view);
-        Note($"Loop on, a swipe back: reports [{string.Join(",", state.Reports)}], shown {ShownKey(view)}; trace {WinTrace(view, 14)}");
+        var backMarks = await LoopSwipe(c, view, 240);
+        Note($"Loop on, a swipe back: reports [{string.Join(",", state.Reports)}], shown {ShownKey(view)}; drag [{string.Join("; ", backMarks)}]; trace {WinTrace(view, 14)}");
         Equal("0,4", string.Join(",", state.Reports), "Loop on: a swipe back from item 0 shows item 4");
         Equal("p4", ShownKey(view), "Loop on: item 4");
         state.SetPosition(0);
@@ -1378,8 +1400,7 @@ public static partial class Fixtures
         await CarouselSettled(c, view);
         Equal("p0", ShownKey(view), "peek 30: still the declared item once settled");
         Equal(0, state.Reports.Count, "peek 30: nothing reported once settled");
-        await CarouselPlatform.Drag(view, new Drag(240, 400, 200), _ => { }, null);
-        await CarouselSettled(c, view);
+        await LoopSwipe(c, view, 240);
         Note($"peek 30, a swipe back from item 0: reports [{string.Join(",", state.Reports)}], shown {ShownKey(view)}");
         Equal("4", string.Join(",", state.Reports), "peek 30: a swipe back from item 0 wraps to item 4");
         state.SetPosition(0);
