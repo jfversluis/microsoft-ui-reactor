@@ -611,6 +611,40 @@ public class CarouselWindowsLogicTests
     }
 
     [Fact]
+    public void V3_TheFinalBeingDispatchedWhenTheRequestWasMade_IsNotItsStop()
+    {
+        // Gate 48956348346: an app's Position = 4 written in MAUI's Scrolled answer to a final (dispatched to MAUI's handler
+        // before the port's) took that final, at the panel's edge, for its own stop and spent both asks.
+        var (driver, surface) = Driver();
+        surface.Offset = 564;
+        surface.ScrollableWidth = 564;
+        surface.ShownNow = (2, -70);
+        surface.InFinalDispatch = true;
+        driver.Start(4, animate: true);
+        surface.InFinalDispatch = false;
+        Assert.True(driver.OnFinal()); // the final being dispatched: still on its way, no ask
+        Assert.Equal(0, driver.Target.Asks);
+        Assert.Single(surface.Changes);
+        Assert.True(driver.Active);
+        Assert.True(driver.OnFinal()); // its own stop at the edge: asked again (positive control)
+        Assert.Equal(1, driver.Target.Asks);
+    }
+
+    [Fact]
+    public void V1_AScrollToWhereTheListIs_WhileTheAppsOwnScrollIsOnItsWay_IsIssued()
+    {
+        // The app's scroll to 4 is issued and hasn't moved; the app then asks for item 0, where the list still is: issued
+        // (the scroll to 4 would carry the list away), not a no-op.
+        var (driver, surface) = Driver();
+        driver.Start(4, animate: true);
+        Assert.True(driver.Start(0, animate: true));
+        Assert.Equal([1200.0, 0.0], surface.Changes);
+        Assert.True(driver.Active);
+        Assert.Equal(0, driver.Index);
+        Assert.Equal(0, surface.Overs);
+    }
+
+    [Fact]
     public void V3_ARecheckMadeObsoleteByANewRequest_DoesNothing()
     {
         var (driver, surface) = Driver();
