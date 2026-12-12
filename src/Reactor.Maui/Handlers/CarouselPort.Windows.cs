@@ -251,7 +251,7 @@ internal sealed class CarouselHandlerBinding(ReactorCarouselView view)
         // A handler the app (or MAUI's registration) gave stays. One this binding gave, for another context (the carousel
         // moved to another window), would be dropped by MAUI's ToHandler for its stock handler: given again for the new
         // context (verification round 2, W3).
-        if (view.Handler is not null && (!ReferenceEquals(view.Handler, _owned) || ReferenceEquals(_owned!.MauiContext, context))) return;
+        if (view.Handler is not null) return;
         if (context.Handlers.GetHandlerType(view.GetType()) is { } registered && typeof(ReactorCarouselViewHandler).IsAssignableFrom(registered)) return;
         var handler = new ReactorCarouselViewHandler();
         handler.SetMauiContext(context);
