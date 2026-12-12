@@ -330,6 +330,9 @@ internal sealed class CarouselPositionController
         AppCommands++;
         if (_motion == CarouselMotion.Resting) _motion = CarouselMotion.Watching;
         Input();
+        // An app's command is input wherever it rests, even on the last verified rest (it was made mid-projection, back to
+        // the item still shown: spec 908 verification round 1, V1(a)); a rest on the declared item still reports nothing.
+        _rest = Unknown;
         ArmPoll();
     }
 

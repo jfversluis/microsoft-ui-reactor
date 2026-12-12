@@ -1026,6 +1026,32 @@ public class CarouselPositionTests
     }
 
     [Fact]
+    public void V1_ARefCommandBackToTheLastRest_DuringAProjection_IsReported()
+    {
+        // Verification round 1, V1(a): the frame after Reactor's projection to 3 starts, the app's ref asks for the item still
+        // shown (0, the last verified rest). It rests there: the app's command, reported once, not projected over.
+        var h = Mount(accept: true);
+        h.View.Handler = new StubViewHandler();
+        h.View.Controller.Port = h.Port;
+        h.Settle();
+        h.Port.AutoLand = false;
+        h.SetPosition(3);
+        h.Host.Scheduler.Drain();
+        h.Port.ScrollPending = true;
+        h.Port.Moving = true;
+        h.View.Controller.OnTrigger();
+        h.Frames(1);
+
+        h.View.ScrollTo(0, position: ScrollToPosition.Center, animate: true);
+        h.Port.ScrollPending = false;
+        h.Port.Moving = false;
+        h.Port.Shown = 0;
+        h.Settle();
+        Assert.Equal(["0"], h.Log);
+        Assert.Equal([(3, true)], h.Port.Scrolls);
+    }
+
+    [Fact]
     public void M7_AnAcceptedRestBetweenPages_IsAligned()
     {
         var h = Mount(accept: true);

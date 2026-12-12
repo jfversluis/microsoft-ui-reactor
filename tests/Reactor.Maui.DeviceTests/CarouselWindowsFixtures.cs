@@ -142,8 +142,9 @@ public static partial class Fixtures
             await c.Settle(300);
             await CarouselSettled(c, view);
             var trace = WinTrace(view, 16);
-            Note($"a ref ScrollTo(1) as the list loads again: reports [{string.Join(",", state.Reports)}], shown {ShownKey(view)}; trace {trace}");
-            Check(trace.Contains("waits for the list placed again", StringComparison.Ordinal), "the command waited for the list (positive control: made while it was out of the tree)");
+            var waited = WinPortOf(view).Trace?.Any(t => t.Contains("waits for the list placed again", StringComparison.Ordinal)) ?? false;
+            Note($"a ref ScrollTo(1) as the list loads again: waited {waited}, reports [{string.Join(",", state.Reports)}], shown {ShownKey(view)}; trace {trace}");
+            Check(waited, "the command waited for the list (positive control: made while it was out of the tree)");
             Equal("1", string.Join(",", state.Reports), "the command is reported once");
             Equal("p1", ShownKey(view), "and lands");
             c.Unmount();
@@ -1193,6 +1194,7 @@ public static partial class Fixtures
             return (ReactorCarouselView)state.Ref.Current!;
         }
         var old = view;
+        var oldPort = WinPortOf(old);
         var frames = new WinCarouselFrames(() => state.Ref.Current);
         setLoop(true);
         await c.Drain();
@@ -1201,8 +1203,8 @@ public static partial class Fixtures
         var visible = frames.Visible.ToList();
         var list = (WC.ListViewBase)view.Handler!.PlatformView!;
         var raw = WinPortOf(view).ShownRaw ?? -1;
-        Note($"Loop on: remounted {!ReferenceEquals(old, view)}, the old port retired {WinPortOf(old).Disposed}; items {countBefore} → {list.Items.Count}; shown {ShownKey(view)}, index {raw} in the loop range; frames {frames.Describe()}; reports [{string.Join(",", state.Reports)}]; trace {WinTrace(view, 20)}");
-        Check(!ReferenceEquals(old, view) && WinPortOf(old).Disposed, "Loop on: a new carousel, the old one's port retired");
+        Note($"Loop on: remounted {!ReferenceEquals(old, view)}, the old port retired {oldPort.Disposed}; items {countBefore} → {list.Items.Count}; shown {ShownKey(view)}, index {raw} in the loop range; frames {frames.Describe()}; reports [{string.Join(",", state.Reports)}]; trace {WinTrace(view, 20)}");
+        Check(!ReferenceEquals(old, view) && oldPort.Disposed, "Loop on: a new carousel, the old one's port retired");
         Check(list.Items.Count > Pages.Length, $"Loop on: the list loops (items {list.Items.Count})");
         Check(raw > list.Items.Count / 4 && raw < list.Items.Count * 3 / 4, $"Loop on: the list sits in the middle of its loop range (index {raw} of {list.Items.Count})");
         Check(visible.All(k => k == "p4"), $"Loop on: every visible frame shows the declared item ({string.Join(",", visible.Distinct())})");
@@ -1316,7 +1318,9 @@ public static partial class Fixtures
         c.Show(Label("host").AutomationId("host"));
         var host = await Loaded<IView>(c, "host");
         var real = host.Handler!.MauiContext!;
-        var xamlRoot = ((W.FrameworkElement)host.Handler!.PlatformView!).XamlRoot;
+        var hostNative = (W.FrameworkElement)host.Handler!.PlatformView!;
+        await c.WaitFor(() => hostNative.IsLoaded && hostNative.XamlRoot is not null, "the host label loaded", 10000);
+        var xamlRoot = hostNative.XamlRoot;
         var context = new MauiContext(new WithoutReactorServices(real.Services, new WithoutReactorHandlers(real.Handlers)));
         foreach (var bound in new[] { false, true })
         {
