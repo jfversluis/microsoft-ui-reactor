@@ -11,6 +11,8 @@ using MauiCarouselView = Microsoft.Maui.Controls.CarouselView;
 using W = Microsoft.UI.Xaml;
 using WAuto = Microsoft.UI.Xaml.Automation;
 using WC = Microsoft.UI.Xaml.Controls;
+using Microsoft.Maui.Hosting;
+using Microsoft.Maui.Platform;
 #endif
 
 namespace Reactor.Maui.DeviceTests;
@@ -37,6 +39,8 @@ public static partial class Fixtures
             new($"CarouselView_Wheel_Windows [{r.Name}]", c => WinCarouselWheel(c, r.Create()), 90),
             new($"CarouselView_ItemNames_Windows [{r.Name}]", c => WinCarouselItemNames(c, r.Create()), 90),
             new($"CarouselView_Reload_Windows [{r.Name}]", c => WinCarouselReload(c, r.Create()), 180),
+            new($"CarouselView_AppScrollInFlight_Windows [{r.Name}]", c => WinCarouselAppScrollInFlight(c, r.Create()), 120),
+            new($"CarouselView_WithoutUseReactor_Windows [{r.Name}]", c => WinCarouselWithoutUseReactor(c, r.Create()), 120),
         }),
         new("CarouselView_MissingHandler_Windows", WinCarouselMissingHandler, 60),
         // Last of the Windows carousel fixtures: spec 908 §5.7's gate premise 4 over every carousel the run mounted.
@@ -54,6 +58,8 @@ public static partial class Fixtures
     private static Task WinCarouselWheel(FixtureContext c, ElementHandlerRegistry registry) => WinOnly();
     private static Task WinCarouselItemNames(FixtureContext c, ElementHandlerRegistry registry) => WinOnly();
     private static Task WinCarouselReload(FixtureContext c, ElementHandlerRegistry registry) => WinOnly();
+    private static Task WinCarouselAppScrollInFlight(FixtureContext c, ElementHandlerRegistry registry) => WinOnly();
+    private static Task WinCarouselWithoutUseReactor(FixtureContext c, ElementHandlerRegistry registry) => WinOnly();
     private static Task WinCarouselMissingHandler(FixtureContext c) => WinOnly();
     private static Task WinCarouselOwnershipPremise(FixtureContext c) => WinOnly();
 #else
@@ -105,6 +111,41 @@ public static partial class Fixtures
             await CarouselSettled(c, view);
             Equal("p1", ShownKey(view), "a later declared change is projected");
             Equal(0, state.Reports.Count, "and not reported");
+            c.Unmount();
+        }
+
+        // Verification round 1, V2: an app's command made while the list is out of the tree and loaded again (placed again if
+        // its offset moved) is kept, and runs once the list is shown: it lands, reported once.
+        {
+            CarouselPlacementSeams.Trace = true;
+            var (view, state) = await ShowCarouselApp(c, registry, accept: true, position: 3);
+            W.UIElement element = (W.FrameworkElement)view.Handler!.PlatformView!;
+            WC.Panel? panel = null;
+            for (var node = (W.DependencyObject)element; node is not null; node = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(node))
+            {
+                if (Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(node) is WC.Panel holder && node is W.UIElement child && holder.Children.Contains(child))
+                {
+                    panel = holder;
+                    element = child;
+                    break;
+                }
+            }
+            var nativeElement = (W.FrameworkElement)view.Handler!.PlatformView!;
+            var index = panel!.Children.IndexOf(element);
+            panel.Children.RemoveAt(index);
+            await c.WaitFor(() => !nativeElement.IsLoaded, "unloaded", 5000);
+            await c.Settle(300);
+            panel.Children.Insert(index, element);
+            state.Ref.Current!.ScrollTo(1, position: ScrollToPosition.Center, animate: true);
+            await c.WaitFor(() => nativeElement.IsLoaded, "loaded again", 5000);
+            await CarouselSettled(c, view);
+            await c.Settle(300);
+            await CarouselSettled(c, view);
+            var trace = WinTrace(view, 16);
+            Note($"a ref ScrollTo(1) as the list loads again: reports [{string.Join(",", state.Reports)}], shown {ShownKey(view)}; trace {trace}");
+            Check(trace.Contains("waits for the list placed again", StringComparison.Ordinal), "the command waited for the list (positive control: made while it was out of the tree)");
+            Equal("1", string.Join(",", state.Reports), "the command is reported once");
+            Equal("p1", ShownKey(view), "and lands");
             c.Unmount();
         }
 
@@ -160,7 +201,9 @@ public static partial class Fixtures
         var context = shown.Handler!.MauiContext!;
         CarouselPorts.ResetMissingHandlerReport();
         var before = CarouselPorts.MissingHandlerReports;
-        Check(CarouselPorts.Create(shown) is WinUICarouselPort, "Reactor's handler: a port (positive control)");
+        var control = CarouselPorts.Create(shown);
+        (control as IDisposable)?.Dispose();
+        Check(control is WinUICarouselPort, "Reactor's handler: a port (positive control)");
         Equal(before, CarouselPorts.MissingHandlerReports, "Reactor's handler: no error");
         c.Unmount();
 
@@ -1136,23 +1179,35 @@ public static partial class Fixtures
         var view = (ReactorCarouselView)await Loaded<IView>(c, "carousel");
         await c.WaitFor(() => view.Controller.Port?.Sample() is not null, "the carousel to show", 10000);
         await CarouselSettled(c, view);
-        var list = (WC.ListViewBase)view.Handler!.PlatformView!;
-        var countBefore = list.Items.Count;
+        var countBefore = ((WC.ListViewBase)view.Handler!.PlatformView!).Items.Count;
 
-        // WCP-R1 (PR #35's review, M13): MAUI's rebuild leaves the list at the start of its loop range while the panel
-        // re-estimates; the port places it again, isolated. The swipe comes as soon as the list is shown again (the earliest a
-        // user can touch it): before, a swipe in that window landed on the item before, or bounced (W73).
-        var frames = new WinCarouselFrames(() => view);
+        // Verification round 1, S1 (AB31): MAUI applies Loop and the spacing only when it creates its list, and only its
+        // creation centres a looping list in its range; a change of either remounts the carousel. The new view is placed at
+        // the declared item from its first frame (every visible frame shows it), nothing is reported, and the list sits in the
+        // middle of its loop range (WCP-R1 closed: before, it sat about 10 items from the range's start). The swipe comes as
+        // soon as the new list is shown (the earliest a user can touch it).
+        async Task<ReactorCarouselView> Remounted(ReactorCarouselView old, string what)
+        {
+            await c.WaitFor(() => state.Ref.Current is ReactorCarouselView now && !ReferenceEquals(now, old) && WinPortOf(now) is { Ready: true, Placing: false },
+                $"{what}: the remounted carousel shown", 5000);
+            return (ReactorCarouselView)state.Ref.Current!;
+        }
+        var old = view;
+        var frames = new WinCarouselFrames(() => state.Ref.Current);
         setLoop(true);
         await c.Drain();
-        await c.WaitFor(() => WinPortOf(view) is { Ready: true, Placing: false }, "Loop on: the list shown again", 5000);
+        view = await Remounted(old, "Loop on");
         frames.Dispose();
         var visible = frames.Visible.ToList();
+        var list = (WC.ListViewBase)view.Handler!.PlatformView!;
         var raw = WinPortOf(view).ShownRaw ?? -1;
-        Note($"Loop on: the list's items {countBefore} → {list.Items.Count}; shown {ShownKey(view)}, index {raw} in the loop range; frames {frames.Describe()}; reports [{string.Join(",", state.Reports)}]; trace {WinTrace(view, 20)}");
+        Note($"Loop on: remounted {!ReferenceEquals(old, view)}, the old port retired {WinPortOf(old).Disposed}; items {countBefore} → {list.Items.Count}; shown {ShownKey(view)}, index {raw} in the loop range; frames {frames.Describe()}; reports [{string.Join(",", state.Reports)}]; trace {WinTrace(view, 20)}");
+        Check(!ReferenceEquals(old, view) && WinPortOf(old).Disposed, "Loop on: a new carousel, the old one's port retired");
         Check(list.Items.Count > Pages.Length, $"Loop on: the list loops (items {list.Items.Count})");
+        Check(raw > list.Items.Count / 4 && raw < list.Items.Count * 3 / 4, $"Loop on: the list sits in the middle of its loop range (index {raw} of {list.Items.Count})");
         Check(visible.All(k => k == "p4"), $"Loop on: every visible frame shows the declared item ({string.Join(",", visible.Distinct())})");
         Equal("p4", ShownKey(view), "Loop on: the declared item shown");
+        Equal(0, state.Reports.Count, "Loop on: nothing reported");
         await CarouselPlatform.Drag(view, new Drag(-240, 400, 200), _ => { }, null);
         await CarouselSettled(c, view);
         Note($"Loop on, a swipe from the last item at once: reports [{string.Join(",", state.Reports)}], shown {ShownKey(view)}; trace {WinTrace(view, 20)}");
@@ -1168,14 +1223,149 @@ public static partial class Fixtures
         await CarouselSettled(c, view);
         state.Reports.Clear();
 
+        old = view;
         setSpacing(10);
         await c.Drain();
+        view = await Remounted(old, "ItemSpacing 10");
         await CarouselSettled(c, view);
+        list = (WC.ListViewBase)view.Handler!.PlatformView!;
         var container = WinUITree.Walk(list).OfType<WC.ListViewItem>().FirstOrDefault();
-        Note($"ItemSpacing 10: a container's padding {container?.Padding}; shown {ShownKey(view)}; reports [{string.Join(",", state.Reports)}]");
+        Note($"ItemSpacing 10: remounted {!ReferenceEquals(old, view)}; a container's padding {container?.Padding}; shown {ShownKey(view)}; reports [{string.Join(",", state.Reports)}]");
         Equal(5.0, container?.Padding.Left ?? -1, "ItemSpacing 10: the container's padding is 5 on each side");
         Equal("p0", ShownKey(view), "ItemSpacing 10: the declared item shown");
         Equal(0, state.Reports.Count, "ItemSpacing 10: nothing reported");
+        c.Unmount();
+    }
+
+    // ── Verification round 1, V1: an app's request while motion is in flight ─────────────────────────────────────────
+
+    private static async Task WinCarouselAppScrollInFlight(FixtureContext c, ElementHandlerRegistry registry)
+    {
+        // (a) The frame after Reactor's projection to 3 starts, the app asks for the item still centred (0): issued, it
+        // retargets the animation; short-circuited as a no-op, the projection carried the list to 3 and the command was lost.
+        {
+            var (view, state) = await ShowCarouselApp(c, registry, accept: true);
+            var port = WinPortOf(view);
+            var sv = CarouselPlatform.Scroller(view);
+            state.SetPosition(3);
+            await c.WaitFor(() => port.ScrollPending, "the projection to 3 to start", 3000);
+            await CarouselPlatform.NextFrame();
+            var offsetAtCommand = sv.HorizontalOffset;
+            var shownAtCommand = ShownKey(view);
+            state.Ref.Current!.ScrollTo(0, position: ScrollToPosition.Center, animate: true);
+            await CarouselSettled(c, view);
+            await c.Settle(300);
+            await CarouselSettled(c, view);
+            Note($"(a) ScrollTo(0) the frame after the projection to 3 started (offset {offsetAtCommand:0.#}, shown {shownAtCommand}): reports [{string.Join(",", state.Reports)}], shown {ShownKey(view)}; trace {WinTrace(view, 12)}");
+            Check(offsetAtCommand < sv.ViewportWidth / 2 && shownAtCommand == "p0", $"the command came while item 0 was still centred (positive control: offset {offsetAtCommand:0.#}, {shownAtCommand})");
+            Equal("0", string.Join(",", state.Reports), "(a) the app's command is reported once");
+            Equal("p0", ShownKey(view), "(a) and lands");
+            c.Unmount();
+        }
+
+        // (b) Two identical animated requests in one turn, before the first moves, with a transaction waiting for the rest:
+        // WinUI refuses the second (the imminent view's target); the scroll stays on its way, so no false rest publishes the
+        // transaction over it.
+        {
+            var (view, state) = await ShowCarouselApp(c, registry, accept: true);
+            state.Ref.Current!.ScrollTo(3, position: ScrollToPosition.Center, animate: true);
+            state.Ref.Current!.ScrollTo(3, position: ScrollToPosition.Center, animate: true);
+            state.SetItems([.. Pages, "p5"]);
+            await c.Drain();
+            var pendingAfter = view.Controller.TransactionPending;
+            await CarouselSettled(c, view);
+            await c.Settle(300);
+            await CarouselSettled(c, view);
+            Note($"(b) two ScrollTo(3) in one turn, then an items change: transaction pending after the turn {pendingAfter}; reports [{string.Join(",", state.Reports)}], shown {ShownKey(view)}, items {view.Host.Items.Count}; trace {WinTrace(view, 14)}");
+            Check(pendingAfter, "(b) the items change waited for the rest (positive control)");
+            Equal("3", string.Join(",", state.Reports), "(b) the app's command is reported once");
+            Equal("p3", ShownKey(view), "(b) and lands");
+            Equal(6, view.Host.Items.Count, "(b) the items published at the rest");
+            c.Unmount();
+        }
+    }
+
+    // ── Verification round 1, S2: the carousel's Windows handler without UseReactor() ─────────────────────────────────
+
+    // MAUI's handlers as an app without UseReactor() has them: MAUI's own CarouselViewHandler for Reactor's carousel.
+    private sealed class WithoutReactorHandlers(IMauiHandlersFactory inner) : IMauiHandlersFactory
+    {
+        public IElementHandler? GetHandler(Type type) =>
+            typeof(ReactorCarouselView).IsAssignableFrom(type) ? new Microsoft.Maui.Controls.Handlers.Items.CarouselViewHandler() : inner.GetHandler(type);
+
+        public IElementHandler? GetHandler<T>() where T : IElement => GetHandler(typeof(T));
+
+        public Type? GetHandlerType(Type iview) =>
+            typeof(ReactorCarouselView).IsAssignableFrom(iview) ? typeof(Microsoft.Maui.Controls.Handlers.Items.CarouselViewHandler) : inner.GetHandlerType(iview);
+
+        public IMauiHandlersCollection GetCollection() => inner.GetCollection();
+
+        public object? GetService(Type serviceType) => inner.GetService(serviceType);
+    }
+
+    private sealed class WithoutReactorServices(IServiceProvider inner, IMauiHandlersFactory handlers) : IServiceProvider
+    {
+        public object? GetService(Type serviceType) => serviceType == typeof(IMauiHandlersFactory) ? handlers : inner.GetService(serviceType);
+    }
+
+    private static async Task WinCarouselWithoutUseReactor(FixtureContext c, ElementHandlerRegistry registry)
+    {
+        // A Reactor tree in a ReactorView whose MAUI context resolves handlers as an app without UseReactor() does, shown in a
+        // WinUI popup over the test page. With the binding, the carousel gets Reactor's handler ahead of MAUI's ToHandler (a
+        // port, placed at the declared item, projecting a declared change); with it off (the positive control), MAUI's own.
+        c.Show(Label("host").AutomationId("host"));
+        var host = await Loaded<IView>(c, "host");
+        var real = host.Handler!.MauiContext!;
+        var xamlRoot = ((W.FrameworkElement)host.Handler!.PlatformView!).XamlRoot;
+        var context = new MauiContext(new WithoutReactorServices(real.Services, new WithoutReactorHandlers(real.Handlers)));
+        foreach (var bound in new[] { false, true })
+        {
+            CarouselHandlerBinding.Disabled = !bound;
+            var assigned = CarouselHandlerBinding.Assigned;
+            CarouselPlacementSeams.Trace = true;
+            var state = new CarouselState { Accept = true };
+            var reactorView = new Microsoft.UI.Reactor.Maui.Hosting.ReactorView(Component<CarouselApp, CarouselProps>(new(state, Pages, 2)), registry)
+            {
+                WidthRequest = 320,
+                HeightRequest = 260,
+            };
+            var popup = new WC.Primitives.Popup { XamlRoot = xamlRoot, HorizontalOffset = 10, VerticalOffset = 10 };
+            try
+            {
+                popup.Child = (W.FrameworkElement)reactorView.ToPlatform(context);
+                popup.IsOpen = true;
+                await c.WaitFor(() => state.Ref.Current is ReactorCarouselView { Handler.PlatformView: W.FrameworkElement { IsLoaded: true } }, "the carousel loaded in the popup", 10000);
+                var view = (ReactorCarouselView)state.Ref.Current!;
+                var handler = view.Handler?.GetType().Name ?? "none";
+                if (!bound)
+                {
+                    Note($"binding off (positive control): handler {handler}, port {view.Controller.Port?.GetType().Name ?? "none"}");
+                    Equal("CarouselViewHandler", handler, "binding off: MAUI's own handler (positive control: the context resolves no Reactor handler)");
+                    Check(view.Controller.Port is null, "binding off: no port");
+                    continue;
+                }
+                await c.WaitFor(() => view.Controller.Port is WinUICarouselPort { Ready: true }, "the port placed", 10000);
+                await CarouselSettled(c, view);
+                var shownFirst = ShownKey(view);
+                state.SetPosition(4);
+                await c.Drain();
+                await CarouselSettled(c, view);
+                Note($"binding on: handler {handler}, given ahead {CarouselHandlerBinding.Assigned - assigned}, first shown {shownFirst}, after a declared 4 {ShownKey(view)}, reports [{string.Join(",", state.Reports)}]; trace {WinTrace(view, 10)}");
+                Equal(nameof(ReactorCarouselViewHandler), handler, "binding on: Reactor's handler without UseReactor()");
+                Equal(1, CarouselHandlerBinding.Assigned - assigned, "binding on: given ahead of MAUI's ToHandler, once");
+                Equal("p2", shownFirst, "binding on: placed at the declared item");
+                Equal("p4", ShownKey(view), "binding on: a declared change is projected");
+                Equal(0, state.Reports.Count, "binding on: nothing reported");
+            }
+            finally
+            {
+                CarouselHandlerBinding.Disabled = false;
+                popup.IsOpen = false;
+                popup.Child = null;
+                reactorView.Unmount();
+                reactorView.Handler?.DisconnectHandler();
+            }
+        }
         c.Unmount();
     }
 

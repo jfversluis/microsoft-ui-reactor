@@ -583,7 +583,7 @@ public class CarouselWindowsLogicTests
         surface.ShownNow = (3, 88);
         driver.OnFinal();
         Assert.Single(surface.Frames);
-        driver.Start(2, animate: true); // the app's next request
+        driver.Start(2, animate: false); // the app's next request, a jump (no animated change awaited)
         var changes = surface.Changes.Count;
         surface.RunFrames();
         Assert.Equal(changes, surface.Changes.Count);

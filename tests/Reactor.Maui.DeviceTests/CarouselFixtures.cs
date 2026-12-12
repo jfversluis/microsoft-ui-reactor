@@ -190,9 +190,15 @@ public static partial class Fixtures
             if (!landed) longestUnprotected = Math.Max(longestUnprotected, still);
             last = now;
         }
-        Note($"frames: {string.Join(" ", frames)}{PortTrace(view)}");
+        Note($"frames: {string.Join(" ", frames)}; leading unsampled {leadingUnsampled}{PortTrace(view)}");
         Equal(0, unsampled, "the port sampled every frame of the projection once it had shown one");
-        Check(leadingUnsampled <= 2, $"nothing laid out for at most the animation's first frames ({leadingUnsampled})");
+#if WINDOWS
+        // Spec 908 AB30: WinUI re-realizes the panel at a far animated ChangeView's first frame (Windows only).
+        const int leadingAllowed = 2;
+#else
+        const int leadingAllowed = 0;
+#endif
+        Check(leadingUnsampled <= leadingAllowed, $"nothing laid out for at most {leadingAllowed} of the animation's first frames ({leadingUnsampled})");
         Check(landed, "the projection landed on item 3");
         Check(longestUnprotected < 2, $"no stillness on the way the port doesn't cover with its pending scroll (longest {longestUnprotected} frames; two still frames make a rest)");
         Equal(0, uncovered, "the port covers its own scroll's motion (else it would be taken for input)");

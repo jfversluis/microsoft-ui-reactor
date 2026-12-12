@@ -687,7 +687,7 @@ internal sealed class WinUICarouselPort : ICarouselPort, IDisposable
     {
         if (_disposed || _sv is null) return false;
         // Verification round 1, V2: a list being placed again (reloaded or rebuilt) holds the request too, until it is shown.
-        var replacing = _replacing && !_ready || _reloadPending;
+        var replacing = _replacing && !_ready || _reloadPending || _unloaded && _ready;
         if ((_view.Publishing || _barriers.Pending) && _ready || replacing)
         {
             // An app's request made inside Reactor's publication (its items-source subscriber, before MAUI's handler of the
