@@ -270,6 +270,8 @@ internal sealed class WinUICarouselPort : ICarouselPort, IDisposable
     private bool _ready;
     private bool _replacing;
     private bool _unloaded;
+    private double? _offsetAtUnload;
+    private bool _reloadPending;
     private int _appAsks;
     private bool _layoutSeen;
     private bool _subtreeExcluded;
@@ -336,16 +338,39 @@ internal sealed class WinUICarouselPort : ICarouselPort, IDisposable
         else sv.Loaded += OnScrollViewerLoaded;
     }
 
-    // PR #35's review, M12: the same native out of the tree and back. WinUI's list loads again at offset 0 (the declared item
-    // lost, and its rest at 0 would read as input): it is placed again, isolated, as a rebuilt one is.
-    private void OnListUnloaded(object sender, W.RoutedEventArgs e) => _unloaded = true;
+    // PR #35's review, M12: the same native out of the tree and back. WinUI's list can load again at offset 0 (the declared
+    // item lost, and its rest at 0 would read as input: run 48904960250). Hidden from the load (an owned Opacity, as the
+    // barrier's) until its first layout shows whether the offset held: if it moved, the list is placed again, isolated, as a
+    // rebuilt one is; if not (MAUI re-parenting the native in a wrapper keeps it), the hide is released before any frame.
+    private void OnListUnloaded(object sender, W.RoutedEventArgs e)
+    {
+        _unloaded = true;
+        _offsetAtUnload = _sv?.HorizontalOffset;
+    }
 
     private void OnListLoaded(object sender, W.RoutedEventArgs e)
     {
         if (!_unloaded) return;
         _unloaded = false;
-        Log("the list loaded again");
-        PlaceAgain();
+        if (_disposed || !_ready || _placement is not null || _sv is not { } sv) return;
+        if (_landingHide is null)
+        {
+            _landingHide = OwnedNativeValue.Take(WinUIValues.Instance, sv, W.UIElement.OpacityProperty, 0.0);
+            _barrierHide = true;
+        }
+        var before = _offsetAtUnload ?? sv.HorizontalOffset;
+        // Until decided the port samples nothing: a reset's rest at 0 would read as input.
+        _reloadPending = true;
+        // Decided at the first frame, after the load's layout (where WinUI resets the offset), still hidden.
+        NextFrame(() =>
+        {
+            _reloadPending = false;
+            if (_disposed || !_ready || _placement is not null || _sv is not { } now) return;
+            var held = Math.Abs(now.HorizontalOffset - before) <= CarouselPaging.AlignTolerance(before);
+            Log($"the list loaded again: offset {before:0.#} -> {now.HorizontalOffset:0.#}{(held ? " (held)" : "")}");
+            if (held) ReleaseLandingHide("the offset held");
+            else PlaceAgain();
+        });
     }
 
     private void OnScrollViewerLoaded(object sender, W.RoutedEventArgs e)
@@ -477,7 +502,7 @@ internal sealed class WinUICarouselPort : ICarouselPort, IDisposable
 
     public CarouselSample? Sample()
     {
-        if (_disposed || !_ready || Measure() is not { } m || _sv is not { } sv) return null;
+        if (_disposed || !_ready || _reloadPending || Measure() is not { } m || _sv is not { } sv) return null;
         // An app's scroll the port serves is motion until it is over (its animation may not move for a frame or two after the
         // ChangeView, and two still frames would read as a rest on the item it leaves: PR #35's review round, run 48902409585).
         return new CarouselSample(m.Index, Math.Abs(m.Distance) < CarouselPaging.AlignTolerance(sv.HorizontalOffset), m.Distance, _motion.Moving || _app.Active, _motion.UserDragging);

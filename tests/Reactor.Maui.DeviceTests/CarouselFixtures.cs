@@ -159,6 +159,7 @@ public static partial class Fixtures
         var longestUnprotected = 0;
         var uncovered = 0;
         var still = 0;
+        var unsampled = 0;
         CarouselSample? last = null;
         state.SetPosition(3);
         await c.Drain(1);
@@ -167,7 +168,12 @@ public static partial class Fixtures
         while (clock.ElapsedMilliseconds < 3000 && !landed)
         {
             await CarouselPlatform.NextFrame();
-            var now = port.Sample()!.Value;
+            if (port.Sample() is not { } now)
+            {
+                frames.Add("-");
+                unsampled++;
+                continue;
+            }
             var pending = port.ScrollPending;
             frames.Add($"{now.Shown}:{now.Offset:0}{(now.Moving ? "m" : "")}{(pending ? "p" : "")}");
             landed = now.Shown == 3 && now.Aligned;
@@ -181,6 +187,7 @@ public static partial class Fixtures
             last = now;
         }
         Note($"frames: {string.Join(" ", frames)}{PortTrace(view)}");
+        Equal(0, unsampled, "the port sampled every frame of the projection");
         Check(landed, "the projection landed on item 3");
         Check(longestUnprotected < 2, $"no stillness on the way the port doesn't cover with its pending scroll (longest {longestUnprotected} frames; two still frames make a rest)");
         Equal(0, uncovered, "the port covers its own scroll's motion (else it would be taken for input)");
