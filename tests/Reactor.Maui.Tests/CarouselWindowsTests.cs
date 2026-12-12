@@ -394,6 +394,30 @@ public class CarouselWindowsLogicTests
     }
 
     [Fact]
+    public void WatchdogClock_AfterAStall_TheTimeBoundWaitsForTheFramesOfThePanelsOwn()
+    {
+        // Gate 49004864365: a 670 ms stall at a remount's start; the bound fired 3 frames after it and showed another item.
+        long t = 0;
+        var frame = global::System.Diagnostics.Stopwatch.Frequency / 60;
+        var clock = new WatchdogClock();
+        clock.Start(t);
+        for (var i = 0; i < WatchdogClock.MinFrames + 2; i++) clock.Frame(t += frame); // frames before it count for nothing after
+        t += global::System.Diagnostics.Stopwatch.Frequency * 67 / 100; // the stall
+        clock.Frame(t);
+        for (var i = 0; i < 3; i++) clock.Frame(t += frame);
+        Assert.False(clock.MayExpireOnTime);
+        for (var i = 0; i < WatchdogClock.MinFrames - 3; i++) clock.Frame(t += frame);
+        Assert.True(clock.MayExpireOnTime);
+
+        // Positive control: frames flowing from the start, the bound may expire once MinFrames have rendered.
+        var steady = new WatchdogClock();
+        long u = 0;
+        steady.Start(u);
+        for (var i = 0; i < WatchdogClock.MinFrames; i++) steady.Frame(u += frame);
+        Assert.True(steady.MayExpireOnTime);
+    }
+
+    [Fact]
     public void V5_AStopShortOnItsPathAwayFromThePanelsEdge_IsSomeoneElses_AndEndsIt()
     {
         // A key in the same direction during the app's scroll to 4 stops it at 600, short on its path but not at the panel's

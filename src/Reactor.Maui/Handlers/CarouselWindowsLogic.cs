@@ -429,6 +429,39 @@ internal sealed class AppScrollTarget(Func<long> ticks, TimeSpan bound)
     }
 }
 
+/// <summary>
+/// Spec 908 WCP6.3 as built (AB18, verification round 2): the placement watchdog's time bound expires only once the panel
+/// has had <see cref="MinFrames"/> frames since the last stall (a gap of more than <see cref="Gap"/> between frames), so a
+/// UI-thread stall at the placement's start (or a remount's) doesn't reveal the list before its cells are bound.
+/// </summary>
+internal sealed class WatchdogClock
+{
+    internal const int MinFrames = 10;
+    internal static readonly TimeSpan Gap = TimeSpan.FromMilliseconds(100);
+
+    private long _last;
+    private int _sinceGap;
+
+    public int Frames { get; private set; }
+
+    public void Start(long ticks)
+    {
+        _last = ticks;
+        _sinceGap = 0;
+        Frames = 0;
+    }
+
+    public void Frame(long ticks)
+    {
+        _sinceGap = global::System.Diagnostics.Stopwatch.GetElapsedTime(_last, ticks) > Gap ? 0 : _sinceGap + 1;
+        _last = ticks;
+        Frames++;
+    }
+
+    /// <summary>The time bound may expire now (else it looks again shortly).</summary>
+    public bool MayExpireOnTime => _sinceGap >= MinFrames;
+}
+
 /// <summary>The scroll viewer and list as <see cref="AppScrollDriver"/> sees them (the port; a fake in headless tests).</summary>
 internal interface IAppScrollSurface
 {

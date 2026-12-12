@@ -310,8 +310,7 @@ internal sealed class WinUICarouselPort : ICarouselPort, IDisposable
     internal const int WatchdogFrames = 30;
     internal static readonly TimeSpan WatchdogTime = TimeSpan.FromMilliseconds(500);
     private static readonly TimeSpan WatchdogRecheck = TimeSpan.FromMilliseconds(50);
-    private const int WatchdogMinFrames = 10;
-    private static readonly TimeSpan WatchdogGap = TimeSpan.FromMilliseconds(100);
+
     private static readonly TimeSpan s_barrierBound = TimeSpan.FromMilliseconds(500);
     private static readonly TimeSpan s_frameFallback = TimeSpan.FromMilliseconds(250);
 
@@ -344,9 +343,7 @@ internal sealed class WinUICarouselPort : ICarouselPort, IDisposable
     private bool _reloadPending;
     private bool _layoutSeen;
     private bool _subtreeExcluded;
-    private int _watchdogFrames;
-    private int _framesSinceGap;
-    private long _lastWatchdogFrame;
+    private readonly WatchdogClock _watchdogClock = new();
     private Microsoft.UI.Dispatching.DispatcherQueueTimer? _watchdogTimer;
     private bool _watchdogOnFrames;
     private int _layoutPasses;
@@ -1001,9 +998,7 @@ internal sealed class WinUICarouselPort : ICarouselPort, IDisposable
     private void StartWatchdog()
     {
         if (CarouselPlacementSeams.NoWatchdog) return;
-        _watchdogFrames = 0;
-        _framesSinceGap = 0;
-        _lastWatchdogFrame = global::System.Diagnostics.Stopwatch.GetTimestamp();
+        _watchdogClock.Start(global::System.Diagnostics.Stopwatch.GetTimestamp());
         _layoutSeen = false;
         _watchdogOnFrames = true;
         W.Media.CompositionTarget.Rendering += OnWatchdogFrame;
@@ -1034,11 +1029,8 @@ internal sealed class WinUICarouselPort : ICarouselPort, IDisposable
 
     private void OnWatchdogFrame(object? sender, object e)
     {
-        // A gap between frames is a stall: the frames after it are counted afresh for the time bound (below).
-        var now = global::System.Diagnostics.Stopwatch.GetTimestamp();
-        _framesSinceGap = global::System.Diagnostics.Stopwatch.GetElapsedTime(_lastWatchdogFrame, now) > WatchdogGap ? 0 : _framesSinceGap + 1;
-        _lastWatchdogFrame = now;
-        if (++_watchdogFrames >= WatchdogFrames) Expire();
+        _watchdogClock.Frame(global::System.Diagnostics.Stopwatch.GetTimestamp());
+        if (_watchdogClock.Frames >= WatchdogFrames) Expire();
     }
 
     // The 500 ms bound counts while frames flow: a UI thread stalled past it (run 48858780973: 730 ms, the placement's
@@ -1048,8 +1040,8 @@ internal sealed class WinUICarouselPort : ICarouselPort, IDisposable
     {
         // Verification round 2's gate (49004864365): a 670 ms stall at a remount's start, and the bound fired 3 frames after
         // it, while the panel still bound its cells: one frame showed another item. After a stall the panel gets
-        // WatchdogMinFrames frames of its own before the bound (the frame cap still bounds it).
-        if (_framesSinceGap < WatchdogMinFrames)
+        // WatchdogClock.MinFrames frames of its own before the bound (the frame cap still bounds it).
+        if (!_watchdogClock.MayExpireOnTime)
         {
             sender.Interval = WatchdogRecheck;
             sender.Start();
