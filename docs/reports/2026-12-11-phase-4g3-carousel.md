@@ -445,7 +445,7 @@ still runs: (a0) failed on the healthy code before, `48951299253`).
     412/37/1 (`ItemsChange_FirstFrame [direct]` "shrink below": the stalled jump's chase stopped once, with no trace of
     why; the chase now logs why it ends, and `FirstFrame` passed 4 of 4 targeted runs and every gate since);
     `6fc3c6cdd` 412/37/1 ×3: `MauiQuiet [controls]` (the in-dispatch final, fixed above), `Shell_FlyoutBehaviors_DeclaredOpen
-    [direct]` (4g-2's known flake), `Flow_Walk [controls]` (now **2 in 35** saved full Windows runs; not a carousel path).
+    [direct]` (4g-2's known flake), `Flow_Walk [controls]` (now **2 in 38** saved full Windows runs; not a carousel path).
 - **Device mutants** (`devmut3.py`, filtered to their fixtures): v1a, v2, v2b, s1, ab33 killed; v1b survives on device
   (headless-killed), as recorded above.
 - **Apple CI** at `9823250e4` (the last shared-code change; only Windows-only code and tests after), `48950113095`:
@@ -479,7 +479,7 @@ still runs: (a0) failed on the healthy code before, `48951299253`).
 - **r10 and the re-ask guard are killed headless** now (V3). On device they stay timing-dependent.
 - **v1b survives on device:** WinUI never refused the twin request in practice (the second plan differed as the content
   moved), so the refusal branch is reachable only headless, where it is killed.
-- **`Flow_Walk [controls]`** failed twice in 35 saved full Windows runs (not a carousel path); in the ledger.
+- **`Flow_Walk [controls]`** failed twice in 38 saved full Windows runs (not a carousel path); in the ledger.
 - **Pending at the time of writing:** the paired perf at the final code (`48961435355`).
 - **Upstream:** MAUI's main branch checks a direct `[ElementHandler]` before a base type's registration; AB32 makes
   `UseReactor()` unnecessary for the carousel already, and the loud error remains its fallback.
