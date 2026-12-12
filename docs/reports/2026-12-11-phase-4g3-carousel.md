@@ -479,6 +479,22 @@ still runs: (a0) failed on the healthy code before, `48951299253`).
   point's animation moves the content 64 DIPs in a frame (`48945193548`; also r04c's "kill"). It now samples only while
   the finger is down.
 
+## Verification round 2 (W1–W7)
+
+Both families requested changes at `8cffddefa`. Each fix has a mutant and a positive control.
+
+| Finding | Fix | Test (positive control) | Mutant → result |
+|---|---|---|---|
+| W1 a peek change on a looping carousel rebuilds without centring | `CanUpdate` also remounts on a peek change when `Loop` is on (AB31) | `LayoutChange` "peek 30": a new carousel at index 327,680 of 655,360, every visible frame the declared item, nothing reported, a swipe back from item 0 wraps to 4 (a visible frame of the new carousel captured) | w1 **killed** (`49003145285`: no remount) |
+| W2 an index request deferred as an item | the deferral keeps its kind: an item only for an item request or the `CurrentItem` mapping (AB24) | `ItemsChange_FirstFrame`: an index request in the window, then an insert before it, lands on the index (asked in the window); an item request whose content then changes under its key lands on the item (re-boxed: the old box is gone) | w2 **killed** (`49003157018`: p3 for p2); w2b, resolved by reference (V4's discriminating test), **killed** (`49003168843`: p1 for p3) |
+| W3 a binding-owned handler lost at a context change | the binding tracks the handler it gave and gives a new one for a new context; app- or registration-given handlers stay (AB32) | `WithoutUseReactor`: the same carousel moved to a second MAUI context without `UseReactor()` (each window has its own context; a real second window resolves the app's registrations, so it can't be without `UseReactor()` in-process): Reactor's handler for the second context, placed, a declared change projected (the same view, its handler's context is the second: positive control) | w3 **killed** (`49003180573`: MAUI's handler) |
+| W4 a late `Unloaded` holds commands forever | ignored while the list is loaded (AB26) | `Reload`: the list's `Unloaded` raised while loaded (a test seam: the reversed order of a re-parent wasn't driven on demand), then a ref `ScrollTo(1)` lands, reported once (the list loaded: positive control) | w4 **killed** (`49003192865`: held) |
+| W5 a spurious report with a transaction waiting | the controller tells the declared item by key while a transaction waits (shared; `declaredItem`) | headless `W5_ARefCommandWithATransactionWaiting_IsReportedOnlyOffTheDeclaredItem` (2: nothing; 3: reported, the positive control) | headless 2 of 2 killed (any move reported; the index compared across item lists, killed by an existing test) |
+| W6 docs and the remount oracle | README: the remount's costs and "hidden, then the declared item"; `LayoutChange` proves a visible frame of the new carousel; V1b worded "not observed on device" | — | — |
+| W7 Reactor's jump before layout not in flight | its jump held short of its target is in flight (AB20) | `AppScrollInFlight` (c): a declared jump to 4 held short, the app's `ScrollTo` of the item shown there lands, reported once (held short observed at the command: positive control) | w7 **killed** (`49003205410`: carried to 3) |
+
+**Headless:** `Reactor.Maui.Tests` (Release) **2,583 / 2,583**.
+
 ## Open for the orchestrator
 
 - **WCP-R1 is closed** by S1's remount (AB31): the documented limitation is withdrawn from the README, the CHANGELOG and
