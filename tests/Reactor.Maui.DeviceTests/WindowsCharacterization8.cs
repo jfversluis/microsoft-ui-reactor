@@ -73,7 +73,8 @@ public static partial class Fixtures
             await CarouselSettled(c, view);
             setLoop(true);
             await c.Drain();
-            if (timing == "immediate") await CarouselPlatform.NextFrame();
+            // "immediate": the first frame the list can be touched (placed again after the rebuild, WCP-R1: isolated until then).
+            if (timing == "immediate") await c.WaitFor(() => WinPortOf(view) is { Ready: true, Placing: false }, "the list shown again", 5000);
             else await CarouselSettled(c, view);
             if (timing == "late") await c.Settle(1000);
             var list = (WC.ListViewBase)view.Handler!.PlatformView!;

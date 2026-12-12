@@ -848,8 +848,10 @@ Also worth knowing:
     doesn't page either. Several notches at once past half a page move to the next item, reported like a swipe.
   - The item is the carousel's width minus both peeks **and the spacing** (MAUI's Windows layout includes the spacing in
     the page), where iOS and Android give it the width minus both peeks.
-  - Changing `Loop`, `ItemSpacing` or `PeekAreaInsets` rebuilds MAUI's list: the carousel is hidden for a few frames
-    while it is placed on the declared item again (nothing is reported).
+  - Changing `Loop`, `ItemSpacing` or `PeekAreaInsets` rebuilds MAUI's list, and a carousel taken out of the visual
+    tree and back (a page left and returned to) loads at its first item: either way the carousel is hidden for a few
+    frames while it is placed on the declared item again (nothing is reported). A looping carousel whose `Loop` is turned
+    on at runtime sits near the start of MAUI's loop range, so swiping back through it ends after a couple of cycles.
   - A ref's `ScrollTo(index)` on a looping carousel is served by Reactor and keeps the list in the middle of its loop
     range.
 

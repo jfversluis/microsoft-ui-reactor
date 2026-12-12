@@ -114,11 +114,11 @@ public static partial class Fixtures
         {
             CarouselPlacementSeams.Trace = true;
             var (view, state) = await ShowCarouselApp(c, registry, accept: true, position: 2);
-            if (view.Parent is not Microsoft.Maui.Controls.Layout parent)
+            if (view.Parent is not Microsoft.Maui.Controls.Layout parent || !parent.Children.Contains(view))
             {
                 // The direct registry's stack is a direct view: no MAUI layout holds the carousel to take it out and add it
                 // back. The replacement path itself is the carousel's (a Controls view on either registry): [controls] runs it.
-                Note("a handler replacement: not on the direct registry (no MAUI layout holds the carousel)");
+                Note($"a handler replacement: not on this registry (the carousel's parent {view.Parent?.GetType().Name ?? "none"} doesn't list it as a child)");
                 c.Unmount();
                 return;
             }
