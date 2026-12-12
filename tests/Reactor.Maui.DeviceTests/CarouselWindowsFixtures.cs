@@ -1315,6 +1315,8 @@ public static partial class Fixtures
         setLoop(true);
         await c.Drain();
         view = await Remounted(old, "Loop on");
+        // The frames after its reveal (the first visible ones of the new carousel).
+        for (var i = 0; i < 3; i++) await CarouselPlatform.NextFrame();
         frames.Dispose();
         var visible = frames.Visible.ToList();
         var list = (WC.ListViewBase)view.Handler!.PlatformView!;
@@ -1348,6 +1350,7 @@ public static partial class Fixtures
         setPeek(new Thickness(30, 0, 30, 0));
         await c.Drain();
         view = await Remounted(old, "peek 30");
+        for (var i = 0; i < 3; i++) await CarouselPlatform.NextFrame();
         peekFrames.Dispose();
         var peekVisible = peekFrames.Visible.ToList();
         list = (WC.ListViewBase)view.Handler!.PlatformView!;

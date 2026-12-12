@@ -849,12 +849,15 @@ Also worth knowing:
     doesn't page either. Several notches at once past half a page move to the next item, reported like a swipe.
   - The item is the carousel's width minus both peeks **and the spacing** (MAUI's Windows layout includes the spacing in
     the page), where iOS and Android give it the width minus both peeks.
-  - Changing `Loop` or `ItemSpacing` remounts the carousel (MAUI's Windows carousel applies them only when it creates
-    its list): the new one shows the declared item from its first frame, nothing is reported, and a gesture in
-    progress on the carousel ends. A `PeekAreaInsets` change rebuilds MAUI's list, and a carousel taken out of the
-    visual tree and back (a page left and returned to) can load at its first item: either way it is hidden for a few
-    frames while it is placed on the declared item again (nothing is reported), and a ref command made meanwhile runs
-    once it is shown.
+  - Changing `Loop` or `ItemSpacing`, or `PeekAreaInsets` on a looping carousel, remounts the carousel (MAUI's Windows
+    carousel applies them only when it creates its list, and only then centres a looping list): the new one is hidden
+    for a few frames, then shows the declared item; nothing is reported. A remount is a new carousel: the item
+    components' state is reset, focus inside the carousel is lost, a gesture in progress ends, and handlers or
+    properties the app set on the old MAUI view directly (through `.Set(...)` or the ref) aren't on the new one. A
+    layout that changes the spacing at each size breakpoint remounts at each. A peek change on a carousel that doesn't
+    loop rebuilds MAUI's list, and a carousel taken out of the visual tree and back (a page left and returned to) can
+    load at its first item: either way it is hidden for a few frames while it is placed on the declared item again
+    (nothing is reported), and a ref command made meanwhile runs once it is shown.
   - A ref's `ScrollTo(index)` on a looping carousel is served by Reactor and keeps the list in the middle of its loop
     range.
 
