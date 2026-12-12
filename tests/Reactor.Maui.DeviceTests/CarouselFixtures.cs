@@ -160,6 +160,7 @@ public static partial class Fixtures
         var uncovered = 0;
         var still = 0;
         var unsampled = 0;
+        var leadingUnsampled = 0;
         CarouselSample? last = null;
         state.SetPosition(3);
         await c.Drain(1);
@@ -170,8 +171,11 @@ public static partial class Fixtures
             await CarouselPlatform.NextFrame();
             if (port.Sample() is not { } now)
             {
+                // Nothing laid out (the controller keeps looking): allowed only where a far animation starts, as WinUI
+                // re-realizes the panel at its first frame (run 48926147557), never once the port has shown the way.
                 frames.Add("-");
-                unsampled++;
+                if (last is null) leadingUnsampled++;
+                else unsampled++;
                 continue;
             }
             var pending = port.ScrollPending;
@@ -187,7 +191,8 @@ public static partial class Fixtures
             last = now;
         }
         Note($"frames: {string.Join(" ", frames)}{PortTrace(view)}");
-        Equal(0, unsampled, "the port sampled every frame of the projection");
+        Equal(0, unsampled, "the port sampled every frame of the projection once it had shown one");
+        Check(leadingUnsampled <= 2, $"nothing laid out for at most the animation's first frames ({leadingUnsampled})");
         Check(landed, "the projection landed on item 3");
         Check(longestUnprotected < 2, $"no stillness on the way the port doesn't cover with its pending scroll (longest {longestUnprotected} frames; two still frames make a rest)");
         Equal(0, uncovered, "the port covers its own scroll's motion (else it would be taken for input)");
