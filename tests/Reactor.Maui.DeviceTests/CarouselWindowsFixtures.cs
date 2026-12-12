@@ -1068,8 +1068,11 @@ public static partial class Fixtures
             var started = Stopwatch.StartNew();
             state.SetPosition(pages);
             await c.Drain();
-            await c.WaitFor(() => port.Sample() is { Aligned: true, Moving: false } s && s.Shown == pages && view.Controller.Motion != CarouselMotion.OwnProjecting, $"the projection to {pages} landed", 3000);
+            // Landed as the scroll viewer shows it, not as the controller sees it: with a 0.5 DIP landing the controller stays
+            // projecting until the pending signal's bound, which is what the case looks for.
+            await c.WaitFor(() => port.Sample() is { Aligned: true, Moving: false } s && s.Shown == pages, $"the projection to {pages} landed", 3000);
             var landedAfter = started.ElapsedMilliseconds;
+            await c.Settle(100);
             var offAfterProjection = sv.HorizontalOffset - projectedTarget;
             sv.ChangeView(sv.HorizontalOffset + sv.ViewportWidth, null, null, false); // a foreign scroll to the next item
             await c.WaitFor(() => state.Reports.Count > 0, "the foreign scroll's rest to be reported", 3000);
