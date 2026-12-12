@@ -493,7 +493,22 @@ Both families requested changes at `8cffddefa`. Each fix has a mutant and a posi
 | W6 docs and the remount oracle | README: the remount's costs and "hidden, then the declared item"; `LayoutChange` proves a visible frame of the new carousel; V1b worded "not observed on device" | — | — |
 | W7 Reactor's jump before layout not in flight | its jump held short of its target is in flight (AB20) | `AppScrollInFlight` (c): a declared jump to 4 held short, the app's `ScrollTo` of the item shown there lands, reported once (held short observed at the command: positive control) | w7 **killed** (`49003205410`: reported 3, not the command) |
 
-**Headless:** `Reactor.Maui.Tests` (Release) **2,583 / 2,583**.
+**Found by this round's gates and fixed:**
+- **The placement's time bound after a stall** (`49004864365`): a 670 ms UI-thread stall at a remount's start, and the
+  bound fired 3 frames after it while the panel still bound its cells: one frame showed p2 for p4. The bound now waits
+  for 10 frames since the last stall (`WatchdogClock`; the 30-frame cap still bounds it). Headless
+  `WatchdogClock_AfterAStall_…` (with its steady-frames positive control) kills both mutants (the old 3-frames rule, and a
+  stall that doesn't reset the count).
+- **`LayoutChange`'s first swipe** now comes after the remounted carousel settled. A swipe "at once" probed WCP-R1's
+  rebuild window, which the remount removed; within ~200 ms of a new native's reveal, DirectManipulation started late and
+  the swipe lost its first 100+ DIPs, then aligned back (`49004873610`, `49011858618`: 2 of 6 runs). This is an
+  instrument change, recorded here with the swipe's marks in its note.
+
+**Headless:** `Reactor.Maui.Tests` (Release) **2,584 / 2,584**; headless mutants this round 4 of 4 killed
+(`mutants-headless-w.txt`).
+
+**Apple CI** at `f387dc50b` (the last shared-code change), `49003225006`: build ✅, Mac Catalyst **357 / 93 / 0**,
+interop 5 / 5, iOS **347 / 103 / 0**, first run.
 
 ## Open for the orchestrator
 
