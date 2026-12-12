@@ -1061,25 +1061,27 @@ public static partial class Fixtures
             var port = WinPortOf(view);
             var sv = CarouselPlatform.Scroller(view);
             var started = Stopwatch.StartNew();
-            state.SetPosition(2);
+            state.SetPosition(1);
             await c.Drain();
-            await c.WaitFor(() => port.Sample() is { Shown: 2, Aligned: true, Moving: false } && view.Controller.Motion != CarouselMotion.OwnProjecting, "the projection to 2 landed", 3000);
+            await c.WaitFor(() => port.Sample() is { Shown: 1, Aligned: true, Moving: false } && view.Controller.Motion != CarouselMotion.OwnProjecting, "the projection to 1 landed", 3000);
             var landedAfter = started.ElapsedMilliseconds;
             var offAfterProjection = port.Sample()?.Offset ?? double.NaN;
             sv.ChangeView(sv.HorizontalOffset + sv.ViewportWidth, null, null, false); // a foreign scroll to the next item
             await c.WaitFor(() => state.Reports.Count > 0, "the foreign scroll's rest to be reported", 3000);
             await CarouselSettled(c, view);
             var mauiAfterScroll = view.Position;
-            state.Ref.Current!.Position = 2;
+            state.Ref.Current!.Position = 1;
             await CarouselSettled(c, view);
             await c.Settle(300);
             await CarouselSettled(c, view);
-            Note($"Loop: projected to 2 (landed after {landedAfter} ms, {offAfterProjection:0.#} off at offset {sv.HorizontalOffset:0.#}), a foreign scroll, then the ref's Position = 2: MAUI's Position after the scroll {mauiAfterScroll}; reports [{string.Join(",", state.Reports)}], shown {ShownKey(view)}; trace {WinTrace(view, 16)}");
+            Note($"Loop: projected to 1 (landed after {landedAfter} ms, {offAfterProjection:0.#} off at offset {sv.HorizontalOffset:0.#}), a foreign scroll, then the ref's Position = 1: MAUI's Position after the scroll {mauiAfterScroll}; reports [{string.Join(",", state.Reports)}], shown {ShownKey(view)}; trace {WinTrace(view, 16)}");
             Check(landedAfter < 1500, $"Loop: the foreign scroll comes inside the pending signal's bound (positive control: {landedAfter} ms)");
-            Equal("3", state.Reports.FirstOrDefault(), "Loop: the foreign scroll's rest reported");
-            Equal(3, mauiAfterScroll, "Loop: MAUI's Position followed the foreign scroll (its Scrolled answer no longer neutralized)");
-            Equal("3,2", string.Join(",", state.Reports), "Loop: the ref's Position = 2 afterwards is a command, reported once");
-            Equal("p2", ShownKey(view), "Loop: and lands");
+            // One page is 300 DIPs, not a multiple of the 8-DIP offset step at 9.8e7: the projection rests off its target.
+            Check(Math.Abs(offAfterProjection) > 0.5, $"Loop: the projection rests off its target by the offset's resolution (the case's premise: {offAfterProjection:0.#})");
+            Equal("2", state.Reports.FirstOrDefault(), "Loop: the foreign scroll's rest reported");
+            Equal(2, mauiAfterScroll, "Loop: MAUI's Position followed the foreign scroll (its Scrolled answer no longer neutralized)");
+            Equal("2,1", string.Join(",", state.Reports), "Loop: the ref's Position = 1 afterwards is a command, reported once");
+            Equal("p1", ShownKey(view), "Loop: and lands");
             c.Unmount();
         }
     }
