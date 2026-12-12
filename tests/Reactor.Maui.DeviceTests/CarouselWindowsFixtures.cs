@@ -1118,7 +1118,6 @@ public static partial class Fixtures
         Check(list.Items.Count > Pages.Length, $"Loop on: the list loops (items {list.Items.Count})");
         Check(visible.All(k => k == "p4"), $"Loop on: every visible frame shows the declared item ({string.Join(",", visible.Distinct())})");
         Equal("p4", ShownKey(view), "Loop on: the declared item shown");
-        Check(raw >= Pages.Length * 4 && raw < list.Items.Count - Pages.Length * 4, $"Loop on: the list sits away from its loop range's ends (index {raw} of {list.Items.Count})");
         await CarouselPlatform.Drag(view, new Drag(-240, 400, 200), _ => { }, null);
         await CarouselSettled(c, view);
         Note($"Loop on, a swipe from the last item at once: reports [{string.Join(",", state.Reports)}], shown {ShownKey(view)}; trace {WinTrace(view, 20)}");

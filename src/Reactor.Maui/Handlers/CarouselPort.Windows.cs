@@ -269,7 +269,7 @@ internal sealed class WinUICarouselPort : ICarouselPort, IDisposable
     private CarouselPlacement? _placement;
     private bool _ready;
     private bool _replacing;
-    private bool _recentred;
+    private bool _unloaded;
     private bool _layoutSeen;
     private bool _subtreeExcluded;
     private int _watchdogFrames;
@@ -302,6 +302,8 @@ internal sealed class WinUICarouselPort : ICarouselPort, IDisposable
         view.Owners.Neutralizing = () => !_disposed && (Placing || _app.Active
             || _projection is { Superseded: false } && _sv is { } sv && _own.Pending(sv.HorizontalOffset));
         list.ContainerContentChanging += OnContainerContentChanging;
+        list.Unloaded += OnListUnloaded;
+        list.Loaded += OnListLoaded;
         if (handler.ScrollViewer is { } found) Attach(found);
         else handler.ScrollViewerFound += Attach;
     }
@@ -331,6 +333,18 @@ internal sealed class WinUICarouselPort : ICarouselPort, IDisposable
         _offsetToken = sv.RegisterPropertyChangedCallback(WC.ScrollViewer.HorizontalOffsetProperty, OnOffset);
         if (sv.IsLoaded) BeginPlacement();
         else sv.Loaded += OnScrollViewerLoaded;
+    }
+
+    // PR #35's review, M12: the same native out of the tree and back. WinUI's list loads again at offset 0 (the declared item
+    // lost, and its rest at 0 would read as input): it is placed again, isolated, as a rebuilt one is.
+    private void OnListUnloaded(object sender, W.RoutedEventArgs e) => _unloaded = true;
+
+    private void OnListLoaded(object sender, W.RoutedEventArgs e)
+    {
+        if (!_unloaded) return;
+        _unloaded = false;
+        Log("the list loaded again");
+        PlaceAgain();
     }
 
     private void OnScrollViewerLoaded(object sender, W.RoutedEventArgs e)
@@ -724,7 +738,8 @@ internal sealed class WinUICarouselPort : ICarouselPort, IDisposable
     /// Spec 908 WCP8 after PR #35's review (WCP-R1): MAUI rebuilds its item source for a new <c>Loop</c> or spacing and leaves
     /// the list at the start of its range, its extent re-estimated over several passes and its containers repositioned under
     /// the offset (W73: the shown item moved between 1 and 4 while nothing scrolled, and a swipe in that window landed on the
-    /// item before). The rebuilt list is placed again as a new one (WCP6: isolated from input, hidden, under the watchdog).
+    /// item before). The rebuilt list is placed again as a new one (WCP6: isolated from input, hidden, under the watchdog),
+    /// as is a list loaded again (M12).
     /// </summary>
     internal void PlaceAgain()
     {
@@ -737,7 +752,6 @@ internal sealed class WinUICarouselPort : ICarouselPort, IDisposable
         ReleaseLandingHide("placed again");
         _ready = false;
         _replacing = true;
-        _recentred = false;
         BeginPlacement();
     }
 
@@ -781,23 +795,6 @@ internal sealed class WinUICarouselPort : ICarouselPort, IDisposable
         var pending = _offsetAtJump is { } before && Math.Abs(offset - before) < 0.5 && _layoutPasses - _jumpPass < 2;
         if (_offsetAtJump is { } moved && Math.Abs(offset - moved) >= 0.5) _offsetAtJump = null;
         var measured = Measure();
-        // A looping list MAUI rebuilt sits at the start of its loop range (WCP-R1), where a swipe back soon reaches the range's
-        // start: once the panel's estimate has grown past the start (the rebuild's first passes still carry the old extent,
-        // 1412 for 5 items), a jump towards the declared item's copy in the middle, as MAUI's own creation centres it (W63);
-        // the placement's corrective jumps centre it from wherever the estimate stops the jump.
-        if (_replacing && _view.Loop && !_recentred && measured is { } near && Count is var count and > 0
-            && (near.Raw < count * 4 || near.Raw >= _list.Items.Count - count * 4))
-        {
-            var reach = sv.ScrollableWidth - count * pitch;
-            if (reach < count * 8 * pitch)
-            {
-                Log($"layout: offset {offset:0.#}, centred {near.Raw} ({near.Index}), the estimate {sv.ScrollableWidth:0.#} not grown yet");
-                return;
-            }
-            _recentred = true;
-            PlacementJump(sv, Math.Min((_list.Items.Count / 2 / count * count + declared) * pitch, reach));
-            return;
-        }
         var bound = measured is { } at && Bound(at.Container, declared);
         var step = placement.Step(measured?.Index ?? -1, measured?.Distance ?? 0, bound, declared, Count, _view.Loop, pitch, CarouselPaging.AlignTolerance(offset), pending);
         Log($"layout: offset {offset:0.#}, centred {measured?.Raw} ({measured?.Index}) at {measured?.Distance:0.#}, pending {pending}, bound {bound} -> {step}");
@@ -984,6 +981,8 @@ internal sealed class WinUICarouselPort : ICarouselPort, IDisposable
         ReleaseLandingHide("retired");
         _list.LayoutUpdated -= OnPlacementLayout;
         _list.ContainerContentChanging -= OnContainerContentChanging;
+        _list.Unloaded -= OnListUnloaded;
+        _list.Loaded -= OnListLoaded;
         _handler.ScrollViewerFound -= Attach;
         if (_placement is not null)
         {
