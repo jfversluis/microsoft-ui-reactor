@@ -619,6 +619,16 @@ internal sealed class ReactorCarouselView : MauiCarouselView
     /// <summary>Reactor is publishing items to MAUI (an app's request made now waits for MAUI's handling of the change).</summary>
     internal bool Publishing { get; set; }
 
+#if WINDOWS
+    private CarouselHandlerBinding? _binding;
+
+    protected override void OnParentSet()
+    {
+        base.OnParentSet();
+        (_binding ??= new CarouselHandlerBinding(this)).ParentSet();
+    }
+#endif
+
     public ReactorCarouselView()
     {
 #if WINDOWS
@@ -705,6 +715,17 @@ internal sealed class CarouselViewHandler : ViewHandler<CarouselViewElement, Rea
         return -1;
     }
 
+#if WINDOWS
+    /// <summary>
+    /// Spec 908 §5.7.1 AB31 (verification round 1, S1): MAUI's Windows carousel applies <c>Loop</c> and the item spacing only
+    /// when it creates its list (it ignores a later change, W73), and only its creation centres a looping list in its loop
+    /// range. A change of either remounts the carousel: a new view, placed at the declared item from its first frame (WCP6),
+    /// nothing reported.
+    /// </summary>
+    public override bool CanUpdate(CarouselViewElement oldElement, CarouselViewElement newElement) =>
+        oldElement.Loop == newElement.Loop && oldElement.ItemSpacing == newElement.ItemSpacing;
+#endif
+
     /// <summary>The declaration clamped to the items: <see langword="null"/> for none.</summary>
     internal static int? Clamp(int? position, int count) =>
         position is not { } p || count == 0 ? null : Math.Clamp(p, 0, count - 1);
@@ -773,9 +794,6 @@ internal sealed class CarouselViewHandler : ViewHandler<CarouselViewElement, Rea
             {
                 view.Publishing = false;
             }
-            // Spec 908 WCP8: where MAUI ignores a new Loop or spacing after creation (Windows), the port applies them.
-            if (previous is not null && (previous.Loop != element.Loop || previous.ItemSpacing != element.ItemSpacing))
-                CarouselPorts.AfterPublish(view, element.Loop, element.ItemSpacing);
         });
         view.Published = element;
     }

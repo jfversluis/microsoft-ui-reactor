@@ -337,11 +337,11 @@ public class CarouselWindowsLogicTests
     {
         var (scroll, _) = AppScroll();
         scroll.Start(0, 1200, 1, index: 4);
-        Assert.Equal(AppScrollFinal.AskAgain, scroll.Final(776, 1, onItem: false));
+        Assert.Equal(AppScrollFinal.AskAgain, scroll.Final(776, 1, onItem: false, atEdge: true));
         scroll.Retarget(776, 1200);
-        Assert.Equal(AppScrollFinal.AskAgain, scroll.Final(1000, 1, onItem: false));
+        Assert.Equal(AppScrollFinal.AskAgain, scroll.Final(1000, 1, onItem: false, atEdge: true));
         scroll.Retarget(1000, 1200);
-        Assert.Equal(AppScrollFinal.Done, scroll.Final(1100, 1, onItem: false));
+        Assert.Equal(AppScrollFinal.Done, scroll.Final(1100, 1, onItem: false, atEdge: true));
         Assert.False(scroll.Active);
     }
 
@@ -350,12 +350,12 @@ public class CarouselWindowsLogicTests
     {
         var (scroll, _) = AppScroll();
         scroll.Start(600, 600 + 300, 1);
-        Assert.Equal(AppScrollFinal.Done, scroll.Final(300, 1, onItem: false)); // a key moved the list back
-        Assert.Equal(AppScrollFinal.None, scroll.Final(600, 1, onItem: false)); // over: a later change is nobody's to undo
+        Assert.Equal(AppScrollFinal.Done, scroll.Final(300, 1, onItem: false, atEdge: true)); // a key moved the list back
+        Assert.Equal(AppScrollFinal.None, scroll.Final(600, 1, onItem: false, atEdge: true)); // over: a later change is nobody's to undo
         scroll.Start(600, 900, 1);
-        Assert.Equal(AppScrollFinal.Done, scroll.Final(1200, 1, onItem: false)); // past the target: not a stop short
+        Assert.Equal(AppScrollFinal.Done, scroll.Final(1200, 1, onItem: false, atEdge: true)); // past the target: not a stop short
         scroll.Start(600, 900, 1);
-        Assert.Equal(AppScrollFinal.Done, scroll.Final(899.5, 1, onItem: true)); // landed on its item
+        Assert.Equal(AppScrollFinal.Done, scroll.Final(899.5, 1, onItem: true, atEdge: true)); // landed on its item
     }
 
     [Fact]
@@ -365,8 +365,8 @@ public class CarouselWindowsLogicTests
         // there isn't the scroll's.
         var (scroll, _) = AppScroll();
         scroll.Start(98_304_912, 98_304_612, 8.5, index: 2);
-        Assert.Equal(AppScrollFinal.AskAgain, scroll.Final(98_304_608, 8.5, onItem: false));
-        Assert.Equal(AppScrollFinal.Done, scroll.Final(98_304_828, 8.5, onItem: true));
+        Assert.Equal(AppScrollFinal.AskAgain, scroll.Final(98_304_608, 8.5, onItem: false, atEdge: true));
+        Assert.Equal(AppScrollFinal.Done, scroll.Final(98_304_828, 8.5, onItem: true, atEdge: true));
     }
 
     [Fact]
@@ -375,9 +375,9 @@ public class CarouselWindowsLogicTests
         // Asked again from the panel's estimated end, the scroll viewer stays there (no movement at all): short, not elsewhere.
         var (scroll, _) = AppScroll();
         scroll.Start(0, 1200, 1, index: 4);
-        Assert.Equal(AppScrollFinal.AskAgain, scroll.Final(988, 1, onItem: false));
+        Assert.Equal(AppScrollFinal.AskAgain, scroll.Final(988, 1, onItem: false, atEdge: true));
         scroll.Retarget(988, 1200);
-        Assert.Equal(AppScrollFinal.AskAgain, scroll.Final(988, 1, onItem: false));
+        Assert.Equal(AppScrollFinal.AskAgain, scroll.Final(988, 1, onItem: false, atEdge: true));
     }
 
     [Fact]
@@ -387,10 +387,209 @@ public class CarouselWindowsLogicTests
         scroll.Start(0, 1200, 1);
         advance();
         Assert.False(scroll.Active);
-        Assert.Equal(AppScrollFinal.None, scroll.Final(776, 1, onItem: false));
+        Assert.Equal(AppScrollFinal.None, scroll.Final(776, 1, onItem: false, atEdge: true));
         scroll.Start(0, 1200, 1);
         scroll.Clear();
-        Assert.Equal(AppScrollFinal.None, scroll.Final(776, 1, onItem: false));
+        Assert.Equal(AppScrollFinal.None, scroll.Final(776, 1, onItem: false, atEdge: true));
+    }
+
+    [Fact]
+    public void V5_AStopShortOnItsPathAwayFromThePanelsEdge_IsSomeoneElses_AndEndsIt()
+    {
+        // A key in the same direction during the app's scroll to 4 stops it at 600, short on its path but not at the panel's
+        // estimated end: the user's input, not the scroll's own stop (verification round 1, V5).
+        var (scroll, _) = AppScroll();
+        scroll.Start(0, 1200, 1, index: 4);
+        Assert.Equal(AppScrollFinal.Done, scroll.Final(600, 1, onItem: false, atEdge: false));
+        scroll.Start(0, 1200, 1, index: 4);
+        Assert.Equal(AppScrollFinal.AskAgain, scroll.Final(600, 1, onItem: false, atEdge: true)); // positive control
+    }
+
+    // ── Verification round 1, V1 and V3: the app's scroll orchestration (AppScrollDriver) ──
+
+    private sealed class Surface : IAppScrollSurface
+    {
+        public double Offset { get; set; }
+        public double ScrollableWidth { get; set; } = 1500;
+        public bool Moving { get; set; }
+        public bool OwnInFlight { get; set; }
+        public (int Index, double Distance)? ShownNow = (0, 0);
+        public Func<int, double?> Planner = index => index * 300;
+        public Func<double, bool> Change = _ => true;
+        public readonly List<double> Changes = [];
+        public readonly List<Action> Frames = [];
+        public readonly List<string> Logs = [];
+        public Action? OnRelayout;
+        public int Overs;
+        public int Cancels;
+
+        public (int Index, double Distance)? Shown() => ShownNow;
+        public double? Plan(int index, out string from)
+        {
+            from = "";
+            return Planner(index);
+        }
+        public void CancelOwn() => Cancels++;
+        public bool ChangeView(double offset, bool animate)
+        {
+            Changes.Add(offset);
+            return Change(offset);
+        }
+        public void Relayout() => OnRelayout?.Invoke();
+        public void NextFrame(Action callback) => Frames.Add(callback);
+        public void Over() => Overs++;
+        public double Tolerance(double offset) => 1;
+        public void Log(string what) => Logs.Add(what);
+
+        public void RunFrames()
+        {
+            var due = Frames.ToList();
+            Frames.Clear();
+            foreach (var frame in due) frame();
+        }
+    }
+
+    private static (AppScrollDriver Driver, Surface Surface) Driver()
+    {
+        var surface = new Surface();
+        return (new AppScrollDriver(surface, new AppScrollTarget(() => 0, TimeSpan.FromSeconds(10))), surface);
+    }
+
+    [Fact]
+    public void V1_AScrollToWhereTheListIs_WhileAProjectionIsInFlight_IsIssued_AndIsOnItsWay()
+    {
+        // The frame after Reactor's projection to 3 started, the app asks for the item still centred: the projection would
+        // carry the list to 3 and the app's command would be lost (verification round 1, V1).
+        var (driver, surface) = Driver();
+        surface.OwnInFlight = true;
+        Assert.True(driver.Start(0, animate: true));
+        Assert.Equal([0.0], surface.Changes);
+        Assert.True(driver.Active);
+        Assert.Equal(0, surface.Overs);
+        Assert.Equal(1, surface.Cancels);
+
+        // Positive control: at rest the same request changes nothing and is over at once.
+        var (idle, still) = Driver();
+        Assert.True(idle.Start(0, animate: true));
+        Assert.Empty(still.Changes);
+        Assert.False(idle.Active);
+        Assert.Equal(1, still.Overs);
+    }
+
+    [Fact]
+    public void V1_ATwinRequestBeforeTheFirstMoves_IsTheImminentViews_AndStaysOnItsWay()
+    {
+        // WinUI refuses a ChangeView to the current or imminent view: the second of two identical requests made before the
+        // first animation moved is refused, and the scroll is still on its way to that target.
+        var (driver, surface) = Driver();
+        Assert.True(driver.Start(3, animate: true));
+        surface.Change = _ => false;
+        Assert.True(driver.Start(3, animate: true));
+        Assert.Equal([900.0, 900.0], surface.Changes);
+        Assert.True(driver.Active);
+        Assert.Equal(0, surface.Overs);
+
+        // Positive control: refused with nothing in flight (the list is there already but off by more than the tolerance
+        // from the plan), it is over.
+        var (alone, at) = Driver();
+        at.Change = _ => false;
+        Assert.True(alone.Start(3, animate: true));
+        Assert.False(alone.Active);
+        Assert.Equal(1, at.Overs);
+    }
+
+    [Fact]
+    public void V3_AFinalRaisedInsideTheAsksLayoutPass_IsTheStopBeingAskedAbout()
+    {
+        // Run 48920792455: the ask's layout pass raised a final at the same stop, and it spent the second ask.
+        var (driver, surface) = Driver();
+        driver.Start(4, animate: true);
+        surface.Offset = 776;
+        surface.ScrollableWidth = 776;
+        surface.ShownNow = (3, 18);
+        var nested = new List<bool>();
+        surface.OnRelayout = () =>
+        {
+            nested.Add(driver.OnFinal());
+            surface.ScrollableWidth = 1500; // the panel measured again: its extent grew
+        };
+        Assert.True(driver.OnFinal());
+        Assert.Equal([true], nested);
+        Assert.Equal(1, driver.Target.Asks);
+        Assert.Equal([1200.0, 1200.0], surface.Changes);
+        Assert.True(driver.Active);
+    }
+
+    [Fact]
+    public void V3_AnAskIsReplannedFromTheItemShown()
+    {
+        // The panel re-estimated while the scroll ran: from item 3 at 18 DIPs, item 4 is at 1094, not the first plan's 1200.
+        var (driver, surface) = Driver();
+        driver.Start(4, animate: true);
+        surface.Offset = 776;
+        surface.ScrollableWidth = 776;
+        surface.ShownNow = (3, 18);
+        surface.Planner = index => index == 4 ? 1094 : null;
+        Assert.True(driver.OnFinal());
+        Assert.Equal([1200.0, 1094.0], surface.Changes);
+        Assert.Equal(1094, driver.Target.Target);
+    }
+
+    [Fact]
+    public void V3_AnAskWhoseAnimationHasntStartedByTheNextFrame_IsNotJudgedThere()
+    {
+        // Run 48920792455: the re-ask's animation hadn't moved by the next frame, and a recheck there ended the scroll at 776.
+        var (driver, surface) = Driver();
+        driver.Start(4, animate: true);
+        surface.Offset = 776;
+        surface.ScrollableWidth = 776;
+        surface.OnRelayout = () => surface.ScrollableWidth = 1500; // measured again: the ask isn't clamped, its final will come
+        Assert.True(driver.OnFinal());
+        Assert.Empty(surface.Frames);
+        surface.RunFrames();
+        Assert.True(driver.Active);
+        Assert.Equal(0, surface.Overs);
+        Assert.True(driver.ChangeIssued);
+    }
+
+    [Fact]
+    public void V3_AnAskClampedAtThePanelsEdge_IsLookedAtAgainAtTheNextFrame_UntilItIsOver()
+    {
+        // Run 48907019860: asked from the panel's estimated end (988) towards 1200, the scroll viewer stays there and raises
+        // nothing. The ask is looked at again at the next frame, asked once more, then over.
+        var (driver, surface) = Driver();
+        driver.Start(4, animate: true);
+        surface.Offset = 988;
+        surface.ScrollableWidth = 988;
+        surface.ShownNow = (3, 88);
+        Assert.True(driver.OnFinal());
+        Assert.Single(surface.Frames);
+        surface.RunFrames();
+        Assert.Equal(2, driver.Target.Asks);
+        Assert.True(driver.Active);
+        surface.RunFrames();
+        Assert.False(driver.Active);
+        Assert.Equal(1, surface.Overs);
+        Assert.Equal([1200.0, 1200.0, 1200.0], surface.Changes);
+    }
+
+    [Fact]
+    public void V3_ARecheckMadeObsoleteByANewRequest_DoesNothing()
+    {
+        var (driver, surface) = Driver();
+        driver.Start(4, animate: true);
+        surface.Offset = 988;
+        surface.ScrollableWidth = 988;
+        surface.ShownNow = (3, 88);
+        driver.OnFinal();
+        Assert.Single(surface.Frames);
+        driver.Start(2, animate: true); // the app's next request
+        var changes = surface.Changes.Count;
+        surface.RunFrames();
+        Assert.Equal(changes, surface.Changes.Count);
+        Assert.Equal(0, driver.Target.Asks);
+        Assert.Equal(2, driver.Index);
+        Assert.True(driver.Active);
     }
 
     [Fact]

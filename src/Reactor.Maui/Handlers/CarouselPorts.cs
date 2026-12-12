@@ -54,18 +54,6 @@ internal static class CarouselPorts
         $"Reactor's CarouselView on Windows is rendered by {handlerType}, not Reactor's handler: call UseReactor() (or UseReactorDirectViews()) on the MauiAppBuilder. Without it the carousel's position is written at mount only: it never reports a swipe and never follows a declared change.";
 #endif
 
-    /// <summary>Spec 908 WCP8: after a publication that changed <c>Loop</c> or the spacing (Windows applies them; a no-op elsewhere).</summary>
-    public static void AfterPublish(ReactorCarouselView view, bool loop, double spacing)
-    {
-#if WINDOWS
-        (view.Handler as ReactorCarouselViewHandler)?.RefreshLayout(loop, spacing);
-#else
-        _ = view;
-        _ = loop;
-        _ = spacing;
-#endif
-    }
-
 #if IOS || MACCATALYST
     /// <summary>
     /// UIKit: MAUI's CarouselView pages its items in UIKit's private orthogonal section scroller, whose

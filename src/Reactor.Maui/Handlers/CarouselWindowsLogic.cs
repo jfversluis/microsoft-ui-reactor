@@ -362,11 +362,15 @@ internal sealed class AppScrollTarget(Func<long> ticks, TimeSpan bound)
     /// <summary>The item the scroll is for.</summary>
     public int Index { get; private set; } = -1;
 
-    /// <summary>Starts the scroll from <paramref name="start"/>; <see langword="false"/>: it would change nothing (no start).</summary>
-    public bool Start(double start, double target, double tolerance, int index = -1)
+    /// <summary>
+    /// Starts the scroll from <paramref name="start"/>; <see langword="false"/>: it would change nothing (no start). With
+    /// <paramref name="force"/> it starts anyway (verification round 1, V1: motion is in flight, so a scroll to where the list
+    /// is now still changes where it ends).
+    /// </summary>
+    public bool Start(double start, double target, double tolerance, int index = -1, bool force = false)
     {
         _target = null;
-        if (Math.Abs(target - start) <= tolerance) return false;
+        if (!force && Math.Abs(target - start) <= tolerance) return false;
         _start = start;
         _target = target;
         _since = ticks();
@@ -384,8 +388,13 @@ internal sealed class AppScrollTarget(Func<long> ticks, TimeSpan bound)
 
     public void Clear() => _target = null;
 
-    /// <summary>A non-intermediate change at <paramref name="offset"/>; <paramref name="onItem"/>: its item is centred there.</summary>
-    public AppScrollFinal Final(double offset, double tolerance, bool onItem)
+    /// <summary>
+    /// A non-intermediate change at <paramref name="offset"/>; <paramref name="onItem"/>: its item is centred there;
+    /// <paramref name="atEdge"/>: the offset is at the panel's estimated end (or its start), where an animation to an item the
+    /// panel hasn't measured stops. A stop short anywhere else on the path is someone else's input in the same direction (a
+    /// key, the wheel, UI Automation: verification round 1, V5), not the scroll's own stop.
+    /// </summary>
+    public AppScrollFinal Final(double offset, double tolerance, bool onItem, bool atEdge)
     {
         if (Target is not { } target)
         {
@@ -400,8 +409,9 @@ internal sealed class AppScrollTarget(Func<long> ticks, TimeSpan bound)
         var travel = target - _start;
         var moved = offset - _start;
         var atTarget = Math.Abs(offset - target) <= tolerance;
-        // Short on its own path, or not moved at all (an ask the scroll viewer clamped where it already was).
-        var onPathShort = !atTarget && (Math.Abs(moved) < 0.5 || Math.Sign(moved) == Math.Sign(travel) && Math.Abs(moved) < Math.Abs(travel));
+        // Short on its own path at the panel's edge, or not moved at all (an ask the scroll viewer clamped where it already was).
+        var onPathShort = !atTarget && atEdge
+            && (Math.Abs(moved) < 0.5 || Math.Sign(moved) == Math.Sign(travel) && Math.Abs(moved) < Math.Abs(travel));
         if ((atTarget || onPathShort) && _asks < MaxAsks)
         {
             _asks++;
@@ -416,6 +426,181 @@ internal sealed class AppScrollTarget(Func<long> ticks, TimeSpan bound)
         if (_target is null || global::System.Diagnostics.Stopwatch.GetElapsedTime(_since, ticks()) <= bound) return false;
         _target = null;
         return true;
+    }
+}
+
+/// <summary>The scroll viewer and list as <see cref="AppScrollDriver"/> sees them (the port; a fake in headless tests).</summary>
+internal interface IAppScrollSurface
+{
+    double Offset { get; }
+
+    /// <summary>The panel's estimated scrollable width (its end).</summary>
+    double ScrollableWidth { get; }
+
+    /// <summary>The scroll viewer is moving (a manipulation, inertia or an animation it reported).</summary>
+    bool Moving { get; }
+
+    /// <summary>Reactor's own projection is on its way (issued, not landed).</summary>
+    bool OwnInFlight { get; }
+
+    /// <summary>The item shown and its centre's distance from the viewport's, if laid out.</summary>
+    (int Index, double Distance)? Shown();
+
+    /// <summary>The offset that centres <paramref name="index"/>, measured from the item shown.</summary>
+    double? Plan(int index, out string from);
+
+    /// <summary>Reactor's own projection is superseded by the app's command.</summary>
+    void CancelOwn();
+
+    /// <summary>WinUI's <c>ChangeView</c>: <see langword="false"/> when the target is the current or imminent view.</summary>
+    bool ChangeView(double offset, bool animate);
+
+    /// <summary>The panel measured again and laid out now (it may raise a non-intermediate change inside).</summary>
+    void Relayout();
+
+    void NextFrame(Action callback);
+
+    /// <summary>The app's scroll is over: MAUI's <c>Position</c> follows the item shown.</summary>
+    void Over();
+
+    double Tolerance(double offset);
+
+    void Log(string what);
+}
+
+/// <summary>
+/// Spec 908 §5.7.1 AB20 after verification round 1 (V1, V3, V5): an app's scroll request served through the scroll viewer,
+/// from its <c>ChangeView</c> until it is over, with every signal deterministic:
+/// <list type="bullet">
+/// <item>A request that changes nothing ends at once only when nothing is in flight (no projection, no motion, no app scroll,
+/// no change issued and not yet final); in flight it is issued (it retargets), and a <c>ChangeView</c> refused there is the
+/// imminent view's own target (WinUI's current-or-imminent rule), so the scroll stays on its way to it (V1).</item>
+/// <item>A stop short at the panel's edge is asked again, re-planned from the item shown; a final the ask's own layout pass
+/// raises is the stop being asked about. An ask that will raise nothing (refused with nothing in flight, or clamped at the
+/// panel's edge where the list already is) is looked at again at the next frame; any other ask waits for its change's final
+/// (no timer: V3).</item>
+/// </list>
+/// </summary>
+internal sealed class AppScrollDriver(IAppScrollSurface surface, AppScrollTarget target)
+{
+    private int _serial;
+    private bool _inAsk;
+    private bool _changeIssued;
+
+    public AppScrollTarget Target => target;
+
+    public bool Active => target.Active;
+
+    public int Index => target.Index;
+
+    /// <summary>A change was issued (by the app's scroll) whose final hasn't arrived.</summary>
+    public bool ChangeIssued => _changeIssued;
+
+    /// <summary>The scroll is over (Reactor's own scroll, a manipulation, a re-placement).</summary>
+    public void Clear()
+    {
+        target.Clear();
+        _changeIssued = false;
+        _serial++;
+    }
+
+    /// <summary>Serves the app's request for <paramref name="index"/>; <see langword="false"/>: nothing to measure from.</summary>
+    public bool Start(int index, bool animate)
+    {
+        if (surface.Plan(index, out var from) is not { } offset) return false;
+        var inFlight = surface.OwnInFlight || surface.Moving || target.Active || _changeIssued;
+        var at = surface.Offset;
+        var tolerance = surface.Tolerance(at);
+        surface.CancelOwn();
+        _serial++;
+        if (!inFlight && Math.Abs(offset - at) <= tolerance)
+        {
+            target.Clear();
+            surface.Log($"the app's scroll to {index} changes nothing (at {at:0.#})");
+            surface.Over();
+            return true;
+        }
+        target.Start(at, offset, tolerance, index, force: true);
+        surface.Log($"the app's scroll to {index} ({(animate ? "animated" : "jump")}) from {from}: offset {at:0.#} -> {offset:0.#}{(inFlight ? " (in flight)" : "")}");
+        if (!animate)
+        {
+            surface.ChangeView(offset, false);
+            return true;
+        }
+        if (surface.ChangeView(offset, true)) _changeIssued = true;
+        else if (inFlight)
+        {
+            // The imminent view's target already: the change in flight lands there, and its final ends this scroll.
+            surface.Log("the app's ChangeView is the imminent view's: on its way");
+        }
+        else
+        {
+            target.Clear();
+            surface.Log("the app's ChangeView was refused");
+            surface.Over();
+        }
+        return true;
+    }
+
+    /// <summary>A non-intermediate change: <see langword="true"/> when the app's scroll was asked again (still on its way).</summary>
+    public bool OnFinal()
+    {
+        _changeIssued = false;
+        if (!target.Active) return false;
+        // A final raised inside the ask's own layout pass is the stop being asked about (run 48920792455).
+        if (_inAsk) return true;
+        var at = surface.Offset;
+        var tolerance = surface.Tolerance(at);
+        var onItem = surface.Shown() is { } shown && shown.Index == target.Index && Math.Abs(shown.Distance) <= tolerance;
+        var atEdge = Math.Abs(at - surface.ScrollableWidth) <= tolerance || at <= tolerance;
+        switch (target.Final(at, tolerance, onItem, atEdge))
+        {
+            case AppScrollFinal.AskAgain:
+                double? replanned;
+                string from;
+                _inAsk = true;
+                try
+                {
+                    surface.Relayout();
+                    replanned = surface.Plan(target.Index, out from);
+                }
+                finally
+                {
+                    _inAsk = false;
+                }
+                if (replanned is not { } offset)
+                {
+                    target.Clear();
+                    surface.Over();
+                    return false;
+                }
+                surface.Log($"the app's scroll stopped at {at:0.#} ({from}), not on item {target.Index}: asked again towards {offset:0.#}");
+                target.Retarget(at, offset);
+                var serial = ++_serial;
+                var issued = surface.ChangeView(offset, true);
+                var now = surface.Offset;
+                var edge = surface.ScrollableWidth;
+                var clamped = issued && Math.Abs(now - edge) <= tolerance && offset > edge + tolerance
+                    || issued && now <= tolerance && offset < -tolerance;
+                if (issued && !clamped)
+                {
+                    _changeIssued = true;
+                    return true;
+                }
+                // Nothing will be raised: refused (the current view, nothing in flight) or clamped where the list is.
+                surface.Log(issued ? $"the ask is clamped at the panel's edge {edge:0.#}: looked at again next frame" : "the ask changes nothing: looked at again next frame");
+                surface.NextFrame(() =>
+                {
+                    if (serial == _serial && target.Active && !surface.Moving && !_changeIssued) OnFinal();
+                });
+                return true;
+            case AppScrollFinal.Done:
+                surface.Log($"the app's scroll is over at {at:0.#}");
+                surface.Over();
+                return false;
+            default:
+                return false;
+        }
     }
 }
 
