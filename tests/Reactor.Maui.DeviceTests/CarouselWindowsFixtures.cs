@@ -1242,9 +1242,11 @@ public static partial class Fixtures
         {
             CarouselPlacementSeams.Trace = true;
             var (view, state) = await ShowCarouselApp(c, registry, accept: true);
+            var port = WinPortOf(view);
             state.Ref.Current!.ScrollTo(0, position: ScrollToPosition.Center, animate: true);
+            Check(!port.AppScrollActive, "a ScrollTo of the item shown starts no scroll (nothing would end it)");
             await CarouselSettled(c, view);
-            var container = WinPortOf(view).ShownContainer!;
+            var container = port.ShownContainer!;
             container.Focus(W.FocusState.Keyboard);
             await c.Settle(500);
             await WinInput.Key(0x27); // Right
@@ -1263,6 +1265,17 @@ public static partial class Fixtures
             Note($"then declared 3: reports [{string.Join(",", state.Reports)}], shown {ShownKey(view)}; trace {WinTrace(view, 8)}");
             Equal("p3", ShownKey(view), "a declared change after it is projected");
             Equal("1", string.Join(",", state.Reports), "nothing more reported");
+            // Positive control, and the scroll's motion: an app's ScrollTo of another item starts a scroll, and the port's sample
+            // reads it as motion from its ChangeView on (before WinUI's first ViewChanging: two still frames there read as a
+            // rest on the item it leaves, run 48902409585).
+            state.Ref.Current!.ScrollTo(1, position: ScrollToPosition.Center, animate: true);
+            var active = port.AppScrollActive;
+            var moving = port.Sample()?.Moving;
+            Note($"ScrollTo(1) from 3: active {active}, sampled moving {moving}");
+            Check(active, "a ScrollTo of another item starts a scroll (positive control)");
+            Equal(true, moving, "an app's scroll is motion from its ChangeView");
+            await CarouselSettled(c, view);
+            Equal("p1", ShownKey(view), "and lands");
             c.Unmount();
         }
     }

@@ -472,6 +472,9 @@ internal sealed class WinUICarouselPort : ICarouselPort, IDisposable
 
     internal bool Disposed => _disposed;
 
+    /// <summary>An app's scroll is on its way (device tests).</summary>
+    internal bool AppScrollActive => _app.Active;
+
     public CarouselSample? Sample()
     {
         if (_disposed || !_ready || Measure() is not { } m || _sv is not { } sv) return null;
