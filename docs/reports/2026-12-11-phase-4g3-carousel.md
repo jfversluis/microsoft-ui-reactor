@@ -499,10 +499,23 @@ Both families requested changes at `8cffddefa`. Each fix has a mutant and a posi
   for 10 frames since the last stall (`WatchdogClock`; the 30-frame cap still bounds it). Headless
   `WatchdogClock_AfterAStall_…` (with its steady-frames positive control) kills both mutants (the old 3-frames rule, and a
   stall that doesn't reset the count).
+- **An app's re-ask that hadn't started by the next frame** (`49017616294`, `49017636069`, `OwnCallCommands [direct]`:
+  `CurrentItem` = p4 inside Reactor's 2 ended at 776, reported 3). V3's clamp prediction (the list at the panel's edge,
+  the ask past it) was wrong there: the ask did animate, and the next-frame recheck, refused as the imminent view's, took
+  it for "changes nothing". The prediction is gone. Each ask (and a request in flight) is **probed** each frame while
+  nothing moves and no final came: laid out again, re-planned from the item shown and issued again; a refusal off the
+  current view is the imminent view's (WinUI's current-or-imminent rule: the change is on its way); after
+  `MaxProbes` (10) motionless frames the scroll is over where it stands. Headless: `V3_AnAskWhoseAnimationHasntStartedAtItsProbe_StaysOnItsWay`,
+  `V3_AnAskThatRaisesNothing_IsProbedEachFrame_ThenOver`, `V1_AScrollToWhereTheListIs_WhileTheAppsOwnScrollIsOnItsWay_IsIssued`;
+  the driver's mutants 10 of 10 killed (`mutants-headless-w2.txt` and its rerun of the two that survived before their
+  tests: the app's own change not in flight, the in-dispatch final, whose test the rewrite had dropped and is restored).
 - **`LayoutChange`'s first swipe** now comes after the remounted carousel settled. A swipe "at once" probed WCP-R1's
   rebuild window, which the remount removed; within ~200 ms of a new native's reveal, DirectManipulation started late and
   the swipe lost its first 100+ DIPs, then aligned back (`49004873610`, `49011858618`: 2 of 6 runs). This is an
-  instrument change, recorded here with the swipe's marks in its note.
+  instrument change, recorded here with the swipe's marks in its note. The remounted carousel is also checked to settle
+  on the declared item with nothing reported before any swipe (its offset re-anchors about 150 ms after the reveal,
+  under the same item). A loop swipe whose content moved under half a page (DirectManipulation engaging late at the
+  9.8e7 DIP offsets: 88–112 DIPs for 240, `49011858618`, `49017626253`) is made again, twice at most, and noted.
 
 **Headless:** `Reactor.Maui.Tests` (Release) **2,584 / 2,584**; headless mutants this round 4 of 4 killed
 (`mutants-headless-w.txt`).
