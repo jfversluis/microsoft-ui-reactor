@@ -2855,7 +2855,7 @@ public sealed partial class ReactorRoot
 /// </summary>
 internal static class PendingCollectionClears
 {
-    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<object, Action> s_waiting = new();
+    private static readonly global::System.Runtime.CompilerServices.ConditionalWeakTable<object, Action> s_waiting = new();
 
     // Waits registered and not yet ended: every mount asks (MountRecords.Claim), and pays nothing while there are none.
     private static int s_count;
