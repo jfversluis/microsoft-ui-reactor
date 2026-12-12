@@ -681,7 +681,11 @@ internal sealed class CarouselViewHandler : ViewHandler<CarouselViewElement, Rea
             {
                 if (live.Live is { } current) Publish(live, view, current);
             },
-            mounted: Clamp(element.Position, element.Items.Count) ?? 0);
+            mounted: Clamp(element.Position, element.Items.Count) ?? 0,
+            // With a transaction waiting, the shown index is in the published items and the declaration in the element's:
+            // compared by key (verification round 2, W5).
+            declaredItem: shown => shown < host.Items.Count && live.Live is { } current && Clamp(current.Position, current.Items.Count) is { } at
+                && current.ItemKey(current.Items[at]) == host.Items[shown].Key);
 #if WINDOWS
         // Spec 908 WCP7a: MAUI's default scrolls to the first item from inside every change, before any barrier; this mode
         // keeps the visible item (not on Apple or Android, where it crashes on two removals in a turn, spec 904 §5.1).
@@ -717,13 +721,15 @@ internal sealed class CarouselViewHandler : ViewHandler<CarouselViewElement, Rea
 
 #if WINDOWS
     /// <summary>
-    /// Spec 908 §5.7.1 AB31 (verification round 1, S1): MAUI's Windows carousel applies <c>Loop</c> and the item spacing only
-    /// when it creates its list (it ignores a later change, W73), and only its creation centres a looping list in its loop
-    /// range. A change of either remounts the carousel: a new view, placed at the declared item from its first frame (WCP6),
-    /// nothing reported.
+    /// Spec 908 §5.7.1 AB31 (verification rounds 1 and 2, S1 and W1): MAUI's Windows carousel applies <c>Loop</c> and the
+    /// item spacing only when it creates its list (it ignores a later change, W73), and only its creation centres a looping
+    /// list in its loop range; a peek change rebuilds its item source without centring it. A change of <c>Loop</c> or the
+    /// spacing, or of the peek on a looping carousel, remounts it: a new view, hidden until it is placed at the declared item
+    /// (WCP6), nothing reported.
     /// </summary>
     public override bool CanUpdate(CarouselViewElement oldElement, CarouselViewElement newElement) =>
-        oldElement.Loop == newElement.Loop && oldElement.ItemSpacing == newElement.ItemSpacing;
+        oldElement.Loop == newElement.Loop && oldElement.ItemSpacing == newElement.ItemSpacing
+        && (!newElement.Loop || Equals(oldElement.PeekAreaInsets, newElement.PeekAreaInsets));
 #endif
 
     /// <summary>The declaration clamped to the items: <see langword="null"/> for none.</summary>

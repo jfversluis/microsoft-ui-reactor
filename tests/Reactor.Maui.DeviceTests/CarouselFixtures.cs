@@ -54,7 +54,7 @@ public static partial class Fixtures
         public ElementRef<MauiCarouselView> Ref = TypedElementRef.Create<MauiCarouselView>();
     }
 
-    private sealed record CarouselProps(CarouselState State, string[] Items, int Position, bool Loop = false, Thickness? Peek = null, double Spacing = 0);
+    private sealed record CarouselProps(CarouselState State, string[] Items, int Position, bool Loop = false, Thickness? Peek = null, double Spacing = 0, bool Animated = true);
 
     private sealed class CarouselApp : Component<CarouselProps>
     {
@@ -74,20 +74,20 @@ public static partial class Fixtures
                 {
                     state.Reports.Add($"{p}");
                     if (state.Accept) setPosition(p);
-                }) with { Loop = Props.Loop, PeekAreaInsets = Props.Peek, ItemSpacing = Props.Spacing })
+                }) with { Loop = Props.Loop, PeekAreaInsets = Props.Peek, ItemSpacing = Props.Spacing, IsScrollAnimated = Props.Animated })
                     .AutomationId("carousel").Height(200).Width(300).Ref(state.Ref));
         }
     }
 
     private static async Task<(ReactorCarouselView View, CarouselState State)> ShowCarouselApp(
         FixtureContext c, ElementHandlerRegistry registry, bool accept = true, int position = 0, string[]? items = null, bool loop = false, Thickness? peek = null, double spacing = 0,
-        bool settle = true)
+        bool settle = true, bool animated = true)
     {
 #if WINDOWS
         CarouselPlacementSeams.Trace = true;
 #endif
         var state = new CarouselState { Accept = accept };
-        c.Show(Component<CarouselApp, CarouselProps>(new(state, items ?? Pages, position, loop, peek, spacing)), registry);
+        c.Show(Component<CarouselApp, CarouselProps>(new(state, items ?? Pages, position, loop, peek, spacing, animated)), registry);
         var view = (ReactorCarouselView)await Loaded<IView>(c, "carousel");
         await c.WaitFor(() => view.Controller.Port?.Sample() is not null, "the carousel's cells to be laid out", 10000);
         // Where MAUI defers its initial position (iOS, Mac Catalyst), a command is the fixture's only after that work ran.

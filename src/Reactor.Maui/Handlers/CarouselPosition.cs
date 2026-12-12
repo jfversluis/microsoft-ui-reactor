@@ -178,6 +178,7 @@ internal sealed class CarouselPositionController
 
     // ── Items region ──
     private bool _deferred;
+    private readonly Func<int, bool>? _declaredItem;
     private int _epoch;
     private int _barrierEpoch = -1;
     private int _settledEpoch;
@@ -198,8 +199,12 @@ internal sealed class CarouselPositionController
     /// calls <see cref="ReportRan"/> with the number when the post runs, and restores after it, so the answer's commit arrives.</param>
     /// <param name="publish">Publishes the live element's items and layout to MAUI, in the echo scope.</param>
     /// <param name="mounted">The position written at mount: where the platform rests first.</param>
-    public CarouselPositionController(Func<int?> declared, Func<bool> animated, Action<Action> writeSuppressed, Action<int, int> report, Action publish, int mounted)
+    /// <param name="declaredItem">Whether a published index shows the declared item (by key), while a transaction waits and the
+    /// two index spaces differ; <see langword="null"/>: any move is reported then.</param>
+    public CarouselPositionController(Func<int?> declared, Func<bool> animated, Action<Action> writeSuppressed, Action<int, int> report, Action publish, int mounted,
+        Func<int, bool>? declaredItem = null)
     {
+        _declaredItem = declaredItem;
         _rest = mounted;
         _declared = declared;
         _animated = animated;
@@ -443,7 +448,10 @@ internal sealed class CarouselPositionController
         var moved = _rest == Unknown ? input : now.Shown != _rest;
         // Moved, to an item other than the declared one: input, reported once. With a deferred
         // transaction the declaration is in the new items' indices: any move is reported first.
-        if (moved && (_deferred || now.Shown != _declared()))
+        // With a deferred transaction the shown index and the declaration are in different item lists: the declared item, if
+        // the view can tell it (by key), else any move (spec 908 verification round 2, W5).
+        var offDeclaration = _deferred ? _declaredItem is null || !_declaredItem(now.Shown) : now.Shown != _declared();
+        if (moved && offDeclaration)
         {
             Report(now.Shown);
             return;

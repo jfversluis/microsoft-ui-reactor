@@ -114,6 +114,25 @@ public static partial class Fixtures
             c.Unmount();
         }
 
+        // Verification round 2, W4: a re-parent can raise the old parent's Unloaded after the new parent's Loaded. Raised
+        // while the list is loaded, it isn't an unload: a later command isn't held for a reload that never comes.
+        {
+            CarouselPlacementSeams.Trace = true;
+            var (view, state) = await ShowCarouselApp(c, registry, accept: true, position: 3);
+            var port = WinPortOf(view);
+            var list = (W.FrameworkElement)view.Handler!.PlatformView!;
+            Check(list.IsLoaded, "the list is loaded (positive control)");
+            port.RaiseUnloadedForTest();
+            state.Ref.Current!.ScrollTo(1, position: ScrollToPosition.Center, animate: true);
+            await CarouselSettled(c, view);
+            await c.Settle(300);
+            await CarouselSettled(c, view);
+            Note($"Unloaded raised while loaded, then a ref ScrollTo(1): reports [{string.Join(",", state.Reports)}], shown {ShownKey(view)}; trace {WinTrace(view, 8)}");
+            Equal("1", string.Join(",", state.Reports), "the command isn't held: reported once");
+            Equal("p1", ShownKey(view), "and lands");
+            c.Unmount();
+        }
+
         // Verification round 1, V2: an app's command made while the list is out of the tree and loaded again (placed again if
         // its offset moved) is kept, and runs once the list is shown: it lands, reported once.
         {
@@ -274,7 +293,7 @@ public static partial class Fixtures
     {
         private readonly Func<MauiCarouselView?> _view;
         private readonly EventHandler<object> _rendering;
-        public readonly List<(bool Hidden, string Key)> Frames = [];
+        public readonly List<(bool Hidden, string Key, MauiCarouselView View)> Frames = [];
 
         public WinCarouselFrames(Func<MauiCarouselView?> view)
         {
@@ -288,7 +307,7 @@ public static partial class Fixtures
             // Only a native on screen: one unloaded (out of the tree) shows nothing, whatever its containers' transforms say.
             if (_view() is not { Handler.PlatformView: W.FrameworkElement { IsLoaded: true } root } view) return;
             if (WinUITree.Walk(root).OfType<WC.ScrollViewer>().FirstOrDefault() is not { } sv) return;
-            Frames.Add((sv.Opacity <= 0, WinCentredKey(view)));
+            Frames.Add((sv.Opacity <= 0, WinCentredKey(view), view));
         }
 
         public IEnumerable<string> Visible => Frames.Where(f => !f.Hidden).Select(f => f.Key);
@@ -714,6 +733,74 @@ public static partial class Fixtures
             Check(asked, "the item was asked for in the window (positive control)");
             Equal("p3", ShownKey(view), "the item request lands on its item");
             Equal("3", string.Join(",", state.Reports), "reported once, at the item's index now");
+            c.Unmount();
+        }
+
+        // Verification round 2, W2: an index request in the window keeps its kind: after the insert before it, it lands on
+        // the index asked for, not on the item that was there when asked.
+        {
+            CarouselPlacementSeams.Trace = true;
+            var (view, state) = await ShowCarouselApp(c, registry, position: 0);
+            var asked = false;
+            NotifyCollectionChangedEventHandler? command = null;
+            command = (_, _) =>
+            {
+                view.Host.Items.CollectionChanged -= command;
+                view.Dispatcher.Dispatch(() =>
+                {
+                    asked = true;
+                    view.ScrollTo(2, position: ScrollToPosition.Center, animate: true);
+                    state.SetItems(["new", "p1", "p2", "p3", "p4"]);
+                });
+            };
+            view.Host.Items.CollectionChanged += command;
+            state.SetItems(["p1", "p2", "p3", "p4"]); // index 2 is p3 when asked for, p2 after the insert
+            await c.Drain();
+            await CarouselSettled(c, view);
+            await c.Settle(300);
+            await CarouselSettled(c, view);
+            Note($"an index request in the window, then an insert before it: reports [{string.Join(",", state.Reports)}], shown {ShownKey(view)}; trace {WinTrace(view, 16)}");
+            Check(asked, "the index was asked for in the window (positive control)");
+            Equal("p2", ShownKey(view), "the index request lands on its index");
+            Equal("2", string.Join(",", state.Reports), "reported once");
+            c.Unmount();
+        }
+
+        // Verification round 2, W2 (and V4's discriminating test): an item request in the window whose item's content then
+        // changes under its key (MAUI's item is re-boxed): found by its key, it lands on it.
+        {
+            CarouselPlacementSeams.Trace = true;
+            var state = new CarouselState { Accept = true };
+            Action<Card[]> setCards = null!;
+            c.Show(Component<CardCarouselApp, CardProps>(new(state, s => setCards = s)), registry);
+            var view = (ReactorCarouselView)await Loaded<IView>(c, "carousel");
+            await c.WaitFor(() => view.Controller.Port?.Sample() is not null, "the carousel to show", 10000);
+            await CarouselSettled(c, view);
+            var asked = false;
+            ItemBox? askedBox = null;
+            NotifyCollectionChangedEventHandler? command = null;
+            command = (_, _) =>
+            {
+                view.Host.Items.CollectionChanged -= command;
+                view.Dispatcher.Dispatch(() =>
+                {
+                    asked = true;
+                    askedBox = view.Host.Items.First(b => b.Key == "p3");
+                    view.ScrollTo(askedBox, position: ScrollToPosition.Center, animate: true);
+                    setCards([new("p1", "p1"), new("p2", "p2"), new("p3", "p3 changed"), new("p4", "p4")]);
+                });
+            };
+            view.Host.Items.CollectionChanged += command;
+            setCards([new("p1", "p1"), new("p2", "p2"), new("p3", "p3"), new("p4", "p4")]);
+            await c.Drain();
+            await CarouselSettled(c, view);
+            await c.Settle(300);
+            await CarouselSettled(c, view);
+            var reboxed = askedBox is not null && !view.Host.Items.Contains(askedBox);
+            Note($"an item request in the window, then its content changed under its key: re-boxed {reboxed}, reports [{string.Join(",", state.Reports)}], shown {ShownKey(view)}; trace {WinTrace(view, 16)}");
+            Check(asked && reboxed, "the item was asked for in the window and then re-boxed (positive control)");
+            Equal("p3", ShownKey(view), "the item request lands on its item, found by its key");
+            Equal("2", string.Join(",", state.Reports), "reported once");
             c.Unmount();
         }
 
@@ -1151,7 +1238,30 @@ public static partial class Fixtures
 
     // ── WCP8: layout changes apply ──────────────────────────────────────────
 
-    private sealed record LayoutProps(CarouselState State, Action<Action<bool>, Action<double>> Expose);
+    private sealed record Card(string Key, string Text);
+
+    private sealed record CardProps(CarouselState State, Action<Action<Card[]>> Expose);
+
+    private sealed class CardCarouselApp : Component<CardProps>
+    {
+        public override Element Render()
+        {
+            var (position, setPosition) = UseState(0);
+            var (cards, setCards) = UseState<Card[]>([new("p0", "p0"), new("p1", "p1"), new("p2", "p2"), new("p3", "p3"), new("p4", "p4")]);
+            var state = Props.State;
+            state.SetPosition = setPosition;
+            Props.Expose(setCards);
+            return VStack(
+                CarouselView(cards, k => k.Key, (k, s) => Label(k.Text).AutomationId("cell-" + k.Key).BackgroundColor(Colors.LightBlue), position, p =>
+                {
+                    state.Reports.Add($"{p}");
+                    if (state.Accept) setPosition(p);
+                })
+                    .AutomationId("carousel").Height(200).Width(300).Ref(state.Ref));
+        }
+    }
+
+    private sealed record LayoutProps(CarouselState State, Action<Action<bool>, Action<double>> Expose, Action<Action<Thickness?>>? ExposePeek = null);
 
     private sealed class LayoutCarouselApp : Component<LayoutProps>
     {
@@ -1160,15 +1270,17 @@ public static partial class Fixtures
             var (position, setPosition) = UseState(4);
             var (loop, setLoop) = UseState(false);
             var (spacing, setSpacing) = UseState(0.0);
+            var (peek, setPeek) = UseState<Thickness?>(null);
             var state = Props.State;
             state.SetPosition = setPosition;
             Props.Expose(setLoop, setSpacing);
+            Props.ExposePeek?.Invoke(setPeek);
             return VStack(
                 (CarouselView(Pages, k => k, (k, s) => Label(s.IsCurrent ? k + " *" : k).AutomationId("cell-" + k).BackgroundColor(Colors.LightBlue), position, p =>
                 {
                     state.Reports.Add($"{p}");
                     if (state.Accept) setPosition(p);
-                }) with { Loop = loop, ItemSpacing = spacing })
+                }) with { Loop = loop, ItemSpacing = spacing, PeekAreaInsets = peek })
                     .AutomationId("carousel").Height(200).Width(300).Ref(state.Ref));
         }
     }
@@ -1179,7 +1291,8 @@ public static partial class Fixtures
         var state = new CarouselState { Accept = true };
         Action<bool> setLoop = null!;
         Action<double> setSpacing = null!;
-        c.Show(Component<LayoutCarouselApp, LayoutProps>(new(state, (l, s) => { setLoop = l; setSpacing = s; })), registry);
+        Action<Thickness?> setPeek = null!;
+        c.Show(Component<LayoutCarouselApp, LayoutProps>(new(state, (l, s) => { setLoop = l; setSpacing = s; }, p => setPeek = p)), registry);
         var view = (ReactorCarouselView)await Loaded<IView>(c, "carousel");
         await c.WaitFor(() => view.Controller.Port?.Sample() is not null, "the carousel to show", 10000);
         await CarouselSettled(c, view);
@@ -1210,6 +1323,7 @@ public static partial class Fixtures
         Check(!ReferenceEquals(old, view) && oldPort.Disposed, "Loop on: a new carousel, the old one's port retired");
         Check(list.Items.Count > Pages.Length, $"Loop on: the list loops (items {list.Items.Count})");
         Check(raw > list.Items.Count / 4 && raw < list.Items.Count * 3 / 4, $"Loop on: the list sits in the middle of its loop range (index {raw} of {list.Items.Count})");
+        Check(frames.Frames.Any(f => !f.Hidden && ReferenceEquals(f.View, view)), "Loop on: a visible frame of the new carousel was captured (positive control)");
         Check(visible.All(k => k == "p4"), $"Loop on: every visible frame shows the declared item ({string.Join(",", visible.Distinct())})");
         Equal("p4", ShownKey(view), "Loop on: the declared item shown");
         Equal(0, state.Reports.Count, "Loop on: nothing reported");
@@ -1223,6 +1337,31 @@ public static partial class Fixtures
         Note($"Loop on, a swipe back: reports [{string.Join(",", state.Reports)}], shown {ShownKey(view)}");
         Equal("0,4", string.Join(",", state.Reports), "Loop on: a swipe back from item 0 shows item 4");
         Equal("p4", ShownKey(view), "Loop on: item 4");
+        state.SetPosition(0);
+        await c.Drain();
+        await CarouselSettled(c, view);
+        state.Reports.Clear();
+
+        // Verification round 2, W1: a peek change on a looping carousel (MAUI's rebuild without centring) remounts too.
+        old = view;
+        var peekFrames = new WinCarouselFrames(() => state.Ref.Current);
+        setPeek(new Thickness(30, 0, 30, 0));
+        await c.Drain();
+        view = await Remounted(old, "peek 30");
+        peekFrames.Dispose();
+        var peekVisible = peekFrames.Visible.ToList();
+        list = (WC.ListViewBase)view.Handler!.PlatformView!;
+        raw = WinPortOf(view).ShownRaw ?? -1;
+        Note($"peek 30 on the looping carousel: remounted {!ReferenceEquals(old, view)}; index {raw} of {list.Items.Count}; frames {peekFrames.Describe()}; reports [{string.Join(",", state.Reports)}]");
+        Check(!ReferenceEquals(old, view), "peek 30: a new carousel");
+        Check(peekFrames.Frames.Any(f => !f.Hidden && ReferenceEquals(f.View, view)), "peek 30: a visible frame of the new carousel was captured (positive control)");
+        Check(raw > list.Items.Count / 4 && raw < list.Items.Count * 3 / 4, $"peek 30: the list sits in the middle of its loop range (index {raw} of {list.Items.Count})");
+        Check(peekVisible.All(k => k == "p0"), $"peek 30: every visible frame shows the declared item ({string.Join(",", peekVisible.Distinct())})");
+        Equal(0, state.Reports.Count, "peek 30: nothing reported");
+        await CarouselPlatform.Drag(view, new Drag(240, 400, 200), _ => { }, null);
+        await CarouselSettled(c, view);
+        Note($"peek 30, a swipe back from item 0: reports [{string.Join(",", state.Reports)}], shown {ShownKey(view)}");
+        Equal("4", string.Join(",", state.Reports), "peek 30: a swipe back from item 0 wraps to item 4");
         state.SetPosition(0);
         await c.Drain();
         await CarouselSettled(c, view);
@@ -1314,6 +1453,42 @@ public static partial class Fixtures
             Check(commanded is 0 or 1, $"the command is for an item the projection was leaving (positive control: {commanded} at offset {offsetAtCommand:0.#})");
             Equal($"{commanded}", string.Join(",", state.Reports), "(a) the app's command is reported once");
             Equal($"p{commanded}", ShownKey(view), "(a) and lands");
+            c.Unmount();
+        }
+
+        // (c) Verification round 2, W7: Reactor's declared change as a jump, held short of its target by the panel's estimated
+        // end (the controller asks it again): the app asks for the item shown there. Motion is still to come, so the request
+        // is issued; taken as a no-op, the next ask carried the list to 4 and the command was lost.
+        {
+            var (view, state) = await ShowCarouselApp(c, registry, accept: true, animated: false);
+            var port = WinPortOf(view);
+            int? commanded = null;
+            var heldShort = false;
+            void Command()
+            {
+                if (commanded is not null) return;
+                if (!port.OwnJumpShortNow || port.Sample() is not { } now)
+                {
+                    if (!port.ScrollPending && view.Controller.Motion != CarouselMotion.OwnProjecting) return;
+                    view.Dispatcher.Dispatch(Command);
+                    return;
+                }
+                heldShort = true;
+                commanded = now.Shown;
+                state.Ref.Current!.ScrollTo(now.Shown, position: ScrollToPosition.Center, animate: true);
+            }
+            state.SetPosition(4);
+            view.Dispatcher.Dispatch(Command);
+            await CarouselSettled(c, view);
+            await c.Settle(300);
+            await CarouselSettled(c, view);
+            Note($"(c) a jump to 4 held short: observed {heldShort}, ScrollTo({commanded}) there; reports [{string.Join(",", state.Reports)}], shown {ShownKey(view)}; trace {WinTrace(view, 12)}");
+            if (heldShort && commanded != 4)
+            {
+                Equal($"{commanded}", string.Join(",", state.Reports), "(c) the app's command is reported once");
+                Equal($"p{commanded}", ShownKey(view), "(c) and lands");
+            }
+            else Note("(c) inconclusive: the jump wasn't held short on this run");
             c.Unmount();
         }
 
@@ -1421,12 +1596,48 @@ public static partial class Fixtures
                 Equal("p2", shownFirst, "binding on: placed at the declared item");
                 Equal("p4", ShownKey(view), "binding on: a declared change is projected");
                 Equal(0, state.Reports.Count, "binding on: nothing reported");
+
+                // Verification round 2, W3: the carousel moved to another MAUI context (as into another window: each has
+                // its own), also without UseReactor(). MAUI's ToHandler drops a handler of another context; the binding
+                // gives its own again for the new one, so the carousel keeps a port.
+                var second = new MauiContext(new WithoutReactorServices(real.Services, new WithoutReactorHandlers(real.Handlers)));
+                var assignedBefore = CarouselHandlerBinding.Assigned;
+                var oldHandler = view.Handler;
+                HandlerProperties.SetDisconnectPolicy(reactorView, HandlerDisconnectPolicy.Manual);
+                popup.IsOpen = false;
+                popup.Child = null;
+                reactorView.Handler = null;
+                var popup2 = new WC.Primitives.Popup { XamlRoot = xamlRoot, HorizontalOffset = 10, VerticalOffset = 10 };
+                popup2.Child = (W.FrameworkElement)reactorView.ToPlatform(second);
+                popup2.IsOpen = true;
+                try
+                {
+                    await c.WaitFor(() => view.Handler is { PlatformView: W.FrameworkElement { IsLoaded: true } } && !ReferenceEquals(view.Handler, oldHandler), "the carousel loaded in the second context", 10000);
+                    var moved = view.Handler!;
+                    Note($"moved to a second context: same view {ReferenceEquals(state.Ref.Current, view)}, handler {moved.GetType().Name} (context {(ReferenceEquals(moved.MauiContext, second) ? "second" : "other")}), given ahead {CarouselHandlerBinding.Assigned - assignedBefore}, port {view.Controller.Port?.GetType().Name ?? "none"}; trace {WinTrace(view, 8)}");
+                    Check(ReferenceEquals(state.Ref.Current, view) && ReferenceEquals(moved.MauiContext, second), "moved: the same carousel, its handler for the second context (positive control)");
+                    Equal(nameof(ReactorCarouselViewHandler), moved.GetType().Name, "moved: Reactor's handler again, without UseReactor()");
+                    await c.WaitFor(() => view.Controller.Port is WinUICarouselPort { Ready: true }, "moved: the port placed", 10000);
+                    await CarouselSettled(c, view);
+                    Equal("p4", ShownKey(view), "moved: the declared item");
+                    state.SetPosition(1);
+                    await c.Drain();
+                    await CarouselSettled(c, view);
+                    Equal("p1", ShownKey(view), "moved: a declared change is projected");
+                    Equal(0, state.Reports.Count, "moved: nothing reported");
+                }
+                finally
+                {
+                    popup2.IsOpen = false;
+                    popup2.Child = null;
+                }
             }
             finally
             {
                 CarouselHandlerBinding.Disabled = false;
                 popup.IsOpen = false;
                 popup.Child = null;
+                HandlerProperties.SetDisconnectPolicy(reactorView, HandlerDisconnectPolicy.Automatic);
                 reactorView.Unmount();
                 reactorView.Handler?.DisconnectHandler();
             }

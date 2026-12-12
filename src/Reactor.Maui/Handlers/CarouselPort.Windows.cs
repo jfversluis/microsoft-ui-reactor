@@ -243,13 +243,20 @@ internal sealed class CarouselHandlerBinding(ReactorCarouselView view)
         _watchedDirect = null;
     }
 
+    private ReactorCarouselViewHandler? _owned;
+
     private void Assign(IMauiContext context)
     {
-        if (Disabled || view.Handler is not null) return;
+        if (Disabled) return;
+        // A handler the app (or MAUI's registration) gave stays. One this binding gave, for another context (the carousel
+        // moved to another window), would be dropped by MAUI's ToHandler for its stock handler: given again for the new
+        // context (verification round 2, W3).
+        if (view.Handler is not null && (!ReferenceEquals(view.Handler, _owned) || ReferenceEquals(_owned!.MauiContext, context))) return;
         if (context.Handlers.GetHandlerType(view.GetType()) is { } registered && typeof(ReactorCarouselViewHandler).IsAssignableFrom(registered)) return;
         var handler = new ReactorCarouselViewHandler();
         handler.SetMauiContext(context);
         Assigned++;
+        _owned = handler;
         view.Handler = handler;
     }
 }
@@ -406,9 +413,14 @@ internal sealed class WinUICarouselPort : ICarouselPort, IDisposable
     // rebuilt one is; if not (MAUI re-parenting the native in a wrapper keeps it), the hide is released before any frame.
     private void OnListUnloaded(object sender, W.RoutedEventArgs e)
     {
+        // A re-parent can raise Loaded before the old parent's Unloaded: still in the tree (verification round 2, W4).
+        if (_list.IsLoaded) return;
         _unloaded = true;
         _offsetAtUnload = _sv?.HorizontalOffset;
     }
+
+    /// <summary>Raises the list's Unloaded handler now, as a re-parent's late Unloaded does (device tests, W4).</summary>
+    internal void RaiseUnloadedForTest() => OnListUnloaded(_list, new W.RoutedEventArgs());
 
     private void OnListLoaded(object sender, W.RoutedEventArgs e)
     {
@@ -498,7 +510,7 @@ internal sealed class WinUICarouselPort : ICarouselPort, IDisposable
 
         // Reactor's change issued and not final, superseded or not (an app's command supersedes the call before its request
         // reaches the port, while the animation still runs: device AppScrollInFlight (a0)).
-        public bool OwnInFlight => port._ownIssued;
+        public bool OwnInFlight => port._ownIssued || port.OwnJumpShort;
 
         public bool InFinalDispatch => port._handler.InFinalDispatch;
 
@@ -584,6 +596,14 @@ internal sealed class WinUICarouselPort : ICarouselPort, IDisposable
     internal WC.ListViewItem? ShownContainer => _disposed ? null : Measure()?.Container;
 
     internal bool Disposed => _disposed;
+
+    /// <summary>Reactor's own jump is short of its target (device tests, W7).</summary>
+    internal bool OwnJumpShortNow => OwnJumpShort;
+
+    // Reactor's own jump short of its target (the panel's estimated end held it; the controller or the chase asks it again):
+    // motion still to come (verification round 2, W7).
+    private bool OwnJumpShort => _ownJump && _own.Target is { } target && _sv is { } sv
+        && Math.Abs(sv.HorizontalOffset - target) > CarouselPaging.AlignTolerance(target);
 
     /// <summary>An app's scroll is on its way (device tests).</summary>
     internal bool AppScrollActive => _app.Active;
@@ -716,7 +736,8 @@ internal sealed class WinUICarouselPort : ICarouselPort, IDisposable
             // An item request waits as its item, resolved at the completion (a later change in the window moves its index:
             // PR #35's review, M2); an index request as its index.
             Log($"the app's scroll to {index} waits for {(replacing ? "the list placed again" : "the publication's barrier")}");
-            _deferredApp = (index, item ?? ItemAt(index), animate);
+            // Its kind kept: an item request as its item, an index request as its index (verification round 2, W2).
+            _deferredApp = (index, item, animate);
             return true;
         }
         // Verification round 1, V1: a request that changes nothing ends at once only with nothing in flight (AppScrollDriver).
@@ -811,7 +832,6 @@ internal sealed class WinUICarouselPort : ICarouselPort, IDisposable
         return -1;
     }
 
-    private ItemBox? ItemAt(int index) => index >= 0 && index < Count ? _view.Host.Items[index] : null;
 
     // The controller's jump, stopped short of its target, asked again; then re-measured toward the call's item from where it
     // stopped (the panel may have re-estimated its extent).
@@ -886,7 +906,7 @@ internal sealed class WinUICarouselPort : ICarouselPort, IDisposable
         _own.Cancel();
         // An app's command accepted before it (on its way, or held by a barrier) is kept and run once the list is shown
         // (verification round 1, V2).
-        if (_app.Active && _deferredApp is null) _deferredApp = (_app.Index, ItemAt(_app.Index), true);
+        if (_app.Active && _deferredApp is null) _deferredApp = (_app.Index, null, true);
         _app.Clear();
         ReleaseLandingHide("placed again");
         _ready = false;

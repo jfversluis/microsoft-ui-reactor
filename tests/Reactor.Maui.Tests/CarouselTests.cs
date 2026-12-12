@@ -1051,6 +1051,32 @@ public class CarouselPositionTests
         Assert.Equal([(3, true)], h.Port.Scrolls);
     }
 
+    [Theory]
+    [InlineData(2, new string[0])]
+    [InlineData(3, new[] { "3" })]
+    public void W5_ARefCommandWithATransactionWaiting_IsReportedOnlyOffTheDeclaredItem(int to, string[] expected)
+    {
+        // Verification round 2, W5: a ref command to the item already shown (the declared one) while an items change waits for
+        // the rest isn't a change of position; to another item it is (the positive control, 3).
+        var h = Mount(position: 2, accept: true);
+        h.View.Handler = new StubViewHandler();
+        h.View.Controller.Port = h.Port;
+        h.Settle();
+        h.Port.Shown = 2;
+        h.Port.Moving = true;
+        h.View.Controller.OnTrigger();
+        h.Frames(1);
+        h.SetItems([.. Five, "f"]);
+        h.Host.Scheduler.Drain();
+        Assert.True(h.View.Controller.TransactionPending);
+
+        h.View.ScrollTo(to, position: ScrollToPosition.Center, animate: true);
+        h.Port.Moving = false;
+        h.Port.Shown = to;
+        h.Settle();
+        Assert.Equal(expected, h.Log);
+    }
+
     [Fact]
     public void M7_AnAcceptedRestBetweenPages_IsAligned()
     {
