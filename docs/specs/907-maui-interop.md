@@ -2294,21 +2294,43 @@ No premise failed.
     object (`ElementRef<T>`'s constraint relaxed from `IView` to a class).
 31. **`After` names a member** (review L1): one naming no surfaced member is REACTORGEN033; the emitted names are C#
     literals (`SymbolDisplay.FormatLiteral`).
+32. **An older arm needs the control's read-back** (verification V1; refines item 21). The latest arm matches its value as
+    before; an older arm matches only while the control shows another value (its late echo arrives while a later write
+    shows). On a control that never raises an event for Reactor's writes, the user choosing an earlier written value
+    finds the control showing it, and is reported (`ArmedEchoTests.OnAControlThatNeverEchoes_…`). A native keeps at
+    most `MaxArms` (8) arms; a new write drops the oldest (`TheOutstandingArms_AreBounded`).
+33. **A template view is the element's from its first bind** (verification V2; refines item 22). Views a template
+    creates are tracked once they hold a tree, not at creation (a view created before another and bound after still
+    unmounts with the element); a replaced template (a render function made anew each render) ends its views' trees,
+    and a view of a replaced template renders nothing when bound again (`TemplateSlotTests`).
+34. **A child that crosses a Controls-view slot's edge mounts again** (verification V3; refines item 29). A slotted
+    host's child declared at a Controls-view slot before and at another slot now (or the reverse) is replaced, even when
+    it is the same element object (the child diff's identity skip and `Update` both ask), so its subtree takes its new
+    slot's backend (`WrapperSlotTests.ControlsViewSlot_ACachedKeyedElement_MovedAcrossTheSlotsEdge_…`).
+35. **`[WrapOneWay]` on an object wrapper** (verification V4): REACTORGEN006 (`WrapOneWayAnalyzer`) reads
+    `[GenerateReactorObject]` too, so a name that isn't a public settable property of the target is reported once.
+36. **A remount ends a pending collection clear** (verification V5, V6; refines item 20). The clear a deferred release
+    waits for is registered by native (`PendingCollectionClears`); `MountRecords.Claim` cancels it, so the
+    `HandlerChanged` subscription no longer keeps the old host node alive while the native lives on (the test's
+    weak-reference oracle: held while waiting, collected after the remount). The ownership check at the disconnect
+    stays as defence; with the cancel in place it is an equivalent mutant
+    (`CollectionReleaseTests.ARemountBeforeADeferredReleasesDisconnect_…`).
 
 #### 5.5.3 Tests and mutants
 
-- **Generator** (`tests/Reactor.Maui.Wrappers.Tests`, 147): `WinUICorpusTests` (96 WinUI inputs whose goldens #31's
+- **Generator** (`tests/Reactor.Maui.Wrappers.Tests`, 149): `WinUICorpusTests` (96 WinUI inputs whose goldens #31's
   generator recorded: the WinUI emitter's output byte-identical, diagnostics included, at the final head);
   `MauiSnapshotTests` (the ten acceptance declarations; the compile filter's positive controls); `MauiGeneratorTests`
   (WG1–WG11, REACTORGEN001 and 030–034, the review's M1–M6 and L1); `MauiAnalyzerTests` (the WinUI-only analyzers
-  silent on MAUI targets, each firing on a WinUI stub; Include/Exclude on MAUI); `ReadmeWrapperSnippetTests` (the
+  silent on MAUI targets, each firing on a WinUI stub; Include/Exclude on MAUI; `[WrapOneWay]` on an object wrapper); `ReadmeWrapperSnippetTests` (the
   README's fenced block compiled through the generator, its old CS0119 as the positive control). A one-off differential
   run of the 209 WinUI generator and analyzer tests against #31's generator gave the same results (129 files and 8
   diagnostics byte-identical; a one-character emitter mutant: 206 lines differ).
-- **Engine** (`tests/Reactor.Maui.Tests/WrapperEngineTests.cs`): `WrapperSlotTests` (15: WG7a's Controls subtree, WG7b's
+- **Engine** (`tests/Reactor.Maui.Tests/WrapperEngineTests.cs`): `WrapperSlotTests` (16: WG7a's Controls subtree, a cached keyed element crossing the Controls slot's edge, WG7b's
   host view, WG7c's keyed sync on the existing collection with `Move` and without, Reactor's own items only, 400 seeded
   random syncs against an independent bound, the non-visual placement error), `CollectionReleaseTests` (the deferred
-  release, a same-native remount), `TemplateSlotTests` (4), `SharedRegistrationTests` (3), `ArmedEchoTests` (11),
+  release, a same-native remount, a remount before the deferred disconnect), `TemplateSlotTests` (6),
+  `SharedRegistrationTests` (3), `ArmedEchoTests` (14),
   `AfterParentTests` (6), `ReportTests` (3), `SlotOwnershipTests` (1), `HeldHandlerTests` (2), `ObjectRefTests` (1).
 - **Devices** (`WrapperFixtures.Libraries.cs`, `ReactorInterop=true`): `Wrappers_Segmented`, `_TextInputLayout`,
   `_Shimmer` and `_Expander` on both registries, `_Chart`, `_Canvas`, `_Map` (pins' `Parent` after a reorder; the map's
@@ -2317,7 +2339,9 @@ No premise failed.
   registries (`Shared/Wrappers.cs`).
 - **Mutants** (headless, each in a copy; `~/.cache/devruns/4f3/mut/results.md`): M1–M15, M16b, M17, M17b, M18–M33 and
   G1–G14 killed; M16 (no ownership check when the parent arrives) survives as an equivalent mutant: the unmount's cancel
-  already removes a retired native's pending writes. Device mutants DM1–DM6 killed (§5.5.4).
+  already removes a retired native's pending writes. Verification round 1: V1a, V1b, V2a–V2c, V3a–V3c, V4, V6, V6c and
+  V5b+V6c killed; V5b (no ownership check at the disconnect) is equivalent on the items while a claim cancels the wait
+  (it fails only the retention positive control, as the closure then no longer captures the node). Device mutants DM1–DM6 killed (§5.5.4).
 
 #### 5.5.4 Devices, benchmarks, shipping gate
 

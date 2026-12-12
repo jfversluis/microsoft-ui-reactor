@@ -194,6 +194,9 @@ public sealed class ControlDescriptor<TElement, TView> : Reactor.Hosting.IElemen
     /// <summary>For tests: the views <paramref name="view"/>'s templates created that still hold a tree.</summary>
     internal int LiveTemplateViews(TView view) => _core.LiveTemplateViews(view);
 
+    /// <summary>For tests: the outstanding armed echo matches on <paramref name="view"/> (WG6).</summary>
+    internal int ArmedOn(TView view) => _core.ArmedOn(view);
+
     private ControlDescriptor<TElement, TView> Add(DescriptorEntry<TElement, TView> entry)
     {
         _core.Add(entry);

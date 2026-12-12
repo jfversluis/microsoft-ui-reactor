@@ -247,6 +247,35 @@ public class WrapperSlotTests
         Assert.Equal("from a component", Assert.IsType<MauiEntry>(host.View<FakeChart>().Body).Text);
     }
 
+    // Verification V3: a cached keyed element (the same object) moved between a View slot and the Controls slot mounts
+    // again in the backend its new slot takes. Mutant: no slot-edge check (the identity shortcut keeps the DirectEntry,
+    // which the Controls slot can't take). Positive control: kept in its slot, the same element keeps its view.
+    [Fact]
+    public void ControlsViewSlot_ACachedKeyedElement_MovedAcrossTheSlotsEdge_TakesItsNewSlotsBackend()
+    {
+        var cached = Entry("moved") with { Key = "k" };
+        var host = new TestHost(Registry(direct: true)).Render(new FakeChartElement { Header = cached });
+        var chart = host.View<FakeChart>();
+        var hosted = Assert.IsType<DirectEntry>(HostedDirect(chart.Header!));
+        host.Render(new FakeChartElement { Header = cached });
+        Assert.Same(hosted, HostedDirect(chart.Header!));
+
+        host.Render(new FakeChartElement { Body = cached });
+        Assert.Equal("moved", Assert.IsType<MauiEntry>(chart.Body).Text);
+        Assert.Null(chart.Header);
+
+        host.Render(new FakeChartElement { Header = cached });
+        Assert.IsType<DirectEntry>(HostedDirect(chart.Header!));
+        Assert.Null(chart.Body);
+
+        // A cached keyed component moved into the Controls slot: its host element mounts as Controls too.
+        var component = new FuncElement(_ => Entry("component")) { Key = "c" };
+        host.Render(new FakeChartElement { Header = component });
+        Assert.IsType<DirectEntry>(HostedDirect(chart.Header!));
+        host.Render(new FakeChartElement { Body = component });
+        Assert.Equal("component", Assert.IsType<MauiEntry>(chart.Body).Text);
+    }
+
     [Fact]
     public void ControlsViewSlot_TwoHostElements_IsAnError_NamingTheSlot()
     {
@@ -394,6 +423,8 @@ public sealed class FakeSegmented : View
     private int? _selected;
 
     public bool LateEcho { get; set; }
+    /// <summary>Raises no event for a write at all (a control that only reports the user's choices).</summary>
+    public bool NoEcho { get; set; }
     public int Writes { get; private set; }
     public event EventHandler<int?>? SelectionChanged;
 
@@ -405,6 +436,7 @@ public sealed class FakeSegmented : View
             Writes++;
             if (_selected == value) return;
             _selected = value;
+            if (NoEcho) return;
             if (LateEcho) _late.Enqueue(value);
             else SelectionChanged?.Invoke(this, value);
         }
@@ -435,12 +467,13 @@ public sealed record FakeSegmentedElement : ViewElement
     public int? SelectedIndex { get; init; }
     public Action<int?>? OnSelectedIndexChanged { get; init; }
     public bool Late { get; init; }
+    public bool Silent { get; init; }
 }
 
 public class ArmedEchoTests
 {
     internal static ControlDescriptor<FakeSegmentedElement, FakeSegmented> Descriptor() =>
-        new ControlDescriptor<FakeSegmentedElement, FakeSegmented>(static e => new FakeSegmented { LateEcho = e.Late })
+        new ControlDescriptor<FakeSegmentedElement, FakeSegmented>(static e => new FakeSegmented { LateEcho = e.Late, NoEcho = e.Silent })
             .ControlledArmed<int?>(
                 static e => e.SelectedIndex is not null,
                 static e => e.SelectedIndex,
@@ -449,7 +482,7 @@ public class ArmedEchoTests
                 static e => e.OnSelectedIndexChanged,
                 static c => c.SelectedIndex);
 
-    private sealed record Props(int Initial, bool Accept, bool Late, List<int?> Log);
+    private sealed record Props(int Initial, bool Accept, bool Late, List<int?> Log, bool Silent = false);
 
     private sealed class App : Component<Props>
     {
@@ -461,14 +494,17 @@ public class ArmedEchoTests
             Set = setValue;
             var log = Props.Log;
             var accept = Props.Accept;
-            return new FakeSegmentedElement { SelectedIndex = value, Late = Props.Late, OnSelectedIndexChanged = v => { log.Add(v); if (accept && v is { } i) setValue(i); } };
+            return new FakeSegmentedElement { SelectedIndex = value, Late = Props.Late, Silent = Props.Silent, OnSelectedIndexChanged = v => { log.Add(v); if (accept && v is { } i) setValue(i); } };
         }
     }
 
-    private static (TestHost Host, FakeSegmented View, List<int?> Log) Mount(bool late, bool accept = true, int initial = 0)
+    private static ControlDescriptor<FakeSegmentedElement, FakeSegmented>? s_last;
+
+    private static (TestHost Host, FakeSegmented View, List<int?> Log) Mount(bool late, bool accept = true, int initial = 0, bool silent = false)
     {
         var log = new List<int?>();
-        var host = new TestHost(MauiHandlers.CreateRegistry().Register(Descriptor())).Render(Component<App, Props>(new(initial, accept, late, log)));
+        s_last = Descriptor();
+        var host = new TestHost(MauiHandlers.CreateRegistry().Register(s_last)).Render(Component<App, Props>(new(initial, accept, late, log, silent)));
         return (host, host.View<FakeSegmented>(), log);
     }
 
@@ -551,6 +587,70 @@ public class ArmedEchoTests
         // Nothing outstanding: the user choosing 1 (an earlier write's value) reports.
         view.UserSelect(1);
         Assert.Equal([1], log);
+    }
+
+    // Verification V1: on a control that never raises an event for Reactor's writes, the user choosing an earlier written
+    // value (the gauge pattern: write 1, write 2, the user picks 1) is reported, not taken for that write's late echo.
+    // Mutant: an older arm matches whatever the control shows (the user's choice is swallowed). Positive control: the
+    // writes themselves are applied and unreported.
+    [Fact]
+    public void OnAControlThatNeverEchoes_TheUserChoosingAnEarlierWrittenValue_IsReported()
+    {
+        var (host, view, log) = Mount(late: false, silent: true);
+        App.Set!(1);
+        host.Scheduler.Drain();
+        App.Set!(2);
+        host.Scheduler.Drain();
+        Assert.Equal(2, view.SelectedIndex);
+        Assert.Empty(log);
+        view.UserSelect(1);
+        Assert.Equal([1], log);
+        host.Scheduler.Drain();
+        view.UserSelect(0);
+        Assert.Equal([1, 0], log);
+    }
+
+    // Verification V1: a coalesced echo of 1 → 2 → 1 (only the final value raised, while the control shows it) consumes
+    // every arm and reports nothing. Mutant: the older arm's read-back rule inverted to "matches always" leaves the later
+    // arms outstanding (two), and a later user choice of 2 would be swallowed.
+    [Fact]
+    public void ACoalescedEcho_OfAWriteBackToAnEarlierValue_ConsumesEveryArm()
+    {
+        var (host, view, log) = Mount(late: true);
+        view.Flush();
+        foreach (var value in new[] { 1, 2, 1 })
+        {
+            App.Set!(value);
+            host.Scheduler.Drain();
+        }
+        Assert.Equal(3, s_last!.ArmedOn(view));
+        view.DropLate();
+        view.RaiseLate(1);
+        Assert.Empty(log);
+        Assert.Equal(0, s_last.ArmedOn(view));
+        view.UserSelect(2);
+        Assert.Equal([2], log);
+    }
+
+    // Verification V1: the arms a native keeps are bounded (a control that never echoes would otherwise keep every write's).
+    // Mutant: no bound (twelve). Positive control: below the bound every write is kept.
+    [Fact]
+    public void TheOutstandingArms_AreBounded()
+    {
+        var (host, view, _) = Mount(late: false, silent: true);
+        for (var value = 1; value <= 3; value++)
+        {
+            App.Set!(value);
+            host.Scheduler.Drain();
+        }
+        Assert.Equal(4, s_last!.ArmedOn(view));
+        for (var value = 4; value <= 11; value++)
+        {
+            App.Set!(value);
+            host.Scheduler.Drain();
+        }
+        Assert.Equal(11, view.SelectedIndex);
+        Assert.Equal(8, s_last.ArmedOn(view));
     }
 
     // A mismatched event is the user's: it reports and clears the arm.
@@ -941,6 +1041,69 @@ public class CollectionReleaseTests
         Assert.Equal(["c"], shared.Series.Select(x => x.Label));
         Assert.Equal("two", Assert.IsType<Microsoft.Maui.Controls.Label>(shared.Body).Text);
     }
+
+    // Verification V5/V6: a deferred release still waiting for the disconnect when a later pass mounts the same native
+    // again: the claim ends the wait and its subscription (which would otherwise keep the old host node alive as long as
+    // the native), and the disconnect after it keeps the replacement's items. Mutants: no cancel at the claim (still
+    // waiting); a cancel that doesn't unsubscribe (the old node survives a collection); neither the unsubscribe nor the
+    // ownership check at the disconnect (the replacement's items are emptied). Positive controls: waiting, and the old
+    // node held, before the remount.
+    [Fact]
+    public void ARemountBeforeADeferredReleasesDisconnect_EndsTheWait_AndKeepsTheReplacementsItems()
+    {
+        var shared = new FakeChart();
+        var unloaded = new List<Action>();
+        var (isLoaded, atNext) = (RemovedViews.IsLoaded, RemovedViews.AtNextUnloaded);
+        RemovedViews.IsLoaded = view => ReferenceEquals(view, shared) || isLoaded(view);
+        RemovedViews.AtNextUnloaded = (view, action) =>
+        {
+            if (ReferenceEquals(view, shared)) unloaded.Add(action);
+            else atNext(view, action);
+        };
+        try
+        {
+            var registry = MauiHandlers.CreateRegistry()
+                .Register(ObjectDescriptor.Create<FakeSeriesElement, FakeSeries>().Property(FakeSeries.LabelProperty, static e => e.Label))
+                .Register(new ControlDescriptor<FakeChartElement, FakeChart>(_ => shared).WithChildren(new Slots<FakeChartElement, FakeChart>()
+                    .Collection<FakeSeries>("Series", static e => e.Series, static c => c.Series)));
+            var host = new TestHost(registry);
+            host.Render(VStack(Label("x"), new FakeChartElement { Series = [S("a"), S("b")] }));
+            var handler = new CountingViewHandler();
+            shared.Handler = handler;
+            handler.SetVirtualView(shared);
+            var oldNode = WeakOwner(shared);
+
+            host.Render(VStack(Label("x")));
+            Assert.Single(unloaded);
+            Assert.True(PendingCollectionClears.IsWaiting(shared));
+            Assert.False(Collected(oldNode));
+
+            host.Render(VStack(Label("x"), new FakeChartElement { Series = [S("c")] }));
+            Assert.Equal(["c"], shared.Series.Select(x => x.Label));
+            Assert.False(PendingCollectionClears.IsWaiting(shared));
+            Assert.True(Collected(oldNode));
+
+            shared.Handler = null;
+            Assert.Equal(["c"], shared.Series.Select(x => x.Label));
+        }
+        finally
+        {
+            (RemovedViews.IsLoaded, RemovedViews.AtNextUnloaded) = (isLoaded, atNext);
+        }
+    }
+
+    [global::System.Runtime.CompilerServices.MethodImpl(global::System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private static WeakReference WeakOwner(object native) => new(MountRecords.Owner(native) ?? throw new InvalidOperationException("no owner"));
+
+    private static bool Collected(WeakReference reference)
+    {
+        for (var i = 0; i < 3 && reference.IsAlive; i++)
+        {
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+        }
+        return !reference.IsAlive;
+    }
 }
 
 // ── Review H2: WG7d's template views are child roots of the element ─────────────────────────────────────
@@ -1022,6 +1185,47 @@ public class TemplateSlotTests
         host.Render(VStack());
         Assert.Equal(0, Descriptor.LiveTemplateViews(control));
         Assert.Null(one.Content);
+    }
+
+    // Verification V2: a view is the element's from its first bind, not from its creation: views created A then B and
+    // only A bound still unmount with the element. Mutant: views tracked at creation with only the latest kept (A's tree
+    // outlives the element). Positive control: A renders while mounted.
+    [Fact]
+    public void AViewCreatedBeforeAnother_AndBoundAfter_UnmountsWithTheElement()
+    {
+        var host = new TestHost(Registry()).Render(VStack(new FakeTemplatedElement { ItemTemplate = Row }));
+        var control = Assert.IsType<FakeTemplated>(Assert.IsType<VerticalStackLayout>(host.RootView)[0]);
+        var a = Assert.IsAssignableFrom<ContentView>(control.ItemTemplate!.CreateContent());
+        _ = control.ItemTemplate!.CreateContent();
+        a.BindingContext = new Item("ca", "CA");
+        Assert.Equal("CA none 0", Text(a));
+        Assert.Equal(1, Descriptor.LiveTemplateViews(control));
+        host.Render(VStack());
+        Assert.Null(a.Content);
+        Assert.Equal(0, Descriptor.LiveTemplateViews(control));
+    }
+
+    // Verification V2: a template replaced (a render function made anew each render) ends its views' trees, and a view of
+    // the replaced template renders nothing when bound again; the new template's views render. Mutant: no retirement (the
+    // old view keeps its tree, one per item per render).
+    [Fact]
+    public void AReplacedTemplate_EndsItsViewsTrees()
+    {
+        var host = new TestHost(Registry()).Render(VStack(new FakeTemplatedElement { ItemTemplate = new Func<object?, Element?>(Row.Invoke) }));
+        var control = Assert.IsType<FakeTemplated>(Assert.IsType<VerticalStackLayout>(host.RootView)[0]);
+        var old = Realize(control, new Item("r1", "R1"));
+        Assert.Equal("R1 none 0", Text(old));
+
+        host.Render(VStack(new FakeTemplatedElement { ItemTemplate = new Func<object?, Element?>(Row.Invoke) }));
+        Assert.Null(old.Content);
+        Assert.Equal(0, Descriptor.LiveTemplateViews(control));
+        old.BindingContext = new Item("r2", "R2");
+        Assert.Null(old.Content);
+        Assert.Equal(0, Descriptor.LiveTemplateViews(control));
+
+        var fresh = Realize(control, new Item("r3", "R3"));
+        Assert.Equal("R3 none 0", Text(fresh));
+        Assert.Equal(1, Descriptor.LiveTemplateViews(control));
     }
 
     [Fact]

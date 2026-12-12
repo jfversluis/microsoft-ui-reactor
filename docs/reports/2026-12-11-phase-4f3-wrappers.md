@@ -88,6 +88,20 @@ question resolved by a per-slot `Move = false` (M6); the Windows `Wrappers_Map` 
 
 M16 (no ownership check when the parent arrives) still survives: equivalent, as before.
 
+## Verification round 1 (`f0d3b007`): finding → fix → test → mutant
+
+| # | Finding | Fix | Test | Mutant |
+|---|---|---|---|---|
+| V1 | H1's queue swallowed the user's choice of an earlier written value on a control that never echoes its writes (write 1, write 2, the user picks 1); the queue was unbounded | the latest arm matches its value; an older arm only while the control's read-back shows another value; at most 8 arms (oldest dropped) | `ArmedEchoTests.OnAControlThatNeverEchoes_…` (positive control: the writes unreported), `ACoalescedEcho_OfAWriteBackToAnEarlierValue_…` (1 → 2 → 1, one echo: no report, no arm left), `TheOutstandingArms_AreBounded` (positive control: 4 kept below the bound) | V1a (no read-back rule), V1b (unbounded) killed |
+| V2 | Template views were owned from creation (latest only): a view created before another and bound after outlived the element; a replaced template (a render function made anew) left its views' trees mounted | a view is tracked from its first bind until it unmounts; a replaced template retires its views (trees end; rebound, they render nothing) | `TemplateSlotTests.AViewCreatedBeforeAnother_AndBoundAfter_…`, `AReplacedTemplate_EndsItsViewsTrees` (positive control: each renders while current) | V2a (no tracking at bind), V2b (the reviewed ownership), V2c (no retirement) killed |
+| V3 | A cached keyed element moved between a Controls-view slot and another kept its backend (the identity skip ran before `ChooseDirect`) and the sync threw | a slotted host's child that crosses a Controls-view slot's edge is replaced: the child diff's skip (`ChildHost.CanSkipUpdate`) and `Update` both ask `CrossesControlsSlotEdge` | `WrapperSlotTests.ControlsViewSlot_ACachedKeyedElement_MovedAcrossTheSlotsEdge_…` (both directions, a cached keyed component too; positive control: kept in its slot, the same view) | V3a (no check), V3b (skip site only), V3c (`Update` site only) killed |
+| V4 | An unknown `[WrapOneWay]` on a `[GenerateReactorObject]` wrapper had no diagnostic | `WrapOneWayAnalyzer` reads `[GenerateReactorObject]` too | `MauiAnalyzerTests.WrapOneWay_OnAnObjectWrapper_…` (exactly one error across analyzer and generator; a real name: none) | V4 killed |
+| V5 | Which `MayRelease` check the H4 test kills | each mutated separately: the check when the clear is queued (M30) is killed by `ASameNativeRemount_…`; the one at the disconnect is equivalent once a claim cancels the wait | `CollectionReleaseTests.ARemountBeforeADeferredReleasesDisconnect_…` | M30 killed; V5b equivalent on the items (it fails only the retention control); V5b + V6c killed |
+| V6 | The deferred clear's `HandlerChanged` closure kept the old host node (and root) alive after a remount | `PendingCollectionClears`: the wait is registered by native; `MountRecords.Claim` cancels it and unsubscribes | the same test: waiting and the old node held before the remount (positive controls), neither after (a weak reference collected) | V6 (no cancel), V6c (cancel without unsubscribing) killed |
+
+L1: the escaping-only mutant is accepted as equivalent (an `After` must name a member, and member names can't hold
+quotes).
+
 ## Tests and mutants
 
 Headless at the final head: `Reactor.Maui.Tests` 2546/0, `Reactor.Maui.Engine.Tests` 92/0, `Reactor.Maui.Wrappers.Tests`

@@ -868,13 +868,15 @@ MapViewElement.Map(pins: [
   is annotated: `[WrapControlled("SelectedIndex", ChangedEvent = "SelectionChanged", Arg = "NewIndex")]`. Reactor's own
   writes are never reported, whether the control raises the event inside the write (Android) or after it (iOS); the
   user's changes are, each time (choosing a value Reactor wrote before included), even when several of Reactor's writes
-  are still waiting for their late events. A `null` value leaves the selection to the control.
+  are still waiting for their late events, and on a control that never raises the event for a write at all. A `null`
+  value leaves the selection to the control.
 - **Writes that need a parent.** `[WrapAfterParent("ItemsSource")]` holds a member's first write until the control has a
   parent (Syncfusion's segmented control throws on Android otherwise), and `After` orders the deferred writes.
 - **Templates** (`DataTemplate` members) are left out unless `[WrapTemplate("ItemTemplate")]` asks for them; the element
   then takes a render function of the item. Each templated view is a child tree of the element: contexts and services
   above it apply, an exception reaches the error boundary above it, and the trees unmount with it; a view the control
-  binds to another item renders it on the same tree. Pass a cached (static) function: a new one replaces the template.
+  binds to another item renders it on the same tree. Pass a cached (static) function: a new one replaces the template,
+  ending the old template's trees.
 - An attribute on the record names things in the record's scope, where the factory is named after the control and each
   surfaced property is a member: in `nameof(...)`, name the control through an alias (`using SegmentedType = …;`) or a
   fully qualified name, and pick an alias no surfaced property shares (`Map` has a `MapType` property, hence

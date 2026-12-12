@@ -80,6 +80,34 @@ public class MauiAnalyzerTests
         Assert.Single(maui.Generator, id => id == generatorId);
     }
 
+    // Verification V4: a [WrapOneWay] naming no public settable property of an object wrapper's target is REACTORGEN006,
+    // once (the generator leaves it to the analyzer). Mutant: the analyzer reading only [GenerateReactorWrapper] (the
+    // mistake is reported by nothing). Positive control: a real property name is accepted by both.
+    [Theory]
+    [InlineData("Nope", 1)]
+    [InlineData("Label", 0)]
+    public void WrapOneWay_OnAnObjectWrapper_NamingNoSettableProperty_IsReportedOnce(string name, int expected)
+    {
+        const string marker = """
+            using Microsoft.Maui.Controls;
+            namespace Lib
+            {
+                public class Marker : Element
+                {
+                    public static readonly BindableProperty LabelProperty = BindableProperty.Create(nameof(Label), typeof(string), typeof(Marker));
+                    public string? Label { get => (string?)GetValue(LabelProperty); set => SetValue(LabelProperty, value); }
+                }
+            }
+            """;
+        var compilation = GeneratorHarness.Compilation([marker,
+            $"using Microsoft.UI.Reactor.Wrappers;\n[GenerateReactorObject(typeof(Lib.Marker))]\n[WrapOneWay(\"{name}\")]\npublic partial record MarkerElement;"], GeneratorHarness.Maui);
+        var analyzer = GeneratorHarness.Analyze(compilation, [new WrapOneWayAnalyzer()]);
+        var (result, _) = GeneratorHarness.Run(compilation);
+        var reported = analyzer.Concat(result.Diagnostics).Where(d => d.Severity == DiagnosticSeverity.Error).ToArray();
+        Assert.Equal(expected, reported.Length);
+        if (expected > 0) Assert.Contains("'Nope'", Assert.Single(reported, d => d.Id == "REACTORGEN006").GetMessage());
+    }
+
     // Review M17: Include/Exclude accept a MAUI target's event names, and still report a name that is neither.
     [Fact]
     public void IncludeExclude_OnAMauiTarget_AcceptsEventNames_AndReportsUnknownOnes()

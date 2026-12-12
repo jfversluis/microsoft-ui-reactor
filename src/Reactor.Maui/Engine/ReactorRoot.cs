@@ -668,6 +668,10 @@ public sealed partial class ReactorRoot
     private Node? Update(Node node, Element next)
     {
         var previous = node.Element;
+        // Verification V3: a child of a slotted host that moved into or out of a Controls-view slot (a keyed element, the
+        // same object or not) changes its subtree's backend: mounted again, before the identity shortcut and any
+        // component's skip below could keep the old one (the child diff's skip asks the same, ChildHost.CanSkipUpdate).
+        if (CrossesControlsSlotEdge(node.Parent, previous, next)) return Replace(node, next);
         if (ReferenceEquals(previous, next) && !node.Dirty) return null;
         // Routing (F4): a declaration whose eligibility envelope no longer fits the mounted backend replaces the host.
         if (node.Kind == NodeKind.Host && node.Handler!.HasBackendChoice && ChooseDirect(node, next) != node.DirectBackend)
@@ -1038,7 +1042,9 @@ public sealed partial class ReactorRoot
         public bool CanUpdate(Element oldElement, Element newElement) => root.CanUpdateInPlace(oldElement, newElement);
 
         // A child whose element is unchanged is skipped, unless it is dirty itself (ResolveDirtyChildIndices).
-        public bool CanSkipUpdate(Element oldElement, Element newElement) => ReferenceEquals(oldElement, newElement);
+        // Verification V3: not when a slotted host's child moved across a Controls-view slot's edge.
+        public bool CanSkipUpdate(Element oldElement, Element newElement) =>
+            ReferenceEquals(oldElement, newElement) && !root.CrossesControlsSlotEdge(parent, oldElement, newElement);
         public bool ForceFullRenderActive => false;
         public bool ForceRenderThroughWrapper(Element newElement) => false;
         public bool HasActiveContextValues => false;
@@ -1747,7 +1753,8 @@ public sealed partial class ReactorRoot
             void OnHandlerChanged(object? sender, EventArgs e)
             {
                 if (connected.Handler is not null) return;
-                connected.HandlerChanged -= OnHandlerChanged;
+                PendingCollectionClears.Cancel(native);
+                // Equivalent while a claim cancels the wait (verification V5): kept for a release no claim preceded.
                 if (!MountRecords.MayRelease(native, host)) return;
                 try
                 {
@@ -1759,6 +1766,9 @@ public sealed partial class ReactorRoot
                 }
             }
             connected.HandlerChanged += OnHandlerChanged;
+            // Verification V6: a mount that claims the native again ends the wait (MountRecords.Claim), so the
+            // subscription doesn't keep this host and its root alive while the native lives on.
+            PendingCollectionClears.Wait(native, () => connected.HandlerChanged -= OnHandlerChanged);
             return;
         }
         layout.ClearCollections(native);
@@ -2283,6 +2293,24 @@ public sealed partial class ReactorRoot
         for (var i = 0; i < children.Length; i++)
             if (ReferenceEquals(children[i], wanted)) return layout.SlotAt(i);
         return (SlotKind.Any, "");
+    }
+
+    // Whether a child of the slotted host whose children are being reconciled, declared at one slot before and another
+    // now, crossed a Controls-view slot's edge.
+    private bool CrossesControlsSlotEdge(Node? parent, Element previous, Element next)
+    {
+        if (_slotFrames is not { Count: > 0 } frames || parent is null || !ReferenceEquals(parent, frames[^1].Host)) return false;
+        var (host, declared) = frames[^1];
+        if (host.Handler!.Slots is not { } layout) return false;
+        int before = IndexOf(host.ChildElements, previous), after = IndexOf(declared, next);
+        if (before < 0 || after < 0 || before == after) return false;
+        return (layout.SlotAt(before).Kind == SlotKind.ControlsView) != (layout.SlotAt(after).Kind == SlotKind.ControlsView);
+
+        static int IndexOf(IReadOnlyList<Element> elements, Element element)
+        {
+            for (var i = 0; i < elements.Count; i++) if (ReferenceEquals(elements[i], element)) return i;
+            return -1;
+        }
     }
 
     /// <summary>The backend a host with a backend choice takes: the eligibility envelope's, but always Controls in a WG7a slot's subtree.</summary>
@@ -2819,4 +2847,34 @@ public sealed partial class ReactorRoot
         if (!_scheduler.CheckAccess())
             throw new InvalidOperationException("A ReactorRoot can only be rendered or unmounted on its render thread.");
     }
+}
+
+/// <summary>
+/// Unmounted hosts' collection clears waiting for their native's disconnect (spec 907 §5.5.2 item 20), by native: a
+/// mount that claims the native again cancels the wait (verification V6).
+/// </summary>
+internal static class PendingCollectionClears
+{
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<object, Action> s_waiting = new();
+
+    // Waits registered and not yet ended: every mount asks (MountRecords.Claim), and pays nothing while there are none.
+    private static int s_count;
+
+    public static void Wait(object native, Action unsubscribe)
+    {
+        Cancel(native);
+        s_waiting.AddOrUpdate(native, unsubscribe);
+        Interlocked.Increment(ref s_count);
+    }
+
+    public static void Cancel(object native)
+    {
+        if (Volatile.Read(ref s_count) == 0 || !s_waiting.TryGetValue(native, out var unsubscribe)) return;
+        s_waiting.Remove(native);
+        Interlocked.Decrement(ref s_count);
+        unsubscribe();
+    }
+
+    /// <summary>For tests: whether a clear waits for <paramref name="native"/>'s disconnect.</summary>
+    internal static bool IsWaiting(object native) => s_waiting.TryGetValue(native, out _);
 }

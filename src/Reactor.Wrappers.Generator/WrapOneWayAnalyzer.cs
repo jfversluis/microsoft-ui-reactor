@@ -14,6 +14,8 @@ namespace Microsoft.UI.Reactor.Wrappers.Generator;
 public sealed class WrapOneWayAnalyzer : DiagnosticAnalyzer
 {
     private const string GenAttrFqn = "Microsoft.UI.Reactor.Wrappers.GenerateReactorWrapperAttribute";
+    // Spec 907 §5 (verification V4): a .NET MAUI non-visual wrapper takes [WrapOneWay] too.
+    private const string ObjectAttrFqn = "Microsoft.UI.Reactor.Wrappers.GenerateReactorObjectAttribute";
     private const string OneWayAttrFqn = "Microsoft.UI.Reactor.Wrappers.WrapOneWayAttribute";
 
     private static readonly DiagnosticDescriptor UnknownProperty = new(
@@ -44,7 +46,7 @@ public sealed class WrapOneWayAnalyzer : DiagnosticAnalyzer
         foreach (var a in attrs)
         {
             var name = a.AttributeClass?.ToDisplayString();
-            if (name == GenAttrFqn && a.ConstructorArguments.Length == 1 &&
+            if ((name == GenAttrFqn || name == ObjectAttrFqn) && a.ConstructorArguments.Length == 1 &&
                 a.ConstructorArguments[0].Value is INamedTypeSymbol c)
                 control = c;
             else if (name == OneWayAttrFqn)

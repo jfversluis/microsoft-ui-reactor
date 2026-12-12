@@ -231,8 +231,8 @@ Conventions for contributors:
   MAUI disconnected it), `[WrapTemplate]` takes a render function whose views are child trees of the element. Generated
   event handlers live as long as the control (`HeldHandlers.Hold`), so weak events keep arriving. Controlled values are
   annotated (`[WrapControlled(P, ChangedEvent = E, Arg = A)]`): Reactor's own writes are never reported, whether the
-  control raises its event inside the write or after it, and however many are outstanding
-  (`ControlDescriptor.ControlledArmed`); `[WrapAfterParent]` holds a write until the control has a parent
+  control raises its event inside the write, after it or not at all, and however many are outstanding (at most eight
+  are kept) (`ControlDescriptor.ControlledArmed`); `[WrapAfterParent]` holds a write until the control has a parent
   (`ControlDescriptor.AfterParent`). New public API on the MAUI renderer: `ObjectElement` (with `.Ref(...)`),
   `ObjectDescriptor`, `Slots`, `SlotKind`, `HeldHandlers`, `HandlerContext.Report`, `ControlDescriptor.Template` and
   `ObjectDescriptor.Template`, and the members above; `ElementRef<T>` now takes any class (a pin's ref:

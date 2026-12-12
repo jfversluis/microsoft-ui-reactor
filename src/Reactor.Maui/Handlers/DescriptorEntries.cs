@@ -65,6 +65,8 @@ internal sealed class DescriptorCore<TElement, TNative>(Func<TElement, TNative> 
 
     public bool AwaitsParent(TNative native) => _atParent.IsPending(native);
 
+    public int ArmedOn(TNative native) => _entries.OfType<IArmedEntry>().Sum(e => e.ArmedOn(native));
+
     public int LiveTemplateViews(TNative native) => _entries.OfType<TemplateEntry<TElement, TNative>>().Sum(t => t.LiveViews(native));
 
     /// <summary>Creates the native and writes every value that isn't deferred; events aren't wired yet.</summary>
@@ -123,7 +125,11 @@ internal sealed class TemplateEntry<TElement, TNative>(Func<TElement, Func<objec
     {
         var next = get(newElement);
         if (ReferenceEquals(get(oldElement), next)) return;
-        set(native, next is null ? null : Host(context, native).Template(next));
+        var host = Host(context, native);
+        // Verification V2: the replaced template's views are the control's to drop; their trees end now, or a render
+        // function made anew each render would leave a tree per item per render.
+        host.Retire();
+        set(native, next is null ? null : host.Template(next));
     }
 
     public override void Unmount(TNative native)
@@ -140,38 +146,53 @@ internal sealed class TemplateEntry<TElement, TNative>(Func<TElement, Func<objec
     internal int LiveViews(TNative native) => _hosts.TryGetValue(native, out var host) ? host.LiveViews : 0;
 }
 
-/// <summary>The template views of one mounted element (WG7d): they create child roots of it, report to it, and stop with it.</summary>
+/// <summary>
+/// The template views of one mounted element (WG7d): they create child roots of it, report to it, and stop with it. A
+/// view is tracked while it holds a tree (from its first bind, verification V2), so a view created before another and
+/// bound after is still unmounted with the element; a replaced template's views are retired.
+/// </summary>
 internal sealed class TemplateHost(Func<Action<object?>, ReactorRoot> createRoot, Action<Exception> report)
 {
-    private readonly List<TemplateView> _views = [];
+    private readonly HashSet<TemplateView> _views = [];
 
     public bool Stopped { get; private set; }
 
-    public int LiveViews => _views.Count(static v => v.HasTree);
+    /// <summary>The current template; a view of an earlier one renders nothing.</summary>
+    public int Generation { get; private set; }
 
-    public DataTemplate Template(Func<object?, Element?> render) => new(() =>
+    public int LiveViews => _views.Count;
+
+    public DataTemplate Template(Func<object?, Element?> render)
     {
-        // Views a control dropped after unbinding them hold no tree: forgotten here.
-        _views.RemoveAll(static v => !v.HasTree && v.Parent is null);
-        var view = new TemplateView(this, render);
-        _views.Add(view);
-        return view;
-    });
+        var generation = ++Generation;
+        return new(() => new TemplateView(this, render, generation));
+    }
 
     public ReactorRoot CreateRoot(Action<object?> setRootNative) => createRoot(setRootNative);
 
     public void Report(Exception error) => report(error);
 
+    internal void Track(TemplateView view) => _views.Add(view);
+
+    internal void Untrack(TemplateView view) => _views.Remove(view);
+
+    /// <summary>The current template is replaced: its views' trees end, and they render nothing again.</summary>
+    public void Retire()
+    {
+        Generation++;
+        foreach (var view in _views.ToList()) view.Unmount();
+    }
+
     public void Stop()
     {
         Stopped = true;
-        foreach (var view in _views) view.Unmount();
+        foreach (var view in _views.ToList()) view.Unmount();
         _views.Clear();
     }
 }
 
 /// <summary>A view a WG7d template created: renders its item into a child root of the element.</summary>
-internal sealed class TemplateView(TemplateHost host, Func<object?, Element?> render) : ContentView
+internal sealed class TemplateView(TemplateHost host, Func<object?, Element?> render, int generation) : ContentView
 {
     private ReactorRoot? _root;
     private bool _rendered;
@@ -186,7 +207,11 @@ internal sealed class TemplateView(TemplateHost host, Func<object?, Element?> re
 
     private void Render()
     {
-        if (host.Stopped) return;
+        if (host.Stopped || generation != host.Generation)
+        {
+            Unmount();
+            return;
+        }
         if (BindingContext is not { } item)
         {
             Unmount();
@@ -205,7 +230,12 @@ internal sealed class TemplateView(TemplateHost host, Func<object?, Element?> re
             host.Report(error);
             return;
         }
-        var root = _root ??= host.CreateRoot(native => Content = native is null ? null : Props.AsView(native));
+        if (_root is null)
+        {
+            _root = host.CreateRoot(native => Content = native is null ? null : Props.AsView(native));
+            host.Track(this);
+        }
+        var root = _root;
         element ??= EmptyElement.Instance;
         // Another item on the same tree: an ownership reset that keeps the state of what still matches (as a cell's).
         if (_rendered) root.RenderRebind(element);
@@ -215,9 +245,11 @@ internal sealed class TemplateView(TemplateHost host, Func<object?, Element?> re
 
     public void Unmount()
     {
-        _root?.Unmount();
+        if (_root is null) return;
+        _root.Unmount();
         _root = null;
         _rendered = false;
+        host.Untrack(this);
     }
 }
 
@@ -308,11 +340,18 @@ internal sealed class ControlledEntry<TElement, TNative, TValue>(
 /// <summary>
 /// Spec 907 WG6: a controlled value whose change event for Reactor's own write may arrive inside the write (Android) or
 /// later, outside it (iOS, X2b). Each write Reactor makes arms a match on the value it wrote, bound to the mount's epoch,
-/// queued in order: several writes can be outstanding before their late events arrive. A change event consumes the
-/// arms up to and including the first that matches its value (an echo, dropped); one that matches no arm is the
-/// user's: it is reported, and the outstanding arms are dropped (the user's change supersedes Reactor's writes). Never
-/// a blacklist of the last written value: the user may choose it again.
+/// queued in order (at most <c>MaxArms</c>: several writes can be outstanding before their late events arrive).
+/// A change event consumes the arms up to and including the one it matches: the latest arm matches its value; an older
+/// arm matches only while the control shows another value (verification V1: on a control that never echoes its writes,
+/// the user choosing an earlier written value finds the control showing it, and is reported). One that matches no arm is
+/// the user's: it is reported, and the outstanding arms are dropped. Never a blacklist of the last written value.
 /// </summary>
+internal interface IArmedEntry
+{
+    /// <summary>For tests: the outstanding arms on <paramref name="native"/>.</summary>
+    int ArmedOn(object native);
+}
+
 internal sealed class ArmedControlledEntry<TElement, TNative, TValue>(
     Func<TElement, bool> declared,
     Func<TElement, TValue> get,
@@ -320,11 +359,14 @@ internal sealed class ArmedControlledEntry<TElement, TNative, TValue>(
     Action<TNative, TValue> write,
     Action<TNative, Action<TValue>> subscribe,
     Func<TElement, Action<TValue>?> callback,
-    IEqualityComparer<TValue> comparer) : DescriptorEntry<TElement, TNative>
+    IEqualityComparer<TValue> comparer) : DescriptorEntry<TElement, TNative>, IArmedEntry
     where TElement : Element
     where TNative : BindableObject
 {
     private readonly record struct Arm(TValue Value, MountEpoch Epoch);
+
+    /// <summary>The most outstanding arms a native keeps; a new write drops the oldest.</summary>
+    internal const int MaxArms = 8;
 
     // Oldest first.
     private readonly ConditionalWeakTable<TNative, List<Arm>> _arms = [];
@@ -349,10 +391,22 @@ internal sealed class ArmedControlledEntry<TElement, TNative, TValue>(
     private bool IsEcho(TNative native, TValue value)
     {
         if (!_arms.TryGetValue(native, out var arms)) return false;
+        // Read once: an older write's late echo arrives while the control shows a later write's value.
+        var shows = default(TValue);
+        var readBack = false;
         for (var i = 0; i < arms.Count; i++)
         {
             // An arm of an ended epoch (a rebind, a remount) matches nothing.
             if (!arms[i].Epoch.IsCurrent || !comparer.Equals(arms[i].Value, value)) continue;
+            if (i < arms.Count - 1)
+            {
+                if (!readBack)
+                {
+                    shows = read(native);
+                    readBack = true;
+                }
+                if (comparer.Equals(shows!, value)) continue;
+            }
             arms.RemoveRange(0, i + 1);
             if (arms.Count == 0) _arms.Remove(native);
             return true;
@@ -374,6 +428,8 @@ internal sealed class ArmedControlledEntry<TElement, TNative, TValue>(
         if (comparer.Equals(read(native), value)) return;
         var arms = _arms.GetValue(native, static _ => []);
         var arm = new Arm(value, MountEpoch.Of(context.Node, native));
+        // Bounded: a control that never raises an event for Reactor's writes would otherwise keep every one.
+        if (arms.Count == MaxArms) arms.RemoveAt(0);
         arms.Add(arm);
         try
         {
@@ -390,6 +446,8 @@ internal sealed class ArmedControlledEntry<TElement, TNative, TValue>(
 
     /// <summary>For tests: the number of outstanding arms on <paramref name="native"/>.</summary>
     internal int Armed(TNative native) => _arms.TryGetValue(native, out var arms) ? arms.Count : 0;
+
+    int IArmedEntry.ArmedOn(object native) => native is TNative typed ? Armed(typed) : 0;
 
     /// <summary>For tests: whether <paramref name="native"/> has an arm.</summary>
     internal bool IsArmed(TNative native) => Armed(native) > 0;
