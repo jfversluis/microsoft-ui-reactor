@@ -491,7 +491,7 @@ Both families requested changes at `8cffddefa`. Each fix has a mutant and a posi
 | W4 a late `Unloaded` holds commands forever | ignored while the list is loaded (AB26) | `Reload`: the list's `Unloaded` raised while loaded (a test seam: the reversed order of a re-parent wasn't driven on demand), then a ref `ScrollTo(1)` lands, reported once (the list loaded: positive control) | w4 **killed** (`49003192865`: held) |
 | W5 a spurious report with a transaction waiting | the controller tells the declared item by key while a transaction waits (shared; `declaredItem`) | headless `W5_ARefCommandWithATransactionWaiting_IsReportedOnlyOffTheDeclaredItem` (2: nothing; 3: reported, the positive control) | headless 2 of 2 killed (any move reported; the index compared across item lists, killed by an existing test) |
 | W6 docs and the remount oracle | README: the remount's costs and "hidden, then the declared item"; `LayoutChange` proves a visible frame of the new carousel; V1b worded "not observed on device" | — | — |
-| W7 Reactor's jump before layout not in flight | its jump held short of its target is in flight (AB20) | `AppScrollInFlight` (c): a declared jump to 4 held short, the app's `ScrollTo` of the item shown there lands, reported once (held short observed at the command: positive control) | w7 **killed** (`49003205410`: carried to 3) |
+| W7 Reactor's jump before layout not in flight | its jump held short of its target is in flight (AB20) | `AppScrollInFlight` (c): a declared jump to 4 held short, the app's `ScrollTo` of the item shown there lands, reported once (held short observed at the command: positive control) | w7 **killed** (`49003205410`: reported 3, not the command) |
 
 **Headless:** `Reactor.Maui.Tests` (Release) **2,583 / 2,583**.
 
