@@ -850,8 +850,11 @@ Also worth knowing:
     the page), where iOS and Android give it the width minus both peeks.
   - Changing `Loop`, `ItemSpacing` or `PeekAreaInsets` rebuilds MAUI's list, and a carousel taken out of the visual
     tree and back (a page left and returned to) loads at its first item: either way the carousel is hidden for a few
-    frames while it is placed on the declared item again (nothing is reported). A looping carousel whose `Loop` is turned
-    on at runtime sits near the start of MAUI's loop range, so swiping back through it ends after a couple of cycles.
+    frames while it is placed on the declared item again (nothing is reported). **Limitation:** a carousel whose `Loop`
+    is turned on at runtime starts about 10 items into MAUI's loop range, not in its middle: swiping backwards stops
+    after about that many items (two cycles of a 5-item carousel), where the carousel stops wrapping and aligns back to
+    its item. Swiping forwards, and a carousel created with `Loop`, are unaffected. MAUI itself ignores a runtime `Loop`
+    on Windows (a pending upstream issue); Reactor rebuilds the list but can't centre it without MAUI internals.
   - A ref's `ScrollTo(index)` on a looping carousel is served by Reactor and keeps the list in the middle of its loop
     range.
 

@@ -173,6 +173,10 @@ The other failures were all in fixtures that 4g-3 doesn't touch, and they are ru
 
 | Head | Runs | Result |
 |---|---|---|
+| `a44fedd73` (review round, final code) | `48931639709`, `48931660494`, `48931650584` | 409/37/0, 409/37/0, 408/37/1 (`Interaction_Pinch_Values [direct]`) |
+| `82d414e9c` (review round) | `48926137511`, `48926147557`, `48926157534` | 409/37/0, 407/37/2 (**`Gate_CarouselView_RestDetection`**: AB30's premise change; `Flow_Walk [controls]`), 408/37/1 (`Transition_EnterExit [direct]`) |
+| `ddc4eba50` (review round) | `48920802333`, `48920813704`, `48920824376` | 406/37/3, 407/37/2, 407/37/2: **`CarouselView_MauiQuiet_Windows`** ×2 each (the M1 case's premise, fixed in `accab94bb`), plus `Interaction_Pinch_Values [direct]` once |
+| `ed2ffe311` (review round) | `48913869664`, `48913881849`, `48913893062` | 407/37/2 (**`Gate_CarouselView_RestDetection`**: the null-sample crash, AB30; `Interaction_Pinch_Values [direct]`), 408/37/1 (the same pinch), 408/37/1 (`Inclusion_Readback [direct]`) |
 | `36a5c7f87` (docs; the final code) | `48885650473`, `48885633096`, PR `48885789587` | 405/37/0, 404/37/1 (`Interaction_Pinch_Dynamic`), 403/37/2 (`Entry_InputBeforeRender [controls]`, **`CarouselView_LayoutChange_Windows [controls]`**: WCP-R1) |
 | `3532c2016` (final) | `48876617935`, `48876653621`, `48876636598` | 405/37/0, 405/37/0, 404/37/1 (`Interaction_Recycle`) |
 | `0e91d9c87` (AB17) | `48873580033`, `48873618851`, `48873600343` | 405/37/0, 405/37/0, 402/37/3 (`Transition_EnterExit [direct]`, `Interaction_Pinch_Values [direct]`, `Entry_InputBeforeRender [controls]`) |
@@ -185,6 +189,19 @@ The other failures were all in fixtures that 4g-3 doesn't touch, and they are ru
 - **`Transition_EnterExit`:** a UI-thread stall during the tween. 4g-1 recorded the same on Windows CI.
 - **`Entry_InputBeforeRender`:** a keystroke.
 - **`Interaction_Recycle`:** an OLE drop.
+- **`Inclusion_Readback [direct]`:** once (`48913893062`), not since.
+- **`Flow_Walk [controls]`:** **1 failure in 29** saved full-suite Windows runs of this branch and the base (`48926147557`:
+  after the clear, one realized cell still read right-to-left, 9 left and 1 right). It walks a `CollectionView`'s cells
+  for `FlowDirection` and mounts no carousel; the base's two gates passed it. 4g-1 saw a different `Flow_Walk` assertion
+  fail on Windows (its fresh-RTL positive control).
+
+**Test premise change in the review round (AB30, accepted provisionally pending the verifiers):**
+`Gate_CarouselView_RestDetection` used to dereference the port's sample with `!` on every frame of the projection, an
+implicit "never null". On Windows the sample is null for one frame where a far animated `ChangeView` starts, because
+WinUI re-realizes the panel (it crashed the fixture in `48913869664`, then failed the explicit count in `48926147557`).
+A null sample is the port's "nothing laid out", and the controller keeps looking past it (`IdleFrameLimit`), so it can't
+make a rest. The fixture now allows at most 2 null frames before the first sample and still requires every frame
+sampled after it; Apple and Android, where it also runs, never had one.
 
 None runs code that 4g-3 changed: the only Windows product change outside the carousel is the handler registration for
 `ReactorCarouselView`.
@@ -395,13 +412,15 @@ The earlier sections hold the pre-review evidence (`3532c2016`). This round's, a
 
 ## Open for the orchestrator
 
-- **WCP-R1's residual:** a looping list whose `Loop` is turned on at runtime sits near the start of MAUI's loop range
-  (index ~10 of 655,360). A swipe back reaches the range's start after a couple of cycles.
+- **WCP-R1 (decided: a documented Windows limitation, no reflection):** a looping list whose `Loop` is turned on at
+  runtime sits near the start of MAUI's loop range (index ~10 of 655,360). A swipe back reaches the range's start after
+  a couple of cycles. Documented in the README, the CHANGELOG and spec 908 (WCP-R1, and §9.4's pending upstream issue
+  with its plain-MAUI repro, `48897838224`).
   - **What was tried:** recentring twice. At the barrier, the anchoring read as input. Inside the placement, the panel's
     estimate put the jump at the range's end with its cells unbound until the watchdog.
   - **Why plain MAUI isn't affected:** it never loops at runtime (W73: it keeps 5 items).
-  - **The remaining option:** MAUI's own creation path, its private `LoopableCollectionView.CenterMode` plus
-    `ScrollIntoView`, through reflection. That is a MAUI-internals dependency, so it is your call.
+  - **Not taken:** MAUI's own creation path, its private `LoopableCollectionView.CenterMode` plus `ScrollIntoView`,
+    through reflection (a MAUI-internals dependency; declined).
 - **r10** survives, as explained above.
 - **The re-ask guard (AB20's late fix)** has no killing device mutant: the double stop it guards against came in 1 of 8
   runs.

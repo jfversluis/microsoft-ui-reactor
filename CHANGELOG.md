@@ -377,7 +377,9 @@ Conventions for contributors:
   it an error names `UseReactor()` at the first carousel, and the position is written at mount only). MAUI's `Position`
   fallback is removed. Windows-only: a wheel notch aligns back; the item's width also excludes the spacing (MAUI's
   Windows layout); a `Loop`, spacing or peek change hides the carousel for a few frames while it is placed again; the
-  items are named after their text in UI Automation. MAUI defects found (pending approval to file): its animated
+  items are named after their text in UI Automation. Known limitation: a carousel whose `Loop` is turned on at runtime
+  starts about 10 items into MAUI's loop range, so swiping backwards stops wrapping after about that many items (a
+  carousel created looping, and forward swipes, are unaffected; MAUI ignores a runtime `Loop` on Windows). MAUI defects found (pending approval to file): its animated
   `ScrollTo` lands short or elsewhere, a `CurrentItem` written in a nested `CurrentItemChanged` is lost, its handler
   throws when disconnected with its list in the tree, and it ignores a new `Loop` or spacing after creation.
 
