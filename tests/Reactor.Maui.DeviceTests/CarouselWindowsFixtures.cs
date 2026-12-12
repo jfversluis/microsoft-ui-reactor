@@ -1052,33 +1052,32 @@ public static partial class Fixtures
         }
 
         // PR #35's review, M1: a looping list rests within its offset's resolution of a projection's target (up to 4 DIPs off,
-        // AB2), not within 0.5 DIP. The projection's neutralization of MAUI's Scrolled ends there: MAUI's Position follows a
-        // key's move, so the app's write of the old position afterwards is a change MAUI maps, not an equal set it drops.
+        // AB2), not within 0.5 DIP. The projection's neutralization of MAUI's Scrolled ends at its landing: a scroll that isn't
+        // Reactor's right after it (inside the pending signal's 1.5 s bound) has MAUI's Position follow, so the app's write of
+        // the old position afterwards is a change MAUI maps, not an equal set it drops.
         {
             CarouselPlacementSeams.Trace = true;
             var (view, state) = await ShowCarouselApp(c, registry, accept: true, loop: true);
-            state.SetPosition(2);
-            await c.Drain();
-            await CarouselSettled(c, view);
             var port = WinPortOf(view);
             var sv = CarouselPlatform.Scroller(view);
+            var started = Stopwatch.StartNew();
+            state.SetPosition(2);
+            await c.Drain();
+            await c.WaitFor(() => port.Sample() is { Shown: 2, Aligned: true, Moving: false } && view.Controller.Motion != CarouselMotion.OwnProjecting, "the projection to 2 landed", 3000);
+            var landedAfter = started.ElapsedMilliseconds;
             var offAfterProjection = port.Sample()?.Offset ?? double.NaN;
-            var container = port.ShownContainer!;
-            container.Focus(W.FocusState.Keyboard);
-            await c.Settle(500);
-            await WinInput.Key(0x27); // Right
-            await c.WaitFor(() => state.Reports.Count > 0, "the key's move to be reported", 3000);
+            sv.ChangeView(sv.HorizontalOffset + sv.ViewportWidth, null, null, false); // a foreign scroll to the next item
+            await c.WaitFor(() => state.Reports.Count > 0, "the foreign scroll's rest to be reported", 3000);
             await CarouselSettled(c, view);
-            await c.Settle(300);
-            await CarouselSettled(c, view);
-            var mauiAfterKey = view.Position;
+            var mauiAfterScroll = view.Position;
             state.Ref.Current!.Position = 2;
             await CarouselSettled(c, view);
             await c.Settle(300);
             await CarouselSettled(c, view);
-            Note($"Loop: projected to 2 ({offAfterProjection:0.#} off at offset {sv.HorizontalOffset:0.#}), Right, then the ref's Position = 2: MAUI's Position after the key {mauiAfterKey}; reports [{string.Join(",", state.Reports)}], shown {ShownKey(view)}; trace {WinTrace(view, 16)}");
-            Equal("3", state.Reports.FirstOrDefault(), "Loop: the key's move reported");
-            Equal(3, mauiAfterKey, "Loop: MAUI's Position followed the key (its Scrolled answer no longer neutralized)");
+            Note($"Loop: projected to 2 (landed after {landedAfter} ms, {offAfterProjection:0.#} off at offset {sv.HorizontalOffset:0.#}), a foreign scroll, then the ref's Position = 2: MAUI's Position after the scroll {mauiAfterScroll}; reports [{string.Join(",", state.Reports)}], shown {ShownKey(view)}; trace {WinTrace(view, 16)}");
+            Check(landedAfter < 1500, $"Loop: the foreign scroll comes inside the pending signal's bound (positive control: {landedAfter} ms)");
+            Equal("3", state.Reports.FirstOrDefault(), "Loop: the foreign scroll's rest reported");
+            Equal(3, mauiAfterScroll, "Loop: MAUI's Position followed the foreign scroll (its Scrolled answer no longer neutralized)");
             Equal("3,2", string.Join(",", state.Reports), "Loop: the ref's Position = 2 afterwards is a command, reported once");
             Equal("p2", ShownKey(view), "Loop: and lands");
             c.Unmount();
