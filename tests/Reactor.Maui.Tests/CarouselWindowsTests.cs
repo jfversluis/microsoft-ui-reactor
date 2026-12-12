@@ -369,6 +369,20 @@ public class CarouselWindowsLogicTests
         Assert.Equal(AppScrollFinal.None, scroll.Final(776, 1));
     }
 
+    [Fact]
+    public void M1_AnOwnScrollAtALoopingOffset_LandsWithinTheOffsetsResolution()
+    {
+        // MAUI's looping list sits near 9.8e7 DIPs, where offsets are 8 DIPs apart: a projection there rests 4 off its target.
+        long now = 0;
+        var own = new OwnScrollPending(() => now, TimeSpan.FromSeconds(1));
+        own.Start(98_304_604);
+        own.ViewChanged(isIntermediate: false);
+        Assert.False(own.Pending(98_304_608));
+        own.Start(1200);
+        own.ViewChanged(isIntermediate: false);
+        Assert.True(own.Pending(1204)); // off the target where offsets are exact: still on its way (positive control)
+    }
+
     // ── PR #35's review, H2: the port's barriers by generation ──
 
     [Fact]
