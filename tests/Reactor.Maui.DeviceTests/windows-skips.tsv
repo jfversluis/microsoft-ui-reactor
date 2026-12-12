@@ -30,27 +30,6 @@ Desktop_TabOrder_Android	not-applicable	Android's keyboard order
 Interaction_DragDrop_WindowObserver	not-applicable	Apple's window observer only
 Flow_Locale [controls]	not-applicable	W46
 Flow_Locale [direct]	not-applicable	W46
-Gate_CarouselView_ItemsBarrier	deferred-4g-3	deferred to 4g-3
-Gate_CarouselView_RestDetection	deferred-4g-3	deferred to 4g-3
-Gate_CarouselView_ShownGeometry	deferred-4g-3	deferred to 4g-3
-CarouselView_Swipe [controls]	deferred-4g-3	deferred to 4g-3
-CarouselView_LongHold [controls]	deferred-4g-3	deferred to 4g-3
-CarouselView_DeclaredChange [controls]	deferred-4g-3	deferred to 4g-3
-CarouselView_ItemsChange [controls]	deferred-4g-3	deferred to 4g-3
-CarouselView_Accessibility [controls]	deferred-4g-3	deferred to 4g-3
-CarouselView_RefScrollTo [controls]	deferred-4g-3	deferred to 4g-3
-CarouselView_Loop [controls]	deferred-4g-3	deferred to 4g-3
-CarouselView_Fling [controls]	deferred-4g-3	deferred to 4g-3
-CarouselView_Geometry [controls]	deferred-4g-3	deferred to 4g-3
-CarouselView_Swipe [direct]	deferred-4g-3	deferred to 4g-3
-CarouselView_LongHold [direct]	deferred-4g-3	deferred to 4g-3
-CarouselView_DeclaredChange [direct]	deferred-4g-3	deferred to 4g-3
-CarouselView_ItemsChange [direct]	deferred-4g-3	deferred to 4g-3
-CarouselView_Accessibility [direct]	deferred-4g-3	deferred to 4g-3
-CarouselView_RefScrollTo [direct]	deferred-4g-3	deferred to 4g-3
-CarouselView_Loop [direct]	deferred-4g-3	deferred to 4g-3
-CarouselView_Fling [direct]	deferred-4g-3	deferred to 4g-3
-CarouselView_Geometry [direct]	deferred-4g-3	deferred to 4g-3
 SwipeView_Threshold [controls]	not-applicable	MAUI's Windows SwipeView leaves the threshold to WinUI's SwipeControl
 SwipeView_Threshold [direct]	not-applicable	MAUI's Windows SwipeView leaves the threshold to WinUI's SwipeControl
 Animation_ReducedMotion [controls]	not-applicable	MAUI's Windows ticker never sees a motion change made while the app runs

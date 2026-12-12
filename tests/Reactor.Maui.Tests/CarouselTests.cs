@@ -27,16 +27,64 @@ internal sealed class StubCarouselPort : ICarouselPort
     public ReactorCarouselView? RaiseOn;
 
     public readonly List<(int Index, bool Animate)> Scrolls = [];
+
+    /// <summary>Own scrolls the port withheld because an app command superseded the call (spec 908 WCP13).</summary>
+    public readonly List<int> Withheld = [];
+
+    /// <summary>Every native scroll in order: the port's own ("own:3") and MAUI's for an app command ("app:1").</summary>
+    public readonly List<string> Native = [];
+
+    /// <summary>App code that runs inside the port's call, once (spec 908 WCP13's fake).</summary>
+    public Action<CarouselOwnCall>? During;
+
+    /// <summary>
+    /// Where the app's code runs relative to the port's native scroll: before it (Windows: in Reactor's Position setter,
+    /// before the ChangeView) or after it is decided (Android: in the ScrollToRequested dispatch, before MAUI's handler issues
+    /// the port's scroll).
+    /// </summary>
+    public bool AppBeforeNative = true;
+
+    /// <summary>Spec 908 WCP7b: the port's answer (Windows: false).</summary>
+    public bool JumpsInTheSameTurn { get; set; } = true;
+
     public readonly List<Action> Barriers = [];
     public readonly List<Action> Frames = [];
     public Action? Interaction;
 
     public CarouselSample? Sample() => Laid ? new CarouselSample(Shown, Aligned, Offset, Moving, User) : null;
 
-    public void ScrollTo(int index, bool animate)
+    public void ScrollTo(int index, bool animate, CarouselOwnCall call)
     {
-        Scrolls.Add((index, animate));
+        if (AppBeforeNative) RunDuring(call);
+        if (!call.TryIssue())
+        {
+            Withheld.Add(index);
+            return;
+        }
+        if (RaiseOn is not null) call.ExpectRequest(index);
         RaiseOn?.ScrollTo(index, position: ScrollToPosition.Center, animate: animate);
+        if (!AppBeforeNative) RunDuring(call);
+        Scrolls.Add((index, animate));
+        Native.Add($"own:{index}");
+        Land(index);
+    }
+
+    private void RunDuring(CarouselOwnCall call)
+    {
+        var during = During;
+        During = null;
+        during?.Invoke(call);
+    }
+
+    /// <summary>MAUI's handler scrolling for an app command (a ref's ScrollTo, an app's Position write).</summary>
+    public void AppScroll(int index)
+    {
+        Native.Add($"app:{index}");
+        Land(index);
+    }
+
+    private void Land(int index)
+    {
         if (!AutoLand) return;
         Shown = index;
         Aligned = true;
@@ -144,11 +192,6 @@ public class CarouselPositionTests
 
     private static readonly string[] Five = ["a", "b", "c", "d", "e"];
 
-    // A platform with a port (iOS, Android), as opposed to the portless fallback (M1): headless tests
-    // run where no port exists, so they say so before any port is assigned.
-    private static void Controlled(ReactorCarouselView view) =>
-        typeof(ReactorCarouselView).GetProperty("Portless", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public)?.SetValue(view, false);
-
     internal static Harness Mount(string[]? items = null, int position = 0, bool accept = false, bool port = true, bool laid = true)
     {
         Harness? last = null;
@@ -162,7 +205,6 @@ public class CarouselPositionTests
         harness.Log = log;
         harness.View = host.View<ReactorCarouselView>();
         harness.Port = new StubCarouselPort { Shown = items.Length == 0 ? 0 : Math.Clamp(position, 0, items.Length - 1), Laid = laid };
-        Controlled(harness.View);
         if (port) harness.View.Controller.Port = harness.Port;
         harness.Settle();
         // State setters are stable across renders: the first render's harness keeps working.
@@ -984,6 +1026,58 @@ public class CarouselPositionTests
     }
 
     [Fact]
+    public void V1_ARefCommandBackToTheLastRest_DuringAProjection_IsReported()
+    {
+        // Verification round 1, V1(a): the frame after Reactor's projection to 3 starts, the app's ref asks for the item still
+        // shown (0, the last verified rest). It rests there: the app's command, reported once, not projected over.
+        var h = Mount(accept: true);
+        h.View.Handler = new StubViewHandler();
+        h.View.Controller.Port = h.Port;
+        h.Settle();
+        h.Port.AutoLand = false;
+        h.SetPosition(3);
+        h.Host.Scheduler.Drain();
+        h.Port.ScrollPending = true;
+        h.Port.Moving = true;
+        h.View.Controller.OnTrigger();
+        h.Frames(1);
+
+        h.View.ScrollTo(0, position: ScrollToPosition.Center, animate: true);
+        h.Port.ScrollPending = false;
+        h.Port.Moving = false;
+        h.Port.Shown = 0;
+        h.Settle();
+        Assert.Equal(["0"], h.Log);
+        Assert.Equal([(3, true)], h.Port.Scrolls);
+    }
+
+    [Theory]
+    [InlineData(2, new string[0])]
+    [InlineData(3, new[] { "3" })]
+    public void W5_ARefCommandWithATransactionWaiting_IsReportedOnlyOffTheDeclaredItem(int to, string[] expected)
+    {
+        // Verification round 2, W5: a ref command to the item already shown (the declared one) while an items change waits for
+        // the rest isn't a change of position; to another item it is (the positive control, 3).
+        var h = Mount(position: 2, accept: true);
+        h.View.Handler = new StubViewHandler();
+        h.View.Controller.Port = h.Port;
+        h.Settle();
+        h.Port.Shown = 2;
+        h.Port.Moving = true;
+        h.View.Controller.OnTrigger();
+        h.Frames(1);
+        h.SetItems([.. Five, "f"]);
+        h.Host.Scheduler.Drain();
+        Assert.True(h.View.Controller.TransactionPending);
+
+        h.View.ScrollTo(to, position: ScrollToPosition.Center, animate: true);
+        h.Port.Moving = false;
+        h.Port.Shown = to;
+        h.Settle();
+        Assert.Equal(expected, h.Log);
+    }
+
+    [Fact]
     public void M7_AnAcceptedRestBetweenPages_IsAligned()
     {
         var h = Mount(accept: true);
@@ -1434,73 +1528,24 @@ public class CarouselPositionTests
     }
 
     [Fact]
-    public void M1_WithoutAPort_PositionIsWritten_AndPositionChangedReported()
+    public void WCP10_WithoutAPort_PositionIsWrittenAtMount_AndNothingIsReported()
     {
+        // Spec 908 WCP10: the fallback retired. Where no platform exists (this target) the controller has no port.
         var log = new List<string>();
         CarouselViewElement Carousel(int position) => CarouselView(Five, k => k, k => Label(k), position, p => log.Add($"{p}"));
         var host = new TestHost(MauiHandlers.CreateRegistry()).Render(Carousel(1));
         var view = host.View<ReactorCarouselView>();
-        Assert.Equal(1, view.Position);
-        view.SettleFallback();
+        Assert.Null(view.Controller.Port);
+        Assert.Equal(1, view.Position); // written at mount
+
+        view.Position = 4; // a PositionChanged outside the echo scope: a signal, never a value (rule 4)
+        host.Scheduler.Drain();
+        Assert.Empty(log);
 
         host.Render(Carousel(3));
         host.Scheduler.Drain();
-        Assert.Equal(3, view.Position);
         Assert.Empty(log);
-
-        view.Position = 4; // the platform's change
-        host.Scheduler.Drain();
-        Assert.Equal(["4"], log);
-        Assert.Equal(3, view.Position); // refused: restored
-    }
-}
-
-/// <summary>Spec 908 WCar2: MAUI's load-time reset isn't input.</summary>
-public class CarouselFallbackLoadTests
-{
-    [Fact]
-    public void WCar2_AResetBeforeTheListSettles_IsNotReported_AndTheDeclaredPositionIsWrittenBack()
-    {
-        var log = new List<string>();
-        var host = new TestHost(MauiHandlers.CreateRegistry()).Render(
-            CarouselView(["a", "b", "c", "d", "e"], k => k, k => Label(k), 1, p => log.Add($"{p}")));
-        var view = host.View<ReactorCarouselView>();
-        Assert.Equal(1, view.Position);
-
-        view.Position = 0; // MAUI's Windows carousel resetting the declared position while it loads (W11.1)
-        host.Scheduler.Drain();
-        Assert.Empty(log);
-        Assert.Equal(0, view.Position);
-
-        view.SettleFallback(); // loaded and laid out
-        host.Scheduler.Drain();
-        Assert.Equal(1, view.Position); // the declaration is back
-        Assert.Empty(log); // written in the echo scope: nothing reported
-
-        view.Position = 3; // positive control: a change after settling is the user's, reported once
-        host.Scheduler.Drain();
-        Assert.Equal(["3"], log);
-    }
-
-    [Fact]
-    public void WCar2_AfterAnUnload_TheNextLoadsResetIsNotReportedEither()
-    {
-        // PR #29 L1: a list unloaded and loaded again (or given a new handler) is reset by MAUI again.
-        var log = new List<string>();
-        var host = new TestHost(MauiHandlers.CreateRegistry()).Render(
-            CarouselView(["a", "b", "c", "d", "e"], k => k, k => Label(k), 2, p => log.Add($"{p}")));
-        var view = host.View<ReactorCarouselView>();
-        view.SettleFallback();
-        host.Scheduler.Drain();
-
-        view.UnsettleFallback(); // unloaded
-        view.Position = 0; // the reset of the next load
-        host.Scheduler.Drain();
-        Assert.Empty(log);
-        view.SettleFallback();
-        host.Scheduler.Drain();
-        Assert.Equal(2, view.Position);
-        Assert.Empty(log);
+        Assert.Equal(4, view.Position); // nothing written after mount without a port
     }
 }
 

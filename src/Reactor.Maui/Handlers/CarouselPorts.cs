@@ -3,8 +3,11 @@ namespace Microsoft.UI.Reactor.Maui.Handlers;
 /// <summary>The carousel's platform port (spec 904 §5.4): what each platform reads and how it waits.</summary>
 internal static class CarouselPorts
 {
-    /// <summary>Whether this platform has a port; without one the carousel falls back to MAUI's own <c>Position</c> (spec 904 §5.13).</summary>
-#if IOS || MACCATALYST || ANDROID
+    /// <summary>
+    /// Whether this platform has a port. Without one (the plain target, headless only) the controller has none: the position
+    /// is written at mount and nothing else happens (spec 908 WCP10: the fallback retired).
+    /// </summary>
+#if IOS || MACCATALYST || ANDROID || WINDOWS
     public const bool IsSupported = true;
 #else
     public const bool IsSupported = false;
@@ -16,11 +19,40 @@ internal static class CarouselPorts
         return new UIKitCarouselPort(view);
 #elif ANDROID
         return new AndroidCarouselPort(view);
+#elif WINDOWS
+        if (view.Handler is ReactorCarouselViewHandler handler && handler.PlatformView is Microsoft.UI.Xaml.Controls.ListViewBase list)
+            return new WinUICarouselPort(view, handler, list);
+        // Spec 908 §5.7.1 AB19 (PR #35's review, M3): without UseReactor() MAUI resolves its own CarouselViewHandler for
+        // Reactor's carousel. MAUI 11.0.0 can't be told otherwise from the view: a registered handler for a base type wins over
+        // an [ElementHandler] on the subclass (MauiHandlersFactory.GetHandler). So the failure is loud, at the first mount: an
+        // error on the trace listeners (the debugger's output) and the warning on Reactor's event source, once per process.
+        if (view.Handler is not null && !s_noHandlerLogged)
+        {
+            s_noHandlerLogged = true;
+            var message = MissingHandlerMessage(view.Handler.GetType().FullName);
+            MissingHandlerReports++;
+            global::System.Diagnostics.Trace.TraceError(message);
+            Microsoft.UI.Reactor.Core.Diagnostics.DiagnosticLog.Warning(Microsoft.UI.Reactor.Core.Diagnostics.LogCategory.Reactor, "CarouselView.Handler", message);
+        }
+        return null;
 #else
         _ = view;
         return null;
 #endif
     }
+
+#if WINDOWS
+    private static bool s_noHandlerLogged;
+
+    /// <summary>How often the missing-handler error was raised (device tests).</summary>
+    internal static int MissingHandlerReports { get; private set; }
+
+    /// <summary>Lets a test raise the error again (it is once per process).</summary>
+    internal static void ResetMissingHandlerReport() => s_noHandlerLogged = false;
+
+    internal static string MissingHandlerMessage(string? handlerType) =>
+        $"Reactor's CarouselView on Windows is rendered by {handlerType}, not Reactor's handler: call UseReactor() (or UseReactorDirectViews()) on the MauiAppBuilder. Without it the carousel's position is written at mount only: it never reports a swipe and never follows a declared change.";
+#endif
 
 #if IOS || MACCATALYST
     /// <summary>
@@ -102,11 +134,16 @@ internal static class CarouselPorts
         // Through the page scroller's offset, measured from the shown item: MAUI's ScrollTo does nothing on
         // iOS and Mac Catalyst when the layout has an ItemSpacing and no peek (measured, §5.13), and a
         // Position write is debounced. MAUI's ScrollTo remains the fallback.
-        public void ScrollTo(int index, bool animate)
+        public bool JumpsInTheSameTurn => true;
+
+        public void ScrollTo(int index, bool animate, CarouselOwnCall call)
         {
             _pendingOffset = null;
             _pendingIndex = -1;
-            if (OffsetScroll(index, animate)) return;
+            if (OffsetScroll(index, animate, call)) return;
+            if (!call.TryIssue()) return;
+            // Spec 908 WCP13: MAUI raises a ScrollToRequested for this: the call's own.
+            call.ExpectRequest(index);
             view.ScrollTo(index, position: ScrollToPosition.Center, animate: animate);
             _pendingIndex = index;
             _pendingSince = global::System.Diagnostics.Stopwatch.GetTimestamp();
@@ -131,7 +168,7 @@ internal static class CarouselPorts
             }
         }
 
-        private bool OffsetScroll(int index, bool animate)
+        private bool OffsetScroll(int index, bool animate, CarouselOwnCall call)
         {
             if (Sample() is not { } sample || _watched is not { } scroller || Collection() is not { } collection) return false;
             var count = (int)collection.NumberOfItemsInSection(0);
@@ -143,6 +180,8 @@ internal static class CarouselPorts
             var min = -scroller.AdjustedContentInset.Left;
             var max = scroller.ContentSize.Width - scroller.Bounds.Width + scroller.AdjustedContentInset.Right;
             if (target < min - 0.5 || target > max + 0.5) return false;
+            // Superseded: nothing more to issue (the offset path was the one to take).
+            if (!call.TryIssue()) return true;
             scroller.SetContentOffset(new CoreGraphics.CGPoint(target, scroller.ContentOffset.Y), animate);
             if (animate)
             {
@@ -245,10 +284,15 @@ internal static class CarouselPorts
             rv.AddOnScrollListener(new Listener(notify));
         }
 
-        public void ScrollTo(int index, bool animate)
+        public bool JumpsInTheSameTurn => true;
+
+        public void ScrollTo(int index, bool animate, CarouselOwnCall call)
         {
+            if (!call.TryIssue()) return;
             _pending = true;
             _pendingSince = global::System.Diagnostics.Stopwatch.GetTimestamp();
+            // Spec 908 WCP13: MAUI raises a ScrollToRequested for this: the call's own.
+            call.ExpectRequest(index);
             view.ScrollTo(index, position: ScrollToPosition.Center, animate: animate);
         }
 

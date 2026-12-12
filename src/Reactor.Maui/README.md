@@ -78,8 +78,9 @@ Both renderers take the same components. They differ only in the registry you pa
 | `MauiHandlers.CreateRegistry()`, or no registry (needs `UseReactor()`, or `UseReactorDirectViews()`) | Regular MAUI controls for everything. | You rely on implicit styles, `VisualStateManager`, effects or behaviors for every view. |
 
 Both registries need `UseReactor()` on the `MauiAppBuilder` for the menu bar and the keyboard order (it registers
-Reactor's menu items and its pages' host); `UseReactorDirectViews()` calls it, so an app that uses the direct
-registry already has it.
+Reactor's menu items and its pages' host) and, on Windows, for carousels (it registers the carousel's Windows handler;
+without it a carousel's position is written at mount only, and an error says so at the first one);
+`UseReactorDirectViews()` calls it, so an app that uses the direct registry already has it.
 
 To render an element with your own handler, or replace a built-in one, register it on the
 registry you pass. The last registration for a type wins, so yours overrides the built-in one:
@@ -839,8 +840,26 @@ Also worth knowing:
   carousel itself.
 - **VoiceOver's page swipe** (three fingers) doesn't move MAUI's carousel on iOS; moving to a
   neighbor that peeks does, and is reported like a swipe.
-- **Windows** has no carousel port yet (phase 4g): there the position is written to MAUI's
-  `Position` and reported from `PositionChanged`, without the guarantees above for a drag.
+- **Windows** renders the carousel with Reactor's own Windows handler, which the guarantees above rest on. `UseReactor()`
+  (or `UseReactorDirectViews()`) registers it; without it, Reactor gives the carousel that handler as its parent's handler
+  is created. Should that ever not happen (a handler already given to the carousel by other code), the position is
+  written at mount only and an error naming `UseReactor()` goes to the trace listeners (the debugger's output). Call
+  `UseReactor()` anyway: the menu bar and the keyboard order need it. On Windows:
+  - A mouse wheel notch moves less than half a page, and the carousel aligns back to its item, as plain MAUI's wheel
+    doesn't page either. Several notches at once past half a page move to the next item, reported like a swipe.
+  - The item is the carousel's width minus both peeks **and the spacing** (MAUI's Windows layout includes the spacing in
+    the page), where iOS and Android give it the width minus both peeks.
+  - Changing `Loop` or `ItemSpacing`, or `PeekAreaInsets` on a looping carousel, remounts the carousel (MAUI's Windows
+    carousel applies them only when it creates its list, and only then centres a looping list): the new one is hidden
+    for a few frames, then shows the declared item; nothing is reported. A remount is a new carousel: the item
+    components' state is reset, focus inside the carousel is lost, a gesture in progress ends, and handlers or
+    properties the app set on the old MAUI view directly (through `.Set(...)` or the ref) aren't on the new one. A
+    layout that changes the spacing at each size breakpoint remounts at each. A peek change on a carousel that doesn't
+    loop rebuilds MAUI's list, and a carousel taken out of the visual tree and back (a page left and returned to) can
+    load at its first item: either way it is hidden for a few frames while it is placed on the declared item again
+    (nothing is reported), and a ref command made meanwhile runs once it is shown.
+  - A ref's `ScrollTo(index)` on a looping carousel is served by Reactor and keeps the list in the middle of its loop
+    range.
 
 ## Swipe actions
 
@@ -1346,7 +1365,7 @@ runs the device suite on it in gate mode (`.github/workflows/maui-windows.yml`).
   move over the pause). Reactor refuses input to a view MAUI reads
   disabled (WinUI's text blocks and panels have no enabled state). With MAUI 11.0.0, `InputTransparent` on a view with
   a background doesn't let a click through to the view beneath (fixed in MAUI 11.0.10), as in plain MAUI.
-- **Carousels** fall back to MAUI's `Position` (see Carousels).
+- **Carousels** have their position port, through Reactor's Windows handler (see Carousels).
 - **Right to left**: a translation and a rotation follow the flow direction under RTL on Windows (+30 moves left, a
   rotation turns counter-clockwise), as plain MAUI's do there; on the other platforms they are physical.
 - **Swipe views**: MAUI's Windows swipe view maps no `SwipeItemView`, so an item with `Content` shows as its text and

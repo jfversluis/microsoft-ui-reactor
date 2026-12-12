@@ -3400,7 +3400,9 @@ Rules (revised after the design review of `56750e0e`; each change names its find
 7. **Unmount and handler replacement** retire the poll, the epochs and the pending projection (a
    generation, the port's owner, and `Live`); nothing is reported or written after them.
 8. **Ref commands are input.** `ref.Current.ScrollTo(...)` (identified by `ScrollToRequested`) and a
-   `Position` written through the ref are reported at rest like a swipe.
+   `Position` written through the ref are reported at rest like a swipe. *(Made exact by spec 908 AB33, phase 4g-3:
+   a command's rest is input even on the controller's last verified rest, so a command back to the item still shown
+   during a projection is reported, not projected over; a rest on the declared item still reports nothing.)*
 9. **`IsCurrent`** is the declaration: true for the item at D. A changed D re-renders the realized
    cells in place (§3.3's mechanism, no remount); during a drag it doesn't follow the finger.
 
@@ -3613,7 +3615,9 @@ index to the element's by key, and posts the report through `HandlerContext.Post
 true)`, marking it delivered (`ReportRan(seq)`) when the post runs. Where no port exists
 (`CarouselPorts.IsSupported` is false: Windows until 4g) the handler falls back to MAUI's own
 `Position`: written on change in the echo scope, reported from `PositionChanged` outside it, restored
-after the callback, with a one-time `DiagnosticLog` warning. `IndicatorView` is a `ControlDescriptor`
+after the callback, with a one-time `DiagnosticLog` warning. *(Superseded by spec 908 WCP10, phase 4g-3: Windows has
+its port and the fallback is removed; without a port, the plain target only, the position is written at mount and
+nothing else happens.)* `IndicatorView` is a `ControlDescriptor`
 (`Count` and `HideSingle` one-way, the position controlled, written in the echo scope and clamped). The
 API is §5.3's: `CarouselView(items, key, template, position, onPositionChanged)` with a one- or
 two-argument template (`ItemState.IsCurrent`), `Loop`, `PeekAreaInsets`, `ItemSpacing`,
@@ -3675,7 +3679,7 @@ against that commit's controller before the restructure:
 | H3 a drag interrupting an own projection, a transaction deferred | `H3_ADragInterruptingAnOwnProjection_WithADeferredItemsChange_IsReportedFirst` | yes: `[]` for `["2"]` |
 | H4 items arriving while nothing is laid out | `H4_ItemsArrivingWhileNothingIsLaidOut_ArePublished` (and `H4_ATransactionDeferredByMotion_AppliesWhenTheViewIsNoLongerLaidOut`) | yes: never published |
 | H7 a drag interrupting an own projection | `H7_ADragInterruptingAnOwnProjection_IsReported_AndNotProjectedOver` | no (a coverage gap; its guard's mutant G31 is red) |
-| M1 Windows inert | `M1_WithoutAPort_PositionIsWritten_AndPositionChangedReported` | yes: `Position` stayed 1 |
+| M1 Windows inert | `M1_WithoutAPort_PositionIsWritten_AndPositionChangedReported` (superseded by spec 908 WCP10: retired with the fallback, replaced by `WCP10_WithoutAPort_PositionIsWrittenAtMount_AndNothingIsReported`) | yes: `Position` stayed 1 |
 | M2 an unrelated flush answered a report | `M2_AnUnrelatedRenderQueuedBeforeTheReport_DoesNotAnswerIt` | yes: a bounce to the old declaration |
 | M3 a stale position reported after a portless transaction | `M3_ItemsPublishedBeforeThePort_AreProjectedNotReported` | yes: `["0"]` |
 | M4 a trigger after giving up restarted the scrolls | `M4_AfterGivingUp_ATriggerScrollsNothing_UntilANewDeclaration` | yes: 6 scrolls for 3 |
@@ -3766,7 +3770,7 @@ the unrelated flush and the report), headless against `CarouselPositionTests`,
 | H6 Position not written at mount | `M1_WithoutAPort_PositionIsWritten_AndPositionChangedReported`, `Mount_WritesThePositionClamped_AndLaterDeclarationsNeverWritePosition` |
 | H7 no transaction (sync now) | 22 tests, among them `ADeclaredChangeAfterAnItemsChange_Animates` |
 | H8 the delivered report isn't marked | 7 tests, among them `ADeclaredChangeWhileAFingerMovesIt_BeforeAnyEvent_WritesNothing` |
-| H9 no portless fallback | `M1_WithoutAPort_PositionIsWritten_AndPositionChangedReported` |
+| H9 no portless fallback | `M1_WithoutAPort_PositionIsWritten_AndPositionChangedReported` (superseded by spec 908 WCP10: the fallback and this test retired in 4g-3) |
 | H10 the fallback reports its own writes | 5 tests, among them `AHandlerReplacement_ProjectsTheDeclaration_AsAJump_NotReported` |
 | D1 indicator position not clamped | `ThePosition_IsClampedToTheCount` |
 

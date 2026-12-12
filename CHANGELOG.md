@@ -121,8 +121,7 @@ Conventions for contributors:
   `IsCurrent` is the declared position. `IndicatorView(count, position, …)` is new, with its position
   controlled too; link it to a carousel through app state. The `CarouselView` element's template is
   now `Func<object?, ItemState, Element?>` (the factory with a one-argument template is unchanged).
-  Windows has no carousel port yet: there the position falls back to MAUI's `Position` and
-  `PositionChanged`, as before.
+  Windows has the same contract since phase 4g-3 (below), with `UseReactor()`.
   Theme values, styles and fonts (spec 905 §2): `AppThemeValue.Of(light, dark)` binds a property per
   theme through the common modifiers (`.TextColor`, `.BackgroundColor`, `.Background`, `.Fill`,
   `.Stroke`) or `.Themed(LookProperties.…, value)` (or `.Themed(property, light, dark)`), and is applied
@@ -354,7 +353,7 @@ Conventions for contributors:
   present through MAUI's public dialog types; a covered page's or an inactive window's menu-bar items don't run; a
   declared accessibility exclusion hides the whole subtree (WinUI has no subtree hide); a theme change before a page is
   on screen applies once its views load. Context menus, the keyboard order and the title bar came to Windows in 4g-2
-  (below); the carousel's port is 4g-3 (`Position` fallback until then). Hot reload with real edits is verified by hand only.
+  (below); the carousel's port came in 4g-3 (below). Hot reload with real edits is verified by hand only.
   The package published from macOS doesn't carry the Windows assets yet (spec 908 §7.4).
 
 - **The MAUI renderer's window features and desktop input on Windows (spec 908 §5, phase 4g-2).** WinUI's shapes:
@@ -368,6 +367,22 @@ Conventions for contributors:
   asks `UseSystemBackButton`'s handlers; pointer, pan, pinch and drag and drop verified with injected mouse and touch
   input (`SendInput`, `InputInjector`), a pan's position and velocity read from its own pointer. A real touch screen's
   pinch, the title bar's drag region and dragging the frame are PENDING-MANUAL.
+
+- **The carousel's Windows port (spec 908 §5.7, phase 4g-3).** `CarouselView`'s controlled position keeps spec 904's
+  contract on Windows: nothing written or reported while the user moves it, input reported once at rest (touch, the
+  keyboard, the mouse wheel past half a page, UI Automation's scroll, a ref's `ScrollTo`), a refusal scrolled back, a
+  declared change projected, items and layout changes applied behind MAUI's own update with no frame showing another
+  item, and the first frame at any declared position, looping or not, with or without peek. Its Windows handler,
+  which tells MAUI's own position writes apart from the app's, is registered by `UseReactor()`, and given to the
+  carousel ahead of MAUI's own when an app doesn't call it (where that can't happen, an error names `UseReactor()` and
+  the position is written at mount only). MAUI's `Position`
+  fallback is removed. Windows-only: a wheel notch aligns back; the item's width also excludes the spacing (MAUI's
+  Windows layout); a `Loop` or spacing change remounts the carousel (MAUI applies them only at creation; the declared
+  item from the first frame, nothing reported, a gesture in progress ends); a peek change or a reload hides the carousel
+  for a few frames while it is placed again; the items are named after their text in UI Automation. Also on every
+  platform: a ref command back to the item still shown during a projection is reported, not projected over. MAUI defects found (pending approval to file): its animated
+  `ScrollTo` lands short or elsewhere, a `CurrentItem` written in a nested `CurrentItemChanged` is lost, its handler
+  throws when disconnected with its list in the tree, and it ignores a new `Loop` or spacing after creation.
 
 ### Changed
 
