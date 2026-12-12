@@ -3400,7 +3400,9 @@ Rules (revised after the design review of `56750e0e`; each change names its find
 7. **Unmount and handler replacement** retire the poll, the epochs and the pending projection (a
    generation, the port's owner, and `Live`); nothing is reported or written after them.
 8. **Ref commands are input.** `ref.Current.ScrollTo(...)` (identified by `ScrollToRequested`) and a
-   `Position` written through the ref are reported at rest like a swipe.
+   `Position` written through the ref are reported at rest like a swipe. *(Made exact by spec 908 AB33, phase 4g-3:
+   a command's rest is input even on the controller's last verified rest, so a command back to the item still shown
+   during a projection is reported, not projected over; a rest on the declared item still reports nothing.)*
 9. **`IsCurrent`** is the declaration: true for the item at D. A changed D re-renders the realized
    cells in place (§3.3's mechanism, no remount); during a drag it doesn't follow the finger.
 

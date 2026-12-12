@@ -144,9 +144,9 @@ public static partial class Fixtures
             var trace = WinTrace(view, 16);
             var waited = WinPortOf(view).Trace?.Any(t => t.Contains("waits for the list placed again", StringComparison.Ordinal)) ?? false;
             Note($"a ref ScrollTo(1) as the list loads again: waited {waited}, reports [{string.Join(",", state.Reports)}], shown {ShownKey(view)}; trace {trace}");
-            Check(waited, "the command waited for the list (positive control: made while it was out of the tree)");
             Equal("1", string.Join(",", state.Reports), "the command is reported once");
             Equal("p1", ShownKey(view), "and lands");
+            Check(waited, "the command waited for the list (made while it was out of the tree)");
             c.Unmount();
         }
 
@@ -1246,6 +1246,40 @@ public static partial class Fixtures
 
     private static async Task WinCarouselAppScrollInFlight(FixtureContext c, ElementHandlerRegistry registry)
     {
+        // (a0) In the turn Reactor's projection to 3 is issued, before its animation moves, the app asks for the item
+        // shown (0): the list is exactly there, so the request "changes nothing" by offset, yet the projection would carry the
+        // list away; in flight it is issued.
+        {
+            var (view, state) = await ShowCarouselApp(c, registry, accept: true);
+            var port = WinPortOf(view);
+            var sv = CarouselPlatform.Scroller(view);
+            var offsetAtCommand = double.NaN;
+            var commanded = false;
+            void Command()
+            {
+                if (commanded) return;
+                if (!port.ScrollPending)
+                {
+                    view.Dispatcher.Dispatch(Command);
+                    return;
+                }
+                commanded = true;
+                offsetAtCommand = sv.HorizontalOffset;
+                state.Ref.Current!.ScrollTo(0, position: ScrollToPosition.Center, animate: true);
+            }
+            state.SetPosition(3);
+            view.Dispatcher.Dispatch(Command);
+            await c.WaitFor(() => commanded, "the projection to 3 issued", 3000);
+            await CarouselSettled(c, view);
+            await c.Settle(300);
+            await CarouselSettled(c, view);
+            Note($"(a0) ScrollTo(0) in the projection's turn (offset {offsetAtCommand:0.#}): reports [{string.Join(",", state.Reports)}], shown {ShownKey(view)}; trace {WinTrace(view, 10)}");
+            Check(Math.Abs(offsetAtCommand) <= CarouselPaging.AlignTolerance(0), $"the list hadn't moved yet (the request's offset change is none: {offsetAtCommand:0.#})");
+            Equal("0", string.Join(",", state.Reports), "(a0) the app's command is reported once");
+            Equal("p0", ShownKey(view), "(a0) and lands");
+            c.Unmount();
+        }
+
         // (a) The frame after Reactor's projection to 3 starts, the app asks for the item still centred (0): issued, it
         // retargets the animation; short-circuited as a no-op, the projection carried the list to 3 and the command was lost.
         {

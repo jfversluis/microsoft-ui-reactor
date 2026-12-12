@@ -372,14 +372,15 @@ Conventions for contributors:
   contract on Windows: nothing written or reported while the user moves it, input reported once at rest (touch, the
   keyboard, the mouse wheel past half a page, UI Automation's scroll, a ref's `ScrollTo`), a refusal scrolled back, a
   declared change projected, items and layout changes applied behind MAUI's own update with no frame showing another
-  item, and the first frame at any declared position, looping or not, with or without peek. It needs `UseReactor()`:
-  it registers Reactor's Windows carousel handler, which tells MAUI's own position writes apart from the app's (without
-  it an error names `UseReactor()` at the first carousel, and the position is written at mount only). MAUI's `Position`
+  item, and the first frame at any declared position, looping or not, with or without peek. Its Windows handler,
+  which tells MAUI's own position writes apart from the app's, is registered by `UseReactor()`, and given to the
+  carousel ahead of MAUI's own when an app doesn't call it (where that can't happen, an error names `UseReactor()` and
+  the position is written at mount only). MAUI's `Position`
   fallback is removed. Windows-only: a wheel notch aligns back; the item's width also excludes the spacing (MAUI's
-  Windows layout); a `Loop`, spacing or peek change hides the carousel for a few frames while it is placed again; the
-  items are named after their text in UI Automation. Known limitation: a carousel whose `Loop` is turned on at runtime
-  starts about 10 items into MAUI's loop range, so swiping backwards stops wrapping after about that many items (a
-  carousel created looping, and forward swipes, are unaffected; MAUI ignores a runtime `Loop` on Windows). MAUI defects found (pending approval to file): its animated
+  Windows layout); a `Loop` or spacing change remounts the carousel (MAUI applies them only at creation; the declared
+  item from the first frame, nothing reported, a gesture in progress ends); a peek change or a reload hides the carousel
+  for a few frames while it is placed again; the items are named after their text in UI Automation. Also on every
+  platform: a ref command back to the item still shown during a projection is reported, not projected over. MAUI defects found (pending approval to file): its animated
   `ScrollTo` lands short or elsewhere, a `CurrentItem` written in a nested `CurrentItemChanged` is lost, its handler
   throws when disconnected with its list in the tree, and it ignores a new `Loop` or spacing after creation.
 
