@@ -819,7 +819,7 @@ internal sealed class WinUICarouselPort : ICarouselPort, IDisposable
     {
         if (_deferredApp is not { } app) return;
         _deferredApp = null;
-        var index = app.Item is { } box ? IndexOfKey(box.Key) : app.Index;
+        var index = app.Item is { } box ? _view.Host.Items.IndexOf(box) : app.Index;
         if (index >= 0 && index < Count) AppScroll(index, app.Animate);
         else Log($"the app's deferred scroll to {app.Item?.Key ?? app.Index.ToString(global::System.Globalization.CultureInfo.InvariantCulture)} is gone");
     }
