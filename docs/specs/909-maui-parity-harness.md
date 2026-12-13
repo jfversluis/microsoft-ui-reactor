@@ -3,43 +3,88 @@
 Phases 6–8 port real .NET MAUI apps to Reactor and must prove that each port behaves and looks like its original on
 iOS, Android, Mac Catalyst and Windows. Phase 5 builds the machine that produces that proof: an Appium harness that
 drives the original and the port with **one script**, compares what each shows (text, control states, navigation,
-pixels) and writes a report a reviewer can read. It stacks on 4g-3's head (`d00b3b5f5`).
+semantics, pixels) and writes a report a reviewer can read. It stacks on 4g-3's head (`d00b3b5f5`).
 
-**Status: revision 0, the design, for the two-family review. Nothing below is built.** §2 is the characterization
-(step 1 of the gate): what the hosted runners and this Mac provide, how each driver sees a MAUI `AutomationId`, how
-deterministic each driver's screenshots are, and whether the candidate originals build against this fork's MAUI. The
-probe that produced it lives on the scratch branch `scratch/parity-probe` (`samples/maui/ParityProbe`,
-`parity-probe/Driver`, `.github/workflows/parity-probe.yml`) and is never merged.
+**Status: revision 1, the design after review round 1 (§0.1). Nothing below is built.** Revision 0 (`407cbbeef`) was
+reviewed by two model families, who requested changes: six blockers (R1–R6), twelve majors (R7–R18) and eleven minors
+(m1–m11), with the orchestrator's decisions on each and on Q-1 to Q-12. §0.1 maps every item to the change. §2 is the
+characterization (step 1 of the gate); revision 1 adds §2.7, a field × platform observability matrix read from the
+probe's recorded page sources and Appium logs (no new device runs). Every premise that the recorded evidence can't
+settle is a *5-1 premise*: §9.6 lists each with its pass/fail criterion, and nothing that depends on one is built
+before it passes. The probe that produced §2 lives on the scratch branch `scratch/parity-probe` and is never merged.
 
 **How claims are marked.** A claim about a platform cites its row: **⟨Hn⟩** host and runner, **⟨Kn⟩** client and
 drivers, **⟨Dn⟩** how a driver finds and reads an element, **⟨Sn⟩** screenshots and their determinism, **⟨An⟩** the
-candidate apps. Rows marked *(to measure in 5-1)* are design premises the first implementation step must confirm
-before anything depends on them; the gate (§9) lists them.
+candidate apps, **⟨Fn⟩** the observability matrix (§2.7). **⟨Vn⟩** is a 5-1 premise (§9.6).
 
 | Decision | Topic | Where |
 |---|---|---|
-| P-1 | The harness is a .NET 11 console tool, `tools/Reactor.Parity`, on **Appium 4** with the .NET client `Appium.WebDriver` 9.1.0, the drivers XCUITest, UiAutomator2, Mac2 and **WinCore** (not the deprecated WinAppDriver-based Windows driver), all pinned in a lockfile and installed hermetically per run | §3.1 PH1–PH3 |
-| P-2 | A flow is C#, addresses elements **only by AutomationId**, and runs unchanged against the original and the port; it compares **every AutomationId'd element** at each checkpoint, not only what it asserts | §3.2 PF1–PF7 |
-| P-3 | Text, control states and navigation compare **exactly**, through one platform-neutral observation; any difference fails unless a documented, approved difference covers it | §3.3 PO1–PO7 |
-| P-4 | Screenshots are normalized **at the source** (status bar overrides, the app's own content rectangle, a deterministic input mode), then masked, then diffed against **per-platform thresholds calibrated from the original against itself** | §3.4 PX1–PX9 |
-| P-5 | Originals are git submodules at pinned SHAs; a reviewed patch adds AutomationIds and nothing else, which a mechanical check proves (strip the ids, the files are byte-identical) and a pixel check confirms | §3.5 PA1–PA7 |
-| P-6 | Both apps build with the same SDK, workload, `MauiVersion` (the fork's), configuration and packaging; the original's pins are overridden by build properties, never by patching | §3.5 PA4 |
-| P-7 | Positive control: the original against itself passes 100% on all four platforms. Negative controls: mutants of the original for text, state, navigation and pixels (plus a missing id and a masked text), each failing **its own oracle with the others ablated** | §5 |
-| P-8 | CI: `xcode-27` for iOS and Mac Catalyst, `windows-latest` for Windows, `ubuntu-latest` with KVM for the Android emulator; this Mac's `emulator-5560` is the fallback | §6 |
-| P-9 | Retries only for classified infrastructure errors, never for an assertion; every retry is written to a flake ledger | §7 |
-| P-10 | Calculator is the first control app (text, state, pixels); WeatherTwentyOne's tabs carry the navigation and dynamic-mask controls | §2.5, §5.1 |
+| P-1 | The harness is a .NET 11 console tool, `tools/Reactor.Parity`, on **Appium 4** with the .NET client `Appium.WebDriver` 9.1.0, the drivers XCUITest, UiAutomator2, Mac2 and **WinCore**, all pinned in a lockfile and installed hermetically per run; the SDK and the workload set are pinned too | §3.1 PH1–PH6 |
+| P-2 | A flow is C#, addresses elements **only by AutomationId**, and runs unchanged against the original and the port | §3.2 PF1–PF8 |
+| P-3 (rev 1) | **The patch's id manifest is the universe** of compared elements: per page, the ids the patch adds, which the port must declare too. Other ids are reported, never compared. Items of a template get identities from a mechanically checked binding policy on stable keys, or container + ordinal | §3.3 PI1–PI7 |
+| P-4 (rev 1) | Text, state, navigation, roles, range values and accessibility fields compare **exactly**, through one platform-neutral observation: a page source plus **scoped supplementary reads** where a field isn't in the source. A field a platform can't observe is reported *not observed*, **never compared as null** | §2.7, §3.4 PO1–PO12 |
+| P-5 | Screenshots are normalized **at the source** (status bar overrides, the app's maximized client area on Windows, focus ended before a capture, the caret's blink off where the OS allows), then masked only where measured (the caret's own strip, the status-bar icon cluster), then diffed against thresholds **calibrated per capture profile** from the original against itself | §3.5 PX1–PX11, §4 |
+| P-6 | Originals are git submodules at pinned SHAs, built **in their own build closure** with the fork's SDK, workload and `MauiVersion`; a reviewed patch adds AutomationIds and nothing else, which a mechanical check proves and a pixel check confirms | §3.6 PA1–PA9 |
+| P-7 (rev 1) | **Every "no difference" has a positive control** that shows the instrument can see a difference there (non-vacuity), and **every oracle has mutants** that its run fails, per observed field and per platform, with the other oracles ablated; every mutant's full gate run exits non-zero | §5 |
+| P-8 (rev 1) | CI: `xcode-27` for iOS and **Mac Catalyst (mandatory, hosted; no local substitute)**, `windows-latest` for Windows, `ubuntu-latest` with KVM for Android; Android alone has a fallback (this Mac's `emulator-5560`) through a validated ingestion contract | §6 |
+| P-9 (rev 1) | Retries only for **allowlisted, diagnosed** infrastructure signatures with their owning process and lifecycle phase; an app crash, an app-requested dialog and any observed assertion are never retried; every retry and dismissal goes to a durable ledger | §3.8 PK1–PK7 |
+| P-10 | Calculator is the first control app (text, state, pixels); WeatherTwentyOne carries navigation, templates and dynamic data, which are resolved (item identity, determinism fixtures) before it is a control | §2.5, §5.1 |
+| P-11 (rev 1) | **Release builds are the only gate evidence**; Debug runs are PR feedback | §3.6 PA5 |
+| P-12 (rev 1) | Accessibility fields are collected now as a fifth, semantic oracle; real VoiceOver and TalkBack output stays a manual check, shown as *unverified* in every report, scheduled per app in phase 6 | §3.4 PO9 |
+
+## 0. What changed and why
+
+### 0.1 Revision 1 (review round 1 of revision 0)
+
+Two families reviewed `407cbbeef` (Claude: B1–B4, M1–M10, m1–m11; gpt-6.1-sol: D1–D17); the orchestrator consolidated
+them as R1–R18 and decided the open questions. "Resolved" means the design now says what the item asks; "premise"
+means the design depends on a measurement that 5-1 makes first, with the criterion in §9.6.
+
+| # | Finding (source) | Change in revision 1 | Where | Status |
+|---|---|---|---|---|
+| R1 | State fields unreadable in one page source; `null == null` passes (B2, D1) | §2.7 builds the field × platform observability matrix from the recorded sources: what each source carries, what needs a supplementary read, what no driver exposes. PO1 adds scoped supplementary reads (only manifest ids, only the fields the matrix marks *read*); a field marked *not observed* is reported and never compared; PO3 compares only observed fields. §5.3 adds a state mutant per field per platform where observed (enabled, checked, selected, value) | §2.7, PO1, PO3, §5.3 | resolved; V-1, V-2 (the reads' cost and the Windows range value) |
+| R2 | The id universe: chrome, template and menu ids; iOS label fallback; Android's package prefix; repeated template ids (B1, M4, D9) | PI1: the manifest (emitted by `patch-check` per page) is the universe; the port declares the same; other ids are reported. PI2: Android strips `<package>:id/`; iOS accepts an element as a manifest id only when no manifest-shaped label collides (the ambiguity rule). PI4–PI6: item identity by a binding-id policy on allowlisted stable keys, or container + ordinal; runtime uniqueness; realized and visible items only; `ScrollTo` rules. PI7: a headless test on a recorded chrome-heavy source. Proven on WeatherTwentyOne in phase 5 | §3.3 | resolved; V-3, V-4 |
+| R3 | Positive controls for every "no match" (B3, D16) | §5.2 adds non-vacuity guards (every manifest id present in the original's observation; the screenshot not uniform; every compared field observed at least once), and positive controls for the foreign-window check (an injected foreign window per platform), the status-bar normalization (a deliberately missing override), the settle check (an animated element must read *unsettled*), PA6 (a margin patch must fail) and the cluster connectivity (a fixture whose 4- and 8-connected answers differ). Every mutant's full gate run exits non-zero (m6) | §5.2, §5.3, §5.4 | resolved; V-5 (the foreign-window injection per platform) |
+| R4 | Hosted Mac Catalyst mandatory; the Android fallback needs a contract (B4, D12) | The local Mac fallback is removed everywhere. Handling S11 (the runner agent's dialog) is a gate item; if 5-1 can't solve it, the owner is asked with options then. Android's fallback is accepted only through PR6's ingestion contract (current SHA, device fingerprint, harness version, both controls, its own calibration profile), checked by the `report` job | §6, PR6, §9 | resolved; V-6, V-14 |
+| R5 | The caret mask covered the whole focused input (D3, M3) | PX4: focus is ended by a declared action before a capture; where a checkpoint must keep focus, only the measured caret or handle geometry is masked (pixels that vary across the original's own captures, inside the focused input, at most a caret-width strip); Windows' caret blink is turned off at the source; Android's status-bar mask is the icon-cluster rectangle only; navigation and home-indicator masks cover the glyph, never app-controlled colour. NC-input-style must stay detectable with the masks on | §3.5 PX4, §5.3 | resolved; V-7, V-8 |
+| R6 | The infrastructure class was too broad (D14, M8) | PK1: an allowlist of diagnosed signatures, each with its owning process or window and its lifecycle phase. PK2: the app's own crash is checked first. PK3: a dialog the app requested is scenario behaviour (an assertion), never dismissed. PK4: an observed assertion is never retried. Every dismissal is ledgered | §3.8 | resolved |
+| R7 | Windows capture (M2, D4) | PX1: both apps maximized; the capture is the window's client area, including navigation, tab and flyout chrome; size recorded; the content origin checked against the client rectangle. Mutants: nav chrome, whole-content offset | PX1, §5.3 | resolved; V-9 |
+| R8 | Calibration (M6, D6, D7) | §4: all pairs across N runs; per-checkpoint statistics and outlier handling before platform thresholds; a graded mutant ladder (one glyph, a 1-px border colour, a 1-px shift, a low-contrast global colour shift); `tol` capped and a mean-delta check; the percentage and cluster branches exercised independently; thresholds keyed by a full **capture profile** fingerprint, and a run whose profile differs from its calibration's is rejected | §4, PX6–PX8 | resolved |
+| R9 | The navigation signature (M5, D8) | PO4 defines each field by its source per driver; a 5-1 characterization (Shell tabs and selection, title, back affordance, modal depth, multi-level back, on all four drivers) settles which are observed; mutants: wrong tab, missing back, wrong pop target, modal return | PO4, §5.3 | premise V-10 |
+| R10 | App identity and build context (M1, D10) | PA4: the port carries the original's ApplicationId, title, version and icon assets; the two are installed one at a time. PA5: the original builds inside a copy of its upstream build closure (ancestor props and targets, `global.json`, NuGet config, references); both apps' resolved dependency graphs are recorded and the shared MAUI set must match | PA4, PA5 | resolved |
+| R11 | Semantic coverage (D2) | PO5: roles are compared (a normalized role per element); PO6: platform-native range values compared exactly where observed (§2.7); PO11: every interactive control on a manifest page has an id, or an exemption the patch review accepts; pixels cover the rest | PO5, PO6, PO11 | resolved; V-2 |
+| R12 | Masks and `textToo` (D5, M7) | PX5: a declared mask and `textToo` each need an owner-approved, scoped exception record; the masked element's geometry is compared between the apps; a missing or ambiguous target fails; settling is mask-aware; PC2's dynamic data is defined (§5.1) | PX5, PO10, §5.1 | resolved |
+| R13 | App-scoped reset (D11) | PR1–PR3: one reset adapter per platform, app-scoped (never a simulator- or emulator-wide erase on shared local devices; the simulator's WDA survives), proven by contaminate-then-reset | §3.7 | premise V-11 |
+| R14 | CI triggers and stale controls (D13) | §6: triggers cover the renderer's dependency and build closure; both control families run nightly; the gate rejects control evidence that is missing, from another harness version or capture profile, or older than the head | §6, §9 | resolved |
+| R15 | Determinism fixtures before an app is accepted (D15) | §10.2: an app's sources of nondeterminism are inventoried and each gets a fixture (clock, random seed, data, network, environment) before the app is accepted; masking a core feature isn't parity; coverage a fixture can't give needs the owner's explicit approval | §10.2 | resolved; V-12 (the clock fixture per platform) |
+| R16 | CI cost and time (M9) | K7 records the measured page-source and screenshot times per driver; §6 sets per-job budgets, one job per platform, WDA and WDA-Mac reused (a cached or downloaded runner), app-scoped sources where the driver allows | K7, §6 | premise V-13 |
+| R17 | Accessibility now (M10, Q-9) | PO9: label, hint, heading and traits collected (Android `content-desc`, `hint`, `heading`; iOS `label`, `traits`; Mac `label`, `title`; UIA `Name`, `HelpText`) as a fifth oracle; spoken output manual and marked *unverified* | PO9 | resolved; V-2 |
+| R18 | Ledger persistence (D17) | PK5: retry and dismissal records are immutable JSON in the run's artifact and appended by the `report` job to an append-only `parity-ledger` branch; PK6's recurrence rule is computed from that history | PK5, PK6 | resolved |
+| m1 | Slider value through `windows: getValue` / RangeValue | §8, V-2 | | premise V-2 |
+| m2 | Pin the SDK and the workload, with a rollback | PH6 | | resolved |
+| m3 | The patch rule: literals, initializers, whitespace | PA2, PA3 | | resolved |
+| m4 | RGBA or a fixed background for alpha | PX6 | | resolved |
+| m5 | The local iOS WDA version isn't gate evidence | K6, PH5 | | resolved |
+| m6 | Every mutant's full gate run exits non-zero | §5.3 | | resolved |
+| m7 | NC-pixels' exact change(s) | §5.3 (the ladder) | | resolved |
+| m8 | The focused element's id in the observation | PO7 | | resolved |
+| m9 | Android's hint vs text (`showing-hint`) | PO8 | | resolved |
+| m10 | Fallback provenance | PR6 | | resolved |
+| m11 | Window-handle polling; the emulator's `-no-snapshot-save` | PR4, §6 | | resolved |
+| Q-1…Q-12 | The orchestrator's decisions | recorded in §12 | | decided |
 
 ## 1. The phase
 
 ### 1.1 Scope
 
-- **In:** the harness tool and its tests; the flow DSL; the observation and comparison of text, state and navigation;
-  screenshot normalization, masks, the pixel diff, threshold calibration; the HTML and JSON report; the submodule and
-  patch machinery; the positive and negative controls on Calculator and WeatherTwentyOne; the CI workflow; the flake
-  ledger; how phases 6–8 add an app (§10).
+- **In:** the harness tool and its tests; the flow DSL; the id manifest and item identity; the observation and
+  comparison of text, state, navigation, roles, range values and accessibility fields; screenshot normalization, masks,
+  the pixel diff, threshold calibration per capture profile; app-scoped resets; the HTML and JSON report; the
+  submodule, build-closure and patch machinery; the positive and negative controls on Calculator and WeatherTwentyOne;
+  the CI workflow; the durable flake ledger; how phases 6–8 add an app (§10).
 - **Out:** any port (phase 6+); performance comparison (startup, memory, scrolling: phase 6 adds it on the harness's
-  hooks, §10.3); screen-reader verification with real VoiceOver and TalkBack (Q-9); maui-devflow (interactive
-  investigation only, never evidence for a gate).
+  hooks, §10.3); spoken output from real VoiceOver and TalkBack (a manual check per app in phase 6, PO9);
+  maui-devflow (interactive investigation only, never evidence for a gate).
 
 ### 1.2 Principles
 
@@ -54,6 +99,8 @@ before anything depends on them; the gate (§9) lists them.
 4. **Every oracle has a positive control and a mutant.** No comparison is trusted until it has been seen to pass on
    the original against itself and fail on a deliberately broken port.
 5. **Fail closed.** A missing platform, flow, checkpoint or screenshot fails the run; a skip is inventoried.
+6. **Never compare what wasn't observed** (rev 1). A field a driver can't read is reported *not observed*; two
+   absences are not a match. Every comparison that can pass has a positive control that shows it can fail (§5.2).
 
 ## 2. Characterization
 
@@ -82,7 +129,8 @@ is `~/.cache/devruns/5-progress.md`.
 | K3 | **`Appium.WebDriver` 9.1.0** (2026-12-01, `netstandard2.0`, Selenium.WebDriver ≥ 4.50.0) restores and compiles for **net10.0 and net11.0** and runs on .NET 11.0.1 on all three hosted OSes ⟨CI-2⟩. `WindowsDriver` is `[Obsolete]`; `WincoreDriver` ships in the same package. maui-samples' own `BasicAppiumNunitSample` still pins 5.0.0-rc.5. |
 | K4 | A hermetic install (`npm install appium@4.0.2` into a tool directory, `APPIUM_HOME` beside it, `appium driver install <driver>@<version>`) takes ~1 minute and leaves the machine's global Appium untouched (H1's 3.2.0 keeps serving the device-test host). |
 | K5 | **Session start costs.** WinCore: 2.1–2.9 s ⟨CI-2, CI-3⟩. Mac2 on a fresh runner builds WebDriverAgentMac with `xcodebuild` first and exceeded its default 120 s `serverStartupTimeout` ⟨CI-1⟩, so the harness prebuilds it (`xcodebuild build-for-testing … COMPILER_INDEX_STORE_ENABLE=NO`) and raises the timeout; then the first Mac2 session took 43.7 s and the next 5.3 s ⟨CI-3⟩. XCUITest builds WebDriverAgent at the first session: on a fresh runner the first session took **~9.2 minutes** (app installed after 4.6 min, `TEST BUILD SUCCEEDED` after 8.5 min), longer than the .NET client's 6-minute command timeout, so that session was lost; with WDA built, a session takes 27–54 s ⟨CI-3, CI-5⟩. A prebuild with `appium driver run xcuitest build-wda --sdk=27.2` failed (exit 13 after 105 s) and the first session then took 376 s ⟨CI-5⟩, so the prebuild is a 5-1 item (or a cached or downloaded runner, §2.6's risks); the client gets a 15-minute timeout for session creation only. An Appium server needs up to ~30 s to listen on a cold runner (`npx` resolution); the harness polls `/status`, never a fixed sleep ⟨CI-1: a client started after an 8 s sleep found no server⟩. |
-| K6 | **This Mac's simulators already run WebDriverAgent** (`com.facebook.WebDriverAgentRunner.xctrunner`, WDA 11.1.4) for the device-test host. An XCUITest session that builds its own WDA reinstalls that bundle and kills the host's runner, so local runs **attach** with `appium:webDriverAgentUrl` (8113 or 8112) under the lock and install nothing. **Confirmed locally**: Appium 4 attached to 8113 (sessions 8.8–10.7 s), ran the probe twice, and left the host's WDA `ready` ⟨L-1⟩. |
+| K6 | **This Mac's simulators already run WebDriverAgent** (`com.facebook.WebDriverAgentRunner.xctrunner`, WDA 11.1.4) for the device-test host. An XCUITest session that builds its own WDA reinstalls that bundle and kills the host's runner, so local runs **attach** with `appium:webDriverAgentUrl` (8113 or 8112) under the lock and install nothing. **Confirmed locally**: Appium 4 attached to 8113 (sessions 8.8–10.7 s), ran the probe twice, and left the host's WDA `ready` ⟨L-1⟩. The local WDA (11.1.4, built by the host) differs from the hosted runners' (built by xcuitest 13.8.6), so a local iOS run is never gate evidence (m5); it is investigation only. |
+| K7 | **Per-call costs** (from the recorded Appium logs, ⟨CI-5, CI-10, L-1⟩): a page source takes 0.5–1.35 s on iOS (hosted; 0.2–0.56 s locally), 0.8–1.4 s on Mac Catalyst, 13–89 ms on Android, 37–152 ms on Windows; a screenshot 234 ms (iOS), 197 ms (Mac), 272 ms (Android), 43 ms (Windows); a Mac2 element lookup 1.26 s on average (27 calls), a WinCore lookup 84 ms. A checkpoint is therefore one source and one or two screenshots (PF5) plus the supplementary reads PO1 allows, budgeted per platform (V-1, V-13) |
 
 ### 2.3 Finding and reading elements (D)
 
@@ -155,7 +203,7 @@ one against the first, pixel by pixel (any channel differing, tolerance 0; `pari
 4. **The hazards are infrastructure, not the drivers.** Each hosted platform showed one environment problem that would
    read as a parity failure if unclassified: a launcher ANR dialog (Android, S12), a runner agent's TCC dialog (Mac,
    S11), the console window behind the app (Windows, S7), and feed outages during the workload install (all jobs,
-   CI-7 to CI-9). §7 classifies each and the harness checks for foreign windows before it observes.
+   CI-7 to CI-9). §3.8 allowlists each by signature and owner, and the harness checks for foreign windows before it observes.
 5. **Costs that shape the design.** Mac2 lookups take 0.5–1.4 s (one page-source read per checkpoint, PO1); WDA's first
    build takes up to ~9 minutes on a fresh runner (prebuilt, longer session timeout, K5); Android's emulator is cheap
    once its hazards are handled (S10).
@@ -164,47 +212,81 @@ one against the first, pixel by pixel (any channel differing, tolerance 0; `pari
    Windows apps need two build-time accommodations, neither a source patch: self-contained Windows App SDK, and the
    harness attaching to an untitled window by handle (A2).
 
-**Risks to the plan**, each with its alternative:
+**Risks to the plan**, each with its alternative (revision 1: the local Mac Catalyst fallback is removed, R4):
 
 | Risk | Evidence | Alternative |
 |---|---|---|
-| Hosted Mac Catalyst is the flakiest leg: slow lookups, a TCC dialog from the runner's agent, no window resize | D6, S11, Q-11 | Dismiss the dialog by its known signature before the session (5-1 measures it); if it can't be cleared reliably, Mac Catalyst's gate evidence runs locally under the lock, where Automation Mode and the Accessibility grant are set once (needs the owner's one-time `sudo automationmodetool enable-automationmode-without-authentication` on this Mac) |
-| WDA and WDA-Mac builds per run (minutes, and a failed `build-wda` prebuild in CI-5) | K5 | Cache the built runners keyed by driver and Xcode version (`actions/cache` of the DerivedData products), or `download-wda-sim` prebuilt runners |
-| The emulator action's shutdown hang and the launcher ANR | S10, S12 | Handled (S10); if they recur, this Mac's `emulator-5560` (Q-5) |
-| Windows: WinCore can't find an untitled window; focus visuals after relaunch | A2, S8 | Attach by handle (A2); a fresh session per flow (PF6) |
-| Feed outages during `dotnet workload install` | CI-7 to CI-9: Azure-storage 500s for about two hours (18:10–20:10 UTC), every job on both OSes, and the fork's other MAUI runs too | Bounded retries (PK1), then the job fails as infrastructure; caching the workload packs is a phase-9 item |
-| A slider's value isn't readable on Android, nor yet on Windows | D5, D7 | Compared by pixels there; a `value` mismatch on the other platforms still fails |
+| Hosted Mac Catalyst is the flakiest leg: slow lookups, a TCC dialog from the runner's agent, no window resize | D6, K7, S11, Q-11 | The dialog's handling is a gate item (V-6). If 5-1 can't make it reliable, the owner is asked then, with the options measured (e.g. another macOS image, a pre-answered TCC entry, a self-hosted Mac runner); no local substitute is used meanwhile |
+| WDA and WDA-Mac builds per run (minutes; a failed `build-wda` prebuild in CI-5) | K5 | A cached or downloaded runner keyed by driver and Xcode versions (V-13) |
+| The emulator action's shutdown hang and the launcher ANR | S10, S12 | Handled (S10, PK1's allowlist); if hosted Android fails V-14, this Mac's `emulator-5560` through PR6's contract |
+| Windows: WinCore can't find an untitled window; focus visuals after relaunch | A2, S8 | Launch and attach by handle with polling (PR4); maximized client capture and a fresh launch per flow (PX1, V-9) |
+| Feed outages during `dotnet workload install` | CI-7 to CI-9: Azure-storage 500s for about two hours (18:10–20:10 UTC), every job on both OSes, and the fork's other MAUI runs too | PK1's allowlisted `workload-feed-5xx` signature with bounded retries; the job then fails as infrastructure, not as a parity result |
+| Fields a driver can't read (§2.7) leave a state or semantic oracle blind on a platform | F-rows | Supplementary reads (PO1, V-1, V-2); what stays unobservable is reported per platform and covered by pixels only where a mutant proves pixels catch it (§5.3) |
 
+### 2.7 What each driver can observe (F, revision 1)
+
+Read from the probe's recorded page sources (`source-initial.xml` of ⟨CI-3⟩ Windows, ⟨CI-3⟩ iOS and Mac Catalyst,
+⟨CI-5⟩ Android) and its per-element reads (`report.jsonl`). **src** = in the page source (one call per checkpoint);
+**read** = a per-element call (an attribute or a W3C endpoint), measured working; **read?** = a call the driver
+documents but the probe didn't measure (V-2 measures it); **derived** = computed by the harness from source fields;
+**—** = no driver surface (reported *not observed*, never compared).
+
+| Row | Field | iOS (XCUITest) | Android (UiAutomator2) | Mac Catalyst (Mac2) | Windows (WinCore) |
+|---|---|---|---|---|---|
+| F1 | id | src `name` (falls back to the label when no identifier: PI2) | src `resource-id` (package-prefixed) | src `identifier` | src `AutomationId` |
+| F2 | role | src `type` + `traits` | src `class` | src `elementType` | src `ControlType` / `LocalizedControlType` |
+| F3 | text | src `label` (labels, buttons) | src `text` | src `label` | src `Name` |
+| F4 | entry text | src `value` | src `text` (the hint when `showing-hint` is true: PO8) | src `value` | src `Value` |
+| F5 | enabled | src `enabled` (and `NotEnabled` in `traits`) | src `enabled` | src `enabled` | src `IsEnabled` |
+| F6 | checked (switch, check box) | src `value` `1`/`0` | src `checked` | src `value` `1`/`0` | **read** W3C *Is Element Selected* (D1); not in the source |
+| F7 | selected (tab, list item, radio) | src `traits` contains `Selected`; **read** `selected` (measured `false`, D4) | src `selected` | src `selected` | **read** `SelectionItem.IsSelected` (measured, D1) |
+| F8 | visible | src `visible` | src `displayed` | **derived** from the frame (`x`, `y`, `width`, `height`) against the window's | src `IsOffscreen` |
+| F9 | range value (slider, stepper, progress) | src `value` (`30%`, a percentage string) | **—**: `text` is the raw progress (`6.4424512E8`, D5) | src `value` (`0.3`) | **read?** `windows: getValue` / `LegacyValue` (`Value` is empty, D7) |
+| F10 | focused | **read?** (`hasFocus`) | src `focused` | **read?** | src `HasKeyboardfocus` |
+| F11 | accessibility label | src `label` | src `content-desc` | src `label`, `title` | src `Name` |
+| F12 | accessibility hint | **—** (XCUITest exposes no hint) | src `hint` *(read?: not in the probe's source)* | **read?** (`help`) | src `HelpText` |
+| F13 | heading | src `traits` `Header` | src `heading` | **—** | **read?** `HeadingLevel` |
+| F14 | placeholder | src `placeholderValue` | src `text` with `showing-hint` | src `placeholderValue` | **—** |
+
+Consequences: the state oracle on Windows needs supplementary reads for F6 and F7 (both measured to work); the range
+value is unobservable on Android (pixels only, with a mutant that proves pixels catch it, §5.3); F12 and F13 are
+partial, so the accessibility oracle reports per field and platform what it compared. The page source is never the
+only input for a field the matrix marks **read**.
 ## 3. Rules
 
 ### 3.1 The harness and its stack (PH)
 
 - **PH1. One tool.** `tools/Reactor.Parity` is a `net11.0` console app (`dotnet run --project tools/Reactor.Parity --
-  <command>`): `run` (flows against two builds), `calibrate` (the original against itself, §4), `report` (re-render a
-  report from its JSON), `patch-check` (PA3), `doctor` (prerequisites per platform, printed and failing closed). It
-  references `Appium.WebDriver` 9.1.0 and pins `Selenium.WebDriver` 4.50.0 explicitly (the client's README
-  recommends pinning Selenium for deterministic builds). Its decoder and diff are managed code (Q-4).
+  <command>`): `run` (flows against two builds), `calibrate` (§4), `controls` (§5), `report` (re-render from JSON),
+  `patch-check` (PA3), `doctor` (prerequisites per platform, printed and failing closed). It references
+  `Appium.WebDriver` 9.1.0 and pins `Selenium.WebDriver` 4.50.0 explicitly. Its PNG decoder and encoder are managed
+  (Q-4: StbImageSharp 2.30.16 and StbImageWriteSharp 1.16.7, pinned, their licences checked into
+  `ThirdPartyNoticeText.txt`; alpha handled per PX6).
 - **PH2. A pinned, hermetic Appium.** `tools/Reactor.Parity/appium/package.json` and `package-lock.json` pin
-  `appium` 4.0.2; the drivers are pinned in `drivers.json` (xcuitest 13.8.6, uiautomator2 10.5.0, mac2 5.3.0, wincore
-  6.1.1) and installed into `APPIUM_HOME=tools/Reactor.Parity/appium/home` (git-ignored) by `doctor --install`. The
-  server binds `127.0.0.1` only, on a port the harness picks (never 4723, which H1's host uses), with no
-  `--allow-insecure` features except, on Android, the `adb_shell` the demo mode needs (PX2), listed by name. A driver
+  `appium` 4.0.2; `drivers.json` pins xcuitest 13.8.6, uiautomator2 10.5.0, mac2 5.3.0 and wincore 6.1.1, installed
+  into `APPIUM_HOME=tools/Reactor.Parity/appium/home` (git-ignored) by `doctor --install`. The server binds
+  `127.0.0.1` only, on a port the harness picks (never 4723, which this Mac's device-test host uses), with no
+  `--allow-insecure` feature except Android's `adb_shell` (demo mode, `pm clear`, PX2, PR1), listed by name. A driver
   upgrade is its own PR with a recalibration (§4).
-- **PH3. Driver sessions** are created by one factory per platform with the capabilities of §8; WDA is prebuilt (or
-  attached to locally, K6); the server's readiness is polled; every session records the server, driver, client,
-  device and app versions into the report.
-- **PH4. Appium for gated runs, maui-devflow never.** A gate's evidence comes only from `tools/Reactor.Parity` runs.
-  maui-devflow (and the appium-mcp tools) may be used to investigate a difference, and their output is never cited
-  as parity evidence.
-- **PH5. Local runs hold the device lock.** `parity/run.sh` takes `~/.cache/devruns/BENCH_EXCLUSIVE` (the lockrun
+- **PH3. Driver sessions** are created by one factory per platform with §8's capabilities; the server's readiness is
+  polled on `/status` (never a fixed sleep, K5); WDA and WDA-Mac come from a cached or downloaded runner (V-13); every
+  session records the server, driver, client, device and app versions into the report.
+- **PH4. Appium for gated runs, maui-devflow never.** A gate's evidence comes only from `tools/Reactor.Parity` runs in
+  CI (and, for Android only, PR6's ingested fallback). maui-devflow and the appium-mcp tools may be used to investigate
+  a difference; their output is never cited as parity evidence.
+- **PH5. Local runs are investigation.** `parity/run.sh` takes `~/.cache/devruns/BENCH_EXCLUSIVE` (the lockrun
   rules), uses `emulator-5560` and the two simulators through their existing WDA (K6), never `emulator-5554`, and
-  builds at background QoS.
+  builds at background QoS. A local run is never gate evidence, except Android through PR6 (m5).
+- **PH6. A pinned toolchain** (m2). The parity workflow installs the SDK named in `parity/toolchain.json` (an exact
+  version, `rollForward: disable` in a parity-only `global.json`) and the workload set by version (`dotnet workload
+  install maui --version <workload set>`; the rollback file is committed beside it), not "11.0.x" and "latest" (CI
+  moved from SDK 11.0.100 to 11.0.101 during the characterization, H2). The report records both, and both apps
+  build with them. Moving either is its own PR with a recalibration.
 
 ### 3.2 Flows (PF)
 
-- **PF1. A flow is C#.** A static method taking a `FlowBuilder`, in `parity/apps/<app>/flows/*.cs`, compiled into the
-  harness run (a small project per app that references the harness's flow API). No YAML: flows need loops, helpers
-  and platform branches, and a compiler catches a typo'd step.
+- **PF1. A flow is C#.** A static method taking a `FlowBuilder`, in `parity/apps/<app>/flows/*.cs`, compiled by a small
+  project per app against the harness's flow API (Q-10).
 
   ```csharp
   [Flow("arithmetic")]
@@ -218,261 +300,462 @@ one against the first, pixel by pixel (any channel differing, tolerance 0; `pari
       .Checkpoint("cleared");
   ```
 
-- **PF2. Addressing is by AutomationId only**, through each driver's fastest exact strategy (§8: `accessibility id`
-  where it matches the id, otherwise the driver's id strategy), never by text, XPath position or coordinates.
-  Gestures that need geometry (a swipe, a drag) take an element's rectangle by id.
-- **PF3. Steps:** `Launch`, `Tap(id)`, `LongPress(id)`, `Type(id, text)` (replaces the text), `Clear(id)`,
-  `Swipe(id, direction)`, `ScrollTo(containerId, id)`, `Back()` (the platform's own back: Android's key, W3C *back* on
-  iOS, the navigation bar's button on Mac Catalyst, `NavigationViewBackButton` on Windows; D3–D6), `SetTheme(light|dark)`,
-  `Rotate(portrait|landscape)` (iOS, Android), `Resize(w, h)` (Mac Catalyst, Windows), `WaitFor(id)`,
-  `Expect(id, …)`, `Checkpoint(name, masks…)`. Platform-specific steps are no-ops with a report note where a
-  platform has no such thing (rotation on desktop), never silent.
-- **PF4. One script, both apps, four platforms.** The same compiled flow runs against both apps. A flow may branch
-  on platform or idiom (`f.On(Idiom.Phone, …)` for WeatherTwentyOne's tabs vs its flyout), and the branch is the
-  same for both apps by construction.
-- **PF5. A checkpoint settles before it observes**: the page source stops changing for two consecutive reads 250 ms
-  apart, then two screenshots 250 ms apart are pixel-identical outside the masks (up to a bound; a checkpoint that
-  never settles fails as *unsettled*, never retried, PK2). No fixed sleeps.
-- **PF6. A flow starts from a fresh launch** (a new session per flow, the app's data reset: `noReset=false` and
-  `fullReset` where the original keeps state on disk), so flows are independent and can run in any order.
+- **PF2. Addressing is by AutomationId only**, through each driver's exact strategy (§8), never by text, XPath
+  position or coordinates. A gesture that needs geometry takes the element's rectangle by id. An item of a template is
+  addressed by its PI4 identity.
+- **PF3. Steps:** `Launch`, `Tap(id)`, `LongPress(id)`, `Type(id, text)`, `Clear(id)`, `Swipe(id, direction)`,
+  `ScrollTo(containerId, itemId)` (PI6), `Back()` (Android's key, W3C *back* on iOS, the navigation bar's button on
+  Mac Catalyst, `NavigationViewBackButton` on Windows; D3–D6), `EndFocus(id)` (taps the named neutral element, PX4),
+  `SetTheme(light|dark)`, `Rotate(portrait|landscape)` (iOS, Android), `Resize(w, h)` (Windows; Mac Catalyst can't on
+  the runner, Q-11), `AnswerSystemPrompt(kind, choice)` (a prompt the app requested, PK3), `WaitFor(id)`,
+  `Expect(id, …)`, `Checkpoint(name, masks…)`. A step a platform can't perform is a report note, never silent; a
+  step that changes coverage (a skipped `Resize`) is listed in the report's coverage section.
+- **PF4. One script, both apps, four platforms.** The same compiled flow runs against both apps; a branch on platform
+  or idiom (`f.On(Idiom.Phone, …)`) is the same for both by construction.
+- **PF5. A checkpoint settles before it observes** (mask-aware, R12): the page source, restricted to manifest ids
+  and their observed fields, stops changing for two consecutive reads 250 ms apart, then two screenshots 250 ms apart
+  are pixel-identical **outside the masks**, within a bound (a platform's settle bound, calibrated, default 10 s). A
+  checkpoint that never settles fails as *unsettled* (an assertion, PK4); §5.2's animated-element control proves the
+  check can fail.
+- **PF6. A flow starts from a fresh, reset launch**: a new session per flow, the app reset by PR1's adapter, the
+  harness launching the app (on Windows, PR4), so flows are independent and run in any order.
 - **PF7. Expectations are validated on the original.** An `Expect` that fails on the original fails the run as a
-  *flow defect*, before the port is compared: a flow that doesn't drive the original where it says is not evidence.
+  *flow defect* before the port is compared.
+- **PF8. Determinism fixtures are part of the flow's environment** (R15, §10.2): the clock, seed, data and network
+  fixtures an app's `app.json` declares are applied by the harness before `Launch`, identically for both apps.
 
-### 3.3 Observations and the exact oracles (PO)
+### 3.3 Identity: the manifest and items (PI, revision 1)
 
-- **PO1. An observation** at a checkpoint is: the navigation signature (PO4); and for **every element that has an
-  AutomationId** in the page source, a record `{ id, role, text, enabled, checked?, selected?, value?, visible }`
-  normalized from the driver's attributes by §8's table; and the screenshot (§3.4). Elements without an id are not
-  compared field by field (the pixels cover them). The records come from **one page-source read per checkpoint**,
-  parsed by the harness, not from one lookup per id: a Mac2 lookup costs 0.5–1.4 s (D6), and one read is also one
-  consistent snapshot. Lookups are for actions (PF2).
-- **PO2. Text oracle**: the same set of ids, and for each id the same `text` and `value`, compared as strings after
-  Unicode NFC and nothing else (no trimming, no case folding). A missing or extra id is a text failure.
-- **PO3. State oracle**: the same `enabled`, `checked`, `selected` and `visible` for each id.
-- **PO4. Navigation oracle**: the signature `{ page id(s) on screen, the title text, back affordance present,
-  selected tab, modal depth }`; the page ids come from the patch's page AutomationIds, which surface on all four platforms (D3–D6).
-  Compared exactly after each step that can navigate, not only at checkpoints.
-- **PO5. A difference is allowed only by `parity/apps/<app>/differences.md`**: an entry names the oracle, the id(s),
-  the platform(s), the original's and the port's value, the reason, and the approval (the owner's, recorded with a
-  date). The report shows matched entries; an entry that matches nothing is a failure (stale).
-- **PO6. Platform normalization is the harness's**, not the flow's: e.g. a switch reads `1`/`0` on iOS and Mac
-  Catalyst, `true`/`false` on Android and *Is Element Selected* on Windows; a slider `30%` or `0.3`. The normalizer is one tested table (§8) and is the same for
-  both apps.
-- **PO7. Both renderers' registries.** A port renders with whichever registry it chooses; D2 shows that, on Windows,
-  XAML, Reactor direct and Reactor Controls expose identical records, so the oracle doesn't need to know;
-  the same holds on iOS, Mac Catalyst and Android (D4–D6). The normalizer carries the platforms' own
-  differences, which are the same for both apps: a check box is a switch on iOS and a button on Mac Catalyst, both
-  with `value` `1`/`0`; a slider reads `30%` on iOS and `0.3` on Mac Catalyst, and on Android only a raw progress (so a slider's value is compared
-  by pixels there, not by PO2).
+- **PI1. The manifest is the universe** (R2). `patch-check` emits `parity/apps/<app>/manifest.json`: per page (the
+  page's own AutomationId), the ids the patch adds, with each id's element type and, for template items, its PI4 rule.
+  Only manifest ids are compared. The port must declare every manifest id on the same page (`.AutomationId(…)`), and
+  no other id that collides with the manifest's namespace. Every other id the drivers report (MAUI's and the
+  platform's chrome, template internals, menus, `NavigationViewBackButton`) is listed in the report and never
+  compared field by field; the pixels cover it.
+- **PI2. Normalization of the id.** Android: `<package>:id/` is stripped, and a resource id from another package is
+  never a manifest id. iOS: `name` is the AutomationId when one is set and the label otherwise (D4), so a manifest
+  id is accepted only if **exactly one** element in the snapshot has it as `name`, and no element whose `name` equals
+  a manifest id also has that id as its `label` while lacking an identifier (detected by a supplementary
+  `identifier`-free check, V-4); ambiguity fails as *ambiguous id* (an assertion). Manifest ids are prefixed per app
+  (`calc_`, `w21_`) and match `^[a-z][a-z0-9]*_[a-z0-9_]+$`, so a user-visible label colliding with one is implausible
+  and, if it happens, caught.
+- **PI3. Uniqueness at runtime.** A non-template manifest id must match exactly one element in every snapshot of its
+  page; zero is *missing id* (text oracle, PO2), two or more is *ambiguous id*.
+- **PI4. Item identity in templates.** An element inside a `DataTemplate` (a `CollectionView`, `ListView`,
+  `BindableLayout`, `CarouselView` item) gets its id one of two ways, chosen per template in `app.json`:
+  1. **Bound key** (preferred): the patch sets `AutomationId="{Binding <Key>, StringFormat='w21_fav_{0}'}"` (or the
+     C# equivalent), where `<Key>` is on the app's allowlist of **stable item keys** (`app.json`: `itemKeys`, e.g.
+     `Location.Name`) — a property that identifies the item, not its position, and that the original doesn't
+     mutate during a flow. `patch-check` verifies mechanically that the binding path is allowlisted, the format is a
+     literal with one placeholder and the manifest prefix, and that nothing else in the template changed. The key's
+     values are sanitized by the harness to the id alphabet (PI2) the same way for both apps.
+  2. **Container + ordinal** (when no stable key exists): the patch ids the item's root element with a literal
+     template id (`w21_hour`); the harness identifies realized items as `w21_hour[n]`, `n` the 0-based document
+     order among that container's realized items that are **visible** (F8), after sorting by the container's
+     scroll axis position. Only valid for containers whose item order is the data order.
+- **PI5. Realization and virtualization.** Only realized, visible items are observed; a flow that needs an item out
+  of view must `ScrollTo` it first. The set of visible item ids at a checkpoint must be equal between the apps
+  (ordinal: the same count and the same keys at the same ordinals); a realized-but-invisible item is reported, not
+  compared (virtualization windows may differ by a few items between renderers without a visible difference; the
+  pixels judge the visible ones).
+- **PI6. `ScrollTo(container, item)`** scrolls the container (driver scroll gestures in fixed steps, the same steps
+  for both apps) until the item's identity is visible or the container's end is reached; *not found* is an
+  assertion. The step count is recorded and compared (a different scroll extent is a layout difference).
+- **PI7. Tests.** A headless test replays a recorded chrome-heavy source per platform (Shell with tabs, a navigation
+  bar, a flyout, a list with repeated template ids, menu items) and asserts the manifest filter, Android's prefix
+  strip, iOS's ambiguity rule, both item-identity rules and the uniqueness errors (§5.4). On devices, PI4–PI6 are
+  proven on WeatherTwentyOne's lists in phase 5 (V-3).
 
-### 3.4 Pixels (PX)
+### 3.4 Observations and the exact oracles (PO)
+
+- **PO1. An observation** at a checkpoint is: the navigation signature (PO4); the focused element's id (PO7); for
+  **every manifest id** present, a record `{ id, role, text, value, enabled, checked, selected, visible, range, a11y }`
+  in which each field is either a normalized value or **`not observed`**; and the screenshot (§3.5). The record is
+  built from **one page-source read** plus **scoped supplementary reads**: per-element calls only for manifest ids and
+  only for the fields §2.7 marks **read** for that platform (R1), issued after the source and before the screenshot,
+  each timed. An enriched snapshot (a driver call returning more fields at once) replaces the reads where V-1 shows one.
+- **PO2. Text oracle**: the same set of manifest ids present (a missing or extra one fails), and for each the same
+  `text` and `value` (F3, F4), compared as strings after Unicode NFC only.
+- **PO3. State oracle**: `enabled`, `checked`, `selected`, `visible` (F5–F8), each compared **only where the platform
+  observes it**; `not observed` on a platform is reported in the coverage table, never compared, never a pass. A field
+  observed in one app and not the other on the same platform is a harness error.
+- **PO4. Navigation oracle** (R9): the signature `{ pages: the manifest page ids present; title: the navigation bar's
+  title text; back: a back affordance present; tab: the selected tab's id or title; modal: the modal depth }`,
+  compared exactly after every step that can navigate. Each field's source per driver is set by V-10's
+  characterization (Shell tabs and selection, title, back affordance, modal depth, multi-level back); until then a
+  field is `not observed`. Navigation mutants (§5.3) must each be caught on every platform by at least one observed
+  field.
+- **PO5. Roles** (R11): a normalized role per manifest element (`text`, `button`, `entry`, `switch`, `checkbox`,
+  `slider`, `radio`, `tab`, `list-item`, `image`, `page`, …) from F2 through the normalizer's table, compared exactly.
+  The platform's own mapping is the same for both apps (D2, D4–D6: a check box is a switch on iOS and a button on Mac
+  Catalyst, in both).
+- **PO6. Range values** (R11, m1): F9 compared exactly as the platform reports it (`30%`, `0.3`, the UIA range value)
+  where observed; `not observed` on Android, where a range mutant must be caught by pixels (§5.3).
+- **PO7. Focus** (m8): the focused manifest id (F10) or none, compared where observed.
+- **PO8. Hints** (m9): on Android an `EditText` whose `showing-hint` is true reports its `text` as the placeholder
+  (F14), not as the entry's text; on the other platforms placeholder and value are separate fields.
+- **PO9. Accessibility, the fifth oracle** (R17): label (F11), hint (F12), heading (F13) and the platform's traits
+  (iOS `traits`, Android `checkable`/`clickable`/`heading`/`live-region`, UIA `HelpText`/`ItemStatus`), compared
+  exactly where observed. Spoken output (real VoiceOver and TalkBack) isn't machine-verified: every report carries
+  *spoken output: unverified* per app and platform until phase 6's manual check for that app is recorded.
+- **PO10. Approved differences** (R12): `parity/apps/<app>/differences.md` entries name the oracle, the id(s), the
+  platform(s), both values, the reason and the owner's approval (name, date, the review that accepted it). An entry
+  is scoped: it covers exactly its ids, platforms and oracle; one that matches nothing in a run is *stale* and fails.
+- **PO11. Coverage of unidentified controls** (R11): `patch-check` lists every interactive element (a type in the
+  harness's interactive list: buttons, entries, switches, check boxes, sliders, steppers, pickers, radio buttons,
+  tabs, gesture-bearing views) on a page that the patch leaves without an id; the list must be empty or each entry
+  carry an exemption reason that the patch review accepts. Static elements without ids are covered by pixels.
+- **PO12. Normalization is the harness's**, one tested table (§8, §5.4), the same for both apps.
+
+### 3.5 Pixels (PX)
 
 - **PX1. Capture the app, not the desktop.** iOS and Android: the device screenshot, status bar normalized (PX2).
-  Mac Catalyst: the app window's element screenshot (S6: 0 px across idles and relaunches; the full screen carries the
-  menu-bar clock and the window's activation tint, S6b). The window can't be resized on the hosted runner (`macos:
-  adjustWindow` needs an Accessibility grant for WebDriverAgentMac, which the image doesn't give, ⟨CI-3⟩); its default
-  size (1024x679 on the 1024x768 display) is recorded and must be equal for both apps. Windows: the harness launches
-  the app itself and attaches WinCore to its window by handle (`appTopLevelWindow`, A2), then captures the top page's
-  content element (S2), never the window's rectangle (S7). The window's title bar and frame are chrome: the title's
-  text is compared by PO4, its pixels aren't.
-- **PX2. Normalize the status bar at the source.** iOS: `xcrun simctl status_bar <udid> override --time 9:41
-  --dataNetwork wifi --wifiBars 3 --cellularBars 4 --batteryState charged --batteryLevel 100` (cleared after). Android:
-  System UI demo mode (clock 1200, battery 100, wifi 4, notifications hidden; exited after). A residual status-bar
-  difference is masked structurally (PX4). With them, iOS and Android relaunches are pixel-identical (S4, S5b);
-  without, the clock alone differs (S3, S5).
-- **PX3. A deterministic input mode.** S8's focus rectangle followed `windows: launchApp`; the harness never uses it
-  (each flow launches the app anew and attaches, PX1, PF6), and before every checkpoint on Windows it moves the
-  pointer to a fixed point of the window's title bar (no click) *(that this is enough is measured in 5-1, with the
-  focus rectangle's 1,668 px as the oracle's positive control)*. On every platform the
-  keyboard is dismissed before a checkpoint unless the flow declares it part of the screen.
-- **PX4. Structural masks**, the same for both apps, declared by the harness per platform: the caret (the focused
-  text input's rectangle, from its id, when one is focused: S1's 19 px), the home indicator, and any status-bar
-  residue the override leaves (none on iOS, S4; on Android a status-bar icon that API 37's demo mode doesn't freeze,
-  S10b, so Android masks its status bar band, from the driver's reported system-bar insets), and Android's
-  text-selection handle beside a focused input (S5b).
-- **PX5. Declared masks** (dynamic data) are by AutomationId on the checkpoint (`Checkpoint("home",
-  Mask("hour_0", "hour_1"))`), never by coordinates, so they follow layout. Each needs a reason in the flow; a
-  masked element's text is still compared by PO2 unless the mask says `textToo`, which then needs a
-  `differences.md`-style reason. The report draws every mask.
-- **PX6. The diff.** Both images must have the same size (else fail). A pixel differs when any channel differs by
-  more than `tol` (per platform, calibrated; antialiasing noise); the checkpoint passes when, outside the masks, (a)
-  the differing pixels are at most `maxPct` of the unmasked area **and** (b) the largest 8-connected cluster of
-  differing pixels is at most `maxBlob` pixels. (b) catches a small real change (a 1-px border, a glyph) that (a)
-  alone would average away.
-- **PX7. Thresholds are per platform, from calibration** (§4), stored in `parity/thresholds.json` with the
-  calibration's run id; a flow may tighten them, never loosen them without a `differences.md` entry.
+  Mac Catalyst: the app window's element screenshot at the window's default size (S6), recorded and required equal
+  for both apps (Q-11). **Windows** (R7): the harness launches the app (PR4) and maximizes it (`Window.Maximize()`,
+  S7), and captures the window's **client area** — the title bar and frame excluded, MAUI's navigation, tab and flyout
+  chrome included — from the window screenshot cropped to the client rectangle; the client size is recorded and must
+  be equal for both apps, and the content's origin (the top page element's rectangle) must sit at the client origin
+  plus the chrome's height, equal for both apps (V-9). The title's text is compared by PO4.
+- **PX2. Status bars normalized at the source.** iOS: `xcrun simctl status_bar <udid> override --time 9:41
+  --dataNetwork wifi --wifiBars 3 --cellularBars 4 --batteryState charged --batteryLevel 100`, cleared after. Android:
+  System UI demo mode (clock 1200, battery 100, wifi 4, notifications hidden), exited after. §5.2's missing-override
+  control proves the clock would otherwise differ (S3, S5).
+- **PX3. A deterministic input mode on Windows.** The harness never relaunches through `windows: launchApp` (S8);
+  before each checkpoint it moves the pointer to a fixed point of the title bar (no click). V-9 proves no focus
+  rectangle appears in 10 fresh launches, with S8's 1,668 px rectangle as the positive control.
+- **PX4. Focus, the caret and structural masks** (R5).
+  1. **End focus first.** Before a checkpoint, a focused text input is unfocused by the flow's declared
+     `EndFocus(neutralId)` step (a tap on a non-interactive manifest element, the same for both apps); the keyboard is
+     dismissed the same way (D7). Most checkpoints then need no caret mask.
+  2. **Windows: no blink.** The harness sets the caret blink time to infinite at the source (`SetCaretBlinkTime` with
+     `INFINITE` for the session, restored after), so a focused input's caret is steady (V-8).
+  3. **A checkpoint that must keep focus** (the flow says so) masks only the **measured caret strip**: during
+     calibration, the pixels that vary across the original's own captures of that checkpoint, inside the focused
+     input's rectangle, bounded to a strip at most the platform's caret width plus 2 px wide (S1: 1 px, S4: 6 px at
+     3×, S6: 2 px, S5b: 5 px) and the input's text height; on Android the selection handle's measured rectangle beneath
+     it (S5b) is added. A varying region larger than that bound fails calibration (V-7). The rest of the input — its
+     border, background and text — stays compared; NC-input-style (§5.3) proves it.
+  4. **Android's status bar**: the mask is the measured icon-cluster rectangle that demo mode doesn't freeze on the
+     platform's image (S10b: x 899–918, y 48–79 on API 37; none on API 35 in CI, S5b), never the whole bar.
+  5. **Navigation bar and home indicator**: masked only where calibration shows variance, and only the indicator's
+     glyph; the bar's background is app-controlled colour (the status bar and system bars take the app's theme) and
+     stays compared.
+- **PX5. Declared masks** (dynamic data, R12) are by AutomationId on the checkpoint (`Checkpoint("home",
+  Mask("w21_hour_label"))`), never by coordinates. Each needs an **exception record** in `differences.md` (PO10)
+  naming the id, the platforms, the reason (which fixture can't cover it, §10.2) and the owner's approval. The masked
+  element's rectangle is compared between the apps (the same position and size within 1 px): a mask hides content, not
+  layout. A target that is missing or ambiguous (PI3) fails the checkpoint. A masked element's text is still compared
+  by PO2 unless its record says `textToo`, which needs its own approval. Settling ignores masked regions (PF5). The
+  report draws every mask with its record.
+- **PX6. The diff** (R8, m4). Both images must have the same size, else the checkpoint fails. Images are compared in
+  **RGBA**; a pixel with alpha below 255 in either image is first composited over a fixed opaque background
+  (`#FF00FF`) in both, so transparency differences show. A pixel differs when any channel differs by more than `tol`
+  (calibrated, capped at 16). The checkpoint passes when, outside the masks, all three hold: (a) the differing pixels
+  are at most `maxPct` of the unmasked area; (b) the largest **8-connected** cluster of differing pixels is at most
+  `maxBlob`; (c) the mean absolute channel delta over the unmasked area is at most `maxMean` (catches a low-contrast
+  global shift that stays under `tol`).
+- **PX7. Thresholds per capture profile** (R8). `parity/thresholds.json` holds `{tol, maxPct, maxBlob, maxMean}` per
+  **capture profile**: the fingerprint of device model, OS runtime, capture size, scale and DPI, runner image and
+  version, theme, locale, font scale, build configuration, SDK, workload set, MAUI version, driver versions and the
+  structural mask set's hash. A run whose profile has no calibration, or differs from its calibration's, fails as
+  *stale calibration* before comparing. A flow may tighten thresholds, never loosen them.
 - **PX8. Same pixels from the same build.** The original against itself, at every checkpoint, must be under the
-  thresholds with margin (§4's rule), else the checkpoint is unstable and the run fails as *unstable original*
-  (a harness or app determinism defect to fix, not to threshold away).
-- **PX9. Masked area is bounded.** A checkpoint whose masks cover more than 25 % of the image fails as
-  *over-masked*: such a screen is compared by its text and state, and its pixels by a dedicated flow that freezes the
-  dynamic data (where the app allows it without a patch) or by an approved difference.
+  thresholds with §4's margin, else the run fails as *unstable original*.
+- **PX9. Masked area is bounded.** A checkpoint whose masks (structural and declared) cover more than 5 % of the
+  image fails as *over-masked*; a screen that needs more is not ready for comparison (R15: a fixture is missing).
+- **PX10. Element-level captures are not substitutes.** The comparison is on the PX1 capture; an element screenshot is
+  used only for the report's zoomed views.
+- **PX11. The background on Windows.** Before the session the harness minimizes the runner's console window (S7);
+  maximization (PX1) keeps the desktop out of the client area in any case.
 
-### 3.5 Originals, patches and builds (PA)
+### 3.6 Originals, patches and builds (PA)
 
-- **PA1. Submodules, one per source repository**, at `parity/originals/<repo>` (`maui-samples`, later `eShop` and
-  BaristaNotes' repository), each at a pinned SHA, `shallow = true` in `.gitmodules`. An app names its project inside
-  one (`parity/apps/calculator/app.json`: `"original": "originals/maui-samples/11.0/Apps/Calculator/src/Calculator/Calculator.csproj"`).
-  The repo's own builds and CI never initialize them; only the parity workflow does (`git submodule update --init
-  --depth 1 parity/originals/<repo>`).
-- **PA2. The patch** is `parity/apps/<app>/original.patch`, applied with `git apply --check` then `git apply` to a
-  **copy** of the app's directory under `artifacts/parity/<app>/original-src` (the submodule's checkout is never
-  modified). It may only add `AutomationId` attributes to existing XAML elements, set `AutomationId` on views created
-  in C# (one assignment per view, no other statement), and add `AutomationId` to pages, Shell items and toolbar items.
-- **PA3. The patch proves itself.** `patch-check` strips every `AutomationId="…"` attribute and every
-  `.AutomationId = "…";` assignment the patch added from the patched files and requires them byte-identical to the
-  originals; it also requires every id to be unique per page and to match `^[a-z][a-z0-9_]*$`. It runs in the
-  harness's unit tests (a fixture patch with a smuggled `Margin` change fails it) and in CI before any build.
-- **PA4. The same build for both.** The original builds with the fork's SDK and workload and
-  `-p:MauiVersion=<the fork's MauiVersion>` (11.0.0 today, A1), the same configuration (Release in CI, Q-2), the same
-  RIDs, `-p:EmbedAssembliesIntoApk=true` on Android, `-p:WindowsAppSDKSelfContained=true` and unpackaged on Windows
-  (A2), signing as the harness sets it. Build properties only: a source patch for a build concern violates PA2.
-  The report records both apps' build properties, and any difference between them fails the run.
-- **PA5. The patch is reviewed** like code: it is in the app's PR, `patch-check` green, with a screenshot pair
-  (unpatched vs patched launch screen, PA6) in the PR.
+- **PA1. Submodules, one per source repository**, at `parity/originals/<repo>` (`maui-samples`; later `eShop`,
+  BaristaNotes' repository), each at a pinned SHA, `shallow = true`. `app.json` names the project inside one. The
+  repo's own builds never initialize them; only the parity workflow does.
+- **PA2. The patch** (`parity/apps/<app>/original.patch`) is applied with `git apply --check`, then `git apply`, to a
+  copy (PA5). It may only: insert an `AutomationId="<literal>"` attribute into an existing XAML start tag, or a
+  `{Binding …}` id under PI4's rule; add `AutomationId = "<literal>"` to an existing C# object initializer, or one
+  statement `<existing view variable>.AutomationId = "<literal>";` on its own line directly after the view's
+  creation. Ids are string literals (or PI4 bindings), never expressions. No other token changes; no whitespace-only,
+  reflowed or reordered lines (m3).
+- **PA3. The patch proves itself.** `patch-check` parses every patched XAML file and compares its element tree with
+  the original's: identical except the added `AutomationId` attributes; for C#, the patched files' Roslyn syntax trees
+  equal the originals' after removing exactly the added initializer members and statements, with trivia compared too
+  (whitespace changes fail). It emits the manifest (PI1) and the coverage list (PO11), checks the id rules (PI2,
+  PI4), and runs in the harness's tests with fixture patches that smuggle a `Margin`, reflow a line, use a computed id
+  or bind a non-allowlisted key — each must fail.
+- **PA4. One identity for both apps** (R10). The port uses the original's `ApplicationId`, `ApplicationTitle`,
+  display version and icon and splash assets (copied from the pinned original by the port's project, not redrawn),
+  so the OS chrome, window title and launcher show the same; the harness installs one app at a time (uninstall, then
+  install) and records both apps' installed identity.
+- **PA5. The same build, in the original's own closure** (R10, Q-2, Q-3). The original builds from a copy of its
+  **repository subtree from the submodule's root down to the project** (every ancestor `Directory.Build.props` and
+  `.targets`, `global.json` replaced by PH6's, the repository's `nuget.config` and the project's references), with the
+  patch applied, with PH6's SDK and workload, `-p:MauiVersion=<the fork's>` (11.0.0 today, A1), **Release** (the
+  only gate evidence; Debug only as PR feedback), the same RIDs, `-p:EmbedAssembliesIntoApk=true` on Android,
+  `-p:WindowsAppSDKSelfContained=true` and unpackaged on Windows (A2). Build properties only; a source patch for a
+  build concern violates PA2. Both apps' resolved dependency graphs (`project.assets.json`) are recorded; the shared
+  MAUI and Windows App SDK packages must resolve to the same versions, else the run fails before comparing.
 - **PA6. The patch's pixel check.** The unpatched and patched originals' launch screens are compared under PX (they
-  can't run a flow without ids, so this covers the first screen only); a difference fails. AutomationId isn't
-  visual, so this is a control on the build, not the patch. Nor is it spoken: Android maps it to the resource id,
-  not the content description (D5), and Apple to the accessibility identifier, which VoiceOver doesn't read.
-- **PA7. Upgrading an original** moves its submodule SHA in its own PR: re-apply the patch (a conflict is resolved and
-  re-reviewed), recalibrate, rerun the controls.
+  can't run a flow without ids); a difference fails. §5.2's margin-patch control proves it can fail. AutomationId isn't
+  spoken (D5; Apple's identifier isn't read by VoiceOver).
+- **PA7. The patch is reviewed** like code: in the app's PR, `patch-check` green, PA6's pair in the PR.
+- **PA8. Upgrading an original** moves its submodule SHA in its own PR: the patch re-applied (a conflict re-reviewed),
+  recalibration, the controls rerun.
+- **PA9. App acceptance.** An app is accepted for comparison only with its determinism fixtures (§10.2) and its
+  manifest's coverage (PO11) reviewed.
 
-## 4. Threshold calibration
+### 3.7 Resets and device handling (PR, revision 1)
 
-1. **Noise.** For each platform, run every flow of the control app **original against original** `N = 10` times on
-   the CI host (fresh sessions, fresh launches), collecting for every checkpoint the per-pixel maximum channel delta
-   and the differing-pixel count and largest cluster at each tolerance 0–32.
-2. **Pick `tol`**: the smallest tolerance at which at least 99 % of checkpoints show 0 differing pixels outside the
-   masks; if none up to 32, the platform is unstable (PX8) and calibration fails.
-3. **Pick `maxPct` and `maxBlob`**: 2 × the maximum observed over all runs and checkpoints at that `tol`, with floors
-   of 0.01 % and 4 px, so zero noise doesn't mean zero tolerance for a single antialiased edge.
-4. **Check against the mutants.** The pixel mutant (§5.3) must exceed **both** thresholds by at least 4 × on every
-   platform; if the noise ceiling and the mutant's signal are closer, the oracle can't tell them apart and
-   calibration fails (the fix is better normalization, not a different threshold).
-5. **Record** `parity/thresholds.json` (`{platform: {tol, maxPct, maxBlob, runId, date, drivers}}`) and the noise
-   table in the calibration report. Recalibrate when a driver, runner image, simulator runtime or MAUI version
-   changes, and monthly on a schedule (the run fails if the thresholds it would set differ from the recorded ones
-   by more than 2 ×: drift is investigated, not absorbed).
+- **PR1. App-scoped reset adapters** (R13), one per platform, run before every `Launch`: iOS: terminate, then
+  `xcrun simctl uninstall <udid> <bundle>` and reinstall (the app's container goes with it; the simulator and its WDA
+  are untouched); Android: `am force-stop` and `pm clear <package>`; Mac Catalyst: terminate, then remove the app's
+  container (`~/Library/Containers/<bundle>`), its preferences (`defaults delete <bundle>`) and saved state;
+  Windows unpackaged: terminate, then remove the app's data directories (`%LOCALAPPDATA%\<publisher>\<app>` and the
+  Windows App SDK's unpackaged settings for the app), resolved per app in `app.json`. Never a simulator, emulator or
+  user-wide erase on shared devices.
+- **PR2. Proof by contamination** (V-11): per platform, a flow writes a preference and a file through the app, the
+  adapter resets, and a relaunch shows the defaults; on this Mac the simulators' WDA (8113, 8112) still answers
+  `ready` afterwards. An adapter without that proof is not used.
+- **PR3. Device fingerprint.** Every run records the device's model, OS build, screen size and density, locale, font
+  scale, theme and animation scales; a fingerprint that differs from the calibration's fails (PX7).
+- **PR4. Windows launch** (m11): the harness starts the exe, polls the process's main window handle every 250 ms for
+  up to 60 s (an untitled window has one, A2), then attaches WinCore with `appTopLevelWindow`; no handle in 60 s is
+  *app did not show a window* (an assertion, unless PK1's allowlist names the cause).
+- **PR5. Emulator lifecycle** (m11): the emulator runs with `-no-snapshot-save`; the harness kills it itself at the
+  end (`adb emu kill`, then the process), within a bounded step (S10).
+- **PR6. Android's fallback ingestion contract** (R4, m10). A local Android run (this Mac's `emulator-5560`) is
+  accepted as Android's gate evidence only if its report bundle carries, and the `report` job verifies: the head SHA
+  of the PR, the harness version and its own build hash, the device fingerprint (PR3), a calibration profile keyed to
+  that emulator (never CI's), **both** control families run in the same session (PC and NC, §5), every app × flow ×
+  checkpoint present, and the lock's journal line. A bundle missing any field is rejected. Mac Catalyst has no
+  fallback.
+
+### 3.8 Infrastructure, retries and the ledger (PK)
+
+- **PK1. An allowlist of diagnosed infrastructure signatures** (R6). Each entry: a name, the matching rule (error
+  text or state), the **owning process or window** (the Appium server, WDA, WDA-Mac, the UiAutomator2 server, the
+  emulator, the runner agent, the package feed, a named system process) and the **lifecycle phase** where it may
+  occur (`setup`, `session`, `install`, `launch`, `step`, `observe`, `teardown`). Seeded from the characterization:
+  `appium-not-listening` (setup), `wda-build-timeout` (session), `mac2-server-startup` (session),
+  `workload-feed-5xx` (setup), `launcher-anr` (owner `com.google.android.apps.nexuslauncher`, setup or launch),
+  `runner-agent-tcc-dialog` (owner `hosted-compute-agent`, any phase, S11), `emulator-shutdown-hang` (teardown). An
+  error matching no entry, or matching one outside its phase or owner, is an assertion.
+- **PK2. The app first.** Before classifying any error, the harness checks the app under test: alive and foreground
+  (`mobile: queryAppState`, `macos: queryAppState`, the Windows process). An app that crashed or exited is an
+  assertion (*app crash*), whatever the driver error says.
+- **PK3. App-requested dialogs are behaviour.** A system dialog owned by the app's process or raised on its behalf
+  (a permission prompt, a share sheet, an alert the app shows) is part of the scenario: the flow answers it with
+  `AnswerSystemPrompt` (the same for both apps), and an unexpected one is an assertion. The harness never dismisses
+  it. Only a foreign window owned by an allowlisted owner is dismissed, once, and the dismissal is ledgered.
+- **PK4. Never retry an observed assertion.** A flow that has produced any assertion failure (a comparison, an
+  `Expect`, *unsettled*, *missing id*) is never retried, even if an infrastructure error follows. Retries: at most 2
+  per flow per platform, from a fresh session and a reset launch, never resuming mid-flow; a flow that passes on a
+  retry is *passed after retry* in the report.
+- **PK5. A durable ledger** (R18). Every retry and every dismissal writes an immutable JSON record (run, job,
+  attempt, app, platform, flow, step, phase, signature, owner, outcome, timestamps) into the run's artifact; the
+  `report` job appends the run's records as one commit to the fork's append-only `parity-ledger` branch (no
+  force-push; the job verifies the parent) and renders `flake-ledger.md` from that branch's history.
+- **PK6. Recurrence.** A signature seen 3 times in 30 days of ledger history needs a root-cause entry (fixed, upstream
+  issue, or a runner limitation with the owner's acceptance) before the next gate; the `report` job computes it from
+  the branch and fails a gate run that lacks one.
+- **PK7. No quarantine.** A flaky comparison is an unstable checkpoint (PX8) or a real nondeterminism in the port;
+  both are fixed, never skipped.
+
+## 4. Threshold calibration (revision 1, R8)
+
+1. **Noise, all pairs.** Per capture profile (PX7) and platform, run every flow of both control apps **original
+   against original** `N = 10` times (fresh sessions, reset launches), and diff **every pair** of the N captures of
+   each checkpoint (45 pairs), recording per pair the differing-pixel count, the largest 8-connected cluster and the
+   mean delta at each tolerance 0–16.
+2. **Per-checkpoint first.** Each checkpoint's own maxima are computed; a checkpoint whose maxima exceed the
+   platform's median checkpoint by more than 10× is **unstable** (PX8): it is excluded from the platform's thresholds,
+   reported, and fails the positive control until fixed (a missing fixture or mask, never a larger threshold).
+3. **`tol`**: the smallest tolerance (≤ 16) at which at least 99 % of the remaining pairs show 0 differing pixels
+   outside the masks; none ≤ 16 fails calibration.
+4. **`maxPct`, `maxBlob`, `maxMean`**: 2 × the maximum over the remaining pairs at that `tol`, with floors of
+   0.01 %, 4 px and 0.05.
+5. **The mutant ladder must clear them** on every platform and both control apps where it applies, each with the other
+   oracles ablated (§5.3): L1 one glyph (a label's single character replaced by one of the same advance width, the
+   text oracle ablated); L2 a 1-px border's colour (Δ 32 in one channel); L3 a 1-px shift of one element; L4 a
+   low-contrast global colour shift (the page background Δ 6 in one channel, under `tol` per pixel). Each rung must
+   exceed at least one threshold by 4×, and the ladder must trip **each** branch alone at least once (L1 or L3 the
+   cluster branch with `maxPct` and `maxMean` relaxed to infinity; L4 the mean branch with the others relaxed; a
+   rung or a synthetic fixture the percentage branch alone), so no branch is dead. A rung that doesn't clear fails
+   calibration: the fix is better normalization.
+6. **Record** `thresholds.json` per profile with the run ids and the noise table; recalibrate when any profile field
+   changes, and monthly (a recalibration whose thresholds differ from the recorded ones by more than 2× is
+   investigated, not absorbed).
 
 ## 5. The controls (the gate's tests)
 
 ### 5.1 The control apps
 
-Calculator (A4) is the first control: deterministic, one page, text, buttons, enabled state, pixels. WeatherTwentyOne
-(A5) adds what Calculator can't: navigation between tabs (phone) or flyout items (desktop), a Settings page with radio
-buttons, and dynamic data that needs declared masks. Both are patched (PA2) for the controls; the same patches serve
-the phase-6 ports.
+Calculator (A4) first: deterministic, one page, text, buttons, enabled state, pixels. **ParityFixture** (revision 1)
+is the harness's own plain-MAUI app, grown from the probe (`samples/maui/ParityProbe`): one page per field family —
+switch, check box, radio buttons, slider, stepper, entry with a placeholder, picker, tabs, a two-level stack, a modal
+page, a templated list with keys and one without, a page with a looping animation — with AutomationIds of its own (it
+is its own original, so it has no patch). It carries the field-level mutants and the premises that Calculator and
+WeatherTwentyOne can't exercise; it is never a parity target. WeatherTwentyOne (A5) adds
+navigation (tabs on phone, flyout on desktop), a Settings page with radio buttons, templated lists (item identity,
+PI4–PI6) and dynamic data. Before it is a control, its dynamic data is resolved (Q-1, R15): the clock fixture (V-12)
+for its `DateTime.Now`-derived hours; the live-wind timer (every platform but Android) and `Task.Delay` panel by
+checkpoints that settle (PF5) or, where they never do, an approved mask record (PX5) on the wind widget only; the Map
+tab's `WebView` (network) excluded from every flow with an approved coverage record. PC2's flows are Home, Favorites
+and Settings, with those fixtures; its dynamic data is "defined" when its declared masks total ≤ 5 % (PX9).
 
-### 5.2 Positive controls
+### 5.2 Positive controls (every "no difference" can see a difference)
 
 | Control | Run | Must |
 |---|---|---|
-| PC1 | Calculator original vs itself, every flow, four platforms | 100 % of checkpoints pass on text, state, navigation and pixels; 0 differences used; every checkpoint's pixel noise under PX8's margin |
-| PC2 | WeatherTwentyOne original vs itself (Home, Favorites, Settings; never Map's WebView) | as PC1, with its declared masks; the mask budget PX9 respected |
-| PC3 | The patch: unpatched vs patched launch screen, both apps, four platforms | pixel-identical within the thresholds (PA6); `patch-check` green |
+| PC1 | Calculator original vs itself, every flow, four platforms | 100 % of checkpoints pass on every oracle; 0 differences used; PX8's margin |
+| PC2 | WeatherTwentyOne original vs itself (§5.1) | as PC1, with its approved masks only |
+| PC3 | The patch: unpatched vs patched launch screen, both apps, four platforms | equal within the thresholds; `patch-check` green |
+| PC-nv | **Non-vacuity**, on every PC1/PC2 run | every manifest id of the page present in the original's observation; every compared field observed at least once per platform (else it is listed *not observed*, not counted as compared); no capture uniform (a single colour over more than 95 % of the unmasked area fails) |
+| PC-fw | **Foreign window**, per platform | a foreign window injected over the app (Android: another app's activity; iOS: another app brought to the foreground; Mac Catalyst: a dialog from `osascript`; Windows: a Notepad window) is detected before the next observation, every time (V-5) |
+| PC-sb | **Status bar**, iOS and Android | the same checkpoint captured with PX2's normalization deliberately off across a minute boundary fails pixels (S3, S5) |
+| PC-st | **Settle**, every platform | ParityFixture's looping-animation page reads *unsettled* |
+| PC5 | ParityFixture original vs itself, four platforms | as PC1 |
+| PC-pa6 | **PA6** | a fixture patch adding `Margin="1"` to one element fails PA6 and `patch-check` |
+| PC-fx | **Fixtures** | WeatherTwentyOne without its clock fixture, across an hour boundary, fails text (V-12) |
 | PC4 | The harness's headless tests (§5.4) | green |
 
 ### 5.3 Negative controls (mutants)
 
-Each mutant is a patch on top of the AutomationId patch, built as the "port" and run against the unmutated original.
-Each must fail **its own oracle with the other three disabled** (oracle ablation, `--oracles text` etc.), on every
-platform; the pixel mutant must also pass the other three (it is invisible to them).
+Each mutant is a patch on top of the AutomationId patch, built as the "port" in Release and run against the
+unmutated original. Each must fail **its target oracle with the others ablated** (`--oracles <name>`), on every
+platform where that oracle observes the field (§2.7; where it doesn't, the mutant must be caught by pixels, said in
+the table), and **its full gate run must exit non-zero** (m6).
 
 | Mutant | Change | Must fail |
 |---|---|---|
-| NC-text | Calculator: the `C` button reads `AC` | text (PO2) |
-| NC-state | Calculator: the `%` button starts disabled | state (PO3) |
-| NC-nav | WeatherTwentyOne: the Favorites tab shows the Settings page (the `ShellContent` swapped) | navigation (PO4) |
-| NC-pixels | Calculator: one button's corner radius or a 1-px margin change, nothing else | pixels (PX6), and passes text, state, navigation |
-| NC-missing-id | Calculator: one button's AutomationId removed | text (a missing id, PO2) |
-| NC-mask | WeatherTwentyOne: a masked element's text changes, unmasked text elsewhere unchanged | passes pixels (masked), fails text (PX5: masks don't hide text) |
+| NC-text | Calculator: the `C` button reads `AC` | text |
+| NC-missing-id | Calculator: one button's AutomationId removed | text (*missing id*) |
+| NC-enabled | Calculator: the `%` button starts disabled | state (F5), four platforms |
+| NC-checked | ParityFixture: the switch and the check box start in the other state; WeatherTwentyOne Settings: another theme radio button checked | state (F6, F7), four platforms (Windows through the supplementary reads) |
+| NC-selected | WeatherTwentyOne: another tab selected at launch (phone) / flyout item (desktop) | state (F7) and navigation (tab) |
+| NC-range | ParityFixture: the slider's initial value 0.3 → 0.4, the stepper's 1 → 2 | range (F9) on iOS, Mac Catalyst, Windows; pixels on Android |
+| NC-role | ParityFixture: a `Switch` replaced by a `CheckBox` with the same id and state | role (PO5) |
+| NC-a11y | ParityFixture: one button's `SemanticProperties.Description` and one entry's `SemanticProperties.Hint` changed | accessibility (PO9) where F11 is observed |
+| NC-nav-tab | WeatherTwentyOne: the Favorites tab shows the Settings page | navigation (pages) |
+| NC-nav-back | ParityFixture: the pushed page with `NavigationPage.HasBackButton = false` | navigation (back) |
+| NC-nav-pop | ParityFixture: the second level's back goes to the root (`PopToRootAsync`) | navigation (pages after `Back`) |
+| NC-nav-modal | ParityFixture: the stack's page pushed modally instead | navigation (modal) |
+| NC-pixels L1–L4 | §4's ladder | pixels, each branch |
+| NC-input-style | ParityFixture: the entry's border colour changed (Δ 32), checkpoint with the entry focused and the caret strip masked | pixels (PX4.3 keeps the border compared) |
+| NC-chrome-win | Windows: the navigation bar's background colour changed | pixels (PX1's client area includes chrome) |
+| NC-offset-win | Windows: the whole content offset 2 px down | pixels and PX1's origin check |
+| NC-mask | WeatherTwentyOne: a masked element's text changed | text (PX5: masks don't hide text) |
+| NC-mask-geometry | a masked element 4 px wider | PX5's geometry check |
 
 ### 5.4 Headless tests (`tests/Reactor.Parity.Tests`), with the mutant each must catch
 
 | Test | Oracle | Mutants |
 |---|---|---|
-| Diff engine | identical images → 0; one pixel over `tol` → 1, under → 0; a change inside a mask → 0, the same change outside → counted (positive control); a 3x3 cluster → `maxBlob` 9; size mismatch → fail | a comparator that returns equal; mask applied after counting; 4-connectivity |
-| Thresholds | the PX6 verdict at, just under and just over `maxPct` and `maxBlob`; both must hold | `or` for `and`; `<` for `<=` |
-| Calibration | synthetic noise tables → the documented `tol`, `maxPct`, `maxBlob`; noise above the mutant floor → calibration fails | floors dropped; the 4 × separation not checked |
-| Normalizer | each driver's attribute set (recorded from the probe's page sources) → the neutral record; unknown attribute shapes fail loudly | a switch's `0` read as true; a missing `enabled` read as true |
-| Observation compare | missing id, extra id, changed text, changed state, changed nav signature: each the one failing oracle; NFC-equal strings equal | an extra id ignored; trimming |
-| differences.md | an entry covering a difference passes it; a stale entry fails; an entry without approval is rejected | stale entries ignored |
-| patch-check | the real patch passes; a smuggled attribute, a removed line, a duplicate id each fail | a check that only greps added lines |
-| Error taxonomy | each recorded driver error → infrastructure or assertion (§7); an unknown error → assertion | unknown errors retried |
-| Gate verdict | cardinality (every app × platform × flow × checkpoint once), no unlisted skip, exit codes agree | a missing platform passes |
+| Diff engine | identical → 0; one pixel over `tol` → 1, under → 0; inside a mask → 0, the same outside → counted; a diagonal pair of pixels whose 4- and 8-connected cluster sizes differ (2 vs 1+1) → `maxBlob` 2 (positive control of the connectivity, R3); RGBA: an alpha-only change counted; size mismatch fails | equal-returning comparator; mask after counting; 4-connectivity; alpha ignored |
+| Thresholds | each of (a), (b), (c) alone at, under and over its limit with the other two relaxed | `or` for `and`; a dropped branch; `<` for `<=` |
+| Calibration | synthetic noise tables → documented thresholds; an outlier checkpoint excluded and reported; a ladder rung that doesn't clear fails | floors dropped; outliers absorbed; the 4× separation unchecked |
+| Profile | a run whose profile differs in any field from its calibration's is rejected | a partial fingerprint |
+| Manifest and identity (PI7) | recorded chrome-heavy sources per platform → only manifest ids compared; Android prefix stripped; iOS ambiguity detected; bound-key and ordinal items; duplicate and missing ids | a filter that admits chrome ids; prefix kept; ordinal by document order without visibility |
+| Normalizer and observability | each platform's recorded record → the neutral record; a field marked *read* absent from the source is fetched, one marked `—` is `not observed`; `not observed == not observed` is never a pass | null-equals-null; a switch's `0` read as true |
+| Observation compare | each of missing id, extra id, text, state field, role, range, focus, a11y, nav field changed alone → exactly its oracle fails | an extra id ignored; trimming |
+| differences.md | a scoped entry covers exactly its scope; a stale one fails; one without approval is rejected | scope ignored |
+| patch-check | the real patches pass; PA3's smuggling fixtures fail; the manifest and coverage lists emitted | a check that greps added lines |
+| Error taxonomy | each allowlisted signature in and out of its phase and owner; an app crash under a driver error → assertion; an app dialog → assertion; an unknown error → assertion; no retry after an assertion | unknown errors retried; owner ignored |
+| Ledger | records appended immutably; the recurrence rule over a synthetic history | overwritten records |
+| Gate verdict | cardinality (every app × platform × flow × checkpoint once), PC and NC evidence present, current and of this profile; a missing platform; a stale control; an ingested Android bundle missing a PR6 field | a missing platform passes |
 
-## 6. CI
+## 6. CI (revision 1: R4, R14, R16)
 
-`.github/workflows/parity.yml`, triggered by pull requests touching `parity/**`, `tools/Reactor.Parity/**`,
-`tests/Reactor.Parity.Tests/**` or the workflow, by a nightly schedule against the fork's `main` (once ports exist,
-also by `src/Reactor.Maui/**`), and by dispatch (`app`, `platforms`, `mode: run|calibrate|controls`).
+`.github/workflows/parity.yml`. **Triggers**: pull requests touching `parity/**`, `tools/Reactor.Parity/**`,
+`tests/Reactor.Parity.Tests/**`, the workflow, `src/Reactor.Core/**`, `src/Reactor.Maui/**`,
+`src/Reactor.Maui.Packaging.props`, `Directory.Build.props`, `Directory.Build.targets`, `Directory.Packages.props`,
+`global.json`, `nuget.config` and `parity/toolchain.json` (the renderer's dependency and build closure); a **nightly
+schedule** that runs both control families (`controls` mode) on the fork's `main` and on every open parity PR's head;
+dispatch (`app`, `platforms`, `mode: run|calibrate|controls`).
 
 | Job | Runner | Does |
 |---|---|---|
 | `headless` | `ubuntu-latest` | `tests/Reactor.Parity.Tests`; `patch-check` for every app |
-| `build-apple` | `xcode-27` | submodules; the maui workload; Xcode 27.2 selected as `maui.yml` does; both apps (and the mutants in `controls` mode) for the iOS simulator, Mac Catalyst and Android (APK); artifacts |
-| `ios` | `xcode-27` | the hermetic Appium (PH2), WDA (K5), an iPhone 18 Pro on iOS 27.2 booted, the status bar overridden (PX2); `run`; the report fragment |
-| `maccatalyst` | `xcode-27` | WDA-Mac prebuilt, `automationmodetool enable-automationmode-without-authentication`, the runner agent's network dialog cleared before the session (S11), the window's default size recorded (PX1); `run` |
-| `android` | `ubuntu-latest` | KVM, `reactivecircus/android-emulator-runner` (API 35 `google_apis` x86_64, `pixel_7`, 4 cores, 4 GB, animations off), `hide_error_dialogs`, a settle loop that clears the launcher's ANR, demo mode; `run`; the emulator killed by the harness and the step bounded (S10) |
-| `windows` | `windows-latest` | the maui workload; both apps self-contained, unpackaged, x64; the runner's console minimized; each flow launches the app and attaches WinCore by handle (A2); `run` |
-| `report` | `ubuntu-latest` | merges the fragments, renders the HTML, writes the job summary, applies the gate verdict (§9) |
+| `build-apple` | `xcode-27` | submodules; PH6's SDK and workload set; Xcode 27.2; both apps and, in `controls` mode, the mutants, **Release**, for the iOS simulator, Mac Catalyst and Android (APK); dependency graphs; artifacts |
+| `ios` | `xcode-27` | the hermetic Appium (PH2); a cached or downloaded WDA (V-13); an iPhone 18 Pro on iOS 27.2; PX2; `run` |
+| `maccatalyst` | `xcode-27` | WDA-Mac from cache (V-13); `automationmodetool enable-automationmode-without-authentication`; the runner agent's dialog handled before the session (V-6, a gate item); `run`. **Mandatory, hosted; no local substitute** |
+| `android` | `ubuntu-latest` | KVM; the emulator (API 35 `google_apis` x86_64, `pixel_7`, 4 cores, 4 GB, `-no-snapshot-save`, animations off); `hide_error_dialogs`; the ANR settle loop; demo mode; `run`; the emulator killed by the harness (PR5) |
+| `windows` | `windows-latest` | PH6's toolchain; both apps Release, self-contained, unpackaged, x64; the console minimized; the caret blink off (PX4); launch-and-attach (PR4); `run` |
+| `report` | `ubuntu-latest` | merges the fragments (and a PR6 bundle if Android fell back); verifies profiles, cardinality and control currency; renders the HTML; appends the ledger (PK5); applies the gate verdict (§9) |
 
-**Fallback for Android** (and for Mac Catalyst if S11 can't be handled on the runner): `parity/run.sh android` on this Mac's `emulator-5560` under the lock, the same harness and
-thresholds calibrated on that emulator, the report attached to the PR by hand and named as local evidence.
-**Cost** (the probe, Debug): the Apple job 61 min for three iOS and two Mac Catalyst sessions (Mac2's slow lookups dominate: 19 min for the probe's 120 lookups and four phases), Windows 17 min including five sample builds ⟨CI-5⟩; a parity run's cost scales with lookups, so the harness reads the page source once per checkpoint (one call) instead of one lookup per id (PO1). **Caching**: the npm cache for Appium and the drivers; NuGet as the
-repo's workflows do; no cached app builds (the build is part of what's compared).
+**Control currency** (R14): a gate run is rejected if the PC and NC evidence for its apps is missing, was produced by
+another harness version or capture profile, or is older than the PR's head.
+
+**Budgets** (R16): each platform job ≤ 60 minutes for both control families in `run` mode, measured in 5-1 (V-13); a
+job that exceeds it is split by flow (matrix), never by dropping checkpoints. The levers, by K7's measurements: one
+page source per checkpoint (PO1); supplementary reads only where §2.7 requires them; WDA and WDA-Mac reused (cache
+keyed by driver version and Xcode build, or `download-wda-sim`); app-scoped sources on Mac2 where its source
+capabilities allow (V-13); one job per platform, in parallel.
+
+**Android's fallback** is PR6's contract only. **Mac Catalyst has none** (R4): if V-6 can't make the runner agent's
+dialog reliable in 5-1, the gate stops and the owner chooses among the measured options.
 
 ## 7. Flakes
 
-- **PK1. Two error classes.** *Infrastructure*: the server not listening, a session that can't be created, WDA,
-  WDA-Mac or the UiAutomator2 server failing to start or dropping, an emulator or simulator offline, an install that
-  fails, a driver 5xx whose message is on the harness's list of known infrastructure signatures, a workload or
-  package restore failing with a feed 5xx (seen: CI-7 to CI-9, every job), and **a foreign system window over the app**
-  (S11, S12), which the harness checks before every step and checkpoint (Android: `dumpsys window` `mCurrentFocus`
-  is the app; Mac Catalyst and iOS: the app is frontmost and no system alert is in the source; Windows: the attached
-  window is the foreground window) and, where it can, dismisses once before classifying. *Assertion*:
-  everything else, including an element not found, an `Expect` failing, an unsettled checkpoint, an app crash and
-  any comparison failure. An error not on the infrastructure list is an assertion.
-- **PK2. Retries only for infrastructure**, at most 2 per flow per platform, each from a fresh session and a fresh
-  launch, never resuming mid-flow. An assertion failure is never retried, and a flow that needs a retry to pass is
-  marked *passed after retry* in the report.
-- **PK3. The ledger.** Every retry appends a row to `parity/flake-ledger.md` (date, run, app, platform, flow,
-  step, class, signature, outcome). A signature seen 3 times in 30 days gets a root-cause entry (fixed, upstream
-  issue, or a documented runner limitation with the owner's acceptance) before the next gate.
-- **PK4. No quarantine of assertions.** A flaky comparison is an unstable checkpoint (PX8) or a real nondeterminism
-  in the port; both are fixed, never skipped. A platform that can't run (S10's fallback) is a documented gap, not a
-  skip.
+PK1–PK7 (§3.8) are the flake policy. In short: retries only for allowlisted infrastructure signatures with their
+owner and phase, never for an assertion or after one; the app's own crash and dialogs are behaviour; every retry and
+dismissal is an immutable, durable ledger record; recurrence forces a root cause before the next gate.
 
 ## 8. Per-driver table (the harness's adapters)
 
 | | iOS (XCUITest) | Android (UiAutomator2) | Mac Catalyst (Mac2) | Windows (WinCore) |
 |---|---|---|---|---|
-| Find by AutomationId | `accessibility id` (D4) | `id` (the resource id; **not** `accessibility id`, D5) | `accessibility id` (0.5–1.4 s each, D6) | `accessibility id` (D1) |
-| Text | `label`; entries `value` | `text` | `label`; entries `value` | `Name`; entries `Value.Value` |
-| Enabled | `enabled` | `enabled` | `enabled` | `IsEnabled` |
-| Checked / toggled | `value` `1`/`0` (switch and check box) | `checked` | `value` `1`/`0` | W3C *Is Element Selected* |
-| Page id | the page's AutomationId | the page's resource id | the page's AutomationId | the page's AutomationId (`Custom`) |
-| Back | W3C *back* | the Back key | the navigation bar's back button (no W3C *back*) | `NavigationViewBackButton` |
-| Screenshot | device, status bar overridden | device, demo mode | window element, default size | page element |
-| Relaunch | `terminateApp`/`activateApp` | `terminateApp`/`activateApp` | `macos: terminateApp`/`activateApp` | a new session (S8) |
-| Theme | `mobile: setAppearance` *(5-1)* | `cmd uimode night` *(5-1)* | system appearance *(5-1)* | the app setting or system theme *(5-1)* |
+| Find by AutomationId | `accessibility id` (D4; PI2's ambiguity rule) | `id`, package prefix stripped (D5) | `accessibility id` (0.5–1.4 s, D6) | `accessibility id` (D1) |
+| Observation | source + F7 read where `traits` lacks it | source | source; F8 derived | source + F6, F7 reads; F9 read (V-2) |
+| Range value | `value` (`30%`) | not observed (pixels) | `value` (`0.3`) | `windows: getValue` / `LegacyValue` (V-2, m1) |
+| Back | W3C *back* | the Back key | the navigation bar's back button | `NavigationViewBackButton` |
+| Screenshot | device, status bar overridden | device, demo mode, icon-cluster mask | window element, default size | maximized client area (PX1) |
+| Reset | uninstall + install (PR1) | `pm clear` | container + defaults | app data directories |
+| Launch | `activateApp` | `activateApp` | `macos: activateApp` | exe + handle poll + attach (PR4) |
+| Theme | `mobile: setAppearance` (V-15) | `cmd uimode night` (V-15) | system appearance (V-15) | system or app setting (V-15) |
 
 ## 9. The gate
 
-Phase 5 passes when, **in CI** (P-8; Android by the fallback if S10 says so):
+Phase 5 passes when, **in CI** (Android by PR6's contract if V-14 fails; Mac Catalyst hosted only):
 
-1. `headless` green; `patch-check` green for Calculator and WeatherTwentyOne.
-2. Calibration has run on all four platforms (N = 10) and written `parity/thresholds.json`; the separation rule (§4.4)
-   holds on every platform.
-3. PC1–PC3 pass on all four platforms, in **gate mode**: every app × platform × flow × checkpoint present exactly
-   once, no skip outside the inventory, the report's verdict and the job's exit code agree.
-4. NC-text, NC-state, NC-nav, NC-pixels, NC-missing-id and NC-mask each fail as §5.3 requires, on all four
-   platforms, with the oracle ablation.
-5. The report for (3) and (4) is attached to the PR, readable (§11).
-6. The *(to measure in 5-1)* premises are confirmed or the design revised: D7's slider value on Windows, S11's
-   dialog handling on Mac Catalyst, K5's WDA prebuild (or cache), PX3's input-mode reset, §8's theme rows; and K6
-   (attaching to the simulators' running WDA locally) if the local fallback is used.
+1. `headless` green; `patch-check` green for Calculator and WeatherTwentyOne, their manifests and coverage reviewed;
+   ParityFixture built and its own manifest emitted.
+2. Calibration (§4) has run on all four platforms with N = 10 and written `thresholds.json` per capture profile; the
+   ladder clears on every platform; no checkpoint of PC1/PC2 is unstable.
+3. PC1, PC2, PC3, PC5, PC-nv, PC-fw, PC-sb, PC-st, PC-pa6 and PC-fx pass on all four platforms (PC-sb on iOS and Android),
+   in **gate mode**: every app × platform × flow × checkpoint present exactly once, no skip outside the inventory,
+   the verdict and the exit code agreeing, the controls current (§6).
+4. Every mutant of §5.3 fails as required on every platform it applies to, with the ablation, and its full gate run
+   exits non-zero.
+5. The reports for (3) and (4) are attached to the PR (§11).
+6. Every 5-1 premise below has passed, or the design has been revised and re-reviewed for the one that didn't.
 7. pr-review (both families) and verification rounds as for every phase.
+
+### 9.6 5-1 premises (each with its pass/fail criterion)
+
+Nothing that depends on a premise is built before it passes. "10/10" means ten fresh, reset launches; premises on
+fields run on ParityFixture (§5.1), whose pages exist in a XAML, a Reactor direct and a Reactor Controls variant so the
+three are compared as in §2.3.
+
+| # | Premise | From | Pass | Fail → |
+|---|---|---|---|---|
+| V-1 | Supplementary reads are affordable, or an enriched snapshot exists | R1, K7 | on each platform, a checkpoint with 20 manifest ids and §2.7's **read** fields observes in ≤ 3 s (≤ 15 s on Mac Catalyst), measured on ParityFixture 10/10 | an enriched snapshot per driver (e.g. a source with extra attributes), else the budget is revised and re-reviewed |
+| V-2 | Every **read?** cell of §2.7 reads correctly | R1, R11, R17, m1 | for each cell, ParityFixture's three variants (XAML, direct, Controls) read the expected value, and a mutant changing that field changes the read, on 10/10 | the cell becomes `—` (not observed), its mutant moves to pixels, and the matrix is updated in the spec |
+| V-3 | Item identity works on devices | R2 | on WeatherTwentyOne's lists, the bound-key ids (and, on one list, the ordinal rule) are unique, equal to the expected set for the visible items, and stable across 10/10 on all four platforms; `ScrollTo` reaches an out-of-view item with the same step count in both apps | the binding route is dropped for that platform (ordinal only) or the list is covered by pixels with an approved record |
+| V-4 | iOS's label fallback is detected | R2 | a ParityFixture label whose text equals another element's id is reported *ambiguous id* 10/10, and no false ambiguity on Calculator or WeatherTwentyOne | a stricter id alphabet, re-reviewed |
+| V-5 | Foreign windows are detected | R3 | PC-fw's injection is detected 10/10 per platform, and nothing is flagged on 10 clean runs | the detector per platform is redesigned before any flow relies on it |
+| V-6 | The runner agent's dialog on hosted Mac Catalyst is handled | R4, S11 | 10 consecutive hosted Mac sessions where the dialog either never covers the app at an observation or is cleared before it (ledgered), with PC1 passing on each | **escalate to the owner** with the measured options; the gate waits |
+| V-7 | The caret strip is narrow | R5 | per platform, a focused checkpoint's varying region across the original's own captures fits the PX4.3 bound 10/10, and NC-input-style fails with the strip masked | the checkpoint must end focus (PX4.1); keeping focus there is not supported |
+| V-8 | Windows' caret stops blinking at the source | R5 | with the blink set infinite, 10 captures of a focused entry differ by 0 px, 10/10 | the caret strip (PX4.3) applies on Windows too |
+| V-9 | The Windows maximized client capture is stable | R7, S7, S8 | both apps maximized: client size equal, content origin equal, 10/10 launches 0 px apart on Calculator; no focus rectangle in 10 fresh launches; NC-chrome-win and NC-offset-win fail | the capture rule is revised and re-reviewed |
+| V-10 | The navigation signature is observable | R9 | per platform and field (pages, title, back, tab, modal), observed on Shell tabs and flyout, a pushed stack, a modal and a two-level back, or marked `not observed`; every NC-nav mutant caught on every platform by at least one observed field | a missing field's mutant is caught by pixels with an approved record, else the oracle is redesigned |
+| V-11 | App-scoped resets work | R13 | PR2's contamination test 10/10 per platform; this Mac's WDA `ready` afterwards | the adapter is redesigned; no app depending on state runs on that platform meanwhile |
+| V-12 | A clock fixture exists per platform | R15 | WeatherTwentyOne's time-derived text is identical across launches an hour apart in device time: Android (the emulator's clock set at boot), Windows (`Set-Date` on the runner, restored), Mac Catalyst and iOS (the runner's clock set by `sudo date` with network time off, restored; the runner agent's connection survives the run) | the platform's time-derived elements need an owner-approved coverage record (R15); no silent mask |
+| V-13 | CI fits its budgets | R16, K5 | per platform, both control families in `run` mode ≤ 60 min; the first iOS session ≤ 90 s with a cached or downloaded WDA; the first Mac2 session ≤ 60 s with a cached WDA-Mac | split by flow; if a single flow exceeds it, re-review |
+| V-14 | Hosted Android is stable | Q-5 | 10 calibration runs without an unallowlisted infrastructure failure, boots ≤ 5 min | PR6's fallback, with the owner informed |
+| V-15 | Theme switching works per driver | §8 | light → dark → light through the harness on each platform changes the app's appearance in both apps 10/10, with a theme mutant caught | the theme flows run where it works; the gap is an approved coverage record |
 
 ## 10. How phases 6–8 plug in
 
@@ -484,103 +767,86 @@ tools/Reactor.Parity/                 the harness (PH1)
 tests/Reactor.Parity.Tests/           headless tests (§5.4)
 parity/
   README.md                           how to run, add an app, calibrate
-  thresholds.json                     per-platform thresholds (§4)
-  flake-ledger.md                     PK3
-  run.sh                              local runs under the lock (PH5)
+  toolchain.json, global.json         the pinned SDK and workload set (PH6)
+  thresholds.json                     per capture profile (§4)
+  run.sh                              local investigation under the lock (PH5); Android fallback bundles (PR6)
   originals/<repo>/                   git submodules (PA1)
   apps/<app>/
-    app.json                          projects, bundle ids, build properties, idioms, the mutants
+    app.json                          projects, identity, build properties, itemKeys, fixtures, reset paths, mutants
     original.patch                    AutomationIds only (PA2)
+    manifest.json                     emitted by patch-check (PI1)
     flows/*.cs, Flows.csproj          the flows (PF1)
-    differences.md                    approved differences (PO5)
-    port/                             the Reactor port (phase 6+), a normal project
-    mutants/{text,state,nav,pixels,missing-id,mask}.patch   control apps only
-artifacts/parity/<run>/               (git-ignored) builds, screenshots, report.html, report.json
+    differences.md                    approved differences, masks and coverage records (PO10, PX5)
+    port/                             the Reactor port (phase 6+)
+    mutants/*.patch                   control apps only (§5.3)
+  fixture/                            ParityFixture, the harness's own control app (§5.1)
+artifacts/parity/<run>/               (git-ignored) builds, captures, report.html, report.json, ledger records
+parity-ledger (branch)                append-only ledger history (PK5)
 ```
 
-### 10.2 Adding an app (phases 6–8)
+### 10.2 Adding an app (phases 6–8; R15)
 
-1. Add the submodule (or reuse `maui-samples`) and `app.json`.
-2. Write the patch; `patch-check`; PC3 for it.
-3. Write the flows against the original: every screen, the main interactions, theme changes, rotation or resize,
-   back navigation (the plan's bar). PF7 validates them on the original.
-4. Run the original against itself on four platforms (its PC1); declare masks where needed; the thresholds are the
-   platform's, unless the app's noise exceeds them, which is a PX8 finding.
-5. Write the port in `parity/apps/<app>/port`, with the same AutomationIds.
-6. Run original vs port. Every difference is fixed in the renderer (with a fixture that fails without the fix) or
-   entered in `differences.md` for approval. Never worked around in the app.
-7. The app's parity report is its phase's gate evidence.
+1. The submodule and `app.json` (identity, build properties, reset paths).
+2. **Determinism inventory and fixtures**: list every source of nondeterminism (clock, random, network, stored data,
+   animations and timers, environment such as locale and location); give each a fixture the harness applies
+   identically to both apps (a device clock, a seeded store through the app's own data path, the network blocked or
+   the app's mock mode, Q-8), or a settle rule. A source no fixture covers needs an owner-approved coverage record;
+   masking a core feature of the app is not parity and is not accepted.
+3. The patch; `patch-check`; the manifest and coverage reviewed; PC3.
+4. Flows against the original: every screen, the main interactions, theme, rotation or resize, back navigation.
+5. The original against itself on four platforms (its PC1, PC-nv), in the existing capture profiles.
+6. The port, with the same identity (PA4) and manifest.
+7. Original vs port. Every difference fixed in the renderer (with a fixture that fails without the fix) or recorded
+   in `differences.md` for the owner's approval. Never worked around in the app.
 
 ### 10.3 Hooks for phase 6's other measures
 
-The harness records per flow: launch-to-first-id time (the first checkpoint's id found), each step's latency, and
-the device's memory figure where the driver exposes it (`mobile: getPerformanceData` on Android, *(5-1)* elsewhere).
-Phase 6 designs the startup, memory and scrolling comparison on these; phase 5 only records them.
+The harness records per flow: launch-to-first-id time, each step's latency, and the device's memory figure where the
+driver exposes it. Phase 6 designs the startup, memory and scrolling comparison on these.
 
 ### 10.4 The apps
 
 | Wave | App | Original | Notes |
 |---|---|---|---|
-| 1 | Calculator | maui-samples `11.0/Apps/Calculator` | also the first control |
-| 1 | WordPuzzle | maui-samples `11.0/Apps/WordPuzzle` | a timer and `Random` (A6): masks, or a seed through a launch argument if the app has one (else a difference) |
-| 1 | DeveloperBalance | maui-samples `11.0/Apps/DeveloperBalance` | `davidortinau/BalanceReactor` is a reference for the port's author, never an oracle |
-| 1 | WeatherTwentyOne | maui-samples `11.0/Apps/WeatherTwentyOne` | also the second control; Map's WebView excluded (network) |
-| 2 | PointOfSale | maui-samples `11.0/Apps/PointOfSale` | charts and a barcode scanner (camera: excluded) |
-| 2 | BaristaNotes | ⟨its repository⟩ | Q-7 |
-| Capstone | eShop ClientApp | `dotnet/eShop` `src/ClientApp`, mock services | Q-8 |
+| 1 | Calculator | maui-samples `11.0/Apps/Calculator` | the first control |
+| 1 | WordPuzzle | maui-samples `11.0/Apps/WordPuzzle` | `Random` and a timer (A6): a seed fixture through the app's own path, or an approved coverage record |
+| 1 | DeveloperBalance | maui-samples `11.0/Apps/DeveloperBalance` | a database: seeded data fixture; `davidortinau/BalanceReactor` is a reference, never an oracle |
+| 1 | WeatherTwentyOne | maui-samples `11.0/Apps/WeatherTwentyOne` | the second control (§5.1) |
+| 2 | PointOfSale | maui-samples `11.0/Apps/PointOfSale` | charts; the barcode scanner (camera) needs a coverage record |
+| 2 | BaristaNotes | `davidortinau/BaristaNotes` | characterized at phase 7's start (Q-7) |
+| Capstone | eShop ClientApp | `dotnet/eShop` `src/ClientApp`, mock services by default | Q-8: conditional on V-11's reset proof (its `UseMocks` is a stored preference) |
 
 ## 11. The report
 
-`artifacts/parity/<run>/report.json` (schema `parity-report/1`, versioned) and `report.html` rendered from it, plus a
-TAP file for CI's summary.
+`artifacts/parity/<run>/report.json` (schema `parity-report/1`) and `report.html` rendered from it, plus a TAP file.
 
-- **Header:** the run (commit, workflow run, date), the apps' build properties side by side (PA4), the host, device,
-  runtime, Appium server, drivers and client versions, the thresholds used and their calibration run.
-- **Matrix:** app × platform, each cell `passed / failed / passed after retry / not run`, linking to its section.
-- **Per flow and checkpoint:** a row per oracle (text, state, navigation, pixels) with the verdict; for a failure, a
-  table of the differing ids (original's value | port's value); for pixels, three images side by side, **original |
-  port | diff** (the diff as a heat map over a dimmed original, masks hatched and labeled with their reasons), the
-  numbers (`differing px`, `%`, `largest cluster`, the thresholds), and a click-to-toggle overlay.
-- **Differences used**, each with its `differences.md` entry; **stale entries**; **retries** (PK2) with their ledger
-  rows; **masks** with their area.
-- Images are PNG files beside the HTML (no base64 inlining), so a run's report is a directory artifact.
+- **Header:** the run (commit, workflow run, date); the capture profile (PX7) and its calibration run; both apps'
+  identity (PA4), build properties and resolved MAUI packages (PA5); host, device fingerprint, runtime, Appium
+  server, drivers and client versions; the provenance of an ingested Android bundle (PR6).
+- **Matrix:** app × platform, each cell `passed / failed / passed after retry / not run`.
+- **Coverage:** per platform, which fields (§2.7) and oracles were compared and which were `not observed`; skipped
+  steps (PF3); *spoken output: unverified* (PO9); approved coverage records.
+- **Per flow and checkpoint:** a row per oracle (text, state, navigation, roles and ranges, accessibility, pixels);
+  for a failure, the differing ids (original's value | port's value); for pixels, **original | port | diff** (a heat
+  map over a dimmed original, masks hatched with their records), the numbers per branch (`%`, cluster, mean) against
+  the thresholds, and a toggle overlay.
+- **Exceptions:** approved differences, masks and coverage records used, each with its approval; stale entries.
+- **Retries and dismissals** (PK5) with their ledger records; the recurrence status (PK6).
+- Images are PNG files beside the HTML.
 
-## 12. Questions (each with a recommendation)
+## 12. Questions: decided in review round 1
 
-- **Q-1. Which first app?** *Recommended:* Calculator for text, state and pixels, WeatherTwentyOne for navigation and
-  masks (A4, A5). Calculator alone can't exercise the navigation oracle; WeatherTwentyOne alone is too dynamic to
-  calibrate the pixel oracle first.
-- **Q-2. Debug or Release for gated runs?** *Recommended:* Release for both apps in CI (what users run; trimming and
-  AOT differences are part of parity), Debug allowed locally. Release builds weren't measured here (Debug Calculator:
-  39–94 s per platform, A3); if Release pushes the jobs past their limits, Debug in PR runs and Release nightly.
-- **Q-3. Which MAUI version for the originals?** *Recommended:* the fork's (11.0.0, A1) through `-p:MauiVersion`,
-  so a difference is never MAUI's own between versions; bump the fork to the samples' 11.0.20 as a separate change
-  with its own gate, not inside phase 5.
-- **Q-4. The image library.** *Recommended:* a managed PNG decoder and encoder (`StbImageSharp` 2.30.16, public
-  domain, and `StbImageWriteSharp`), no native dependency on any runner. ImageSharp's split licence and SkiaSharp's
-  native assets per OS are avoidable costs.
-- **Q-5. Android in CI.** *Recommended:* `ubuntu-latest` with KVM if S10 shows boots under 5 minutes and no
-  infrastructure failure in 10 calibration runs; otherwise this Mac's `emulator-5560` as the gate's Android
-  evidence, with the hosted job kept as a diagnostic.
-- **Q-6. WinCore or the legacy Windows driver?** *Recommended:* WinCore (K2: the legacy driver doesn't run on
-  Appium 4 and needs an unmaintained WinAppDriver). WinAppDriver's presence on the image (H3) is not a reason.
-- **Q-7. BaristaNotes' original.** `davidortinau/BaristaNotes` is MIT-licensed and active (updated 2026-12-10); it
-  carries an Aspire configuration, so it may expect a backend. Whether it builds on MAUI 11 and runs without one is
-  unchecked. *Recommended:* characterize it at the start of phase 7, like A1–A3 here; it doesn't block phase 5.
-- **Q-8. eShop's mock mode.** `dotnet/eShop` (MIT) `src/ClientApp/Services/Settings/SettingsService.cs` defaults
-  `UseMocks` to `true` (a preference), so mock mode needs no patch. *Recommended:* run it as shipped, with the
-  preference reset per flow (PF6); characterize its build on MAUI 11 at the start of phase 8.
-- **Q-9. Real VoiceOver and TalkBack.** The plan's earlier note put them in phase 5. Appium reads the accessibility
-  tree (what a screen reader would be given) but not what VoiceOver or TalkBack announce. *Recommended:* compare the
-  accessibility tree's labels, hints and traits as a fifth oracle in phase 6 (the harness collects them already,
-  PO1), and keep spoken-output verification as a PENDING-MANUAL check per port.
-- **Q-10. Where do flows live?** *Recommended:* next to the app (`parity/apps/<app>/flows`), compiled by a small
-  project per app against the harness's flow API, so an app's PR carries its flows, patch, port and differences
-  together.
-- **Q-11. Mac Catalyst window size.** `macos: adjustWindow` fails on the hosted runner (no Accessibility grant for
-  WebDriverAgentMac, ⟨CI-3⟩). *Recommended:* accept the default size (1024x679), record it, and fail a run where it
-  differs between the two apps; resize flows (the plan's "resize") run on Windows in CI and on Mac Catalyst only
-  locally, where the grant can be given once.
-- **Q-12. The Mac Catalyst entry difference (D8).** *Recommended:* reproduce it as a device fixture (both typing
-  orders, both registries) before phase 6; if it is Reactor's, fix it in the renderer with that fixture (the plan's
-  rule), not in the harness.
+- **Q-1 (decided).** Calculator first, WeatherTwentyOne second, after its template ids (PI4–PI6, V-3) and dynamic
+  data (§5.1, V-12) are resolved.
+- **Q-2 (decided).** Release is the only gate evidence; Debug only as PR feedback (PA5).
+- **Q-3 (decided).** The oracle is the pinned original rebuilt on the fork's MAUI (PA5).
+- **Q-4 (decided).** StbImageSharp and StbImageWriteSharp, pinned, licences checked, alpha per PX6 (PH1).
+- **Q-5 (decided).** Hosted Android, with PR6's validated fallback (V-14).
+- **Q-6 (decided).** WinCore.
+- **Q-7 (decided).** BaristaNotes deferred to phase 7's start.
+- **Q-8 (decided).** eShop's mock mode as shipped, conditional on V-11's reset proof.
+- **Q-9 (decided).** Accessibility fields now as a fifth oracle; spoken output manual, marked unverified (PO9).
+- **Q-10 (decided).** Flows beside each app.
+- **Q-11 (decided).** Equal default sizes for baseline captures; resize coverage reported separately; never a local
+  substitute for the hosted Mac gate.
+- **Q-12 (decided).** D8 is reproduced (impl-4f3) and fixed in the renderer; no normalization or exception.
