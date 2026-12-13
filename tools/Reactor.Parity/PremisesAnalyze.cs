@@ -163,6 +163,29 @@ public static partial class PremisesAnalyze
             md.AppendLine();
         }
 
+        // D8 (impl-4f3's request): per order, what each entry showed right after typing and after the blur, and the
+        // native editing-event log.
+        var d8 = Path.Combine(root, "d8");
+        if (Directory.Exists(d8))
+        {
+            md.AppendLine("## D8 (type xyz, both orders, blur, read back)").AppendLine();
+            md.AppendLine("| run-order | column | typed: entry / echo | after blur: entry / echo |").AppendLine("|---|---|---|---|");
+            foreach (var dir in Directory.EnumerateDirectories(d8).Order(StringComparer.Ordinal))
+            {
+                var f = Path.Combine(dir, "d8.jsonl");
+                if (!File.Exists(f)) continue;
+                var lines = File.ReadLines(f).Select(l => JsonDocument.Parse(l).RootElement).ToList();
+                string Get(string kind, string col, string field) => lines.Where(l => l.GetProperty("kind").GetString() == kind)
+                    .Select(l => l.GetProperty("data")).Where(d => d.TryGetProperty("column", out var c) && c.GetString() == col)
+                    .Select(d => d.GetProperty(field).ToString()).FirstOrDefault() ?? "–";
+                foreach (var col in new[] { "x", "rd", "rc" })
+                    md.AppendLine($"| {Path.GetFileName(dir)} | {col} | {Get("typed", col, "entry")} / {Get("typed", col, "echo")} | {Get("after-blur", col, "entry")} / {Get("after-blur", col, "echo")} |");
+                foreach (var l in lines.Where(l => l.GetProperty("kind").GetString() is "log" or "error"))
+                    md.AppendLine($"| {Path.GetFileName(dir)} | {l.GetProperty("kind").GetString()} | `{l.GetProperty("data").ToString().Replace("|", "\\|")}` | |");
+            }
+            md.AppendLine();
+        }
+
         File.WriteAllText(outPath, md.ToString());
         Console.WriteLine(outPath);
         return incomplete.Count == 0 ? 0 : 1;

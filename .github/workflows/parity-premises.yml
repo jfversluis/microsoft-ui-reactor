@@ -246,6 +246,7 @@ jobs:
           dotnet tools/Reactor.Parity/bin/Release/net11.0/Reactor.Parity.dll premises --platform mac --d8 --repeat 2 --server http://127.0.0.1:4724 --app "$(ls -d $PWD/fixture/*.app | head -1)" --systemport 10120 --out out/premises/mac
           echo "mac d8 $(( $(date +%s)-s ))s"
           for f in out/premises/mac/d8/*/d8.jsonl; do echo "== $f"; cat "$f"; done
+          dotnet tools/Reactor.Parity/bin/Release/net11.0/Reactor.Parity.dll premises-analyze --platform mac --in out/premises/mac || true
       - name: Stop the watcher
         if: always()
         run: pkill -f mac-dialog-watch.sh || true; cat out/v6/dialog-watch.jsonl 2>/dev/null || echo "no dialog seen"
