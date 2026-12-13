@@ -187,6 +187,9 @@ public static class Runner
         var hwnd = WinRT.Interop.WindowNative.GetWindowHandle((Microsoft.UI.Xaml.Window)window.Handler!.PlatformView!);
         Emit($"# windows prerequisites: animations {(new global::Windows.UI.ViewManagement.UISettings().AnimationsEnabled)}; input desktop {(desktop != 0 ? "open" : "unavailable")}; foreground {WinNative.GetForegroundWindow() == hwnd}");
 #endif
+#if IOS
+        Emit($"# keyboard warm-up: {await KeyboardWarmup.RunAsync()}");
+#endif
         var failures = 0;
         var skips = 0;
         // Spec 908 (4g): a host that restarts the app after a crash names the fixture to resume at (1-based, same
@@ -197,6 +200,8 @@ public static class Runner
         {
             var fixture = fixtures[i];
             if (!string.IsNullOrEmpty(current)) File.WriteAllText(current, $"{i + 1}\t{fixture.Name}");
+            // For a host that supervises the app (run.sh on Mac Catalyst): not a TAP line, so the report leaves it out.
+            Console.WriteLine($"REACTOR-FIXTURE-START {i + 1} {fixture.TimeoutSeconds} {fixture.Name}");
             var context = new FixtureContext(window);
             var clock = Stopwatch.StartNew();
             string? failure = null;

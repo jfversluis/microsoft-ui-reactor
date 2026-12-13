@@ -120,7 +120,9 @@ public static partial class Fixtures
         var log = new EchoLog();
         c.Show(Component<EchoApp, EchoProps>(new(log, Coerced)), registry);
         var entry = await Loaded<IEntry>(c, "entry");
+        var trace = TraceEntryText(entry);
         await c.Settle(300);
+        trace.Add("phase 1");
         log.SetPhase!(1);
         var slider = c.ById<ISlider>("slider");
         var stepper = c.ById<IStepper>("stepper");
@@ -133,10 +135,43 @@ public static partial class Fixtures
             await c.Settle(600);
             var shown = $"slider {slider.Value}, stepper {stepper.Value}, entry '{entry.Text}' / '{Platform.Text(entry)}', picker {picker.SelectedIndex}";
             Console.WriteLine($"#   phase {phase}: {shown}; calls [{string.Join(", ", log.Calls)}]");
+            // A rare Windows failure kept the declared text with no coercion (the flake ledger); the trace says how.
+            if (!shown.Contains($"entry '{expectedEntry}' / '{expectedEntry}'", StringComparison.Ordinal))
+                foreach (var line in trace.Lines) Console.WriteLine($"#   entry text: {line}");
             Equal($"slider 1, stepper 100, entry '{expectedEntry}' / '{expectedEntry}', picker 3", shown, $"phase {phase}: the coerced values");
             Check(log.Calls.Count == 0, $"phase {phase}: a coerced write reports nothing, got [{string.Join(", ", log.Calls)}]");
         }
         Check(c.UnhandledErrors.Count == 0, $"no unhandled errors, got {string.Join("; ", c.UnhandledErrors.Select(e => e.Message))}");
+    }
+
+    private sealed class TextTrace(global::System.Diagnostics.Stopwatch clock)
+    {
+        public List<string> Lines { get; } = [];
+        public void Add(string what) => Lines.Add($"{clock.ElapsedMilliseconds,5} ms {what}");
+    }
+
+    /// <summary>Records the entry's text changes, MAUI's and (Windows) the text box's, with the frames that made them.</summary>
+    private static TextTrace TraceEntryText(IEntry entry)
+    {
+        var trace = new TextTrace(global::System.Diagnostics.Stopwatch.StartNew());
+        static string Callers() => string.Join(" < ", new global::System.Diagnostics.StackTrace(2, false).GetFrames()
+            .Select(f => f.GetMethod()).Where(m => m?.DeclaringType?.FullName is { } n && (n.StartsWith("Microsoft.UI.Reactor", StringComparison.Ordinal)
+                || n.Contains("Entry", StringComparison.Ordinal) || n.Contains("TextInput", StringComparison.Ordinal) || n.Contains("TextBox", StringComparison.Ordinal)))
+            .Take(5).Select(m => $"{m!.DeclaringType!.Name}.{m.Name}"));
+#if WINDOWS
+        if (entry.Handler?.PlatformView is Microsoft.UI.Xaml.Controls.TextBox box)
+        {
+            trace.Add($"text box '{box.Text}', max {box.MaxLength}, loaded {box.IsLoaded}");
+            box.TextChanged += (_, _) => trace.Add($"text box TextChanged '{box.Text}' (entry '{entry.Text}')");
+            box.RegisterPropertyChangedCallback(Microsoft.UI.Xaml.Controls.TextBox.TextProperty, (_, _) => trace.Add($"text box Text '{box.Text}' [{Callers()}]"));
+        }
+#endif
+        if (entry is global::System.ComponentModel.INotifyPropertyChanged observable)
+            observable.PropertyChanged += (_, e) =>
+            {
+                if (e.PropertyName is "Text" or "MaxLength") trace.Add($"entry {e.PropertyName} '{entry.Text}' / {entry.MaxLength} [{Callers()}]");
+            };
+        return trace;
     }
 
     // The app logs input and never accepts it.

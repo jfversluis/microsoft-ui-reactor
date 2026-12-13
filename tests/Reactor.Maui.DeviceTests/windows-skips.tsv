@@ -46,3 +46,7 @@ Alerts_Toolkit_Toast	not-applicable	CommunityToolkit defect on unpackaged Window
 Alerts_Toolkit_Snackbar [controls]	not-applicable	CommunityToolkit defect on unpackaged Windows, pending upstream
 Alerts_Toolkit_Snackbar [direct]	not-applicable	CommunityToolkit defect on unpackaged Windows, pending upstream
 Wrappers_Map	not-applicable	MAUI's Windows map crashes the app when a pin is removed
+CollectionView_Released_ContentLeavesItsCells [controls]	not-applicable	only iOS and Mac Catalyst's cells are native objects with managed peers
+CollectionView_Released_ContentLeavesItsCells [direct]	not-applicable	only iOS and Mac Catalyst's cells are native objects with managed peers
+CollectionView_Nested_InnerListsLeaveTheOuterRows [controls]	not-applicable	only iOS and Mac Catalyst's cells are native objects with managed peers
+CollectionView_Nested_InnerListsLeaveTheOuterRows [direct]	not-applicable	only iOS and Mac Catalyst's cells are native objects with managed peers

@@ -171,13 +171,20 @@ public static partial class Fixtures
             HorizontalOptions = LayoutOptions.Start,
             VerticalOptions = LayoutOptions.Start,
         };
+        // The thread pool's state: MAUI's stream image source opens and decodes off the UI thread.
+        static string Pool() => $"{ThreadPool.ThreadCount} threads, {ThreadPool.PendingWorkItemCount} pending";
+        var poolAtMount = Pool();
+        var clock = global::System.Diagnostics.Stopwatch.StartNew();
         c.ShowNative(image);
         await NativeLoaded(c, image);
+        var laidOut = clock.ElapsedMilliseconds;
         await c.WaitFor(() => VisualsPlatform.PlatformImage(image) is not null, "the decoded image");
+        var decoded = clock.ElapsedMilliseconds;
         await c.Settle();
         var atMount = Volatile.Read(ref opens);
         var size = VisualsPlatform.PlatformImageSize(image);
-        Console.WriteLine($"# stream image: opened {atMount} time(s) at mount; decoded {size.Width}x{size.Height}");
+        Console.WriteLine($"# stream image: opened {atMount} time(s) at mount; decoded {size.Width}x{size.Height}; laid out after {laidOut} ms, decoded after {decoded} ms; " +
+            $"thread pool at mount {poolAtMount}, at the decode {Pool()}");
         Check(atMount > 0, "the stream was opened");
         Check(size.Width > 0 && size.Height > 0, "the platform image was decoded");
 

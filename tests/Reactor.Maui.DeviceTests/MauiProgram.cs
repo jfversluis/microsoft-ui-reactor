@@ -10,6 +10,13 @@ public static class MauiProgram
 {
     public static MauiApp CreateMauiApp()
     {
+#if IOS || MACCATALYST
+        // A managed exception that unwinds into Objective-C (a layout callback during Core Animation's commit, say) becomes
+        // an NSException; on Mac Catalyst AppKit's handler for it traps, and the runtime's exception handling resumes the
+        // trap, so the app spins instead of crashing (CI: Flow_Walk's hang). It is logged first, for run.sh's hang report.
+        ObjCRuntime.Runtime.MarshalManagedException += static (_, args) =>
+            Console.WriteLine("REACTOR-MARSHALED-EXCEPTION " + args.Exception.ToString().ReplaceLineEndings(" | "));
+#endif
         var builder = MauiApp.CreateBuilder()
             .UseMauiApp<App>()
 #if REACTOR_INTEROP
