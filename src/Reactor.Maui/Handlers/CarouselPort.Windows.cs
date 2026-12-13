@@ -129,7 +129,10 @@ internal sealed class ReactorCarouselViewHandler : MauiCarouselHandler
     internal bool InFinalDispatch => _finalDispatch.Active;
 
     // A dispatch a handler threw out of (MAUI's HandleScroll after a disconnect) never reaches the closer: the opener's posted
-    // clear resets the flag once the dispatch is over (verification round 3, Y3).
+    // clear resets the flag once the dispatch is over (verification round 3, Y3). High priority runs it ahead of normal work,
+    // but it isn't ordered against input events: a request made from an input handler between an aborted dispatch and the
+    // clear still takes its first final as the dispatched one, and the driver's per-frame probe then carries the scroll on
+    // (a skipped final isn't its end).
     private readonly FinalDispatchFlag _finalDispatch = new(clear =>
         Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread()?.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.High, () => clear()));
 
@@ -888,7 +891,13 @@ internal sealed class WinUICarouselPort : ICarouselPort, IDisposable
         if (_deferredApp is not { } app) return;
         _deferredApp = null;
         var index = app.Item is { } box ? IndexOfKey(box.Key) : app.Index;
-        if (index >= 0 && index < Count) AppScroll(index, app.Animate);
+        if (index >= 0 && index < Count)
+        {
+            // The command is input where it runs: a re-placement since it was made cleared the controller's input, and a jump
+            // raises no moving frame to show it again (verification round 4, Z1).
+            _view.Controller.HeldCommandRuns();
+            AppScroll(index, app.Animate);
+        }
         else Log($"the app's deferred scroll to {app.Item?.Key ?? app.Index.ToString(global::System.Globalization.CultureInfo.InvariantCulture)} is gone");
     }
 

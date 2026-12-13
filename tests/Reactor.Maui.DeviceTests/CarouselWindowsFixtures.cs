@@ -207,7 +207,9 @@ public static partial class Fixtures
         }
 
         // Verification round 1, V2: an app's command made while the list is out of the tree and loaded again (placed again if
-        // its offset moved) is kept, and runs once the list is shown: it lands, reported once.
+        // its offset moved) is kept, and runs once the list is shown: it lands, reported once. Verification round 4, Z1: also as
+        // a jump, which raises no moving frame after the re-placement cleared the controller's input.
+        foreach (var animate in new[] { true, false })
         {
             CarouselPlacementSeams.Trace = true;
             var (view, state) = await ShowCarouselApp(c, registry, accept: true, position: 3);
@@ -228,17 +230,20 @@ public static partial class Fixtures
             await c.WaitFor(() => !nativeElement.IsLoaded, "unloaded", 5000);
             await c.Settle(300);
             panel.Children.Insert(index, element);
-            state.Ref.Current!.ScrollTo(1, position: ScrollToPosition.Center, animate: true);
+            state.Ref.Current!.ScrollTo(1, position: ScrollToPosition.Center, animate: animate);
             await c.WaitFor(() => nativeElement.IsLoaded, "loaded again", 5000);
             await CarouselSettled(c, view);
             await c.Settle(300);
             await CarouselSettled(c, view);
             var trace = WinTrace(view, 16);
             var waited = WinPortOf(view).Trace?.Any(t => t.Contains("waits for the list placed again", StringComparison.Ordinal)) ?? false;
-            Note($"a ref ScrollTo(1) as the list loads again: waited {waited}, reports [{string.Join(",", state.Reports)}], shown {ShownKey(view)}; trace {trace}");
-            Equal("1", string.Join(",", state.Reports), "the command is reported once");
-            Equal("p1", ShownKey(view), "and lands");
-            Check(waited, "the command waited for the list (made while it was out of the tree)");
+            var placedAgain = WinPortOf(view).Trace?.Any(t => t.Contains("the list placed again", StringComparison.Ordinal)) ?? false;
+            var how = animate ? "animated" : "a jump";
+            Note($"a ref ScrollTo(1) ({how}) as the list loads again: waited {waited}, placed again {placedAgain}, reports [{string.Join(",", state.Reports)}], shown {ShownKey(view)}; trace {trace}");
+            Equal("1", string.Join(",", state.Reports), $"({how}) the command is reported once");
+            Equal("p1", ShownKey(view), $"({how}) and lands");
+            Check(waited, $"({how}) the command waited for the list (made while it was out of the tree)");
+            if (!animate) Check(placedAgain, "(a jump) the list was placed again before the command ran (positive control: the controller's input cleared)");
             c.Unmount();
         }
 
@@ -1441,9 +1446,12 @@ public static partial class Fixtures
             // Half a page and the offset's resolution on each side (at the looping offsets, offsets are 8 DIPs apart: AB2), so a
             // carry at half a page, where either item is the nearest within that resolution, isn't judged (gate 49072598957:
             // carried 160, the item 152 off, aligned back).
-            var delivery = sv.ViewportWidth / 2 + 2 * CarouselPaging.AlignTolerance(before);
+            // The page is the pitch: the viewport less both peeks (verification round 4, Z2: with peeks, half the viewport let a
+            // delivered swipe past half the pitch count as undelivered and be made again).
+            var pitch = CarouselPaging.Pitch(sv.ViewportWidth, view.PeekAreaInsets.Left, view.PeekAreaInsets.Right);
+            var delivery = pitch / 2 + 2 * CarouselPaging.AlignTolerance(before);
             var delivered = carried >= delivery;
-            marks.Add($"travelled {travelled:0} at the lift; manipulation {manipulated}, carried {carried:0} of {delivery:0} (half a page and the offset's resolution){(reanchored > 0 ? $", re-anchored {reanchored}" : "")}");
+            marks.Add($"travelled {travelled:0} at the lift; manipulation {manipulated}, carried {carried:0} of {delivery:0} (half the pitch {pitch:0} and the offset's resolution){(reanchored > 0 ? $", re-anchored {reanchored}" : "")}");
             // Made again only when it moved nothing (the item shown is the one before; not by the offset: at these offsets the
             // panel re-anchors it under unchanged content, 49033461007) and the witness says the input wasn't delivered as a swipe.
             if (ShownKey(view) != shownBefore || attempt == 2) break;
@@ -1551,6 +1559,13 @@ public static partial class Fixtures
         await LoopSwipe(c, view, 240);
         Note($"peek 30, a swipe back from item 0: reports [{string.Join(",", state.Reports)}], shown {ShownKey(view)}");
         Equal("4", string.Join(",", state.Reports), "peek 30: a swipe back from item 0 wraps to item 4");
+        // Verification round 4, Z2: a short swipe past half the pitch (240 with peeks of 30) and under half the viewport (300):
+        // delivered, it moves on (from 4 to 0, wrapping). The witness judges it by the pitch.
+        await CarouselSettled(c, view);
+        var shortMarks = await LoopSwipe(c, view, -175);
+        Note($"peek 30, a short swipe forward (175 DIPs): reports [{string.Join(",", state.Reports)}], shown {ShownKey(view)}; drag [{string.Join("; ", shortMarks)}]");
+        Equal("4,0", string.Join(",", state.Reports), "peek 30: a swipe past half the pitch moves on");
+        Equal("p0", ShownKey(view), "peek 30: item 0");
         state.SetPosition(0);
         await c.Drain();
         await CarouselSettled(c, view);

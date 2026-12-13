@@ -1104,6 +1104,34 @@ public class CarouselPositionTests
         else Assert.Equal(["2"], h.Log); // positive control: without it the rest is a move, reported
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Z1_AHeldCommandRunAfterAPlacementAgain_IsReported_EvenAsAJump(bool stated)
+    {
+        // Verification round 4, Z1: a ref command made while the list was out of the tree is held; the list is placed again
+        // (PlacedAgain clears the input) and then the held command runs as a jump: no moving frame comes. Stated by the port, it
+        // is input: reported. Not stated, the rest is taken for the placement's and projected over (positive control).
+        var h = Mount(position: 3, accept: true);
+        h.View.Handler = new StubViewHandler();
+        h.View.Controller.Port = h.Port;
+        h.Port.Shown = 3;
+        h.Settle();
+        h.View.Controller.OnScrollToRequested(1, animate: false); // the command, held by the port
+        h.Settle();                                               // a rest at 3 consumes its input while held
+        h.View.Controller.PlacedAgain();
+        if (stated) h.View.Controller.HeldCommandRuns();
+        h.Port.Shown = 1;                                         // the held jump lands: no moving frame
+        h.View.Controller.OnTrigger();
+        h.Settle();
+        if (stated) Assert.Equal(["1"], h.Log);
+        else
+        {
+            Assert.Empty(h.Log);
+            Assert.Equal(3, h.Port.Scrolls[^1].Index);
+        }
+    }
+
     [Fact]
     public void M7_AnAcceptedRestBetweenPages_IsAligned()
     {

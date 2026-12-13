@@ -351,6 +351,21 @@ internal sealed class CarouselPositionController
         _input = false;
     }
 
+    /// <summary>
+    /// The port runs an app command it held (made while its list was out of the tree, being placed again, or behind a
+    /// barrier: spec 908 AB26, V2, verification round 4, Z1): the command is input again where it is issued, whatever came
+    /// between (a re-placement's <see cref="PlacedAgain"/>, a rest that consumed the input). A jump raises no moving frame, so
+    /// its provenance is stated, not observed.
+    /// </summary>
+    public void HeldCommandRuns()
+    {
+        if (_retired) return;
+        if (_motion == CarouselMotion.Resting) _motion = CarouselMotion.Watching;
+        Input();
+        _rest = Unknown;
+        ArmPoll();
+    }
+
     /// <summary>Unmount: nothing is written, published or reported after it.</summary>
     public void Retire()
     {
