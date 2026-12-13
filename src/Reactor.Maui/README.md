@@ -930,6 +930,12 @@ MapViewElement.Map(pins: [
   above it apply, an exception reaches the error boundary above it, and the trees unmount with it; a view the control
   binds to another item renders it on the same tree. Pass a cached (static) function: a new one replaces the template,
   ending the old template's trees.
+  **Limit (iOS and Mac Catalyst):** a `[WrapTemplate]` on a control derived from MAUI's `ItemsView` (a `CollectionView`
+  or `CarouselView` subclass) isn't covered by Reactor's mitigation of MAUI's `TemplatedCell2` defect, neither while
+  mounted (the list's realized cells aren't held) nor at teardown (the content isn't taken out of its cells first), so
+  such a list can meet the defect: an exception in the layout of a released cell, which hangs a Mac Catalyst app. No
+  validated wrapper does this. Wrapper content inside Reactor's own lists (`CollectionView`, `CarouselView`) is covered:
+  the list's cell is the boundary.
 - An attribute on the record names things in the record's scope, where the factory is named after the control and each
   surfaced property is a member: in `nameof(...)`, name the control through an alias (`using SegmentedType = …;`) or a
   fully qualified name, and pick an alias no surfaced property shares (`Map` has a `MapType` property, hence
