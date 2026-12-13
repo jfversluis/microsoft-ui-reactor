@@ -731,6 +731,27 @@ public class CarouselWindowsLogicTests
     }
 
     [Fact]
+    public void AB36_AJumpTheEstimatedEndStoppedShort_IsRefunded_Bounded()
+    {
+        // A list loaded again: each jump stops at the panel's estimated end. Refunded, those don't count as corrective jumps,
+        // at most MaxRefunds times; without refunds the placement waits after maxJumps (positive control).
+        var placement = new CarouselPlacement(maxJumps: 3);
+        var jumps = 0;
+        while (placement.Step(1, 0, false, 3, 5, false, 300) == PlacementStep.Jump)
+        {
+            jumps++;
+            placement.Refund();
+        }
+        Assert.Equal(3 + CarouselPlacement.MaxRefunds, jumps);
+
+        var plain = new CarouselPlacement(maxJumps: 3);
+        var plainJumps = 0;
+        while (plain.Step(1, 0, false, 3, 5, false, 300) == PlacementStep.Jump) plainJumps++;
+        Assert.Equal(3, plainJumps);
+        Assert.False(new CarouselPlacement().Refund()); // nothing to refund before a jump
+    }
+
+    [Fact]
     public void Y2_AProbeIssuesAgainOnlyWhenThePlanOrTheExtentMoved()
     {
         var (driver, surface) = Driver();

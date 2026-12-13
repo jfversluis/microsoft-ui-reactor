@@ -839,7 +839,25 @@ internal enum PlacementStep
 /// </summary>
 internal sealed class CarouselPlacement(int maxJumps = 3)
 {
+    /// <summary>How many jumps the panel's estimated end stopped short may be refunded (verification round 3's gates).</summary>
+    internal const int MaxRefunds = 6;
+
+    private int _refunds;
+
     public int Jumps { get; private set; }
+
+    /// <summary>
+    /// The last jump stopped at the panel's estimated end, short of its target: the panel's estimate, not a miss of the
+    /// placement's (a list loaded again re-estimates for several passes: gates 49065940297, 49072566927). It doesn't count
+    /// as a corrective jump, at most <see cref="MaxRefunds"/> times; the watchdog still bounds the placement.
+    /// </summary>
+    public bool Refund()
+    {
+        if (_refunds >= MaxRefunds || Jumps == 0) return false;
+        _refunds++;
+        Jumps--;
+        return true;
+    }
 
     /// <summary>The offset change of the last <see cref="PlacementStep.Jump"/>.</summary>
     public double Jump { get; private set; }

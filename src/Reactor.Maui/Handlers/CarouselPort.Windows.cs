@@ -1023,6 +1023,14 @@ internal sealed class WinUICarouselPort : ICarouselPort, IDisposable
         // estimated extent stopped short is retried at the next pass).
         var pending = _offsetAtJump is { } before && Math.Abs(offset - before) < 0.5 && _layoutPasses - _jumpPass < 2;
         if (_offsetAtJump is { } moved && Math.Abs(offset - moved) >= 0.5) _offsetAtJump = null;
+        // The last jump's target was past the panel's estimated end and it stopped there: the panel's estimate (a list loaded
+        // again re-estimates for several passes), so it doesn't count as a corrective jump (bounded: CarouselPlacement.Refund).
+        if (!pending && _clampedJump is { } clamped)
+        {
+            _clampedJump = null;
+            if (offset < clamped.Target - 0.5 && Math.Abs(offset - clamped.End) <= 1 && placement.Refund())
+                Log($"the jump to {clamped.Target:0.#} stopped at the estimated end {clamped.End:0.#}: refunded");
+        }
         var measured = Measure();
         var bound = measured is { } at && Bound(at.Container, declared);
         var step = placement.Step(measured?.Index ?? -1, measured?.Distance ?? 0, bound, declared, Count, _view.Loop, pitch, CarouselPaging.AlignTolerance(offset), pending);
@@ -1048,8 +1056,17 @@ internal sealed class WinUICarouselPort : ICarouselPort, IDisposable
         _offsetAtJump = sv.HorizontalOffset;
         _jumpPass = _layoutPasses;
         Log($"placement jump to {target:0.#}");
+        if (target > sv.ScrollableWidth + 0.5)
+        {
+            _clampedJump = (target, sv.ScrollableWidth);
+            // The panel measured again at the next pass, so its estimate can grow toward the target (as AB14's chase does).
+            _list.ItemsPanelRoot?.InvalidateMeasure();
+            sv.InvalidateScrollInfo();
+        }
         JumpTo(sv, target);
     }
+
+    private (double Target, double End)? _clampedJump;
 
     // The container holds a cell bound to the declared item (its content is current).
     private bool Bound(WC.ListViewItem container, int declared)
