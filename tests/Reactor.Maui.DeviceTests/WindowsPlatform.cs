@@ -639,6 +639,17 @@ internal static class WinTouch
     {
         var injector = Windows.UI.Input.Preview.Injection.InputInjector.TryCreate() ?? throw new CheckFailedException("InputInjector.TryCreate returned null");
         injector.InitializeTouchInjection(Windows.UI.Input.Preview.Injection.InjectedInputVisualizationMode.None);
+        // A blocking collection suspends this thread too: a 433 ms gen-2 pause during a pinch on Windows CI left a 398 ms gap
+        // between frames, which a longer one turns into a lifted contact. Collections wait until the contacts are up; any
+        // collection the region needs runs before the first frame.
+        var noCollection = false;
+        try
+        {
+            noCollection = GC.TryStartNoGCRegion(64L * 1024 * 1024);
+        }
+        catch (Exception e) when (e is InvalidOperationException or ArgumentOutOfRangeException)
+        {
+        }
         try
         {
             const Windows.UI.Input.Preview.Injection.InjectedInputPointerOptions Contact =
@@ -663,6 +674,7 @@ internal static class WinTouch
         finally
         {
             injector.UninitializeTouchInjection();
+            if (noCollection && System.Runtime.GCSettings.LatencyMode == System.Runtime.GCLatencyMode.NoGCRegion) GC.EndNoGCRegion();
         }
     }
 }
