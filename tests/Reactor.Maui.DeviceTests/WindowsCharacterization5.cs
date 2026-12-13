@@ -588,7 +588,7 @@ public static partial class Fixtures
             try
             {
                 await Task.Delay(800);
-                Thread.Sleep(2500); // Diagnostics (not for merge): a UI-thread stall past the hold's release.
+                while (WinTouch.IsDown(gesture)) Thread.Sleep(10); Thread.Sleep(100); // Diagnostics (not for merge): a UI-thread stall past the hold's release.
                 HeldContacts(gesture, "at the first record");
                 t.Add($"during the hold (contacts down): {t.State()}");
                 t.View.ScrollTo(3, position: ScrollToPosition.Center, animate: true);
@@ -1011,7 +1011,7 @@ public static partial class Fixtures
                 try
                 {
                     await Task.Delay(700);
-                    Thread.Sleep(2000); // Diagnostics (not for merge): a UI-thread stall past the hold's release.
+                    while (WinTouch.IsDown(gesture)) Thread.Sleep(10); Thread.Sleep(100); // Diagnostics (not for merge): a UI-thread stall past the hold's release.
                     HeldContacts(gesture, "before the write");
                     t.Add($"during the hold (contacts down): {t.Sample()}");
                     t.Write(() => t.Scroller!.ChangeView(t.OffsetOf(4), null, null, false));
