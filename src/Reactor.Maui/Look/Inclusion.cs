@@ -606,6 +606,15 @@ internal sealed class PlatformInclusionPort : IInclusionPort
     private static readonly SubtreeHide<Microsoft.UI.Xaml.UIElement> s_hide = new(new XamlTree());
     private static readonly ConditionalWeakTable<Microsoft.UI.Xaml.FrameworkElement, EventHandler<object>> s_rehide = new();
 
+    /// <summary>
+    /// Spec 908 WCP6.1: the carousel's placement keeps its scroll viewer's whole subtree out of UI Automation through this one
+    /// instance (its acquisitions, re-hidden at each layout pass, composing with the app's declared exclusions).
+    /// </summary>
+    internal static void ExcludeSubtreeOf(Microsoft.UI.Xaml.UIElement root) => ExcludeSubtree(root);
+
+    /// <summary>Spec 908 WCP6.3–6.5: the placement's exclusion ends; each node's acquisition is restored while it holds.</summary>
+    internal static void LiftSubtreeOf(Microsoft.UI.Xaml.UIElement root) => LiftSubtree(root);
+
     private static void ExcludeSubtree(Microsoft.UI.Xaml.UIElement root)
     {
         if (!s_hide.Exclude(root) || root is not Microsoft.UI.Xaml.FrameworkElement fe) return;

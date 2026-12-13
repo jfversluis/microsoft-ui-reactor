@@ -17,6 +17,9 @@ public static class CharacterizationProbes
             handlers.AddHandler<ProbeHostPage, ProbeFocusPageHandler>();
 #elif ANDROID
             handlers.AddHandler<ProbeHostPage, ProbeKeyPageHandler>();
+#elif WINDOWS
+            // Spec 908 revision 8 (W70): a carousel handler of the shape the port would register.
+            handlers.AddHandler<Fixtures.WinOwnedCarousel, Fixtures.WinOwnedCarouselHandler>();
 #endif
         });
 }

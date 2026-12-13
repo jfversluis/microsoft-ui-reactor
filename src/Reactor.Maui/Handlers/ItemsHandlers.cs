@@ -610,26 +610,36 @@ internal sealed class ReactorCarouselView : MauiCarouselView
     public ItemsHost Host = null!;
     public CarouselPositionController Controller = null!;
 
-    /// <summary>
-    /// No platform port exists here (Windows until 4g): the position falls back to writing
-    /// <c>Position</c> and reporting <c>PositionChanged</c>, without the drag safety of spec 904 §5.4.
-    /// </summary>
-    internal bool Portless { get; set; }
+    /// <summary>Spec 908 WCP2: who made each <c>Position</c> and <c>CurrentItem</c> change (Windows; inactive elsewhere).</summary>
+    internal readonly MauiWriteOwners Owners = new();
 
-    /// <summary>
-    /// Spec 908 WCar2: the fallback reports MAUI's <c>Position</c> changes only once the native list has loaded and laid
-    /// out; before that a change is MAUI's own load-time reset (Windows resets a declared position to 0, W11.1), not input.
-    /// </summary>
-    internal bool FallbackSettled { get; set; }
+    /// <summary>The item whose <c>CurrentItem</c> mapping is running (Windows: its scroll request is for that item).</summary>
+    internal object? MappingCurrentItem { get; set; }
 
-    /// <summary>Settles the fallback now (the load sequence's last step; headless tests call it directly).</summary>
-    internal Action SettleFallback = static () => { };
+    /// <summary>Reactor is publishing items to MAUI (an app's request made now waits for MAUI's handling of the change).</summary>
+    internal bool Publishing { get; set; }
 
-    /// <summary>
-    /// Unsettles the fallback: an unload or a new handler loads the list again, and MAUI resets the position again (PR
-    /// #29 L1); headless tests call it as the unload does.
-    /// </summary>
-    internal void UnsettleFallback() => FallbackSettled = false;
+#if WINDOWS
+    private CarouselHandlerBinding? _binding;
+
+    protected override void OnParentSet()
+    {
+        base.OnParentSet();
+        (_binding ??= new CarouselHandlerBinding(this)).ParentSet();
+    }
+#endif
+
+    public ReactorCarouselView()
+    {
+#if WINDOWS
+        // The first subscriber: each change's frame opens at its notification, before any app code sees it.
+        PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == PositionProperty.PropertyName) Owners.Changed(MauiWriteOwners.Position, Position);
+            else if (e.PropertyName == CurrentItemProperty.PropertyName) Owners.Changed(MauiWriteOwners.CurrentItem, CurrentItem);
+        };
+#endif
+    }
 
     /// <summary>The element whose items and layout MAUI has (spec 904 §5.4 rule 3: published only at rest).</summary>
     public CarouselViewElement? Published;
@@ -671,76 +681,35 @@ internal sealed class CarouselViewHandler : ViewHandler<CarouselViewElement, Rea
             {
                 if (live.Live is { } current) Publish(live, view, current);
             },
-            mounted: Clamp(element.Position, element.Items.Count) ?? 0);
-        view.Portless = !CarouselPorts.IsSupported;
+            mounted: Clamp(element.Position, element.Items.Count) ?? 0,
+            // With a transaction waiting, the shown index is in the published items and the declaration in the element's:
+            // compared by key (verification round 2, W5).
+            declaredItem: shown => shown < host.Items.Count && live.Live is { } current && Clamp(current.Position, current.Items.Count) is { } at
+                && current.ItemKey(current.Items[at]) == host.Items[shown].Key);
+#if WINDOWS
+        // Spec 908 WCP7a: MAUI's default scrolls to the first item from inside every change, before any barrier; this mode
+        // keeps the visible item (not on Apple or Android, where it crashes on two removals in a turn, spec 904 §5.1).
+        view.ItemsUpdatingScrollMode = ItemsUpdatingScrollMode.KeepScrollOffset;
+#endif
         // MAUI's events are signals to look at the platform, never the reported value (rule 4).
-        view.PositionChanged += (_, _) =>
-        {
-            if (!Fallback(view)) view.Controller.OnTrigger();
-            else if (view.FallbackSettled) ReportFallback(live, view);
-        };
-        // WCar2: once loaded and laid out (a turn after the first sized layout, past MAUI's load-time reset), the
-        // fallback settles: the declared position is written back if MAUI moved off it, and changes report from then on.
-        view.SettleFallback = () => SettleFallback(live, view);
-        EventHandler settle = (_, _) =>
-        {
-            if (!Fallback(view) || view.FallbackSettled || !view.IsLoaded || view.Width <= 0) return;
-            view.Dispatcher.Dispatch(view.SettleFallback);
-        };
-        view.Loaded += settle;
-        view.SizeChanged += settle;
-        view.Unloaded += (_, _) => view.UnsettleFallback();
+        view.PositionChanged += (_, _) => view.Controller.OnTrigger();
         view.CurrentItemChanged += (_, _) => view.Controller.OnTrigger();
         view.Scrolled += (_, _) => view.Controller.OnTrigger();
-        view.ScrollToRequested += (_, _) => view.Controller.OnScrollToRequested();
+        view.ScrollToRequested += (_, e) => view.Controller.OnScrollToRequested(RequestedIndex(view, e), e.IsAnimated);
         view.HandlerChanged += (_, _) =>
         {
-            view.UnsettleFallback();
-            var port = view.Handler is null ? null : CarouselPorts.Create(view);
-            if (port is not null) view.Portless = false;
-            view.Controller.Port = port;
+            // The old view's port retires (spec 908 WCP6.5: a placement in progress releases its isolation).
+            (view.Controller.Port as IDisposable)?.Dispose();
+            view.Controller.Port = view.Handler is null ? null : CarouselPorts.Create(view);
         };
         return view;
     }
 
-    // Without a port (Windows until 4g), MAUI's own Position is the value: written on change, reported
-    // from PositionChanged outside the echo scope, restored after the callback.
-    private static bool Fallback(ReactorCarouselView view) => view.Portless && view.Controller.Port is null;
-
-    private static void ReportFallback(HandlerContext<CarouselViewElement> context, ReactorCarouselView view)
+    // The item a ScrollToRequested asks for, by index; null for an item MAUI doesn't have (MAUI ignores it).
+    internal static int? RequestedIndex(ReactorCarouselView view, ScrollToRequestEventArgs e)
     {
-        if (context.IsEchoing(view)) return;
-        var position = view.Position;
-        var key = position >= 0 && position < view.Host.Items.Count ? view.Host.Items[position].Key : null;
-        context.PostReport(() =>
-        {
-            if (context.Live is not { } current || key is null) return;
-            var index = IndexOfKey(current, key);
-            if (index >= 0) current.OnPositionChanged?.Invoke(index);
-        }, restore: true);
-    }
-
-    private static void SettleFallback(HandlerContext<CarouselViewElement> context, ReactorCarouselView view)
-    {
-        if (view.FallbackSettled || !Fallback(view)) return;
-        view.FallbackSettled = true;
-        if (context.Live is { } current && Clamp(current.Position, current.Items.Count) is { } position && view.Position != position)
-            context.WriteSuppressed(view, () => view.Position = position);
-    }
-
-    private static bool s_fallbackLogged;
-
-    private static void ApplyFallback(HandlerContext<CarouselViewElement> context, ReactorCarouselView view, CarouselViewElement next)
-    {
-        if (!s_fallbackLogged)
-        {
-            s_fallbackLogged = true;
-            Microsoft.UI.Reactor.Core.Diagnostics.DiagnosticLog.Warning(Microsoft.UI.Reactor.Core.Diagnostics.LogCategory.Reactor, "CarouselView.Position",
-                "This platform has no carousel port yet: the position is written and reported as MAUI reports it, without the drag safety of iOS and Android (that arrives with the Windows port, phase 4g).");
-        }
-        Publish(context, view, next);
-        if (Clamp(next.Position, next.Items.Count) is { } position && view.Position != position)
-            context.WriteSuppressed(view, () => view.Position = position);
+        if (e.Mode == ScrollToMode.Position) return e.Index;
+        return e.Item is ItemBox box && view.Host.Items.IndexOf(box) is var index and >= 0 ? index : null;
     }
 
     private static int IndexOfKey(CarouselViewElement element, string key)
@@ -749,6 +718,19 @@ internal sealed class CarouselViewHandler : ViewHandler<CarouselViewElement, Rea
             if (element.ItemKey(element.Items[i]) == key) return i;
         return -1;
     }
+
+#if WINDOWS
+    /// <summary>
+    /// Spec 908 §5.7.1 AB31 (verification rounds 1 and 2, S1 and W1): MAUI's Windows carousel applies <c>Loop</c> and the
+    /// item spacing only when it creates its list (it ignores a later change, W73), and only its creation centres a looping
+    /// list in its loop range; a peek change rebuilds its item source without centring it. A change of <c>Loop</c> or the
+    /// spacing, or of the peek on a looping carousel, remounts it: a new view, hidden until it is placed at the declared item
+    /// (WCP6), nothing reported.
+    /// </summary>
+    public override bool CanUpdate(CarouselViewElement oldElement, CarouselViewElement newElement) =>
+        oldElement.Loop == newElement.Loop && oldElement.ItemSpacing == newElement.ItemSpacing
+        && (!newElement.Loop || Equals(oldElement.PeekAreaInsets, newElement.PeekAreaInsets));
+#endif
 
     /// <summary>The declaration clamped to the items: <see langword="null"/> for none.</summary>
     internal static int? Clamp(int? position, int count) =>
@@ -766,11 +748,6 @@ internal sealed class CarouselViewHandler : ViewHandler<CarouselViewElement, Rea
             // Mount, before the handler: the platform starts at the declared position (§5.1).
             Publish(context, view, next);
             context.WriteSuppressed(view, () => view.Position = Clamp(next.Position, next.Items.Count) ?? 0);
-            return;
-        }
-        if (Fallback(view))
-        {
-            ApplyFallback(context, view, next);
             return;
         }
         if (ReferenceEquals(previous, next))
@@ -814,7 +791,15 @@ internal sealed class CarouselViewHandler : ViewHandler<CarouselViewElement, Rea
                     ItemSpacing = element.ItemSpacing,
                 };
             }
-            view.Host.Sync(element.Items, element.ItemKey);
+            view.Publishing = true;
+            try
+            {
+                view.Host.Sync(element.Items, element.ItemKey);
+            }
+            finally
+            {
+                view.Publishing = false;
+            }
         });
         view.Published = element;
     }
@@ -822,6 +807,7 @@ internal sealed class CarouselViewHandler : ViewHandler<CarouselViewElement, Rea
     public override void Unmount(ReactorCarouselView control)
     {
         control.Controller.Retire();
+        (control.Controller.Port as IDisposable)?.Dispose();
         control.Host.UnmountAll();
     }
 }
