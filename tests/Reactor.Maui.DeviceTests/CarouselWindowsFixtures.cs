@@ -1148,6 +1148,7 @@ public static partial class Fixtures
                 + $"scroll offset {sv.HorizontalOffset:0.#} (content positions {string.Join(",", offsets.Select(o => o.ToString("0", System.Globalization.CultureInfo.InvariantCulture)).Distinct().Take(40))})");
             Check(travelled >= 60, $"the finger moved the content (positive control: {travelled:0.#} DIPs)");
             Check(CarouselPlatform.LastFrames.Length > 1, "the driver recorded its injected frames (the oracle's input)");
+            Check(maxStep <= 60, $"no frame jumped the content under the finger (the old oracle; largest step {maxStep:0.#})");
             Check(excess.Excess <= 60, $"no frame jumped the content under the finger: a step of {excess.Step:0.#} while the finger moved {excess.Finger:0.#} over {excess.Ms:0} ms");
             await CarouselSettled(c, view);
             c.Unmount();
