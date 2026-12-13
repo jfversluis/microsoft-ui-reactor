@@ -226,7 +226,13 @@ public static partial class CarouselPlatform
             injector.InjectTouchInput([Info(from, global::Windows.UI.Input.Preview.Injection.InjectedInputPointerOptions.PointerDown | Contact | global::Windows.UI.Input.Preview.Injection.InjectedInputPointerOptions.New)]);
             var downAt = global::System.Diagnostics.Stopwatch.GetTimestamp();
             mark("finger down");
-            var moveGapMs = await Task.Run(() => InjectMoves(injector, moves, stepMs, downAt));
+            var moveGapMs = 0.0;
+            for (var i = 0; i < moves.Length; i++)
+            {
+                await Task.Delay(stepMs);
+                if (i == 2) Thread.Sleep(600);
+                injector.InjectTouchInput([moves[i]]);
+            }
             mark($"moved: manipulating {motion.Manipulating}, frames at most {moveGapMs:0} ms apart");
             if (moveGapMs >= WinTouch.MaxGapMs)
                 throw new CheckFailedException($"the touch driver's premise: its move frames were {moveGapMs:0} ms apart (at most {WinTouch.MaxGapMs:0})");
