@@ -517,8 +517,22 @@ Both families requested changes at `8cffddefa`. Each fix has a mutant and a posi
   under the same item). A loop swipe whose content moved under half a page (DirectManipulation engaging late at the
   9.8e7 DIP offsets: 88–112 DIPs for 240, `49011858618`, `49017626253`) is made again, twice at most, and noted.
 
-**Headless:** `Reactor.Maui.Tests` (Release) **2,584 / 2,584**; headless mutants this round 4 of 4 killed
-(`mutants-headless-w.txt`).
+- **`ItemsChange_FirstFrame [controls]` "shrink below"** failed once more (`49038760140`; before, `48950103722`): the
+  stalled jump's chase asked once and then nothing until the hide's bound showed p1. No trace says why; the chase now runs
+  in a guard that logs a failure, and logs why it ends or waits each frame. Not seen in the 3 carousel runs and the gate
+  runs since (below).
+- **A stale in-dispatch flag:** if MAUI's handler throws out of a `ViewChanged` dispatch (its `HandleScroll` after a
+  disconnect), the closer never ran and the next app request would take its first final as "being dispatched". The
+  port now clears the flag when its own `ViewChanged` runs, and a skipped final is logged. (`OwnCallCommands [controls]`
+  (a) ended an app's scroll with no driver log in `49038777570`; this is the one silent path that fits.)
+- **Known non-carousel flakes this round:** `Interaction_Pinch_Values [direct]`, `Animate_RenderMidTween [direct]`,
+  `Shell_FlyoutBehaviors_DeclaredOpen [direct]`, `Echo_CoercedWrites [controls]`, `SwipeView_OpenCloseThroughARef
+  [controls]`, `Flow_Walk`, and the shared `CarouselView_Fling [direct]` and `CarouselView_LongHold [direct]` (a 0.1 DIP
+  difference) rows, all seen before this round.
+
+**Headless:** `Reactor.Maui.Tests` (Release) **2,585 / 2,585** (one run had the known `TheReadmeSnippets_AskAndAct`
+load flake, which passed alone and in the rerun); headless mutants this round: W5 and the watchdog 4 of 4, the driver
+10 of 10 (`mutants-headless-w.txt`, `mutants-headless-w2.txt`).
 
 **Apple CI** at `f387dc50b` (the last shared-code change), `49003225006`: build ✅, Mac Catalyst **357 / 93 / 0**,
 interop 5 / 5, iOS **347 / 103 / 0**, first run.
