@@ -36,9 +36,17 @@ public static partial class Fixtures
         // second): the contacts are down and most of the gesture is still to come.
         long requested = 0, blockStart = 0, blockEnd = 0;
         var gesture = WinTouch.Gestures;
+        // The observer ends with this fixture, whatever happens to the gesture: one that failed or never started must not
+        // block the UI thread under a later fixture's gesture (PR #37 verification P2).
+        using var observing = new CancellationTokenSource();
+        var token = observing.Token;
         var injecting = Task.Run(async () =>
         {
-            while (WinTouch.Gestures == gesture || WinTouch.FramesInjected < 8) await Task.Delay(1);
+            while (WinTouch.Gestures == gesture || WinTouch.FramesInjected < 8)
+            {
+                if (token.IsCancellationRequested) return;
+                await Task.Delay(1);
+            }
             requested = Clock.GetTimestamp();
             Microsoft.Maui.ApplicationModel.MainThread.BeginInvokeOnMainThread(() =>
             {
@@ -47,8 +55,18 @@ public static partial class Fixtures
                 blockEnd = Clock.GetTimestamp();
             });
         });
-        await WinPinch.Run(root, center, 80, 160, 30, 16);
-        await injecting;
+        try
+        {
+            await WinPinch.Run(root, center, 80, 160, 30, 16);
+        }
+        finally
+        {
+            observing.Cancel();
+            await injecting;
+            // A block already requested runs on this thread before the fixture ends.
+            if (Interlocked.Read(ref requested) != 0)
+                while (Interlocked.Read(ref blockEnd) == 0) await Task.Delay(10);
+        }
         await c.WaitFor(() => updates.Any(u => u.Phase == GesturePhase.Ended), "the pinch to end", 4000);
         await c.Settle(300);
         var (first, last) = WinTouch.LastFrames;

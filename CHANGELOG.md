@@ -680,7 +680,9 @@ Conventions for contributors:
   get `DirectEntryHandler`, whose Android text mapping writes only a text the field doesn't hold, as a Controls `Entry`'s does:
   a keyboard or read-only change keeps the text and the caret, and a keystroke that brings the text to `MaxLength` keeps
   the caret after the typed character (it jumped to the end). A password change
-  still sets the text once on Android: that write is Android's own, in both registries.
+  still sets the text once on Android: that write is Android's own, in both registries. A text that changed runs
+  `EntryHandler.Mapper`'s text mapping as it is at that moment, so an app's `AppendToMapping` or `ModifyMapping` on it
+  still reaches direct entries.
 
 - **MAUI renderer, iOS and Mac Catalyst lists (spec 905 §4.12 deviation 9).** A Mac Catalyst app could hang (and an
   iOS app throw) in a layout pass after a `CollectionView` or `CarouselView` let go of its cells. MAUI's list cells

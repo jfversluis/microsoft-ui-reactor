@@ -39,7 +39,13 @@ chains straight to the root props to skip the WinUI-specific sample wiring.
 
 CI runs no Android device job (`maui.yml` runs Mac Catalyst and iOS, `maui-windows.yml` Windows). A change to an
 Android-only path, such as `DirectEntryHandler` or the entry mappers, needs a local `run.sh android` run of the fixtures
-it touches (for the entry: `REACTOR_DEVICE_TEST_FILTER=Entry_`), recorded in its PR.
+it touches, recorded in its PR. For the entry, with one emulator booted (its serial from `adb devices`):
+
+```bash
+REACTOR_DEVICE_TEST_FILTER=Entry_ tests/Reactor.Maui.DeviceTests/run.sh android emulator-5560
+```
+
+The TAP lands in `artifacts/device-tests/android.tap`; a full suite is the same command without the filter.
 
 ```bash
 dotnet restore Reactor.Maui.slnx -p:Configuration=Release

@@ -43,7 +43,9 @@ public sealed class DirectLabelHandler : LabelHandler
 /// the end and replaces what the input method is composing (on the Android emulator a keyboard change erased the user's
 /// text: ledger, round 2). The same held for the text a user's keystroke brought to <c>MaxLength</c>, which
 /// <see cref="DirectEntry"/> maps back for MAUI's truncation. On iOS UIKit keeps the caret for an equal text (the
-/// MaxLength fixture is green there without the comparison), and Windows' mapping already compares.
+/// MaxLength fixture is green there without the comparison), and Windows' mapping already compares. A text that did
+/// change runs <see cref="EntryHandler.Mapper"/>'s current text mapping, the app's customizations of it included; an
+/// unchanged one on Android runs none of it.
 /// </summary>
 public sealed class DirectEntryHandler : EntryHandler
 {
@@ -63,6 +65,9 @@ public sealed class DirectEntryHandler : EntryHandler
 #if ANDROID
         if (handler.PlatformView is { } field && (field.Text ?? "") == (entry.Text ?? "")) return;
 #endif
-        MapText(handler, entry);
+        // EntryHandler.Mapper's text mapping as it is at this call, not MAUI's static MapText: what an app appended to or
+        // modified on it (AppendToMapping, ModifyMapping) still reaches a direct entry whose text changed.
+        if (EntryHandler.Mapper.GetProperty(nameof(IEntry.Text)) is { } current) current(handler, entry);
+        else MapText(handler, entry);
     }
 }

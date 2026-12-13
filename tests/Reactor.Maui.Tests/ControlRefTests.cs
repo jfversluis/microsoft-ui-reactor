@@ -612,3 +612,20 @@ public class ScrollAndRefreshTests
         Assert.Null(view.Content);
     }
 }
+
+public class DirectEntryHandlerTests
+{
+    // PR #37 verification P5: the direct entry's own text key runs EntryHandler.Mapper's text mapping as the app left it.
+    [Fact]
+    public void AnAppsTextMapping_ReachesADirectEntry()
+    {
+        var probe = new DirectEntry();
+        var calls = 0;
+        Microsoft.Maui.Handlers.EntryHandler.Mapper.AppendToMapping<IEntry, Microsoft.Maui.Handlers.IEntryHandler>(nameof(IEntry.Text), (_, entry) =>
+        {
+            if (ReferenceEquals(entry, probe)) calls++;
+        });
+        DirectEntryHandler.DirectMapper.UpdateProperty(new DirectEntryHandler(), probe, nameof(IEntry.Text));
+        Assert.Equal(1, calls);
+    }
+}

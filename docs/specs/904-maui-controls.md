@@ -796,6 +796,10 @@ allocations +0.0–0.2%.
   when the field holds another, on Android; a password change still sets the text once, Android's own, in both
   registries. iOS keeps the caret for an equal text (measured: `Entry_TypingToMaxLength_KeepsTheCaret` green without the
   comparison).
+- **Phase 9: input-method composition during the MaxLength remap on iOS and Mac Catalyst.** The caret is kept there
+  (measured), but marked text, an input method's composition in progress (CJK, for example), when a keystroke reaches
+  `MaxLength` and the direct entry maps its text back is not measured. A composition fixture belongs with phase 9's
+  input-method work (PR #37 verification P4).
 - Android reports a script navigation that follows a refused `GoBack` as `Back` (MAUI keeps the
   last command's kind).
 - A real user drag on iOS and Mac Catalyst can't be driven in process; the interruption fixture uses

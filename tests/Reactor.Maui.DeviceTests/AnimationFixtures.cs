@@ -374,7 +374,8 @@ public static partial class Fixtures
                 Element Tree() => VStack(8, Label("anchor").AutomationId("anim-anchor"),
                     present ? AnimSubject().Transition(Transition.Fade + Transition.Scale(0.5f), Curve.Linear(500)) : null).Padding(40);
                 using var s0 = new AnimSampler(() => c.TryFind<IView>(v => v.AutomationId == "anim-subject") is { Handler: not null } v
-                    ? [AnimPlatform.Read(v, AnimChannel.Opacity), AnimPlatform.Read(v, AnimChannel.Opacity, presented: false)] : [double.NaN, double.NaN], () => 0);
+                    ? [AnimPlatform.Read(v, AnimChannel.Opacity), AnimPlatform.Read(v, AnimChannel.Opacity, presented: false), AnimPlatform.Read(v, AnimChannel.Scale)]
+                    : [double.NaN, double.NaN, double.NaN], () => 0);
                 if (!present)
                 {
                     c.Show(Tree(), AnimRegistry(variant));
@@ -419,15 +420,19 @@ public static partial class Fixtures
                 Check(double.IsNaN(model) || model < 0.05, $"enter at the {mode} (b): the model holds {model:0.##} at the end of the turn, not the start state 0");
                 Check(!observable || rising >= 5, $"enter at the {mode}: only {rising} frames between start and rest");
                 Check(observable || frames.Count > 0 && frames[0] < 0.05, $"enter at the {mode}: after a stall, the first presented frame is {(frames.Count > 0 ? frames[0] : double.NaN):0.##}, not the start 0");
-                // The enter's length, now that its end isn't read at a fixed time: the first frame at rest comes within the
-                // tween's 500 ms plus the frames' lateness (each frame's delay past a 60 Hz period, which a loaded runner's
-                // ticker doesn't make up) plus 250 ms. A tween two or more times as long fails it on a healthy runner.
-                var restIndex = sampled.FindIndex(f => f.Values[0] >= 0.99);
+                // The enter's length, now that its end isn't read at a fixed time: the first frame at rest on both channels
+                // comes within the tween's 500 ms plus the frames' lateness (each frame's delay past a 60 Hz period, which a
+                // loaded runner's ticker doesn't make up) plus 250 ms. A tween two or more times as long, on either channel,
+                // fails it on a healthy runner.
+                var restIndex = sampled.FindIndex(f => f.Values[0] >= 0.99 && Math.Abs(f.Values[2] - 1) <= 0.01);
                 var lateness = sampled.Count > 0 ? Math.Max(0, sampled[0].WallMs - at - 17) : 0.0;
                 for (var i = 1; i <= restIndex; i++) lateness += Math.Max(0, sampled[i].WallMs - sampled[i - 1].WallMs - 17);
                 var restMs = restIndex >= 0 ? sampled[restIndex].WallMs - at : double.NaN;
-                log.Add($"enter at the {mode}: at rest {restMs:0} ms after the render, the frames' lateness {lateness:0} ms");
-                Check(restIndex >= 0, $"enter at the {mode}: no sampled frame at rest (the frames' lateness {lateness:0} ms): the enter ran long");
+                var opacityRest = sampled.FindIndex(f => f.Values[0] >= 0.99);
+                var scaleRest = sampled.FindIndex(f => Math.Abs(f.Values[2] - 1) <= 0.01);
+                log.Add($"enter at the {mode}: at rest {restMs:0} ms after the render (opacity {(opacityRest >= 0 ? sampled[opacityRest].WallMs - at : double.NaN):0} ms, "
+                    + $"scale {(scaleRest >= 0 ? sampled[scaleRest].WallMs - at : double.NaN):0} ms), the frames' lateness {lateness:0} ms");
+                Check(restIndex >= 0, $"enter at the {mode}: no sampled frame at rest on both opacity and scale (the frames' lateness {lateness:0} ms): the enter ran long");
                 Check(restMs <= 500 + lateness + 250,
                     $"enter at the {mode}: at rest {restMs:0} ms after the render, past 500 ms + {lateness:0} ms of late frames + 250 ms: the enter ran long");
                 Close(1, AnimPlatform.Read(subject, AnimChannel.Opacity), $"enter at the {mode}: ends at rest", 0.01);
