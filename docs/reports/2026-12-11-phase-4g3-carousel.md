@@ -613,15 +613,62 @@ it apart). Public caveat in the README's carousel section and the CHANGELOG; tra
 - **`Load [direct]`'s hidden Tab check** read the focus before the injected key arrived (`49070373359`: still on the
   button before); it now waits for the focus to leave that button, then judges where it went (an instrument fix: the
   carousel's isolation is unchanged).
-- **Non-carousel failures this round:** `Interaction_Pinch_Values [direct]` and `Animation_ThemeMidTween [direct]` (known),
+- **A reload's placement didn't converge** (`49072566927`, `Reload [direct]`, and the stress below): after a reload the
+  panel's estimated end stops every placement jump short (50 of 50), so its three corrective jumps were spent on the
+  estimate (48 of 50 reloads used 2, 2 used 3, 1 failed: `CarouselView_Reload_Stress_Windows` `49074192266`), and the
+  expiry revealed the neighbour until AB35's projection landed. **AB36:** a jump the estimated end stopped short is
+  refunded (at most 6; the watchdog still bounds it) and the panel measured again: 50 of 50 pass, 6 needing 5 jumps
+  (`49074474925`). Headless `AB36_*`; mutants (no refund, unbounded refunds) **killed**. A device mutant isn't
+  deterministic here (the failure is about 1 in 50); the stress before and after is the device evidence.
+- **The loop swipe's witness at half a page** (`49072598957`, `LayoutChange [direct]`): a swipe carried 160 DIPs for the
+  150 of half a page, Reactor's nearest item was still 4 at 152 off, and it aligned back. At the looping offsets, offsets
+  are 8 DIPs apart (AB2): within that resolution either item is the nearest. The witness now needs half a page plus twice
+  the offset's resolution (167 DIPs there) before it calls the swipe delivered; the y4 mutant's bounce (carried 200) still
+  fails it. **An instrument change**, stated here for review: the alternative is to treat a carry within the resolution
+  of half a page as the product's to decide either way.
+- **Non-carousel failures this round:** `Interaction_Pinch_Values [direct]`, `Transition_EnterExit [controls]` and
+  `Animation_ThemeMidTween [direct]` (known), `Animate_Channels [controls]` once (`49077477286`: two presentation changes,
+  a runner-timing miss),
   `Inclusion_Readback [direct]` once (`49065932445`: its positive control read no rebound cells, a UIA-timing class the
   ledger has for its sibling `Inclusion_Readback_Interaction`).
 
 ### Verification round 3's evidence
 
-GATES_TBD
+At the final code `affcc1cd6` (product code final at `24414d1a5`; `affcc1cd6` changes the loop swipe's witness and docs):
+- **Windows gate ×3:** `49077461645` **413 / 37 / 0**; `49077469380` 411 / 37 / 2 (`Transition_EnterExit [controls]`,
+  `Interaction_Pinch_Values [direct]`); `49077477286` 412 / 37 / 1 (`Animate_Channels [controls]`). **All 46 carousel
+  fixtures pass in each**; loop swipes 6, made again 0, in each. The Windows Release build and headless job is green in
+  all three.
+- **Filtered:** the new cases (`49063771503` and its fixed rerun `49065864732`), `LayoutChange` ×2 (`49067086687`,
+  `49067094529`), Y5's stress 100 / 100 (`49063777745`), W76 (`49063784636`, `49065871000`), the reload stress before and
+  after AB36 (`49074192266`: 49 / 50; `49074474925`: 50 / 50).
+- **Mutants:** headless 18 of 18 killed (Y1a, Y1b, Y2a–Y2i, Y3a, Y3b, Yf, Yg, AB35, AB36 ×2;
+  `mutants-headless-y-all.txt`; AB36's unbounded-refund mutant first hung its test, read as "survived", so the test's loop
+  is bounded and it fails by assertion); device y3, y4, y7k, y7w (`49065884733`, `49065894359`, `49065904890`, `49065914829`) and
+  ab35 (`49072580560`: reports `[0]`, shown p0) killed.
+- **Headless:** `Reactor.Maui.Tests` (Release) **2,600 / 2,600**, `Reactor.Maui.Engine.Tests` **92 / 92**; Mac Release
+  build of `Reactor.Maui.slnx` at `affcc1cd6`: **0 warnings, 0 errors** (restored with `-p:NuGetAudit=false`: api.nuget.org
+  was unreachable from the Mac, so the audit's NU1900 was an error; no code warning).
+- **Shared controller (AB35) under `BENCH_EXCLUSIVE`** at `6357f6339` (the controller as final; bin/obj deleted first; pid
+  lock, taken at 06:38:30 after impl-4f3 released at 06:37:45): iPhone **369 / 81 / 0**, iPad **381 / 69 / 0**,
+  Android `emulator-5560` 372 / 77 / 1 (`Entry_Selection_Characterization_Focused [direct]`, which fails 2 of 6 at the base
+  `fa02bb0f`: pre-existing). **Shipping gate:** 9 / 9 legs exit 0, every `SHIP-DONE` `failures=0`, 0 IL warnings. (The
+  chain's shipping gate waited at its iOS leg on a guard, `pgrep -f "DeviceTests/run.sh ios"`, that matched impl-4f3's
+  queued command line, itself waiting for this lock; the remaining legs ran from `ship-rest.sh` under the same lock, and
+  the guard is anchored to the runner's own command line now.)
+- **Apple CI** at `affcc1cd6`, `49077485234`: build ✅; iOS **347 / 103 / 0**; Mac Catalyst **357 / 93 / 0**, interop 5 / 5, on
+  the rerun of its job that ran out of the 4,200 s budget (429 ok, 0 not ok when stopped).
+- **Perf:** not rerun; no benchmark path changed (the carousel's port and the controller's re-placement call only).
 
 ## Open for the orchestrator
+
+- **Round 3, test changes to review:** `H1_AChangeOffItsPath_…` now expects a stop past the target on the scroll's own
+  path to be asked again (it expected the scroll over); `V3_AnAskThatRaisesNothing_…` is renamed `…ThenWatchedUntilItsBound`
+  (Y2's decision changes what it asserts); `LayoutChange`'s loop-swipe witness needs half a page plus twice the offset's
+  resolution (an instrument change: gate `49072598957`'s 160-DIP carry at half a page).
+- **Round 3, shared controller:** AB35's `PlacedAgain` (called only by the Windows port); the local iPhone, iPad, Android
+  suites and the shipping gate ran at `6357f6339`.
+- **Y5 is a waived residual**, not resolved (0 of 100); the UIA same-direction scroll is a documented caveat (§9.3 Q-7).
 
 - **WCP-R1 is closed** by S1's remount (AB31): the documented limitation is withdrawn from the README, the CHANGELOG and
   spec 908. Its history (two recentring attempts, the declined reflection into MAUI's `CenterMode`) is in WCP-R1's row.
