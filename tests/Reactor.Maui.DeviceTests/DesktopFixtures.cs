@@ -739,6 +739,7 @@ public static partial class Fixtures
             await c.Drain();
             await c.Settle(400);
             // A real finger is sampled every frame: Android's tracker treats a 40 ms gap as a stop.
+            Microsoft.UI.Reactor.Maui.Handlers.PointerVelocityDiag.Take();
             if (android) await Drag(150, 0, 37, 16);
             else await Drag(150, 0, 8, 75);
             CheckVelocities("");
@@ -750,10 +751,12 @@ public static partial class Fixtures
                 if ((Environment.GetEnvironmentVariable("REACTOR_DIAG") ?? "").Contains("pan-stall1", StringComparison.Ordinal))
                 {
                     // Diagnostics: integration-1's case, a 571 ms stall before the first move.
+                    Microsoft.UI.Reactor.Maui.Handlers.PointerVelocityDiag.Take();
                     await Drag(150, 0, 8, 75, stallAtStep: 1, stallMs: 571);
                     var first = CheckVelocities("with a stall before the first move: ");
                     log.Add($"  diag pan-stall1 matched {first}; trace {lastTrace}");
                 }
+                Microsoft.UI.Reactor.Maui.Handlers.PointerVelocityDiag.Take();
                 await Drag(150, 0, 8, 75, stallAtStep: 6, stallMs: 450);
                 var matched = CheckVelocities("with a deliberate stall: ");
                 Check(matched >= 1, $"with a deliberate stall: an update at the stall is held to the stall's own speed (positive control; matched {matched})");
@@ -762,6 +765,10 @@ public static partial class Fixtures
 
             int CheckVelocities(string what)
             {
+#if WINDOWS
+                if (windows && Microsoft.UI.Reactor.Maui.Handlers.PointerVelocityDiag.On && Microsoft.UI.Reactor.Maui.Handlers.PointerVelocityDiag.Samples.Count > 0)
+                    log.Add($"{what}tracker samples (first velocity's): {string.Join(" ", Microsoft.UI.Reactor.Maui.Handlers.PointerVelocityDiag.Samples.Take(14))}");
+#endif
                 var changed = Enumerable.Range(0, updates.Count).Where(i => updates[i].G.Phase == GesturePhase.Changed).ToList();
                 var velocities = changed.Select(i => updates[i].G.Velocity).ToList();
                 log.Add($"{what}velocities (DIP/ms): {string.Join(" ", velocities.Select(v => FormattableString.Invariant($"{v.X:0.###},{v.Y:0.###}")))}");
@@ -779,7 +786,7 @@ public static partial class Fixtures
                 Check(bandOk && stallsOk,
                     $"{what}every Changed velocity is in DIP per millisecond: X within [0.05, 1.0] or, at an injected-drag stall, that stall's own speed; |Y| below 0.05 (points per second would be 1000× out)"
 #if WINDOWS
-                    + (bandOk && stallsOk ? "" : $"; {note}; pointer trace {lastTrace}")
+                    + (bandOk && stallsOk ? "" : $"; {note}; pointer trace {lastTrace}; tracker samples {Microsoft.UI.Reactor.Maui.Handlers.PointerVelocityDiag.Take()}")
 #endif
                     );
                 return matched;

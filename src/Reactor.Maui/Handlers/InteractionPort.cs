@@ -1478,6 +1478,27 @@ internal static class KeyWindow
 /// released, ends at rest). The press's pointer owns the tracker from its press to its release: another pointer's press,
 /// moves and release are refused meanwhile (review M6), and after the release a new press takes it.
 /// </summary>
+/// <summary>Diagnostics (not for merge): REACTOR_DIAG pan-samples, the trackers' samples as they came.</summary>
+public static class PointerVelocityDiag
+{
+    public static readonly bool On = (Environment.GetEnvironmentVariable("REACTOR_DIAG") ?? "").Contains("pan-samples", StringComparison.Ordinal);
+    public static readonly global::System.Collections.Concurrent.ConcurrentQueue<string> Samples = new();
+
+    internal static void Add(string what)
+    {
+        if (!On) return;
+        Samples.Enqueue(what);
+        while (Samples.Count > 400 && Samples.TryDequeue(out _)) { }
+    }
+
+    public static string Take()
+    {
+        var all = string.Join(" ", Samples);
+        Samples.Clear();
+        return all;
+    }
+}
+
 internal sealed class PointerVelocity
 {
     /// <summary>How far back the estimate looks, in milliseconds (Android's tracker uses about 100 ms).</summary>
@@ -1538,6 +1559,7 @@ internal sealed class PointerVelocity
     /// </summary>
     public bool Press(uint? pointer, double timeMs, Point at)
     {
+        PointerVelocityDiag.Add($"P{timeMs:0.0}#{pointer}{(Foreign(pointer) ? "refused" : "")}");
         if (Foreign(pointer)) return false;
         Clear();
         _pointer = pointer;
@@ -1546,12 +1568,16 @@ internal sealed class PointerVelocity
     }
 
     /// <summary>Adds a move unless it is another pointer's than the owner's; says whether it moved.</summary>
-    public PointerSample Add(uint? pointer, double timeMs, Point at) =>
-        Foreign(pointer) ? PointerSample.Refused : Add(timeMs, at) ? PointerSample.Moved : PointerSample.Still;
+    public PointerSample Add(uint? pointer, double timeMs, Point at)
+    {
+        if (Foreign(pointer)) { PointerVelocityDiag.Add($"F{timeMs:0.0}#{pointer}"); return PointerSample.Refused; }
+        return Add(timeMs, at) ? PointerSample.Moved : PointerSample.Still;
+    }
 
     /// <summary>The owner's release: its sample counts and the ownership ends. Another pointer's is refused (false).</summary>
     public bool Release(uint? pointer, double timeMs, Point at)
     {
+        PointerVelocityDiag.Add($"R{timeMs:0.0}#{pointer}");
         if (Foreign(pointer)) return false;
         Add(timeMs, at);
         Disown();
@@ -1580,8 +1606,13 @@ internal sealed class PointerVelocity
         {
             moved = _samples[^1].At != at;
             _samples[^1] = (timeMs, at);
+            PointerVelocityDiag.Add($"={timeMs:0.0}:{at.X:0.####},{at.Y:0.####}");
         }
-        else if (_samples.Count > 0 && _samples[^1].At == at) return false;
+        else if (_samples.Count > 0 && _samples[^1].At == at)
+        {
+            PointerVelocityDiag.Add($"s{timeMs:0.0}");
+            return false;
+        }
         else
         {
             moved = true;
@@ -1590,6 +1621,8 @@ internal sealed class PointerVelocity
         var drop = 0;
         while (_samples.Count - drop > 2 && timeMs - _samples[drop].Time > Window) drop++;
         if (drop > 0) _samples.RemoveRange(0, drop);
+        if (PointerVelocityDiag.On)
+            PointerVelocityDiag.Add($"+{timeMs:0.0}:{at.X:0.####},{at.Y:0.####}[{string.Join(";", _samples.Select(x => $"{x.Time:0.0}:{x.At.X:0.####}"))}]v{MoveVelocity.X:0.###}");
         return moved;
     }
 
