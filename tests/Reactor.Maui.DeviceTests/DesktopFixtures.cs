@@ -338,8 +338,17 @@ public static partial class Fixtures
                     {
                         // Spec 908 WI3: two InputInjector contacts about the view's center (W48).
                         factor = to / from;
-                        how = await WinIx.Pinch(view, DesktopPlatform.Frame(view).Center, from, to, 30, 16);
-                        await IxUntil(() => updates.Any(u => u.Phase == GesturePhase.Ended), 4000);
+                        using (var trace = new PinchTrace(view, watched))
+                        {
+                            how = await WinIx.Pinch(view, DesktopPlatform.Frame(view).Center, from, to, 30, 16);
+                            await IxUntil(() => updates.Any(u => u.Phase == GesturePhase.Ended), 4000);
+                            await Task.Delay(200);
+                            var inj = WinTouch.DiagInjections;
+                            var gaps = inj.Zip(inj.Skip(1), (x, y) => y - x).ToList();
+                            log.Add($"  diag: injections {inj.Count}, gap max {(gaps.Count > 0 ? gaps.Max() : 0):0} ms, gaps>40 [{string.Join(" ", gaps.Select((g, i) => (g, i)).Where(t => t.g > 40).Select(t => $"{t.i + 1}:{t.g:0}"))}]");
+                            log.Add($"  diag: inject at [{string.Join(" ", inj.Select(t => $"{t:0}"))}]");
+                            log.Add($"  diag: events {trace}");
+                        }
                     }
 #endif
                     else
@@ -1642,3 +1651,63 @@ public static partial class Fixtures
         }
     }
 }
+
+#if WINDOWS
+/// <summary>Diagnostics (maui/diag-flakes-2): a pinch target's WinUI pointer and manipulation events and MAUI's pinch statuses, timed on WinTouch's clock.</summary>
+internal sealed class PinchTrace : IDisposable
+{
+    private readonly List<string> _events = [];
+    private readonly List<Action> _undo = [];
+    private readonly PinchGestureRecognizer? _pinch;
+    private readonly EventHandler<PinchGestureUpdatedEventArgs>? _onPinch;
+    private string T => $"{WinTouch.DiagClock.Elapsed.TotalMilliseconds:0}";
+
+    public PinchTrace(IView view, PinchGestureRecognizer? pinch)
+    {
+        var platform = view.Handler?.PlatformView as Microsoft.UI.Xaml.UIElement;
+        var container = (view.Handler as IViewHandler)?.ContainerView as Microsoft.UI.Xaml.UIElement;
+        var root = platform?.XamlRoot?.Content as Microsoft.UI.Xaml.UIElement;
+        Watch("p", platform);
+        if (!ReferenceEquals(container, platform)) Watch("c", container);
+        Watch("r", root);
+        _pinch = pinch;
+        if (pinch is not null)
+        {
+            _onPinch = (_, e) => { if (e.Status != GestureStatus.Running) _events.Add($"{T}:maui-{e.Status}"); };
+            pinch.PinchUpdated += _onPinch;
+        }
+    }
+
+    private void Watch(string tag, Microsoft.UI.Xaml.UIElement? e)
+    {
+        if (e is null) { _events.Add($"{tag}=null"); return; }
+        _events.Add($"{tag}={e.GetType().Name}");
+        void P(Microsoft.UI.Xaml.RoutedEvent ev, string name)
+        {
+            var h = new Microsoft.UI.Xaml.Input.PointerEventHandler((_, a) => _events.Add($"{T}:{tag}.{name}#{a.Pointer.PointerId}{(a.Handled ? "h" : "")}"));
+            e.AddHandler(ev, h, true);
+            _undo.Add(() => e.RemoveHandler(ev, h));
+        }
+        P(Microsoft.UI.Xaml.UIElement.PointerPressedEvent, "Pressed");
+        P(Microsoft.UI.Xaml.UIElement.PointerReleasedEvent, "Released");
+        P(Microsoft.UI.Xaml.UIElement.PointerCanceledEvent, "Canceled");
+        P(Microsoft.UI.Xaml.UIElement.PointerCaptureLostEvent, "CaptureLost");
+        P(Microsoft.UI.Xaml.UIElement.PointerExitedEvent, "Exited");
+        var ms = new Microsoft.UI.Xaml.Input.ManipulationStartedEventHandler((_, a) => _events.Add($"{T}:{tag}.MStarted"));
+        var mc = new Microsoft.UI.Xaml.Input.ManipulationCompletedEventHandler((_, a) => _events.Add($"{T}:{tag}.MCompleted{(a.IsInertial ? "-inertial" : "")}"));
+        var mi = new Microsoft.UI.Xaml.Input.ManipulationInertiaStartingEventHandler((_, a) => _events.Add($"{T}:{tag}.MInertia"));
+        e.AddHandler(Microsoft.UI.Xaml.UIElement.ManipulationStartedEvent, ms, true);
+        e.AddHandler(Microsoft.UI.Xaml.UIElement.ManipulationCompletedEvent, mc, true);
+        e.AddHandler(Microsoft.UI.Xaml.UIElement.ManipulationInertiaStartingEvent, mi, true);
+        _undo.Add(() => { e.RemoveHandler(Microsoft.UI.Xaml.UIElement.ManipulationStartedEvent, ms); e.RemoveHandler(Microsoft.UI.Xaml.UIElement.ManipulationCompletedEvent, mc); e.RemoveHandler(Microsoft.UI.Xaml.UIElement.ManipulationInertiaStartingEvent, mi); });
+    }
+
+    public override string ToString() => string.Join(" ", _events);
+
+    public void Dispose()
+    {
+        foreach (var u in _undo) u();
+        if (_pinch is not null && _onPinch is not null) _pinch.PinchUpdated -= _onPinch;
+    }
+}
+#endif

@@ -762,6 +762,10 @@ internal static class WinInput
 /// </summary>
 internal static class WinTouch
 {
+    /// <summary>Diagnostics (maui/diag-flakes-2): each injected frame's time (ms from the first), the last gesture's.</summary>
+    internal static readonly List<double> DiagInjections = [];
+    internal static readonly global::System.Diagnostics.Stopwatch DiagClock = global::System.Diagnostics.Stopwatch.StartNew();
+
     private static Windows.UI.Input.Preview.Injection.InjectedInputTouchInfo Info(uint id, WinNative.POINT p, Windows.UI.Input.Preview.Injection.InjectedInputPointerOptions options) => new()
     {
         Contact = new Windows.UI.Input.Preview.Injection.InjectedInputRectangle { Left = 2, Right = 2, Top = 2, Bottom = 2 },
@@ -778,6 +782,8 @@ internal static class WinTouch
     /// <summary>One or more contacts moving together from <paramref name="from"/> to <paramref name="to"/> (DIPs in the element).</summary>
     internal static async Task Drag(Microsoft.UI.Xaml.UIElement element, Point[] from, Point[] to, int steps = 12, int stepMs = 16, int holdBeforeUpMs = 0)
     {
+        DiagInjections.Clear();
+        var diagClock = DiagClock;
         var injector = Windows.UI.Input.Preview.Injection.InputInjector.TryCreate() ?? throw new CheckFailedException("InputInjector.TryCreate returned null");
         await WinNative.RequireFront(WinInput.WindowOf(element), "touch input");
         injector.InitializeTouchInjection(Windows.UI.Input.Preview.Injection.InjectedInputVisualizationMode.None);
@@ -786,10 +792,11 @@ internal static class WinTouch
             const Windows.UI.Input.Preview.Injection.InjectedInputPointerOptions Contact =
                 Windows.UI.Input.Preview.Injection.InjectedInputPointerOptions.InRange | Windows.UI.Input.Preview.Injection.InjectedInputPointerOptions.InContact;
             WinNative.POINT At(int i, double t) => WinInput.ScreenPoint(element, new Point(from[i].X + (to[i].X - from[i].X) * t, from[i].Y + (to[i].Y - from[i].Y) * t));
-            injector.InjectTouchInput([.. from.Select((_, i) => Info((uint)i + 1, At(i, 0), Windows.UI.Input.Preview.Injection.InjectedInputPointerOptions.PointerDown | Contact | Windows.UI.Input.Preview.Injection.InjectedInputPointerOptions.New))]);
+            DiagInjections.Add(diagClock.Elapsed.TotalMilliseconds); injector.InjectTouchInput([.. from.Select((_, i) => Info((uint)i + 1, At(i, 0), Windows.UI.Input.Preview.Injection.InjectedInputPointerOptions.PointerDown | Contact | Windows.UI.Input.Preview.Injection.InjectedInputPointerOptions.New))]);
             for (var step = 1; step <= steps; step++)
             {
                 await Task.Delay(stepMs);
+                DiagInjections.Add(diagClock.Elapsed.TotalMilliseconds);
                 injector.InjectTouchInput([.. from.Select((_, i) => Info((uint)i + 1, At(i, (double)step / steps), Windows.UI.Input.Preview.Injection.InjectedInputPointerOptions.Update | Contact))]);
             }
             if (holdBeforeUpMs > 0)
@@ -801,6 +808,7 @@ internal static class WinTouch
                     injector.InjectTouchInput([.. from.Select((_, i) => Info((uint)i + 1, At(i, 1), Windows.UI.Input.Preview.Injection.InjectedInputPointerOptions.Update | Contact))]);
                 }
             }
+            DiagInjections.Add(diagClock.Elapsed.TotalMilliseconds);
             injector.InjectTouchInput([.. from.Select((_, i) => Info((uint)i + 1, At(i, 1), Windows.UI.Input.Preview.Injection.InjectedInputPointerOptions.PointerUp))]);
             await Task.Delay(30);
         }
