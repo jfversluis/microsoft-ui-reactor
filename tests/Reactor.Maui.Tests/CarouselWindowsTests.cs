@@ -352,8 +352,10 @@ public class CarouselWindowsLogicTests
         scroll.Start(600, 600 + 300, 1);
         Assert.Equal(AppScrollFinal.Done, scroll.Final(300, 1, onItem: false)); // a key moved the list back
         Assert.Equal(AppScrollFinal.None, scroll.Final(600, 1, onItem: false)); // over: a later change is nobody's to undo
+        // Past the target on its own path, its item not there: asked again (verification round 3: the panel re-anchored its
+        // content under the scroll, gate 49065932445; the user's key or wheel ends the scroll by its event, V5).
         scroll.Start(600, 900, 1);
-        Assert.Equal(AppScrollFinal.Done, scroll.Final(1200, 1, onItem: false)); // past the target: not a stop short
+        Assert.Equal(AppScrollFinal.AskAgain, scroll.Final(1200, 1, onItem: false));
         scroll.Start(600, 900, 1);
         Assert.Equal(AppScrollFinal.Done, scroll.Final(899.5, 1, onItem: true)); // landed on its item
     }
@@ -693,6 +695,39 @@ public class CarouselWindowsLogicTests
         flag.Open(isIntermediate: true);
         Assert.False(flag.Active);
         Assert.Equal(2, posted.Count); // an intermediate change posts nothing
+    }
+
+    [Fact]
+    public void Y_AStopPastItsReplannedTargetOnTheWrongItem_IsAskedAgain()
+    {
+        // Gate 49065932445 (OwnCallCommands (d)): the app's scroll to 4 stopped at the panel's end (935), was asked again, the
+        // probe's re-plan moved to 969.7, and the panel re-anchored its content under the animation: it stopped at 1181.7 with
+        // item 3 shown, past the target. That stop is on the scroll's own path: asked again from the item shown.
+        var (driver, surface) = Driver();
+        driver.Start(4, animate: true);
+        surface.Offset = 935;
+        surface.ScrollableWidth = 988;
+        surface.ShownNow = (3, -141);
+        surface.Planner = _ => 1094;
+        Assert.True(driver.OnFinal()); // the first ask
+        surface.Offset = 1181.7;
+        surface.ShownNow = (3, -69.7);
+        surface.Planner = _ => 1412;
+        Assert.True(driver.OnFinal()); // past the target, item 3: the second ask
+        Assert.Equal(1412, surface.Changes[^1]);
+        Assert.True(driver.Active);
+        Assert.Equal(2, driver.Target.Asks);
+
+        // Positive control: a stop against the scroll's direction is someone else's: over without an ask.
+        var (other, at) = Driver();
+        other.Start(4, animate: true);
+        at.Offset = 935;
+        at.ShownNow = (3, -141);
+        Assert.True(other.OnFinal());
+        at.Offset = 600;
+        at.ShownNow = (2, 0);
+        Assert.False(other.OnFinal());
+        Assert.False(other.Active);
     }
 
     [Fact]

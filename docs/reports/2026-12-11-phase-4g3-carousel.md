@@ -523,8 +523,9 @@ Both families requested changes at `8cffddefa`. Each fix has a mutant and a posi
   runs since (below).
 - **A stale in-dispatch flag:** if MAUI's handler throws out of a `ViewChanged` dispatch (its `HandleScroll` after a
   disconnect), the closer never ran and the next app request would take its first final as "being dispatched". The
-  port now clears the flag when its own `ViewChanged` runs, and a skipped final is logged. (`OwnCallCommands [controls]`
-  (a) ended an app's scroll with no driver log in `49038777570`; this is the one silent path that fits.)
+  port now clears the flag when its own `ViewChanged` runs, and a skipped final is logged. (Round 3, Y3: that reset was in
+  a later subscriber, which an aborted dispatch never reaches, and is replaced by the opener's posted clear; the
+  diagnosis of `49038777570` this line once suggested is withdrawn: nothing showed it.)
 - **Known non-carousel flakes this round:** `Interaction_Pinch_Values [direct]`, `Animate_RenderMidTween [direct]`,
   `Shell_FlyoutBehaviors_DeclaredOpen [direct]`, `Echo_CoercedWrites [controls]`, `SwipeView_OpenCloseThroughARef
   [controls]`, `Flow_Walk`, and the shared `CarouselView_Fling [direct]` and `CarouselView_LongHold [direct]` (a 0.1 DIP
@@ -560,6 +561,39 @@ At the final code `4212608a6`:
   `Interaction_DragDrop_Lease` 3 of 3; `Entry_Selection_Characterization_Focused [direct]` 2 of 3 (it fails 2 of 6 at the
   base `fa02bb0f`: pre-existing). **Shipping gate:** 9 / 9 legs exit 0, every `SHIP-DONE` `failures=0`, 0 IL warnings.
 - **Perf:** not rerun; no benchmark path changed (the carousel's controller, port and handler only).
+
+## Verification round 3 (Y1–Y7)
+
+Claude approved at `52fa4434c`; gpt requested changes, and the orchestrator found all five blockers credible. Each fix
+has a mutant and a positive control.
+
+| Finding | Fix | Test (positive control) | Mutant → result |
+|---|---|---|---|
+| Y1 the watchdog's timer before the first frame after a stall expired on the frames before it | the time bound's check reads the clock: a gap since the last frame is a stall whose frames haven't come; 10 of the timer's checks with no frame between them (rendering stopped while the UI thread is free) expire (`WatchdogClock.MayExpireOnTime(now)`, AB17) | headless `Y1_TheTimersCheckBeforeTheFirstFrameAfterAStall_…` (no stall: may expire), `Y1_RenderingStoppedWhileTheUIThreadIsFree_…` (a frame between checks restarts the count) | Y1a (the clock ignored), Y1b (rendering stopped never expires): **killed** |
+| Y2 a probe's re-entrant layout pass could be undone; 10 probes ended ownership | after each re-entrant call (the layout pass, the plan, a `ChangeView`) the driver checks the scroll is still its own (not cleared, replaced or retired); the port's retirement retires the driver; a probe issues again only when the re-plan moved past the tolerance or the extent changed; after 10 probes the scroll is only watched, still the app's until its final, a cancellation or `SettleBound` (reported over then) (AB20) | headless `Y2_*`: cleared, replaced and retired inside a probe's layout pass, cleared inside an ask's layout pass and inside its own `ChangeView`; a valid animation starting after 10 probes ends at its final, reported over once; the plan or extent moved (issued: positive control) or not (not issued); `V3_AnAskThatRaisesNothing_IsProbedEachFrame_ThenWatchedUntilItsBound` (renamed from `…ThenOver`: the semantics the decision changed) | Y2a–Y2i, 9 of 9 **killed** |
+| Y3 the in-dispatch flag's recovery sat in a later subscriber | `FinalDispatchFlag`: the opener posts a clear at high priority (after the dispatch, ahead of normal work) that resets the flag unless a newer dispatch opened; round 2's reset in the port's handler removed; the gate diagnosis withdrawn | headless `Y3_*` (an aborted dispatch cleared by its post; an older post leaves a newer dispatch set, its own clears it); device `AppScrollInFlight` (d): a final whose closer is skipped (a seam, as a throw leaves it), then `ScrollTo(3)` before any other event: not taken as made inside it, lands, reported once (the flag set at the skip: positive control) | Y3a (no post), Y3b (no generation): **killed** headless; y3 device (no post) **killed** (`49065884733`: skips its first final) |
+| Y4 `LoopSwipe` retried on the product's verdict | the retry needs a witness of the input's delivery: the scroll viewer carried the content under half a page; a swipe carried half a page or more that aligned back fails (AB34); the run's swipes and retries are reported by `OwnershipPremise`. **W76** compares plain MAUI at its own and at Reactor's looping offsets | `LayoutChange` (6 loop swipes, 0 made again, `49063771503`) | y4 device (a looping carousel's first swipe taken back after its manipulation) **killed** (`49065894359`: carried 200 of 150, "not made again", reports `[]`); the old rule's condition (the item shown unchanged) held there, so it would have made the swipe again |
+| Y5 "shrink below" unexplained | `CarouselView_ShrinkBelow_Stress_Windows` (on demand): the case 50 times per registry with the trace on | `49063777745`: **100 of 100 pass, 0 occurrences** | — (a residual: the decision's waiver below) |
+| Y6 README: `.Set(...)` settings said lost at a remount | they're applied to the new view (the declaration is); one-off ref changes and handlers attached outside the declaration are lost (README, AB31) | — | — |
+| Y7 no device mutant for the key/wheel subscriptions | device cases: the app's `ScrollTo(4)`, then the user's Left key (`Keyboard`) or wheel (`Wheel`) during it; the port counts the scrolls the user's input ended | the app's scroll was on its way at the input (positive control); ended by it once | y7k (the key subscription removed), y7w (the wheel's): **killed** (`49065904890`, `49065914829`: ended 0) |
+
+**W76 (Y4's comparison):** plain MAUI, as created (offsets from 1,624 up, no snap): the content carried under half a page
+in 3 and 2 of 20 swipes (62–86 DIPs for a 240-DIP drag; `49063784636`, `49065871000`), and moved without
+`DirectManipulationStarted` in 4–5 of 20. At Reactor's looping offsets: plain MAUI 0 of 20, Reactor 0 of 40. A short carry
+is the input's delivery (plain MAUI shows it), not Reactor's or the looping offsets'; the witness is the carried distance
+alone, since plain MAUI's content also moved without the manipulation event.
+
+**Y5's waiver (the orchestrator's decision: 0 in at least 50):** "shrink below the position" is a tracked residual, not
+resolved. If it recurs, what a user sees: the hide's bound releases the list at 500 ms showing the neighbouring item, and
+the controller projects the declared item at its next rest (a transient neighbouring item). The chase's guard and
+per-frame logs stay, to catch it in the gates.
+
+**The UI Automation residual:** a UIA scroll in the same direction during an app's scroll is asked again (no event tells
+it apart). Public caveat in the README's carousel section and the CHANGELOG; tracked as spec 908 §9.3 Q-7.
+
+### Verification round 3's evidence
+
+GATES_TBD
 
 ## Open for the orchestrator
 

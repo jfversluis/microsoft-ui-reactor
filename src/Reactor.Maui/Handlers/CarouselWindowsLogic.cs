@@ -409,10 +409,11 @@ internal sealed class AppScrollTarget(Func<long> ticks, TimeSpan bound)
         var travel = target - _start;
         var moved = offset - _start;
         var atTarget = Math.Abs(offset - target) <= tolerance;
-        // Short on its own path, or not moved at all (an ask the scroll viewer clamped where it already was).
-        var onPathShort = !atTarget
-            && (Math.Abs(moved) < 0.5 || Math.Sign(moved) == Math.Sign(travel) && Math.Abs(moved) < Math.Abs(travel));
-        if ((atTarget || onPathShort) && _asks < MaxAsks)
+        // On its own path (short of the target, or past it: the panel re-anchored its content under the scroll, verification
+        // round 3's gate 49065932445 landed at 1181.7 for 969.7 with item 3 shown), or not moved at all (an ask the scroll
+        // viewer clamped where it already was). A stop against its direction is someone else's.
+        var onPath = !atTarget && (Math.Abs(moved) < 0.5 || Math.Sign(moved) == Math.Sign(travel));
+        if ((atTarget || onPath) && _asks < MaxAsks)
         {
             _asks++;
             return AppScrollFinal.AskAgain;
