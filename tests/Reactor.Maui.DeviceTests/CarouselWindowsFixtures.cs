@@ -42,6 +42,7 @@ public static partial class Fixtures
             new($"CarouselView_AppScrollInFlight_Windows [{r.Name}]", c => WinCarouselAppScrollInFlight(c, r.Create()), 120),
             new($"CarouselView_WithoutUseReactor_Windows [{r.Name}]", c => WinCarouselWithoutUseReactor(c, r.Create()), 120),
             new($"CarouselView_ShrinkBelow_Stress_Windows [{r.Name}]", c => WinCarouselShrinkBelowStress(c, r.Create(), 50), 900, OnDemand: true),
+            new($"CarouselView_Reload_Stress_Windows [{r.Name}]", c => WinCarouselReloadStress(c, r.Create(), 25), 900, OnDemand: true),
         }),
         new("CarouselView_MissingHandler_Windows", WinCarouselMissingHandler, 60),
         // Last of the Windows carousel fixtures: spec 908 §5.7's gate premise 4 over every carousel the run mounted.
@@ -62,59 +63,85 @@ public static partial class Fixtures
     private static Task WinCarouselAppScrollInFlight(FixtureContext c, ElementHandlerRegistry registry) => WinOnly();
     private static Task WinCarouselWithoutUseReactor(FixtureContext c, ElementHandlerRegistry registry) => WinOnly();
     private static Task WinCarouselShrinkBelowStress(FixtureContext c, ElementHandlerRegistry registry, int runs) => WinOnly();
+    private static Task WinCarouselReloadStress(FixtureContext c, ElementHandlerRegistry registry, int runs) => WinOnly();
     private static Task WinCarouselMissingHandler(FixtureContext c) => WinOnly();
     private static Task WinCarouselOwnershipPremise(FixtureContext c) => WinOnly();
 #else
     // ── PR #35's review, M12: the same native unloaded and loaded again; a real handler replacement ─────────────────────
 
+    // The same native out of its panel and back at the declared item 3 (Reload's first case).
+    private static async Task ReloadCase(FixtureContext c, ElementHandlerRegistry registry)
+    {
+        CarouselPlacementSeams.Trace = true;
+        var (view, state) = await ShowCarouselApp(c, registry, accept: true, position: 3);
+        var native = view.Handler!.PlatformView;
+        // The native itself out of its panel and back (either registry's layout: the direct one has no MAUI children).
+        // The nearest panel that holds it, or the wrapper MAUI put around it, as a child.
+        W.UIElement element = (W.FrameworkElement)native!;
+        WC.Panel? panel = null;
+        for (var node = (W.DependencyObject)element; node is not null; node = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(node))
+        {
+            if (Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(node) is WC.Panel holder && node is W.UIElement child && holder.Children.Contains(child))
+            {
+                panel = holder;
+                element = child;
+                break;
+            }
+        }
+        Check(panel is not null, "a panel holds the carousel's native (positive control)");
+        var index = panel!.Children.IndexOf(element);
+        var nativeElement = (W.FrameworkElement)native!;
+        var port = WinPortOf(view);
+        using var frames = new WinCarouselFrames(() => view);
+        panel.Children.RemoveAt(index);
+        await c.WaitFor(() => !nativeElement.IsLoaded, "unloaded", 5000);
+        await c.Settle(300);
+        panel.Children.Insert(index, element);
+        await c.WaitFor(() => view.Handler?.PlatformView is W.FrameworkElement { IsLoaded: true }, "loaded again", 5000);
+        await CarouselSettled(c, view);
+        await c.Settle(300);
+        await CarouselSettled(c, view);
+        frames.Dispose();
+        var visible = frames.Visible.ToList();
+        Note($"unloaded and loaded again: same native {ReferenceEquals(native, view.Handler?.PlatformView)}, same port {ReferenceEquals(port, view.Controller.Port)}; frames {frames.Describe()}; shown {ShownKey(view)}, reports [{string.Join(",", state.Reports)}]; trace {WinTrace(view, 60)}");
+        Check(ReferenceEquals(native, view.Handler?.PlatformView), "the same native (positive control)");
+        Check(visible.Count > 0 && visible.All(k => k == "p3"), $"every visible frame shows the declared item ({string.Join(",", visible.Distinct())})");
+        Equal("p3", ShownKey(view), "at rest: the declared item");
+        Equal(0, state.Reports.Count, "nothing reported");
+        state.SetPosition(1);
+        await c.Drain();
+        await CarouselSettled(c, view);
+        Equal("p1", ShownKey(view), "a later declared change is projected");
+        Equal(0, state.Reports.Count, "and not reported");
+        c.Unmount();
+    }
+
+    // Verification round 3: a list loaded again whose placement didn't converge (gates 49065940297, 49072566927), repeated to
+    // measure its rate. On demand.
+    private static async Task WinCarouselReloadStress(FixtureContext c, ElementHandlerRegistry registry, int runs)
+    {
+        var failures = new List<string>();
+        for (var r = 0; r < runs; r++)
+        {
+            try
+            {
+                await ReloadCase(c, registry);
+            }
+            catch (CheckFailedException e)
+            {
+                failures.Add($"#{r}: {e.Message}");
+                c.Unmount();
+            }
+        }
+        Note($"reload: {runs} runs, {failures.Count} failed{(failures.Count > 0 ? ": " + string.Join(" | ", failures) : "")}");
+        Equal(0, failures.Count, "reload: every run shows the declared item on every visible frame");
+    }
+
     private static async Task WinCarouselReload(FixtureContext c, ElementHandlerRegistry registry)
     {
         // The same native, removed from its layout and added back at the declared item: nothing reported, the declared item
         // on every visible frame, and a later declared change still projected.
-        {
-            CarouselPlacementSeams.Trace = true;
-            var (view, state) = await ShowCarouselApp(c, registry, accept: true, position: 3);
-            var native = view.Handler!.PlatformView;
-            // The native itself out of its panel and back (either registry's layout: the direct one has no MAUI children).
-            // The nearest panel that holds it, or the wrapper MAUI put around it, as a child.
-            W.UIElement element = (W.FrameworkElement)native!;
-            WC.Panel? panel = null;
-            for (var node = (W.DependencyObject)element; node is not null; node = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(node))
-            {
-                if (Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(node) is WC.Panel holder && node is W.UIElement child && holder.Children.Contains(child))
-                {
-                    panel = holder;
-                    element = child;
-                    break;
-                }
-            }
-            Check(panel is not null, "a panel holds the carousel's native (positive control)");
-            var index = panel!.Children.IndexOf(element);
-            var nativeElement = (W.FrameworkElement)native!;
-            var port = WinPortOf(view);
-            using var frames = new WinCarouselFrames(() => view);
-            panel.Children.RemoveAt(index);
-            await c.WaitFor(() => !nativeElement.IsLoaded, "unloaded", 5000);
-            await c.Settle(300);
-            panel.Children.Insert(index, element);
-            await c.WaitFor(() => view.Handler?.PlatformView is W.FrameworkElement { IsLoaded: true }, "loaded again", 5000);
-            await CarouselSettled(c, view);
-            await c.Settle(300);
-            await CarouselSettled(c, view);
-            frames.Dispose();
-            var visible = frames.Visible.ToList();
-            Note($"unloaded and loaded again: same native {ReferenceEquals(native, view.Handler?.PlatformView)}, same port {ReferenceEquals(port, view.Controller.Port)}; frames {frames.Describe()}; shown {ShownKey(view)}, reports [{string.Join(",", state.Reports)}]; trace {WinTrace(view, 60)}");
-            Check(ReferenceEquals(native, view.Handler?.PlatformView), "the same native (positive control)");
-            Check(visible.Count > 0 && visible.All(k => k == "p3"), $"every visible frame shows the declared item ({string.Join(",", visible.Distinct())})");
-            Equal("p3", ShownKey(view), "at rest: the declared item");
-            Equal(0, state.Reports.Count, "nothing reported");
-            state.SetPosition(1);
-            await c.Drain();
-            await CarouselSettled(c, view);
-            Equal("p1", ShownKey(view), "a later declared change is projected");
-            Equal(0, state.Reports.Count, "and not reported");
-            c.Unmount();
-        }
+        await ReloadCase(c, registry);
 
         // Verification round 3's gate (49065940297): a list loaded again whose placement didn't converge (forced here: each
         // jump lands a page off), revealed by the watchdog on another item. Its rest is the placement's: the controller
