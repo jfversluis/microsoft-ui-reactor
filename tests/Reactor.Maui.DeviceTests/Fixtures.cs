@@ -30,6 +30,7 @@ public static partial class Fixtures
         .. EchoFixtures(),
         .. TeardownFixtures(),
         .. WindowFixtures(),
+        .. PlainSwapFixtures(),
         .. NavigationHostFixtures(),
         .. ShellFixtures(),
         .. DialogFixtures(),
