@@ -673,6 +673,12 @@ Conventions for contributors:
 
 ### Fixed
 
+- **MAUI renderer, Android direct entries.** Changing a focused direct `Entry`'s keyboard, password flag or read-only
+  flag could erase the text the user had typed. MAUI's core entry handler maps the text again with each of those
+  changes and writes it even when it is unchanged, putting the caret at the end; under a focused field the input method
+  then replaced the word it was composing with an empty composition. A direct entry now writes its text to the field only
+  when it differs, as a Controls `Entry` does, so the caret stays where it was.
+
 - **MAUI renderer, iOS and Mac Catalyst lists (spec 905 §4.12 deviation 9).** A Mac Catalyst app could hang (and an
   iOS app throw) in a layout pass after a `CollectionView` or `CarouselView` let go of its cells. MAUI's list cells
   can't be marshaled again once their managed peer is collected, and Reactor's item content was still in them. A list

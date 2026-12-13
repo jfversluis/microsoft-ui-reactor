@@ -910,8 +910,17 @@ public static partial class Fixtures
             })
             {
                 props.Log.Calls.Clear();
+#if ANDROID
+                // A keyboard change leaves the field's text as it is: rewriting the same text moves the caret and replaces
+                // what the input method is composing, which erased the user's text (direct entries, before
+                // DirectEntryText). The password step's rewrite is Android's own (its transformation method sets the text).
+                using var writes = name == "keyboard" ? new AndroidTextWrites(entry) : null;
+#endif
                 props.Log.SetExtras!(extras);
                 await Settled(c);
+#if ANDROID
+                if (writes is not null) Equal(0, writes.Count, $"focused={focused} {name}: the platform's text was written again ({writes})");
+#endif
                 var after = RefPlatform.Selection(entry);
                 var reported = props.Log.Calls.Where(x => x.StartsWith("selection", StringComparison.Ordinal)).ToList();
                 Note($"{renderer} focused={focused} {name}: selection {after}, calls [{string.Join("; ", props.Log.Calls)}]");
@@ -1116,3 +1125,40 @@ public static partial class Fixtures
         }
     }
 }
+
+#if ANDROID
+/// <summary>The writes to an entry's Android field while it lives: each text change the field raised, but the input method's.</summary>
+internal sealed class AndroidTextWrites : Java.Lang.Object, Android.Text.ITextWatcher
+{
+    private readonly Android.Widget.EditText _field;
+    private readonly List<string> _texts = [];
+    private readonly List<string> _inputMethod = [];
+
+    public AndroidTextWrites(IView entry)
+    {
+        _field = entry.Handler?.PlatformView as Android.Widget.EditText ?? throw new CheckFailedException("the entry has no Android field");
+        _field.AddTextChangedListener(this);
+    }
+
+    public int Count => _texts.Count;
+
+    public void AfterTextChanged(Android.Text.IEditable? s) { }
+
+    public void BeforeTextChanged(Java.Lang.ICharSequence? s, int start, int count, int after) { }
+
+    public void OnTextChanged(Java.Lang.ICharSequence? s, int start, int before, int count)
+    {
+        // The input method's own edits (through its InputConnection) are the user's, not a write.
+        var fromInputMethod = new Java.Lang.Throwable().GetStackTrace().Any(f => f.ClassName?.Contains("InputConnection", StringComparison.Ordinal) == true);
+        (fromInputMethod ? _inputMethod : _texts).Add($"'{s}' at {start}, {before} → {count}");
+    }
+
+    public override string ToString() => string.Join("; ", _texts) + (_inputMethod.Count > 0 ? $"; the input method's: {string.Join("; ", _inputMethod)}" : "");
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing) _field.RemoveTextChangedListener(this);
+        base.Dispose(disposing);
+    }
+}
+#endif

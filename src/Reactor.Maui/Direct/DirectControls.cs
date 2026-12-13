@@ -119,6 +119,10 @@ public sealed class DirectButton : DirectControl, ITextButton
 
 public sealed class DirectEntry : DirectControl, IEntry
 {
+#if ANDROID
+    static DirectEntry() => Handlers.DirectEntryText.Register();
+
+#endif
     private string _text = "";
     private string _placeholder = "";
     private Color _placeholderColor = null!;
