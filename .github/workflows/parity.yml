@@ -1,0 +1,47 @@
+name: Parity harness
+
+# Spec 909 §6: the harness's headless tests run on every change to the harness. Device jobs (controls, gate,
+# calibrate) are added to this workflow as their modes land.
+
+on:
+  push:
+    branches: [maui/phase-05-parity]
+    paths:
+      - 'tools/Reactor.Parity/**'
+      - 'tools/Reactor.Parity.Core/**'
+      - 'tests/Reactor.Parity.Tests/**'
+      - 'Directory.Packages.props'
+      - '.github/workflows/parity.yml'
+  pull_request:
+    paths:
+      - 'tools/Reactor.Parity/**'
+      - 'tools/Reactor.Parity.Core/**'
+      - 'tests/Reactor.Parity.Tests/**'
+      - '.github/workflows/parity.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_NOLOGO: 1
+
+jobs:
+  headless:
+    name: Headless tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 11.0.x
+      - name: Build (Release, warnings as errors)
+        run: dotnet build tests/Reactor.Parity.Tests -c Release -nologo -v:q
+      - name: Test
+        run: dotnet test tests/Reactor.Parity.Tests -c Release --no-build --report-trx --results-directory out
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: parity-headless
+          path: out/
