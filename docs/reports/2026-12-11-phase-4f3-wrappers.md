@@ -173,6 +173,36 @@ Verification round 2. Head `b6bd9d7e` (the change: the echo entry's older-arm ru
 | Android (emulator-5560) | 378/44/0; interop 21/2/0 |
 | iPhone (the fresh simulator) | interop 23/0/0. Default suite: run 1 371/48/3 (`Echo_ProgrammaticWrites_ReportNothing_NowOrLater [controls]`, `Gate_CollectionView_SelectionChanged_InsideTheWrite`, `Interaction_DragDrop_WindowObserver`; isolated 3/3 clean); run 2 366/48/8, all host-gesture fixtures (`Interaction_Pan_Values`, `_DragDrop_*`, `_Recycle`, `_Matrix`). `Interaction_` isolated: one run lost its WebDriverAgent session (`NoSuchElementError` on every gesture, 9 failed), the next 16/16. None of these mounts a wrapper or uses an armed entry; since `57db475c` (two clean full runs on this simulator) only the armed entry changed, and #31's head failed the same gesture family there (13) |
 
+**The clean iPhone run, and the earlier iPhone failures explained** (verification round 3, `b6bd9d7e`, FBB64EA5 shut
+down and booted again, WebDriverAgent on 8113 restarted, under the device lock):
+
+| Run | The tree's previous `ios.log` | Result | Pinch "no such element" |
+|---|---|---|---|
+| A | left in place, as in every earlier local run | the app died after fixture 18; `Echo_ProgrammaticWrites_ReportNothing_NowOrLater` failed on both registries | 8 |
+| B | removed before the gesture follower started | **374/48/0** | 0 |
+
+- **Cause (the test harness, not the build).** The host-gesture follower (`tests/Reactor.Maui.DeviceTests/host-gestures.py`)
+  reads `artifacts/device-tests/ios.log` from its start, and `run.sh` deletes that file only after its build and install,
+  so the tree's previous run's requests are replayed as real taps, holds, drags and pinches while the new app builds,
+  launches and runs its first fixtures. In run A the follower started at 13:35:59 on a 347,443-byte log; the new log
+  appeared at 13:36:39; the first "no such element" came at 13:36:43, a replayed pinch asking for `reactor-pinch-target`
+  while WebDriverAgent's tree was the benchmark app (2 elements) and the screen the device-test app's launch screen (page
+  source and screenshot captured). Replayed taps then reached fixtures 1–18 (the Echo fixtures saw "check False" and
+  "stepper 31", taps no fixture made), and the app died of a stack overflow in the iOS runtime's class lookup, as #31's
+  head's first launch on that boot had during a replay. If the new log outgrows the old one while the follower is still
+  replaying, the follower misses the new run altogether and never serves its requests whose ids it already handled (the
+  first head run on that boot: 7001, 7002, 7004, 7005, 7007, 7008), which is what failed the gesture fixtures later in
+  a run. The head's tree always held a previous full-suite log; #31's held a crashed 32-fixture log with no gesture
+  requests, hence "head only". CI starts without a log; the harness fix lands separately (`maui/flake-fixes-2`).
+- **The two builds compared** (clean bin/obj, source paths mapped, both commits; every assembly read through
+  `System.Reflection.Metadata`: the assembly attributes, a hash of every method's IL, every user string). The device-test
+  app, `Reactor.Core`, `Reactor.Wrappers.Abstractions`, the shadow assembly, the generator and the analyzers differ only
+  in `AssemblyInformationalVersion` (the commit SHA); `Microsoft.UI.Reactor.Maui.dll` in that and the body of
+  `ArmedControlledEntry.IsEcho` (the comparison's positive control: it sees a one-line change). Every user string is
+  identical, `reactor-pinch-target` included; the generated sources (3 files), the package and project references and the
+  output file lists are identical. `git diff 57db475c b6bd9d7e` changes no device test, generator or project file, and
+  the default device build creates no armed entry (its only callers are the interop build's generated wrappers).
+
 Verification round 1. Head `57db475c` (`d5416695` plus one `global::` qualifier the Windows build needed; the Apple IL is
 the same, and the Android legs and the iPhone default leg ran at `d5416695`).
 
