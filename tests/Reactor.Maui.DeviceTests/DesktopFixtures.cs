@@ -340,10 +340,16 @@ public static partial class Fixtures
                         factor = to / from;
                         using (var trace = new PinchTrace(view, watched))
                         {
+                            var diagMode = Environment.GetEnvironmentVariable("REACTOR_DIAG") ?? "";
+                            var gc0 = (GC.CollectionCount(0), GC.CollectionCount(1), GC.CollectionCount(2), GC.GetTotalPauseDuration());
+                            if (diagMode.Contains("ui-stall", StringComparison.Ordinal))
+                                _ = Task.Run(async () => { await Task.Delay(250); MainThread.BeginInvokeOnMainThread(() => Thread.Sleep(600)); });
                             how = await WinIx.Pinch(view, DesktopPlatform.Frame(view).Center, from, to, 30, 16);
+                            log.Add($"  diag: GCs during the pinch {GC.CollectionCount(0) - gc0.Item1}/{GC.CollectionCount(1) - gc0.Item2}/{GC.CollectionCount(2) - gc0.Item3}, pause {(GC.GetTotalPauseDuration() - gc0.Item4).TotalMilliseconds:0} ms; injection max gap {WinTouch.LastMaxGapMs:0} ms");
                             await IxUntil(() => updates.Any(u => u.Phase == GesturePhase.Ended), 4000);
                             await Task.Delay(200);
-                            var inj = WinTouch.DiagInjections;
+                            List<double> inj;
+                            lock (WinTouch.DiagInjections) inj = [.. WinTouch.DiagInjections];
                             var gaps = inj.Zip(inj.Skip(1), (x, y) => y - x).ToList();
                             log.Add($"  diag: injections {inj.Count}, gap max {(gaps.Count > 0 ? gaps.Max() : 0):0} ms, gaps>40 [{string.Join(" ", gaps.Select((g, i) => (g, i)).Where(t => t.g > 40).Select(t => $"{t.i + 1}:{t.g:0}"))}]");
                             log.Add($"  diag: inject at [{string.Join(" ", inj.Select(t => $"{t:0}"))}]");
