@@ -3454,6 +3454,7 @@ animation hasn't started").
 | Apply a transaction | publish; epoch + 1; `rest = Unknown`; a same-turn jump to the declaration (`OwnProjecting`); `jumpNext`; issue the epoch's barrier (window open; none without a native view) |
 | Barrier completion | retired, another port or owner → ignored; an obsolete epoch → reissue the current epoch's barrier if it's neither outstanding nor settled, nothing else; the current epoch → window closed; window input, or input in the sample now → `Watching{input}` (reported at rest); else, from `Resting`, `rest = Unknown` and *Decide* (whatever shows is MAUI's processing: projected, a jump) |
 | Port change (handler replacement) | the poll and the window retire; `rest = Unknown`; `jumpNext`; `gaveUpOn` cleared (it was the old view's); `Watching` (an `AwaitingAnswer` stays) |
+| The port placed its list again (`PlacedAgain`; spec 908 AB35, phase 4g-3: Windows only) | `rest = Unknown`, no input: its next rest is the placement's, projected to D, never reported, as a new port's first rest is; the poll, the window and the epochs are kept (a waiting transaction still completes) |
 | Unmount | retired: nothing is written, published or reported |
 
 Every probe of the review is a headless regression test that failed on `d7f8d28f` and passes now

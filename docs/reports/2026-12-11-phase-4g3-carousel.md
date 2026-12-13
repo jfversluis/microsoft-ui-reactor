@@ -591,6 +591,32 @@ per-frame logs stay, to catch it in the gates.
 **The UI Automation residual:** a UIA scroll in the same direction during an app's scroll is asked again (no event tells
 it apart). Public caveat in the README's carousel section and the CHANGELOG; tracked as spec 908 §9.3 Q-7.
 
+**Found by this round's gates (at `bf7b43d6c`) and fixed:**
+- **A stop past the re-planned target** (`49065932445`, `OwnCallCommands [controls]` (d): `CurrentItem` = p4 inside
+  Reactor's 2, reported 3): the app's scroll stopped at the panel's end (935), was asked again, the probe's re-plan moved
+  to 969.7, and the panel re-anchored its content under the animation: it stopped at 1181.7 with item 3 shown, past the
+  target, which round 1's rule took for someone else's input ("past the target: not a stop short") and ended. Since V5's
+  redo the user's key and wheel end the scroll by their events, so a stop in the scroll's own direction, short or past,
+  is asked again while asks remain; a stop against its direction stays someone else's (AB20). **Test changed:**
+  `H1_AChangeOffItsPath_IsSomeoneElses_AndEndsIt_WithoutAnAsk` expected `Done` past the target; it now expects `AskAgain`
+  there (the opposite-direction case keeps `Done`), with the new `Y_AStopPastItsReplannedTargetOnTheWrongItem_IsAskedAgain`
+  (its positive control: a stop against the direction ends it). Mutants Yf (round 2's rule) and Yg (any stop asked again):
+  **killed**.
+- **A re-placement the watchdog expired on another item** (`49065940297`, `Reload [controls]`: declared 3, the reloaded
+  list's three jumps didn't converge, the 30-frame cap revealed item 2, and it was reported). The controller, at rest on 3
+  before the reload, took 2 for a move. **Shared controller change (AB35):** `CarouselPositionController.PlacedAgain()`
+  (`rest = Unknown`, no input: the next rest is the placement's, projected, not reported, as a new port's first rest is),
+  called only by the Windows port's re-placement. Headless `AB35_*` (without it, reported: positive control), mutant
+  **killed**; device: `Reload`'s new forced case (each re-placement jump a page off, so it expires) lands the declared item
+  with nothing reported, and device mutant ab35 (the call removed). Not reproduced in 6 filtered `Reload` runs
+  (`49070357838`, `49070365796`, `49070373359`); the forced case makes the expiry deterministic.
+- **`Load [direct]`'s hidden Tab check** read the focus before the injected key arrived (`49070373359`: still on the
+  button before); it now waits for the focus to leave that button, then judges where it went (an instrument fix: the
+  carousel's isolation is unchanged).
+- **Non-carousel failures this round:** `Interaction_Pinch_Values [direct]` and `Animation_ThemeMidTween [direct]` (known),
+  `Inclusion_Readback [direct]` once (`49065932445`: its positive control read no rebound cells, a UIA-timing class the
+  ledger has for its sibling `Inclusion_Readback_Interaction`).
+
 ### Verification round 3's evidence
 
 GATES_TBD
