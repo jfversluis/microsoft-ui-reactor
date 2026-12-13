@@ -80,7 +80,12 @@ public static partial class Fixtures
         Check(box.FocusState != Microsoft.UI.Xaml.FocusState.Unfocused, $"the click focused the field (the real keys' premise): {box.FocusState}");
         box.SelectionStart = box.Text.Length;
         reports.Clear();
-        await WinInput.TypeText("ab");
+        // One key, its report and answer, then the next: the text box raises one asynchronous TextChanged for all the edits
+        // made before it runs, so two keys the UI thread takes in one go are one change (Windows CI, 5 in about 770 runs:
+        // a single report "laterab"). Each key is still reported once and answered; the second just waits for the first.
+        await WinInput.TypeText("a");
+        await c.WaitFor(() => reports.Count > 0 && Platform.Text(entry) is { Length: 6 } t && t == t.ToUpperInvariant(), "the app's answer to the first real key");
+        await WinInput.TypeText("b");
         await c.WaitFor(() => Platform.Text(entry) is { Length: 7 } t && t == t.ToUpperInvariant() && t.Contains('B'), "the app's answer to the real keys");
         await c.Settle(400);
         // Where the second key lands depends on MAUI's caret after the app's answer; each key's report is once either way.
