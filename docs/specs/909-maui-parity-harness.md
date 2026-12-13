@@ -5,7 +5,7 @@ iOS, Android, Mac Catalyst and Windows. Phase 5 builds the machine that produces
 drives the original and the port with **one script**, compares what each shows (text, control states, navigation,
 semantics, pixels) and writes a report a reviewer can read. It stacks on 4g-3's head (`d00b3b5f5`).
 
-**Status: revision 2, after review round 2 (§0.2). Nothing below is built.** Revision 0 (`407cbbeef`) was reviewed in
+**Status: revision 2.1, after review round 2 (§0.2) and the orchestrator's decisions on it (§0.3). Nothing below is built.** Revision 0 (`407cbbeef`) was reviewed in
 round 1 (R1–R18, m1–m11; §0.1); revision 1 (`fbb984aab`) in round 2, where both families confirmed R4–R7, R9, R10,
 R12, R13 and R18 resolved and asked for a small revision 2 (T1–T13 and minors; §0.2). §2 is the characterization
 (step 1 of the gate); §2.7 is the field × platform × role observability matrix, read from the probe's recorded page
@@ -101,6 +101,14 @@ minors; the orchestrator's decisions are applied as follows.
 | N11 | Android's hint cell | F12 (no `hint` attribute in the source; V-2 decides between `content-desc` and the node's hint text) | | resolved; V-2 |
 | R6 minor | Apple permission-prompt ownership | PK3: the requester's name in the prompt's text, with the reported owning process | | resolved |
 | R17 minor | Separate accessibility-field mutants | NC-a11y-label, -hint, -heading | | resolved |
+
+### 0.3 Revision 2.1 (the orchestrator's decisions on revision 2)
+
+| # | Decision | Change | Where |
+|---|---|---|---|
+| D-1 | ParityFixture is confirmed as the third control app | stated in §5.1 | §5.1 |
+| D-2 | The control-currency hash includes the renderer | `src/Reactor.Maui/**`, `src/Reactor.Core/**` and the build and props files they depend on join the hash, so a renderer change re-runs the controls | §6 |
+| D-3 | T13 accepted: the TZ offset fixes the hour and date only | apps rendering minutes use the paired-runs fixture or an approved coverage record; §10.4 says which per app; §10.2 states the rule | V-12, §10.2, §10.4 |
 
 ## 1. The phase
 
@@ -664,7 +672,8 @@ is the harness's own plain-MAUI app, grown from the probe (`samples/maui/ParityP
 switch, check box, radio buttons, slider, stepper, entry with a placeholder, picker, tabs, a two-level stack, a modal
 page, a templated list with keys and one without, a page with a looping animation — with AutomationIds of its own (it
 is its own original, so it has no patch). It carries the field-level mutants and the premises that Calculator and
-WeatherTwentyOne can't exercise; it is never a parity target. WeatherTwentyOne (A5) adds
+WeatherTwentyOne can't exercise; it is never a parity target. It is the **third control app** (confirmed by the
+orchestrator after revision 2). WeatherTwentyOne (A5) adds
 navigation (tabs on phone, flyout on desktop), a Settings page with radio buttons, templated lists (item identity,
 PI4–PI6) and dynamic data. Before it is a control, its dynamic data is resolved (Q-1, R15): the clock fixture (V-12)
 for its `DateTime.Now`-derived hours; the live-wind timer (every platform but Android) and `Task.Delay` panel by
@@ -762,13 +771,15 @@ dispatch (`app`, `platforms`, `mode: run|calibrate|controls`).
 | `windows` | `windows-latest` | PH6's toolchain; both apps Release, self-contained, unpackaged, x64; the console minimized; the caret blink off (PX4); launch-and-attach (PR4); `run` |
 | `report` | `ubuntu-latest` | merges the fragments (and a PR6 bundle if Android fell back); verifies profiles, cardinality and control currency; renders the HTML; appends the ledger (PK5); applies the gate verdict (§9) |
 
-**Control currency** (R14, T10): PC and NC evidence is keyed by a **content hash** of everything it depends on: the
-harness's source, `parity/toolchain.json`, the originals' submodule SHAs and patches, ParityFixture's source, the
-mutant patches and the capture profile's hard fields. A gate run is rejected if, for its apps and platforms, no
-passing control evidence carries the current hash; evidence is *not* invalidated by unrelated commits (a renderer
-change doesn't alter a control's hash, so the controls aren't re-run for every PR, but the nightly run executes them
-regardless). Mutant and control builds are cached by the same hash (`actions/cache`), so an unchanged control set
-isn't rebuilt.
+**Control currency** (R14, T10, rev 2.1): PC and NC evidence is keyed by a **content hash** of everything it depends
+on: the harness's source, `parity/toolchain.json`, the originals' submodule SHAs and patches, ParityFixture's source,
+the mutant patches, the capture profile's hard fields, **and the renderer**: `src/Reactor.Maui/**`,
+`src/Reactor.Core/**` and the build and props files they depend on (`src/Reactor.Maui.Packaging.props`,
+`Directory.Build.props`, `Directory.Build.targets`, `Directory.Packages.props`, `global.json`, `nuget.config`), since
+ParityFixture's Reactor variants and every port are built from them. A gate run is rejected if, for its apps and
+platforms, no passing control evidence carries the current hash: a renderer change therefore re-runs the controls,
+while a change outside these inputs (docs, WinUI-only code) doesn't. The nightly run executes them regardless. Mutant
+and control builds are cached by the same hash (`actions/cache`), so an unchanged control set isn't rebuilt.
 
 **Budgets** (R16, T10): each platform job ≤ 60 minutes for one app's `run` mode and ≤ 120 minutes for complete `controls` mode (Calculator, WeatherTwentyOne and ParityFixture, every PC and NC, **builds included, cold cache**), calibration budgeted separately, all measured in 5-1 (V-13); a
 job that exceeds it is split by flow (matrix), never by dropping checkpoints. The levers, by K7's measurements: one
@@ -834,7 +845,7 @@ three are compared as in §2.3.
 | V-9 | The Windows maximized client capture is stable | R7, S7, S8 | both apps maximized: client size equal, content origin equal, 10/10 launches 0 px apart on Calculator; no focus rectangle in 10 fresh launches; NC-chrome-win and NC-offset-win fail | the capture rule is revised and re-reviewed |
 | V-10 | The navigation signature is observable | R9 | per platform and field (pages, title, back, tab, modal), observed on Shell tabs and flyout, a pushed stack, a modal and a two-level back, or marked `not observed`; every NC-nav mutant caught on every platform by at least one observed field | a missing field's mutant is caught by pixels with an approved record, else the oracle is redesigned |
 | V-11 | App-scoped resets work (N7) | R13 | PR2's contamination test 10/10 per platform; this Mac's WDA `ready` afterwards; on Mac Catalyst a privacy prompt or `EPERM` on the container is recorded as a failure of that route and the `defaults delete` route is proven instead | the adapter is redesigned; no app depending on state runs on that platform meanwhile |
-| V-12 | A clock fixture exists per platform (T13) | R15, T13 | Measured in this order, stopping at the first that works per platform, each recording the fixed instant and verifying the rendered values in both apps: **(1) a per-launch time-zone offset** chosen so the app's local time is a fixed target (iOS: `SIMCTL_CHILD_TZ` or `processArguments.env`; Mac Catalyst: the `macos: launchApp` environment; Android: the emulator's time zone at boot; Windows: a `TZ` variable only if .NET honours it there, else (2)) — it fixes the hour and date the app shows, not the running minutes; **(2) bounded paired runs**: both apps run within one verified local hour (or day, as the app's text needs) with a pinned time zone and a hard deadline before the boundary, aborting and rescheduling otherwise — a **scheduling fixture, not a frozen clock**, and stated so in the report; **(3) clock interposition** on Apple (a `DYLD_INSERT_LIBRARIES` shim returning a fixed time, simulator and Mac Catalyst only); **(4) `sudo date`** only on a disposable runner, after the builds, restored before teardown, the runner agent's connection checked. Pass: WeatherTwentyOne's time-derived text identical between the apps 10/10, and PC-fx (without the fixture, across a boundary) failing | the platform's time-derived elements need an owner-approved coverage record (R15); no silent mask |
+| V-12 | A clock fixture exists per platform (T13) | R15, T13 | Measured in this order, stopping at the first that works per platform, each recording the fixed instant and verifying the rendered values in both apps: **(1) a per-launch time-zone offset** chosen so the app's local time is a fixed target (iOS: `SIMCTL_CHILD_TZ` or `processArguments.env`; Mac Catalyst: the `macos: launchApp` environment; Android: the emulator's time zone at boot; Windows: a `TZ` variable only if .NET honours it there, else (2)) — it fixes the hour and date the app shows, **not the minutes**, so an app rendering minutes needs (2) or an approved coverage record (§10.2, §10.4); **(2) bounded paired runs**: both apps run within one verified local hour (or day, as the app's text needs) with a pinned time zone and a hard deadline before the boundary, aborting and rescheduling otherwise — a **scheduling fixture, not a frozen clock**, and stated so in the report; **(3) clock interposition** on Apple (a `DYLD_INSERT_LIBRARIES` shim returning a fixed time, simulator and Mac Catalyst only); **(4) `sudo date`** only on a disposable runner, after the builds, restored before teardown, the runner agent's connection checked. Pass: WeatherTwentyOne's time-derived text identical between the apps 10/10, and PC-fx (without the fixture, across a boundary) failing | the platform's time-derived elements need an owner-approved coverage record (R15); no silent mask |
 | V-13 | CI fits its budgets (T10) | R16, K5, T10 | per platform, with a **cold cache**: one app's `run` ≤ 60 min, complete `controls` mode (three apps, every PC and NC, builds included) ≤ 120 min, calibration measured and budgeted separately; with a warm cache the controls rebuild nothing; the first iOS session ≤ 90 s with a cached or downloaded WDA; the first Mac2 session ≤ 60 s with a cached WDA-Mac | split by flow or by mutant; if a single flow exceeds it, re-review |
 | V-14 | Hosted Android is stable (T11) | Q-5, T11 | **ten completed, successful** calibration runs (every flow of every control app finished, no unallowlisted infrastructure failure), boots ≤ 5 min, with every run's retry count reported | PR6's fallback, with the owner informed |
 | V-15 | Theme switching works per driver | §8 | light → dark → light through the harness on each platform changes the app's appearance in both apps 10/10, with a theme mutant caught | the theme flows run where it works; the gap is an approved coverage record |
@@ -869,7 +880,9 @@ parity-ledger (branch)                append-only ledger history (PK5)
 ### 10.2 Adding an app (phases 6–8; R15)
 
 1. The submodule and `app.json` (identity, build properties, reset paths).
-2. **Determinism inventory and fixtures**: list every source of nondeterminism (clock, random, network, stored data,
+2. **Determinism inventory and fixtures** (rev 2.1: the clock rule — V-12's time-zone offset fixes the hour and date an
+   app shows, not its minutes; an app that renders minutes or seconds uses the bounded paired-runs fixture or an
+   owner-approved coverage record, and §10.4 says which per app): list every source of nondeterminism (clock, random, network, stored data,
    animations and timers, environment such as locale and location); give each a fixture the harness applies
    identically to both apps (a device clock, a seeded store through the app's own data path, the network blocked or
    the app's mock mode, Q-8), or a settle rule. A source no fixture covers needs an owner-approved coverage record;
@@ -888,15 +901,15 @@ driver exposes it. Phase 6 designs the startup, memory and scrolling comparison 
 
 ### 10.4 The apps
 
-| Wave | App | Original | Notes |
-|---|---|---|---|
-| 1 | Calculator | maui-samples `11.0/Apps/Calculator` | the first control |
-| 1 | WordPuzzle | maui-samples `11.0/Apps/WordPuzzle` | `Random` and a timer (A6): a seed fixture through the app's own path, or an approved coverage record |
-| 1 | DeveloperBalance | maui-samples `11.0/Apps/DeveloperBalance` | a database: seeded data fixture; `davidortinau/BalanceReactor` is a reference, never an oracle |
-| 1 | WeatherTwentyOne | maui-samples `11.0/Apps/WeatherTwentyOne` | the second control (§5.1) |
-| 2 | PointOfSale | maui-samples `11.0/Apps/PointOfSale` | charts; the barcode scanner (camera) needs a coverage record |
-| 2 | BaristaNotes | `davidortinau/BaristaNotes` | characterized at phase 7's start (Q-7) |
-| Capstone | eShop ClientApp | `dotnet/eShop` `src/ClientApp`, mock services by default | Q-8: conditional on V-11's reset proof (its `UseMocks` is a stored preference) |
+| Wave | App | Original | Notes | Clock (V-12, rev 2.1) |
+|---|---|---|---|---|
+| 1 | Calculator | maui-samples `11.0/Apps/Calculator` | the first control | none rendered |
+| 1 | WordPuzzle | maui-samples `11.0/Apps/WordPuzzle` | `Random` and a timer (A6): a seed fixture through the app's own path, or an approved coverage record | **minutes and seconds** (its elapsed timer): paired runs, or an approved coverage record for the timer |
+| 1 | DeveloperBalance | maui-samples `11.0/Apps/DeveloperBalance` | a database: seeded data fixture; `davidortinau/BalanceReactor` is a reference, never an oracle | dates: TZ offset if it renders dates only; minutes → paired runs; decided by its §10.2 inventory |
+| 1 | WeatherTwentyOne | maui-samples `11.0/Apps/WeatherTwentyOne` | the second control (§5.1) | **hours** (forecast labels from `DateTime.Now`): the TZ offset, else paired runs |
+| 2 | PointOfSale | maui-samples `11.0/Apps/PointOfSale` | charts; the barcode scanner (camera) needs a coverage record | decided by its §10.2 inventory (order times may render minutes → paired runs) |
+| 2 | BaristaNotes | `davidortinau/BaristaNotes` | characterized at phase 7's start (Q-7) | decided at phase 7's start |
+| Capstone | eShop ClientApp | `dotnet/eShop` `src/ClientApp`, mock services by default | Q-8: conditional on V-11's reset proof (its `UseMocks` is a stored preference) | decided at phase 8's start (order dates and times) |
 
 ## 11. The report
 
