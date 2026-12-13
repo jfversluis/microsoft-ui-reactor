@@ -1438,8 +1438,12 @@ public static partial class Fixtures
                 sv.ViewChanging -= changing;
             }
             var travelled = Math.Abs(lifted - before);
-            var delivered = carried >= sv.ViewportWidth / 2;
-            marks.Add($"travelled {travelled:0} at the lift; manipulation {manipulated}, carried {carried:0} of {sv.ViewportWidth / 2:0} (half a page){(reanchored > 0 ? $", re-anchored {reanchored}" : "")}");
+            // Half a page and the offset's resolution on each side (at the looping offsets, offsets are 8 DIPs apart: AB2), so a
+            // carry at half a page, where either item is the nearest within that resolution, isn't judged (gate 49072598957:
+            // carried 160, the item 152 off, aligned back).
+            var delivery = sv.ViewportWidth / 2 + 2 * CarouselPaging.AlignTolerance(before);
+            var delivered = carried >= delivery;
+            marks.Add($"travelled {travelled:0} at the lift; manipulation {manipulated}, carried {carried:0} of {delivery:0} (half a page and the offset's resolution){(reanchored > 0 ? $", re-anchored {reanchored}" : "")}");
             // Made again only when it moved nothing (the item shown is the one before; not by the offset: at these offsets the
             // panel re-anchors it under unchanged content, 49033461007) and the witness says the input wasn't delivered as a swipe.
             if (ShownKey(view) != shownBefore || attempt == 2) break;
@@ -1449,7 +1453,7 @@ public static partial class Fixtures
                 break;
             }
             s_loopSwipeRetries++;
-            marks.Add("not delivered as a swipe (the scroll viewer carried it under half a page): made again");
+            marks.Add("not delivered as a swipe (the scroll viewer carried it under half a page and the offset's resolution): made again");
         }
         return marks;
     }
