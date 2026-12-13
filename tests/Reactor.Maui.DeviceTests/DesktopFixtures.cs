@@ -747,6 +747,13 @@ public static partial class Fixtures
             {
                 // Verification T5's positive control: a deliberate stall (step 6 of 8 sent 450 ms late) must produce an
                 // update held to the stall's own speed; a velocity 0 there (the residual's symptom) fails it.
+                if ((Environment.GetEnvironmentVariable("REACTOR_DIAG") ?? "").Contains("pan-stall1", StringComparison.Ordinal))
+                {
+                    // Diagnostics: integration-1's case, a 571 ms stall before the first move.
+                    await Drag(150, 0, 8, 75, stallAtStep: 1, stallMs: 571);
+                    var first = CheckVelocities("with a stall before the first move: ");
+                    log.Add($"  diag pan-stall1 matched {first}; trace {lastTrace}");
+                }
                 await Drag(150, 0, 8, 75, stallAtStep: 6, stallMs: 450);
                 var matched = CheckVelocities("with a deliberate stall: ");
                 Check(matched >= 1, $"with a deliberate stall: an update at the stall is held to the stall's own speed (positive control; matched {matched})");
