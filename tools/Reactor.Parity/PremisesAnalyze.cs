@@ -118,7 +118,7 @@ public static partial class PremisesAnalyze
             foreach (var variant in (Directory.Exists(run) ? Directory.EnumerateDirectories(run).Select(Path.GetFileName) : []).Order(StringComparer.Ordinal))
             {
                 List<string>? top0 = null;
-                foreach (var n in new[] { "tab1", "list_end", "list_top" })
+                foreach (var n in new[] { "tab1", "list_end", "list_top", "list_top_late" })
                 {
                     var xml = Path.Combine(run, variant!, n + ".xml");
                     if (!File.Exists(xml)) { md.AppendLine($"| {Path.GetFileName(run)} | {variant} | {n} | missing | | | | |"); continue; }
@@ -128,7 +128,7 @@ public static partial class PremisesAnalyze
                     var wrong = items.Visible.Where(i => !i.TextMatches).Select(i => $"{i.Id}={i.Text}").ToList();
                     if (dups.Count > 0 || wrong.Count > 0 || ids.Count == 0) v3Failures++;
                     if (n == "tab1") top0 = ids;
-                    var returned = n == "list_top" && top0 is not null ? (top0.SequenceEqual(ids) ? " (= tab1)" : " (**≠ tab1**)") : "";
+                    var returned = n.StartsWith("list_top", StringComparison.Ordinal) && top0 is not null ? (top0.SequenceEqual(ids) ? " (= tab1)" : " (**≠ tab1**)") : "";
                     if (returned.Contains('≠')) v3Failures++;
                     md.AppendLine($"| {Path.GetFileName(run)} | {variant} | {n} | {ids.Count}{returned} | {ids.FirstOrDefault()}..{ids.LastOrDefault()} | {(dups.Count == 0 ? "–" : string.Join(" ", dups))} | {(wrong.Count == 0 ? "–" : string.Join(" ", wrong.Take(5)))} | {items.Hidden} |");
                 }

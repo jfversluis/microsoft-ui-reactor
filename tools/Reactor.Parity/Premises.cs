@@ -189,7 +189,7 @@ public static class Premises
                             d.ExecuteScript("mobile: scrollGesture", new Dictionary<string, object> { ["elementId"] = ElementId(list), ["direction"] = down ? "down" : "up", ["percent"] = 1.0 });
                             break;
                         case PlatformKind.MacCatalyst:
-                            d.ExecuteScript("macos: scroll", new Dictionary<string, object> { ["elementId"] = ElementId(list), ["deltaX"] = 0, ["deltaY"] = down ? -30 : 30 });
+                            d.ExecuteScript("macos: scroll", new Dictionary<string, object> { ["elementId"] = ElementId(list), ["deltaX"] = 0, ["deltaY"] = down ? -120 : 120 });
                             break;
                         default:
                             new OpenQA.Selenium.Interactions.Actions(d).ScrollFromOrigin(new OpenQA.Selenium.Interactions.WheelInputDevice.ScrollOrigin { Element = list }, 0, down ? 600 : -600).Perform();
@@ -209,6 +209,9 @@ public static class Premises
         Thread.Sleep(800);
         File.WriteAllText(Path.Combine(dir, "list_top.xml"), d.PageSource);
         try { d.GetScreenshot().SaveAsFile(Path.Combine(dir, "list_top.png")); } catch { }
+        // Mac Catalyst once left a visible recycled item out of the tree right after scrolling back: read again later.
+        Thread.Sleep(3000);
+        File.WriteAllText(Path.Combine(dir, "list_top_late.xml"), d.PageSource);
         rec("list", new { ms = sw.ElapsedMilliseconds });
     }
 
