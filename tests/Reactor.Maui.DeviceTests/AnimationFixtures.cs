@@ -158,8 +158,8 @@ public static partial class Fixtures
                 var changes = frames.Zip(frames.Skip(1)).Count(p => Math.Abs(p.First.V - p.Second.V) > 1e-6);
                 // The count's positive control, as Transition_EnterExit's enter has it: the sampler saw the tween's span. A
                 // stall of the UI thread for half the tween or more (from the change, the frames until the target) leaves a
-                // real tween too few changes, as MAUI's ticker doesn't catch up (C2): on Windows CI 3 writes and 2 changes,
-                // 4 times in about 650 runs. There the count can't tell a tween from a jump, and (a) is the evidence: a jump
+                // real tween too few changes, as MAUI's ticker doesn't catch up (C2): on Windows CI 3 writes and 2 changes
+                // (the flake ledger, round 2). There the count can't tell a tween from a jump, and (a) is the evidence: a jump
                 // shows the target in its first moved frame.
                 var toTarget = sampled.FindIndex(f => Math.Abs(f.Values[0] - target) <= tol);
                 var stallMs = sampled.Count > 0 ? sampled[0].WallMs - actionWall : 0.0;
@@ -389,8 +389,8 @@ public static partial class Fixtures
                 var subject = c.TryFind<IView>(v => v.AutomationId == "anim-subject");
                 var model = subject is null ? double.NaN : AnimPlatform.Read(subject, AnimChannel.Opacity, presented: false);
                 // The enter is read once it reached rest on the platform, not at a fixed delay: on a loaded Windows runner a
-                // 500 ms enter was still at 0.46–0.91 800 ms after the render (3 times in about 650 runs, the sampler seeing
-                // 15–23 frames where it sees 50). A tween that never reaches rest still fails below, after 5 s.
+                // 500 ms enter was still at 0.46–0.91 800 ms after the render (the sampler seeing 15–23 frames where it sees
+                // 50; the flake ledger, round 2). A tween that never reaches rest still fails below, after 5 s.
                 await Task.Delay(800);
                 var restWait = global::System.Diagnostics.Stopwatch.StartNew();
                 while (restWait.ElapsedMilliseconds < 5000
@@ -419,6 +419,16 @@ public static partial class Fixtures
                 Check(double.IsNaN(model) || model < 0.05, $"enter at the {mode} (b): the model holds {model:0.##} at the end of the turn, not the start state 0");
                 Check(!observable || rising >= 5, $"enter at the {mode}: only {rising} frames between start and rest");
                 Check(observable || frames.Count > 0 && frames[0] < 0.05, $"enter at the {mode}: after a stall, the first presented frame is {(frames.Count > 0 ? frames[0] : double.NaN):0.##}, not the start 0");
+                // The enter's length, now that its end isn't read at a fixed time: the first frame at rest comes within the
+                // tween's 500 ms plus the frames' lateness (each frame's delay past a 60 Hz period, which a loaded runner's
+                // ticker doesn't make up) plus 250 ms. A tween two or more times as long fails it on a healthy runner.
+                var restIndex = sampled.FindIndex(f => f.Values[0] >= 0.99);
+                var lateness = sampled.Count > 0 ? Math.Max(0, sampled[0].WallMs - at - 17) : 0.0;
+                for (var i = 1; i <= restIndex; i++) lateness += Math.Max(0, sampled[i].WallMs - sampled[i - 1].WallMs - 17);
+                var restMs = restIndex >= 0 ? sampled[restIndex].WallMs - at : double.NaN;
+                log.Add($"enter at the {mode}: at rest {restMs:0} ms after the render, the frames' lateness {lateness:0} ms");
+                Check(restIndex >= 0 && restMs <= 500 + lateness + 250,
+                    $"enter at the {mode}: at rest {restMs:0} ms after the render, past 500 ms + {lateness:0} ms of late frames + 250 ms: the enter ran long");
                 Close(1, AnimPlatform.Read(subject, AnimChannel.Opacity), $"enter at the {mode}: ends at rest", 0.01);
                 Close(1, AnimPlatform.Read(subject, AnimChannel.Scale), $"enter at the {mode}: ends at rest scale", 0.01);
                 c.Unmount();
@@ -513,7 +523,7 @@ public static partial class Fixtures
             c.Render(Mixed());
             // The parent is replaced once X1's 200 ms exit ended (its native left the stack), while X2's 1500 ms exit plays:
             // not at a fixed 500 ms, which a loaded Windows runner passed with X1's exit still playing (X1 then went with
-            // its ancestor: "X1 released through the ledger: 0", twice in about 650 runs).
+            // its ancestor: "X1 released through the ledger: 0"; the flake ledger, round 2).
             var stack = (IVisualTreeElement)c.ById<IView>("anim-anchor").Parent!;
             bool InStack(string id) => stack.GetVisualChildren().Any(v => ReferenceEquals(v, natives[id]));
             while (InStack("X1") && AnimClock.Ms - hiddenAt < 1200) await Task.Delay(16);

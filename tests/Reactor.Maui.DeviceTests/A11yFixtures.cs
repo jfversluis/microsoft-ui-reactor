@@ -350,7 +350,7 @@ public static partial class Fixtures
 
     /// <summary>
     /// <see cref="CellSides"/> once every on-screen row's text is on screen: a row the list has just realized can be read
-    /// before the window repainted it, and reads no ink at all (Windows CI, 3 times in about 650 runs, each a newly realized
+    /// before the window repainted it, and reads no ink at all (Windows CI, the flake ledger, round 2: each a newly realized
     /// row after a scroll or a flip: "?(no ink) ×1"), as <see cref="FlowStateRead"/> found for the labels; and one read found no
     /// on-screen row at all. Waits up to 2 s, then reads whatever shows; a side
     /// is never waited for.

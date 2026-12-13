@@ -81,8 +81,8 @@ public static partial class Fixtures
         box.SelectionStart = box.Text.Length;
         reports.Clear();
         // One key, its report and answer, then the next: the text box raises one asynchronous TextChanged for all the edits
-        // made before it runs, so two keys the UI thread takes in one go are one change (Windows CI, 5 in about 770 runs:
-        // a single report "laterab"). Each key is still reported once and answered; the second just waits for the first.
+        // made before it runs, so two keys the UI thread takes in one go are one change (Windows CI: a single report
+        // "laterab"; the flake ledger, round 2). Each key is still reported once and answered; the second just waits for the first.
         await WinInput.TypeText("a");
         await c.WaitFor(() => reports.Count > 0 && Platform.Text(entry) is { Length: 6 } t && t == t.ToUpperInvariant(), "the app's answer to the first real key");
         await WinInput.TypeText("b");
