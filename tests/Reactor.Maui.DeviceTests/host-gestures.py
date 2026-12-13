@@ -12,6 +12,11 @@ session (`mobile: dragFromToWithVelocity`, which presses, drags at a velocity an
     REACTOR_HOST_GESTURES=1 REACTOR_DEVICE_TEST_FILTER=Characterize_Carousel \
       tests/Reactor.Maui.DeviceTests/run.sh ios <udid>
 
+The follower takes the log's state when the script starts, before its session: start it before run.sh launches the
+app (it may also start while run.sh builds, which removes the previous log first). A log that exists when it starts is a
+previous run's and is never replayed; the requests of the run whose REACTOR-RUN line it reads are served, each once.
+Its tests: `python3 -m unittest test_host_gestures` in this folder.
+
 Android needs none of this: run.sh answers REACTOR-GESTURE itself with `adb shell input motionevent`.
 """
 import json
@@ -193,16 +198,24 @@ def perform(sid, kind, rid, nums, name):
         print(f'{kind.lower()} {rid} failed: {error}', flush=True)
 
 
-def follow(sid, path=LOG):
+def main(udid, version, path=LOG, start=None, polls=None):
+    """Follows the log from now, then opens the session (which can take minutes: WebDriverAgent's build and launch).
+
+    The follower takes the log's state before the session: a log the run writes while the session starts is the run's,
+    read from its start, not a previous run's. `start` and `polls` are for tests (the session factory, a bounded loop).
+    """
     follower = Follower(path)
+    sid = (start or session)(udid, version)
     print('host-gestures: following', os.path.normpath(path), flush=True)
-    while True:
+    while polls is None or polls > 0:
         for request in follower.poll():
             perform(sid, *request)
+        if polls is not None:
+            polls -= 1
         time.sleep(0.05)
 
 
 if __name__ == '__main__':
     if len(sys.argv) != 3:
         sys.exit(__doc__)
-    follow(session(sys.argv[1], sys.argv[2]))
+    main(sys.argv[1], sys.argv[2])

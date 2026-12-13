@@ -91,5 +91,36 @@ class Follower(unittest.TestCase):
         self.assertEqual([('TAP', 5, [100, 20], None)], follower.poll())
 
 
+class Main(unittest.TestCase):
+    """The script's entry: the follower takes the log's state before the session, which can take minutes to open."""
+
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.log = os.path.join(self.dir.name, 'ios.log')
+        self.performed = []
+        self.saved = host_gestures.perform, host_gestures.time.sleep
+        host_gestures.perform = lambda sid, kind, rid, nums, name: self.performed.append((sid, kind, rid))
+        host_gestures.time.sleep = lambda seconds: None
+
+    def tearDown(self):
+        host_gestures.perform, host_gestures.time.sleep = self.saved
+        self.dir.cleanup()
+
+    def test_a_log_the_run_writes_while_the_session_starts_is_served(self):
+        def start(udid, version):
+            # run.sh launched the app while the session was opening.
+            with open(self.log, 'w') as log:
+                log.write(lines('a' * 32, 'REACTOR-TAP 7001 10 20', 'REACTOR-PINCH 7003 200 150'))
+            return 'sid'
+        host_gestures.main('udid', '27.0', path=self.log, start=start, polls=2)
+        self.assertEqual([('sid', 'TAP', 7001), ('sid', 'PINCH', 7003)], self.performed)
+
+    def test_a_previous_runs_log_is_still_not_replayed(self):
+        with open(self.log, 'w') as log:
+            log.write(OLD)
+        host_gestures.main('udid', '27.0', path=self.log, start=lambda udid, version: 'sid', polls=2)
+        self.assertEqual([], self.performed)
+
+
 if __name__ == '__main__':
     unittest.main()
