@@ -1322,10 +1322,11 @@ public static partial class Fixtures
     // A swipe on a looping carousel at its ~9.8e7 DIP offsets. DirectManipulation sometimes engaged late and the content
     // moved under half a page (88–128 DIPs for 240: gates 49011858618, 49017626253, 49033461007), so it aligned back to the
     // same item: a swipe that didn't happen as one. Verification round 3, Y4: the retry is qualified by a witness of the
-    // input's delivery independent of the product's verdict: the scroll viewer's own manipulation (DirectManipulationStarted,
-    // and the furthest its ViewChanging carried the content from the swipe's start). Only a gesture the scroll viewer didn't
-    // take as a swipe (no manipulation, or the content carried under half a page) is made again, twice at most; a gesture it
-    // carried half a page or more that aligned back is returned as it is, and fails the caller's check.
+    // input's delivery independent of the product's verdict: the furthest the scroll viewer's ViewChanging carried the
+    // content from the swipe's start (DirectManipulationStarted is noted: plain MAUI's content moved without it, W76). Only a
+    // gesture the scroll viewer carried under half a page is made again, twice at most (plain MAUI shows such short carries
+    // too: 63–86 DIPs for 240, W76); a gesture it carried half a page or more that aligned back is returned as it is, and
+    // fails the caller's check.
     private static async Task<List<string>> LoopSwipe(FixtureContext c, ReactorCarouselView view, double dx)
     {
         var marks = new List<string>();
@@ -1364,7 +1365,7 @@ public static partial class Fixtures
                 sv.ViewChanging -= changing;
             }
             var travelled = Math.Abs(lifted - before);
-            var delivered = manipulated && carried >= sv.ViewportWidth / 2;
+            var delivered = carried >= sv.ViewportWidth / 2;
             marks.Add($"travelled {travelled:0} at the lift; manipulation {manipulated}, carried {carried:0} of {sv.ViewportWidth / 2:0} (half a page){(reanchored > 0 ? $", re-anchored {reanchored}" : "")}");
             // Made again only when it moved nothing (the item shown is the one before; not by the offset: at these offsets the
             // panel re-anchors it under unchanged content, 49033461007) and the witness says the input wasn't delivered as a swipe.
