@@ -136,7 +136,7 @@ public sealed class XamlHostContext<TProps>
     /// A ticket for work that runs after the event (a posted report, an <c>await</c>, a timer): valid only while the
     /// view's owner is the one it was taken under (XH6). Stale work reaches neither the old item nor the new one.
     /// </summary>
-    public XamlHostTicket<TProps> Capture() => new(_node, XamlHostOwner.Of(_node));
+    public XamlHostTicket<TProps> Capture() => new(_node, MountEpoch.Owning(_node));
 
     /// <summary>
     /// A nested Reactor tree for content inside the hosted view: a child root of this element that inherits its
@@ -178,9 +178,9 @@ internal interface IXamlHostProps<out TProps>
 public readonly struct XamlHostTicket<TProps>
 {
     private readonly Node? _node;
-    private readonly XamlHostOwner? _owner;
+    private readonly MountEpoch? _owner;
 
-    internal XamlHostTicket(Node node, XamlHostOwner? owner)
+    internal XamlHostTicket(Node node, MountEpoch? owner)
     {
         _node = node;
         _owner = owner;
@@ -192,7 +192,7 @@ public readonly struct XamlHostTicket<TProps>
     /// </summary>
     public bool TryGetProps(out TProps props)
     {
-        if (_node is not null && _owner is { } owner && XamlHostOwner.Of(_node) == owner && _node.Element is IXamlHostProps<TProps> element)
+        if (_node is not null && _owner is { IsCurrent: true } && _node.Element is IXamlHostProps<TProps> element)
         {
             props = element.Props;
             return true;
@@ -202,17 +202,3 @@ public readonly struct XamlHostTicket<TProps>
     }
 }
 
-/// <summary>
-/// The ownership epoch of a hosted view (spec 906 OW1, 907 XH6): the node, the rebinds of its roots and its native. Any
-/// change (a rebind, a native change, a move, an unmount, an exit start) makes a captured epoch stale.
-/// </summary>
-internal readonly record struct XamlHostOwner(Node Node, long Rebinds, object? Native)
-{
-    public static XamlHostOwner? Of(Node node)
-    {
-        if (node.Unmounted || node.Exiting || node.MovedAway) return null;
-        long rebinds = 0;
-        for (var root = node.Root; root is not null; root = root.ContextParent?.Root) rebinds += root.RebindGeneration;
-        return new XamlHostOwner(node, rebinds, node.Native);
-    }
-}

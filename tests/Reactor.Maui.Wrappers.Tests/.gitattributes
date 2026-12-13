@@ -1,0 +1,3 @@
+# Byte-compared on every OS (spec 907 §5.1): never converted at checkout.
+WinUICorpus/** -text
+Snapshots/** -text

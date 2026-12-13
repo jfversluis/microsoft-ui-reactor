@@ -55,6 +55,8 @@ public sealed class WrapLifecycleAnalyzer : DiagnosticAnalyzer
                 lifecycle = a;
         }
         if (control is null || lifecycle is null) return;
+        // Spec 907 WG10: a WinUI-only annotation on a .NET MAUI target is the generator's to report (REACTORGEN032).
+        if (WrapperGenerator.IsMauiTarget(control)) return;
 
         var loc = lifecycle.ApplicationSyntaxReference?.GetSyntax(ctx.CancellationToken).GetLocation() ?? Location.None;
 

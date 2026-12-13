@@ -93,7 +93,8 @@ public sealed class WrapEventAnalyzer : DiagnosticAnalyzer
 
             // An empty Enables opts out of the Is{Event}Enabled convention; anything
             // else must name a bool the generated descriptor can write.
-            if (EnablesName(a) is { Length: > 0 } enables && !IsSettableBool(control, enables))
+            // The Is{Event}Enabled convention is WinUI's; a .NET MAUI target has none (spec 907 WG10).
+            if (!WrapperGenerator.IsMauiTarget(control) && EnablesName(a) is { Length: > 0 } enables && !IsSettableBool(control, enables))
                 ctx.ReportDiagnostic(Diagnostic.Create(EnablesNotBool, loc, enables, control.Name));
 
             // The event-args type is the 2nd parameter of the delegate's Invoke

@@ -55,6 +55,8 @@ public sealed class WrapConvertAnalyzer : DiagnosticAnalyzer
                 converts.Add(a);
         }
         if (control is null || converts.Count == 0) return;
+        // Spec 907 WG10: a WinUI-only annotation on a .NET MAUI target is the generator's to report (REACTORGEN032).
+        if (WrapperGenerator.IsMauiTarget(control)) return;
 
         var convertible = ConvertiblePropertyNames(control);
 

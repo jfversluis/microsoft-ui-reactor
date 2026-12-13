@@ -97,6 +97,12 @@ public sealed class WrapperIncludeExcludeAnalyzer : DiagnosticAnalyzer
             foreach (var p in t.GetMembers().OfType<IPropertySymbol>())
                 if (p.DeclaredAccessibility == Accessibility.Public && !p.IsStatic && !p.IsIndexer)
                     names.Add(p.Name);
+        // A .NET MAUI target's Include/Exclude also select its events (spec 907 §5).
+        if (WrapperGenerator.IsMauiTarget(control))
+            for (ITypeSymbol? t = control; t is not null; t = t.BaseType)
+                foreach (var e in t.GetMembers().OfType<IEventSymbol>())
+                    if (e.DeclaredAccessibility == Accessibility.Public && !e.IsStatic)
+                        names.Add(e.Name);
         return names;
     }
 }
