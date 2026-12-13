@@ -615,13 +615,22 @@ internal static class WinTouch
     /// <summary>The longest interval between two injected frames of the last <see cref="Drag"/>, in ms.</summary>
     internal static double LastMaxGapMs { get; private set; }
 
+    /// <summary>Whether the last <see cref="Drag"/> ran in a no-GC region.</summary>
+    internal static bool LastNoGCRegion { get; private set; }
+
+    /// <summary>The <see cref="global::System.Diagnostics.Stopwatch"/> timestamps of the last <see cref="Drag"/>'s first and last frames.</summary>
+    internal static (long First, long Last) LastFrames { get; private set; }
+
+    /// <summary>The driver's premise: no two frames further apart than this (a contact is lifted after about half a second).</summary>
+    internal const double MaxGapMs = 300;
+
     /// <summary>
     /// One or more contacts moving together from <paramref name="from"/> to <paramref name="to"/> (DIPs in the element, at
     /// its place when the gesture starts). The frames are injected from a thread of their own, each <paramref name="stepMs"/>
     /// after the one before: a contact the injector leaves without a frame for about half a second is lifted by the system
     /// and the next frame presses a new one, so a pinch paced by the UI thread's continuations broke in two whenever that
-    /// thread stalled (Windows CI: a 559 ms gap at step 26, then a second Began; Interaction_Pinch_Values [direct], 39 of
-    /// 189 runs from 12-11). The UI thread only receives the input, as it would from a finger.
+    /// thread stalled (Windows CI: a 559 ms gap at step 26, then a second Began; Interaction_Pinch_Values [direct]; the
+    /// flake ledger, round 2). The UI thread only receives the input, as it would from a finger.
     /// </summary>
     internal static async Task Drag(Microsoft.UI.Xaml.UIElement element, Point[] from, Point[] to, int steps = 12, int stepMs = 16, int holdBeforeUpMs = 0)
     {
@@ -633,6 +642,9 @@ internal static class WinTouch
         for (var held = 0; held < holdBeforeUpMs; held += stepMs) frames.Add(frames[^1]);
         LastMaxGapMs = await Task.Run(() => Inject(frames, stepMs));
         await Task.Delay(30);
+        // A gap the system may have lifted the contacts in is the driver's failure, not the gesture's.
+        if (LastMaxGapMs >= MaxGapMs)
+            throw new CheckFailedException($"the touch driver's premise: its frames were {LastMaxGapMs:0} ms apart (at most {MaxGapMs:0}; no-GC region {(LastNoGCRegion ? "taken" : "not taken")})");
     }
 
     private static double Inject(List<WinNative.POINT[]> frames, int stepMs)
@@ -650,6 +662,7 @@ internal static class WinTouch
         catch (Exception e) when (e is InvalidOperationException or ArgumentOutOfRangeException)
         {
         }
+        LastNoGCRegion = noCollection;
         try
         {
             const Windows.UI.Input.Preview.Injection.InjectedInputPointerOptions Contact =
@@ -657,6 +670,7 @@ internal static class WinTouch
             void Frame(WinNative.POINT[] points, Windows.UI.Input.Preview.Injection.InjectedInputPointerOptions options) =>
                 injector.InjectTouchInput([.. points.Select((p, i) => Info((uint)i + 1, p, options))]);
             var clock = global::System.Diagnostics.Stopwatch.StartNew();
+            var first = global::System.Diagnostics.Stopwatch.GetTimestamp();
             var last = 0.0;
             var maxGap = 0.0;
             Frame(frames[0], Windows.UI.Input.Preview.Injection.InjectedInputPointerOptions.PointerDown | Contact | Windows.UI.Input.Preview.Injection.InjectedInputPointerOptions.New);
@@ -669,6 +683,7 @@ internal static class WinTouch
                 Frame(frames[k], Windows.UI.Input.Preview.Injection.InjectedInputPointerOptions.Update | Contact);
             }
             Frame(frames[^1], Windows.UI.Input.Preview.Injection.InjectedInputPointerOptions.PointerUp);
+            LastFrames = (first, global::System.Diagnostics.Stopwatch.GetTimestamp());
             return maxGap;
         }
         finally
