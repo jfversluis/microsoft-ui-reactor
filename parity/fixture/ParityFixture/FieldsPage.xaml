@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<ContentPage xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
+             x:Class="ParityFixture.FieldsPage"
+             Title="Fields" AutomationId="fx_page_fields">
+    <ScrollView>
+        <VerticalStackLayout Padding="12" Spacing="6">
+            <Label x:Name="Heading" AutomationId="fx_heading" Text="Fields" FontAttributes="Bold" SemanticProperties.HeadingLevel="Level1" />
+            <Label x:Name="Status" AutomationId="fx_status" Text="Initial" />
+            <Switch x:Name="Sw" AutomationId="fx_switch" IsToggled="False" />
+            <CheckBox x:Name="Ck" AutomationId="fx_check" IsChecked="False" />
+            <RadioButton x:Name="Ra" AutomationId="fx_radio_a" Content="A" GroupName="fx_group" IsChecked="True" />
+            <RadioButton x:Name="Rb" AutomationId="fx_radio_b" Content="B" GroupName="fx_group" />
+            <Slider x:Name="Sl" AutomationId="fx_slider" Minimum="0" Maximum="1" Value="0.3" />
+            <Stepper x:Name="St" AutomationId="fx_stepper" Minimum="0" Maximum="10" Increment="1" Value="1" />
+            <Entry x:Name="En" AutomationId="fx_entry" Text="abc" Placeholder="Type here" SemanticProperties.Hint="Entry hint" />
+            <Entry x:Name="Ee" AutomationId="fx_entry_empty" Text="" Placeholder="Empty" />
+            <Button x:Name="Bt" AutomationId="fx_button" Text="Action" SemanticProperties.Description="Primary action" />
+            <Button x:Name="Tg" AutomationId="fx_target" Text="Target" />
+            <Button AutomationId="fx_flip" Text="Flip" Clicked="OnFlip" />
+            <Button AutomationId="fx_flip_tab" Text="Next tab" Clicked="OnNextTab" />
+            <Button AutomationId="fx_go_identity" Text="Identity" Clicked="OnIdentity" />
+        </VerticalStackLayout>
+    </ScrollView>
+</ContentPage>
