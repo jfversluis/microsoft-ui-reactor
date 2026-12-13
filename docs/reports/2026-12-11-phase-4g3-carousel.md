@@ -537,6 +537,26 @@ load flake, which passed alone and in the rerun); headless mutants this round: W
 **Apple CI** at `f387dc50b` (the last shared-code change), `49003225006`: build ✅, Mac Catalyst **357 / 93 / 0**,
 interop 5 / 5, iOS **347 / 103 / 0**, first run.
 
+### Verification round 2's evidence
+
+At the final code `4212608a6`:
+- **Windows gate ×3:** `49050612240` **413 / 37 / 0**; `49050629019` devices **413 / 37 / 0**, its build-and-headless job
+  failed the known `DialogTests.TheReadmeSnippets_AskAndAct` load flake (4g-2's; it passes alone); `49050620845`
+  411 / 37 / 2 (`Interaction_Pinch_Values [direct]`, and `Animation_ThemeMidTween [direct]` once, not a carousel path).
+  All 46 carousel fixtures pass in each; premise 4 reads 366–368 skipped, 0 run.
+- **Device mutants** (at `f387dc50b`, filtered): w1, w2, w2b, w3, w4, w7 killed. **Headless mutants:** 11 of 11 driver
+  mutants at the final code (`mutants-headless-w3.txt`, V5's two new ones included), W5 and the watchdog 4 of 4.
+- **Headless:** `Reactor.Maui.Tests` (Release) **2,585 / 2,585**; Mac Release build of `Reactor.Maui.slnx` at
+  `4212608a6`: **0 warnings, 0 errors**.
+- **Apple CI** at `f8e07d308` (the shared code as final; after it only Windows-only code and a log line), `49028502215`:
+  iOS **347 / 103 / 0**; Mac Catalyst **357 / 93 / 0**, interop 5 / 5, on the rerun of its job that ran out of the
+  4,200 s budget (258 ok, 0 not ok when stopped). At `f387dc50b` (`49003225006`): Mac **357 / 93 / 0**, iOS **347 / 103 / 0**.
+- **V5 is redone** after the gate showed round 1's rule losing a command: the user's navigation key or wheel ends the
+  app's scroll when it happens; where a stop lands is no tell (the panel re-estimates its extent under the scroll:
+  `49045508679`, a `CurrentItem` command stopped at 935 for 1200, off the edge, ended and lost). UI Automation's scroll has
+  no event: a same-direction UIA scroll during an app's scroll is asked again (a residual).
+- **Perf:** not rerun; no benchmark path changed (the carousel's controller, port and handler only).
+
 ## Open for the orchestrator
 
 - **WCP-R1 is closed** by S1's remount (AB31): the documented limitation is withdrawn from the README, the CHANGELOG and
