@@ -1,0 +1,71 @@
+namespace Microsoft.UI.Reactor.Parity.Tests;
+
+// Spec 909 §4 and §5.4 "Calibration".
+public class CalibrationTests
+{
+    static Calibration.CheckpointMax C(string n, double pct, int cluster = 0, double mean = 0) => new(n, pct, cluster, mean);
+
+    [Fact] // mutant: a pure 10 × median rule, vacuous at a zero median (T8)
+    public void ZeroMedianStillHasAFiniteFloorDerivedLimit()
+    {
+        var median = C("m", 0);
+        Assert.True(Calibration.IsUnstable(C("noisy", 5 * Calibration.FloorPct), median));
+        Assert.False(Calibration.IsUnstable(C("quiet", 2 * Calibration.FloorPct), median));
+        Assert.True(Calibration.IsUnstable(C("blob", 0, 5 * Calibration.FloorBlob), median));
+        Assert.True(Calibration.IsUnstable(C("mean", 0, 0, 5 * Calibration.FloorMean), median));
+    }
+
+    [Fact] // mutant: the 10 × median branch dropped
+    public void NonZeroMedianScalesTheLimit()
+    {
+        var median = C("m", 0.1);
+        Assert.False(Calibration.IsUnstable(C("a", 0.9), median));
+        Assert.True(Calibration.IsUnstable(C("b", 1.1), median));
+    }
+
+    static IReadOnlyDictionary<string, IReadOnlyList<Calibration.PairStat>> Stats(params (string Cp, Calibration.PairStat[] Pairs)[] cps) =>
+        cps.ToDictionary(c => c.Cp, c => (IReadOnlyList<Calibration.PairStat>)c.Pairs);
+
+    [Fact] // mutants: floors dropped; outliers absorbed into the thresholds
+    public void DeriveExcludesOutliersAndAppliesFloors()
+    {
+        var quiet = Enumerable.Repeat(new Calibration.PairStat(0, 0, 0), 45).ToArray();
+        var noisy = Enumerable.Repeat(new Calibration.PairStat(2.0, 300, 3), 45).ToArray();
+        var at0 = Stats(("a", quiet), ("b", quiet), ("c", quiet), ("animated", noisy));
+        var r = Calibration.Derive(new Dictionary<int, IReadOnlyDictionary<string, IReadOnlyList<Calibration.PairStat>>> { [0] = at0 });
+        Assert.Null(r.Failure);
+        Assert.Equal(["animated"], r.Unstable);
+        Assert.Equal(new Thresholds(0, Calibration.FloorPct, Calibration.FloorBlob, Calibration.FloorMean), r.Thresholds);
+    }
+
+    [Fact]
+    public void DerivePicksTheSmallestToleranceWithNinetyNinePercentIdentical()
+    {
+        var noisyAt0 = Enumerable.Repeat(new Calibration.PairStat(0.002, 2, 0.01), 45).ToArray();
+        var cleanAt3 = Enumerable.Repeat(new Calibration.PairStat(0, 0, 0.004), 45).ToArray();
+        var r = Calibration.Derive(new Dictionary<int, IReadOnlyDictionary<string, IReadOnlyList<Calibration.PairStat>>>
+        {
+            [0] = Stats(("a", noisyAt0), ("b", noisyAt0)),
+            [3] = Stats(("a", cleanAt3), ("b", cleanAt3)),
+        });
+        Assert.Equal(3, r.Thresholds!.Tol);
+        Assert.Equal(Calibration.FloorMean, r.Thresholds.MaxMean);
+    }
+
+    [Fact]
+    public void DeriveFailsWhenNoToleranceSettles()
+    {
+        var noisy = Enumerable.Repeat(new Calibration.PairStat(0.002, 2, 0.01), 45).ToArray();
+        var r = Calibration.Derive(new Dictionary<int, IReadOnlyDictionary<string, IReadOnlyList<Calibration.PairStat>>> { [0] = Stats(("a", noisy), ("b", noisy)) });
+        Assert.Null(r.Thresholds);
+        Assert.NotNull(r.Failure);
+    }
+
+    [Fact] // mutant: the 4× separation unchecked
+    public void LadderRungMustExceedAThresholdFourfold()
+    {
+        var t = new Thresholds(0, 0.01, 4, 0.05);
+        Assert.True(Calibration.RungClears(new DiffResult(false, 1, 10000, 17, 0, 9), t));
+        Assert.False(Calibration.RungClears(new DiffResult(false, 1, 10000, 15, 0, 9), t));
+    }
+}
