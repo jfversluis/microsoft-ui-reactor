@@ -88,7 +88,9 @@ public static class RunMode
                 "uncalibrated", null, new Dictionary<string, string> { ["original"] = $"{originalApp} {string.Join(",", originalEnv.Values)}", ["port"] = $"{portApp} {string.Join(",", portEnv.Values)}" },
                 new Dictionary<string, string> { ["platform"] = platform.ToString(), ["notes"] = string.Join(" | ", notes) }),
             [new(a.Get("app-name", "fixture"), platform.ToString(), failed ? CellStatus.Failed : CellStatus.Passed)],
-            coverage.DistinctBy(c => (c.Subject, c.Detail)).ToList(), checkpoints, [], []);
+            coverage.GroupBy(c => (c.Platform, c.Subject))
+                .Select(g => new CoverageEntry(g.Key.Platform, g.Key.Subject, CoverageKind.NotObserved, $"{g.Count()} checkpoint(s), e.g. {g.First().Detail}"))
+                .OrderBy(c => c.Subject, StringComparer.Ordinal).ToList(), checkpoints, [], []);
         ReportWriter.Write(report, outRoot);
         foreach (var n in notes) Console.Error.WriteLine(n);
         Console.WriteLine($"{(failed ? "FAILED" : "passed")}: {checkpoints.Count(c => c.Passed)}/{checkpoints.Count} checkpoints; report in {outRoot}");
