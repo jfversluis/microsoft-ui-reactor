@@ -11,6 +11,7 @@ on:
       - 'tools/Reactor.Parity.Core/**'
       - 'tests/Reactor.Parity.Tests/**'
       - 'parity/observability.json'
+      - 'parity/fixture/**'
       - 'Directory.Packages.props'
       - '.github/workflows/parity.yml'
   pull_request:
@@ -45,4 +46,50 @@ jobs:
         if: always()
         with:
           name: parity-headless
+          path: out/
+
+  fixture-windows:
+    name: ParityFixture run (Windows; PC5 and the Reactor variants)
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[run:windows]')
+    runs-on: windows-latest
+    timeout-minutes: 60
+    env:
+      FIXTURE: parity/fixture/ParityFixture/ParityFixture.csproj
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 11.0.x
+      - name: Install the maui workload (infrastructure retries)
+        shell: bash
+        run: for i in 1 2 3 4; do dotnet workload install maui && exit 0; echo "::warning::workload install attempt $i failed (infrastructure)"; sleep 180; done; exit 1
+      - name: Build ParityFixture, its flows and the harness
+        run: |
+          $ErrorActionPreference = 'Stop'; $PSNativeCommandUseErrorActionPreference = $true
+          dotnet build $env:FIXTURE -f net11.0-windows10.0.19041.0 -c Debug -p:Platform=x64 -nologo -v:q
+          dotnet build parity/fixture/flows/FixtureFlows.csproj -c Release -nologo -v:q
+          dotnet build tools/Reactor.Parity/Reactor.Parity.csproj -c Release -nologo -v:q
+      - name: Appium and WinCore
+        run: |
+          New-Item -ItemType Directory -Force $env:RUNNER_TEMP\appium | Out-Null; cd $env:RUNNER_TEMP\appium
+          npm init -y | Out-Null; npm install --no-audit --no-fund appium@4.0.2
+          $env:APPIUM_HOME="$env:RUNNER_TEMP\appium\home"; npx appium driver install wincore@6.1.1
+      - name: Runs
+        continue-on-error: true
+        run: |
+          New-Item -ItemType Directory -Force out | Out-Null
+          $env:APPIUM_HOME="$env:RUNNER_TEMP\appium\home"
+          Start-Process -FilePath npx.cmd -ArgumentList 'appium','--address','127.0.0.1','--port','4723','--log',"$env:GITHUB_WORKSPACE\out\appium.log",'--log-timestamp' -WorkingDirectory "$env:RUNNER_TEMP\appium" -WindowStyle Hidden
+          for ($i = 0; $i -lt 90; $i++) { try { Invoke-RestMethod http://127.0.0.1:4723/status | Out-Null; break } catch { Start-Sleep 2 } }
+          $exe = (Get-ChildItem parity/fixture/ParityFixture/bin -Recurse -Filter ParityFixture.exe | Select-Object -First 1).FullName
+          if (-not $exe) { throw 'ParityFixture.exe not found' }
+          $flows = (Get-ChildItem parity/fixture/flows/bin/Release -Recurse -Filter FixtureFlows.dll | Select-Object -First 1).FullName
+          foreach ($port in 'xaml','direct','controls') {
+            dotnet tools/Reactor.Parity/bin/Release/net11.0/Reactor.Parity.dll run --platform windows --original $exe --original-variant xaml --port-variant $port --flows $flows --manifest parity/fixture/manifest.json --observability parity/observability.json --out out/run-xaml-vs-$port
+            "xaml vs ${port}: exit $LASTEXITCODE" | Tee-Object -Append out/summary.txt
+          }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: fixture-windows
           path: out/
