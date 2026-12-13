@@ -60,7 +60,7 @@ public static class Premises
         return failures == 0 ? 0 : 1;
     }
 
-    static IWebElement? WaitFor(AppiumDriver d, Platform p, string id, int seconds)
+    static IWebElement? WaitFor(AppiumDriver d, PlatformKind p, string id, int seconds)
     {
         var until = DateTime.UtcNow.AddSeconds(seconds);
         while (DateTime.UtcNow < until)
@@ -71,12 +71,12 @@ public static class Premises
         return null;
     }
 
-    static void Tap(AppiumDriver d, Platform p, string id) =>
+    static void Tap(AppiumDriver d, PlatformKind p, string id) =>
         (WaitFor(d, p, id, 10) ?? throw new InvalidOperationException($"{id} not found")).Click();
 
     /// <summary>One page source, then the candidate per-element reads for every id, each timed (V-1's raw data), then a
     /// screenshot.</summary>
-    static void Snapshot(AppiumDriver d, Platform p, string dir, string name, string[] ids, Action<string, object> rec)
+    static void Snapshot(AppiumDriver d, PlatformKind p, string dir, string name, string[] ids, Action<string, object> rec)
     {
         var sw = Stopwatch.StartNew();
         File.WriteAllText(Path.Combine(dir, $"{name}.xml"), d.PageSource);
@@ -109,14 +109,14 @@ public static class Premises
 
     /// <summary>V-4's two routes (spec 909 PI2): one predicate lookup for the page's ids, and WDA's JSON source. Run on iOS
     /// and, for comparison, on Mac Catalyst (Mac2 is also XCTest-based).</summary>
-    static void IdentityRoutes(AppiumDriver d, Platform p, string dir, Action<string, object> rec)
+    static void IdentityRoutes(AppiumDriver d, PlatformKind p, string dir, Action<string, object> rec)
     {
-        if (p is not (Platform.Ios or Platform.Mac)) return;
+        if (p is not (PlatformKind.Ios or PlatformKind.MacCatalyst)) return;
         var predicate = "identifier IN {'fx_genuine', 'fx_sole', 'fx_page_identity'}";
         try
         {
             var es = d.FindElements(MobileBy.IosNSPredicate(predicate));
-            var found = es.Select(e => new { name = Safe(() => e.GetAttribute("name")), label = Safe(() => e.GetAttribute("label")), identifier = Safe(() => e.GetAttribute("identifier")), type = Safe(() => e.GetAttribute(p == Platform.Ios ? "type" : "elementType")) }).ToList();
+            var found = es.Select(e => new { name = Safe(() => e.GetAttribute("name")), label = Safe(() => e.GetAttribute("label")), identifier = Safe(() => e.GetAttribute("identifier")), type = Safe(() => e.GetAttribute(p == PlatformKind.Ios ? "type" : "elementType")) }).ToList();
             rec("route1", new { predicate, count = es.Count, found });
         }
         catch (Exception ex) { rec("route1", new { predicate, error = ex.Message.Split('\n')[0] }); }
@@ -126,7 +126,7 @@ public static class Premises
             rec("accessibility-id-fx_sole", new { count = byName.Count, labels = byName.Select(e => Safe(() => e.GetAttribute("label"))).ToList() });
         }
         catch (Exception ex) { rec("accessibility-id-fx_sole", new { error = ex.Message.Split('\n')[0] }); }
-        if (p == Platform.Ios)
+        if (p == PlatformKind.Ios)
         {
             try
             {

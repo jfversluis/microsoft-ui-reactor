@@ -7,30 +7,29 @@ using OpenQA.Selenium.Appium.Windows;
 
 namespace Microsoft.UI.Reactor.Parity;
 
-public enum Platform { Ios, Android, Mac, Windows }
 
 /// <summary>One factory per platform (spec 909 PH3, §8). The capabilities measured in the characterization (§2): long
 /// session-creation timeouts for WDA builds (K5), the variant handed to the app at launch, WinCore on Windows.</summary>
 public static class Sessions
 {
-    public static Platform ParsePlatform(string s) => s.ToLowerInvariant() switch
+    public static PlatformKind ParsePlatform(string s) => s.ToLowerInvariant() switch
     {
-        "ios" => Platform.Ios,
-        "android" => Platform.Android,
-        "mac" or "maccatalyst" => Platform.Mac,
-        "windows" => Platform.Windows,
+        "ios" => PlatformKind.Ios,
+        "android" => PlatformKind.Android,
+        "mac" or "maccatalyst" => PlatformKind.MacCatalyst,
+        "windows" => PlatformKind.Windows,
         _ => throw new ArgumentException($"Unknown platform '{s}'."),
     };
 
     public sealed record Target(Uri Server, string App, string BundleId, string? Udid, string? WdaUrl, int? WdaPort, int SystemPort);
 
-    public static AppiumDriver Create(Platform platform, Target t, IReadOnlyDictionary<string, string> env)
+    public static AppiumDriver Create(PlatformKind platform, Target t, IReadOnlyDictionary<string, string> env)
     {
         var o = new AppiumOptions();
         o.AddAdditionalAppiumOption("newCommandTimeout", 900);
         switch (platform)
         {
-            case Platform.Ios:
+            case PlatformKind.Ios:
                 o.PlatformName = "iOS"; o.AutomationName = "XCUITest"; o.App = t.App;
                 if (t.Udid is { } udid) o.AddAdditionalAppiumOption("udid", udid);
                 if (t.WdaUrl is { } url) o.AddAdditionalAppiumOption("webDriverAgentUrl", url);
@@ -41,7 +40,7 @@ public static class Sessions
                 o.AddAdditionalAppiumOption("forceAppLaunch", true);
                 o.AddAdditionalAppiumOption("processArguments", new Dictionary<string, object> { ["env"] = env.ToDictionary(k => k.Key, k => (object)k.Value) });
                 return new IOSDriver(t.Server, o, TimeSpan.FromMinutes(15));
-            case Platform.Android:
+            case PlatformKind.Android:
                 o.PlatformName = "Android"; o.AutomationName = "UiAutomator2"; o.App = t.App;
                 if (t.Udid is { } serial) o.AddAdditionalAppiumOption("udid", serial);
                 o.AddAdditionalAppiumOption("appPackage", t.BundleId);
@@ -49,7 +48,7 @@ public static class Sessions
                 o.AddAdditionalAppiumOption("uiautomator2ServerInstallTimeout", 120000);
                 if (env.TryGetValue("PARITY_VARIANT", out var v)) o.AddAdditionalAppiumOption("optionalIntentArguments", $"--es variant {v}");
                 return new AndroidDriver(t.Server, o, TimeSpan.FromMinutes(6));
-            case Platform.Mac:
+            case PlatformKind.MacCatalyst:
                 o.PlatformName = "Mac"; o.AutomationName = "Mac2";
                 o.AddAdditionalAppiumOption("bundleId", t.BundleId);
                 o.AddAdditionalAppiumOption("appPath", t.App);
@@ -66,15 +65,15 @@ public static class Sessions
     }
 
     /// <summary>The driver's exact AutomationId strategy (§8): the resource id on Android, accessibility id elsewhere.</summary>
-    public static By ById(Platform platform, string id) => platform == Platform.Android ? By.Id(id) : MobileBy.AccessibilityId(id);
+    public static By ById(PlatformKind platform, string id) => platform == PlatformKind.Android ? By.Id(id) : MobileBy.AccessibilityId(id);
 
     /// <summary>The per-element attributes a premise run reads for every manifest id (spec 909 §2.7's src, read and read?
     /// cells; V-2 decides which are observed).</summary>
-    public static string[] CandidateAttributes(Platform platform) => platform switch
+    public static string[] CandidateAttributes(PlatformKind platform) => platform switch
     {
-        Platform.Ios => ["name", "label", "value", "enabled", "visible", "selected", "hasFocus", "accessible", "traits", "placeholderValue", "type"],
-        Platform.Android => ["text", "content-desc", "checked", "selected", "enabled", "focused", "hint", "showing-hint", "heading", "displayed", "checkable", "class"],
-        Platform.Mac => ["identifier", "label", "title", "value", "enabled", "selected", "hasKeyboardFocus", "help", "placeholderValue", "elementType"],
+        PlatformKind.Ios => ["name", "label", "value", "enabled", "visible", "selected", "hasFocus", "accessible", "traits", "placeholderValue", "type"],
+        PlatformKind.Android => ["text", "content-desc", "checked", "selected", "enabled", "focused", "hint", "showing-hint", "heading", "displayed", "checkable", "class"],
+        PlatformKind.MacCatalyst => ["identifier", "label", "title", "value", "enabled", "selected", "hasKeyboardFocus", "help", "placeholderValue", "elementType"],
         _ => ["Name", "Value", "Value.Value", "LegacyValue", "IsEnabled", "HasKeyboardFocus", "HelpText", "HeadingLevel", "SelectionItem.IsSelected", "IsOffscreen", "ControlType", "LocalizedControlType", "ItemStatus", "Toggle.ToggleState", "ToggleState", "RangeValue.Value"],
     };
 }
