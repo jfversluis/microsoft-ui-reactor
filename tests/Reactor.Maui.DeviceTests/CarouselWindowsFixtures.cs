@@ -1126,7 +1126,10 @@ public static partial class Fixtures
             W.Media.CompositionTarget.Rendering += rendering;
             try
             {
-                await CarouselPlatform.Drag(view, new Drag(-120, 600, 600), _ => { }, null);
+                var dragging = CarouselPlatform.Drag(view, new Drag(-120, 600, 600), _ => { }, null);
+                await Task.Delay(300);
+                if (list.ContainerFromIndex(3) is W.UIElement jumped) jumped.RenderTransform = new W.Media.TranslateTransform { X = -200 }; // Diagnostics: a real jump.
+                await dragging;
             }
             finally
             {
