@@ -16,6 +16,17 @@ switch (mode)
         return PremisesAnalyze.Run(rest);
     case "run":
         return RunMode.Run(rest);
+    case "diff":
+    {
+        // Investigation helper: two PNGs → the comparator's numbers, and the diff image when --out is given.
+        var a = RgbaImage.Load(rest.Get("a"));
+        var b = RgbaImage.Load(rest.Get("b"));
+        var tol = int.Parse(rest.Get("tol", "0"));
+        var r = PixelDiff.Diff(a, b, tol);
+        Console.WriteLine($"{a.Width}x{a.Height} vs {b.Width}x{b.Height}: size mismatch {r.SizeMismatch}, {r.DiffPixels} px ({r.Pct:0.####}%), cluster {r.MaxCluster}, mean {r.MeanDelta:0.####}, max delta {r.MaxDelta}");
+        if (rest.Optional("out") is { } o) DiffImage.Render(a, b, tol).SavePng(o);
+        return 0;
+    }
     case "calibrate":
         return CalibrateMode.Run(rest);
     case "patch-check":

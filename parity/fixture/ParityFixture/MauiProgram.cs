@@ -24,7 +24,7 @@ public sealed class App : Application
     protected override Window CreateWindow(IActivationState? activationState)
     {
         var variant = Variant.Current;
-        var title = $"Parity Fixture ({variant.ToString().ToLowerInvariant()})";
+        var title = "Parity Fixture"; // the same in every variant: the window title is in the Windows capture (PA4)
         return variant switch
         {
             FixtureVariant.Xaml => new Window(XamlRoot.Create()) { Title = title },
