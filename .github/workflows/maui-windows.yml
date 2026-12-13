@@ -84,6 +84,14 @@ on:
         type: boolean
         required: false
         default: false
+      repeat:
+        description: "Diagnostics (maui/diag-flakes-2v): times the selected fixtures run in one app process (REACTOR_DEVICE_TEST_REPEAT)"
+        required: false
+        default: ''
+      diag:
+        description: "Diagnostics (maui/diag-flakes-2v): REACTOR_DIAG for the app"
+        required: false
+        default: ''
       gate:
         description: "Gate mode: exit codes, done marker and TAP cardinality must agree, animations and an input desktop must be effective, and every skip must be in windows-skips.tsv with an accepted class"
         type: boolean
@@ -400,6 +408,8 @@ jobs:
           FILTER: ${{ steps.mode.outputs.filter }}
           TIMEOUT: ${{ inputs.timeout || '4800' }}
           GATE: ${{ steps.mode.outputs.gate != 'false' && 'true' || 'false' }}
+          REACTOR_DEVICE_TEST_REPEAT: ${{ inputs.repeat || '' }}
+          REACTOR_DIAG: ${{ inputs.diag || '' }}
           REACTOR_APP_LOCALE: ${{ inputs.app_locale || '' }}
 
       - name: Upload TAP report and logs
