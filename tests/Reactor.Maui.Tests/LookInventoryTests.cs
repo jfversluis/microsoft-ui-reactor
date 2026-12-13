@@ -53,6 +53,7 @@ public sealed class LookInventoryTests
             "ShellMenuItemElement.Icon", "ShellMenuItemElement.Text", "ShellTabElement.Content", "ShellTabElement.Contents", "ShellTabElement.Icon", "ShellTabElement.Title",
             "SwipeViewElement.BottomItems", "SwipeViewElement.LeftItems", "SwipeViewElement.RightItems", "SwipeViewElement.TopItems",
             "TabBarElement.Tabs", "TabsElement.Pages", "WebViewElement.Html", "WebViewElement.Url",
+            "HybridWebViewElement.HybridRoot", "HybridWebViewElement.DefaultFile",
             "StylesElement.Child", "StylesElement.Styles",
         ]),
         ("a controlled value", [
@@ -75,7 +76,7 @@ public sealed class LookInventoryTests
             "ShellElement.OnFlyoutIsPresentedChanged", "ShellElement.OnSelectedChanged", "ShellMenuItemElement.OnClick",
             "SliderElement.OnDragCompleted", "SliderElement.OnValueChanged", "StepperElement.OnValueChanged",
             "SwipeViewElement.OnSwipeChanging", "SwipeViewElement.OnSwipeEnded", "SwipeViewElement.OnSwipeStarted", "SwitchElement.OnToggled",
-            "TabsElement.OnSelectedIndexChanged", "TimePickerElement.OnTimeSelected", "WebViewElement.OnNavigated", "WebViewElement.OnNavigating",
+            "TabsElement.OnSelectedIndexChanged", "TimePickerElement.OnTimeSelected", "WebViewElement.OnNavigated", "WebViewElement.OnNavigating", "HybridWebViewElement.OnRawMessageReceived",
             "Modifiers.OnPan", "Modifiers.OnSwipe", "Modifiers.OnTap", "Modifiers.TapCount",
             "Modifiers.OnPointerPressed", "Modifiers.OnPointerMoved", "Modifiers.OnPointerReleased", "Modifiers.OnPointerEntered",
             "Modifiers.OnPointerExited", "Modifiers.Pinch", "Modifiers.Pan", "Modifiers.DragSource", "Modifiers.DropTarget",

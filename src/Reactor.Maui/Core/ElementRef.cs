@@ -12,7 +12,9 @@ namespace Microsoft.UI.Reactor.Input;
 /// The view type to expose: a Controls type such as <c>Entry</c> or <c>ScrollView</c>, or a Core
 /// interface such as <c>IView</c> or <c>IEntry</c>. With the direct renderer, an element whose ref
 /// asks for a type its direct view isn't renders as a Controls view, so <c>ElementRef&lt;Entry&gt;</c>
-/// is always an <c>Entry</c>; <c>ElementRef&lt;IView&gt;</c> keeps the direct view.
+/// is always an <c>Entry</c>; <c>ElementRef&lt;IView&gt;</c> keeps the direct view. A non-visual element
+/// (<c>ObjectElement</c>: a map's pin, a chart's series) takes a ref of its object's type, such as
+/// <c>ElementRef&lt;Pin&gt;</c>.
 /// </typeparam>
 /// <remarks>
 /// <para><see cref="Current"/> is set when the element mounts, before its effects run, and is
@@ -24,7 +26,7 @@ namespace Microsoft.UI.Reactor.Input;
 /// <para>Read it and call the view on the UI thread.</para>
 /// </remarks>
 [DebuggerDisplay("ElementRef<{typeof(T).Name,nq}> Current={Current}")]
-public sealed class ElementRef<T> where T : class, IView
+public sealed class ElementRef<T> where T : class
 {
     internal ElementRef() => Cell = new ElementRefCell(typeof(T));
 
@@ -44,5 +46,5 @@ public static class TypedElementRef
     /// Creates an unbound ref, for a test or a field set up before the first render. In a component,
     /// prefer <c>UseElementRef&lt;T&gt;()</c>, which returns the same ref every render.
     /// </summary>
-    public static ElementRef<T> Create<T>() where T : class, IView => new();
+    public static ElementRef<T> Create<T>() where T : class => new();
 }

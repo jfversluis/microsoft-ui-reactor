@@ -12,9 +12,12 @@ on:
       - 'src/Reactor.Core/**'
       - 'src/Reactor.Maui/**'
       - 'src/Reactor.Analyzers/**'
+      - 'src/Reactor.Wrappers.Abstractions/**'
+      - 'src/Reactor.Wrappers.Generator/**'
       - 'src/Reactor.Maui.Packaging.props'
       - 'tests/Reactor.Maui.Engine.Tests/**'
       - 'tests/Reactor.Maui.Tests/**'
+      - 'tests/Reactor.Maui.Wrappers.Tests/**'
       - 'tests/Reactor.Maui.Benchmark/**'
       - 'tests/Reactor.Maui.DeviceTests/**'
       - 'tests/Reactor.Maui.DeviceTests.Shadow/**'
@@ -32,7 +35,11 @@ on:
     # TEMPORARY (the 4f-1 + 4g-1 merge line, PR "MAUI: merge 4f-1 (interop) and 4g-1 (Windows) lines"): remove
     # 'maui/phase-04fg*' before merging into main. Its pushes run the default suite only.
     # 4g-2's branches (maui/phase-04g2*) are already matched by 'maui/phase-04g*' (no entry of their own).
-    branches: [main, 'maui/phase-04g*', 'maui/phase-04fg*']
+    # TEMPORARY (4f-2, PR "MAUI phase 4f-2: behaviors, HybridWebView, Toast/Snackbar, alerts, hot-reload gap"): remove
+    # 'maui/phase-04f2*' before merging into main. Its pushes run the default suite only.
+    # TEMPORARY (4f-3, PR "MAUI phase 4f-3: the MAUI wrapper generator (spec 907 §5)"): remove 'maui/phase-04f3*' before
+    # merging into main. Its pushes run the default suite only.
+    branches: [main, 'maui/phase-04g*', 'maui/phase-04fg*', 'maui/phase-04f2*', 'maui/phase-04f3*']
     paths: *maui-windows-paths
   workflow_dispatch:
     inputs:
@@ -91,6 +98,11 @@ on:
         required: false
         options: ['none', '125', '150', '175', '200']
         default: 'none'
+      interop:
+        description: "Build the device app with ReactorInterop=true (spec 907's third-party libraries) for the selected fixtures"
+        type: boolean
+        required: false
+        default: false
       gate:
         description: "Gate mode: exit codes, done marker and TAP cardinality must agree, animations and an input desktop must be effective, and every skip must be in windows-skips.tsv with an accepted class"
         type: boolean
@@ -324,7 +336,10 @@ jobs:
           if (-not $package) { throw 'no Microsoft.UI.Reactor.Maui package was packed' }
           $entries = [IO.Compression.ZipFile]::OpenRead($package.FullName).Entries.FullName
           $entries | Where-Object { $_ -like 'lib/*' } | ForEach-Object { "  $_" }
-          foreach ($required in 'lib/net11.0-windows10.0.19041/Microsoft.UI.Reactor.Maui.dll', 'lib/net11.0/Microsoft.UI.Reactor.Maui.dll') {
+          # Spec 907 §5 (review L2): the wrapper generator ships as an analyzer and its attributes beside the renderer.
+          foreach ($required in 'lib/net11.0-windows10.0.19041/Microsoft.UI.Reactor.Maui.dll', 'lib/net11.0/Microsoft.UI.Reactor.Maui.dll',
+                                'lib/net11.0-windows10.0.19041/Reactor.Wrappers.Abstractions.dll', 'lib/net11.0/Reactor.Wrappers.Abstractions.dll',
+                                'analyzers/dotnet/cs/Reactor.Wrappers.Generator.dll') {
             if ($entries -notcontains $required) { throw "the package has no $required" }
           }
           "the package carries the Windows assets"
@@ -340,6 +355,10 @@ jobs:
       - name: Headless tests (Reactor.Maui.Engine.Tests)
         if: ${{ !cancelled() }}
         run: dotnet test tests/Reactor.Maui.Engine.Tests/Reactor.Maui.Engine.Tests.csproj -c Release
+
+      - name: Headless tests (Reactor.Maui.Wrappers.Tests, spec 907 §5)
+        if: ${{ !cancelled() }}
+        run: dotnet test tests/Reactor.Maui.Wrappers.Tests/Reactor.Maui.Wrappers.Tests.csproj -c Release
 
   device-tests:
     name: Device tests (Windows, ${{ matrix.suite }})
@@ -409,12 +428,23 @@ jobs:
 
       - name: Run device tests
         shell: pwsh
-        run: tests/Reactor.Maui.DeviceTests/run.ps1 -Filter "$env:FILTER" -TimeoutSeconds ([int]$env:TIMEOUT) -Gate:($env:GATE -eq 'true')
+        run: tests/Reactor.Maui.DeviceTests/run.ps1 -Filter "$env:FILTER" -TimeoutSeconds ([int]$env:TIMEOUT) -Gate:($env:GATE -eq 'true') -Interop:($env:INTEROP -eq 'true')
         env:
           FILTER: ${{ steps.mode.outputs.filter }}
+          INTEROP: ${{ inputs.interop && 'true' || 'false' }}
           TIMEOUT: ${{ inputs.timeout || '4800' }}
           GATE: ${{ steps.mode.outputs.gate != 'false' && 'true' || 'false' }}
           REACTOR_APP_LOCALE: ${{ inputs.app_locale || '' }}
+
+      - name: Interop leg (spec 907 §4.5, a ReactorInterop=true build)
+        # 4f-2's fixtures over CommunityToolkit.Maui, which only an interop build references (as Apple CI's Mac interop leg).
+        # Alerts_Toolkit_* skip here, inventoried: the toolkit's Toast and Snackbar throw in an unpackaged Windows app (spec
+        # 907 §4.7, §9).
+        if: ${{ !cancelled() && steps.mode.outputs.filter == '' && matrix.suite != 'characterization' }}
+        shell: pwsh
+        run: tests/Reactor.Maui.DeviceTests/run.ps1 -Filter 'Behaviors_Toolkit|Alerts_Toolkit|Wrappers_' -TimeoutSeconds 1800 -Gate:($env:GATE -eq 'true') -Interop -ReportName windows-interop
+        env:
+          GATE: ${{ steps.mode.outputs.gate != 'false' && 'true' || 'false' }}
 
       - name: Upload TAP report and logs
         if: always()

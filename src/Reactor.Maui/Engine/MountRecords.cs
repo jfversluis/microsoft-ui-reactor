@@ -30,6 +30,7 @@ internal static class MountRecords
     public static Node? Claim(Node node)
     {
         var native = node.Native!;
+        PendingCollectionClears.Cancel(native);
         Node? previous;
         if (native is DirectView direct)
         {

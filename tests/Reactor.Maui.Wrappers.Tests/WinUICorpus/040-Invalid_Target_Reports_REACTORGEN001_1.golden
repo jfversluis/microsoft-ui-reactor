@@ -1,0 +1,1 @@
+DIAG REACTORGEN001 Warning GenerateReactorWrapper control 'NotAControl' must be a non-static class deriving from Microsoft.UI.Xaml.FrameworkElement with a public parameterless constructor @[267..285)

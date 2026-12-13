@@ -52,6 +52,12 @@
     <PackageReference Include="Microsoft.Maui.Controls" />
   </ItemGroup>
 
+  <!-- Spec 907 §4.5 (4f-2): HybridWebView_Messages and HybridWebView_Retained run in the default suite on every platform, so
+       the HybridWebView's root (MAUI's own control, no library) is in every build. -->
+  <ItemGroup>
+    <MauiAsset Include="Interop\web\hybrid\**" LogicalName="hybrid/%(RecursiveDir)%(Filename)%(Extension)" />
+  </ItemGroup>
+
   <!-- Spec 907 §2 (4f): the interop characterization (InteropCharacterization*.cs) needs third-party libraries. They are
        referenced only when the build sets ReactorInterop=true (ReactorInterop=true run.sh ios …), so the default device
        suite, and every gate that runs it, builds exactly as before. -->
@@ -64,7 +70,7 @@
     <PackageReference Include="Microsoft.Maui.Controls.Maps" />
     <PackageReference Include="SkiaSharp.Views.Maui.Controls" />
     <PackageReference Include="Syncfusion.Maui.Toolkit" />
-    <MauiAsset Include="Interop\web\**" LogicalName="%(RecursiveDir)%(Filename)%(Extension)" />
+    <MauiAsset Include="Interop\web\wwwroot\**" LogicalName="wwwroot/%(RecursiveDir)%(Filename)%(Extension)" />
   </ItemGroup>
   <ItemGroup Condition="'$(ReactorInterop)' == 'true' And ($([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'ios' Or $([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'maccatalyst')">
     <PartialAppManifest Include="Interop\MultiScene.plist" />
@@ -91,6 +97,10 @@
          imperatively as the foreign dialog the dialog queue must wait behind (DIALOG_001, spec 908 WD1-WD3); those five
          stay off here. The hook-order rules (HOOKS_001, HOOKS_003) stay on. -->
     <ProjectReference Include="..\..\src\Reactor.Analyzers\Reactor.Analyzers.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
+    <!-- Spec 907 §5 (4f-3): the wrapper generator runs here as the package's analyzer does for a consumer; it generates the
+         validation set's wrappers (InteropWrappers.cs, interop builds). The authoring attributes come from Abstractions. -->
+    <ProjectReference Include="..\..\src\Reactor.Wrappers.Generator\Reactor.Wrappers.Generator.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
+    <ProjectReference Include="..\..\src\Reactor.Wrappers.Abstractions\Reactor.Wrappers.Abstractions.csproj" />
     <!-- Spec 905 J1 candidate (c'): shadow-named projected layouts, characterization only. -->
     <ProjectReference Include="..\Reactor.Maui.DeviceTests.Shadow\Reactor.Maui.DeviceTests.Shadow.csproj" />
   </ItemGroup>

@@ -13,8 +13,9 @@ public static class MauiProgram
         var builder = MauiApp.CreateBuilder()
             .UseMauiApp<App>()
 #if REACTOR_INTEROP
-            // Spec 907 §2: CommunityToolkit's analyzer (MCT001) wants this chained to UseMauiApp.
-            .UseMauiCommunityToolkit()
+            // Spec 907 §2: CommunityToolkit's analyzer (MCT001) wants this chained to UseMauiApp. On Windows the toolkit's Toast
+            // and Snackbar are opt-in (spec 907 §4.7: without it Make/Show throw InvalidOperationException there).
+            .UseMauiCommunityToolkit(static options => options.SetShouldEnableSnackbarOnWindows(true))
 #endif
             .UseReactorDirectViews()
             // Spec 906 §7 revision 2: the characterizations' registered prototypes (test-only).
