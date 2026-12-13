@@ -37,4 +37,25 @@ public sealed class EntryPlaceholderParityTests
         plain.ClearValue(MauiEntry.PlaceholderProperty);
         Assert.Equal(plain.Placeholder, host.View<IEntry>().Placeholder);
     }
+
+    // PR #39 review L6: the other placeholders (Controls on both registries) are MAUI's when undeclared and once cleared.
+    // The census's matrix rows read placeholders through TextOf, which maps null to "", so they couldn't see this.
+    [Theory]
+    [MemberData(nameof(Registries))]
+    public void EditorAndSearchBar_UndeclaredPlaceholders_AreMauisDefault(bool direct)
+    {
+        var editor = new TestHost(Registry(direct)).Render(Editor("x"));
+        Assert.Equal(new Microsoft.Maui.Controls.Editor().Placeholder, editor.View<Microsoft.Maui.Controls.Editor>().Placeholder);
+        editor.Render(Editor("x", placeholder: "p"));
+        Assert.Equal("p", editor.View<Microsoft.Maui.Controls.Editor>().Placeholder);
+        editor.Render(Editor("x"));
+        Assert.Null(editor.View<Microsoft.Maui.Controls.Editor>().Placeholder);
+
+        var search = new TestHost(Registry(direct)).Render(SearchBar("x"));
+        Assert.Equal(new Microsoft.Maui.Controls.SearchBar().Placeholder, search.View<Microsoft.Maui.Controls.SearchBar>().Placeholder);
+        search.Render(SearchBar("x", placeholder: "p"));
+        Assert.Equal("p", search.View<Microsoft.Maui.Controls.SearchBar>().Placeholder);
+        search.Render(SearchBar("x"));
+        Assert.Null(search.View<Microsoft.Maui.Controls.SearchBar>().Placeholder);
+    }
 }

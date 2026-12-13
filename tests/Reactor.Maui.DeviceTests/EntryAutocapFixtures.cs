@@ -207,6 +207,19 @@ public static partial class Fixtures
     {
         if (DeviceInfo.Platform != DevicePlatform.MacCatalyst && DeviceInfo.Platform != DevicePlatform.iOS)
             throw new SkipException("an Apple text-input characterization");
+#if IOS || MACCATALYST
+        static string NativeTraits(UIKit.UITextField f) =>
+            $"autocap {f.AutocapitalizationType}, autocorrect {f.AutocorrectionType}, spellcheck {f.SpellCheckingType}, " +
+            $"keyboard {f.KeyboardType}, smart quotes {f.SmartQuotesType}, smart dashes {f.SmartDashesType}, smart insert {f.SmartInsertDeleteType}, " +
+            $"return {f.ReturnKeyType}, secure {f.SecureTextEntry}";
+        var reference = new MauiEntry { Text = "abc" };
+        c.ShowNative(new VerticalStackLayout { reference });
+        await c.WaitFor(() => reference.Handler?.PlatformView is not null, "the reference entry to connect");
+        await c.Settle(200);
+        var referenceTraits = NativeTraits((UIKit.UITextField)reference.Handler!.PlatformView!);
+        c.Unmount();
+        Console.WriteLine($"#   reference MAUI Entry traits: {referenceTraits}");
+#endif
         var reports = new List<string>();
         Action<string>? set = null;
         if (registry is null)
@@ -231,6 +244,8 @@ public static partial class Fixtures
             $"keyboard {f.KeyboardType}, smart quotes {f.SmartQuotesType}, smart dashes {f.SmartDashesType}, smart insert {f.SmartInsertDeleteType}, " +
             $"return {f.ReturnKeyType}, secure {f.SecureTextEntry}; IEntry keyboard {entry.Keyboard}, spellcheck {entry.IsSpellCheckEnabled}, prediction {entry.IsTextPredictionEnabled}";
         Console.WriteLine($"#   {variant} {field.GetType().Name} traits: {Traits(field)}");
+        // PR #39 L3: the native text-input traits are a plain MAUI Entry's (read on its own page first).
+        Equal(referenceTraits, NativeTraits(field), $"{variant}: the native text-input traits are MAUI's Entry's");
         string Now() => $"native '{field.Text}', IEntry '{entry.Text}'";
 
         // 1. Real keys: focus, select all, delete, x y z; then the focus moves on.
