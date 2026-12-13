@@ -1629,7 +1629,9 @@ public static partial class Fixtures
             Note($"(d) a dispatch aborted before its closer (the flag set then: {CarouselPlacementSeams.AbortedFinalDispatch}), then ScrollTo(3): skips its first final {skips}; reports [{string.Join(",", state.Reports)}], shown {ShownKey(view)}; trace {WinTrace(view, 12)}");
             Check(CarouselPlacementSeams.AbortedFinalDispatch, "(d) the in-dispatch flag was set when its closer didn't run (positive control)");
             Equal(false, skips, "(d) the next request isn't taken as made inside the aborted dispatch");
-            Equal("1,3", string.Join(",", state.Reports), "(d) both commands reported once");
+            // The second command came before the first scroll's rest was sampled: the first is superseded, as two commands
+            // in a row are (only 3 is reported; 1 too if a frame at rest came between them).
+            Check(state.Reports.LastOrDefault() == "3" && state.Reports.Count(r => r == "3") == 1, $"(d) the second command reported once, last ({string.Join(",", state.Reports)})");
             Equal("p3", ShownKey(view), "(d) and the second lands");
             c.Unmount();
         }

@@ -238,8 +238,9 @@ public static partial class Fixtures
     {
         const int swipes = 20;
         var summary = new List<string>();
-        // Plain MAUI: a looping carousel created at item 4 (MAUI centres a looping list in its range at creation: the same
-        // ~9.8e7 DIP offsets as Reactor's remounted one).
+        // Plain MAUI: a looping carousel created at item 4 (where MAUI's initial position puts it), then moved to Reactor's
+        // ~9.8e7 DIP offsets (a jump to the same item there).
+        foreach (var arm in new[] { "as created", "at Reactor's offsets" })
         {
             var view = new MauiCarouselView { ItemsSource = WPages };
             WinShape(view, true, 0, 0);
@@ -247,6 +248,15 @@ public static partial class Fixtures
             c.ShowNative(new VerticalStackLayout { Children = { new CLabel { Text = "W76 plain" }, view } });
             await c.WaitFor(() => view.Handler?.PlatformView is W.FrameworkElement { IsLoaded: true } && WinUITree.Walk((W.DependencyObject)view.Handler.PlatformView).OfType<WC.ScrollViewer>().Any(), "the carousel to load", 10000);
             await c.Settle(1500);
+            if (arm == "at Reactor's offsets")
+            {
+                var sv = CarouselPlatform.Scroller(view);
+                var page = sv.ViewportWidth;
+                var target = Math.Round(98_303_912 / page / 5) * 5 * page + 4 * page;
+                sv.ChangeView(target, null, null, true);
+                await c.Settle(800);
+                WNote("W76", $"plain MAUI moved to {sv.HorizontalOffset:0.#} (asked {target:0.#}), centred {CarouselPlatform.Centered(view)}");
+            }
             int undelivered = 0, delivered = 0, deliveredBack = 0, undeliveredMoved = 0;
             for (var i = 0; i < swipes; i++)
             {
@@ -254,9 +264,9 @@ public static partial class Fixtures
                 var isDelivered = r.Manipulated && r.Carried >= CarouselPlatform.Scroller(view).ViewportWidth / 2;
                 if (isDelivered) { delivered++; if (!r.Moved) deliveredBack++; }
                 else { undelivered++; if (r.Moved) undeliveredMoved++; }
-                WNote("W76", $"plain MAUI {i}: {r.Line}");
+                WNote("W76", $"plain MAUI ({arm}) {i}: {r.Line}");
             }
-            summary.Add($"plain MAUI: {swipes} swipes, not delivered as a swipe {undelivered} (moved anyway {undeliveredMoved}), delivered {delivered} (aligned back {deliveredBack})");
+            summary.Add($"plain MAUI ({arm}): {swipes} swipes, not delivered as a swipe {undelivered} (moved anyway {undeliveredMoved}), delivered {delivered} (aligned back {deliveredBack})");
             c.Unmount();
         }
         // Reactor: the same carousel declared looping, at item 4.
