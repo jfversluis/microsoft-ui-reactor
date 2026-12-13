@@ -601,6 +601,7 @@ public static partial class Fixtures
                 t.Add($"after ScrollTo during the hold: {afterScrollTo}");
                 t.Scroller!.ChangeView(t.OffsetOf(4), null, null, true);
                 HeldContacts(gesture, "after the ChangeView jump");
+                while (WinTouch.IsDown(gesture)) Thread.Sleep(10); Thread.Sleep(100); // Diagnostics: a late stall past the release.
                 await Task.Delay(500);
                 var afterJump = t.State();
                 HeldContacts(gesture, "after the read that follows the ChangeView jump");
@@ -1022,6 +1023,7 @@ public static partial class Fixtures
                     t.Add($"during the hold (contacts down): {before}");
                     t.Write(() => t.Scroller!.ChangeView(t.OffsetOf(4), null, null, false));
                     HeldContacts(gesture, "after the write");
+                    while (WinTouch.IsDown(gesture)) Thread.Sleep(10); Thread.Sleep(100); // Diagnostics: a late stall past the release.
                     await Task.Delay(500);
                     var after = t.Sample();
                     HeldContacts(gesture, "after the read that follows the write");
