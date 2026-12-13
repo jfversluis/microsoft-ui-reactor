@@ -157,6 +157,17 @@ table above:
 
 ## Gate evidence
 
+Verification round 2. Head `b6bd9d7e` (the change: the echo entry's older-arm rule, a comment, and two tests).
+
+| Gate | Result |
+|---|---|
+| Headless | Maui 2555/0, Engine 92/0, Wrappers 149/0 (corpus byte-identical) |
+| `ci.yml` `49051612721` | green |
+| Windows gate `49051655861`; PR run `49051612682` | 343/79/0 + interop 14/5/0 each |
+| Apple CI `49051612673` | green on attempt 1 (iOS 352/70/0; Mac 362/60/0 + 23/1/0) |
+| Android (emulator-5560) | 378/44/0; interop 21/2/0 |
+| iPhone (the fresh simulator) | interop 23/0/0. Default suite: run 1 371/48/3 (`Echo_ProgrammaticWrites_ReportNothing_NowOrLater [controls]`, `Gate_CollectionView_SelectionChanged_InsideTheWrite`, `Interaction_DragDrop_WindowObserver`; isolated 3/3 clean); run 2 366/48/8, all host-gesture fixtures (`Interaction_Pan_Values`, `_DragDrop_*`, `_Recycle`, `_Matrix`). `Interaction_` isolated: one run lost its WebDriverAgent session (`NoSuchElementError` on every gesture, 9 failed), the next 16/16. None of these mounts a wrapper or uses an armed entry; since `57db475c` (two clean full runs on this simulator) only the armed entry changed, and #31's head failed the same gesture family there (13) |
+
 Verification round 1. Head `57db475c` (`d5416695` plus one `global::` qualifier the Windows build needed; the Apple IL is
 the same, and the Android legs and the iPhone default leg ran at `d5416695`).
 
