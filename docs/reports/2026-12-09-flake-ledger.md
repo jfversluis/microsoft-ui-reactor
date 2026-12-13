@@ -459,6 +459,7 @@ Data: every `maui-windows.yml` and `maui.yml` device job since 12-08, all attemp
 
 - **`CarouselView_Fallback_NoPort [controls]`** (Windows): "timed out after 10000 ms waiting for the declared position shown natively", 3 times: twice on `maui/phase-04f3-wrappers` and once in #37's default gate at `6f0b537d0` (run 49140524329, job 151164238282). 4 of 238 `[controls]` runs since 12-08 (the other one an earlier message, on 4g-1's development), `[direct]` 0 of 238. Recurring: queued for the next round.
 - **`MountingRowsWithAPointerAndADragSource_CostsAtMost340BytesARowOverTheSameRecognizersByHand`** (headless, macOS build job, Release): 357 bytes a row for a budget of 340, at `1518e73b3` (job 151241513714). Controls labels with pointer and drag recognizers, none of this PR's code; 3 of 3 locally in Release; the only failure in 65 macOS build jobs since 12-10. An allocation measure that shared-table growth can land in (its own comment); single occurrence, watched.
+- **`PageTests.ABackGestureTheAppDoesNotAccept_PushesThePageBack`** (headless, Windows build job): a `NullReferenceException` inside MAUI's `NavigationPage.MauiNavigationImpl.OnPopAsync`, once (integration-2 at `6812e49b3`, run 49174559989); the same commit passed in its push and pull-request runs. Single occurrence, watched.
 - **The Windows device job's workload install** failed three times in a row on the same run (attempts 2–4, 19:20–20:00) with a 500 from the package feed ("Operation could not be completed within the specified time"): infrastructure.
 
 ### `Interaction_Pan_Values [direct]` (Windows, 4g-2's pointer velocity): one failure since its velocity fixes, open
@@ -552,6 +553,21 @@ Full suites at `6f0b537d0`:
 | Apple CI at `1518e73b3` (run 49164598920) | – | – | iOS 353 passed, 72 skipped, 0 failed; Mac Catalyst 363/62/0 plus interop 5/0/0 (`Transition_EnterExit` and the `Entry_` fixtures pass in both registries) |
 | P4: iOS/Mac input-method composition during the MaxLength remap unmeasured | spec 904: a phase 9 item | – | – |
 | P5: the direct entry's own text key bypassed an app's customization of `EntryHandler.Mapper`'s text mapping | `MapTextIfChanged` runs `EntryHandler.Mapper.GetProperty("Text")` at the call | MAUI's static `MapText` instead: the new headless test red | headless 2463 of 2463; Android `Entry_` ×2, 14 of 14 each; the comparison mutant still red (`[direct]` Unfocused, Focused, TypingToMaxLength) |
+
+### Integration-2 (PR #38): held contacts, and the carousel's touch driver
+
+`maui/integration-2` merges #37 into integration-1; the note is `docs/reports/2026-12-13-integration-2.md`.
+- **"During the hold" rows (W54.12, W60.22).** #37's touch injector paces itself, so after a UI-thread stall these characterizations could act after the release. `WinTouch.IsDown(gesture)` is true from the first frame to just before the release frame. The rows check it at each record and write, and a row whose contacts were up is recorded as `PREMISE UNMET` (a skip in its result). Positive control (`maui/diag-flakes-int2`, the UI thread held until the release): all 3 rows `PREMISE UNMET` (run 49177598646). Healthy: all rows recorded with the contacts down (49174559989).
+- **`CarouselPlatform.Drag` (Windows), the carousel's own driver.** Its move phase is now injected from its own thread, the press included, in a no-GC region started before the press, with #37's gap check: a gap of 300 ms or more fails as the driver's premise. The first version pressed before starting the region, and the region's collection (with a 655,360-item loop's heap) left 330–660 ms between the press and the first move: its own check caught it (`CarouselView_MauiQuiet_Windows [direct]`, 3 of 3 runs). Evidence, the `CarouselView_` filter on Windows:
+
+  | Run | Driver | Result |
+  |---|---|---|
+  | 49177645859, 49177655882 | the port | 50 of 50 each; frames at most 32 ms apart |
+  | 49177665712 | the port, a 600 ms gap in the injector (mutant) | 14 red, every one "the touch driver's premise: its move frames were 600–612 ms apart" |
+  | 49177675382 | the port, the UI thread blocked 600 ms during the move | 50 of 50 |
+  | 49174781549 | the old UI-paced driver, the UI thread blocked 600 ms mid-move | 50 of 50 |
+
+  The last row matters: a 600 ms UI-thread stall in the middle of the move did **not** fail any carousel fixture with the old driver either (once the direct manipulation has the contact, the pause doesn't lift it). So `CarouselView_Fling [direct]`'s "one page: the resting item, once: expected 1, got 0" isn't explained by a stalled move. The port removes that variable and makes an injector gap a driver failure; the Fling failure stays open, with the hold phase (still UI-paced: its work must run under the finger) and the release as the next suspects.
 
 ### The four Windows timings
 

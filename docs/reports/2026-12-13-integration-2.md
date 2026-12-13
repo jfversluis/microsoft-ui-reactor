@@ -38,7 +38,10 @@ already up is recorded as `SkipException: PREMISE UNMET …`, never read as the 
 ## The carousel's own touch driver
 
 4g-3's carousel swipe, hold and fling fixtures (`CarouselView_Fling` and the others in the default suite) don't use
-`WinTouch`: they drag through `CarouselPlatform.Drag`, which is still paced by UI-thread continuations. A UI-thread stall
-there still reads as a carousel failure (`CarouselView_Fling [direct]`: "one page: the resting item, once: expected 1,
-got 0"). The ledger's follow-up: port `CarouselPlatform.Drag`'s move phase to #37's own-thread pacing and gap check, so
-such a stall fails as the driver's premise.
+`WinTouch`: they drag through `CarouselPlatform.Drag`. Its move phase was paced by UI-thread continuations; it is now
+injected from its own thread, the press included, in a no-GC region started before the press, with #37's gap check (a
+gap of 300 ms or more fails as the driver's premise). The hold phase stays on the UI thread: its work must run under the
+finger. Evidence (the `CarouselView_` filter on Windows): the port 50 of 50 twice, frames at most 32 ms apart; a 600 ms
+gap in the injector, 14 red as the driver's premise; the UI thread blocked 600 ms during the move, 50 of 50. A 600 ms
+UI-thread stall mid-move didn't fail the carousel fixtures with the old driver either (50 of 50), so
+`CarouselView_Fling [direct]`'s "the resting item, once: got 0" stays open (the ledger, integration-2).
