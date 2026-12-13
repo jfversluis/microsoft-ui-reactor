@@ -61,7 +61,7 @@ All CI numbers are from the probe's workflow runs on `jfversluis/microsoft-ui-re
 ⟨CI-1⟩ `49129317692`, ⟨CI-2⟩ `49131934467`, ⟨CI-3⟩ `49134112750`, ⟨CI-5⟩ `49140596397`, ⟨CI-6⟩ `49142662683`,
 ⟨CI-10⟩ `49157787854` (⟨CI-4⟩ `49138184561` was cancelled as stale; ⟨CI-7⟩ `49144786148`, ⟨CI-8⟩ `49145717395`,
 ⟨CI-9⟩ `49146806630` and `49150349274`, `49153889301` were lost to a workload-feed outage, §2.6). Local rows are from this Mac under
-`BENCH_EXCLUSIVE`. The evidence and the raw screenshots are in `~/.cache/devruns/5/` and the run artifacts; the journal
+`BENCH_EXCLUSIVE` (⟨L-1⟩: 2026-12-13 19:36–19:57, iPhone `FBB64EA5` on iOS 27.0 and `emulator-5560` on API 37). The evidence and the raw screenshots are in `~/.cache/devruns/5/` and the run artifacts; the journal
 is `~/.cache/devruns/5-progress.md`.
 
 ### 2.1 Hosts and runners (H)
@@ -82,7 +82,7 @@ is `~/.cache/devruns/5-progress.md`.
 | K3 | **`Appium.WebDriver` 9.1.0** (2026-12-01, `netstandard2.0`, Selenium.WebDriver ≥ 4.50.0) restores and compiles for **net10.0 and net11.0** and runs on .NET 11.0.1 on all three hosted OSes ⟨CI-2⟩. `WindowsDriver` is `[Obsolete]`; `WincoreDriver` ships in the same package. maui-samples' own `BasicAppiumNunitSample` still pins 5.0.0-rc.5. |
 | K4 | A hermetic install (`npm install appium@4.0.2` into a tool directory, `APPIUM_HOME` beside it, `appium driver install <driver>@<version>`) takes ~1 minute and leaves the machine's global Appium untouched (H1's 3.2.0 keeps serving the device-test host). |
 | K5 | **Session start costs.** WinCore: 2.1–2.9 s ⟨CI-2, CI-3⟩. Mac2 on a fresh runner builds WebDriverAgentMac with `xcodebuild` first and exceeded its default 120 s `serverStartupTimeout` ⟨CI-1⟩, so the harness prebuilds it (`xcodebuild build-for-testing … COMPILER_INDEX_STORE_ENABLE=NO`) and raises the timeout; then the first Mac2 session took 43.7 s and the next 5.3 s ⟨CI-3⟩. XCUITest builds WebDriverAgent at the first session: on a fresh runner the first session took **~9.2 minutes** (app installed after 4.6 min, `TEST BUILD SUCCEEDED` after 8.5 min), longer than the .NET client's 6-minute command timeout, so that session was lost; with WDA built, a session takes 27–54 s ⟨CI-3, CI-5⟩. A prebuild with `appium driver run xcuitest build-wda --sdk=27.2` failed (exit 13 after 105 s) and the first session then took 376 s ⟨CI-5⟩, so the prebuild is a 5-1 item (or a cached or downloaded runner, §2.6's risks); the client gets a 15-minute timeout for session creation only. An Appium server needs up to ~30 s to listen on a cold runner (`npx` resolution); the harness polls `/status`, never a fixed sleep ⟨CI-1: a client started after an 8 s sleep found no server⟩. |
-| K6 | **This Mac's simulators already run WebDriverAgent** (`com.facebook.WebDriverAgentRunner.xctrunner`, WDA 11.1.4) for the device-test host. An XCUITest session that builds its own WDA reinstalls that bundle and kills the host's runner, so local runs **attach** with `appium:webDriverAgentUrl` (8113 or 8112) under the lock and install nothing. |
+| K6 | **This Mac's simulators already run WebDriverAgent** (`com.facebook.WebDriverAgentRunner.xctrunner`, WDA 11.1.4) for the device-test host. An XCUITest session that builds its own WDA reinstalls that bundle and kills the host's runner, so local runs **attach** with `appium:webDriverAgentUrl` (8113 or 8112) under the lock and install nothing. **Confirmed locally**: Appium 4 attached to 8113 (sessions 8.8–10.7 s), ran the probe twice, and left the host's WDA `ready` ⟨L-1⟩. |
 
 ### 2.3 Finding and reading elements (D)
 
@@ -122,6 +122,8 @@ one against the first, pixel by pixel (any channel differing, tolerance 0; `pari
 | S8 | Windows | **Input mode.** After `windows: closeApp` + `windows: launchApp`, WinUI starts in keyboard-focus-visual mode (the first relaunch doesn't, later ones do), so the first focusable control wears a focus rectangle. A flow's checkpoint therefore depends on the last input device, and the harness fixes it (PX3) | | | |
 | S9 | Calculator (MauiVersion 11.0.0), the original against itself | iOS (overridden) and Mac Catalyst (window) | **0 px** | — | **0 px** ⟨CI-3, CI-5⟩; Android (demo mode) idle **0**, relaunch **0** ⟨CI-5⟩; Windows, attached by handle: idle **0 px** (relaunches not measured: the harness relaunches by launching anew and re-attaching) ⟨CI-10⟩ |
 | S10 | Android on `ubuntu-latest` | **Works**, with two runner-level hazards. KVM boots the emulator (API 35 `google_apis` x86_64, `pixel_7`, 4 cores, 4 GB) in 25–36 s; UiAutomator2 sessions take 6–13 s; lookups ~25 ms. Hazard 1: the launcher's first-boot ANR dialog (S12) — gone after `settings put global hide_error_dialogs 1` and one dismissal in a settle loop ⟨CI-5⟩. Hazard 2: after the script, the action's `emu kill` hung the job for 40 minutes until its timeout ⟨CI-5⟩, so the harness kills the emulator itself and bounds the step | | | |
+| S10b | Android, this Mac's `emulator-5560` (API 37, arm64) | device screenshot, 1080x2400 | **0 px** | 245 px (the caret) | no demo mode: 351–1,022 px (clock and icons); **demo mode: 0 or 209–246 px, a status-bar icon at the right (x 899–918, y 48–79) that demo mode doesn't freeze on API 37** ⟨L-1⟩ — so Android keeps a structural status-bar mask (PX4) even in demo mode |
+| S4b | iOS, this Mac's iPhone (iOS 27.0) | device screenshot | overridden: **0 px**; not overridden: 2,078–2,111 px, the clock across a minute boundary | 358 px | overridden: **0 px** ⟨L-1⟩ |
 | S11 | Mac Catalyst, hosted | **A system dialog over the app**: "Allow “hosted-compute-” to find devices on local networks?" (the runner's own agent) appeared mid-run in 2 of 2 runs, inside the window capture, and the tap on `x_nav` under it didn't navigate ⟨CI-3, CI-5⟩ | | | |
 | S12 | Android, hosted | **A system ANR dialog over the app**: "Pixel Launcher isn't responding" covered the app for a whole 20-minute run (UiAutomator2 saw only the dialog's window; the app rendered behind it) ⟨CI-2⟩ | | | |
 
@@ -285,8 +287,9 @@ one against the first, pixel by pixel (any channel differing, tolerance 0; `pari
   keyboard is dismissed before a checkpoint unless the flow declares it part of the screen.
 - **PX4. Structural masks**, the same for both apps, declared by the harness per platform: the caret (the focused
   text input's rectangle, from its id, when one is focused: S1's 19 px), the home indicator, and any status-bar
-  residue the override leaves (none on iOS or Android, S4, S5b), and Android's text-selection handle beside a focused
-  input (S5b).
+  residue the override leaves (none on iOS, S4; on Android a status-bar icon that API 37's demo mode doesn't freeze,
+  S10b, so Android masks its status bar band, from the driver's reported system-bar insets), and Android's
+  text-selection handle beside a focused input (S5b).
 - **PX5. Declared masks** (dynamic data) are by AutomationId on the checkpoint (`Checkpoint("home",
   Mask("hour_0", "hour_1"))`), never by coordinates, so they follow layout. Each needs a reason in the flow; a
   masked element's text is still compared by PO2 unless the mask says `textToo`, which then needs a
