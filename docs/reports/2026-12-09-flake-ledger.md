@@ -458,6 +458,7 @@ Data: every `maui-windows.yml` and `maui.yml` device job since 12-08, all attemp
 ### Seen during PR #37's CI (not this PR's code)
 
 - **`CarouselView_Fallback_NoPort [controls]`** (Windows): "timed out after 10000 ms waiting for the declared position shown natively", 3 times: twice on `maui/phase-04f3-wrappers` and once in #37's default gate at `6f0b537d0` (run 49140524329, job 151164238282). 4 of 238 `[controls]` runs since 12-08 (the other one an earlier message, on 4g-1's development), `[direct]` 0 of 238. Recurring: queued for the next round.
+- **`MountingRowsWithAPointerAndADragSource_CostsAtMost340BytesARowOverTheSameRecognizersByHand`** (headless, macOS build job, Release): 357 bytes a row for a budget of 340, at `1518e73b3` (job 151241513714). Controls labels with pointer and drag recognizers, none of this PR's code; 3 of 3 locally in Release; the only failure in 65 macOS build jobs since 12-10. An allocation measure that shared-table growth can land in (its own comment); single occurrence, watched.
 - **The Windows device job's workload install** failed three times in a row on the same run (attempts 2–4, 19:20–20:00) with a 500 from the package feed ("Operation could not be completed within the specified time"): infrastructure.
 
 ### `Interaction_Pan_Values [direct]` (Windows, 4g-2's pointer velocity): one failure since its velocity fixes, open
@@ -540,6 +541,17 @@ The characterizations are `Characterize_PlainMaui_NavigationOnly` and `Character
 Full suites at `6f0b537d0`:
 - Windows default ×2 (`maui/diag-flakes-2v`, runs 49141707798, 49141715093): 342 passed, 83 skipped, 0 failed each. The same at `7e3760cfd`.
 - Apple CI (run 49140524402): iOS 353/72/0; Mac 363/62/0, plus interop 5/0/0.
+
+### PR #37's verification round 1 (P1–P5, at `1518e73b3`)
+
+| Finding | Fix | Mutant / control | Evidence |
+|---|---|---|---|
+| P1: the enter's bound read opacity only | the first sampled frame at rest on opacity **and** scale; the log names each channel's rest time | a scale-only 2000 ms enter (`REACTOR_DIAG=enter-scale-2000`, a product mutant on `maui/diag-flakes-2v`): 10 of 10 red, "the enter ran long" (run 49164856392) | Windows, the `Transition_` and `Pinch_` filter ×5, twice (49164838484, 49164847345): 30 passed, 15 skipped (4g-2's pinch fixtures), 0 failed each; opacity and scale at rest together, 652–756 ms |
+| P2: the pinch fixture's observer outlived a failed or skipped gesture | cancelled and joined in `finally`; a block it already requested is waited out | – (structural) | `Pinch_UIThreadBlocked_Windows` 20 of 20 in the runs above, unavailable 600–602 ms, one pinch each |
+| P3: the Android command | spec 900 §3: `REACTOR_DEVICE_TEST_FILTER=Entry_ tests/Reactor.Maui.DeviceTests/run.sh android emulator-5560` | – | – |
+| Apple CI at `1518e73b3` (run 49164598920) | – | – | iOS 353 passed, 72 skipped, 0 failed; Mac Catalyst 363/62/0 plus interop 5/0/0 (`Transition_EnterExit` and the `Entry_` fixtures pass in both registries) |
+| P4: iOS/Mac input-method composition during the MaxLength remap unmeasured | spec 904: a phase 9 item | – | – |
+| P5: the direct entry's own text key bypassed an app's customization of `EntryHandler.Mapper`'s text mapping | `MapTextIfChanged` runs `EntryHandler.Mapper.GetProperty("Text")` at the call | MAUI's static `MapText` instead: the new headless test red | headless 2463 of 2463; Android `Entry_` ×2, 14 of 14 each; the comparison mutant still red (`[direct]` Unfocused, Focused, TypingToMaxLength) |
 
 ### The four Windows timings
 
