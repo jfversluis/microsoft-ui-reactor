@@ -98,6 +98,15 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- The parity harness (spec 909 PH1): the Appium .NET client, Selenium pinned explicitly (the client's README
+         recommends it for deterministic builds), and managed PNG decode/encode (Q-4). -->
+    <PackageVersion Include="Appium.WebDriver" Version="9.1.0" />
+    <PackageVersion Include="Selenium.WebDriver" Version="4.50.0" />
+    <PackageVersion Include="StbImageSharp" Version="2.30.16" />
+    <PackageVersion Include="StbImageWriteSharp" Version="1.16.7" />
+  </ItemGroup>
+
+  <ItemGroup>
     <!-- Test infrastructure -->
     <PackageVersion Include="xunit.v3" Version="4.0.3" />
     <PackageVersion Include="xunit.runner.visualstudio" Version="4.0.1" />

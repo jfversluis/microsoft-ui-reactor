@@ -1,0 +1,142 @@
+using System.Diagnostics;
+using System.Text.Json;
+using OpenQA.Selenium;
+using OpenQA.Selenium.Appium;
+
+namespace Microsoft.UI.Reactor.Parity;
+
+/// <summary>`premises` mode (spec 909 §9.6): records the raw evidence V-2 (observability per role, on ParityFixture's XAML
+/// variant, with the Reactor variants diffed against it) and V-4 (iOS identifier authenticity) are decided from. It
+/// records; `premises-analyze` decides. For each variant: the Fields page in state 0, after Flip (1) and after a second
+/// Flip (2); the tab after "Next tab"; the Identity page with both identifier routes.</summary>
+public static class Premises
+{
+    public static readonly string[] FieldsIds =
+    [
+        "fx_page_fields", "fx_heading", "fx_status", "fx_switch", "fx_check", "fx_radio_a", "fx_radio_b", "fx_slider",
+        "fx_stepper", "fx_entry", "fx_entry_empty", "fx_button", "fx_target", "fx_flip", "fx_flip_tab", "fx_go_identity",
+    ];
+
+    public static readonly string[] IdentityIds = ["fx_page_identity", "fx_genuine", "fx_sole"];
+
+    public static int Run(Args a)
+    {
+        var platform = Sessions.ParsePlatform(a.Get("platform"));
+        var outRoot = Directory.CreateDirectory(a.Get("out")).FullName;
+        var target = new Sessions.Target(new Uri(a.Get("server", "http://127.0.0.1:4723")), a.Get("app"),
+            a.Get("bundle", "com.microsoft.reactor.parityfixture"), a.Optional("udid"), a.Optional("wdaurl"),
+            a.Optional("wdaport") is { } p ? int.Parse(p) : null, int.Parse(a.Get("systemport", "8221")));
+        var variants = a.Get("variants", "xaml,direct,controls").Split(',');
+        var failures = 0;
+        foreach (var variant in variants)
+        {
+            var dir = Directory.CreateDirectory(Path.Combine(outRoot, variant)).FullName;
+            using var log = new StreamWriter(Path.Combine(dir, "premises.jsonl")) { AutoFlush = true };
+            void Rec(string kind, object data) => log.WriteLine(JsonSerializer.Serialize(new { t = DateTime.UtcNow.ToString("O"), kind, data }));
+            var sw = Stopwatch.StartNew();
+            AppiumDriver? d = null;
+            try
+            {
+                d = Sessions.Create(platform, target, new Dictionary<string, string> { ["PARITY_VARIANT"] = variant });
+                Rec("session", new { ms = sw.ElapsedMilliseconds, variant });
+                d.Manage().Timeouts().ImplicitWait = TimeSpan.Zero;
+                if (WaitFor(d, platform, "fx_flip", 90) is null) { Rec("error", new { what = "fx_flip never appeared" }); failures++; continue; }
+                Thread.Sleep(1500);
+                Snapshot(d, platform, dir, "s0", FieldsIds, Rec);
+                Tap(d, platform, "fx_flip"); Thread.Sleep(1200);
+                Snapshot(d, platform, dir, "s1", FieldsIds, Rec);
+                Tap(d, platform, "fx_flip"); Thread.Sleep(1200);
+                Snapshot(d, platform, dir, "s2", FieldsIds, Rec);
+                Tap(d, platform, "fx_flip_tab"); Thread.Sleep(1500);
+                Snapshot(d, platform, dir, "tab1", ["fx_page_list", "fx_back_tab", "fx_list"], Rec);
+                Tap(d, platform, "fx_back_tab"); Thread.Sleep(1500);
+                Tap(d, platform, "fx_go_identity"); Thread.Sleep(1500);
+                Snapshot(d, platform, dir, "identity", IdentityIds, Rec);
+                IdentityRoutes(d, platform, dir, Rec);
+            }
+            catch (Exception ex) { Rec("error", new { what = ex.GetType().Name, message = ex.Message.Split('\n')[0] }); failures++; }
+            finally { try { d?.Quit(); } catch { } Rec("done", new { ms = sw.ElapsedMilliseconds }); }
+        }
+        return failures == 0 ? 0 : 1;
+    }
+
+    static IWebElement? WaitFor(AppiumDriver d, Platform p, string id, int seconds)
+    {
+        var until = DateTime.UtcNow.AddSeconds(seconds);
+        while (DateTime.UtcNow < until)
+        {
+            try { var e = d.FindElements(Sessions.ById(p, id)); if (e.Count > 0) return e[0]; } catch (WebDriverException) { }
+            Thread.Sleep(500);
+        }
+        return null;
+    }
+
+    static void Tap(AppiumDriver d, Platform p, string id) =>
+        (WaitFor(d, p, id, 10) ?? throw new InvalidOperationException($"{id} not found")).Click();
+
+    /// <summary>One page source, then the candidate per-element reads for every id, each timed (V-1's raw data), then a
+    /// screenshot.</summary>
+    static void Snapshot(AppiumDriver d, Platform p, string dir, string name, string[] ids, Action<string, object> rec)
+    {
+        var sw = Stopwatch.StartNew();
+        File.WriteAllText(Path.Combine(dir, $"{name}.xml"), d.PageSource);
+        var sourceMs = sw.ElapsedMilliseconds;
+        var reads = new Dictionary<string, Dictionary<string, string?>>();
+        var readMs = Stopwatch.StartNew();
+        foreach (var id in ids)
+        {
+            var r = new Dictionary<string, string?>();
+            IWebElement? e = null;
+            try { var es = d.FindElements(Sessions.ById(p, id)); r["@count"] = es.Count.ToString(); e = es.Count > 0 ? es[0] : null; }
+            catch (Exception ex) { r["@count"] = "!" + ex.GetType().Name; }
+            if (e is not null)
+            {
+                foreach (var attr in Sessions.CandidateAttributes(p))
+                {
+                    try { r[attr] = e.GetAttribute(attr); } catch (Exception ex) { r[attr] = "!" + ex.GetType().Name; }
+                }
+                try { r["@text"] = e.Text; } catch (Exception ex) { r["@text"] = "!" + ex.GetType().Name; }
+                try { r["@enabled"] = e.Enabled.ToString(); } catch (Exception ex) { r["@enabled"] = "!" + ex.GetType().Name; }
+                try { r["@selected"] = e.Selected.ToString(); } catch (Exception ex) { r["@selected"] = "!" + ex.GetType().Name; }
+                try { r["@displayed"] = e.Displayed.ToString(); } catch (Exception ex) { r["@displayed"] = "!" + ex.GetType().Name; }
+            }
+            reads[id] = r;
+        }
+        File.WriteAllText(Path.Combine(dir, $"{name}.reads.json"), JsonSerializer.Serialize(reads, new JsonSerializerOptions { WriteIndented = true }));
+        try { d.GetScreenshot().SaveAsFile(Path.Combine(dir, $"{name}.png")); } catch (Exception ex) { rec("screenshot-error", new { name, ex.Message }); }
+        rec("snapshot", new { name, sourceMs, readMs = readMs.ElapsedMilliseconds, ids = ids.Length });
+    }
+
+    /// <summary>V-4's two routes (spec 909 PI2): one predicate lookup for the page's ids, and WDA's JSON source. Run on iOS
+    /// and, for comparison, on Mac Catalyst (Mac2 is also XCTest-based).</summary>
+    static void IdentityRoutes(AppiumDriver d, Platform p, string dir, Action<string, object> rec)
+    {
+        if (p is not (Platform.Ios or Platform.Mac)) return;
+        var predicate = "identifier IN {'fx_genuine', 'fx_sole', 'fx_page_identity'}";
+        try
+        {
+            var es = d.FindElements(MobileBy.IosNSPredicate(predicate));
+            var found = es.Select(e => new { name = Safe(() => e.GetAttribute("name")), label = Safe(() => e.GetAttribute("label")), identifier = Safe(() => e.GetAttribute("identifier")), type = Safe(() => e.GetAttribute(p == Platform.Ios ? "type" : "elementType")) }).ToList();
+            rec("route1", new { predicate, count = es.Count, found });
+        }
+        catch (Exception ex) { rec("route1", new { predicate, error = ex.Message.Split('\n')[0] }); }
+        try
+        {
+            var byName = d.FindElements(MobileBy.AccessibilityId("fx_sole"));
+            rec("accessibility-id-fx_sole", new { count = byName.Count, labels = byName.Select(e => Safe(() => e.GetAttribute("label"))).ToList() });
+        }
+        catch (Exception ex) { rec("accessibility-id-fx_sole", new { error = ex.Message.Split('\n')[0] }); }
+        if (p == Platform.Ios)
+        {
+            try
+            {
+                var json = d.ExecuteScript("mobile: source", new Dictionary<string, object> { ["format"] = "json" });
+                File.WriteAllText(Path.Combine(dir, "identity.source.json"), json is string s ? s : JsonSerializer.Serialize(json));
+                rec("route2", new { saved = true });
+            }
+            catch (Exception ex) { rec("route2", new { error = ex.Message.Split('\n')[0] }); }
+        }
+    }
+
+    static string? Safe(Func<string?> f) { try { return f(); } catch (Exception ex) { return "!" + ex.GetType().Name; } }
+}

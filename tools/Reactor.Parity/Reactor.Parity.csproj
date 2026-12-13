@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- The parity harness's command line (spec 909 PH1): Appium sessions, flows, premises, reports. The comparison logic
+       lives in Reactor.Parity.Core, which has no Appium dependency and is what the headless tests exercise. -->
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <RootNamespace>Microsoft.UI.Reactor.Parity</RootNamespace>
+    <AssemblyName>Reactor.Parity</AssemblyName>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+    <ReactorSkipAotAnalysis>true</ReactorSkipAotAnalysis>
+    <NoWarn>$(NoWarn);CS1591</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Appium.WebDriver" />
+    <PackageReference Include="Selenium.WebDriver" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Reactor.Parity.Core\Reactor.Parity.Core.csproj" />
+  </ItemGroup>
+
+</Project>

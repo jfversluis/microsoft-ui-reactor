@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- The parity harness's comparison core (spec 909 §3–§5, §11): observations, the id manifest, the oracles, the image
+       diff, calibration, capture profiles, the error taxonomy, the ledger and the report. No Appium, no device: every
+       rule here is covered by tests/Reactor.Parity.Tests. -->
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <RootNamespace>Microsoft.UI.Reactor.Parity</RootNamespace>
+    <AssemblyName>Reactor.Parity.Core</AssemblyName>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+    <ReactorSkipAotAnalysis>true</ReactorSkipAotAnalysis>
+    <NoWarn>$(NoWarn);CS1591</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="StbImageSharp" />
+    <PackageReference Include="StbImageWriteSharp" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Reactor.Parity.Tests" />
+  </ItemGroup>
+
+</Project>
