@@ -555,6 +555,10 @@ At the final code `4212608a6`:
   app's scroll when it happens; where a stop lands is no tell (the panel re-estimates its extent under the scroll:
   `49045508679`, a `CurrentItem` command stopped at 935 for 1200, off the edge, ended and lost). UI Automation's scroll has
   no event: a same-direction UIA scroll during an app's scroll is asked again (a residual).
+- **Local devices under `BENCH_EXCLUSIVE`** at `f8e07d308` (the shared code as final; bin/obj deleted first; pid lock):
+  iPhone **369 / 81 / 0**, iPad **381 / 69 / 0**, Android `emulator-5560` **373 / 77 / 0**. Filtered Android reruns ×3:
+  `Interaction_DragDrop_Lease` 3 of 3; `Entry_Selection_Characterization_Focused [direct]` 2 of 3 (it fails 2 of 6 at the
+  base `fa02bb0f`: pre-existing). **Shipping gate:** 9 / 9 legs exit 0, every `SHIP-DONE` `failures=0`, 0 IL warnings.
 - **Perf:** not rerun; no benchmark path changed (the carousel's controller, port and handler only).
 
 ## Open for the orchestrator
