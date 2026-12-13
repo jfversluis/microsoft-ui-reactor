@@ -1559,11 +1559,12 @@ public static partial class Fixtures
         await LoopSwipe(c, view, 240);
         Note($"peek 30, a swipe back from item 0: reports [{string.Join(",", state.Reports)}], shown {ShownKey(view)}");
         Equal("4", string.Join(",", state.Reports), "peek 30: a swipe back from item 0 wraps to item 4");
-        // Verification round 4, Z2: a short swipe past half the pitch (240 with peeks of 30) and under half the viewport (300):
-        // delivered, it moves on (from 4 to 0, wrapping). The witness judges it by the pitch.
+        // Verification round 4, Z2: a short swipe past half the pitch (240 with peeks of 30) and under half the viewport (300)
+        // plus the offset's resolution (it carries about 150-160 DIPs at the lift): delivered, it moves on (from 4 to 0,
+        // wrapping). The witness judges it by the pitch (half the viewport took it for undelivered and made it again).
         await CarouselSettled(c, view);
-        var shortMarks = await LoopSwipe(c, view, -175);
-        Note($"peek 30, a short swipe forward (175 DIPs): reports [{string.Join(",", state.Reports)}], shown {ShownKey(view)}; drag [{string.Join("; ", shortMarks)}]");
+        var shortMarks = await LoopSwipe(c, view, -150);
+        Note($"peek 30, a short swipe forward (150 DIPs): reports [{string.Join(",", state.Reports)}], shown {ShownKey(view)}; drag [{string.Join("; ", shortMarks)}]");
         Equal("4,0", string.Join(",", state.Reports), "peek 30: a swipe past half the pitch moves on");
         Equal("p0", ShownKey(view), "peek 30: item 0");
         state.SetPosition(0);
