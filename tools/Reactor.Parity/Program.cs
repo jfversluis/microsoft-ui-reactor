@@ -14,7 +14,9 @@ switch (mode)
         return Premises.Run(rest);
     case "premises-analyze":
         return PremisesAnalyze.Run(rest);
-    case "run" or "calibrate" or "controls" or "report" or "patch-check" or "doctor":
+    case "patch-check":
+        return PatchCheckMode.Run(rest);
+    case "run" or "calibrate" or "controls" or "report" or "doctor":
         Console.Error.WriteLine($"'{mode}' is not built yet (spec 909 5-1).");
         return 2;
     default:

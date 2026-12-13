@@ -17,6 +17,7 @@
   <ItemGroup>
     <PackageReference Include="StbImageSharp" />
     <PackageReference Include="StbImageWriteSharp" />
+    <PackageReference Include="Microsoft.CodeAnalysis.CSharp" />
   </ItemGroup>
 
   <ItemGroup>

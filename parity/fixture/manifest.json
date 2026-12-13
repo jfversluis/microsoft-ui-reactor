@@ -1,0 +1,157 @@
+{
+  "prefix": "fx",
+  "itemKeys": [
+    "Key"
+  ],
+  "pages": {
+    "fx_page_fields": [
+      {
+        "id": "fx_page_fields",
+        "origin": "existing",
+        "type": "ContentPage",
+        "file": "FieldsPage.xaml"
+      },
+      {
+        "id": "fx_heading",
+        "origin": "existing",
+        "type": "Label",
+        "file": "FieldsPage.xaml"
+      },
+      {
+        "id": "fx_status",
+        "origin": "existing",
+        "type": "Label",
+        "file": "FieldsPage.xaml"
+      },
+      {
+        "id": "fx_switch",
+        "origin": "existing",
+        "type": "Switch",
+        "file": "FieldsPage.xaml"
+      },
+      {
+        "id": "fx_check",
+        "origin": "existing",
+        "type": "CheckBox",
+        "file": "FieldsPage.xaml"
+      },
+      {
+        "id": "fx_radio_a",
+        "origin": "existing",
+        "type": "RadioButton",
+        "file": "FieldsPage.xaml"
+      },
+      {
+        "id": "fx_radio_b",
+        "origin": "existing",
+        "type": "RadioButton",
+        "file": "FieldsPage.xaml"
+      },
+      {
+        "id": "fx_slider",
+        "origin": "existing",
+        "type": "Slider",
+        "file": "FieldsPage.xaml"
+      },
+      {
+        "id": "fx_stepper",
+        "origin": "existing",
+        "type": "Stepper",
+        "file": "FieldsPage.xaml"
+      },
+      {
+        "id": "fx_entry",
+        "origin": "existing",
+        "type": "Entry",
+        "file": "FieldsPage.xaml"
+      },
+      {
+        "id": "fx_entry_empty",
+        "origin": "existing",
+        "type": "Entry",
+        "file": "FieldsPage.xaml"
+      },
+      {
+        "id": "fx_button",
+        "origin": "existing",
+        "type": "Button",
+        "file": "FieldsPage.xaml"
+      },
+      {
+        "id": "fx_target",
+        "origin": "existing",
+        "type": "Button",
+        "file": "FieldsPage.xaml"
+      },
+      {
+        "id": "fx_flip",
+        "origin": "existing",
+        "type": "Button",
+        "file": "FieldsPage.xaml"
+      },
+      {
+        "id": "fx_flip_tab",
+        "origin": "existing",
+        "type": "Button",
+        "file": "FieldsPage.xaml"
+      },
+      {
+        "id": "fx_go_identity",
+        "origin": "existing",
+        "type": "Button",
+        "file": "FieldsPage.xaml"
+      }
+    ],
+    "fx_page_identity": [
+      {
+        "id": "fx_page_identity",
+        "origin": "existing",
+        "type": "ContentPage",
+        "file": "XamlRoot.cs"
+      },
+      {
+        "id": "fx_genuine",
+        "origin": "existing",
+        "type": "Label",
+        "file": "XamlRoot.cs"
+      }
+    ],
+    "fx_page_list": [
+      {
+        "id": "fx_{0}",
+        "origin": "existing",
+        "type": "view",
+        "file": "XamlRoot.cs",
+        "rule": "boundKey",
+        "keyPath": "Key"
+      },
+      {
+        "id": "fx_list",
+        "origin": "existing",
+        "type": "CollectionView",
+        "file": "XamlRoot.cs"
+      },
+      {
+        "id": "fx_back_tab",
+        "origin": "existing",
+        "type": "Button",
+        "file": "XamlRoot.cs"
+      },
+      {
+        "id": "fx_page_list",
+        "origin": "existing",
+        "type": "ContentPage",
+        "file": "XamlRoot.cs"
+      }
+    ],
+    "fx_tabs": [
+      {
+        "id": "fx_tabs",
+        "origin": "existing",
+        "type": "TabbedPage",
+        "file": "XamlRoot.cs"
+      }
+    ]
+  },
+  "violations": []
+}
