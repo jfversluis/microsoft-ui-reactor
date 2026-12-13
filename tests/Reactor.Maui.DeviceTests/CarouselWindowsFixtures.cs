@@ -103,7 +103,7 @@ public static partial class Fixtures
             await CarouselSettled(c, view);
             frames.Dispose();
             var visible = frames.Visible.ToList();
-            Note($"unloaded and loaded again: same native {ReferenceEquals(native, view.Handler?.PlatformView)}, same port {ReferenceEquals(port, view.Controller.Port)}; frames {frames.Describe()}; shown {ShownKey(view)}, reports [{string.Join(",", state.Reports)}]; trace {WinTrace(view, 12)}");
+            Note($"unloaded and loaded again: same native {ReferenceEquals(native, view.Handler?.PlatformView)}, same port {ReferenceEquals(port, view.Controller.Port)}; frames {frames.Describe()}; shown {ShownKey(view)}, reports [{string.Join(",", state.Reports)}]; trace {WinTrace(view, 60)}");
             Check(ReferenceEquals(native, view.Handler?.PlatformView), "the same native (positive control)");
             Check(visible.Count > 0 && visible.All(k => k == "p3"), $"every visible frame shows the declared item ({string.Join(",", visible.Distinct())})");
             Equal("p3", ShownKey(view), "at rest: the declared item");
