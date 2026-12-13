@@ -2,7 +2,8 @@ name: Parity premises (5-1)
 
 # Spec 909 §9.6: measures the 5-1 premises on hosted runners. This workflow records evidence; the decisions are made
 # from its artifacts (Reactor.Parity premises-analyze) and recorded in the spec. It runs on a push to the phase branch
-# whose head commit message contains [premises], or by dispatch once the workflow is on the default branch.
+# whose head commit message contains [premises] (every platform) or [premises:windows|apple|android|v6] (one leg), or by
+# dispatch once the workflow is on the default branch. [x10] repeats each launch ten times (the premises' 10/10).
 
 on:
   push:
@@ -21,11 +22,12 @@ env:
   APPIUM_VERSION: 4.0.2
   DOTNET_NOLOGO: 1
   FIXTURE: parity/fixture/ParityFixture/ParityFixture.csproj
+  REPEAT: ${{ contains(github.event.head_commit.message, '[x10]') && '10' || '1' }}
 
 jobs:
   apple:
     name: Apple (V-2, V-4 on iOS and Mac Catalyst; V-6 watch)
-    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[premises]')
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[premises]') || contains(github.event.head_commit.message, '[premises:apple]') || contains(github.event.head_commit.message, '[premises:android]') || contains(github.event.head_commit.message, '[premises:v6]')
     runs-on: xcode-27
     timeout-minutes: 150
     steps:
@@ -63,6 +65,7 @@ jobs:
           npx appium driver install xcuitest@13.8.6 && npx appium driver install mac2@5.3.0
           s=$(date +%s); xcodebuild build-for-testing -project home/node_modules/appium-mac2-driver/WebDriverAgentMac/WebDriverAgentMac.xcodeproj -scheme WebDriverAgentRunner COMPILER_INDEX_STORE_ENABLE=NO -quiet > $GITHUB_WORKSPACE/out/wda-mac-build.log 2>&1 || echo "wda-mac prebuild rc=$?"; echo "wda-mac prebuild $(( $(date +%s)-s ))s"
       - name: iOS (V-2, V-4)
+        if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[premises]') || contains(github.event.head_commit.message, '[premises:apple]')
         continue-on-error: true
         run: |
           udid=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; d=json.load(sys.stdin)["devices"]; print(next(x["udid"] for r in sorted(d) if "iOS-27-2" in r for x in d[r] if x["name"]=="iPhone 18 Pro"))')
@@ -72,9 +75,11 @@ jobs:
           (cd $RUNNER_TEMP/appium && npx appium --address 127.0.0.1 --port 4723 --log $GITHUB_WORKSPACE/out/appium-ios.log --log-timestamp &)
           for i in $(seq 1 90); do curl -sf http://127.0.0.1:4723/status >/dev/null && break; sleep 2; done
           s=$(date +%s)
-          dotnet tools/Reactor.Parity/bin/Release/net11.0/Reactor.Parity.dll premises --platform ios --server http://127.0.0.1:4723 --app "$PWD/parity/fixture/ParityFixture/bin/Debug/net11.0-ios/iossimulator-arm64/ParityFixture.app" --udid $udid --wdaport 8120 --out out/premises/ios
+          dotnet tools/Reactor.Parity/bin/Release/net11.0/Reactor.Parity.dll premises --platform ios --server http://127.0.0.1:4723 --app "$PWD/parity/fixture/ParityFixture/bin/Debug/net11.0-ios/iossimulator-arm64/ParityFixture.app" --udid $udid --wdaport 8120 --repeat $REPEAT --out out/premises/ios
+          dotnet tools/Reactor.Parity/bin/Release/net11.0/Reactor.Parity.dll premises-analyze --platform ios --in out/premises/ios || true
           echo "ios premises $(( $(date +%s)-s ))s"
       - name: Mac Catalyst (V-2, V-4)
+        if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[premises]') || contains(github.event.head_commit.message, '[premises:apple]')
         continue-on-error: true
         run: |
           sudo automationmodetool enable-automationmode-without-authentication || true
@@ -82,7 +87,8 @@ jobs:
           (cd $RUNNER_TEMP/appium && npx appium --address 127.0.0.1 --port 4724 --log $GITHUB_WORKSPACE/out/appium-mac.log --log-timestamp &)
           for i in $(seq 1 90); do curl -sf http://127.0.0.1:4724/status >/dev/null && break; sleep 2; done
           s=$(date +%s)
-          dotnet tools/Reactor.Parity/bin/Release/net11.0/Reactor.Parity.dll premises --platform mac --server http://127.0.0.1:4724 --app "$PWD/parity/fixture/ParityFixture/bin/Debug/net11.0-maccatalyst/maccatalyst-arm64/ParityFixture.app" --systemport 10120 --out out/premises/mac
+          dotnet tools/Reactor.Parity/bin/Release/net11.0/Reactor.Parity.dll premises --platform mac --server http://127.0.0.1:4724 --app "$PWD/parity/fixture/ParityFixture/bin/Debug/net11.0-maccatalyst/maccatalyst-arm64/ParityFixture.app" --systemport 10120 --repeat $REPEAT --out out/premises/mac
+          dotnet tools/Reactor.Parity/bin/Release/net11.0/Reactor.Parity.dll premises-analyze --platform mac --in out/premises/mac || true
           echo "mac premises $(( $(date +%s)-s ))s"
       - name: Stop the watcher
         if: always()
@@ -96,6 +102,7 @@ jobs:
   mac-v6:
     name: Mac Catalyst (V-6, ten consecutive sessions)
     needs: apple
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[premises]') || contains(github.event.head_commit.message, '[premises:v6]')
     runs-on: xcode-27
     timeout-minutes: 120
     steps:
@@ -143,6 +150,7 @@ jobs:
   android:
     name: Android (V-2)
     needs: apple
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[premises]') || contains(github.event.head_commit.message, '[premises:android]')
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -183,7 +191,8 @@ jobs:
             for i in $(seq 1 24); do f=$(adb shell dumpsys window | grep -m1 mCurrentFocus); echo "$i $f"; echo "$f" | grep -q -i 'not responding' && adb shell input keyevent KEYCODE_ENTER; sleep 5; done
             (cd $RUNNER_TEMP/appium && APPIUM_HOME=$RUNNER_TEMP/appium/home npx appium --address 127.0.0.1 --port 4723 --log $GITHUB_WORKSPACE/out/appium-android.log --log-timestamp &)
             for i in $(seq 1 90); do curl -sf http://127.0.0.1:4723/status >/dev/null && break; sleep 2; done
-            dotnet tools/Reactor.Parity/bin/Release/net11.0/Reactor.Parity.dll premises --platform android --server http://127.0.0.1:4723 --app "$PWD/$(ls apk/*-Signed.apk | head -1)" --udid emulator-5554 --out out/premises/android || true
+            dotnet tools/Reactor.Parity/bin/Release/net11.0/Reactor.Parity.dll premises --platform android --server http://127.0.0.1:4723 --app "$PWD/$(ls apk/*-Signed.apk | head -1)" --udid emulator-5554 --repeat $REPEAT --out out/premises/android || true
+            dotnet tools/Reactor.Parity/bin/Release/net11.0/Reactor.Parity.dll premises-analyze --platform android --in out/premises/android || true
             adb emu kill || true; sleep 5; pkill -9 -f qemu-system || true
       - uses: actions/upload-artifact@v4
         if: always()
@@ -193,7 +202,7 @@ jobs:
 
   windows:
     name: Windows (V-2)
-    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[premises]')
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[premises]') || contains(github.event.head_commit.message, '[premises:windows]')
     runs-on: windows-latest
     timeout-minutes: 90
     steps:
@@ -223,7 +232,8 @@ jobs:
           Start-Process -FilePath npx.cmd -ArgumentList 'appium','--address','127.0.0.1','--port','4723','--log',"$env:GITHUB_WORKSPACE\out\appium-windows.log",'--log-timestamp' -WorkingDirectory "$env:RUNNER_TEMP\appium" -WindowStyle Hidden
           for ($i = 0; $i -lt 90; $i++) { try { Invoke-RestMethod http://127.0.0.1:4723/status | Out-Null; break } catch { Start-Sleep 2 } }
           $exe = (Get-ChildItem parity/fixture/ParityFixture/bin -Recurse -Filter ParityFixture.exe | Select-Object -First 1).FullName
-          dotnet tools/Reactor.Parity/bin/Release/net11.0/Reactor.Parity.dll premises --platform windows --server http://127.0.0.1:4723 --app $exe --out out/premises/windows
+          dotnet tools/Reactor.Parity/bin/Release/net11.0/Reactor.Parity.dll premises --platform windows --server http://127.0.0.1:4723 --app $exe --repeat $env:REPEAT --out out/premises/windows
+          dotnet tools/Reactor.Parity/bin/Release/net11.0/Reactor.Parity.dll premises-analyze --platform windows --in out/premises/windows
       - uses: actions/upload-artifact@v4
         if: always()
         with:
