@@ -5,6 +5,7 @@ using Microsoft.UI.Reactor.Hosting;
 using static Microsoft.UI.Reactor.Maui.Factories;
 using static Reactor.Maui.DeviceTests.FixtureContext;
 using MColors = Microsoft.Maui.Graphics.Colors;
+using Clock = global::System.Diagnostics.Stopwatch;
 
 namespace Reactor.Maui.DeviceTests;
 
@@ -38,9 +39,9 @@ public static partial class Fixtures
             await Task.Delay(250);
             Microsoft.Maui.ApplicationModel.MainThread.BeginInvokeOnMainThread(() =>
             {
-                blockStart = global::System.Diagnostics.Stopwatch.GetTimestamp();
+                blockStart = Clock.GetTimestamp();
                 Thread.Sleep(600);
-                blockEnd = global::System.Diagnostics.Stopwatch.GetTimestamp();
+                blockEnd = Clock.GetTimestamp();
             });
         });
         await WinPinch.Run(root, center, 80, 160, 30, 16);
@@ -49,9 +50,11 @@ public static partial class Fixtures
         var (first, last) = WinTouch.LastFrames;
         var phases = string.Join("", updates.Select(u => u.Phase.ToString()[0]));
         var changed = updates.Where(u => u.Phase == GesturePhase.Changed).ToList();
-        var blockedMs = global::System.Diagnostics.Stopwatch.GetElapsedTime(blockStart, blockEnd).TotalMilliseconds;
-        Note($"UI thread blocked {blockedMs:0} ms, from {global::System.Diagnostics.Stopwatch.GetElapsedTime(first, blockStart).TotalMilliseconds:0} ms into the gesture " +
-            $"({global::System.Diagnostics.Stopwatch.GetElapsedTime(first, last).TotalMilliseconds:0} ms long); frames at most {WinTouch.LastMaxGapMs:0} ms apart, " +
+        var blockedMs = Clock.GetElapsedTime(blockStart, blockEnd).TotalMilliseconds;
+        var blockAtMs = Clock.GetElapsedTime(first, blockStart).TotalMilliseconds;
+        var gestureMs = Clock.GetElapsedTime(first, last).TotalMilliseconds;
+        Note($"UI thread blocked {blockedMs:0} ms, from {blockAtMs:0} ms into the gesture " +
+            $"({gestureMs:0} ms long); frames at most {WinTouch.LastMaxGapMs:0} ms apart, " +
             $"no-GC region {WinTouch.LastNoGCRegion}; phases {phases}; last Scale {(changed.Count > 0 ? changed[^1].Scale : double.NaN):0.###}");
         // Positive control: the block landed inside the gesture, while its contacts were down.
         Check(blockStart > first && blockStart < last && blockedMs >= 500, $"the UI thread's block ({blockedMs:0} ms) landed inside the gesture");
