@@ -10,7 +10,7 @@ public class TaxonomyTests
     [InlineData("Workload installation failed: Response status code does not indicate success: 500", Phase.Observe, "package-feed", ErrorClass.Assertion)]
     [InlineData("Pixel Launcher isn't responding", Phase.Launch, "com.google.android.apps.nexuslauncher", ErrorClass.Infrastructure)]
     [InlineData("Pixel Launcher isn't responding", Phase.Launch, "com.microsoft.reactor.parityfixture", ErrorClass.Assertion)]
-    [InlineData("Allow “hosted-compute-” to find devices on local networks?", Phase.Observe, "hosted-compute-agent", ErrorClass.Infrastructure)]
+    [InlineData("Allow “hosted-compute-” to find devices on local networks?This will allow the app to discover, connect to, and collect data from devices on your networks.", Phase.Observe, "UserNotificationCenter", ErrorClass.Infrastructure)]
     [InlineData("An element could not be located on the page", Phase.Step, null, ErrorClass.Assertion)]
     public void ClassificationNeedsMessageOwnerAndPhase(string message, Phase phase, string? owner, ErrorClass expected) =>
         Assert.Equal(expected, Taxonomy.Classify(new ErrorEvent(message, phase, owner), Healthy).Class);
@@ -25,7 +25,7 @@ public class TaxonomyTests
     [Fact] // PK3: an app-requested dialog is behaviour
     public void AnAppDialogIsAnAssertion()
     {
-        var c = Taxonomy.Classify(new ErrorEvent("Allow “hosted-compute-” to find devices on local networks?", Phase.Observe, "hosted-compute-agent"), new AppState(true, true));
+        var c = Taxonomy.Classify(new ErrorEvent("Allow “hosted-compute-” to find devices on local networks?", Phase.Observe, "UserNotificationCenter"), new AppState(true, true));
         Assert.Equal("app-dialog", c.Reason);
     }
 

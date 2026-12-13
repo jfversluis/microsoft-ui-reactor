@@ -32,7 +32,9 @@ public static class Taxonomy
         Sig("mac2-server-startup", @"Mac2Driver host process has exited|serverStartupTimeout", "webdriveragentmac", Phase.Session),
         Sig("workload-feed-5xx", @"Workload installation failed.*\b5\d\d\b", "package-feed", Phase.Setup),
         Sig("launcher-anr", @"Pixel Launcher isn.t responding|Application Not Responding: com\.google\.android\.apps\.nexuslauncher", "com.google.android.apps.nexuslauncher", Phase.Setup, Phase.Launch),
-        Sig("runner-agent-tcc-dialog", @"hosted-compute-.{0,40}local network", "hosted-compute-agent", Phase.Setup, Phase.Session, Phase.Install, Phase.Launch, Phase.Step, Phase.Observe, Phase.Teardown),
+        // V-6, reproduced twice (runs 49168283934, 49173843430): macOS's Local Network prompt for the runner agent, shown
+        // by UserNotificationCenter about a minute into every hosted macOS job, requester named in its text.
+        Sig("runner-agent-tcc-dialog", @"hosted-compute-.{0,40}local network", "UserNotificationCenter", Phase.Setup, Phase.Session, Phase.Install, Phase.Launch, Phase.Step, Phase.Observe, Phase.Teardown),
         Sig("emulator-shutdown-hang", @"emu kill|Saving snapshot", "emulator", Phase.Teardown),
     ];
 
