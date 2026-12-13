@@ -10,6 +10,7 @@ on:
       - 'tools/Reactor.Parity/**'
       - 'tools/Reactor.Parity.Core/**'
       - 'tests/Reactor.Parity.Tests/**'
+      - 'parity/observability.json'
       - 'Directory.Packages.props'
       - '.github/workflows/parity.yml'
   pull_request:

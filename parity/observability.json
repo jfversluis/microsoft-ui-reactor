@@ -1,0 +1,216 @@
+[
+  {
+    "platform": "ios",
+    "role": "XCUIElementTypeStaticText",
+    "field": "text",
+    "route": "source",
+    "evidence": "V-2 1/1 run 49168283934 (provisional until 10/10)"
+  },
+  {
+    "platform": "ios",
+    "role": "XCUIElementTypeStaticText",
+    "field": "a11yLabel",
+    "route": "source",
+    "evidence": "V-2 1/1 run 49168283934 (provisional until 10/10)"
+  },
+  {
+    "platform": "ios",
+    "role": "XCUIElementTypeStaticText",
+    "field": "heading",
+    "route": "source",
+    "evidence": "V-2 1/1 run 49168283934 (provisional until 10/10)"
+  },
+  {
+    "platform": "ios",
+    "role": "XCUIElementTypeSwitch",
+    "field": "checked",
+    "route": "source",
+    "evidence": "V-2 1/1 run 49168283934 (provisional until 10/10)"
+  },
+  {
+    "platform": "ios",
+    "role": "XCUIElementTypeSlider",
+    "field": "range",
+    "route": "source",
+    "evidence": "V-2 1/1 run 49168283934 (provisional until 10/10)"
+  },
+  {
+    "platform": "ios",
+    "role": "XCUIElementTypeTextField",
+    "field": "value",
+    "route": "source",
+    "evidence": "V-2 1/1 run 49168283934 (provisional until 10/10)"
+  },
+  {
+    "platform": "ios",
+    "role": "XCUIElementTypeButton",
+    "field": "text",
+    "route": "source",
+    "evidence": "V-2 1/1 run 49168283934 (provisional until 10/10)"
+  },
+  {
+    "platform": "ios",
+    "role": "XCUIElementTypeButton",
+    "field": "a11yLabel",
+    "route": "source",
+    "evidence": "V-2 1/1 run 49168283934 (provisional until 10/10)"
+  },
+  {
+    "platform": "ios",
+    "role": "XCUIElementTypeButton",
+    "field": "enabled",
+    "route": "source",
+    "evidence": "V-2 1/1 run 49168283934 (provisional until 10/10)"
+  },
+  {
+    "platform": "android",
+    "role": "android.widget.TextView",
+    "field": "text",
+    "route": "source",
+    "evidence": "V-2 1/1 run 49168283934 (provisional until 10/10)"
+  },
+  {
+    "platform": "android",
+    "role": "android.widget.TextView",
+    "field": "heading",
+    "route": "source",
+    "evidence": "V-2 1/1 run 49168283934 (provisional until 10/10)"
+  },
+  {
+    "platform": "android",
+    "role": "android.widget.Switch",
+    "field": "checked",
+    "route": "source",
+    "evidence": "V-2 1/1 run 49168283934 (provisional until 10/10)"
+  },
+  {
+    "platform": "android",
+    "role": "android.widget.CheckBox",
+    "field": "checked",
+    "route": "source",
+    "evidence": "V-2 1/1 run 49168283934 (provisional until 10/10)"
+  },
+  {
+    "platform": "android",
+    "role": "android.widget.RadioButton",
+    "field": "selected",
+    "route": "source",
+    "evidence": "V-2 1/1 run 49168283934 (provisional until 10/10)",
+    "attribute": "checked"
+  },
+  {
+    "platform": "android",
+    "role": "android.widget.SeekBar",
+    "field": "range",
+    "route": "source",
+    "evidence": "V-2 1/1 run 49168283934 (provisional until 10/10)"
+  },
+  {
+    "platform": "android",
+    "role": "android.widget.EditText",
+    "field": "value",
+    "route": "source",
+    "evidence": "V-2 1/1 run 49168283934 (provisional until 10/10)"
+  },
+  {
+    "platform": "android",
+    "role": "android.widget.EditText",
+    "field": "a11yHint",
+    "route": "source",
+    "evidence": "V-2 1/1 run 49168283934 (provisional until 10/10)"
+  },
+  {
+    "platform": "android",
+    "role": "android.widget.Button",
+    "field": "a11yLabel",
+    "route": "source",
+    "evidence": "V-2 1/1 run 49168283934 (provisional until 10/10)"
+  },
+  {
+    "platform": "android",
+    "role": "android.widget.Button",
+    "field": "enabled",
+    "route": "source",
+    "evidence": "V-2 1/1 run 49168283934 (provisional until 10/10)"
+  },
+  {
+    "platform": "windows",
+    "role": "text",
+    "field": "text",
+    "route": "source",
+    "evidence": "V-2 1/1 run 49168283934 (provisional until 10/10)"
+  },
+  {
+    "platform": "windows",
+    "role": "text",
+    "field": "heading",
+    "route": "read",
+    "evidence": "V-2 1/1 run 49168283934 (provisional until 10/10)",
+    "attribute": "HeadingLevel"
+  },
+  {
+    "platform": "windows",
+    "role": "toggle switch",
+    "field": "checked",
+    "route": "w3cSelected",
+    "evidence": "V-2 1/1 run 49168283934 (provisional until 10/10)"
+  },
+  {
+    "platform": "windows",
+    "role": "check box",
+    "field": "checked",
+    "route": "w3cSelected",
+    "evidence": "V-2 1/1 run 49168283934 (provisional until 10/10)"
+  },
+  {
+    "platform": "windows",
+    "role": "radio button",
+    "field": "selected",
+    "route": "read",
+    "evidence": "V-2 1/1 run 49168283934 (provisional until 10/10)",
+    "attribute": "SelectionItem.IsSelected"
+  },
+  {
+    "platform": "windows",
+    "role": "slider",
+    "field": "range",
+    "route": "read",
+    "evidence": "V-2 1/1 run 49168283934 (provisional until 10/10)",
+    "attribute": "LegacyValue"
+  },
+  {
+    "platform": "windows",
+    "role": "edit",
+    "field": "value",
+    "route": "source",
+    "evidence": "V-2 1/1 run 49168283934 (provisional until 10/10)"
+  },
+  {
+    "platform": "windows",
+    "role": "edit",
+    "field": "a11yHint",
+    "route": "source",
+    "evidence": "V-2 1/1 run 49168283934 (provisional until 10/10)"
+  },
+  {
+    "platform": "windows",
+    "role": "button",
+    "field": "text",
+    "route": "source",
+    "evidence": "V-2 1/1 run 49168283934 (provisional until 10/10)"
+  },
+  {
+    "platform": "windows",
+    "role": "button",
+    "field": "a11yLabel",
+    "route": "source",
+    "evidence": "V-2 1/1 run 49168283934 (provisional until 10/10)"
+  },
+  {
+    "platform": "windows",
+    "role": "button",
+    "field": "enabled",
+    "route": "source",
+    "evidence": "V-2 1/1 run 49168283934 (provisional until 10/10)"
+  }
+]

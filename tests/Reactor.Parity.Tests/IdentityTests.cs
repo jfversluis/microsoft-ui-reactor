@@ -147,4 +147,16 @@ public class IdentityTests
         Assert.False(ids.ContainsKey("fx_sole"));
         Assert.Contains("fx_page_identity", ids.Keys);
     }
+
+    [Fact] // the committed matrix loads, and every read route names its attribute
+    public void TheCommittedMatrixLoads()
+    {
+        var dir = new global::System.IO.DirectoryInfo(AppContext.BaseDirectory);
+        while (dir is not null && !global::System.IO.File.Exists(global::System.IO.Path.Combine(dir.FullName, "parity", "observability.json"))) dir = dir.Parent;
+        Assert.NotNull(dir);
+        var m = ObservabilityMatrix.Load(global::System.IO.File.ReadAllText(global::System.IO.Path.Combine(dir!.FullName, "parity", "observability.json")));
+        Assert.True(m.IsObserved(PlatformKind.Ios, "XCUIElementTypeSwitch", Field.Checked));
+        Assert.Equal("LegacyValue", m.Cell(PlatformKind.Windows, "slider", Field.Range)!.Attribute);
+        Assert.Equal("checked", m.Cell(PlatformKind.Android, "android.widget.RadioButton", Field.Selected)!.Attribute);
+    }
 }
