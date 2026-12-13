@@ -348,6 +348,25 @@ public static partial class Fixtures
             .Select(v => int.Parse(((ILabel)v).Text![4..], System.Globalization.CultureInfo.InvariantCulture))];
     }
 
+    /// <summary>
+    /// <see cref="CellSides"/> once every on-screen row's text is on screen: a row the list has just realized can be read
+    /// before the window repainted it, and reads no ink at all (Windows CI, 3 times in about 650 runs, each a newly realized
+    /// row after a scroll or a flip: "?(no ink) ×1"), as <see cref="FlowStateRead"/> found for the labels; and one read found no
+    /// on-screen row at all. Waits up to 2 s, then reads whatever shows; a side
+    /// is never waited for.
+    /// </summary>
+    private static async Task<string> CellSidesRead(FixtureContext c)
+    {
+        try
+        {
+            await c.WaitFor(() => CellSides(c) is { Length: > 0 } sides && !sides.Contains("no ink", StringComparison.Ordinal), "an on-screen row, each with its text on screen", 2000);
+        }
+        catch (CheckFailedException)
+        {
+        }
+        return CellSides(c);
+    }
+
     private static string CellSides(FixtureContext c)
     {
         // Only cells on screen: a recycler's detached spares keep their last layout until they are attached again.
@@ -412,7 +431,7 @@ public static partial class Fixtures
             c.Show(Tree(FlowDirection.RightToLeft), registry);
             await c.WaitFor(() => c.TryFind<IView>(v => v is ILabel { Text: "row 0" } && v.Handler is not null) is not null, "row 0");
             await c.Settle(500);
-            var freshRtl = CellSides(c);
+            var freshRtl = await CellSidesRead(c);
             log.Add("fresh RTL: " + freshRtl);
             CheckSides(freshRtl, "right", "a fresh RTL list (positive control)");
 
@@ -423,7 +442,7 @@ public static partial class Fixtures
             c.Render(Tree(FlowDirection.RightToLeft));
             await c.Drain();
             await c.Settle(500);
-            var flipped = CellSides(c);
+            var flipped = await CellSidesRead(c);
             log.Add("flipped to RTL: " + flipped);
             CheckSides(flipped, "right", "every realized cell takes the flip");
             var beforeScroll = CellRows(c);
@@ -431,7 +450,7 @@ public static partial class Fixtures
             var list = c.Find<Microsoft.Maui.Controls.CollectionView>();
             list.ScrollTo(150, position: ScrollToPosition.Start, animate: false);
             await c.Settle(800);
-            var late = CellSides(c);
+            var late = await CellSidesRead(c);
             log.Add("scrolled to 150 under RTL (late cells): " + late);
             CheckSides(late, "right", "cells realized after the flip");
             var lateRows = CellRows(c);
@@ -440,13 +459,13 @@ public static partial class Fixtures
             c.Render(Tree(null));
             await c.Drain();
             await c.Settle(500);
-            var cleared = CellSides(c);
+            var cleared = await CellSidesRead(c);
             log.Add("cleared: " + cleared);
             CheckSides(cleared, "left", "every realized cell takes the clear");
             var beforeBack = CellRows(c);
             list.ScrollTo(20, position: ScrollToPosition.Start, animate: false);
             await c.Settle(800);
-            var lateCleared = CellSides(c);
+            var lateCleared = await CellSidesRead(c);
             log.Add("scrolled back to 20 (late cells after the clear): " + lateCleared);
             CheckSides(lateCleared, "left", "cells realized after the clear");
             var backRows = CellRows(c);
