@@ -793,6 +793,15 @@ internal static class WinTouch
     /// <summary>The frames the current or last <see cref="Drag"/> has injected (read from any thread).</summary>
     internal static int FramesInjected => Volatile.Read(ref s_framesInjected);
 
+    private static int s_downGesture;
+
+    /// <summary>
+    /// Whether gesture <paramref name="gesture"/> (the <see cref="Gestures"/> count it took) has its contacts down: from its
+    /// first frame until just before its release frame. The injector paces itself, so a caller that acts "during the hold"
+    /// from UI-thread continuations checks this at each act: a stalled UI thread can run them after the release.
+    /// </summary>
+    internal static bool IsDown(int gesture) => Volatile.Read(ref s_downGesture) == gesture;
+
     /// <summary>The driver's premise: no two frames further apart than this (a contact is lifted after about half a second).</summary>
     internal const double MaxGapMs = 300;
 
@@ -840,7 +849,7 @@ internal static class WinTouch
             const Windows.UI.Input.Preview.Injection.InjectedInputPointerOptions Contact =
                 Windows.UI.Input.Preview.Injection.InjectedInputPointerOptions.InRange | Windows.UI.Input.Preview.Injection.InjectedInputPointerOptions.InContact;
             Volatile.Write(ref s_framesInjected, 0);
-            Interlocked.Increment(ref s_gestures);
+            var gesture = Interlocked.Increment(ref s_gestures);
             void Frame(WinNative.POINT[] points, Windows.UI.Input.Preview.Injection.InjectedInputPointerOptions options)
             {
                 injector.InjectTouchInput([.. points.Select((p, i) => Info((uint)i + 1, p, options))]);
@@ -851,6 +860,7 @@ internal static class WinTouch
             var last = 0.0;
             var maxGap = 0.0;
             Frame(frames[0], Windows.UI.Input.Preview.Injection.InjectedInputPointerOptions.PointerDown | Contact | Windows.UI.Input.Preview.Injection.InjectedInputPointerOptions.New);
+            Volatile.Write(ref s_downGesture, gesture);
             for (var k = 1; k < frames.Count; k++)
             {
                 while (clock.Elapsed.TotalMilliseconds - last < stepMs) Thread.Sleep(1);
@@ -859,12 +869,14 @@ internal static class WinTouch
                 last = now;
                 Frame(frames[k], Windows.UI.Input.Preview.Injection.InjectedInputPointerOptions.Update | Contact);
             }
+            Volatile.Write(ref s_downGesture, 0);
             Frame(frames[^1], Windows.UI.Input.Preview.Injection.InjectedInputPointerOptions.PointerUp);
             LastFrames = (first, global::System.Diagnostics.Stopwatch.GetTimestamp());
             return maxGap;
         }
         finally
         {
+            Volatile.Write(ref s_downGesture, 0);
             injector.UninitializeTouchInjection();
             if (noCollection && System.Runtime.GCSettings.LatencyMode == System.Runtime.GCLatencyMode.NoGCRegion) GC.EndNoGCRegion();
         }

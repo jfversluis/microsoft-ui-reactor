@@ -477,6 +477,17 @@ public static partial class Fixtures
 
     // ── W54: what input does, and what of it a port can see ───────────────────────
 
+    /// <summary>
+    /// A "during the hold" row's premise: the touch injector paces itself on its own thread, so a stalled UI thread can run
+    /// the row's next continuation after the contacts were released. Such a row is marked premise-unmet (a skip, recorded in
+    /// the row's result), never read as the hold's behaviour.
+    /// </summary>
+    private static void HeldContacts(int gesture, string at)
+    {
+        if (!WinTouch.IsDown(gesture))
+            throw new SkipException($"PREMISE UNMET: the held contacts were already up {at} (gesture {gesture}, {WinTouch.FramesInjected} frames injected); this row is invalid");
+    }
+
     private static async Task WinCarouselInput(FixtureContext c)
     {
         async Task<WinCarTrace> Fresh(string row, int position = 1, double peek = 0)
@@ -572,16 +583,27 @@ public static partial class Fixtures
         // A finger held, then MAUI asked to scroll (its CurrentItem path) and the layout changed under it.
         await Gesture(t, "W54.12", "a touch drag held 2500 ms; during the hold MAUI's ScrollTo(3, animated) and a ChangeView jump", async e =>
         {
+            var gesture = WinTouch.Gestures + 1;
             var drag = WinTouch.Drag(e, [new Point(230, 100)], [new Point(120, 100)], steps: 15, stepMs: 20, holdBeforeUpMs: 2500);
-            await Task.Delay(800);
-            t.Add($"during the hold: {t.State()}");
-            t.View.ScrollTo(3, position: ScrollToPosition.Center, animate: true);
-            await Task.Delay(500);
-            t.Add($"after ScrollTo during the hold: {t.State()}");
-            t.Scroller!.ChangeView(t.OffsetOf(4), null, null, true);
-            await Task.Delay(500);
-            t.Add($"after a ChangeView jump during the hold: {t.State()}");
-            await drag;
+            try
+            {
+                await Task.Delay(800);
+                HeldContacts(gesture, "at the first record");
+                t.Add($"during the hold (contacts down): {t.State()}");
+                t.View.ScrollTo(3, position: ScrollToPosition.Center, animate: true);
+                HeldContacts(gesture, "after ScrollTo");
+                await Task.Delay(500);
+                t.Add($"after ScrollTo during the hold: {t.State()}");
+                HeldContacts(gesture, "before the ChangeView jump");
+                t.Scroller!.ChangeView(t.OffsetOf(4), null, null, true);
+                HeldContacts(gesture, "after the ChangeView jump");
+                await Task.Delay(500);
+                t.Add($"after a ChangeView jump during the hold: {t.State()}");
+            }
+            finally
+            {
+                await drag;
+            }
         }, afterMs: 2000);
         Check(t.Shown() is not null, "the trace sees the containers (positive control)");
     }
@@ -983,13 +1005,22 @@ public static partial class Fixtures
             t = await Fresh();
             await Act(t, "W60.22", "a touch hold with an animated ChangeView to item 4 during it", async e =>
             {
+                var gesture = WinTouch.Gestures + 1;
                 var drag = WinTouch.Drag(e, [new Point(230, 100)], [new Point(150, 100)], steps: 10, stepMs: 20, holdBeforeUpMs: 2000);
-                await Task.Delay(700);
-                t.Add($"during the hold: {t.Sample()}");
-                t.Write(() => t.Scroller!.ChangeView(t.OffsetOf(4), null, null, false));
-                await Task.Delay(500);
-                t.Add($"after the write: {t.Sample()}");
-                await drag;
+                try
+                {
+                    await Task.Delay(700);
+                    HeldContacts(gesture, "before the write");
+                    t.Add($"during the hold (contacts down): {t.Sample()}");
+                    t.Write(() => t.Scroller!.ChangeView(t.OffsetOf(4), null, null, false));
+                    HeldContacts(gesture, "after the write");
+                    await Task.Delay(500);
+                    t.Add($"after the write: {t.Sample()}");
+                }
+                finally
+                {
+                    await drag;
+                }
             });
         }
         Check(s_winQuietInstalled, "the quiet mapping is installed (positive control)");

@@ -26,3 +26,19 @@ Both were additive lists, and both sides were kept:
   fixtures in the full suites (3 runs).
 - `DirectHandlers.cs` and `Inclusion.cs`: `DirectEntry` gets `DirectEntryHandler`, and its `DirectMapper` joins the
   inclusion seam's mappers.
+
+## The independent injector and the "during the hold" rows (PR #38 review)
+
+`WinTouch.Drag` now paces its frames on its own thread, so a characterization that acts "during the hold" from
+UI-thread continuations (W54.12 and W60.22 in `WindowsCharacterization5.cs`) could, after a UI-thread stall, act after
+the contacts were released. `WinTouch.IsDown(gesture)` says whether a gesture's contacts are down, from its first frame
+until just before its release frame. Those rows check it at each record and write, and a row whose contacts were
+already up is recorded as `SkipException: PREMISE UNMET …`, never read as the hold's behaviour.
+
+## The carousel's own touch driver
+
+4g-3's carousel swipe, hold and fling fixtures (`CarouselView_Fling` and the others in the default suite) don't use
+`WinTouch`: they drag through `CarouselPlatform.Drag`, which is still paced by UI-thread continuations. A UI-thread stall
+there still reads as a carousel failure (`CarouselView_Fling [direct]`: "one page: the resting item, once: expected 1,
+got 0"). The ledger's follow-up: port `CarouselPlatform.Drag`'s move phase to #37's own-thread pacing and gap check, so
+such a stall fails as the driver's premise.
