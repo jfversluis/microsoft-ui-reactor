@@ -1,0 +1,108 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<AppiumAUT>
+  <XCUIElementTypeApplication type="XCUIElementTypeApplication" name="Parity Probe" label="Parity Probe" enabled="true" visible="true" accessible="false" x="0" y="0" width="402" height="874" index="0" traits="" processId="31201" bundleId="com.microsoft.reactor.parityprobe">
+    <XCUIElementTypeWindow type="XCUIElementTypeWindow" enabled="true" visible="true" accessible="false" x="0" y="0" width="402" height="874" index="0" traits="">
+      <XCUIElementTypeOther type="XCUIElementTypeOther" enabled="true" visible="true" accessible="false" x="0" y="0" width="402" height="874" index="0" traits="">
+        <XCUIElementTypeOther type="XCUIElementTypeOther" enabled="true" visible="true" accessible="false" x="0" y="0" width="402" height="874" index="0" traits="">
+          <XCUIElementTypeOther type="XCUIElementTypeOther" enabled="true" visible="true" accessible="false" x="0" y="0" width="402" height="874" index="0" traits="">
+            <XCUIElementTypeNavigationBar type="XCUIElementTypeNavigationBar" name="Probe" enabled="true" visible="true" accessible="false" x="0" y="62" width="402" height="54" index="0" traits="">
+              <XCUIElementTypeStaticText type="XCUIElementTypeStaticText" value="Probe" name="Probe" label="Probe" enabled="true" visible="true" accessible="true" x="177" y="73" width="48" height="22" index="0" traits="Header"/>
+            </XCUIElementTypeNavigationBar>
+            <XCUIElementTypeOther type="XCUIElementTypeOther" enabled="true" visible="true" accessible="false" x="0" y="0" width="402" height="874" index="1" traits="">
+              <XCUIElementTypeOther type="XCUIElementTypeOther" enabled="true" visible="true" accessible="false" x="0" y="0" width="402" height="874" index="0" traits="">
+                <XCUIElementTypeOther type="XCUIElementTypeOther" enabled="true" visible="true" accessible="false" x="0" y="116" width="402" height="758" index="0" traits="">
+                  <XCUIElementTypeOther type="XCUIElementTypeOther" enabled="true" visible="true" accessible="false" x="0" y="116" width="402" height="758" index="0" traits="">
+                    <XCUIElementTypeOther type="XCUIElementTypeOther" name="x_page" enabled="true" visible="true" accessible="false" x="0" y="116" width="402" height="758" index="0" traits="">
+                      <XCUIElementTypeOther type="XCUIElementTypeOther" enabled="true" visible="true" accessible="false" x="0" y="116" width="402" height="758" index="0" traits="">
+                        <XCUIElementTypeOther type="XCUIElementTypeOther" enabled="true" visible="true" accessible="false" x="8" y="124" width="125" height="708" index="0" traits="">
+                          <XCUIElementTypeStaticText type="XCUIElementTypeStaticText" value="XAML" name="XAML" label="XAML" enabled="true" visible="true" accessible="true" x="8" y="124" width="125" height="17" index="0" traits="StaticText"/>
+                          <XCUIElementTypeStaticText type="XCUIElementTypeStaticText" value="Hello" name="x_label" label="Hello" enabled="true" visible="true" accessible="true" x="8" y="147" width="125" height="17" index="1" traits="StaticText"/>
+                          <XCUIElementTypeOther type="XCUIElementTypeOther" enabled="true" visible="true" accessible="false" x="8" y="170" width="125" height="31" index="2" traits="">
+                            <XCUIElementTypeButton type="XCUIElementTypeButton" name="x_button" label="Tap" enabled="true" visible="true" accessible="true" x="8" y="170" width="125" height="31" index="0" traits="Button">
+                              <XCUIElementTypeStaticText type="XCUIElementTypeStaticText" value="Tap" name="Tap" label="Tap" enabled="true" visible="true" accessible="false" x="58" y="177" width="25" height="17" index="0" traits="StaticText"/>
+                            </XCUIElementTypeButton>
+                          </XCUIElementTypeOther>
+                          <XCUIElementTypeStaticText type="XCUIElementTypeStaticText" value="0" name="x_count" label="0" enabled="true" visible="true" accessible="true" x="8" y="207" width="125" height="17" index="3" traits="StaticText"/>
+                          <XCUIElementTypeTextField type="XCUIElementTypeTextField" value="abc" name="x_entry" label="" enabled="true" visible="true" accessible="true" x="8" y="230" width="125" height="34" index="4" placeholderValue="" traits=""/>
+                          <XCUIElementTypeOther type="XCUIElementTypeOther" enabled="true" visible="true" accessible="false" x="8" y="270" width="125" height="28" index="5" traits="">
+                            <XCUIElementTypeSwitch type="XCUIElementTypeSwitch" value="1" name="x_switch" enabled="true" visible="true" accessible="true" x="8" y="270" width="63" height="28" index="0" traits="ToggleButton, Button"/>
+                          </XCUIElementTypeOther>
+                          <XCUIElementTypeSwitch type="XCUIElementTypeSwitch" value="1" name="x_check" enabled="true" visible="true" accessible="true" x="8" y="304" width="125" height="18" index="6" traits="ToggleButton, Button"/>
+                          <XCUIElementTypeSlider type="XCUIElementTypeSlider" value="30%" name="x_slider" enabled="true" visible="true" accessible="true" x="8" y="328" width="125" height="34" index="7" traits="Adjustable"/>
+                          <XCUIElementTypeOther type="XCUIElementTypeOther" enabled="true" visible="true" accessible="false" x="8" y="368" width="125" height="31" index="8" traits="">
+                            <XCUIElementTypeButton type="XCUIElementTypeButton" name="x_disabled" label="Off" enabled="false" visible="true" accessible="true" x="8" y="368" width="125" height="31" index="0" traits="NotEnabled, Button">
+                              <XCUIElementTypeStaticText type="XCUIElementTypeStaticText" value="Off" name="Off" label="Off" enabled="true" visible="true" accessible="false" x="60" y="375" width="21" height="17" index="0" traits="StaticText"/>
+                            </XCUIElementTypeButton>
+                          </XCUIElementTypeOther>
+                          <XCUIElementTypeOther type="XCUIElementTypeOther" enabled="true" visible="true" accessible="false" x="8" y="405" width="125" height="31" index="9" traits="">
+                            <XCUIElementTypeButton type="XCUIElementTypeButton" name="x_nav" label="Next" enabled="true" visible="true" accessible="true" x="8" y="405" width="125" height="31" index="0" traits="Button">
+                              <XCUIElementTypeStaticText type="XCUIElementTypeStaticText" value="Next" name="Next" label="Next" enabled="true" visible="true" accessible="false" x="55" y="412" width="31" height="17" index="0" traits="StaticText"/>
+                            </XCUIElementTypeButton>
+                          </XCUIElementTypeOther>
+                        </XCUIElementTypeOther>
+                        <XCUIElementTypeOther type="XCUIElementTypeOther" enabled="true" visible="true" accessible="false" x="138" y="124" width="126" height="708" index="1" traits="">
+                          <XCUIElementTypeOther type="XCUIElementTypeOther" enabled="true" visible="true" accessible="false" x="138" y="124" width="126" height="708" index="0" traits="">
+                            <XCUIElementTypeOther type="XCUIElementTypeOther" enabled="true" visible="true" accessible="false" x="138" y="124" width="126" height="708" index="0" traits="">
+                              <XCUIElementTypeStaticText type="XCUIElementTypeStaticText" value="Direct" name="Direct" label="Direct" enabled="true" visible="true" accessible="true" x="138" y="124" width="126" height="17" index="0" traits="StaticText"/>
+                              <XCUIElementTypeStaticText type="XCUIElementTypeStaticText" value="Hello" name="rd_label" label="Hello" enabled="true" visible="true" accessible="true" x="138" y="147" width="126" height="17" index="1" traits="StaticText"/>
+                              <XCUIElementTypeOther type="XCUIElementTypeOther" enabled="true" visible="true" accessible="false" x="138" y="170" width="126" height="31" index="2" traits="">
+                                <XCUIElementTypeButton type="XCUIElementTypeButton" name="rd_button" label="Tap" enabled="true" visible="true" accessible="true" x="138" y="170" width="126" height="31" index="0" traits="Button">
+                                  <XCUIElementTypeStaticText type="XCUIElementTypeStaticText" value="Tap" name="Tap" label="Tap" enabled="true" visible="true" accessible="false" x="189" y="177" width="25" height="17" index="0" traits="StaticText"/>
+                                </XCUIElementTypeButton>
+                              </XCUIElementTypeOther>
+                              <XCUIElementTypeStaticText type="XCUIElementTypeStaticText" value="0" name="rd_count" label="0" enabled="true" visible="true" accessible="true" x="138" y="207" width="126" height="17" index="3" traits="StaticText"/>
+                              <XCUIElementTypeTextField type="XCUIElementTypeTextField" value="abc" name="rd_entry" label="" enabled="true" visible="true" accessible="true" x="138" y="230" width="126" height="34" index="4" placeholderValue="" traits=""/>
+                              <XCUIElementTypeOther type="XCUIElementTypeOther" enabled="true" visible="true" accessible="false" x="138" y="270" width="126" height="28" index="5" traits="">
+                                <XCUIElementTypeSwitch type="XCUIElementTypeSwitch" value="1" name="rd_switch" enabled="true" visible="true" accessible="true" x="138" y="270" width="64" height="28" index="0" traits="ToggleButton, Button"/>
+                              </XCUIElementTypeOther>
+                              <XCUIElementTypeSwitch type="XCUIElementTypeSwitch" value="1" name="rd_check" enabled="true" visible="true" accessible="true" x="138" y="304" width="126" height="18" index="6" traits="ToggleButton, Button"/>
+                              <XCUIElementTypeSlider type="XCUIElementTypeSlider" value="30%" name="rd_slider" enabled="true" visible="true" accessible="true" x="138" y="328" width="126" height="34" index="7" traits="Adjustable"/>
+                              <XCUIElementTypeOther type="XCUIElementTypeOther" enabled="true" visible="true" accessible="false" x="138" y="368" width="126" height="31" index="8" traits="">
+                                <XCUIElementTypeButton type="XCUIElementTypeButton" name="rd_disabled" label="Off" enabled="false" visible="true" accessible="true" x="138" y="368" width="126" height="31" index="0" traits="NotEnabled, Button">
+                                  <XCUIElementTypeStaticText type="XCUIElementTypeStaticText" value="Off" name="Off" label="Off" enabled="true" visible="true" accessible="false" x="190" y="375" width="22" height="17" index="0" traits="StaticText"/>
+                                </XCUIElementTypeButton>
+                              </XCUIElementTypeOther>
+                            </XCUIElementTypeOther>
+                          </XCUIElementTypeOther>
+                        </XCUIElementTypeOther>
+                        <XCUIElementTypeOther type="XCUIElementTypeOther" enabled="true" visible="true" accessible="false" x="269" y="124" width="126" height="708" index="2" traits="">
+                          <XCUIElementTypeOther type="XCUIElementTypeOther" enabled="true" visible="true" accessible="false" x="269" y="124" width="125" height="708" index="0" traits="">
+                            <XCUIElementTypeStaticText type="XCUIElementTypeStaticText" value="Controls" name="Controls" label="Controls" enabled="true" visible="true" accessible="true" x="269" y="124" width="125" height="17" index="0" traits="StaticText"/>
+                            <XCUIElementTypeStaticText type="XCUIElementTypeStaticText" value="Hello" name="rc_label" label="Hello" enabled="true" visible="true" accessible="true" x="269" y="147" width="125" height="17" index="1" traits="StaticText"/>
+                            <XCUIElementTypeOther type="XCUIElementTypeOther" enabled="true" visible="true" accessible="false" x="269" y="170" width="125" height="31" index="2" traits="">
+                              <XCUIElementTypeButton type="XCUIElementTypeButton" name="rc_button" label="Tap" enabled="true" visible="true" accessible="true" x="269" y="170" width="125" height="31" index="0" traits="Button">
+                                <XCUIElementTypeStaticText type="XCUIElementTypeStaticText" value="Tap" name="Tap" label="Tap" enabled="true" visible="true" accessible="false" x="319" y="177" width="25" height="17" index="0" traits="StaticText"/>
+                              </XCUIElementTypeButton>
+                            </XCUIElementTypeOther>
+                            <XCUIElementTypeStaticText type="XCUIElementTypeStaticText" value="0" name="rc_count" label="0" enabled="true" visible="true" accessible="true" x="269" y="207" width="125" height="17" index="3" traits="StaticText"/>
+                            <XCUIElementTypeTextField type="XCUIElementTypeTextField" value="abc" name="rc_entry" label="" enabled="true" visible="true" accessible="true" x="269" y="230" width="125" height="34" index="4" placeholderValue="" traits=""/>
+                            <XCUIElementTypeOther type="XCUIElementTypeOther" enabled="true" visible="true" accessible="false" x="269" y="270" width="125" height="28" index="5" traits="">
+                              <XCUIElementTypeSwitch type="XCUIElementTypeSwitch" value="1" name="rc_switch" enabled="true" visible="true" accessible="true" x="269" y="270" width="64" height="28" index="0" traits="ToggleButton, Button"/>
+                            </XCUIElementTypeOther>
+                            <XCUIElementTypeSwitch type="XCUIElementTypeSwitch" value="1" name="rc_check" enabled="true" visible="true" accessible="true" x="269" y="304" width="125" height="18" index="6" traits="ToggleButton, Button"/>
+                            <XCUIElementTypeSlider type="XCUIElementTypeSlider" value="30%" name="rc_slider" enabled="true" visible="true" accessible="true" x="269" y="328" width="125" height="34" index="7" traits="Adjustable"/>
+                            <XCUIElementTypeOther type="XCUIElementTypeOther" enabled="true" visible="true" accessible="false" x="269" y="368" width="125" height="31" index="8" traits="">
+                              <XCUIElementTypeButton type="XCUIElementTypeButton" name="rc_disabled" label="Off" enabled="false" visible="true" accessible="true" x="269" y="368" width="125" height="31" index="0" traits="NotEnabled, Button">
+                                <XCUIElementTypeStaticText type="XCUIElementTypeStaticText" value="Off" name="Off" label="Off" enabled="true" visible="true" accessible="false" x="321" y="375" width="22" height="17" index="0" traits="StaticText"/>
+                              </XCUIElementTypeButton>
+                            </XCUIElementTypeOther>
+                          </XCUIElementTypeOther>
+                        </XCUIElementTypeOther>
+                      </XCUIElementTypeOther>
+                    </XCUIElementTypeOther>
+                  </XCUIElementTypeOther>
+                </XCUIElementTypeOther>
+              </XCUIElementTypeOther>
+            </XCUIElementTypeOther>
+            <XCUIElementTypeOther type="XCUIElementTypeOther" enabled="true" visible="false" accessible="false" x="0" y="0" width="402" height="874" index="2" traits="">
+              <XCUIElementTypeOther type="XCUIElementTypeOther" enabled="true" visible="false" accessible="false" x="0" y="0" width="402" height="874" index="0" traits=""/>
+            </XCUIElementTypeOther>
+            <XCUIElementTypeToolbar type="XCUIElementTypeToolbar" name="Toolbar" label="Toolbar" enabled="true" visible="true" accessible="false" x="0" y="0" width="402" height="874" index="3" traits="">
+              <XCUIElementTypeOther type="XCUIElementTypeOther" enabled="true" visible="true" accessible="false" x="0" y="0" width="402" height="874" index="0" traits=""/>
+            </XCUIElementTypeToolbar>
+          </XCUIElementTypeOther>
+        </XCUIElementTypeOther>
+      </XCUIElementTypeOther>
+    </XCUIElementTypeWindow>
+  </XCUIElementTypeApplication>
+</AppiumAUT>

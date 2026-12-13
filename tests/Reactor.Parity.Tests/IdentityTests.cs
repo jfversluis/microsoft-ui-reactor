@@ -1,0 +1,124 @@
+namespace Microsoft.UI.Reactor.Parity.Tests;
+
+// Spec 909 §5.4 "Manifest and identity" (PI1–PI3, PI7), on the probe's recorded sources (§2: CI-3, CI-5).
+public class IdentityTests
+{
+    const string ProbePackage = "com.microsoft.reactor.parityprobe";
+
+    static string Data(string name) => File.ReadAllText(global::System.IO.Path.Combine(AppContext.BaseDirectory, "TestData", name));
+
+    static readonly string[] ProbeIds =
+        [.. new[] { "x", "rd", "rc" }.SelectMany(p => new[] { "label", "button", "count", "entry", "switch", "check", "slider", "disabled" }.Select(c => $"{p}_{c}"))];
+
+    static ObservabilityMatrix All(PlatformKind p, IEnumerable<SourceNode> nodes)
+    {
+        var m = new ObservabilityMatrix();
+        foreach (var n in nodes) foreach (var f in Enum.GetValues<Field>()) m.Observe(p, n.NativeRole, f);
+        return m;
+    }
+
+    [Theory] // mutants: a filter that admits chrome ids; Android's prefix kept
+    [InlineData(PlatformKind.Ios, "ios-probe.xml")]
+    [InlineData(PlatformKind.Android, "android-probe.xml")]
+    [InlineData(PlatformKind.MacCatalyst, "mac-probe.xml")]
+    [InlineData(PlatformKind.Windows, "windows-probe.xml")]
+    public void TheManifestFiltersARecordedSourceToExactlyItsIds(PlatformKind platform, string file)
+    {
+        var nodes = SourceParser.Parse(platform, Data(file), ProbePackage);
+        Assert.Contains(nodes, n => n.Id is not null && !ProbeIds.Contains(n.Id) || n.Id is null); // the source has more than the manifest
+        var (elements, ambiguous, impostors) = SourceParser.Records(platform, nodes, ProbeIds, All(platform, nodes),
+            platform == PlatformKind.Ios ? ProbeIds.ToHashSet() : null);
+        Assert.Equal(ProbeIds.Order(), elements.Keys.Order());
+        Assert.Empty(ambiguous);
+        Assert.Empty(impostors);
+    }
+
+    [Fact]
+    public void ChromeIdsInARecordedSourceAreReportedNotCompared()
+    {
+        var nodes = SourceParser.Parse(PlatformKind.Windows, Data("windows-probe-second.xml"));
+        Assert.Contains(nodes, n => n.Id == "NavigationViewBackButton");
+        var (elements, _, _) = SourceParser.Records(PlatformKind.Windows, nodes, ["x_second", "x_page2"], All(PlatformKind.Windows, nodes));
+        Assert.DoesNotContain("NavigationViewBackButton", elements.Keys);
+        Assert.Contains("x_second", elements.Keys);
+    }
+
+    [Fact] // mutant: Android ids kept with their package prefix, or another package's ids admitted
+    public void AndroidIdsAreNormalized()
+    {
+        Assert.Equal("x_label", Ids.NormalizeAndroid("com.app:id/x_label", "com.app"));
+        Assert.Null(Ids.NormalizeAndroid("android:id/content", "com.app"));
+        Assert.Null(Ids.NormalizeAndroid("x_label", "com.app"));
+        Assert.Null(Ids.NormalizeAndroid("com.app:id/", "com.app"));
+    }
+
+    [Fact] // D9 on recorded data: the direct entry's hint="" against the XAML entry's absent hint is a difference (Y6)
+    public void RecordedAndroidHintDifferenceIsCaught()
+    {
+        var nodes = SourceParser.Parse(PlatformKind.Android, Data("android-probe.xml"), ProbePackage);
+        var m = All(PlatformKind.Android, nodes);
+        var (els, _, _) = SourceParser.Records(PlatformKind.Android, nodes, ["x_entry", "rd_entry"], m);
+        Assert.False(els["x_entry"][Field.A11yHint].Value is not null);
+        Assert.Equal("", els["rd_entry"][Field.A11yHint].Value);
+    }
+
+    [Fact] // mutant: a fallback `name` accepted as the id (T3's sole-fallback case)
+    public void IosLabelFallbackIsAnImpostorWhenTheAuthenticSetLacksIt()
+    {
+        const string xml = """<AppiumAUT><XCUIElementTypeApplication><XCUIElementTypeStaticText type="XCUIElementTypeStaticText" name="fx_sole" label="fx_sole" value="fx_sole"/></XCUIElementTypeApplication></AppiumAUT>""";
+        var nodes = SourceParser.Parse(PlatformKind.Ios, xml);
+        var (els, amb, impostors) = SourceParser.Records(PlatformKind.Ios, nodes, ["fx_sole"], All(PlatformKind.Ios, nodes), authentic: new HashSet<string>());
+        Assert.Empty(els);
+        Assert.Empty(amb);
+        Assert.Equal(["fx_sole"], impostors);
+    }
+
+    [Fact] // PI2's conservative rule when no identifier route works
+    public void IosNameEqualToItsLabelIsAmbiguousWithoutAnAuthenticSet()
+    {
+        const string xml = """<AppiumAUT><XCUIElementTypeStaticText type="XCUIElementTypeStaticText" name="fx_sole" label="fx_sole"/><XCUIElementTypeButton type="XCUIElementTypeButton" name="fx_ok" label="OK"/></AppiumAUT>""";
+        var nodes = SourceParser.Parse(PlatformKind.Ios, xml);
+        var (els, amb, _) = SourceParser.Records(PlatformKind.Ios, nodes, ["fx_sole", "fx_ok"], All(PlatformKind.Ios, nodes));
+        Assert.Equal(["fx_sole"], amb);
+        Assert.Equal(["fx_ok"], els.Keys);
+    }
+
+    [Fact] // PI3: duplicates are ambiguous
+    public void DuplicateIdsAreAmbiguous()
+    {
+        const string xml = """<hierarchy><android.widget.TextView class="android.widget.TextView" resource-id="com.app:id/fx_a" text="1"/><android.widget.TextView class="android.widget.TextView" resource-id="com.app:id/fx_a" text="2"/></hierarchy>""";
+        var nodes = SourceParser.Parse(PlatformKind.Android, xml, "com.app");
+        var (els, amb, _) = SourceParser.Records(PlatformKind.Android, nodes, ["fx_a"], All(PlatformKind.Android, nodes));
+        Assert.Empty(els);
+        Assert.Equal(["fx_a"], amb);
+    }
+
+    [Fact] // T1: with nothing observed, every field is NotObserved (never compared as null)
+    public void AnEmptyMatrixObservesNothing()
+    {
+        var nodes = SourceParser.Parse(PlatformKind.MacCatalyst, Data("mac-probe.xml"));
+        var (els, _, _) = SourceParser.Records(PlatformKind.MacCatalyst, nodes, ["x_switch"], ObservabilityMatrix.Empty);
+        Assert.All(Enum.GetValues<Field>(), f => Assert.False(els["x_switch"][f].IsObserved));
+    }
+
+    [Fact] // supplementary reads win over the source for the fields they cover (PO1)
+    public void SupplementaryReadsOverrideTheSource()
+    {
+        var nodes = SourceParser.Parse(PlatformKind.Windows, Data("windows-probe.xml"));
+        var m = new ObservabilityMatrix().Observe(PlatformKind.Windows, "toggle switch", Field.Checked);
+        var supp = new Dictionary<string, IReadOnlyDictionary<Field, string?>> { ["x_switch"] = new Dictionary<Field, string?> { [Field.Checked] = "True" } };
+        var (els, _, _) = SourceParser.Records(PlatformKind.Windows, nodes, ["x_switch"], m, supplementary: supp);
+        Assert.Equal("True", els["x_switch"][Field.Checked].Value);
+    }
+
+    [Theory]
+    [InlineData("calc_7", true)]
+    [InlineData("w21_fav_seattle", true)]
+    [InlineData("Calc_7", false)]
+    [InlineData("calc", false)]
+    [InlineData("7_calc", false)]
+    public void TheAddedIdAlphabet(string id, bool valid) => Assert.Equal(valid, Ids.IsValidAddedId(id));
+
+    [Fact]
+    public void KeysAreSanitizedTheSameWayForBothApps() => Assert.Equal("new_york__ny_", Ids.SanitizeKey("New York (NY)"));
+}

@@ -1,0 +1,120 @@
+using System.Xml.Linq;
+
+namespace Microsoft.UI.Reactor.Parity;
+
+/// <summary>A node of a driver's page source with its normalized id (PI2) and raw attributes.</summary>
+public sealed record SourceNode(string? Id, string NativeRole, IReadOnlyDictionary<string, string> Attributes);
+
+/// <summary>Turns a driver's page source into the manifest's element records (spec 909 PO1, PI1–PI3, §2.7). Only manifest
+/// ids are kept; each field is read from the platform's source attribute for it and kept only where the observability
+/// matrix says the platform observes it for the element's role.</summary>
+public static class SourceParser
+{
+    public static IReadOnlyList<SourceNode> Parse(PlatformKind platform, string xml, string appPackage = "")
+    {
+        var doc = XDocument.Parse(xml);
+        var nodes = new List<SourceNode>();
+        foreach (var e in doc.Descendants())
+        {
+            var attrs = e.Attributes().ToDictionary(a => a.Name.LocalName, a => a.Value, StringComparer.Ordinal);
+            string? id = platform switch
+            {
+                PlatformKind.Ios => attrs.GetValueOrDefault("name"),
+                PlatformKind.MacCatalyst => attrs.GetValueOrDefault("identifier"),
+                PlatformKind.Android => Ids.NormalizeAndroid(attrs.GetValueOrDefault("resource-id"), appPackage),
+                _ => attrs.GetValueOrDefault("AutomationId"),
+            };
+            var role = platform switch
+            {
+                PlatformKind.Ios => attrs.GetValueOrDefault("type") ?? e.Name.LocalName,
+                PlatformKind.MacCatalyst => attrs.GetValueOrDefault("elementType") ?? e.Name.LocalName,
+                PlatformKind.Android => attrs.GetValueOrDefault("class") ?? e.Name.LocalName,
+                _ => attrs.GetValueOrDefault("LocalizedControlType") ?? e.Name.LocalName,
+            };
+            nodes.Add(new SourceNode(string.IsNullOrEmpty(id) ? null : id, role, attrs));
+        }
+        return nodes;
+    }
+
+    /// <summary>The source attribute a field comes from on a platform (§2.7's src cells); null where the field needs a
+    /// supplementary read or isn't observable from the source.</summary>
+    public static string? SourceAttribute(PlatformKind platform, Field field, string nativeRole) => (platform, field) switch
+    {
+        (PlatformKind.Ios, Field.Text) => "label",
+        (PlatformKind.Ios, Field.Value) => "value",
+        (PlatformKind.Ios, Field.Enabled) => "enabled",
+        (PlatformKind.Ios, Field.Checked) => "value",
+        (PlatformKind.Ios, Field.Visible) => "visible",
+        (PlatformKind.Ios, Field.Range) => "value",
+        (PlatformKind.Ios, Field.Role) => "type",
+        (PlatformKind.Ios, Field.A11yLabel) => "label",
+        (PlatformKind.Ios, Field.Heading) => "traits",
+        (PlatformKind.Android, Field.Text) => "text",
+        (PlatformKind.Android, Field.Value) => "text",
+        (PlatformKind.Android, Field.Enabled) => "enabled",
+        (PlatformKind.Android, Field.Checked) => "checked",
+        (PlatformKind.Android, Field.Selected) => "selected",
+        (PlatformKind.Android, Field.Visible) => "displayed",
+        (PlatformKind.Android, Field.Range) => "text",
+        (PlatformKind.Android, Field.Role) => "class",
+        (PlatformKind.Android, Field.A11yLabel) => "content-desc",
+        (PlatformKind.Android, Field.A11yHint) => "hint",
+        (PlatformKind.Android, Field.Heading) => "heading",
+        (PlatformKind.MacCatalyst, Field.Text) => "label",
+        (PlatformKind.MacCatalyst, Field.Value) => "value",
+        (PlatformKind.MacCatalyst, Field.Enabled) => "enabled",
+        (PlatformKind.MacCatalyst, Field.Checked) => "value",
+        (PlatformKind.MacCatalyst, Field.Selected) => "selected",
+        (PlatformKind.MacCatalyst, Field.Range) => "value",
+        (PlatformKind.MacCatalyst, Field.Role) => "elementType",
+        (PlatformKind.MacCatalyst, Field.A11yLabel) => "label",
+        (PlatformKind.Windows, Field.Text) => "Name",
+        (PlatformKind.Windows, Field.Value) => "Value",
+        (PlatformKind.Windows, Field.Enabled) => "IsEnabled",
+        (PlatformKind.Windows, Field.Visible) => "IsOffscreen",
+        (PlatformKind.Windows, Field.Role) => "LocalizedControlType",
+        (PlatformKind.Windows, Field.A11yLabel) => "Name",
+        (PlatformKind.Windows, Field.A11yHint) => "HelpText",
+        _ => null,
+    };
+
+    /// <summary>Builds the observation's element records for a page's manifest ids. Duplicated ids are ambiguous (PI3).
+    /// <paramref name="authentic"/> is iOS's set of genuine identifiers (PI2, T3): when given, a node whose name is a
+    /// manifest id but isn't authentic is a label fallback and doesn't count as the element.</summary>
+    public static (Dictionary<string, ElementRecord> Elements, HashSet<string> Ambiguous, List<string> Impostors) Records(
+        PlatformKind platform, IReadOnlyList<SourceNode> nodes, IReadOnlyCollection<string> manifestIds, ObservabilityMatrix matrix,
+        IReadOnlySet<string>? authentic = null, IReadOnlyDictionary<string, IReadOnlyDictionary<Field, string?>>? supplementary = null)
+    {
+        var elements = new Dictionary<string, ElementRecord>(StringComparer.Ordinal);
+        var ambiguous = new HashSet<string>(StringComparer.Ordinal);
+        var impostors = new List<string>();
+        var manifest = manifestIds.ToHashSet(StringComparer.Ordinal);
+        foreach (var group in nodes.Where(n => n.Id is not null && manifest.Contains(n.Id)).GroupBy(n => n.Id!))
+        {
+            var candidates = group.ToList();
+            if (platform == PlatformKind.Ios && authentic is not null && !authentic.Contains(group.Key))
+            {
+                impostors.Add(group.Key);
+                continue;
+            }
+            if (platform == PlatformKind.Ios && authentic is null && candidates.Any(c => c.Attributes.GetValueOrDefault("label") == group.Key))
+            {
+                ambiguous.Add(group.Key); // the conservative rule (PI2): a name equal to its own label can't be proven genuine
+                continue;
+            }
+            if (candidates.Count > 1) { ambiguous.Add(group.Key); continue; }
+            var node = candidates[0];
+            var values = new Dictionary<Field, FieldValue>();
+            foreach (var field in Enum.GetValues<Field>())
+            {
+                if (!matrix.IsObserved(platform, node.NativeRole, field)) continue;
+                if (supplementary?.GetValueOrDefault(group.Key)?.TryGetValue(field, out var read) == true) { values[field] = FieldValue.Of(read); continue; }
+                var attr = SourceAttribute(platform, field, node.NativeRole);
+                if (attr is null) continue;
+                values[field] = FieldValue.Of(node.Attributes.TryGetValue(attr, out var v) ? v : null);
+            }
+            elements[group.Key] = new ElementRecord(group.Key, values);
+        }
+        return (elements, ambiguous, impostors);
+    }
+}

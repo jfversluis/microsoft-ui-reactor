@@ -19,6 +19,11 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- Page sources recorded by the phase 5 probe on the hosted runners (spec 909 §2: CI-3, CI-5): real chrome, real ids. -->
+    <None Include="TestData\**" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\..\tools\Reactor.Parity.Core\Reactor.Parity.Core.csproj" />
   </ItemGroup>
 
