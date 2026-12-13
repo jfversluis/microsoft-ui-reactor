@@ -25,6 +25,7 @@ public static partial class Fixtures
         new("Characterize_Win_W74_ShownGeometryLoop", WinS1Geometry, 900, OnDemand: true),
         new("Characterize_Win_W75_NestedCurrentItem", WinQ1NestedCurrentItem, 900, OnDemand: true),
         new("Characterize_Win_W76_LoopSwipeDelivery", WinLoopSwipeDelivery, 900, OnDemand: true),
+        new("Characterize_Win_W77_PeekSwipeCarry", WinPeekSwipeCarry, 900, OnDemand: true),
     ];
 
 #if !WINDOWS
@@ -33,6 +34,7 @@ public static partial class Fixtures
     private static Task WinS1Geometry(FixtureContext c) => WinOnly();
     private static Task WinQ1NestedCurrentItem(FixtureContext c) => WinOnly();
     private static Task WinLoopSwipeDelivery(FixtureContext c) => WinOnly();
+    private static Task WinPeekSwipeCarry(FixtureContext c) => WinOnly();
 #else
     // The swipe, measured: the furthest offset the manipulation reached, and the scroller's extent at its start.
     private static async Task<string> R4Swipe(FixtureContext c, MauiCarouselView view, Func<string> shown)
@@ -290,6 +292,53 @@ public static partial class Fixtures
             c.Unmount();
         }
         foreach (var line in summary) WNote("W76", line);
+    }
+
+    // ── W77 (verification round 4, Z2): a looping carousel with peeks of 30 (pitch 240): what a drag carries ─────────────
+
+    private static async Task WinPeekSwipeCarry(FixtureContext c)
+    {
+        CarouselPlacementSeams.Trace = true;
+        var registry = MauiHandlers.CreateRegistry();
+        var (view, state) = await ShowCarouselApp(c, registry, accept: true, position: 0, loop: true, peek: new Thickness(30, 0, 30, 0));
+        await CarouselSettled(c, view);
+        await c.Settle(800);
+        var sv = CarouselPlatform.Scroller(view);
+        foreach (var dx in new[] { -90, -100, -110, -120, -130, -140, -150, -90, -100, -110, -120, -130, -140, -150 })
+        {
+            state.SetPosition(0);
+            await c.Drain();
+            await CarouselSettled(c, view);
+            await c.Settle(300);
+            var before = sv.HorizontalOffset;
+            var from = ShownKey(view);
+            var carried = 0.0;
+            var lifted = double.NaN;
+            var atCompleted = double.NaN;
+            EventHandler<WC.ScrollViewerViewChangingEventArgs> changing = (_, e) =>
+            {
+                var d = Math.Abs(e.NextView.HorizontalOffset - before);
+                if (d <= 5 * sv.ViewportWidth) carried = Math.Max(carried, d);
+            };
+            EventHandler<object> completed = (_, _) => atCompleted = Math.Abs(sv.HorizontalOffset - before);
+            sv.ViewChanging += changing;
+            sv.DirectManipulationCompleted += completed;
+            try
+            {
+                await CarouselPlatform.Drag(view, new Drag(dx, 400, 200), m =>
+                {
+                    if (m.StartsWith("finger up", StringComparison.Ordinal)) lifted = Math.Abs(sv.HorizontalOffset - before);
+                }, null);
+                await CarouselSettled(c, view);
+            }
+            finally
+            {
+                sv.ViewChanging -= changing;
+                sv.DirectManipulationCompleted -= completed;
+            }
+            WNote("W77", $"dx {dx}: {from} -> {ShownKey(view)}; at the lift {lifted:0}, at the manipulation's completion {atCompleted:0}, carried {carried:0}; reports [{string.Join(",", state.Reports.TakeLast(2))}]");
+        }
+        c.Unmount();
     }
 #endif
 }
