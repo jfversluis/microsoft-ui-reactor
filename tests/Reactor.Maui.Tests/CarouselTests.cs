@@ -1077,6 +1077,33 @@ public class CarouselPositionTests
         Assert.Equal(expected, h.Log);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void AB35_AListPlacedAgain_ItsFirstRest_IsProjectedNotReported(bool placedAgain)
+    {
+        // Gate 49065940297 (Reload [controls]): a list loaded again was placed again, its jumps didn't converge, and the
+        // watchdog's expiry revealed item 2 for the declared 3; the controller, at rest on 3 before, took 2 for a move and
+        // reported it. The port's re-placement makes that rest the placement's, as a new port's first is.
+        var h = Mount(position: 3, accept: true);
+        h.View.Handler = new StubViewHandler();
+        h.View.Controller.Port = h.Port;
+        h.Port.Shown = 3;
+        h.Settle();
+        Assert.Empty(h.Log);
+        var scrolls = h.Port.Scrolls.Count;
+        if (placedAgain) h.View.Controller.PlacedAgain();
+        h.Port.Shown = 2;
+        h.View.Controller.OnTrigger();
+        h.Settle();
+        if (placedAgain)
+        {
+            Assert.Empty(h.Log);
+            Assert.Contains(h.Port.Scrolls.Skip(scrolls), s => s.Index == 3);
+        }
+        else Assert.Equal(["2"], h.Log); // positive control: without it the rest is a move, reported
+    }
+
     [Fact]
     public void M7_AnAcceptedRestBetweenPages_IsAligned()
     {

@@ -341,6 +341,16 @@ internal sealed class CarouselPositionController
         ArmPoll();
     }
 
+    /// <summary>
+    /// The port places its list again (a reload, a rebuild: spec 908 AB26, AB35): where the view rests next is the port's
+    /// placement, not input, so it is projected to the declaration, never reported, as a new port's first rest is.
+    /// </summary>
+    public void PlacedAgain()
+    {
+        _rest = Unknown;
+        _input = false;
+    }
+
     /// <summary>Unmount: nothing is written, published or reported after it.</summary>
     public void Retire()
     {

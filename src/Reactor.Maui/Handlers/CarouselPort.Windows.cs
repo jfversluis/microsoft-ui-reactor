@@ -979,6 +979,8 @@ internal sealed class WinUICarouselPort : ICarouselPort, IDisposable
         ReleaseLandingHide("placed again");
         _ready = false;
         _replacing = true;
+        // Its first rest after this is the placement's (an expiry may reveal another item): projected, not reported (AB35).
+        _view.Controller.PlacedAgain();
         BeginPlacement();
     }
 

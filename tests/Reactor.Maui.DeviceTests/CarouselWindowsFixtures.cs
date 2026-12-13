@@ -116,6 +116,50 @@ public static partial class Fixtures
             c.Unmount();
         }
 
+        // Verification round 3's gate (49065940297): a list loaded again whose placement didn't converge (forced here: each
+        // jump lands a page off), revealed by the watchdog on another item. Its rest is the placement's: the controller
+        // projects the declared item, and nothing is reported (AB35; at mount it is the same, the watchdog fixture's case).
+        {
+            CarouselPlacementSeams.Trace = true;
+            var (view, state) = await ShowCarouselApp(c, registry, accept: true, position: 3);
+            W.UIElement element = (W.FrameworkElement)view.Handler!.PlatformView!;
+            WC.Panel? panel = null;
+            for (var node = (W.DependencyObject)element; node is not null; node = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(node))
+            {
+                if (Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(node) is WC.Panel holder && node is W.UIElement child && holder.Children.Contains(child))
+                {
+                    panel = holder;
+                    element = child;
+                    break;
+                }
+            }
+            var nativeElement = (W.FrameworkElement)view.Handler!.PlatformView!;
+            var port = WinPortOf(view);
+            var index = panel!.Children.IndexOf(element);
+            try
+            {
+                panel.Children.RemoveAt(index);
+                await c.WaitFor(() => !nativeElement.IsLoaded, "unloaded", 5000);
+                await c.Settle(300);
+                CarouselPlacementSeams.JumpOffByPages = 1;
+                panel.Children.Insert(index, element);
+                await c.WaitFor(() => nativeElement.IsLoaded, "loaded again", 5000);
+                await c.WaitFor(() => port.Expiries > 0, "the re-placement's expiry", 5000);
+            }
+            finally
+            {
+                CarouselPlacementSeams.JumpOffByPages = 0;
+            }
+            await CarouselSettled(c, view);
+            await c.Settle(300);
+            await CarouselSettled(c, view);
+            Note($"loaded again, its placement forced off: expiries {port.Expiries} ({port.LastExpiry}); shown {ShownKey(view)}, reports [{string.Join(",", state.Reports)}]; trace {WinTrace(view, 20)}");
+            Equal(1, port.Expiries, "the re-placement expired (positive control: the jumps never converged)");
+            Equal("p3", ShownKey(view), "at rest: the declared item");
+            Equal(0, state.Reports.Count, "nothing reported");
+            c.Unmount();
+        }
+
         // Verification round 2, W4: a re-parent can raise the old parent's Unloaded after the new parent's Loaded. Raised
         // while the list is loaded, it isn't an unload: a later command isn't held for a reload that never comes.
         {
@@ -453,7 +497,9 @@ public static partial class Fixtures
             var after = (W.Controls.Control)c.ById<IView>("after").Handler!.PlatformView!;
             before.Focus(W.FocusState.Programmatic);
             await WinInput.Key(0x09);
-            await c.Drain();
+            // The injected key arrives asynchronously (gate 49070373359 read the focus before it moved): wait for the focus to
+            // leave the button before, then judge where it went.
+            await c.WaitFor(() => !WinHit.IsWithin(WinFocused(list), before), "hidden: the Tab to move the focus", 3000);
             var focused = WinFocused(list);
             Check(WinHit.IsWithin(focused, after), $"hidden: Tab from the button before lands on the button after ({focused?.GetType().Name})");
             var hiddenWalk = WinUiaWalk(list);
