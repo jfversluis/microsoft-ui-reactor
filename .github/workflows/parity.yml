@@ -93,3 +93,51 @@ jobs:
         with:
           name: fixture-windows
           path: out/
+
+  fixture-android:
+    name: ParityFixture run (Android emulator; PC5 and the Reactor variants)
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[run:android]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 11.0.x
+      - name: Install the maui-android workload (infrastructure retries)
+        run: for i in 1 2 3 4; do dotnet workload install maui-android && exit 0; echo "::warning::workload install attempt $i failed (infrastructure)"; sleep 180; done; exit 1
+      - name: Build ParityFixture (Android), its flows and the harness
+        run: |
+          set -e
+          dotnet build parity/fixture/ParityFixture/ParityFixture.csproj -f net11.0-android -c Debug -p:EmbedAssembliesIntoApk=true -nologo -v:q
+          dotnet build parity/fixture/flows/FixtureFlows.csproj -c Release -nologo -v:q
+          dotnet build tools/Reactor.Parity/Reactor.Parity.csproj -c Release -nologo -v:q
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+      - name: Appium and UiAutomator2
+        run: |
+          mkdir -p $RUNNER_TEMP/appium && cd $RUNNER_TEMP/appium
+          npm init -y >/dev/null && npm install --no-audit --no-fund appium@4.0.2
+          APPIUM_HOME=$RUNNER_TEMP/appium/home npx appium driver install uiautomator2@10.5.0
+      - name: Emulator runs
+        timeout-minutes: 45
+        continue-on-error: true
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          target: google_apis
+          profile: pixel_7
+          ram-size: 4096M
+          cores: 4
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot-save -noaudio -no-boot-anim
+          emulator-boot-timeout: 900
+          script: parity/ci/android-fixture-run.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: fixture-android
+          path: out/

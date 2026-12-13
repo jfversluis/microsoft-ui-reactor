@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# ParityFixture's end-to-end runs on the Android emulator (run by parity.yml's fixture-android job inside
+# android-emulator-runner): settle the launcher ANR (a known hazard), start Appium, run XAML vs each variant.
+set -u
+mkdir -p out
+adb shell settings put global hide_error_dialogs 1
+for i in $(seq 1 24); do f=$(adb shell dumpsys window | grep -m1 mCurrentFocus); echo "$i $f"; echo "$f" | grep -q -i 'not responding' && adb shell input keyevent KEYCODE_ENTER; sleep 5; done
+(cd "$RUNNER_TEMP/appium" && APPIUM_HOME="$RUNNER_TEMP/appium/home" npx appium --address 127.0.0.1 --port 4723 --log "$GITHUB_WORKSPACE/out/appium.log" --log-timestamp &)
+for i in $(seq 1 90); do curl -sf http://127.0.0.1:4723/status >/dev/null && break; sleep 2; done
+apk=$(ls "$GITHUB_WORKSPACE"/parity/fixture/ParityFixture/bin/Debug/net11.0-android/*-Signed.apk | head -1)
+flows=$(ls "$GITHUB_WORKSPACE"/parity/fixture/flows/bin/Release/net11.0/FixtureFlows.dll)
+for port in xaml direct controls; do
+  dotnet "$GITHUB_WORKSPACE/tools/Reactor.Parity/bin/Release/net11.0/Reactor.Parity.dll" run --platform android --original "$apk" \
+    --original-variant xaml --port-variant $port --udid emulator-5554 --flows "$flows" --manifest parity/fixture/manifest.json \
+    --observability parity/observability.json --pixels measure --out out/run-xaml-vs-$port
+  echo "xaml vs $port: exit $?" | tee -a out/summary.txt
+done
+adb emu kill || true; sleep 5; pkill -9 -f qemu-system || true
