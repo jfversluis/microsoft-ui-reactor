@@ -735,8 +735,8 @@ pr-review fixes after it):
 | Text replaced right after a write | caret at the new end (3, 0), reported once | same | caret (0, 0), reported once |
 | Typing a character | text, then `selection 11,0` | same | same |
 | Refused typing | text, `selection 11,0`, `selection 10,0` | same | text only (the caret ends where it was) |
-| Keyboard change, selection (12, 2) | kept, nothing reported | kept | Controls (12, 0), direct (16, 0), reported once |
-| Password toggle | unfocused: select-all (0, 16); focused: (16, 0); reported once | same | Controls (12, 0), direct (16, 0), reported once |
+| Keyboard change, selection (12, 2) | kept, nothing reported | kept | (12, 0) in both registries, reported once; the text isn't written again (before `DirectEntryHandler` the direct entry's text was set again: (16, 0), and a focused field's input method could erase it) |
+| Password toggle | unfocused: select-all (0, 16); focused: (16, 0); reported once | same | (12, 0) in both registries, reported once; Android sets the text once itself (its transformation method) |
 | `MaxLength` 5 truncating | text `abcde`, then (5, 0); each reported once | same | same |
 | Finishes from two overlapping animated `ScrollToAsync` | 2 | 2 | 2 (so `FinishesAccumulate = true` everywhere) |
 | When an interrupted animation's finish arrives | inside the next request's dispatch (found when the expected finish was counted after it) | same | later (two finishes after the first task completed) |
@@ -788,8 +788,18 @@ allocations +0.0–0.2%.
 
 **Open issues.**
 
-- On Android an input-type change leaves the Controls entry's cursor and moves the direct entry's to
-  the end (MAUI's mapping order differs for a Core view). Reported correctly either way.
+- ~~On Android an input-type change leaves the Controls entry's cursor and moves the direct entry's to
+  the end.~~ Resolved (PR #37): MAUI's core entry mapping sets the text again, unchanged, with every keyboard, password
+  and read-only change (and its core Android text mapping writes even an equal text),
+  where Controls' `Entry` writes only a changed text. Under a focused field the input method then replaced the word it
+  was composing with an empty composition, erasing the text. `DirectEntryHandler` maps the direct entry's text only
+  when the field holds another, on Android; a password change still sets the text once, Android's own, in both
+  registries. iOS keeps the caret for an equal text (measured: `Entry_TypingToMaxLength_KeepsTheCaret` green without the
+  comparison).
+- **Phase 9: input-method composition during the MaxLength remap on iOS and Mac Catalyst.** The caret is kept there
+  (measured), but marked text, an input method's composition in progress (CJK, for example), when a keystroke reaches
+  `MaxLength` and the direct entry maps its text back is not measured. A composition fixture belongs with phase 9's
+  input-method work (PR #37 verification P4).
 - Android reports a script navigation that follows a refused `GoBack` as `Back` (MAUI keeps the
   last command's kind).
 - A real user drag on iOS and Mac Catalyst can't be driven in process; the interruption fixture uses

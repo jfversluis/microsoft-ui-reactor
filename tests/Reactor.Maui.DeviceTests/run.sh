@@ -139,6 +139,8 @@ case "$platform" in
       device="$(xcrun simctl list devices booted | sed -nE 's/.*\(([0-9A-F-]{36})\) \(Booted\).*/\1/p' | head -1)"
     fi
     [[ -n "$device" ]] || { echo "No booted iOS simulator; boot one or pass its UDID." >&2; exit 2; }
+    # Before the build: a previous run's log must not be there for host-gestures.py while this run builds and starts.
+    rm -f "$out/ios.log"
     arch="$( [[ "$(uname -m)" == "arm64" ]] && echo arm64 || echo x64 )"
     dotnet build "$project" -f net11.0-ios -r "iossimulator-$arch" -c Debug
     app="$(ls -d "$here"/bin/Debug/net11.0-ios/iossimulator-"$arch"/*.app | head -1)"

@@ -178,6 +178,9 @@ public static class Runner
             if (!string.IsNullOrEmpty(stream)) File.AppendAllText(stream, line + Environment.NewLine);
         }
 
+        // For a host that answers this run's requests (host-gestures.py): their ids start again each run, so they are
+        // keyed by this run's id. Not a TAP line.
+        Console.WriteLine($"REACTOR-RUN {Guid.NewGuid():N}");
         Emit($"# Reactor MAUI device tests on {DeviceInfo.Platform} {DeviceInfo.VersionString} ({DeviceInfo.Idiom}, {DeviceInfo.DeviceType})");
         Emit($"1..{fixtures.Count}");
 #if WINDOWS

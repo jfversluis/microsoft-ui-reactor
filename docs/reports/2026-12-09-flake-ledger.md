@@ -17,6 +17,7 @@ This ledger covers every device-test fixture that failed in one CI attempt and p
 - **No Reactor product bug** was behind the three fixture flakes. The stall's mitigation is the one product change: Apple lists hold their cells' native cells while mounted, and take their content out of the cells at the unmount. On each failing view, the product state was right: the model layer, the virtual view, the refs and the ghost's lifetime. In each case, the instrument or the premise was wrong.
 - **Open:** `ScrollView_ScrollToAnElement_Superseded` (iOS, 2 of 59), `MenuBar_RetainedTokens_Windows [direct]`'s residual failure (1 of 67), `Echo_CoercedWrites_ShowTheCoercedValue_AndReportNothing [controls]` (Windows, 1 in about 80 runs; it needs the full suite, and a failure now prints its trace). See "Not resolved".
 - **Fixed after the review round:** `Dialogs_Prompt_ReportsTheTextTyped` (iOS, 2 timeouts), root-caused to the process's first software keyboard and fixed in the test app (section 5).
+- **Round 2 (2026-12-13, `maui/flake-fixes-2`):** `Interaction_Pinch_Values [direct]` on Windows (37 of 101 runs on #35) root-caused to injected contacts lifted by a UI-thread or collection stall mid-pinch, fixed in the test driver; an Android product bug (a direct entry's keyboard change could erase the user's text) fixed with a deterministic check; the iOS host gesture driver's replay of a previous run fixed with a positive control; four Windows timings. The iOS stack overflow in `Class.Lookup` is open (not replay-only). See "Round 2".
 - **Recorded, not fixed here:** `WrapperCommand_CommandRemovedClearsMetadata` (a known upstream WinUI selftest flake, 3 occurrences), `Characterize_StreamImage_LoadCount` (iOS, 2 in about 205 jobs; a slow off-thread decode, recommended for on-demand), and the macOS build job's long silent link and trim steps (7 jobs hit the limit; the limit is now 150 minutes and the step prints a heartbeat and keeps its binary log). See "Failures that aren't fixture flakes" and "PR #33's CI at f6dd2c5b7".
 
 ## Sources and method
@@ -405,6 +406,160 @@ be6df88d2's diagnostic shows the first scroll still in flight when the second wa
 | `Flow_Walk`, `Flow_Layouts` | Windows | 1 confirmed each | One failure each after bring-up. Not seen since. |
 | `Transition_EnterExit [controls]` | Windows, PR #33 run 48664268155 (2fe1962df) | 1 | "enter at the first mount: only 2 frames between start and rest": 17 frames in 800 ms, the first two 0 and 0.95. The UI thread stalled for just under the fixture's 300 ms "observable" bound, which is where the bound and the tween's length meet. First seen here. |
 | `CarouselView_Fallback_NoPort` | Windows | 3 (last on 12-08) | Timeouts while the platform was being brought up. Possibly MAUI's initial-position scrolls, as in `CarouselView_RefScrollTo`. Not seen since. |
+
+## Round 2 (2026-12-13): the Windows pinch, the iOS host driver, the Android entry and four Windows timings
+
+Data: every `maui-windows.yml` and `maui.yml` device job since 12-08, all attempts (`mut/*` and `scratch/*` branches left out): about 670 Windows and 330 Apple device jobs. The fixes are on `maui/flake-fixes-2` (from #33's head `ac4f9d35c`); the diagnostics on `maui/diag-flakes-2` (from #35's head `d00b3b5f5`) and `maui/diag-flakes-2v` (from `maui/flake-fixes-2`), neither for merge.
+
+| Fixture | Platform | Failures | Mechanism | Kind | Fix |
+|---|---|---|---|---|---|
+| `Interaction_Pinch_Values [direct]` | Windows | 37 of 101 runs on #35 (4g-3) from 12-11; 0 of 86 on 4g-2's code; `Interaction_Pinch_Dynamic` 2 of 101 on #35 | the injected touch contacts were lifted mid-pinch: no frame for about half a second (a blocking gen-2 collection, 433 ms seen, suspending the thread that paced the frames), so the next frame pressed new contacts and the pinch began again | fixture driver premise | `WinTouch.Drag` paces from its own thread, in a no-GC region (3078b8850, c1b9d673d) |
+| `Entry_Selection_Characterization_Focused [direct]` | Android (local emulator) | 7 in impl-4g3's runs since 12-12 (the base `fa02bb0f` 2 of 6), 4 of 6 here; 0 in about 50 earlier runs | MAUI's core entry mapping rewrites an unchanged text on a keyboard change; the input method composing the word at the caret then set an empty composition: the user's text erased | **product bug** (Reactor's direct entry on MAUI's core mapping) | `DirectEntryHandler` (859ab8b1c; first as a mapper wrap, 4ad6eb6a9) |
+| iOS host gestures replaying a previous run | iOS (local, with `host-gestures.py`) | impl-4f3's round 13 and 15 head runs | the follower read `ios.log` from its start, and `run.sh` removed that log only after its build | harness bug | 710d0e835 |
+| `Entry_InputBeforeRender` | Windows | 3 + 2 of about 770 | two real keys taken by the UI thread in one go raise one `TextChanged` (`[laterab]`) | fixture premise | f56c14c7d |
+| `Transition_EnterExit` | Windows | 8 + 4 of 648 (all on lines without #33's exit fix) | the enter read at a fixed 800 ms on a loaded runner; F1's parent replaced at a fixed 500 ms | fixture timing | 862da5b0e |
+| `Animate_Channels [controls]` | Windows | 4 of 324 | a stall of most of the tween: 3 writes and 2 changes | fixture oracle's observability | 862da5b0e |
+| `Flow_Walk` | Windows | 3 no-ink reads, 1 read with no row, 1 stale side, of 646 | a row read before the window repainted it | instrument input | 3d9924bee |
+| `Interaction_Pan_Values [direct]` | Windows | 1 of 229 since 12-10 (merge-int1); 12 during 4g-2's development | a first velocity of 4.227 after a 571 ms stall; not reproduced by a late send or a blocked UI thread | open (4g-2's code) | – |
+| iOS stack overflow (`_effectiveStatusBarHiddenViewController` recursion) | iOS (local) | 3 crash reports; reproduced 3 of 3 in plain MAUI | an interactive back swipe leaves a disposed MAUI navigation wrapper on the native stack, and it names itself as its status-bar child | plain MAUI, pending upstream approval | – |
+
+### `Interaction_Pinch_Values [direct]` (Windows): contacts lifted mid-pinch
+
+**Every recent failure has the same shape.** The pinch reports `B C… E B C… E`: it ended part-way and began again, so the cumulative scale falls short of the factor (for example "the cumulative Scale 1.27 is within 8% of the pinch's factor 2"). All 37 failures on #35 are `[direct]`, at the suite's position 315, in full suites (default and gate) and the large "selected" sets; never in 4g-2's suites (0 of 86, same runner image `20261207.648`). 4g-3 added about 45 carousel fixtures before it.
+
+**The mechanism, traced** (`maui/diag-flakes-2`: the target's WinUI pointer and manipulation events, each injected frame's time, GC counts):
+- Isolated (30 of 30), with the other `Interaction_` fixtures (16 of 16) and with the carousel fixtures (6 of 6) it passed. In a full suite it failed with the CI signature: frames 26 and 27 were **559 ms apart**; at the next frame WinUI released both contacts (`Released#33`, `Released#34`), MAUI completed the pinch, and the frame after pressed new contacts (`Pressed#35`, `Pressed#36`) and a second manipulation began.
+- `WinTouch.Drag` fed `InputInjector` from `Task.Delay` continuations on the UI thread. A contact left without a frame for about half a second is lifted by the system.
+- **Positive controls, 20 executions each:** the old driver with a 600 ms UI-thread block at 250 ms into each pinch split every pinch (20 of 20 red, `BCEBCE`); a 600 ms gap in the injection itself split every pinch too (20 of 20).
+- **The stall in the suite is a collection.** With the frames paced from a thread-pool thread, the full suite passed, but one pinch saw a gen-2 collection with a 433 ms pause and a 398 ms gap between frames: a blocking collection suspends the injecting thread as well.
+
+**The fix (in the test driver, not the oracle).** The frames' points are computed when the gesture starts and injected from a thread-pool thread, each `stepMs` after the one before, inside a no-GC region (64 MB; the collection the region needs runs before the first frame). Its mutants: the old driver under the UI-thread block, 20 of 20 red; a gap in the injection, 20 of 20 red (the fixture still sees a broken pinch).
+
+**Verification.** With the fix, under the same UI-thread block: 20 of 20 pass (`BCE` every pinch). Focused repeats: `Interaction_Pinch` ×30 twice (pacing alone, then with the no-GC region): 180 of 180 (`Pinch_Values [direct]` 60, `[controls]` 60, `Pinch_Dynamic` 60), the largest gap between frames 33 ms. Full #35 suites with the fix: 6, 3 with pacing alone (413 passed, 37 skipped, 0 failed, each; one saw a 424 ms collection during a pinch leave a 382 ms gap, survived) and 3 with the no-GC region (the pinch fixtures passed in all 3, the largest gap 33 ms; two runs failed one fixture each outside these fixes, on #35's code: `Transition_EnterExit [direct]`'s enter, "frames 12, first 0 1 1 1", whose fix below isn't on that branch, and 4g-3's `CarouselView_Reload_Windows [controls]`). Before the fix, 37 of 101 such runs failed the pinch.
+
+### `Entry_Selection_Characterization_Focused [direct]` (Android): a keyboard change erased the user's text
+
+- **Count.** 7 failures in impl-4g3's local Android runs since 12-12 04:56 (the base `fa02bb0f` 2 of 6, the head 1 of 3 reruns), 0 in about 50 earlier runs of the same code paths; reproduced here at `ac4f9d35c`'s line, 4 of 6. Always the keyboard step: "calls [selection 16,0; text ; selection 0,0]".
+- **The mechanism**, from a `TextWatcher` with Java stacks on the field: in `[direct]` the keyboard change rewrote the unchanged text (`EditText.setText` from MAUI's core `EntryHandler.MapKeyboard` → `MapText`, which sets the text and the caret at the end unconditionally), and then the input method, through its `InputConnection`, called `setComposingText("")` over the word it was composing: the text was gone. `[controls]` never rewrites: Controls' `Entry` replaces the core text mapping with one that writes only a changed text, so it keeps the caret (12, 0). With Gboard disabled, 1 of 6 still failed; the composing input method's timing decides, which is why the rate moved without a code change.
+- **The fix (product).** Direct entries get `DirectEntryHandler` (MAUI's entry handler with its own mapper, after the PR review replaced the first fix, a wrap of `EntryHandler.Mapper`): its text mapping writes only when the field holds another text, on Android. On iOS and Mac Catalyst, UIKit keeps the caret for an equal text: their no-comparison mutant stayed green, 6 of 6 twice. Windows' core mapping compares already. It also covers a keystroke that brings the text to `MaxLength`, which the direct entry maps back for MAUI's truncation: the caret no longer jumps to the end on Android (`Entry_TypingToMaxLength_KeepsTheCaret`; caret (6, 0) on every platform with the handler). The characterization now checks, on Android, that the keyboard and read-only steps write nothing to the field and the password step writes once at most, Android's own (each write classified by its Java stack; the input method's own edits aside). Mutant (no wrap, first version): both `[direct]` selection characterizations red 3 of 3, "the platform's text was written again ('abcdefghijklmnop' at 0, 16 → 16)". With it: `Entry_Selection` ×6 launches, 36 of 36, `[direct]` keeping (12, 0) like `[controls]`; a full Android suite with it, 373 passed, 48 skipped, 0 failed.
+- Reachable by users: an app that changes a focused direct entry's keyboard (or its password or read-only flag) could lose what was typed. Plain MAUI with a custom `IEntry` on the core handler has the same rewrite; recorded as pending upstream approval (nothing filed).
+
+### The iOS host gesture driver replayed a previous run (impl-4f3, round 15)
+
+`host-gestures.py` read `artifacts/device-tests/ios.log` from offset 0, and `run.sh` removed that log only after its build and install: a previous run's taps, holds, drags and pinches were performed on the new app while it built, launched and ran its first fixtures. impl-4f3's record (`~/.cache/devruns/4f3/runs/round15/RECORD.md`): pinches failing "no such element" against the launch screen, `Echo_ProgrammaticWrites` reporting stray input ("check False", "stepper 31"), and once the new log outgrew the old offset the follower kept the stale run's ids as served and skipped the new run's (round 13: 7001, 7002, 7004, 7005, 7007, 7008 never performed).
+
+- **Fix (710d0e835).** `run.sh` removes the log before the build. The follower starts at the end of an existing log; a new run's file (another inode, a shorter file, or one whose first bytes changed) is read from its start; only whole lines are read; a request is served only after its run's `REACTOR-RUN <id>` line (the runner's first line, a new id each run) and is keyed by that run.
+- **Tests** (`test_host_gestures.py`, 9 tests, a step of the macOS build job): a planted log performs nothing, while the same lines appearing after the follower started are performed (the committed positive control); a log the run writes while the Appium session opens is served (the review's H1: the follower now takes the log's state before the session). One-off checks at the time, not committed: the original follower, given a planted log, performed its tap, pinch and drag; five follower mutants (replay from the start, ids not keyed by run, no first-bytes check, partial lines consumed, requests before a run line served) and the H1 order mutant each turned a test red.
+- **Android and Mac don't share it.** Android's `run.sh` clears logcat and follows only the new process's pid; Mac Catalyst has no host driver, and its supervisor's segment logs are removed before launch; Windows' app injects its own input.
+- **Earlier "iPhone drag flakes".** None of this ledger's CI entries is explained by it: CI never runs `host-gestures.py`. The exposed local runs are those whose wrapper started the follower on a tree holding a previous log: impl-4f3's `round*.sh`, `rerun*.sh`, `final.sh` and `dragab.sh`, impl-4f2's `final.sh` and impl-4e2's `prios.sh`. The other phases' wrappers removed `ios.log` first (14 scripts; a static read of where each wrapper removes the log). Gesture fixtures that failed only on those trees' iPhone runs should be read again with that in mind.
+
+- **Android has no CI job.** `DirectEntryHandler`'s Android behaviour is gated only by local runs; spec 900 §3 now says a change to an Android-only path needs a local `run.sh android` of the fixtures it touches, recorded in its PR.
+
+### Seen during PR #37's CI (not this PR's code)
+
+- **`CarouselView_Fallback_NoPort [controls]`** (Windows): "timed out after 10000 ms waiting for the declared position shown natively", 3 times: twice on `maui/phase-04f3-wrappers` and once in #37's default gate at `6f0b537d0` (run 49140524329, job 151164238282). 4 of 238 `[controls]` runs since 12-08 (the other one an earlier message, on 4g-1's development), `[direct]` 0 of 238. Recurring: queued for the next round.
+- **`MountingRowsWithAPointerAndADragSource_CostsAtMost340BytesARowOverTheSameRecognizersByHand`** (headless, macOS build job, Release): 357 bytes a row for a budget of 340, at `1518e73b3` (job 151241513714). Controls labels with pointer and drag recognizers, none of this PR's code; 3 of 3 locally in Release; the only failure in 65 macOS build jobs since 12-10. An allocation measure that shared-table growth can land in (its own comment); single occurrence, watched.
+- **The Windows device job's workload install** failed three times in a row on the same run (attempts 2–4, 19:20–20:00) with a 500 from the package feed ("Operation could not be completed within the specified time"): infrastructure.
+
+### `Interaction_Pan_Values [direct]` (Windows, 4g-2's pointer velocity): one failure since its velocity fixes, open
+
+**Count.**
+- 12 Windows failures, all on `maui/phase-04g2-desktop` on 12-09, while 4g-2 was still fixing the velocity (10 `[direct]`, 2 `[controls]`, the "points per second" band message).
+- Since 12-10: 228 passes, plus merge-int1's one failure. That run is 49126450140 on `maui/integration-1` at `7db0f9d08`, job "Device tests (windows)".
+
+**The failure.** The pan dragged 150 px in 8 moves, 75 ms apart, with the mouse driver (`WinInput.Drag`, `SendInput` paced from the UI thread). Move 1 came **571 ms** after the press, and the fixture allows that stall's own speed (0.033 DIP/ms). The first Changed velocity was **4.227**, about 19 px over 4.5 ms; the others were 0.24–0.25. The fixture's pointer trace has no sample 4.5 ms before move 1: `P2023425.8:376 M2023996.6:395 M2024071.8:414 …`.
+
+**What it isn't.** Both checks used `maui/diag-flakes-2`, `Interaction_Pan_Values` ×5 each, on #35's code:
+- a deliberately late move 1 (571 ms): 10 of 10 pass, first velocity 0.023;
+- the same 571 ms with the UI thread blocked (run 49159033119): 10 of 10 pass, first velocity 0.17–0.20.
+
+So neither a late send nor a blocked UI thread reproduces the 4.227.
+
+**Hypothesis.** `PointerVelocity` (`InteractionPort.cs`) drops samples older than 100 ms but keeps 2. A velocity of 19 px over 4.5 ms needs one more sample, near the press position and about 4.5 ms before move 1. A candidate is WinUI's move without movement, raised when what is under a resting pointer changes. `Add` refuses it only when its position equals the last sample's exactly, so a sub-pixel difference would keep it. That sample replaces the press as the window's start once the press is over 100 ms old. The fixture's trace records the fixture's own handler, not the tracker's samples, so it can't show this.
+
+**Next.**
+- Log the tracker's samples (time, position, accepted or refused) in the failure message, and repeat the full Windows suite until it recurs.
+- #37's background-thread pacing is the touch driver's. The mouse driver's UI-thread pacing explains why move 1 was late, not the velocity. The stall is allowed by the oracle, so moving `WinInput.Drag` off the UI thread would hide the case rather than fix it.
+
+Not fixed. The code is 4g-2's (#35's line), not this PR's.
+
+### The iOS stack overflow in `ObjCRuntime.Class.Lookup`: plain MAUI's navigation wrapper names itself as its status-bar child
+
+**Where it was seen.** Three crash reports had one native stack: a Core Animation commit → `-[UIViewController setNeedsStatusBarAppearanceUpdate]` → `_effectiveStatusBarHiddenViewController` → a managed selector's lookup (`xamarin_get_method_and_object_for_selector` → `Class.Lookup` → `Dictionary.FindValue`) → CoreCLR's `HandleFatalStackOverflow`.
+
+| When | Device | Fixture | Stray input |
+|---|---|---|---|
+| 12-06 12:33 | iPad | `Characterize_Desk_I19_AppleFocusHost` (navigation, real Tab keys) | none |
+| 12-13 10:08 | iPhone | 33, `NavigationHost_BackKey_IsConsumed_AndRunsTheGuardOnce` | stale replay |
+| 12-13 13:37 | iPhone | 19, `Page_Disappearing_IsReportedWhileDeclared_NotAfterTheAppRemovesIt` | stale replay |
+
+The reports show 72 frames, but their `originalLength` is about 173,800: `_effectiveStatusBarHiddenViewController` calling itself without end, with the reporter eliding the middle. The managed frame at the top is only where the overflow landed. It is a native infinite recursion, not a small CoreCLR stack.
+
+**Reproduced locally** on the iPhone (FBB64EA5, iOS 27), by replaying impl-4f3's round 15 requests (`~/.cache/devruns/flakes/r5/stray.py`) while chosen fixtures ran. The scratch branch is `maui/diag-flakes-iso`, not for merge.
+
+| Run | Stack overflows |
+|---|---|
+| The whole replay with `Window_ReplacingThePageWhileAStackNavigates` | 3 of 3 |
+| The same fixture without stray input | 0 of 3 |
+| Two stray taps only (7001, 7002) | 0 of 4 |
+| One horizontal drag only (`GESTURE 9001`: from 201,152, +220 px over 600 ms) with a navigation fixture | 2 of 2 |
+| The same drag with label-only fixtures | 0 of 2 |
+| **Plain MAUI**: a `NavigationPage` set as `Window.Page`, pushing and popping `ContentPage`s, no Reactor element, with the drag | **3 of 3** (and 7 more while tracing it) |
+| The same, without the drag | 0 of 1 |
+| **Plain MAUI, pushes only** (the drag is the only thing that pops) | **2 of 2** on the iPhone, **2 of 2** on the iPad (222A93E8, iOS 27) |
+
+**The mechanism, traced.** A display link walked `childViewControllerForStatusBarHidden` from the key window's root every frame and logged each view controller's state.
+- At rest, the chain is `MauiNavigationController` → `NavigationHandlerParentingViewController` → `PageViewController`.
+- The drag starts iOS 26's full-screen interactive pop. MAUI reports the page popped. In the pushes-only runs, every crash followed the next `PushAsync` 6 ms after that `Popped` (iPhone and iPad alike). In the run with a programmatic pop as well, `Popped` fired twice for the same page, 3 ms apart.
+- On the next status-bar update, the chain was `MauiNavigationController` → a `NavigationHandlerParentingViewController` that is **disposed** and still the native stack's top, at index 1 of 2. Its `Child` was null (`_childRef` cleared by its `Dispose`), and MAUI's stack was `home` alone.
+- MAUI's wrapper answers `ChildViewControllerForStatusBarHidden() => (Child?.Handler as IPlatformViewHandler)?.ViewController ?? this` (`NavigationViewHandlerToolbarHelper.cs`). With no child, it names **itself**, and UIKit follows that child forever. `MauiNavigationController` reaches it through `_currentTopVC`. The same `?? this` is on the home-indicator override.
+
+So it is **plain MAUI**. Two defects combine:
+- an interactive pop leaves a disposed wrapper on the native stack (or one is reinstated there);
+- the wrapper names itself as its own status-bar child.
+
+Any MAUI app with a `NavigationPage` on iOS 26 or later can crash from a user's back swipe around a navigation. Reactor's navigation hosts reach it through MAUI's `NavigationPage`: the drag crashed `NavigationStack_PushReachesThePlatform` too. Recorded as **pending upstream approval** (nothing filed).
+
+**A possible Reactor mitigation, not done:** keep the wrapper's answer from cycling, for example by returning null from a status-bar query when the wrapper's child is gone. It needs a handler-level override of MAUI's internal sealed type, so it is left for a decision.
+
+The characterizations are `Characterize_PlainMaui_NavigationOnly` and `Characterize_PlainMaui_SwipeOnly`. They need the host's stray drag, so they stay on the diagnostic branch.
+
+### PR #37's review round (1 high, 6 medium, 5 low)
+
+| Finding | Fix | Mutant or positive control | Evidence |
+|---|---|---|---|
+| H1: `host-gestures.py` took the log's state after the Appium session opened, so the run's first requests could be missed | `main()` constructs the `Follower` before `session()` (7e5fd53d6) | the order mutant turns the new test red | `test_host_gestures.py` 9 of 9 |
+| L1/M6: a global wrap of `EntryHandler.Mapper` reached every entry | `DirectEntryHandler : EntryHandler` with its own `DirectMapper`, registered for `DirectEntry` and in `Inclusion.Mappers()`; compares on Android only (859ab8b1c, 778c8bae4) | `Inclusion` without `DirectMapper`: headless red; Android, no comparison: `[direct]` Unfocused, Focused and TypingToMaxLength red ×2 ("written again"; caret (10, 0) for (6, 0)) | headless 2462 of 2462; Android `Entry_` ×3, 14 of 14 each; full Android 375 passed, 50 skipped, 0 failed; iPhone `Entry_` ×2, 14 of 14 (no-comparison mutant green there: the comparison is Android's only) |
+| M1: the enter's rest wait was unbounded | at rest within 500 ms + the frames' lateness + 250 ms (3771a850f, 6f0b537d0) | enter of 2000 ms: 6 of 6 red | `Transition_EnterExit` ×10, 20 of 20 |
+| M2: read-only and password not covered; the CHANGELOG imprecise | read-only and editable-again steps (zero writes, selection kept); the password step allows Android's own write, classified by its Java stack; CHANGELOG precise | no comparison, keyboard and password checks off: read-only red ×2 ("'abc' at 0, 3 → 3") | Apple CI: the new steps ran on iOS and Mac |
+| M3: spec 904 rows | rows and the open issue updated; password "(12, 0) in both registries" | – | – |
+| M4/L4: the Python tests and Android's local-only gate undocumented | spec 900 §3: the unittest command and the local Android rule | – | – |
+| M5: the UI-block pinch regression wasn't committed | `Pinch_UIThreadBlocked_Windows` (`[controls]`, `[direct]`): blocks the UI thread 600 ms after the driver's 8th frame; positive control: the UI thread unavailable ≥ 500 ms inside the gesture; oracle one Began and one Ended. `WinTouch.Drag` fails as a driver premise at a gap ≥ 300 ms between frames (a377e8b96, 6f0b537d0) | UI-paced driver: 10 of 10 red (split) | ×15: 30 of 30 `BCE`, UI thread unavailable 600–615 ms |
+| L2/L3 | comments cite the ledger instead of counts; test wording | – | – |
+| L5 | not done: `run.sh` doesn't own the Appium server, the WDA port or the iOS version | – | – |
+
+Full suites at `6f0b537d0`:
+- Windows default ×2 (`maui/diag-flakes-2v`, runs 49141707798, 49141715093): 342 passed, 83 skipped, 0 failed each. The same at `7e3760cfd`.
+- Apple CI (run 49140524402): iOS 353/72/0; Mac 363/62/0, plus interop 5/0/0.
+
+### PR #37's verification round 1 (P1–P5, at `1518e73b3`)
+
+| Finding | Fix | Mutant / control | Evidence |
+|---|---|---|---|
+| P1: the enter's bound read opacity only | the first sampled frame at rest on opacity **and** scale; the log names each channel's rest time | a scale-only 2000 ms enter (`REACTOR_DIAG=enter-scale-2000`, a product mutant on `maui/diag-flakes-2v`): 10 of 10 red, "the enter ran long" (run 49164856392) | Windows, the `Transition_` and `Pinch_` filter ×5, twice (49164838484, 49164847345): 30 passed, 15 skipped (4g-2's pinch fixtures), 0 failed each; opacity and scale at rest together, 652–756 ms |
+| P2: the pinch fixture's observer outlived a failed or skipped gesture | cancelled and joined in `finally`; a block it already requested is waited out | – (structural) | `Pinch_UIThreadBlocked_Windows` 20 of 20 in the runs above, unavailable 600–602 ms, one pinch each |
+| P3: the Android command | spec 900 §3: `REACTOR_DEVICE_TEST_FILTER=Entry_ tests/Reactor.Maui.DeviceTests/run.sh android emulator-5560` | – | – |
+| Apple CI at `1518e73b3` (run 49164598920) | – | – | iOS 353 passed, 72 skipped, 0 failed; Mac Catalyst 363/62/0 plus interop 5/0/0 (`Transition_EnterExit` and the `Entry_` fixtures pass in both registries) |
+| P4: iOS/Mac input-method composition during the MaxLength remap unmeasured | spec 904: a phase 9 item | – | – |
+| P5: the direct entry's own text key bypassed an app's customization of `EntryHandler.Mapper`'s text mapping | `MapTextIfChanged` runs `EntryHandler.Mapper.GetProperty("Text")` at the call | MAUI's static `MapText` instead: the new headless test red | headless 2463 of 2463; Android `Entry_` ×2, 14 of 14 each; the comparison mutant still red (`[direct]` Unfocused, Focused, TypingToMaxLength) |
+
+### The four Windows timings
+
+- **`Entry_InputBeforeRender`** (5 of about 770): "each real keystroke reported once and answered: [laterab]". The text box raises one asynchronous `TextChanged` for every edit made before it runs, so two keys taken in one go are one change. Positive control: both keys in one `SendInput`, 20 of 20 with exactly that report. Fix: the second key is sent once the first key's report and answer arrived. Focused: 40 of 40.
+- **`Transition_EnterExit`** (12 of 648, all on lines without #33's exit fix): the enter's end read 800 ms after the render found 0.46–0.91 on a loaded runner (the sampler seeing 15–23 frames where it sees 50), and F1 replaced the parent at a fixed 500 ms while X1's 200 ms exit still played (X1 released with its ancestor, 0 through the ledger). Fix: the enter is read once it reached rest (up to 5 s); the mid-way count's stall is measured from the render; F1 replaces the parent once X1's native left the stack, checked as a premise. Three times the enter showed "0 then 0.91/1" with no measured stall (the third in a diagnostic full suite at #35's head, 12 frames in 800 ms): the stall from the render now covers a mount that held the UI thread, and the log names the first frame's offset (open if it recurs).
+- **`Animate_Channels [controls]`** (4 of 324): "only 2 presentation changes": 3 writes for a 500 ms tween. A stall of half the tween or more before the target now makes the count unobservable, as in `Transition_EnterExit`; (a), the first moved frame not at the target, is then the evidence (a jump still fails it).
+- **`Flow_Walk`** (Windows, 5 recent): three rows read with no ink right after a scroll or a flip, one read with no row. The read waits up to 2 s for an on-screen row with ink in every row, as `FlowStateRead` does for the labels; a side is never waited for. One "left ×9, right ×1" after a clear stays open.
+- Focused on Windows CI (`maui/diag-flakes-2v`): `Entry_InputBeforeRender|Flow_Walk` ×20 and `Animate_Channels|Transition_EnterExit` ×20, 160 of 160; a full default suite at `maui/flake-fixes-2`'s code, green.
 
 ## Tooling
 
