@@ -662,8 +662,13 @@ internal static class WinTouch
             {
                 const Windows.UI.Input.Preview.Injection.InjectedInputPointerOptions C =
                     Windows.UI.Input.Preview.Injection.InjectedInputPointerOptions.InRange | Windows.UI.Input.Preview.Injection.InjectedInputPointerOptions.InContact;
-                void F(WinNative.POINT[] points, Windows.UI.Input.Preview.Injection.InjectedInputPointerOptions o) =>
+                Volatile.Write(ref s_framesInjected, 0);
+                Interlocked.Increment(ref s_gestures);
+                void F(WinNative.POINT[] points, Windows.UI.Input.Preview.Injection.InjectedInputPointerOptions o)
+                {
                     injector.InjectTouchInput([.. points.Select((p, i) => Info((uint)i + 1, p, o))]);
+                    Interlocked.Increment(ref s_framesInjected);
+                }
                 F(frames[0], Windows.UI.Input.Preview.Injection.InjectedInputPointerOptions.PointerDown | C | Windows.UI.Input.Preview.Injection.InjectedInputPointerOptions.New);
                 for (var k = 1; k < frames.Count; k++)
                 {
