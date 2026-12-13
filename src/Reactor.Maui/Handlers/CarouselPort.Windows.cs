@@ -372,6 +372,8 @@ internal sealed class WinUICarouselPort : ICarouselPort, IDisposable
         _list = list;
         if (CarouselPlacementSeams.Trace) Trace = [];
         _app = new AppScrollDriver(new AppSurface(this), new AppScrollTarget(global::System.Diagnostics.Stopwatch.GetTimestamp, ScrollBridge.SettleBound));
+        _userKey = OnUserKey;
+        _userWheel = OnUserWheel;
         // MAUI's Scrolled answer is neutralized while the placement, a projection or an app's scroll is on its way, each
         // bounded: a projection by its pending signal (landed within the offset's resolution, or ScrollBridge.SettleBound),
         // an app's scroll by its own bound (PR #35's review, M1).
@@ -406,6 +408,8 @@ internal sealed class WinUICarouselPort : ICarouselPort, IDisposable
         sv.DirectManipulationCompleted += OnManipulationCompleted;
         sv.ViewChanging += OnViewChanging;
         sv.ViewChanged += OnViewChanged;
+        sv.AddHandler(W.UIElement.KeyDownEvent, _userKey, true);
+        sv.AddHandler(W.UIElement.PointerWheelChangedEvent, _userWheel, true);
         _offsetToken = sv.RegisterPropertyChangedCallback(WC.ScrollViewer.HorizontalOffsetProperty, OnOffset);
         if (sv.IsLoaded) BeginPlacement();
         else sv.Loaded += OnScrollViewerLoaded;
@@ -459,6 +463,32 @@ internal sealed class WinUICarouselPort : ICarouselPort, IDisposable
     {
         ((WC.ScrollViewer)sender).Loaded -= OnScrollViewerLoaded;
         BeginPlacement();
+    }
+
+    // The user's navigation key or wheel while the app's scroll is on its way: theirs now (verification round 1, V5).
+    private readonly Microsoft.UI.Xaml.Input.KeyEventHandler _userKey;
+    private readonly Microsoft.UI.Xaml.Input.PointerEventHandler _userWheel;
+
+    private void OnUserKey(object sender, Microsoft.UI.Xaml.Input.KeyRoutedEventArgs e)
+    {
+        switch (e.Key)
+        {
+            case global::Windows.System.VirtualKey.Left:
+            case global::Windows.System.VirtualKey.Right:
+            case global::Windows.System.VirtualKey.Up:
+            case global::Windows.System.VirtualKey.Down:
+            case global::Windows.System.VirtualKey.PageUp:
+            case global::Windows.System.VirtualKey.PageDown:
+            case global::Windows.System.VirtualKey.Home:
+            case global::Windows.System.VirtualKey.End:
+                if (_app.UserInput()) _onInteraction?.Invoke();
+                break;
+        }
+    }
+
+    private void OnUserWheel(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
+    {
+        if (_app.UserInput()) _onInteraction?.Invoke();
     }
 
     private void OnManipulationStarted(object? sender, object e)
@@ -1194,6 +1224,8 @@ internal sealed class WinUICarouselPort : ICarouselPort, IDisposable
             sv.DirectManipulationCompleted -= OnManipulationCompleted;
             sv.ViewChanging -= OnViewChanging;
             sv.ViewChanged -= OnViewChanged;
+            sv.RemoveHandler(W.UIElement.KeyDownEvent, _userKey);
+            sv.RemoveHandler(W.UIElement.PointerWheelChangedEvent, _userWheel);
             if (_offsetToken >= 0) sv.UnregisterPropertyChangedCallback(WC.ScrollViewer.HorizontalOffsetProperty, _offsetToken);
         }
     }

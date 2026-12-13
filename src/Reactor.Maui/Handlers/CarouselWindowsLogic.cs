@@ -389,12 +389,12 @@ internal sealed class AppScrollTarget(Func<long> ticks, TimeSpan bound)
     public void Clear() => _target = null;
 
     /// <summary>
-    /// A non-intermediate change at <paramref name="offset"/>; <paramref name="onItem"/>: its item is centred there;
-    /// <paramref name="atEdge"/>: the offset is at the panel's estimated end (or its start), where an animation to an item the
-    /// panel hasn't measured stops. A stop short anywhere else on the path is someone else's input in the same direction (a
-    /// key, the wheel, UI Automation: verification round 1, V5), not the scroll's own stop.
+    /// A non-intermediate change at <paramref name="offset"/>; <paramref name="onItem"/>: its item is centred there. Someone
+    /// else's input in the same direction (a key, the wheel) ends the scroll when it happens (<see cref="AppScrollDriver.UserInput"/>),
+    /// not here: the panel re-estimates its extent while the scroll runs, so where an own stop lands isn't a tell
+    /// (verification round 2's gate 49045508679: a stop at 935 for 1200, off the edge, was the scroll's own).
     /// </summary>
-    public AppScrollFinal Final(double offset, double tolerance, bool onItem, bool atEdge)
+    public AppScrollFinal Final(double offset, double tolerance, bool onItem)
     {
         if (Target is not { } target)
         {
@@ -409,8 +409,8 @@ internal sealed class AppScrollTarget(Func<long> ticks, TimeSpan bound)
         var travel = target - _start;
         var moved = offset - _start;
         var atTarget = Math.Abs(offset - target) <= tolerance;
-        // Short on its own path at the panel's edge, or not moved at all (an ask the scroll viewer clamped where it already was).
-        var onPathShort = !atTarget && atEdge
+        // Short on its own path, or not moved at all (an ask the scroll viewer clamped where it already was).
+        var onPathShort = !atTarget
             && (Math.Abs(moved) < 0.5 || Math.Sign(moved) == Math.Sign(travel) && Math.Abs(moved) < Math.Abs(travel));
         if ((atTarget || onPathShort) && _asks < MaxAsks)
         {
@@ -536,6 +536,18 @@ internal sealed class AppScrollDriver(IAppScrollSurface surface, AppScrollTarget
     /// <summary>A change was issued (by the app's scroll) whose final hasn't arrived.</summary>
     public bool ChangeIssued => _changeIssued;
 
+    /// <summary>
+    /// The user's input on the carousel (a navigation key, the wheel) while the app's scroll is on its way: the scroll is
+    /// theirs now, and over (verification round 1, V5); its stop is the input's to report. False when no scroll was on its way.
+    /// </summary>
+    public bool UserInput()
+    {
+        if (!target.Active) return false;
+        surface.Log($"the user's input ends the app's scroll to {target.Index}");
+        Clear();
+        return true;
+    }
+
     /// <summary>The scroll is over (Reactor's own scroll, a manipulation, a re-placement).</summary>
     public void Clear()
     {
@@ -654,8 +666,7 @@ internal sealed class AppScrollDriver(IAppScrollSurface surface, AppScrollTarget
         var at = surface.Offset;
         var tolerance = surface.Tolerance(at);
         var onItem = surface.Shown() is { } shown && shown.Index == target.Index && Math.Abs(shown.Distance) <= tolerance;
-        var atEdge = Math.Abs(at - surface.ScrollableWidth) <= tolerance || at <= tolerance;
-        switch (target.Final(at, tolerance, onItem, atEdge))
+        switch (target.Final(at, tolerance, onItem))
         {
             case AppScrollFinal.AskAgain:
                 double? replanned;

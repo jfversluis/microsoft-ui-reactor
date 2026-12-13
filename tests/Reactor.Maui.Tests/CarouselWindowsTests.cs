@@ -337,11 +337,11 @@ public class CarouselWindowsLogicTests
     {
         var (scroll, _) = AppScroll();
         scroll.Start(0, 1200, 1, index: 4);
-        Assert.Equal(AppScrollFinal.AskAgain, scroll.Final(776, 1, onItem: false, atEdge: true));
+        Assert.Equal(AppScrollFinal.AskAgain, scroll.Final(776, 1, onItem: false));
         scroll.Retarget(776, 1200);
-        Assert.Equal(AppScrollFinal.AskAgain, scroll.Final(1000, 1, onItem: false, atEdge: true));
+        Assert.Equal(AppScrollFinal.AskAgain, scroll.Final(1000, 1, onItem: false));
         scroll.Retarget(1000, 1200);
-        Assert.Equal(AppScrollFinal.Done, scroll.Final(1100, 1, onItem: false, atEdge: true));
+        Assert.Equal(AppScrollFinal.Done, scroll.Final(1100, 1, onItem: false));
         Assert.False(scroll.Active);
     }
 
@@ -350,12 +350,12 @@ public class CarouselWindowsLogicTests
     {
         var (scroll, _) = AppScroll();
         scroll.Start(600, 600 + 300, 1);
-        Assert.Equal(AppScrollFinal.Done, scroll.Final(300, 1, onItem: false, atEdge: true)); // a key moved the list back
-        Assert.Equal(AppScrollFinal.None, scroll.Final(600, 1, onItem: false, atEdge: true)); // over: a later change is nobody's to undo
+        Assert.Equal(AppScrollFinal.Done, scroll.Final(300, 1, onItem: false)); // a key moved the list back
+        Assert.Equal(AppScrollFinal.None, scroll.Final(600, 1, onItem: false)); // over: a later change is nobody's to undo
         scroll.Start(600, 900, 1);
-        Assert.Equal(AppScrollFinal.Done, scroll.Final(1200, 1, onItem: false, atEdge: true)); // past the target: not a stop short
+        Assert.Equal(AppScrollFinal.Done, scroll.Final(1200, 1, onItem: false)); // past the target: not a stop short
         scroll.Start(600, 900, 1);
-        Assert.Equal(AppScrollFinal.Done, scroll.Final(899.5, 1, onItem: true, atEdge: true)); // landed on its item
+        Assert.Equal(AppScrollFinal.Done, scroll.Final(899.5, 1, onItem: true)); // landed on its item
     }
 
     [Fact]
@@ -365,8 +365,8 @@ public class CarouselWindowsLogicTests
         // there isn't the scroll's.
         var (scroll, _) = AppScroll();
         scroll.Start(98_304_912, 98_304_612, 8.5, index: 2);
-        Assert.Equal(AppScrollFinal.AskAgain, scroll.Final(98_304_608, 8.5, onItem: false, atEdge: true));
-        Assert.Equal(AppScrollFinal.Done, scroll.Final(98_304_828, 8.5, onItem: true, atEdge: true));
+        Assert.Equal(AppScrollFinal.AskAgain, scroll.Final(98_304_608, 8.5, onItem: false));
+        Assert.Equal(AppScrollFinal.Done, scroll.Final(98_304_828, 8.5, onItem: true));
     }
 
     [Fact]
@@ -375,9 +375,9 @@ public class CarouselWindowsLogicTests
         // Asked again from the panel's estimated end, the scroll viewer stays there (no movement at all): short, not elsewhere.
         var (scroll, _) = AppScroll();
         scroll.Start(0, 1200, 1, index: 4);
-        Assert.Equal(AppScrollFinal.AskAgain, scroll.Final(988, 1, onItem: false, atEdge: true));
+        Assert.Equal(AppScrollFinal.AskAgain, scroll.Final(988, 1, onItem: false));
         scroll.Retarget(988, 1200);
-        Assert.Equal(AppScrollFinal.AskAgain, scroll.Final(988, 1, onItem: false, atEdge: true));
+        Assert.Equal(AppScrollFinal.AskAgain, scroll.Final(988, 1, onItem: false));
     }
 
     [Fact]
@@ -387,10 +387,10 @@ public class CarouselWindowsLogicTests
         scroll.Start(0, 1200, 1);
         advance();
         Assert.False(scroll.Active);
-        Assert.Equal(AppScrollFinal.None, scroll.Final(776, 1, onItem: false, atEdge: true));
+        Assert.Equal(AppScrollFinal.None, scroll.Final(776, 1, onItem: false));
         scroll.Start(0, 1200, 1);
         scroll.Clear();
-        Assert.Equal(AppScrollFinal.None, scroll.Final(776, 1, onItem: false, atEdge: true));
+        Assert.Equal(AppScrollFinal.None, scroll.Final(776, 1, onItem: false));
     }
 
     [Fact]
@@ -418,15 +418,25 @@ public class CarouselWindowsLogicTests
     }
 
     [Fact]
-    public void V5_AStopShortOnItsPathAwayFromThePanelsEdge_IsSomeoneElses_AndEndsIt()
+    public void V5_ANavigationKeyOrTheWheelDuringTheAppsScroll_EndsIt_ItsStopIsNotAskedAgain()
     {
-        // A key in the same direction during the app's scroll to 4 stops it at 600, short on its path but not at the panel's
-        // estimated end: the user's input, not the scroll's own stop (verification round 1, V5).
-        var (scroll, _) = AppScroll();
-        scroll.Start(0, 1200, 1, index: 4);
-        Assert.Equal(AppScrollFinal.Done, scroll.Final(600, 1, onItem: false, atEdge: false));
-        scroll.Start(0, 1200, 1, index: 4);
-        Assert.Equal(AppScrollFinal.AskAgain, scroll.Final(600, 1, onItem: false, atEdge: true)); // positive control
+        // A key in the same direction during the app's scroll to 4 stops it at 600, short on its path: the user's input, so
+        // the scroll is over at the key, and its stop isn't asked again (verification round 1, V5).
+        var (driver, surface) = Driver();
+        driver.Start(4, animate: true);
+        Assert.True(driver.UserInput());
+        surface.Offset = 600;
+        Assert.False(driver.OnFinal());
+        Assert.Single(surface.Changes);
+        Assert.False(driver.Active);
+
+        // Positive control: the same stop without the user's input is the scroll's own (the panel re-estimated its extent
+        // under it: gate 49045508679, 935 for 1200), asked again.
+        var (own, at) = Driver();
+        own.Start(4, animate: true);
+        at.Offset = 600;
+        Assert.True(own.OnFinal());
+        Assert.Equal(2, at.Changes.Count);
     }
 
     // ── Verification round 1, V1 and V3: the app's scroll orchestration (AppScrollDriver) ──
