@@ -46,7 +46,7 @@ public sealed class FixtureRoot : Component
         // keys (spec 909 PI4.1), one per item: fx_item_00, fx_item_01, …
         var list = Page("List", Grid("Auto,*", "*",
             Button("First tab", () => setTab(0)).AutomationId("fx_back_tab").Grid(0, 0),
-            CollectionView(FixtureData.Items, i => i.Key, i => Label(i.Title).Margin(12, 10).AutomationId(FixtureData.ItemId(i)))
+            CollectionView(FixtureData.Items, i => i.Key, i => Label(i.Title).Padding(12, 10).AutomationId(FixtureData.ItemId(i)))
                 .AutomationId("fx_list").Grid(1, 0))) with { AutomationId = "fx_page_list" };
 
         var identity = Page("Identity", VStack(8,
