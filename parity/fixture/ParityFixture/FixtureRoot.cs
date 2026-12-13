@@ -42,9 +42,12 @@ public sealed class FixtureRoot : Component
             Button("Next tab", () => setTab(1)).AutomationId("fx_flip_tab"),
             Button("Identity", () => setTab(2)).AutomationId("fx_go_identity")).Padding(12))) with { AutomationId = "fx_page_fields" };
 
-        var list = Page("List", VStack(
-            Button("First tab", () => setTab(0)).AutomationId("fx_back_tab"),
-            CollectionView(FixtureData.Items, i => i.Key, i => Label(i.Title).Margin(12, 10)).AutomationId("fx_list"))) with { AutomationId = "fx_page_list" };
+        // The same layout as the XAML variant (a star row), so the list virtualizes and recycles (V-3); item ids are bound
+        // keys (spec 909 PI4.1), one per item: fx_item_00, fx_item_01, …
+        var list = Page("List", Grid("Auto,*", "*",
+            Button("First tab", () => setTab(0)).AutomationId("fx_back_tab").Grid(0, 0),
+            CollectionView(FixtureData.Items, i => i.Key, i => Label(i.Title).Margin(12, 10).AutomationId(FixtureData.ItemId(i)))
+                .AutomationId("fx_list").Grid(1, 0))) with { AutomationId = "fx_page_list" };
 
         var identity = Page("Identity", VStack(8,
             Label("Genuine").AutomationId("fx_genuine"),

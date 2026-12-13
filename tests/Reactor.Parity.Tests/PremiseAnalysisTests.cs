@@ -38,4 +38,19 @@ public class PremiseAnalysisTests
         Assert.Contains(d, v => v.Id == "fx_c" && v.Attribute == "@present" && v.Baseline == "absent");
         Assert.Empty(PremiseAnalysis.Diff("s0", "direct", a, a));
     }
+
+    [Fact] // mutants: offscreen items counted; an id compared with another item's text passing; another package's ids admitted
+    public void ListItemsChecksEachVisibleIdAgainstItsText()
+    {
+        const string xml = "<hierarchy>"
+            + "<android.widget.TextView resource-id=\"com.x:id/fx_item_03\" text=\"Item 03\" displayed=\"true\"/>"
+            + "<android.widget.TextView resource-id=\"com.x:id/fx_item_04\" text=\"Item 09\" displayed=\"true\"/>"
+            + "<android.widget.TextView resource-id=\"com.x:id/fx_item_05\" text=\"Item 05\" displayed=\"false\"/>"
+            + "<android.widget.TextView resource-id=\"com.other:id/fx_item_06\" text=\"Item 06\" displayed=\"true\"/>"
+            + "</hierarchy>";
+        var (visible, hidden) = ListItems.Visible(PlatformKind.Android, xml, "com.x");
+        Assert.Equal(["fx_item_03", "fx_item_04"], visible.Select(i => i.Id));
+        Assert.Equal([true, false], visible.Select(i => i.TextMatches));
+        Assert.Equal(1, hidden);
+    }
 }

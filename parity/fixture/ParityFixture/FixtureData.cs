@@ -14,6 +14,9 @@ public static class FixtureData
 
     public sealed record Item(string Key, string Title);
 
+    /// <summary>An item's bound-key id (spec 909 PI4.1), as the XAML variant's binding formats it.</summary>
+    public static string ItemId(Item i) => "fx_" + i.Key;
+
     public static readonly IReadOnlyList<Item> Items =
         Enumerable.Range(0, 40).Select(i => new Item($"item_{i:00}", $"Item {i:00}")).ToList();
 }

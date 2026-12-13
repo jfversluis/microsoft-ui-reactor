@@ -51,6 +51,7 @@ public static class Premises
                 Snapshot(d, platform, dir, "s2", FieldsIds, Rec);
                 Tap(d, platform, "fx_flip_tab"); Thread.Sleep(1500);
                 Snapshot(d, platform, dir, "tab1", ["fx_page_list", "fx_back_tab", "fx_list"], Rec);
+                ListRecycling(d, platform, dir, Rec);
                 Tap(d, platform, "fx_back_tab"); Thread.Sleep(1500);
                 Tap(d, platform, "fx_go_identity"); Thread.Sleep(1500);
                 Snapshot(d, platform, dir, "identity", IdentityIds, Rec);
@@ -109,6 +110,50 @@ public static class Premises
         rec("snapshot", new { name, sourceMs, readMs = readMs.ElapsedMilliseconds, ids = ids.Length });
     }
 
+    /// <summary>V-3's raw data (spec 909 PI4–PI5): the list's source after scrolling well past the recycle window (40 items,
+    /// about a dozen visible) and after scrolling back to the top. premises-analyze checks every visible item's id against
+    /// its text, uniqueness, and that the top set returns.</summary>
+    static void ListRecycling(AppiumDriver d, PlatformKind p, string dir, Action<string, object> rec)
+    {
+        void Scroll(bool down, int times)
+        {
+            var list = WaitFor(d, p, "fx_list", 10) ?? throw new InvalidOperationException("fx_list not found");
+            for (int i = 0; i < times; i++)
+            {
+                try
+                {
+                    switch (p)
+                    {
+                        case PlatformKind.Ios:
+                            d.ExecuteScript("mobile: swipe", new Dictionary<string, object> { ["elementId"] = ElementId(list), ["direction"] = down ? "up" : "down" });
+                            break;
+                        case PlatformKind.Android:
+                            d.ExecuteScript("mobile: scrollGesture", new Dictionary<string, object> { ["elementId"] = ElementId(list), ["direction"] = down ? "down" : "up", ["percent"] = 1.0 });
+                            break;
+                        case PlatformKind.MacCatalyst:
+                            d.ExecuteScript("macos: scroll", new Dictionary<string, object> { ["elementId"] = ElementId(list), ["deltaX"] = 0, ["deltaY"] = down ? -30 : 30 });
+                            break;
+                        default:
+                            new OpenQA.Selenium.Interactions.Actions(d).ScrollFromOrigin(new OpenQA.Selenium.Interactions.WheelInputDevice.ScrollOrigin { Element = list }, 0, down ? 600 : -600).Perform();
+                            break;
+                    }
+                }
+                catch (Exception ex) { rec("scroll-error", new { down, i, what = ex.GetType().Name, message = ex.Message.Split('\n')[0] }); return; }
+                Thread.Sleep(400);
+            }
+        }
+        var sw = Stopwatch.StartNew();
+        Scroll(down: true, times: 8);
+        Thread.Sleep(800);
+        File.WriteAllText(Path.Combine(dir, "list_end.xml"), d.PageSource);
+        try { d.GetScreenshot().SaveAsFile(Path.Combine(dir, "list_end.png")); } catch { }
+        Scroll(down: false, times: 10);
+        Thread.Sleep(800);
+        File.WriteAllText(Path.Combine(dir, "list_top.xml"), d.PageSource);
+        try { d.GetScreenshot().SaveAsFile(Path.Combine(dir, "list_top.png")); } catch { }
+        rec("list", new { ms = sw.ElapsedMilliseconds });
+    }
+
     /// <summary>V-4's two routes (spec 909 PI2): one predicate lookup for the page's ids, and WDA's JSON source. Run on iOS
     /// and, for comparison, on Mac Catalyst (Mac2 is also XCTest-based).</summary>
     static void IdentityRoutes(AppiumDriver d, PlatformKind p, string dir, Action<string, object> rec)
@@ -139,6 +184,11 @@ public static class Premises
             catch (Exception ex) { rec("route2", new { error = ex.Message.Split('\n')[0] }); }
         }
     }
+
+    // Selenium 4.50 keeps an element's W3C id internal; the drivers' extension commands take it as `elementId`.
+    static string ElementId(IWebElement e) =>
+        (string)(typeof(WebElement).GetProperty("Id", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public)?.GetValue(e)
+            ?? throw new InvalidOperationException("WebElement.Id not found"));
 
     static string? Safe(Func<string?> f) { try { return f(); } catch (Exception ex) { return "!" + ex.GetType().Name; } }
 }

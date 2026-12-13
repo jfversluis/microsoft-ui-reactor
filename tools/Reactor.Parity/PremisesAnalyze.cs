@@ -110,6 +110,31 @@ public static partial class PremisesAnalyze
             md.AppendLine();
         }
 
+        // V-3: bound item ids through recycling.
+        md.AppendLine("## V-3 item identity (bound keys through recycling)").AppendLine();
+        md.AppendLine("| run | variant | snapshot | visible items | first..last | duplicates | id ≠ text | hidden in source |").AppendLine("|---|---|---|---|---|---|---|---|");
+        var v3Failures = 0;
+        foreach (var run in runs)
+            foreach (var variant in (Directory.Exists(run) ? Directory.EnumerateDirectories(run).Select(Path.GetFileName) : []).Order(StringComparer.Ordinal))
+            {
+                List<string>? top0 = null;
+                foreach (var n in new[] { "tab1", "list_end", "list_top" })
+                {
+                    var xml = Path.Combine(run, variant!, n + ".xml");
+                    if (!File.Exists(xml)) { md.AppendLine($"| {Path.GetFileName(run)} | {variant} | {n} | missing | | | | |"); continue; }
+                    var items = ListItems.Visible(platform, File.ReadAllText(xml), package);
+                    var ids = items.Visible.Select(i => i.Id).ToList();
+                    var dups = ids.GroupBy(i => i).Where(g => g.Count() > 1).Select(g => g.Key).ToList();
+                    var wrong = items.Visible.Where(i => !i.TextMatches).Select(i => $"{i.Id}={i.Text}").ToList();
+                    if (dups.Count > 0 || wrong.Count > 0 || ids.Count == 0) v3Failures++;
+                    if (n == "tab1") top0 = ids;
+                    var returned = n == "list_top" && top0 is not null ? (top0.SequenceEqual(ids) ? " (= tab1)" : " (**≠ tab1**)") : "";
+                    if (returned.Contains('≠')) v3Failures++;
+                    md.AppendLine($"| {Path.GetFileName(run)} | {variant} | {n} | {ids.Count}{returned} | {ids.FirstOrDefault()}..{ids.LastOrDefault()} | {(dups.Count == 0 ? "–" : string.Join(" ", dups))} | {(wrong.Count == 0 ? "–" : string.Join(" ", wrong.Take(5)))} | {items.Hidden} |");
+                }
+            }
+        md.AppendLine().AppendLine($"V-3 problems: {v3Failures}").AppendLine();
+
         // V-1 raw data and V-4 records from the logs.
         var events = runs.SelectMany(r => Directory.Exists(r) ? Directory.EnumerateDirectories(r) : [])
             .Select(d => Path.Combine(d, "premises.jsonl")).Where(File.Exists)

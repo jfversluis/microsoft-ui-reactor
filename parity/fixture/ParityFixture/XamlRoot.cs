@@ -22,8 +22,10 @@ public static class XamlRoot
             {
                 var label = new Label { Padding = new Thickness(12, 10) };
                 label.SetBinding(Label.TextProperty, nameof(FixtureData.Item.Title));
-                // Item ids (spec 909 PI4) come with V-3: MAUI's AutomationId may be set only once, so a bound id on a
-                // recycled cell is exactly what V-3 must characterize before the fixture relies on it.
+                // A bound key (spec 909 PI4.1), the patch shape the originals get. The binding writes the bindable property
+                // directly, not through AutomationId's set-once CLR setter, so a recycled cell is rebound; V-3 checks that
+                // the platform's id follows it.
+                label.SetBinding(Element.AutomationIdProperty, new Binding(nameof(FixtureData.Item.Key), stringFormat: "fx_{0}"));
                 return label;
             }),
         };
