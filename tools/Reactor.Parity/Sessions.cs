@@ -25,6 +25,9 @@ public static class Sessions
 
     public static AppiumDriver Create(PlatformKind platform, Target t, IReadOnlyDictionary<string, string> env)
     {
+        // A missing value after --app parses as "true"; never hand a driver a path that isn't there.
+        if (t.App is { } app && !File.Exists(app) && !Directory.Exists(app))
+            throw new FileNotFoundException($"--app '{app}' does not exist");
         var o = new AppiumOptions();
         o.AddAdditionalAppiumOption("newCommandTimeout", 900);
         switch (platform)
