@@ -214,16 +214,22 @@ public static partial class CarouselPlatform
         var lifted = false;
         try
         {
-            injector.InjectTouchInput([Info(from, global::Windows.UI.Input.Preview.Injection.InjectedInputPointerOptions.PointerDown | Contact | global::Windows.UI.Input.Preview.Injection.InjectedInputPointerOptions.New)]);
-            mark("finger down");
             var steps = Math.Max(4, drag.MoveMs / 16);
-            for (var i = 1; i <= steps; i++)
-            {
-                await Task.Delay(Math.Max(1, drag.MoveMs / steps));
-                var t = (double)i / steps;
-                injector.InjectTouchInput([Info(new Point(from.X + (to.X - from.X) * t, y), global::Windows.UI.Input.Preview.Injection.InjectedInputPointerOptions.Update | Contact)]);
-            }
-            mark($"moved: manipulating {motion.Manipulating}");
+            var stepMs = Math.Max(1, drag.MoveMs / steps);
+            // The move's frames, computed on this thread (the element's place now), are injected from a thread of their own,
+            // each stepMs after the one before, as WinTouch.Drag's are (PR #37): a UI-thread stall no longer stretches the
+            // move into a slower or lifted one, and a gap the injector itself suffered fails as the driver's premise, not as
+            // the carousel's behaviour (the flake ledger: CarouselView_Fling's "the resting item, once: got 0").
+            var moves = Enumerable.Range(1, steps)
+                .Select(i => Info(new Point(from.X + (to.X - from.X) * i / steps, y), global::Windows.UI.Input.Preview.Injection.InjectedInputPointerOptions.Update | Contact))
+                .ToArray();
+            injector.InjectTouchInput([Info(from, global::Windows.UI.Input.Preview.Injection.InjectedInputPointerOptions.PointerDown | Contact | global::Windows.UI.Input.Preview.Injection.InjectedInputPointerOptions.New)]);
+            var downAt = global::System.Diagnostics.Stopwatch.GetTimestamp();
+            mark("finger down");
+            var moveGapMs = await Task.Run(() => InjectMoves(injector, moves, stepMs, downAt));
+            mark($"moved: manipulating {motion.Manipulating}, frames at most {moveGapMs:0} ms apart");
+            if (moveGapMs >= WinTouch.MaxGapMs)
+                throw new CheckFailedException($"the touch driver's premise: its move frames were {moveGapMs:0} ms apart (at most {WinTouch.MaxGapMs:0})");
             var clock = System.Diagnostics.Stopwatch.StartNew();
             // Bounded (PR #35's review, L1): the hold ends after its deadline whatever its condition, and stops if the window
             // leaves the front (the contact would land on whatever is there).
@@ -277,6 +283,40 @@ public static partial class CarouselPlatform
                 }
             }
             injector.UninitializeTouchInjection();
+        }
+    }
+
+    /// <summary>The move's frames, each <paramref name="stepMs"/> after the one before, the first after the press; the largest gap.</summary>
+    private static double InjectMoves(global::Windows.UI.Input.Preview.Injection.InputInjector injector,
+        global::Windows.UI.Input.Preview.Injection.InjectedInputTouchInfo[] moves, int stepMs, long downAt)
+    {
+        // As in WinTouch: a blocking collection would suspend this thread too; any collection the region needs runs first.
+        var noCollection = false;
+        try
+        {
+            noCollection = GC.TryStartNoGCRegion(64L * 1024 * 1024);
+        }
+        catch (Exception e) when (e is InvalidOperationException or ArgumentOutOfRangeException)
+        {
+        }
+        try
+        {
+            var last = global::System.Diagnostics.Stopwatch.GetElapsedTime(downAt).TotalMilliseconds;
+            var maxGap = last;
+            var previous = 0.0;
+            foreach (var move in moves)
+            {
+                while (global::System.Diagnostics.Stopwatch.GetElapsedTime(downAt).TotalMilliseconds - previous < stepMs) Thread.Sleep(1);
+                var now = global::System.Diagnostics.Stopwatch.GetElapsedTime(downAt).TotalMilliseconds;
+                maxGap = Math.Max(maxGap, now - previous);
+                previous = now;
+                injector.InjectTouchInput([move]);
+            }
+            return maxGap;
+        }
+        finally
+        {
+            if (noCollection && System.Runtime.GCSettings.LatencyMode == System.Runtime.GCLatencyMode.NoGCRegion) GC.EndNoGCRegion();
         }
     }
 
