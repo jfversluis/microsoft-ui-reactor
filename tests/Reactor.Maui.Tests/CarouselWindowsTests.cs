@@ -737,7 +737,7 @@ public class CarouselWindowsLogicTests
         // at most MaxRefunds times; without refunds the placement waits after maxJumps (positive control).
         var placement = new CarouselPlacement(maxJumps: 3);
         var jumps = 0;
-        while (placement.Step(1, 0, false, 3, 5, false, 300) == PlacementStep.Jump)
+        while (jumps < 100 && placement.Step(1, 0, false, 3, 5, false, 300) == PlacementStep.Jump)
         {
             jumps++;
             placement.Refund();
