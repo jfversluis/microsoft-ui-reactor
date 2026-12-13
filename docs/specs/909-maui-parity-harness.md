@@ -58,9 +58,9 @@ before anything depends on them; the gate (§9) lists them.
 ## 2. Characterization
 
 All CI numbers are from the probe's workflow runs on `jfversluis/microsoft-ui-reactor` (`scratch/parity-probe`):
-⟨CI-1⟩ `49129317692`, ⟨CI-2⟩ `49131934467`, ⟨CI-3⟩ `49134112750`, ⟨CI-5⟩ `49140596397`, ⟨CI-6⟩ `49142662683`
-(⟨CI-4⟩ `49138184561`, ⟨CI-7⟩ `49144786148`, ⟨CI-8⟩ `49145717395` and ⟨CI-9⟩ `49146806630` were cancelled or lost to
-infrastructure, S12). Local rows are from this Mac under
+⟨CI-1⟩ `49129317692`, ⟨CI-2⟩ `49131934467`, ⟨CI-3⟩ `49134112750`, ⟨CI-5⟩ `49140596397`, ⟨CI-6⟩ `49142662683`,
+⟨CI-10⟩ `49157787854` (⟨CI-4⟩ `49138184561` was cancelled as stale; ⟨CI-7⟩ `49144786148`, ⟨CI-8⟩ `49145717395`,
+⟨CI-9⟩ `49146806630` and `49150349274`, `49153889301` were lost to a workload-feed outage, §2.6). Local rows are from this Mac under
 `BENCH_EXCLUSIVE`. The evidence and the raw screenshots are in `~/.cache/devruns/5/` and the run artifacts; the journal
 is `~/.cache/devruns/5-progress.md`.
 
@@ -69,7 +69,7 @@ is `~/.cache/devruns/5-progress.md`.
 | Row | Host | What it provides |
 |---|---|---|
 | H1 | This Mac | macOS 26.7.3 arm64, 12 cores, 32 GB; Xcode 27.2 (27.1 also installed); iOS runtimes 27.0/27.1/27.2; iPhone 18 Pro `FBB64EA5` (iOS 27.0, WDA 8113) and iPad `222A93E8` (iOS 27.2, WDA 8112) booted; `emulator-5560` (API 37, 1080x2400 @420 dpi, `sdk_gphone16k_arm64`); JDK 21; Node 24.15.0; a global Appium **3.2.0** (xcuitest 10.19.1, uiautomator2 8.2.2, mac2 4.1.0) on :4723 used by the device-test host's `host-gestures.py` |
-| H2 | `xcode-27` (image `xcode-27-arm64` 20261123.0387.2, macOS 27.0.1, arm64) | .NET 11.0.100; Node 24.22.3; Java 21 default; Xcode 27.0/27.1 (default)/27.2; iPhone 17/17e/18 Pro/18 Pro Max/Air/Duo and iPads on iOS 27.0 and 27.2; Android SDK and emulator 37.3.10 (but an arm64 macOS runner has no nested virtualization, so no Android emulator, H4). **No Appium.** Accessibility is pre-granted to `com.apple.dt.Xcode-Helper` (runner-images `configure-tccdb-macos.sh`), which Mac2 requires |
+| H2 | `xcode-27` (image `xcode-27-arm64` 20261123.0387.2, macOS 27.0.1, arm64) | .NET 11.0.100 preinstalled (`setup-dotnet` 11.0.x now resolves 11.0.101); Node 24.22.3; Java 21 default; Xcode 27.0/27.1 (default)/27.2; iPhone 17/17e/18 Pro/18 Pro Max/Air/Duo and iPads on iOS 27.0 and 27.2; Android SDK and emulator 37.3.10 (but an arm64 macOS runner has no nested virtualization, so no Android emulator, H4). **No Appium.** Accessibility is pre-granted to `com.apple.dt.Xcode-Helper` (runner-images `configure-tccdb-macos.sh`), which Mac2 requires |
 | H3 | `windows-latest` (image `windows-2025-vs2026` 20261207.335.1, Server 2025) | **1024x768 at 96 DPI** ⟨CI-2⟩; Node 22.23.5; **WinAppDriver 1.2.2009 preinstalled** (unused: P-1); Java 8–25; VS 2026 with the MAUI components; an interactive desktop (the repo's WinUI E2E and MAUI Windows suites already rely on it). **No Appium.** The runner's own console window sits on the desktop behind the app (S7) |
 | H4 | `ubuntu-latest` (Ubuntu 24.04) | Node 22; Android command-line tools 12.0, platform-tools 37.0.3; `/dev/kvm` usable after a udev rule, the documented route for hosted Android emulators (`reactivecircus/android-emulator-runner`) — see S10 for what the probe measured |
 
@@ -81,7 +81,7 @@ is `~/.cache/devruns/5-progress.md`.
 | K2 | **`appium-windows-driver` is deprecated** and peers Appium 3 only; it needs WinAppDriver, which Microsoft no longer maintains and which speaks no W3C. Its official replacement is **WinCore** (`appium-wincore-driver`, UI Automation in process, no WinAppDriver). `appium-novawindows-driver` 1.5.0 is Appium 3 only. |
 | K3 | **`Appium.WebDriver` 9.1.0** (2026-12-01, `netstandard2.0`, Selenium.WebDriver ≥ 4.50.0) restores and compiles for **net10.0 and net11.0** and runs on .NET 11.0.1 on all three hosted OSes ⟨CI-2⟩. `WindowsDriver` is `[Obsolete]`; `WincoreDriver` ships in the same package. maui-samples' own `BasicAppiumNunitSample` still pins 5.0.0-rc.5. |
 | K4 | A hermetic install (`npm install appium@4.0.2` into a tool directory, `APPIUM_HOME` beside it, `appium driver install <driver>@<version>`) takes ~1 minute and leaves the machine's global Appium untouched (H1's 3.2.0 keeps serving the device-test host). |
-| K5 | **Session start costs.** WinCore: 2.1–2.9 s ⟨CI-2, CI-3⟩. Mac2 on a fresh runner builds WebDriverAgentMac with `xcodebuild` first and exceeded its default 120 s `serverStartupTimeout` ⟨CI-1⟩, so the harness prebuilds it (`xcodebuild build-for-testing … COMPILER_INDEX_STORE_ENABLE=NO`) and raises the timeout; then the first Mac2 session took 43.7 s and the next 5.3 s ⟨CI-3⟩. XCUITest builds WebDriverAgent at the first session: on a fresh runner the first session took **~9.2 minutes** (app installed after 4.6 min, `TEST BUILD SUCCEEDED` after 8.5 min), longer than the .NET client's 6-minute command timeout, so that session was lost; with WDA built, a session takes **54 s** ⟨CI-3⟩. The harness prebuilds WDA (`appium driver run xcuitest build-wda`) before any session and gives the client a 15-minute timeout for session creation only. An Appium server needs up to ~30 s to listen on a cold runner (`npx` resolution); the harness polls `/status`, never a fixed sleep ⟨CI-1: a client started after an 8 s sleep found no server⟩. |
+| K5 | **Session start costs.** WinCore: 2.1–2.9 s ⟨CI-2, CI-3⟩. Mac2 on a fresh runner builds WebDriverAgentMac with `xcodebuild` first and exceeded its default 120 s `serverStartupTimeout` ⟨CI-1⟩, so the harness prebuilds it (`xcodebuild build-for-testing … COMPILER_INDEX_STORE_ENABLE=NO`) and raises the timeout; then the first Mac2 session took 43.7 s and the next 5.3 s ⟨CI-3⟩. XCUITest builds WebDriverAgent at the first session: on a fresh runner the first session took **~9.2 minutes** (app installed after 4.6 min, `TEST BUILD SUCCEEDED` after 8.5 min), longer than the .NET client's 6-minute command timeout, so that session was lost; with WDA built, a session takes 27–54 s ⟨CI-3, CI-5⟩. A prebuild with `appium driver run xcuitest build-wda --sdk=27.2` failed (exit 13 after 105 s) and the first session then took 376 s ⟨CI-5⟩, so the prebuild is a 5-1 item (or a cached or downloaded runner, §2.6's risks); the client gets a 15-minute timeout for session creation only. An Appium server needs up to ~30 s to listen on a cold runner (`npx` resolution); the harness polls `/status`, never a fixed sleep ⟨CI-1: a client started after an 8 s sleep found no server⟩. |
 | K6 | **This Mac's simulators already run WebDriverAgent** (`com.facebook.WebDriverAgentRunner.xctrunner`, WDA 11.1.4) for the device-test host. An XCUITest session that builds its own WDA reinstalls that bundle and kills the host's runner, so local runs **attach** with `appium:webDriverAgentUrl` (8113 or 8112) under the lock and install nothing. |
 
 ### 2.3 Finding and reading elements (D)
@@ -100,7 +100,7 @@ XAML page has `AutomationId="x_page"`, and a button pushes a second page (`x_pag
 | D5 | Android (UiAutomator2) | **the AutomationId is the view's resource id**, `<package>:id/<AutomationId>`: `id` (~25 ms), UiSelector `resourceIdMatches` and `//*[ends-with(@resource-id,'…')]` find all 24; **`accessibility id` finds none** and `content-desc` is null (so MAUI doesn't hand the id to TalkBack); `name` is unsupported ⟨CI-5⟩ | `text`; switch and check box: `checked` `true`/`false`; `enabled`; **a slider's `text` is UiAutomator2's raw progress (`6.4424512E8` for 0.3), not a value**. XAML, direct and Controls identical; the same behaviour as iOS; `x_page2` found after the push; the Back key works |
 | D6 | Mac Catalyst (Mac2) | `accessibility id`, `//*[@identifier='…']` and predicate `identifier == '…'` find all 24; **`id` and `name` are unsupported (an error)**; **every lookup takes 0.5–1.4 s** (the probe's 120 lookups made its run 16 min) ⟨CI-3⟩ | label: `label` = the text, `value` empty (elementType 48); button: `label` (9); entry: `value` (49); switch: `value` `1`/`0` (40); **check box: a button (9) with `value` `1`/`0`**; slider: `value` `0.3`; `enabled`. XAML, direct and Controls identical; the same behaviour as iOS; `x_page` found; **W3C *back* isn't implemented** ("Unhandled endpoint"), so *back* taps the navigation bar's button |
 | D7 | All | `Toggle.ToggleState` and `RangeValue.Value` aren't WinCore attribute names; a slider's value needs `LegacyValue` or `windows: getValue` *(to measure in 5-1)*. `hideKeyboard` fails on iOS ("Did not know how to dismiss the keyboard": the keyboard stays up after typing), isn't a Mac2 method, and isn't implemented on Windows; the harness dismisses the keyboard by the app's own means (a tap on a neutral element the flow names) or keeps it in the screenshot on both apps | — |
-| D8 | Mac Catalyst | **A first real difference.** After *Clear* + *SendKeys* `xyz` in each column, left to right, the immediate reads were `xyz` in all three, but the later screenshot shows the XAML entry `xyz` and Reactor's direct and Controls entries **`Xyz`** ⟨CI-3, `mac/nav-second.png`⟩: an end-of-editing capitalization that Reactor's `Entry` gets and MAUI's doesn't, or an artifact of the typing order. To reproduce in a device fixture (both orders) before phase 6; the harness's text oracle would report it | — |
+| D8 | Mac Catalyst | **A candidate real difference (2 of 2 runs).** After *Clear* + *SendKeys* `xyz` in each column, left to right, the immediate reads were `xyz` in all three, but the later screenshot shows the XAML entry `xyz` and Reactor's direct and Controls entries **`Xyz`** ⟨CI-3, CI-5, `mac/nav-second*.png`⟩: an end-of-editing capitalization that Reactor's `Entry` gets and MAUI's doesn't, or an artifact of the typing order. To reproduce in a device fixture (both orders) before phase 6; the harness's text oracle would report it | — |
 
 ### 2.4 Screenshots and their determinism (S)
 
@@ -120,17 +120,17 @@ one against the first, pixel by pixel (any channel differing, tolerance 0; `pari
 | S6b | Mac Catalyst | the full screen (W3C) | 0–1,369 px: the menu-bar clock (52–122 px) and, once, the window's activation tint (1,369 px, Δ ≤ 9) | 36–122 px | 52–67 px (the clock) |
 | S7 | Windows | **Bleed-through.** The window's rectangle includes the invisible 7–8 px resize frame, through which the runner's console window shows; its text changes between captures. A capture of the app's content element (S2) or a maximized window (`Window.Maximize()` works, 1040x736) excludes it | | | |
 | S8 | Windows | **Input mode.** After `windows: closeApp` + `windows: launchApp`, WinUI starts in keyboard-focus-visual mode (the first relaunch doesn't, later ones do), so the first focusable control wears a focus rectangle. A flow's checkpoint therefore depends on the last input device, and the harness fixes it (PX3) | | | |
-| S9 | Calculator (MauiVersion 11.0.0), the original against itself | iOS (overridden) and Mac Catalyst (window) | **0 px** | — | **0 px** ⟨CI-3, CI-5⟩; Windows ⟨S9w⟩; Android ⟨S5⟩ |
+| S9 | Calculator (MauiVersion 11.0.0), the original against itself | iOS (overridden) and Mac Catalyst (window) | **0 px** | — | **0 px** ⟨CI-3, CI-5⟩; Android (demo mode) idle **0**, relaunch **0** ⟨CI-5⟩; Windows, attached by handle: idle **0 px** (relaunches not measured: the harness relaunches by launching anew and re-attaching) ⟨CI-10⟩ |
+| S10 | Android on `ubuntu-latest` | **Works**, with two runner-level hazards. KVM boots the emulator (API 35 `google_apis` x86_64, `pixel_7`, 4 cores, 4 GB) in 25–36 s; UiAutomator2 sessions take 6–13 s; lookups ~25 ms. Hazard 1: the launcher's first-boot ANR dialog (S12) — gone after `settings put global hide_error_dialogs 1` and one dismissal in a settle loop ⟨CI-5⟩. Hazard 2: after the script, the action's `emu kill` hung the job for 40 minutes until its timeout ⟨CI-5⟩, so the harness kills the emulator itself and bounds the step | | | |
 | S11 | Mac Catalyst, hosted | **A system dialog over the app**: "Allow “hosted-compute-” to find devices on local networks?" (the runner's own agent) appeared mid-run in 2 of 2 runs, inside the window capture, and the tap on `x_nav` under it didn't navigate ⟨CI-3, CI-5⟩ | | | |
 | S12 | Android, hosted | **A system ANR dialog over the app**: "Pixel Launcher isn't responding" covered the app for a whole 20-minute run (UiAutomator2 saw only the dialog's window; the app rendered behind it) ⟨CI-2⟩ | | | |
-| S10 | Android on `ubuntu-latest` | **Works**, with two runner-level hazards. KVM boots the emulator (API 35 `google_apis` x86_64, `pixel_7`, 4 cores, 4 GB) in 25–36 s; UiAutomator2 sessions take 6–13 s; lookups ~25 ms. Hazard 1: the launcher's first-boot ANR dialog (S12) — gone after `settings put global hide_error_dialogs 1` and one dismissal in a settle loop ⟨CI-5⟩. Hazard 2: after the script, the action's `emu kill` hung the job for 40 minutes until its timeout ⟨CI-5⟩, so the harness kills the emulator itself and bounds the step | | | |
 
 ### 2.5 The candidate apps (A)
 
 | Row | Finding |
 |---|---|
 | A1 | `dotnet/maui-samples` at `a04fa61c` (2026-12-11) has `11.0/Apps/{Calculator, WeatherTwentyOne, WordPuzzle, DeveloperBalance, PointOfSale}`, all `net11.0`, unpackaged on Windows (`WindowsPackageType=None`), and **none has a single AutomationId** (the patch is real work for every app). `11.0/Directory.Build.props` pins `MauiVersion` **11.0.20**; this fork resolves **11.0.0** from the installed workload, locally and in CI (workload 11.0.101.1 installs `Microsoft.Maui.Sdk` 11.0.0). |
-| A2 | **Windows** ⟨CI-2⟩: all five build (Debug x64) with both `MauiVersion=11.0.20` and `-p:MauiVersion=11.0.0`. Calculator as built is framework-dependent on the Windows App SDK, which the runner doesn't have; with `-p:WindowsAppSDKSelfContained=true` (a build property) it **runs** (a desktop capture shows it, ⟨CI-6⟩), but **its window has an empty title** (MAUI's `Window.Title` unset), and WinCore's PID-based window search doesn't find an untitled window ("Failed to locate window of the app", with a 60 s launch wait). So the harness launches a Windows app itself and attaches by handle (`appTopLevelWindow`) ⟨S9w⟩. |
+| A2 | **Windows** ⟨CI-2⟩: all five build (Debug x64) with both `MauiVersion=11.0.20` and `-p:MauiVersion=11.0.0`. Calculator as built is framework-dependent on the Windows App SDK, which the runner doesn't have; with `-p:WindowsAppSDKSelfContained=true` (a build property) it **runs** (a desktop capture shows it, ⟨CI-6⟩), but **its window has an empty title** (MAUI's `Window.Title` unset), and WinCore's PID-based window search doesn't find an untitled window ("Failed to locate window of the app", with a 60 s launch wait). So the harness launches a Windows app itself and attaches by handle (`appTopLevelWindow` = the process's main window handle): the session then starts in **350 ms** and Calculator's captures are stable (S9) ⟨CI-10⟩. |
 | A3 | **This Mac**: Calculator builds for Mac Catalyst, iOS simulator and Android with 11.0.20 (0 warnings), and WeatherTwentyOne too (2–4 warnings), each with both 11.0.20 and `-p:MauiVersion=11.0.0`; on `xcode-27` Calculator with 11.0.0 builds in 39 s (iOS), 94 s (Mac Catalyst), 83 s (Android) ⟨CI-5⟩. An Android Debug APK installed by Appium needs `-p:EmbedAssembliesIntoApk=true` (Debug's fast deployment keeps the assemblies outside the APK). A global `RuntimeIdentifiers` list breaks the build (it reaches the `net10.0` libraries), so the APK keeps the default RIDs. |
 | A4 | **Calculator** is one page: a `Grid` of 20 `Button`s and two `Label`s, no navigation, no time, no randomness, no network. The ideal first oracle for text, state and pixels; it can't exercise navigation. |
 | A5 | **WeatherTwentyOne** is a `Shell` with a phone `TabBar` (Home, Favorites, Map, Settings) and a desktop flyout; Settings has `RadioButton`s and a theme switch. It is **not deterministic**: hourly forecasts from `DateTime.Now`, a 300 ms timer animating the live wind on every platform but Android, `Task.Delay` in its widgets panel, and a `WebView` on `https://embed.windy.com` (network). It is the right second control for navigation and dynamic masks, and the wrong first one. |
@@ -170,7 +170,7 @@ one against the first, pixel by pixel (any channel differing, tolerance 0; `pari
 | WDA and WDA-Mac builds per run (minutes, and a failed `build-wda` prebuild in CI-5) | K5 | Cache the built runners keyed by driver and Xcode version (`actions/cache` of the DerivedData products), or `download-wda-sim` prebuilt runners |
 | The emulator action's shutdown hang and the launcher ANR | S10, S12 | Handled (S10); if they recur, this Mac's `emulator-5560` (Q-5) |
 | Windows: WinCore can't find an untitled window; focus visuals after relaunch | A2, S8 | Attach by handle (A2); a fresh session per flow (PF6) |
-| Feed outages during `dotnet workload install` | CI-7 to CI-9 (~40 min, both OSes) | Bounded retries (PK1), then the job fails as infrastructure; caching the workload packs is a phase-9 item |
+| Feed outages during `dotnet workload install` | CI-7 to CI-9: Azure-storage 500s for about two hours (18:10–20:10 UTC), every job on both OSes, and the fork's other MAUI runs too | Bounded retries (PK1), then the job fails as infrastructure; caching the workload packs is a phase-9 item |
 | A slider's value isn't readable on Android, nor yet on Windows | D5, D7 | Compared by pixels there; a `value` mismatch on the other platforms still fails |
 
 ## 3. Rules
@@ -220,8 +220,8 @@ one against the first, pixel by pixel (any channel differing, tolerance 0; `pari
   where it matches the id, otherwise the driver's id strategy), never by text, XPath position or coordinates.
   Gestures that need geometry (a swipe, a drag) take an element's rectangle by id.
 - **PF3. Steps:** `Launch`, `Tap(id)`, `LongPress(id)`, `Type(id, text)` (replaces the text), `Clear(id)`,
-  `Swipe(id, direction)`, `ScrollTo(containerId, id)`, `Back()` (the platform's own back: Android's key, the
-  navigation bar's button on iOS and Mac Catalyst, `NavigationViewBackButton` on Windows), `SetTheme(light|dark)`,
+  `Swipe(id, direction)`, `ScrollTo(containerId, id)`, `Back()` (the platform's own back: Android's key, W3C *back* on
+  iOS, the navigation bar's button on Mac Catalyst, `NavigationViewBackButton` on Windows; D3–D6), `SetTheme(light|dark)`,
   `Rotate(portrait|landscape)` (iOS, Android), `Resize(w, h)` (Mac Catalyst, Windows), `WaitFor(id)`,
   `Expect(id, …)`, `Checkpoint(name, masks…)`. Platform-specific steps are no-ops with a report note where a
   platform has no such thing (rotation on desktop), never silent.
@@ -248,13 +248,13 @@ one against the first, pixel by pixel (any channel differing, tolerance 0; `pari
   Unicode NFC and nothing else (no trimming, no case folding). A missing or extra id is a text failure.
 - **PO3. State oracle**: the same `enabled`, `checked`, `selected` and `visible` for each id.
 - **PO4. Navigation oracle**: the signature `{ page id(s) on screen, the title text, back affordance present,
-  selected tab, modal depth }`; the page ids come from the patch's page AutomationIds, which surface on iOS, Mac Catalyst and Windows (D3, D4, D6; Android, D5).
+  selected tab, modal depth }`; the page ids come from the patch's page AutomationIds, which surface on all four platforms (D3–D6).
   Compared exactly after each step that can navigate, not only at checkpoints.
 - **PO5. A difference is allowed only by `parity/apps/<app>/differences.md`**: an entry names the oracle, the id(s),
   the platform(s), the original's and the port's value, the reason, and the approval (the owner's, recorded with a
   date). The report shows matched entries; an entry that matches nothing is a failure (stale).
-- **PO6. Platform normalization is the harness's**, not the flow's: e.g. a switch reads `1`/`0` on one driver and
-  `true`/`false` on another, a slider `30%` or `0.3`. The normalizer is one tested table (§8) and is the same for
+- **PO6. Platform normalization is the harness's**, not the flow's: e.g. a switch reads `1`/`0` on iOS and Mac
+  Catalyst, `true`/`false` on Android and *Is Element Selected* on Windows; a slider `30%` or `0.3`. The normalizer is one tested table (§8) and is the same for
   both apps.
 - **PO7. Both renderers' registries.** A port renders with whichever registry it chooses; D2 shows that, on Windows,
   XAML, Reactor direct and Reactor Controls expose identical records, so the oracle doesn't need to know;
@@ -278,9 +278,10 @@ one against the first, pixel by pixel (any channel differing, tolerance 0; `pari
   System UI demo mode (clock 1200, battery 100, wifi 4, notifications hidden; exited after). A residual status-bar
   difference is masked structurally (PX4). With them, iOS and Android relaunches are pixel-identical (S4, S5b);
   without, the clock alone differs (S3, S5).
-- **PX3. A deterministic input mode.** Before every checkpoint on Windows the harness moves the pointer to a fixed
-  point of the window's title bar (no click), so WinUI leaves keyboard-focus-visual mode (S8) *(the mechanism to
-  measure in 5-1; if it doesn't, a fresh session per flow and pointer-only input, PF6)*. On every platform the
+- **PX3. A deterministic input mode.** S8's focus rectangle followed `windows: launchApp`; the harness never uses it
+  (each flow launches the app anew and attaches, PX1, PF6), and before every checkpoint on Windows it moves the
+  pointer to a fixed point of the window's title bar (no click) *(that this is enough is measured in 5-1, with the
+  focus rectangle's 1,668 px as the oracle's positive control)*. On every platform the
   keyboard is dismissed before a checkpoint unless the flow declares it part of the screen.
 - **PX4. Structural masks**, the same for both apps, declared by the harness per platform: the caret (the focused
   text input's rectangle, from its id, when one is focused: S1's 19 px), the home indicator, and any status-bar
@@ -408,12 +409,12 @@ also by `src/Reactor.Maui/**`), and by dispatch (`app`, `platforms`, `mode: run|
 | `headless` | `ubuntu-latest` | `tests/Reactor.Parity.Tests`; `patch-check` for every app |
 | `build-apple` | `xcode-27` | submodules; the maui workload; Xcode 27.2 selected as `maui.yml` does; both apps (and the mutants in `controls` mode) for the iOS simulator, Mac Catalyst and Android (APK); artifacts |
 | `ios` | `xcode-27` | the hermetic Appium (PH2), WDA (K5), an iPhone 18 Pro on iOS 27.2 booted, the status bar overridden (PX2); `run`; the report fragment |
-| `maccatalyst` | `xcode-27` | WDA-Mac prebuilt, `automationmodetool enable-automationmode-without-authentication`, the window pinned (PX1); `run` |
+| `maccatalyst` | `xcode-27` | WDA-Mac prebuilt, `automationmodetool enable-automationmode-without-authentication`, the runner agent's network dialog cleared before the session (S11), the window's default size recorded (PX1); `run` |
 | `android` | `ubuntu-latest` | KVM, `reactivecircus/android-emulator-runner` (API 35 `google_apis` x86_64, `pixel_7`, 4 cores, 4 GB, animations off), `hide_error_dialogs`, a settle loop that clears the launcher's ANR, demo mode; `run`; the emulator killed by the harness and the step bounded (S10) |
-| `windows` | `windows-latest` | the maui workload; both apps self-contained, unpackaged, x64; the runner's console minimized; WinCore; `run` |
+| `windows` | `windows-latest` | the maui workload; both apps self-contained, unpackaged, x64; the runner's console minimized; each flow launches the app and attaches WinCore by handle (A2); `run` |
 | `report` | `ubuntu-latest` | merges the fragments, renders the HTML, writes the job summary, applies the gate verdict (§9) |
 
-**Fallback for Android**: `parity/run.sh android` on this Mac's `emulator-5560` under the lock, the same harness and
+**Fallback for Android** (and for Mac Catalyst if S11 can't be handled on the runner): `parity/run.sh android` on this Mac's `emulator-5560` under the lock, the same harness and
 thresholds calibrated on that emulator, the report attached to the PR by hand and named as local evidence.
 **Cost** (the probe, Debug): the Apple job 61 min for three iOS and two Mac Catalyst sessions (Mac2's slow lookups dominate: 19 min for the probe's 120 lookups and four phases), Windows 17 min including five sample builds ⟨CI-5⟩; a parity run's cost scales with lookups, so the harness reads the page source once per checkpoint (one call) instead of one lookup per id (PO1). **Caching**: the npm cache for Appium and the drivers; NuGet as the
 repo's workflows do; no cached app builds (the build is part of what's compared).
@@ -465,8 +466,9 @@ Phase 5 passes when, **in CI** (P-8; Android by the fallback if S10 says so):
 4. NC-text, NC-state, NC-nav, NC-pixels, NC-missing-id and NC-mask each fail as §5.3 requires, on all four
    platforms, with the oracle ablation.
 5. The report for (3) and (4) is attached to the PR, readable (§11).
-6. The *(to measure in 5-1)* premises are confirmed or the design revised: D7's slider value, PX1's Mac window
-   pinning, PX3's input-mode reset, §8's theme rows.
+6. The *(to measure in 5-1)* premises are confirmed or the design revised: D7's slider value on Windows, S11's
+   dialog handling on Mac Catalyst, K5's WDA prebuild (or cache), PX3's input-mode reset, §8's theme rows; and K6
+   (attaching to the simulators' running WDA locally) if the local fallback is used.
 7. pr-review (both families) and verification rounds as for every phase.
 
 ## 10. How phases 6–8 plug in
