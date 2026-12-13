@@ -69,3 +69,22 @@ public class CalibrationTests
         Assert.False(Calibration.RungClears(new DiffResult(false, 1, 10000, 15, 0, 9), t));
     }
 }
+
+public class NoiseTableTests
+{
+    [Fact] // §4.1/4.3: identical captures calibrate to tol 0 and the floors; a 1-px, Δ8 flicker needs tol 8; a 10-capture
+           // checkpoint gives 45 pairs. Mutant: pairs only adjacent (9), or one tolerance for all.
+    public void AllPairsAtEveryTolerance()
+    {
+        var steady = Enumerable.Range(0, 10).Select(_ => RgbaImage.Solid(16, 16, 50, 50, 50)).ToList();
+        var flicker = Enumerable.Range(0, 10).Select(i => { var m = RgbaImage.Solid(16, 16, 50, 50, 50); if (i % 2 == 1) m.Set(3, 3, 58, 50, 50); return m; }).ToList();
+        var t = NoiseTable.Build(new Dictionary<string, IReadOnlyList<RgbaImage>> { ["a"] = steady, ["b"] = flicker });
+        Assert.Equal(45, t[0]["a"].Count);
+        Assert.Equal(25, t[0]["b"].Count(p => p.Pct > 0)); // 5 odd × 5 even pairs differ
+        Assert.All(t[8]["b"], p => Assert.Equal(0, p.Pct));
+        var r = Calibration.Derive(t);
+        Assert.Null(r.Failure);
+        Assert.Equal(8, r.Thresholds!.Tol);
+        Assert.Equal(Calibration.FloorPct, r.Thresholds.MaxPct);
+    }
+}

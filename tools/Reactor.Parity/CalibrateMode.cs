@@ -1,0 +1,61 @@
+using System.Reflection;
+using System.Text.Json;
+
+namespace Microsoft.UI.Reactor.Parity;
+
+/// <summary>`calibrate` (spec 909 §4): every flow of the original, N fresh sessions, then every pair of each checkpoint's
+/// captures at every tolerance; thresholds derived by §4.2–§4.4 and written with the noise table. `--captures <dir>`
+/// recomputes from an earlier run's captures without a device.</summary>
+public static class CalibrateMode
+{
+    public static int Run(Args a)
+    {
+        var platform = Sessions.ParsePlatform(a.Get("platform"));
+        var outRoot = Directory.CreateDirectory(a.Get("out")).FullName;
+        var capturesRoot = a.Optional("captures") ?? Path.Combine(outRoot, "captures");
+        if (a.Optional("captures") is null)
+        {
+            var n = int.Parse(a.Get("n", "10"));
+            var bundle = a.Get("bundle", "com.microsoft.reactor.parityfixture");
+            var target = new Sessions.Target(new Uri(a.Get("server", "http://127.0.0.1:4723")), a.Get("original"), bundle, a.Optional("udid"), a.Optional("wdaurl"),
+                a.Optional("wdaport") is { } p ? int.Parse(p) : null, int.Parse(a.Get("systemport", "8221")));
+            var env = a.Optional("original-variant") is { } ov ? new Dictionary<string, string> { ["PARITY_VARIANT"] = ov } : [];
+            var manifest = RunMode.LoadManifest(a.Get("manifest"));
+            var matrix = a.Optional("observability") is { } o ? ObservabilityMatrix.Load(File.ReadAllText(o)) : ObservabilityMatrix.Empty;
+            var idiom = Enum.Parse<Idiom>(a.Get("idiom", platform is PlatformKind.Windows or PlatformKind.MacCatalyst ? "Desktop" : "Phone"), ignoreCase: true);
+            var flows = FlowDiscovery.Discover(Assembly.LoadFrom(Path.GetFullPath(a.Get("flows"))));
+            for (int i = 1; i <= n; i++)
+                foreach (var (name, build) in flows)
+                {
+                    var d = Sessions.Create(platform, target, env);
+                    try
+                    {
+                        d.Manage().Timeouts().ImplicitWait = TimeSpan.Zero;
+                        var r = new FlowRunner(d, platform, manifest, matrix, bundle, Path.Combine(capturesRoot, name, $"{i:00}")).Run(name, build(new FlowBuilder(idiom)));
+                        if (r.Error is not null) Console.Error.WriteLine($"{name} #{i}: {r.Error}");
+                    }
+                    finally { try { d.Quit(); } catch { } }
+                }
+        }
+
+        // captures/<flow>/<NN>/<checkpoint>.png → checkpoint "<flow>/<checkpoint>"
+        var byCheckpoint = Directory.EnumerateFiles(capturesRoot, "*.png", SearchOption.AllDirectories)
+            .Where(f => !f.EndsWith(".diff.png", StringComparison.Ordinal))
+            .GroupBy(f => $"{Path.GetFileName(Path.GetDirectoryName(Path.GetDirectoryName(f)))}/{Path.GetFileNameWithoutExtension(f)}")
+            .ToDictionary(g => g.Key, g => (IReadOnlyList<RgbaImage>)g.Order(StringComparer.Ordinal).Select(RgbaImage.Load).ToList());
+        var table = NoiseTable.Build(byCheckpoint);
+        var result = Calibration.Derive(table);
+        var noise = table[0].ToDictionary(kv => kv.Key, kv => Calibration.MaxOf(kv.Key, kv.Value));
+        File.WriteAllText(Path.Combine(outRoot, "calibration.json"), JsonSerializer.Serialize(new
+        {
+            platform = platform.ToString(),
+            captures = byCheckpoint.ToDictionary(kv => kv.Key, kv => kv.Value.Count),
+            thresholds = result.Thresholds,
+            unstable = result.Unstable,
+            failure = result.Failure,
+            noiseAtTol0 = noise,
+        }, ReportWriter.Json));
+        Console.WriteLine(result.Failure is null ? $"thresholds {result.Thresholds}; unstable: {string.Join(", ", result.Unstable)}" : $"calibration failed: {result.Failure}");
+        return result.Failure is null && result.Unstable.Count == 0 ? 0 : 1;
+    }
+}
