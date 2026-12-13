@@ -6,7 +6,7 @@ public sealed class PremiseSnapshot
 {
     static readonly HashSet<string> Geometry = new(StringComparer.Ordinal)
     {
-        "x", "y", "width", "height", "bounds", "rect", "frame", "RuntimeId", "ProcessId", "index", "hashCode",
+        "x", "y", "width", "height", "bounds", "rect", "frame", "RuntimeId", "ProcessId", "index", "hashCode", "window-id",
     };
 
     public Dictionary<string, List<Dictionary<string, string>>> Elements { get; } = new(StringComparer.Ordinal);
