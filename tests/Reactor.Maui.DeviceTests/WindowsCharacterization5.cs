@@ -587,18 +587,24 @@ public static partial class Fixtures
             var drag = WinTouch.Drag(e, [new Point(230, 100)], [new Point(120, 100)], steps: 15, stepMs: 20, holdBeforeUpMs: 2500);
             try
             {
+                // Each read or write comes first and the check after it: the contacts only ever go from down to up, so down
+                // after it means it happened during the hold.
                 await Task.Delay(800);
-                HeldContacts(gesture, "at the first record");
-                t.Add($"during the hold (contacts down): {t.State()}");
+                var first = t.State();
+                HeldContacts(gesture, "after the first read");
+                t.Add($"during the hold (contacts down): {first}");
                 t.View.ScrollTo(3, position: ScrollToPosition.Center, animate: true);
                 HeldContacts(gesture, "after ScrollTo");
                 await Task.Delay(500);
-                t.Add($"after ScrollTo during the hold: {t.State()}");
-                HeldContacts(gesture, "before the ChangeView jump");
+                var afterScrollTo = t.State();
+                HeldContacts(gesture, "after the read that follows ScrollTo");
+                t.Add($"after ScrollTo during the hold: {afterScrollTo}");
                 t.Scroller!.ChangeView(t.OffsetOf(4), null, null, true);
                 HeldContacts(gesture, "after the ChangeView jump");
                 await Task.Delay(500);
-                t.Add($"after a ChangeView jump during the hold: {t.State()}");
+                var afterJump = t.State();
+                HeldContacts(gesture, "after the read that follows the ChangeView jump");
+                t.Add($"after a ChangeView jump during the hold: {afterJump}");
             }
             finally
             {
@@ -1009,13 +1015,17 @@ public static partial class Fixtures
                 var drag = WinTouch.Drag(e, [new Point(230, 100)], [new Point(150, 100)], steps: 10, stepMs: 20, holdBeforeUpMs: 2000);
                 try
                 {
+                    // Read or write first, check after (as in W54.12).
                     await Task.Delay(700);
-                    HeldContacts(gesture, "before the write");
-                    t.Add($"during the hold (contacts down): {t.Sample()}");
+                    var before = t.Sample();
+                    HeldContacts(gesture, "after the first read");
+                    t.Add($"during the hold (contacts down): {before}");
                     t.Write(() => t.Scroller!.ChangeView(t.OffsetOf(4), null, null, false));
                     HeldContacts(gesture, "after the write");
                     await Task.Delay(500);
-                    t.Add($"after the write: {t.Sample()}");
+                    var after = t.Sample();
+                    HeldContacts(gesture, "after the read that follows the write");
+                    t.Add($"after the write, during the hold: {after}");
                 }
                 finally
                 {

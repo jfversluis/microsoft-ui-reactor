@@ -1112,27 +1112,43 @@ public static partial class Fixtures
             var sv = CarouselPlatform.Scroller(view);
             var list = (WC.ListViewBase)view.Handler!.PlatformView!;
             var offsets = new List<double>();
+            var frameTimes = new List<long>();
             // Under the finger only: from the lift on, the snap point's animation moves the content (run 48945193548: 64 DIPs
             // in the frame after the lift).
-            var fingerUp = false;
+            // The lift as the injecting thread saw it (PR #38 review): a stalled UI thread hears of it late.
+            var dragStart = Stopwatch.GetTimestamp();
             EventHandler<object> rendering = (_, _) =>
             {
-                if (!fingerUp && list.ContainerFromIndex(3) is W.UIElement item) offsets.Add(-item.TransformToVisual(sv).TransformPoint(default).X);
+                if (CarouselPlatform.LastLiftAt > dragStart || list.ContainerFromIndex(3) is not W.UIElement item) return;
+                offsets.Add(-item.TransformToVisual(sv).TransformPoint(default).X);
+                frameTimes.Add(Stopwatch.GetTimestamp());
             };
             W.Media.CompositionTarget.Rendering += rendering;
             try
             {
-                await CarouselPlatform.Drag(view, new Drag(-120, 600, 600), mark => fingerUp |= mark.StartsWith("finger up", StringComparison.Ordinal), null);
+                await CarouselPlatform.Drag(view, new Drag(-120, 600, 600), _ => { }, null);
             }
             finally
             {
                 W.Media.CompositionTarget.Rendering -= rendering;
             }
             var maxStep = offsets.Zip(offsets.Skip(1), (a, b) => Math.Abs(b - a)).DefaultIfEmpty(0).Max();
+            // Each step beyond the finger's own movement between the two frames: the injector moves the finger through a
+            // UI-thread stall and the direct manipulation follows it on the compositor, so the first frame after a stall
+            // shows the whole stall's movement (PR #38 verification); a jump is content moving without the finger.
+            var excess = Enumerable.Range(1, Math.Max(0, offsets.Count - 1))
+                .Select(i => (Step: Math.Abs(offsets[i] - offsets[i - 1]), Finger: Math.Abs(CarouselPlatform.FingerAt(frameTimes[i]) - CarouselPlatform.FingerAt(frameTimes[i - 1])),
+                    Ms: Stopwatch.GetElapsedTime(frameTimes[i - 1], frameTimes[i]).TotalMilliseconds))
+                .Select(x => (x.Step, x.Finger, x.Ms, Excess: x.Step - x.Finger))
+                .DefaultIfEmpty((0.0, 0.0, 0.0, 0.0)).MaxBy(x => x.Excess);
+            var longestFrameMs = Enumerable.Range(1, Math.Max(0, frameTimes.Count - 1)).Select(i => Stopwatch.GetElapsedTime(frameTimes[i - 1], frameTimes[i]).TotalMilliseconds).DefaultIfEmpty(0).Max();
             var travelled = offsets.Count == 0 ? 0 : offsets.Max() - offsets.Min();
-            Note($"a touch drag of 120 DIPs in 600 ms: largest per-frame content move {maxStep:0.#}, travelled {travelled:0.#}, scroll offset {sv.HorizontalOffset:0.#} (content positions {string.Join(",", offsets.Select(o => o.ToString("0", System.Globalization.CultureInfo.InvariantCulture)).Distinct().Take(40))})");
+            Note($"a touch drag of 120 DIPs in 600 ms: largest per-frame content move {maxStep:0.#}, the largest beyond the finger's {excess.Excess:0.#} "
+                + $"(a step of {excess.Step:0.#} while the finger moved {excess.Finger:0.#} over {excess.Ms:0} ms), the longest frame {longestFrameMs:0} ms, travelled {travelled:0.#}, "
+                + $"scroll offset {sv.HorizontalOffset:0.#} (content positions {string.Join(",", offsets.Select(o => o.ToString("0", System.Globalization.CultureInfo.InvariantCulture)).Distinct().Take(40))})");
             Check(travelled >= 60, $"the finger moved the content (positive control: {travelled:0.#} DIPs)");
-            Check(maxStep <= 60, $"no frame jumped the content under the finger (largest step {maxStep:0.#})");
+            Check(CarouselPlatform.LastFrames.Length > 1, "the driver recorded its injected frames (the oracle's input)");
+            Check(excess.Excess <= 60, $"no frame jumped the content under the finger: a step of {excess.Step:0.#} while the finger moved {excess.Finger:0.#} over {excess.Ms:0} ms");
             await CarouselSettled(c, view);
             c.Unmount();
         }
