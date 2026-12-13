@@ -673,11 +673,14 @@ Conventions for contributors:
 
 ### Fixed
 
-- **MAUI renderer, Android direct entries.** Changing a focused direct `Entry`'s keyboard, password flag or read-only
-  flag could erase the text the user had typed. MAUI's core entry handler maps the text again with each of those
-  changes and writes it even when it is unchanged, putting the caret at the end; under a focused field the input method
-  then replaced the word it was composing with an empty composition. A direct entry now writes its text to the field only
-  when it differs, as a Controls `Entry` does, so the caret stays where it was.
+- **MAUI renderer, direct entries (Android, iOS, Mac Catalyst).** Changing a focused direct `Entry`'s keyboard or
+  read-only flag on Android could erase the text the user had typed. MAUI's core entry handler maps the text again with
+  each of those changes and its core text mapping writes it even when unchanged, putting the caret at the end; under a
+  focused field the input method then replaced the word it was composing with an empty composition. Direct entries now
+  get `DirectEntryHandler`, whose text mapping writes only a text the field doesn't hold, as a Controls `Entry`'s does:
+  a keyboard or read-only change keeps the text and the caret, and a keystroke that brings the text to `MaxLength` keeps
+  the caret after the typed character (on Android and on iOS and Mac Catalyst it jumped to the end). A password change
+  still sets the text once on Android: that write is Android's own, in both registries.
 
 - **MAUI renderer, iOS and Mac Catalyst lists (spec 905 §4.12 deviation 9).** A Mac Catalyst app could hang (and an
   iOS app throw) in a layout pass after a `CollectionView` or `CarouselView` let go of its cells. MAUI's list cells

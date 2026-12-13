@@ -67,7 +67,7 @@ public static class DirectHandlers
         {
             handlers.AddHandler<DirectLabel, DirectLabelHandler>();
             handlers.AddHandler<DirectButton, Microsoft.Maui.Handlers.ButtonHandler>();
-            handlers.AddHandler<DirectEntry, Microsoft.Maui.Handlers.EntryHandler>();
+            handlers.AddHandler<DirectEntry, DirectEntryHandler>();
             handlers.AddHandler<DirectCheckBox, Microsoft.Maui.Handlers.CheckBoxHandler>();
             handlers.AddHandler<DirectSwitch, Microsoft.Maui.Handlers.SwitchHandler>();
             handlers.AddHandler<DirectSlider, Microsoft.Maui.Handlers.SliderHandler>();

@@ -32,6 +32,7 @@ public static partial class Fixtures
             new($"Entry_Selection_Characterization_Unfocused [{r.Name}]", c => SelectionCharacterization(c, r.Create(), r.Name, focused: false)),
             new($"Entry_Selection_Characterization_Focused [{r.Name}]", c => SelectionCharacterization(c, r.Create(), r.Name, focused: true)),
             new($"Entry_Selection_Sequences [{r.Name}]", c => SelectionSequences(c, r.Create(), r.Name)),
+            new($"Entry_TypingToMaxLength_KeepsTheCaret [{r.Name}]", c => TypingToMaxLength(c, r.Create(), r.Name)),
             new($"Entry_ReturnType_ReachesThePlatform [{r.Name}]", c => ReturnTypeReachesThePlatform(c, r.Create())),
             new($"ScrollView_ScrollToAnElement_Superseded [{r.Name}]", c => ScrollToSuperseded(c, r.Create(), r.Name)),
             new($"ScrollView_ScrollToAnElement_Interrupted [{r.Name}]", c => ScrollToInterrupted(c, r.Create(), r.Name)),
@@ -802,7 +803,7 @@ public static partial class Fixtures
         public List<string> Calls { get; } = [];
         public Action<(string Text, int? Cursor, int? Length)>? Set { get; set; }
         public (int, int)? AtCommit { get; set; }
-        public Action<(Keyboard? Keyboard, bool? Password, int? MaxLength)>? SetExtras { get; set; }
+        public Action<(Keyboard? Keyboard, bool? Password, int? MaxLength, bool? ReadOnly)>? SetExtras { get; set; }
     }
 
     private sealed record SelectionProps(SelectionLog Log, bool Refuse);
@@ -813,7 +814,7 @@ public static partial class Fixtures
         {
             var (state, setState) = UseState<(string Text, int? Cursor, int? Length)>(("0123456789", null, null));
             Props.Log.Set = setState;
-            var (extras, setExtras) = UseState<(Keyboard? Keyboard, bool? Password, int? MaxLength)>((null, null, null));
+            var (extras, setExtras) = UseState<(Keyboard? Keyboard, bool? Password, int? MaxLength, bool? ReadOnly)>((null, null, null, null));
             Props.Log.SetExtras = setExtras;
             var entry = UseElementRef<IView>();
             // What the platform shows right after the render committed, before anything deferred runs.
@@ -831,6 +832,7 @@ public static partial class Fixtures
                     Keyboard = extras.Keyboard,
                     IsPassword = extras.Password,
                     MaxLength = extras.MaxLength,
+                    IsReadOnly = extras.ReadOnly,
                 }).Ref(entry),
                 Label("other"));
         }
@@ -902,24 +904,29 @@ public static partial class Fixtures
             // which is reported as the resulting selection.
             props.Log.Set!(("abcdefghijklmnop", 12, 2));
             await Settled(c);
-            foreach (var (name, extras) in new (string, (Keyboard?, bool?, int?))[]
+            foreach (var (name, extras) in new (string, (Keyboard?, bool?, int?, bool?))[]
             {
-                ("keyboard", (Keyboard.Numeric, null, null)),
-                ("password", (Keyboard.Numeric, true, null)),
-                ("max length", (Keyboard.Numeric, true, 5)),
+                ("keyboard", (Keyboard.Numeric, null, null, null)),
+                ("password", (Keyboard.Numeric, true, null, null)),
+                ("max length", (Keyboard.Numeric, true, 5, null)),
             })
             {
                 props.Log.Calls.Clear();
 #if ANDROID
                 // A keyboard change leaves the field's text as it is: rewriting the same text moves the caret and replaces
-                // what the input method is composing, which erased the user's text (direct entries, before
-                // DirectEntryText). The password step's rewrite is Android's own (its transformation method sets the text).
-                using var writes = name == "keyboard" ? new AndroidTextWrites(entry) : null;
+                // what the input method is composing, which erased the user's text (direct entries on MAUI's core text
+                // mapping, before DirectEntryHandler). A password change sets the text once itself (Android's
+                // transformation method, in both registries), and no more.
+                using var writes = name is "keyboard" or "password" ? new AndroidTextWrites(entry) : null;
 #endif
                 props.Log.SetExtras!(extras);
                 await Settled(c);
 #if ANDROID
-                if (writes is not null) Equal(0, writes.Count, $"focused={focused} {name}: the platform's text was written again ({writes})");
+                if (writes is not null)
+                {
+                    Equal(0, writes.Count, $"focused={focused} {name}: the platform's text was written again ({writes})");
+                    Check(writes.Own <= (name == "password" ? 1 : 0), $"focused={focused} {name}: Android's own text writes ({writes})");
+                }
 #endif
                 var after = RefPlatform.Selection(entry);
                 var reported = props.Log.Calls.Where(x => x.StartsWith("selection", StringComparison.Ordinal)).ToList();
@@ -942,7 +949,7 @@ public static partial class Fixtures
                 props.Log.Set!(("abcdefghijklmnop", 12, 2));
                 await Settled(c);
             }
-            props.Log.SetExtras!((null, null, null));
+            props.Log.SetExtras!((null, null, null, null));
             await Settled(c);
 
             // Text changing between a write and its execution: the user's text replaces the declared one
@@ -962,9 +969,63 @@ public static partial class Fixtures
             // reported (as "past the end" above); elsewhere the platform's own move after the user's text is.
             Equal(DeviceInfo.Platform == DevicePlatform.WinUI ? "text abc" : $"text abc; selection {expectedFinal.Item1},{expectedFinal.Item2}",
                 string.Join("; ", props.Log.Calls), $"focused={focused} text shrinks: the sequence");
+
+            // A read-only change and back: the text stays as it is (on Android MAUI's core mapping set the text again with
+            // each, the caret at the end).
+            foreach (var (name, readOnly) in new[] { ("read-only", (bool?)true), ("editable again", null) })
+            {
+                props.Log.Calls.Clear();
+                var before = RefPlatform.Selection(entry);
+#if ANDROID
+                using var writes = new AndroidTextWrites(entry);
+#endif
+                props.Log.SetExtras!((null, null, null, readOnly));
+                await Settled(c);
+                var after = RefPlatform.Selection(entry);
+                Note($"{renderer} focused={focused} {name}: selection {before} → {after}, text '{Platform.Text(entry)}', calls [{string.Join("; ", props.Log.Calls)}]");
+                Equal("abc", Platform.Text(entry), $"focused={focused} {name}: the platform's text");
+#if ANDROID
+                // MAUI's core read-only mapping maps the text again on Android (the other platforms' doesn't).
+                Equal(0, writes.Count, $"focused={focused} {name}: the platform's text was written again ({writes})");
+                Equal(before, after, $"focused={focused} {name}: the platform selection");
+#endif
+            }
             c.Unmount();
             await c.Settle(100);
         }
+    }
+
+    /// <summary>
+    /// A keystroke that brings the text to its MaxLength leaves the caret after the typed character. A direct entry maps a
+    /// text at the limit back to the platform (MAUI's truncation, spec 908 WE2), and MAUI's core text mapping set it again
+    /// even when unchanged on Android and on iOS and Mac Catalyst, the caret jumping to the end (PR #37 review M6). The
+    /// keystroke below the limit is the positive control: the same driver, no remap.
+    /// </summary>
+    private static async Task TypingToMaxLength(FixtureContext c, ElementHandlerRegistry registry, string renderer)
+    {
+        var props = new SelectionProps(new(), false);
+        var entry = await ShowSelection(c, registry, props);
+        props.Log.SetExtras!((null, null, 10, null));
+        props.Log.Set!(("01234567", 4, 0));
+        await Settled(c);
+        entry.Focus();
+        await c.WaitFor(() => RefPlatform.IsFocused(entry), "the entry to be focused");
+        await Settled(c);
+        RefPlatform.Select(entry, 4, 0);
+        await Settled(c);
+        foreach (var (typed, text, caret, what) in new[] { ("Y", "0123Y4567", 5, "below the limit (positive control)"), ("X", "0123YX4567", 6, "reaching the limit") })
+        {
+            props.Log.Calls.Clear();
+            RefPlatform.TypeAtCaret(entry, typed);
+            await Settled(c);
+            var selection = RefPlatform.Selection(entry);
+            Note($"{renderer} typing {typed} {what}: text '{Platform.Text(entry)}', selection {selection}, calls [{string.Join("; ", props.Log.Calls)}]");
+            Equal(text, Platform.Text(entry), $"typing {what}: the platform's text");
+            Equal((caret, 0), selection, $"typing {what}: the caret after the typed character");
+            Check(props.Log.Calls.Count(x => x == $"text {text}") == 1, $"typing {what}: the text is reported once: [{string.Join("; ", props.Log.Calls)}]");
+        }
+        c.Unmount();
+        await c.Settle(100);
     }
 
     private static async Task SelectionSequences(FixtureContext c, ElementHandlerRegistry registry, string renderer)
@@ -1127,12 +1188,16 @@ public static partial class Fixtures
 }
 
 #if ANDROID
-/// <summary>The writes to an entry's Android field while it lives: each text change the field raised, but the input method's.</summary>
+/// <summary>
+/// The writes to an entry's Android field while it lives: each text change the field raised, apart from the input method's
+/// and Android's own (counted in <see cref="Own"/>).
+/// </summary>
 internal sealed class AndroidTextWrites : Java.Lang.Object, Android.Text.ITextWatcher
 {
     private readonly Android.Widget.EditText _field;
     private readonly List<string> _texts = [];
     private readonly List<string> _inputMethod = [];
+    private readonly List<string> _own = [];
 
     public AndroidTextWrites(IView entry)
     {
@@ -1146,14 +1211,23 @@ internal sealed class AndroidTextWrites : Java.Lang.Object, Android.Text.ITextWa
 
     public void BeforeTextChanged(Java.Lang.ICharSequence? s, int start, int count, int after) { }
 
+    /// <summary>Android's own writes: a <c>TextView</c> setting its text when its input type or transformation changes.</summary>
+    public int Own => _own.Count;
+
     public void OnTextChanged(Java.Lang.ICharSequence? s, int start, int before, int count)
     {
+        var frames = new Java.Lang.Throwable().GetStackTrace();
+        bool Through(string method) => frames.Any(f => f.MethodName == method && f.ClassName == "android.widget.TextView");
         // The input method's own edits (through its InputConnection) are the user's, not a write.
-        var fromInputMethod = new Java.Lang.Throwable().GetStackTrace().Any(f => f.ClassName?.Contains("InputConnection", StringComparison.Ordinal) == true);
-        (fromInputMethod ? _inputMethod : _texts).Add($"'{s}' at {start}, {before} → {count}");
+        var list = frames.Any(f => f.ClassName?.Contains("InputConnection", StringComparison.Ordinal) == true) ? _inputMethod
+            : Through("setTransformationMethod") || Through("setInputType") ? _own
+            : _texts;
+        list.Add($"'{s}' at {start}, {before} → {count}");
     }
 
-    public override string ToString() => string.Join("; ", _texts) + (_inputMethod.Count > 0 ? $"; the input method's: {string.Join("; ", _inputMethod)}" : "");
+    public override string ToString() => string.Join("; ", _texts)
+        + (_own.Count > 0 ? $"; Android's own: {string.Join("; ", _own)}" : "")
+        + (_inputMethod.Count > 0 ? $"; the input method's: {string.Join("; ", _inputMethod)}" : "");
 
     protected override void Dispose(bool disposing)
     {
