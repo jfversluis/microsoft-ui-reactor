@@ -27,10 +27,12 @@ public static class Premises
             a.Get("bundle", "com.microsoft.reactor.parityfixture"), a.Optional("udid"), a.Optional("wdaurl"),
             a.Optional("wdaport") is { } p ? int.Parse(p) : null, int.Parse(a.Get("systemport", "8221")));
         var variants = a.Get("variants", "xaml,direct,controls").Split(',');
+        var repeat = int.Parse(a.Get("repeat", "1"));
         var failures = 0;
-        foreach (var variant in variants)
+        // V-2 is 10/10 fresh launches: each repetition launches every variant once, interleaved, into r01, r02, ...
+        foreach (var (rep, variant) in Enumerable.Range(1, repeat).SelectMany(r => variants.Select(v => (r, v))))
         {
-            var dir = Directory.CreateDirectory(Path.Combine(outRoot, variant)).FullName;
+            var dir = Directory.CreateDirectory(repeat == 1 ? Path.Combine(outRoot, variant) : Path.Combine(outRoot, $"r{rep:00}", variant)).FullName;
             using var log = new StreamWriter(Path.Combine(dir, "premises.jsonl")) { AutoFlush = true };
             void Rec(string kind, object data) => log.WriteLine(JsonSerializer.Serialize(new { t = DateTime.UtcNow.ToString("O"), kind, data }));
             var sw = Stopwatch.StartNew();
@@ -38,7 +40,7 @@ public static class Premises
             try
             {
                 d = Sessions.Create(platform, target, new Dictionary<string, string> { ["PARITY_VARIANT"] = variant });
-                Rec("session", new { ms = sw.ElapsedMilliseconds, variant });
+                Rec("session", new { ms = sw.ElapsedMilliseconds, variant, rep });
                 d.Manage().Timeouts().ImplicitWait = TimeSpan.Zero;
                 if (WaitFor(d, platform, "fx_flip", 90) is null) { Rec("error", new { what = "fx_flip never appeared" }); failures++; continue; }
                 Thread.Sleep(1500);

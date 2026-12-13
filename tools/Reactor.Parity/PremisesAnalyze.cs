@@ -1,14 +1,20 @@
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 
 namespace Microsoft.UI.Reactor.Parity;
 
-/// <summary>`premises-analyze` (spec 909 §9.6, V-2): reads one platform's `premises` output and writes the flip table of
-/// the XAML variant (Y2: observability is decided there) and every attribute where a Reactor variant differs from it.
-/// It classifies; the field × role cells are decided by a person from this table and recorded in §2.7.</summary>
-public static class PremisesAnalyze
+/// <summary>`premises-analyze` (spec 909 §9.6): reads one platform's `premises` output — a single run, or the repetitions
+/// r01, r02, … of `premises --repeat N` — and writes (V-2) the flip table of the XAML variant, which decides observability
+/// (Y2), aggregated over the runs; every attribute where a Reactor variant differs from XAML; (V-1) the snapshot costs;
+/// and (V-4) the identifier routes' records. It classifies; the field × role cells are decided by a person from these
+/// tables and recorded in §2.7.</summary>
+public static partial class PremisesAnalyze
 {
     static readonly string[] Snapshots = ["s0", "s1", "s2", "tab1", "identity"];
+
+    [GeneratedRegex(@"^r\d{2}$")]
+    private static partial Regex RunDir();
 
     public static int Run(Args a)
     {
@@ -16,12 +22,15 @@ public static class PremisesAnalyze
         var root = a.Get("in");
         var package = a.Get("package", "com.microsoft.reactor.parityfixture");
         var outPath = a.Get("out", Path.Combine(root, "analysis.md"));
-        bool IsSubject(string id) => id.StartsWith("fx_", StringComparison.Ordinal);
+        static bool IsSubject(string id) => id.StartsWith("fx_", StringComparison.Ordinal);
 
-        PremiseSnapshot? Load(string variant, string name)
+        var runs = Directory.EnumerateDirectories(root).Where(d => RunDir().IsMatch(Path.GetFileName(d))).Order(StringComparer.Ordinal).ToList();
+        if (runs.Count == 0) runs = [root];
+
+        PremiseSnapshot? Load(string run, string variant, string name)
         {
-            var xml = Path.Combine(root, variant, name + ".xml");
-            var reads = Path.Combine(root, variant, name + ".reads.json");
+            var xml = Path.Combine(run, variant, name + ".xml");
+            var reads = Path.Combine(run, variant, name + ".reads.json");
             if (!File.Exists(xml) && !File.Exists(reads)) return null;
             return PremiseSnapshot.From(platform, File.Exists(xml) ? File.ReadAllText(xml) : null,
                 File.Exists(reads) ? JsonSerializer.Deserialize<Dictionary<string, Dictionary<string, string?>>>(File.ReadAllText(reads)) : null,
@@ -29,44 +38,109 @@ public static class PremisesAnalyze
         }
 
         var md = new StringBuilder();
-        md.AppendLine($"# Premises analysis: {platform}").AppendLine().AppendLine($"Input: `{root}`").AppendLine();
+        md.AppendLine($"# Premises analysis: {platform}").AppendLine().AppendLine($"Input: `{root}`, {runs.Count} run(s)").AppendLine();
 
-        var s = new[] { "s0", "s1", "s2" }.Select(n => Load("xaml", n)).ToArray();
-        md.AppendLine("## V-2 flip table (XAML variant)").AppendLine();
-        if (s.Any(x => x is null)) md.AppendLine("**missing**: the XAML variant has no s0/s1/s2 snapshots.").AppendLine();
-        else
+        // V-2: flips on the XAML variant, per run.
+        var flips = new Dictionary<(string Id, string Attr), List<FlipRow>>();
+        var incomplete = new List<string>();
+        foreach (var run in runs)
         {
-            md.AppendLine("| id | attribute | outcome | s0 | s1 | s2 |").AppendLine("|---|---|---|---|---|---|");
-            foreach (var r in PremiseAnalysis.Flip(s[0]!, s[1]!, s[2]!).Where(r => r.Outcome != FlipOutcome.Static))
-                md.AppendLine($"| {r.Id} | {r.Attribute} | {r.Outcome} | {Cell(r.S0)} | {Cell(r.S1)} | {Cell(r.S2)} |");
-            var ids = s[0]!.Elements.Keys.Union(s[1]!.Elements.Keys).Order(StringComparer.Ordinal).ToList();
-            md.AppendLine().AppendLine($"Ids present: {string.Join(", ", ids)}").AppendLine();
-            var absent = Premises.FieldsIds.Where(i => !s[0]!.Elements.TryGetValue(i, out var l) || l.All(e => !e.Keys.Any(k => k.StartsWith("src:", StringComparison.Ordinal)))).ToList();
-            md.AppendLine($"Fields-page ids with no source node: {(absent.Count == 0 ? "none" : string.Join(", ", absent))}").AppendLine();
+            var s = new[] { "s0", "s1", "s2" }.Select(n => Load(run, "xaml", n)).ToArray();
+            if (s.Any(x => x is null)) { incomplete.Add(Path.GetFileName(run)); continue; }
+            foreach (var r in PremiseAnalysis.Flip(s[0]!, s[1]!, s[2]!))
+            {
+                if (!flips.TryGetValue((r.Id, r.Attribute), out var l)) flips[(r.Id, r.Attribute)] = l = [];
+                l.Add(r);
+            }
+        }
+        var complete = runs.Count - incomplete.Count;
+        md.AppendLine($"## V-2 flip table (XAML variant, {complete} complete run(s))").AppendLine();
+        if (incomplete.Count > 0) md.AppendLine($"**incomplete runs** (no s0/s1/s2): {string.Join(", ", incomplete)}").AppendLine();
+        md.AppendLine("Rows where some run saw anything but Static. `flips` counts runs where s0 ≠ s1 and s2 = s0.").AppendLine();
+        md.AppendLine("| id | attribute | flips | one-way | unreadable | static | s0 → s1 → s2 (first run) |").AppendLine("|---|---|---|---|---|---|---|");
+        foreach (var ((id, attr), rows) in flips.OrderBy(k => k.Key.Id, StringComparer.Ordinal).ThenBy(k => k.Key.Attr, StringComparer.Ordinal))
+        {
+            if (rows.All(r => r.Outcome == FlipOutcome.Static)) continue;
+            if (rows.All(r => r.Outcome == FlipOutcome.Unreadable) && attr.StartsWith("read:", StringComparison.Ordinal) && rows[0].S0 is { } v && PremiseAnalysis.IsError(v))
+            {
+                continue; // a read that errors on every run is listed once below
+            }
+            int C(FlipOutcome o) => rows.Count(r => r.Outcome == o);
+            var f = rows[0];
+            md.AppendLine($"| {id} | {attr} | {C(FlipOutcome.Flips)}/{complete} | {C(FlipOutcome.MovesOneWay)} | {C(FlipOutcome.Unreadable)} | {C(FlipOutcome.Static)} | {Cell(f.S0)} → {Cell(f.S1)} → {Cell(f.S2)} |");
+        }
+        var dead = flips.Where(k => k.Value.All(r => r.Outcome == FlipOutcome.Unreadable && PremiseAnalysis.IsError(r.S0)) && k.Key.Attr.StartsWith("read:", StringComparison.Ordinal))
+            .GroupBy(k => (k.Key.Attr, k.Value[0].S0)).Select(g => $"`{g.Key.Attr}` ({g.Key.S0}) on {g.Count()} id(s)").ToList();
+        md.AppendLine().AppendLine($"Reads that error on every run: {(dead.Count == 0 ? "none" : string.Join("; ", dead))}").AppendLine();
+        var present = runs.Select(r => Load(r, "xaml", "s0")).Where(s => s is not null).ToList();
+        if (present.Count > 0)
+        {
+            var noNode = Premises.FieldsIds.Where(i => present.Any(s => !s!.Elements.TryGetValue(i, out var l) || l.All(e => !e.Keys.Any(k => k.StartsWith("src:", StringComparison.Ordinal))))).ToList();
+            md.AppendLine($"Fields-page ids with no source node in some run: {(noNode.Count == 0 ? "none" : string.Join(", ", noNode))}").AppendLine();
+            var extra = present.SelectMany(s => s!.Elements.Keys).Distinct().Where(i => !Premises.FieldsIds.Contains(i)).Order(StringComparer.Ordinal).ToList();
+            if (extra.Count > 0) md.AppendLine($"Other `fx_` ids in the source: {string.Join(", ", extra)}").AppendLine();
         }
 
+        // Y2: the Reactor variants diffed against XAML, attribute by attribute.
         md.AppendLine("## Variant differences against XAML (geometry excluded)").AppendLine();
-        foreach (var variant in Directory.EnumerateDirectories(root).Select(Path.GetFileName).Where(v => v is not null && v != "xaml").Order())
+        var variants = runs.SelectMany(r => Directory.Exists(r) ? Directory.EnumerateDirectories(r) : []).Select(Path.GetFileName)
+            .Where(v => v is not null && v != "xaml" && !RunDir().IsMatch(v)).Distinct().Order(StringComparer.Ordinal).ToList();
+        foreach (var variant in variants)
         {
-            var diffs = new List<VariantDifference>();
+            var diffs = new Dictionary<(string Snap, string Id, string Attr), List<VariantDifference>>();
             var missing = new List<string>();
-            foreach (var n in Snapshots)
-            {
-                var x = Load("xaml", n);
-                var y = Load(variant!, n);
-                if (x is null || y is null) { missing.Add(n); continue; }
-                diffs.AddRange(PremiseAnalysis.Diff(n, variant!, x, y));
-            }
-            md.AppendLine($"### {variant}: {diffs.Count} difference(s){(missing.Count > 0 ? $"; snapshots missing on either side: {string.Join(", ", missing)}" : "")}").AppendLine();
+            foreach (var run in runs)
+                foreach (var n in Snapshots)
+                {
+                    var x = Load(run, "xaml", n);
+                    var y = Load(run, variant!, n);
+                    if (x is null || y is null) { missing.Add($"{Path.GetFileName(run)}/{n}"); continue; }
+                    foreach (var d in PremiseAnalysis.Diff(n, variant!, x, y))
+                    {
+                        if (!diffs.TryGetValue((d.Snapshot, d.Id, d.Attribute), out var l)) diffs[(d.Snapshot, d.Id, d.Attribute)] = l = [];
+                        l.Add(d);
+                    }
+                }
+            md.AppendLine($"### {variant}: {diffs.Count} differing attribute(s)").AppendLine();
+            if (missing.Count > 0) md.AppendLine($"Snapshots missing on either side: {string.Join(", ", missing)}").AppendLine();
             if (diffs.Count == 0) continue;
-            md.AppendLine("| snapshot | id | attribute | xaml | variant |").AppendLine("|---|---|---|---|---|");
-            foreach (var d in diffs) md.AppendLine($"| {d.Snapshot} | {d.Id} | {d.Attribute} | {Cell(d.Baseline)} | {Cell(d.Other)} |");
+            md.AppendLine("| snapshot | id | attribute | runs | xaml | variant (first) |").AppendLine("|---|---|---|---|---|---|");
+            foreach (var ((snap, id, attr), l) in diffs.OrderBy(k => k.Key.Id, StringComparer.Ordinal).ThenBy(k => k.Key.Attr, StringComparer.Ordinal).ThenBy(k => k.Key.Snap, StringComparer.Ordinal))
+                md.AppendLine($"| {snap} | {id} | {attr} | {l.Count}/{runs.Count} | {Cell(l[0].Baseline)} | {Cell(l[0].Other)} |");
+            md.AppendLine();
+        }
+
+        // V-1 raw data and V-4 records from the logs.
+        var events = runs.SelectMany(r => Directory.Exists(r) ? Directory.EnumerateDirectories(r) : [])
+            .Select(d => Path.Combine(d, "premises.jsonl")).Where(File.Exists)
+            .SelectMany(f => File.ReadLines(f).Select(l => (File: f, Doc: JsonDocument.Parse(l)))).ToList();
+        var snaps = events.Where(e => e.Doc.RootElement.GetProperty("kind").GetString() == "snapshot").Select(e => e.Doc.RootElement.GetProperty("data")).ToList();
+        var sessions = events.Where(e => e.Doc.RootElement.GetProperty("kind").GetString() == "session").Select(e => e.Doc.RootElement.GetProperty("data").GetProperty("ms").GetInt64()).ToList();
+        md.AppendLine("## V-1 costs (ms)").AppendLine();
+        if (snaps.Count > 0)
+        {
+            static string Stats(IEnumerable<long> v) { var s = v.Order().ToList(); return s.Count == 0 ? "–" : $"median {s[s.Count / 2]}, max {s[^1]} (n={s.Count})"; }
+            md.AppendLine($"- session start: {Stats(sessions)}");
+            md.AppendLine($"- page source: {Stats(snaps.Select(s => s.GetProperty("sourceMs").GetInt64()))}");
+            md.AppendLine($"- every candidate read of a 16-id Fields snapshot: {Stats(snaps.Where(s => s.GetProperty("ids").GetInt32() == Premises.FieldsIds.Length).Select(s => s.GetProperty("readMs").GetInt64()))}");
+            md.AppendLine("  (an upper bound for V-1: the harness reads only §2.7's **read** fields, not every candidate)").AppendLine();
+        }
+        var errors = events.Where(e => e.Doc.RootElement.GetProperty("kind").GetString() == "error").Select(e => $"`{Path.GetRelativePath(root, e.File)}`: {e.Doc.RootElement.GetProperty("data")}").ToList();
+        md.AppendLine($"Errors: {(errors.Count == 0 ? "none" : "")}");
+        foreach (var e in errors) md.AppendLine($"- {e}");
+        md.AppendLine();
+        var v4 = events.Where(e => e.Doc.RootElement.GetProperty("kind").GetString() is "route1" or "route2" or "accessibility-id-fx_sole").ToList();
+        if (v4.Count > 0)
+        {
+            md.AppendLine("## V-4 identifier routes").AppendLine();
+            foreach (var e in v4)
+                md.AppendLine($"- `{Path.GetRelativePath(root, Path.GetDirectoryName(e.File)!)}` {e.Doc.RootElement.GetProperty("kind").GetString()}: `{e.Doc.RootElement.GetProperty("data")}`");
             md.AppendLine();
         }
 
         File.WriteAllText(outPath, md.ToString());
         Console.WriteLine(outPath);
-        return 0;
+        return incomplete.Count == 0 ? 0 : 1;
     }
 
     static string Cell(string? v) => v is null ? "∅" : v.Length > 60 ? "`" + v[..57].Replace("|", "\\|") + "…`" : "`" + v.Replace("|", "\\|") + "`";
