@@ -610,11 +610,34 @@ public class ArmedEchoTests
         Assert.Equal([1, 0], log);
     }
 
-    // Verification V1: a coalesced echo of 1 → 2 → 1 (only the final value raised, while the control shows it) consumes
-    // every arm and reports nothing. Mutant: the older arm's read-back rule inverted to "matches always" leaves the later
-    // arms outstanding (two), and a later user choice of 2 would be swallowed.
+    // Verification X1: per-write late echoes of 1 → 2 → 1 (each write's own event, in order, while the control shows 1)
+    // are each consumed and nothing is reported. Mutant: an older arm equal to the read-back never matches (V1's first rule:
+    // the first echo of 1 takes the latest arm, and the echoes of 2 and 1 after it are reported). Positive control: the
+    // user's choice after them is reported.
     [Fact]
-    public void ACoalescedEcho_OfAWriteBackToAnEarlierValue_ConsumesEveryArm()
+    public void PerWriteLateEchoes_OfAWriteBackToAnEarlierValue_AreEachConsumed()
+    {
+        var (host, view, log) = Mount(late: true);
+        view.Flush();
+        foreach (var value in new[] { 1, 2, 1 })
+        {
+            App.Set!(value);
+            host.Scheduler.Drain();
+        }
+        Assert.Equal(3, s_last!.ArmedOn(view));
+        view.Flush();
+        Assert.Empty(log);
+        Assert.Equal(0, s_last.ArmedOn(view));
+        view.UserSelect(2);
+        Assert.Equal([2], log);
+    }
+
+    // Verification V1/X1: a coalesced echo of 1 → 2 → 1 (only the final value raised, while the control shows it) reports
+    // nothing; it consumes the oldest arm, leaving [2, 1], which can't swallow the user's choice of 2 (the control then
+    // shows 2, not the latest write's 1). Mutant: an older arm that matches whatever the control shows (the user's 2 is
+    // swallowed).
+    [Fact]
+    public void ACoalescedEcho_OfAWriteBackToAnEarlierValue_ReportsNothing_AndTheUsersChoiceAfter_Reports()
     {
         var (host, view, log) = Mount(late: true);
         view.Flush();
@@ -627,9 +650,10 @@ public class ArmedEchoTests
         view.DropLate();
         view.RaiseLate(1);
         Assert.Empty(log);
-        Assert.Equal(0, s_last.ArmedOn(view));
+        Assert.Equal(2, s_last.ArmedOn(view));
         view.UserSelect(2);
         Assert.Equal([2], log);
+        Assert.Equal(0, s_last.ArmedOn(view));
     }
 
     // Verification V1: the arms a native keeps are bounded (a control that never echoes would otherwise keep every write's).
@@ -1084,6 +1108,55 @@ public class CollectionReleaseTests
             Assert.True(Collected(oldNode));
 
             shared.Handler = null;
+            Assert.Equal(["c"], shared.Series.Select(x => x.Label));
+        }
+        finally
+        {
+            (RemovedViews.IsLoaded, RemovedViews.AtNextUnloaded) = (isLoaded, atNext);
+        }
+    }
+
+    // Verification X2: an earlier HandlerChanged subscriber that mounts the native again during the Handler -> null
+    // dispatch: the claim unsubscribes the deferred clear, but the in-flight multicast still calls it, and only its
+    // ownership check keeps the replacement's items. Mutant: no ownership check at the disconnect (V5b: the items are
+    // emptied). Positive controls: the remount ran inside the dispatch, and the clear was waiting before it.
+    [Fact]
+    public void ARemountInsideTheDisconnectDispatch_KeepsTheReplacementsItems()
+    {
+        var shared = new FakeChart();
+        var unloaded = new List<Action>();
+        var (isLoaded, atNext) = (RemovedViews.IsLoaded, RemovedViews.AtNextUnloaded);
+        RemovedViews.IsLoaded = view => ReferenceEquals(view, shared) || isLoaded(view);
+        RemovedViews.AtNextUnloaded = (view, action) =>
+        {
+            if (ReferenceEquals(view, shared)) unloaded.Add(action);
+            else atNext(view, action);
+        };
+        try
+        {
+            var registry = MauiHandlers.CreateRegistry()
+                .Register(ObjectDescriptor.Create<FakeSeriesElement, FakeSeries>().Property(FakeSeries.LabelProperty, static e => e.Label))
+                .Register(new ControlDescriptor<FakeChartElement, FakeChart>(_ => shared).WithChildren(new Slots<FakeChartElement, FakeChart>()
+                    .Collection<FakeSeries>("Series", static e => e.Series, static c => c.Series)));
+            var host = new TestHost(registry);
+            host.Render(VStack(Label("x"), new FakeChartElement { Series = [S("a"), S("b")] }));
+            var handler = new CountingViewHandler();
+            shared.Handler = handler;
+            handler.SetVirtualView(shared);
+            var remountedInDispatch = false;
+            // Subscribed before the removal, so it runs before the deferred clear in the same dispatch.
+            shared.HandlerChanged += (_, _) =>
+            {
+                if (shared.Handler is not null || remountedInDispatch) return;
+                remountedInDispatch = true;
+                host.Render(VStack(Label("x"), new FakeChartElement { Series = [S("c")] }));
+            };
+
+            host.Render(VStack(Label("x")));
+            Assert.True(PendingCollectionClears.IsWaiting(shared));
+
+            shared.Handler = null;
+            Assert.True(remountedInDispatch);
             Assert.Equal(["c"], shared.Series.Select(x => x.Label));
         }
         finally

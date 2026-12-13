@@ -2294,11 +2294,15 @@ No premise failed.
     object (`ElementRef<T>`'s constraint relaxed from `IView` to a class).
 31. **`After` names a member** (review L1): one naming no surfaced member is REACTORGEN033; the emitted names are C#
     literals (`SymbolDisplay.FormatLiteral`).
-32. **An older arm needs the control's read-back** (verification V1; refines item 21). The latest arm matches its value as
-    before; an older arm matches only while the control shows another value (its late echo arrives while a later write
-    shows). On a control that never raises an event for Reactor's writes, the user choosing an earlier written value
-    finds the control showing it, and is reported (`ArmedEchoTests.OnAControlThatNeverEchoes_…`). A native keeps at
-    most `MaxArms` (8) arms; a new write drops the oldest (`TheOutstandingArms_AreBounded`).
+32. **An older arm needs the control's read-back** (verification V1, X1; refines item 21). The latest arm matches its
+    value as before; an older arm matches while the control shows another value (its late echo arrives while a later
+    write shows) or shows the latest write's value (per-write late echoes of 1 → 2 → 1, the first echo of 1 being the
+    oldest arm's: `PerWriteLateEchoes_…`). On a control that never raises an event for Reactor's writes, the user
+    choosing an earlier written value finds the control showing it and not the latest write's, and is reported
+    (`ArmedEchoTests.OnAControlThatNeverEchoes_…`). A coalesced echo of 1 → 2 → 1 consumes the oldest arm and leaves
+    two, which can't swallow a later choice of 2. A native keeps at most `MaxArms` (8) arms, a new write dropping the
+    oldest (`TheOutstandingArms_AreBounded`): with more than eight writes before their per-write late echoes, the first
+    echo whose arm was dropped is reported.
 33. **A template view is the element's from its first bind** (verification V2; refines item 22). Views a template
     creates are tracked once they hold a tree, not at creation (a view created before another and bound after still
     unmounts with the element); a replaced template (a render function made anew each render) ends its views' trees,
@@ -2312,9 +2316,11 @@ No premise failed.
 36. **A remount ends a pending collection clear** (verification V5, V6; refines item 20). The clear a deferred release
     waits for is registered by native (`PendingCollectionClears`); `MountRecords.Claim` cancels it, so the
     `HandlerChanged` subscription no longer keeps the old host node alive while the native lives on (the test's
-    weak-reference oracle: held while waiting, collected after the remount). The ownership check at the disconnect
-    stays as defence; with the cancel in place it is an equivalent mutant
-    (`CollectionReleaseTests.ARemountBeforeADeferredReleasesDisconnect_…`).
+    weak-reference oracle: held while waiting, collected after the remount;
+    `CollectionReleaseTests.ARemountBeforeADeferredReleasesDisconnect_…`). The ownership check at the disconnect is
+    still needed (verification X2): a `HandlerChanged` subscriber ahead of the clear can mount the native again inside
+    the same dispatch, and the claim's unsubscribe doesn't reach the in-flight multicast
+    (`ARemountInsideTheDisconnectDispatch_KeepsTheReplacementsItems`).
 
 #### 5.5.3 Tests and mutants
 
@@ -2329,8 +2335,8 @@ No premise failed.
 - **Engine** (`tests/Reactor.Maui.Tests/WrapperEngineTests.cs`): `WrapperSlotTests` (16: WG7a's Controls subtree, a cached keyed element crossing the Controls slot's edge, WG7b's
   host view, WG7c's keyed sync on the existing collection with `Move` and without, Reactor's own items only, 400 seeded
   random syncs against an independent bound, the non-visual placement error), `CollectionReleaseTests` (the deferred
-  release, a same-native remount, a remount before the deferred disconnect), `TemplateSlotTests` (6),
-  `SharedRegistrationTests` (3), `ArmedEchoTests` (14),
+  release, a same-native remount, a remount before the deferred disconnect and one inside it), `TemplateSlotTests` (6),
+  `SharedRegistrationTests` (3), `ArmedEchoTests` (15),
   `AfterParentTests` (6), `ReportTests` (3), `SlotOwnershipTests` (1), `HeldHandlerTests` (2), `ObjectRefTests` (1).
 - **Devices** (`WrapperFixtures.Libraries.cs`, `ReactorInterop=true`): `Wrappers_Segmented`, `_TextInputLayout`,
   `_Shimmer` and `_Expander` on both registries, `_Chart`, `_Canvas`, `_Map` (pins' `Parent` after a reorder; the map's
@@ -2340,8 +2346,8 @@ No premise failed.
 - **Mutants** (headless, each in a copy; `~/.cache/devruns/4f3/mut/results.md`): M1–M15, M16b, M17, M17b, M18–M33 and
   G1–G14 killed; M16 (no ownership check when the parent arrives) survives as an equivalent mutant: the unmount's cancel
   already removes a retired native's pending writes. Verification round 1: V1a, V1b, V2a–V2c, V3a–V3c, V4, V6, V6c and
-  V5b+V6c killed; V5b (no ownership check at the disconnect) is equivalent on the items while a claim cancels the wait
-  (it fails only the retention positive control, as the closure then no longer captures the node). Device mutants DM1–DM6 killed (§5.5.4).
+  V5b+V6c killed; round 2: X1a (the latest-write disjunct dropped) killed. V5b (no ownership check at the disconnect)
+  is killed by the reentrant remount (X2), not equivalent as round 1 claimed. Device mutants DM1–DM6 killed (§5.5.4).
 
 #### 5.5.4 Devices, benchmarks, shipping gate
 

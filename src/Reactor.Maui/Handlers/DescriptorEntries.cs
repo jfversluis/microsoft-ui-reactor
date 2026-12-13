@@ -342,9 +342,10 @@ internal sealed class ControlledEntry<TElement, TNative, TValue>(
 /// later, outside it (iOS, X2b). Each write Reactor makes arms a match on the value it wrote, bound to the mount's epoch,
 /// queued in order (at most <c>MaxArms</c>: several writes can be outstanding before their late events arrive).
 /// A change event consumes the arms up to and including the one it matches: the latest arm matches its value; an older
-/// arm matches only while the control shows another value (verification V1: on a control that never echoes its writes,
-/// the user choosing an earlier written value finds the control showing it, and is reported). One that matches no arm is
-/// the user's: it is reported, and the outstanding arms are dropped. Never a blacklist of the last written value.
+/// arm matches while the control shows another value, or shows the latest write's value (verification V1, X1: on a control
+/// that never echoes its writes, the user choosing an earlier written value finds the control showing it and not the
+/// latest write's, and is reported; per-write late echoes of 1 → 2 → 1 are each consumed). One that matches no arm is the
+/// user's: it is reported, and the outstanding arms are dropped. Never a blacklist of the last written value.
 /// </summary>
 internal interface IArmedEntry
 {
@@ -405,7 +406,9 @@ internal sealed class ArmedControlledEntry<TElement, TNative, TValue>(
                     shows = read(native);
                     readBack = true;
                 }
-                if (comparer.Equals(shows!, value)) continue;
+                // Verification X1: the control showing the latest write's value is consistent with per-write echoes
+                // still arriving (1 → 2 → 1: the first echo of 1 is the oldest arm's).
+                if (comparer.Equals(shows!, value) && !comparer.Equals(shows!, arms[^1].Value)) continue;
             }
             arms.RemoveRange(0, i + 1);
             if (arms.Count == 0) _arms.Remove(native);

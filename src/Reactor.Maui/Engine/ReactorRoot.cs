@@ -1754,7 +1754,8 @@ public sealed partial class ReactorRoot
             {
                 if (connected.Handler is not null) return;
                 PendingCollectionClears.Cancel(native);
-                // Equivalent while a claim cancels the wait (verification V5): kept for a release no claim preceded.
+                // Not redundant with the claim's cancel (verification X2): a HandlerChanged subscriber ahead of this one can
+                // mount the native again inside this dispatch, and the unsubscribe doesn't reach the in-flight multicast.
                 if (!MountRecords.MayRelease(native, host)) return;
                 try
                 {
