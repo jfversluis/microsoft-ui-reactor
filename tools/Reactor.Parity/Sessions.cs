@@ -23,7 +23,7 @@ public static class Sessions
 
     public sealed record Target(Uri Server, string App, string BundleId, string? Udid, string? WdaUrl, int? WdaPort, int SystemPort);
 
-    public static AppiumDriver Create(PlatformKind platform, Target t, IReadOnlyDictionary<string, string> env)
+    public static AppiumDriver Create(PlatformKind platform, Target t, IReadOnlyDictionary<string, string> env, bool maximize = false)
     {
         // A missing value after --app parses as "true"; never hand a driver a path that isn't there.
         if (t.App is { } app && !File.Exists(app) && !Directory.Exists(app))
@@ -63,7 +63,10 @@ public static class Sessions
                 o.PlatformName = "Windows"; o.AutomationName = "Wincore"; o.App = t.App;
                 o.AddAdditionalAppiumOption("ms:waitForAppLaunch", 60);
                 if (env.TryGetValue("PARITY_VARIANT", out var wv)) o.AddAdditionalAppiumOption("appArguments", $"--variant {wv}");
-                return new WincoreDriver(t.Server, o, TimeSpan.FromMinutes(4));
+                var w = new WincoreDriver(t.Server, o, TimeSpan.FromMinutes(4));
+                // PX1 (S7): maximized, so both apps' client areas have the screen's size.
+                if (maximize) { try { w.Manage().Window.Maximize(); } catch (WebDriverException) { } }
+                return w;
         }
     }
 

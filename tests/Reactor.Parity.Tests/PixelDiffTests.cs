@@ -112,3 +112,15 @@ public class PixelDiffTests
         finally { File.Delete(path); }
     }
 }
+
+public class WindowsCaptureTests
+{
+    [Fact] // PX1/N10 on the recorded hosted-Windows source: an 8 px frame, the caption row to y 32 → client 752×479 at (8, 32)
+    public void TheClientCropExcludesFrameAndCaption()
+    {
+        var xml = global::System.IO.File.ReadAllText(global::System.IO.Path.Combine(AppContext.BaseDirectory, "TestData", "windows-fixture-initial.xml"));
+        var c = WindowsCapture.ClientCrop(xml)!;
+        Assert.Equal(new PixelRect(8, 32, 752, 479), c.Client);
+        Assert.Equal((32, 8), (c.CaptionBottom, c.FrameInset));
+    }
+}

@@ -22,7 +22,9 @@ public static class RunMode
         var portEnv = a.Optional("port-variant") is { } pv ? new Dictionary<string, string> { ["PARITY_VARIANT"] = pv } : [];
         var manifest = LoadManifest(a.Get("manifest"));
         var matrix = a.Optional("observability") is { } o ? ObservabilityMatrix.Load(File.ReadAllText(o)) : ObservabilityMatrix.Empty;
-        var thresholds = a.Optional("thresholds") is { } th ? JsonSerializer.Deserialize<Thresholds>(File.ReadAllText(th), ReportWriter.Json)! : null;
+        // Thresholds come only from calibration (§4); `--pixels measure` records the tol-0 numbers without judging them.
+        var thresholds = a.Optional("thresholds") is { } th ? JsonSerializer.Deserialize<Thresholds>(File.ReadAllText(th), ReportWriter.Json)!
+            : a.Optional("pixels") == "measure" ? new Thresholds(0, double.MaxValue, int.MaxValue, double.MaxValue) : null;
         var idiom = Enum.Parse<Idiom>(a.Get("idiom", platform is PlatformKind.Windows or PlatformKind.MacCatalyst ? "Desktop" : "Phone"), ignoreCase: true);
         var flows = FlowDiscovery.Discover(Assembly.LoadFrom(Path.GetFullPath(a.Get("flows"))));
         var only = a.Optional("flow");
@@ -37,7 +39,7 @@ public static class RunMode
             FlowRunner.Result Side(string side, string app, IReadOnlyDictionary<string, string> env)
             {
                 var dir = Path.Combine(outRoot, name, side);
-                var d = Sessions.Create(platform, T(app), env);
+                var d = Sessions.Create(platform, T(app), env, maximize: true);
                 try
                 {
                     d.Manage().Timeouts().ImplicitWait = TimeSpan.Zero;

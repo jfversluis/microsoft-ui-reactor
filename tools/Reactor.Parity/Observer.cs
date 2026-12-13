@@ -52,7 +52,18 @@ public static class Observer
 
         var (elements, ambiguous, impostors) = SourceParser.Records(p, nodes, manifestIds, matrix, authentic, supplementary);
         var shot = Path.Combine(dir, $"{checkpoint}.png");
-        d.GetScreenshot().SaveAsFile(shot);
+        WindowsCapture.Crop? crop = null;
+        if (p == PlatformKind.Windows && (crop = WindowsCapture.ClientCrop(xml)) is not null)
+        {
+            // PX1: the client area below the caption row; the raw window capture is kept beside it.
+            var raw = d.GetScreenshot();
+            raw.SaveAsFile(Path.Combine(dir, $"{checkpoint}.raw.png"));
+            var image = RgbaImage.FromPng(raw.AsByteArray);
+            var r = crop.Client;
+            var within = new PixelRect(r.X, r.Y, Math.Min(r.W, image.Width - r.X), Math.Min(r.H, image.Height - r.Y));
+            image.Crop(within).SavePng(shot);
+        }
+        else d.GetScreenshot().SaveAsFile(shot);
         var obs = new Observation(checkpoint, NavSignature.Unobserved, FieldValue.NotObserved, elements, ambiguous);
         File.WriteAllText(Path.Combine(dir, $"{checkpoint}.observation.json"), JsonSerializer.Serialize(new
         {
@@ -62,6 +73,7 @@ public static class Observer
             impostors,
             sourceMs,
             readMs,
+            windowsClientCrop = crop?.Client,
         }, new JsonSerializerOptions { WriteIndented = true }));
         return new(obs, impostors, sourceMs, readMs, shot);
     }

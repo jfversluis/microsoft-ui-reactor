@@ -27,7 +27,7 @@ public static class CalibrateMode
             for (int i = 1; i <= n; i++)
                 foreach (var (name, build) in flows)
                 {
-                    var d = Sessions.Create(platform, target, env);
+                    var d = Sessions.Create(platform, target, env, maximize: true);
                     try
                     {
                         d.Manage().Timeouts().ImplicitWait = TimeSpan.Zero;
