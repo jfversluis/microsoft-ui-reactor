@@ -1024,7 +1024,10 @@ public sealed partial class ReactorRoot
         foreach (var (channel, startValue, to) in starts)
         {
             var state = host.GetOrCreate(channel);
-            var tween = new Tween(host, state, channel, state.Generation, _animationEpoch, TweenOwner.Enter, compiled, startValue, to, true, channel == AnimChannel.Translation);
+            // Diagnostics (not for merge): REACTOR_DIAG enter-scale-2000, a scale-only long enter (PR #37 verification P1's mutant).
+            var curve = channel == AnimChannel.Scale && (Environment.GetEnvironmentVariable("REACTOR_DIAG") ?? "").Contains("enter-scale-2000", StringComparison.Ordinal)
+                ? CurveFunctions.Compile(Microsoft.UI.Reactor.Animation.Curve.Linear(2000)) : compiled;
+            var tween = new Tween(host, state, channel, state.Generation, _animationEpoch, TweenOwner.Enter, curve, startValue, to, true, channel == AnimChannel.Translation);
             Register(enter.Operation, tween);
             tweens.Add(tween);
         }
