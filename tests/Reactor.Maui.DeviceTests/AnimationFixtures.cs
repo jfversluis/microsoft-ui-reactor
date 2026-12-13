@@ -427,7 +427,8 @@ public static partial class Fixtures
                 for (var i = 1; i <= restIndex; i++) lateness += Math.Max(0, sampled[i].WallMs - sampled[i - 1].WallMs - 17);
                 var restMs = restIndex >= 0 ? sampled[restIndex].WallMs - at : double.NaN;
                 log.Add($"enter at the {mode}: at rest {restMs:0} ms after the render, the frames' lateness {lateness:0} ms");
-                Check(restIndex >= 0 && restMs <= 500 + lateness + 250,
+                Check(restIndex >= 0, $"enter at the {mode}: no sampled frame at rest (the frames' lateness {lateness:0} ms): the enter ran long");
+                Check(restMs <= 500 + lateness + 250,
                     $"enter at the {mode}: at rest {restMs:0} ms after the render, past 500 ms + {lateness:0} ms of late frames + 250 ms: the enter ran long");
                 Close(1, AnimPlatform.Read(subject, AnimChannel.Opacity), $"enter at the {mode}: ends at rest", 0.01);
                 Close(1, AnimPlatform.Read(subject, AnimChannel.Scale), $"enter at the {mode}: ends at rest scale", 0.01);

@@ -621,6 +621,15 @@ internal static class WinTouch
     /// <summary>The <see cref="global::System.Diagnostics.Stopwatch"/> timestamps of the last <see cref="Drag"/>'s first and last frames.</summary>
     internal static (long First, long Last) LastFrames { get; private set; }
 
+    private static int s_framesInjected;
+    private static int s_gestures;
+
+    /// <summary>The gestures <see cref="Drag"/> has started injecting (read from any thread).</summary>
+    internal static int Gestures => Volatile.Read(ref s_gestures);
+
+    /// <summary>The frames the current or last <see cref="Drag"/> has injected (read from any thread).</summary>
+    internal static int FramesInjected => Volatile.Read(ref s_framesInjected);
+
     /// <summary>The driver's premise: no two frames further apart than this (a contact is lifted after about half a second).</summary>
     internal const double MaxGapMs = 300;
 
@@ -667,8 +676,13 @@ internal static class WinTouch
         {
             const Windows.UI.Input.Preview.Injection.InjectedInputPointerOptions Contact =
                 Windows.UI.Input.Preview.Injection.InjectedInputPointerOptions.InRange | Windows.UI.Input.Preview.Injection.InjectedInputPointerOptions.InContact;
-            void Frame(WinNative.POINT[] points, Windows.UI.Input.Preview.Injection.InjectedInputPointerOptions options) =>
+            Volatile.Write(ref s_framesInjected, 0);
+            Interlocked.Increment(ref s_gestures);
+            void Frame(WinNative.POINT[] points, Windows.UI.Input.Preview.Injection.InjectedInputPointerOptions options)
+            {
                 injector.InjectTouchInput([.. points.Select((p, i) => Info((uint)i + 1, p, options))]);
+                Interlocked.Increment(ref s_framesInjected);
+            }
             var clock = global::System.Diagnostics.Stopwatch.StartNew();
             var first = global::System.Diagnostics.Stopwatch.GetTimestamp();
             var last = 0.0;
