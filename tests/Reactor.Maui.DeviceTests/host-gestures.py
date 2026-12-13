@@ -12,6 +12,11 @@ session (`mobile: dragFromToWithVelocity`, which presses, drags at a velocity an
     REACTOR_HOST_GESTURES=1 REACTOR_DEVICE_TEST_FILTER=Characterize_Carousel \
       tests/Reactor.Maui.DeviceTests/run.sh ios <udid>
 
+The follower takes the log's state when the script starts, before its session: start it before run.sh launches the
+app (it may also start while run.sh builds, which removes the previous log first). A log that exists when it starts is a
+previous run's and is never replayed; the requests of the run whose REACTOR-RUN line it reads are served, each once.
+Its tests: `python3 -m unittest test_host_gestures` in this folder.
+
 Android needs none of this: run.sh answers REACTOR-GESTURE itself with `adb shell input motionevent`.
 """
 import json
@@ -66,89 +71,151 @@ def session(udid, version):
     return sid
 
 
-def follow(sid):
-    done, position = set(), 0
-    print('host-gestures: following', os.path.normpath(LOG), flush=True)
-    while True:
+# REACTOR-RUN <id>, the runner's first line: requests are served per run (their ids start again each run).
+RUN = re.compile(r'REACTOR-RUN ([0-9a-f]{8,32})$')
+# The bytes that identify a log's run (its first lines carry their timestamps and the run's id).
+HEAD_BYTES = 256
+
+
+class Follower:
+    """The requests in the run's log, each once per run, in order.
+
+    A log that exists when the follower starts is a previous run's (run.sh removes it before its build): it is followed
+    from its end, never replayed as real input into the new app. A new file (another inode), a shorter one or one whose
+    first bytes changed is a new run's, read from its start. A request is served only after its run's REACTOR-RUN line, and is keyed by that run, so a
+    new run's ids are never taken for ones already served, and nothing before a run line is performed.
+    """
+
+    def __init__(self, path):
+        self.path = path
+        self.inode = None
+        self.head = b''
+        self.position = 0
+        self.pending = b''
+        self.run = None
+        self.done = set()
         try:
-            size = os.path.getsize(LOG)
+            st = os.stat(path)
+            self.inode, self.position, self.head = st.st_ino, st.st_size, self._head()
+            print(f'host-gestures: {os.path.normpath(path)} is a previous run\'s ({st.st_size} bytes): following from its end', flush=True)
         except FileNotFoundError:
-            time.sleep(0.2)
-            continue
-        if size < position:
-            # run.sh started a new run: gesture ids start again.
-            position = 0
-            done.clear()
-        with open(LOG, 'r', errors='replace') as log:
-            log.seek(position)
-            data = log.read()
-            position = log.tell()
-        for match in DUMP.finditer(data):
-            did = int(match.group(1))
-            if ('dump', did) in done:
+            pass
+
+    def _head(self):
+        try:
+            with open(self.path, 'rb') as log:
+                return log.read(HEAD_BYTES)
+        except FileNotFoundError:
+            return b''
+
+    def poll(self):
+        """[(kind, id, nums, name)] for the complete lines written since the last poll."""
+        try:
+            st = os.stat(self.path)
+        except FileNotFoundError:
+            return []
+        # A new run's log: another file, a shorter one, or one rewritten in place (its first bytes differ), however long.
+        if st.st_ino != self.inode or st.st_size < self.position or (self.head and self._head()[:len(self.head)] != self.head):
+            self.inode, self.position, self.pending, self.run = st.st_ino, 0, b'', None
+            self.head = b''
+        if len(self.head) < HEAD_BYTES:
+            self.head = self._head()
+        with open(self.path, 'rb') as log:
+            log.seek(self.position)
+            chunk = log.read()
+            self.position = log.tell()
+        data = self.pending + chunk
+        # Only whole lines: a request read while its line is still being written would be cut short.
+        cut = data.rfind(b'\n') + 1
+        self.pending = data[cut:]
+        requests = []
+        for line in data[:cut].decode('utf-8', 'replace').splitlines():
+            line = line.rstrip('\r')
+            if match := RUN.search(line):
+                self.run = match.group(1)
                 continue
-            done.add(('dump', did))
-            try:
-                source = call('GET', f'/session/{sid}/source', timeout=120)['value']
-                with open(os.path.join(os.path.dirname(LOG), f'a11y-{did}.xml'), 'w') as out:
-                    out.write(source)
-                print(f'dump {did}: {len(source)} characters', flush=True)
-            except Exception as error:  # noqa: BLE001 - a failed dump is reported; the fixture doesn't wait on it
-                print(f'dump {did} failed: {error}', flush=True)
-        for match in DESK.finditer(data):
-            kind, rid = match.group(1), int(match.group(2))
-            if (kind, rid) in done:
+            if self.run is None:
                 continue
-            done.add((kind, rid))
-            nums = [int(v) for v in match.group(3).split()]
-            name = match.group(4)
-            started = time.time()
-            try:
-                if kind == 'TAP':
-                    call('POST', f'/session/{sid}/execute/sync', {'script': 'mobile: tap', 'args': [{'x': nums[0], 'y': nums[1]}]}, timeout=120)
-                elif kind == 'HOLD':
-                    call('POST', f'/session/{sid}/execute/sync', {'script': 'mobile: touchAndHold', 'args': [{'x': nums[0], 'y': nums[1], 'duration': nums[2] / 1000.0}]}, timeout=120)
-                elif kind == 'LDRAG':
-                    x, y, x2, y2, press, move = nums
-                    distance = max(1.0, ((x2 - x) ** 2 + (y2 - y) ** 2) ** 0.5)
-                    args = {'pressDuration': max(0.05, press / 1000.0), 'holdDuration': 0.3, 'velocity': distance / max(move / 1000.0, 0.05),
-                            'fromX': x, 'fromY': y, 'toX': x2, 'toY': y2}
-                    call('POST', f'/session/{sid}/execute/sync', {'script': 'mobile: dragFromToWithVelocity', 'args': [args]}, timeout=120)
-                elif kind == 'PINCH':
-                    found = call('POST', f'/session/{sid}/element', {'using': 'accessibility id', 'value': 'reactor-pinch-target'}, timeout=60)['value']
-                    element = found.get('ELEMENT') or found.get('element-6066-11e4-a52e-4f735466cecf')
-                    call('POST', f'/session/{sid}/execute/sync', {'script': 'mobile: pinch', 'args': [{'elementId': element, 'scale': nums[0] / 100.0, 'velocity': nums[1] / 100.0}]}, timeout=120)
-                elif kind == 'KEYS':
-                    key = KEY_NAMES.get(name, (name or '').lower())
-                    call('POST', f'/session/{sid}/execute/sync', {'script': 'mobile: keys', 'args': [{'keys': [{'key': key, 'modifierFlags': nums[0]}]}]}, timeout=120)
-                elif kind == 'BACKGROUND':
-                    call('POST', f'/session/{sid}/execute/sync', {'script': 'mobile: pressButton', 'args': [{'name': 'home'}]}, timeout=120)
-                    time.sleep(nums[0])
-                    call('POST', f'/session/{sid}/execute/sync', {'script': 'mobile: activateApp', 'args': [{'bundleId': 'com.microsoft.reactor.maui.devicetests'}]}, timeout=120)
-                elif kind == 'HOVER':
-                    actions = [{'type': 'pointer', 'id': 'mouse', 'parameters': {'pointerType': 'mouse'},
-                                'actions': [{'type': 'pointerMove', 'duration': 250, 'x': nums[0], 'y': nums[1]}]}]
-                    call('POST', f'/session/{sid}/actions', {'actions': actions}, timeout=120)
-                print(f'{kind.lower()} {rid}: {nums} {name or ""} ({time.time() - started:.2f} s)', flush=True)
-            except Exception as error:  # noqa: BLE001 - a failed request is reported; the fixture logs what it saw
-                print(f'{kind.lower()} {rid} failed: {error}', flush=True)
-        for match in PATTERN.finditer(data):
-            gid, x, y, dx, move, hold = (int(v) for v in match.groups())
-            if gid in done:
+            if match := DUMP.search(line):
+                request = ('DUMP', int(match.group(1)), [], None)
+            elif match := DESK.search(line):
+                request = (match.group(1), int(match.group(2)), [int(v) for v in match.group(3).split()], match.group(4))
+            elif match := PATTERN.search(line):
+                request = ('GESTURE', int(match.group(1)), [int(v) for v in match.groups()[1:]], None)
+            else:
                 continue
-            done.add(gid)
+            key = (self.run, request[0], request[1])
+            if key in self.done:
+                continue
+            self.done.add(key)
+            requests.append(request)
+        return requests
+
+
+def perform(sid, kind, rid, nums, name):
+    started = time.time()
+    try:
+        if kind == 'DUMP':
+            source = call('GET', f'/session/{sid}/source', timeout=120)['value']
+            with open(os.path.join(os.path.dirname(LOG), f'a11y-{rid}.xml'), 'w') as out:
+                out.write(source)
+            print(f'dump {rid}: {len(source)} characters', flush=True)
+            return
+        if kind == 'GESTURE':
+            x, y, dx, move, hold = nums
             args = {'pressDuration': 0.05, 'holdDuration': hold / 1000.0, 'velocity': abs(dx) / max(move / 1000.0, 0.01),
                     'fromX': x, 'fromY': y, 'toX': x + dx, 'toY': y}
-            started = time.time()
-            try:
-                call('POST', f'/session/{sid}/execute/sync', {'script': 'mobile: dragFromToWithVelocity', 'args': [args]}, timeout=120)
-                print(f'gesture {gid}: {x},{y} dx {dx} over {move} ms, hold {hold} ms ({time.time() - started:.2f} s)', flush=True)
-            except Exception as error:  # noqa: BLE001 - a failed gesture is reported, the fixture times out
-                print(f'gesture {gid} failed: {error}', flush=True)
+            call('POST', f'/session/{sid}/execute/sync', {'script': 'mobile: dragFromToWithVelocity', 'args': [args]}, timeout=120)
+            print(f'gesture {rid}: {x},{y} dx {dx} over {move} ms, hold {hold} ms ({time.time() - started:.2f} s)', flush=True)
+            return
+        if kind == 'TAP':
+            call('POST', f'/session/{sid}/execute/sync', {'script': 'mobile: tap', 'args': [{'x': nums[0], 'y': nums[1]}]}, timeout=120)
+        elif kind == 'HOLD':
+            call('POST', f'/session/{sid}/execute/sync', {'script': 'mobile: touchAndHold', 'args': [{'x': nums[0], 'y': nums[1], 'duration': nums[2] / 1000.0}]}, timeout=120)
+        elif kind == 'LDRAG':
+            x, y, x2, y2, press, move = nums
+            distance = max(1.0, ((x2 - x) ** 2 + (y2 - y) ** 2) ** 0.5)
+            args = {'pressDuration': max(0.05, press / 1000.0), 'holdDuration': 0.3, 'velocity': distance / max(move / 1000.0, 0.05),
+                    'fromX': x, 'fromY': y, 'toX': x2, 'toY': y2}
+            call('POST', f'/session/{sid}/execute/sync', {'script': 'mobile: dragFromToWithVelocity', 'args': [args]}, timeout=120)
+        elif kind == 'PINCH':
+            found = call('POST', f'/session/{sid}/element', {'using': 'accessibility id', 'value': 'reactor-pinch-target'}, timeout=60)['value']
+            element = found.get('ELEMENT') or found.get('element-6066-11e4-a52e-4f735466cecf')
+            call('POST', f'/session/{sid}/execute/sync', {'script': 'mobile: pinch', 'args': [{'elementId': element, 'scale': nums[0] / 100.0, 'velocity': nums[1] / 100.0}]}, timeout=120)
+        elif kind == 'KEYS':
+            key = KEY_NAMES.get(name, (name or '').lower())
+            call('POST', f'/session/{sid}/execute/sync', {'script': 'mobile: keys', 'args': [{'keys': [{'key': key, 'modifierFlags': nums[0]}]}]}, timeout=120)
+        elif kind == 'BACKGROUND':
+            call('POST', f'/session/{sid}/execute/sync', {'script': 'mobile: pressButton', 'args': [{'name': 'home'}]}, timeout=120)
+            time.sleep(nums[0])
+            call('POST', f'/session/{sid}/execute/sync', {'script': 'mobile: activateApp', 'args': [{'bundleId': 'com.microsoft.reactor.maui.devicetests'}]}, timeout=120)
+        elif kind == 'HOVER':
+            actions = [{'type': 'pointer', 'id': 'mouse', 'parameters': {'pointerType': 'mouse'},
+                        'actions': [{'type': 'pointerMove', 'duration': 250, 'x': nums[0], 'y': nums[1]}]}]
+            call('POST', f'/session/{sid}/actions', {'actions': actions}, timeout=120)
+        print(f'{kind.lower()} {rid}: {nums} {name or ""} ({time.time() - started:.2f} s)', flush=True)
+    except Exception as error:  # noqa: BLE001 - a failed request is reported; the fixture logs what it saw
+        print(f'{kind.lower()} {rid} failed: {error}', flush=True)
+
+
+def main(udid, version, path=LOG, start=None, polls=None):
+    """Follows the log from now, then opens the session (which can take minutes: WebDriverAgent's build and launch).
+
+    The follower takes the log's state before the session: a log the run writes while the session starts is the run's,
+    read from its start, not a previous run's. `start` and `polls` are for tests (the session factory, a bounded loop).
+    """
+    follower = Follower(path)
+    sid = (start or session)(udid, version)
+    print('host-gestures: following', os.path.normpath(path), flush=True)
+    while polls is None or polls > 0:
+        for request in follower.poll():
+            perform(sid, *request)
+        if polls is not None:
+            polls -= 1
         time.sleep(0.05)
 
 
 if __name__ == '__main__':
     if len(sys.argv) != 3:
         sys.exit(__doc__)
-    follow(session(sys.argv[1], sys.argv[2]))
+    main(sys.argv[1], sys.argv[2])

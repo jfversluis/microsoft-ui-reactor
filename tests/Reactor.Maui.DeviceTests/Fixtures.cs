@@ -81,6 +81,7 @@ public static partial class Fixtures
         .. WindowsGateFixtures(),
         .. WindowsDesktopFixtures(),
         .. CarouselWindowsFixtures(),
+        .. WindowsTouchFixtures(),
         .. WindowsDialogFixtures(),
         .. A11yFixtures(),
         new("NavigationStack_PushReachesThePlatform_AndBackIsReported", NavigationBack),

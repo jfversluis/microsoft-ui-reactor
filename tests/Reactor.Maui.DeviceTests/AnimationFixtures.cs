@@ -128,7 +128,8 @@ public static partial class Fixtures
                 var turnTicks = Environment.TickCount64 - actionTicks;
                 var turnWrites = writes.Values.Select(w => w.Value).ToList();
                 await Task.Delay(800);
-                var frames = s.Frames.Where(f => f.WallMs >= actionWall).Select(f => (f.Seq, V: f.Values[0])).ToList();
+                var sampled = s.Frames.Where(f => f.WallMs >= actionWall).ToList();
+                var frames = sampled.Select(f => (f.Seq, V: f.Values[0])).ToList();
                 var firstMove = frames.FindIndex(f => Math.Abs(f.V - rest) > tol);
                 Check(firstMove >= 0, $"{channel}: the presentation moved after the change");
                 var snapped = Math.Abs(frames[firstMove].V - target) <= tol;
@@ -155,6 +156,16 @@ public static partial class Fixtures
                 var end = AnimPlatform.Read(subject, channel);
                 if (endWait.ElapsedMilliseconds >= 50) log.Add($"{channel}: the end read waited {endWait.ElapsedMilliseconds} ms past the window");
                 var changes = frames.Zip(frames.Skip(1)).Count(p => Math.Abs(p.First.V - p.Second.V) > 1e-6);
+                // The count's positive control, as Transition_EnterExit's enter has it: the sampler saw the tween's span. A
+                // stall of the UI thread for half the tween or more (from the change, the frames until the target) leaves a
+                // real tween too few changes, as MAUI's ticker doesn't catch up (C2): on Windows CI 3 writes and 2 changes
+                // (the flake ledger, round 2). There the count can't tell a tween from a jump, and (a) is the evidence: a jump
+                // shows the target in its first moved frame.
+                var toTarget = sampled.FindIndex(f => Math.Abs(f.Values[0] - target) <= tol);
+                var stallMs = sampled.Count > 0 ? sampled[0].WallMs - actionWall : 0.0;
+                for (var i = 1; i <= (toTarget < 0 ? sampled.Count - 1 : toTarget); i++) stallMs = Math.Max(stallMs, sampled[i].WallMs - sampled[i - 1].WallMs);
+                var countObservable = stallMs < 250;
+                if (!countObservable) log.Add($"{channel}: a {stallMs:0} ms stall before the target: the change count isn't observable, (a) is the evidence");
                 log.Add($"{channel}: start turn: ticker {(tickerWasRunning ? "running" : "idle")}, fires {turnFires}, TickCount64 +{turnTicks} ms, writes [{string.Join(", ", turnWrites.Select(v => v.ToString("0.####")))}]");
                 log.Add($"{channel}: motion {(probe.Ticker.SystemEnabled ? "on" : "OFF")}; model at the end of the turn {model:0.###} (from {rest}); first moving frame {firstMove} value {frames[firstMove].V:0.###}; " +
                     $"monotonic {monotonic}; (c) {checkedFrames} frames, mismatches offset 0: {mismatch[0]}, offset 1: {mismatch[1]}; writes {writes.Count}; changes {changes}; end {end:0.###}");
@@ -176,7 +187,7 @@ public static partial class Fixtures
                 // catch up a stall, C2) leaves a real tween only a few: 5 writes and 4 changes once on Windows CI, so the
                 // bar is 3 there and stays 5 elsewhere (PR #29 L13).
                 var minChanges = OperatingSystem.IsWindows() ? 3 : 5;
-                Check(changes >= minChanges, $"{channel}: only {changes} presentation changes (fewer than {minChanges}): it didn't animate");
+                Check(!countObservable || changes >= minChanges, $"{channel}: only {changes} presentation changes (fewer than {minChanges}): it didn't animate");
                 Close(target, end, $"{channel}: the end value", tol);
                 c.Unmount();
                 await c.Settle(150);
@@ -363,7 +374,8 @@ public static partial class Fixtures
                 Element Tree() => VStack(8, Label("anchor").AutomationId("anim-anchor"),
                     present ? AnimSubject().Transition(Transition.Fade + Transition.Scale(0.5f), Curve.Linear(500)) : null).Padding(40);
                 using var s0 = new AnimSampler(() => c.TryFind<IView>(v => v.AutomationId == "anim-subject") is { Handler: not null } v
-                    ? [AnimPlatform.Read(v, AnimChannel.Opacity), AnimPlatform.Read(v, AnimChannel.Opacity, presented: false)] : [double.NaN, double.NaN], () => 0);
+                    ? [AnimPlatform.Read(v, AnimChannel.Opacity), AnimPlatform.Read(v, AnimChannel.Opacity, presented: false), AnimPlatform.Read(v, AnimChannel.Scale)]
+                    : [double.NaN, double.NaN, double.NaN], () => 0);
                 if (!present)
                 {
                     c.Show(Tree(), AnimRegistry(variant));
@@ -377,7 +389,16 @@ public static partial class Fixtures
                 else c.Render(Tree());
                 var subject = c.TryFind<IView>(v => v.AutomationId == "anim-subject");
                 var model = subject is null ? double.NaN : AnimPlatform.Read(subject, AnimChannel.Opacity, presented: false);
+                // The enter is read once it reached rest on the platform, not at a fixed delay: on a loaded Windows runner a
+                // 500 ms enter was still at 0.46–0.91 800 ms after the render (the sampler seeing 15–23 frames where it sees
+                // 50; the flake ledger, round 2). A tween that never reaches rest still fails below, after 5 s.
                 await Task.Delay(800);
+                var restWait = global::System.Diagnostics.Stopwatch.StartNew();
+                while (restWait.ElapsedMilliseconds < 5000
+                    && (c.TryFind<IView>(v => v.AutomationId == "anim-subject") is not { Handler: not null } shown
+                        || AnimPlatform.Read(shown, AnimChannel.Opacity) < 0.99 || Math.Abs(AnimPlatform.Read(shown, AnimChannel.Scale) - 1) > 0.01))
+                    await Task.Delay(16);
+                if (restWait.ElapsedMilliseconds >= 50) log.Add($"enter at the {mode}: rest reached {restWait.ElapsedMilliseconds} ms past the 800 ms read");
                 var sampled = s0.Frames.Where(f => f.WallMs >= at && !double.IsNaN(f.Values[0])).ToList();
                 var frames = sampled.Select(f => f.Values[0]).ToList();
                 var flashes = frames.TakeWhile(v => v < 0.999).Count() == 0 && frames.Count > 0 ? 1 : 0;
@@ -387,16 +408,33 @@ public static partial class Fixtures
                 // between start and rest, as MAUI's ticker doesn't catch up (C2); there the count can't tell a tween from a
                 // jump, and the start frame (a) is the evidence: a jump shows the rest value first.
                 var toRest = sampled.FindIndex(f => f.Values[0] >= 0.95);
-                var stallMs = 0.0;
+                // From the render, not from the first sample: a mount that held the UI thread (the subject's first frame
+                // came after the tween's start) is a stall too (Windows CI, twice: frames "0 1 1 1" and "0 0.91 0.91").
+                var stallMs = sampled.Count > 0 ? sampled[0].WallMs - at : 0.0;
                 for (var i = 1; i <= (toRest < 0 ? sampled.Count - 1 : toRest); i++) stallMs = Math.Max(stallMs, sampled[i].WallMs - sampled[i - 1].WallMs);
                 var observable = stallMs < 300;
                 if (!observable) log.Add($"enter at the {mode}: a {stallMs:0} ms stall before rest: the mid-way count isn't observable, the start frame is the evidence");
                 subject ??= c.ById<IView>("anim-subject");
-                log.Add($"enter at the {mode}: model at the end of the turn {model:0.###}; frames {frames.Count}, first {string.Join(" ", frames.Take(4).Select(v => v.ToString("0.##")))}, mid-way frames {rising}; end {AnimPlatform.Read(subject, AnimChannel.Opacity):0.##} scale {AnimPlatform.Read(subject, AnimChannel.Scale):0.##}");
+                log.Add($"enter at the {mode}: model at the end of the turn {model:0.###}; frames {frames.Count} (the first {(sampled.Count > 0 ? sampled[0].WallMs - at : double.NaN):0} ms after the render, the longest gap to rest {stallMs:0} ms), first {string.Join(" ", frames.Take(4).Select(v => v.ToString("0.##")))}, mid-way frames {rising}; end {AnimPlatform.Read(subject, AnimChannel.Opacity):0.##} scale {AnimPlatform.Read(subject, AnimChannel.Scale):0.##}");
                 Check(flashes == 0, $"enter at the {mode} (a): the first presented frame shows the rest value (a flash)");
                 Check(double.IsNaN(model) || model < 0.05, $"enter at the {mode} (b): the model holds {model:0.##} at the end of the turn, not the start state 0");
                 Check(!observable || rising >= 5, $"enter at the {mode}: only {rising} frames between start and rest");
                 Check(observable || frames.Count > 0 && frames[0] < 0.05, $"enter at the {mode}: after a stall, the first presented frame is {(frames.Count > 0 ? frames[0] : double.NaN):0.##}, not the start 0");
+                // The enter's length, now that its end isn't read at a fixed time: the first frame at rest on both channels
+                // comes within the tween's 500 ms plus the frames' lateness (each frame's delay past a 60 Hz period, which a
+                // loaded runner's ticker doesn't make up) plus 250 ms. A tween two or more times as long, on either channel,
+                // fails it on a healthy runner.
+                var restIndex = sampled.FindIndex(f => f.Values[0] >= 0.99 && Math.Abs(f.Values[2] - 1) <= 0.01);
+                var lateness = sampled.Count > 0 ? Math.Max(0, sampled[0].WallMs - at - 17) : 0.0;
+                for (var i = 1; i <= restIndex; i++) lateness += Math.Max(0, sampled[i].WallMs - sampled[i - 1].WallMs - 17);
+                var restMs = restIndex >= 0 ? sampled[restIndex].WallMs - at : double.NaN;
+                var opacityRest = sampled.FindIndex(f => f.Values[0] >= 0.99);
+                var scaleRest = sampled.FindIndex(f => Math.Abs(f.Values[2] - 1) <= 0.01);
+                log.Add($"enter at the {mode}: at rest {restMs:0} ms after the render (opacity {(opacityRest >= 0 ? sampled[opacityRest].WallMs - at : double.NaN):0} ms, "
+                    + $"scale {(scaleRest >= 0 ? sampled[scaleRest].WallMs - at : double.NaN):0} ms), the frames' lateness {lateness:0} ms");
+                Check(restIndex >= 0, $"enter at the {mode}: no sampled frame at rest on both opacity and scale (the frames' lateness {lateness:0} ms): the enter ran long");
+                Check(restMs <= 500 + lateness + 250,
+                    $"enter at the {mode}: at rest {restMs:0} ms after the render, past 500 ms + {lateness:0} ms of late frames + 250 ms: the enter ran long");
                 Close(1, AnimPlatform.Read(subject, AnimChannel.Opacity), $"enter at the {mode}: ends at rest", 0.01);
                 Close(1, AnimPlatform.Read(subject, AnimChannel.Scale), $"enter at the {mode}: ends at rest scale", 0.01);
                 c.Unmount();
@@ -487,14 +525,24 @@ public static partial class Fixtures
             var natives = new[] { "P", "X1", "X2" }.ToDictionary(id => id, id => (object)c.ById<IView>(id));
             await c.Settle(300);
             show = false;
+            var hiddenAt = AnimClock.Ms;
             c.Render(Mixed());
-            await Task.Delay(500);
+            // The parent is replaced once X1's 200 ms exit ended (its native left the stack), while X2's 1500 ms exit plays:
+            // not at a fixed 500 ms, which a loaded Windows runner passed with X1's exit still playing (X1 then went with
+            // its ancestor: "X1 released through the ledger: 0"; the flake ledger, round 2).
+            var stack = (IVisualTreeElement)c.ById<IView>("anim-anchor").Parent!;
+            bool InStack(string id) => stack.GetVisualChildren().Any(v => ReferenceEquals(v, natives[id]));
+            while (InStack("X1") && AnimClock.Ms - hiddenAt < 1200) await Task.Delay(16);
+            var replacedAt = AnimClock.Ms - hiddenAt;
+            Check(!InStack("X1") && InStack("X2"), $"F1's premise: X1's exit ended and X2's still plays when the parent is replaced ({replacedAt:0} ms; X1 in the stack {InStack("X1")}, X2 {InStack("X2")})");
+            await Task.Delay(Math.Max(0, 500 - (int)replacedAt));
+            replacedAt = AnimClock.Ms - hiddenAt;
             stackShown = false;
             c.Render(Mixed());
             await Task.Delay(400);
             var counts = natives.ToDictionary(kv => kv.Key, kv => released.GetValueOrDefault(kv.Value));
             var x2Handler = ((IView)natives["X2"]).Handler is not null;
-            log.Add($"mixed-root ghost, parent replaced at 500 ms: releases {string.Join(", ", counts.Select(kv => $"{kv.Key} {kv.Value}"))} (X2 still attached: released with its ancestor, handler afterwards {x2Handler}); natives released twice {released.Count(kv => kv.Value > 1)}");
+            log.Add($"mixed-root ghost, parent replaced at {replacedAt:0} ms: releases {string.Join(", ", counts.Select(kv => $"{kv.Key} {kv.Value}"))} (X2 still attached: released with its ancestor, handler afterwards {x2Handler}); natives released twice {released.Count(kv => kv.Value > 1)}");
             // P (plain) and X1 (exit done) were detached into the ledger: released once each through it. X2 was still in
             // the native list: the ancestor's release takes it with its subtree, and the ledger doesn't release it again.
             Equal(1, counts["P"], "F1: P released through the ledger");
