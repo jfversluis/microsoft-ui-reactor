@@ -636,7 +636,11 @@ internal sealed class AppScrollDriver(IAppScrollSurface surface, AppScrollTarget
         if (_skipFinal)
         {
             _skipFinal = false;
-            if (target.Active) return true;
+            if (target.Active)
+            {
+                surface.Log($"the final at {surface.Offset:0.#} was being dispatched when the app's scroll was asked: not its stop");
+                return true;
+            }
         }
         if (!target.Active)
         {

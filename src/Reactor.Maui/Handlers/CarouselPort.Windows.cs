@@ -128,9 +128,13 @@ internal sealed class ReactorCarouselViewHandler : MauiCarouselHandler
     /// <summary>A non-intermediate <c>ViewChanged</c> is being dispatched to MAUI's handler (its Scrolled answer runs inside).</summary>
     internal bool InFinalDispatch { get; private set; }
 
+    // A dispatch MAUI's handler threw out of (its HandleScroll after a disconnect) never reaches the closer: the next one's
+    // opener sets the flag afresh, and the port reads it only while its own ViewChanged hasn't run yet for this event.
     private void ViewChangedOpen(object? sender, WC.ScrollViewerViewChangedEventArgs e) => InFinalDispatch = !e.IsIntermediate;
 
     private void ViewChangedClose(object? sender, WC.ScrollViewerViewChangedEventArgs e) => InFinalDispatch = false;
+
+    internal void EndFinalDispatch() => InFinalDispatch = false;
 
     protected override void OnScrollViewerFound(WC.ScrollViewer scrollViewer)
     {
@@ -484,6 +488,7 @@ internal sealed class WinUICarouselPort : ICarouselPort, IDisposable
     private void OnViewChanged(object? sender, WC.ScrollViewerViewChangedEventArgs e)
     {
         if (!e.IsIntermediate) Log($"view changed (final) at {_sv?.HorizontalOffset:0.#}");
+        _handler.EndFinalDispatch();
         if (!e.IsIntermediate && _landingHide is not null && _projection is { } landing && Sample() is { Aligned: true } there && there.Shown == landing.Target)
             ReleaseLandingHide("landed");
         _motion.ViewChanged(e.IsIntermediate);
@@ -1104,7 +1109,25 @@ internal sealed class WinUICarouselPort : ICarouselPort, IDisposable
     // extent (run 48830952266: still at 388 at the 500 ms bound when only the controller's next projection asked, at 1.6 s).
     private void ChaseStalled() => NextFrame(() =>
     {
-        if (_disposed || _landingHide is null) return;
+        try
+        {
+            ChaseFrame();
+        }
+        catch (Exception ex)
+        {
+            // Never into the frame's dispatch; the hide's bound still releases it.
+            Log($"the chase failed: {ex.GetType().Name}: {ex.Message}");
+            DiagnosticLog.Warning(LogCategory.Reactor, "CarouselView.Chase", $"The carousel's stalled jump chase failed: {ex}");
+        }
+    });
+
+    private void ChaseFrame()
+    {
+        if (_disposed || _landingHide is null)
+        {
+            Log($"the chase ends: {(_disposed ? "disposed" : "shown")}");
+            return;
+        }
         if (!_ownJump || _projection is not { Superseded: false } call || _own.Target is not { } target || _sv is not { } sv)
         {
             Log($"the chase ends: own jump {_ownJump}, projection {(_projection is null ? "none" : _projection.Superseded ? "superseded" : "open")}, target {_own.Target:0.#}");
@@ -1118,9 +1141,10 @@ internal sealed class WinUICarouselPort : ICarouselPort, IDisposable
             AskOwnJumpAgain(sv, target);
             _list.UpdateLayout();
         }
+        else Log($"the chase: at {sv.HorizontalOffset:0.#} for {target:0.#}, sample {Sample()}");
         if (Sample() is { Aligned: true } there && there.Shown == call.Target) ReleaseLandingHide("landed");
         else ChaseStalled();
-    });
+    }
 
     private void ReleaseLandingHide(string why)
     {
