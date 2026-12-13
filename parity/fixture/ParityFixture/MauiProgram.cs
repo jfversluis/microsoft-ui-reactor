@@ -28,6 +28,7 @@ public sealed class App : Application
         return variant switch
         {
             FixtureVariant.Xaml => new Window(XamlRoot.Create()) { Title = title },
+            FixtureVariant.D8 => new Window(D8Page.Create()) { Title = title },
             FixtureVariant.Direct => new ReactorWindow(Microsoft.UI.Reactor.Maui.Factories.Component<FixtureRoot>(), activationState, DirectHandlers.CreateRegistry()) { Title = title },
             _ => new ReactorWindow(Microsoft.UI.Reactor.Maui.Factories.Component<FixtureRoot>(), activationState, MauiHandlers.CreateRegistry()) { Title = title },
         };

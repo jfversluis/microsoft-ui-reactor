@@ -26,6 +26,7 @@ public static class Premises
         var target = new Sessions.Target(new Uri(a.Get("server", "http://127.0.0.1:4723")), a.Get("app"),
             a.Get("bundle", "com.microsoft.reactor.parityfixture"), a.Optional("udid"), a.Optional("wdaurl"),
             a.Optional("wdaport") is { } p ? int.Parse(p) : null, int.Parse(a.Get("systemport", "8221")));
+        if (a.Optional("d8") is not null) return D8(platform, target, outRoot, int.Parse(a.Get("repeat", "1")));
         var variants = a.Get("variants", "xaml,direct,controls").Split(',');
         var repeat = int.Parse(a.Get("repeat", "1"));
         var minimal = a.Get("reads", "all") == "minimal";
@@ -116,6 +117,55 @@ public static class Premises
         File.WriteAllText(Path.Combine(dir, $"{name}.reads.json"), JsonSerializer.Serialize(reads, new JsonSerializerOptions { WriteIndented = true }));
         try { d.GetScreenshot().SaveAsFile(Path.Combine(dir, $"{name}.png")); } catch (Exception ex) { rec("screenshot-error", new { name, ex.Message }); }
         rec("snapshot", new { name, sourceMs, readMs = readMs.ElapsedMilliseconds, ids = ids.Length });
+    }
+
+    /// <summary>The D8 probe (spec 909 D8; impl-4f3's request): in the fixture's d8 variant, Clear + SendKeys "xyz" into the
+    /// XAML, Reactor direct and Reactor Controls entries, in two orders (XAML first, XAML last), reading each entry right
+    /// after typing; then focus moves to a neutral button and, after a pause, every entry's native value, the app's
+    /// committed echo and the native editing-event log are read, with screenshots. Records only.</summary>
+    static int D8(PlatformKind platform, Sessions.Target target, string outRoot, int repeat)
+    {
+        var orders = new Dictionary<string, string[]>
+        {
+            ["xaml-first"] = ["x", "rd", "rc"],
+            ["xaml-last"] = ["rd", "rc", "x"],
+        };
+        var failures = 0;
+        foreach (var rep in Enumerable.Range(1, repeat))
+            foreach (var (order, cols) in orders)
+            {
+                var dir = Directory.CreateDirectory(Path.Combine(outRoot, "d8", $"r{rep:00}-{order}")).FullName;
+                using var log = new StreamWriter(Path.Combine(dir, "d8.jsonl")) { AutoFlush = true };
+                void Rec(string kind, object data) => log.WriteLine(JsonSerializer.Serialize(new { t = DateTime.UtcNow.ToString("O"), kind, data }));
+                AppiumDriver? d = null;
+                try
+                {
+                    d = Sessions.Create(platform, target, new Dictionary<string, string> { ["PARITY_VARIANT"] = "d8" });
+                    d.Manage().Timeouts().ImplicitWait = TimeSpan.Zero;
+                    if (WaitFor(d, platform, "d8_neutral", 90) is null) { Rec("error", new { what = "d8_neutral never appeared" }); failures++; continue; }
+                    Thread.Sleep(1500);
+                    string? Read(string id) { try { return WaitFor(d, platform, id, 5)?.Text; } catch (Exception ex) { return "!" + ex.GetType().Name; } }
+                    foreach (var c in cols)
+                    {
+                        var e = WaitFor(d, platform, $"d8_{c}_entry", 10) ?? throw new InvalidOperationException($"d8_{c}_entry not found");
+                        e.Click(); Thread.Sleep(300);
+                        e.Clear(); Thread.Sleep(300);
+                        e.SendKeys("xyz"); Thread.Sleep(500);
+                        Rec("typed", new { column = c, entry = Read($"d8_{c}_entry"), echo = Read($"d8_{c}_echo") });
+                        d.GetScreenshot().SaveAsFile(Path.Combine(dir, $"typed-{c}.png"));
+                    }
+                    Tap(d, platform, "d8_neutral");
+                    Thread.Sleep(2000);
+                    foreach (var c in new[] { "x", "rd", "rc" })
+                        Rec("after-blur", new { column = c, entry = Read($"d8_{c}_entry"), echo = Read($"d8_{c}_echo") });
+                    Rec("log", new { log = Read("d8_log") });
+                    d.GetScreenshot().SaveAsFile(Path.Combine(dir, "after-blur.png"));
+                    File.WriteAllText(Path.Combine(dir, "after-blur.xml"), d.PageSource);
+                }
+                catch (Exception ex) { Rec("error", new { what = ex.GetType().Name, message = ex.Message.Split('\n')[0] }); failures++; }
+                finally { try { d?.Quit(); } catch { } }
+            }
+        return failures == 0 ? 0 : 1;
     }
 
     /// <summary>V-3's raw data (spec 909 PI4–PI5): the list's source after scrolling well past the recycle window (40 items,

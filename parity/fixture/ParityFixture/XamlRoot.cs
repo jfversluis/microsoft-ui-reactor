@@ -25,7 +25,7 @@ public static class XamlRoot
                 // A bound key (spec 909 PI4.1), the patch shape the originals get. The binding writes the bindable property
                 // directly, not through AutomationId's set-once CLR setter, so a recycled cell is rebound; V-3 checks that
                 // the platform's id follows it.
-                label.SetBinding(Element.AutomationIdProperty, new Binding(nameof(FixtureData.Item.Key), stringFormat: "fx_{0}"));
+                label.SetBinding(Microsoft.Maui.Controls.Element.AutomationIdProperty, new Binding(nameof(FixtureData.Item.Key), stringFormat: "fx_{0}"));
                 return label;
             }),
         };

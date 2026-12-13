@@ -4,7 +4,7 @@ namespace ParityFixture;
 /// variant, the original's side), Reactor on the direct registry, or Reactor on the Controls registry. Chosen at launch,
 /// so one installed app serves all three: the PARITY_VARIANT environment variable (iOS, Mac Catalyst), a
 /// `--variant <name>` argument (Windows) or a `variant` intent extra (Android, set in MainActivity).</summary>
-public enum FixtureVariant { Xaml, Direct, Controls }
+public enum FixtureVariant { Xaml, Direct, Controls, D8 }
 
 public static class Variant
 {
@@ -30,6 +30,7 @@ public static class Variant
         "xaml" => FixtureVariant.Xaml,
         "direct" => FixtureVariant.Direct,
         "controls" => FixtureVariant.Controls,
+        "d8" => FixtureVariant.D8,
         _ => null,
     };
 }

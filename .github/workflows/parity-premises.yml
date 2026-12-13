@@ -2,7 +2,7 @@ name: Parity premises (5-1)
 
 # Spec 909 §9.6: measures the 5-1 premises on hosted runners. This workflow records evidence; the decisions are made
 # from its artifacts (Reactor.Parity premises-analyze) and recorded in the spec. It runs on a push to the phase branch
-# whose head commit message contains [premises] (every platform) or [premises:windows|apple|ios|mac|android|v6] (one leg), or by
+# whose head commit message contains [premises] (every platform) or [premises:windows|apple|ios|mac|android|v6|d8] (one leg), or by
 # dispatch once the workflow is on the default branch. [x10] repeats each launch ten times (the premises' 10/10).
 
 on:
@@ -29,7 +29,7 @@ env:
 jobs:
   build-apple:
     name: Build (iOS simulator, Mac Catalyst, Android)
-    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[premises]') || contains(github.event.head_commit.message, '[premises:apple]') || contains(github.event.head_commit.message, '[premises:ios]') || contains(github.event.head_commit.message, '[premises:mac]') || contains(github.event.head_commit.message, '[premises:android]') || contains(github.event.head_commit.message, '[premises:v6]')
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[premises]') || contains(github.event.head_commit.message, '[premises:apple]') || contains(github.event.head_commit.message, '[premises:ios]') || contains(github.event.head_commit.message, '[premises:mac]') || contains(github.event.head_commit.message, '[premises:android]') || contains(github.event.head_commit.message, '[premises:v6]') || contains(github.event.head_commit.message, '[premises:d8]')
     runs-on: xcode-27
     timeout-minutes: 60
     steps:
@@ -207,6 +207,52 @@ jobs:
         if: always()
         with:
           name: premises-mac-v6
+          path: out/
+
+  mac-d8:
+    name: Mac Catalyst (D8 probe, both typing orders)
+    needs: build-apple
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[premises]') || contains(github.event.head_commit.message, '[premises:d8]')
+    runs-on: xcode-27
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 11.0.x
+      - name: Start the V-6 dialog watcher (answers with Allow, ledgered)
+        run: mkdir -p out && (ACTION=allow nohup parity/premises/mac-dialog-watch.sh out/v6 > out/v6-watch.log 2>&1 &) ; sleep 2
+      - uses: actions/download-artifact@v4
+        with:
+          name: fixture-apple
+          path: dist
+      - name: Appium {{ env.APPIUM_VERSION }}, Mac2 (WDA-Mac prebuilt) and the harness
+        run: |
+          sudo xcode-select -s /Applications/Xcode_27.2.0.app
+          sudo automationmodetool enable-automationmode-without-authentication || true
+          mkdir -p fixture && tar -xzf dist/fixture-mac.tgz -C fixture && ls fixture
+          mkdir -p $RUNNER_TEMP/appium && cd $RUNNER_TEMP/appium
+          npm init -y >/dev/null && npm install --no-audit --no-fund appium@$APPIUM_VERSION
+          export APPIUM_HOME=$RUNNER_TEMP/appium/home; npx appium driver install mac2@5.3.0
+          s=$(date +%s); xcodebuild build-for-testing -project home/node_modules/appium-mac2-driver/WebDriverAgentMac/WebDriverAgentMac.xcodeproj -scheme WebDriverAgentRunner COMPILER_INDEX_STORE_ENABLE=NO -quiet > $GITHUB_WORKSPACE/out/wda-mac-build.log 2>&1 || echo "wda-mac prebuild rc=$?"; echo "wda-mac prebuild $(( $(date +%s)-s ))s"
+          dotnet build $GITHUB_WORKSPACE/tools/Reactor.Parity/Reactor.Parity.csproj -c Release -nologo -v:q
+      - name: D8
+        continue-on-error: true
+        run: |
+          export APPIUM_HOME=$RUNNER_TEMP/appium/home
+          (cd $RUNNER_TEMP/appium && npx appium --address 127.0.0.1 --port 4724 --log $GITHUB_WORKSPACE/out/appium-mac.log --log-timestamp &)
+          for i in $(seq 1 90); do curl -sf http://127.0.0.1:4724/status >/dev/null && break; sleep 2; done
+          s=$(date +%s)
+          dotnet tools/Reactor.Parity/bin/Release/net11.0/Reactor.Parity.dll premises --platform mac --d8 --repeat 2 --server http://127.0.0.1:4724 --app "$(ls -d $PWD/fixture/*.app | head -1)" --systemport 10120 --out out/premises/mac
+          echo "mac d8 $(( $(date +%s)-s ))s"
+          for f in out/premises/mac/d8/*/d8.jsonl; do echo "== $f"; cat "$f"; done
+      - name: Stop the watcher
+        if: always()
+        run: pkill -f mac-dialog-watch.sh || true; cat out/v6/dialog-watch.jsonl 2>/dev/null || echo "no dialog seen"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: premises-mac-d8
           path: out/
 
   android:
