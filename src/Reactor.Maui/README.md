@@ -115,7 +115,9 @@ var registry = MauiHandlers.CreateRegistry().Register(rating);
 `RegisterForDerivedTypes` covers a family of element records with a non-generic base, such as the
 closed types of a generic `Chip<T> : ChipBase`. A registration for exactly one type wins over it.
 Unlike WinUI's process-wide `ControlRegistry`, where the first registration wins, a MAUI registry
-belongs to the roots you pass it to.
+belongs to the roots you pass it to. Beneath every registry is one process-wide layer,
+`ElementHandlerRegistry.RegisterShared` (and `RegisterSharedForDerivedTypes`), which generated wrappers register
+themselves in: a registry's own registration for a type wins over it.
 
 The direct renderer switches an element to its Controls version when it uses a setting that only
 Controls supports (`.Style()`, `.StyleClass()`, gestures, shadows, clipping, `MaxLines`…), so you
@@ -290,6 +292,37 @@ return VStack(
         OnNavigated = e => { if (e.Result == WebNavigationResult.Success) setCurrent(e.Url); },
     }).Ref(web).Height(400));
 ```
+
+### HybridWebView
+
+`HybridWebView(hybridRoot, defaultFile, onRawMessageReceived)` is MAUI's `HybridWebView` (spec 907 §4.2): web content from the
+app package's `hybridRoot` folder (a `MauiAsset`, `wwwroot` by default), starting at `defaultFile`. `onRawMessageReceived`
+receives the page's `window.HybridWebView.SendRawMessage(...)` messages after the platform's callback, and only for the
+item that owns the view when it runs: a message raised before a recycled cell shows another item reaches neither item.
+MAUI loads the root once, so changing `hybridRoot` or `defaultFile` mounts a new view. Call the view
+(`SendRawMessage`, `EvaluateJavaScriptAsync`, `InvokeJavaScriptAsync`) through a ref, and set a JavaScript-callable
+target once in `.OnMount(v => ((HybridWebView)v).SetInvokeJavaScriptTarget(…))`:
+
+```csharp
+var web = UseElementRef<HybridWebView>();
+return VStack(
+    Button("Ping", () => web.Current?.SendRawMessage("ping")),
+    HybridWebView("wwwroot", onRawMessageReceived: message => setLast(message))
+        .Ref(web)
+        .Height(400));
+```
+
+A message sent to a view Reactor removed is dropped without an error, and the ref is released. Removed and shown again,
+the page loads from scratch; to keep one page (and its script state) across removals, host your own instance with
+`XamlHost(webView)`, which Reactor never disconnects. Like a `WebView`, it has no intrinsic height: size it or give it a
+filling slot.
+
+Treat raw messages as untrusted input (the page can send anything), keep the object you give
+`SetInvokeJavaScriptTarget` narrow (the page can call every public method on it), and don't load untrusted content into
+the hybrid root's origin. In a list with `ReuseItemTrees`, a recycled cell keeps the page and its script state: a
+message raised after the cell shows another item comes from the same page, so tag messages with the item they are
+about (or key the element by item, which mounts a page per item). On Android the platform raises the message off the UI
+thread, so the owner Reactor checks is the one current when the report is posted.
 
 ### The caret and selection
 
@@ -732,9 +765,194 @@ size or a filling slot, and put third-party content under an `ErrorBoundary`. Fo
 event (an `await`, a timer), take `ctx.Capture()` in the handler and call `TryGetProps` when it runs: it is false
 once a recycled cell shows another item, so the old item's event reaches neither item.
 
-`.OnMount(view => …)` runs once per native view, after the modifiers (the place to add a behavior once; `.Set`
-runs after every render), and `.OnUnmount(view => …)` once when the view leaves Reactor. Like `.Set`, they make an
-element a Controls view on the direct registry.
+`.OnMount(view => …)` runs once per native view, after the modifiers, and `.OnUnmount(view => …)` once when the view
+leaves Reactor. Like `.Set`, they make an element a Controls view on the direct registry.
+
+### Behaviors
+
+`.Behavior(create, update, key)` attaches a MAUI behavior (the toolkit's or your own) to a view, and
+`Page(...).Behavior(...)` to a page (spec 907 §4.1). Don't add behaviors in `.Set`, which runs after every render and
+would add one each time.
+
+```csharp
+Image("icon.png")
+    .Behavior(() => new IconTintColorBehavior(), b => b.TintColor = tint)
+
+Entry(text, setText)
+    .Behavior(() => new TextValidationBehavior { RegexPattern = "^#(?:[0-9a-fA-F]{3}){1,2}$", InvalidStyle = invalid },
+        key: "hex")
+```
+
+- `create` runs once per native view; `update` runs after it (before the behavior is attached) and on every render,
+  so it can read anything (as `XamlHost`'s updater). A behavior is never recreated by a render.
+- Without a `key`, a behavior's identity is its type and its place among the element's unkeyed behaviors of that type.
+  Inserting a second one of a type before an existing one shifts the places: the existing instance (with whatever it
+  set up when it was created) now serves the inserted declaration, and the original declaration gets a new instance.
+  Key behaviors whose position can change.
+- When the view leaves Reactor, each of its Reactor behaviors is removed from `Behaviors` (its `OnDetachingFrom` runs)
+  after `.OnUnmount` and before the view is released. MAUI alone never detaches a plain `Behavior`; a `PlatformBehavior`
+  also detaches at `Unloaded`. Behaviors you add yourself (in `.OnMount`, or a control's own) are never touched.
+- A behavior added by a later render attaches at once, a `PlatformBehavior` with its platform view.
+- In a list with `ReuseItemTrees`, a cell's view keeps its behaviors across items and `update` runs with each item's
+  values. On Android a `PlatformBehavior` still detaches and attaches again as the list recycles the view (MAUI's
+  `Loaded`/`Unloaded`).
+- `.Behavior` makes the element a Controls view on the direct registry.
+- **A property both Reactor and a behavior write is a collision.** Reactor writes a declared property as a local value,
+  so a behavior that changes the view's `Style` (`TextValidationBehavior`'s `InvalidStyle`) can't override it: its
+  style shows only for properties you leave undeclared (declare `TextColor` and the invalid style's color never
+  shows). A behavior that writes a local value itself keeps it until the declaration next changes. Leave such
+  properties undeclared, or show the state from Reactor (read `IsValid` in `update`).
+- Page behaviors: `EventToCommandBehavior` on a page (`Appearing`, `NavigatedTo`) maps to Reactor's page lifecycle
+  (`OnAppearing`, `UseNavigationLifecycle`); on views it works as is. The toolkit's `StatusBarBehavior` (iOS and Android
+  only) doesn't restore the status bar when removed, and shows nothing on Android 15+'s edge-to-edge.
+
+### Toast and Snackbar
+
+CommunityToolkit.Maui's `Toast` and `Snackbar` need no Reactor API: call `Toast.Make(…).Show()` or
+`Snackbar.Make(…).Show()` from an event handler or an effect. Anchor a Snackbar to a Reactor view through a ref:
+
+```csharp
+var anchor = UseElementRef<IView>();
+return VStack(
+    Label("Saved").Ref(anchor),
+    Button("Undo", () => Snackbar.Make("Deleted", undo, "Undo", TimeSpan.FromSeconds(5), anchor: anchor.Current).Show()));
+```
+
+A Snackbar outlives its anchor: if the anchor unmounts while it shows, it stays (no longer beside it on iOS and Mac
+Catalyst) until its duration ends or you call `Dismiss()`, so dismiss it when its anchor goes.
+
+On Windows the toolkit's Toast and Snackbar are Windows App SDK app notifications and opt-in:
+`UseMauiCommunityToolkit(o => o.SetShouldEnableSnackbarOnWindows(true))`, plus the toolkit's `Package.appxmanifest`
+setup for a packaged app; without the opt-in `Make` and `Show` throw. In an unpackaged app (Reactor's Windows test app)
+`Show` still throws inside the toolkit (an `ArgumentNullException` from its notification listing), whether or not the app
+registers for app notifications (measured); a packaged app is unmeasured (spec 907 §4.7).
+
+### BlazorWebView
+
+A `BlazorWebView` goes through `XamlHost`; there's no element for it. The app is a Razor SDK project (as MAUI's Blazor
+template is: BlazorWebView's build needs the static web assets SDK) with `builder.Services.AddMauiBlazorWebView()`, and
+its `HostPage` lives under `wwwroot`.
+
+```csharp
+XamlHost(() => new BlazorWebView
+{
+    HostPage = "wwwroot/index.html",
+    RootComponents = { new RootComponent { Selector = "#app", ComponentType = typeof(Main) } },
+}).Grid(1, 0)
+```
+
+- The components get their scoped services from the web view's own scope (not the window's), and singletons from the
+  app's container. Share state with the Reactor side through a singleton both resolve (`UseService<T>()` and `[Inject]`).
+- `RootComponent.Parameters` are read when the web view starts: changing them later has no effect until it starts again.
+- Reactor disconnects the hosted view at unmount, which disposes the components; shown again, they start over. To keep a
+  component's state across removals, host your own instance with `XamlHost(blazorWebView)`.
+
+### Third-party controls: generated wrappers
+
+For a control you use often (Syncfusion's, the toolkit's, SkiaSharp's, Maps), generate a first-class element instead of
+hosting it with `XamlHost`. The package ships the wrapper generator (spec 907 §5): declare a partial record with the
+control's type, and the build adds its properties, `On{Event}` callbacks, a factory named after the control, and a
+handler that registers itself on both registries the first time the element type is used.
+
+```csharp
+using Microsoft.Maui.Devices.Sensors;
+using Microsoft.UI.Reactor.Wrappers;
+using Syncfusion.Maui.Toolkit.Charts;
+using ChartType = Syncfusion.Maui.Toolkit.Charts.SfCircularChart;
+using MapControl = Microsoft.Maui.Controls.Maps.Map;
+using PinType = Microsoft.Maui.Controls.Maps.Pin;
+using SegmentedType = Syncfusion.Maui.Toolkit.SegmentedControl.SfSegmentedControl;
+
+[GenerateReactorWrapper(typeof(SegmentedType))]
+[WrapControlled(nameof(SegmentedType.SelectedIndex), ChangedEvent = nameof(SegmentedType.SelectionChanged), Arg = "NewIndex")]
+[WrapAfterParent(nameof(SegmentedType.ItemsSource))]
+[WrapAfterParent(nameof(SegmentedType.SelectedIndex), After = nameof(SegmentedType.ItemsSource))]
+public partial record SegmentedElement;
+
+[GenerateReactorWrapper(typeof(ChartType))]
+[WrapCollection(nameof(ChartType.Series))]
+public partial record CircularChartElement;
+
+[GenerateReactorObject(typeof(DoughnutSeries))]
+public partial record DoughnutSeriesElement;
+
+// MAUI's Map clears a moved pin's Parent on ObservableCollection.Move: reorder its pins by RemoveAt + Insert.
+[GenerateReactorWrapper(typeof(MapControl))]
+[WrapCollection(nameof(MapControl.Pins), Move = false)]
+public partial record MapViewElement;
+
+[GenerateReactorObject(typeof(PinType))]
+public partial record PinElement;
+
+// In a component:
+SegmentedElement.SfSegmentedControl(itemsSource: segments, selectedIndex: index, onSelectedIndexChanged: i => setIndex(i ?? 0))
+
+CircularChartElement.SfCircularChart(series: [
+    DoughnutSeriesElement.DoughnutSeries(itemsSource: data, xBindingPath: "Name", yBindingPath: "Value") with { Key = "sales" },
+]).Height(200)
+
+MapViewElement.Map(pins: [
+    PinElement.Pin(label: "Amsterdam", location: new Location(52.37, 4.89)).Ref(amsterdam) with { Key = "ams" },
+]).Height(240)
+```
+
+- **What is surfaced.** Every bindable property declared below MAUI's `View`, `Layout`, `ContentView` and `TemplatedView`
+  (the shared modifiers cover MAUI's own), the vendor base's included; `InheritanceCutoff = typeof(SfView)` stops at a
+  vendor base. A property that is `null` in the element leaves the control's default. CLR-only properties are surfaced
+  only with `[WrapOneWay("P")]` (written when it changes) or `[WrapInitial("P")]` (written at mount); `Include`,
+  `Exclude` and `AutoDiscover` work as on WinUI. `EventHandler` and `EventHandler<T>` events become `On{Event}` callbacks
+  (`[WrapEvent("E", Arg = "P")]` passes one of the arguments' properties instead). Handlers live as long as the
+  control, so events raised through a `WeakEventManager` (the toolkit's `Expander.ExpandedChanged`) keep arriving.
+- **Slots, by declared type.** A `View`-typed property (`SfTextInputLayout.Content`, `SfShimmer.CustomView`) takes one
+  element, mounted as Controls views all the way down (controls walk such a view's children as Views), so an `Entry`
+  there is the `Entry` itself on the direct registry too (the layout follows its text). An `IView`-typed one (the
+  toolkit's `Expander.Header`) takes whatever the child renders; a direct view goes in through a Controls host view, as
+  in Reactor's own Controls-only containers. A slot you leave empty keeps the control's own content.
+- **Collections.** `[WrapCollection("Series")]` makes an existing collection of the control (a chart's `Series`, a map's
+  `Pins`) a list of child elements. The collection is never replaced: a render inserts, removes and moves items in it
+  (keyed children by key, the rest by position), and only the items Reactor put there: items the control or the app
+  added stay where they are. `Move = false` reorders by `RemoveAt` and `Insert` instead of `ObservableCollection.Move`,
+  for a collection whose owner mishandles a move (MAUI's `Map.Pins` loses a moved pin's `Parent`). When the control is
+  removed, its items leave the collection once MAUI has disconnected it. Its items are usually non-visual:
+  `[GenerateReactorObject(typeof(T))]` wraps a `BindableObject` that isn't a view (a series, a pin) as an
+  `ObjectElement`, which can only be a child of such a collection; `.Ref(pinRef)` gives you the object, as a view's ref
+  does.
+- **Controlled values.** Third-party controls don't follow WinUI's `{P}`/`{P}Changed` naming, so a value the user changes
+  is annotated: `[WrapControlled("SelectedIndex", ChangedEvent = "SelectionChanged", Arg = "NewIndex")]`. Reactor's own
+  writes are never reported, whether the control raises the event inside the write (Android) or after it (iOS); the
+  user's changes are, each time (choosing a value Reactor wrote before included), even when several of Reactor's writes
+  are still waiting for their late events, and on a control that never raises the event for a write at all. A `null`
+  value leaves the selection to the control.
+- **Writes that need a parent.** `[WrapAfterParent("ItemsSource")]` holds a member's first write until the control has a
+  parent (Syncfusion's segmented control throws on Android otherwise), and `After` orders the deferred writes.
+- **Templates** (`DataTemplate` members) are left out unless `[WrapTemplate("ItemTemplate")]` asks for them; the element
+  then takes a render function of the item. Each templated view is a child tree of the element: contexts and services
+  above it apply, an exception reaches the error boundary above it, and the trees unmount with it; a view the control
+  binds to another item renders it on the same tree. Pass a cached (static) function: a new one replaces the template,
+  ending the old template's trees.
+  **Limit (iOS and Mac Catalyst):** a `[WrapTemplate]` on a control derived from MAUI's `ItemsView` (a `CollectionView`
+  or `CarouselView` subclass) isn't covered by Reactor's mitigation of MAUI's `TemplatedCell2` defect, neither while
+  mounted (the list's realized cells aren't held) nor at teardown (the content isn't taken out of its cells first), so
+  such a list can meet the defect: an exception in the layout of a released cell, which hangs a Mac Catalyst app. No
+  validated wrapper does this. Wrapper content inside Reactor's own lists (`CollectionView`, `CarouselView`) is covered:
+  the list's cell is the boundary.
+- An attribute on the record names things in the record's scope, where the factory is named after the control and each
+  surfaced property is a member: in `nameof(...)`, name the control through an alias (`using SegmentedType = …;`) or a
+  fully qualified name, and pick an alias no surfaced property shares (`Map` has a `MapType` property, hence
+  `MapControl`).
+- The generated code uses no reflection, so wrappers work in trimmed and NativeAOT apps. A view without an intrinsic
+  size (`SKCanvasView`, `Map`) needs a size, as with `XamlHost`.
+- **Maps.** On Android a `Map` needs a Google Maps API key: without one the app crashes in the Maps SDK, so the generated
+  `Map` wrapper is unverified there (PENDING-MANUAL). On Windows, removing a pin from a map that is shown crashes the app
+  (a .NET MAUI defect): Reactor removes a removed map's pins only after MAUI disconnected it, but a render that removes
+  pins from a shown map meets the crash there.
+- No per-member fluent modifiers are generated for MAUI targets (WinUI's `{Element}Extensions`): set members through
+  the factory or `with`; the shared modifiers (`.Height`, `.Margin`, …) apply.
+- Diagnostics: REACTORGEN001 (not a supported target), REACTORGEN030 (info: a source-declared property that binds two-way
+  by default and has no `[WrapControlled]`), REACTORGEN031 (an `After` naming a member that isn't deferred),
+  REACTORGEN032 (an annotation or argument with no effect, such as a WinUI-only one on a MAUI control), REACTORGEN033
+  (error: an annotation naming a property, event or argument that doesn't exist or can't be surfaced so; the message
+  names the part), REACTORGEN034 (a MAUI-only annotation on a WinUI control).
 
 ## Lists
 
@@ -756,6 +974,14 @@ Items are matched by key across updates, and selection is controlled: a tap is r
 list shows what the app declares (a refused tap is undone). Multiple selection compares the keys
 as a set. On iOS and Mac Catalyst, Reactor also checks the native selection after MAUI's deferred
 batch updates and repairs it, without reporting anything.
+
+**Cells on iOS and Mac Catalyst.** MAUI's list cells can't be re-created from their native object
+once their managed object is collected. So a list keeps every cell the platform created for it,
+with its item's tree, until the list unmounts, including cells the platform discarded while
+scrolling or after a layout change. That count grows with relayout churn (flips, rotations,
+resizes), not with the number of items. At the unmount the list takes each cell's content out of its
+cell. A plain MAUI `CollectionView` whose template hosts a Reactor view isn't covered by this until
+MAUI's cells get a handle constructor (pending upstream).
 
 **Drawing the selection.** Give the template the item's `ItemState` to draw a selected item
 yourself, instead of MAUI's `Selected` visual state. `IsSelected` is the declared selection
@@ -1382,7 +1608,10 @@ runs the device suite on it in gate mode (`.github/workflows/maui-windows.yml`).
 ## Hot reload
 
 Reactor registers a .NET Hot Reload handler: after an edit is applied, every live Reactor tree
-re-renders, keeping component state.
+re-renders, keeping component state. State whose value is of a type the edit changed (a record or class you added a
+field to) is migrated to the new shape before the re-render (spec 049 §6, WinUI's rule): fields are copied by name,
+a new field gets its default, a removed one is dropped. A component whose edited `Render` calls different hooks starts
+over with fresh state instead of failing.
 
 On Windows, hot reload hasn't been verified with real edits yet: on the CI runner `dotnet watch` reports "No managed
 code changes to apply" for every edit, so it's owed as a manual check (Visual Studio Hot Reload and `dotnet watch` on a

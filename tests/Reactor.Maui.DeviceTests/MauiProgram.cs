@@ -10,11 +10,19 @@ public static class MauiProgram
 {
     public static MauiApp CreateMauiApp()
     {
+#if IOS || MACCATALYST
+        // A managed exception that unwinds into Objective-C (a layout callback during Core Animation's commit, say) becomes
+        // an NSException; on Mac Catalyst AppKit's handler for it traps, and the runtime's exception handling resumes the
+        // trap, so the app spins instead of crashing (CI: Flow_Walk's hang). It is logged first, for run.sh's hang report.
+        ObjCRuntime.Runtime.MarshalManagedException += static (_, args) =>
+            Console.WriteLine("REACTOR-MARSHALED-EXCEPTION " + args.Exception.ToString().ReplaceLineEndings(" | "));
+#endif
         var builder = MauiApp.CreateBuilder()
             .UseMauiApp<App>()
 #if REACTOR_INTEROP
-            // Spec 907 §2: CommunityToolkit's analyzer (MCT001) wants this chained to UseMauiApp.
-            .UseMauiCommunityToolkit()
+            // Spec 907 §2: CommunityToolkit's analyzer (MCT001) wants this chained to UseMauiApp. On Windows the toolkit's Toast
+            // and Snackbar are opt-in (spec 907 §4.7: without it Make/Show throw InvalidOperationException there).
+            .UseMauiCommunityToolkit(static options => options.SetShouldEnableSnackbarOnWindows(true))
 #endif
             .UseReactorDirectViews()
             // Spec 906 §7 revision 2: the characterizations' registered prototypes (test-only).

@@ -195,7 +195,7 @@ Conventions for contributors:
   `XamlHost(props, ctx => …, (view, props) => …)` gives native events the current owner's props (`ctx.Props`) and
   epoch-bound tickets for deferred work (`ctx.Capture()`), so a recycled cell never delivers an old item's event to the
   new one, and `ctx.CreateReactorView(…)` nests a tree that inherits the host's contexts and services.
-  `.OnMount(view => …)` and `.OnUnmount(view => …)` run once per native view (the place to add a behavior once).
+  `.OnMount(view => …)` and `.OnUnmount(view => …)` run once per native view.
   `ReactorView` hosts a tree inside XAML (`ComponentType`, `ComponentFactory`, `Props`; it activates at its first
   handler connection, so every XAML-assigned property is in place; `Props` is bindable, and `ComponentType` is a plain
   property, as on WinUI, so a component named only in XAML survives trimming and NativeAOT). `UseService<T>()` and `UseOptionalService<T>()`
@@ -205,6 +205,43 @@ Conventions for contributors:
   Built with `Reactor.Maui.slnx` and tested in `.github/workflows/maui.yml`, including a
   device tier that runs on the real platform controls. Apart from the animation and input types' moves to
   the shared core (below) and the services types (next entry), it doesn't change the WinUI packages.
+
+- **MAUI renderer: behaviors, HybridWebView, hot-reload state migration (spec 907 §4, §6).** `.Behavior(create, update,
+  key)` attaches a MAUI behavior to a view, and `Page(...).Behavior(...)` to a page: created once per native view and
+  never by a render, updated in place on every render, identified by its key (or its type and place among the element's
+  unkeyed ones of that type), and detached when the view leaves Reactor (after `.OnUnmount`, before the release), which
+  MAUI alone never does for a plain `Behavior`; the app's own behaviors are never touched. `HybridWebView(hybridRoot,
+  defaultFile, onRawMessageReceived)` is MAUI's `HybridWebView`, with the page's raw messages reported after the platform's
+  callback to the item that owns the view (a message raised before a recycled cell's rebind reaches neither item) and
+  `.Ref(ElementRef<HybridWebView>)` for its methods. A hot-reload edit now migrates state whose value is of an edited
+  type to the type's new shape before the re-render (spec 049 §6, WinUI's rule). CommunityToolkit's Toast and Snackbar
+  need no API; on Windows the toolkit makes them opt-in (`SetShouldEnableSnackbarOnWindows`) and they fail inside the
+  toolkit in an unpackaged app (spec 907 §4.7). BlazorWebView goes
+  through `XamlHost` (documented).
+
+- **MAUI renderer: the wrapper generator's MAUI mode (spec 907 §5).** `Microsoft.UI.Reactor.Maui` now ships the wrapper
+  generator and its authoring attributes. `[GenerateReactorWrapper(typeof(T))]` on a MAUI view generates a `ViewElement`
+  with a `ControlDescriptor`; the new `[GenerateReactorObject(typeof(T))]` wraps a non-visual `BindableObject` (a chart's
+  series, a map's pin) as an `ObjectElement` with an `ObjectDescriptor`, a child of a collection slot. Both register
+  themselves on every registry (`ElementHandlerRegistry.RegisterShared`; a registry's own registration wins).
+  `View`-typed members are slots whose subtree is always Controls views, `IView`-typed ones take any view (a direct one
+  through a Controls host view), `[WrapCollection]` reconciles an existing collection in place (insert, remove, move;
+  `Move = false` reorders by remove and insert; only the items Reactor put there; a removed control's items leave once
+  MAUI disconnected it), `[WrapTemplate]` takes a render function whose views are child trees of the element. Generated
+  event handlers live as long as the control (`HeldHandlers.Hold`), so weak events keep arriving. Controlled values are
+  annotated (`[WrapControlled(P, ChangedEvent = E, Arg = A)]`): Reactor's own writes are never reported, whether the
+  control raises its event inside the write, after it or not at all, and however many are outstanding (at most eight
+  are kept) (`ControlDescriptor.ControlledArmed`); `[WrapAfterParent]` holds a write until the control has a parent
+  (`ControlDescriptor.AfterParent`). New public API on the MAUI renderer: `ObjectElement` (with `.Ref(...)`),
+  `ObjectDescriptor`, `Slots`, `SlotKind`, `HeldHandlers`, `HandlerContext.Report`, `ControlDescriptor.Template` and
+  `ObjectDescriptor.Template`, and the members above; `ElementRef<T>` now takes any class (a pin's ref:
+  `ElementRef<Pin>`). New diagnostics: REACTORGEN030–034. Maps: on Android the `Map` wrapper needs a Google Maps key
+  (unverified, PENDING-MANUAL); on Windows, removing a pin from a shown map crashes the app (a .NET MAUI defect).
+- **Wrapper attributes (both renderers): MAUI-only members in `Reactor.Wrappers.Abstractions`.** The package the WinUI
+  renderer bundles gains `[GenerateReactorObject]`, `[WrapCollection]` (`Move`), `[WrapTemplate]`, `[WrapInitial]`,
+  `[WrapAfterParent]`, `GenerateReactorWrapper.InheritanceCutoff` and `WrapControlled.Arg`, for .NET MAUI targets only.
+  On a WinUI target they are reported (REACTORGEN034, a warning) and change nothing: the WinUI generator's output is
+  byte-identical.
 
 - **Services in the shared core: new public API in `Microsoft.UI.Reactor.Core`, which WinUI ships (spec 907 SV7).**
   `ServiceScope`, `ReactorServices` (`Scope`, `Default`) and the `UseService<T>()` / `UseOptionalService<T>()` hooks
@@ -705,6 +742,13 @@ Conventions for contributors:
   package targets now follows the restored package instead of a hardcoded version.
 
 ### Fixed
+
+- **MAUI renderer, iOS and Mac Catalyst lists (spec 905 §4.12 deviation 9).** A Mac Catalyst app could hang (and an
+  iOS app throw) in a layout pass after a `CollectionView` or `CarouselView` let go of its cells. MAUI's list cells
+  can't be marshaled again once their managed peer is collected, and Reactor's item content was still in them. A list
+  now holds its realized cells' native cells until it unmounts. At the unmount it takes each cell's content out of the
+  cell, its header and footer included, and only its own cells (never an outer list's). It takes its empty view out of
+  the wrapper MAUI disposes.
 
 - **MAUI renderer (spec 907 OW1, OW2, N7).** A control a handler returned again (a `ControlDescriptor` whose `create`
   returns a cached view) and moved between parents in one render was disconnected while it was still shown (on Apple

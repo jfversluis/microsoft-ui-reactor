@@ -9,7 +9,8 @@ controls, and the developer loop (hot reload, templates). It stacks on the local
 and lifecycles inside Reactor's tree, and Reactor's tree inside other code. It shares one piece of machinery with the
 earlier specs (the engine's release of removed views, spec 900 §5 and spec 901 §16), and §2 shows that piece has to change.
 
-**Status: revision 2, approved by both families for implementation (§8 closed); 4f-1 in progress (§3.8 as built).** Revision 1
+**Status: revision 2, approved by both families for implementation (§8 closed); 4f-1 gated (§3.8 as built); 4f-2 as
+built in §4.6, its Windows differences in §4.7.** Revision 1
 (`1f1d27c6`) was confirmed by both families except four blockers, decided by the orchestrator (R1–R4 below); revision 2
 applies them. Revision 0 (`2ab335a0`) was
 reviewed by both families, which converged: the orchestrator decided its eight questions (Q1–Q8 below), approved P3, P4,
@@ -1628,6 +1629,12 @@ the iPad's skip, names itself. The gate's iPhone C# legs now run with the keyboa
   `ClearValue` takes it back when the owner had not set the property; a value the owner had set can't be written back.
   Listed for filing (§9).
 - **L-3 (fixed, item 23):** without a boundary, a failed root's own pass-end failures went out before its error.
+- **L-4 (4f-2, PR #31's verification): after a failed cross-root takeover, a shared behavior configured only by its
+  owner's `create` keeps values the takeover's `update` wrote; an owner `update` restores them.** The rollback keeps the
+  behavior's identity (the same instance, never re-created, since `create` would replace it) and re-runs the owner's
+  declaration, whose `update` is the only thing that can write the owner's values again. Confined to a takeover that
+  failed, from another live owner, of a behavior both declarations identify the same way. Pinned by
+  `BehaviorTests.L4_AFailedTakeOver_RestoresASharedBehaviorsValuesOnlyThroughTheOwnersUpdate`.
 
 #### 3.8.5 PENDING-MANUAL
 
@@ -1701,8 +1708,8 @@ public static HybridWebViewElement HybridWebView(string hybridRoot = "wwwroot", 
 ### 4.3 BlazorWebView
 
 Through `XamlHost` (§3.5; spec 902 row 68's ⛔ stands). The docs cover W0 (a Razor SDK project, `HostPage` under
-`wwwroot`), W1's scopes (SV8), parameters fixed after start, disposal at removal, and `.Retain()` to keep a component's
-state across removals.
+`wwwroot`), W1's scopes (SV8), parameters fixed after start, disposal at removal, and the instance form `XamlHost(view)`
+to keep a component's state across removals (a retained factory runs again at each mount: §4.6.2 item 7).
 
 ### 4.4 Toast and Snackbar (TS)
 
@@ -1732,6 +1739,262 @@ Performance: **200 rows each attaching one `IconTintColorBehavior` with a color 
 **both sides verified**
 after each sample (every behavior's `TintColor` read back equal to the declared color; a mismatching sample fails the run).
 
+### 4.6 As built (4f-2)
+
+#### 4.6.1 Step 0: the premises, re-checked on five platforms
+
+Before any 4f-2 code, §2's rows that 4f-2's rules cite (B1, B1b, B2–B6, T1, T2, T2b, H1, W1, L1; 19 fixtures) ran again
+on #30's head (`4d628be7`, plus only CI files at `8165833f`), in a `ReactorInterop=true` build, under `BENCH_EXCLUSIVE`
+(`~/.cache/devruns/4f2/runs/char-{android,iphone,ipad,mac}.tap`), and on Windows through `maui-windows.yml` (a new
+`interop` dispatch input; runs `48240598680`, `48242106072`, `48243805554`).
+
+- **Android, iPhone, iPad, Mac Catalyst: 19/19 each, every row as §2 records it.** B1: `.Set` adds one per render (4
+  after three), a mount-only add stays at 1, Reactor's removal detaches the platform behavior and never the plain one;
+  B1b: fresh trees 58 attaches and 14 platform detaches while scrolling (iOS, Mac), reused trees none; B2: the tint
+  applied, kept across a source change, blue after the color change; B3: the declared color beats the invalid style; B4:
+  the command once per tap; B5: iOS's status bar view stays after the removal, Android shows nothing (`StatusBarColor`
+  0), the Mac none; B6: a late plain and platform behavior attach synchronously inside the add, with and without another
+  `Loaded` subscriber; T1/T2: shown, dismissed at expiry, no error when the anchor unmounts; T2b: still shown at 2.5 s
+  with the anchor unmounted at 1 s (the control likewise); H1: ready, echo, `add(2, 3)` = 5, a send after removal raises
+  nothing, shown again the page reloads; W1: the web view's own scope, parameters fixed after start, disposed at removal;
+  L1: `MetadataUpdater.IsSupported` true in Debug, `UpdateApplication` re-renders. The Mac's console was locked (the merge
+  report's §"Evidence"); these rows don't need frames and all passed.
+- **Windows: 14 of 19 as on the other platforms; the five T rows differ** (§4.7).
+
+No premise failed on the four local platforms. On Windows the T rows' premise (TS1: Toast and Snackbar work from Reactor
+callbacks and effects) does not hold in Reactor's unpackaged test app; Reactor has no TS code, so this is recorded, and
+`Alerts_Toolkit_*` skip on Windows, inventoried (§4.7, §9; the orchestrator's decision).
+
+#### 4.6.2 Deviations from §4.1–§4.5, with the reason
+
+1. **BH5's "whenever the element differs" is XH4's rule as amended (PR #28 H4): `update` runs on every render that
+   reaches the element**, an equal declaration's too. A behavior's `update` is an untyped closure like `XamlHost`'s
+   updater: one over `this` (a component's `Props`) compares equal from render to render while what it reads changes, so
+   equality can't decide. The first test (`BH5_…EvenWhenTheDeclarationIsEqual`) was written to the narrower reading and
+   failed on that case; it now pins the amended rule. Never recreated: an update writes the existing instance.
+2. **Behaviors are kept per native, not per node** (`ReactorBehaviors`, a `ConditionalWeakTable<VisualElement, …>`), so a
+   view another node takes over (a move in either order, a recycled cell) keeps every behavior whose identity both
+   declarations share, and a takeover whose declaration has none removes the previous owner's at the mount
+   (`BH1_AViewMovedToADeclarationWithoutBehaviors_…`). A retained view's take-back (`Leave`) leaves its behaviors to the
+   pass end, which removes them only if no node mounts the view then: removing them at `Leave` recreated them on an
+   old-host-first move (mutant BM10).
+3. **Identity.** A keyed behavior is identified by its type and key (the same key on two types is two behaviors); an
+   unkeyed one by its type and its occurrence among the element's **unkeyed** behaviors of that type, so a keyed one
+   never shifts an unkeyed one's occurrence. A key repeated for one type is an `ArgumentException` at the `.Behavior`
+   call. **BH1's "replaced", precisely** (PR #31 D3): an unkeyed insertion before an existing behavior
+   of the same type doesn't detach the existing instance; the instance keeps its identity (type, occurrence 0), so it
+   now serves the inserted declaration (its `update` runs; what it set up at creation stays), and the original
+   declaration, now occurrence 1, gets a new instance. The docs keep the keying advice.
+4. **Order (BH2).** A new behavior is inserted after the nearest earlier Reactor declaration in `Behaviors`, or before
+   the first Reactor behavior already there; kept ones are never moved (moving one would detach and attach it again).
+   Behaviors are applied with the modifiers, before `.Set`'s configuration and `.OnMount`, so both see them; at the
+   view's unmount they are removed after `.OnUnmount` and before the release (BH3).
+5. **The takeover journal (spec 907 §3.8.2 item 21) covers behaviors**: a failed takeover gives the owner its behaviors
+   back (the same instances) and removes the ones the takeover attached. Not in §4; the journal's contract required it
+   (mutant BM9).
+6. **HW1's epoch rule is a helper** (`EpochReports.Post`): the report is posted with the ownership epoch taken when the
+   platform raised it (`XamlHostOwner`, XH6) and delivered only if it hasn't moved, to the element that owner declares
+   **then** (a render between the raise and the delivery, same item, reaches the new callback). 4f-3's generated
+   events can use it.
+7. **HW4 and §4.3, precisely:** a factory with `.Retain()` still runs at every mount (XH3), so it keeps a page (or a
+   Blazor component's state) across removals only if it returns the app's instance; the README, the element's doc and
+   the fixture use the instance form, `XamlHost(webView)`
+   (`HybridWebView_Retained`: the page's script state survives a removal and a re-show, no new `ready`).
+8. **Hot reload (§6).** Each root's hot-reload pass migrates, before it renders and inside the pass flag the core's
+   migration requires, its own live contexts (component, function and memo nodes) **and those of every root below it** (a
+   realized cell, a `XamlHost`'s nested tree), which its flush can render synchronously before their own pass runs (PR #31
+   M3); one set shared by the reload's passes migrates each context once. The migration's call sits behind WinUI's gate,
+   `MetadataUpdater.IsSupported` (PR #31 M4: a feature switch the trimmer folds under NativeAOT, so the
+   reflection-bearing migration is removed there, as `ReactorHost.MigrateHotReloadState` is on WinUI; the shipping gate's
+   AOT legs are the check, owed at the final head). Tests drive the same pass through an internal entry that bypasses
+   only the gate, which no app reaches. No change to the core: the WinUI path (`HotReloadService.UpdatedTypes`) is
+   untouched. MAUI has no source map, so there is nothing to invalidate.
+9. **The device fixtures, by name.** `Behaviors_Toolkit [controls|direct]` (B2–B4) and `Behaviors_Toolkit_StatusBar` (B5;
+   iOS and Android, skipped elsewhere: CA1416); `Behavior_Late [controls|direct]`; `HybridWebView_Messages
+   [controls|direct]` and `HybridWebView_Retained` (HW4); `Alerts_Toolkit_Toast` (T1) and `Alerts_Toolkit_Snackbar
+   [controls|direct]` (T2b with the intact-anchor control). `Blazor_Signature` is 4f-1's `XamlHost_Libraries_Signature`
+   (§3.5), unchanged. `Behavior_Late` and the two HybridWebView fixtures need no library and run in the **default
+   suite** on every platform (the test app's `hybrid` root is now a `MauiAsset` of every build); the toolkit fixtures
+   run in interop builds (local runs, Apple CI's Mac interop leg, the Windows gate's new interop leg, where
+   `Behaviors_Toolkit_StatusBar` and `Alerts_Toolkit_*` skip, inventoried `not-applicable`).
+10. **The §4.5 benchmark is the interop mode's `behaviors` leg** (`InteropBench.cs`), built only with
+    `ReactorBenchToolkit=true` (it references CommunityToolkit.Maui), so the paired renderers gate builds as before on
+    both arms. Both arms write the same changing color on every render (each generation moves every row's color) and
+    are verified after each sample.
+11. **The shipping gate's consumers** gained `.Behavior` and `HybridWebView` checks (headless; the published C# app).
+12. **`run.ps1 -Interop`** (and the workflow's `interop` input) builds the Windows device app with
+    `ReactorInterop=true`, which the premise check and the gate's interop leg need.
+13. **PR #31's review** (seven Claude dimensions, a gpt-6.1-sol cross-check; 0 critical, 0 high, 14 medium, 9 low), fixed
+    in `5432837b` and the rename after it:
+    - **M1:** behaviors are reconciled outside the applier's equal-modifiers shortcut, so `template with { … }` (one
+      modifiers object) still runs the updates (item 1's rule).
+    - **M2:** a first mount that attaches behaviors and then fails (its hook, a later factory that throws or returns
+      null, an update that throws) takes back what it attached (`ReactorBehaviors.BeginMount`/`EndMount`): an app-owned
+      view outlives the failed mount.
+    - **M5:** a failed takeover's undo re-runs the owner's declaration after restoring the instances, so an identity both
+      declarations share gets the owner's values back through the owner's `update`; a create-only owner keeps the
+      takeover's writes (L-4, §3.8.6, from the verification round).
+    - **M2 for pages** (the verification round): a page mount takes the same failed-mount record as a view's, so a page
+      whose later behavior factory or update throws doesn't keep the behaviors attached before it.
+    - **M6: `OnRawMessage` is `OnRawMessageReceived`** (and the factory's `onRawMessageReceived`), before it ships:
+      MAUI's `RawMessageReceived`, WinUI's `OnWebMessageReceived`. §4.2's signature is the approved design; this is the
+      shipped name.
+    - **M7:** Windows' Toast/Snackbar decision (§4.7).
+    - **M3, M4:** item 8. **D1–D4, T1–T3** and the lows: the docs (BH1's "replaced", item 3; the element's and README's
+      `XamlHost(webView)`; spec 902's rows 🟡 until §4.6.4 is filled; raw messages are untrusted input; a recycled cell's
+      page keeps its script state; Android raises raw messages off the UI thread), and tests (a page behavior dropped by a
+      render, failed mounts). T3 (the shipping gate at the head) is owed at the final head.
+
+#### 4.6.3 Tests and mutants
+
+Headless (Release): `Reactor.Maui.Tests` 2452 → 2481 → 2489 after PR #31's review → **2499** with #30's MF1/MF2 and the
+verification round (`BehaviorTests` 28,
+`HybridWebViewTests` 7, `HotReloadMigrationTests` 4, two README snippet tests), `Reactor.Maui.Engine.Tests` 92. Changed existing tests: the
+element census and the look inventory claim `HybridWebViewElement`'s three properties.
+
+Each mutant applied alone in the working tree, `Reactor.Maui.Tests` rebuilt and the three 4f-2 classes run
+(`~/.cache/devruns/4f2/mut/mutants.log`):
+
+| Mutant | Result | Tests that turn red |
+|---|---|---|
+| BM1 recreate per render (every identity new) | killed | BH1 once-per-native, BH1 insertion, BH2, BH3 retained move, BH5, the page test |
+| BM2 identity by position only | killed | BH1 insertion (keyed), BH2, the journal test |
+| BM3 no detach at unmount (4f-1's behavior) | killed | BH3 (three tests) |
+| BM4 detach after the release | killed | `BH3_AtUnmount_…BeforeTheRelease…` |
+| BM5 no update in place | killed | BH1, BH1 insertion, BH5, the page test |
+| BM6 new ones appended (order ignored) | killed | BH1 insertion, BH2 |
+| BM7 the app's behaviors removed too | killed | BH1 moved, BH2, BH3, BH4 |
+| BM8 no detach when a takeover declares none | killed | `BH1_AViewMovedToADeclarationWithoutBehaviors_…` |
+| BM9 the journal restores no behavior | killed | `AFailedTakeOver_GivesTheOwnerItsBehaviorsBack_…` |
+| BM10 a take-back removes at once | killed | `BH3_ARetainedViewMovedBetweenHostsInOnePass_…(old first)` |
+| BM11 page: no detach at unmount | killed | the page test |
+| BM12 page: no update | killed | the page test |
+| HW-M1 `CanUpdate` ignores the root | killed | `HW1_TheRootAndStartFile_…` |
+| HW-M2 `CanUpdate` ignores the start file | killed | `HW1_TheRootAndStartFile_…` |
+| HW-M3 no epoch check | killed | `HW1_AMessageRaisedBeforeARebind_…` |
+| HW-M4 the element captured at raise | killed | `HW1_ARawMessage_IsReportedAfterThePlatformsCallback_…` |
+| HW-M5 delivered synchronously | killed | four HW tests |
+| HR-M1 no migration | killed | `APassWithAnEditedType_…` |
+| HR-M2 the root node only | killed | `APassWithAnEditedType_…` |
+| HR-M3 migrated outside the pass flag | killed | `APassWithAnEditedType_…` |
+| HR-M4 types without a live runtime | killed | `TheTypesToMigrate_…`, removed with M4's fix (the gate moved to the call: RM4 below) |
+| **PR #31's review fixes** (`mut/mutants-review.log`) | | |
+| RM1 behaviors back inside the equal-modifiers shortcut | killed | `M1_SharedModifiers_StillRunTheUpdate_…` |
+| RM2 no first-mount record | killed | `M2_AFailedFirstMountOfAnAppOwnedView_…` (4 cases) |
+| RM2b a failed first mount restores nothing | killed | `M2_…` |
+| RM5 the owner's update not re-run after an undo | killed | `M5_AFailedTakeOver_GivesASharedIdentityTheOwnersValuesBack` |
+| RT1 a dropped page behavior not reconciled | killed | `T1_APageBehaviorDroppedByARender_…` |
+| RM3 migrate only the pass's own root | killed | `ARealizedCellTheParentsFlushRenders_SeesMigratedState_…` |
+| RM4 no runtime gate at the call | killed | `WithoutTheRuntimesMetadataUpdates_APassMigratesNothing_…` |
+| BM3 again, on the fixed tree | killed | BH3 (three tests) |
+| RM2p page mounts without the failed-mount record (verification round) | killed | `M2_AFailedPageMount_…` (`mut/mutants-verify.log`) |
+
+Device mutants (iPhone, interop build, each in a copy of the tree; `runs/dmut/`): **DM1** no detach at unmount:
+`Behavior_Late` ×2 ("the plain behavior to detach at the removal" timed out) and `Behaviors_Toolkit` ×2 (3 behaviors
+left); **DM2** recreate per render: the same four (a behavior attached per render; `Single()` found two); **DM3** no raw
+message reported: `HybridWebView_Messages` ×2 (no `ready`). 3/3 killed. Positive controls: the unmutated tree passes
+the same fixtures (§4.6.4).
+
+#### 4.6.4 Devices, benchmarks, shipping gate
+
+**The final gate (code at `39bd07c6`: PR #31's review and verification fixes, #30 merged up to `d286bbbc`).** Every local
+run held `BENCH_EXCLUSIVE`; builds and headless tests ran at background QoS.
+
+- **Headless (Release):** `Reactor.Maui.Tests` **2499/2499**, `Reactor.Maui.Engine.Tests` **92/92**. **Release build**
+  (`Reactor.Maui.slnx`, split restore and build): **0 warnings, 0 errors**. No change to `src/Reactor.Core` or
+  `src/Reactor`.
+- **Local devices** (default suites, plain builds, iOS with the host gestures driver; each followed by its interop leg in a
+  `ReactorInterop=true` build: `XamlHost_Libraries`, `Behaviors_Toolkit`, `Alerts_Toolkit`; on the Mac also
+  `Services_TwoWindows`):
+
+  | Device | Default suite | Interop leg |
+  |---|---|---|
+  | Android emulator-5560 | **378 passed, 44 skipped, 0 failed** | **9 / 1 / 0** (`XamlHost_Libraries_Map`: no Maps key, Q5) |
+  | iPhone FBB64EA5 | **374 / 48 / 0** | **10 / 0 / 0** |
+  | iPad 222A93E8 | **386 / 36 / 0** | **10 / 0 / 0** |
+  | Mac Catalyst | not run locally (below) | **10 / 1 / 0** (`Behaviors_Toolkit_StatusBar`: iOS and Android only) |
+
+  **The local Mac Catalyst full suite was skipped** by the orchestrator's decision: on this Mac it hangs in
+  `Flow_Walk`/`Inclusion_DelegateChain` on MAUI's TemplatedCell2 defect, which predates 4f-2 (#30's `a9fa7e77` hangs too;
+  the merge report's bisect) and whose mitigation is #33. **Apple CI's Mac job is the Mac evidence** (below).
+- **Windows gate** (gate mode, pull request run `48643884628` at `39bd07c6`): default suite **343 passed, 79 skipped (all
+  inventoried), 0 failed**; interop leg **2 passed, 4 skipped** (`Behaviors_Toolkit_StatusBar` and the three
+  `Alerts_Toolkit_*`, inventoried `not-applicable`), 0 failed. Earlier: `48413898406` at `ef5750e3`, the same counts.
+- **Apple CI** (`maui.yml`, `48643884851` at `39bd07c6`): Mac Catalyst **362 / 60 / 0** and its interop leg **10 / 1 / 0**
+  (within the 4200 s limit, no time-out). iOS attempt 1: 351 / 70 / 1, `CollectionView_RefsInItemComponents_FollowTheirCells
+  [controls]` ("at least one cell was recycled for another item", the CI simulator's known flake, recorded on 4e-2, 4g-1
+  and the merge line; no 4f-2 code runs in it); attempt 2 (`--failed`): the same fixture, the same signature ("item trees 87, recycled cells 0, unmounted trees 0": the
+  scroll recycled no cell, so the fixture's premise wasn't met; 14 earlier occurrences in the flake ledger, recorded on
+  sync 1, 4g-1 and the merge line). **iOS CI is not counted as evidence here**; the iPhone and iPad local suites are (the
+  fixture passes in both). **The `Build and test (macOS)` job hit its 60-minute limit in both attempts**, in the Release
+  build of `Reactor.Maui.slnx` after the headless steps (2499 and 92 passed, no warning or error logged before the
+  cut); its earlier passes took 39 and 52 minutes, so the job outgrew its limit as the device job did. Not counted as
+  evidence; the local Release build (0 warnings, 0 errors) is.
+  Earlier: `48413913538` at `ef5750e3`, green (Mac 362/60/0 + 10/1/0, iOS 352/70/0 on attempt 2).
+- **Shipping gate** (14 legs, `REACTOR_SHIP_PUBLISH=1` legs included: NativeAOT on the iPhone and Mac Catalyst, trimmed
+  Android; packages from `39bd07c6`): **all 14 pass, 0 IL warnings in every leg** (pack; headless 14/14; C# iPhone 28/28
+  and NativeAOT 26/26; XAML 14/14 everywhere; C# Android 27/27 and trimmed 25/25; C# Mac 27/27 and NativeAOT 25/25). The
+  consumers' 4f-2 checks pass in every leg: `.Behavior` attaches once and updates in place, unmount detaches it, the
+  `HybridWebView` element mounts MAUI's control with its handler, a raw message reaches the callback (headless). This is
+  T3, and M4's trimming claim: the NativeAOT legs publish with the migration behind `MetadataUpdater.IsSupported` and
+  report 0 IL warnings.
+- **`Animation_CellsReuse`** (Apple CI attempt 1's Mac failure at `d8d2c4c3`), 5 runs on the Mac on this branch and on #30's
+  `d286bbbc`: **10/10 and 10/10** (both variants each run). Not reproduced; with its later CI passes, a load flake.
+- **The behaviors leg** (§4.5's budget): 6/6 runs pass (mount 0.885–1.012×, update-all 0.728–1.088×; Android and iPhone,
+  `d8d2c4c3`'s code; the review fixes since don't touch the behavior update path's cost: M1 moves the reconcile out of the
+  shortcut, which the leg's distinct modifiers never took). **Its positive control** (the candidate's update writing
+  nothing, `39bd07c6`'s harness): **every sample rejected by the read-back** (`samples 0`, `pass: false` on mount and
+  update-all, 44 verify failures, `run.sh` exit 1): the leg's oracle catches a broken update. **The leg at the final code**,
+  from a clean build (`ce9cc16a`, Android): mount 0.979×, update-all 0.877×, 0 verification failures: pass. (The 02:26
+  rerun's behaviors legs are void: rsync kept the restored source's older mtime, so MSBuild's incremental build kept the
+  positive control's mutant binary; every later bench run deletes `bin`/`obj` first.)
+- **4f-1's `hosts/mount` (`ReactorView` ÷ `ReactorPage` mount, bound 1.10; no 4f-2 code on that path): environmental, not
+  a regression.** It missed at 1.40× (the positive control's run) and again at 1.19× (rule 1's rerun); #30's
+  `04da98a1` missed too (1.24×). Attribution against 4f-1's gated head `57c1119e`, clean Release builds installed side by
+  side on emulator-5560 and interleaved A B A B A B in one session:
+
+  | Measured iterations | 57c1119e (4f-1, gated) | 04da98a1 (#30) |
+  |---|---|---|
+  | 25 (4f-1's interop bench v2 shape, §3.8.4) | 0.994, 1.001, 0.981: pass | 0.982, 0.997, 1.030: pass |
+  | 9 (the bench's default; every miss above ran at 9) | 0.993, **1.106 (miss)**, 1.003 | 1.033, 1.043, 1.014 |
+
+  4f-1's own gated head misses at 9 iterations on this emulator today, and both heads pass at 25. A run's ~5 ms sample
+  lands in one of two timing modes (3.3–4.2 ms or 4.8–5.1 ms; the A/B's sixth run measured 3.39/3.30), and the median of 9
+  can put the two arms in different modes; 25 iterations (4f-1's v2) can't be moved that way by one mode switch.
+  **Measurement note (re-baseline):** `hosts/mount` is a 25-iteration measurement (`REACTOR_BENCH_MEASURED=25`), as 4f-1
+  gated it; a 9-iteration miss alone is not evidence. Its 1.10 bound stands.
+- **Paired renderers gate** (Android, against #30's `2cee7b18d`): the full run passes every candidate metric with the
+  injection adequate; the baseline control missed UpdateOne/controls layout and render once. **The rule-1 rerun**
+  (focused UpdateOne, 15 quadruplets, X = 3 µs and 128 B per projection, 4f-1's shape): every candidate metric passes, X
+  adequate on every reachable metric; its one control miss is UpdateOne/direct/layout (noise s 33.7%; X can't reach
+  layout), which passed in the first run. **No metric missed twice: the gate passes under rule 1.** #30's later product
+  changes (MF1/MF2) are its own, measured on #30.
+- **Signal from `df8fc0c7`** (before the review, not gate evidence): Android 376/44/0 + 9/1/0, iPhone 372/48/0 + 10/0/0.
+
+#### 4.6.5 Known limitations
+
+- **Toast and Snackbar on Windows** (§4.7): unverified in an unpackaged app; a packaged app's measurement is phase 9's.
+- **BH8** is a documented collision rule, not code: a property both Reactor and a behavior write is the app's to avoid.
+- **A behavior's factory or `update` that throws** is the element's render error (as a modifier's). On a first mount (a
+  view or a page) the behaviors attached before it are taken back (PR #31 M2); on an update, those already attached stay
+  and the rest of the declaration isn't applied.
+- **L-4** (§3.8.6): after a failed cross-root takeover, a shared behavior configured only by its owner's `create` keeps
+  values the takeover's `update` wrote; an owner `update` restores them.
+
+### 4.7 Windows: where 4f-2's rules differ
+
+Measured with the premise rows (§4.6.1) and the gate fixtures, on GitHub's `windows-latest` (WinUI-backed MAUI, the test
+app unpackaged):
+
+| Rule | Windows |
+|---|---|
+| BH1–BH7 | as on the other platforms: B1 (4 per render through `.Set`, 1 once, the plain behavior never detached by MAUI), B1b (fresh trees: 60 attaches, 2 platform detaches while scrolling; reused: none), B2–B4 (the tint behavior kept and updated, the declared color beating the invalid style, the command once per tap), B6 (a late `PlatformBehavior` attaches synchronously with its `FrameworkElement`). `Behavior_Late` and `Behaviors_Toolkit` pass. There is no platform reader for the tint or the text color on Windows: the behaviors' own properties are the oracle there |
+| BH (StatusBarBehavior) | iOS and Android only (CA1416); `Behaviors_Toolkit_StatusBar` skips, inventoried `not-applicable` |
+| HW1–HW5 | as on the other platforms (H1: ready after 1.9 s, the echo, `add(2, 3)` = 5, a send after removal raises nothing, the page reloads when shown again). `HybridWebView_Messages` and `HybridWebView_Retained` pass |
+| §4.3 (BlazorWebView) | W1 as on the other platforms (rendered after 6.1 s on the runner) |
+| **TS1–TS3** | **don't hold in an unpackaged app.** Without the toolkit's opt-in, `Toast.Make`/`Snackbar.Make` throw `InvalidOperationException` ("call `UseMauiCommunityToolkit(options => options.SetShouldEnableSnackbarOnWindows(true))`"). With it, `Show` throws `ArgumentNullException` inside the toolkit (`AppNotificationListing.IsListedAsync`, `Enumerable.Any` over a null notification list), and still does when the app first calls `AppNotificationManager.Default.Register()`. Reactor has no TS code; the README and spec 902 say so. **Decided (the orchestrator, option a):** a documented Windows limitation; `Alerts_Toolkit_*` run in the Windows gate's interop leg and skip there, inventoried `not-applicable` ("CommunityToolkit defect on unpackaged Windows, pending upstream"), so the gate shows the exclusion. Measured: it throws inside the toolkit in an unpackaged app; a packaged (MSIX) app is unmeasured (phase 9's list). §9 |
+| §6 (hot reload) | L1: `MetadataUpdater.IsSupported` is false in the CI app (launched without a debugger or `DOTNET_MODIFIABLE_ASSEMBLIES`), so `TypesToMigrate` gives none there; `UpdateApplication` still re-renders. An edit applied by an IDE is spec 908 WH1's PENDING-MANUAL |
+
 ## 5. 4f-3: the MAUI wrapper generator (WG)
 
 ### 5.1 Decision: a MAUI mode of the existing generator
@@ -1741,7 +2004,7 @@ after each sample (every behavior's `TintColor` read back equal to the declared 
 | A. Extend `Reactor.Wrappers.Generator` with a MAUI mode, chosen per target | one attribute vocabulary (`Reactor.Wrappers.Abstractions`, framework-neutral); one source-map interception; spec 058's resolved decisions (partial-fill records Q2, parameterized factories Q6, the static factory host Q1, process-wide registration) carry over | the emitter is WinUI-shaped (53 WinUI-type mentions in `WrapperGenerator.cs`): the MAUI emitter is a second emitter |
 | B. A separate MAUI generator assembly | independent | two attribute surfaces or one shared anyway; duplicated source-map logic; drift |
 
-**A.** Model building (attributes, include and exclude, naming, factory parameters, slots, source map) is shared; emission
+**A.** Model building (attributes, include and exclude, naming, factory parameters, slots, source map) is shared (as built: §5.5.2 item 27); emission
 splits by target (`WrapperGenerator.Maui.cs`). The assembly stays `netstandard2.0`; `Reactor.Maui`'s package carries it in
 `analyzers/dotnet/cs` (as `Reactor.Analyzers`, `Reactor.Maui.csproj` 64–65). The WinUI emitter is unchanged; its output for
 its corpus stays byte-identical.
@@ -1779,7 +2042,7 @@ handler): its unmount only removes it from the collection. Ownership epochs, ref
   (or `RemoveAt` + `Insert` when the collection has no `Move`) on the existing instance, in the minimal steps the core's
   keyed diff yields; unkeyed children reconcile by position.
 - **WG7d. Templates** (`DataTemplate` members) are excluded unless annotated; a `[WrapTemplate]` member takes a Reactor
-  render function through spec 904's item-template machinery.
+  render function through spec 904's item-template machinery (as built: child roots of the element, §5.5.2 item 22).
 
 ### 5.3 Rules
 
@@ -1797,7 +2060,7 @@ handler): its unmount only removes it from the collection. Ownership epochs, ref
   `HandlerTable` caches derived-type lookups with a generation (`HandlerTable.cs` 22–43); the shared layer has its own
   generation, and a root's lookup that fell through to it records both, so a later shared registration invalidates it.
 - **WG5. Controlled values are annotated.** `[WrapControlled(nameof(SelectedIndex), Event = nameof(SelectionChanged),
-  Value = "NewIndex")]`. WinUI's `{P}`/`{P}Changed` pairing stays as a fallback but finds nothing in the validation set
+  Value = "NewIndex")]` (as built: `ChangedEvent` and `Arg`, §5.5.2 item 23). WinUI's `{P}`/`{P}Changed` pairing stays as a fallback but finds nothing in the validation set
   ⟨X1⟩; a two-way default without an annotation is an info diagnostic, never inferred.
 - **WG6. Echoes: an armed, consumable, epoch-bound match** (R3; WinUI's value-diff arm, spec 047 §8.3:
   `ArmExpectedEcho`/`ShouldSuppressEcho`, `ReactorState.PendingEchoMatch`). X2 and X2b show why a write scope isn't
@@ -1864,11 +2127,286 @@ dependency order at the first parent, the latest value only, cancelled by an unm
 after it fires and after an unmount, a throwing write reported with the member named; mutants: write at mount, replay
 every value, keep the handler, throw into the callback).
 
+### 5.5 As built (4f-3)
+
+#### 5.5.1 Step 0: the premises, re-checked on five platforms
+
+Before any 4f-3 code, the §2 rows 4f-3's rules cite (X1, X2, X2b, X3, X4, and N3 for XH9's size rule) ran again on #31's
+head (`777cea4e`), in a `ReactorInterop=true` build, under `BENCH_EXCLUSIVE` (`~/.cache/devruns/4f3/runs/char-*.tap`), and
+on Windows through `maui-windows.yml` (run `48719379559`, `Characterize_Iop_X|Characterize_Iop_N3`, interop).
+
+- **Android 10/10, iPhone 11/11, iPad 11/11, Mac Catalyst 11/11, Windows 11/11; every row as §2 records it.** X1: the
+  census unchanged (no `{P}`/`{P}Changed` pair on any target; two-way defaults only `ShowHelperText`, `ExplodeIndex`,
+  `IsVisible`, `Lines`). X2: `SelectedIndex = 2` from code raised `SelectionChanged(2)` inside the write on every platform;
+  the initial selection's event arrived later, outside the write (iOS, iPadOS, Windows after load; the Mac before load,
+  `phase created`; Android never, its in-write event having fired before the handler was subscribed); `SfTextInputLayout.Text`
+  followed an `Entry` that is its content (`'typed'`) and not one wrapped in a `ContentView` (`''`); on Android
+  `ItemsSource` set before a parent still throws `NullReferenceException` (`SegmentViewHelper.GetEffectiveFlowDirection`).
+  X2b: the first-parent write is clean on all five; the selection's event inside the write on Android, outside it
+  (after load) on iOS, iPadOS and Windows, outside it before load on the Mac. X3: with a height `PaintSurface` at mount and
+  after Reactor's height change; without one 0 high and never painted. X4: MapKit mounts, moves to the region and
+  disconnects at removal (iPhone, iPad, Mac); Android not run (it crashes without a key, decision Q5). N3: the collapse
+  in stacks, a star row's size.
+- **Windows, new:** X2's `ItemsSource` before a parent doesn't throw; the selection's late event is iOS's. X4: the map
+  mounts (`MapHandler` over `MapControl`, 752 × 240) and disconnects at removal, but `MoveToRegion` leaves
+  `VisibleRegion` empty (no visible region without a map service key on the runner), so the generated `Map`'s fixture
+  checks its pins, not the region.
+- **A citation corrected, the rule unaffected:** §5.2 says `SfCircularChart.Series` has no setter ⟨X1⟩. It has one
+  (`SeriesProperty` is bindable, and X1's census lists `Series` among the bindable collections, not as getter-only). WG7c
+  never sets a collection, so the rule holds as written; `Map.Pins` is the validation set's getter-only collection.
+
+No premise failed.
+
+#### 5.5.2 Deviations from §5.1–§5.4, with the reason
+
+1. **WG2's vendor-base annotation is a cutoff, and the default includes the vendor bases.** `InheritanceCutoff =
+   typeof(SfView)` (on `[GenerateReactorWrapper]` and `[GenerateReactorObject]`) stops the walk at a vendor base. The
+   default surfaces every property declared below MAUI's `View`, `Layout`, `ContentView`, `TemplatedView` (and the
+   compatibility `Layout`), or below `Element` for a non-visual target, vendor bases included: `DoughnutSeries` needs
+   `ChartSeries`'s `ItemsSource`, `XBindingPath` and `YBindingPath`, and `SfSegmentedControl` `SfView`'s `Padding`.
+2. **WG5's info diagnostic (REACTORGEN030) reads only targets compiled from source.** A two-way default is the
+   `defaultBindingMode` argument of `BindableProperty.Create` in a static initializer; for a referenced assembly that is
+   IL, which a source generator can't read. The validation set is all referenced packages, so it reports none (X1: none
+   of its two-way defaults is a value a port controls). `MauiGeneratorTests.ATwoWayDefault_IsREACTORGEN030_AndStaysOneWay`
+   covers a source target.
+3. **WG5: a controlled value that is `null` in the element leaves the value to the control** (no write, no arm), the
+   meaning of `null` everywhere else in a generated element. MAUI has no `Optional<T>`.
+4. **WG6: the mount's write runs once events are wired, armed** (`DescriptorEntry.Wired`). Every other entry still writes
+   before events are wired. Written before the wiring, Android's in-write event for the mount's write had no subscriber,
+   so its arm outlived it and swallowed the next event with that value (found by
+   `ArmedEchoTests.AWriteThatChangesNothing_ArmsNothing`). Written after, both Android's in-write echo and iOS's late one
+   are consumed.
+5. **WG8: on the render thread a report is synchronous; from another thread it is posted under XH6's epoch** (a rebind
+   drops it). MAUI has no "during layout" signal, and SkiaSharp's `PaintSurface` (raised during a draw) must run inside
+   the event: its surface is only valid there. `HandlerContext.Report(Action<TElement>)` is the public form.
+6. **WG7a/WG7b: an empty single slot that Reactor never filled is left alone.** A slot syncs `null` only after Reactor put
+   a view there; otherwise the control's own content stays (`AvatarView` fills its `Border.Content` with its initials;
+   writing `null` at mount erased them). Found by the `AvatarView` snapshot and `Wrappers_Avatar`.
+7. **WG4 is two tables, not one cache.** `ElementHandlerRegistry.Get` consults the registry's own `HandlerTable` (exact,
+   then derived types) and then the process-wide one (`RegisterShared`, `RegisterSharedForDerivedTypes`). Each table
+   caches its derived-type lookups under its own generation (`HandlerTable.cs` 22–43), and no result is cached across the
+   two, so a registration after a lookup is seen and a root's own registration wins; the core is unchanged.
+8. **WG7c: each collection slot is one declared child** (a group of its children), so keys are per slot and the core's keyed
+   diff matches them within it. The native sync keeps the longest run of items already in order where they are and
+   moves the others (`Move` on an `ObservableCollection<T>`, else `RemoveAt` + `Insert`), so a sync takes
+   present − LIS moves, the minimum; a first sync appends in order. The views a generated wrapper gives a collection slot
+   go in as they are.
+9. **WG11's pending writes belong to the mount, not to its rebind count.** An unmount, a remount or a native another
+   mount took over cancels them (as §5.3 lists); a rebind (a recycled cell showing another item before its first parent)
+   keeps them, and the latest item's values are written (`AfterParentTests.ARebindBeforeTheParent_…`). The unmount
+   cancels only its own mount's writes.
+10. **CLR-only members (`[WrapOneWay]`, `[WrapInitial]`) write only a non-`null` value**, so an undeclared member never
+    overwrites the control's default; such a member can't be cleared back to `null` from Reactor.
+11. **No source map and no per-member fluent modifiers on MAUI.** Reactor.Maui has no `ReactorSourceMap` (spec 010), so the
+    MAUI mode emits no interceptor; the factory (named after the control) and `with` set members, and the shared
+    `ViewModifiers` apply. The WinUI mode's source map and `{Element}Extensions` are unchanged.
+12. **Release tracking.** `Reactor.Wrappers.Generator` has no `AnalyzerReleases` files: it isn't its own analyzer package
+    and its project suppresses `RS2008` (`Reactor.Wrappers.Generator.csproj`). The new ids are listed in the README and
+    here: REACTORGEN030 (info), REACTORGEN031 (warning), REACTORGEN032 (warning), REACTORGEN033 (error), REACTORGEN034
+    (warning); REACTORGEN001 has a MAUI message naming the three bases.
+13. **WG10:** the WinUI-only analyzers (`WrapAlias`, `WrapContent`, `WrapControlled`, `WrapConvert`, `WrapElementSlot`,
+    `WrapLifecycle`, and `WrapEvent`'s `Enables` check) skip MAUI targets; the generator reports a WinUI-only attribute on
+    a MAUI target as REACTORGEN032, and `[GenerateReactorDescriptor]` (WinUI's descriptor-only mode) too. The
+    `Include`/`Exclude` analyzer accepts a MAUI target's event names, which select its callbacks.
+14. **Names.** An attribute on the record binds names in the record's scope, where the factory is named after the control,
+    so `nameof(SfSegmentedControl.SelectedIndex)` names the factory: the README says to name the control through an alias.
+    The tests name the `Map` wrapper `MapViewElement`: `MapElement` is a MAUI Maps type.
+15. **The descriptors share their entries** (`DescriptorEntries.cs`): `ControlDescriptor`'s `Property`, `OneWay`,
+    `Initial`, `Controlled` and `Event` moved there unchanged in behavior, beside `ControlledArmed`, `AfterParent` and the
+    non-visual `ObjectDescriptor`.
+
+16. **WG7a covers the slot's whole subtree, not only its child.** Every host anywhere under a Controls-view slot mounts
+    as Controls (`ReactorRoot.ControlsSlotAbove`); the envelope chooses again below any other slot. `SfShimmer`'s
+    `ShimmerDrawable.DrawCustomViewChildren` walks its `CustomView`'s children and casts each to `View`: a direct `Label`
+    inside the Controls stack crashed Android at the first draw (`InvalidCastException`, iteration `runs/iter1-android`).
+    A static count of live slotted hosts gates the walk, so a tree without a generated wrapper pays nothing
+    (`WrapperSlotTests.ControlsViewSlot_MountsItsWholeSubtree_AsControls`). Alternatives considered: a
+    per-slot opt-in (`[WrapSlot(Subtree = true)]`), or the child-only rule with a documented "wrap it in a Controls
+    view" note. **Decided (orchestrator, PR #34 review): approved.**
+17. **WG7b: a direct view goes into an `IView` slot through its host view** (`Props.AsView`, the `DirectViewHost` Reactor's
+    Controls-only containers already use), not as itself. The toolkit's `Expander` declares `IView` but handles only a
+    `View` (`OnHeaderPropertyChanged`: `newValue is View`), so a direct header was never displayed; the device oracle
+    now checks the header is laid out. The direct view stays direct. Alternative considered: WG7b mounts its child as
+    Controls (WG7a), losing the direct path for `IView` slots that do handle it. **Decided (PR #34 review): approved.**
+18. **WG8: generated handlers are held for the control's lifetime** (`HeldHandlers.Hold`, a weak table keyed by the
+    control). `Expander.ExpandedChanged` is raised through a `WeakEventManager`, which holds a handler weakly: the
+    generated lambda was collected and the user's change stopped reaching the element (Windows gate `48736575666`,
+    `Wrappers_Expander [controls]`). `HeldHandlerTests` covers it with a positive control that an unheld lambda is lost.
+19. **`Wrappers_Map` on Windows checks the mount, an insert and the removal of the map with its pins (emptied after
+    MAUI disconnected it, item 20), then skips** (`windows-skips.tsv`, not-applicable): removing a pin from a connected
+    `Map` crashes a Windows app (§9, X4b, X4c; runs `48730194121`, `48732142262`). **Decided (PR #34 review): the skip
+    stands once a plain-MAUI repro without a Reactor root exists** (`Characterize_Iop_X4c_PlainMapPins`, §9). The `Move`
+    question is resolved by item 24: `[WrapCollection(Move = false)]`, which the `Map` declarations use.
+
+20. **A host's unmount empties its collection slots once its release completes** (`ReactorRoot.ClearCollectionsWhenReleased`,
+    review H3, H4), so its items leave the control's collection as §5.2's "its unmount only removes it from the
+    collection" says, once per host rather than once per item, and only from a disconnected control. A release
+    "completes" when MAUI disconnects the native: at once for a view without a handler, at its `Unloaded` for a loaded
+    view (`RemovedViews.Release`'s deferred path), at the pop for a page's content. The clear runs only if the unmounted
+    host still owns its native then (`MountRecords.MayRelease`): a remount of the same native, in the same pass or before
+    the disconnect, keeps the replacement's items. Only the collection slots are touched (`ISlotLayout.ClearCollections`),
+    and only the items Reactor put there (item 25). A native MAUI never disconnects (`HandlerDisconnectPolicy.Manual`, an
+    app that keeps it) keeps its items. Found by the shipping gate's headless check on Apple CI (`48736585239`); emptied
+    before the release, the Windows gate's `Wrappers_Map` crashed (runs `48765310707`, `48765335076`, `48765361876`), and
+    a pass-end clear after `Release` returned (this item's first form) still ran before a loaded view's deferred
+    disconnect (review H3). Tests: `CollectionSlot_TheHostsUnmount_EmptiesTheCollection_Once_AfterTheRelease`,
+    `CollectionReleaseTests` (the deferred release; a same-native remount), the device `Wrappers_Map` recording
+    `Handler == null` at each removal (mutants M23, M29, M30).
+21. **WG6's arms are a queue per native** (review H1). Each write arms its value, in order, within the mount's epoch; a
+    change event consumes the arms up to and including the first that matches it (a control that coalesces its late
+    echoes raises only the last), and one that matches none is the user's: it is reported, and the outstanding arms are
+    dropped. One arm per native (the first form) reported the first of two late echoes when two writes preceded them
+    (`ArmedEchoTests.TwoWrites_BeforeTheirLateEchoes_ReportNothing_AndTheUsersSelectionAfter_Reports`, M25).
+22. **WG7d's template views are child roots of the element** (review H2; `ControlDescriptor.Template`, `TemplateEntry`): as
+    a list's cells, each view renders its item in `HandlerContext.CreateChildRoot`, so contexts and services above the
+    element reach it and its errors reach the element's boundaries; the render function is guarded (a throw goes to the
+    boundary, not into the control's binding); a view rebound to another item renders it on the same tree (state kept);
+    a `null` item unmounts its tree, and every tree unmounts with the element. The first form (`ReactorTemplates.Create`,
+    a standalone `ReactorView` per item) had none of this and is removed (`TemplateSlotTests`, M26–M28).
+23. **Attribute vocabulary** (review M2, M3, M4). `[WrapControlled]` names the event with `ChangedEvent` (the WinUI mode's
+    member; the first form's `Event` synonym is removed) and the argument with `Arg` (as `[WrapEvent]`); `Events` and
+    `Deferred` on a MAUI target, and the WinUI mode's `GenerateModifiers`, `ObjectProperties`, `RegisterAssembly` and
+    `[WrapEvent(Enables)]` when set, are REACTORGEN032. An annotation naming something that doesn't exist, or a property
+    that can't be surfaced as asked, is **REACTORGEN033** (an error naming the failing part); a `[WrapOneWay]` naming no
+    settable property stays REACTORGEN006's (the analyzer), one diagnostic per mistake. The MAUI mode's attributes and
+    arguments on a WinUI target (`[WrapCollection]`, `[WrapTemplate]`, `[WrapInitial]`, `[WrapAfterParent]`,
+    `InheritanceCutoff`, `WrapControlled.Arg`) are **REACTORGEN034** (a warning); the WinUI output is unchanged
+    (`MauiOnlyAnnotations_OnAWinUITarget_AreREACTORGEN034_AndChangeNoOutput`).
+24. **`[WrapCollection(Move = false)]`** (review M6; decision 4): a slot whose owner mishandles `ObservableCollection.Move`
+    syncs a reorder by `RemoveAt` + `Insert` (the run of items in order still stays). The `Map` declarations use it:
+    MAUI's `Map.PinsOnCollectionChanged` clears a moved pin's `Parent` (X4b). The default keeps WG7c's `Move`.
+25. **A collection slot places only the items Reactor put there** (review M7): items the control or the app added
+    (pins from an `ItemsSource`) are never moved or removed, by a sync or by the host's unmount.
+26. **The descriptors share their core and the reconciler's LIS** (review M10, M11): `DescriptorCore` holds the entries,
+    WG11's writes and the order of a mount, an update and an unmount; a control descriptor adds the modifiers. The
+    collection sync uses the core reconciler's `ChildReconcilerShared.ComputeLISInto`.
+27. **What the two modes share** (review M9; §5.1 A's "model building is shared", corrected): the attribute vocabulary and
+    its parsing helpers (`CommonOptions`, `ParseControlled`, `ToStringSet`) and the name-based type tests
+    (`DerivesFrom`); model building is per mode (the WinUI mode's `CollectMembers` and the MAUI mode's
+    `ClassifyMauiMember` classify different member shapes), and emission is per mode. The WinUI corpus guards the WinUI
+    output (byte-identical at the final head).
+28. **XH6's epoch is one type** (review M13): `MountEpoch` replaces `XamlHostOwner` (`XamlHostTicket`, `EpochReports`), and
+    `HandlerContext.Report` posts through `PostReport` with the epoch check.
+29. **WG7a's walk is kept and measured** (review M12): a per-node link fixed at creation can't follow a keyed child that
+    moves between slots (its backend must follow the slot it fills now), so the walk up the slotted ancestors stays,
+    gated by the process-wide count. `REACTOR_BENCH_MODE=wrappers` measures it (§5.5.4).
+30. **Non-visual elements take refs** (review L6): `ObjectElement` is a ref target, `.Ref(ElementRef<TObject>)` binds its
+    object (`ElementRef<T>`'s constraint relaxed from `IView` to a class).
+31. **`After` names a member** (review L1): one naming no surfaced member is REACTORGEN033; the emitted names are C#
+    literals (`SymbolDisplay.FormatLiteral`).
+32. **An older arm needs the control's read-back** (verification V1, X1; refines item 21). The latest arm matches its
+    value as before; an older arm matches while the control shows another value (its late echo arrives while a later
+    write shows) or shows the latest write's value (per-write late echoes of 1 → 2 → 1, the first echo of 1 being the
+    oldest arm's: `PerWriteLateEchoes_…`). On a control that never raises an event for Reactor's writes, the user
+    choosing an earlier written value finds the control showing it and not the latest write's, and is reported
+    (`ArmedEchoTests.OnAControlThatNeverEchoes_…`). A coalesced echo of 1 → 2 → 1 consumes the oldest arm and leaves
+    two, which can't swallow a later choice of 2. A native keeps at most `MaxArms` (8) arms, a new write dropping the
+    oldest (`TheOutstandingArms_AreBounded`). With more than eight writes before their per-write late echoes, the first
+    echo whose arm was dropped matches no arm when the values are distinct: it is reported and clears every arm, so the
+    rest of that burst is reported too. With alternating values it matches a later write's arm and consumes the arms up
+    to it, so the burst's last echoes find none and are reported.
+33. **A template view is the element's from its first bind** (verification V2; refines item 22). Views a template
+    creates are tracked once they hold a tree, not at creation (a view created before another and bound after still
+    unmounts with the element); a replaced template (a render function made anew each render) ends its views' trees,
+    and a view of a replaced template renders nothing when bound again (`TemplateSlotTests`).
+34. **A child that crosses a Controls-view slot's edge mounts again** (verification V3; refines item 29). A slotted
+    host's child declared at a Controls-view slot before and at another slot now (or the reverse) is replaced, even when
+    it is the same element object (the child diff's identity skip and `Update` both ask), so its subtree takes its new
+    slot's backend (`WrapperSlotTests.ControlsViewSlot_ACachedKeyedElement_MovedAcrossTheSlotsEdge_…`).
+35. **`[WrapOneWay]` on an object wrapper** (verification V4): REACTORGEN006 (`WrapOneWayAnalyzer`) reads
+    `[GenerateReactorObject]` too, so a name that isn't a public settable property of the target is reported once.
+36. **A remount ends a pending collection clear** (verification V5, V6; refines item 20). The clear a deferred release
+    waits for is registered by native (`PendingCollectionClears`); `MountRecords.Claim` cancels it, so the
+    `HandlerChanged` subscription no longer keeps the old host node alive while the native lives on (the test's
+    weak-reference oracle: held while waiting, collected after the remount;
+    `CollectionReleaseTests.ARemountBeforeADeferredReleasesDisconnect_…`). The ownership check at the disconnect is
+    still needed (verification X2): a `HandlerChanged` subscriber ahead of the clear can mount the native again inside
+    the same dispatch, and the claim's unsubscribe doesn't reach the in-flight multicast
+    (`ARemountInsideTheDisconnectDispatch_KeepsTheReplacementsItems`).
+
+#### 5.5.3 Tests and mutants
+
+- **Generator** (`tests/Reactor.Maui.Wrappers.Tests`, 149): `WinUICorpusTests` (96 WinUI inputs whose goldens #31's
+  generator recorded: the WinUI emitter's output byte-identical, diagnostics included, at the final head);
+  `MauiSnapshotTests` (the ten acceptance declarations; the compile filter's positive controls); `MauiGeneratorTests`
+  (WG1–WG11, REACTORGEN001 and 030–034, the review's M1–M6 and L1); `MauiAnalyzerTests` (the WinUI-only analyzers
+  silent on MAUI targets, each firing on a WinUI stub; Include/Exclude on MAUI; `[WrapOneWay]` on an object wrapper); `ReadmeWrapperSnippetTests` (the
+  README's fenced block compiled through the generator, its old CS0119 as the positive control). A one-off differential
+  run of the 209 WinUI generator and analyzer tests against #31's generator gave the same results (129 files and 8
+  diagnostics byte-identical; a one-character emitter mutant: 206 lines differ).
+- **Engine** (`tests/Reactor.Maui.Tests/WrapperEngineTests.cs`): `WrapperSlotTests` (16: WG7a's Controls subtree, a cached keyed element crossing the Controls slot's edge, WG7b's
+  host view, WG7c's keyed sync on the existing collection with `Move` and without, Reactor's own items only, 400 seeded
+  random syncs against an independent bound, the non-visual placement error), `CollectionReleaseTests` (the deferred
+  release, a same-native remount, a remount before the deferred disconnect and one inside it), `TemplateSlotTests` (6),
+  `SharedRegistrationTests` (3), `ArmedEchoTests` (15),
+  `AfterParentTests` (6), `ReportTests` (3), `SlotOwnershipTests` (1), `HeldHandlerTests` (2), `ObjectRefTests` (1).
+- **Devices** (`WrapperFixtures.Libraries.cs`, `ReactorInterop=true`): `Wrappers_Segmented`, `_TextInputLayout`,
+  `_Shimmer` and `_Expander` on both registries, `_Chart`, `_Canvas`, `_Map` (pins' `Parent` after a reorder; the map's
+  removal records `Handler == null` at each pin's removal), `_Avatar`; on-demand `Characterize_Iop_X4b_MapPinMove` and
+  `Characterize_Iop_X4c_PlainMapPins` (no Reactor root); the shipping gate's apps use generated wrappers on both
+  registries (`Shared/Wrappers.cs`).
+- **Mutants** (headless, each in a copy; `~/.cache/devruns/4f3/mut/results.md`): M1–M15, M16b, M17, M17b, M18–M33 and
+  G1–G14 killed; M16 (no ownership check when the parent arrives) survives as an equivalent mutant: the unmount's cancel
+  already removes a retired native's pending writes. Verification round 1: V1a, V1b, V2a–V2c, V3a–V3c, V4, V6, V6c and
+  V5b+V6c killed; round 2: X1a (the latest-write disjunct dropped) killed. V5b (no ownership check at the disconnect)
+  is killed by the reentrant remount (X2), not equivalent as round 1 claimed. Device mutants DM1–DM6 killed (§5.5.4).
+
+#### 5.5.4 Devices, benchmarks, shipping gate
+
+Verification round 1, head `57db475c` (the Android legs and the iPhone default leg at `d5416695`, one `global::`
+qualifier earlier): Android 378/44/0 and interop 21/2/0; iPhone, on a fresh simulator, 374/48/0 twice and interop 23/0/0
+(#31's head on that simulator, between the two: 361/48/13 in the drag and pointer fixtures, with the host-gesture driver
+and the interaction code identical at both heads); iPad 386/36/0 and 23/0/0; Mac Catalyst 361/61/0 (no hang) and 23/1/0;
+Windows gate ×4: 343/79/0 + 14/5/0 three times, once 342/79/1 (`Entry_InputBeforeRender [controls]`, a fixture that also
+fails on 4g-3's branch); shipping gate 14 legs, 0 failures, 0 IL warnings. The paired renderers gate against `777cea4e`
+passes on Android and on Mac Catalyst under rule 1 (one candidate miss each, cleared by the one rerun; the report's
+table, with the two runs another agent's device session overlapped and that were run again).
+
+Review round, code head `ab186631` (later commits: an on-demand fixture's steps and the README test's file access):
+
+| Platform | Default suite | Interop leg (`ReactorInterop=true`, `Wrappers_` included) |
+|---|---|---|
+| Android (emulator-5560) | 377 / 44 skipped / 1 failed (`CarouselView_Fling [direct]`, a gesture flake; isolated reruns 3/3) | 21 / 2 / 0 (`Wrappers_Map`, `XamlHost_Libraries_Map`: PENDING-MANUAL without a key) |
+| iPhone | 369 / 48 / 5 (`Interaction_DragDrop_*`, `Interaction_Matrix`: the simulator's drag sessions: interleaved runs at #31's head fail the same way, 1 of 3 clean there and 1 of 4 at the head) | 23 / 0 / 0 |
+| iPad | 386 / 36 / 0 | 23 / 0 / 0 |
+| Mac Catalyst | 361 / 61 / 0 | 23 / 1 / 0 |
+| Windows (`maui-windows.yml`, `gate=true`, ×3 at `192436c6`: `48894710349`, `48894734365`, `48894757199`) | 343 / 79 / 0 each | 14 / 5 / 0 each, no crash or hang |
+
+- **The Wrappers_ iteration** on all four (14/14 each), X4c included: on iPhone and Mac a plain page's map keeps its pins'
+  `Parent` through `RemoveAt` and loses it on `Move` (§9).
+- **Device mutants** (first round, iPhone unless named, each killed by its fixture's oracle): DM1 a write-scope-only echo
+  rule, DM2 the deferred writes at mount (Android), DM3 WG7a's child choosing its backend, DM4 an empty slot written, DM5
+  a direct view set as itself in an `IView` slot, DM6 handlers not held.
+- **Shipping gate** at `ab186631` (`REACTOR_SHIP_PUBLISH=1` legs included): 14 legs, 0 failures, 0 IL warnings; the
+  package carries the generator in `analyzers/dotnet/cs` and the attributes in every `lib/` folder.
+- **WG7a's walk** (`REACTOR_BENCH_MODE=wrappers`, 1000 direct labels updated, 9 measured samples per arm, read back):
+  Android 6.15 ms with no slotted host, 6.01 ms with a wrapper mounted elsewhere (0.98×), 6.32 ms inside a wrapper's slot
+  (1.03×); Mac Catalyst 104.6, 104.0 (0.99×) and 102.7 ms (0.98×).
+- **Benchmark (first round).** The paired Android renderers gate against #31's head (`777cea4e`), rule 1: the candidate
+  passes 24/24 in both runs (`4b6389f9`, then `4254935f`), the injection is detected on every reachable metric, and the
+  B-vs-B control missed one metric per run, a different one each time: pass. The spec sets no generated-wrapper bound.
+- **Mac Catalyst:** a first local full run (at `e05cbba2`) hung on MAUI's `TemplatedCell2` marshal failure (the known
+  hang; mitigation in PR #33); the runs since completed.
+
+#### 5.5.5 Known limitations and PENDING-MANUAL
+
+- **Maps on Android: PENDING-MANUAL** (decision Q5): without a Google Maps key the app crashes in the Maps SDK (X4), so
+  `Wrappers_Map` skips on Android, inventoried.
+- Template members (`[WrapTemplate]`) render each item in a child root of the element (item 22); a new render function
+  replaces the template, so pass a cached one. No validation-set control needed one (headless only).
+- REACTORGEN030 can't see a referenced assembly's two-way defaults (item 2).
+- **Maps on Windows:** removing a pin from a connected `Map` crashes the app (MAUI, §9); Reactor removes a map's pins only
+  after MAUI disconnected it (item 20), but an app that changes the pins of a shown map on Windows meets MAUI's crash.
+- **No per-member fluent modifiers on MAUI** (item 11, review M4): set members through the factory or `with`; the shared
+  `ViewModifiers` apply. **Phase 9:** emit `{Element}Extensions` for the MAUI mode as the WinUI mode does.
+
 ## 6. The developer loop (L)
 
 **What works ⟨L1⟩:** on the iOS simulators in Debug the runtime supports metadata updates, Reactor.Maui's handler is
 registered, and `UpdateApplication` re-renders every live root. Spec 902 row 138's 🟡 stands until an IDE's edit is
 seen on a device (4g).
+
+**As built in 4f-2** (§4.6.2 item 8, the Windows column in §4.7): the gap below is closed.
 
 **The gap.** WinUI's `HotReloadService` passes the updated types to the core's `MigrateHooksForHotReload` (spec 049 §6:
 state of an edited record type migrated), invalidates the source map's static facts, and offers a reset. MAUI's
@@ -1943,6 +2481,28 @@ Revision 1's two remaining questions were decided with the approval of revision 
   `BindableContextAttributes.IsBeingSet`, calls `SetValueActual` (which raises `PropertyChanged`), then clears the flag, with
   no `finally` (`BindableObject.cs` 671–703): a handler that throws leaves the flag set, and every later `SetValue` of that
   property on that object is queued in `DelayedSetters` and never applied (L-2). A `try`/`finally` would fix it.
+- **CommunityToolkit.Maui (Windows), found in 4f-2:** in an unpackaged Windows app with
+  `SetShouldEnableSnackbarOnWindows(true)`, `Toast.Show()` and `Snackbar.Show()` throw `ArgumentNullException` from
+  `AppNotificationListing.IsListedAsync` (`Enumerable.Any` over the null list the notification manager returned), with or
+  without `AppNotificationManager.Default.Register()` (§4.7; `maui-windows.yml` runs `48242106072`, `48243805554`). Not
+  yet reproduced without Reactor (a plain unpackaged MAUI app calling `Toast.Make(...).Show()` is the filing's first
+  step); the toolkit documents only the packaged setup. A null check, or a documented packaged-only requirement, would
+  fix it.
+- **dotnet/maui (Maps), found in 4f-3:** `Map.PinsOnCollectionChanged` sets `Parent` on the `NewItems` and then clears it
+  on the `OldItems`, so an `ObservableCollection.Move` on a connected map's `Pins` leaves the moved pin's `Parent` `null`
+  (iPhone and Mac; X4b in a Reactor root, and **X4c without one**: a plain page holding the map,
+  `Characterize_Iop_X4c_PlainMapPins`); `RemoveAt` + `Insert` keeps it. Clearing first would fix it. Reactor's `Map`
+  declarations reorder by `RemoveAt` + `Insert` (`[WrapCollection(Move = false)]`).
+- **dotnet/maui (Maps, Windows), found in 4f-3:** changing a connected `Map`'s `Pins` crashes the app (0xC000027B).
+  **It reproduces without Reactor** (X4c, a plain page with no Reactor root): after an `Insert` in the middle, a
+  `RemoveAt` crashes (`maui-windows.yml` run `48883300136`); on a map with no insert, a `RemoveAt` passed and an
+  `ObservableCollection.Move` crashed (run `48879722682`). X4b in a Reactor root crashed at the same `RemoveAt` after an
+  insert (runs `48730194121`, `48732142262`). A disconnected map's pins can be removed (`Wrappers_Map`'s removal of the
+  map, Windows gate). On the runner `MoveToRegion` also shows no visible region (an observation).
+- **Syncfusion.Maui.Toolkit, found in 4f-3:** `SfShimmer` casts its `CustomView`'s children to `View` when it draws
+  (`ShimmerDrawable.DrawCustomViewChildren`), so any `IView` that isn't one crashes the draw (`InvalidCastException`).
+- **CommunityToolkit.Maui, found in 4f-3:** `Expander` declares `Header` and `Content` as `IView` but displays only a
+  `View`; its `ExpandedChanged` is a weak event, so a lambda subscribed to it alone is collected.
 - **dotnet/maui (BlazorWebView):** `Microsoft.AspNetCore.Components.WebView.Maui`'s targets fail with MSB4057 in a project
   without the static web assets SDK ⟨W0⟩; a clear error would help.
 

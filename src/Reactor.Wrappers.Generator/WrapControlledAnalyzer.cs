@@ -65,6 +65,8 @@ public sealed class WrapControlledAnalyzer : DiagnosticAnalyzer
                 controlled.Add(a);
         }
         if (control is null || controlled.Count == 0) return;
+        // Spec 907 WG10: a WinUI-only annotation on a .NET MAUI target is the generator's to report (REACTORGEN032).
+        if (WrapperGenerator.IsMauiTarget(control)) return;
 
         var settable = SettablePropertyNames(control);
         var events = EventsByName(control);

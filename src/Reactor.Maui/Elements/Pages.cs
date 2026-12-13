@@ -48,6 +48,9 @@ public sealed record PageElement(string? Title, Element? Content) : Element
     /// <summary>Automation id of the page, applied once at mount.</summary>
     public string? AutomationId { get; init; }
 
+    /// <summary>The page's <c>.Behavior(...)</c> declarations, in order (spec 907 §4.1).</summary>
+    internal DeclaredBehaviors? Behaviors { get; init; }
+
     // ── In a Shell (spec 903 §4.1): Shell's attached properties, which nothing else reads ──
 
     /// <summary>Whether the navigation bar shows above this page in a Shell (live).</summary>

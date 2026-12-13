@@ -7,6 +7,8 @@
   <Folder Name="/src/">
     <Project Path="src/Reactor.Core/Reactor.Core.csproj" />
     <Project Path="src/Reactor.Maui/Reactor.Maui.csproj" />
+    <Project Path="src/Reactor.Wrappers.Abstractions/Reactor.Wrappers.Abstractions.csproj" />
+    <Project Path="src/Reactor.Wrappers.Generator/Reactor.Wrappers.Generator.csproj" />
   </Folder>
   <Folder Name="/samples/">
     <Project Path="samples/maui/Reactor.Maui.Sample/Reactor.Maui.Sample.csproj" />
@@ -14,6 +16,7 @@
   <Folder Name="/tests/">
     <Project Path="tests/Reactor.Maui.Engine.Tests/Reactor.Maui.Engine.Tests.csproj" />
     <Project Path="tests/Reactor.Maui.Tests/Reactor.Maui.Tests.csproj" />
+    <Project Path="tests/Reactor.Maui.Wrappers.Tests/Reactor.Maui.Wrappers.Tests.csproj" />
     <Project Path="tests/Reactor.Maui.Benchmark/Reactor.Maui.Benchmark.csproj" />
     <Project Path="tests/Reactor.Maui.DeviceTests/Reactor.Maui.DeviceTests.csproj" />
     <Project Path="tests/Reactor.Maui.DeviceTests.Shadow/Reactor.Maui.DeviceTests.Shadow.csproj" />

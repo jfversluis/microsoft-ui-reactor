@@ -20,6 +20,11 @@ internal static class InteropSetup
         builder.Services.AddMauiBlazorWebView();
         // Spec 907 §3.5 (1): what the signature page and its Blazor component share.
         builder.Services.AddSingleton<Fixtures.SignatureService>();
+#if WINDOWS
+        // Spec 907 §4.7: the toolkit's Toast and Snackbar are Windows App SDK app notifications. This app is unpackaged, and
+        // an unpackaged app registers for them itself (Windows App SDK's AppNotificationManager.Register).
+        Microsoft.Windows.AppNotifications.AppNotificationManager.Default.Register();
+#endif
     }
 }
 #endif

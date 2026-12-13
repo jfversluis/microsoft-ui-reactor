@@ -103,7 +103,7 @@ case "$command" in
     ls "$feed"
     ;;
   headless)
-    dir="$(stage Headless Ship.cs Identity.cs)"
+    dir="$(stage Headless Ship.cs Identity.cs Wrappers.cs)"
     # The package's analyzers reach the consumer: AnalyzerProbe.cs's async lambda must draw REACTOR_ANIM_003, and no
     # other Reactor diagnostic may fire on the consumer's code.
     dotnet build "$dir/ShipHeadless.csproj" -c Release > "$dir/build.log" 2>&1 || { tail -30 "$dir/build.log" >&2; exit 1; }
@@ -128,7 +128,7 @@ case "$command" in
   csharp|xaml)
     name="$( [[ "$command" == csharp ]] && echo CSharp || echo Xaml )"
     app_id="com.microsoft.reactor.maui.ship.$command"
-    dir="$(stage "$name" Ship.cs Identity.cs Platforms Resources)"
+    dir="$(stage "$name" Ship.cs Identity.cs Wrappers.cs Platforms Resources)"
     project="$dir/ShipApp.csproj"
     build_log="$dir/build.log"
     log="$dir/run.log"

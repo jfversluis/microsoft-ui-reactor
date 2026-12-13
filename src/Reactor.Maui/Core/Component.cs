@@ -39,7 +39,7 @@ public abstract class Component : ReactorComponent
         => Context.UseCallback(callback, d1, d2, d3);
 
     /// <inheritdoc cref="MauiCoreHooks.UseElementRef{T}(RenderContext)"/>
-    protected Microsoft.UI.Reactor.Input.ElementRef<T> UseElementRef<T>() where T : class, IView => Context.UseElementRef<T>();
+    protected Microsoft.UI.Reactor.Input.ElementRef<T> UseElementRef<T>() where T : class => Context.UseElementRef<T>();
 
     /// <inheritdoc cref="MauiCoreHooks.UseElementFocus(RenderContext)"/>
     protected (Microsoft.UI.Reactor.Input.ElementRef<IView> Ref, Action RequestFocus) UseElementFocus() => Context.UseElementFocus();
