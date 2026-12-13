@@ -505,11 +505,11 @@ The reports show 72 frames, but their `originalLength` is about 173,800: `_effec
 | The same drag with label-only fixtures | 0 of 2 |
 | **Plain MAUI**: a `NavigationPage` set as `Window.Page`, pushing and popping `ContentPage`s, no Reactor element, with the drag | **3 of 3** (and 7 more while tracing it) |
 | The same, without the drag | 0 of 1 |
-| **Plain MAUI, pushes only** (the drag is the only thing that pops) | **2 of 2** |
+| **Plain MAUI, pushes only** (the drag is the only thing that pops) | **2 of 2** on the iPhone, **2 of 2** on the iPad (222A93E8, iOS 27) |
 
 **The mechanism, traced.** A display link walked `childViewControllerForStatusBarHidden` from the key window's root every frame and logged each view controller's state.
 - At rest, the chain is `MauiNavigationController` → `NavigationHandlerParentingViewController` → `PageViewController`.
-- The drag starts iOS 26's full-screen interactive pop. MAUI reports the page popped; in the run with a programmatic pop as well, `Popped` fired twice for the same page, 3 ms apart.
+- The drag starts iOS 26's full-screen interactive pop. MAUI reports the page popped. In the pushes-only runs, every crash followed the next `PushAsync` 6 ms after that `Popped` (iPhone and iPad alike). In the run with a programmatic pop as well, `Popped` fired twice for the same page, 3 ms apart.
 - On the next status-bar update, the chain was `MauiNavigationController` → a `NavigationHandlerParentingViewController` that is **disposed** and still the native stack's top, at index 1 of 2. Its `Child` was null (`_childRef` cleared by its `Dispose`), and MAUI's stack was `home` alone.
 - MAUI's wrapper answers `ChildViewControllerForStatusBarHidden() => (Child?.Handler as IPlatformViewHandler)?.ViewController ?? this` (`NavigationViewHandlerToolbarHelper.cs`). With no child, it names **itself**, and UIKit follows that child forever. `MauiNavigationController` reaches it through `_currentTopVC`. The same `?? this` is on the home-indicator override.
 
