@@ -101,14 +101,29 @@ public class IdentityTests
         Assert.All(Enum.GetValues<Field>(), f => Assert.False(els["x_switch"][f].IsObserved));
     }
 
-    [Fact] // supplementary reads win over the source for the fields they cover (PO1)
-    public void SupplementaryReadsOverrideTheSource()
+    [Fact] // a read-route cell takes the supplementary read (PO1); a missing read is a harness error, never a gap (PO3).
+           // Mutants: reads ignored; a missing read left NotObserved.
+    public void ReadRoutesTakeTheSupplementaryRead()
     {
         var nodes = SourceParser.Parse(PlatformKind.Windows, Data("windows-probe.xml"));
-        var m = new ObservabilityMatrix().Observe(PlatformKind.Windows, "toggle switch", Field.Checked);
+        var m = new ObservabilityMatrix().Observe(PlatformKind.Windows, "toggle switch", Field.Checked, Route.W3cSelected);
         var supp = new Dictionary<string, IReadOnlyDictionary<Field, string?>> { ["x_switch"] = new Dictionary<Field, string?> { [Field.Checked] = "True" } };
         var (els, _, _) = SourceParser.Records(PlatformKind.Windows, nodes, ["x_switch"], m, supplementary: supp);
         Assert.Equal("True", els["x_switch"][Field.Checked].Value);
+        var (missing, _, _) = SourceParser.Records(PlatformKind.Windows, nodes, ["x_switch"], m);
+        Assert.True(missing["x_switch"][Field.Checked].IsObserved);
+        Assert.Equal("!read-missing", missing["x_switch"][Field.Checked].Value);
+    }
+
+    [Fact] // the matrix round-trips through observability.json; a read route without its attribute is rejected
+    public void TheMatrixIsData()
+    {
+        var m = new ObservabilityMatrix().Observe(PlatformKind.Windows, "slider", Field.Range, Route.Read, "LegacyValue").Observe(PlatformKind.Ios, "XCUIElementTypeSwitch", Field.Checked);
+        var back = ObservabilityMatrix.Load(m.Save());
+        Assert.Equal(Route.Read, back.Cell(PlatformKind.Windows, "slider", Field.Range)!.Route);
+        Assert.Equal("LegacyValue", back.Reads(PlatformKind.Windows, "slider").Single().Attribute);
+        Assert.True(back.IsObserved(PlatformKind.Ios, "XCUIElementTypeSwitch", Field.Checked));
+        Assert.Throws<InvalidDataException>(() => ObservabilityMatrix.Load("[{\"platform\":\"windows\",\"role\":\"slider\",\"field\":\"range\",\"route\":\"read\"}]"));
     }
 
     [Theory]

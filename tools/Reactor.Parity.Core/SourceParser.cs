@@ -107,9 +107,15 @@ public static class SourceParser
             var values = new Dictionary<Field, FieldValue>();
             foreach (var field in Enum.GetValues<Field>())
             {
-                if (!matrix.IsObserved(platform, node.NativeRole, field)) continue;
-                if (supplementary?.GetValueOrDefault(group.Key)?.TryGetValue(field, out var read) == true) { values[field] = FieldValue.Of(read); continue; }
-                var attr = SourceAttribute(platform, field, node.NativeRole);
+                if (matrix.Cell(platform, node.NativeRole, field) is not { } cell) continue;
+                if (cell.Route != Route.Source)
+                {
+                    // PO3: a read V-2 proved for this role that didn't come back is a harness error, never a quiet gap.
+                    values[field] = supplementary?.GetValueOrDefault(group.Key)?.TryGetValue(field, out var read) == true
+                        ? FieldValue.Of(read) : FieldValue.Of("!read-missing");
+                    continue;
+                }
+                var attr = cell.Attribute ?? SourceAttribute(platform, field, node.NativeRole);
                 if (attr is null) continue;
                 values[field] = FieldValue.Of(node.Attributes.TryGetValue(attr, out var v) ? v : null);
             }
