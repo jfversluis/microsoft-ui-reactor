@@ -660,6 +660,42 @@ At the final code `affcc1cd6` (product code final at `24414d1a5`; `affcc1cd6` ch
   the rerun of its job that ran out of the 4,200 s budget (429 ok, 0 not ok when stopped).
 - **Perf:** not rerun; no benchmark path changed (the carousel's port and the controller's re-placement call only).
 
+## Verification round 4 (Z1, Z2)
+
+Claude approved at `08adb37a8`; gpt requested two small changes.
+
+| Finding | Fix | Test (positive control) | Mutant → result |
+|---|---|---|---|
+| Z1 a held app command run after `PlacedAgain`, as a jump, was projected over | the port states the command's provenance when it runs a held one: `CarouselPositionController.HeldCommandRuns()` (shared, AB37): input where it is issued, the rest unknown | headless `Z1_AHeldCommandRunAfterAPlacementAgain_IsReported_EvenAsAJump` (not stated: projected over, nothing reported); device `Reload`: the held command also as a jump, reported once, lands (placed again first: positive control); the AB35 no-command expiry test kept | headless: the call does nothing, states no input: **killed**; device z1 (the port's call removed) **killed** (`49090744032`: reports `[]`, shown p3) |
+| Z2 the loop swipe's witness used half the viewport, not the pitch | the pitch (the viewport less both peeks) and the offset's resolution; a peek-boundary swipe (150 DIPs on peeks of 30: past half the 240 pitch) moves on | `LayoutChange` "peek 30, a short swipe forward" (`49091791985`: carried 224 and 184, delivered, moved on) | z2 (a peek swipe taken back once as it carries into [half the pitch, half the viewport] plus the resolution) **killed** (`49094567009`: carried 144 of 137, not made again, reports `4`); z2old, the same take-back against the old witness, **survived** (`49094576928`: 144 of 167, made again: the masking Z2 names) |
+
+**W77** (on demand, `49093168818`): on a looping carousel with peeks of 30, the lift travel is quantized to the offset's
+8-DIP resolution and varies run to run for the same drag (110: 136 or 144; 120: 168 or 136; 140 and 150: 184), so a
+take-back at the manipulation's end couldn't land deterministically in the witness's window; the z2 mutant takes the swipe
+back during the manipulation (`CancelDirectManipulations`) the first time it carries into the window.
+
+**Y3's ordering comment** is in `CarouselPort.Windows.cs`: the high-priority clear isn't ordered against input events; a
+request from an input handler before it takes its first final as the dispatched one, and the probe carries the scroll on.
+
+### Verification round 4's evidence
+
+Product code final at `8621a9e45` (Z1); the heads after it change only fixtures (Z2's swipe, W77) and docs.
+- **Windows gate ×3** at `1d06d5b5b`: `49094589065` **413 / 37 / 0**; `49094597034` 412 / 37 / 1
+  (`Interaction_Pinch_Values [direct]`, known); `49094605108` **413 / 37 / 0**. **All 46 carousel fixtures pass in each**;
+  loop swipes 8–9, made again 0, 1 (a carry of 136 of 167, no peeks), 0.
+- **Apple CI** at `8621a9e45` (the shared controller as final), `49090790351`: iOS **347 / 103 / 0**, Mac Catalyst
+  **357 / 93 / 0**, interop 5 / 5, first run.
+- **Local devices under `BENCH_EXCLUSIVE`** at `8621a9e45` (bin/obj deleted first; pid lock taken at 10:09:13 after
+  impl-4f3 released at 10:08:55; `HeldCommandRuns` adds controller surface, so all of them): iPhone **369 / 81 / 0**, iPad
+  **381 / 69 / 0**, Android 372 / 77 / 1 (`Entry_Selection_Characterization_Focused [direct]`, pre-existing: 2 of 6 at the
+  base `fa02bb0f`). **Shipping gate:** 9 / 9 legs exit 0, every `SHIP-DONE` `failures=0`, 0 IL warnings (the anchored
+  guard ran clean).
+- **Headless:** `Reactor.Maui.Tests` (Release) **2,602 / 2,602**, `Reactor.Maui.Engine.Tests` **92 / 92**; Mac Release build
+  of `Reactor.Maui.slnx`: **0 warnings, 0 errors**.
+- **Mutants:** headless Z1 ×2 killed (the round's total 20 of 20, `mutants-headless-y-all.txt`); device z1, z2 killed, z2old
+  (the old witness) survives as Z2 predicted.
+- **Perf:** not rerun; no benchmark path changed.
+
 ## Open for the orchestrator
 
 - **Round 3, test changes to review:** `H1_AChangeOffItsPath_…` now expects a stop past the target on the scroll's own
