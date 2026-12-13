@@ -106,6 +106,11 @@ M16 (no ownership check when the parent arrives) still survives: equivalent, as 
 | X1 | V1's rule skipped an older arm equal to the read-back, so per-write late echoes of 1 → 2 → 1 (the control showing 1) let the first echo take the latest arm and the next two were reported (H1's symptom) | an older arm matches while the control shows another value **or the latest write's value**; consumed up to the match | `ArmedEchoTests.PerWriteLateEchoes_OfAWriteBackToAnEarlierValue_AreEachConsumed` (fails at `bc7b0949`; positive control: the user's 2 after them reported); the coalesced test now expects two arms left and the user's 2 reported; the never-echoing test kept | X1a (the disjunct dropped: `bc7b0949`'s rule) killed; V1a, V1b, M7–M11, M25 still killed |
 | X2 | V5b isn't equivalent: a `HandlerChanged` subscriber ahead of the clear can remount the native inside the same dispatch, and the claim's unsubscribe doesn't reach the in-flight multicast | the check stays; the report's and spec's equivalence claim corrected, the code comment too | `CollectionReleaseTests.ARemountInsideTheDisconnectDispatch_KeepsTheReplacementsItems` (positive controls: the remount ran in the dispatch, the clear was waiting) | V5b killed (by the new test's items oracle) |
 
+The bound's limit (spec 907 §5.5.2 item 32, verification round 3): with more than eight writes before their per-write
+late echoes, the first echo whose arm was dropped matches no arm when the values are distinct, is reported and clears
+every arm, so the rest of that burst is reported too; with alternating values it consumes the arms up to a later write's
+match, and the burst's last echoes are reported.
+
 L1: the escaping-only mutant is accepted as equivalent (an `After` must name a member, and member names can't hold
 quotes).
 

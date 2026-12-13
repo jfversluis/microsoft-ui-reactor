@@ -2301,8 +2301,10 @@ No premise failed.
     choosing an earlier written value finds the control showing it and not the latest write's, and is reported
     (`ArmedEchoTests.OnAControlThatNeverEchoes_…`). A coalesced echo of 1 → 2 → 1 consumes the oldest arm and leaves
     two, which can't swallow a later choice of 2. A native keeps at most `MaxArms` (8) arms, a new write dropping the
-    oldest (`TheOutstandingArms_AreBounded`): with more than eight writes before their per-write late echoes, the first
-    echo whose arm was dropped is reported.
+    oldest (`TheOutstandingArms_AreBounded`). With more than eight writes before their per-write late echoes, the first
+    echo whose arm was dropped matches no arm when the values are distinct: it is reported and clears every arm, so the
+    rest of that burst is reported too. With alternating values it matches a later write's arm and consumes the arms up
+    to it, so the burst's last echoes find none and are reported.
 33. **A template view is the element's from its first bind** (verification V2; refines item 22). Views a template
     creates are tracked once they hold a tree, not at creation (a view created before another and bound after still
     unmounts with the element); a replaced template (a render function made anew each render) ends its views' trees,
