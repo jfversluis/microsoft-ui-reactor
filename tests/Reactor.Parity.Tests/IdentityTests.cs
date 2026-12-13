@@ -121,4 +121,15 @@ public class IdentityTests
 
     [Fact]
     public void KeysAreSanitizedTheSameWayForBothApps() => Assert.Equal("new_york__ny_", Ids.SanitizeKey("New York (NY)"));
+
+    [Fact] // V-4 route 2 on the recorded hosted-iOS JSON source: genuine ids only; the label-collision and sole-fallback
+           // impostors (rawIdentifier null) are not authentic. Mutant: name used instead of rawIdentifier.
+    public void IosJsonSourceSeparatesGenuineIdsFromLabelFallbacks()
+    {
+        var json = global::System.IO.File.ReadAllText(global::System.IO.Path.Combine(AppContext.BaseDirectory, "TestData", "ios-identity.source.json"));
+        var ids = IosIdentity.AuthenticIds(json);
+        Assert.Equal(1, ids["fx_genuine"]);
+        Assert.False(ids.ContainsKey("fx_sole"));
+        Assert.Contains("fx_page_identity", ids.Keys);
+    }
 }
