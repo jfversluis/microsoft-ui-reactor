@@ -612,34 +612,53 @@ internal static class WinTouch
         TouchParameters = Windows.UI.Input.Preview.Injection.InjectedInputTouchParameters.Pressure | Windows.UI.Input.Preview.Injection.InjectedInputTouchParameters.Contact,
     };
 
-    /// <summary>One or more contacts moving together from <paramref name="from"/> to <paramref name="to"/> (DIPs in the element).</summary>
+    /// <summary>The longest interval between two injected frames of the last <see cref="Drag"/>, in ms.</summary>
+    internal static double LastMaxGapMs { get; private set; }
+
+    /// <summary>
+    /// One or more contacts moving together from <paramref name="from"/> to <paramref name="to"/> (DIPs in the element, at
+    /// its place when the gesture starts). The frames are injected from a thread of their own, each <paramref name="stepMs"/>
+    /// after the one before: a contact the injector leaves without a frame for about half a second is lifted by the system
+    /// and the next frame presses a new one, so a pinch paced by the UI thread's continuations broke in two whenever that
+    /// thread stalled (Windows CI: a 559 ms gap at step 26, then a second Began; Interaction_Pinch_Values [direct], 39 of
+    /// 189 runs from 12-11). The UI thread only receives the input, as it would from a finger.
+    /// </summary>
     internal static async Task Drag(Microsoft.UI.Xaml.UIElement element, Point[] from, Point[] to, int steps = 12, int stepMs = 16, int holdBeforeUpMs = 0)
     {
-        var injector = Windows.UI.Input.Preview.Injection.InputInjector.TryCreate() ?? throw new CheckFailedException("InputInjector.TryCreate returned null");
         await WinNative.RequireFront(WinInput.WindowOf(element), "touch input");
+        WinNative.POINT[] At(double t) => [.. from.Select((f, i) => WinInput.ScreenPoint(element, new Point(f.X + (to[i].X - f.X) * t, f.Y + (to[i].Y - f.Y) * t)))];
+        var frames = new List<WinNative.POINT[]> { At(0) };
+        for (var step = 1; step <= steps; step++) frames.Add(At((double)step / steps));
+        // Held still: repeated frames at the end, so the release carries no velocity.
+        for (var held = 0; held < holdBeforeUpMs; held += stepMs) frames.Add(frames[^1]);
+        LastMaxGapMs = await Task.Run(() => Inject(frames, stepMs));
+        await Task.Delay(30);
+    }
+
+    private static double Inject(List<WinNative.POINT[]> frames, int stepMs)
+    {
+        var injector = Windows.UI.Input.Preview.Injection.InputInjector.TryCreate() ?? throw new CheckFailedException("InputInjector.TryCreate returned null");
         injector.InitializeTouchInjection(Windows.UI.Input.Preview.Injection.InjectedInputVisualizationMode.None);
         try
         {
             const Windows.UI.Input.Preview.Injection.InjectedInputPointerOptions Contact =
                 Windows.UI.Input.Preview.Injection.InjectedInputPointerOptions.InRange | Windows.UI.Input.Preview.Injection.InjectedInputPointerOptions.InContact;
-            WinNative.POINT At(int i, double t) => WinInput.ScreenPoint(element, new Point(from[i].X + (to[i].X - from[i].X) * t, from[i].Y + (to[i].Y - from[i].Y) * t));
-            injector.InjectTouchInput([.. from.Select((_, i) => Info((uint)i + 1, At(i, 0), Windows.UI.Input.Preview.Injection.InjectedInputPointerOptions.PointerDown | Contact | Windows.UI.Input.Preview.Injection.InjectedInputPointerOptions.New))]);
-            for (var step = 1; step <= steps; step++)
+            void Frame(WinNative.POINT[] points, Windows.UI.Input.Preview.Injection.InjectedInputPointerOptions options) =>
+                injector.InjectTouchInput([.. points.Select((p, i) => Info((uint)i + 1, p, options))]);
+            var clock = global::System.Diagnostics.Stopwatch.StartNew();
+            var last = 0.0;
+            var maxGap = 0.0;
+            Frame(frames[0], Windows.UI.Input.Preview.Injection.InjectedInputPointerOptions.PointerDown | Contact | Windows.UI.Input.Preview.Injection.InjectedInputPointerOptions.New);
+            for (var k = 1; k < frames.Count; k++)
             {
-                await Task.Delay(stepMs);
-                injector.InjectTouchInput([.. from.Select((_, i) => Info((uint)i + 1, At(i, (double)step / steps), Windows.UI.Input.Preview.Injection.InjectedInputPointerOptions.Update | Contact))]);
+                while (clock.Elapsed.TotalMilliseconds - last < stepMs) Thread.Sleep(1);
+                var now = clock.Elapsed.TotalMilliseconds;
+                maxGap = Math.Max(maxGap, now - last);
+                last = now;
+                Frame(frames[k], Windows.UI.Input.Preview.Injection.InjectedInputPointerOptions.Update | Contact);
             }
-            if (holdBeforeUpMs > 0)
-            {
-                // Held still: repeated updates at the end, so the release carries no velocity.
-                for (var held = 0; held < holdBeforeUpMs; held += stepMs)
-                {
-                    await Task.Delay(stepMs);
-                    injector.InjectTouchInput([.. from.Select((_, i) => Info((uint)i + 1, At(i, 1), Windows.UI.Input.Preview.Injection.InjectedInputPointerOptions.Update | Contact))]);
-                }
-            }
-            injector.InjectTouchInput([.. from.Select((_, i) => Info((uint)i + 1, At(i, 1), Windows.UI.Input.Preview.Injection.InjectedInputPointerOptions.PointerUp))]);
-            await Task.Delay(30);
+            Frame(frames[^1], Windows.UI.Input.Preview.Injection.InjectedInputPointerOptions.PointerUp);
+            return maxGap;
         }
         finally
         {
