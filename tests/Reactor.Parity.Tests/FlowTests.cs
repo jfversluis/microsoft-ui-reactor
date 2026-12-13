@@ -1,0 +1,66 @@
+using static Microsoft.UI.Reactor.Parity.Expectations;
+
+namespace Microsoft.UI.Reactor.Parity.Tests;
+
+// Spec 909 PF1–PF5.
+public class FlowTests
+{
+    [Fact] // the spec's own example builds; an idiom branch resolves per device, the same for both apps
+    public void FlowsAreDataAndIdiomBranchesResolvePerDevice()
+    {
+        static IReadOnlyList<Step> Build(Idiom idiom) => new FlowBuilder(idiom)
+            .Launch()
+            .Checkpoint("start")
+            .Tap("calc_7").Tap("calc_plus").Tap("calc_8").Tap("calc_equals")
+            .Expect("calc_result", Text("15"))
+            .On(Idiom.Tablet, f => f.Tap("calc_history"))
+            .Checkpoint("seven-plus-eight")
+            .Build();
+        Assert.Equal(8, Build(Idiom.Phone).Count);
+        Assert.Contains(new TapStep("calc_history"), Build(Idiom.Tablet));
+        Assert.DoesNotContain(new TapStep("calc_history"), Build(Idiom.Phone));
+    }
+
+    [Fact]
+    public void MalformedFlowsAreRejected()
+    {
+        Assert.Throws<InvalidOperationException>(() => new FlowBuilder(Idiom.Phone).Tap("a").Checkpoint("x").Build());
+        Assert.Throws<InvalidOperationException>(() => new FlowBuilder(Idiom.Phone).Launch().Tap("a").Build());
+        Assert.Throws<InvalidOperationException>(() => new FlowBuilder(Idiom.Phone).Launch().Checkpoint("x").Checkpoint("x"));
+        Assert.Throws<ArgumentException>(() => new FlowBuilder(Idiom.Phone).Launch().Tap(" "));
+    }
+
+    sealed class Fake
+    {
+        public TimeSpan Now;
+        public Func<int, string> Source = _ => "s";
+        public Func<int, RgbaImage> Shot = _ => RgbaImage.Solid(8, 8, 1, 2, 3);
+        int _reads, _shots;
+        public Settle.Probe Probe => new(() => Source(_reads++), () => Shot(_shots++), d => Now += d, () => Now);
+    }
+
+    [Fact] // §5.2's animated-element control: a region that keeps changing never settles (the check can fail)
+    public void AnAnimatedElementNeverSettles()
+    {
+        var f = new Fake { Shot = n => { var i = RgbaImage.Solid(8, 8, 1, 2, 3); i.Set(n % 8, 2, 255, 255, 255); return i; } };
+        var r = Settle.Wait(f.Probe, [], TimeSpan.FromSeconds(10));
+        Assert.False(r.Settled);
+        Assert.Equal("pixels", r.Phase);
+        // the same animation under a mask settles
+        var masked = new Fake { Shot = f.Shot };
+        Assert.True(Settle.Wait(masked.Probe, [new PixelRect(0, 2, 8, 1)], TimeSpan.FromSeconds(10)).Settled);
+    }
+
+    [Fact] // mutants: one read treated as stable; a source that never stops changing passing
+    public void TheSourceMustRepeatBeforePixelsAreCompared()
+    {
+        var f = new Fake { Source = n => n < 5 ? $"s{n}" : "stable" };
+        var r = Settle.Wait(f.Probe, [], TimeSpan.FromSeconds(10));
+        Assert.True(r.Settled);
+        Assert.Equal(7, r.SourceReads); // s0..s4, stable, stable
+        var never = new Fake { Source = n => $"s{n}" };
+        var nr = Settle.Wait(never.Probe, [], TimeSpan.FromSeconds(10));
+        Assert.False(nr.Settled);
+        Assert.Equal("source", nr.Phase);
+    }
+}

@@ -1,0 +1,129 @@
+namespace Microsoft.UI.Reactor.Parity;
+
+/// <summary>Marks a flow method (spec 909 PF1): <c>public static void Name(FlowBuilder f)</c>.</summary>
+[AttributeUsage(AttributeTargets.Method)]
+public sealed class FlowAttribute(string name) : Attribute
+{
+    public string Name { get; } = name;
+}
+
+public enum Idiom { Phone, Tablet, Desktop }
+
+public enum Theme { Light, Dark }
+
+public enum Orientation { Portrait, Landscape }
+
+public enum SwipeDirection { Up, Down, Left, Right }
+
+/// <summary>An expectation on one element (PF7), checked on the original first.</summary>
+public sealed record Expectation(Field Field, string Value);
+
+public static class Expectations
+{
+    public static Expectation Text(string value) => new(Field.Text, value);
+    public static Expectation Value(string value) => new(Field.Value, value);
+    public static Expectation Enabled(bool on) => new(Field.Enabled, on ? "true" : "false");
+    public static Expectation Checked(bool on) => new(Field.Checked, on ? "true" : "false");
+    public static Expectation Selected(bool on) => new(Field.Selected, on ? "true" : "false");
+}
+
+/// <summary>A step of a flow (PF3). Every target is an AutomationId (PF2); an item is its PI4 identity.</summary>
+public abstract record Step;
+public sealed record LaunchStep : Step;
+public sealed record TapStep(string Id) : Step;
+public sealed record LongPressStep(string Id) : Step;
+public sealed record TypeStep(string Id, string Text) : Step;
+public sealed record ClearStep(string Id) : Step;
+public sealed record SwipeStep(string Id, SwipeDirection Direction) : Step;
+public sealed record ScrollToStep(string ContainerId, string ItemId) : Step;
+public sealed record BackStep : Step;
+public sealed record EndFocusStep(string NeutralId) : Step;
+public sealed record SetThemeStep(Theme Theme) : Step;
+public sealed record RotateStep(Orientation Orientation) : Step;
+public sealed record ResizeStep(int Width, int Height) : Step;
+public sealed record AnswerSystemPromptStep(string Kind, string Choice) : Step;
+public sealed record WaitForStep(string Id) : Step;
+public sealed record ExpectStep(string Id, Expectation Expectation) : Step;
+public sealed record CheckpointStep(string Name, IReadOnlyList<string> Masks) : Step;
+
+/// <summary>Builds a flow's steps (PF1–PF4). A flow is data: the same steps run against both apps on every platform; an
+/// idiom branch is resolved when the flow is built for a device, identically for both apps (PF4).</summary>
+public sealed class FlowBuilder
+{
+    readonly List<Step> _steps = [];
+    readonly HashSet<string> _checkpoints = new(StringComparer.Ordinal);
+
+    public FlowBuilder(Idiom idiom) => Idiom = idiom;
+
+    public Idiom Idiom { get; }
+
+    public IReadOnlyList<Step> Steps => _steps;
+
+    FlowBuilder Add(Step s) { _steps.Add(s); return this; }
+
+    static string Id(string id) => string.IsNullOrWhiteSpace(id) ? throw new ArgumentException("A step addresses an element by its AutomationId (PF2).") : id;
+
+    public FlowBuilder Launch() => _steps.Count == 0 ? Add(new LaunchStep()) : throw new InvalidOperationException("Launch is a flow's first step (PF6).");
+    public FlowBuilder Tap(string id) => Add(new TapStep(Id(id)));
+    public FlowBuilder LongPress(string id) => Add(new LongPressStep(Id(id)));
+    public FlowBuilder Type(string id, string text) => Add(new TypeStep(Id(id), text));
+    public FlowBuilder Clear(string id) => Add(new ClearStep(Id(id)));
+    public FlowBuilder Swipe(string id, SwipeDirection direction) => Add(new SwipeStep(Id(id), direction));
+    public FlowBuilder ScrollTo(string containerId, string itemId) => Add(new ScrollToStep(Id(containerId), Id(itemId)));
+    public FlowBuilder Back() => Add(new BackStep());
+    public FlowBuilder EndFocus(string neutralId) => Add(new EndFocusStep(Id(neutralId)));
+    public FlowBuilder SetTheme(Theme theme) => Add(new SetThemeStep(theme));
+    public FlowBuilder Rotate(Orientation orientation) => Add(new RotateStep(orientation));
+    public FlowBuilder Resize(int width, int height) => Add(new ResizeStep(width, height));
+    public FlowBuilder AnswerSystemPrompt(string kind, string choice) => Add(new AnswerSystemPromptStep(kind, choice));
+    public FlowBuilder WaitFor(string id) => Add(new WaitForStep(Id(id)));
+    public FlowBuilder Expect(string id, Expectation expectation) => Add(new ExpectStep(Id(id), expectation));
+
+    public FlowBuilder Checkpoint(string name, params string[] masks)
+    {
+        if (!_checkpoints.Add(name)) throw new InvalidOperationException($"Checkpoint '{name}' is declared twice; a checkpoint is observed exactly once (§9.3).");
+        return Add(new CheckpointStep(name, masks));
+    }
+
+    public FlowBuilder On(Idiom idiom, Func<FlowBuilder, FlowBuilder> steps) => Idiom == idiom ? steps(this) : this;
+
+    /// <summary>Validates the built flow: it starts with Launch and observes at least one checkpoint.</summary>
+    public IReadOnlyList<Step> Build()
+    {
+        if (_steps.Count == 0 || _steps[0] is not LaunchStep) throw new InvalidOperationException("A flow starts with Launch (PF6).");
+        if (!_steps.OfType<CheckpointStep>().Any()) throw new InvalidOperationException("A flow observes at least one checkpoint.");
+        return _steps;
+    }
+}
+
+/// <summary>The settle rule (PF5): the page source restricted to manifest ids and their observed fields stops changing for
+/// two consecutive reads 250 ms apart, then two screenshots 250 ms apart are identical outside the masks, within a bound.</summary>
+public static class Settle
+{
+    public sealed record Probe(Func<string> Source, Func<RgbaImage> Screenshot, Action<TimeSpan> Sleep, Func<TimeSpan> Elapsed);
+
+    public sealed record Result(bool Settled, string Phase, int SourceReads, int Screenshots, TimeSpan Took);
+
+    public static readonly TimeSpan Interval = TimeSpan.FromMilliseconds(250);
+
+    public static Result Wait(Probe p, IReadOnlyList<PixelRect> masks, TimeSpan bound)
+    {
+        int reads = 0, shots = 0;
+        var start = p.Elapsed();
+        var last = p.Source(); reads++;
+        while (true)
+        {
+            if (p.Elapsed() - start > bound) return new(false, "source", reads, shots, p.Elapsed() - start);
+            p.Sleep(Interval);
+            var next = p.Source(); reads++;
+            if (next != last) { last = next; continue; }
+            var a = p.Screenshot(); shots++;
+            p.Sleep(Interval);
+            var b = p.Screenshot(); shots++;
+            var d = PixelDiff.Diff(a, b, tol: 0, masks);
+            if (!d.SizeMismatch && d.DiffPixels == 0) return new(true, "settled", reads, shots, p.Elapsed() - start);
+            if (p.Elapsed() - start > bound) return new(false, "pixels", reads, shots, p.Elapsed() - start);
+            last = p.Source(); reads++;
+        }
+    }
+}
