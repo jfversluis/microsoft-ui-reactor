@@ -37,12 +37,13 @@ public sealed class DirectLabelHandler : LabelHandler
 }
 
 /// <summary>
-/// MAUI's entry handler with a text mapping that writes only a text the platform field doesn't hold, as a Controls
-/// <c>Entry</c>'s does. MAUI's core mapping sets the text unconditionally on Android and on iOS and Mac Catalyst (Windows'
-/// already compares), and maps it again whenever the keyboard, the password flag or the read-only flag changes: an
-/// unchanged text written under a focused field puts the caret at the end and replaces what the input method is
-/// composing (on the Android emulator a keyboard change erased the user's text: ledger, round 2). The same holds for the
-/// text a user's keystroke brought to <c>MaxLength</c>, which <see cref="DirectEntry"/> maps back for MAUI's truncation.
+/// MAUI's entry handler with, on Android, a text mapping that writes only a text the field doesn't hold, as a Controls
+/// <c>Entry</c>'s does. MAUI's core Android mapping sets the text unconditionally, and maps it again whenever the keyboard,
+/// the password flag or the read-only flag changes: an unchanged text written under a focused field puts the caret at
+/// the end and replaces what the input method is composing (on the Android emulator a keyboard change erased the user's
+/// text: ledger, round 2). The same held for the text a user's keystroke brought to <c>MaxLength</c>, which
+/// <see cref="DirectEntry"/> maps back for MAUI's truncation. On iOS UIKit keeps the caret for an equal text (the
+/// MaxLength fixture is green there without the comparison), and Windows' mapping already compares.
 /// </summary>
 public sealed class DirectEntryHandler : EntryHandler
 {
@@ -59,7 +60,7 @@ public sealed class DirectEntryHandler : EntryHandler
 
     private static void MapTextIfChanged(IEntryHandler handler, IEntry entry)
     {
-#if ANDROID || IOS || MACCATALYST
+#if ANDROID
         if (handler.PlatformView is { } field && (field.Text ?? "") == (entry.Text ?? "")) return;
 #endif
         MapText(handler, entry);

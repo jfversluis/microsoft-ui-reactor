@@ -997,9 +997,9 @@ public static partial class Fixtures
 
     /// <summary>
     /// A keystroke that brings the text to its MaxLength leaves the caret after the typed character. A direct entry maps a
-    /// text at the limit back to the platform (MAUI's truncation, spec 908 WE2), and MAUI's core text mapping set it again
-    /// even when unchanged on Android and on iOS and Mac Catalyst, the caret jumping to the end (PR #37 review M6). The
-    /// keystroke below the limit is the positive control: the same driver, no remap.
+    /// text at the limit back to the platform (MAUI's truncation, spec 908 WE2), and MAUI's core Android text mapping set it
+    /// again even when unchanged, the caret jumping to the end (PR #37 review M6; UIKit keeps the caret for an equal text).
+    /// The keystroke below the limit is the positive control: the same driver, no remap.
     /// </summary>
     private static async Task TypingToMaxLength(FixtureContext c, ElementHandlerRegistry registry, string renderer)
     {

@@ -152,8 +152,8 @@ public sealed class DirectEntry : DirectControl, IEntry
             // Spec 908 WE2: MAUI truncates a reported text to MaxLength (ITextInputExtensions.UpdateText) and a Controls
             // entry then maps the truncated text back to the platform; the platform's text is mapped here the same way,
             // so a longer text written before the report (Windows reports a turn later, B3) shows as MAUI's entry shows it.
-            // Only a text at the limit can be a truncation. DirectEntryHandler writes only a text the field doesn't hold,
-            // so a user's keystroke that reaches the limit leaves the caret and the input method's composition alone.
+            // Only a text at the limit can be a truncation. On Android DirectEntryHandler writes only a text the field doesn't
+            // hold, so a user's keystroke that reaches the limit leaves the caret alone (UIKit and WinUI keep it themselves).
             if (_maxLength >= 0 && value.Length == _maxLength) Remap(nameof(ITextInput.Text));
         }
     }
