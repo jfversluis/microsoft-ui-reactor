@@ -232,7 +232,10 @@ public static partial class CarouselPlatform
             // carried no velocity (the likely CarouselView_Fling mechanism, "the resting item, once: got 0"; PR #38 review).
             var releaseByInjector = drag.HoldMs <= 0 && duringHold is null;
             InjectedTouch? up = releaseByInjector ? Info(to, global::Windows.UI.Input.Preview.Injection.InjectedInputPointerOptions.PointerUp) : null;
-            var (moveGapMs, times) = await Task.Run(() => InjectMoves(injector, down, moves, stepMs, up));
+            var moving = Task.Run(() => InjectMoves(injector, down, moves, stepMs, up));
+            await Task.Delay(50);
+            Thread.Sleep(500); // Diagnostics: a UI-thread block mid-drag.
+            var (moveGapMs, times) = await moving;
             lifted = releaseByInjector;
             LastFrames = [.. times.Select((time, i) => (time, xs[i]))];
             mark($"moved: manipulating {motion.Manipulating}, frames at most {moveGapMs:0} ms apart");
