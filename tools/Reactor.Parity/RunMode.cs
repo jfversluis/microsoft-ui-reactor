@@ -1,0 +1,106 @@
+using System.Reflection;
+using System.Text.Json;
+
+namespace Microsoft.UI.Reactor.Parity;
+
+/// <summary>`run` (spec 909 PH1, PF4–PF7, §11): every flow against the original, then against the port, each from a fresh
+/// session; each checkpoint compared by the exact oracles over the manifest ids and by pixels; the report written.
+/// ParityFixture runs as two variants of one app (<c>--original-variant</c>, <c>--port-variant</c>).</summary>
+public static class RunMode
+{
+    public static int Run(Args a)
+    {
+        var platform = Sessions.ParsePlatform(a.Get("platform"));
+        var outRoot = Directory.CreateDirectory(a.Get("out")).FullName;
+        var server = new Uri(a.Get("server", "http://127.0.0.1:4723"));
+        var bundle = a.Get("bundle", "com.microsoft.reactor.parityfixture");
+        Sessions.Target T(string app) => new(server, app, bundle, a.Optional("udid"), a.Optional("wdaurl"),
+            a.Optional("wdaport") is { } p ? int.Parse(p) : null, int.Parse(a.Get("systemport", "8221")));
+        var originalApp = a.Get("original");
+        var portApp = a.Get("port", originalApp);
+        var originalEnv = a.Optional("original-variant") is { } ov ? new Dictionary<string, string> { ["PARITY_VARIANT"] = ov } : [];
+        var portEnv = a.Optional("port-variant") is { } pv ? new Dictionary<string, string> { ["PARITY_VARIANT"] = pv } : [];
+        var manifest = LoadManifest(a.Get("manifest"));
+        var matrix = a.Optional("observability") is { } o ? ObservabilityMatrix.Load(File.ReadAllText(o)) : ObservabilityMatrix.Empty;
+        var thresholds = a.Optional("thresholds") is { } th ? JsonSerializer.Deserialize<Thresholds>(File.ReadAllText(th), ReportWriter.Json)! : null;
+        var idiom = Enum.Parse<Idiom>(a.Get("idiom", platform is PlatformKind.Windows or PlatformKind.MacCatalyst ? "Desktop" : "Phone"), ignoreCase: true);
+        var flows = FlowDiscovery.Discover(Assembly.LoadFrom(Path.GetFullPath(a.Get("flows"))));
+        var only = a.Optional("flow");
+
+        var checkpoints = new List<CheckpointReport>();
+        var coverage = new List<CoverageEntry>();
+        var notes = new List<string>();
+        var failed = false;
+        foreach (var (name, build) in flows.Where(f => only is null || f.Name == only))
+        {
+            var steps = build(new FlowBuilder(idiom));
+            FlowRunner.Result Side(string side, string app, IReadOnlyDictionary<string, string> env)
+            {
+                var dir = Path.Combine(outRoot, name, side);
+                var d = Sessions.Create(platform, T(app), env);
+                try
+                {
+                    d.Manage().Timeouts().ImplicitWait = TimeSpan.Zero;
+                    return new FlowRunner(d, platform, manifest, matrix, bundle, dir).Run(name, steps);
+                }
+                finally { try { d.Quit(); } catch { } }
+            }
+            var original = Side("original", originalApp, originalEnv);
+            // PF7: expectations are validated on the original; a failure there is a flow defect, before any comparison.
+            if (original.Error is not null || original.FailedExpectations.Count > 0)
+            {
+                notes.Add($"{name}: flow defect on the original: {original.Error ?? string.Join("; ", original.FailedExpectations)}");
+                failed = true;
+                continue;
+            }
+            var port = Side("port", portApp, portEnv);
+            if (port.Error is not null) { notes.Add($"{name}: port: {port.Error}"); failed = true; }
+            notes.AddRange(original.Notes.Select(n => $"{name}/original: {n}"));
+            notes.AddRange(port.Notes.Select(n => $"{name}/port: {n}"));
+            foreach (var oc in original.Captures)
+            {
+                var pc = port.Captures.FirstOrDefault(c => c.Observation.Checkpoint == oc.Observation.Checkpoint);
+                if (pc is null) { notes.Add($"{name}/{oc.Observation.Checkpoint}: not reached on the port"); failed = true; continue; }
+                var cmp = ObservationComparer.Compare(oc.Observation, pc.Observation, manifest);
+                var oracles = Enum.GetValues<Oracle>().Where(x => x != Oracle.Pixels)
+                    .Select(x => new OracleRow(x, cmp.Passed(x), cmp.Differences.Where(d => d.Oracle == x).ToList())).ToList();
+                coverage.AddRange(cmp.Coverage.Select(g => new CoverageEntry(platform.ToString(), $"{g.Subject}.{g.Field}", CoverageKind.NotObserved, $"{name}/{oc.Observation.Checkpoint}")));
+                PixelEvidence? px = null;
+                if (thresholds is not null)
+                {
+                    var oi = RgbaImage.Load(oc.Screenshot);
+                    var pi = RgbaImage.Load(pc.Screenshot);
+                    var diff = PixelDiff.Diff(oi, pi, thresholds.Tol);
+                    var diffPath = Path.Combine(outRoot, name, $"{oc.Observation.Checkpoint}.diff.png");
+                    DiffImage.Render(oi, pi, thresholds.Tol).SavePng(diffPath);
+                    px = new(Path.GetRelativePath(outRoot, oc.Screenshot), Path.GetRelativePath(outRoot, pc.Screenshot), Path.GetRelativePath(outRoot, diffPath), diff, thresholds, PixelDiff.Judge(diff, thresholds));
+                }
+                var cp = new CheckpointReport(a.Get("app-name", "fixture"), platform.ToString(), name, oc.Observation.Checkpoint, oracles, px);
+                failed |= !cp.Passed;
+                checkpoints.Add(cp);
+            }
+        }
+
+        var report = new Report(
+            new(Environment.GetEnvironmentVariable("GITHUB_SHA") ?? "local", Environment.GetEnvironmentVariable("GITHUB_RUN_ID"), DateTimeOffset.UtcNow,
+                "uncalibrated", null, new Dictionary<string, string> { ["original"] = $"{originalApp} {string.Join(",", originalEnv.Values)}", ["port"] = $"{portApp} {string.Join(",", portEnv.Values)}" },
+                new Dictionary<string, string> { ["platform"] = platform.ToString(), ["notes"] = string.Join(" | ", notes) }),
+            [new(a.Get("app-name", "fixture"), platform.ToString(), failed ? CellStatus.Failed : CellStatus.Passed)],
+            coverage.DistinctBy(c => (c.Subject, c.Detail)).ToList(), checkpoints, [], []);
+        ReportWriter.Write(report, outRoot);
+        foreach (var n in notes) Console.Error.WriteLine(n);
+        Console.WriteLine($"{(failed ? "FAILED" : "passed")}: {checkpoints.Count(c => c.Passed)}/{checkpoints.Count} checkpoints; report in {outRoot}");
+        return failed ? 1 : 0;
+    }
+
+    /// <summary>The manifest's comparable ids: every page's ids except template patterns (bound keys are expanded per item).</summary>
+    public static IReadOnlyCollection<string> LoadManifest(string path)
+    {
+        using var doc = JsonDocument.Parse(File.ReadAllText(path));
+        return doc.RootElement.GetProperty("pages").EnumerateObject()
+            .SelectMany(p => p.Value.EnumerateArray())
+            .Where(e => !e.TryGetProperty("rule", out _))
+            .Select(e => e.GetProperty("id").GetString()!)
+            .ToHashSet(StringComparer.Ordinal);
+    }
+}

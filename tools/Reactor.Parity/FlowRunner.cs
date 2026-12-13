@@ -1,0 +1,100 @@
+using System.Diagnostics;
+using System.Reflection;
+using System.Text;
+using System.Text.Json;
+using OpenQA.Selenium;
+using OpenQA.Selenium.Appium;
+
+namespace Microsoft.UI.Reactor.Parity;
+
+/// <summary>Runs a built flow against one app on one device (spec 909 PF2–PF7) and records every checkpoint's capture.
+/// A step the platform can't perform is a note in the result, never silent (PF3).</summary>
+public sealed class FlowRunner(AppiumDriver d, PlatformKind p, IReadOnlyCollection<string> manifestIds, ObservabilityMatrix matrix, string appPackage, string dir)
+{
+    public sealed record Result(string Flow, IReadOnlyList<Observer.Capture> Captures, IReadOnlyList<string> Notes, IReadOnlyList<string> FailedExpectations, string? Error);
+
+    public TimeSpan SettleBound { get; init; } = TimeSpan.FromSeconds(10);
+
+    public Result Run(string flow, IReadOnlyList<Step> steps)
+    {
+        var captures = new List<Observer.Capture>();
+        var notes = new List<string>();
+        var failed = new List<string>();
+        try
+        {
+            foreach (var step in steps)
+            {
+                switch (step)
+                {
+                    case LaunchStep: break; // the session launched the app (PF6)
+                    case TapStep t: Find(t.Id).Click(); break;
+                    case TypeStep t: Find(t.Id).SendKeys(t.Text); break;
+                    case ClearStep c: Find(c.Id).Clear(); break;
+                    case WaitForStep w: Find(w.Id, 30); break;
+                    case EndFocusStep e: Find(e.NeutralId).Click(); break;
+                    case BackStep when p is PlatformKind.Android or PlatformKind.Ios: d.Navigate().Back(); break;
+                    case BackStep when p is PlatformKind.Windows: Find("NavigationViewBackButton").Click(); break;
+                    case ExpectStep x:
+                    {
+                        var actual = ReadField(x.Id, x.Expectation.Field);
+                        if (actual != x.Expectation.Value) failed.Add($"{x.Id}.{x.Expectation.Field}: expected '{x.Expectation.Value}', got '{actual ?? "∅"}'");
+                        break;
+                    }
+                    case CheckpointStep c:
+                    {
+                        var masks = Array.Empty<PixelRect>(); // declared masks come with differences.md (PX5)
+                        var settle = Settle.Wait(new Settle.Probe(ManifestDigest, Screenshot, t => Thread.Sleep(t), Elapsed), masks, SettleBound);
+                        if (!settle.Settled) notes.Add($"{c.Name}: unsettled ({settle.Phase}, {settle.Took.TotalSeconds:0.0} s)");
+                        captures.Add(Observer.Observe(d, p, c.Name, manifestIds, matrix, appPackage, dir));
+                        break;
+                    }
+                    default: notes.Add($"{step.GetType().Name[..^4]} is not supported on {p} yet (PF3)"); break;
+                }
+            }
+            return new(flow, captures, notes, failed, null);
+        }
+        catch (Exception ex)
+        {
+            return new(flow, captures, notes, failed, $"{ex.GetType().Name}: {ex.Message.Split('\n')[0]}");
+        }
+    }
+
+    readonly Stopwatch _clock = Stopwatch.StartNew();
+    TimeSpan Elapsed() => _clock.Elapsed;
+
+    IWebElement Find(string id, int seconds = 10)
+    {
+        var until = DateTime.UtcNow.AddSeconds(seconds);
+        while (true)
+        {
+            var es = d.FindElements(Sessions.ById(p, id));
+            if (es.Count == 1) return es[0];
+            if (es.Count > 1) throw new InvalidOperationException($"ambiguous id '{id}' ({es.Count} elements, PI3)");
+            if (DateTime.UtcNow > until) throw new NoSuchElementException($"missing id '{id}'");
+            Thread.Sleep(250);
+        }
+    }
+
+    string? ReadField(string id, Field field)
+    {
+        var nodes = SourceParser.Parse(p, d.PageSource, appPackage);
+        var (els, _, _) = SourceParser.Records(p, nodes, [id], matrix);
+        return els.TryGetValue(id, out var e) && e[field].IsObserved ? e[field].Value : null;
+    }
+
+    /// <summary>PF5's source half: the manifest ids' attributes only, so chrome that ticks doesn't keep a page unsettled.</summary>
+    string ManifestDigest()
+    {
+        var manifest = manifestIds.ToHashSet(StringComparer.Ordinal);
+        var sb = new StringBuilder();
+        foreach (var n in SourceParser.Parse(p, d.PageSource, appPackage).Where(n => n.Id is not null && manifest.Contains(n.Id)))
+        {
+            sb.Append(n.Id).Append('|').Append(n.NativeRole);
+            foreach (var (k, v) in n.Attributes.OrderBy(a => a.Key, StringComparer.Ordinal)) sb.Append('|').Append(k).Append('=').Append(v);
+            sb.Append('\n');
+        }
+        return sb.ToString();
+    }
+
+    RgbaImage Screenshot() => RgbaImage.FromPng(d.GetScreenshot().AsByteArray);
+}

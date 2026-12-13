@@ -1,3 +1,5 @@
+using System.Reflection;
+
 namespace Microsoft.UI.Reactor.Parity;
 
 /// <summary>Marks a flow method (spec 909 PF1): <c>public static void Name(FlowBuilder f)</c>.</summary>
@@ -126,4 +128,15 @@ public static class Settle
             last = p.Source(); reads++;
         }
     }
+}
+
+public static class FlowDiscovery
+{
+    /// <summary>The flows of a compiled flow assembly (PF1): public static methods taking a FlowBuilder, marked [Flow].</summary>
+    public static IReadOnlyList<(string Name, Func<FlowBuilder, IReadOnlyList<Step>> Build)> Discover(Assembly assembly) =>
+        assembly.GetTypes().SelectMany(t => t.GetMethods(BindingFlags.Public | BindingFlags.Static))
+            .Select(m => (Method: m, Attr: m.GetCustomAttribute<FlowAttribute>()))
+            .Where(x => x.Attr is not null && x.Method.GetParameters() is [{ ParameterType: var pt }] && pt == typeof(FlowBuilder))
+            .Select(x => (x.Attr!.Name, (Func<FlowBuilder, IReadOnlyList<Step>>)(f => { x.Method.Invoke(null, [f]); return f.Build(); })))
+            .OrderBy(x => x.Name, StringComparer.Ordinal).ToList();
 }

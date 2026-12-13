@@ -24,6 +24,12 @@ public sealed class RgbaImage
         return new RgbaImage(img.Width, img.Height, img.Data);
     }
 
+    public static RgbaImage FromPng(byte[] png)
+    {
+        var img = ImageResult.FromMemory(png, StbImageSharp.ColorComponents.RedGreenBlueAlpha);
+        return new RgbaImage(img.Width, img.Height, img.Data);
+    }
+
     public void SavePng(string path)
     {
         using var s = File.Create(path);

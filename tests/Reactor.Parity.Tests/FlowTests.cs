@@ -63,4 +63,23 @@ public class FlowTests
         Assert.False(nr.Settled);
         Assert.Equal("source", nr.Phase);
     }
+
+    [Fact] // PF1: [Flow] methods taking a FlowBuilder are found and built; others are not
+    public void FlowsAreDiscoveredByAttribute()
+    {
+        var flows = FlowDiscovery.Discover(typeof(SampleFlows).Assembly).Where(f => f.Name.StartsWith("sample-")).ToList();
+        Assert.Equal(["sample-a"], flows.Select(f => f.Name));
+        Assert.Equal(2, flows[0].Build(new FlowBuilder(Idiom.Phone)).Count);
+    }
+}
+
+public static class SampleFlows
+{
+    [Flow("sample-a")]
+    public static void A(FlowBuilder f) => f.Launch().Checkpoint("x");
+
+    public static void NotAFlow(FlowBuilder f) => f.Launch();
+
+    [Flow("sample-wrong-signature")]
+    public static void Wrong(string s) { }
 }

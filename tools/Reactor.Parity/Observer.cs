@@ -1,0 +1,68 @@
+using System.Diagnostics;
+using System.Text.Json;
+using OpenQA.Selenium;
+using OpenQA.Selenium.Appium;
+
+namespace Microsoft.UI.Reactor.Parity;
+
+/// <summary>Observes a checkpoint on a device (spec 909 PO1, PI1–PI3): one page source; on iOS, WDA's JSON source for
+/// identifier authenticity (V-4 route 2); the supplementary reads the observability matrix asks for, scoped to the
+/// manifest ids present; and the screenshot. Writes the raw evidence beside the observation.</summary>
+public static class Observer
+{
+    public sealed record Capture(Observation Observation, IReadOnlyList<string> Impostors, long SourceMs, long ReadMs, string Screenshot);
+
+    public static Capture Observe(AppiumDriver d, PlatformKind p, string checkpoint, IReadOnlyCollection<string> manifestIds,
+        ObservabilityMatrix matrix, string appPackage, string dir)
+    {
+        Directory.CreateDirectory(dir);
+        var sw = Stopwatch.StartNew();
+        var xml = d.PageSource;
+        File.WriteAllText(Path.Combine(dir, $"{checkpoint}.xml"), xml);
+        IReadOnlySet<string>? authentic = null;
+        if (p == PlatformKind.Ios)
+        {
+            var json = d.ExecuteScript("mobile: source", new Dictionary<string, object> { ["format"] = "json" });
+            var text = json as string ?? JsonSerializer.Serialize(json);
+            File.WriteAllText(Path.Combine(dir, $"{checkpoint}.source.json"), text);
+            authentic = IosIdentity.AuthenticIds(text).Keys.ToHashSet(StringComparer.Ordinal);
+        }
+        var sourceMs = sw.ElapsedMilliseconds;
+
+        var nodes = SourceParser.Parse(p, xml, appPackage);
+        var manifest = manifestIds.ToHashSet(StringComparer.Ordinal);
+        var supplementary = new Dictionary<string, IReadOnlyDictionary<Field, string?>>(StringComparer.Ordinal);
+        sw.Restart();
+        foreach (var n in nodes.Where(n => n.Id is not null && manifest.Contains(n.Id)))
+        {
+            var reads = matrix.Reads(p, n.NativeRole).ToList();
+            if (reads.Count == 0 || supplementary.ContainsKey(n.Id!)) continue;
+            var values = new Dictionary<Field, string?>();
+            try
+            {
+                var es = d.FindElements(Sessions.ById(p, n.Id!));
+                if (es.Count == 1)
+                    foreach (var c in reads)
+                        values[c.Field] = c.Route == Route.W3cSelected ? es[0].Selected.ToString() : es[0].GetAttribute(c.Attribute!);
+            }
+            catch (WebDriverException) { }
+            supplementary[n.Id!] = values;
+        }
+        var readMs = sw.ElapsedMilliseconds;
+
+        var (elements, ambiguous, impostors) = SourceParser.Records(p, nodes, manifestIds, matrix, authentic, supplementary);
+        var shot = Path.Combine(dir, $"{checkpoint}.png");
+        d.GetScreenshot().SaveAsFile(shot);
+        var obs = new Observation(checkpoint, NavSignature.Unobserved, FieldValue.NotObserved, elements, ambiguous);
+        File.WriteAllText(Path.Combine(dir, $"{checkpoint}.observation.json"), JsonSerializer.Serialize(new
+        {
+            checkpoint,
+            elements = elements.ToDictionary(e => e.Key, e => e.Value.Values.ToDictionary(v => v.Key.ToString(), v => v.Value.IsObserved ? v.Value.Value : "<not observed>")),
+            ambiguous,
+            impostors,
+            sourceMs,
+            readMs,
+        }, new JsonSerializerOptions { WriteIndented = true }));
+        return new(obs, impostors, sourceMs, readMs, shot);
+    }
+}
