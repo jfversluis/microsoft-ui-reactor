@@ -649,6 +649,41 @@ internal static class WinTouch
         for (var step = 1; step <= steps; step++) frames.Add(At((double)step / steps));
         // Held still: repeated frames at the end, so the release carries no velocity.
         for (var held = 0; held < holdBeforeUpMs; held += stepMs) frames.Add(frames[^1]);
+        if ((Environment.GetEnvironmentVariable("REACTOR_DIAG") ?? "").Contains("ui-paced", StringComparison.Ordinal))
+        {
+            // Diagnostics (the fix's mutant): the frames paced by the UI thread's continuations, as before the fix.
+            var injector = Windows.UI.Input.Preview.Injection.InputInjector.TryCreate()!;
+            injector.InitializeTouchInjection(Windows.UI.Input.Preview.Injection.InjectedInputVisualizationMode.None);
+            var clock = global::System.Diagnostics.Stopwatch.StartNew();
+            var last = 0.0;
+            var gap = 0.0;
+            var first = global::System.Diagnostics.Stopwatch.GetTimestamp();
+            try
+            {
+                const Windows.UI.Input.Preview.Injection.InjectedInputPointerOptions C =
+                    Windows.UI.Input.Preview.Injection.InjectedInputPointerOptions.InRange | Windows.UI.Input.Preview.Injection.InjectedInputPointerOptions.InContact;
+                void F(WinNative.POINT[] points, Windows.UI.Input.Preview.Injection.InjectedInputPointerOptions o) =>
+                    injector.InjectTouchInput([.. points.Select((p, i) => Info((uint)i + 1, p, o))]);
+                F(frames[0], Windows.UI.Input.Preview.Injection.InjectedInputPointerOptions.PointerDown | C | Windows.UI.Input.Preview.Injection.InjectedInputPointerOptions.New);
+                for (var k = 1; k < frames.Count; k++)
+                {
+                    await Task.Delay(stepMs);
+                    gap = Math.Max(gap, clock.Elapsed.TotalMilliseconds - last);
+                    last = clock.Elapsed.TotalMilliseconds;
+                    F(frames[k], Windows.UI.Input.Preview.Injection.InjectedInputPointerOptions.Update | C);
+                }
+                F(frames[^1], Windows.UI.Input.Preview.Injection.InjectedInputPointerOptions.PointerUp);
+            }
+            finally
+            {
+                injector.UninitializeTouchInjection();
+            }
+            LastFrames = (first, global::System.Diagnostics.Stopwatch.GetTimestamp());
+            LastMaxGapMs = 0; // the mutant doesn't report its gap, so the fixture's own oracle decides
+            await Task.Delay(30);
+            Console.WriteLine($"#   diag ui-paced: frames at most {gap:0} ms apart");
+            return;
+        }
         LastMaxGapMs = await Task.Run(() => Inject(frames, stepMs));
         await Task.Delay(30);
         // A gap the system may have lifted the contacts in is the driver's failure, not the gesture's.

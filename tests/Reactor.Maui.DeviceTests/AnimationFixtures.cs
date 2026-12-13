@@ -372,7 +372,7 @@ public static partial class Fixtures
             {
                 var present = mode == "first mount";
                 Element Tree() => VStack(8, Label("anchor").AutomationId("anim-anchor"),
-                    present ? AnimSubject().Transition(Transition.Fade + Transition.Scale(0.5f), Curve.Linear(500)) : null).Padding(40);
+                    present ? AnimSubject().Transition(Transition.Fade + Transition.Scale(0.5f), Curve.Linear((Environment.GetEnvironmentVariable("REACTOR_DIAG") ?? "").Contains("enter-2000", StringComparison.Ordinal) ? 2000 : 500)) : null).Padding(40);
                 using var s0 = new AnimSampler(() => c.TryFind<IView>(v => v.AutomationId == "anim-subject") is { Handler: not null } v
                     ? [AnimPlatform.Read(v, AnimChannel.Opacity), AnimPlatform.Read(v, AnimChannel.Opacity, presented: false), AnimPlatform.Read(v, AnimChannel.Scale)]
                     : [double.NaN, double.NaN, double.NaN], () => 0);
