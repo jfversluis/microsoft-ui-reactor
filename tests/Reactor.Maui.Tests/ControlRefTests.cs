@@ -613,6 +613,8 @@ public class ScrollAndRefreshTests
     }
 }
 
+// The process-wide EntryHandler.Mapper is appended to: serialized with the other tests on global mapper state.
+[Collection(nameof(GlobalLookState))]
 public class DirectEntryHandlerTests
 {
     // PR #37 verification P5: the direct entry's own text key runs EntryHandler.Mapper's text mapping as the app left it.
