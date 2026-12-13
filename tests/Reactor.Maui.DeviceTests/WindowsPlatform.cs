@@ -734,6 +734,14 @@ internal static class WinInput
     {
         const uint unicode = 0x4;
         RequireOwnFront("text");
+        if (text.Length > 1 && (Environment.GetEnvironmentVariable("REACTOR_DIAG") ?? "").Contains("keys-burst", StringComparison.Ordinal))
+        {
+            // Diagnostics (maui/diag-flakes-2): every key in one SendInput, as when the UI thread takes queued keys in one go.
+            var all = text.SelectMany(c => new[] { false, true }.Select(up => new WinNative.INPUT { type = WinNative.INPUT_KEYBOARD, u = new() { ki = new() { wScan = c, dwFlags = 0x4 | (up ? WinNative.KEYEVENTF_KEYUP : 0) } } })).ToArray();
+            Sent(WinNative.Send(all), all.Length, "the burst");
+            await Task.Delay(40);
+            return;
+        }
         foreach (var ch in text)
         {
             WinNative.INPUT Char(bool up) => new() { type = WinNative.INPUT_KEYBOARD, u = new() { ki = new() { wScan = ch, dwFlags = unicode | (up ? WinNative.KEYEVENTF_KEYUP : 0) } } };
