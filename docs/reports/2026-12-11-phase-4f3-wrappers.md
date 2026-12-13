@@ -150,6 +150,23 @@ table above:
 
 ## Gate evidence
 
+Verification round 1. Head `57db475c` (`d5416695` plus one `global::` qualifier the Windows build needed; the Apple IL is
+the same, and the Android legs and the iPhone default leg ran at `d5416695`).
+
+| Gate | Result |
+|---|---|
+| Release `Reactor.Maui.slnx` (split restore and build) | 0 warnings, 0 errors (local); Windows Release build green |
+| `ci.yml` (`Reactor.slnx` Release, Unit Tests incl. the WinUI generator and analyzer tests, Selftests, Packaged, AOT, E2E) | green: `48932938012` |
+| Headless | Maui 2553/0, Engine 92/0, Wrappers 149/0 (corpus byte-identical) |
+| Android (emulator-5560) | 378/44/0; interop 21/2/0 |
+| iPhone (a fresh simulator, same device type and runtime as `FBB64EA5`) | 374/48/0 twice (`d5416695`, `57db475c`); interop 23/0/0. #31's head on the same simulator, between them: 361/48/13 (`Interaction_*` drag, pan and pointer fixtures, `Interaction_Matrix`, `Interaction_Recycle`, `Desktop_DragLift_Apple`, `Retained_DragClaims`); the host-gesture driver, `run.sh` and the interaction code are identical at both heads, so the drag failures are the simulator's gesture timing, not 4f-3 |
+| iPad | 386/36/0; interop 23/0/0 |
+| Mac Catalyst | 361/61/0 (no hang); interop 23/1/0 |
+| Windows gate ×4 (`48932982029`, `48933003984`, `48933025743`, `48940636417`) | 343/79/0 + interop 14/5/0 three times; once 342/79/1 (`Entry_InputBeforeRender [controls]`, which also failed on 4g-3's branch, `48885789587`) |
+| MAUI (Windows) PR run `48932937974` | build and headless green; the default suite 342/79/1 twice, a different fixture each time (`CarouselView_Fallback_NoPort [controls]`, then `Transition_EnterExit [controls]`, which failed on 4g-3's branch too, `48926157534`); `CarouselView_Fallback` filtered runs 2/2 green (`48936761844`, `48936781983`). The default suite mounts no slotted host, so V3's and V6's checks take their first exit there |
+| Apple CI `48932938019` | green on attempt 2 (Mac 362/60/0 + 23/1/0, iOS green); attempt 1: Mac `Animation_CellsReuse [direct]` (the known CI Mac row) |
+| Shipping gate at `57db475c`, 14 legs incl. `REACTOR_SHIP_PUBLISH=1` | 0 failures, 0 IL warnings |
+
 Review round. Product code head `ab186631`; the later commits change an on-demand fixture's steps (X4c) and the README
 test's file access (a CI build maps source paths to `/_/`, and a Windows checkout has CRLF), found by the Windows gate.
 
@@ -177,6 +194,21 @@ reruns 3/3 and, for the tooltip, interleaved fresh launches 5/5 at the head and 
 `e05cbba2` hung on MAUI's `TemplatedCell2` (PR #33).
 
 ## Performance
+
+**Verification round 1** (the engine's skip, `Update` and `MountRecords.Claim` paths changed): the paired renderers gate
+at `57db475c` against #31's head (`777cea4e`), rule 1.
+
+| Run | Platform | Candidate (C vs B) | Injection (X) | B vs B control |
+|---|---|---|---|---|
+| 1 | Android | 23/24: `UpdateOne/direct/layout` +26.4% (T 18.2%; a layout metric the injection can't reach) | fails adequately on every reachable metric | one miss: `Reverse/direct/render` |
+| 2 (the one rerun, clean) | Android | passes 24/24 (`UpdateOne/direct/layout` +9.7%, T 18.0%) | fails adequately on every reachable metric | `UpdateOne/controls/layout`, `UpdateOne/controls/render` (neither repeats run 1's) |
+| 1 | Mac Catalyst | 23/24: `Reverse/direct/render` +4.0% (T 3.9%) | fails adequately on every reachable metric | one miss: `UpdateOne/controls/layout` |
+| 2 (the one rerun) | Mac Catalyst | passes 24/24 (`Reverse/direct/render` +0.6%) | fails adequately on every reachable metric | passes 24/24 |
+
+No metric missed twice, the control repeated no miss, and the injection was detected: **pass**. Discarded as
+contaminated (another agent's device session ran 11:17–13:25 after its queue removed this run's lock as stale): a first
+Android rerun (10:59–12:42; candidate 24/24, its noise several times run 1's) and a first Mac run (12:42–16:07; gate
+passes, its first quadruplets overlapped). Both were run again alone, above.
 
 **WG7a's walk** (review M12, `REACTOR_BENCH_MODE=wrappers`, 1000 direct labels updated, 9 measured samples per rotated
 arm, every sample read back): Android 6.15 ms with no slotted host, 6.01 ms with a wrapper mounted elsewhere (0.98×),

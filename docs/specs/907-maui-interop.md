@@ -2345,6 +2345,15 @@ No premise failed.
 
 #### 5.5.4 Devices, benchmarks, shipping gate
 
+Verification round 1, head `57db475c` (the Android legs and the iPhone default leg at `d5416695`, one `global::`
+qualifier earlier): Android 378/44/0 and interop 21/2/0; iPhone, on a fresh simulator, 374/48/0 twice and interop 23/0/0
+(#31's head on that simulator, between the two: 361/48/13 in the drag and pointer fixtures, with the host-gesture driver
+and the interaction code identical at both heads); iPad 386/36/0 and 23/0/0; Mac Catalyst 361/61/0 (no hang) and 23/1/0;
+Windows gate ×4: 343/79/0 + 14/5/0 three times, once 342/79/1 (`Entry_InputBeforeRender [controls]`, a fixture that also
+fails on 4g-3's branch); shipping gate 14 legs, 0 failures, 0 IL warnings. The paired renderers gate against `777cea4e`
+passes on Android and on Mac Catalyst under rule 1 (one candidate miss each, cleared by the one rerun; the report's
+table, with the two runs another agent's device session overlapped and that were run again).
+
 Review round, code head `ab186631` (later commits: an on-demand fixture's steps and the README test's file access):
 
 | Platform | Default suite | Interop leg (`ReactorInterop=true`, `Wrappers_` included) |
