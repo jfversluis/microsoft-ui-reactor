@@ -19,8 +19,9 @@ Both were additive lists, and both sides were kept:
 
 - `WindowsPlatform.cs`: #37's `WinTouch.Drag` (frames computed when the gesture starts, injected from a thread-pool
   thread in a no-GC region, a driver-premise failure at a gap of 300 ms or more) replaces integration-1's UI-thread-paced
-  one. Every integration-1 caller passes the list or the window content, which doesn't move under the gesture, so a
-  screen-fixed path changes nothing for them: 4g-3's carousel characterizations (`WindowsCharacterization5.cs`), the
+  one. Every integration-1 caller drags on an element that stays where it is during the gesture (a list, the window
+  content, a box that records the events), so a path fixed on the screen when the gesture starts changes nothing for
+  them: 4g-3's carousel characterizations (`WindowsCharacterization5.cs`), the
   W32/W48 characterizations, `ItemsPlatformInput`. #37's pinch fix was verified on #35's line, with 4g-3's carousel
   fixtures in the full suites (3 runs).
 - `DirectHandlers.cs` and `Inclusion.cs`: `DirectEntry` gets `DirectEntryHandler`, and its `DirectMapper` joins the
