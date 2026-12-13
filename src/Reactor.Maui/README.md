@@ -852,14 +852,19 @@ Also worth knowing:
   - Changing `Loop` or `ItemSpacing`, or `PeekAreaInsets` on a looping carousel, remounts the carousel (MAUI's Windows
     carousel applies them only when it creates its list, and only then centres a looping list): the new one is hidden
     for a few frames, then shows the declared item; nothing is reported. A remount is a new carousel: the item
-    components' state is reset, focus inside the carousel is lost, a gesture in progress ends, and handlers or
-    properties the app set on the old MAUI view directly (through `.Set(...)` or the ref) aren't on the new one. A
+    components' state is reset, focus inside the carousel is lost, a gesture in progress ends, and one-off changes the
+    app made to the old MAUI view through its ref, and event handlers attached to it outside the declaration, aren't on
+    the new one (the declaration, `.Set(...)` included, is applied to the new view as at any mount). A
     layout that changes the spacing at each size breakpoint remounts at each. A peek change on a carousel that doesn't
     loop rebuilds MAUI's list, and a carousel taken out of the visual tree and back (a page left and returned to) can
     load at its first item: either way it is hidden for a few frames while it is placed on the declared item again
     (nothing is reported), and a ref command made meanwhile runs once it is shown.
   - A ref's `ScrollTo(index)` on a looping carousel is served by Reactor and keeps the list in the middle of its loop
     range.
+  - A key, the mouse wheel or a touch during a ref's `ScrollTo` (or a `Position` or `CurrentItem` the app set) ends it
+    where the user takes it. A UI Automation scroll (a screen reader's or a test tool's scroll pattern) in the same
+    direction during it doesn't: no event tells it from the app's own scroll, so the carousel continues to the app's
+    item.
 
 ## Swipe actions
 

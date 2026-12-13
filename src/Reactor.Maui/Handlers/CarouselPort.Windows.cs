@@ -126,15 +126,26 @@ internal sealed class ReactorCarouselViewHandler : MauiCarouselHandler
     }
 
     /// <summary>A non-intermediate <c>ViewChanged</c> is being dispatched to MAUI's handler (its Scrolled answer runs inside).</summary>
-    internal bool InFinalDispatch { get; private set; }
+    internal bool InFinalDispatch => _finalDispatch.Active;
 
-    // A dispatch MAUI's handler threw out of (its HandleScroll after a disconnect) never reaches the closer: the next one's
-    // opener sets the flag afresh, and the port reads it only while its own ViewChanged hasn't run yet for this event.
-    private void ViewChangedOpen(object? sender, WC.ScrollViewerViewChangedEventArgs e) => InFinalDispatch = !e.IsIntermediate;
+    // A dispatch a handler threw out of (MAUI's HandleScroll after a disconnect) never reaches the closer: the opener's posted
+    // clear resets the flag once the dispatch is over (verification round 3, Y3).
+    private readonly FinalDispatchFlag _finalDispatch = new(clear =>
+        Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread()?.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.High, () => clear()));
 
-    private void ViewChangedClose(object? sender, WC.ScrollViewerViewChangedEventArgs e) => InFinalDispatch = false;
+    private void ViewChangedOpen(object? sender, WC.ScrollViewerViewChangedEventArgs e) => _finalDispatch.Open(e.IsIntermediate);
 
-    internal void EndFinalDispatch() => InFinalDispatch = false;
+    private void ViewChangedClose(object? sender, WC.ScrollViewerViewChangedEventArgs e)
+    {
+        // A dispatch aborted between the opener and the closer, as a throw in MAUI's handler leaves it (a device test seam).
+        if (!e.IsIntermediate && CarouselPlacementSeams.AbortFinalDispatchOnce)
+        {
+            CarouselPlacementSeams.AbortFinalDispatchOnce = false;
+            CarouselPlacementSeams.AbortedFinalDispatch = InFinalDispatch;
+            return;
+        }
+        _finalDispatch.Close();
+    }
 
     protected override void OnScrollViewerFound(WC.ScrollViewer scrollViewer)
     {
@@ -292,8 +303,18 @@ internal static class CarouselPlacementSeams
     /// <summary>Runs as an items barrier is issued (a test stalls the UI thread before its completion from here).</summary>
     public static Action? OnBarrier;
 
+    /// <summary>
+    /// The next final <c>ViewChanged</c>'s closer doesn't run, as a throw in MAUI's handler leaves the dispatch (verification
+    /// round 3, Y3); <see cref="AbortedFinalDispatch"/> records whether the in-dispatch flag was set then.
+    /// </summary>
+    public static bool AbortFinalDispatchOnce;
+
+    public static bool AbortedFinalDispatch;
+
     public static void Reset()
     {
+        AbortFinalDispatchOnce = false;
+        AbortedFinalDispatch = false;
         HoldReveal = false;
         NoWatchdog = false;
         NeverBound = false;
@@ -481,14 +502,23 @@ internal sealed class WinUICarouselPort : ICarouselPort, IDisposable
             case global::Windows.System.VirtualKey.PageDown:
             case global::Windows.System.VirtualKey.Home:
             case global::Windows.System.VirtualKey.End:
-                if (_app.UserInput()) _onInteraction?.Invoke();
+                if (_app.UserInput()) UserInputEnded();
                 break;
         }
     }
 
     private void OnUserWheel(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
     {
-        if (_app.UserInput()) _onInteraction?.Invoke();
+        if (_app.UserInput()) UserInputEnded();
+    }
+
+    /// <summary>App scrolls the user's navigation key or wheel ended (verification round 3, Y7: a device oracle).</summary>
+    internal int UserInputEnds { get; private set; }
+
+    private void UserInputEnded()
+    {
+        UserInputEnds++;
+        _onInteraction?.Invoke();
     }
 
     private void OnManipulationStarted(object? sender, object e)
@@ -518,7 +548,6 @@ internal sealed class WinUICarouselPort : ICarouselPort, IDisposable
     private void OnViewChanged(object? sender, WC.ScrollViewerViewChangedEventArgs e)
     {
         if (!e.IsIntermediate) Log($"view changed (final) at {_sv?.HorizontalOffset:0.#}");
-        _handler.EndFinalDispatch();
         if (!e.IsIntermediate && _landingHide is not null && _projection is { } landing && Sample() is { Aligned: true } there && there.Shown == landing.Target)
             ReleaseLandingHide("landed");
         _motion.ViewChanged(e.IsIntermediate);
@@ -642,6 +671,10 @@ internal sealed class WinUICarouselPort : ICarouselPort, IDisposable
 
     /// <summary>An app's scroll is on its way (device tests).</summary>
     internal bool AppScrollActive => _app.Active;
+
+    internal bool AppScrollSkipsFinal => _app.SkipsFinal;
+
+    internal bool InFinalDispatch => _handler.InFinalDispatch;
 
     public CarouselSample? Sample()
     {
@@ -1075,8 +1108,9 @@ internal sealed class WinUICarouselPort : ICarouselPort, IDisposable
     {
         // Verification round 2's gate (49004864365): a 670 ms stall at a remount's start, and the bound fired 3 frames after
         // it, while the panel still bound its cells: one frame showed another item. After a stall the panel gets
-        // WatchdogClock.MinFrames frames of its own before the bound (the frame cap still bounds it).
-        if (!_watchdogClock.MayExpireOnTime)
+        // WatchdogClock.MinFrames frames of its own before the bound (the frame cap still bounds it). The check reads the clock:
+        // the timer can run before the first frame after a stall (verification round 3, Y1).
+        if (!_watchdogClock.MayExpireOnTime(global::System.Diagnostics.Stopwatch.GetTimestamp()))
         {
             sender.Interval = WatchdogRecheck;
             sender.Start();
@@ -1216,6 +1250,7 @@ internal sealed class WinUICarouselPort : ICarouselPort, IDisposable
             ReleaseIsolation();
         }
         _disposed = true;
+        _app.Dispose();
         _projection = null;
         if (_sv is { } sv)
         {

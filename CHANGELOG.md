@@ -377,9 +377,11 @@ Conventions for contributors:
   carousel ahead of MAUI's own when an app doesn't call it (where that can't happen, an error names `UseReactor()` and
   the position is written at mount only). MAUI's `Position`
   fallback is removed. Windows-only: a wheel notch aligns back; the item's width also excludes the spacing (MAUI's
-  Windows layout); a `Loop` or spacing change remounts the carousel (MAUI applies them only at creation; the declared
+  Windows layout); a `Loop` or spacing change, or a peek change while looping, remounts the carousel (MAUI applies them only at creation; the declared
   item from the first frame, nothing reported, a gesture in progress ends); a peek change or a reload hides the carousel
-  for a few frames while it is placed again; the items are named after their text in UI Automation. Also on every
+  for a few frames while it is placed again; the items are named after their text in UI Automation; a key, the wheel or
+  a touch during a ref's scroll ends it, while a UI Automation scroll in the same direction during it doesn't (no event
+  tells it apart). Also on every
   platform: a ref command back to the item still shown during a projection is reported, not projected over. MAUI defects found (pending approval to file): its animated
   `ScrollTo` lands short or elsewhere, a `CurrentItem` written in a nested `CurrentItemChanged` is lost, its handler
   throws when disconnected with its list in the tree, and it ignores a new `Loop` or spacing after creation.

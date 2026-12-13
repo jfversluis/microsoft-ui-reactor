@@ -24,6 +24,7 @@ public static partial class Fixtures
         new("Characterize_Win_W73_LoopOnSwipe_PlainMaui", WinR4Plain, 600, OnDemand: true),
         new("Characterize_Win_W74_ShownGeometryLoop", WinS1Geometry, 900, OnDemand: true),
         new("Characterize_Win_W75_NestedCurrentItem", WinQ1NestedCurrentItem, 900, OnDemand: true),
+        new("Characterize_Win_W76_LoopSwipeDelivery", WinLoopSwipeDelivery, 900, OnDemand: true),
     ];
 
 #if !WINDOWS
@@ -31,6 +32,7 @@ public static partial class Fixtures
     private static Task WinR4Plain(FixtureContext c) => WinOnly();
     private static Task WinS1Geometry(FixtureContext c) => WinOnly();
     private static Task WinQ1NestedCurrentItem(FixtureContext c) => WinOnly();
+    private static Task WinLoopSwipeDelivery(FixtureContext c) => WinOnly();
 #else
     // The swipe, measured: the furthest offset the manipulation reached, and the scroller's extent at its start.
     private static async Task<string> R4Swipe(FixtureContext c, MauiCarouselView view, Func<string> shown)
@@ -197,6 +199,87 @@ public static partial class Fixtures
             }
         }
         WNote("W75", $"lost {lost} of {runs}");
+    }
+
+    // ── W76 (verification round 3, Y4): a swipe's delivery on a looping carousel, plain MAUI against Reactor ─────────────
+
+    // One swipe forward, witnessed by the scroll viewer's own manipulation: whether DirectManipulation started, and the
+    // furthest its ViewChanging carried the content (re-anchors excluded); then whether the item shown moved on.
+    private static async Task<(bool Manipulated, double Carried, bool Moved, string Line)> W76Swipe(FixtureContext c, MauiCarouselView view, Func<string> shown)
+    {
+        var sv = CarouselPlatform.Scroller(view);
+        var before = sv.HorizontalOffset;
+        var from = shown();
+        var manipulated = false;
+        var carried = 0.0;
+        EventHandler<object> started = (_, _) => manipulated = true;
+        EventHandler<WC.ScrollViewerViewChangingEventArgs> changing = (_, e) =>
+        {
+            var d = Math.Abs(e.NextView.HorizontalOffset - before);
+            if (d <= 5 * sv.ViewportWidth) carried = Math.Max(carried, d);
+        };
+        sv.DirectManipulationStarted += started;
+        sv.ViewChanging += changing;
+        try
+        {
+            await CarouselPlatform.Drag(view, new Drag(-240, 400, 200), _ => { }, null);
+            await c.Settle(1200);
+        }
+        finally
+        {
+            sv.DirectManipulationStarted -= started;
+            sv.ViewChanging -= changing;
+        }
+        var to = shown();
+        return (manipulated, carried, to != from, $"offset {before:0.#}: {from} -> {to}, manipulation {manipulated}, carried {carried:0}");
+    }
+
+    private static async Task WinLoopSwipeDelivery(FixtureContext c)
+    {
+        const int swipes = 20;
+        var summary = new List<string>();
+        // Plain MAUI: a looping carousel created at item 4 (MAUI centres a looping list in its range at creation: the same
+        // ~9.8e7 DIP offsets as Reactor's remounted one).
+        {
+            var view = new MauiCarouselView { ItemsSource = WPages };
+            WinShape(view, true, 0, 0);
+            view.Position = 4;
+            c.ShowNative(new VerticalStackLayout { Children = { new CLabel { Text = "W76 plain" }, view } });
+            await c.WaitFor(() => view.Handler?.PlatformView is W.FrameworkElement { IsLoaded: true } && WinUITree.Walk((W.DependencyObject)view.Handler.PlatformView).OfType<WC.ScrollViewer>().Any(), "the carousel to load", 10000);
+            await c.Settle(1500);
+            int undelivered = 0, delivered = 0, deliveredBack = 0, undeliveredMoved = 0;
+            for (var i = 0; i < swipes; i++)
+            {
+                var r = await W76Swipe(c, view, () => CarouselPlatform.Centered(view).Replace(" *", "", StringComparison.Ordinal));
+                var isDelivered = r.Manipulated && r.Carried >= CarouselPlatform.Scroller(view).ViewportWidth / 2;
+                if (isDelivered) { delivered++; if (!r.Moved) deliveredBack++; }
+                else { undelivered++; if (r.Moved) undeliveredMoved++; }
+                WNote("W76", $"plain MAUI {i}: {r.Line}");
+            }
+            summary.Add($"plain MAUI: {swipes} swipes, not delivered as a swipe {undelivered} (moved anyway {undeliveredMoved}), delivered {delivered} (aligned back {deliveredBack})");
+            c.Unmount();
+        }
+        // Reactor: the same carousel declared looping, at item 4.
+        {
+            CarouselPlacementSeams.Trace = true;
+            var registry = MauiHandlers.CreateRegistry();
+            var (view, state) = await ShowCarouselApp(c, registry, accept: true, position: 4, loop: true);
+            await CarouselSettled(c, view);
+            await c.Settle(1500);
+            int undelivered = 0, delivered = 0, deliveredBack = 0, undeliveredMoved = 0;
+            for (var i = 0; i < swipes; i++)
+            {
+                var r = await W76Swipe(c, view, () => ShownKey(view));
+                await CarouselSettled(c, view);
+                var isDelivered = r.Manipulated && r.Carried >= CarouselPlatform.Scroller(view).ViewportWidth / 2;
+                if (isDelivered) { delivered++; if (!r.Moved) deliveredBack++; }
+                else { undelivered++; if (r.Moved) undeliveredMoved++; }
+                WNote("W76", $"Reactor {i}: {r.Line}; reports [{string.Join(",", state.Reports.TakeLast(3))}]{(r.Moved ? "" : $"; trace {WinTrace(view, 12)}")}");
+            }
+            summary.Add($"Reactor: {swipes} swipes, not delivered as a swipe {undelivered} (moved anyway {undeliveredMoved}), delivered {delivered} (aligned back {deliveredBack})");
+            c.Unmount();
+        }
+        foreach (var line in summary) WNote("W76", line);
     }
 #endif
 }

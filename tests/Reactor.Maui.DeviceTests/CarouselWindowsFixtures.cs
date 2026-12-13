@@ -41,6 +41,7 @@ public static partial class Fixtures
             new($"CarouselView_Reload_Windows [{r.Name}]", c => WinCarouselReload(c, r.Create()), 180),
             new($"CarouselView_AppScrollInFlight_Windows [{r.Name}]", c => WinCarouselAppScrollInFlight(c, r.Create()), 120),
             new($"CarouselView_WithoutUseReactor_Windows [{r.Name}]", c => WinCarouselWithoutUseReactor(c, r.Create()), 120),
+            new($"CarouselView_ShrinkBelow_Stress_Windows [{r.Name}]", c => WinCarouselShrinkBelowStress(c, r.Create(), 50), 900, OnDemand: true),
         }),
         new("CarouselView_MissingHandler_Windows", WinCarouselMissingHandler, 60),
         // Last of the Windows carousel fixtures: spec 908 §5.7's gate premise 4 over every carousel the run mounted.
@@ -60,6 +61,7 @@ public static partial class Fixtures
     private static Task WinCarouselReload(FixtureContext c, ElementHandlerRegistry registry) => WinOnly();
     private static Task WinCarouselAppScrollInFlight(FixtureContext c, ElementHandlerRegistry registry) => WinOnly();
     private static Task WinCarouselWithoutUseReactor(FixtureContext c, ElementHandlerRegistry registry) => WinOnly();
+    private static Task WinCarouselShrinkBelowStress(FixtureContext c, ElementHandlerRegistry registry, int runs) => WinOnly();
     private static Task WinCarouselMissingHandler(FixtureContext c) => WinOnly();
     private static Task WinCarouselOwnershipPremise(FixtureContext c) => WinOnly();
 #else
@@ -269,6 +271,7 @@ public static partial class Fixtures
         var skipped = MauiWriteOwners.SuiteMauiSkipped;
         var ran = MauiWriteOwners.SuiteMauiMappedChanged;
         Note($"over the run's carousels: MAUI-owned CurrentItem mappings skipped {skipped}, run {ran}");
+        Note($"loop swipes {s_loopSwipes}, made again {s_loopSwipeRetries} (the input not delivered as a swipe, verification round 3, Y4)");
         Check(skipped > 0, "MAUI's own answers were seen and skipped during the run (positive control: the carousel fixtures ran first)");
         Equal(0, ran, "no MAUI-owned CurrentItem mapping ran (MAUI never answered with a scroll of its own)");
         return Task.CompletedTask;
@@ -613,6 +616,86 @@ public static partial class Fixtures
 
     // ── WCP7c, WCP7e: the publication's first frame ─────────────────────────
 
+    // One items change of CarouselView_ItemsChange_FirstFrame_Windows: the carousel at `at`, the items replaced and `declared`
+    // declared in the same render; every visible frame after it shows the declared item.
+    private static async Task FirstFrameCase(FixtureContext c, ElementHandlerRegistry registry, string name, int at, string[] items, int declared)
+    {
+        var (view, state) = await ShowCarouselApp(c, registry, position: at);
+        var expected = items[declared];
+        var publications = view.Controller.Publications;
+        var after = new List<string>();
+        var centred = new List<string>();
+        var sv = CarouselPlatform.Scroller(view);
+        EventHandler<object> rendering = (_, _) =>
+        {
+            if (view.Controller.Publications <= publications) return;
+            after.Add(ShownKey(view));
+            // A frame the port keeps hidden (a stalled jump, §5.7.1 AB14) shows no item: it is recorded, not judged.
+            centred.Add(sv.Opacity > 0 ? WinCentredKey(view) : "(hidden)");
+        };
+        W.Media.CompositionTarget.Rendering += rendering;
+        var stalled = false;
+        if (name.EndsWith("stalled before the barrier", StringComparison.Ordinal))
+        {
+            CarouselPlacementSeams.OnBarrier = () =>
+            {
+                CarouselPlacementSeams.OnBarrier = null;
+                Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread().TryEnqueue(() =>
+                {
+                    stalled = true;
+                    global::System.Threading.Thread.Sleep(300);
+                });
+            };
+        }
+        try
+        {
+            state.SetItems(items);
+            state.SetPosition(declared);
+            // Twenty frames, and past a hidden stretch (at most the bound's 30 frames, checked below) to visible ones.
+            await c.WaitFor(() => after.Count >= 20 && centred.Skip(after.Count - 5).All(k => k != "(hidden)") || after.Count >= 60,
+                $"{name}: frames after the publication", 5000);
+        }
+        finally
+        {
+            W.Media.CompositionTarget.Rendering -= rendering;
+            CarouselPlacementSeams.OnBarrier = null;
+        }
+        await CarouselSettled(c, view);
+        if (name.EndsWith("stalled before the barrier", StringComparison.Ordinal)) Check(stalled, $"{name}: the UI thread was stalled (positive control)");
+        Note($"{name}: frames after the publication: sampled [{string.Join(",", after)}], centred text [{string.Join(",", centred)}], at rest {ShownKey(view)}, reports [{string.Join(",", state.Reports)}], projections {view.Controller.Projections}; trace {WinTrace(view, 30)}");
+        // What the frame shows: the item centred on screen, in the frames the list is visible.
+        var visible = centred.Where(k => k != "(hidden)").ToList();
+        Check(visible.Count > 0, $"{name}: a visible frame after the change (positive control)");
+        Check(centred.Count(k => k == "(hidden)") <= 30, $"{name}: hidden at most for the bound ({centred.Count(k => k == "(hidden)")} frames)");
+        Equal(expected, visible[0], $"{name}: the first visible frame after the change shows the declared item");
+        Check(visible.All(k => k == expected), $"{name}: every visible frame after it too ({string.Join(",", visible.Distinct())})");
+        Equal(expected, ShownKey(view), $"{name}: at rest");
+        Equal(0, state.Reports.Count, $"{name}: nothing reported");
+        c.Unmount();
+    }
+
+    // Verification round 3, Y5: "shrink below the position" (its stalled jump's chase stopped after one ask twice in the
+    // gates), repeated with the port's trace on, to capture the mechanism. On demand.
+    private static async Task WinCarouselShrinkBelowStress(FixtureContext c, ElementHandlerRegistry registry, int runs)
+    {
+        CarouselPlacementSeams.Trace = true;
+        var failures = new List<string>();
+        for (var r = 0; r < runs; r++)
+        {
+            try
+            {
+                await FirstFrameCase(c, registry, $"shrink below the position #{r}", 4, ["p0", "p1", "p2"], 2);
+            }
+            catch (CheckFailedException e)
+            {
+                failures.Add($"#{r}: {e.Message}");
+                c.Unmount();
+            }
+        }
+        Note($"shrink below the position: {runs} runs, {failures.Count} failed{(failures.Count > 0 ? ": " + string.Join(" | ", failures) : "")}");
+        Equal(0, failures.Count, "shrink below the position: every run shows the declared item on every visible frame");
+    }
+
     private static async Task WinCarouselFirstFrame(FixtureContext c, ElementHandlerRegistry registry)
     {
         var cases = new (string Name, int At, string[] Items, int Declared)[]
@@ -629,61 +712,7 @@ public static partial class Fixtures
             ("replace all, stalled before the barrier", 3, ["y0", "y1", "y2"], 1),
         };
         CarouselPlacementSeams.Trace = true;
-        foreach (var (name, at, items, declared) in cases)
-        {
-            var (view, state) = await ShowCarouselApp(c, registry, position: at);
-            var expected = items[declared];
-            var publications = view.Controller.Publications;
-            var after = new List<string>();
-            var centred = new List<string>();
-            var sv = CarouselPlatform.Scroller(view);
-            EventHandler<object> rendering = (_, _) =>
-            {
-                if (view.Controller.Publications <= publications) return;
-                after.Add(ShownKey(view));
-                // A frame the port keeps hidden (a stalled jump, §5.7.1 AB14) shows no item: it is recorded, not judged.
-                centred.Add(sv.Opacity > 0 ? WinCentredKey(view) : "(hidden)");
-            };
-            W.Media.CompositionTarget.Rendering += rendering;
-            var stalled = false;
-            if (name.EndsWith("stalled before the barrier", StringComparison.Ordinal))
-            {
-                CarouselPlacementSeams.OnBarrier = () =>
-                {
-                    CarouselPlacementSeams.OnBarrier = null;
-                    Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread().TryEnqueue(() =>
-                    {
-                        stalled = true;
-                        global::System.Threading.Thread.Sleep(300);
-                    });
-                };
-            }
-            try
-            {
-                state.SetItems(items);
-                state.SetPosition(declared);
-                // Twenty frames, and past a hidden stretch (at most the bound's 30 frames, checked below) to visible ones.
-                await c.WaitFor(() => after.Count >= 20 && centred.Skip(after.Count - 5).All(k => k != "(hidden)") || after.Count >= 60,
-                    $"{name}: frames after the publication", 5000);
-            }
-            finally
-            {
-                W.Media.CompositionTarget.Rendering -= rendering;
-                CarouselPlacementSeams.OnBarrier = null;
-            }
-            await CarouselSettled(c, view);
-            if (name.EndsWith("stalled before the barrier", StringComparison.Ordinal)) Check(stalled, $"{name}: the UI thread was stalled (positive control)");
-            Note($"{name}: frames after the publication: sampled [{string.Join(",", after)}], centred text [{string.Join(",", centred)}], at rest {ShownKey(view)}, reports [{string.Join(",", state.Reports)}], projections {view.Controller.Projections}; trace {WinTrace(view, 30)}");
-            // What the frame shows: the item centred on screen, in the frames the list is visible.
-            var visible = centred.Where(k => k != "(hidden)").ToList();
-            Check(visible.Count > 0, $"{name}: a visible frame after the change (positive control)");
-            Check(centred.Count(k => k == "(hidden)") <= 30, $"{name}: hidden at most for the bound ({centred.Count(k => k == "(hidden)")} frames)");
-            Equal(expected, visible[0], $"{name}: the first visible frame after the change shows the declared item");
-            Check(visible.All(k => k == expected), $"{name}: every visible frame after it too ({string.Join(",", visible.Distinct())})");
-            Equal(expected, ShownKey(view), $"{name}: at rest");
-            Equal(0, state.Reports.Count, $"{name}: nothing reported");
-            c.Unmount();
-        }
+        foreach (var (name, at, items, declared) in cases) await FirstFrameCase(c, registry, name, at, items, declared);
 
         // A ref's command between the publication and the barrier's completion: the user's, reported once, not projected over.
         {
@@ -1285,9 +1314,18 @@ public static partial class Fixtures
         }
     }
 
+    // The run's loop swipes and how many were made again (reported by CarouselView_OwnershipPremise_Windows, the run's last
+    // carousel fixture: verification round 3, Y4).
+    private static int s_loopSwipes;
+    private static int s_loopSwipeRetries;
+
     // A swipe on a looping carousel at its ~9.8e7 DIP offsets. DirectManipulation sometimes engaged late and the content
     // moved under half a page (88–128 DIPs for 240: gates 49011858618, 49017626253, 49033461007), so it aligned back to the
-    // same item: a swipe that didn't happen as one. It is made again (twice at most), noted with its travel.
+    // same item: a swipe that didn't happen as one. Verification round 3, Y4: the retry is qualified by a witness of the
+    // input's delivery independent of the product's verdict: the scroll viewer's own manipulation (DirectManipulationStarted,
+    // and the furthest its ViewChanging carried the content from the swipe's start). Only a gesture the scroll viewer didn't
+    // take as a swipe (no manipulation, or the content carried under half a page) is made again, twice at most; a gesture it
+    // carried half a page or more that aligned back is returned as it is, and fails the caller's check.
     private static async Task<List<string>> LoopSwipe(FixtureContext c, ReactorCarouselView view, double dx)
     {
         var marks = new List<string>();
@@ -1297,18 +1335,47 @@ public static partial class Fixtures
             var before = sv.HorizontalOffset;
             var shownBefore = ShownKey(view);
             var lifted = double.NaN;
-            await CarouselPlatform.Drag(view, new Drag(dx, 400, 200), m =>
+            var manipulated = false;
+            var carried = 0.0;
+            var reanchored = 0;
+            EventHandler<object> started = (_, _) => manipulated = true;
+            EventHandler<WC.ScrollViewerViewChangingEventArgs> changing = (_, e) =>
             {
-                marks.Add(m);
-                if (m.StartsWith("finger up", StringComparison.Ordinal)) lifted = sv.HorizontalOffset;
-            }, null);
-            await CarouselSettled(c, view);
+                var d = Math.Abs(e.NextView.HorizontalOffset - before);
+                // The panel re-anchoring the offset under unchanged content (by millions of DIPs) isn't travel.
+                if (d > 5 * sv.ViewportWidth) reanchored++;
+                else carried = Math.Max(carried, d);
+            };
+            sv.DirectManipulationStarted += started;
+            sv.ViewChanging += changing;
+            s_loopSwipes++;
+            try
+            {
+                await CarouselPlatform.Drag(view, new Drag(dx, 400, 200), m =>
+                {
+                    marks.Add(m);
+                    if (m.StartsWith("finger up", StringComparison.Ordinal)) lifted = sv.HorizontalOffset;
+                }, null);
+                await CarouselSettled(c, view);
+            }
+            finally
+            {
+                sv.DirectManipulationStarted -= started;
+                sv.ViewChanging -= changing;
+            }
             var travelled = Math.Abs(lifted - before);
-            marks.Add($"travelled {travelled:0}");
-            // Made again only when it moved nothing: the item shown is the one before. Not by the offset: at these offsets the
-            // panel re-anchors it by millions of DIPs under unchanged content (49033461007: 98.30e6 to 96.50e6).
-            if (ShownKey(view) != shownBefore) break;
-            marks.Add("aligned back to the same item: made again");
+            var delivered = manipulated && carried >= sv.ViewportWidth / 2;
+            marks.Add($"travelled {travelled:0} at the lift; manipulation {manipulated}, carried {carried:0} of {sv.ViewportWidth / 2:0} (half a page){(reanchored > 0 ? $", re-anchored {reanchored}" : "")}");
+            // Made again only when it moved nothing (the item shown is the one before; not by the offset: at these offsets the
+            // panel re-anchors it under unchanged content, 49033461007) and the witness says the input wasn't delivered as a swipe.
+            if (ShownKey(view) != shownBefore || attempt == 2) break;
+            if (delivered)
+            {
+                marks.Add("aligned back to the same item after a delivered swipe: not made again");
+                break;
+            }
+            s_loopSwipeRetries++;
+            marks.Add("not delivered as a swipe (the scroll viewer carried it under half a page): made again");
         }
         return marks;
     }
@@ -1536,6 +1603,37 @@ public static partial class Fixtures
             c.Unmount();
         }
 
+        // (d) Verification round 3, Y3: a final ViewChanged whose dispatch aborted between the opener and the closer (as a throw
+        // in MAUI's handler leaves it). The app's next request, made after that dispatch and before any other event, isn't
+        // taken as made inside it (its own first final would be skipped as "being dispatched").
+        {
+            var (view, state) = await ShowCarouselApp(c, registry, accept: true);
+            var port = WinPortOf(view);
+            bool? skips = null;
+            try
+            {
+                CarouselPlacementSeams.AbortedFinalDispatch = false;
+                CarouselPlacementSeams.AbortFinalDispatchOnce = true;
+                state.Ref.Current!.ScrollTo(1, position: ScrollToPosition.Center, animate: true);
+                await c.WaitFor(() => !CarouselPlacementSeams.AbortFinalDispatchOnce, "(d) a final ViewChanged, its closer skipped", 3000);
+                state.Ref.Current!.ScrollTo(3, position: ScrollToPosition.Center, animate: true);
+                skips = port.AppScrollSkipsFinal;
+            }
+            finally
+            {
+                CarouselPlacementSeams.AbortFinalDispatchOnce = false;
+            }
+            await CarouselSettled(c, view);
+            await c.Settle(300);
+            await CarouselSettled(c, view);
+            Note($"(d) a dispatch aborted before its closer (the flag set then: {CarouselPlacementSeams.AbortedFinalDispatch}), then ScrollTo(3): skips its first final {skips}; reports [{string.Join(",", state.Reports)}], shown {ShownKey(view)}; trace {WinTrace(view, 12)}");
+            Check(CarouselPlacementSeams.AbortedFinalDispatch, "(d) the in-dispatch flag was set when its closer didn't run (positive control)");
+            Equal(false, skips, "(d) the next request isn't taken as made inside the aborted dispatch");
+            Equal("1,3", string.Join(",", state.Reports), "(d) both commands reported once");
+            Equal("p3", ShownKey(view), "(d) and the second lands");
+            c.Unmount();
+        }
+
         // (b) Two identical animated requests in one turn, before the first moves, with a transaction waiting for the rest:
         // WinUI refuses the second (the imminent view's target); the scroll stays on its way, so no false rest publishes the
         // transaction over it.
@@ -1755,6 +1853,29 @@ public static partial class Fixtures
             c.Unmount();
         }
 
+        // Verification round 3, Y7: a navigation key during the app's scroll ends it (the port's key subscription,
+        // handledEventsToo).
+        {
+            var (view, state) = await ShowCarouselApp(c, registry, accept: true);
+            var port = WinPortOf(view);
+            var list = (WC.ListViewBase)view.Handler!.PlatformView!;
+            ((WC.ListViewItem)list.ContainerFromIndex(0)).Focus(W.FocusState.Keyboard);
+            await c.Settle(500);
+            state.Ref.Current!.ScrollTo(4, position: ScrollToPosition.Center, animate: true);
+            var activeBefore = port.AppScrollActive;
+            await WinInput.Key(0x25); // Left
+            await c.WaitFor(() => port.UserInputEnds > 0 || !port.AppScrollActive, "(key) the app's scroll to end", 3000);
+            var ends = port.UserInputEnds;
+            await CarouselSettled(c, view);
+            await c.Settle(300);
+            await CarouselSettled(c, view);
+            Note($"Left during the app's scroll to 4: active before {activeBefore}, ended by the user's input {ends}; reports [{string.Join(",", state.Reports)}], shown {ShownKey(view)}; trace {WinTrace(view, 12)}");
+            Check(activeBefore, "(key) the app's scroll was on its way at the key (positive control)");
+            Equal(1, ends, "(key) the user's key ended the app's scroll");
+            Check(ShownAligned(view), "(key) aligned at rest");
+            c.Unmount();
+        }
+
         // PR #35's review, H1: an app's ScrollTo of the item shown, at rest, changes nothing (no ChangeView, so nothing would
         // end it); a key afterwards is the user's and isn't taken back, and a declared change after it is projected.
         {
@@ -1804,6 +1925,25 @@ public static partial class Fixtures
 
     private static async Task WinCarouselWheel(FixtureContext c, ElementHandlerRegistry registry)
     {
+        // Verification round 3, Y7: the wheel during the app's scroll ends it (the port's wheel subscription, handledEventsToo).
+        {
+            var (view, state) = await ShowCarouselApp(c, registry, accept: true);
+            var port = WinPortOf(view);
+            var list = (W.FrameworkElement)view.Handler!.PlatformView!;
+            state.Ref.Current!.ScrollTo(4, position: ScrollToPosition.Center, animate: true);
+            var activeBefore = port.AppScrollActive;
+            await WinInput.Wheel(list, 120);
+            await c.WaitFor(() => port.UserInputEnds > 0 || !port.AppScrollActive, "(wheel) the app's scroll to end", 3000);
+            var ends = port.UserInputEnds;
+            await CarouselSettled(c, view);
+            await c.Settle(300);
+            await CarouselSettled(c, view);
+            Note($"the wheel during the app's scroll to 4: active before {activeBefore}, ended by the user's input {ends}; reports [{string.Join(",", state.Reports)}], shown {ShownKey(view)}; trace {WinTrace(view, 12)}");
+            Check(activeBefore, "(wheel) the app's scroll was on its way at the wheel (positive control)");
+            Equal(1, ends, "(wheel) the user's wheel ended the app's scroll");
+            Check(ShownAligned(view), "(wheel) aligned at rest");
+            c.Unmount();
+        }
         {
             var (view, state) = await ShowCarouselApp(c, registry, accept: true);
             var list = (W.FrameworkElement)view.Handler!.PlatformView!;

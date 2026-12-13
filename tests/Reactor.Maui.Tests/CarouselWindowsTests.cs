@@ -405,16 +405,55 @@ public class CarouselWindowsLogicTests
         t += global::System.Diagnostics.Stopwatch.Frequency * 67 / 100; // the stall
         clock.Frame(t);
         for (var i = 0; i < 3; i++) clock.Frame(t += frame);
-        Assert.False(clock.MayExpireOnTime);
+        Assert.False(clock.MayExpireOnTime(t));
         for (var i = 0; i < WatchdogClock.MinFrames - 3; i++) clock.Frame(t += frame);
-        Assert.True(clock.MayExpireOnTime);
+        Assert.True(clock.MayExpireOnTime(t));
 
         // Positive control: frames flowing from the start, the bound may expire once MinFrames have rendered.
         var steady = new WatchdogClock();
         long u = 0;
         steady.Start(u);
         for (var i = 0; i < WatchdogClock.MinFrames; i++) steady.Frame(u += frame);
-        Assert.True(steady.MayExpireOnTime);
+        Assert.True(steady.MayExpireOnTime(u + frame / 2));
+    }
+
+    [Fact]
+    public void Y1_TheTimersCheckBeforeTheFirstFrameAfterAStall_DoesntExpireOnTheFramesBeforeIt()
+    {
+        // Verification round 3, Y1: frames flowed (MinFrames and more), then a stall; the timer runs before the first frame
+        // after it. The frames before the stall count for nothing: it looks again.
+        long t = 0;
+        var frame = global::System.Diagnostics.Stopwatch.Frequency / 60;
+        var clock = new WatchdogClock();
+        clock.Start(t);
+        for (var i = 0; i < WatchdogClock.MinFrames + 2; i++) clock.Frame(t += frame);
+        Assert.True(clock.MayExpireOnTime(t + frame / 2)); // positive control: no stall, it may expire
+        var stalled = new WatchdogClock();
+        long u = 0;
+        stalled.Start(u);
+        for (var i = 0; i < WatchdogClock.MinFrames + 2; i++) stalled.Frame(u += frame);
+        Assert.False(stalled.MayExpireOnTime(u + global::System.Diagnostics.Stopwatch.Frequency * 67 / 100));
+    }
+
+    [Fact]
+    public void Y1_RenderingStoppedWhileTheUIThreadIsFree_ExpiresAfterTheTimersOwnChecks()
+    {
+        // No frame comes between the timer's checks (each 50 ms apart, the UI thread free): rendering stopped, and the bound
+        // expires after StoppedChecks checks, not never.
+        long t = 0;
+        var check = global::System.Diagnostics.Stopwatch.Frequency / 20;
+        var clock = new WatchdogClock();
+        clock.Start(t);
+        for (var i = 1; i < WatchdogClock.StoppedChecks; i++) Assert.False(clock.MayExpireOnTime(t += check));
+        Assert.True(clock.MayExpireOnTime(t += check));
+
+        // Positive control: a frame between the checks starts the count again.
+        var flowing = new WatchdogClock();
+        long u = 0;
+        flowing.Start(u);
+        for (var i = 1; i < WatchdogClock.StoppedChecks; i++) Assert.False(flowing.MayExpireOnTime(u += check));
+        flowing.Frame(u += 1);
+        Assert.False(flowing.MayExpireOnTime(u += check));
     }
 
     [Fact]
@@ -484,10 +523,10 @@ public class CarouselWindowsLogicTests
         }
     }
 
-    private static (AppScrollDriver Driver, Surface Surface) Driver()
+    private static (AppScrollDriver Driver, Surface Surface) Driver(Func<long>? ticks = null)
     {
         var surface = new Surface();
-        return (new AppScrollDriver(surface, new AppScrollTarget(() => 0, TimeSpan.FromSeconds(10))), surface);
+        return (new AppScrollDriver(surface, new AppScrollTarget(ticks ?? (() => 0), TimeSpan.FromSeconds(10))), surface);
     }
 
     [Fact]
@@ -597,27 +636,204 @@ public class CarouselWindowsLogicTests
     }
 
     [Fact]
-    public void V3_AnAskThatRaisesNothing_IsProbedEachFrame_ThenOver()
+    public void V3_AnAskThatRaisesNothing_IsProbedEachFrame_ThenWatchedUntilItsBound()
     {
         // Run 48907019860: asked from the panel's estimated end (988) towards 1200, the scroll viewer stays there and raises
-        // nothing. Each frame the panel is laid out again and the change issued again; after MaxProbes frames it is over.
-        var (driver, surface) = Driver();
+        // nothing. Each frame the panel is laid out again and re-planned; the same change under the same extent isn't issued
+        // again. After MaxProbes frames it is only watched, still the app's, until its bound (verification round 3, Y2: before,
+        // it was over after MaxProbes frames, and an accepted animation starting later lost its ownership).
+        long now = 0;
+        var (driver, surface) = Driver(() => now);
         driver.Start(4, animate: true);
         surface.Offset = 988;
         surface.ScrollableWidth = 988;
         surface.ShownNow = (3, 88);
         Assert.True(driver.OnFinal());
         var changes = surface.Changes.Count;
-        for (var i = 0; i < AppScrollDriver.MaxProbes; i++)
+        for (var i = 0; i < AppScrollDriver.MaxProbes + 5; i++)
         {
             surface.RunFrames();
             Assert.True(driver.Active);
         }
-        Assert.Equal(changes + AppScrollDriver.MaxProbes, surface.Changes.Count);
+        Assert.Equal(changes, surface.Changes.Count);
+        Assert.Equal(0, surface.Overs);
+        now = global::System.Diagnostics.Stopwatch.Frequency * 11; // past its 10 s bound
         surface.RunFrames();
         Assert.False(driver.Active);
         Assert.Equal(1, surface.Overs);
         Assert.Equal(1, driver.Target.Asks);
+        surface.RunFrames();
+        Assert.Empty(surface.Frames); // over: nothing more scheduled
+    }
+
+    [Fact]
+    public void Y3_ADispatchAbortedBeforeItsCloser_IsClearedByTheOpenersPostedClear()
+    {
+        var posted = new List<Action>();
+        var flag = new FinalDispatchFlag(posted.Add);
+        flag.Open(isIntermediate: false);
+        Assert.True(flag.Active); // positive control: set during the dispatch
+        // A handler throws: the closer never runs. The posted clear runs after the dispatch, before the app's next request.
+        foreach (var clear in posted) clear();
+        Assert.False(flag.Active);
+    }
+
+    [Fact]
+    public void Y3_AnOlderDispatchsPostedClear_LeavesANewerDispatchSet()
+    {
+        var posted = new List<Action>();
+        var flag = new FinalDispatchFlag(posted.Add);
+        flag.Open(isIntermediate: false);
+        flag.Close();
+        flag.Open(isIntermediate: false); // a newer dispatch, its closer not run yet
+        posted[0]();
+        Assert.True(flag.Active);
+        posted[1]();
+        Assert.False(flag.Active); // positive control: its own clear resets it
+        flag.Open(isIntermediate: true);
+        Assert.False(flag.Active);
+        Assert.Equal(2, posted.Count); // an intermediate change posts nothing
+    }
+
+    [Fact]
+    public void Y2_AProbeIssuesAgainOnlyWhenThePlanOrTheExtentMoved()
+    {
+        var (driver, surface) = Driver();
+        driver.Start(4, animate: true);
+        surface.RunFrames();
+        Assert.Equal([1200.0], surface.Changes); // the same plan, the same extent: not issued again
+        surface.Planner = index => index * 300 - 50; // the panel re-estimated: item 4 is at 1150 now
+        surface.RunFrames();
+        Assert.Equal([1200.0, 1150.0], surface.Changes); // positive control: a plan that moved is issued
+        surface.ScrollableWidth = 1400;
+        surface.RunFrames();
+        Assert.Equal([1200.0, 1150.0, 1150.0], surface.Changes); // the extent changed: issued again (a clamp may lift)
+        Assert.True(driver.Active);
+    }
+
+    [Fact]
+    public void Y2_AValidAnimationStartingAfterMaxProbes_StaysTheApps_AndEndsAtItsFinal()
+    {
+        var (driver, surface) = Driver();
+        driver.Start(4, animate: true);
+        for (var i = 0; i < AppScrollDriver.MaxProbes + 3; i++) surface.RunFrames();
+        Assert.True(driver.Active);
+        Assert.Equal(0, surface.Overs);
+        surface.Moving = true; // the accepted animation starts late
+        surface.RunFrames();
+        surface.Offset = 1200;
+        surface.ShownNow = (4, 0);
+        surface.Moving = false;
+        Assert.False(driver.OnFinal()); // its final, on its item: over once
+        Assert.False(driver.Active);
+        Assert.Equal(1, surface.Overs);
+    }
+
+    [Fact]
+    public void Y2_AScrollClearedInsideAProbesLayoutPass_IsntIssuedAgain()
+    {
+        var (driver, surface) = Driver();
+        driver.Start(4, animate: true);
+        surface.Planner = index => index * 300 - 50; // a moved plan: the probe would issue it
+        surface.OnRelayout = () =>
+        {
+            surface.OnRelayout = null;
+            driver.Clear(); // Reactor's own scroll, a manipulation: the scroll is over inside the layout pass
+        };
+        surface.RunFrames();
+        Assert.Equal([1200.0], surface.Changes);
+        Assert.False(driver.Active);
+        surface.RunFrames();
+        Assert.Equal(0, surface.Overs);
+        Assert.Empty(surface.Frames);
+    }
+
+    [Fact]
+    public void Y2_ANewRequestInsideAProbesLayoutPass_IsntOverwrittenByTheOld()
+    {
+        var (driver, surface) = Driver();
+        driver.Start(4, animate: true);
+        surface.Planner = index => index * 300 - 50;
+        surface.OnRelayout = () =>
+        {
+            surface.OnRelayout = null;
+            driver.Start(2, animate: true); // the app's next request, made inside the layout pass
+        };
+        surface.RunFrames();
+        Assert.Equal([1200.0, 550.0], surface.Changes);
+        Assert.Equal(2, driver.Index);
+        Assert.Equal(550, driver.Target.Target);
+        Assert.True(driver.Active);
+    }
+
+    [Fact]
+    public void Y2_ThePortRetiredInsideAProbesLayoutPass_NothingRunsAgain()
+    {
+        var (driver, surface) = Driver();
+        driver.Start(4, animate: true);
+        surface.Planner = index => index * 300 - 50;
+        surface.OnRelayout = () => driver.Dispose();
+        surface.RunFrames();
+        surface.RunFrames();
+        Assert.Equal([1200.0], surface.Changes);
+        Assert.Equal(0, surface.Overs);
+        Assert.False(driver.Active);
+        driver.OnFinal();
+        Assert.Equal([1200.0], surface.Changes);
+    }
+
+    [Fact]
+    public void Y2_AScrollClearedInsideAnAsksLayoutPass_IsntAskedAgain()
+    {
+        // A stop short at the panel's end is asked again; the ask's layout pass ends the scroll (Reactor's own, a
+        // manipulation): nothing is issued for the old target.
+        var (driver, surface) = Driver();
+        driver.Start(4, animate: true);
+        surface.Offset = 776;
+        surface.ScrollableWidth = 776;
+        surface.ShownNow = (3, 18);
+        surface.OnRelayout = () =>
+        {
+            surface.OnRelayout = null;
+            driver.Clear();
+        };
+        Assert.False(driver.OnFinal());
+        Assert.Equal([1200.0], surface.Changes);
+        Assert.False(driver.Active);
+
+        // Positive control: not cleared, the stop is asked again.
+        var (own, at) = Driver();
+        own.Start(4, animate: true);
+        at.Offset = 776;
+        at.ScrollableWidth = 776;
+        at.ShownNow = (3, 18);
+        Assert.True(own.OnFinal());
+        Assert.Equal([1200.0, 1200.0], at.Changes);
+    }
+
+    [Fact]
+    public void Y2_AScrollClearedInsideItsOwnChangeView_SchedulesNothing()
+    {
+        // The app's ChangeView raises, re-entrantly, a manipulation's start (the scroll is over): the driver doesn't take the
+        // scroll as issued, so no probe later reports it over.
+        var (driver, surface) = Driver();
+        surface.Change = _ =>
+        {
+            surface.Change = _ => true;
+            driver.Clear();
+            return true;
+        };
+        driver.Start(4, animate: true);
+        Assert.False(driver.Active);
+        Assert.False(driver.ChangeIssued); // not in flight for the next request
+        surface.RunFrames();
+        Assert.Equal(0, surface.Overs);
+        Assert.Empty(surface.Frames);
+
+        // Positive control: not cleared, the scroll is issued and probed.
+        var (own, at) = Driver();
+        own.Start(4, animate: true);
+        Assert.NotEmpty(at.Frames);
     }
 
     [Fact]

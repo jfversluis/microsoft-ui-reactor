@@ -430,17 +430,22 @@ internal sealed class AppScrollTarget(Func<long> ticks, TimeSpan bound)
 }
 
 /// <summary>
-/// Spec 908 WCP6.3 as built (AB18, verification round 2): the placement watchdog's time bound expires only once the panel
-/// has had <see cref="MinFrames"/> frames since the last stall (a gap of more than <see cref="Gap"/> between frames), so a
-/// UI-thread stall at the placement's start (or a remount's) doesn't reveal the list before its cells are bound.
+/// Spec 908 WCP6.3 as built (AB18, verification rounds 2 and 3): the placement watchdog's time bound expires only once the
+/// panel has had <see cref="MinFrames"/> frames since the last stall (a gap of more than <see cref="Gap"/> between frames),
+/// so a UI-thread stall at the placement's start (or a remount's) doesn't reveal the list before its cells are bound. The
+/// time bound's check reads the clock itself: a gap since the last frame is a stall whose frames haven't come yet (the
+/// timer can run before the first frame after a stall, Y1). Rendering stopped while the UI thread is free (the timer's own
+/// checks run, no frame comes between them: a minimized window) expires after <see cref="StoppedChecks"/> checks.
 /// </summary>
 internal sealed class WatchdogClock
 {
     internal const int MinFrames = 10;
+    internal const int StoppedChecks = 10;
     internal static readonly TimeSpan Gap = TimeSpan.FromMilliseconds(100);
 
     private long _last;
     private int _sinceGap;
+    private int _checksSinceFrame;
 
     public int Frames { get; private set; }
 
@@ -448,6 +453,7 @@ internal sealed class WatchdogClock
     {
         _last = ticks;
         _sinceGap = 0;
+        _checksSinceFrame = 0;
         Frames = 0;
     }
 
@@ -455,11 +461,42 @@ internal sealed class WatchdogClock
     {
         _sinceGap = global::System.Diagnostics.Stopwatch.GetElapsedTime(_last, ticks) > Gap ? 0 : _sinceGap + 1;
         _last = ticks;
+        _checksSinceFrame = 0;
         Frames++;
     }
 
-    /// <summary>The time bound may expire now (else it looks again shortly).</summary>
-    public bool MayExpireOnTime => _sinceGap >= MinFrames;
+    /// <summary>The time bound's check at <paramref name="ticks"/>: it may expire now (else it looks again shortly).</summary>
+    public bool MayExpireOnTime(long ticks)
+    {
+        if (++_checksSinceFrame >= StoppedChecks) return true;
+        if (global::System.Diagnostics.Stopwatch.GetElapsedTime(_last, ticks) > Gap) return false;
+        return _sinceGap >= MinFrames;
+    }
+}
+
+/// <summary>
+/// Verification round 3, Y3: a non-intermediate <c>ViewChanged</c> being dispatched to MAUI's handler, between an opener
+/// subscribed before it and a closer after it. A dispatch a handler threw out of never reaches the closer, so the opener also
+/// posts a clear (ahead of normal work) that resets the flag after the dispatch, unless a newer dispatch opened since.
+/// </summary>
+internal sealed class FinalDispatchFlag(Action<Action> post)
+{
+    private int _generation;
+
+    public bool Active { get; private set; }
+
+    public void Open(bool isIntermediate)
+    {
+        Active = !isIntermediate;
+        if (!Active) return;
+        var generation = ++_generation;
+        post(() =>
+        {
+            if (generation == _generation) Active = false;
+        });
+    }
+
+    public void Close() => Active = false;
 }
 
 /// <summary>The scroll viewer and list as <see cref="AppScrollDriver"/> sees them (the port; a fake in headless tests).</summary>
@@ -519,10 +556,14 @@ internal interface IAppScrollSurface
 /// </summary>
 internal sealed class AppScrollDriver(IAppScrollSurface surface, AppScrollTarget target)
 {
-    /// <summary>How many frames an ask that raised nothing is probed (laid out again and issued again) before it is over.</summary>
+    /// <summary>
+    /// How many frames an ask that raised nothing may be issued again (laid out again and re-planned) before only watched:
+    /// it stays the app's until its final, a cancellation or its bound (verification round 3, Y2).
+    /// </summary>
     internal const int MaxProbes = 10;
 
     private int _serial;
+    private bool _disposed;
     private bool _inAsk;
     private bool _changeIssued;
     private bool _skipFinal;
@@ -536,6 +577,9 @@ internal sealed class AppScrollDriver(IAppScrollSurface surface, AppScrollTarget
     /// <summary>A change was issued (by the app's scroll) whose final hasn't arrived.</summary>
     public bool ChangeIssued => _changeIssued;
 
+    /// <summary>The next final is taken as the one being dispatched when the request was made, not its stop.</summary>
+    public bool SkipsFinal => _skipFinal;
+
     /// <summary>
     /// The user's input on the carousel (a navigation key, the wheel) while the app's scroll is on its way: the scroll is
     /// theirs now, and over (verification round 1, V5); its stop is the input's to report. False when no scroll was on its way.
@@ -547,6 +591,17 @@ internal sealed class AppScrollDriver(IAppScrollSurface surface, AppScrollTarget
         Clear();
         return true;
     }
+
+    /// <summary>The port retired: nothing the driver scheduled runs again.</summary>
+    public void Dispose()
+    {
+        _disposed = true;
+        Clear();
+    }
+
+    // The scroll `serial` names is still the driver's own and on its way: a re-entrant call into the surface (a layout pass,
+    // a ChangeView) can clear it, replace it with a new request or retire the port (verification round 3, Y2).
+    private bool Current(int serial) => !_disposed && serial == _serial && target.Active && _changeIssued;
 
     /// <summary>The scroll is over (Reactor's own scroll, a manipulation, a re-placement).</summary>
     public void Clear()
@@ -598,26 +653,38 @@ internal sealed class AppScrollDriver(IAppScrollSurface surface, AppScrollTarget
     // viewer clamped where it is raises nothing (run 48907019860), and one that hasn't started yet raises nothing so far.
     private bool Issue(double offset, double tolerance)
     {
+        var serial = _serial;
         var issued = surface.ChangeView(offset, true);
+        // Replaced, cleared or retired inside the call: the scroll is someone else's now (verification round 3, Y2).
+        if (_disposed || serial != _serial || !target.Active) return true;
         if (!issued && Math.Abs(surface.Offset - offset) <= tolerance) return false;
         if (!issued) surface.Log("the app's ChangeView is the imminent view's: on its way");
         _changeIssued = true;
-        Probe(_serial, 0);
+        Probe(serial, 0, offset, surface.ScrollableWidth);
         return true;
     }
 
-    // While nothing moves and no final came, the panel is laid out again and the change issued again (re-planned from the
-    // item shown), a frame at a time; a change in flight is refused as the imminent one, so nothing is lost. After MaxProbes
-    // frames without motion the scroll is over where it stands.
-    private void Probe(int serial, int probes) => surface.NextFrame(() =>
+    // While nothing moves and no final came, the panel is laid out again and the scroll re-planned from the item shown, a
+    // frame at a time. The change is issued again only when the plan moved past the tolerance or the panel's extent changed
+    // (the same ChangeView under the same extent does what the first did: an accepted animation may start later). At its
+    // target with nothing moving, it is judged as a stop. After MaxProbes frames it is only watched: still the app's until
+    // its final, a cancellation or its bound, which ends it where it stands (verification round 3, Y2).
+    private void Probe(int serial, int probes, double issued, double extent) => surface.NextFrame(() =>
     {
-        if (serial != _serial || !target.Active || !_changeIssued || surface.Moving) return;
+        if (_disposed || serial != _serial || !_changeIssued) return;
+        if (!target.Active)
+        {
+            _changeIssued = false;
+            _serial++;
+            surface.Log($"the app's scroll raised nothing within its bound: over at {surface.Offset:0.#}");
+            surface.Over();
+            return;
+        }
+        if (surface.Moving) return;
         if (probes >= MaxProbes)
         {
-            surface.Log($"the app's scroll raised nothing in {MaxProbes} frames: over at {surface.Offset:0.#}");
-            target.Clear();
-            _changeIssued = false;
-            surface.Over();
+            if (probes == MaxProbes) surface.Log($"the app's scroll raised nothing in {MaxProbes} frames: watched until its bound");
+            Probe(serial, probes + 1, issued, extent);
             return;
         }
         _inAsk = true;
@@ -629,17 +696,28 @@ internal sealed class AppScrollDriver(IAppScrollSurface surface, AppScrollTarget
         {
             _inAsk = false;
         }
+        if (!Current(serial)) return;
         var offset = surface.Plan(target.Index, out _) ?? target.Target ?? surface.Offset;
-        target.Retarget(surface.Offset, offset);
-        var tolerance = surface.Tolerance(surface.Offset);
-        if (!surface.ChangeView(offset, true) && Math.Abs(surface.Offset - offset) <= tolerance)
+        if (!Current(serial)) return;
+        var at = surface.Offset;
+        var tolerance = surface.Tolerance(at);
+        if (Math.Abs(at - offset) <= tolerance)
         {
-            // At its target with nothing in flight: judged as a stop.
+            // At its target with nothing moving: judged as a stop.
             _changeIssued = false;
             OnFinal();
             return;
         }
-        Probe(serial, probes + 1);
+        if (Math.Abs(offset - issued) > tolerance || surface.ScrollableWidth != extent)
+        {
+            target.Retarget(at, offset);
+            surface.Log($"the app's scroll re-planned at its probe: {issued:0.#} -> {offset:0.#} (extent {extent:0.#} -> {surface.ScrollableWidth:0.#})");
+            surface.ChangeView(offset, true);
+            if (!Current(serial)) return;
+            issued = offset;
+            extent = surface.ScrollableWidth;
+        }
+        Probe(serial, probes + 1, issued, extent);
     });
 
     /// <summary>A non-intermediate change: <see langword="true"/> when the app's scroll was asked again (still on its way).</summary>
@@ -662,7 +740,7 @@ internal sealed class AppScrollDriver(IAppScrollSurface surface, AppScrollTarget
         // A final raised inside the ask's own layout pass is the stop being asked about (run 48920792455).
         if (_inAsk) return true;
         _changeIssued = false;
-        _serial++;
+        var serial = ++_serial;
         var at = surface.Offset;
         var tolerance = surface.Tolerance(at);
         var onItem = surface.Shown() is { } shown && shown.Index == target.Index && Math.Abs(shown.Distance) <= tolerance;
@@ -681,6 +759,8 @@ internal sealed class AppScrollDriver(IAppScrollSurface surface, AppScrollTarget
                 {
                     _inAsk = false;
                 }
+                // Replaced, cleared or retired inside the layout pass (verification round 3, Y2).
+                if (_disposed || serial != _serial || !target.Active) return !_disposed && target.Active;
                 if (replanned is not { } offset)
                 {
                     target.Clear();
