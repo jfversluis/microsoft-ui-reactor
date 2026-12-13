@@ -314,6 +314,7 @@ public static partial class CarouselPlatform
                 maxGap = Math.Max(maxGap, now - previous);
                 previous = now;
                 injector.InjectTouchInput([move]);
+                if (move.Equals(moves[1])) Thread.Sleep(600);
             }
             return maxGap;
         }
