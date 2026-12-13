@@ -76,4 +76,15 @@ public static class Sessions
         PlatformKind.MacCatalyst => ["identifier", "label", "title", "value", "enabled", "selected", "hasKeyboardFocus", "help", "placeholderValue", "elementType"],
         _ => ["Name", "Value", "Value.Value", "LegacyValue", "IsEnabled", "HasKeyboardFocus", "HelpText", "HeadingLevel", "SelectionItem.IsSelected", "IsOffscreen", "ControlType", "LocalizedControlType", "ItemStatus", "Toggle.ToggleState", "ToggleState", "RangeValue.Value"],
     };
+
+    /// <summary>`--reads minimal`: only the supplementary reads the first V-2 run showed a platform needs (fields that flip
+    /// in a read but are absent from the source). iOS and Android carry every observed field in the source; Windows needs
+    /// the W3C selected state, the slider's legacy value, the heading level and the radio's selection. Mac Catalyst has
+    /// no V-2 data yet, so it keeps every candidate.</summary>
+    public static (string[] Attributes, bool W3cSelected) MinimalReads(PlatformKind platform) => platform switch
+    {
+        PlatformKind.Ios or PlatformKind.Android => ([], false),
+        PlatformKind.Windows => (["LegacyValue", "HeadingLevel", "SelectionItem.IsSelected"], true),
+        _ => (CandidateAttributes(platform), true),
+    };
 }

@@ -28,6 +28,7 @@ public static class Premises
             a.Optional("wdaport") is { } p ? int.Parse(p) : null, int.Parse(a.Get("systemport", "8221")));
         var variants = a.Get("variants", "xaml,direct,controls").Split(',');
         var repeat = int.Parse(a.Get("repeat", "1"));
+        var minimal = a.Get("reads", "all") == "minimal";
         var failures = 0;
         // V-2 is 10/10 fresh launches: each repetition launches every variant once, interleaved, into r01, r02, ...
         foreach (var (rep, variant) in Enumerable.Range(1, repeat).SelectMany(r => variants.Select(v => (r, v))))
@@ -44,17 +45,17 @@ public static class Premises
                 d.Manage().Timeouts().ImplicitWait = TimeSpan.Zero;
                 if (WaitFor(d, platform, "fx_flip", 90) is null) { Rec("error", new { what = "fx_flip never appeared" }); failures++; continue; }
                 Thread.Sleep(1500);
-                Snapshot(d, platform, dir, "s0", FieldsIds, Rec);
+                Snapshot(d, platform, minimal, dir, "s0", FieldsIds, Rec);
                 Tap(d, platform, "fx_flip"); Thread.Sleep(1200);
-                Snapshot(d, platform, dir, "s1", FieldsIds, Rec);
+                Snapshot(d, platform, minimal, dir, "s1", FieldsIds, Rec);
                 Tap(d, platform, "fx_flip"); Thread.Sleep(1200);
-                Snapshot(d, platform, dir, "s2", FieldsIds, Rec);
+                Snapshot(d, platform, minimal, dir, "s2", FieldsIds, Rec);
                 Tap(d, platform, "fx_flip_tab"); Thread.Sleep(1500);
-                Snapshot(d, platform, dir, "tab1", ["fx_page_list", "fx_back_tab", "fx_list"], Rec);
+                Snapshot(d, platform, minimal, dir, "tab1", ["fx_page_list", "fx_back_tab", "fx_list"], Rec);
                 ListRecycling(d, platform, dir, Rec);
                 Tap(d, platform, "fx_back_tab"); Thread.Sleep(1500);
                 Tap(d, platform, "fx_go_identity"); Thread.Sleep(1500);
-                Snapshot(d, platform, dir, "identity", IdentityIds, Rec);
+                Snapshot(d, platform, minimal, dir, "identity", IdentityIds, Rec);
                 IdentityRoutes(d, platform, dir, Rec);
             }
             catch (Exception ex) { Rec("error", new { what = ex.GetType().Name, message = ex.Message.Split('\n')[0] }); failures++; }
@@ -79,14 +80,15 @@ public static class Premises
 
     /// <summary>One page source, then the candidate per-element reads for every id, each timed (V-1's raw data), then a
     /// screenshot.</summary>
-    static void Snapshot(AppiumDriver d, PlatformKind p, string dir, string name, string[] ids, Action<string, object> rec)
+    static void Snapshot(AppiumDriver d, PlatformKind p, bool minimal, string dir, string name, string[] ids, Action<string, object> rec)
     {
+        var (attributes, w3c) = minimal ? Sessions.MinimalReads(p) : (Sessions.CandidateAttributes(p), true);
         var sw = Stopwatch.StartNew();
         File.WriteAllText(Path.Combine(dir, $"{name}.xml"), d.PageSource);
         var sourceMs = sw.ElapsedMilliseconds;
         var reads = new Dictionary<string, Dictionary<string, string?>>();
         var readMs = Stopwatch.StartNew();
-        foreach (var id in ids)
+        foreach (var id in attributes.Length == 0 && !w3c ? [] : ids)
         {
             var r = new Dictionary<string, string?>();
             IWebElement? e = null;
@@ -94,14 +96,20 @@ public static class Premises
             catch (Exception ex) { r["@count"] = "!" + ex.GetType().Name; }
             if (e is not null)
             {
-                foreach (var attr in Sessions.CandidateAttributes(p))
+                foreach (var attr in attributes)
                 {
                     try { r[attr] = e.GetAttribute(attr); } catch (Exception ex) { r[attr] = "!" + ex.GetType().Name; }
                 }
-                try { r["@text"] = e.Text; } catch (Exception ex) { r["@text"] = "!" + ex.GetType().Name; }
-                try { r["@enabled"] = e.Enabled.ToString(); } catch (Exception ex) { r["@enabled"] = "!" + ex.GetType().Name; }
-                try { r["@selected"] = e.Selected.ToString(); } catch (Exception ex) { r["@selected"] = "!" + ex.GetType().Name; }
-                try { r["@displayed"] = e.Displayed.ToString(); } catch (Exception ex) { r["@displayed"] = "!" + ex.GetType().Name; }
+                if (w3c)
+                {
+                    try { r["@selected"] = e.Selected.ToString(); } catch (Exception ex) { r["@selected"] = "!" + ex.GetType().Name; }
+                }
+                if (!minimal)
+                {
+                    try { r["@text"] = e.Text; } catch (Exception ex) { r["@text"] = "!" + ex.GetType().Name; }
+                    try { r["@enabled"] = e.Enabled.ToString(); } catch (Exception ex) { r["@enabled"] = "!" + ex.GetType().Name; }
+                    try { r["@displayed"] = e.Displayed.ToString(); } catch (Exception ex) { r["@displayed"] = "!" + ex.GetType().Name; }
+                }
             }
             reads[id] = r;
         }
