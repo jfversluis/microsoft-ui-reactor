@@ -29,6 +29,8 @@ env:
   THEME: ${{ contains(github.event.head_commit.message, '[theme]') && '1' || '0' }}
   # [caret] adds V-7/V-8's probe (a focused entry captured ten times; Windows also with the blink stopped).
   CARET: ${{ contains(github.event.head_commit.message, '[caret]') && '1' || '0' }}
+  # [foreign] adds V-5's probe (a foreground change and a system alert injected, each detected; clean runs clean).
+  FOREIGN: ${{ contains(github.event.head_commit.message, '[foreign]') && '1' || '0' }}
 
 jobs:
   build-apple:
@@ -111,6 +113,7 @@ jobs:
           echo "ios premises $(( $(date +%s)-s ))s"
           if [ "$THEME" = 1 ]; then dotnet tools/Reactor.Parity/bin/Release/net11.0/Reactor.Parity.dll premises --platform ios --theme --repeat $REPEAT --server http://127.0.0.1:4723 --app "$(ls -d $PWD/fixture/*.app | head -1)" --udid $udid --wdaport 8120 --out out/premises/ios || true; fi
           if [ "$CARET" = 1 ]; then dotnet tools/Reactor.Parity/bin/Release/net11.0/Reactor.Parity.dll premises --platform ios --caret --repeat $REPEAT --server http://127.0.0.1:4723 --app "$(ls -d $PWD/fixture/*.app | head -1)" --udid $udid --wdaport 8120 --out out/premises/ios || true; fi
+          if [ "$FOREIGN" = 1 ]; then dotnet tools/Reactor.Parity/bin/Release/net11.0/Reactor.Parity.dll premises --platform ios --foreign --repeat $REPEAT --server http://127.0.0.1:4723 --app "$(ls -d $PWD/fixture/*.app | head -1)" --udid $udid --wdaport 8120 --out out/premises/ios || true; fi
           dotnet tools/Reactor.Parity/bin/Release/net11.0/Reactor.Parity.dll premises-analyze --platform ios --in out/premises/ios || true
       - name: Stop the watcher
         if: always()
@@ -159,6 +162,7 @@ jobs:
           echo "mac premises $(( $(date +%s)-s ))s"
           if [ "$THEME" = 1 ]; then dotnet tools/Reactor.Parity/bin/Release/net11.0/Reactor.Parity.dll premises --platform mac --theme --repeat $REPEAT --server http://127.0.0.1:4724 --app "$(ls -d $PWD/fixture/*.app | head -1)" --systemport 10120 --out out/premises/mac || true; fi
           if [ "$CARET" = 1 ]; then dotnet tools/Reactor.Parity/bin/Release/net11.0/Reactor.Parity.dll premises --platform mac --caret --repeat $REPEAT --server http://127.0.0.1:4724 --app "$(ls -d $PWD/fixture/*.app | head -1)" --systemport 10120 --out out/premises/mac || true; fi
+          if [ "$FOREIGN" = 1 ]; then dotnet tools/Reactor.Parity/bin/Release/net11.0/Reactor.Parity.dll premises --platform mac --foreign --repeat $REPEAT --server http://127.0.0.1:4724 --app "$(ls -d $PWD/fixture/*.app | head -1)" --systemport 10120 --out out/premises/mac || true; fi
           dotnet tools/Reactor.Parity/bin/Release/net11.0/Reactor.Parity.dll premises-analyze --platform mac --in out/premises/mac || true
       - name: Stop the watcher
         if: always()
@@ -311,6 +315,7 @@ jobs:
             dotnet tools/Reactor.Parity/bin/Release/net11.0/Reactor.Parity.dll premises --platform android --server http://127.0.0.1:4723 --app "$PWD/$(ls apk/*-Signed.apk | head -1)" --udid emulator-5554 --repeat $REPEAT --reads $READS --out out/premises/android || true
             if [ "$THEME" = 1 ]; then dotnet tools/Reactor.Parity/bin/Release/net11.0/Reactor.Parity.dll premises --platform android --theme --repeat $REPEAT --server http://127.0.0.1:4723 --app "$PWD/$(ls apk/*-Signed.apk | head -1)" --udid emulator-5554 --out out/premises/android || true; fi
             if [ "$CARET" = 1 ]; then dotnet tools/Reactor.Parity/bin/Release/net11.0/Reactor.Parity.dll premises --platform android --caret --repeat $REPEAT --server http://127.0.0.1:4723 --app "$PWD/$(ls apk/*-Signed.apk | head -1)" --udid emulator-5554 --out out/premises/android || true; fi
+            if [ "$FOREIGN" = 1 ]; then dotnet tools/Reactor.Parity/bin/Release/net11.0/Reactor.Parity.dll premises --platform android --foreign --repeat $REPEAT --server http://127.0.0.1:4723 --app "$PWD/$(ls apk/*-Signed.apk | head -1)" --udid emulator-5554 --out out/premises/android || true; fi
             dotnet tools/Reactor.Parity/bin/Release/net11.0/Reactor.Parity.dll premises-analyze --platform android --in out/premises/android || true
             adb emu kill || true; sleep 5; pkill -9 -f qemu-system || true
       - uses: actions/upload-artifact@v4
@@ -356,6 +361,7 @@ jobs:
           dotnet tools/Reactor.Parity/bin/Release/net11.0/Reactor.Parity.dll premises --platform windows --server http://127.0.0.1:4723 --app $exe --repeat $env:REPEAT --reads $env:READS --out out/premises/windows
           if ($env:THEME -eq '1') { dotnet tools/Reactor.Parity/bin/Release/net11.0/Reactor.Parity.dll premises --platform windows --theme --repeat $env:REPEAT --server http://127.0.0.1:4723 --app $exe --out out/premises/windows }
           if ($env:CARET -eq '1') { dotnet tools/Reactor.Parity/bin/Release/net11.0/Reactor.Parity.dll premises --platform windows --caret --repeat $env:REPEAT --server http://127.0.0.1:4723 --app $exe --out out/premises/windows }
+          if ($env:FOREIGN -eq '1') { dotnet tools/Reactor.Parity/bin/Release/net11.0/Reactor.Parity.dll premises --platform windows --foreign --repeat $env:REPEAT --server http://127.0.0.1:4723 --app $exe --out out/premises/windows }
           dotnet tools/Reactor.Parity/bin/Release/net11.0/Reactor.Parity.dll premises-analyze --platform windows --in out/premises/windows
       - uses: actions/upload-artifact@v4
         if: always()

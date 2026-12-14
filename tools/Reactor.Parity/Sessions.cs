@@ -28,6 +28,8 @@ public static class Sessions
 
     static readonly System.Runtime.CompilerServices.ConditionalWeakTable<AppiumDriver, System.Diagnostics.Process> Launched = new();
 
+    public static int? LaunchedPid(AppiumDriver d) => Launched.TryGetValue(d, out var proc) ? proc.Id : null;
+
     /// <summary>Ends a session and, for a harness-launched Windows app, the app with it.</summary>
     public static void Close(AppiumDriver? d)
     {

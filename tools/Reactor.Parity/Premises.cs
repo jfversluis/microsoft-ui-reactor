@@ -27,6 +27,7 @@ public static class Premises
             a.Get("bundle", "com.microsoft.reactor.parityfixture"), a.Optional("udid"), a.Optional("wdaurl"),
             a.Optional("wdaport") is { } p ? int.Parse(p) : null, int.Parse(a.Get("systemport", "8221")));
         if (a.Optional("d8") is not null) return D8(platform, target, outRoot, int.Parse(a.Get("repeat", "1")));
+        if (a.Optional("foreign") is not null) return ForeignProbe(platform, target, outRoot, int.Parse(a.Get("repeat", "1")));
         if (a.Optional("caret") is not null) return CaretProbe(platform, target, outRoot, int.Parse(a.Get("repeat", "1")), a.Get("variants", "xaml,direct").Split(','));
         if (a.Optional("theme") is not null) return Theme(platform, target, outRoot, int.Parse(a.Get("repeat", "1")), a.Get("variants", "xaml,direct").Split(','));
         var variants = a.Get("variants", "xaml,direct,controls").Split(',');
@@ -62,7 +63,7 @@ public static class Premises
                 IdentityRoutes(d, platform, dir, Rec);
             }
             catch (Exception ex) { Rec("error", new { what = ex.GetType().Name, message = ex.Message.Split('\n')[0] }); failures++; }
-            finally { try { d?.Quit(); } catch { } Rec("done", new { ms = sw.ElapsedMilliseconds }); }
+            finally { Sessions.Close(d); Rec("done", new { ms = sw.ElapsedMilliseconds }); }
         }
         return failures == 0 ? 0 : 1;
     }
@@ -167,6 +168,38 @@ public static class Premises
                 catch (Exception ex) { Rec("error", new { what = ex.GetType().Name, message = ex.Message.Split('\n')[0] }); failures++; }
                 finally { try { d?.Quit(); } catch { } }
             }
+        return failures == 0 ? 0 : 1;
+    }
+
+    /// <summary>V-5's raw data: per launch and injection kind (a foreground change, a system alert from another process), the
+    /// detector on the clean app (must report nothing) and after the injection (must report it).</summary>
+    static int ForeignProbe(PlatformKind platform, Sessions.Target target, string outRoot, int repeat)
+    {
+        Sessions.HarnessLaunch = platform == PlatformKind.Windows; // the app's pid is the Windows detector's reference
+        var dir = Directory.CreateDirectory(Path.Combine(outRoot, "foreign")).FullName;
+        using var log = new StreamWriter(Path.Combine(dir, "foreign.jsonl")) { AutoFlush = true };
+        void Rec(string kind, object data) => log.WriteLine(JsonSerializer.Serialize(new { t = DateTime.UtcNow.ToString("O"), kind, data }));
+        var failures = 0;
+        foreach (var (rep, injection) in Enumerable.Range(1, repeat).SelectMany(r => new[] { "foreground", "alert" }.Select(k => (r, k))))
+        {
+            AppiumDriver? d = null;
+            try
+            {
+                d = Sessions.Create(platform, target, new Dictionary<string, string> { ["PARITY_VARIANT"] = "xaml" }, maximize: true);
+                d.Manage().Timeouts().ImplicitWait = TimeSpan.Zero;
+                if (WaitFor(d, platform, "fx_flip", 90) is null) { Rec("error", new { rep, what = "fx_flip never appeared" }); failures++; continue; }
+                Thread.Sleep(1500);
+                var pid = Sessions.LaunchedPid(d);
+                var clean = Foreign.Detect(d, platform, target.BundleId, target.Udid, pid);
+                var injected = Foreign.Inject(platform, injection, target.Udid);
+                Thread.Sleep(4000);
+                var detected = Foreign.Detect(d, platform, target.BundleId, target.Udid, pid);
+                try { d.GetScreenshot().SaveAsFile(Path.Combine(dir, $"r{rep:00}-{injection}.png")); } catch { }
+                Rec("probe", new { rep, injection, clean, detected, injectedOutput = injected.Length > 200 ? injected[..200] : injected });
+            }
+            catch (Exception ex) { Rec("error", new { rep, injection, what = ex.GetType().Name, message = ex.Message.Split('\n')[0] }); failures++; }
+            finally { Foreign.Clear(platform, target.Udid); Sessions.Close(d); }
+        }
         return failures == 0 ? 0 : 1;
     }
 

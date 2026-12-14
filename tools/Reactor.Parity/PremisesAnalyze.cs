@@ -223,6 +223,23 @@ public static partial class PremisesAnalyze
             md.AppendLine();
         }
 
+        // V-5: foreign windows — clean observations report nothing, injections are detected.
+        var foreign = Path.Combine(root, "foreign", "foreign.jsonl");
+        if (File.Exists(foreign))
+        {
+            var probes = File.ReadLines(foreign).Select(l => JsonDocument.Parse(l).RootElement).Where(e => e.GetProperty("kind").GetString() == "probe").Select(e => e.GetProperty("data")).ToList();
+            md.AppendLine("## V-5 foreign windows").AppendLine();
+            foreach (var kind in new[] { "foreground", "alert" })
+            {
+                var k = probes.Where(p => p.GetProperty("injection").GetString() == kind).ToList();
+                var cleanOk = k.Count(p => p.GetProperty("clean").ValueKind == JsonValueKind.Null);
+                var caught = k.Count(p => p.GetProperty("detected").ValueKind != JsonValueKind.Null);
+                md.AppendLine($"- {kind}: clean observations with nothing reported {cleanOk}/{k.Count}; injection detected {caught}/{k.Count}");
+                foreach (var p in k.Take(2)) md.AppendLine($"  - e.g. clean `{p.GetProperty("clean")}`, after injection `{p.GetProperty("detected")}`");
+            }
+            md.AppendLine();
+        }
+
         // V-15: theme switching per platform — dark must differ from light; light twice must match (tol 0, unmasked).
         var theme = Path.Combine(root, "theme");
         if (Directory.Exists(theme))
