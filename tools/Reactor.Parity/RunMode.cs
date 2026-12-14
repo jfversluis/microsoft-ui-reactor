@@ -50,7 +50,9 @@ public static class RunMode
             FlowRunner.Result Side(string side, string app, IReadOnlyDictionary<string, string> env)
             {
                 var dir = Path.Combine(outRoot, name, side);
-                var d = Sessions.Create(platform, T(app), env, maximize: true);
+                OpenQA.Selenium.Appium.AppiumDriver d;
+                try { d = Sessions.Create(platform, T(app), env, maximize: true); }
+                catch (Exception ex) { return new(name, [], [], [], $"session: {ex.GetType().Name}: {ex.Message.Split('\n')[0]}"); }
                 try
                 {
                     d.Manage().Timeouts().ImplicitWait = TimeSpan.Zero;

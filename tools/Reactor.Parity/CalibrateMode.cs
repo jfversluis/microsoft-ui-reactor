@@ -29,7 +29,9 @@ public static class CalibrateMode
             for (int i = 1; i <= n; i++)
                 foreach (var (name, build) in flows)
                 {
-                    var d = Sessions.Create(platform, target, env, maximize: true);
+                    OpenQA.Selenium.Appium.AppiumDriver d;
+                    try { d = Sessions.Create(platform, target, env, maximize: true); }
+                    catch (Exception ex) { Console.Error.WriteLine($"{name} #{i}: session: {ex.Message.Split('\n')[0]}"); continue; }
                     try
                     {
                         d.Manage().Timeouts().ImplicitWait = TimeSpan.Zero;

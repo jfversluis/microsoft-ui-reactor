@@ -88,7 +88,7 @@ public static class Sessions
                     }
                     if (hwnd == IntPtr.Zero) { try { proc.Kill(entireProcessTree: true); } catch { } throw new InvalidOperationException($"{t.App}: no top-level window within 60 s"); }
                     Thread.Sleep(1500);
-                    o.AddAdditionalAppiumOption("appTopLevelWindow", hwnd.ToString("x"));
+                    o.AddAdditionalAppiumOption("appTopLevelWindow", hwnd.ToInt64().ToString(System.Globalization.CultureInfo.InvariantCulture)); // the driver parses it with JS Number(): decimal, never bare hex
                     var attached = new WincoreDriver(t.Server, o, TimeSpan.FromMinutes(4));
                     Launched.AddOrUpdate(attached, proc);
                     if (maximize) { try { attached.Manage().Window.Maximize(); } catch (WebDriverException) { } }

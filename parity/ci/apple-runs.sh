@@ -19,7 +19,7 @@ fxapp=$(ls -d $FX/net11.0-ios/iossimulator-arm64/*.app | head -1)
 calcapp=$(ls -d $CALC/net11.0-ios/iossimulator-arm64/*.app | head -1)
 for port in xaml direct controls; do
   s=$(date +%s)
-  dotnet "$H" run $ios --original "$fxapp" --original-variant xaml --port-variant $port --flows "$fxflows" --manifest parity/fixture/manifest.json --observability parity/observability.json --known-missing parity/fixture/known-missing.json --pixels measure --out out/ios/fixture-xaml-vs-$port
+  dotnet "$H" run $ios --original "$fxapp" --original-variant xaml --port-variant $port --flows "$fxflows" --manifest parity/fixture/manifest.json --observability parity/observability.json $([ $port = xaml ] || echo --known-missing parity/fixture/known-missing.json) --pixels measure --out out/ios/fixture-xaml-vs-$port
   echo "ios fixture xaml vs $port: exit $? ($(( $(date +%s)-s ))s)" | tee -a out/summary.txt
 done
 s=$(date +%s)
@@ -31,7 +31,7 @@ fxmac=$(ls -d $FX/net11.0-maccatalyst/maccatalyst-arm64/*.app | head -1)
 calcmac=$(ls -d $CALC/net11.0-maccatalyst/maccatalyst-arm64/*.app | head -1)
 for port in xaml direct controls; do
   s=$(date +%s)
-  dotnet "$H" run $mac --original "$fxmac" --original-variant xaml --port-variant $port --flows "$fxflows" --manifest parity/fixture/manifest.json --observability parity/observability.json --known-missing parity/fixture/known-missing.json --pixels measure --out out/mac/fixture-xaml-vs-$port
+  dotnet "$H" run $mac --original "$fxmac" --original-variant xaml --port-variant $port --flows "$fxflows" --manifest parity/fixture/manifest.json --observability parity/observability.json $([ $port = xaml ] || echo --known-missing parity/fixture/known-missing.json) --pixels measure --out out/mac/fixture-xaml-vs-$port
   echo "mac fixture xaml vs $port: exit $? ($(( $(date +%s)-s ))s)" | tee -a out/summary.txt
 done
 s=$(date +%s)
