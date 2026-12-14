@@ -45,3 +45,16 @@ finger. Evidence (the `CarouselView_` filter on Windows): the port 50 of 50 twic
 gap in the injector, 14 red as the driver's premise; the UI thread blocked 600 ms during the move, 50 of 50. A 600 ms
 UI-thread stall mid-move didn't fail the carousel fixtures with the old driver either (50 of 50), so
 `CarouselView_Fling [direct]`'s "the resting item, once: got 0" stays open (the ledger, integration-2).
+
+## The verification round (PR #38)
+
+- W54.12 and W60.22 read or write first and check the held contacts after it, the final reads included. A late stall
+  until the release marks all three rows `PREMISE UNMET`.
+- `CarouselView_MauiQuiet_Windows` bounds each frame's content step by the finger's own movement (the injected frames'
+  timestamps), since the moves go on through a UI-thread stall: a 500 ms block mid-drag passes (8 of 8 drags; the old
+  fixed 60-DIP bound saw 54.9–73.5), and a 200-DIP jump of the item still fails.
+- `CarouselPlatform.Drag` releases a drag without a hold from the injector, inside its gap check, and fails as the
+  driver's premise when the first frame after the move comes 300 ms or more after it. The suspected `CarouselView_Fling`
+  mechanism (a stall between the move and the release) didn't reproduce with either driver; that failure stays open.
+
+The ledger's integration-2 section has the runs.

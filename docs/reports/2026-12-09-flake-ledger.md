@@ -569,6 +569,18 @@ Full suites at `6f0b537d0`:
 
   The last row matters: a 600 ms UI-thread stall in the middle of the move did **not** fail any carousel fixture with the old driver either (once the direct manipulation has the contact, the pause doesn't lift it). So `CarouselView_Fling [direct]`'s "one page: the resting item, once: expected 1, got 0" isn't explained by a stalled move. The port removes that variable and makes an injector gap a driver failure; the Fling failure stays open, with the hold phase (still UI-paced: its work must run under the finger) and the release as the next suspects.
 
+**#38's verification round** (`a16035949`):
+- **The held rows read first and check after.** The contacts only go from down to up, so "down after the read" proves the read was during the hold. The final reads are checked too. Late-stall positive control (the UI thread held after the last write until the release): all 3 rows `PREMISE UNMET` at their final read (run 49184896094).
+- **`CarouselView_MauiQuiet_Windows`: the step bounded by the finger.** With #38's port the moves go on through a UI-thread stall, and the direct manipulation follows on the compositor. So the frames after a stall show the stall's movement, in a burst (several frames within 6 ms, the first one still stale). With a 500 ms block mid-drag, the largest per-frame step was 54.9–73.5 DIPs, over the old limit of 60 in 5 of 8 drags (runs 49194056554, 49194064808, 49194073170, 49194081282): the regression was real.
+  - The oracle now bounds each step by the finger's own movement, using the injected frames' timestamps, from a frame at least 3 frames and 50 ms back (from the press when the recording opens with the post-stall burst), plus 60. Frames after the lift, as the injecting thread wrote it, aren't counted.
+  - A real jump, the item's container translated 200 DIPs mid-drag, stays red in both registries: "a step of 200 while the finger moved 9.7" (runs 49184920958, 49187890418, 49191049609, 49194089663).
+  - The 500 ms block passes: 8 of 8 drags, with no step beyond the finger's movement.
+- **The injector's release.** A drag without a hold or hold work is released by the injector, one step after its last move and inside its gap check. Otherwise, a first frame after the move 300 ms or more after it fails as the driver's premise, and the hold's largest gap is recorded.
+  - The suspected `CarouselView_Fling` mechanism wasn't reproduced. The old driver with a 500 ms UI-thread block between its last move and its UI-thread release passed `CarouselView_Fling` 2 of 2 (run 49181665523), as did the new one (49184929554).
+  - "One page" is a 160-DIP drag on a 300-DIP page, past the half, so it snaps to the next item without velocity. **`CarouselView_Fling [direct]`'s "got 0" stays open.** Its reports, not its motion, are the next thing to trace.
+- **`CarouselView_` and W54/W60 on Windows with all of it:** 52 of 52 (run 49194048348), plus earlier 52 of 52 three times and 51 of 52 once.
+  - The one failure was `CarouselView_ShrinkBelow_Stress_Windows [direct]`, "every run shows the declared item on every visible frame", an on-demand stress fixture with no drag. It failed in 2 of 11 such runs here (also 49174743052): **queued.**
+
 ### The four Windows timings
 
 - **`Entry_InputBeforeRender`** (5 of about 770): "each real keystroke reported once and answered: [laterab]". The text box raises one asynchronous `TextChanged` for every edit made before it runs, so two keys taken in one go are one change. Positive control: both keys in one `SendInput`, 20 of 20 with exactly that report. Fix: the second key is sent once the first key's report and answer arrived. Focused: 40 of 40.
