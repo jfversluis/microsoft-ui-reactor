@@ -167,7 +167,7 @@ jobs:
         run: |
           set -e
           s=$(date +%s)
-          dotnet build parity/originals/maui-samples/11.0/Apps/Calculator/src/Calculator/Calculator.csproj -f net11.0-android -c Release -p:MauiVersion=11.0.0 -p:EmbedAssembliesIntoApk=true -nologo -v:q
+          dotnet build parity/originals/maui-samples/11.0/Apps/Calculator/src/Calculator/Calculator.csproj -f net11.0-android -c Release -p:TargetFrameworks=net11.0-android -p:MauiVersion=11.0.0 -p:EmbedAssembliesIntoApk=true -nologo -v:q
           echo "calculator android Release $(( $(date +%s)-s ))s"
           dotnet build parity/apps/calculator/flows/Flows.csproj -c Release -nologo -v:q
           dotnet build tools/Reactor.Parity/Reactor.Parity.csproj -c Release -nologo -v:q
@@ -269,7 +269,7 @@ jobs:
       - name: Build the original (Release, the fork's MAUI, unpackaged and self-contained, PA5), the flows and the harness
         run: |
           $ErrorActionPreference = 'Stop'; $PSNativeCommandUseErrorActionPreference = $true
-          dotnet build parity/originals/maui-samples/11.0/Apps/Calculator/src/Calculator/Calculator.csproj -f net11.0-windows10.0.19041.0 -c Release -p:MauiVersion=11.0.0 -p:WindowsAppSDKSelfContained=true -nologo -v:q
+          dotnet build parity/originals/maui-samples/11.0/Apps/Calculator/src/Calculator/Calculator.csproj -f net11.0-windows10.0.19041.0 -c Release -p:TargetFrameworks=net11.0-windows10.0.19041.0 -p:MauiVersion=11.0.0 -p:WindowsAppSDKSelfContained=true -nologo -v:q
           dotnet build parity/apps/calculator/flows/Flows.csproj -c Release -nologo -v:q
           dotnet build tools/Reactor.Parity/Reactor.Parity.csproj -c Release -nologo -v:q
       - name: Appium and WinCore
