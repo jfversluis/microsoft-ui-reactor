@@ -274,6 +274,11 @@ jobs:
           dotnet build $env:RUNNER_TEMP/orig/maui-samples/11.0/Apps/Calculator/src/Calculator/Calculator.csproj -f net11.0-windows10.0.19041.0 -c Release -p:TargetFrameworks=net11.0-windows10.0.19041.0 -p:MauiVersion=11.0.0 -p:WindowsAppSDKSelfContained=true -nologo -v:q
           dotnet build parity/apps/calculator/flows/Flows.csproj -c Release -nologo -v:q
           dotnet build tools/Reactor.Parity/Reactor.Parity.csproj -c Release -nologo -v:q
+      - name: Mutants (§5.3), built as the port
+        shell: bash
+        env:
+          EXTRA_PROPS: -p:WindowsAppSDKSelfContained=true
+        run: parity/ci/build-mutants.sh parity/apps/calculator "$(cygpath -u "$RUNNER_TEMP")/orig/maui-samples" 11.0/Apps/Calculator/src/Calculator net11.0-windows10.0.19041.0 "$(cygpath -u "$RUNNER_TEMP")/mutants"
       - name: Appium and WinCore
         run: |
           New-Item -ItemType Directory -Force $env:RUNNER_TEMP\appium | Out-Null; cd $env:RUNNER_TEMP\appium
@@ -294,6 +299,12 @@ jobs:
           "PC1: exit $LASTEXITCODE" | Tee-Object -Append out/summary.txt
           dotnet tools/Reactor.Parity/bin/Release/net11.0/Reactor.Parity.dll calibrate @common --original $exe --n 10 --out out/calibrate
           "calibrate: exit $LASTEXITCODE" | Tee-Object -Append out/summary.txt
+          foreach ($m in (Get-Content parity/apps/calculator/mutants/mutants.json | ConvertFrom-Json)) {
+            $mexe = (Get-ChildItem "$env:RUNNER_TEMP/mutants/$($m.name)/src" -Recurse -Filter Calculator.exe | Where-Object FullName -like '*bin*Release*' | Select-Object -First 1).FullName
+            dotnet tools/Reactor.Parity/bin/Release/net11.0/Reactor.Parity.dll run @common --original $exe --port $mexe --app-name calculator --oracles $m.oracle --out "out/controls/$($m.name)"
+            $verdict = if ($LASTEXITCODE -ne 0) { 'caught' } else { 'SURVIVED' }
+            "$($m.name) ($($m.oracle)): exit $LASTEXITCODE -> $verdict" | Tee-Object -Append out/summary.txt
+          }
       - uses: actions/upload-artifact@v4
         if: always()
         with:

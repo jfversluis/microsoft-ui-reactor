@@ -9,6 +9,7 @@ while read -r name patch; do
   dir="$out/$name"; rm -rf "$dir"; mkdir -p "$dir"; cp -R "$sub" "$dir/src"
   git -C "$dir/src" apply --directory="$proj" "$(pwd)/$app/mutants/$patch"
   s=$(date +%s)
-  dotnet build "$dir/src/$proj/$(basename "$proj").csproj" -f "$tfm" -c Release -p:TargetFrameworks="$tfm" -p:MauiVersion=11.0.0 -p:EmbedAssembliesIntoApk=true -nologo -v:q
+  # shellcheck disable=SC2086
+  dotnet build "$dir/src/$proj/$(basename "$proj").csproj" -f "$tfm" -c Release -p:TargetFrameworks="$tfm" -p:MauiVersion=11.0.0 -p:EmbedAssembliesIntoApk=true ${EXTRA_PROPS:-} -nologo -v:q
   echo "mutant $name built in $(( $(date +%s)-s ))s"
 done
