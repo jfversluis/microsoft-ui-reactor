@@ -515,7 +515,7 @@ public sealed class App : Component
   it was created before; Reactor evens these out.)
 - **Page properties in a Shell.** `.NavBarIsVisible(…)`, `.TabBarIsVisible(…)`, `.TitleView(element)`,
   and `with { SearchHandler = …, PresentationMode = …, BackButtonBehavior = new ShellBackButton(…) }`.
-- **A page's or view's `AutomationId`** (`with { AutomationId = … }` on a page, `.AutomationId(…)` on
+- **A page's or view's `AutomationId`** (`with { AutomationId = … }` on a page or `Tabs`, `.AutomationId(…)` on
   a view) is set once, when it mounts: MAUI doesn't allow changing it. A later change is ignored and
   logged once per page or view as a Reactor warning; to use a new id, give it a new key so it mounts
   again.
