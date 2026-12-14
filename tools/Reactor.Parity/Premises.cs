@@ -27,6 +27,7 @@ public static class Premises
             a.Get("bundle", "com.microsoft.reactor.parityfixture"), a.Optional("udid"), a.Optional("wdaurl"),
             a.Optional("wdaport") is { } p ? int.Parse(p) : null, int.Parse(a.Get("systemport", "8221")));
         if (a.Optional("d8") is not null) return D8(platform, target, outRoot, int.Parse(a.Get("repeat", "1")));
+        if (a.Optional("theme") is not null) return Theme(platform, target, outRoot, int.Parse(a.Get("repeat", "1")), a.Get("variants", "xaml,direct").Split(','));
         var variants = a.Get("variants", "xaml,direct,controls").Split(',');
         var repeat = int.Parse(a.Get("repeat", "1"));
         var minimal = a.Get("reads", "all") == "minimal";
@@ -165,6 +166,39 @@ public static class Premises
                 catch (Exception ex) { Rec("error", new { what = ex.GetType().Name, message = ex.Message.Split('\n')[0] }); failures++; }
                 finally { try { d?.Quit(); } catch { } }
             }
+        return failures == 0 ? 0 : 1;
+    }
+
+    /// <summary>V-15's raw data: per launch and variant, the Fields page in light, after switching the host to dark, and
+    /// after switching back; premises-analyze diffs them (dark must differ, light twice must not). The host is left
+    /// light.</summary>
+    static int Theme(PlatformKind platform, Sessions.Target target, string outRoot, int repeat, string[] variants)
+    {
+        var failures = 0;
+        foreach (var (rep, variant) in Enumerable.Range(1, repeat).SelectMany(r => variants.Select(v => (r, v))))
+        {
+            var dir = Directory.CreateDirectory(Path.Combine(outRoot, "theme", $"r{rep:00}", variant)).FullName;
+            using var log = new StreamWriter(Path.Combine(dir, "theme.jsonl")) { AutoFlush = true };
+            void Rec(string kind, object data) => log.WriteLine(JsonSerializer.Serialize(new { t = DateTime.UtcNow.ToString("O"), kind, data }));
+            AppiumDriver? d = null;
+            try
+            {
+                Rec("set", new { theme = "light", result = Themes.Set(platform, Parity.Theme.Light, target.Udid).ToString() });
+                d = Sessions.Create(platform, target, new Dictionary<string, string> { ["PARITY_VARIANT"] = variant }, maximize: true);
+                d.Manage().Timeouts().ImplicitWait = TimeSpan.Zero;
+                if (WaitFor(d, platform, "fx_flip", 90) is null) { Rec("error", new { what = "fx_flip never appeared" }); failures++; continue; }
+                Thread.Sleep(2000);
+                d.GetScreenshot().SaveAsFile(Path.Combine(dir, "light.png"));
+                foreach (var (name, theme) in new[] { ("dark", Parity.Theme.Dark), ("light2", Parity.Theme.Light) })
+                {
+                    Rec("set", new { theme = name, result = Themes.Set(platform, theme, target.Udid).ToString() });
+                    Thread.Sleep(3000);
+                    d.GetScreenshot().SaveAsFile(Path.Combine(dir, $"{name}.png"));
+                }
+            }
+            catch (Exception ex) { Rec("error", new { what = ex.GetType().Name, message = ex.Message.Split('\n')[0] }); failures++; }
+            finally { try { d?.Quit(); } catch { } Themes.Set(platform, Parity.Theme.Light, target.Udid); }
+        }
         return failures == 0 ? 0 : 1;
     }
 

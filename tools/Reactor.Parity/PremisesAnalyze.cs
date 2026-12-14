@@ -186,6 +186,26 @@ public static partial class PremisesAnalyze
             md.AppendLine();
         }
 
+        // V-15: theme switching per platform — dark must differ from light; light twice must match (tol 0, unmasked).
+        var theme = Path.Combine(root, "theme");
+        if (Directory.Exists(theme))
+        {
+            md.AppendLine("## V-15 theme switching (light → dark → light)").AppendLine();
+            md.AppendLine("| run | variant | light vs dark | light vs light2 |").AppendLine("|---|---|---|---|");
+            foreach (var v in Directory.EnumerateDirectories(theme, "*", SearchOption.AllDirectories).Where(d => File.Exists(Path.Combine(d, "light.png"))).Order(StringComparer.Ordinal))
+            {
+                string D(string a, string b)
+                {
+                    var pa = Path.Combine(v, a); var pb = Path.Combine(v, b);
+                    if (!File.Exists(pa) || !File.Exists(pb)) return "missing";
+                    var r = PixelDiff.Diff(RgbaImage.Load(pa), RgbaImage.Load(pb), 0);
+                    return r.SizeMismatch ? "size mismatch" : $"{r.Pct:0.###} % (mean {r.MeanDelta:0.##})";
+                }
+                md.AppendLine($"| {Path.GetFileName(Path.GetDirectoryName(v))} | {Path.GetFileName(v)} | {D("light.png", "dark.png")} | {D("light.png", "light2.png")} |");
+            }
+            md.AppendLine();
+        }
+
         File.WriteAllText(outPath, md.ToString());
         Console.WriteLine(outPath);
         return incomplete.Count == 0 ? 0 : 1;
