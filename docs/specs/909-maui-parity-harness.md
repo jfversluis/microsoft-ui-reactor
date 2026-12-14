@@ -5,7 +5,7 @@ iOS, Android, Mac Catalyst and Windows. Phase 5 builds the machine that produces
 drives the original and the port with **one script**, compares what each shows (text, control states, navigation,
 semantics, pixels) and writes a report a reviewer can read. It stacks on 4g-3's head (`d00b3b5f5`).
 
-**Status: revision 2.4 (approved at 2.3; 2.4 is a docs update from PR #39's review, §0.6). 5-1 (the harness skeleton and the premises) is in progress.** Revision 0 (`407cbbeef`) was reviewed in
+**Status: revision 2.5 (approved at 2.3; 2.4 is a docs update from PR #39's review, §0.6; 2.5 records the orchestrator's decisions on 5-1's first premise results, §0.7). 5-1 (the harness skeleton and the premises) is in progress.** Revision 0 (`407cbbeef`) was reviewed in
 round 1 (R1–R18, m1–m11; §0.1); revision 1 (`fbb984aab`) in round 2, where both families confirmed R4–R7, R9, R10,
 R12, R13 and R18 resolved and asked for a small revision 2 (T1–T13 and minors; §0.2). §2 is the characterization
 (step 1 of the gate); §2.7 is the field × platform × role observability matrix, read from the probe's recorded page
@@ -148,6 +148,17 @@ minors; the orchestrator's decisions are applied as follows.
 | M2 | D9's `hint=""` is fixed | PR #39 (`90856f203`) gives the Reactor direct entry MAUI's `null` placeholder; covered by the headless `EntryPlaceholderParityTests` and the device fixture `Entry_NoPlaceholder_IsMauisPlatformPlaceholder`. D9 and Q-13 marked resolved; D5, F12 and Y1 now expect the three variants equal, and V-2 checks it | D5, D9, F12, Y1, Q-13 |
 | M1 | D8 isn't reproduced in process | The 2026-12-13 in-process characterization (Mac Catalyst and iPhone, fixtures `Characterize_Entry_Autocap*`, on demand) finds identical native traits on all three entries and no correction bubble from in-app key events; the correction-bubble hypothesis is recorded as unconfirmed; Q-12 moves to 5-1's CI Mac driver run (both typing orders, blur, read back) | D8, Q-12 |
 
+### 0.7 Revision 2.5 (the orchestrator's decisions on 5-1's first premise results)
+
+| # | Finding (5-1) | Decision | Where |
+|---|---|---|---|
+| 1 | V-8 fails on Windows: WinUI's caret ignores `SetCaretBlinkTime(INFINITE)`, set mid-session or before launch (run 49188653274, 10/10 blinking); V-7 measures the varying region as a fixed 1 × 19 px strip (run 49185120734) | V-8's fail branch: PX4.2 becomes a narrow, Windows-only measured caret-strip mask; NC-input-style must still fail with it active | PX4.2, V-8 |
+| 2 | Reactor's `Tabs` element has no `AutomationId`, so a TabbedPage id (`fx_tabs`) can't be declared by a port | A renderer change (impl-4g3, separate PR); until it lands, `fx_tabs` is a **known missing id** (reported, not a parity failure), pending that PR | PI1 |
+| 3 | A stepper's value is observed on no platform; on Windows MAUI's stepper is two buttons `<id>Minus` / `<id>Plus` with no `<id>` element | F9 on the stepper role is *not observed* everywhere; NC-range-stepper is covered by pixels; PI3a maps Windows' derived ids to the logical id, compared for presence and enabled state | §2.7 F9, PI3a, §5.3 |
+| 4 | V-1 on iOS: page source median 731 ms, max 2.4 s, plus the JSON source for PI2 → a checkpoint ≈ 1.5 s median, ~5 s worst (run 49174787835) | iOS bound raised to 6 s | V-1 |
+| 5 | Tapping a Button doesn't end editing on Mac Catalyst (the entry keeps focus) | Mac's `EndFocus` is a key press through Mac2 (Escape, else Tab); a V-7/V-8 sub-premise verifies the caret is gone in 10/10 captures | PX4.1, V-7 |
+| 6 | D8 on hosted Mac (4 sessions, both orders): all three entries read `xyz` right after typing and `Xyz` after the correction lands, with identical native editing sequences | D8 closed as a capture-timing artifact; PF5 must wait for autocorrection to land | D8, Q-12, PF5 |
+
 ## 1. The phase
 
 ### 1.1 Scope
@@ -223,7 +234,7 @@ XAML page has `AutomationId="x_page"`, and a button pushes a second page (`x_pag
 | D5 | Android (UiAutomator2) | **the AutomationId is the view's resource id**, `<package>:id/<AutomationId>`: `id` (~25 ms), UiSelector `resourceIdMatches` and `//*[ends-with(@resource-id,'…')]` find all 24; **`accessibility id` finds none** and `content-desc` is null (so MAUI doesn't hand the id to TalkBack); `name` is unsupported ⟨CI-5⟩ | `text`; switch and check box: `checked` `true`/`false`; `enabled`; **a slider's `text` is UiAutomator2's raw progress (`6.4424512E8` for 0.3), not a value**. XAML, direct and Controls identical **except one attribute** in the probe: the Reactor direct entry (`rd_entry`) carried `hint=""`, which the XAML and Controls entries don't (D9, **fixed by PR #39**, so the three are expected identical); the same behaviour as iOS; `x_page2` found after the push; the Back key works |
 | D6 | Mac Catalyst (Mac2) | `accessibility id`, `//*[@identifier='…']` and predicate `identifier == '…'` find all 24; **`id` and `name` are unsupported (an error)**; **every lookup takes 0.5–1.4 s** (the probe's 120 lookups made its run 16 min) ⟨CI-3⟩ | label: `label` = the text, `value` empty (elementType 48); button: `label` (9); entry: `value` (49); switch: `value` `1`/`0` (40); **check box: a button (9) with `value` `1`/`0`**; slider: `value` `0.3`; `enabled`. XAML, direct and Controls identical; the same behaviour as iOS; `x_page` found; **W3C *back* isn't implemented** ("Unhandled endpoint"), so *back* taps the navigation bar's button |
 | D7 | All | `Toggle.ToggleState` and `RangeValue.Value` aren't WinCore attribute names; a slider's value needs `LegacyValue` or `windows: getValue` *(to measure in 5-1)*. `hideKeyboard` fails on iOS ("Did not know how to dismiss the keyboard": the keyboard stays up after typing), isn't a Mac2 method, and isn't implemented on Windows; the harness dismisses the keyboard by the app's own means (a tap on a neutral element the flow names) or keeps it in the screenshot on both apps | — |
-| D8 | Mac Catalyst | **A candidate real difference (2 of 2 runs).** After *Clear* + *SendKeys* `xyz` in each column, left to right, the immediate reads were `xyz` in all three, but the later screenshot shows the XAML entry `xyz` and Reactor's direct and Controls entries **`Xyz`** ⟨CI-3, CI-5, `mac/nav-second*.png`⟩: an end-of-editing capitalization that Reactor's `Entry` gets and MAUI's doesn't, or an artifact of the typing order. **Not reproduced in process (rev 2.4):** on 2026-12-13, on Mac Catalyst and iPhone, the three entries have identical native traits (autocapitalization by sentence, autocorrection and spell checking on, the default keyboard; fixtures `Characterize_Entry_Autocap*`, run on demand), and in-app key events never raise the macOS autocorrection bubble. **Hypothesis, unconfirmed:** the probe's CI Mac screenshot (`mac/nav-second*.png` ⟨CI-5⟩) shows the Controls entry still focused with the correction bubble "Xyz ×" and the direct entry `Xyz`, i.e. a correction offered while Mac2 typed and accepted when focus left the entry. It needs the real Mac2 driver path: 5-1's CI Mac run types `xyz` through Mac2 into each column in both orders (XAML first and last), blurs, reads back and logs the native begin / change / end editing sequence (Q-12); the harness's text oracle would report it | — |
+| D8 | Mac Catalyst | **Closed (rev 2.5): a capture-timing artifact.** The probe saw the XAML entry `xyz` and Reactor's `Xyz` in a later screenshot ⟨CI-3, CI-5⟩. In process (2026-12-13, Mac Catalyst and iPhone, fixtures `Characterize_Entry_Autocap*`) the three entries' native traits are identical. On hosted Mac through Mac2 (5-1, run 49173843430, ParityFixture's `d8` variant, 2 runs × both typing orders), **all three entries, MAUI's included,** read `xyz` right after typing and `Xyz` a moment later, with identical native editing sequences (begin → changes → `Xyz` while still first responder → end); the probe's screenshot raced the correction. PF5 waits for it to land | — |
 | D9 | Android | **A second candidate renderer difference (rev 2.2, Y1).** A full attribute-by-attribute diff of the three variants' recorded page sources (geometry and ids excluded) finds them identical on iOS and Mac Catalyst; on Windows and Android the only differences are the initial keyboard focus (on the first focusable control, which is the XAML column's button by position: expected) and, on Android, **`hint=""` on the Reactor direct entry only**, absent from the XAML and Controls entries, on API 35 in CI and API 37 locally ⟨CI-5, L-1⟩. A present-but-empty hint versus an absent one is a value difference for the accessibility-hint field (PO9, Y6). **Resolved (rev 2.4)** by PR #39 (`90856f203`): the direct entry's placeholder was `""` where MAUI's is `null`; covered by the headless `EntryPlaceholderParityTests` and the device fixture `Entry_NoPlaceholder_IsMauisPlatformPlaceholder`. 5-1 repeats the full-source diff on ParityFixture's three variants for every control (V-2) and expects them equal | — |
 
 ### 2.4 Screenshots and their determinism (S)
@@ -325,7 +336,7 @@ read OFF), `SelectionItem.IsSelected` read `false` on the same ON controls (so i
 | F6 | checked (switch, check box) | src `value` `1`/`0` | src `checked` | src `value` `1`/`0` | **read** W3C *Is Element Selected* (`True` on ON controls; OFF never read); **read?** the UIA Toggle pattern through a WinCore attribute or execute method, if one exists (V-2); not in the source |
 | F7 | selected (tab, list item, radio) | src `traits` contains `Selected`; **read** `selected` (`false` on unselected elements only) | src `selected` | src `selected` (`false` everywhere in the probe, including nothing selected: unproven) | **read** `SelectionItem.IsSelected` (`false` on the ON switch and check box: it is the selection pattern, for tabs, list items and radio buttons only) |
 | F8 | visible | src `visible` | src `displayed` | **derived** from the frame (`x`, `y`, `width`, `height`) against the window's | src `IsOffscreen` |
-| F9 | range value (slider, stepper, progress) | src `value` (`30%`, a percentage string) | src `text`: UiAutomator2's raw progress (`6.4424512E8` for 0.3, D5); compared exactly as a raw native value where V-2 shows it stable and moving with the value (T6) | src `value` (`0.3`) | **read?** `windows: getValue` / `LegacyValue` (`Value` is empty, D7) |
+| F9 | range value (slider, stepper, progress) | src `value` (`30%`, a percentage string) | src `text`: UiAutomator2's raw progress (`6.4424512E8` for 0.3, D5); compared exactly as a raw native value where V-2 shows it stable and moving with the value (T6) | src `value` (`0.3`) | **read?** `windows: getValue` / `LegacyValue` (`Value` is empty, D7) **Stepper (rev 2.5): not observed on any platform** (iOS and Mac expose `XCUIElementTypeStepper` with no value, Android a layout, Windows only two buttons, PI3a); NC-range-stepper is caught by pixels. |
 | F10 | focused | **read?** (`hasFocus`) | src `focused` | **read?** | src `HasKeyboardfocus` |
 | F11 | accessibility label | src `label` | src `content-desc` | src `label`, `title` | src `Name` |
 | F12 | accessibility hint | **—** (XCUITest exposes no hint) | src `hint` **when present**; the three variants are expected to match (the direct entry's `hint=""`, D9, is fixed by PR #39); a placeholder also shows as `text` with `showing-hint` (F14); V-2 decides whether `SemanticProperties.Hint` surfaces here or in `content-desc` | **read?** (`help`) | src `HelpText` |
@@ -405,7 +416,9 @@ a field whose cell says **read**.
   and their observed fields, stops changing for two consecutive reads 250 ms apart, then two screenshots 250 ms apart
   are pixel-identical **outside the masks**, within a bound (a platform's settle bound, calibrated, default 10 s). A
   checkpoint that never settles fails as *unsettled* (an assertion, PK4); §5.2's animated-element control proves the
-  check can fail.
+  check can fail. **Text input settles only after autocorrection lands** (rev 2.5, D8): on Mac Catalyst an entry
+  reads `xyz` right after typing and `Xyz` a moment later, in MAUI's entry and Reactor's alike, so a checkpoint after
+  typing re-reads the source until it is stable, never trusting the read taken at the keystroke.
 - **PF6. A flow starts from a fresh, reset launch**: a new session per flow, the app reset by PR1's adapter, the
   harness launching the app (on Windows, PR4), so flows are independent and run in any order.
 - **PF7. Expectations are validated on the original.** An `Expect` that fails on the original fails the run as a
@@ -441,6 +454,13 @@ a field whose cell says **read**.
   same string fails the checkpoint as *ambiguous id*, whether or not a genuine one also exists.
 - **PI3. Uniqueness at runtime.** A non-template manifest id must match exactly one element in every snapshot of its
   page; zero is *missing id* (text oracle, PO2), two or more is *ambiguous id*.
+- **PI3a. Derived ids** (rev 2.5). On Windows, MAUI's `Stepper` exposes no element with its AutomationId, only two
+  buttons `<id>Minus` and `<id>Plus` (5-1, V-2). The normalizer maps them to the logical `<id>`: present when both
+  are, enabled when both are; nothing else of them is compared (its value is observed on no platform, F9).
+  **Known missing ids**: an id the port can't declare yet because of a tracked renderer gap (today `fx_tabs`, the
+  `Tabs` element's missing `AutomationId`, pending impl-4g3's PR) is listed in the app's known-missing set with the
+  PR; it is reported in the coverage section, not counted as a parity failure, and the entry fails as *stale* once the
+  port declares the id.
 - **PI4. Item identity in templates.** An element inside a `DataTemplate` (a `CollectionView`, `ListView`,
   `BindableLayout`, `CarouselView` item) gets its id one of two ways, chosen per template in `app.json`:
   1. **Bound key** (preferred): the patch sets `AutomationId="{Binding <Key>, StringFormat='w21_fav_{0}'}"` (or the
@@ -541,9 +561,14 @@ a field whose cell says **read**.
 - **PX4. Focus, the caret and structural masks** (R5).
   1. **End focus first.** Before a checkpoint, a focused text input is unfocused by the flow's declared
      `EndFocus(neutralId)` step (a tap on a non-interactive manifest element, the same for both apps); the keyboard is
-     dismissed the same way (D7). Most checkpoints then need no caret mask.
-  2. **Windows: no blink.** The harness sets the caret blink time to infinite at the source (`SetCaretBlinkTime` with
-     `INFINITE` for the session, restored after), so a focused input's caret is steady (V-8).
+     dismissed the same way (D7). On **Mac Catalyst** a tap doesn't end editing (a button isn't a first responder
+     there; 5-1's D8 run), so `EndFocus` is a key press through Mac2 — Escape, else Tab — verified by V-7's Mac
+     sub-premise (rev 2.5). Most checkpoints then need no caret mask.
+  2. **Windows: the measured caret strip** (rev 2.5, V-8's fail branch). WinUI ignores the system caret blink time
+     (`SetCaretBlinkTime(INFINITE)` mid-session or before launch, run 49188653274), so a focused input's caret keeps
+     blinking. A Windows checkpoint with a focused input masks only the strip V-7 measured (1 × 19 px at 100 %, the
+     caret's column inside the input, run 49185120734) — a narrow, Windows-only mask under item 3's bound, never the
+     input; NC-input-style (§5.3) must still fail with it active.
   3. **A checkpoint that must keep focus** (the flow says so) masks only the **measured caret strip**: during
      calibration, the pixels that vary across the original's own captures of that checkpoint, inside the focused
      input's rectangle, bounded to a strip at most the platform's caret width plus 2 px wide (S1: 1 px, S4: 6 px at
@@ -779,7 +804,7 @@ control shape (T1), so a failure names one cause; **its full gate run must exit 
 | NC-selected-radio | WeatherTwentyOne Settings: another theme radio button checked at launch; ParityFixture: the same on its radio group | state (F7 on the radio role) |
 | NC-selected-tab | WeatherTwentyOne: another tab selected at launch (phone) / flyout item (desktop) | state (F7 on the tab role) and navigation (tab) |
 | NC-range-slider | ParityFixture: the slider's initial value 0.3 → 0.4 | range (F9 on the slider role; Android's raw progress included) |
-| NC-range-stepper | ParityFixture: the stepper's initial value 1 → 2 | range (F9 on the stepper role) |
+| NC-range-stepper | ParityFixture: the stepper's initial value 1 → 2 | **pixels** (rev 2.5: F9 on the stepper role is observed on no platform) |
 | NC-range-small | ParityFixture: the slider's value changed by an amount **sized per platform** (Y3): above that platform's read precision (V-2; iOS: at least 1 %) and below one pixel of thumb travel in that capture profile, pixel identity of the thumb verified per profile | range on every platform where such an amount exists; where none exists (the precision is coarser than a pixel of travel), sub-precision changes are reported **uncovered** for that platform |
 | NC-role-alias | ParityFixture: a `Switch` replaced by a `CheckBox` with the same id and state | role where F2 distinguishes them; on iOS (and Mac Catalyst, if aliased there) **pixels only**, stated (T2) |
 | NC-role | ParityFixture: a `Button` replaced by a `Label` with the same id and text | role, on every platform (each distinguishes them) |
@@ -902,14 +927,14 @@ three are compared as in §2.3.
 
 | # | Premise | From | Pass | Fail → |
 |---|---|---|---|---|
-| V-1 | Supplementary reads are affordable, or an enriched snapshot exists | R1, K7 | on each platform, a checkpoint with 20 manifest ids and §2.7's **read** fields observes in ≤ 3 s (≤ 15 s on Mac Catalyst), measured on ParityFixture 10/10 | an enriched snapshot per driver (e.g. a source with extra attributes), else the budget is revised and re-reviewed |
+| V-1 | Supplementary reads are affordable, or an enriched snapshot exists | R1, K7 | on each platform, a checkpoint with 20 manifest ids and §2.7's **read** fields observes in ≤ 3 s (≤ 6 s on iOS, rev 2.5: page source median 731 ms, max 2.4 s, plus the JSON source → ≈ 1.5 s median, ~5 s worst, run 49174787835; ≤ 15 s on Mac Catalyst), measured on ParityFixture 10/10 | an enriched snapshot per driver (e.g. a source with extra attributes), else the budget is revised and re-reviewed |
 | V-2 | Every §2.7 cell an oracle uses is observed, **per role**, on the XAML variant (T1, T6, Y1–Y3) | R1, R11, R17, m1, T1, T6, Y1–Y3 | for **every** cell a state, range, role or accessibility oracle would use (**src**, **read** and **read?**), on each role ParityFixture has for it (switch, check box, radio, tab, list item, slider, stepper, entry, button, label), the field flips with the control (off → on → off; value A → B → A) **on the XAML variant**, 10/10 (Y2); the Reactor direct and Controls variants are then diffed against it, **attribute by attribute over their full page sources** (geometry and ids excluded), and every disagreement is filed as a renderer finding with a fixture (Y1, D9), without stopping the comparison; each range cell's **read precision** is measured (Y3); Android's raw slider progress is stable across launches for a fixed value and moves with it | the cell becomes `—` for that role: a state or range field moves to pixels **only if** its mutant is then caught by pixels on that platform, else the role is reported uncovered; accessibility metadata is reported uncovered; the matrix is updated in the spec |
 | V-3 | Item identity works on devices, through recycling (T5) | R2, T5 | on WeatherTwentyOne's lists and ParityFixture's keyed list, the bound-key ids are unique, equal to the expected set for the visible items and stable across 10/10 on all four platforms; scrolling past the platform's recycle window and back leaves every visible keyed item's id, text and state matching its data, 10/10 in both apps; `ScrollTo` reaches an out-of-view key with the same step count in both apps; NC-item-missing and NC-item-reorder fail | the binding route is dropped for that platform (viewport slots and pixels only, reported) |
 | V-4 | iOS identifier authenticity (T3) | R2, T3 | route (1) (`identifier IN {…}`) or (2) (JSON source raw identifier) returns exactly the genuine elements on ParityFixture 10/10, and in particular the **sole-fallback mutant** — the genuine id removed and a label whose text equals that id left in place — reports *missing id* (with the impostor named), never a match; no false rejection on Calculator or WeatherTwentyOne | the conservative rule (any `name` = `label` = manifest id fails as *ambiguous id*), verified on the same mutant |
 | V-5 | Foreign windows are detected (N6) | R3 | both PC-fw injections (a system alert and a foreground change) detected 10/10 per platform, and nothing flagged on 10 clean runs | the detector per platform is redesigned before any flow relies on it |
 | V-6 | The runner agent's dialog on hosted Mac Catalyst is handled (T12) | R4, S11, T12 | **time-boxed to the end of 5-1.** The prompt is **actually reproduced** on the hosted runner (or its recorded signature is replayed and the replay validated against a real occurrence), its owner identified by the requester name in its text (`“hosted-compute-”`) and the process the driver reports, and a handling route **demonstrated**: 10 consecutive hosted Mac sessions in which it never covers the app at an observation, or is cleared before one (ledgered), with PC1 passing each time | **escalate to the owner** at the time-box with the options measured: another hosted macOS image (e.g. `macos-26-arm64`, `macos-15-arm64`) and whether the prompt appears there; pre-session dismissal by requester text (and whether the runner's accessibility grant allows it); a pre-answered TCC entry; a self-hosted Mac runner. The gate waits; no local substitute |
-| V-7 | The caret strip is narrow | R5 | per platform, a focused checkpoint's varying region across the original's own captures fits the PX4.3 bound 10/10, and NC-input-style fails with the strip masked | the checkpoint must end focus (PX4.1); keeping focus there is not supported |
-| V-8 | Windows' caret stops blinking at the source | R5 | with the blink set infinite, 10 captures of a focused entry differ by 0 px, 10/10 | the caret strip (PX4.3) applies on Windows too |
+| V-7 | The caret strip is narrow | R5 | per platform, a focused checkpoint's varying region across the original's own captures fits the PX4.3 bound 10/10, and NC-input-style fails with the strip masked; **on Mac Catalyst also** (rev 2.5) `EndFocus` by key press (Escape, else Tab) ends editing with the caret gone in 10/10 captures | the checkpoint must end focus (PX4.1); keeping focus there is not supported |
+| V-8 | Windows' caret stops blinking at the source (**failed in 5-1**, rev 2.5: the fail branch applies, PX4.2) | R5 | with the blink set infinite, 10 captures of a focused entry differ by 0 px, 10/10 | the caret strip (PX4.3) applies on Windows too |
 | V-9 | The Windows maximized client capture is stable | R7, S7, S8 | both apps maximized: client size equal, content origin equal, 10/10 launches 0 px apart on Calculator; no focus rectangle in 10 fresh launches; NC-chrome-win and NC-offset-win fail | the capture rule is revised and re-reviewed |
 | V-10 | The navigation signature is observable | R9 | per platform and field (pages, title, back, tab, modal), observed on Shell tabs and flyout, a pushed stack, a modal and a two-level back, or marked `not observed`; every NC-nav mutant caught on every platform by at least one observed field | a missing field's mutant is caught by pixels with an approved record, else the oracle is redesigned |
 | V-11 | App-scoped resets work (N7) | R13 | PR2's contamination test 10/10 per platform; this Mac's WDA `ready` afterwards; on Mac Catalyst a privacy prompt or `EPERM` on the container is recorded as a failure of that route and the `defaults delete` route is proven instead | the adapter is redesigned; no app depending on state runs on that platform meanwhile |
@@ -1015,10 +1040,9 @@ driver exposes it. Phase 6 designs the startup, memory and scrolling comparison 
 - **Q-10 (decided).** Flows beside each app.
 - **Q-11 (decided).** Equal default sizes for baseline captures; resize coverage reported separately; never a local
   substitute for the hosted Mac gate.
-- **Q-12 (decided; rev 2.4).** D8 did not reproduce in process (2026-12-13, Mac Catalyst and iPhone: identical native
-  traits, fixtures `Characterize_Entry_Autocap*`); the correction-bubble hypothesis is unconfirmed. It moves to 5-1's
-  CI Mac driver run (ParityFixture's `d8` variant, both typing orders, blur, read back, native editing-event log); if
-  it reproduces there it is fixed in the renderer, with no normalization or exception.
+- **Q-12 (closed; rev 2.5).** D8 did not reproduce in process (2026-12-13) nor through Mac2 on hosted Mac (5-1, run
+  49173843430: all three entries become `Xyz` alike once the correction lands). Closed as a capture-timing artifact;
+  PF5 waits for autocorrection to land.
 - **Q-13 (decided in round 3, Y1; resolved in rev 2.4).** D9 (Android's Reactor direct entry exposing `hint=""`) is
   fixed in the renderer by PR #39 (`90856f203`), covered by `EntryPlaceholderParityTests` (headless) and
   `Entry_NoPlaceholder_IsMauisPlatformPlaceholder` (device); no normalization or exception.
