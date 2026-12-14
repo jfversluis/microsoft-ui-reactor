@@ -34,6 +34,9 @@ public static class Sessions
     public static void Close(AppiumDriver? d)
     {
         if (d is null) return;
+        // iOS: end on the home screen, or the next app launched shows a "◀ <previous app>" breadcrumb in the status bar
+        // (Calculator after ParityFixture, run 49194431096: 5,329 px).
+        if (d is OpenQA.Selenium.Appium.iOS.IOSDriver) { try { d.ExecuteScript("mobile: pressButton", new Dictionary<string, object> { ["name"] = "home" }); } catch { } }
         try { d.Quit(); } catch { }
         if (Launched.TryGetValue(d, out var proc)) { try { proc.Kill(entireProcessTree: true); proc.WaitForExit(10000); } catch { } }
     }

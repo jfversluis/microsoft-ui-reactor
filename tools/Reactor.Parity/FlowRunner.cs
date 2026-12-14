@@ -68,7 +68,14 @@ public sealed class FlowRunner(AppiumDriver d, PlatformKind p, IReadOnlyCollecti
         var until = DateTime.UtcNow.AddSeconds(seconds);
         while (true)
         {
-            var es = d.FindElements(Sessions.ById(p, id));
+            var es = d.FindElements(Sessions.ById(p, id)).ToList();
+            // iOS's accessibility id also matches a label equal to the id (PI2's label fallback); a genuine element's
+            // label is its text, so drop the fallbacks when that leaves one.
+            if (p == PlatformKind.Ios && es.Count > 1)
+            {
+                var genuine = es.Where(e => { try { return e.GetAttribute("label") != id; } catch (WebDriverException) { return true; } }).ToList();
+                if (genuine.Count == 1) return genuine[0];
+            }
             if (es.Count == 1) return es[0];
             if (es.Count > 1) throw new InvalidOperationException($"ambiguous id '{id}' ({es.Count} elements, PI3)");
             if (DateTime.UtcNow > until) throw new NoSuchElementException($"missing id '{id}'");
