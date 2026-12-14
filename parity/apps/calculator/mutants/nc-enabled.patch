@@ -1,0 +1,13 @@
+diff --git a/MainPage.xaml b/MainPage.xaml
+index 24ab227..7818785 100644
+--- a/MainPage.xaml
++++ b/MainPage.xaml
+@@ -33,7 +33,7 @@
+                Clicked="OnClear" />
+         <Button Text="+/-" AutomationId="calc_negate" Grid.Row="1" Grid.Column="1"
+                Clicked="OnNegative" />
+-        <Button Text="%" AutomationId="calc_percent" Grid.Row="1" Grid.Column="2"
++        <Button Text="%" AutomationId="calc_percent" IsEnabled="False" Grid.Row="1" Grid.Column="2"
+                Clicked="OnPercentage" />
+ 
+         <Button Text="7" AutomationId="calc_7" Grid.Row="2" Grid.Column="0"

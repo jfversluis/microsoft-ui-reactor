@@ -169,6 +169,7 @@ jobs:
           s=$(date +%s)
           dotnet build parity/originals/maui-samples/11.0/Apps/Calculator/src/Calculator/Calculator.csproj -f net11.0-android -c Release -p:TargetFrameworks=net11.0-android -p:MauiVersion=11.0.0 -p:EmbedAssembliesIntoApk=true -nologo -v:q
           echo "calculator android Release $(( $(date +%s)-s ))s"
+          parity/ci/build-mutants.sh parity/apps/calculator parity/originals/maui-samples 11.0/Apps/Calculator/src/Calculator net11.0-android $RUNNER_TEMP/mutants
           dotnet build parity/apps/calculator/flows/Flows.csproj -c Release -nologo -v:q
           dotnet build tools/Reactor.Parity/Reactor.Parity.csproj -c Release -nologo -v:q
       - name: Enable KVM

@@ -28,6 +28,11 @@ public static class RunMode
         var thresholds = a.Optional("thresholds") is { } th ? JsonSerializer.Deserialize<Thresholds>(File.ReadAllText(th), ReportWriter.Json)!
             : a.Optional("pixels") == "measure" ? new Thresholds(0, double.MaxValue, int.MaxValue, double.MaxValue) : null;
         var idiom = Enum.Parse<Idiom>(a.Get("idiom", platform is PlatformKind.Windows or PlatformKind.MacCatalyst ? "Desktop" : "Phone"), ignoreCase: true);
+        // §5.3: a negative control runs with the other oracles ablated (--oracles text,state,…); pixels only when named.
+        var enabled = a.Optional("oracles") is { } os
+            ? os.Split(',', StringSplitOptions.RemoveEmptyEntries).Select(o => Enum.Parse<Oracle>(o, ignoreCase: true)).ToHashSet()
+            : Enum.GetValues<Oracle>().ToHashSet();
+        if (!enabled.Contains(Oracle.Pixels)) thresholds = null;
         var known = a.Optional("known-missing") is { } kmPath ? KnownMissing.Load(File.ReadAllText(kmPath)) : [];
         var flows = FlowDiscovery.Discover(Assembly.LoadFrom(Path.GetFullPath(a.Get("flows"))));
         var only = a.Optional("flow");
@@ -69,12 +74,12 @@ public static class RunMode
             {
                 var pc = port.Captures.FirstOrDefault(c => c.Observation.Checkpoint == oc.Observation.Checkpoint);
                 if (pc is null) { notes.Add($"{name}/{oc.Observation.Checkpoint}: not reached on the port"); failed = true; continue; }
-                var cmp = ObservationComparer.Compare(oc.Observation, pc.Observation, manifest);
+                var cmp = ObservationComparer.Compare(oc.Observation, pc.Observation, manifest, enabled);
                 // PI3a: known missing ids are reported, not failed; an entry the port now satisfies is stale and fails.
                 var km = KnownMissing.Apply(cmp.Differences, platform.ToString(), known, pc.Observation.Elements.Keys.ToList());
                 foreach (var k in km.Used) coverage.Add(new(platform.ToString(), k.Id, CoverageKind.ApprovedRecord, $"known missing id: {k.Reason}; pending {k.Pending}"));
                 foreach (var k in km.Stale) { notes.Add($"{name}/{oc.Observation.Checkpoint}: known-missing entry '{k.Id}' is stale (the port declares it)"); failed = true; }
-                var oracles = Enum.GetValues<Oracle>().Where(x => x != Oracle.Pixels)
+                var oracles = Enum.GetValues<Oracle>().Where(x => x != Oracle.Pixels && enabled.Contains(x))
                     .Select(x => new OracleRow(x, !km.Remaining.Any(d => d.Oracle == x), km.Remaining.Where(d => d.Oracle == x).ToList())).ToList();
                 coverage.AddRange(cmp.Coverage.Select(g => new CoverageEntry(platform.ToString(), $"{g.Subject}.{g.Field}", CoverageKind.NotObserved, $"{name}/{oc.Observation.Checkpoint}")));
                 PixelEvidence? px = null;

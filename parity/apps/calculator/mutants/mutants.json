@@ -1,0 +1,5 @@
+[
+  { "name": "NC-text", "patch": "nc-text.patch", "oracle": "text", "change": "the C button reads AC" },
+  { "name": "NC-missing-id", "patch": "nc-missing-id.patch", "oracle": "text", "change": "calc_7's AutomationId removed (missing id)" },
+  { "name": "NC-enabled", "patch": "nc-enabled.patch", "oracle": "state", "change": "the % button starts disabled (F5)" }
+]

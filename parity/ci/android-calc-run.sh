@@ -15,4 +15,12 @@ dotnet "$H" run $common --original "$apk" --app-name calculator --pixels measure
 echo "PC1: exit $?" | tee -a out/summary.txt
 dotnet "$H" calibrate $common --original "$apk" --n 10 --out out/calibrate
 echo "calibrate: exit $?" | tee -a out/summary.txt
+# §5.3 negative controls: each mutant against the unmutated original, its target oracle alone; it must fail (exit ≠ 0).
+python3 -c "import json; [print(m['name'], m['oracle']) for m in json.load(open('parity/apps/calculator/mutants/mutants.json'))]" |
+while read -r name oracle; do
+  mapk=$(ls "$RUNNER_TEMP"/mutants/$name/src/11.0/Apps/Calculator/src/Calculator/bin/Release/net11.0-android/*-Signed.apk | head -1)
+  dotnet "$H" run $common --original "$apk" --port "$mapk" --app-name calculator --oracles "$oracle" --out out/controls/$name
+  rc=$?; verdict=$([ $rc -ne 0 ] && echo caught || echo SURVIVED)
+  echo "$name ($oracle): exit $rc → $verdict" | tee -a out/summary.txt
+done
 adb emu kill || true; sleep 5; pkill -9 -f qemu-system || true

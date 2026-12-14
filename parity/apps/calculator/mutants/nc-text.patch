@@ -1,0 +1,13 @@
+diff --git a/MainPage.xaml b/MainPage.xaml
+index 24ab227..9ddc813 100644
+--- a/MainPage.xaml
++++ b/MainPage.xaml
+@@ -29,7 +29,7 @@
+                  Grid.ColumnSpan="4"
+                  />
+ 
+-        <Button Text="C" AutomationId="calc_clear" Grid.Row="1" Grid.Column="0"
++        <Button Text="AC" AutomationId="calc_clear" Grid.Row="1" Grid.Column="0"
+                Clicked="OnClear" />
+         <Button Text="+/-" AutomationId="calc_negate" Grid.Row="1" Grid.Column="1"
+                Clicked="OnNegative" />
