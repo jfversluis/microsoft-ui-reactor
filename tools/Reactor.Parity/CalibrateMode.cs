@@ -11,6 +11,7 @@ public static class CalibrateMode
     public static int Run(Args a)
     {
         var platform = Sessions.ParsePlatform(a.Get("platform"));
+        Sessions.HarnessLaunch = a.Optional("harness-launch") is not null;
         var outRoot = Directory.CreateDirectory(a.Get("out")).FullName;
         var capturesRoot = a.Optional("captures") ?? Path.Combine(outRoot, "captures");
         if (a.Optional("captures") is null)
@@ -35,7 +36,7 @@ public static class CalibrateMode
                         var r = new FlowRunner(d, platform, manifest, matrix, bundle, Path.Combine(capturesRoot, name, $"{i:00}")).Run(name, build(new FlowBuilder(idiom)));
                         if (r.Error is not null) Console.Error.WriteLine($"{name} #{i}: {r.Error}");
                     }
-                    finally { try { d.Quit(); } catch { } }
+                    finally { Sessions.Close(d); }
                 }
         }
 

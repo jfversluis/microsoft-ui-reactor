@@ -23,6 +23,19 @@ public static class Sessions
 
     public sealed record Target(Uri Server, string App, string BundleId, string? Udid, string? WdaUrl, int? WdaPort, int SystemPort);
 
+    /// <summary>Windows: launch the app from the harness and attach by window handle (PR4), instead of WinCore's launch.</summary>
+    public static bool HarnessLaunch { get; set; }
+
+    static readonly System.Runtime.CompilerServices.ConditionalWeakTable<AppiumDriver, System.Diagnostics.Process> Launched = new();
+
+    /// <summary>Ends a session and, for a harness-launched Windows app, the app with it.</summary>
+    public static void Close(AppiumDriver? d)
+    {
+        if (d is null) return;
+        try { d.Quit(); } catch { }
+        if (Launched.TryGetValue(d, out var proc)) { try { proc.Kill(entireProcessTree: true); proc.WaitForExit(10000); } catch { } }
+    }
+
     public static AppiumDriver Create(PlatformKind platform, Target t, IReadOnlyDictionary<string, string> env, bool maximize = false)
     {
         // A missing value after --app parses as "true"; never hand a driver a path that isn't there.
@@ -60,9 +73,30 @@ public static class Sessions
                 o.AddAdditionalAppiumOption("environment", env.ToDictionary(k => k.Key, k => (object)k.Value));
                 return new MacDriver(t.Server, o, TimeSpan.FromMinutes(15));
             default:
-                o.PlatformName = "Windows"; o.AutomationName = "Wincore"; o.App = t.App;
+                o.PlatformName = "Windows"; o.AutomationName = "Wincore";
+                var arguments = env.TryGetValue("PARITY_VARIANT", out var wv) ? $"--variant {wv}" : "";
+                if (HarnessLaunch)
+                {
+                    // PR4: the harness launches the app and attaches to its top-level window; WinCore's own launch can't
+                    // find an untitled window (Calculator's, characterization run 49142662683).
+                    var proc = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(t.App, arguments) { UseShellExecute = false })!;
+                    var hwnd = IntPtr.Zero;
+                    for (var until = DateTime.UtcNow.AddSeconds(60); hwnd == IntPtr.Zero && DateTime.UtcNow < until; Thread.Sleep(500))
+                    {
+                        proc.Refresh();
+                        hwnd = proc.MainWindowHandle;
+                    }
+                    if (hwnd == IntPtr.Zero) { try { proc.Kill(entireProcessTree: true); } catch { } throw new InvalidOperationException($"{t.App}: no top-level window within 60 s"); }
+                    Thread.Sleep(1500);
+                    o.AddAdditionalAppiumOption("appTopLevelWindow", hwnd.ToString("x"));
+                    var attached = new WincoreDriver(t.Server, o, TimeSpan.FromMinutes(4));
+                    Launched.AddOrUpdate(attached, proc);
+                    if (maximize) { try { attached.Manage().Window.Maximize(); } catch (WebDriverException) { } }
+                    return attached;
+                }
+                o.App = t.App;
                 o.AddAdditionalAppiumOption("ms:waitForAppLaunch", 60);
-                if (env.TryGetValue("PARITY_VARIANT", out var wv)) o.AddAdditionalAppiumOption("appArguments", $"--variant {wv}");
+                if (arguments.Length > 0) o.AddAdditionalAppiumOption("appArguments", arguments);
                 var w = new WincoreDriver(t.Server, o, TimeSpan.FromMinutes(4));
                 // PX1 (S7): maximized, so both apps' client areas have the screen's size.
                 if (maximize) { try { w.Manage().Window.Maximize(); } catch (WebDriverException) { } }

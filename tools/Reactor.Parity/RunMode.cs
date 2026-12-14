@@ -12,6 +12,7 @@ public static class RunMode
     {
         List<string> notesPrefix = [];
         var platform = Sessions.ParsePlatform(a.Get("platform"));
+        Sessions.HarnessLaunch = a.Optional("harness-launch") is not null;
         var outRoot = Directory.CreateDirectory(a.Get("out")).FullName;
         var server = new Uri(a.Get("server", "http://127.0.0.1:4723"));
         var bundle = a.Get("bundle", "com.microsoft.reactor.parityfixture");
@@ -50,7 +51,7 @@ public static class RunMode
                     d.Manage().Timeouts().ImplicitWait = TimeSpan.Zero;
                     return new FlowRunner(d, platform, manifest, matrix, bundle, dir).Run(name, steps);
                 }
-                finally { try { d.Quit(); } catch { } }
+                finally { Sessions.Close(d); }
             }
             var original = Side("original", originalApp, originalEnv);
             // PF7: expectations are validated on the original; a failure there is a flow defect, before any comparison.
