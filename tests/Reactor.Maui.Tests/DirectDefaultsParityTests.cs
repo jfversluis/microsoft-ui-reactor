@@ -19,12 +19,13 @@ public sealed class DirectDefaultsParityTests
     private static readonly HashSet<string> NotValues =
     [
         "Handler", "Parent", "Frame", "DesiredSize", "IsMeasureValid", "IsArrangeValid", "Count", "IsReadOnly@IList", "Item",
-        "ClipBounds", "LayoutHandler", "IgnoreSafeArea", "Shadow",
+        "ClipBounds", "LayoutHandler",
     ];
 
     /// <summary>Differences kept on purpose: interface.property → why.</summary>
     private static readonly Dictionary<string, string> Intended = new()
     {
+        ["ISafeAreaView.IgnoreSafeArea"] = "direct layouts leave safe-area insets to the page, as nested Controls layouts do through the internal ISafeAreaView2",
     };
 
     public sealed record Case(string Name, Func<Element> Declare, Func<object> Fresh);

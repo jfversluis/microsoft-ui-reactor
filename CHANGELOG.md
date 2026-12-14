@@ -748,6 +748,7 @@ Conventions for contributors:
   in the accessibility tree, found by phase 5's parity probe) and, once a placeholder had been removed, an empty Apple
   placeholder; the empty `AutomationId` was an empty Apple `accessibilityIdentifier`. A headless audit compares every
   MAUI interface property of each direct view with a fresh MAUI control's.
+
 - **MAUI renderer, iOS and Mac Catalyst lists (spec 905 §4.12 deviation 9).** A Mac Catalyst app could hang (and an
   iOS app throw) in a layout pass after a `CollectionView` or `CarouselView` let go of its cells. MAUI's list cells
   can't be marshaled again once their managed peer is collected, and Reactor's item content was still in them. A list
