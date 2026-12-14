@@ -4,7 +4,8 @@
 set -euo pipefail
 app=$1; sub=$2; proj=$3; tfm=$4; out=$5
 mkdir -p "$out"
-python3 -c "import json,sys; [print(m['name'], m['patch']) for m in json.load(open(sys.argv[1]))]" "$app/mutants/mutants.json" |
+# tr: Windows' Python prints CRLF, and a trailing CR ends up in the patch file name.
+python3 -c "import json,sys; [print(m['name'], m['patch']) for m in json.load(open(sys.argv[1]))]" "$app/mutants/mutants.json" | tr -d '\r' |
 while read -r name patch; do
   dir="$out/$name"; rm -rf "$dir"; mkdir -p "$dir"; cp -R "$sub" "$dir/src"
   git -C "$dir/src" apply --directory="$proj" "$(pwd)/$app/mutants/$patch"
