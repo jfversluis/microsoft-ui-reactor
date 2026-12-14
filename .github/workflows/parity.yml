@@ -154,7 +154,7 @@ jobs:
     name: Calculator (Android emulator; PC1 and calibration)
     if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[run:calc-android]')
     runs-on: ubuntu-latest
-    timeout-minutes: 75
+    timeout-minutes: 100
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
@@ -183,7 +183,7 @@ jobs:
           npm init -y >/dev/null && npm install --no-audit --no-fund appium@4.0.2
           APPIUM_HOME=$RUNNER_TEMP/appium/home npx appium driver install uiautomator2@10.5.0
       - name: Emulator runs
-        timeout-minutes: 30
+        timeout-minutes: 50
         continue-on-error: true
         uses: reactivecircus/android-emulator-runner@v2
         with:

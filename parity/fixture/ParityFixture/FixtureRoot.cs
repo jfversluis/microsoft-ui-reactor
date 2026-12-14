@@ -37,7 +37,7 @@ public sealed class FixtureRoot : Component
             Entry(entry, setEntry, "Type here").Semantics(hint: FixtureData.EntryHint(f)).AutomationId("fx_entry"),
             Entry(empty, setEmpty, FixtureData.EmptyPlaceholder(f)).AutomationId("fx_entry_empty"),
             Button("Action", () => { }).Semantics(description: FixtureData.ButtonDescription(f)).AutomationId("fx_button"),
-            Button("Target", () => { }).IsEnabled(!f).AutomationId("fx_target"),
+            Button(FixtureData.TargetText(f), () => { }).IsEnabled(!f).AutomationId("fx_target"),
             Button("Flip", Flip).AutomationId("fx_flip"),
             Button("Next tab", () => setTab(1)).AutomationId("fx_flip_tab"),
             Button("Identity", () => setTab(2)).AutomationId("fx_go_identity")).Padding(12))) with { AutomationId = "fx_page_fields" };

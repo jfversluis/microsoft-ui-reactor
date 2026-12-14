@@ -21,6 +21,7 @@ public partial class FieldsPage : ContentPage
         SemanticProperties.SetDescription(Bt, FixtureData.ButtonDescription(f));
         SemanticProperties.SetHeadingLevel(Heading, FixtureData.Heading(f));
         Tg.IsEnabled = !f;
+        Tg.Text = FixtureData.TargetText(f);
     }
 
     void OnNextTab(object? sender, EventArgs e)

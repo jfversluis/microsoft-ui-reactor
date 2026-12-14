@@ -10,6 +10,9 @@ public static class FixtureData
     public static string EmptyPlaceholder(bool f) => f ? "Blank" : "Empty";
     public static string EntryHint(bool f) => f ? "Other hint" : "Entry hint";
     public static string ButtonDescription(bool f) => f ? "Secondary action" : "Primary action";
+    // A button's own text flips too, so V-2 proves the text cell on the button role (Android's NC-text survived
+    // without it: run 49194431096).
+    public static string TargetText(bool f) => f ? "Goal" : "Target";
     public static SemanticHeadingLevel Heading(bool f) => f ? SemanticHeadingLevel.None : SemanticHeadingLevel.Level1;
 
     public sealed record Item(string Key, string Title);

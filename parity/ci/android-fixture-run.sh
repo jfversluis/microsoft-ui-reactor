@@ -15,4 +15,7 @@ for port in xaml direct controls; do
     --observability parity/observability.json $([ $port = xaml ] || echo --known-missing parity/fixture/known-missing.json) --pixels measure --out out/run-xaml-vs-$port
   echo "xaml vs $port: exit $?" | tee -a out/summary.txt
 done
+# V-2 on the button role's text (the fixture's fx_target text now flips): three launches, analysed in place.
+dotnet "$GITHUB_WORKSPACE/tools/Reactor.Parity/bin/Release/net11.0/Reactor.Parity.dll" premises --platform android --server http://127.0.0.1:4723 --app "$apk" --udid emulator-5554 --repeat 3 --reads minimal --variants xaml --out out/premises
+dotnet "$GITHUB_WORKSPACE/tools/Reactor.Parity/bin/Release/net11.0/Reactor.Parity.dll" premises-analyze --platform android --in out/premises || true
 adb emu kill || true; sleep 5; pkill -9 -f qemu-system || true
