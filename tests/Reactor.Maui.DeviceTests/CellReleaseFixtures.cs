@@ -55,6 +55,7 @@ public static partial class Fixtures
         c.Render(Tree(false));
         await c.Drain();
         await c.Settle(400);
+        GC.Collect(); GC.WaitForPendingFinalizers(); GC.Collect(); await Task.Delay(50); Console.WriteLine("#   diag GC");
         var blankAfterRemoval = BlankRows(outer);
         Note($"inner lists removed: {blankAfterRemoval} blank outer rows of {outer.VisibleCells.Length}");
 
@@ -62,9 +63,11 @@ public static partial class Fixtures
         c.Render(Tree(true));
         await c.Drain();
         await c.Settle(400);
+        GC.Collect(); GC.WaitForPendingFinalizers(); GC.Collect(); await Task.Delay(50); Console.WriteLine("#   diag GC");
         var view = c.Find<MauiCollectionView>();
         view.ScrollTo(39, position: ScrollToPosition.End, animate: true);
         await c.Settle(1200);
+        GC.Collect(); GC.WaitForPendingFinalizers(); GC.Collect(); await Task.Delay(50); Console.WriteLine("#   diag GC");
         view.ScrollTo(0, position: ScrollToPosition.Start, animate: true);
         await c.Settle(1200);
         var blankAfterRecycling = BlankRows(outer);
