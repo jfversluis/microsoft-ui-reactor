@@ -30,13 +30,29 @@ dotnet run --project tools/Reactor.Parity -- premises --platform ios|android|mac
 dotnet run --project tools/Reactor.Parity -- premises-analyze --platform <platform> --in out/premises/<platform>
 ```
 
-`run`, `calibrate`, `controls`, `report` and `doctor` are not built yet.
+```bash
+# A flow assembly against two apps (or two ParityFixture variants): exact oracles over the manifest ids, pixels when
+# thresholds are given (or --pixels measure to record them unjudged), report.json/html/tap
+dotnet run --project tools/Reactor.Parity -- run --platform <p> --original <app> [--port <app>] \
+  [--original-variant xaml --port-variant direct] --flows parity/fixture/flows/bin/Release/net11.0/FixtureFlows.dll \
+  --manifest parity/fixture/manifest.json --observability parity/observability.json [--thresholds t.json|--pixels measure] --out out/run
+
+# Thresholds from the original against itself (§4): N sessions, all pairs, every tolerance; or --captures <dir> offline
+dotnet run --project tools/Reactor.Parity -- calibrate --platform <p> --original <app> --flows … --manifest … --n 10 --out out/cal
+
+# Two PNGs → the comparator's numbers (and --out diff.png)
+dotnet run --project tools/Reactor.Parity -- diff --a a.png --b b.png --tol 0
+```
+
+`parity/observability.json` is the field × role × platform matrix V-2 decided, each cell citing its run.
+`controls`, `report` (merging) and `doctor` are not built yet.
 
 ## CI
 
-- `.github/workflows/parity.yml`: the headless tests, on every change to the harness.
+- `.github/workflows/parity.yml`: the headless tests, on every change to the harness; `[run:windows]` /
+  `[run:android]` in the head commit message runs ParityFixture end to end (XAML vs XAML, vs direct, vs Controls).
 - `.github/workflows/parity-premises.yml`: the premises on hosted runners, on a push to `maui/phase-05-parity` whose
-  head commit message contains `[premises]` (all legs) or `[premises:windows|apple|android|v6]` (one leg); `[x10]`
+  head commit message contains `[premises]` (all legs) or `[premises:windows|apple|ios|mac|android|v6|d8]` (one leg); `[x10]`
   repeats each launch ten times.
 
 ## Devices on a shared Mac
