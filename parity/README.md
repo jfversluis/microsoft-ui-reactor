@@ -44,7 +44,21 @@ dotnet run --project tools/Reactor.Parity -- calibrate --platform <p> --original
 dotnet run --project tools/Reactor.Parity -- diff --a a.png --b b.png --tol 0
 ```
 
+`run` options: `--oracles text,state,…` (a negative control's ablation; pixels only when named), `--known-missing
+parity/fixture/known-missing.json` (ids a port can't declare yet, reported not failed; ports only), `--harness-launch`
+(Windows: start the exe and attach by window handle, PR4), `--bundle` (iOS/Android/Mac app id).
+
 `parity/observability.json` is the field × role × platform matrix V-2 decided, each cell citing its run.
+
+## Apps
+
+| Path | What |
+|---|---|
+| `parity/originals/maui-samples` | submodule, pinned (A1); CI fetches it sparsely *outside* the repo (`parity/ci/fetch-original.sh`) so the fork's build files don't leak in (PA5) |
+| `parity/apps/calculator/` | `app.json`, `original.patch` (AutomationIds only), `manifest.json` (from `patch-check`), `flows/`, `mutants/` (NC-text, NC-missing-id, NC-enabled) |
+
+CI tags in `parity.yml`: `[run:calc-android]`, `[run:calc-windows]` (PC1, calibration, negative controls) and `[run:apple]`
+(ParityFixture and Calculator on iOS and Mac Catalyst).
 `controls`, `report` (merging) and `doctor` are not built yet.
 
 ## CI
