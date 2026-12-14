@@ -56,14 +56,21 @@ public static partial class Foreign
     [LibraryImport("user32.dll")]
     private static partial uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
 
+    /// <summary>Bounded: an injected window (a message box, notepad) can inherit the output pipe and keep it open, so the
+    /// output is read asynchronously and the wait is capped (the first Windows V-5 run hung on ReadToEnd).</summary>
     internal static string Run(string file, string args)
     {
         try
         {
-            using var proc = Process.Start(new ProcessStartInfo(file, args) { RedirectStandardOutput = true, RedirectStandardError = true })!;
-            var o = proc.StandardOutput.ReadToEnd() + proc.StandardError.ReadToEnd();
-            proc.WaitForExit(15000);
-            return o;
+            using var proc = new Process { StartInfo = new ProcessStartInfo(file, args) { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false } };
+            var sb = new System.Text.StringBuilder();
+            proc.OutputDataReceived += (_, e) => { if (e.Data is not null) lock (sb) sb.AppendLine(e.Data); };
+            proc.ErrorDataReceived += (_, e) => { if (e.Data is not null) lock (sb) sb.AppendLine(e.Data); };
+            proc.Start();
+            proc.BeginOutputReadLine();
+            proc.BeginErrorReadLine();
+            if (!proc.WaitForExit(15000)) { lock (sb) sb.AppendLine("(still running after 15 s; not waited for)"); }
+            lock (sb) return sb.ToString();
         }
         catch (Exception ex) { return "error: " + ex.Message; }
     }
